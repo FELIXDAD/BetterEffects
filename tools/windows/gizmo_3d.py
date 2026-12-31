@@ -1,6 +1,6 @@
 """Real 3D gizmo drags and 1:1 viewer captures on an isolated Windows desktop.
 
-    python tools/windows/gizmo_3d.py path/to/bae.exe output [--baseline]
+    python tools/windows/gizmo_3d.py path/to/bae.exe output [--baseline | --turns]
 """
 
 import os
@@ -52,7 +52,7 @@ def centre(rect):
             rect[1] + (rows[0][1] + rows[-1][1] + 1) // 2)
 
 
-def exercise(d, out, baseline):
+def exercise(d, out, baseline, turns):
     assert "made" in d.script(SCENE)
     d.settle()
     d.hand.click(d.tab("composition"))
@@ -101,6 +101,40 @@ def exercise(d, out, baseline):
         set_scene(f't.property("ADBE Rotate Y").setValue({angle});')
         if angle:
             capture(f"Y{angle}")
+    if turns:
+        d.hand.drag((x, y), (x + 60, y + 35))
+        d.settle()
+        position = read("Position")
+        print("depth", position, flush=True)
+        if position != [400, 300, 60]:
+            failures.append("depth")
+        press("Ctrl+Z")
+        d.settle()
+        assert read("Position") == [400, 300, 0]
+        set_scene('t.property("ADBE Rotate X").setValue(20);'
+                  't.property("ADBE Rotate Y").setValue(30);'
+                  't.property("ADBE Rotate Z").setValue(15);')
+        capture("tilt")
+        for start, end, attr, expected in [
+            ((-15, -32), (3, -52), "Orientation", [339.957, 348.544, 7.115]),
+            ((19, 40), (38, 37), "Orientation", [2.951, 344.523, 352.364]),
+            ((59, -25), (68, -2), "Orientation", [9.587, 355.896, 15.018]),
+            ((65, 31), (110, 53), "Scale", [166.683, 100, 100]),
+            ((18, -67), (-18, 80), "Scale", [100, -126.607, 100]),
+            ((-40, 23), (3, -3), "Scale", [100, 100, -9.476]),
+        ]:
+            d.hand.drag((x + start[0], y + start[1]), (x + end[0], y + end[1]))
+            d.settle()
+            actual = read(attr)
+            print(start, attr, actual, flush=True)
+            if any(abs(a - b) > 0.5 for a, b in zip(actual, expected)):
+                failures.append(start)
+            press("Ctrl+Z")
+            d.settle()
+            assert read("Orientation") == [0, 0, 0] and read("Scale") == [100, 100, 100]
+        set_scene('t.property("ADBE Rotate X").setValue(0);'
+                  't.property("ADBE Rotate Y").setValue(0);'
+                  't.property("ADBE Rotate Z").setValue(0);')
     set_scene(CAMERA)
     capture("camera")
     if not baseline:
@@ -122,7 +156,7 @@ def main():
         bae.front()
         d = Mouse(bae, "")
         d.hand.frame = 0.3
-        exercise(d, out, "--baseline" in sys.argv)
+        exercise(d, out, "--baseline" in sys.argv, "--turns" in sys.argv)
     except Exception:
         bae.shot("failure")
         raise

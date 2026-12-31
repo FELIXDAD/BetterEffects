@@ -318,12 +318,15 @@ impl Gizmo {
                 }
             }
             Style::Universal => {
-                self.knob(painter, view, active == Some(Part::Knob));
                 for i in 0..3 {
-                    self.paint_arrow(painter, view, i, active == Some(Part::Arrow(i)));
+                    if self.shown(i).dot(self.toward).abs() < 1.0 - 1e-8 {
+                        self.paint_arrow(painter, view, i, active == Some(Part::Arrow(i)));
+                    }
                 }
                 for i in 0..3 {
-                    if let Some(c) = self.square(view, style, i) {
+                    if self.shown(i).dot(self.toward).abs() < 1.0 - 1e-8
+                        && let Some(c) = self.square(view, style, i)
+                    {
                         let on = active == Some(Part::Square(i));
                         let r = Rect::from_center_size(c, Vec2::splat(SQUARE * k));
                         painter.rect_filled(r, 0.0, Self::fill(i, on));
@@ -334,6 +337,10 @@ impl Gizmo {
                     // where they bend away from the viewer.
                     let arc = self.arc(view, i);
                     painter.add(Shape::line(arc, stroke(i)));
+                }
+                self.knob(painter, view, active == Some(Part::Knob));
+                if let Some(i) = (0..3).find(|&i| self.end_on(i)) {
+                    self.paint_arrow(painter, view, i, active == Some(Part::Arrow(i)));
                 }
                 if let Some(Part::Ring(i)) = active {
                     let ring = self.ring(view, i, style);
@@ -450,6 +457,7 @@ impl Gizmo {
     fn knob(&self, painter: &Painter, view: &View, on: bool) {
         if let Some(c) = self.at(view, DVec3::ZERO) {
             let color = if on { KNOB_HOVER } else { KNOB };
+            center_mark(painter, c);
             painter.circle_filled(c, KNOB_RADIUS * self.k, color);
         }
     }
@@ -468,28 +476,32 @@ impl Gizmo {
     ) {
         let ring = self.ring(view, axis, style);
         let stroke = Stroke::new(LINE * self.k, COLORS[axis]);
-        painter.add(Shape::line(ring.clone(), stroke));
         let Some(c) = self.at(view, DVec3::ZERO) else {
             return;
         };
         // The ring point in the pointer's direction from the centre.
         let on_ring = |p: Pos2| {
             let d = (p - c).normalized();
-            ring.iter().copied().max_by(|a, b| {
-                (*a - c)
-                    .normalized()
-                    .dot(d)
-                    .total_cmp(&(*b - c).normalized().dot(d))
-            })
+            let score = |q: Pos2| {
+                let v = q - c;
+                if self.edge_on(axis) {
+                    v.dot(d)
+                } else {
+                    v.normalized().dot(d)
+                }
+            };
+            ring.iter()
+                .copied()
+                .max_by(|a, b| score(*a).total_cmp(&score(*b)))
         };
+        let ends = pointer.map(on_ring);
         let guide = Stroke::new(1.5, MAGENTA);
-        for p in pointer {
-            if let Some(q) = on_ring(p) {
-                painter.line_segment([c, q], guide);
-            }
+        for q in ends.into_iter().flatten() {
+            painter.line_segment([c, q], guide);
         }
+        painter.add(Shape::line(ring, stroke));
         if style == Style::Universal
-            && let Some(q) = on_ring(pointer[1])
+            && let Some(q) = ends[1]
         {
             painter.circle_filled(q, DOT * self.k, COLORS[axis]);
         }
@@ -503,17 +515,28 @@ impl Gizmo {
     }
 }
 
+/// The three projected axes at the original anchor, including the
+/// foreshortening of a tilted layer.
+fn move_guides(painter: &Painter, gizmo: &Gizmo, view: &View, from: Pos2, now: Pos2) {
+    let guide = Stroke::new(1.5, MAGENTA);
+    painter.line_segment([from, now], guide);
+    for axis in gizmo.axes {
+        if let Some(tip) = gizmo.at(view, axis * 0.295) {
+            let d = tip - now;
+            painter.line_segment([from - d, from + d], guide);
+        }
+    }
+}
+
 /// While an arrow or plane drags: that arrow (or plane) at the new place, a
 /// magenta line from a star where the anchor was to the anchor now, the
-/// distance above the star and the new position by the pointer (AE 26.2).
-#[allow(clippy::too_many_arguments)]
+/// distance above the star and the new position by the anchor (AE 26.2).
 pub(super) fn paint_move(
     painter: &Painter,
     gizmo: &Gizmo,
     view: &View,
     part: Part,
     from: Pos2,
-    pointer: Pos2,
     distance: f64,
     position: DVec3,
 ) {
@@ -534,16 +557,11 @@ pub(super) fn paint_move(
     let Some(now) = gizmo.at(view, DVec3::ZERO) else {
         return;
     };
-    let guide = Stroke::new(1.5, MAGENTA);
-    painter.line_segment([from, now], guide);
-    for a in [0.0f32, 60.0, 120.0] {
-        let d = Vec2::angled(a.to_radians() + std::f32::consts::FRAC_PI_2) * 11.0;
-        painter.line_segment([from - d, from + d], guide);
-    }
+    move_guides(painter, gizmo, view, from, now);
     center_mark(painter, now);
     label(
         painter,
-        from + vec2(-14.0, -36.0),
+        from + (now - from) * 0.5 + vec2(5.0, -29.0),
         &format!("{distance:.1}"),
         false,
     );
@@ -551,13 +569,7 @@ pub(super) fn paint_move(
         "X: {:.1}\nY: {:.1}\nZ: {:.1}",
         position.x, position.y, position.z
     );
-    painter.text(
-        pointer + vec2(10.0, 22.0),
-        egui::Align2::LEFT_TOP,
-        text,
-        FontId::proportional(12.0),
-        Color32::WHITE,
-    );
+    label(painter, now + vec2(16.0, 18.0), &text, true);
 }
 
 /// While the knob drags the layer with the view (AE 26.2): a magenta star
@@ -570,13 +582,9 @@ pub(super) fn paint_knob_move(
     from: Pos2,
     position: DVec3,
 ) {
-    let guide = Stroke::new(1.5, MAGENTA);
-    for a in [0.0f32, 60.0, 120.0] {
-        let d = Vec2::angled(a.to_radians() + std::f32::consts::FRAC_PI_2) * 11.0;
-        painter.line_segment([from - d, from + d], guide);
-    }
-    gizmo.knob(painter, view, true);
     if let Some(c) = gizmo.at(view, DVec3::ZERO) {
+        move_guides(painter, gizmo, view, from, c);
+        gizmo.knob(painter, view, true);
         let text = format!(
             "X: {:.1}\nY: {:.1}\nZ: {:.1}",
             position.x, position.y, position.z
@@ -587,7 +595,7 @@ pub(super) fn paint_knob_move(
 
 /// While a square, bar or the knob scales: a magenta line from the centre to
 /// the pointer with the square left where it was, the factor by the pointer
-/// and the new Scale in a dark box below left of the centre (AE 26.2).
+/// and the new Scale in a dark box above left of the centre (AE 26.2).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_scale(
     painter: &Painter,
@@ -618,13 +626,14 @@ pub(super) fn paint_scale(
     let join =
         |f: &dyn Fn(usize) -> String| axes.iter().map(|&i| f(i)).collect::<Vec<_>>().join("  ");
     let factors = join(&|i| format!("{}: {factor:.1}x", NAMES[i]));
-    label(painter, pointer + vec2(12.0, -24.0), &factors, false);
+    label(painter, pointer + vec2(9.0, 5.0), &factors, false);
+    center_mark(painter, c);
     let values = join(&|i| format!("{}: {:.1}%", NAMES[i], scale[i]));
     let w = painter
         .layout_no_wrap(values.clone(), FontId::proportional(12.0), Color32::WHITE)
         .size()
         .x;
-    label(painter, c + vec2(-26.0 - w - 12.0, 3.0), &values, true);
+    label(painter, c + vec2(-23.0 - w - 12.0, -34.0), &values, true);
 }
 
 /// The anchor while dragging: a small light circle with a cross.
@@ -668,6 +677,12 @@ impl Gizmo {
         self.axes[i].dot(self.toward).abs() < EDGE_ON
     }
 
+    /// A tip directly in front of the centre takes a depth drag. A tip
+    /// behind the centre is occluded by the knob.
+    pub fn end_on(&self, i: usize) -> bool {
+        self.shown(i).dot(self.toward) > 1.0 - 1e-8
+    }
+
     /// Whether axis `i` is long enough on screen to grab (not pointing at
     /// the viewer).
     fn grabbable(&self, view: &View, i: usize) -> bool {
@@ -694,6 +709,12 @@ impl Gizmo {
         };
         if style != Style::Rings {
             let c = self.at(view, DVec3::ZERO)?;
+            if matches!(style, Style::Universal | Style::Arrows)
+                && c.distance(pos) <= 6.0 * k
+                && let Some(i) = (0..3).find(|&i| self.end_on(i))
+            {
+                return Some(Part::Arrow(i));
+            }
             consider(
                 if style == Style::Scale {
                     Part::Center
