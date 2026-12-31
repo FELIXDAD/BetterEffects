@@ -8,7 +8,9 @@
 #![allow(clippy::unnecessary_cast)]
 
 mod changes;
+mod channels;
 mod frames;
+mod item_sound;
 mod library;
 mod log;
 mod markers;
@@ -385,6 +387,14 @@ unsafe fn command(
             i: std::ptr::from_ref(i).cast_mut(),
             basic,
         };
+        if a.is("SMART_RENDER 82 ") {
+            item_sound::ask(&a);
+            return 0;
+        }
+        if a.is("SMART_RENDER 81 ") {
+            channels::ask(&a);
+            return 0;
+        }
         if cmd == ae::PF_Cmd_GLOBAL_SETUP as u32 {
             register(&a);
         }
