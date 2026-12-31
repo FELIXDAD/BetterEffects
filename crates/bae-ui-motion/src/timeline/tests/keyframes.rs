@@ -1089,6 +1089,17 @@ fn shift_deselecting_the_last_slider_key_keeps_its_row_and_effect() {
             "attr.set_animated",
             json!({"path":path,"attr":attr,"animated":true,"time":Time::from_seconds(1.)}),
         );
+        let value = if path == &b {
+            vec3(80., 90.)
+        } else {
+            float(50.)
+        };
+        for time in [2., 3.] {
+            h.run(
+                "attr.set_at",
+                json!({"path":path,"attr":attr,"time":Time::from_seconds(time),"value":value}),
+            );
+        }
     }
     for layer in [&a, &b] {
         h.session()
@@ -1100,10 +1111,13 @@ fn shift_deselecting_the_last_slider_key_keeps_its_row_and_effect() {
     for _ in 0..2 {
         h.frame(&mut tl, vec![], Modifiers::NONE);
     }
-    for (i, (path, attr)) in attrs.into_iter().chain([attrs[2]]).enumerate() {
+    // AE 26.2.1: A3, A1, B2, B1, slider 2, slider 2 again.
+    let clicks = [(0, 3.), (0, 1.), (1, 2.), (1, 1.), (2, 2.), (2, 2.)];
+    for (i, (row, time)) in clicks.into_iter().enumerate() {
+        let (path, attr) = attrs[row];
         let pos = bar_key(
             &tl,
-            &KeyRef::new(path.clone(), attr, Time::from_seconds(1.)),
+            &KeyRef::new(path.clone(), attr, Time::from_seconds(time)),
         );
         h.time += 0.6;
         h.click(
@@ -1115,7 +1129,7 @@ fn shift_deselecting_the_last_slider_key_keeps_its_row_and_effect() {
                 Modifiers::SHIFT
             },
         );
-        if i < 2 {
+        if i < 4 {
             continue;
         }
         let result = read_key_script(
@@ -1124,7 +1138,8 @@ fn shift_deselecting_the_last_slider_key_keeps_its_row_and_effect() {
             var c = app.project.activeItem, a = c.layer(2), g = a.property("ADBE Effect Parade").property(1);
             var p = g.property(1), rows = c.selectedProperties, names=[];
             for (var j=0; j<rows.length; j++) names.push(rows[j].matchName);
-            [c.selectedLayers[0].index,g.selected,p.selected,p.selectedKeys.join(),p.keySelected(1),names.join()]
+            [c.selectedLayers[0].index,g.selected,p.selected,p.selectedKeys.join(),p.keySelected(2),
+             a.opacity.selectedKeys.join(), c.layer(1).scale.selectedKeys.join(),names.join()]
         "#,
             true,
         );
@@ -1134,8 +1149,10 @@ fn shift_deselecting_the_last_slider_key_keeps_its_row_and_effect() {
                 2,
                 true,
                 true,
-                if i == 2 { "1" } else { "" },
-                i == 2,
+                if i == 4 { "2" } else { "" },
+                i == 4,
+                "1,3",
+                "1,2",
                 "ADBE Opacity,ADBE Slider Control,ADBE Slider Control-0001,ADBE Scale"
             ])
         );
