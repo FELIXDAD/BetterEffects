@@ -717,12 +717,21 @@ fn an_overlay_leaves_no_rim_of_the_layers_own_colour() {
     }
 }
 
+// These tests can both request the first compilation of plain_few on the same
+// device. Windows' software adapter can return zeros for both draws when they
+// overlap. Keep the two checks independent and run them in turn on WARP.
+fn warp_style_guard(gpu: &bae_gpu::GpuContext) -> Option<parking_lot::MutexGuard<'static, ()>> {
+    static DRAW: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    (cfg!(windows) && gpu.is_software()).then(|| DRAW.lock())
+}
+
 #[test]
 fn outer_glow_at_a_partial_edge_is_concealed_only_once() {
     use bae_model::Value;
     use bae_render::BlendMode;
 
     let Some(gpu) = context() else { return };
+    let _guard = warp_style_guard(&gpu);
     // AE 26.2.1: input alpha (8-bit) and premultiplied alpha (16-bit)
     // at 100% and 50% fill. Sample far enough from any change in coverage
     // to isolate compositing from the shape of the blur kernel.
@@ -820,6 +829,7 @@ fn styled_3d_layer_with_offset_track_matte() {
     };
     use glam::{DAffine2, DMat4, DVec2};
     let Some(gpu) = context() else { return };
+    let _guard = warp_style_guard(&gpu);
     let mut renderer = Renderer::new(gpu);
     renderer
         .effects_mut()
