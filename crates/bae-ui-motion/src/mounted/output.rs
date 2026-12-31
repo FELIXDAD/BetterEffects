@@ -165,6 +165,16 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 
 #[test]
 fn the_queue_cannot_start_until_the_local_original_is_complete() {
+    check_original(false);
+}
+
+#[test]
+fn a_new_render_after_disconnect_still_uses_the_completed_original() {
+    check_original(true);
+}
+
+#[cfg(test)]
+fn check_original(restart: bool) {
     use bae_model::{AssetFile, AuthorId, CommandRegistry, PrimPath, Time};
     use serde_json::json;
     let temp = tempfile::tempdir().unwrap();
@@ -242,7 +252,24 @@ fn the_queue_cannot_start_until_the_local_original_is_complete() {
         if allow {
             std::fs::remove_file(&source).unwrap();
             let asset = stage.prim(&PrimPath::new("/Card").unwrap()).unwrap();
-            let file = result.unwrap().file(&asset).unwrap().unwrap();
+            let mut files = result.unwrap();
+            if restart {
+                files = AssetFiles::new(None);
+                let check = mount.check();
+                let snapshot = PreviewSnapshot::take(&stage);
+                let start = Instant::now();
+                let ranges = [(
+                    PrimPath::new("/Film").unwrap(),
+                    Time::ZERO,
+                    Time::from_seconds(1.),
+                )];
+                check
+                    .prepare(&snapshot, &ranges, &mut files, || {
+                        start.elapsed() > Duration::from_secs(2)
+                    })
+                    .expect("completed copy ignored after disconnect");
+            }
+            let file = files.file(&asset).unwrap().unwrap();
             assert!(file.starts_with(&mount.0.cache));
             assert_eq!(std::fs::read(file).unwrap(), b"picture");
         } else {
