@@ -724,6 +724,7 @@ impl Document {
                 self.save_notes.extend(notes);
                 return Ok(());
             };
+            self.from_template = false;
             if let Some(old) = self.aep.replace(Arc::new(*source)) {
                 std::thread::spawn(move || drop(old));
             }
@@ -1151,6 +1152,7 @@ impl Document {
         self.assets = written.assets;
         self.note_footage(false, Some(written.place));
         // The whole After Effects project: milliseconds.
+        self.from_template = false;
         if let Some(aep) = self.aep.take() {
             std::thread::spawn(move || drop(aep));
         }

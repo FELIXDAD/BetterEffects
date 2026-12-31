@@ -4,6 +4,37 @@ use super::*;
 use bae_motion::query;
 
 #[test]
+fn an_ae_template_starts_an_untitled_project_without_overwriting_the_source() {
+    let mut h = gui();
+    let folder = tempfile::tempdir().unwrap();
+    let template = folder.path().join("Template.aep");
+    let copy = folder.path().join("New.aep");
+    new_comp(&mut h);
+    h.state_mut().dialogs.save.push_back(Some(template.clone()));
+    h.state_mut().dispatch(Invocation::new(ids::SAVE_AS));
+    let original = std::fs::read(&template).unwrap();
+    let mut prefs = (*h.state().prefs.current()).clone();
+    prefs.set("project.new_project_loads_template", true);
+    prefs.set("project.project_template", template.to_str().unwrap());
+    h.state().prefs.set(prefs).unwrap();
+
+    h.state_mut().dispatch(Invocation::new(ids::CLOSE_PROJECT));
+    h.state_mut().dispatch(Invocation::new(ids::NEW_PROJECT));
+    assert_eq!(query::comps(h.state().stage()).len(), 1);
+    assert!(h.state().doc.location().is_none());
+    assert!(h.state().doc.save_destination().is_none());
+    assert!(h.state().doc.origin().is_none());
+    new_comp(&mut h);
+    h.state_mut().dialogs.save.push_back(Some(copy.clone()));
+    h.state_mut().dispatch(Invocation::new(ids::SAVE));
+    assert_eq!(h.state().doc.location(), Some(copy.as_path()));
+    assert_eq!(std::fs::read(&template).unwrap(), original);
+    let mut reopened = crate::document::Document::new(None);
+    reopened.open(&copy).unwrap();
+    assert_eq!(query::comps(reopened.stage()).len(), 2);
+}
+
+#[test]
 fn new_projects_use_an_untitled_copy_of_the_template() {
     let mut h = gui();
     let folder = tempfile::tempdir().unwrap();
