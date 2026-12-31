@@ -918,6 +918,56 @@ fn track_mattes_of_projects_before_2023_are_the_layer_above() {
     );
 }
 
+#[test]
+fn legacy_project_time_settings_survive_a_rewrite() {
+    let bytes = aep::encode(&example(), &CONTROLS).unwrap();
+    let settings = [
+        ("time_display", Value::Enum("frames".into())),
+        ("ae:timeDisplayBase", Value::Int(25)),
+        (
+            "ae:footageTimecodeDisplayStartType",
+            Value::Enum("start_0".into()),
+        ),
+        ("ae:framesUseFeetFrames", Value::Bool(true)),
+        ("ae:feetFramesFilmType", Value::Enum("mm16".into())),
+        ("ae:framesCountType", Value::Enum("start_1".into())),
+        ("ae:transparencyGridThumbnails", Value::Bool(true)),
+    ];
+    for keep_modern in [false, true] {
+        // The newer header's defaults must win even when the old header differs.
+        let changed = rewrite(&bytes, &move |ty, body| {
+            if ty == b"nnhd" && !keep_modern {
+                return None;
+            }
+            let mut data = body.to_vec();
+            if ty == b"nhed" {
+                for (i, v) in [
+                    (8, 1),
+                    (9, 0),
+                    (11, 1),
+                    (12, 25),
+                    (13, 40),
+                    (14, 1),
+                    (16, 1),
+                ] {
+                    data[i] = v;
+                }
+            }
+            Some(data)
+        });
+        let doc = aep::read_aep(&changed, "legacy.aep").unwrap();
+        let saved = aep::encode(&doc, &CONTROLS).unwrap();
+        let back = aep::read_aep(&saved, "saved.aep").unwrap();
+        for project in [&doc, &back] {
+            let attrs = &project.root("project").unwrap().spec.attrs;
+            for (name, value) in &settings {
+                let got = attrs.get(*name).and_then(|a| a.value.as_ref());
+                assert_eq!(got, (!keep_modern).then_some(value), "{name}");
+            }
+        }
+    }
+}
+
 /// The expression engine is saved and read as AE names it; a project
 /// before AE 16.0 (no engine saved) runs on Legacy ExtendScript.
 #[test]
