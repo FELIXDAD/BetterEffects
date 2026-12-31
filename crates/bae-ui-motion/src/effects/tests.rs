@@ -1699,6 +1699,7 @@ fn panel_menus_match_chinese_and_selection() {
             false,
             false,
         ),
+        ("添加预设文件夹…", true, false),
         ("刷新列表", true, false),
         ("管理效果...", true, false),
         // BAE's own.

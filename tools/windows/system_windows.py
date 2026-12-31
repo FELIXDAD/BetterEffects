@@ -119,8 +119,11 @@ def really(bae, d, results, project, out, choose):
     os.makedirs(folder, exist_ok=True)
     before = time.time()
     bae.front()
+    print("Before save, menu count", len(d.menus()), "mtime", os.path.getmtime(project), "now", before, flush=True)
+    bae.shot("before saving the project")
     press("Ctrl+S")
     results.add(written(project, before - 2), "save: the project that was opened is written again, without a question")
+    print("After save", os.path.getmtime(project), "files", os.listdir(out), flush=True)
     bae.shot("saved")
     d.script('app.project.activeItem.layer(1).name = "Changed"; "";')
     answered(lambda: press("Ctrl+Shift+S"), second, "save as")
@@ -194,7 +197,7 @@ def main():
         return opens
 
     def color():
-        d.menu("Layer", "Layer Settings")
+        d.menu("Layer", "Solid Settings")
         click("^Solid Color$")
 
     def closes():
