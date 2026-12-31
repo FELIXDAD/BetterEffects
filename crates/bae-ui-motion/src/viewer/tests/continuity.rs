@@ -219,3 +219,91 @@ fn a_heavy_comp_does_not_hold_the_interface_up_in_another_3d_view() {
     }
     assert!(frames > 8);
 }
+
+#[test]
+fn the_ruler_uses_the_playback_worker_without_replacing_the_ui_evaluation() {
+    let Some(gpu) = shared_context() else { return };
+    let mut h = H::new();
+    let registry = Arc::new(ViewportTextureRegistry::new());
+    h.resources.insert(gpu);
+    h.resources.insert(registry.clone());
+    h.resources
+        .insert(Arc::new(bae_prefs::PrefsStore::default()));
+    h.viewer = CompositionViewer::new(None);
+    let solid = h.layer("solid");
+    h.run(
+        "attr.set_expression",
+        json!({"path":solid,"attr":"transform:rotation","source":"time*60"}),
+    );
+    h.select(&[&solid]);
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    let start = Time::ZERO;
+    h.session().lock().set_time(&info, start);
+    let deadline = crate::tests::hang_deadline();
+    while !shows_picture(&h, &registry) {
+        register(&registry);
+        h.frame(Vec::new(), Modifiers::NONE);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let before = h
+        .viewer
+        .eval
+        .get(&h.stage)
+        .evaluate_comp_shared(&h.stage, &h.comp, start)
+        .unwrap();
+    let at = info.frame_rate.frame_to_time(8);
+    h.session().lock().set_time(&info, at);
+    h.session().lock().dragging_time = true;
+    let down = |pressed| Event::PointerButton {
+        pos: egui::pos2(-10., -10.),
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.frame(vec![down(true)], Modifiers::NONE);
+    for target in [at, start, at] {
+        h.session().lock().set_time(&info, target);
+        loop {
+            register(&registry);
+            h.frame(Vec::new(), Modifiers::NONE);
+            assert!(shows_picture(&h, &registry));
+            let (comp, image, _) = h.viewer.last_picture.as_ref().unwrap();
+            let controls = h.viewer.last_comp.as_ref().unwrap();
+            assert_eq!(comp, &controls.path);
+            assert!(controls.layer(&solid).is_some());
+            if controls.time == target {
+                let player = &h.viewer.gpu.as_ref().unwrap().playback;
+                assert_eq!(player.shown_time(), Some(target));
+                assert_eq!(player.shown_viewport(), Some(image.viewport));
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "handles did not follow the picture"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    let old = h
+        .viewer
+        .eval
+        .get(&h.stage)
+        .evaluate_comp_shared(&h.stage, &h.comp, start)
+        .unwrap();
+    assert!(
+        Arc::ptr_eq(&old, &before),
+        "ruler drag evaluated on the UI thread"
+    );
+    h.frame(vec![down(false)], Modifiers::NONE);
+    let after = h
+        .viewer
+        .eval
+        .get(&h.stage)
+        .evaluate_comp_shared(&h.stage, &h.comp, start)
+        .unwrap();
+    assert!(
+        !Arc::ptr_eq(&old, &after),
+        "release must update the overlays"
+    );
+}

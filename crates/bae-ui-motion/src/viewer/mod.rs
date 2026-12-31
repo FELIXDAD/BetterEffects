@@ -397,7 +397,6 @@ pub struct CompositionViewer {
     eval: EvalCache,
     /// Whether expressions follow what is dragged here.
     followers: follow::Followers,
-    #[cfg(test)]
     pub(crate) last_comp: Option<std::sync::Arc<EvaluatedComp>>,
     outlines: outlines::Outlines,
     /// CC Particle World producer paths (expressions evaluated once per time).
@@ -1399,16 +1398,18 @@ impl Panel for CompositionViewer {
         crate::import::drop_on_panel(ui, cx);
         // The shell ticks the clock; this keeps the audio mix current.
         session.lock().update_preview(cx, &info);
-        let time = {
+        let (time, scrubbing) = {
             let mut s = session.lock();
             if !ui.input(|i| i.pointer.primary_down()) {
                 s.held_viewer_time = None;
                 s.dragging_time = false;
             }
-            s.held_viewer_time
+            let time = s
+                .held_viewer_time
                 .as_ref()
                 .filter(|(p, _)| p == &info.path)
-                .map_or_else(|| s.time(&info.path), |(_, t)| *t)
+                .map_or_else(|| s.time(&info.path), |(_, t)| *t);
+            (time, s.dragging_time)
         };
         let render_preview = self.queue_picture(cx, &session, &info.path, time);
         if render_preview.is_none()
@@ -2027,7 +2028,32 @@ impl Panel for CompositionViewer {
         if self.gpu.is_none() && playback.as_ref().is_some_and(|pb| pb.caching.is_some()) {
             session.lock().finish_cache(&info, false);
         }
-        if playback.is_some() && self.gpu.is_some() && !editing {
+        // The playback worker has already been asked for this time. While the
+        // ruler owns the pointer, don't evaluate the same expressions again
+        // just to draw tool handles. Special views still need their own render.
+        let ruler = scrubbing
+            && render_preview.is_none()
+            && matches!(panes.as_slice(), [view3d::View3d::Active])
+            && self.display.render() == bae_render::Display::default()
+            && self.display.roi().is_none()
+            && self.snapshot_shown.is_none()
+            && !bae_ui::keylocks::caps_lock(cx.resources)
+            && !session.lock().holds_picture();
+        let mut ruler_comp = None;
+        if ruler
+            && !editing
+            && playback.is_none()
+            && let Some(g) = self.gpu.as_mut()
+        {
+            if let Some((picture, evaluated)) = g.playback.ruler_picture() {
+                completed = Some(picture);
+                ruler_comp = Some(evaluated);
+            } else {
+                completed = None;
+                ruler_comp = self.last_comp.clone().filter(|c| c.path == info.path);
+            }
+        }
+        if (playback.is_some() || ruler && ruler_comp.is_none()) && self.gpu.is_some() && !editing {
             // (What was drawn here before is older from now on.)
             if completed.is_some()
                 && let Some(g) = self.gpu.as_mut()
@@ -2066,6 +2092,13 @@ impl Panel for CompositionViewer {
                 cursor::show(ui, cursor::for_tool(tool, hover));
             }
             Self::paint_guides(cx, &painter, &clip, comp_rect, &view, opts);
+            self.banner.ui(ui, cx, &session, area);
+            crate::tracker::camera::banner(ui, cx, area);
+            crate::presence::follow_bar(ui, cx, area);
+            bar::bottom_bar(ui, cx, bar, self, &info, time, mag, &session, None);
+            if playback.is_none() {
+                return;
+            }
             let (fps, dropped) = {
                 let s = session.lock();
                 (s.playback_stats.fps, s.playback_stats.dropped)
@@ -2103,10 +2136,6 @@ impl Panel for CompositionViewer {
                 theme::body(),
                 color::TEXT_STRONG,
             );
-            self.banner.ui(ui, cx, &session, area);
-            crate::tracker::camera::banner(ui, cx, area);
-            crate::presence::follow_bar(ui, cx, area);
-            bar::bottom_bar(ui, cx, bar, self, &info, time, mag, &session, None);
             return;
         }
 
@@ -2172,7 +2201,9 @@ impl Panel for CompositionViewer {
         // The evaluation of the last frame when nothing changed since, and
         // after an edit only the layers it touched evaluated again; shared
         // with the live renderer, copied only when drags change it here.
-        let mut comp = match eval.evaluate_comp_shared(cx.stage, &info.path, time) {
+        let mut comp = match ruler_comp
+            .map_or_else(|| eval.evaluate_comp_shared(cx.stage, &info.path, time), Ok)
+        {
             Ok(c) => c,
             Err(e) => {
                 ui.painter().text(
@@ -2222,10 +2253,8 @@ impl Panel for CompositionViewer {
                 follow = self.followers.follow();
             }
         }
-        #[cfg(test)]
-        {
-            self.last_comp = Some(comp.clone());
-        }
+        // Keep the last controls while a cached picture is being evaluated.
+        self.last_comp = Some(comp.clone());
         // The 3D view: 3D layers are seen through its camera.
         let size = DVec2::new(f64::from(info.width), f64::from(info.height));
         if camera_tool.is_camera() || self.camera_drag.is_some() || dolly_notches != 0.0 {
@@ -2961,8 +2990,9 @@ impl Panel for CompositionViewer {
             &painter,
         );
         // Effect point controls: a press on a crosshair is theirs.
+        // The pointer can lead the displayed picture during a ruler drag.
         let tracks = self.camera_tracks.frame(
-            ui, &resp, cx, &session, &comp, &view, time, &painter, effective,
+            ui, &resp, cx, &session, &comp, &view, comp.time, &painter, effective,
         );
         let shown = effect_points::Shown::selected(&session);
         let points = effect_points::frame(
@@ -2977,7 +3007,7 @@ impl Panel for CompositionViewer {
             effective,
             &painter,
             &self.prefs,
-            time,
+            comp.time,
         );
         // What AE plug-ins draw over the picture.
         let handles = plugin_handles::frame(
@@ -2992,7 +3022,7 @@ impl Panel for CompositionViewer {
             &view,
             effective,
             &painter,
-            time,
+            comp.time,
             points.owns || points.cursor.is_some(),
         );
         let gradients = gradient_points::frame(
@@ -3006,7 +3036,7 @@ impl Panel for CompositionViewer {
             effective,
             &painter,
             &self.prefs,
-            time,
+            comp.time,
         );
         let points = effect_points::PointsFrame {
             owns: points.owns || handles.owns || gradients.owns,
@@ -3024,7 +3054,7 @@ impl Panel for CompositionViewer {
             &view,
             effective,
             &painter,
-            time,
+            comp.time,
             &selected_layers,
         );
         // Motion paths (C): drawn for the selected layers; a press on a keyframe
