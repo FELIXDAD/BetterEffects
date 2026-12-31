@@ -1,0 +1,32 @@
+name: Verify WGSL draw bands
+on: { push: { branches: ['tmp/effects-3594-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  BAE_GPU_BACKEND: vulkan
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 4, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libvulkan1
+      - name: Check continuous 4K rendering against separate frames
+        run: |
+          set -eo pipefail
+          mkdir output
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          cargo test --locked -p bae-plugin --features bae-gpu/vulkan --lib drawn_bands_ -- --include-ignored --test-threads=1 --nocapture 2>&1 | tee output/frames.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bands
+          path: output/
+          retention-days: 1
