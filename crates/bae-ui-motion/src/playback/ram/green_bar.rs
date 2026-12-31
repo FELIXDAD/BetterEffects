@@ -45,6 +45,8 @@ fn parked(capacity: u64, frames: impl IntoIterator<Item = i64>) -> Option<Playba
         &egui::Context::default(),
     );
     let mut state = p.shared.state.lock().unwrap();
+    // Seeding the parked view also finishes its initial edit check.
+    state.cache.edited = None;
     let scene = state.cache.scene.clone().unwrap();
     let frame = pixels();
     for i in frames {
