@@ -278,9 +278,7 @@ fn check_movie_sound(set: &MediaEncoders, settings: &EncodeSettings, header: &[u
     fs::remove_file(s.path).unwrap();
 }
 
-#[test]
-#[ignore = "uses the isolated B3ow audio comparison kit"]
-fn b3ow_accepts_the_layout_selected_by_either_output_callback() {
+fn measured_writer() -> (PathBuf, MediaEncoders, EncodeSettings) {
     let get = |key| PathBuf::from(std::env::var_os(key).unwrap());
     let folder = get("BAE_EXAMINER");
     let exe = get("BAE_AEX_RUNNER");
@@ -296,6 +294,74 @@ fn b3ow_accepts_the_layout_selected_by_either_output_callback() {
     else {
         panic!()
     };
+    let mut s = EncodeSettings::new(
+        folder.join("cells.b3o"),
+        VideoCodec::Installed,
+        64,
+        34,
+        FrameRate::FPS_24,
+    );
+    s.writer = Some(Box::new(WriterSettings {
+        id: key.writer().id().into(),
+        options: Vec::new(),
+    }));
+    (folder, set, s)
+}
+
+#[test]
+#[ignore = "uses the isolated B3ow comparison kit"]
+fn b3ow_measured_rgb_and_alpha_keep_the_same_coverage() {
+    let (folder, set, mut s) = measured_writer();
+    let marker = folder.join("audio-test-mode");
+    fs::File::create_new(&marker).unwrap();
+    fs::write(&marker, "normal").unwrap();
+    let record = folder.join("answers.tsv");
+    for (mode, depth, red, kind) in [
+        (AlphaMode::Opaque, 24, 128, 1),
+        (AlphaMode::Straight, 32, 255, 0),
+        (AlphaMode::Premultiplied, 32, 128, 1),
+    ] {
+        let offset = fs::read(&record).unwrap_or_default().len();
+        s.alpha = mode;
+        s.frames = Some(27);
+        let mut writer = set.create(&s).unwrap();
+        let transfer = if kind == 1 {
+            AlphaMode::Premultiplied
+        } else {
+            AlphaMode::Straight
+        };
+        assert_eq!(writer.input_format(), Some((PixelFormat::Rgba8, transfer)));
+        let pixels = [red, 0, 0, 128].repeat(64 * 34);
+        let mut expected = b"BAE3cell\0\0\0\0\0\0\0\0".to_vec();
+        for index in 0i32..27 {
+            assert!(
+                writer
+                    .push_mapped_rows(PixelFormat::Rgba8, transfer, [64, 34], 256, &pixels)
+                    .unwrap()
+            );
+            for n in [index, 64, 34] {
+                expected.extend(n.to_le_bytes());
+            }
+            expected.extend([128, red, 0, 0].repeat(64 * 34));
+        }
+        writer.finish().unwrap();
+        let bytes = fs::read(&s.path).unwrap();
+        assert_eq!(bytes.len(), 235348);
+        assert!(bytes == expected, "unexpected {mode:?} output");
+        let log = fs::read_to_string(&record).unwrap();
+        assert!(log[offset..].contains(&format!(
+            "depth={depth} alpha=AEIO_AlphaLabel {{ version: 0, flags: {kind}, red: 0, green: 0, blue: 0, alpha: {kind} }} errors=0,0"
+        )));
+        eprintln!("B3ow depth={depth} {mode:?} 27 frames 58752 pixels ARGB=128,{red},0,0");
+        fs::remove_file(&s.path).unwrap();
+    }
+    fs::remove_file(marker).unwrap();
+}
+
+#[test]
+#[ignore = "uses the isolated B3ow audio comparison kit"]
+fn b3ow_accepts_the_layout_selected_by_either_output_callback() {
+    let (folder, set, mut s) = measured_writer();
     let marker = folder.join("audio-test-mode");
     fs::File::create_new(&marker).unwrap();
     for (mode, rate, channels, codec) in [
@@ -306,17 +372,6 @@ fn b3ow_accepts_the_layout_selected_by_either_output_callback() {
         ("invalid", 48000, 2, ""),
     ] {
         fs::write(&marker, mode).unwrap();
-        let mut s = EncodeSettings::new(
-            folder.join("cells.b3o"),
-            VideoCodec::Installed,
-            64,
-            34,
-            FrameRate::FPS_24,
-        );
-        s.writer = Some(Box::new(WriterSettings {
-            id: key.writer().id().into(),
-            options: Vec::new(),
-        }));
         s.audio = Some(bae_media::export::AudioEncodeSettings {
             sample_rate: 48000,
             channels: 2,
@@ -370,7 +425,7 @@ fn b3ow_accepts_the_layout_selected_by_either_output_callback() {
             assert!(trace.contains(data));
             eprintln!("B3ow {mode} {codec} {channels}ch {rate}+{tail} before video");
         }
-        fs::remove_file(s.path).unwrap();
+        fs::remove_file(&s.path).unwrap();
     }
     fs::remove_file(marker).unwrap();
 }
