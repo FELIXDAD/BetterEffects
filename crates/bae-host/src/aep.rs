@@ -12,7 +12,32 @@ use bae_package::{AssetLocator, OpenedProject};
 use crate::files::{UNREAD_QUESTION, WITHOUT_QUESTION, same_path};
 use crate::view::ViewState;
 
+// The interchange flattens assets and drops their proxy children. Keep only
+// the associations already reported for this open document.
+type Proxies = std::collections::BTreeSet<(bae_model::PrimPath, String)>;
+
+fn proxies(stage: &Stage) -> Proxies {
+    let assets = stage.prims_of(&bae_model::PrimType::ASSET);
+    assets
+        .iter()
+        .filter_map(|path| {
+            if path.name() != bae_model::asset::PROXY_PRIM {
+                return None;
+            }
+            let item = path.parent()?;
+            let owner = stage.prim(&item)?;
+            if !owner.is_a(&bae_model::PrimType::ASSET) && !owner.is_a(&bae_model::PrimType::COMP) {
+                return None;
+            }
+            let proxy = stage.prim(path)?;
+            let file = proxy.value("file:original")?.as_str()?;
+            Some((item, file.to_owned()))
+        })
+        .collect()
+}
+
 pub struct AepSource {
+    proxies: Proxies,
     path: PathBuf,
     bytes: Vec<u8>,
     model: Interchange,
@@ -137,6 +162,7 @@ pub fn load_ae(path: &Path, effects: EffectLookup<'_>) -> anyhow::Result<(Opened
         view.save_in(&mut project.manifest);
     }
     let source = AepSource {
+        proxies: proxies(&project.stage),
         path: path.to_owned(),
         older: aep::older(&bytes),
         saved_25: None,
@@ -484,6 +510,7 @@ fn commit_aep(
         .or_else(|| source.and_then(|s| s.path().file_name().map(Path::new)));
     let notes = saved_notes(notes, made.anew, old);
     let saved = AepSource {
+        proxies: made.proxies,
         path: path.to_owned(),
         bytes: made.bytes,
         model: made.model,
@@ -509,6 +536,7 @@ fn saved_notes(mut notes: Vec<String>, anew: bool, old: Option<&Path>) -> Vec<St
 
 /// A project as an AE file, not written yet.
 struct Made {
+    proxies: Proxies,
     queue: aep::QueueChange,
     bytes: Vec<u8>,
     model: Interchange,
@@ -788,6 +816,13 @@ fn made(
                 .replace("{files}", &names.join(", ")),
         );
     }
+    let proxies = proxies(stage);
+    if !proxies.is_empty() && source.is_none_or(|s| !proxies.is_subset(&s.proxies)) {
+        notes.push(
+            tr("The AE file does not include proxies. Save a .bae project too to keep them.")
+                .to_owned(),
+        );
+    }
     let failed = effects.unanswered.lock().unwrap();
     if !failed.is_empty() {
         let names = failed.iter().cloned().collect::<Vec<_>>().join(", ");
@@ -816,6 +851,7 @@ fn made(
         }
     }
     Ok(Made {
+        proxies,
         queue,
         written: written.unwrap_or_else(|| model.clone()),
         bytes,
@@ -1940,6 +1976,7 @@ mod tests {
             bae_interop_ae::open_document_into(&input, &file, &mut project.stage, &|_| None)
                 .unwrap();
             let source = AepSource {
+                proxies: proxies(&project.stage),
                 older: None,
                 saved_25: None,
                 found: Default::default(),

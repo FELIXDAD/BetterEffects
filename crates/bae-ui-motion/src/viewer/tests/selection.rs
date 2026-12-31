@@ -1040,3 +1040,24 @@ fn shift_makes_the_hand_tool_pan_faster() {
         "{plain:?} {fast:?}"
     );
 }
+
+#[test]
+fn scale_corner_uses_the_same_default_and_explicit_chain() {
+    for explicit in [false, true] {
+        let mut h = H::new();
+        let a = h.solid([200., 100.], [320., 180.]);
+        h.select(&[&a]);
+        h.tools().lock().set(Tool::Selection);
+        if explicit {
+            h.run(
+                "attr.constrain",
+                json!({"paths":[a],"attr":"transform:scale","on":true}),
+            );
+        }
+        let r = h.drag((420., 230.), (520., 240.), Modifiers::SHIFT);
+        h.apply(&r);
+        assert!(close3(h.v3(&a, "transform:scale"), [200., 200., 100.]));
+        h.stage.undo(&h.author).unwrap();
+        assert!(close3(h.v3(&a, "transform:scale"), [100.; 3]));
+    }
+}

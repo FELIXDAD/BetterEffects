@@ -1030,3 +1030,206 @@ fn gaps_visible_label_groups_ignore_closed_rows() {
         assert_eq!(keys.contains(&other), count > 1);
     }
 }
+
+/// Ask the same command a panel calls, using this timeline as its live view.
+fn read_key_rows(h: &mut H) -> Json {
+    use std::sync::Arc;
+    let mut builder = bae_app::AppBuilder::new();
+    builder.insert_resource::<Arc<dyn bae_script::ScriptView>>(Arc::new(h.session()));
+    builder.add_module(bae_script::ScriptModule);
+    let mut app = builder.build();
+    let mut commands = CommandRegistry::with_builtins();
+    commands
+        .register_dyn(
+            app.registry::<dyn bae_model::DynCommand>()
+                .get(bae_script::RUN_SCRIPT)
+                .unwrap(),
+        )
+        .unwrap();
+    let source = r#"
+        var c = app.project.activeItem, l = c.layer(1), t = l.property("ADBE Transform Group");
+        var p = t.property("ADBE Rotate Z");
+        [c.selectedLayers.length, c.selectedProperties.length, l.selectedProperties.length,
+         l.selected, p.selected, p.selectedKeys.join(","), t.property("ADBE Position").selectedKeys.join(",")]
+    "#;
+    let report = commands
+        .execute(
+            &mut h.stage,
+            &h.author,
+            bae_script::RUN_SCRIPT,
+            json!({"source":source}),
+        )
+        .unwrap()
+        .output;
+    assert!(report["error"].is_null(), "{report}");
+    report["result"].clone()
+}
+
+#[test]
+fn mouse_keys_contribute_rows_until_the_last_key_is_released() {
+    let mut h = H::new();
+    h.keys(ROT, &[(1.0, float(10.0)), (3.0, float(20.0))]);
+    h.keys(POS, &[(1.0, vec3(10.0, 20.0)), (3.0, vec3(20.0, 30.0))]);
+    let first = h.key(ROT, 1.0);
+    h.run(
+        "key.edit",
+        json!({"edits":[{"key":first,"label":2},{"key":h.key(POS,3.0),"label":2}]}),
+    );
+    let mut tl = TimelinePanel::default();
+    h.session()
+        .lock()
+        .reveal
+        .insert(h.layer.clone(), crate::session::Reveal::Animated);
+    for _ in 0..2 {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+    let a = bar_key(&tl, &first);
+    let b = bar_key(&tl, &h.key(ROT, 3.0));
+    let c = bar_key(&tl, &h.key(POS, 1.0));
+    let click = |h: &mut H, tl: &mut TimelinePanel, at, mods| {
+        h.time += 0.6;
+        h.click(tl, at, mods);
+        read_key_rows(h)
+    };
+    assert_eq!(
+        click(&mut h, &mut tl, a, Modifiers::NONE),
+        json!([1, 1, 1, true, true, "1", ""])
+    );
+    assert_eq!(
+        click(&mut h, &mut tl, b, Modifiers::SHIFT),
+        json!([1, 1, 1, true, true, "1,2", ""])
+    );
+    assert_eq!(
+        click(&mut h, &mut tl, c, Modifiers::SHIFT),
+        json!([1, 2, 2, true, true, "1,2", "1"])
+    );
+    assert_eq!(
+        click(&mut h, &mut tl, a, Modifiers::SHIFT),
+        json!([1, 2, 2, true, true, "2", "1"])
+    );
+    assert_eq!(
+        click(&mut h, &mut tl, b, Modifiers::SHIFT),
+        json!([1, 1, 1, true, false, "", "1"])
+    );
+    assert_eq!(
+        click(&mut h, &mut tl, c, Modifiers::SHIFT),
+        json!([0, 0, 0, false, false, "", ""])
+    );
+
+    click(&mut h, &mut tl, a, Modifiers::NONE);
+    h.action(
+        &mut tl,
+        Invocation::with_params(
+            crate::actions::ids::SELECT_KEY_LABEL_GROUP,
+            json!({"scope":"all_layers"}),
+        ),
+    );
+    assert_eq!(
+        read_key_rows(&mut h),
+        json!([1, 2, 2, true, true, "1", "2"])
+    );
+
+    // A box in the outline explicitly selects the bottom property row and its layer.
+    let low = if a.y > c.y { a } else { c };
+    let other = if a.y > c.y {
+        b
+    } else {
+        bar_key(&tl, &h.key(POS, 3.0))
+    };
+    h.drag(
+        &mut tl,
+        pos2(60.0, low.y + 80.0),
+        pos2(low.x, low.y),
+        Modifiers::NONE,
+    );
+    click(&mut h, &mut tl, low, Modifiers::SHIFT);
+    let kept = click(&mut h, &mut tl, other, Modifiers::SHIFT);
+    assert_eq!(kept, json!([1, 1, 1, true, a.y > c.y, "", ""]));
+}
+
+#[test]
+fn graph_key_exposes_its_property_and_keeps_the_clicked_layer() {
+    let mut h = H::new();
+    h.keys(ROT, &[(1.0, float(0.0)), (3.0, float(90.0))]);
+    let mut tl = TimelinePanel::default();
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let bar = bar_rect(&tl, &h.layer).center();
+    h.click(&mut tl, bar, Modifiers::NONE);
+    let switch = pos2(tl.last_axis.unwrap().left - 16.0, 17.0);
+    h.click(&mut tl, switch, Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let p = key_pos(&mut tl, &h.key(ROT, 1.0), 0);
+    h.click(&mut tl, p, Modifiers::NONE);
+    assert_eq!(read_key_rows(&mut h), json!([1, 1, 1, true, true, "1", ""]));
+    h.time += 0.6;
+    h.click(&mut tl, p, Modifiers::SHIFT);
+    assert_eq!(read_key_rows(&mut h), json!([1, 0, 0, true, false, "", ""]));
+}
+
+/// A key over another panel is a preset source. Moving it within the graph
+/// is covered by first_drag_frame_moves_the_mark_and_previews_interleaved_properties.
+#[test]
+fn preset_drag_of_keys_leaves_the_original_times_alone() {
+    use crate::presets::save;
+    let mut h = H::new();
+    h.keys(
+        ROT,
+        &[(1.0, float(10.0)), (2.0, float(12.0)), (3.0, float(20.0))],
+    );
+    let mut tl = h.bars();
+    let first = bar_key(&tl, &h.key(ROT, 1.0));
+    let last = bar_key(&tl, &h.key(ROT, 3.0));
+    h.click(&mut tl, first, Modifiers::NONE);
+    h.click(&mut tl, last, Modifiers::SHIFT);
+    let outside = pos2(first.x + 120.0, -20.0);
+    h.frame(&mut tl, vec![Event::PointerMoved(first)], Modifiers::NONE);
+    h.frame(
+        &mut tl,
+        vec![button(first, true, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    h.frame(&mut tl, vec![Event::PointerMoved(outside)], Modifiers::NONE);
+    let parts = save::dragged(&h.ctx).expect("keyframes can leave the timeline");
+    let source = save::dropped(&h.stage, &h.session(), &parts).unwrap();
+    let bae_motion::preset_save::What::Property { keys, .. } = &source.selected[0].what else {
+        panic!()
+    };
+    assert_eq!(keys, &[Time(SEC), Time(3 * SEC)]);
+    let r = h.frame(
+        &mut tl,
+        vec![button(outside, false, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    assert!(r.invocations.is_empty());
+    assert_eq!(h.times(ROT), [SEC, 2 * SEC, 3 * SEC]);
+}
+
+#[test]
+fn preset_drag_from_the_transform_heading_has_a_named_group() {
+    let mut h = H::new();
+    let mut tl = TimelinePanel::default();
+    tl.expanded.insert(h.layer.to_string());
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let (_, _, pos) = tl
+        .last_groups
+        .iter()
+        .find(|(id, ..)| id.ends_with("#transform"))
+        .unwrap()
+        .clone();
+    h.frame(&mut tl, vec![Event::PointerMoved(pos)], Modifiers::NONE);
+    h.frame(
+        &mut tl,
+        vec![button(pos, true, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    h.frame(
+        &mut tl,
+        vec![Event::PointerMoved(pos + vec2(60.0, 10.0))],
+        Modifiers::NONE,
+    );
+    let parts = crate::presets::save::dragged(&h.ctx).expect("group drag");
+    let what = crate::presets::save::dropped(&h.stage, &h.session(), &parts).unwrap();
+    assert_eq!(what.selected[0].name, "Transform");
+    let write = bae_motion::preset_save::to_write(&h.stage, &what.layer, &what.selected).unwrap();
+    assert_eq!(write.parts[0].path[0].0, "ADBE Transform Group");
+}

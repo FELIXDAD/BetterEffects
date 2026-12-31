@@ -128,3 +128,62 @@ fn gaps_alt_delete_targets_mask_points_then_whole_masks_only() {
     h.select(&[&layer]);
     assert!(h.action_with(clear, json!({})).invocations.is_empty());
 }
+
+#[test]
+fn feather_tension_drag_preserves_radius_and_opens_point_menu() {
+    let mut h = H::new();
+    let solid = h.layer("solid");
+    h.run(
+        "mask.create",
+        json!({"layer":solid,"kind":"rect","position":[200.,150.],"size":[200.,100.]}),
+    );
+    let mask = h.children(&solid.child("masks").unwrap())[0].clone();
+    h.select(&[&solid]);
+    h.tools().lock().set(Tool::MaskFeather);
+    let r = h.click_drag((200., 100.), (0., -20.), Modifiers::NONE);
+    h.apply(&r);
+    let initial = h.bezier(&mask);
+    let r = h.click_drag((200., 80.), (-30., 20.), Modifiers::ALT);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    let point = h.bezier(&mask).feather[0];
+    assert!((point.tension - 0.36447).abs() < 0.01, "{point:?}");
+    assert_eq!(point.radius, initial.feather[0].radius);
+    assert_eq!(point.t, initial.feather[0].t);
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(initial, h.bezier(&mask));
+    h.right_click(200., 80.);
+    assert!(h.labeled("Edit Radius...").is_some());
+    h.choose("Edit Tension...");
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(h.labeled("Feather Tension").is_some());
+}
+
+#[test]
+fn feather_hold_and_angle_target_only_the_right_clicked_point() {
+    let mut h = H::new();
+    let solid = h.layer("solid");
+    h.run(
+        "mask.create",
+        json!({"layer":solid,"kind":"rect","position":[200.,150.],"size":[200.,100.]}),
+    );
+    let mask = h.children(&solid.child("masks").unwrap())[0].clone();
+    h.select(&[&solid]);
+    h.tools().lock().set(Tool::MaskFeather);
+    let r = h.click_drag((200., 100.), (0., -20.), Modifiers::NONE);
+    h.apply(&r);
+    h.right_click(200., 80.);
+    assert!(h.labeled("Edit Corner Angle...").is_some());
+    let r = h.choose("Hold");
+    h.apply(&r);
+    assert!(h.bezier(&mask).feather[0].hold);
+    h.stage.undo(&h.author).unwrap();
+    assert!(!h.bezier(&mask).feather[0].hold);
+    let r = h.click_drag((300., 100.), (-25., 25.), Modifiers::NONE);
+    h.apply(&r);
+    let p = h.bezier(&mask).feather[1];
+    assert!(p.inner && (p.corner_angle - 0.5).abs() < 0.01, "{p:?}");
+    assert!((p.radius - 25. * 2_f64.sqrt()).abs() < 0.5);
+    h.right_click(275., 125.);
+    assert!(h.labeled("Hold").is_some());
+}

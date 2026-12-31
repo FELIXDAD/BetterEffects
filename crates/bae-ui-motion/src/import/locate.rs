@@ -130,7 +130,7 @@ pub(super) fn start(
             bae_gpu::warm_up::request_redraw();
         }) {
         Ok(_) => session.lock().locating = Some(pending),
-        Err(e) => crate::dialogs::alert(cx, tr("Replace Footage File"), e.to_string()),
+        Err(e) => crate::dialogs::file_error(cx, tr("Replace Footage File"), e.to_string()),
     }
     true
 }
@@ -188,7 +188,7 @@ pub(crate) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
             // (Another file chosen for the only one there was, or for one of
             // several that have nothing to do with each other.)
             if others != 0 || !plan.replaced && !plan.still_missing.is_empty() {
-                crate::dialogs::alert(
+                crate::dialogs::file_error(
                     cx,
                     tr("Replace Footage File"),
                     format!(
@@ -202,7 +202,7 @@ pub(crate) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
             }
         }
         Err(message) => {
-            crate::dialogs::alert(cx, tr("Replace Footage File"), tr(&message).to_owned())
+            crate::dialogs::file_error(cx, tr("Replace Footage File"), tr(&message).to_owned())
         }
     }
     true

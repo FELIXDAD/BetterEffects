@@ -46,7 +46,7 @@ mod layout;
 mod look_at;
 mod menu;
 mod mesh_points;
-mod motion_path;
+pub(crate) mod motion_path;
 mod motion_sketch;
 mod navigator;
 mod outlines;
@@ -1368,7 +1368,6 @@ impl Panel for CompositionViewer {
         let opts = session.lock().view_options;
         self.saved = opts;
         self.prefs = prefs::ViewerPrefs::current(cx.resources);
-        crate::import::drop_on_panel(ui, cx);
         let moves = session.lock().items_moved(&mut self.moves_seen).to_vec();
         if let Some(to) = (self.pinned.as_ref()).and_then(|p| moved(&moves, p)) {
             self.pinned = Some(to);
@@ -1393,9 +1392,11 @@ impl Panel for CompositionViewer {
             session.lock().open_comp(&p);
         }
         let Some(info) = self.shown_comp(cx.stage, &session) else {
+            crate::import::drop_files(ui, cx, Some(&session));
             start::ui(ui, cx, &session);
             return;
         };
+        crate::import::drop_on_panel(ui, cx);
         // The shell ticks the clock; this keeps the audio mix current.
         session.lock().update_preview(cx, &info);
         let time = {
@@ -3067,6 +3068,7 @@ impl Panel for CompositionViewer {
                 &painter,
                 &self.prefs,
                 &with_edits,
+                None,
             )
         };
         let guide_busy = guides::frame(
@@ -3182,7 +3184,7 @@ impl Panel for CompositionViewer {
                 }
             }
         }
-        if !tracks {
+        if !tracks && !self.feather.point_menu() {
             menu::frame(
                 &mut self.menu_layers,
                 self.menu_key.as_ref(),

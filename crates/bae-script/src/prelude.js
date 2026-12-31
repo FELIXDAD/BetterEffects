@@ -405,7 +405,7 @@
     firstLineIndent: textField.number(-Infinity, Infinity),
     spaceBefore: textField.number(-Infinity, Infinity), spaceAfter: textField.number(-Infinity, Infinity),
     leadingType: textField.oneOf([10812, 10813]), everyLineComposer: textField.flag, hangingRoman: textField.flag,
-    direction: textField.oneOf([10212], [10213]), composerEngine: textField.oneOf([10413], [10412]),
+    direction: textField.oneOf([10212, 10213]), composerEngine: textField.oneOf([10413], [10412]),
     autoHyphenate: textField.only(false),
   };
   var TEXT_FIELDS = {
@@ -1303,8 +1303,10 @@
     },
     keySelected: function (i) { return keyData(this, i).selected; },
     setSelectedAtKey: function (i, on) {
+      // AE keeps a script-selected row after the script deselects its last key.
+      var selectRow = on && !this.selected;
       H("selectKey", { path: this._p, attr: this._a, index: i, value: !!on });
-      if (on && !this.selected) H("selectProp", { path: this._p, attr: this._a, value: true });
+      if (selectRow) H("selectProp", { path: this._p, attr: this._a, value: true });
     },
     get expression() { return propInfo(this).expression; },
     set expression(src) {
@@ -2928,6 +2930,14 @@
     var p = new Property(layer._p, "time_remap", "Time Remap", "ADBE Time Remapping", layer);
     return layer.timeRemapEnabled ? p : shownWhile(p, never, 0);
   }
+  // The scripting methods take source and comp pixels even on a 3D layer.
+  // Expression toComp and fromComp have different signatures.
+  function layerPoint(layer, point, toComp) {
+    if (!Array.isArray(point) || point.length !== 2)
+      g.__refuse(toComp ? "sourcePointToComp" : "compPointToSource", 1, "Value array does not have 2 elements.");
+    return H("layerPoint", { path: layer._p, point: point, toComp: toComp });
+  }
+
   function AVLayer(path) { return once(this, path, Layer); }
   var MATTES = { none: 5012, alpha: 5013, alpha_inverted: 5014, luma: 5015, luma_inverted: 5016 };
   var matteName = function (type) {
@@ -3017,10 +3027,10 @@
     },
     width: { get: function () { var s = this.source; return s ? s.width : this.containingComp.width; } },
     sourcePointToComp: {
-      value: function (point) { return H("layerPoint", { path: this._p, point: point, toComp: true }); },
+      value: function (point) { return layerPoint(this, point, true); },
     },
     compPointToSource: {
-      value: function (point) { return H("layerPoint", { path: this._p, point: point, toComp: false }); },
+      value: function (point) { return layerPoint(this, point, false); },
     },
     sourceRectAtTime: {
       value: function (t, includeExtents) {

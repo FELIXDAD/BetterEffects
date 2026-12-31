@@ -1846,12 +1846,12 @@ impl Panel for TimelinePanel {
                     let (rect, _) =
                         ui.allocate_exact_size(vec2(full.width(), MIN_PANEL_H), Sense::hover());
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-                    let cols = self.columns.layout(&child, rect);
+                    let cols = self.columns.layout(&child, rect, cx.stage);
                     self.contents(&mut child, cx, &cols);
                 });
             return;
         }
-        let cols = self.columns.layout(ui, full);
+        let cols = self.columns.layout(ui, full, cx.stage);
         self.contents(ui, cx, &cols);
     }
 }
@@ -2066,16 +2066,24 @@ impl TimelinePanel {
             self.press_mods = m;
         }
         self.start_key_drag(ui, stage, &session);
-        self.key_plan = self.plan_key_drag(
-            stage,
-            &info,
-            &axis,
-            &rows,
-            &layers.paths,
-            now,
-            pointer_x,
-            shift,
-        );
+        // Esc, or a target drawn earlier in the frame taking the keys.
+        if matches!(self.drag, Some(Drag::Keys { .. }))
+            && !egui::DragAndDrop::has_payload_of_type::<KeyRef>(ui.ctx())
+        {
+            self.drag = None;
+        }
+        self.key_plan = self
+            .plan_key_drag(
+                stage,
+                &info,
+                &axis,
+                &rows,
+                &layers.paths,
+                now,
+                pointer_x,
+                shift,
+            )
+            .filter(|_| ui.rect_contains_pointer(ui.clip_rect()));
         // The comp follows a keyframe drag (#593).
         {
             let preview = self
@@ -2124,7 +2132,6 @@ impl TimelinePanel {
         let mut layer_rows: Vec<(Rect, PrimPath)> = Vec::new();
         // The other rows (properties, groups …) and their layers.
         let mut content_rows: Vec<(Rect, PrimPath)> = Vec::new();
-        let mut group_rows: Vec<(Rect, PrimPath, String)> = Vec::new();
         let mut prop_rows: Vec<(Rect, PrimPath, String)> = Vec::new();
         self.around.update(cx.stage, &info.path);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
@@ -2222,8 +2229,6 @@ impl TimelinePanel {
                     // An effect or a mask: the expression pick whip refers to
                     // it as a whole (empty attribute).
                     RowKind::Group { id, .. } => {
-                        let layer = layers.paths[row.layer_index].clone();
-                        group_rows.push((rect, layer, id.clone()));
                         if let Some(prim) = id
                             .split_once('#')
                             .and_then(|(_, p)| PrimPath::new(p).ok())
@@ -2347,7 +2352,6 @@ impl TimelinePanel {
                 bars: &bars,
                 layer_rows: &layer_rows,
                 content_rows: &content_rows,
-                group_rows: &group_rows,
                 prop_rows: &prop_rows,
             },
             comp_layers,

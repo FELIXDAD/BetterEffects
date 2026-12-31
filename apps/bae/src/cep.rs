@@ -1208,17 +1208,48 @@ impl HostCalls {
             return Some(json!({ "err": 0, "data": items.unwrap_or(json!({})) }));
         }
         if let Some(op) = path.strip_prefix("fs/") {
-            return Some(bae_cep::fs::call(op, &args));
+            let result = bae_cep::fs::call(op, &args);
+            if op == "readFile" {
+                tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(),
+                    err = result["err"].as_i64(), bytes = result["data"].as_str().map(str::len),
+                    base64 = args["encoding"] == "Base64", "CEP readFile response");
+            } else if result["err"] != 0
+                && matches!(
+                    op,
+                    "writeFile"
+                        | "makedir"
+                        | "rename"
+                        | "readdir"
+                        | "stat"
+                        | "deleteFile"
+                        | "chmod"
+                )
+            {
+                tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(),
+                    op, err = result["err"].as_i64(), "CEP file operation failed");
+            }
+            return Some(result);
         }
         if let Some(op) = path.strip_prefix("files/") {
-            return Some(bae_cep::files::call(op, &args));
+            let result = bae_cep::files::call(op, &args);
+            if let Some(err) = result["err"].as_str() {
+                // Paths and even unknown method names are supplied by the page.
+                tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(),
+                    checking = matches!(op, "access" | "stat" | "lstat"), err, "Node file operation failed");
+            }
+            return Some(result);
         }
         if let Some(op) = path.strip_prefix("process/") {
             return Some(self.process(panel, op, &args));
         }
         #[cfg(any(target_os = "macos", windows))]
         if let Some(kind) = path.strip_prefix("dialog/") {
-            return Some(file_dialog(kind, &args));
+            let result = file_dialog(kind, &args);
+            if kind == "open" {
+                tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(),
+                    count = result["data"].as_array().map(Vec::len), "CEP open response");
+            }
+            return Some(result);
         }
         match path {
             "util/zlib" => Some(bae_cep::node::zlib(&args)),
@@ -1234,6 +1265,8 @@ impl HostCalls {
                 let web = ["http://", "https://", "mailto:"]
                     .iter()
                     .any(|scheme| url.starts_with(scheme));
+                tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(),
+                    allowed = web, "CEP openURL request");
                 if !web {
                     return Some(json!({ "err": 201 }));
                 }

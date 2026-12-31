@@ -891,19 +891,23 @@ fn param_types(chunks: &[Chunk<'_>], out: &mut HashMap<String, u8>) {
     }
 }
 
-/// Project Settings: color depth (`nnhd`), the working space (the profile
+/// Project Settings: color depth (`nnhd` or `nhed`), the working space (the profile
 /// AE names in the JSON after `PwCs`; `{}` = None), Linearize Working Space
 /// (`lnrp`) and Blend Colors Using 1.0 Gamma (`lnrb`).
 fn project_settings(root: &[Chunk<'_>]) -> PrimSpec {
     let mut spec = PrimSpec::def(PrimType::PROJECT);
-    if let Some(depth) = root
-        .iter()
-        .find(|c| c.is(b"nnhd"))
-        .and_then(|c| c.data.get(24))
-        .and_then(|&i| ["8", "16", "32"].get(usize::from(i)))
-    {
-        set(&mut spec, "bit_depth", Value::Enum((*depth).to_owned()));
-    }
+    // Older AE files have only nhed. Record AE's fallback explicitly so
+    // that a later save cannot substitute the default of a new BAE project.
+    let depth = |id: &[u8; 4], at: usize| {
+        root.iter().filter(|c| c.is(id)).find_map(|c| {
+            let code = *c.data.get(at)?;
+            ["8", "16", "32"].get(usize::from(code)).copied()
+        })
+    };
+    let bits = depth(b"nnhd", 24)
+        .or_else(|| depth(b"nhed", 15))
+        .unwrap_or("8");
+    set(&mut spec, "bit_depth", Value::Enum(bits.into()));
     // Frames, else timecode (`nnhd` byte 8).
     if root
         .iter()
@@ -1019,6 +1023,22 @@ fn read_as_named(bytes: &[u8], file_name: &str, keep_queue: bool) -> Result<Inte
     // ReadBack checks the final bytes in place. Only opening needs a copy.
     if keep_queue && let Some(raw) = queue::in_body(body) {
         set(&mut spec, queue::ATTR, Value::Bytes(raw.to_vec().into()));
+    }
+    // AE stores the name at designation separately from the live item ID.
+    if let Some(group) = root.iter().find(|c| c.is_list(b"sfnm"))
+        && let Some(id) = group
+            .child(b"sfid")
+            .and_then(|c| <[u8; 4]>::try_from(c.data).ok())
+            .map(u32::from_le_bytes)
+        && let Some(item) = reader.item(id).filter(|it| it.kind == ItemKind::Folder)
+        && let Ok(path) = bae_model::PrimPath::new(&item.path)
+    {
+        set(&mut spec, "ae:solidsFolder", Value::PrimRef(path));
+        set(
+            &mut spec,
+            "ae:solidsFolderName",
+            Value::String(group.utf8().unwrap_or_else(|| item.name.clone())),
+        );
     }
     for (name, kept) in pard::plug_ins(&root)
         .into_iter()

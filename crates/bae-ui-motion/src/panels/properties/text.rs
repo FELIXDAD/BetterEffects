@@ -605,7 +605,7 @@ fn paragraph_section(
     title_with_menu(ui, cx, tr("Paragraph"), false);
     ui.add_space(4.0);
     let token = styles
-        .paragraph(|p| p.justification.clone())
+        .paragraph(|p| p.alignment().to_owned())
         .unwrap_or_default();
     let current = if token == "justify_last_full" {
         "justify_all"

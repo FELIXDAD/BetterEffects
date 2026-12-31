@@ -880,6 +880,19 @@ mod tests {
         assert_eq!(search(), (2, "b.jsx p.jsx".to_owned()));
         assert!(Arc::ptr_eq(&before, &kept("p.jsx").unwrap()) && kept("q.jsx").is_none());
         assert_eq!(count_scripts(dir.path()), 2);
+        // Same panel key in another installation: the next open must use its file.
+        let other = tempfile::tempdir().unwrap();
+        let panel = other.path().join("ScriptUI Panels/p.jsx");
+        std::fs::create_dir_all(panel.parent().unwrap()).unwrap();
+        std::fs::write(&panel, "2").unwrap();
+        let first = (Whose::AfterEffects, other.path().to_owned());
+        menus.search(|| vec![first, folders[0].clone()]);
+        assert!(
+            menus
+                .windows
+                .panel_uses(&crate::scriptui::key(&panel), &panel)
+        );
+        assert!(!Arc::ptr_eq(&before, &kept("p.jsx").unwrap()));
     }
 
     /// Choosing an installed script runs `script.run` with the session's comp,
@@ -951,7 +964,7 @@ mod tests {
         assert!(handle(&stage, invs[1].clone()).is_empty());
         let dialogs = resources.get::<SharedDialogs>().unwrap().lock();
         match &dialogs.open {
-            Some(Dialog::Alert { title, message }) => {
+            Some(Dialog::Alert { title, message, .. }) => {
                 assert_eq!(title, "hello.jsx");
                 assert!(
                     message.starts_with("Comp 1\n\nUnable to execute script at line 3. "),
