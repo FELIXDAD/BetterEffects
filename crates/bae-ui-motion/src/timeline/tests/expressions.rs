@@ -1488,3 +1488,33 @@ fn expression_diagnostic_without_viewer() {
     h.undo();
     assert!(!warned(&mut h, &mut tl));
 }
+
+/// CPU cost, including the text, line markers and tessellation.
+#[test]
+#[ignore = "manual timing on the same machine before and after the edit"]
+fn expression_editor_frame_cost() {
+    for source in ["value", "var x = 1;\nvar y = Math.sin(x;\n[x,y]"] {
+        let (mut h, mut tl) = diagnostic_panel(source);
+        h.session().lock().expr_errors = bae_anim::evaluate_comp(&h.stage, &h.comp, Time::ZERO)
+            .unwrap()
+            .all_errors();
+        h.tessellate = true;
+        h.painted_text = None;
+        for _ in 0..10 {
+            h.frame(&mut tl, vec![], Modifiers::NONE);
+        }
+        let start = std::time::Instant::now();
+        for i in 0..500 {
+            h.frame(
+                &mut tl,
+                vec![Event::PointerMoved(pos2(800. + (i % 80) as f32, 500.))],
+                Modifiers::NONE,
+            );
+        }
+        eprintln!(
+            "PERF valid={} {:.3}ms/frame",
+            source == "value",
+            start.elapsed().as_secs_f64() * 2.
+        );
+    }
+}
