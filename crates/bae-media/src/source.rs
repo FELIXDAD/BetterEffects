@@ -187,6 +187,12 @@ pub trait MediaSource: Send {
     /// Metadata, available immediately after opening.
     fn info(&self) -> &MediaInfo;
 
+    /// Opening for metadata alone already holds a live decoder. Include it
+    /// in the library's idle and memory limits before the first frame.
+    fn has_open_decoder(&self) -> bool {
+        false
+    }
+
     /// Signals an obsolete in-flight read without acquiring the decoder lock.
     fn interrupt_handle(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
         None

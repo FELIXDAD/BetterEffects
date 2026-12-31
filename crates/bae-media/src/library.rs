@@ -1647,7 +1647,7 @@ impl MediaLibrary {
         generation.hash(&mut hasher);
         let movie = source.info().kind == MediaKind::Movie;
         let info = source.info().clone();
-        let (sessions, unopened) = if movie {
+        let (sessions, unopened) = if movie && !source.has_open_decoder() {
             (Vec::new(), Some(source))
         } else {
             (vec![Session::new(source, now, &self.load)], None)
