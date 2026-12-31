@@ -219,15 +219,18 @@ unsafe fn with_options(
 }
 
 // Only the explicitly armed second test kit can change negotiated audio.
-// The normal AE probe and the isolated BAE runner do not touch these setters.
+// BAE uses its own explicit test switch, never the AE kit's mode file.
 fn mode() -> Option<String> {
-    if log::is_bae() {
-        return None;
-    }
-    let path = log::folder().as_ref()?.join("mode.txt");
+    let path = log::folder().as_ref()?.join(if log::is_bae() {
+        "audio-test-mode"
+    } else {
+        "mode.txt"
+    });
     let value = std::fs::read_to_string(path).ok()?;
     let value = value.trim();
-    matches!(value, "normal" | "init" | "changed").then(|| value.to_owned())
+    (matches!(value, "normal" | "init" | "changed")
+        || (log::is_bae() && matches!(value, "float" | "invalid")))
+    .then(|| value.to_owned())
 }
 
 unsafe fn inspect_sound(io: &Output, spec: Out, stage: &str) -> Option<(i16, i16)> {
@@ -254,6 +257,14 @@ unsafe fn inspect_sound(io: &Output, spec: Out, stage: &str) -> Option<(i16, i16
         (status == [0; 4]).then_some((channels, bytes))
     };
     let before = read("before");
+    if stage == "changed" && matches!(mode.as_str(), "float" | "invalid") {
+        // SAFETY: BAE-only tests, on the same live output as the two getters.
+        unsafe {
+            io.AEGP_SetOutSpecSoundEncoding?(spec, 3);
+            io.AEGP_SetOutSpecSoundSampleSize?(spec, if mode == "float" { 4 } else { 2 });
+        }
+        return read("after");
+    }
     if mode != stage {
         return before;
     }
@@ -687,7 +698,7 @@ unsafe extern "C" fn add_sound(
             })
         };
     }
-    if start.is_null() || pcm.is_null() || !(1..=32768).contains(&count) {
+    if start.is_null() || pcm.is_null() || !(1..=48000).contains(&count) {
         return BAD;
     }
     // SAFETY: the suite, time and interleaved samples belong to this call only.
@@ -699,7 +710,7 @@ unsafe extern "C" fn add_sound(
                 || io.AEGP_GetOutSpecSoundSampleSize.unwrap()(spec, &mut bytes) != 0
                 || io.AEGP_GetOutSpecSoundChannels.unwrap()(spec, &mut channels) != 0
                 || (rate, encoding, bytes, channels) != (48000.0, 2, 2, 2)
-                || (*start).scale != 48000
+                || (*start).scale == 0
             {
                 return BAD;
             }
@@ -710,7 +721,8 @@ unsafe extern "C" fn add_sound(
                 return BAD;
             };
             let bytes = std::slice::from_raw_parts(pcm.cast::<u8>(), count as usize * 4);
-            file.write_all(&(*start).value.to_le_bytes())
+            let first = (i64::from((*start).value) * 48000 / i64::from((*start).scale)) as i32;
+            file.write_all(&first.to_le_bytes())
                 .and_then(|_| file.write_all(&count.to_le_bytes()))
                 .and_then(|_| file.write_all(bytes))
                 .map_or(BAD, |_| 0)

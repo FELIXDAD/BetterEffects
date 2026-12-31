@@ -1715,9 +1715,11 @@ pub enum FileRead {
     Sound(u32, u32),
 }
 
-/// Interleaved movie PCM. Four-byte samples are float, shorter ones signed.
+/// The interleaved layout agreed with this output module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MovieSound {
+    /// AEIO encoding: 1 unsigned, 2 signed, 3 floating point.
+    pub encoding: i16,
     /// Samples per second, per channel.
     pub rate: u32,
     /// Mono or stereo.
@@ -1726,12 +1728,26 @@ pub struct MovieSound {
     pub bytes: u16,
 }
 impl MovieSound {
-    /// Bytes of a bounded audio block, checked independently on both sides.
+    /// Exact PCM type accepted by this module.
+    pub fn codec(self) -> Option<&'static str> {
+        Some(match (self.encoding, self.bytes) {
+            (1, 1) => "pcm_u8",
+            (1, 2) => "pcm_u16le",
+            (1, 4) => "pcm_u32le",
+            (2, 1) => "pcm_s8",
+            (2, 2) => "pcm_s16le",
+            (2, 4) => "pcm_s32le",
+            (3, 4) => "pcm_f32le",
+            _ => return None,
+        })
+    }
+
+    /// One second at most (192 kHz, stereo, 32-bit = 1536000 bytes).
     pub fn len_for(self, samples: u32) -> Option<usize> {
-        ((1..=FILE_SOUND_BLOCK).contains(&samples)
-            && (1..=384_000).contains(&self.rate)
+        ((1..=self.rate).contains(&samples)
+            && (8_000..=192_000).contains(&self.rate)
             && matches!(self.channels, 1 | 2)
-            && matches!(self.bytes, 1 | 2 | 4))
+            && self.codec().is_some())
         .then(|| samples as usize * usize::from(self.channels) * usize::from(self.bytes))
     }
 }
@@ -1926,6 +1942,8 @@ pub enum Request {
 pub enum Reply {
     /// The formats in this process, in registration order.
     FileFormats(Vec<FileFormat>),
+    /// Final audio parameters after the module initialized both specs.
+    MovieStarted(Option<MovieSound>),
     /// A changed, flat copy of the settings. Done means no change.
     MovieOptions(#[serde(with = "bae_model::base64_bytes")] Vec<u8>),
     /// The result of file verification, distinct from a failed call.
@@ -3259,25 +3277,26 @@ impl Runner {
             .and_then(|m| m.argb_bytes(size))
             .filter(|_| fps > 0)
             .ok_or_else(|| RunnerError::Failed("invalid AEIO movie dimensions or rate".into()))?;
+        let ask = Request::BeginMovie(Box::new(spec));
+        let sound = match self.loads(&ask)? {
+            Reply::MovieStarted(actual) if actual.is_some() == sound.is_some() => actual,
+            other => return Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        };
         let audio = match sound {
             Some(s) => s
-                .len_for(FILE_SOUND_BLOCK)
+                .len_for(s.rate)
                 .ok_or_else(|| RunnerError::Failed("invalid AEIO audio".into()))?,
             None => 0,
         };
         self.frame_memory(len.max(audio) + WORLD_SLACK + 1)?;
         *self.shm.as_mut().unwrap().map.last_mut().unwrap() = 0;
-        let ask = Request::BeginMovie(Box::new(spec));
-        match self.loads(&ask)? {
-            Reply::Done => Ok(MovieEncoder {
-                runner: self,
-                size,
-                path,
-                sound,
-                cancel: None,
-            }),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
-        }
+        Ok(MovieEncoder {
+            runner: self,
+            size,
+            path,
+            sound,
+            cancel: None,
+        })
     }
 
     /// Close the input. The reader can open more files without another startup.
@@ -3716,6 +3735,10 @@ impl MovieProgress {
 }
 
 impl MovieEncoder {
+    /// Not necessarily the layout requested before InitOutputSpec.
+    pub fn layout(&self) -> Option<MovieSound> {
+        self.sound
+    }
     /// Share the render queue's stop flag, including while closing the file.
     pub fn set_cancel(&mut self, cancel: Arc<std::sync::atomic::AtomicBool>) {
         self.cancel = Some(cancel);

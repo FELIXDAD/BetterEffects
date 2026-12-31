@@ -88,6 +88,20 @@ impl Pcm {
     }
 }
 
+/// The writer can negotiate signed or offset-binary PCM, including 32-bit
+/// integers. Keep the ordinary movie quantizer and write into shared memory.
+pub fn write_integers(samples: &[f32], dst: &mut [u8], bytes: u16, unsigned: bool) {
+    assert!(matches!(bytes, 1 | 2 | 4));
+    let n = usize::from(bytes);
+    assert_eq!(dst.len(), samples.len() * n);
+    let bits = u32::from(bytes) * 8;
+    let sign = if unsigned { 1u32 << (bits - 1) } else { 0 };
+    for (&s, chunk) in samples.iter().zip(dst.chunks_exact_mut(n)) {
+        let value = int(s, bits) as u32 ^ sign;
+        chunk.copy_from_slice(&value.to_le_bytes()[..n]);
+    }
+}
+
 /// `sample` as a signed `bits`-bit integer.
 pub(crate) fn int(sample: f32, bits: u32) -> i32 {
     let full = (1i64 << (bits - 1)) as f64;
@@ -96,6 +110,28 @@ pub(crate) fn int(sample: f32, bits: u32) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn negotiated_integer_bytes_cover_signed_and_unsigned_extremes() {
+        for n in [1u16, 2, 4] {
+            let mut out = vec![0u8; usize::from(n) * 3];
+            for unsigned in [true, false] {
+                super::write_integers(&[-1., 0., 1.], &mut out, n, unsigned);
+                let high: Vec<_> = out
+                    .chunks_exact(usize::from(n))
+                    .map(|s| s[s.len() - 1])
+                    .collect();
+                assert_eq!(
+                    high,
+                    if unsigned {
+                        [0, 128, 255]
+                    } else {
+                        [128, 0, 127]
+                    }
+                );
+            }
+        }
+    }
+
     #[test]
     fn mapped_pcm_matches_movie_bytes() {
         let samples = [-1.25, -1., -0.1234, 0., 0.875, 1., 1.4];

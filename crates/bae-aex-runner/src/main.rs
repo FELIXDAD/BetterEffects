@@ -902,8 +902,9 @@ impl State {
                 }
                 match files.begin_movie(*spec) {
                     Ok(movie) => {
+                        let accepted = movie.layout();
                         self.movie = Some(movie);
-                        Reply::Done
+                        Reply::MovieStarted(accepted)
                     }
                     Err(e) => Reply::Failed(e),
                 }

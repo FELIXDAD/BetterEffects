@@ -42,11 +42,7 @@ impl From<bae_aex_host::ipc::MovieSound> for Sound {
     fn from(s: bae_aex_host::ipc::MovieSound) -> Self {
         Self {
             rate: s.rate.into(),
-            encoding: if s.bytes == 4 {
-                ae::AEIO_E_SIGNED_FLOAT as _
-            } else {
-                ae::AEIO_E_SIGNED_PCM as _
-            },
+            encoding: s.encoding,
             bytes: s.bytes as _,
             channels: s.channels as _,
         }
@@ -91,6 +87,18 @@ impl Spec {
 
     pub(crate) fn set_sound(&self, s: bae_aex_host::ipc::MovieSound) {
         live().get_mut(&self.0).unwrap().sound = s.into();
+    }
+
+    pub(crate) fn layout(&self) -> Option<bae_aex_host::ipc::MovieSound> {
+        let specs = live();
+        let s = &specs[&self.0].sound;
+        let layout = bae_aex_host::ipc::MovieSound {
+            rate: s.rate as u32,
+            bytes: s.bytes as u16,
+            channels: s.channels as u16,
+            encoding: s.encoding,
+        };
+        (s.rate == f64::from(layout.rate) && layout.len_for(1).is_some()).then_some(layout)
     }
 
     pub(crate) fn accepts(&self, s: bae_aex_host::ipc::MovieSound) -> bool {
@@ -302,6 +310,7 @@ fn output_v9_keeps_options_and_filenames_with_their_own_spec() {
         assert_eq!(io.AEGP_SetOutSpecSoundChannels.unwrap()(h, 2), 0);
         assert_ne!(io.AEGP_SetOutSpecSoundRate.unwrap()(h, f64::NAN), 0);
         let sound = bae_aex_host::ipc::MovieSound {
+            encoding: 2,
             rate: 48000,
             channels: 2,
             bytes: 2,

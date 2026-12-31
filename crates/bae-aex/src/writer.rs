@@ -3,9 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bae_aex_host::ipc::{
-    FILE_SOUND_BLOCK, MovieAlpha, MovieEncoder, MovieSound, MovieSpec, Runner, RunnerError,
-};
+use bae_aex_host::ipc::{MovieAlpha, MovieEncoder, MovieSound, MovieSpec, Runner, RunnerError};
 use bae_aex_host::stay::FileFormat;
 use bae_media::export::{MovieWriter, convert_frame_cow};
 use bae_media::pcm::Pcm;
@@ -16,6 +14,8 @@ use bae_media::{
 
 const FLUSH: &str = "The {name} plug-in failed to finish the output sequence (AEIO_Flush). Any previous file has been kept.";
 const FAILED: &str = "The {name} plug-in could not write the movie. {reason}";
+const SOUND: &str =
+    "The {name} plug-in requested an unsupported audio format. The previous file has been kept.";
 const ALPHA: &str =
     "The {name} plug-in does not support this RGB + Alpha output. Choose RGB or another codec.";
 const TIMEOUT: &str =
@@ -47,6 +47,10 @@ pub(super) fn publish(exe: &Path, found: &[(PathBuf, FileFormat)]) {
                 "“{name}”插件刷新输出序列失败（AEIO_Flush）。已有的文件会保留。",
             ),
             (FAILED, "“{name}”插件未能写出影片。{reason}"),
+            (
+                SOUND,
+                "“{name}”插件要求的声音格式暂不支持。已有的文件会保留。",
+            ),
             (
                 ALPHA,
                 "“{name}”插件不支持当前的 RGB + Alpha 输出。请选择 RGB 或改用其他编码器。",
@@ -83,6 +87,11 @@ impl Writer {
                 rate: a.sample_rate,
                 channels: a.channels,
                 bytes: Pcm::from_codec(&a.codec).unwrap().bytes(),
+                encoding: if a.codec == Pcm::Float32.codec() {
+                    3
+                } else {
+                    2
+                },
             }),
             options: s.writer.as_ref().unwrap().options.clone(),
         }
@@ -134,6 +143,9 @@ fn failed(name: &str, e: RunnerError) -> MediaError {
     } else if matches!(&e,RunnerError::Failed(s) if s=="AEIO writer does not support requested 32-bit alpha")
     {
         bae_i18n::tr(ALPHA).to_owned()
+    } else if matches!(&e,RunnerError::Failed(s) if s=="unsupported AEIO audio layout"||s=="AEIO writer changed the PCM layout")
+    {
+        bae_i18n::tr(SOUND).to_owned()
     } else {
         bae_i18n::tr(FAILED).replace("{reason}", &e.to_string())
     };
@@ -178,9 +190,15 @@ impl EncoderFormat for Writer {
             runner.begin_movie(self.spec(s, fps as i32))
         };
         let movie = start().map_err(|e| failed(self.name(), e))?;
+        let mut settings = s.clone();
+        if let (Some(a), Some(sound)) = (&mut settings.audio, movie.layout()) {
+            a.sample_rate = sound.rate;
+            a.channels = sound.channels;
+            a.codec = sound.codec().expect("checked movie layout").into();
+        }
         Ok(Box::new(Encoding {
             movie,
-            settings: s.clone(),
+            settings,
             name: self.name().into(),
             frames: 0,
         }))
@@ -248,11 +266,15 @@ impl Encoder for Encoding {
         }) else {
             return Err(MediaError::Unsupported("AEIO audio layout changed".into()));
         };
-        let pcm = Pcm::from_codec(&a.codec).unwrap();
-        for part in audio.samples.chunks(FILE_SOUND_BLOCK as usize * channels) {
+        let sound = self.movie.layout().expect("movie with audio");
+        for part in audio.samples.chunks(a.sample_rate as usize * channels) {
             self.movie
                 .sound((part.len() / channels) as u32, |dst| {
-                    pcm.write_into(part, dst)
+                    if sound.encoding == 3 {
+                        Pcm::Float32.write_into(part, dst);
+                    } else {
+                        bae_media::pcm::write_integers(part, dst, sound.bytes, sound.encoding == 1);
+                    }
                 })
                 .map_err(|e| failed(&self.name, e))?;
         }
