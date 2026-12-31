@@ -1655,6 +1655,10 @@ impl Shell {
             bae_ui::settings::ACTION => self
                 .workspace
                 .show_settings(inv.params.get("page").and_then(|p| p.as_str())),
+            crate::plugin_failures::MANAGE => {
+                self.set_notice(String::new());
+                self.show_startup_choices();
+            }
             crate::plugin_failures::SHOW => {
                 self.set_notice(String::new());
                 if let Some(alert) = self.plugin_failures.take_alert() {
@@ -3201,6 +3205,10 @@ impl Shell {
         let draft = self.workspace.settings_draft();
         let changed = match request {
             LIST => None,
+            crate::plugin_failures::MANAGE => {
+                self.show_startup_choices();
+                return true;
+            }
             AGAIN => {
                 searcher.search(folders::added(draft));
                 self.folders_tried = true;
@@ -3376,6 +3384,12 @@ impl Shell {
         self.request_redraw();
     }
 
+    fn show_startup_choices(&mut self) {
+        if let Some(startup) = self.app.resource::<Arc<bae_aex::startup::Startup>>() {
+            self.workspace.plugin_choices = Some(crate::plugin_failures::Choices::new(startup));
+        }
+    }
+
     /// Plugin problems (a plugin failed to load, crashed or was disabled) in
     /// the status bar; the latest wins. All that failed to load share a line.
     fn show_plugin_notices(&mut self) {
@@ -3390,8 +3404,17 @@ impl Shell {
         {
             market.read_again();
         }
-        if self.plugin_failures.collect(&mut notices) {
-            let (text, action) = self.plugin_failures.notice();
+        let ordinary = self.plugin_failures.collect(&mut notices);
+        let count = self
+            .app
+            .resource::<Arc<bae_aex::startup::Startup>>()
+            .map_or(0, |s| s.take_new_count());
+        if count > 0 || ordinary {
+            let (text, action) = if count > 0 {
+                crate::plugin_failures::PluginFailures::line(count, crate::plugin_failures::MANAGE)
+            } else {
+                self.plugin_failures.notice()
+            };
             self.set_notice(text);
             if let Some(view) = &mut self.view {
                 view.status.notice_action = Some(action);

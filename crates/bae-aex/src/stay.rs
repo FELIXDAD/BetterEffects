@@ -429,7 +429,13 @@ static STARTS: OnceLock<Starts> = OnceLock::new();
 
 /// Starts those of the general plug-ins in `files` that stay, once BAE's window is there, and FX
 /// Console where the user wants it; what they ask for is kept at `kept`.
-pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices: &Notices) {
+pub(crate) fn start(
+    mut files: Vec<PathBuf>,
+    runner_exe: &Path,
+    kept: &Path,
+    notices: &Notices,
+    startup: &crate::startup::Startup,
+) {
     let runner = stamp(runner_exe);
     let known = std::fs::read(kept)
         .ok()
@@ -476,11 +482,19 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
         !adobes
     });
     kept.lock().save();
-    if files.is_empty() {
-        return;
-    }
+    let any = !files.is_empty();
     for path in files {
         starts.start(path, None);
+    }
+    for (path, file) in &kept.lock().files {
+        if let Err(why) = &file.stays
+            && why != ADOBES
+        {
+            startup.failed(path, why);
+        }
+    }
+    if !any {
+        return;
     }
     let nobody = BAE.lock().residents.is_empty();
     if nobody {

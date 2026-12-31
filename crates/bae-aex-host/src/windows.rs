@@ -22,6 +22,14 @@ pub struct Waiting {
     pub asks: bool,
 }
 
+static ASKED: Mutex<std::collections::BTreeSet<PathBuf>> =
+    Mutex::new(std::collections::BTreeSet::new());
+
+/// A question may already have gone by the time the whole scan finishes.
+pub fn asked(plugin: &Path) -> bool {
+    lock(&ASKED).contains(plugin)
+}
+
 static WAITING: Mutex<Vec<(u64, Waiting)>> = Mutex::new(Vec::new());
 /// The plug-ins whose next process is to be where the user is.
 static SHOWN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -214,6 +222,7 @@ impl Waits {
             says,
             asks,
         };
+        lock(&ASKED).insert(plugin.to_owned());
         lock(&WAITING).push((number, waiting));
         changed();
         Waits(number)
@@ -233,4 +242,16 @@ fn changed() {
     if let Some(changed) = CHANGED.get() {
         changed();
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn startup_remembers_the_question_after_the_window_is_gone() {
+    let path = Path::new("startup/Question.aex");
+    let question = Waits::begin(path, "Missing component".to_owned(), true);
+    assert!(waiting().iter().any(|w| w.plugin == path));
+    drop(question);
+    assert!(!waiting().iter().any(|w| w.plugin == path));
+    assert!(asked(path));
+    assert!(!asked(Path::new("other/Question.aex")));
 }
