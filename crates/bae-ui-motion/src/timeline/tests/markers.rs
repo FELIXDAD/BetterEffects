@@ -344,7 +344,7 @@ fn layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar() {
                 ..Default::default()
             };
             let id = PanelId::new("timeline");
-            let out = h.ctx.run_ui(raw, |ui| {
+            let mut out = h.ctx.run_ui(raw, |ui| {
                 let mut requests = PanelRequests::default();
                 let mut cx = PanelContext::new(
                     &id,
@@ -356,6 +356,7 @@ fn layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar() {
                 );
                 tl.ui(ui, &mut cx);
             });
+            out.textures_delta.clear();
             let text = out
                 .shapes
                 .iter()
@@ -365,22 +366,33 @@ fn layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar() {
                 })
                 .expect("visible layer marker");
             let ink = text.override_text_color.unwrap_or(text.fallback_color);
-            let back = theme::layer_bar_color(label, selected);
+            let bar = theme::layer_bar_color(label, selected);
+            let at = text.pos + 0.5 * text.galley.size();
+            let behind = out.shapes.iter().rev().find_map(|s| match &s.shape {
+                egui::Shape::Mesh(mesh) if mesh.calc_bounds().contains(at) => {
+                    Some(mesh.vertices[0].color)
+                }
+                egui::Shape::Rect(r) if r.rect.contains(at) && r.fill.a() > 0 => Some(r.fill),
+                _ => None,
+            });
+            let tint = |b: Color32| {
+                Color32::from_rgb(
+                    b.r().div_ceil(2) + 127,
+                    b.g().div_ceil(2) + 127,
+                    b.b().div_ceil(2) + 127,
+                )
+            };
             for appearance in [Appearance::Darkest, Appearance::Dark, Appearance::Light] {
                 let ratio = bae_ui::skin::contrast(
                     theme::adjust_text(ink, appearance, false),
-                    theme::adjust(back, appearance),
+                    tint(theme::adjust(bar, appearance)),
                 );
                 assert!(
                     ratio >= 4.5,
                     "label {label}, selected {selected}, {appearance:?}: {ratio}"
                 );
             }
-            let at = text.pos + 0.5 * text.galley.size();
-            let behind = out.shapes.iter().rev().find_map(|s| match &s.shape {
-                egui::Shape::Rect(r) if r.rect.contains(at) && r.fill.a() > 0 => Some(r.fill),
-                _ => None,
-            });
+            let back = tint(theme::adjust(bar, theme::appearance()));
             assert_eq!(behind, Some(back), "duration line runs through the letters");
         }
     }
@@ -444,7 +456,7 @@ fn comp_and_layer_marker_comments_have_an_opaque_caption() {
         );
     }
     let mut tl = h.bars();
-    let out = h.ctx.run_ui(
+    let mut out = h.ctx.run_ui(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(h.width, 800.))),
             ..Default::default()
@@ -463,6 +475,7 @@ fn comp_and_layer_marker_comments_have_an_opaque_caption() {
             tl.ui(ui, &mut cx);
         },
     );
+    out.textures_delta.clear();
     for name in ["Comp note", "Layer note"] {
         let (i, text) = out
             .shapes
@@ -478,12 +491,12 @@ fn comp_and_layer_marker_comments_have_an_opaque_caption() {
             .iter()
             .rev()
             .find_map(|s| match &s.shape {
-                egui::Shape::Rect(r)
-                    if r.rect.contains(center)
-                        && r.fill.a() == 255
-                        && r.rect.width() <= text.galley.size().x + 20.0 =>
+                egui::Shape::Mesh(m)
+                    if m.calc_bounds().contains(center)
+                        && m.calc_bounds().width() <= text.galley.size().x + 20.0
+                        && m.vertices[0].color.a() == 255 =>
                 {
-                    Some(r.fill)
+                    Some(m.vertices[0].color)
                 }
                 _ => None,
             })
