@@ -292,11 +292,20 @@ impl AeToolbar {
                 .show(|ui| {
                     let key = shortcut_text(keymap, group).unwrap_or_default();
                     let measure = |text: &str| {
-                        ui.painter().layout_no_wrap(text.to_owned(), theme::body(), color::TEXT).size().x
+                        ui.painter()
+                            .layout_no_wrap(text.to_owned(), theme::body(), color::TEXT)
+                            .size()
+                            .x
                     };
-                    let longest = group.members().iter().map(|t| measure(tr(t.name()))).fold(0.0, f32::max);
+                    let longest = group
+                        .members()
+                        .iter()
+                        .map(|t| measure(tr(t.name())))
+                        .fold(0.0, f32::max);
                     // Icon gutter, label, gap, shortcut, right inset.
-                    let width = (36.0 + longest + 20.0 + measure(&key) + 8.0).ceil().max(220.0);
+                    let width = (36.0 + longest + 20.0 + measure(&key) + 8.0)
+                        .ceil()
+                        .max(220.0);
                     ui.set_width(width);
                     for &tool in group.members() {
                         if flyout_row(ui, tool, tool == shown, &key) {
