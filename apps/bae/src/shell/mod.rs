@@ -3913,8 +3913,10 @@ impl Shell {
                 let name = serde_json::json!(step.name);
                 source.insert_str(0, &format!("app.beginUndoGroup({name}); "));
             }
-            let mut params =
-                serde_json::json!({ "session": "main", "source": source, "name": plugin });
+            let mut params = serde_json::json!({
+                "session": "main", "name": plugin, "for_plugin": !asked.source.starts_with("/*BAE*/")
+            });
+            params["source"] = serde_json::Value::String(source);
             if let Some(step) = &asked.step {
                 let group = bae_aex::effect::scripts::undo_group(plugin, step);
                 params[bae_model::UNDO_GROUP] = serde_json::json!(group);
@@ -3924,7 +3926,10 @@ impl Shell {
             let stamp = self.document.stage().revision();
             let result = report.and_then(|report| match report.error {
                 Some(error) => Err(error),
-                None => Ok(bae_cep::bridge::eval_result(Ok(&report.result))),
+                None => match report.result {
+                    serde_json::Value::String(text) => Ok(text),
+                    value => Ok(bae_cep::bridge::eval_result(Ok(&value))),
+                },
             });
             (result, stamp)
         });

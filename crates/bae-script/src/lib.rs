@@ -588,6 +588,10 @@ pub struct RunScriptParams {
     /// "main"; see [`target_engine`].
     #[serde(default)]
     pub session: Option<String>,
+    /// An AE plug-in needs null and undefined as distinct script results.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub for_plugin: bool,
     /// Script name for messages, e.g. the file name.
     #[serde(default)]
     pub name: Option<String>,
@@ -813,7 +817,9 @@ impl bae_model::Command for RunScript {
         let result = if let Some(session) = &p.session {
             match p.goes_on {
                 true => self.sessions.go_on(&mut state, session),
-                false => self.sessions.run(&mut state, session, p.source),
+                false => self
+                    .sessions
+                    .run(&mut state, session, p.source, p.for_plugin),
             }
         } else if let Some(windows) = self
             .windows
@@ -1467,6 +1473,35 @@ mod tests {
             for (var i = 0; i < app.effects.length; i++) names.push(app.effects[i].displayName);
             names.sort().join(" ")"#;
         assert_eq!(run(names).result, serde_json::json!(all));
+    }
+
+    /// What an AE general plug-in got in its entry point in AE 26.2.1.
+    #[test]
+    fn plugin_scripts_distinguish_null_and_exceptions_in_a_shared_session() {
+        let defs = Arc::new(Registry::<EffectDef>::new());
+        let mut reg = standard_commands(defs.clone());
+        reg.register(RunScript::standalone(defs)).unwrap();
+        let mut stage = Stage::new();
+        let author = AuthorId::new("user:test").unwrap();
+        let mut run = |source: &str, for_plugin: bool| -> ScriptReport {
+            let params = serde_json::json!({
+                "source": source, "session": "main", "for_plugin": for_plugin
+            });
+            let out = reg
+                .execute(&mut stage, &author, RUN_SCRIPT, params)
+                .unwrap();
+            serde_json::from_value(out.output).unwrap()
+        };
+        assert_eq!(run("var a = null; a", true).result, "null");
+        assert_eq!(run("void 0", true).result, "undefined");
+        assert!(run("a", false).result.is_null());
+        let failed = run("throw new Error('test 42')", true);
+        assert_eq!(
+            failed.error.as_deref(),
+            Some("Uncaught JavaScript exception: test 42")
+        );
+        assert_eq!(run("'ok'", true).result, "ok");
+        assert_ne!(run("throw new Error('test 42')", false).error, failed.error);
     }
 
     #[test]
