@@ -209,7 +209,8 @@ fn outline_ink(op: Op, p: vec2f, shape: f32, near: vec3f, few: bool) -> Ink {
     var support=1.;
     switch op.kind {
         case 0u: {support=select(1.,1.-shape,paint.w!=0.);}
-        case 2u: {support=1.-shape;}
+        // The coverage mix in stack already clips the outer glow.
+        case 2u: {support=select(1.,0.,shape>=1.);}
         case 4u: {
             switch u32(options.y) {
                 case 1u: {support=1.-shape;}
@@ -312,6 +313,9 @@ fn stack(p: vec2f, near: vec3f, few: bool) -> vec4f {
     var c=settle(back);
     // The layer and its interior styles as if it covered the pixel; then as
     // much of that over what was there as the layer does cover.
+    // Fill opacity exposes the backdrop and shadow, never the outer glow.
+    // Keep that backdrop separate from the uncovered part of the pixel.
+    var under=c;
     var below=c;
     var within=false;
     for(var i=0u;i<u.count;i++) {
@@ -324,6 +328,8 @@ fn stack(p: vec2f, near: vec3f, few: bool) -> vec4f {
         if op.kind==9u || op.kind==10u {
             if shape>0. {
                 below=c;
+                base=under;
+                c=under;
                 within=true;
                 let color=fx_unpremult(source).rgb;
                 // Its interior styles blend with the layer alone, then as one.
@@ -332,9 +338,9 @@ fn stack(p: vec2f, near: vec3f, few: bool) -> vec4f {
             }
         } else if op.kind==11u {
             if within {
-                base=below;
+                base=under;
                 ink=Ink(c.rgb,op.options.x,op.mode);
-                c=below;
+                c=under;
             }
         } else {
             let inside=interior(op);
@@ -353,6 +359,7 @@ fn stack(p: vec2f, near: vec3f, few: bool) -> vec4f {
             }
         }
         if ink.alpha>0. {c=settle(laid(base,ink,p,few));}
+        if kind==0u {under=c;} // Drop shadow, before any outer glow.
     }
     if within {c=mix(below,c,shape);}
     if has(MIX) {
