@@ -254,9 +254,9 @@ fn script_windows_have_sizes() {
 
 /// Out-of-range `minimumSize` sentinels such as `Number.MAX_VALUE` (used by scripts like
 /// `om_midi.jsx`) are ignored instead of blowing row heights up to `LARGEST`, and a
-/// `tabbedpanel`'s tabs fill its client area below the tab strip.
+/// `tabbedpanel`'s tabs keep their own size when the parent grows.
 #[test]
-fn scriptui_clamps_huge_minimum_size_and_fills_tabs() {
+fn scriptui_clamps_huge_minimum_size_and_preserves_tab_sizes() {
     let out = Fx::new().ok(r#"
         var p = new Window("palette", "Tabs");
         p.orientation = "column";
@@ -272,6 +272,7 @@ fn scriptui_clamps_huge_minimum_size_and_fills_tabs() {
             btn.maximumSize = [10000, 22];
             rows.push(lbl);
         }
+        var immediate = String(rows[0].minimumSize);
         rows[3].minimumSize.height = Number.MAX_VALUE;
         var tabs = p.add("tabbedpanel");
         tabs.alignment = ["fill", "fill"];
@@ -280,6 +281,8 @@ fn scriptui_clamps_huge_minimum_size_and_fills_tabs() {
         var apply = p.add("button", undefined, "Apply");
         apply.alignment = ["left", "bottom"];
         p.layout.layout(true);
+        var original = String(tab.size);
+        var allowance = tabs.size.height - tab.size.height;
         p.size = [400, 500];
         p.layout.resize();
         [
@@ -289,15 +292,17 @@ fn scriptui_clamps_huge_minimum_size_and_fills_tabs() {
             tabs.size.height > 200,
             tab.bounds.left,
             tab.bounds.top,
-            tab.bounds.width === tabs.size.width,
-            tab.bounds.height === tabs.size.height - 34,
+            immediate,
+            allowance,
+            original === String(tab.size),
+            tab.size.width < tabs.size.width,
             apply.windowBounds.bottom <= 500
         ]
     "#);
     assert_eq!(
         out,
         norm(json!([
-            true, true, true, true, 0, 0, true, true, true
+            true, true, true, true, 0, 0, "60,0", 34, true, true, true
         ]))
     );
 }
