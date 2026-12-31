@@ -319,6 +319,7 @@ fn lock_markers_and_responsive_design_markers() {
 #[test]
 fn layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar() {
     use bae_ui::theme::{self, Appearance};
+    use egui::Color32;
     let mut h = H::new();
     h.run(
         "marker.add",
