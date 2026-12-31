@@ -1,0 +1,75 @@
+name: Compare three release profiles with the same project and sync stream
+on: { push: { branches: ['tmp/size-0215-profiles-1'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  BAE_BUILD_SHA: 7b36bedc31f567397983e8a236bcf110feda6351
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Check the fixtures and all three manifests
+        run: |
+          echo '[profile.dev.package."*"]' > "$RUNNER_TEMP/fast.toml"
+          echo 'opt-level = 0' >> "$RUNNER_TEMP/fast.toml"
+          export BAE_HOME="$RUNNER_TEMP/bae"
+          mkdir -p "$BAE_HOME"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev mesa-vulkan-drivers > /dev/null
+          for variant in host sync ae base; do
+            git restore --worktree -- Cargo.toml
+            python3 profile_prepare.py "$variant"
+            cargo metadata --format-version 1 --no-deps --locked > /dev/null
+          done
+          cargo --config "$RUNNER_TEMP/fast.toml" run --locked -p bae-host --features bae-gpu/vulkan --example profile_probe -- smoke
+  windows:
+    needs: smoke
+    runs-on: windows-latest
+    timeout-minutes: 345
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          rustup show
+          echo "BAE_HOME=$RUNNER_TEMP/bae" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/bae"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Baseline, AE, collaboration, host with the four small crates
+        run: |
+          out="$(cygpath -m "$RUNNER_TEMP")/profiles"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/revision.txt"
+          for variant in base ae sync host; do
+            git restore --worktree -- Cargo.toml
+            python profile_prepare.py "$variant"
+            git diff -- Cargo.toml > "$out/$variant.diff"
+            cat "$out/$variant.diff"
+            df -h .
+            rm -f target/release/bae.exe target/release/examples/profile_probe.exe
+            cargo xtask size --no-breakdown --json "$out/$variant.json" 2>&1 | tee "$out/$variant.log" || test -s "$out/$variant.json"
+            cat "$out/$variant.json"
+            python -c 'from pathlib import Path; import json,os,sys; r=json.loads(Path(sys.argv[1]).read_text()); b=Path(r["binary"]).read_bytes(); assert len(b)==r["bytes"] and os.environ["BAE_BUILD_SHA"].encode() in b' "$out/$variant.json"
+            cargo build --locked --release -p bae-host --features bae-sync/hub --example profile_probe
+            cp target/release/examples/profile_probe.exe "$RUNNER_TEMP/probe-$variant.exe"
+          done
+          git restore --worktree -- Cargo.toml
+      - name: Three interleaved rounds per variant
+        run: |
+          cd "$RUNNER_TEMP"
+          export HOME="$BAE_HOME"
+          for variant in base ae sync host host sync ae base sync base host ae; do
+            echo "$variant"
+            "./probe-$variant.exe"
+          done 2>&1 | tee profiles/times.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: release-profiles, path: '${{ runner.temp }}/profiles', retention-days: 7 }
