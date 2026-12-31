@@ -3,8 +3,8 @@
 //! never let its contents pick a server to receive a user's edits.
 
 use crate::document::Document;
+use crate::hub_key::hash_hex;
 use bae_sync::ClientId;
-use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -21,7 +21,7 @@ struct Binding {
 
 impl Binding {
     fn path(&self, state: &Path) -> PathBuf {
-        let hash = Sha256::digest(format!("{}\0{}", self.address, self.id));
+        let hash = hash_hex(format!("{}\0{}", self.address, self.id).as_bytes());
         let name: String = self
             .name
             .chars()
@@ -42,10 +42,7 @@ impl Binding {
         } else {
             name
         };
-        state
-            .join("servers")
-            .join(format!("{hash:x}"))
-            .join(format!("{name}.bae"))
+        state.join("servers").join(hash).join(format!("{name}.bae"))
     }
 }
 
