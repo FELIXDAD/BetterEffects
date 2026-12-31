@@ -699,7 +699,7 @@ impl ActionHandler for ScriptActions {
                 let mut lines = report.alerts;
                 if let Some(error) = report.error {
                     lines.push(error_text(&error));
-                    if let Some(at) = report.error_at {
+                    if let Some(at) = report.panel_line {
                         lines.push(at);
                     }
                 }
