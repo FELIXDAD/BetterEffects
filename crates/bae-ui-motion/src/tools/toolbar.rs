@@ -290,8 +290,14 @@ impl AeToolbar {
                 .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
                 .gap(2.0)
                 .show(|ui| {
-                    ui.set_min_width(220.0);
                     let key = shortcut_text(keymap, group).unwrap_or_default();
+                    let measure = |text: &str| {
+                        ui.painter().layout_no_wrap(text.to_owned(), theme::body(), color::TEXT).size().x
+                    };
+                    let longest = group.members().iter().map(|t| measure(tr(t.name()))).fold(0.0, f32::max);
+                    // Icon gutter, label, gap, shortcut, right inset.
+                    let width = (36.0 + longest + 20.0 + measure(&key) + 8.0).ceil().max(220.0);
+                    ui.set_width(width);
                     for &tool in group.members() {
                         if flyout_row(ui, tool, tool == shown, &key) {
                             picked = Some(tool);
@@ -745,7 +751,7 @@ fn small(text: &str) -> egui::RichText {
 }
 
 fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> bool {
-    let w = ui.available_width().max(200.0);
+    let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
     let resp = resp.labeled_toggle(egui::WidgetType::RadioButton, tr(tool.name()), current);
     let p = ui.painter();
