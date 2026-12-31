@@ -1095,3 +1095,33 @@ fn scale_corner_uses_the_same_default_and_explicit_chain() {
         assert!(close3(h.v3(&a, "transform:scale"), [100.; 3]));
     }
 }
+
+#[test]
+fn guide_layers_bench() {
+    let mut h = H::new();
+    for i in 0..50 {
+        let l = h.solid([100., 80.], [120., 130.]);
+        if i % 10 == 0 {
+            h.run(
+                "attr.set",
+                json!({"path": l, "attr":"guide", "value":Value::Bool(true)}),
+            );
+        }
+    }
+    h.frame(Vec::new(), Modifiers::NONE);
+    let pos = h.screen(550., 280.);
+    let comp = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
+    let now = std::time::Instant::now();
+    for _ in 0..2000 {
+        std::hint::black_box(crate::viewer::select_tool::hit_layer(
+            &h.stage,
+            &comp,
+            &h.viewer.last_view.unwrap(),
+            std::hint::black_box(pos),
+        ));
+    }
+    eprintln!(
+        "off layer, 50 layers, 5 guides: {:?} per hit",
+        now.elapsed() / 2000
+    );
+}
