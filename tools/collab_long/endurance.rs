@@ -132,7 +132,7 @@ fn camera(d: &mut Document, fx: &PrimPath, iteration: u32) {
         .transact(&d.author, "record", |tx| Record.run(tx, p))
         .unwrap();
 }
-fn paste(d: &mut Document) {
+fn paste(d: &mut Document) -> Vec<PrimPath> {
     let l = solid(d);
     let lp: PrimPath = l.as_str().unwrap().parse().unwrap();
     let proto = bae_motion::copy_layers(d.stage(), &[lp], Time::ZERO).remove(0);
@@ -150,7 +150,8 @@ fn paste(d: &mut Document) {
         })
         .collect();
     let comp = comp(d);
-    run(d, "layer.paste", json!({"comp":comp,"layers":layers}));
+    let output = run(d, "layer.paste", json!({"comp":comp,"layers":layers}));
+    serde_json::from_value(output["paths"].clone()).unwrap()
 }
 
 fn mem(key: &str) -> u64 {
@@ -443,6 +444,8 @@ fn hour_and_return() {
         Duration::from_millis(220)
     };
     let mut brush = 0;
+    let mut pasted = Vec::new();
+    let mut analyses = Vec::new();
     for k in 1..=n {
         for i in 0..2 {
             receipt(&mut r.docs[i], i, k);
@@ -456,10 +459,17 @@ fn hour_and_return() {
         }
         if k % (n / 6) == 1 {
             camera(&mut r.docs[1], &fx, k as u32);
+            let p = r.docs[1].stage().prim(&fx).unwrap();
+            let id = bae_anim::camera_points::Link::read(p.value("tracker:points"))
+                .unwrap()
+                .measured
+                .unwrap();
+            assert!(!analyses.contains(&id));
+            analyses.push(id);
             replay(&mut r.docs[1]);
         }
         if k == n / 2 {
-            paste(&mut r.docs[1]);
+            pasted = paste(&mut r.docs[1]);
             replay(&mut r.docs[1]);
         }
         if k % (n / 6) == 0 {
@@ -515,6 +525,37 @@ fn hour_and_return() {
                 .is_some()
         );
     }
+    assert_eq!(analyses.len(), 6);
+    assert_eq!(pasted.len(), if full() { 1000 } else { 10 });
+    let verify_payload = |d: &Document| {
+        for path in &pasted {
+            assert!(d.stage().has_prim(path), "missing pasted layer {path}");
+        }
+        let p = d.stage().prim(&roto).unwrap();
+        let Some(Value::FloatList(data)) = p.value("param:0000") else {
+            panic!("missing strokes")
+        };
+        assert_eq!(data.len(), brush * 256 * 6);
+        for (i, p) in data.chunks_exact(6).enumerate() {
+            let q = xy(i);
+            assert!(
+                (p[4] - q[0]).abs() < 1e-8 && (p[5] - q[1]).abs() < 1e-8,
+                "stroke point {i}"
+            );
+        }
+        let p = d.stage().prim(&fx).unwrap();
+        let link = bae_anim::camera_points::Link::read(p.value("tracker:points")).unwrap();
+        assert_eq!(link.measured.as_ref(), analyses.last());
+        assert!(
+            p.value(&bae_anim::camera_points::measured_attr(
+                analyses.last().unwrap()
+            ))
+            .is_some()
+        );
+    };
+    for d in &r.docs {
+        verify_payload(d);
+    }
     let mut day = AutoSnapshots::new(Duration::from_secs(3600));
     day.retention = Retention::keep_all();
     for hour in 0..=24 {
@@ -549,6 +590,7 @@ fn hour_and_return() {
     r.settle(false);
     r.check();
     for d in &r.docs {
+        verify_payload(d);
         for k in 1..=24 {
             verify(d, 2, k);
             verify(d, 0, n + k);
@@ -723,6 +765,30 @@ impl Savings {
         }
     }
 }
+fn persisted(label: &str, doc: &bae_interop_ae::Interchange) -> Vec<u8> {
+    use bae_sync::DocSet;
+    let mut project = Project::new();
+    bae_interop_ae::open_document_into(doc, Path::new("mask.aep"), &mut project.stage, &|_| None)
+        .unwrap();
+    let root = DocKey::sublayer(&SublayerId::root());
+    let bytes = project
+        .stage
+        .export_updates(&root, &VersionVector::default())
+        .unwrap()
+        .len();
+    let tmp = tempfile::tempdir().unwrap();
+    let saved = tmp.path().join("mask.bae");
+    project.save_as(&saved).unwrap();
+    let back = Project::open(&saved).unwrap();
+    let ae = bae_interop_ae::export::export(&back.stage, &Default::default());
+    let encoded = bae_interop_ae::aep::encode(&ae, &|_: &str| None).unwrap();
+    println!(
+        "PACK {label} update_bytes={bytes} file_bytes={} roundtrip_bytes={}",
+        saved.metadata().unwrap().len(),
+        encoded.len()
+    );
+    encoded
+}
 #[test]
 fn coordinates() {
     let mut d = blank(0);
@@ -736,12 +802,20 @@ fn coordinates() {
         &Default::default(),
     ));
     let mut read = bae_interop_ae::read_project_bytes(Path::new("mask.aep"), &input).unwrap();
+    let before = persisted("double", &read);
     let a = encode(&read);
     assert!(a == encode(&read), "baseline varies");
     let mut s = Savings::default();
     s.shorten(&mut read.prims);
     assert!(s.coords >= 256 * 96 * 6);
     let b = encode(&read);
+    let after = persisted("short", &read);
+    println!(
+        "PACK roundtrip_diff={} first_diff={:?}",
+        before.iter().zip(&after).filter(|(l, r)| l != r).count()
+            + before.len().abs_diff(after.len()),
+        before.iter().zip(&after).position(|(l, r)| l != r)
+    );
     let mismatch = a.iter().zip(&b).filter(|(l, r)| l != r).count() + a.len().abs_diff(b.len());
     println!(
         "SHORT coords={} f64_changed={} before={} after={} input={} baseline={} shortened={} bytes_changed={} first_diff={:?}",

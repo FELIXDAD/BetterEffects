@@ -35,6 +35,7 @@ for mode in hub folder; do
         PACE=1 run "$mode-hour" 180 hour_and_return
         run "$mode-join" 100 first_join
     else
+        run "$mode-legacy" 125 legacy
         PACE=1 run "$mode-hour" 2100 hour_and_return
         MIB=130 PACE=1 run "$mode-paced" 1300 first_join
         MIB=$big run "$mode-join" 1300 first_join
