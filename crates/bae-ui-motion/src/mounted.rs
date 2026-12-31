@@ -1,6 +1,7 @@
 //! Installed only when another editor is present or the project lives on a hub.
 //! A worker owns every probe, filesystem check, and settings read.
 mod choice;
+mod space;
 mod output;
 use crate::preview_snapshot::PreviewSnapshot;
 use bae_model::{

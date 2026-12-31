@@ -311,6 +311,7 @@ fn check_original(case: &str) {
                 std::fs::remove_file(&source).unwrap();
             }
         }
+        mount.0.playing.store(true, Ordering::Relaxed);
         let mut files = AssetFiles::new(None);
         let start = Instant::now();
         let ranges = [(
