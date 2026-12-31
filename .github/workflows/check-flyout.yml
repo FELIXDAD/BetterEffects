@@ -1,0 +1,84 @@
+name: Toolbar hold and slide
+on:
+  push:
+    branches: ['tmp/icons-flyout-015b']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: Reproduce on the original toolbar
+        run: |
+          git apply -R product.patch
+          trap 'git restore -- crates/bae-ui-motion/src/tools/toolbar.rs' EXIT
+          if cargo test --locked -p bae-ui-motion --lib tests::toolbar:: > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -50 "$RUNNER_TEMP/red"
+          grep 'held highlight:' "$RUNNER_TEMP/red"
+          grep 'release outside' "$RUNNER_TEMP/red"
+      - name: Check all groups and shortcuts
+        if: '!cancelled()'
+        run: |
+          cargo test --locked -p bae-ui-motion --lib -- tests::toolbar:: tools::tests:: blend_dropdown_last_mode_is_clickable_in_the_second_column a_dropdown_control_shows_its_own_items
+      - name: Clippy and format
+        if: '!cancelled()'
+        run: |
+          cargo fmt -p bae-ui-motion --check
+          cargo clippy --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings
+  window:
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 145
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Measure and run the fixed version
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          cargo xtask size --json after.json
+          python tools/windows/check_flyout.py (Get-Content after.json | ConvertFrom-Json).binary
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flyout
+          path: |
+            flyout/*.png
+            after.json
+          retention-days: 7
+      - name: Size with the old toolbar
+        run: |
+          git apply -R product.patch
+          cargo xtask size --json before.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: before
+          path: before.json
+          retention-days: 7

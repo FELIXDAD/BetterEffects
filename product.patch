@@ -1,0 +1,111 @@
+diff --git a/crates/bae-ui-motion/src/tools/toolbar.rs b/crates/bae-ui-motion/src/tools/toolbar.rs
+index d0aedf11cf4..2130d8acb81 100644
+--- a/crates/bae-ui-motion/src/tools/toolbar.rs
++++ b/crates/bae-ui-motion/src/tools/toolbar.rs
+@@ -67,19 +67,11 @@ fn shortcut_text(keymap: &Keymap, group: Group) -> Option<String> {
+     keymap.chords_for(action).next().map(|c| c.display())
+ }
+ 
+-#[derive(Default)]
+-struct ViewState {
+-    /// Group whose flyout is open.
+-    flyout: Option<Group>,
+-    /// It was opened by pressing and holding the button: the release is not a
+-    /// click that closes it.
+-    by_hold: bool,
+-}
+-
+ /// The AE toolbar. Holds the [`SharedTools`] resource it was registered with.
+ pub struct AeToolbar {
+     tools: SharedTools,
+-    view: Mutex<ViewState>,
++    /// Button whose long press opened a menu and has not yet been released.
++    held: Mutex<Option<Group>>,
+     /// What the options bar shows about the selected layers, for the stage
+     /// revision and selection it was worked out for: not looked up again
+     /// every frame (with hundreds of layers selected that took a
+@@ -102,15 +94,11 @@ impl AeToolbar {
+     pub fn new(tools: SharedTools) -> Self {
+         AeToolbar {
+             tools,
+-            view: Mutex::new(ViewState::default()),
++            held: Mutex::new(None),
+             selection: Mutex::new(None),
+         }
+     }
+ 
+-    fn view(&self) -> std::sync::MutexGuard<'_, ViewState> {
+-        self.view.lock().unwrap()
+-    }
+-
+     /// The selected layers' paint and whether one is 3D, worked out again
+     /// only when the stage or the selection changed.
+     fn selection_facts(
+@@ -261,17 +249,19 @@ impl AeToolbar {
+             open_flyout = held || resp.secondary_clicked() || on_triangle;
+         }
+         if open_flyout {
+-            let mut v = self.view();
+-            v.flyout = Some(group);
+-            v.by_hold = resp.is_pointer_button_down_on();
++            *self.held.lock().unwrap() = resp.is_pointer_button_down_on().then_some(group);
+             egui::Popup::open_id(ui.ctx(), flyout_id);
+         }
+         let flyout_open = egui::Popup::is_id_open(ui.ctx(), flyout_id);
++        // A drag or a long wait can make the release cease to be a click.
++        let released_hold = flyout_open
++            && ui.input(|i| i.pointer.primary_released())
++            && self.held.lock().unwrap().take() == Some(group);
+         if resp.clicked() && !open_flyout {
+             if flyout_open {
+                 // A click on the button closes its open flyout, except the
+                 // release of the press that opened it.
+-                if !std::mem::take(&mut self.view().by_hold) {
++                if !released_hold {
+                     egui::Popup::close_id(ui.ctx(), flyout_id);
+                 }
+             } else {
+@@ -313,24 +303,20 @@ impl AeToolbar {
+                     }
+                 });
+             let popup_rect = shown_popup.map(|r| r.response.rect);
+-            let (clicked_at, escape) = ui.input(|i| {
+-                (
+-                    i.pointer
+-                        .any_click()
+-                        .then(|| i.pointer.interact_pos())
+-                        .flatten(),
+-                    i.key_pressed(egui::Key::Escape),
+-                )
+-            });
+-            let outside = clicked_at.is_some_and(|p| {
+-                !resp.rect.contains(p) && !popup_rect.is_some_and(|r| r.contains(p))
++            let dismiss = ui.input(|i| {
++                let p = &i.pointer;
++                i.key_pressed(egui::Key::Escape)
++                    || (released_hold && p.is_decidedly_dragging())
++                    || (released_hold || p.any_click())
++                        && p.interact_pos().is_some_and(|at| {
++                            !resp.rect.contains(at) && !popup_rect.is_some_and(|r| r.contains(at))
++                        })
+             });
+             if let Some(tool) = picked {
+                 self.tools.lock().set(tool);
+             }
+-            if picked.is_some() || outside || escape {
++            if picked.is_some() || dismiss {
+                 egui::Popup::close_id(ui.ctx(), flyout_id);
+-                self.view().flyout = None;
+             }
+         }
+     }
+@@ -767,7 +753,8 @@ fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> Response {
+     let (rect, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
+     let resp = resp.labeled_toggle(egui::WidgetType::RadioButton, tr(tool.name()), current);
+     let p = ui.painter();
+-    if resp.hovered() {
++    // egui suppresses hover while the press belongs to the toolbar button.
++    if resp.contains_pointer() {
+         p.rect_filled(rect, 2.0, color::ACCENT_DIM);
+     }
+     if current {
