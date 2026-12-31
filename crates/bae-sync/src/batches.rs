@@ -126,12 +126,7 @@ impl Batches {
             // stream. Never advance past operations the frame did not carry.
             if let Message::Updates { data, .. } = &msg {
                 let meta = LoroDoc::decode_import_blob_meta(data, true)?;
-                if meta.partial_end_vv.len() != spans.len()
-                    || spans.iter().any(|s| {
-                        meta.partial_start_vv.get(&s.peer).copied().unwrap_or(0) != s.counter.start
-                            || meta.partial_end_vv.get(&s.peer) != Some(&s.counter.end)
-                    })
-                {
+                if !covers(&spans, &meta.partial_start_vv, &meta.partial_end_vv) {
                     return Err(SyncError::Crdt("incomplete range export".into()));
                 }
             }
@@ -196,5 +191,38 @@ impl Batches {
             }
         });
         label
+    }
+}
+
+fn covers(spans: &[IdSpan], start: &VersionVector, end: &VersionVector) -> bool {
+    spans.iter().all(|s| {
+        start.get(&s.peer).copied().unwrap_or(0) <= s.counter.start
+            && end.get(&s.peer).is_some_and(|&n| n >= s.counter.end)
+    })
+}
+
+// A wider block can carry an extra author and operations on both sides.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_gap_in_the_requested_ranges_blocks_progress() {
+        let spans = [IdSpan::new(1, 3, 10), IdSpan::new(2, 0, 7)];
+        let mut start = VersionVector::new();
+        let mut end = VersionVector::new();
+        start.insert(1, 1);
+        end.insert(1, 11);
+        end.insert(2, 7);
+        end.insert(3, 1);
+        assert!(covers(&spans, &start, &end));
+        start.insert(1, 4);
+        assert!(!covers(&spans, &start, &end));
+        start.insert(1, 3);
+        end.insert(1, 9);
+        assert!(!covers(&spans, &start, &end));
+        end.insert(1, 10);
+        end.remove(&2);
+        assert!(!covers(&spans, &start, &end));
     }
 }
