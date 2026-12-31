@@ -8358,6 +8358,46 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
 pub(crate) mod tests {
     use super::*;
 
+    #[test]
+    fn changing_slider_values_preserves_the_registered_fields() {
+        // SAFETY: the definition starts zeroed and each read uses the active arm.
+        unsafe {
+            let mut d: ae::PF_ParamDef = std::mem::zeroed();
+            d.param_type = ae::PF_Param_SLIDER;
+            d.u.sd.value_str[0] = 65;
+            d.u.sd.value_desc[0] = 66;
+            let mut given = as_given(&d);
+            set_value(&mut given, &ParamValue::Int(12));
+            let x = given.u.sd;
+            assert_eq!((x.value, x.value_str[0], x.value_desc[0]), (12, 65, 66));
+
+            d = std::mem::zeroed();
+            d.param_type = ae::PF_Param_FIX_SLIDER;
+            d.u.fd.value_str[0] = 67;
+            d.u.fd.value_desc[0] = 68;
+            let mut given = as_given(&d);
+            set_value(&mut given, &ParamValue::Float(5.5));
+            let x = given.u.fd;
+            assert_eq!(
+                (x.value, x.value_str[0], x.value_desc[0]),
+                (fixed(5.5), 67, 68)
+            );
+
+            d = std::mem::zeroed();
+            d.param_type = ae::PF_Param_FLOAT_SLIDER;
+            d.u.fs_d.value_desc[0] = 69;
+            d.u.fs_d.useExponent = 1;
+            d.u.fs_d.exponent = 2.0;
+            let mut given = as_given(&d);
+            set_value(&mut given, &ParamValue::Float(25.0));
+            let x = given.u.fs_d;
+            assert_eq!(
+                (x.value, x.value_desc[0], x.useExponent, x.exponent),
+                (25.0, 69, 1, 2.0)
+            );
+        }
+    }
+
     /// The second parameter of an id has 1000 more, as in AE's projects, and
     /// says which id BAE gave it before; ids that nobody repeats stay, and so
     /// does one a parameter has of its own.

@@ -1437,16 +1437,16 @@
 结构字段	PF_ParamDef		flags	做了			有	
 结构字段	PF_ParamDef		u	做了			有	
 结构字段	PF_SliderDef		value	做了			有	
-结构字段	PF_SliderDef		value_str	没做	不填、不读			
-结构字段	PF_SliderDef		value_desc	没做	不填、不读			
+结构字段	PF_SliderDef		value_str	没做	改数值时保留插件登记的文字，控件尚未用它，等 AE 实测			
+结构字段	PF_SliderDef		value_desc	没做	改数值时保留插件登记的文字，控件尚未用它，等 AE 实测			
 结构字段	PF_SliderDef		valid_min	做了			有	
 结构字段	PF_SliderDef		valid_max	做了			有	
 结构字段	PF_SliderDef		slider_min	做了			有	
 结构字段	PF_SliderDef		slider_max	做了			有	
 结构字段	PF_SliderDef		dephault	做了			有	
 结构字段	PF_FixedSliderDef		value	做了			有	
-结构字段	PF_FixedSliderDef		value_str	没做	不填、不读			
-结构字段	PF_FixedSliderDef		value_desc	没做	不填、不读			
+结构字段	PF_FixedSliderDef		value_str	没做	改数值时保留插件登记的文字，控件尚未用它，等 AE 实测			
+结构字段	PF_FixedSliderDef		value_desc	没做	改数值时保留插件登记的文字，控件尚未用它，等 AE 实测			
 结构字段	PF_FixedSliderDef		valid_min	做了			有	
 结构字段	PF_FixedSliderDef		valid_max	做了			有	
 结构字段	PF_FixedSliderDef		slider_min	做了			有	
@@ -1456,7 +1456,7 @@
 结构字段	PF_FixedSliderDef		display_flags	做了				
 结构字段	PF_FloatSliderDef		value	做了			有	
 结构字段	PF_FloatSliderDef		phase	做了			有	
-结构字段	PF_FloatSliderDef		value_desc	没做	不填、不读			
+结构字段	PF_FloatSliderDef		value_desc	没做	改数值时保留插件登记的文字，控件尚未用它，等 AE 实测			
 结构字段	PF_FloatSliderDef		valid_min	做了			有	
 结构字段	PF_FloatSliderDef		valid_max	做了			有	
 结构字段	PF_FloatSliderDef		slider_min	做了			有	
@@ -1466,8 +1466,8 @@
 结构字段	PF_FloatSliderDef		display_flags	做了				
 结构字段	PF_FloatSliderDef		fs_flags	做了				
 结构字段	PF_FloatSliderDef		curve_tolerance	做了				
-结构字段	PF_FloatSliderDef		useExponent	没做	不填、不读			
-结构字段	PF_FloatSliderDef		exponent	没做	不填、不读			
+结构字段	PF_FloatSliderDef		useExponent	没做	改数值时保留插件登记的指数，控件尚未用它，等 AE 实测			
+结构字段	PF_FloatSliderDef		exponent	没做	改数值时保留插件登记的指数，控件尚未用它，等 AE 实测			
 结构字段	PF_AngleDef		value	做了			有	
 结构字段	PF_AngleDef		dephault	做了			有	
 结构字段	PF_AngleDef		valid_min	做了			有	
