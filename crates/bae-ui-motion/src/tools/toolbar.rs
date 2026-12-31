@@ -21,7 +21,7 @@ use bae_ui::color_picker::{self, ColorEdit};
 use bae_ui::icons::{self, Icon};
 use bae_ui::theme::{self, color};
 use bae_ui::{Keymap, PanelContext, Toolbar, tr, widgets};
-use egui::{Align2, Color32, Id, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::json;
 
 use super::{
@@ -293,11 +293,7 @@ impl AeToolbar {
                     ui.set_min_width(220.0);
                     let key = shortcut_text(keymap, group).unwrap_or_default();
                     for &tool in group.members() {
-                        let r = flyout_row(ui, tool, tool == shown, &key);
-                        // Click a row, or press the button, move here and release.
-                        let released_here = r.contains_pointer()
-                            && ui.input(|i| i.pointer.primary_released());
-                        if r.clicked() || released_here {
+                        if flyout_row(ui, tool, tool == shown, &key) {
                             picked = Some(tool);
                         }
                     }
@@ -748,13 +744,18 @@ fn small(text: &str) -> egui::RichText {
         .color(color::TEXT)
 }
 
-fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> Response {
+fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> bool {
     let w = ui.available_width().max(200.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
     let resp = resp.labeled_toggle(egui::WidgetType::RadioButton, tr(tool.name()), current);
     let p = ui.painter();
-    // egui suppresses hover while the press belongs to the toolbar button.
-    if resp.contains_pointer() {
+    // The toolbar still owns the press. Hit-test this frame’s popup geometry
+    // directly, including when a move and release arrive in the same frame.
+    let (over, released) = ui.input(|i| {
+        let over = i.pointer.interact_pos().is_some_and(|at| rect.contains(at));
+        (over, i.pointer.primary_released())
+    });
+    if over {
         p.rect_filled(rect, 2.0, color::ACCENT_DIM);
     }
     if current {
@@ -784,7 +785,7 @@ fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> Response {
         theme::body(),
         color::TEXT_DIM,
     );
-    resp
+    resp.clicked() || (over && released)
 }
 
 /// A toolbar separator whose left edge is at `x`: 2 × 22 pt, centered on
