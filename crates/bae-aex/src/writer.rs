@@ -1,0 +1,191 @@
+//! Installed RGB movie writers. Only a render starts a private runner.
+//! MediaEncoders owns staging, cleanup and replacement of a previous file.
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use bae_aex_host::ipc::{MovieEncoder, Runner, RunnerError};
+use bae_aex_host::stay::FileFormat;
+use bae_media::export::{MovieWriter, convert_frame_cow};
+use bae_media::{
+    AlphaMode, CpuFrame, EncodeOutput, EncodeSettings, Encoder, EncoderFormat, MediaEncoders,
+    MediaError, PixelFormat, VideoCodec,
+};
+
+const FLUSH: &str = "The {name} plug-in failed to finish the output sequence (AEIO_Flush). Any previous file has been kept.";
+const FAILED: &str = "The {name} plug-in could not write the movie. {reason}";
+
+pub(super) fn publish(exe: &Path, found: &[(PathBuf, FileFormat)]) {
+    let mut writers = Vec::new();
+    for (plugin, format) in found {
+        if format.movie.is_none() || format.creates.is_none() {
+            continue;
+        }
+        // Keep local paths out of portable templates. Ambiguous IDs are
+        // suppressed by install_writers, never redirected to another file.
+        let id = format!(
+            "aeio/{:08x}/{}/{}",
+            format.signature, format.index, format.name
+        );
+        writers.push(Arc::new(Writer {
+            id,
+            exe: exe.into(),
+            plugin: plugin.clone(),
+            format: format.clone(),
+        }) as Arc<dyn MovieWriter>);
+    }
+    if !writers.is_empty() {
+        bae_i18n::register_base([
+            (
+                FLUSH,
+                "“{name}”插件刷新输出序列失败（AEIO_Flush）。已有的文件会保留。",
+            ),
+            (FAILED, "“{name}”插件未能写出影片。{reason}"),
+        ]);
+        MediaEncoders::install_writers(writers);
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+struct Writer {
+    id: String,
+    exe: PathBuf,
+    plugin: PathBuf,
+    format: FileFormat,
+}
+
+impl MovieWriter for Writer {
+    fn name(&self) -> &str {
+        &self.format.name
+    }
+    fn extension(&self) -> &str {
+        self.format.creates.as_deref().unwrap_or_default()
+    }
+}
+
+fn failed(name: &str, e: RunnerError) -> MediaError {
+    let message = if matches!(&e, RunnerError::Failed(s) if s.starts_with("AEIO_Flush failed (")) {
+        tracing::warn!("{name}: {e}");
+        bae_i18n::tr(FLUSH).to_owned()
+    } else {
+        bae_i18n::tr(FAILED).replace("{reason}", &e.to_string())
+    };
+    MediaError::Writer(message.replace("{name}", name))
+}
+
+impl EncoderFormat for Writer {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn supports(&self, s: &EncodeSettings) -> bool {
+        s.codec == VideoCodec::Installed
+            && s.bit_depth == 8
+            && !s.has_alpha()
+            && s.audio.is_none()
+            && s.writer.as_ref().is_some_and(|choice| choice.id == self.id)
+            && self
+                .format
+                .movie
+                .and_then(|m| m.argb_bytes([s.width, s.height]))
+                .is_some()
+    }
+
+    fn create(&self, s: &EncodeSettings) -> Result<Box<dyn Encoder>, MediaError> {
+        let fps = (s.frame_rate.as_f64() * 65536.0).round();
+        if !self.supports(s) || !(1.0..=f64::from(i32::MAX)).contains(&fps) {
+            return Err(MediaError::Unsupported(self.id.clone()));
+        }
+        let start = || {
+            let mut runner = Runner::start_for(&self.exe, &self.plugin)?;
+            let modules = runner.file_formats(&self.plugin)?;
+            if modules.get(self.format.index) != Some(&self.format) {
+                return Err(RunnerError::Failed("AEIO registration changed".into()));
+            }
+            runner.begin_movie(
+                &self.format,
+                &s.path,
+                [s.width, s.height],
+                fps as i32,
+                s.writer.as_ref().unwrap().options.clone(),
+            )
+        };
+        let movie = start().map_err(|e| failed(self.name(), e))?;
+        Ok(Box::new(Encoding {
+            movie,
+            settings: s.clone(),
+            name: self.name().into(),
+            frames: 0,
+        }))
+    }
+}
+
+struct Encoding {
+    movie: MovieEncoder,
+    settings: EncodeSettings,
+    name: String,
+    frames: u64,
+}
+
+impl Encoding {
+    fn append(&mut self, size: [u32; 2], stride: usize, rows: &[u8]) -> Result<(), MediaError> {
+        if size != [self.settings.width, self.settings.height] {
+            return Err(MediaError::Unsupported("AEIO frame size changed".into()));
+        }
+        self.movie
+            .append(stride, rows)
+            .map_err(|e| failed(&self.name, e))?;
+        self.frames += 1;
+        Ok(())
+    }
+}
+
+impl Encoder for Encoding {
+    fn settings(&self) -> &EncodeSettings {
+        &self.settings
+    }
+    fn frames_written(&self) -> u64 {
+        self.frames
+    }
+    fn input_format(&self) -> Option<(PixelFormat, AlphaMode)> {
+        Some((PixelFormat::Rgba8, AlphaMode::Opaque))
+    }
+    fn push_mapped_rows(
+        &mut self,
+        format: PixelFormat,
+        alpha: AlphaMode,
+        size: [u32; 2],
+        stride: usize,
+        bytes: &[u8],
+    ) -> Result<bool, MediaError> {
+        if Some((format, alpha)) != self.input_format() {
+            return Ok(false);
+        }
+        self.append(size, stride, bytes)?;
+        Ok(true)
+    }
+    fn push_frame(&mut self, frame: &CpuFrame) -> Result<(), MediaError> {
+        let rows = convert_frame_cow(frame, PixelFormat::Rgba8, AlphaMode::Opaque);
+        self.append(
+            [rows.width, rows.height],
+            rows.bytes_per_row() as usize,
+            &rows.data,
+        )
+    }
+    fn finish(self: Box<Self>) -> Result<EncodeOutput, MediaError> {
+        self.movie.finish().map_err(|e| failed(&self.name, e))?;
+        Ok(EncodeOutput {
+            files: vec![self.settings.path],
+            frames: self.frames,
+            ..Default::default()
+        })
+    }
+
+    fn abort(self: Box<Self>) {
+        // Closing the runner ends an interrupted stream. On Windows the
+        // handle must be closed before its staging file can be removed.
+        drop(self.movie);
+        let _ = std::fs::remove_file(self.settings.path);
+    }
+}
