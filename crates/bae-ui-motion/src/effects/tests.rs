@@ -2934,6 +2934,25 @@ fn a_new_effect_is_selected_so_delete_removes_it() {
     assert!(fx.stack(&layer).is_empty());
 }
 
+#[test]
+fn preset_uses_the_effect_under_the_pointer_not_the_first_in_the_stack() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let blur = fx.apply(&layer, "ADBE Gaussian Blur 2");
+    let fill = fx.apply(&layer, "ADBE Fill");
+    let session = fx.resources.get::<SharedSession>().unwrap();
+    session
+        .lock()
+        .select_effects(vec![blur.clone(), fill.clone()]);
+    let drag = EffectDrag::existing(&fx.stage, session, &fill);
+    assert_eq!(drag.moved_within(&layer).unwrap(), &[blur, fill.clone()]);
+    egui::DragAndDrop::set_payload(&fx.ctx, drag);
+    let parts = crate::presets::save::dragged(&fx.ctx).unwrap();
+    let what = crate::presets::save::dropped(&fx.stage, session, &parts).unwrap();
+    assert_eq!(what.selected.len(), 2);
+    assert_eq!(what.selected[0].name, instance_name(&fx.stage, &fill));
+}
+
 /// Dragging an effect takes the selected effects of its layer when it is one
 /// of them (in stack order), else just it; dropped before an effect they go
 /// above it, below the last at the bottom (effect.reorder's index counts the
