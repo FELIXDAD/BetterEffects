@@ -424,3 +424,130 @@ fn first_limit_counts_unseen_recent_editors_until_their_own_receipt() {
         .unwrap();
     assert!(h.blockers(&here).is_empty());
 }
+
+#[test]
+fn copies_carry_checkpoints_after_the_source_is_gone() {
+    use bae_model::{BaezAsset, Project, WriteJob};
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("Source.bae");
+    let cmd = CommandRegistry::with_builtins();
+    let mut p = Project::new();
+    let mut h = History::new();
+    let a = AuthorId::system();
+    let mut cp = None;
+    for name in ["First", "Second", "Third"] {
+        cmd.execute(
+            &mut p.stage,
+            &a,
+            "prim.create",
+            json!({"path":format!("/{name}"),"prim_type":"Comp"}),
+        )
+        .unwrap();
+        if cp.is_none() {
+            cp = Some(
+                h.create_checkpoint(&bae_sync::Line::Main, &p.stage, &a, "V1", "")
+                    .unwrap(),
+            );
+        }
+    }
+    let cp = cp.unwrap();
+    h.set_retention(&a, HistoryRetention::Day).unwrap();
+    p.save_as(&src).unwrap();
+    h.save(&src).unwrap();
+    assert!(bae_sync::history::compact_file(&src, i64::MAX / 2).unwrap());
+    let mut p = Project::open(&src).unwrap();
+    let copy = d.path().join("Backup.bae");
+    let normal = d.path().join("Another.bae");
+    let package = d.path().join("WithFootage.baez");
+    p.contents()
+        .with_files_of(None)
+        .write(&copy, WriteJob::default())
+        .unwrap();
+    let image = d.path().join("image.bin");
+    std::fs::write(&image, b"test").unwrap();
+    p.write_baez(
+        &package,
+        &[BaezAsset {
+            name: "assets/image.bin".into(),
+            source: image,
+        }],
+    )
+    .unwrap();
+    p.save_as(&normal).unwrap();
+    std::fs::remove_file(src).unwrap();
+    let check = |s: &Stage, h: &History| {
+        let old = h.view(s, &cp.id).unwrap();
+        assert!(old.stage().has_prim(&"/First".parse().unwrap()));
+        assert!(!old.stage().has_prim(&"/Second".parse().unwrap()));
+    };
+    check(&p.stage, &h);
+    for f in [normal, copy, package] {
+        check(
+            &Project::open(&f).unwrap().stage,
+            &History::load(f).unwrap(),
+        );
+    }
+}
+
+#[test]
+fn interactive_save_avoids_small_cuts_and_ignores_close_throttle_on_exit() {
+    use bae_model::{Project, Value};
+    use bae_sync::history::{HUB_BASELINE, compact_file, compact_on_save};
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("Time.bae");
+    let a = AuthorId::system();
+    let mut p = Project::new();
+    let cmd = CommandRegistry::with_builtins();
+    cmd.execute(
+        &mut p.stage,
+        &a,
+        "prim.create",
+        json!({"path":"/One","prim_type":"Effect"}),
+    )
+    .unwrap();
+    let mut h = History::new();
+    h.set_retention(&a, HistoryRetention::Hour).unwrap();
+    let now = 2_000_000_000;
+    let set = |p: &mut Project, n: u8| {
+        p.stage
+            .sublayers()
+            .next()
+            .unwrap()
+            .doc()
+            .set_next_commit_timestamp(now - 7200 + i64::from(n));
+        let mut data = vec![0; 65536];
+        let mut x = u64::from(n);
+        for b in data.as_chunks_mut::<8>().0 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            b.copy_from_slice(&x.to_le_bytes());
+        }
+        cmd.execute(
+            &mut p.stage,
+            &a,
+            "attr.set",
+            json!({"path":"/One","attr":"state","value":Value::Bytes(data.into())}),
+        )
+        .unwrap();
+    };
+    set(&mut p, 1);
+    p.save_as(&file).unwrap();
+    h.save(&file).unwrap();
+    assert!(!compact_on_save(&file, now, HUB_BASELINE).unwrap().written);
+    for n in 2..12 {
+        set(&mut p, n);
+    }
+    p.save().unwrap();
+    assert!(compact_on_save(&file, now, HUB_BASELINE).unwrap().written);
+    for n in 12..20 {
+        set(&mut p, n);
+    }
+    p.save().unwrap();
+    assert!(
+        !compact_on_save(&file, now + 1799, HUB_BASELINE)
+            .unwrap()
+            .written
+    );
+    assert!(compact_file(&file, now + 1799).unwrap());
+}

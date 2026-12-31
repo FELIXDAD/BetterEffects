@@ -2064,7 +2064,7 @@ impl Document {
             place,
         } = opened.into();
         self.leave_saves();
-        self.stop_sharing();
+        self.close_project_links();
         // A package's own fonts win over installed ones (workstream 21).
         bae_text::add_project_fonts(fonts);
         self.aep = None;
@@ -2673,6 +2673,25 @@ impl Document {
         // stays, the edits since are unsaved.
         self.leave_place();
         *self.local_events.lock().unwrap() = None;
+    }
+
+    /// On replacement or exit, check even small savings after the link closes.
+    pub(crate) fn close_project_links(&mut self) {
+        if self.is_file()
+            && !self.read_only()
+            && self.unread.first().is_none()
+            && let Some(place) = self.project.location()
+            && self
+                .versions
+                .lock()
+                .history
+                .retention()
+                .and_then(|r| r.seconds())
+                .is_some()
+        {
+            self.closing.compact_after_close(place.to_owned());
+        }
+        self.stop_sharing();
     }
 
     /// Not edited together any more. The last one to leave a project that is

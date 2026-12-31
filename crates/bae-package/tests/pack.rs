@@ -1571,3 +1571,53 @@ fn footage_of_two_people_stays_in_the_package() {
     ));
     assert_eq!(opened.missing(), [p("/assets/d")]);
 }
+
+fn handoff_omits_local_checkpoints(collect: bool) {
+    use std::io::Write as _;
+    let (fx, _) = Fixture::new();
+    let local = fx.project.location().unwrap();
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(local)
+        .unwrap();
+    let mut zip = zip::ZipWriter::new_append(file).unwrap();
+    let entry = format!("checkpoints/nodes/{}", "e".repeat(64));
+    zip.start_file(&entry, zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"private-checkpoint-value").unwrap();
+    zip.finish().unwrap();
+    assert!(all_text(local).contains("private-checkpoint-value"));
+    let out = fx.root.join(if collect {
+        "give/Film.bae"
+    } else {
+        "Film.baez"
+    });
+    if collect {
+        collect_files(&fx.source(), &out, &PackOptions::default()).unwrap();
+    } else {
+        pack(
+            &fx.source(),
+            &out,
+            &PackOptions::default(),
+            WriteOptions::default(),
+        )
+        .unwrap();
+    }
+    let bytes = all_text(&out);
+    for secret in [
+        "private-checkpoint-value",
+        "checkpoints/nodes/",
+        &bae_model::asset::to_slash(&fx.root),
+    ] {
+        assert!(!bytes.contains(secret));
+    }
+}
+#[test]
+fn collect_does_not_send_private_checkpoint_paths() {
+    handoff_omits_local_checkpoints(true);
+}
+#[test]
+fn pack_does_not_send_private_checkpoint_paths() {
+    handoff_omits_local_checkpoints(false);
+}

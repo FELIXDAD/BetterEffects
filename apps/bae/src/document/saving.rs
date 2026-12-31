@@ -295,7 +295,7 @@ impl Job {
             let time = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default();
-            match bae_sync::history::compact_for_limit(target, time.as_secs() as i64, limit) {
+            match bae_sync::history::compact_on_save(target, time.as_secs() as i64, limit) {
                 Ok(outcome) => {
                     too_large = outcome.too_large;
                     if outcome.written

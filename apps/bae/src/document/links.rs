@@ -49,6 +49,7 @@ pub(super) struct ClosingLinks {
     links: Vec<Link>,
     /// Projects closed, to be put away once the links are done.
     leaving: Vec<(PathBuf, HowToLeave)>,
+    compact: Vec<PathBuf>,
     /// Being put away; the sender goes when done.
     away: Vec<Away>,
     /// Where projects still to be put away are noted, for the next launch.
@@ -136,13 +137,19 @@ impl ClosingLinks {
 
     /// Projects closed are still being put away.
     pub fn putting_away(&self) -> bool {
-        !self.leaving.is_empty() || self.away.iter().any(|a| !a.waiting)
+        !self.compact.is_empty() || !self.leaving.is_empty() || self.away.iter().any(|a| !a.waiting)
     }
 
     /// The project at `place` is still being put away: opening it again waits.
     pub fn is_leaving(&self, place: &Path) -> bool {
-        self.leaving.iter().any(|(p, _)| p == place)
+        self.compact.iter().any(|p| p == place)
+            || self.leaving.iter().any(|(p, _)| p == place)
             || self.away.iter().any(|a| !a.waiting && a.place == place)
+    }
+
+    /// Request a final cut only after all writers have released the project.
+    pub fn compact_after_close(&mut self, place: PathBuf) {
+        self.compact.push(place);
     }
 
     /// The project at `place` was closed.
@@ -165,7 +172,18 @@ impl ClosingLinks {
         if !self.links.is_empty() {
             return;
         }
-        for (place, how) in std::mem::take(&mut self.leaving) {
+        let mut jobs: Vec<_> = std::mem::take(&mut self.leaving)
+            .into_iter()
+            .map(|(p, h)| (p, Some(h)))
+            .collect();
+        let compact = std::mem::take(&mut self.compact);
+        for p in &compact {
+            if !jobs.iter().any(|(path, _)| path == p) {
+                jobs.push((p.clone(), None));
+            }
+        }
+        for (place, how) in jobs {
+            let final_cut = compact.contains(&place);
             let (done, rx) = mpsc::channel();
             let progress = Arc::<Progress>::default();
             let wake = self.wake.clone();
@@ -180,7 +198,14 @@ impl ClosingLinks {
                         }
                         open
                     };
-                    run(&to, &how, &job, &pending, tell);
+                    if let Some(how) = how {
+                        run(&to, &how, &job, &pending, final_cut, tell);
+                    } else {
+                        finish_compaction(&to, bae_sync::history::HUB_BASELINE);
+                        if let Some(wake) = &wake {
+                            wake();
+                        }
+                    }
                 });
             match spawned {
                 Ok(_) => self.away.push(Away {
@@ -319,6 +344,15 @@ impl Away {
     }
 }
 
+fn finish_compaction(path: &Path, limit: usize) {
+    let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return;
+    };
+    if let Err(e) = bae_sync::history::compact_for_limit(path, now.as_secs() as i64, limit) {
+        tracing::warn!("kept the full editing history: {e}");
+    }
+}
+
 /// A computer that crashed with the project open counts as having it open for
 /// up to 40 seconds; then this one is the last. Until then a share may be back,
 /// too, or whoever read footage in the file is done.
@@ -332,6 +366,7 @@ fn run(
     how: &HowToLeave,
     progress: &Progress,
     pending: &Pending,
+    final_cut: bool,
     tell: impl Fn(PutAway) -> bool,
 ) {
     let copied = |copied: u64, total: u64, _: &str| progress.report(copied, total);
@@ -344,6 +379,15 @@ fn run(
             HowToLeave::Keep => bae_sync::fold_with(place, job),
             HowToLeave::GiveUp(client) => bae_sync::discard(place, client, job),
         };
+        // A successful fold that wrote the file already checked its history.
+        if final_cut
+            && matches!(
+                result,
+                Ok(Folded::Done { written: false } | Folded::Nothing)
+            )
+        {
+            finish_compaction(place, bae_sync::history::folder_baseline());
+        }
         let open = matches!(result, Ok(Folded::Open));
         let failed = match result {
             Ok(Folded::Nothing | Folded::Done { .. } | Folded::Open) => None,

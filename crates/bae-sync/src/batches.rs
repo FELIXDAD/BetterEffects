@@ -9,7 +9,7 @@ use crate::{
     ops::{Target, Walker},
 };
 
-pub(crate) const TARGET: usize = 8 << 20;
+const TARGET: usize = 8 << 20;
 type Clock = (u64, u64);
 
 fn clock(source: &LoroDoc, s: &IdSpan, at: Counter) -> Result<Clock, SyncError> {
