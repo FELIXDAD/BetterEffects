@@ -1,0 +1,46 @@
+name: Green bar baseline
+on:
+  push:
+    branches: ['tmp/feedback-green-old1']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      BAE_GPU_BACKEND: vulkan
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_VALIDATION: '0'
+      XDG_RUNTIME_DIR: /tmp/bae-green-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers libxkbcommon-dev
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-green-ubuntu
+          cache-on-failure: true
+      - run: |
+          set -o pipefail
+          cargo test --release --locked -p bae-ui-motion --features bae-gpu/vulkan --lib playback::ram::green_bar:: -- --test-threads=1 --nocapture 2>&1 | tee baseline.txt
+      - if: always() && !cancelled()
+        run: |
+          if grep -q 'test result:' baseline.txt; then
+            cargo test --release --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- --ignored --test-threads=1 --nocapture parked_bar_cost green_bar_playback_cost 2>&1 | tee timing.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: green-baseline
+          path: |
+            baseline.txt
+            timing.txt
+          retention-days: 2
