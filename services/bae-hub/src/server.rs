@@ -230,6 +230,8 @@ impl Reply {
     fn write(&self, stream: &mut Wire) -> io::Result<()> {
         let reason = match self.status {
             200 => "OK",
+            201 => "Created",
+            409 => "Conflict",
             400 => "Bad Request",
             401 => "Unauthorized",
             403 => "Forbidden",
@@ -311,6 +313,9 @@ fn handle(stream: TcpStream, addr: SocketAddr, shared: &Shared) {
     if probe && (req.path != "/healthz" || req.is_websocket()) {
         return;
     }
+    if req.method == "PUT" && req.path == "/v1/projects" {
+        return answer(stream, req.head_len, create(&req, shared));
+    }
     if req.method != "GET" {
         return answer(stream, req.head_len, Reply::error(405, "only GET"));
     }
@@ -386,6 +391,46 @@ fn status(req: &Request, shared: &Shared) -> Reply {
     )
 }
 
+/// Keep the protocol and on-disk ID portable even for a Unicode project name.
+fn project_id(name: &str) -> Option<ProjectId> {
+    if name.is_empty() || name.len() > 255 || name.chars().any(char::is_control) {
+        return None;
+    }
+    ProjectId::new(name)
+        .ok()
+        .or_else(|| ProjectId::new(&blake3::hash(name.as_bytes()).to_hex()).ok())
+}
+
+/// Exclusive creation must happen here, never by trusting the client's list.
+fn create(req: &Request, shared: &Shared) -> Reply {
+    let grant = match authenticate(req, shared) {
+        Ok(g) => g,
+        Err(r) => return r,
+    };
+    let name = req.query("name").unwrap_or_default().trim();
+    let Some(id) = project_id(name) else {
+        return Reply::error(400, "invalid project name");
+    };
+    if grant.access_to(&id) != Some(Access::Write) {
+        return Reply::error(403, "write access required");
+    }
+    let dir = shared.config.projects_dir().join(id.as_str());
+    match std::fs::create_dir(&dir) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            return Reply::error(409, "project already exists");
+        }
+        Err(_) => return Reply::error(500, "cannot create project"),
+        Ok(()) => {}
+    }
+    if name != id.as_str()
+        && crate::private::write(&dir.join("display-name"), name.as_bytes()).is_err()
+    {
+        let _ = std::fs::remove_dir(&dir);
+        return Reply::error(500, "cannot store project name");
+    }
+    Reply::json(201, json!({"id": id.as_str(), "name": name}))
+}
+
 fn projects(req: &Request, shared: &Shared) -> Reply {
     let grant = match authenticate(req, shared) {
         Ok(g) => g,
@@ -401,6 +446,27 @@ fn projects(req: &Request, shared: &Shared) -> Reply {
                         .is_some_and(|id| grant.access_to(&id).is_some())
                 })
                 .collect();
+            if req.query("compact") == Some("1") {
+                let projects: Vec<_> = visible
+                    .iter()
+                    .map(|p| {
+                        let file = shared
+                            .config
+                            .projects_dir()
+                            .join(&p.id)
+                            .join("display-name");
+                        let name = std::fs::read_to_string(file)
+                            .ok()
+                            .filter(|n| project_id(n).is_some_and(|id| id.as_str() == p.id))
+                            .unwrap_or_else(|| p.id.clone());
+                        json!({"id":p.id,"name":name})
+                    })
+                    .collect();
+                return Reply::json(
+                    200,
+                    json!({"projects":projects,"writable":grant.access==Access::Write}),
+                );
+            }
             Reply::json(200, json!({ "projects": visible }))
         }
         Err(e) => e.into(),

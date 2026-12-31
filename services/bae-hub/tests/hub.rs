@@ -1032,3 +1032,21 @@ fn the_catalog_distinguishes_read_access_and_exclusive_creation() {
     assert_eq!(body["writable"], false);
     assert_eq!(body["projects"][0]["id"], "Demo");
 }
+
+#[test]
+fn the_desktop_catalog_round_trips_unicode_without_overwriting() {
+    let data = tempfile::tempdir().unwrap();
+    let hub = start(config(data.path()));
+    let url = url(hub.local_addr(), PROJECT);
+    let timeout = Duration::from_secs(5);
+    let name = "剪辑 + 02";
+    let created = bae_sync::create_hub_project(&url, Some(WRITE), name, timeout).unwrap();
+    assert!(matches!(
+        bae_sync::create_hub_project(&url, Some(WRITE), name, timeout),
+        Err(bae_sync::SyncError::HubRefused { status: 409, .. })
+    ));
+    let catalog = bae_sync::hub_catalog(&url, Some(READ), timeout).unwrap();
+    assert!(!catalog.writable);
+    assert_eq!(catalog.projects[0].name, name);
+    assert_eq!(catalog.projects[0].id, created.id);
+}
