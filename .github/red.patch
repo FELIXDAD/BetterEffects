@@ -1,0 +1,63 @@
+diff --git a/crates/bae-ui-motion/src/viewer/plugin_handles.rs b/crates/bae-ui-motion/src/viewer/plugin_handles.rs
+index 9fb6564b3f8..1b8f9aeff23 100644
+--- a/crates/bae-ui-motion/src/viewer/plugin_handles.rs
++++ b/crates/bae-ui-motion/src/viewer/plugin_handles.rs
+@@ -25,6 +25,9 @@ use super::effect_points::{PointsFrame, Shown};
+ pub(crate) struct PluginHandles {
+     effects: HashMap<PrimPath, Own>,
+     pub(super) returned: Option<egui::Pos2>,
++    /// Simulate a handle under the pointer and the frame its answer arrives.
++    #[cfg(test)]
++    pub(super) simulated: Option<(bool, Option<egui::Pos2>)>,
+ }
+ 
+ /// How the panel shows the input of `layer`'s effects
+@@ -161,6 +164,14 @@ pub(crate) fn frame(
+     taken: bool,
+ ) -> PointsFrame {
+     state.returned = None;
++    #[cfg(test)]
++    if let Some((owns, returned)) = state.simulated {
++        state.returned = returned;
++        return PointsFrame {
++            owns,
++            cursor: Some(CursorIcon::Move),
++        };
++    }
+     let mut out = PointsFrame {
+         owns: false,
+         cursor: None,
+diff --git a/crates/bae-ui-motion/src/viewer/tests/selection.rs b/crates/bae-ui-motion/src/viewer/tests/selection.rs
+index b54b71bb707..4e1a5f454ce 100644
+--- a/crates/bae-ui-motion/src/viewer/tests/selection.rs
++++ b/crates/bae-ui-motion/src/viewer/tests/selection.rs
+@@ -2,6 +2,29 @@
+ 
+ use super::*;
+ 
++/// A plug-in can decline a press while continuing to draw a handle under the
++/// pointer. Selection needs both the original press and the later release.
++#[test]
++fn a_hovering_handle_cannot_swallow_a_returned_press_or_its_release() {
++    let mut h = H::new();
++    let target = h.solid([640.0, 360.0], [320.0, 180.0]);
++    let owner = h.solid([80.0, 60.0], [100.0, 90.0]);
++    h.tools().lock().set(Tool::Selection);
++    h.select(&[&owner]);
++    let at = h.screen(320.0, 180.0);
++    h.viewer.plugin_handles.simulated = Some((false, None));
++    h.move_to(at, Modifiers::NONE, Vec::new());
++    h.viewer.plugin_handles.simulated = Some((true, None));
++    h.pointer_button(at, true, Modifiers::NONE);
++    h.viewer.plugin_handles.simulated = Some((false, Some(at)));
++    h.frame(Vec::new(), Modifiers::NONE);
++    h.viewer.plugin_handles.simulated = Some((false, None));
++    h.frame(Vec::new(), Modifiers::NONE);
++    assert_eq!(h.session().lock().selected_layers, [owner]);
++    h.pointer_button(at, false, Modifiers::NONE);
++    assert_eq!(h.session().lock().selected_layers, [target]);
++}
++
+ #[test]
+ fn moving_layers_snaps_to_other_layers_and_the_comp() {
+     let mut h = H::new();

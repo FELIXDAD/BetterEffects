@@ -1,0 +1,35 @@
+name: Compare three interleaved pairs without scene history on Windows
+on:
+  push:
+    branches: ['tmp/sdk-gpt-016-light-2']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          save-if: false
+      - run: bash .github/three.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: no-history
+          path: results/
+          retention-days: 5
