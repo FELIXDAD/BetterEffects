@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 12
+          fetch-depth: 28
       - run: |
           mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
           rustup show
@@ -28,20 +28,48 @@ jobs:
           echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
           echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
           echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+      - name: Compare old and new preset discovery
+        run: |
+          set -eo pipefail
+          out="$RUNNER_TEMP/results"
+          trap 'git restore --source=HEAD -- apps crates' EXIT
+          for rev in dadfba09daa HEAD; do
+            git restore --source="$rev" -- apps crates
+            python3 - <<'PY'
+          from pathlib import Path
+          p=Path('crates/bae-ui-motion/src/effects/tests.rs')
+          src=p.read_text()
+          pos=src.index('    let top = shown(Vec::new());',src.index('fn presets_out_of_sight'))
+          p.write_text(src[:pos]+'    let started = std::time::Instant::now();\n'+src[pos:].replace('    assert!(end.contains','    println!("PRESETS_122_FRAMES_MS={}", started.elapsed().as_secs_f64()*1000.0);\n    assert!(end.contains',1))
+          PY
+            run() {
+              package=$1
+              shift
+              cargo test --locked -p "$package" --lib -- "$@" --test-threads=1 --show-output 2>&1 | tee "$out/$rev-$package.log" | tail -50
+            }
+            if [ "$rev" != HEAD ]; then
+              run bae-ui-motion preset_names_do_not_hide presets_out_of_sight && exit 1
+              grep 'preset_names_do_not_hide.*FAILED' "$out/$rev-bae-ui-motion.log"
+              grep 'PRESETS_122_FRAMES' "$out/$rev-bae-ui-motion.log"
+            else
+              run bae-aex-host preset_roots_in the_users_presets_are_found
+              run bae-ui-motion preset_names_do_not_hide preset_libraries_survive presets_out_of_sight after_effects_presets_are_listed a_search_shows_no_empty presets_round_trip_through_files
+            fi
+          done
       - name: Before dragging group headings and keys
         run: |
           set -eo pipefail
           out="$RUNNER_TEMP/results"
           trap 'git restore --source=HEAD -- apps crates' EXIT
           git restore --source=44c7c1f5bf1 -- apps crates
-          if cargo test --locked -p bae-ui-motion --lib -- preset_drag_ animate_text_adds_an_animator --nocapture --test-threads=1 2>&1 | tee "$out/old.log" | tail -65; then exit 1;fi
+          if cargo test --locked -p bae-ui-motion --lib -- preset_drag_ animate_text_adds_an_animator --show-output --test-threads=1 2>&1 | tee "$out/old.log" | tail -65; then exit 1;fi
           grep -E 'preset_drag_.*FAILED' "$out/old.log"
       - name: After dragging, selected rows, round trips and normal movement
         if: always()
         run: |
           set -eo pipefail
           out="$RUNNER_TEMP/results"
-          cargo test --locked -p bae-ui-motion --lib -- preset_drag_ animate_text_adds_an_animator what_is_selected_or_dragged first_drag_frame_moves shift_snaps_a_dragged alt_drag_scales drag_feedback presets_out_of_sight --nocapture --test-threads=1 2>&1 | tee "$out/drag.log" | tail -90
+          cargo test --locked -p bae-ui-motion --lib -- preset_drag_ animate_text_adds_an_animator what_is_selected_or_dragged first_drag_frame_moves shift_snaps_a_dragged alt_drag_scales drag_feedback --show-output --test-threads=1 2>&1 | tee "$out/drag.log" | tail -90
           cargo test --locked -p bae-motion --test ffx saved_presets_bring 2>&1 | tee "$out/ffx.log" | tail -35
       - name: Lint the changed crates
         if: always()
