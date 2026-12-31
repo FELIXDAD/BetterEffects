@@ -1,0 +1,52 @@
+name: Installed CEP extension regression
+on:
+  push:
+    branches: [tmp/feedback-b-3499-published]
+permissions: { contents: read }
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 14
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install -q pillow comtypes
+          curl.exe -fsSL "https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.14/BAE-0.2.14-x86_64-windows.zip" -o bae.zip
+          if ((Get-FileHash bae.zip).Hash -ne "0b80e81208970202f1cd7aa45c59801cb8a70368d430f01f0000a903d257f385") {throw 'Bad digest'}
+          Expand-Archive bae.zip -DestinationPath dist
+      - name: Launch installed 0.2.14
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $install = Join-Path $env:ProgramFiles "BAE test $env:GITHUB_RUN_ID"
+          New-Item -ItemType Directory -Path $install -ErrorAction Stop
+          $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $source = (Get-ChildItem dist -Recurse -Filter bae.exe | Select-Object -First 1).DirectoryName
+          if (-not $source) {throw 'No release app'}
+          Copy-Item -Path (Join-Path $source '*') -Destination $install -Recurse
+          $exe = Join-Path $install 'bae.exe'
+          $env:HOME = Join-Path $PWD 'results\home'
+          New-Item -ItemType Directory -Force $env:HOME
+          try {
+            icacls $install /deny "*${sid}:(WD,AD)"
+            if ($LASTEXITCODE) {throw 'Cannot enforce read-only test'}
+            python -u tools/windows/installed_panel.py $exe results 2>&1 | Tee-Object -FilePath results/open.txt
+            if ($LASTEXITCODE) {throw 'Panel failed'}
+          } finally {
+            icacls $install /remove:d "*${sid}"
+            Get-ChildItem -LiteralPath $install -Name
+          }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed
+          path: |
+            results/after-*/*.png
+            results/after-*/bae.txt
+            results/*.txt
+            results/*.json
+          retention-days: 2
