@@ -747,7 +747,7 @@ pub(crate) enum Ask {
     RenameBranch(Branch),
     DeleteBranch(Branch),
     Merge(crate::merge::MergeForm),
-    Hub(crate::hub::HubForm),
+    Hub(Box<crate::hub::HubForm>),
     /// Window ▸ Activity Log: the project back to before an entry.
     GoBack(crate::activity::TakeBack),
     /// Window ▸ Activity Log: one entry taken back alone.

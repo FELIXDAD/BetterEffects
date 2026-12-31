@@ -19,7 +19,7 @@ use bae_ui::dialog::DialogHost;
 use bae_ui::{ActionHandler, ActionInfo, Invocation, PanelContext, PanelKind};
 
 pub use conflicts::notice_text;
-pub use hub::{HubChoice, HubLogin};
+pub use hub::{HubChoice, HubLogin, HubPage, HubRequest, HubRow};
 pub use versions::{
     DEFAULT_INTERVAL_MINUTES, MergePreview, SharedVersions, Versions, ids, line_name, local_time,
 };
@@ -121,8 +121,7 @@ impl AppModule for CollabUiModule {
             (ids::MERGE_DIALOG, "Merge..."),
             (ids::RENAME_BRANCH_DIALOG, "Rename Branch..."),
             (ids::DELETE_BRANCH_DIALOG, "Delete Branch..."),
-            (ids::SHARE_HUB_DIALOG, "Share Project to Hub..."),
-            (ids::JOIN_HUB_DIALOG, "Join Hub Project..."),
+            (ids::JOIN_HUB_DIALOG, "Open Project on Server..."),
         ] {
             app.register(id, ActionInfo::new(title))
                 .expect("the version and branch dialogs are this module's actions");
@@ -241,12 +240,7 @@ impl ActionHandler for Actions {
 
     fn handle(&self, inv: &Invocation, cx: &mut PanelContext<'_>) -> bool {
         if inv.id == ids::JOIN_HUB_DIALOG || inv.id == ids::SHARE_HUB_DIALOG {
-            let join = inv.id == ids::JOIN_HUB_DIALOG;
-            let login = cx.resources.get::<Arc<HubLogin>>().cloned();
-            panel::ask(
-                cx,
-                panel::Ask::Hub(hub::HubForm::new(join, login.as_deref())),
-            );
+            panel::ask(cx, panel::Ask::Hub(Box::new(hub::HubForm::new())));
             return true;
         }
         let Some(versions) = cx.resources.get::<SharedVersions>().cloned() else {

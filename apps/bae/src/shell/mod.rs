@@ -497,6 +497,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     // The UI's system fonts load while the window and GPU are being set up.
     bae_ui::theme::prefetch_system_ui_fonts();
     crate::i18n::init_from_env();
+    #[cfg(any(windows, target_os = "macos"))]
+    if let Some(login) = app.resource::<Arc<bae_ui_collab::HubLogin>>() {
+        login.install(crate::secure_hub::picker::run);
+    }
     let dirs = app.resource::<AppDirs>().cloned();
 
     // One GUI per user, except for smoke tests (CI, or next to a running instance).
@@ -2280,10 +2284,7 @@ impl Shell {
     /// dialog left.
     fn start_hub(&mut self, address: &str, project: &str, join: bool) {
         let (client, wake) = self.link_parts();
-        let token = self
-            .app
-            .resource::<Arc<bae_ui_collab::HubLogin>>()
-            .and_then(|l| l.take_token());
+        let token = None;
         if join {
             self.document
                 .join_hub(address, project, token, client, wake);

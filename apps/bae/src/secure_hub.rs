@@ -1,4 +1,5 @@
 //! Desktop TLS and credentials. All operations run on a connection thread.
+pub mod picker;
 #[cfg(not(test))]
 mod vault;
 use native_tls::{Certificate, TlsConnector, TlsStream};

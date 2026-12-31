@@ -403,31 +403,28 @@ fn a_branch_is_made_merged_and_undone_through_the_ui() {
     assert_eq!(name_of(&h, &comp), "Main cut");
 }
 
-/// File ▸ Collaborate ▸ Share Project to Hub… asks for the hub's address,
-/// the project and a token; Escape closes it.
+/// The server menu doesn't ask for a project ID or expose an upload action
+/// before permissions have been established.
 #[test]
-fn the_hub_dialog_asks_for_address_project_and_token() {
+fn the_server_picker_starts_with_an_address_and_password() {
     let mut h = gui();
-    assert!({
-        // Not in the menus any more (a project folder is edited together
-        // by whoever opens it); the dialog stays for later.
-        h.state_mut().dispatch(bae_ui::Invocation::new(
-            bae_ui_collab::ids::SHARE_HUB_DIALOG,
-        ));
-        true
-    });
+    assert!(h.state_mut().menu("shell.file.open_server"));
     settle(&mut h);
-    for label in ["Share Project to Hub", "Address:", "Project:", "Token:"] {
+    for label in [
+        "Open Project on Server",
+        "Address:",
+        "Password:",
+        "Connect",
+        "studio.example:7341",
+    ] {
         assert!(find_text(&h, label).is_some(), "no {label}");
     }
-    // The hint is an address that works: the hub's port.
-    assert!(
-        find_text(&h, "192.168.1.20:7341").is_some(),
-        "no address hint with the hub's port"
-    );
+    for hidden in ["Project:", "Upload Current Project...", "New Project..."] {
+        assert!(find_text(&h, hidden).is_none());
+    }
     key(&mut h, Modifiers::NONE, Key::Escape);
     settle(&mut h);
-    assert!(find_text(&h, "Share Project to Hub").is_none());
+    assert!(find_text(&h, "Open Project on Server").is_none());
 }
 
 /// In the merge dialog one conflict can keep the other side: the preview
@@ -466,4 +463,53 @@ fn one_conflict_keeps_the_other_side_in_the_merge_dialog() {
     key(&mut h, Modifiers::NONE, Key::Enter);
     settle(&mut h);
     assert_eq!(name_of(&h, &comp), "Main cut");
+}
+
+#[test]
+fn returning_to_a_read_only_server_lists_projects_without_upload_actions() {
+    use bae_ui_collab::{HubLogin, HubPage, HubRequest, HubRow};
+    let mut h = gui();
+    h.state()
+        .app
+        .resource::<std::sync::Arc<HubLogin>>()
+        .unwrap()
+        .install(|r| {
+            let recent = vec!["studio.example:7341".into()];
+            match r {
+                HubRequest::Recent => Ok(HubPage::Recent(recent)),
+                HubRequest::Connect {
+                    address,
+                    password,
+                    fingerprint,
+                    create,
+                } => {
+                    assert_eq!(address, recent[0]);
+                    assert!(password.is_empty() && fingerprint.is_none() && create.is_none());
+                    Ok(HubPage::List {
+                        recent,
+                        writable: false,
+                        saved: true,
+                        rows: vec![HubRow {
+                            id: "demo".into(),
+                            name: "Silent Cut".into(),
+                            date: "2026-03-04 12:34".into(),
+                            peers: 3,
+                        }],
+                    })
+                }
+                _ => panic!("unexpected server operation"),
+            }
+        });
+    assert!(h.state_mut().menu("shell.file.open_server"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while find_text(&h, "Silent Cut").is_none() {
+        assert!(std::time::Instant::now() < deadline);
+        frame(&mut h);
+    }
+    for shown in ["Read Only", "3", "2026-03-04 12:34"] {
+        assert!(find_text(&h, shown).is_some(), "{shown}");
+    }
+    for hidden in ["Password:", "Upload Current Project...", "New Project..."] {
+        assert!(find_text(&h, hidden).is_none());
+    }
 }
