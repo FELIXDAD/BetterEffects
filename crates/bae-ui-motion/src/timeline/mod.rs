@@ -2100,11 +2100,13 @@ impl TimelinePanel {
             .filter(|_| ui.rect_contains_pointer(ui.clip_rect()));
         // The comp follows a keyframe drag (#593).
         {
-            let preview = self
-                .key_plan
-                .as_ref()
-                .map(|p| p.preview(stage))
-                .unwrap_or_default();
+            let preview = if !self.display.live {
+                Vec::new()
+            } else if let Some(keys) = &self.key_plan {
+                keys.preview(stage)
+            } else {
+                self.bar_preview(stage, &info, &session)
+            };
             let mut s = session.lock();
             let mine = |s: &crate::session::Session| {
                 s.key_preview
@@ -2448,6 +2450,7 @@ impl TimelinePanel {
                 &axis,
                 graph_body,
                 now,
+                self.display.live,
                 &mut |ui, layer, area| {
                     waveforms.draw(
                         ui,
