@@ -572,7 +572,7 @@ impl Renderers {
     }
 
     /// A saved renderer key is usable only with one unambiguous provider.
-    /// Never pick the first plug-in by scan or registration order.
+    /// Identical copies were folded at discovery. Distinct versions remain ambiguous.
     pub fn resolve(&self, key: &str, interactive: bool) -> Option<(&Path, &Artisan)> {
         let mut matches = self
             .0
@@ -594,9 +594,12 @@ pub fn renderers() -> &'static Renderers {
     RENDERERS.get().unwrap_or(&EMPTY)
 }
 
-fn providers(known: &BTreeMap<PathBuf, Known>) -> (Vec<(PathBuf, FileFormat)>, Renderers) {
+fn providers(
+    order: &[PathBuf],
+    known: &BTreeMap<PathBuf, Known>,
+) -> (Vec<(PathBuf, FileFormat)>, Renderers) {
     let mut found = Vec::new();
-    let mut renderers = Renderers::default();
+    let mut registered = Vec::new();
     for (path, k) in known {
         if k.crashes < CRASHES_BEFORE_GIVING_UP
             && let Ok(stays) = &k.stays
@@ -604,18 +607,34 @@ fn providers(known: &BTreeMap<PathBuf, Known>) -> (Vec<(PathBuf, FileFormat)>, R
             if let Some(formats) = &stays.formats {
                 found.extend(formats.iter().cloned().map(|m| (path.clone(), m)));
             }
-            if let Some(entries) = &stays.artisans {
-                renderers
-                    .0
-                    .extend(entries.iter().cloned().map(|r| (path.clone(), r)));
+            if let Some(entries) = &stays.artisans
+                && !entries.is_empty()
+                && let Some(rank) = order.iter().position(|file| file == path)
+            {
+                registered.push((rank, path, entries));
+            }
+        }
+    }
+    // The cache sorts by path. Respect the original folder search order
+    // instead, without changing which file formats get priority.
+    registered.sort_unstable_by_key(|(rank, ..)| *rank);
+    let mut renderers = Renderers::default();
+    for (_, path, entries) in registered {
+        for entry in entries {
+            if !renderers.0.iter().any(|(_, seen)| {
+                seen.match_name == entry.match_name
+                    && seen.interactive == entry.interactive
+                    && seen.version == entry.version
+            }) {
+                renderers.0.push((path.clone(), entry.clone()));
             }
         }
     }
     (found, renderers)
 }
 
-fn readers(runner_exe: &Path, known: &BTreeMap<PathBuf, Known>) {
-    let (found, renderers) = providers(known);
+fn readers(runner_exe: &Path, order: &[PathBuf], known: &BTreeMap<PathBuf, Known>) {
+    let (found, renderers) = providers(order, known);
     if !renderers.0.is_empty() {
         let _ = RENDERERS.set(renderers);
     }
@@ -635,7 +654,7 @@ fn known_files(files: &[PathBuf], kept: &Path) -> BTreeMap<PathBuf, Known> {
 /// A command without a window can use readers discovered by the desktop.
 /// It must not start residents or wait for a window owner.
 pub(crate) fn cached_readers(files: &[PathBuf], runner_exe: &Path, kept: &Path) {
-    readers(runner_exe, &known_files(files, kept));
+    readers(runner_exe, files, &known_files(files, kept));
 }
 
 /// Starts those of the general plug-ins in `files` that stay, once BAE's window is there, and FX
@@ -655,11 +674,12 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
     });
     let kept = &starts.kept;
     files.dedup();
+    let mut pending = Vec::new();
     let mut probes = Vec::new();
-    files.retain_mut(|path| {
+    for path in &files {
         // (From here on the user starts it with the preference, or ends it.)
         if is_replaced(path) {
-            return false;
+            continue;
         }
         let mut kept = kept.lock();
         let known = kept.files.get(path);
@@ -670,11 +690,11 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
             show(path, None, stays.commands.clone());
         }
         if !is_started(known, runner) {
-            return false;
+            continue;
         }
         if known.is_some_and(|k| k.stays.as_ref().is_ok_and(|s| !s.idle)) {
-            probes.push(std::mem::take(path));
-            return false;
+            probes.push(path);
+            continue;
         }
         let adobes = known.is_none() && bae_aex_host::scan::is_adobes(path);
         if adobes {
@@ -686,20 +706,22 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
                 crashes: 0,
             };
             kept.files.insert(path.clone(), known);
+        } else {
+            pending.push(path);
         }
-        !adobes
-    });
-    kept.lock().save();
-    if files.is_empty() && probes.is_empty() {
-        readers(runner_exe, &kept.lock().files);
-        return;
     }
+    kept.lock().save();
+    let probed = !pending.is_empty() || !probes.is_empty();
     // On the scan thread, after the window and the usual resident starts.
     // TURN and Runner::drop limit extra discovery processes to one at a time.
-    for path in files.into_iter().chain(probes) {
-        starts.start(path, None, None);
+    for path in pending.into_iter().chain(probes) {
+        starts.start(path.clone(), None, None);
     }
-    readers(runner_exe, &kept.lock().files);
+    // Both formats and renderers include this launch's completed probes.
+    readers(runner_exe, &files, &kept.lock().files);
+    if !probed {
+        return;
+    }
     let nobody = BAE.lock().residents.is_empty();
     if nobody {
         WANTED.store(false, Ordering::Release);
@@ -1003,7 +1025,7 @@ mod tests {
     }
 
     #[test]
-    fn renderer_lookup_never_selects_by_order_or_display_name() {
+    fn renderer_lookup_folds_equal_versions_in_scan_order() {
         let renderer = |key: &str, interactive| Artisan {
             name: "Scene".into(),
             match_name: key.into(),
@@ -1037,7 +1059,8 @@ mod tests {
         let mut failed = provider(Vec::new(), 0);
         failed.stays = Err("startup failed".into());
         files.insert("failed".into(), failed);
-        let (_, found) = providers(&files);
+        let order = ["first", "duplicate", "second", "broken", "failed"].map(PathBuf::from);
+        let (_, found) = providers(&order, &files);
         assert!(found.resolve("Scene", false).is_none());
         assert!(found.resolve("b", true).is_none());
         assert_eq!(found.resolve("b", false).unwrap().0, Path::new("second"));
@@ -1048,7 +1071,16 @@ mod tests {
             );
         }
         files.insert("duplicate".into(), provider(vec![renderer("a", false)], 0));
-        let (_, found) = providers(&files);
+        let (_, found) = providers(&order, &files);
+        assert_eq!(found.resolve("a", false).unwrap().0, Path::new("first"));
+        let mut reversed = order.clone();
+        reversed.swap(0, 1);
+        let (_, found) = providers(&reversed, &files);
+        assert_eq!(found.resolve("a", false).unwrap().0, Path::new("duplicate"));
+        let mut newer = renderer("a", false);
+        newer.version = [1, 4];
+        files.insert("duplicate".into(), provider(vec![newer], 0));
+        let (_, found) = providers(&order, &files);
         assert!(found.resolve("a", false).is_none());
         assert!(found.resolve("a", true).is_some());
         assert!(

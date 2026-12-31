@@ -94,9 +94,10 @@ unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
     }
     // Never read a different ABI's table or let a dependency register
     // under the file name of the plug-in that happened to load it.
-    if !general::is_primary(id)
-        || api.majorS != ae::PR_ARTISAN_API_VERSION_MAJOR as i16
+    let guest = general::is_guest(id);
+    if api.majorS != ae::PR_ARTISAN_API_VERSION_MAJOR as i16
         || api.minorS != ae::PR_ARTISAN_API_VERSION_MINOR as i16
+        || (!guest && !general::is_primary(id))
     {
         let code = ae::PF_Err_INVALID_CALLBACK as ae::A_Err;
         return if INTERACTIVE {
@@ -107,6 +108,14 @@ unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
         } else {
             crate::gaps::refused_for(code, "AEGP_RegisterArtisan: unsupported owner or API")
         };
+    }
+    if guest {
+        // A suite provider may abort startup on any error. Its own
+        // process will publish the renderer under the correct file.
+        crate::gaps::once(crate::gaps::Key::Place(file!(), line!(), column!()), || {
+            "the plug-in registers its renderer in its own process".into()
+        });
+        return ok();
     }
     if key.is_null() || name.is_null() {
         return bad();
@@ -449,7 +458,8 @@ mod tests {
                 assert_eq!(call(id, api, std::ptr::null(), &mut entries), param);
                 assert_eq!(call(id, other, key, &mut entries), invalid);
                 assert_eq!(call(effect, api, key, &mut entries), invalid);
-                assert_eq!(call(guest, api, key, &mut entries), invalid);
+                assert_eq!(call(guest, other, key, &mut entries), invalid);
+                assert_eq!(call(guest, api, key, &mut entries), ok());
                 assert!(artisans().is_empty());
                 assert_eq!(call(id, api, key, &mut entries), ok());
                 entries.render_func = None;

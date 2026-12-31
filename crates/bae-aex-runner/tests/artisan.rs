@@ -28,3 +28,25 @@ fn discovery_reports_both_renderers_without_menu_or_idle_hooks() {
         assert_eq!(r["query"], true);
     }
 }
+
+#[test]
+fn guest_can_offer_a_suite_after_registering_both_renderers() {
+    use bae_aex_host::general::General;
+    use bae_aex_host::params::ParamKind;
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let guest = install(dir.path(), "offers_suite", true);
+    let effect = install(dir.path(), "asks_for_suites", false);
+    let names = Some(vec!["BAE Doubling Suite 1".to_string()]);
+    Arc::new(General::new(vec![(guest, names)], Box::new(|_| Vec::new()))).install();
+    let mut runner = Runner::start_for(Path::new(RUNNER), &effect).unwrap();
+    let found = runner.describe(&effect).unwrap();
+    // The effect calls the borrowed suite during setup and uses the
+    // answer as its initial slider value. The provider aborts on error.
+    let info = found[0].as_ref().unwrap();
+    assert!(matches!(
+        info.params[0].kind,
+        ParamKind::IntSlider { default: 41, .. }
+    ));
+}
