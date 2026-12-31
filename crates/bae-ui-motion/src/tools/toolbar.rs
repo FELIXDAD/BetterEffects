@@ -317,8 +317,8 @@ impl AeToolbar {
             let dismiss = ui.input(|i| {
                 let p = &i.pointer;
                 i.key_pressed(egui::Key::Escape)
-                    || (released_hold && p.is_decidedly_dragging())
-                    || (released_hold || p.any_click())
+                    || !released_hold
+                        && p.any_click()
                         && p.interact_pos().is_some_and(|at| {
                             !resp.rect.contains(at) && !popup_rect.is_some_and(|r| r.contains(at))
                         })

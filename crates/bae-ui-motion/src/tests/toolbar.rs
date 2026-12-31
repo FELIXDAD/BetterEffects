@@ -105,7 +105,7 @@ fn flyout_tracks_each_row_before_release() {
 }
 
 #[test]
-fn flyout_drag_out_cancels() {
+fn flyout_keeps_open_after_dragging_out_or_back() {
     for back_to_button in [false, true] {
         let (mut bar, start, rows) = Bar::hold(Group::Shape);
         bar.frame(rows[1], None);
@@ -116,8 +116,12 @@ fn flyout_drag_out_cancels() {
         };
         bar.frame(outside, None);
         bar.frame(outside, Some(false));
-        assert!(!egui::Popup::is_any_open(&bar.h.ctx), "release outside");
+        assert!(egui::Popup::is_any_open(&bar.h.ctx), "release outside");
         assert_eq!(bar.tools.current(), Tool::Selection);
+        let blank = pos2(970.0, 520.0);
+        bar.frame(blank, Some(true));
+        bar.frame(blank, Some(false));
+        assert!(!egui::Popup::is_any_open(&bar.h.ctx));
     }
 }
 
