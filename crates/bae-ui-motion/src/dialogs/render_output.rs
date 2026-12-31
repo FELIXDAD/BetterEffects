@@ -910,6 +910,20 @@ fn post_action(index: usize, target: impl FnOnce() -> PrimPath) -> PostRender {
 
 type WriterReply = std::sync::Arc<std::sync::OnceLock<Result<Option<Vec<u8>>, String>>>;
 
+struct ReplyGuard {
+    answer: WriterReply,
+    wake: egui::Context,
+}
+
+impl Drop for ReplyGuard {
+    fn drop(&mut self) {
+        self.answer.get_or_init(|| {
+            Err(tr("The file plug-in stopped before returning its options.").into())
+        });
+        self.wake.request_repaint();
+    }
+}
+
 /// The open Output Module Settings dialog.
 #[derive(Clone, Debug)]
 pub struct OutputModule {
@@ -1304,15 +1318,17 @@ impl OutputModule {
             options: self.o.writer_options.clone(),
         }));
         let reply = WriterReply::default();
-        let answer = reply.clone();
-        let wake = ctx.clone();
+        let guard = ReplyGuard {
+            answer: reply.clone(),
+            wake: ctx.clone(),
+        };
         self.writer_error = None;
         match std::thread::Builder::new()
             .name("file options".into())
             .spawn(move || {
                 let result = writer.edit_options(&settings).map_err(|e| e.to_string());
-                let _ = answer.set(result);
-                wake.request_repaint();
+                let _ = guard.answer.set(result);
+                drop(guard);
             }) {
             Ok(_) => self.writer_reply = Some(reply),
             Err(error) => self.writer_error = Some(error.to_string()),
