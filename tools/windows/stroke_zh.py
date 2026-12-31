@@ -45,6 +45,7 @@ try:
     app.prepared()
     app.front()
     mouse=Mouse(app,"")
+    mouse.hand.frame=0.25
     time.sleep(2)
     print(mouse.script(text_scene)[:180])
     mouse.settle()
