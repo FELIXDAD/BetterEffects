@@ -823,6 +823,7 @@ fn every_english_ui_string_has_chinese() {
         assert!(
             zh.iter()
                 .chain(crate::catalog::menu_zh())
+                .chain(crate::presets::ZH)
                 .any(|(e, _)| e == en),
             "missing zh for {en}"
         );
