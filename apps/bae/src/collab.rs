@@ -1061,10 +1061,12 @@ pub fn sync_notes(view: &SyncView) -> Vec<&'static str> {
         .as_ref()
         .is_some_and(|s| matches!(s.state, ConnectionState::Online { .. }));
     let mut notes = Vec::new();
-    if matches!(view.place, crate::document::SharedPlace::Folder(_))
-        && (view.read_only || view.folder_write_failed)
-    {
-        notes.push(tr(FOLDER_WRITE_FAILED));
+    if matches!(view.place, crate::document::SharedPlace::Folder(_)) {
+        if view.folder_write_failed {
+            notes.push(tr(FOLDER_WRITE_FAILED));
+        } else if view.read_only {
+            notes.push(tr(FOLDER_READ_ONLY));
+        }
     }
     if view.too_large {
         notes.push(tr(TOO_LARGE));
@@ -1085,6 +1087,7 @@ pub fn sync_notes(view: &SyncView) -> Vec<&'static str> {
 /// cannot take what the link has to say (#1056).
 pub const LIMIT_TOO_SMALL: &str = "The hub's message limit for this connection is too small for this project. Ask its administrator to raise it.";
 
+const FOLDER_READ_ONLY: &str = "You can only read this shared folder. Others can't see your edits.";
 const FOLDER_WRITE_FAILED: &str =
     "Your edits weren't written to the shared folder. Others can't see them.";
 /// Some sublayers' edits do not fit (toolbar).
@@ -1675,6 +1678,10 @@ pub const ZH: &[(&str, &str)] = &[
         "无法使用此共享文件夹。",
     ),
     ("Shared Folder", "共享文件夹"),
+    (
+        FOLDER_READ_ONLY,
+        "你只能读这个共享文件夹，你的改动别人看不到。",
+    ),
     (
         FOLDER_WRITE_FAILED,
         "你的改动没有写进共享文件夹，别人看不到。",

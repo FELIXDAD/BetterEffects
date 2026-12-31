@@ -178,7 +178,10 @@ fn the_toolbar_notes_follow_the_state() {
     use crate::collab::{HISTORY_TOO_LARGE, TOO_LARGE};
     let mut denied = view(false, false, false, false, None);
     denied.read_only = true;
-    assert_eq!(sync_notes(&denied), [WRITE_WARNING]);
+    assert_eq!(
+        sync_notes(&denied),
+        ["You can only read this shared folder. Others can't see your edits."]
+    );
     denied.place = crate::document::SharedPlace::Hub {
         address: "localhost".into(),
         project: "film".into(),
