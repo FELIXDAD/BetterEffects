@@ -1,0 +1,196 @@
+//! A sender must never advertise operations in a later packet.
+use std::time::Duration;
+
+use bae_model::loro::{ExportMode, LoroDoc, VersionVector};
+use bae_sync::{
+    ClientId, DirConfig, DirTransport, DocKey, DocSet, MemDocs, MemoryTransport, Message,
+    SessionConfig, SyncError, SyncSession, Transport,
+};
+
+const LIMIT: usize = 1800;
+
+fn key() -> DocKey {
+    DocKey::parse("root").unwrap()
+}
+
+fn client(id: &str) -> ClientId {
+    ClientId::new(id).unwrap()
+}
+
+fn edits() -> LoroDoc {
+    let a = LoroDoc::new();
+    let b = LoroDoc::new();
+    a.set_peer_id(7).unwrap();
+    b.set_peer_id(2).unwrap();
+    // Concurrent operations, then edits that depend on the other author.
+    let mut seed = 42u64;
+    for i in 0..18 {
+        let (source, other) = if i % 2 == 0 { (&a, &b) } else { (&b, &a) };
+        let value: String = (0..1000)
+            .map(|_| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                char::from(b'0' + (seed >> 58) as u8)
+            })
+            .collect();
+        source.get_map("m").insert(&format!("v{i}"), value).unwrap();
+        source.commit();
+        if i >= 1 {
+            other
+                .import(
+                    &source
+                        .export(ExportMode::updates(&other.oplog_vv()))
+                        .unwrap(),
+                )
+                .unwrap();
+        }
+    }
+    a
+}
+
+fn docs(source: &LoroDoc) -> MemDocs {
+    let mut docs = MemDocs::new();
+    docs.load(key(), &source.export(ExportMode::Snapshot).unwrap())
+        .unwrap();
+    docs
+}
+
+struct Link(MemoryTransport, usize);
+impl Transport for Link {
+    fn send(&mut self, msg: Message) -> Result<(), SyncError> {
+        let size = msg.encoded_len();
+        if size > LIMIT {
+            return Err(SyncError::MessageTooLarge {
+                doc: msg.doc().cloned(),
+                size,
+                max: LIMIT,
+            });
+        }
+        if matches!(msg, Message::Updates { .. }) {
+            self.1 += size;
+        }
+        self.0.send(msg)
+    }
+    fn recv(&mut self) -> Result<Option<Message>, SyncError> {
+        self.0.recv()
+    }
+    fn max_message_size(&self) -> Option<usize> {
+        Some(LIMIT)
+    }
+    fn backlog(&self) -> usize {
+        self.1
+    }
+}
+
+#[test]
+fn each_wire_update_is_a_causal_prefix_even_on_a_slow_link() {
+    let original = edits();
+    let mut data = docs(&original);
+    let mut config = SessionConfig::new(client("sender"));
+    config.min_send_interval = Duration::ZERO;
+    config.max_backlog = Some(1);
+    let mut sender = SyncSession::new(config);
+    let (a, mut b) = MemoryTransport::pair();
+    let mut link = Link(a, 0);
+    let copy = LoroDoc::new();
+    let mut reader = SyncSession::new(SessionConfig::new(client("reader")));
+    reader.pump(&mut MemDocs::new(), &mut b).unwrap();
+    let mut packets = 0;
+    for _ in 0..32 {
+        link.1 = 0;
+        let outcome = sender.pump(&mut data, &mut link).unwrap();
+        assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+        let mut count = 0;
+        while let Some(msg) = b.recv().unwrap() {
+            let bytes = msg.encode();
+            assert!(bytes.len() <= LIMIT);
+            if let Message::Updates { version, data, .. } = Message::decode(&bytes).unwrap() {
+                assert!(!copy.oplog_vv().includes_vv(&version));
+                copy.import(&data).unwrap();
+                assert_eq!(copy.oplog_vv(), version);
+                if let Ok(folder) = std::env::var("BAE_PACKET_DIR") {
+                    std::fs::write(format!("{folder}/{packets:03}"), bytes).unwrap();
+                }
+                count += 1;
+                packets += 1;
+            }
+        }
+        assert_eq!(count, 1);
+        if sender.unsynced(&data).is_empty() {
+            break;
+        }
+    }
+    assert!(packets > 1);
+    assert_eq!(copy.oplog_vv(), original.oplog_vv());
+    assert_eq!(copy.get_deep_value(), original.get_deep_value());
+}
+
+#[test]
+fn both_append_and_repair_fit_old_folder_records() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = DirConfig {
+        poll_interval: Duration::ZERO,
+        watch: false,
+        record_limit: LIMIT,
+        ..DirConfig::default()
+    };
+    let mut dir = DirTransport::open(tmp.path(), client("writer"), config.clone()).unwrap();
+    let mut sender = SyncSession::new(SessionConfig::new(client("writer")));
+    let original = edits();
+    let mut data = docs(&original);
+    for _ in 0..4 {
+        sender.pump(&mut data, &mut dir).unwrap();
+    }
+    assert!(dir.stats().records_written > 1);
+    assert!(dir.notes().not_written.is_empty());
+    let path = dir.log_path(&key());
+    std::fs::remove_file(&path).unwrap();
+    data.get(&key())
+        .unwrap()
+        .get_map("m")
+        .insert("extra", 123)
+        .unwrap();
+    data.get(&key()).unwrap().commit();
+    for _ in 0..6 {
+        sender.pump(&mut data, &mut dir).unwrap();
+    }
+    sender.flush(&data, &mut dir).unwrap();
+    assert!(dir.notes().not_written.is_empty());
+    assert!(path.exists());
+    dir.close().unwrap();
+    let mut reader = SyncSession::new(SessionConfig::new(client("reader")));
+    let mut other = DirTransport::open(tmp.path(), client("reader"), config).unwrap();
+    let mut copy = MemDocs::new();
+    for _ in 0..6 {
+        reader.pump(&mut copy, &mut other).unwrap();
+    }
+    assert_eq!(copy.version(&key()), data.version(&key()));
+    assert_eq!(
+        copy.get(&key()).unwrap().get_deep_value(),
+        data.get(&key()).unwrap().get_deep_value()
+    );
+}
+
+#[test]
+fn no_delta_claims_a_missing_shallow_base() {
+    let full = edits();
+    let shallow = full
+        .export(ExportMode::shallow_snapshot(&full.oplog_frontiers()))
+        .unwrap();
+    let mut data = MemDocs::new();
+    data.load(key(), &shallow).unwrap();
+    assert_ne!(
+        data.get(&key()).unwrap().shallow_since_vv().to_vv(),
+        VersionVector::new()
+    );
+    let mut sender = SyncSession::new(SessionConfig::new(client("sender")));
+    let (mut link, mut b) = MemoryTransport::pair();
+    SyncSession::new(SessionConfig::new(client("reader")))
+        .pump(&mut MemDocs::new(), &mut b)
+        .unwrap();
+    let outcome = sender.pump(&mut data, &mut link).unwrap();
+    assert!(!outcome.errors.is_empty());
+    assert_eq!(sender.unsynced(&data), [key()]);
+    while let Some(msg) = b.recv().unwrap() {
+        assert!(!matches!(msg, Message::Updates { .. }));
+    }
+}
