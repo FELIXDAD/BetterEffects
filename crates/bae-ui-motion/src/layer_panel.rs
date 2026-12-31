@@ -1241,7 +1241,7 @@ impl LayerPanel {
         if let Some(cursor) = points.cursor.or(handles.cursor)
             && resp.contains_pointer()
         {
-            ui.ctx().set_cursor_icon(cursor);
+            crate::tools::cursor::show(ui, cursor);
         }
     }
 

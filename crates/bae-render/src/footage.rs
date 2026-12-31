@@ -1084,24 +1084,73 @@ mod imp {
             &self,
             footage: &crate::input::FootageRef,
         ) -> Option<Arc<bae_gpu::channels::ChannelInfo>> {
-            let path = footage.file.as_ref()?;
+            match self.picker_channels(footage, None) {
+                std::task::Poll::Ready(info) => info,
+                std::task::Poll::Pending => None,
+            }
+        }
+
+        pub fn picker_channels(
+            &self,
+            footage: &crate::input::FootageRef,
+            effects: Option<&[crate::RenderEffect]>,
+        ) -> std::task::Poll<Option<Arc<bae_gpu::channels::ChannelInfo>>> {
+            use bae_model::effect::exr::{self, CryptoSelection};
+            use std::task::Poll::{Pending, Ready};
+            let Some(path) = &footage.file else {
+                return Ready(None);
+            };
             let open = options_of(footage);
             let depth = |(clips, full_floats)| super::Depth { clips, full_floats };
-            [(false, false), (true, false), (false, true), (true, true)]
-                .into_iter()
-                .find_map(|of| {
-                    let source = self
-                        .sources
-                        .get(&(path.clone(), open, footage.color.clone(), depth(of)))?
-                        .as_ref()
-                        .ok()?;
-                    source.library.cached_channels(
-                        path,
-                        &source.open,
-                        &source.request,
-                        footage.source_time,
-                    )
-                })
+            let mut pending = false;
+            for of in [(false, false), (true, false), (false, true), (true, true)] {
+                let Some(Ok(source)) =
+                    self.sources
+                        .get(&(path.clone(), open, footage.color.clone(), depth(of)))
+                else {
+                    continue;
+                };
+                let recover = effects.is_some() && source.format == "exr";
+                let worker = recover && !super::READING.get().decoded_only;
+                let Some(channels) = source.library.picker_source(
+                    path,
+                    &source.open,
+                    &source.request,
+                    footage.source_time,
+                    worker.then_some(&source.gpu),
+                ) else {
+                    pending |= recover && !worker;
+                    continue;
+                };
+                let info = &channels.info;
+                // Read-ahead may have decoded the beauty only. A composite
+                // cache hit bypasses the effect that normally loads these IDs.
+                if recover && info.crypto.iter().any(|g| g.dominant.get().is_none()) {
+                    for effect in effects
+                        .unwrap_or_default()
+                        .iter()
+                        .filter(|e| e.enabled && e.effect == "Cryptomatte")
+                    {
+                        let sel: CryptoSelection = exr::read(effect.param(1));
+                        if let Some(group) = info.crypto_pass(&sel.layer).or(info.crypto.first())
+                            && group.dominant.get().is_none()
+                            && let Some(rank) = group.ranks.first()
+                            && let Ok(i) = usize::try_from(rank[0])
+                            && info
+                                .channels
+                                .get(i)
+                                .is_some_and(|c| c.kind == bae_gpu::channels::ChannelKind::Float)
+                        {
+                            if !worker {
+                                return Pending;
+                            }
+                            let _ = channels.planes(&[i]);
+                        }
+                    }
+                }
+                return Ready(Some(info.clone()));
+            }
+            if pending { Pending } else { Ready(None) }
         }
 
         /// Forgets open files (they changed on disk or were relinked).

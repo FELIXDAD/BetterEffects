@@ -310,18 +310,11 @@ impl FrameCache {
     }
 
     /// Inspect metadata without touching the LRU or counting speculative lookups.
-    pub(crate) fn channels(&self, key: &FrameKey) -> Option<Arc<bae_gpu::channels::ChannelInfo>> {
-        let inner = self.inner.lock();
-        Some(
-            inner
-                .entries
-                .get(key)?
-                .frame
-                .channels
-                .as_ref()?
-                .info
-                .clone(),
-        )
+    pub(crate) fn channels(
+        &self,
+        key: &FrameKey,
+    ) -> Option<Arc<bae_gpu::channels::FootageChannels>> {
+        self.inner.lock().entries.get(key)?.frame.channels.clone()
     }
 
     /// Where the picture of `key` has anything ([`GpuFrame::ink`]), and its size in texels.

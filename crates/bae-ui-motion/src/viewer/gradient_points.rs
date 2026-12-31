@@ -3,6 +3,7 @@
 //! with a line between them (dashed for a stroke's), and a ring where a radial one's highlight
 //! is. The Selection tool drags them, one undo step each.
 
+use crate::tools::cursor::Cursor;
 use bae_anim::glam::{DMat4, DVec2};
 use bae_anim::{EvaluatedComp, EvaluatedLayer, EvaluatedPrim};
 use bae_model::{PrimPath, PrimType, Time, Value};
@@ -344,11 +345,11 @@ pub(crate) fn frame(
     }
     let Some(d) = &state.drag else {
         let over = resp.hover_pos().and_then(near);
-        out.cursor = over.map(|_| CursorIcon::Move);
+        out.cursor = over.map(|_| Cursor::System(CursorIcon::Move));
         return out;
     };
     out.owns = true;
-    out.cursor = Some(CursorIcon::Move);
+    out.cursor = Some(Cursor::System(CursorIcon::Move));
     let released = !ui.input(|i| i.pointer.primary_down());
     let at = resp.interact_pointer_pos().or(resp.hover_pos());
     let to = at.and_then(|p| d.of.plane.under(view, p, 0.0));

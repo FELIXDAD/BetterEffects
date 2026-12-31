@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use crate::tools::cursor::Cursor;
 use bae_anim::glam::{DVec2, DVec3};
 use bae_anim::{EvaluatedComp, EvaluatedLayer};
 use bae_model::effect::mesh::{Mesh, P};
@@ -202,7 +203,7 @@ pub(super) fn frame(
     }
     if let Some(d) = &state.drag {
         out.owns = true;
-        out.cursor = Some(CursorIcon::Move);
+        out.cursor = Some(Cursor::System(CursorIcon::Move));
         let at = resp.interact_pointer_pos().or(resp.hover_pos());
         if (resp.dragged() || resp.drag_stopped())
             && let Some([x, y]) = at.and_then(|p| seen.under(p))
@@ -221,7 +222,7 @@ pub(super) fn frame(
     } else if let Some(p) = resp.hover_pos()
         && grab(p, &state.selected).is_some()
     {
-        out.cursor = Some(CursorIcon::Move);
+        out.cursor = Some(Cursor::System(CursorIcon::Move));
     }
     out
 }
