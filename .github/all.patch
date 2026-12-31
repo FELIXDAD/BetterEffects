@@ -1,0 +1,2315 @@
+diff --git a/crates/bae-aex-host/src/general.rs b/crates/bae-aex-host/src/general.rs
+index 34973aaec7f..be7a9cada09 100644
+--- a/crates/bae-aex-host/src/general.rs
++++ b/crates/bae-aex-host/src/general.rs
+@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
+ /// What a runner asks while its plug-in waits for it.
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub enum Question {
++    /// Layer id, current-time flag, scale and optionally channel index + requested sample type.
++    Channels(u32, bool, f64, Option<(usize, i32)>),
+     /// Progress of a long command in the runner.
+     Progress(crate::windows::Progress),
+     /// The next general plug-in that may offer `suite`. It is started then, and the runner
+@@ -44,7 +46,7 @@ impl Question {
+     /// The answer where nothing is known of other plug-ins.
+     pub fn unknown(&self) -> Answer {
+         match self {
+-            Question::Progress(_) => Answer::Noted,
++            Question::Channels(..) | Question::Progress(_) => Answer::Noted,
+             Question::WhoOffers { .. } => Answer::Plugin(None),
+             Question::Offered => Answer::Noted,
+             Question::Effects { .. } => Answer::Effects(Vec::new()),
+@@ -52,9 +54,15 @@ impl Question {
+     }
+ }
+ 
++/// A layer channel's name, semantic and sample type codes, component count and size.
++#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
++pub struct Channel(pub String, pub i32, pub i32, pub i32, pub [u32; 2]);
++
+ /// The answer to a [`Question`].
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub enum Answer {
++    /// Channel descriptions or one interleaved plane in a separate mapping.
++    Channels(Vec<Channel>, Option<bae_ipc::shm::ShmSpec>),
+     /// The user asked this particular operation to stop.
+     Cancelled,
+     /// To [`Question::WhoOffers`]; none has it.
+@@ -143,7 +151,7 @@ impl General {
+     /// Answers `question`.
+     pub fn answer(&self, question: &Question) -> Answer {
+         match question {
+-            Question::Progress(_) => Answer::Noted,
++            Question::Channels(..) | Question::Progress(_) => Answer::Noted,
+             Question::WhoOffers { from, suite, not } => {
+                 Answer::Plugin(self.who_offers(from, suite, not.as_deref()))
+             }
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 76d52552c9c..f40c9214325 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -614,6 +614,9 @@ pub struct SoundAsk {
+ }
+ 
+ impl SoundAsk {
++    /// AEGP asks for the enclosing item's mix. No layer parameter has this index.
++    pub const COMP: u32 = u32::MAX;
++
+     /// How many samples that is (AE cuts a part of one).
+     pub fn samples(&self) -> i64 {
+         let all = self.duration.max(0) as u128 * u128::from(self.rate);
+@@ -1174,10 +1177,26 @@ pub struct SourceItem {
+     pub footage: Option<Footage>,
+ }
+ 
++/// An EXR source at the current composition time.
++#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
++pub struct ExrFrame {
++    /// Resolved path including any proxy substitution.
++    pub file: PathBuf,
++    /// Zero-based frame after time remapping, trimming and loops. None for stills.
++    pub frame: Option<i64>,
++    /// Imported sequence range.
++    pub range: Option<(i64, i64)>,
++    /// Sequence sorted by file name.
++    pub alphabetical: bool,
++}
++
+ /// What footage is made of, and how it is read (AE's Footage suite).
+ #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+ #[serde(default)]
+ pub struct Footage {
++    /// Resolved source selected by the render graph.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub exr: Option<Box<ExrFrame>>,
+     /// Its file; empty: a solid or a placeholder.
+     pub file: String,
+     /// A solid's colour.
+@@ -1543,6 +1562,9 @@ pub type ParamControls = std::collections::BTreeMap<u32, ParamUi>;
+ pub struct Dialog {
+     /// Action at the current layer time.
+     pub action: DialogAction,
++    /// The switch of this instance when the user interacted with it.
++    #[serde(default)]
++    pub disabled: bool,
+     /// Which use of the effect it is: what the plug-in keeps for a control from
+     /// one [`DialogAction::Event`] to the next.
+     pub instance: u64,
+@@ -2166,6 +2188,8 @@ pub fn keep_preferences_in(file: &Path) {
+ 
+ /// A running `bae-aex-runner`.
+ pub struct Runner {
++    channel_reader: Option<fn() -> Box<ChannelReader>>,
++    channels: Option<(Box<ChannelReader>, Option<Shm>)>,
+     child: Helper,
+     /// Open until the runner is let go.
+     stdin: Option<RunnerInput>,
+@@ -2238,6 +2262,16 @@ fn serves(plugin: &Path, effect: u32) -> String {
+     format!("{} {effect}", plugin.display())
+ }
+ 
++/// List a source's channels, or decode the requested one at composition time and render scale.
++pub type ChannelReader = dyn FnMut(
++        &CompLayer,
++        bool,
++        f64,
++        Option<(usize, i32)>,
++    ) -> Option<(Vec<crate::general::Channel>, Option<Shm>)>
++    + Send
++    + Sync;
++
+ impl Runner {
+     /// Starts `program` (the runner executable).
+     pub fn start(program: &Path) -> Result<Runner, RunnerError> {
+@@ -2341,6 +2375,8 @@ impl Runner {
+             stdin: Some(stdin),
+             replies,
+             shm: None,
++            channels: None,
++            channel_reader: None,
+             shm_id: 0,
+             mapped: false,
+             told_where: false,
+@@ -2571,7 +2607,7 @@ impl Runner {
+                     let mut watch = Watch::default();
+                     loop {
+                         let look = std::time::Instant::now() + memory::EVERY;
+-                        if let Some(message) = self.message(look, &mut watch)? {
++                        if let Some(message) = self.message(look, &mut watch, &[])? {
+                             break self.reply(message)?;
+                         }
+                     }
+@@ -2709,6 +2745,11 @@ impl Runner {
+         self.receive(timeout)
+     }
+ 
++    /// Enable on-demand auxiliary planes for the current comp only.
++    pub fn set_channel_reader(&mut self, read: fn() -> Box<ChannelReader>) {
++        self.channel_reader = Some(read);
++    }
++
+     /// Writes `request` to the runner (with the frame memory, the first
+     /// time a render uses it).
+     fn send(&mut self, request: &Request) -> Result<(), RunnerError> {
+@@ -2735,6 +2776,13 @@ impl Runner {
+         {
+             return Err(self.stop(format!("cannot share the frame memory: {e}")));
+         }
++        #[cfg(unix)]
++        if let (Request::Answer(Answer::Channels(_, Some(_))), Some((_, Some(pixels)))) =
++            (request, &self.channels)
++            && let Err(e) = pixels.send_fd(self.stdin.as_ref().expect("open until dropped"))
++        {
++            return Err(self.stop(format!("cannot share EXR samples: {e}")));
++        }
+         Ok(())
+     }
+ 
+@@ -2754,7 +2802,7 @@ impl Runner {
+         loop {
+             let began = std::time::Instant::now();
+             let until = began + timeout;
+-            match self.message(until, &mut watch)? {
++            match self.message(until, &mut watch, &[])? {
+                 Some(message) => return self.reply(message),
+                 None if self.progress_at.is_some_and(|at| at >= began) => {}
+                 None if waits(&self.windows) => {}
+@@ -2769,12 +2817,13 @@ impl Runner {
+         &mut self,
+         until: std::time::Instant,
+         watch: &mut Watch,
++        layers: &[CompLayer],
+     ) -> Result<Option<io::Result<Vec<u8>>>, RunnerError> {
+         let mut check = std::time::Instant::now() + memory::EVERY;
+         loop {
+             let left = until.saturating_duration_since(std::time::Instant::now());
+             match self.replies.recv_timeout(left.min(memory::EVERY)) {
+-                Ok(message) => match self.answered(message)? {
++                Ok(message) => match self.answered(message, layers)? {
+                     // Continuous updates must not starve the memory and preview checks.
+                     None if std::time::Instant::now() >= check.min(until) => {}
+                     None => continue,
+@@ -2809,6 +2858,7 @@ impl Runner {
+     fn answered(
+         &mut self,
+         message: io::Result<Vec<u8>>,
++        layers: &[CompLayer],
+     ) -> Result<Option<io::Result<Vec<u8>>>, RunnerError> {
+         // (Few are as short as this, and none so often that reading them twice matters.)
+         const QUESTION: &[u8] = b"{\"Asks\":";
+@@ -2821,6 +2871,23 @@ impl Runner {
+         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
+             return Ok(Some(message));
+         };
++        if let Asked::Channels(id, at, scale, plane) = question {
++            // Resolve the layer on this side. Never open a path provided by the runner.
++            let mut answer = Answer::Noted;
++            if let Some(open) = self.channel_reader
++                && let Some(layer) = layers.iter().find(|l| l.id == id)
++            {
++                let (read, memory) = self.channels.get_or_insert_with(|| (open(), None));
++                if let Some((list, pixels)) = read(layer, at, scale, plane) {
++                    *memory = pixels;
++                    answer = Answer::Channels(list, memory.as_ref().map(Shm::spec));
++                }
++            }
++            self.send(&Request::Answer(answer))?;
++            // The runner spent this interval waiting for our file I/O and decompression.
++            self.progress_at = Some(std::time::Instant::now());
++            return Ok(None);
++        }
+         if let Asked::Progress(progress) = question {
+             let tick = matches!(progress, crate::windows::Progress::Tick(..));
+             let reply = crate::windows::update(self.pid(), progress);
+@@ -2844,7 +2911,11 @@ impl Runner {
+ 
+     /// The runner's reply to a frame, waited for with [`Patience`]: as long
+     /// as the runner works on it.
+-    fn receive_frame(&mut self, cancellable: bool) -> Result<Reply, RunnerError> {
++    fn receive_frame(
++        &mut self,
++        cancellable: bool,
++        layers: &[CompLayer],
++    ) -> Result<Reply, RunnerError> {
+         let mut signalled = false;
+         let p = self.patience;
+         let asked = std::time::Instant::now();
+@@ -2860,7 +2931,7 @@ impl Runner {
+             } else {
+                 check
+             };
+-            if let Some(message) = self.message(until, &mut watch)? {
++            if let Some(message) = self.message(until, &mut watch, layers)? {
+                 let reply = self.reply(message);
+                 if signalled && matches!(reply, Err(RunnerError::Cancelled)) {
+                     // Only a runner that mapped this frame can have polled its flag.
+@@ -2920,7 +2991,11 @@ impl Runner {
+ 
+     /// Sends a frame's request ([`Self::exchange`]) and waits for its reply
+     /// with [`Patience`].
+-    fn exchange_frame(&mut self, request: &Request) -> Result<Reply, RunnerError> {
++    fn exchange_frame(
++        &mut self,
++        request: &Request,
++        layers: &CompList,
++    ) -> Result<Reply, RunnerError> {
+         let renders = matches!(request, Request::Render { .. });
+         let _turn = renders.then(|| self.turn());
+         let cancellable = matches!(
+@@ -2939,7 +3014,11 @@ impl Runner {
+             *last = 0;
+         }
+         self.send(request)?;
+-        self.receive_frame(cancellable)
++        let reply = self.receive_frame(cancellable, layers);
++        if let Some((_, memory)) = &mut self.channels {
++            *memory = None;
++        }
++        reply
+     }
+ 
+     /// [`Self::exchange`] for what loads the plug-in, which may wait for the user. One that
+@@ -2952,7 +3031,7 @@ impl Runner {
+         let mut idle = Idle::new(self.cpu.and_then(|f| f(&self.child)));
+         loop {
+             let look = std::time::Instant::now() + Idle::EVERY;
+-            if let Some(message) = self.message(until.min(look), &mut watch)? {
++            if let Some(message) = self.message(until.min(look), &mut watch, &[])? {
+                 return self.reply(message);
+             }
+             let waits = self.windows.any();
+@@ -3037,7 +3116,7 @@ impl Runner {
+                 comp: self.list_told(comp),
+                 context: self.told(instance, context),
+             };
+-            return match self.exchange_frame(&request)? {
++            return match self.exchange_frame(&request, comp)? {
+                 Reply::Bounds(said) => {
+                     self.answers.keep(&question, &said);
+                     Ok(said)
+@@ -3127,7 +3206,7 @@ impl Runner {
+         let mut again = false;
+         loop {
+             let context = self.told(instance, context);
+-            let comp = self.list_told(comp);
++            let told = self.list_told(comp);
+             let shm = self
+                 .shm
+                 .as_ref()
+@@ -3140,11 +3219,11 @@ impl Runner {
+                 others: others.to_vec(),
+                 shm: (!self.mapped).then(|| shm.spec()),
+                 cancellable: self.wanted.is_some(),
+-                comp,
++                comp: told,
+                 context,
+             };
+             self.told_where = true;
+-            let reply = self.exchange_frame(&request)?;
++            let reply = self.exchange_frame(&request, comp)?;
+             // (All of these come from a runner that has the frame memory.)
+             self.mapped |= matches!(
+                 reply,
+@@ -3335,7 +3414,7 @@ impl Runner {
+         &mut self,
+         message: io::Result<Vec<u8>>,
+     ) -> Result<Option<Reply>, RunnerError> {
+-        match self.answered(message)? {
++        match self.answered(message, &[])? {
+             Some(message) => self.reply(message).map(Some),
+             None => Ok(None),
+         }
+@@ -3666,7 +3745,7 @@ mod tests {
+     fn a_hang_is_told_from_a_crash() {
+         let mut blind = script("blind-hang", "exec sleep 30");
+         blind.set_patience(quick());
+-        let e = blind.receive_frame(false).unwrap_err();
++        let e = blind.receive_frame(false, &[]).unwrap_err();
+         assert!(e.timed_out(), "{e:?}");
+         let mut killed = script("killed-hang", "head -c 1 >/dev/null; kill -KILL $$");
+         let e = killed.describe(Path::new("x.plugin")).unwrap_err();
+@@ -3694,6 +3773,7 @@ mod tests {
+             };
+             let dialog = Dialog {
+                 action,
++                disabled: false,
+                 instance: 1,
+                 owner: 0,
+                 at,
+@@ -3915,7 +3995,7 @@ done"#;
+             "while [ $SECONDS -lt 2 ]; do :; done\nprintf '\\012\\000\\000\\000\"Rendered\"'\nexec sleep 30",
+         ));
+         let asked = std::time::Instant::now();
+-        let reply = slow.receive_frame(false);
++        let reply = slow.receive_frame(false, &[]);
+         assert!(matches!(reply, Ok(Reply::Rendered)), "{reply:?}");
+         assert!(asked.elapsed() >= Duration::from_millis(1000));
+         assert!(slow.alive());
+@@ -3937,7 +4017,7 @@ done"#;
+             std::thread::sleep(Duration::from_millis(100));
+             wanted.store(false, std::sync::atomic::Ordering::Relaxed);
+         });
+-        let e = busy.receive_frame(false).unwrap_err();
++        let e = busy.receive_frame(false, &[]).unwrap_err();
+         flip.join().unwrap();
+         let took = asked.elapsed();
+         assert!(matches!(e, RunnerError::Abandoned), "{e:?}");
+@@ -3955,7 +4035,7 @@ done"#;
+     fn a_stuck_runner_is_stopped() {
+         let mut idle = watched(script("idle", "exec sleep 30"));
+         let asked = std::time::Instant::now();
+-        let e = idle.receive_frame(false).unwrap_err();
++        let e = idle.receive_frame(false, &[]).unwrap_err();
+         let took = asked.elapsed();
+         assert!(
+             matches!(&e, RunnerError::Crashed(m) if m.contains("stopped working")),
+@@ -3969,7 +4049,7 @@ done"#;
+ 
+         let mut busy = watched(script("busy", "while :; do :; done"));
+         let asked = std::time::Instant::now();
+-        let e = busy.receive_frame(false).unwrap_err();
++        let e = busy.receive_frame(false, &[]).unwrap_err();
+         assert!(
+             matches!(&e, RunnerError::Crashed(m) if m.contains("still not done")),
+             "{e:?}"
+@@ -3979,7 +4059,7 @@ done"#;
+         let mut blind = script("blind", "exec sleep 30");
+         blind.set_patience(quick());
+         let asked = std::time::Instant::now();
+-        let e = blind.receive_frame(false).unwrap_err();
++        let e = blind.receive_frame(false, &[]).unwrap_err();
+         assert!(
+             matches!(&e, RunnerError::Crashed(m) if m.contains("did not answer")),
+             "{e:?}"
+diff --git a/crates/bae-aex-runner/examples/examiner/library.rs b/crates/bae-aex-runner/examples/examiner/library.rs
+index e1ebd35fd48..f8363be99dc 100644
+--- a/crates/bae-aex-runner/examples/examiner/library.rs
++++ b/crates/bae-aex-runner/examples/examiner/library.rs
+@@ -631,6 +631,31 @@ unsafe fn frames(a: &Ask) {
+             a.note("AEGP Render Suite", &about, e, said);
+             call!(r, AEGP_CheckinFrame(receipt));
+         }
++        // Optional isolated comparison: a comp with a guide covering one side
++        // and a rotated opaque square on the other distinguishes both flags.
++        if std::env::var_os("BAE_EXAMINER_RENDER_OPTIONS").is_some() {
++            call!(o, AEGP_SetWorldType(h, 1));
++            call!(o, AEGP_SetDownsampleFactor(h, 1, 1));
++            for (quality, guides) in [(0, 1), (1, 0)] {
++                let q = call!(o, AEGP_SetRenderQuality(h, quality));
++                let g = call!(o, AEGP_SetRenderGuideLayers(h, guides));
++                let mut receipt = std::ptr::null_mut();
++                let e = call!(
++                    r,
++                    AEGP_RenderAndCheckoutFrame(h, None, std::ptr::null_mut(), &mut receipt)
++                );
++                let about = format!("quality {quality} guides {guides}");
++                a.note(
++                    S,
++                    &about,
++                    e,
++                    format!("{q} {g} {}", picture(r, w, receipt, 1)),
++                );
++                if !receipt.is_null() {
++                    call!(r, AEGP_CheckinFrame(receipt));
++                }
++            }
++        }
+         // A part of it, at times nothing was asked at (AE gives all of a frame it has; one that
+         // reaches beyond the frame is the end of it).
+         call!(o, AEGP_SetWorldType(h, 1));
+diff --git a/crates/bae-aex-runner/src/aegp/adv_app.rs b/crates/bae-aex-runner/src/aegp/adv_app.rs
+index 6f11a70895d..8fa967532bb 100644
+--- a/crates/bae-aex-runner/src/aegp/adv_app.rs
++++ b/crates/bae-aex-runner/src/aegp/adv_app.rs
+@@ -28,23 +28,8 @@ unsafe extern "C" fn save_project() -> ae::PF_Err {
+     }
+ }
+ 
+-/// PF_SaveBackgroundState, PF_ForceForeground, PF_RestoreBackgroundState:
+-/// for a plug-in about to show a window while AE is in the background. The
+-/// runner does not bring its windows to the front yet.
+-unsafe extern "C" fn save_background() -> ae::PF_Err {
+-    crate::gaps::not_yet("PF_SaveBackgroundState");
+-    none()
+-}
+-
+-unsafe extern "C" fn foreground() -> ae::PF_Err {
+-    crate::gaps::not_yet("PF_ForceForeground");
+-    none()
+-}
+-
+-unsafe extern "C" fn restore_background() -> ae::PF_Err {
+-    crate::gaps::not_yet("PF_RestoreBackgroundState");
+-    none()
+-}
++mod focus;
++use focus::{foreground, restore_background, save_background};
+ 
+ /// PF_RefreshAllWindows: BAE redraws its views after every command.
+ unsafe extern "C" fn refresh_all_windows() -> ae::PF_Err {
+@@ -131,3 +116,61 @@ pub(super) static ADV_APP_SUITE2: ae::PF_AdvAppSuite2 = ae::PF_AdvAppSuite2 {
+     PF_InfoDrawText3Plus: Some(info_text3_plus),
+     PF_AppendInfoText: Some(append_info_text),
+ };
++
++/// Two real windows in a disposable Windows desktop. Both versions operate on
++/// the same stack. A third window taking focus cancels the pending restore.
++#[cfg(all(test, windows))]
++#[test]
++fn foreground_returns_only_to_the_saved_window() {
++    use crate::host::dialog::OWNER;
++    use std::sync::atomic::Ordering;
++    use windows_sys::Win32::UI::WindowsAndMessaging as ui;
++    let _one = crate::host::ONE_CALL
++        .lock()
++        .unwrap_or_else(|e| e.into_inner());
++    // SAFETY: all windows belong to the test thread, and the suite calls have no arguments.
++    unsafe {
++        let [host, previous, other] = [0, 1, 2].map(|i| {
++            let w = ui::CreateWindowExW(
++                0,
++                windows_sys::core::w!("STATIC"),
++                windows_sys::core::w!("BAE test"),
++                ui::WS_POPUP | ui::WS_VISIBLE,
++                10 + i * 32,
++                10,
++                30,
++                30,
++                std::ptr::null_mut(),
++                std::ptr::null_mut(),
++                std::ptr::null_mut(),
++                std::ptr::null(),
++            );
++            assert!(!w.is_null());
++            w
++        });
++        let old = OWNER.swap(host as usize, Ordering::Relaxed);
++        let save = ADV_APP_SUITE1.PF_SaveBackgroundState.unwrap();
++        let show = ADV_APP_SUITE2.PF_ForceForeground.unwrap();
++        let restore = ADV_APP_SUITE1.PF_RestoreBackgroundState.unwrap();
++        ui::SetForegroundWindow(previous);
++        assert_eq!(ui::GetForegroundWindow(), previous);
++        assert_eq!(save(), none());
++        assert_eq!(show(), none());
++        assert_eq!(ui::GetForegroundWindow(), host);
++        assert_eq!(save(), none());
++        assert_eq!(show(), none());
++        assert_eq!(restore(), none());
++        assert_eq!(ui::GetForegroundWindow(), host);
++        assert_eq!(restore(), none());
++        assert_eq!(ui::GetForegroundWindow(), previous);
++        assert_eq!(save(), none());
++        assert_eq!(show(), none());
++        ui::SetForegroundWindow(other);
++        assert_eq!(restore(), none());
++        assert_eq!(ui::GetForegroundWindow(), other);
++        OWNER.store(old, Ordering::Relaxed);
++        for w in [host, previous, other] {
++            ui::DestroyWindow(w);
++        }
++    }
++}
+diff --git a/crates/bae-aex-runner/src/aegp/adv_app/focus.rs b/crates/bae-aex-runner/src/aegp/adv_app/focus.rs
+new file mode 100644
+index 00000000000..ae6f55f248b
+--- /dev/null
++++ b/crates/bae-aex-runner/src/aegp/adv_app/focus.rs
+@@ -0,0 +1,180 @@
++//! Save and restore the foreground window around a plug-in dialog. An optional
++//! call made without a visible host must not disturb another application's UI.
++use super::{ae, none};
++use desktop::Window;
++
++struct Saved {
++    previous: Option<Window>,
++    activated: Option<Window>,
++}
++
++thread_local! {
++    static SAVED: std::cell::RefCell<Vec<Saved>> = const { std::cell::RefCell::new(Vec::new()) };
++}
++
++fn no_host(name: &'static str) -> ae::PF_Err {
++    crate::gaps::once(crate::gaps::Key::Text(name.into()), || {
++        format!("{name}: no visible host")
++    });
++    none()
++}
++
++pub(super) unsafe extern "C" fn save_background() -> ae::PF_Err {
++    if desktop::host().is_none() {
++        return no_host("PF_SaveBackgroundState");
++    }
++    let previous = desktop::current();
++    SAVED.with_borrow_mut(|stack| {
++        if stack.len() == 32 {
++            return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
++        }
++        stack.push(Saved {
++            previous,
++            activated: None,
++        });
++        none()
++    })
++}
++
++pub(super) unsafe extern "C" fn foreground() -> ae::PF_Err {
++    let Some(host) = desktop::host() else {
++        return no_host("PF_ForceForeground");
++    };
++    if desktop::current().as_ref() == Some(&host) {
++        return none();
++    }
++    // Activating a window can call into a plug-in. Never borrow the stack
++    // across a call to the window system.
++    if desktop::activate(&host) {
++        SAVED.with_borrow_mut(|stack| {
++            if let Some(saved) = stack.last_mut() {
++                saved.activated = Some(host);
++            }
++        });
++    } else {
++        crate::gaps::once(crate::gaps::Key::Text("foreground denied".into()), || {
++            "PF_ForceForeground: activation declined by the desktop".to_owned()
++        });
++    }
++    none()
++}
++
++pub(super) unsafe extern "C" fn restore_background() -> ae::PF_Err {
++    let Some(saved) = SAVED.with_borrow_mut(Vec::pop) else {
++        return if desktop::host().is_none() {
++            no_host("PF_RestoreBackgroundState")
++        } else {
++            none()
++        };
++    };
++    // Do not undo a user's switch to another application.
++    if let (Some(previous), Some(activated)) = (saved.previous, saved.activated)
++        && desktop::current() == Some(activated)
++    {
++        desktop::activate(&previous);
++    }
++    none()
++}
++
++#[cfg(windows)]
++mod desktop {
++    use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging as ui};
++
++    #[derive(PartialEq)]
++    pub(super) struct Window(HWND, u32, u32);
++
++    fn visible(hwnd: HWND) -> Option<Window> {
++        // SAFETY: user32 validates handles, even if a window was just closed.
++        unsafe {
++            if hwnd.is_null() || ui::IsWindowVisible(hwnd) == 0 {
++                return None;
++            }
++            let mut pid = 0;
++            let tid = ui::GetWindowThreadProcessId(hwnd, &mut pid);
++            (tid != 0).then_some(Window(hwnd, pid, tid))
++        }
++    }
++
++    pub(super) fn host() -> Option<Window> {
++        visible(crate::host::dialog::owner()?)
++    }
++
++    pub(super) fn current() -> Option<Window> {
++        // SAFETY: no parameters or ownership transfer.
++        visible(unsafe { ui::GetForegroundWindow() })
++    }
++
++    pub(super) fn activate(w: &Window) -> bool {
++        // SAFETY: validate again, including thread and PID in case the HWND was reused.
++        visible(w.0).as_ref() == Some(w) && unsafe { ui::SetForegroundWindow(w.0) != 0 }
++    }
++}
++
++#[cfg(target_os = "macos")]
++mod desktop {
++    use objc2::{class, msg_send, rc::Retained, runtime::AnyObject, sel};
++
++    pub(super) struct Window(Retained<AnyObject>);
++
++    impl PartialEq for Window {
++        fn eq(&self, other: &Self) -> bool {
++            // SAFETY: two NSRunningApplication instances.
++            unsafe { msg_send![&*self.0, isEqual: &*other.0] }
++        }
++    }
++
++    pub(super) fn host() -> Option<Window> {
++        let pid = *crate::host::dialog::HOST_APP.get()?;
++        // SAFETY: NSRunningApplication returns nil if the host is gone.
++        unsafe {
++            if pid <= 1 || pid != libc::getppid() {
++                return None;
++            }
++            let app: Option<Retained<AnyObject>> = msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
++            app.map(Window)
++        }
++    }
++
++    pub(super) fn current() -> Option<Window> {
++        // SAFETY: AppKit getters with retained results, no Cocoa pointers cross IPC.
++        unsafe {
++            let ws: Option<Retained<AnyObject>> = msg_send![class!(NSWorkspace), sharedWorkspace];
++            let app: Option<Retained<AnyObject>> = msg_send![&*ws?, frontmostApplication];
++            app.map(Window)
++        }
++    }
++
++    pub(super) fn activate(w: &Window) -> bool {
++        // SAFETY: same hand-off as a resident plug-in returning to BAE.
++        unsafe {
++            let app = &*w.0;
++            let closed: bool = msg_send![app, isTerminated];
++            if closed {
++                return false;
++            }
++            let from = sel!(activateFromApplication:options:);
++            let gives: bool = msg_send![app, respondsToSelector: from];
++            if gives {
++                let own: *mut AnyObject =
++                    msg_send![class!(NSRunningApplication), currentApplication];
++                msg_send![app, activateFromApplication: own, options: 0usize]
++            } else {
++                msg_send![app, activateWithOptions: 0usize]
++            }
++        }
++    }
++}
++
++#[cfg(not(any(windows, target_os = "macos")))]
++mod desktop {
++    pub(super) type Window = ();
++    pub(super) fn host() -> Option<Window> {
++        None
++    }
++    pub(super) fn current() -> Option<Window> {
++        None
++    }
++    pub(super) fn activate(_: &Window) -> bool {
++        false
++    }
++}
+diff --git a/crates/bae-aex-runner/src/aegp/footage.rs b/crates/bae-aex-runner/src/aegp/footage.rs
+index 12fdb51d2b4..7128b8a2f9b 100644
+--- a/crates/bae-aex-runner/src/aegp/footage.rs
++++ b/crates/bae-aex-runner/src/aegp/footage.rs
+@@ -137,6 +137,7 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
+             inverted: on(5),
+             matte: (color(6).unwrap_or_default()).map(|v| (v * 255.0).round() as u8),
+             loops: number(7) as i32,
++            exr: None,
+         },
+         seconds: number(10),
+         has_audio: on(11),
+diff --git a/crates/bae-aex-runner/src/aegp/item_sound.rs b/crates/bae-aex-runner/src/aegp/item_sound.rs
+index f0480f70e5d..ab2e7171cb9 100644
+--- a/crates/bae-aex-runner/src/aegp/item_sound.rs
++++ b/crates/bae-aex-runner/src/aegp/item_sound.rs
+@@ -44,13 +44,37 @@ unsafe fn rendered(
+     let Some((id, _)) = script::item_of(item) else {
+         return bad();
+     };
+-    if draws() {
+-        // (AE has it there too. BAE would have to mix it while a frame is drawn.)
+-        return locked();
+-    }
+     let (start, duration) = (seconds(start), seconds(duration).clamp(0.0, LONGEST));
+     let rate = format.sample_rateF.round().clamp(1.0, 384_000.0) as u32;
+     let count = (duration * f64::from(rate) + 1e-6).floor() as usize;
++    if draws() {
++        use bae_aex_host::ipc::SoundAsk;
++        // SAFETY: this is the synchronous, command-local frame.
++        let Some(frame) = (unsafe { super::frame_now() }) else {
++            return locked();
++        };
++        if frame.comp_info.as_ref().is_none_or(|c| c.id != id) {
++            return locked();
++        }
++        if !format.sample_rateF.is_finite() || count > 1 << 25 {
++            return bad();
++        }
++        let ask = SoundAsk {
++            param: SoundAsk::COMP,
++            start: (start * f64::from(rate)).round() as i64,
++            duration: count as i64,
++            scale: rate,
++            rate,
++        };
++        if let Some(index) = frame.sounds.iter().position(|s| s.ask == ask) {
++            frame.heard[index] = true;
++            return sounds::give(format, &frame.sounds[index].pcm.0, out);
++        }
++        if !frame.sounds_wanted.contains(&ask) {
++            frame.sounds_wanted.push(ask);
++        }
++        return sounds::give(format, &[], out);
++    }
+     let file = std::env::temp_dir().join(format!(
+         "bae-sound-{}-{}",
+         std::process::id(),
+diff --git a/crates/bae-aex-runner/src/aegp/pictures.rs b/crates/bae-aex-runner/src/aegp/pictures.rs
+index a24433499dc..12d6e80854f 100644
+--- a/crates/bae-aex-runner/src/aegp/pictures.rs
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -206,6 +206,12 @@ pub(super) struct Drawn {
+     bytes: Vec<u8>,
+ }
+ 
++/// Frame options belong to items. A layer request specifies its effect limit instead.
++pub(super) enum Settings {
++    Layer(Option<u32>),
++    Item { draft: bool, guides: bool },
++}
++
+ /// Has BAE draw `of` (an ExtendScript expression of a comp, of footage, or of a layer, which
+ /// is drawn in its own space with its masks and its first `effects` effects) at `time`: every
+ /// `every`th pixel, for a world of `format`.
+@@ -214,7 +220,7 @@ pub(super) fn drawn(
+     time: f64,
+     every: ae::A_short,
+     format: u32,
+-    effects: Option<u32>,
++    settings: Settings,
+ ) -> Result<Drawn, E> {
+     static NUMBER: AtomicU32 = AtomicU32::new(0);
+     let refused = || crate::gaps::refused(ae::A_Err_GENERIC as E);
+@@ -224,10 +230,15 @@ pub(super) fn drawn(
+         std::process::id(),
+         NUMBER.fetch_add(1, Ordering::Relaxed)
+     ));
+-    let effects = effects.map_or(String::new(), |n| format!(", {n}"));
++    let options = match settings {
++        Settings::Layer(effects) => effects.map_or(String::new(), |n| format!(", {n}")),
++        Settings::Item { draft, guides } => {
++            format!(", undefined, {{draft:{draft},guides:{guides}}}")
++        }
++    };
+     let source = format!(
+         "(function () {{ var o = {of}; if (!o || !o.__frame) return ''; \
+-         return o.__frame({time}, {}, {bits}, {}{effects}).join(' '); }})()",
++         return o.__frame({time}, {}, {bits}, {}{options}).join(' '); }})()",
+         every.max(1),
+         idle::quoted(&file.to_string_lossy())
+     );
+@@ -384,7 +395,11 @@ pub(super) unsafe extern "C" fn render(
+             bytes,
+         }
+     } else {
+-        match drawn(&idle::comp_expr(asked.item), time, every, format, None) {
++        let settings = Settings::Item {
++            draft: asked.quality == ae::AEGP_ItemQuality_DRAFT as ae::AEGP_ItemQuality,
++            guides: asked.guides != 0,
++        };
++        match drawn(&idle::comp_expr(asked.item), time, every, format, settings) {
+             Ok(picture) => picture,
+             Err(e) => return e,
+         }
+@@ -655,6 +670,49 @@ pub(super) fn options_suite(version: i32) -> Option<*const std::ffi::c_void> {
+ mod tests {
+     use super::*;
+ 
++    /// Act as an idle plug-in. Stop at the boundary with the script host instead
++    /// of requiring a GPU and a project. No file is written, so no receipt is due.
++    #[test]
++    fn requested_item_switches_reach_the_draw() {
++        let _one = crate::host::ONE_CALL
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut draws = Vec::new();
++        let mut host = |source: &str| {
++            if source.contains("o.__frame(") {
++                draws.push(source.to_string());
++            }
++            Ok(String::new())
++        };
++        script::with_idle(None, 56, &mut host, || {
++            let mut h = std::ptr::null_mut();
++            let mut out = std::ptr::null_mut();
++            // SAFETY: this test plug-in uses the handle before returning it and
++            // supplies writable, properly typed slots for every out parameter.
++            unsafe {
++                assert_eq!(new_from_item(0, script::item_handle(919), &mut h), ok());
++                for (quality, guides) in [(0, 1), (1, 0)] {
++                    assert_eq!(set_quality(h, quality), ok());
++                    assert_eq!(set_guides(h, guides), ok());
++                    assert_ne!(render(h, None, std::ptr::null_mut(), &mut out), ok());
++                    assert!(out.is_null());
++                }
++                assert_eq!(dispose(h), ok());
++            }
++        });
++        assert_eq!(draws.len(), 2);
++        assert!(
++            draws[0].contains("{draft:true,guides:true}"),
++            "{}",
++            draws[0]
++        );
++        assert!(
++            draws[1].contains("{draft:false,guides:false}"),
++            "{}",
++            draws[1]
++        );
++    }
++
+     /// A part of a frame is as large as it is, and begins where it does (AE 26.2.1); one that
+     /// ends beyond the frame ends with it.
+     #[test]
+diff --git a/crates/bae-aex-runner/src/aegp/render.rs b/crates/bae-aex-runner/src/aegp/render.rs
+index 3c8b684e790..d39060f9d60 100644
+--- a/crates/bae-aex-runner/src/aegp/render.rs
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -438,7 +438,13 @@ pub(super) unsafe extern "C" fn render_layer(
+         let time = f64::from(o.time.value) / f64::from(o.time.scale.max(1));
+         let every = o.downsample[0].max(o.downsample[1]);
+         let effects = (o.effects != ALL).then_some(o.effects);
+-        return match super::pictures::drawn(&of, time, every, format, effects) {
++        return match super::pictures::drawn(
++            &of,
++            time,
++            every,
++            format,
++            super::pictures::Settings::Layer(effects),
++        ) {
+             Ok(picture) => {
+                 let straight = o.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
+                 *out = picture.receipt(format, every, straight, false);
+diff --git a/crates/bae-aex-runner/src/general.rs b/crates/bae-aex-runner/src/general.rs
+index bcb901d093f..ba5cb185deb 100644
+--- a/crates/bae-aex-runner/src/general.rs
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -139,6 +139,26 @@ fn ask(question: Question) -> Option<Answer> {
+     }
+ }
+ 
++/// Keep the pipes until the descriptor following the answer has also been read.
++pub(crate) fn channels(
++    q: Question,
++) -> Option<(
++    Vec<bae_aex_host::general::Channel>,
++    Option<bae_ipc::shm::Mapping>,
++)> {
++    if asks() {
++        return None;
++    }
++    let mut line = turn();
++    if !line.0.works {
++        return None;
++    }
++    let Request::Answer(Answer::Channels(list, spec)) = line.ask(&Reply::Asks(q))? else {
++        return None;
++    };
++    Some((list, spec.map(|s| s.open()).transpose().ok()?))
++}
++
+ /// Only a host that advertises progress understands this question.
+ pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
+     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index e1842eea98b..60486e9ef52 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -38,6 +38,7 @@ use crate::trace::{self, trace};
+ 
+ pub(crate) mod beside;
+ mod blur;
++mod channels;
+ pub(crate) use blur::blur_all;
+ #[cfg(test)]
+ mod copy_test;
+@@ -409,6 +410,11 @@ fn new_handle(size: usize) -> ae::PF_Handle {
+     let Some(data) = zeroed(size) else {
+         return std::ptr::null_mut();
+     };
++    handle_for(data)
++}
++
++fn handle_for(data: Box<[u8]>) -> ae::PF_Handle {
++    let size = data.len();
+     let block = Box::new(HandleBlock {
+         data: into_data(data),
+         size,
+@@ -827,15 +833,21 @@ unsafe extern "C" fn force_rerender(
+     ae::PF_Err_NONE as ae::PF_Err
+ }
+ 
+-/// PF_EffectIsActiveOrEnabled: an effect the runner renders is on.
++/// Only the live event context sees its own switch. Keep the historical
++/// enabled fallback for render calls and never dereference foreign handles.
+ unsafe extern "C" fn effect_is_active(
+-    _: ae::PF_ContextH,
++    context: ae::PF_ContextH,
+     enabled: *mut ae::PF_Boolean,
+ ) -> ae::PF_Err {
+-    // SAFETY: the plug-in's out value.
++    // SAFETY: the plug-in's out value and the enclosing command, if any.
+     match unsafe { enabled.as_mut() } {
+         Some(out) => {
+-            *out = 1;
++            // SAFETY: this callback runs within the current plug-in command.
++            let disabled = !context.is_null()
++                && unsafe { running() }
++                    .and_then(|call| call.dialog.as_deref())
++                    .is_some_and(|s| s.context == context as usize && s.disabled);
++            *out = (!disabled).into();
+             ae::PF_Err_NONE as ae::PF_Err
+         }
+         None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
+@@ -941,7 +953,7 @@ pub(crate) fn given(name: &[u8], version: i32) -> Option<*const c_void> {
+         n if n == ae::kPFIterate16Suite => Some(padded_suite!(name, *ITERATE16_SUITE)),
+         n if n == ae::kPFIterateFloatSuite => Some(padded_suite!(name, *ITERATE_FLOAT_SUITE)),
+         n if n == ae::kPFEffectSequenceDataSuite => Some(padded_suite!(name, SEQUENCE_DATA_SUITE)),
+-        n if n == ae::kPFChannelSuite1 => Some(padded_suite!(name, *CHANNEL_SUITE)),
++        n if n == ae::kPFChannelSuite1 => Some(padded_suite!(name, channels::SUITE)),
+         n if n == ae::kPFGPUDeviceSuite && version == ae::kPFGPUDeviceSuiteVersion1 as i32 => {
+             Some(padded_suite!(name, crate::gpu::GPU_DEVICE_SUITE))
+         }
+@@ -1475,6 +1487,7 @@ pub(crate) struct FrameCall {
+     pub(crate) heard: Vec<bool>,
+     /// The ones it has and did not give back (BCC+ effects never do).
+     pub(crate) handed: Vec<sound::Given>,
++    channels: channels::Channels,
+     pub(crate) sounds_wanted: Vec<SoundAsk>,
+     /// What the plug-in asked about the comp's layers and BAE did not send.
+     pub(crate) layers_wanted: Option<LayerDetail>,
+@@ -4549,51 +4562,6 @@ unsafe extern "C" fn composite_rect(
+     }
+ }
+ 
+-/// PF_GetLayerChannelCount: BAE's layers have no auxiliary channels (depth,
+-/// normals, object ids).
+-unsafe extern "C" fn layer_channel_count(
+-    _: ae::PF_ProgPtr,
+-    _: ae::PF_ParamIndex,
+-    count: *mut ae::A_long,
+-) -> ae::PF_Err {
+-    // SAFETY: `count` is the plug-in's out value.
+-    match unsafe { count.as_mut() } {
+-        Some(out) => {
+-            *out = 0;
+-            ae::PF_Err_NONE as ae::PF_Err
+-        }
+-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
+-    }
+-}
+-
+-/// PF_GetLayerChannelIndexedRefAndDesc / TypedRefAndDesc: no channel found.
+-unsafe extern "C" fn layer_channel_none<T>(
+-    _: ae::PF_ProgPtr,
+-    _: ae::PF_ParamIndex,
+-    _: T,
+-    found: *mut ae::PF_Boolean,
+-    _: *mut ae::PF_ChannelRef,
+-    _: *mut ae::PF_ChannelDesc,
+-) -> ae::PF_Err {
+-    // SAFETY: `found` is the plug-in's out value.
+-    match unsafe { found.as_mut() } {
+-        Some(out) => {
+-            *out = 0;
+-            ae::PF_Err_NONE as ae::PF_Err
+-        }
+-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
+-    }
+-}
+-
+-static CHANNEL_SUITE: std::sync::LazyLock<ae::PF_ChannelSuite1> =
+-    std::sync::LazyLock::new(|| ae::PF_ChannelSuite1 {
+-        PF_GetLayerChannelCount: Some(layer_channel_count),
+-        PF_GetLayerChannelIndexedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelIndex>),
+-        PF_GetLayerChannelTypedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelType>),
+-        PF_CheckoutLayerChannel: missing!(ChannelSuite.PF_CheckoutLayerChannel),
+-        PF_CheckinLayerChannel: missing!(ChannelSuite.PF_CheckinLayerChannel),
+-    });
+-
+ static WORLD_TRANSFORM_SUITE: std::sync::LazyLock<ae::PF_WorldTransformSuite1> =
+     std::sync::LazyLock::new(|| ae::PF_WorldTransformSuite1 {
+         composite_rect: Some(composite_rect),
+@@ -6546,6 +6514,7 @@ impl Module {
+                 sounds: context.sounds.clone(),
+                 heard: vec![false; context.sounds.len()],
+                 handed: Vec::new(),
++                channels: Default::default(),
+                 sounds_wanted: Vec::new(),
+                 layers_wanted: None,
+                 ahead: context.ahead,
+diff --git a/crates/bae-aex-runner/src/host/channels.rs b/crates/bae-aex-runner/src/host/channels.rs
+new file mode 100644
+index 00000000000..c61cac93fbb
+--- /dev/null
++++ b/crates/bae-aex-runner/src/host/channels.rs
+@@ -0,0 +1,191 @@
++//! Opaque channel references name a layer and an index, never a plug-in supplied address.
++use super::{FrameCall, ae, dispose_handle, handle_for, resolve};
++use bae_aex_host::{
++    general::{Channel, Question},
++    ipc::LayerDetail,
++};
++
++type Ref = ae::PF_ProgPtr;
++const BAD: i32 = ae::PF_Err_BAD_CALLBACK_PARAM as i32;
++const UNSUPPORTED: i32 = ae::AEIO_Err_UNSUPPORTED_CALLBACK as i32;
++
++#[derive(Default)]
++pub(super) struct Channels {
++    lists: Vec<(u32, Vec<Channel>)>,
++    live: Vec<Given>,
++}
++
++struct Given(ae::PF_Handle, ae::PF_ChannelRef);
++
++impl Drop for Given {
++    fn drop(&mut self) {
++        // SAFETY: returned by handle_for, checked in or abandoned at frame end.
++        unsafe { dispose_handle(self.0) }
++    }
++}
++
++fn list(frame: &mut FrameCall, param: i32) -> Option<(u32, &[Channel])> {
++    let index = usize::try_from(param).ok()?;
++    let id = if frame.own_layer(index) {
++        frame.when.layer.id
++    } else {
++        frame.layer_id(index)?
++    };
++    let Some(facts) = frame.slot(id).and_then(|s| s.facts.as_ref()) else {
++        frame.want_layers(LayerDetail::Facts);
++        return None;
++    };
++    facts.source.as_ref()?.footage.as_ref()?.exr.as_ref()?;
++    let scale = frame.when.scale;
++    let lists = &mut frame.channels.lists;
++    let place = lists.iter().position(|p| p.0 == id).unwrap_or_else(|| {
++        let q = Question::Channels(id, true, scale, None);
++        let desc = crate::general::channels(q).map(|p| p.0).unwrap_or_default();
++        lists.push((id, desc));
++        lists.len() - 1
++    });
++    Some((id, &lists[place].1))
++}
++
++unsafe extern "C" fn count(r: Ref, param: i32, out: *mut i32) -> i32 {
++    // SAFETY: the command's effect reference and plug-in's output.
++    unsafe {
++        let Some(out) = out.as_mut() else { return BAD };
++        *out = resolve(r)
++            .as_mut()
++            .and_then(|c| c.frame.as_mut())
++            .and_then(|f| list(f, param))
++            .map_or(0, |p| p.1.len() as i32);
++    }
++    0
++}
++
++unsafe extern "C" fn find<const TYPED: bool>(
++    r: Ref,
++    param: i32,
++    key: i32,
++    found: *mut ae::PF_Boolean,
++    reference: *mut ae::PF_ChannelRef,
++    desc: *mut ae::PF_ChannelDesc,
++) -> i32 {
++    // SAFETY: the host's command and the plug-in's output slots.
++    unsafe {
++        let Some(found) = found.as_mut() else {
++            return BAD;
++        };
++        *found = 0;
++        let absent = if TYPED { 0 } else { UNSUPPORTED };
++        let Some((id, list)) = resolve(r)
++            .as_mut()
++            .and_then(|c| c.frame.as_mut())
++            .and_then(|f| list(f, param))
++        else {
++            return absent;
++        };
++        let index = if TYPED {
++            list.iter().position(|d| d.1 == key)
++        } else {
++            usize::try_from(key).ok()
++        };
++        let Some((index, d)) = index.and_then(|i| Some((i, list.get(i)?))) else {
++            return absent;
++        };
++        if let Some(h) = reference.as_mut() {
++            h.opaque = [id as isize, index as isize, 0, 0, 0, 0, 0, 0];
++        }
++        if let Some(out) = desc.as_mut() {
++            out.channel_type = d.1;
++            out.data_type = d.2;
++            out.dimension = d.3;
++            out.name.fill(0);
++            for (dst, src) in out.name.iter_mut().take(63).zip(d.0.bytes()) {
++                *dst = src as _;
++            }
++        }
++        *found = 1;
++    }
++    0
++}
++
++unsafe extern "C" fn checkout(
++    r: Ref,
++    reference: ae::PF_ChannelRefPtr,
++    time: i32,
++    _: i32,
++    scale: u32,
++    ty: i32,
++    chunk: *mut ae::PF_ChannelChunk,
++) -> i32 {
++    // SAFETY: copy the reference before writing the chunk, which may contain it.
++    unsafe {
++        let Some(h) = reference.as_ref().copied() else {
++            return BAD;
++        };
++        if chunk.is_null() || scale == 0 {
++            return BAD;
++        }
++        chunk.write(std::mem::zeroed());
++        let Some(frame) = resolve(r).as_mut().and_then(|c| c.frame.as_mut()) else {
++            return BAD;
++        };
++        let (id, index) = (h.opaque[0] as u32, h.opaque[1] as usize);
++        let t = frame.is_now(time, scale);
++        let q = Question::Channels(id, t, frame.when.scale, Some((index, ty)));
++        let Some((list, Some(map))) = crate::general::channels(q) else {
++            return crate::gaps::refused(UNSUPPORTED);
++        };
++        let Some(Channel(_, _, data_type, dimension, [w, hgt])) = list.first() else {
++            return BAD;
++        };
++        let handle = handle_for(map.to_vec().into_boxed_slice());
++        frame.channels.live.push(Given(handle, h));
++        chunk.write(ae::PF_ChannelChunk {
++            channel_ref: h,
++            widthL: *w as i32,
++            heightL: *hgt as i32,
++            dimensionL: *dimension,
++            row_bytesL: *w as i32 * *dimension * 4,
++            data_type: *data_type,
++            dataH: handle,
++            dataPV: (*handle).cast(),
++        });
++    }
++    0
++}
++
++unsafe extern "C" fn checkin(
++    r: Ref,
++    reference: ae::PF_ChannelRefPtr,
++    chunk: *mut ae::PF_ChannelChunk,
++) -> i32 {
++    // SAFETY: inspect only the command and slots. Only a matching live checkout is dropped.
++    unsafe {
++        let Some(h) = reference.as_ref().copied() else {
++            return BAD;
++        };
++        let (Some(frame), Some(out)) = (
++            resolve(r).as_mut().and_then(|c| c.frame.as_mut()),
++            chunk.as_mut(),
++        ) else {
++            return BAD;
++        };
++        let live = &mut frame.channels.live;
++        let Some(i) = live
++            .iter()
++            .position(|v| v.0 == out.dataH && v.1.opaque == h.opaque)
++        else {
++            return BAD;
++        };
++        live.swap_remove(i);
++        *out = std::mem::zeroed();
++    }
++    0
++}
++
++pub(super) const SUITE: ae::PF_ChannelSuite1 = ae::PF_ChannelSuite1 {
++    PF_GetLayerChannelCount: Some(count),
++    PF_GetLayerChannelIndexedRefAndDesc: Some(find::<false>),
++    PF_GetLayerChannelTypedRefAndDesc: Some(find::<true>),
++    PF_CheckoutLayerChannel: Some(checkout),
++    PF_CheckinLayerChannel: Some(checkin),
++};
+diff --git a/crates/bae-aex-runner/src/host/dialog.rs b/crates/bae-aex-runner/src/host/dialog.rs
+index 87d6086f111..775f218c344 100644
+--- a/crates/bae-aex-runner/src/host/dialog.rs
++++ b/crates/bae-aex-runner/src/host/dialog.rs
+@@ -31,6 +31,8 @@ impl Asks {
+ /// Native editors may request frames on worker threads. Each checkout owns
+ /// its pixels until check-in, even when multiple images are held at once.
+ pub(crate) struct Session {
++    pub(super) disabled: bool,
++    pub(super) context: usize,
+     controls: bae_aex_host::ipc::ParamControls,
+     /// Actual, possibly interpolated data before an editor takes control.
+     original: std::collections::BTreeMap<usize, Vec<u8>>,
+@@ -46,6 +48,8 @@ pub(crate) struct Session {
+ impl Session {
+     pub(crate) fn new(asks: Asks) -> Self {
+         Self {
++            disabled: false,
++            context: 0,
+             controls: Default::default(),
+             original: Default::default(),
+             streamed: Default::default(),
+@@ -127,6 +131,11 @@ pub(crate) unsafe extern "C" fn main_hwnd(out: *mut c_void) -> ae::A_Err {
+     unsafe { get_platform_data(std::ptr::null_mut(), ae::PF_PlatData_MAIN_WND as _, out) }
+ }
+ 
++/// Only UI runners have a host application to activate. Remember the original
++/// parent before loading a plug-in, not whoever adopts an orphaned process.
++#[cfg(target_os = "macos")]
++pub(crate) static HOST_APP: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
++
+ /// An application that can show windows, without an icon in the Dock.
+ #[cfg(target_os = "macos")]
+ pub(crate) fn application() -> *mut objc2::runtime::AnyObject {
+@@ -136,6 +145,7 @@ pub(crate) fn application() -> *mut objc2::runtime::AnyObject {
+     // SAFETY: serve() runs on the process main thread. AppKit owns the
+     // shared application.
+     unsafe {
++        HOST_APP.get_or_init(|| libc::getppid());
+         let app = msg_send![class!(NSApplication), sharedApplication];
+         let _: bool = msg_send![app, setActivationPolicy: 1isize];
+         app
+@@ -428,6 +438,7 @@ impl Module {
+         frame.input.data = std::ptr::null_mut();
+         frame.output.data = std::ptr::null_mut();
+         let mut session = Session::new(asks);
++        session.disabled = dialog.disabled;
+         for (i, def) in frame.defs.iter_mut().enumerate() {
+             // The same union holds the disk id during PARAMS_SETUP only.
+             def.uu.change_flags = 0;
+@@ -746,6 +757,7 @@ pub(super) mod tests {
+     /// `action` on a small layer, with the parameters at `values`.
+     pub(in crate::host) fn dialog(action: DialogAction, values: Vec<ParamValue>) -> Dialog {
+         Dialog {
++            disabled: false,
+             action,
+             instance: 1,
+             owner: 0,
+diff --git a/crates/bae-aex-runner/src/host/events.rs b/crates/bae-aex-runner/src/host/events.rs
+index 53c7b98bdf7..004585ec312 100644
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -294,6 +294,9 @@ impl Module {
+         flat: &mut bool,
+         finish: impl FnOnce(),
+     ) -> Result<DialogResult, Error> {
++        if let Some(session) = call.dialog.as_mut() {
++            session.context = (&raw mut editor.context.pointer) as usize;
++        }
+         let mut data = self.frame_in_data(call, when);
+         let frame = call.frame.as_mut().unwrap();
+         let control = |d: &&ae::PF_ParamDef| d.ui_flags & OWN_CONTROL != 0;
+@@ -863,6 +866,53 @@ pub(super) mod tests {
+     /// How many contexts are open.
+     static OPEN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+ 
++    #[test]
++    fn disabled_effect_answers_only_for_its_live_context() {
++        static ANSWERS: std::sync::Mutex<Vec<[i32; 4]>> = std::sync::Mutex::new(Vec::new());
++        unsafe extern "C" fn probe(
++            cmd: ae::PF_Cmd,
++            input: *mut ae::PF_InData,
++            out: *mut ae::PF_OutData,
++            params: ae::PF_ParamList,
++            output: *mut ae::PF_LayerDef,
++            extra: *mut c_void,
++        ) -> ae::PF_Err {
++            // SAFETY: the command gives the event and the suite, out values are locals.
++            unsafe {
++                if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
++                    let event = &*extra.cast::<ae::PF_EventExtra>();
++                    if event.e_type as i64 == ae::PF_Event_DO_CLICK as i64 {
++                        let adv: &ae::PF_AdvItemSuite1 = suite(&*input, ae::kPFAdvItemSuite, 1);
++                        let enabled = adv.PF_EffectIsActiveOrEnabled.unwrap();
++                        let (mut current, mut other) = (7, 7);
++                        let a = enabled(event.contextH, &mut current);
++                        let mut foreign = std::ptr::null_mut();
++                        let b = enabled(&mut foreign, &mut other);
++                        ANSWERS
++                            .lock()
++                            .unwrap()
++                            .push([a, current.into(), b, other.into()]);
++                    }
++                }
++                bar(cmd, input, out, params, output, extra)
++            }
++        }
++        let _canvas = canvas();
++        let module = set_up("State", probe);
++        let mut editors = Editors::default();
++        for disabled in [false, true, false] {
++            let event = event(UiEventKind::Click, 2, 1);
++            let mut question = dialog(DialogAction::Event(event), vec![ParamValue::Float(0.0)]);
++            question.disabled = disabled;
++            module
++                .event(&mut editors, question, event, Asks::none())
++                .unwrap();
++        }
++        module.close_all(editors);
++        let got = std::mem::take(&mut *ANSWERS.lock().unwrap());
++        assert_eq!(got, [[0, 1, 0, 1], [0, 0, 0, 1], [0, 1, 0, 1]]);
++    }
++
+     /// An effect with a bar it draws itself: as wide as its value, which a
+     /// click and the drag after it set; a double-click asks for a colour, and
+     /// its red is the value.
+diff --git a/crates/bae-aex-runner/src/host/scene.rs b/crates/bae-aex-runner/src/host/scene.rs
+index c8522d0f5ff..cb6477f44a1 100644
+--- a/crates/bae-aex-runner/src/host/scene.rs
++++ b/crates/bae-aex-runner/src/host/scene.rs
+@@ -76,6 +76,7 @@ impl FrameCall {
+             sounds: Vec::new(),
+             heard: Vec::new(),
+             handed: Vec::new(),
++            channels: Default::default(),
+             sounds_wanted: Vec::new(),
+             layers_wanted: None,
+             ahead: false,
+diff --git a/crates/bae-aex-runner/src/using.rs b/crates/bae-aex-runner/src/using.rs
+index a8e3955d532..2e0c43a1cc2 100644
+--- a/crates/bae-aex-runner/src/using.rs
++++ b/crates/bae-aex-runner/src/using.rs
+@@ -508,6 +508,7 @@ impl Use {
+ 
+     fn dialog(&self, action: DialogAction, state: &State) -> Dialog {
+         Dialog {
++            disabled: false,
+             action,
+             instance: 1,
+             owner: 0,
+diff --git a/crates/bae-aex-runner/tests/unseen.rs b/crates/bae-aex-runner/tests/unseen.rs
+index 8d103ad3e17..a1853e583f9 100644
+--- a/crates/bae-aex-runner/tests/unseen.rs
++++ b/crates/bae-aex-runner/tests/unseen.rs
+@@ -226,6 +226,7 @@ fn ask(
+     owner: usize,
+ ) -> Result<DialogResult, RunnerError> {
+     let dialog = Dialog {
++        disabled: false,
+         action,
+         instance: 1,
+         owner: match runner.is_unseen() {
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index 663d44b8d0e..8f0b8489145 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -36,6 +36,7 @@ use crate::gpu_frame::{FrameBuffers, FramePasses};
+ use crate::learned::{AtOnce, Found};
+ use crate::several::{CHEAP, Dearer, Of, Span, TRIAL, place, size_of};
+ 
++mod channels;
+ pub mod dialog;
+ pub mod drawn;
+ mod excess;
+@@ -43,6 +44,11 @@ mod hearing;
+ mod idle;
+ mod moments;
+ mod own_blur;
++
++/// Install the same EXR reader on stand-alone test runners as on registered effects.
++pub fn enable_channels(runner: &mut Runner) {
++    runner.set_channel_reader(channels::read);
++}
+ pub mod scene;
+ pub mod scripts;
+ 
+@@ -1211,6 +1217,7 @@ impl Plugin {
+         // between them none does.
+         static SAPPHIRE: Turns = Turns::new(Duration::from_millis(100));
+         let mut runner = start(&self.runner_exe, &self.path)?;
++        enable_channels(&mut runner);
+         if self.match_name.starts_with("S_") {
+             runner.starts_alone(&SAPPHIRE);
+         }
+@@ -1923,6 +1930,7 @@ pub struct AexEffect {
+     listening: Mutex<crate::sound::Listening>,
+     /// It asked for one ([`Effect::listens`]).
+     listens: std::sync::atomic::AtomicBool,
++    mix: std::sync::atomic::AtomicBool,
+     /// The frames that were planned again for what a comp sounds like.
+     asked_comps: Mutex<std::collections::HashSet<(PrimPath, Time)>>,
+     /// It was tried for them once ([`Self::try_values`]).
+@@ -2039,6 +2047,7 @@ impl AexEffect {
+             said: Default::default(),
+             listening: Default::default(),
+             listens: Default::default(),
++            mix: Default::default(),
+             asked_comps: Default::default(),
+             values_tried: Default::default(),
+         }
+@@ -3803,8 +3812,14 @@ impl AexEffect {
+                 let RunnerError::NeedsSounds(asks) = &e else {
+                     return Err(e);
+                 };
+-                self.listens
+-                    .store(true, std::sync::atomic::Ordering::Relaxed);
++                for ask in asks {
++                    let flag = if ask.param == SoundAsk::COMP {
++                        &self.mix
++                    } else {
++                        &self.listens
++                    };
++                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
++                }
+                 rounds += 1;
+                 if rounds > crate::sound::MOST_ROUNDS {
+                     let why = "the plug-in asks for ever more sounds";
+@@ -4490,7 +4505,18 @@ fn layer_facts(
+             has_audio: s.has_audio,
+             label: s.label as i32,
+             comment: s.comment.clone(),
+-            footage: s.footage.as_ref().map(footage),
++            footage: s.footage.as_ref().map(|source| {
++                let mut out = footage(source);
++                out.exr = l.exr.as_ref().and_then(|e| {
++                    Some(Box::new(bae_aex_host::ipc::ExrFrame {
++                        file: e.file.clone()?,
++                        frame: e.sequence.map(|rate| rate.time_to_frame(e.source_time)),
++                        range: e.range,
++                        alphabetical: e.alphabetical,
++                    }))
++                });
++                out
++            }),
+         }),
+         light: f.light.as_ref().map(|(kind, source)| {
+             let source = source.as_ref().map(|path| ae_layer_id(layers, path));
+@@ -4503,6 +4529,7 @@ fn layer_facts(
+ fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
+     bae_aex_host::ipc::Footage {
+         file: f.file.clone(),
++        exr: None,
+         color: f.color,
+         rates: f.rates.map(|r| r.map_or(0.0, |r| r.as_f64())),
+         alpha: f.alpha.clone(),
+@@ -4766,6 +4793,10 @@ impl Effect for AexEffect {
+         }
+     }
+ 
++    fn listens_to_mix(&self) -> bool {
++        self.mix.load(std::sync::atomic::Ordering::Relaxed)
++    }
++
+     fn listens(&self) -> bool {
+         self.listens.load(std::sync::atomic::Ordering::Relaxed)
+     }
+diff --git a/crates/bae-aex/src/effect/channels.rs b/crates/bae-aex/src/effect/channels.rs
+new file mode 100644
+index 00000000000..9d105f77105
+--- /dev/null
++++ b/crates/bae-aex/src/effect/channels.rs
+@@ -0,0 +1,352 @@
++//! Source channels for PF effects. Decode only the planes actually checked out.
++use bae_aex_host::{general::Channel, ipc::CompLayer};
++use bae_gpu::channels::{ChannelInfo, ChannelKind};
++use bae_ipc::shm::Shm;
++use bae_media::still::ExrChannels;
++use std::path::PathBuf;
++
++const FLOAT: i32 = i32::from_be_bytes(*b"FLT4");
++const LONG: i32 = i32::from_be_bytes(*b"LON4");
++
++fn passes(info: &ChannelInfo, size: [u32; 2]) -> Vec<(Channel, Vec<usize>)> {
++    let mut list = Vec::new();
++    let mut group = |name: &str, kind: [u8; 4], aliases: &[&[&str]]| {
++        if let Some(ids) = aliases
++            .iter()
++            .map(|names| info.find(names))
++            .collect::<Option<Vec<_>>>()
++        {
++            list.push((
++                Channel(
++                    name.into(),
++                    i32::from_be_bytes(kind),
++                    FLOAT,
++                    ids.len() as i32,
++                    size,
++                ),
++                ids,
++            ));
++        }
++    };
++    group(
++        "Normal",
++        *b"NRML",
++        &[
++            &["Normal.X", "N.X", "NX"],
++            &["Normal.Y", "N.Y", "NY"],
++            &["Normal.Z", "N.Z", "NZ"],
++        ],
++    );
++    group(
++        "Motion",
++        *b"MTVR",
++        &[
++            &["Motion.X", "MotionVector.X", "Vector.X", "Velocity.X"],
++            &["Motion.Y", "MotionVector.Y", "Vector.Y", "Velocity.Y"],
++        ],
++    );
++    let depth = info.find(&["Depth.Z", "Depth", "ZBack"]).or_else(|| {
++        info.channels
++            .iter()
++            .position(|c| c.name.eq_ignore_ascii_case("Z"))
++    });
++    let object = info.find(&[
++        "ObjectID",
++        "Object.ID",
++        "Object_ID",
++        "IndexOB.X",
++        "IndexOB",
++        "id",
++    ]);
++    for (id, c) in info.channels.iter().enumerate() {
++        let kind = if Some(id) == depth {
++            *b"DPTH"
++        } else if Some(id) == object {
++            *b"OBID"
++        } else {
++            *b"UNKN"
++        };
++        let ty = if c.kind == ChannelKind::Uint {
++            LONG
++        } else {
++            FLOAT
++        };
++        list.push((
++            Channel(c.name.clone(), i32::from_be_bytes(kind), ty, 1, size),
++            vec![id],
++        ));
++    }
++    list
++}
++
++static RETAINED: super::Slots = super::Slots(std::sync::atomic::AtomicU64::new(0));
++const LIMIT: u64 = 256 << 20;
++
++struct Cached {
++    stamp: (u64, std::time::SystemTime),
++    charged: u64,
++    file: PathBuf,
++    reader: Option<ExrChannels>,
++    info: Vec<ChannelKind>,
++    original: [u32; 2],
++    list: Vec<(Channel, Vec<usize>)>,
++    planes: Vec<Option<Vec<u8>>>,
++}
++
++impl Drop for Cached {
++    fn drop(&mut self) {
++        if self.charged != 0 {
++            RETAINED.give(self.charged);
++            super::AHEAD_SLOTS.give(self.charged);
++        }
++    }
++}
++
++#[derive(Default)]
++struct Sequence {
++    kept: Option<(bae_aex_host::ipc::ExrFrame, bae_media::ImageSequence)>,
++    #[cfg(test)]
++    scans: usize,
++}
++
++impl Sequence {
++    fn resolved(&mut self, source: &bae_aex_host::ipc::ExrFrame, now: bool) -> Option<PathBuf> {
++        let Some(index) = source.frame else {
++            return Some(source.file.clone());
++        };
++        if !now {
++            return None;
++        }
++        let member = |seq: &bae_media::ImageSequence| {
++            let number = seq.first() + index.clamp(0, seq.len() as i64 - 1);
++            seq.contains(number).then(|| seq.path_for(number))
++        };
++        if let Some((key, seq)) = &self.kept
++            && key.file == source.file
++            && key.range == source.range
++            && key.alphabetical == source.alphabetical
++            && let Some(file) = member(seq)
++        {
++            return Some(file);
++        }
++        #[cfg(test)]
++        {
++            self.scans += 1;
++        }
++        let mut seq = if source.alphabetical {
++            bae_media::sequence::alphabetical_sequence(&source.file).ok()?
++        } else {
++            bae_media::detect_sequence(&source.file).ok()??
++        };
++        if let Some((first, last)) = source.range {
++            seq = seq.within(first, last);
++        }
++        let file = member(&seq);
++        self.kept = Some((source.clone(), seq));
++        file
++    }
++}
++
++pub(super) fn read() -> Box<bae_aex_host::ipc::ChannelReader> {
++    let (mut last, mut sequence) = (None, Sequence::default());
++    Box::new(move |layer, now, scale, plane| {
++        samples(&mut last, &mut sequence, layer, now, scale, plane)
++    })
++}
++
++fn samples(
++    last: &mut Option<Cached>,
++    sequence: &mut Sequence,
++    layer: &CompLayer,
++    now: bool,
++    scale: f64,
++    plane: Option<(usize, i32)>,
++) -> Option<(Vec<Channel>, Option<Shm>)> {
++    let source = layer
++        .facts
++        .as_ref()?
++        .source
++        .as_ref()?
++        .footage
++        .as_ref()?
++        .exr
++        .as_ref()?;
++    let file = sequence.resolved(source, now)?;
++    if !file.extension()?.eq_ignore_ascii_case("exr")
++        || !(0.0..=1.0).contains(&scale)
++        || scale == 0.
++    {
++        return None;
++    }
++    let metadata = file.metadata().ok()?;
++    let stamp = (metadata.len(), metadata.modified().ok()?);
++    if last
++        .as_ref()
++        .is_none_or(|c| c.file != file || c.stamp != stamp)
++    {
++        *last = None;
++        let exr = ExrChannels::open(&file).ok()?;
++        let original = exr.info.size;
++        let size = original.map(|v| (f64::from(v) * scale).ceil() as u32);
++        *last = Some(Cached {
++            stamp,
++            charged: 0,
++            file,
++            info: exr.info.channels.iter().map(|c| c.kind).collect(),
++            original,
++            list: passes(&exr.info, size),
++            planes: vec![None; exr.info.channels.len()],
++            reader: Some(exr),
++        });
++    }
++    let cached = last.as_mut()?;
++    let original = cached.original;
++    let size = original.map(|v| (f64::from(v) * scale).ceil() as u32);
++    for (desc, _) in &mut cached.list {
++        desc.4 = size;
++    }
++    let Some((index, ty)) = plane else {
++        return Some((cached.list.iter().map(|p| p.0.clone()).collect(), None));
++    };
++    let (mut desc, ids) = cached.list.get(index)?.clone();
++    if ty != FLOAT && ty != LONG {
++        return None;
++    }
++    desc.2 = ty;
++    let [w, h] = size.map(|n| n as usize);
++    let bytes = w.checked_mul(h)?.checked_mul(4 * ids.len())?;
++    if bytes > 512 << 20 {
++        return None;
++    }
++    let mut memory = Shm::create(bytes).ok()?;
++    let kinds: Vec<_> = ids.iter().map(|&id| cached.info[id]).collect();
++    let mut transient = Vec::new();
++    if ids.iter().any(|&i| cached.planes[i].is_none()) {
++        // Most plug-ins ask for several planes. Read them together while keeping
++        // a hard bound on speculative data for very large multipart files.
++        let stride = original[0] as usize * original[1] as usize * 4;
++        let all = stride.saturating_mul(cached.info.len()) <= 256 << 20;
++        let mut wanted = ids.clone();
++        if all {
++            wanted = (0..cached.info.len()).collect();
++        } else if cached.reader.is_some() {
++            for (pass, group) in &cached.list {
++                if pass.1 != i32::from_be_bytes(*b"UNKN")
++                    && (wanted.len() + group.len()) * stride <= 256 << 20
++                {
++                    wanted.extend(group);
++                }
++            }
++        }
++        wanted.sort_unstable();
++        wanted.dedup();
++        wanted.retain(|&id| cached.planes[id].is_none());
++        let reader = cached
++            .reader
++            .take()
++            .or_else(|| ExrChannels::open(&cached.file).ok())?;
++        let planes = reader.planes(&wanted).ok()?;
++        let bytes = planes.iter().map(|p| p.len() as u64).sum::<u64>();
++        if bytes <= LIMIT && RETAINED.take(bytes, LIMIT) {
++            cached.charged += bytes;
++            super::AHEAD_SLOTS.add(bytes);
++        } else {
++            transient = wanted.clone();
++        }
++        for (i, p) in wanted.into_iter().zip(planes) {
++            cached.planes[i] = Some(p);
++        }
++    }
++    let raw: Vec<_> = ids
++        .iter()
++        .map(|&i| cached.planes[i].as_deref())
++        .collect::<Option<_>>()?;
++    if scale == 1.
++        && ids.len() == 1
++        && matches!(
++            (kinds[0], ty),
++            (ChannelKind::Float, FLOAT) | (ChannelKind::Uint, LONG)
++        )
++    {
++        memory.map.copy_from_slice(raw[0]);
++    } else {
++        let [sw, sh] = original.map(|v| v as usize);
++        for (y, row) in memory.map.chunks_exact_mut(w * ids.len() * 4).enumerate() {
++            for (x, pixel) in row.chunks_exact_mut(ids.len() * 4).enumerate() {
++                let p = (y * sh / h) * sw + x * sw / w;
++                for ((dst, src), kind) in pixel.chunks_exact_mut(4).zip(&raw).zip(&kinds) {
++                    let bits = || u32::from_ne_bytes(src.as_chunks::<4>().0[p]);
++                    let v = match kind {
++                        ChannelKind::Half => {
++                            half::f16::from_ne_bytes(src.as_chunks::<2>().0[p]).to_f32()
++                        }
++                        ChannelKind::Float => f32::from_bits(bits()),
++                        ChannelKind::Uint if ty == LONG => {
++                            dst.copy_from_slice(&bits().to_ne_bytes());
++                            continue;
++                        }
++                        ChannelKind::Uint => bits() as f32,
++                    };
++                    dst.copy_from_slice(&if ty == FLOAT {
++                        v.to_ne_bytes()
++                    } else {
++                        (v as i32).to_ne_bytes()
++                    });
++                }
++            }
++        }
++    }
++    for i in transient {
++        cached.planes[i] = None;
++    }
++    Some((vec![desc], Some(memory)))
++}
++
++#[test]
++fn remapped_exr_uses_the_rendered_member_including_loops() {
++    let dir = tempfile::tempdir().unwrap();
++    let file = |n| dir.path().join(format!("shot.{n}.exr"));
++    for n in 1100..=1104 {
++        std::fs::write(file(n), [1]).unwrap();
++    }
++    let mut seq = Sequence::default();
++    let mut at = bae_aex_host::ipc::ExrFrame {
++        file: file(1100),
++        frame: Some(1),
++        range: Some((1101, 1103)),
++        alphabetical: false,
++    };
++    assert_eq!(seq.resolved(&at, true), Some(file(1102)));
++    at.frame = Some(8);
++    assert_eq!(seq.resolved(&at, true), Some(file(1103)));
++    at.frame = Some(0);
++    assert_eq!(seq.resolved(&at, true), Some(file(1101)));
++    assert_eq!(seq.resolved(&at, false), None);
++}
++
++#[test]
++fn thirty_frames_of_a_thousand_scan_once() {
++    let dir = tempfile::tempdir().unwrap();
++    let file = |n| dir.path().join(format!("shot.{n:04}.exr"));
++    for n in 0..1000 {
++        std::fs::write(file(n), [1]).unwrap();
++    }
++    let mut seq = Sequence::default();
++    let mut at = bae_aex_host::ipc::ExrFrame {
++        file: file(0),
++        frame: None,
++        range: None,
++        alphabetical: false,
++    };
++    for i in 0..30 {
++        at.frame = Some(i);
++        for _ in 0..5 {
++            assert_eq!(seq.resolved(&at, true), Some(file(i)));
++        }
++    }
++    eprintln!(
++        "1000 members, 30 frames, 5 requests per frame: {} scans",
++        seq.scans
++    );
++    assert_eq!(seq.scans, 1);
++}
+diff --git a/crates/bae-aex/src/effect/dialog.rs b/crates/bae-aex/src/effect/dialog.rs
+index b186533885c..f7751453c1a 100644
+--- a/crates/bae-aex/src/effect/dialog.rs
++++ b/crates/bae-aex/src/effect/dialog.rs
+@@ -708,6 +708,7 @@ pub fn try_new_state(name: &str) -> Result<Option<Vec<u8>>, RunnerError> {
+     params.layer_bounds = IRect::from_size(1920, 1080);
+     let dialog = Dialog {
+         action: DialogAction::New,
++        disabled: false,
+         instance: 0,
+         owner: 0,
+         at: AexEffect::at(&params),
+@@ -881,6 +882,7 @@ fn run_with<'r>(
+     let mut layer = AexEffect::layer(&params);
+     layer.to_world = Some(layers[index].world.to_cols_array_2d());
+     let previous = controls(stage, &effect);
++    let disabled = !instance.enabled;
+     let instance = {
+         use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
+         // AE has a context for each panel the effect is shown in.
+@@ -893,6 +895,7 @@ fn run_with<'r>(
+     }
+     let dialog = Dialog {
+         action,
++        disabled,
+         instance,
+         owner,
+         layer,
+diff --git a/crates/bae-aex/src/sound.rs b/crates/bae-aex/src/sound.rs
+index ea7ade49a42..afc45727f28 100644
+--- a/crates/bae-aex/src/sound.rs
++++ b/crates/bae-aex/src/sound.rs
+@@ -132,6 +132,30 @@ pub(crate) fn listen(
+     let own_layer = own.as_ref().and_then(find);
+     let mut out = Vec::new();
+     for ask in asks {
++        if ask.param == SoundAsk::COMP {
++            let Some(mix) = params.comp.and_then(|comp| comp.mix.as_ref()) else {
++                if again() {
++                    return Err(RunnerError::NeedsSounds(Vec::new()));
++                }
++                return Err(RunnerError::Failed(
++                    "the enclosing comp has no audio provider".into(),
++                ));
++            };
++            let samples = ask.samples();
++            if !(0..=MOST_SAMPLES).contains(&samples) {
++                return Err(RunnerError::Failed("item sound request too large".into()));
++            }
++            let start = ask.start as f64 / f64::from(ask.scale.max(1));
++            let pcm = mix
++                .read(start, samples as usize, ask.rate)
++                .map_err(RunnerError::Failed)?;
++            out.push(Sound {
++                ask: *ask,
++                samples,
++                pcm: Pcm(pcm),
++            });
++            continue;
++        }
+         let path = match ask.param {
+             0 => own.clone(),
+             index => layer_of(index),
+diff --git a/crates/bae-ipc/src/shm.rs b/crates/bae-ipc/src/shm.rs
+index 3bf72b2b2c4..71ece950855 100644
+--- a/crates/bae-ipc/src/shm.rs
++++ b/crates/bae-ipc/src/shm.rs
+@@ -3,7 +3,7 @@
+ 
+ use serde::{Deserialize, Serialize};
+ 
+-#[derive(Debug, Serialize, Deserialize)]
++#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub struct ShmSpec {
+     len: usize,
+     #[cfg(windows)]
+diff --git a/crates/bae-media/src/still.rs b/crates/bae-media/src/still.rs
+index 8bbf817c079..22a146ff54b 100644
+--- a/crates/bae-media/src/still.rs
++++ b/crates/bae-media/src/still.rs
+@@ -22,6 +22,7 @@ pub(crate) mod dpx;
+ pub(crate) mod finite;
+ mod hdr;
+ mod openexr;
++pub use openexr::ExrChannels;
+ mod photo;
+ pub(crate) use photo::is_photo;
+ pub mod tga;
+diff --git a/crates/bae-media/src/still/openexr.rs b/crates/bae-media/src/still/openexr.rs
+index 81e533684b2..26e9f0389ac 100644
+--- a/crates/bae-media/src/still/openexr.rs
++++ b/crates/bae-media/src/still/openexr.rs
+@@ -459,12 +459,7 @@ fn parallel_blocks_preserve_half_and_float_rows_and_reject_bad_data() {
+     }
+ }
+ 
+-fn channels(
+-    path: &Path,
+-    headers: &[Header],
+-    size: [u32; 2],
+-    gpu: &crate::MediaGpu,
+-) -> Arc<FootageChannels> {
++fn describe(path: &Path, headers: &[Header], size: [u32; 2]) -> (ChannelInfo, Vec<Source>) {
+     let mut list = Vec::new();
+     let mut sources = Vec::new();
+     let mut attrs = BTreeMap::new();
+@@ -508,11 +503,68 @@ fn channels(
+             sources.push((part, idx));
+         }
+     }
+-    let info = Arc::new(ChannelInfo {
+-        crypto: crypto_layers(path, &attrs, &list, prefixes),
+-        channels: list,
+-        size,
+-    });
++    (
++        ChannelInfo {
++            crypto: crypto_layers(path, &attrs, &list, prefixes),
++            channels: list,
++            size,
++        },
++        sources,
++    )
++}
++
++/// An open EXR for a CPU consumer. Listing passes never decompresses any pixels.
++pub struct ExrChannels {
++    /// Names, sample types and display extent in the GPU loader's order.
++    pub info: ChannelInfo,
++    path: std::path::PathBuf,
++    reader: exr::block::reader::Reader<BufReader<File>>,
++    sources: Vec<Source>,
++}
++
++impl ExrChannels {
++    /// Open the same flat parts accepted by the image importer.
++    pub fn open(path: &Path) -> Result<Self, MediaError> {
++        let reader = read_header(path)?;
++        let (video, _) = super::exr_video(path, reader.headers())?;
++        let (info, sources) = describe(path, reader.headers(), [video.width, video.height]);
++        Ok(Self {
++            info,
++            path: path.into(),
++            reader,
++            sources,
++        })
++    }
++
++    /// Raw native-endian planes for distinct channel indices, in request order.
++    pub fn planes(self, indices: &[usize]) -> Result<Vec<Vec<u8>>, MediaError> {
++        let mut sources = Vec::new();
++        for index in indices {
++            let Some(&source) = self.sources.get(*index) else {
++                return Err(MediaError::decode(&self.path, "missing EXR channel"));
++            };
++            if sources.contains(&source) {
++                return Err(MediaError::decode(&self.path, "duplicate EXR channel"));
++            }
++            sources.push(source);
++        }
++        read_planes(
++            self.reader,
++            &self.path,
++            &sources,
++            self.info.size.map(|n| n as usize),
++        )
++    }
++}
++
++fn channels(
++    path: &Path,
++    headers: &[Header],
++    size: [u32; 2],
++    gpu: &crate::MediaGpu,
++) -> Arc<FootageChannels> {
++    let (info, sources) = describe(path, headers, size);
++    let info = Arc::new(info);
+     let ctx = gpu.context().clone();
+     let path = path.to_owned();
+     Arc::new(FootageChannels::new(info.clone(), move |request| {
+diff --git a/crates/bae-media/tests/images.rs b/crates/bae-media/tests/images.rs
+index 732c9a33be2..5f999e811c7 100644
+--- a/crates/bae-media/tests/images.rs
++++ b/crates/bae-media/tests/images.rs
+@@ -379,7 +379,15 @@ fn exr_image_is_the_root_rgba_like_ae() {
+     };
+     // Blender's multilayer EXR has no root RGBA: AE shows opaque black, the
+     // Combined pass only comes through EXtractoR.
+-    let mut source = open(&write("blender.exr", false));
++    let path = write("blender.exr", false);
++    let channels = bae_media::still::ExrChannels::open(&path).unwrap();
++    let red = channels.info.find(&["Combined.R"]).unwrap();
++    let blue = channels.info.find(&["Combined.B"]).unwrap();
++    let planes = channels.planes(&[red, blue]).unwrap();
++    for (plane, v) in planes.iter().zip([0.25, 0.75]) {
++        assert_eq!(plane, &f16::from_f32(v).to_ne_bytes().repeat(4));
++    }
++    let mut source = open(&path);
+     assert_eq!(
+         source.info().video.as_ref().unwrap().alpha,
+         AlphaMode::Opaque
+diff --git a/crates/bae-render/src/anim.rs b/crates/bae-render/src/anim.rs
+index a482eeabca0..6a490941d7e 100644
+--- a/crates/bae-render/src/anim.rs
++++ b/crates/bae-render/src/anim.rs
+@@ -320,10 +320,20 @@ impl AnimEvaluator {
+ 
+     /// Render Settings ▸ Quality, Effects, Solo Switches and Guide Layers.
+     pub fn set_layer_switches(&mut self, layers: LayerSwitchUse) {
+-        self.layers = Some(layers);
++        self.replace_layer_switches(Some(layers));
++    }
++
++    /// Install a temporary override for a frame and return the previous override.
++    /// Restoring `None` lets the render purpose choose its defaults again.
++    pub fn replace_layer_switches(
++        &mut self,
++        layers: Option<LayerSwitchUse>,
++    ) -> Option<LayerSwitchUse> {
++        let old = std::mem::replace(&mut self.layers, layers);
+         if self.only_seen {
+             self.leave_out();
+         }
++        old
+     }
+ 
+     /// For frames that are looked at: pre-comps nobody sees in them, and nothing uses, are left
+diff --git a/crates/bae-render/src/effect.rs b/crates/bae-render/src/effect.rs
+index 42b770d8efb..08c49b3cbbb 100644
+--- a/crates/bae-render/src/effect.rs
++++ b/crates/bae-render/src/effect.rs
+@@ -98,6 +98,8 @@ pub struct SceneLayer {
+     /// What the comp it shows sounds like, for effects that listen
+     /// ([`Effect::listens`]).
+     pub comp_sound: Option<Arc<CompSound>>,
++    /// The exact EXR request of this frame, including time remapping and looping.
++    pub exr: Option<Arc<crate::FootageRef>>,
+     /// Its prims and their properties, for effects that walk them
+     /// ([`LayerDetail::Trees`]).
+     pub tree: Option<Arc<TreeNode>>,
+@@ -636,6 +638,8 @@ impl ParameterKeys {
+ /// ([`Effect::uses_comp_layers`]).
+ #[derive(Clone, Debug, PartialEq)]
+ pub struct CompFacts {
++    /// The enclosing comp's mix, only for effects that requested it.
++    pub mix: Option<Arc<CompSound>>,
+     /// The comp prim.
+     pub path: PrimPath,
+     /// Its AE item id (`Item.id`, AEGP's).
+@@ -692,7 +696,13 @@ impl CompFacts {
+     pub(crate) fn hash_into(&self, h: &mut impl std::hash::Hasher) {
+         use std::hash::Hash;
+         // (Frames stay when the project is saved somewhere else.)
++        // An audio-driven effect must miss even when only the soundtrack changed.
++        // Keep this independent of how CompSound is formatted for diagnostics.
++        if let Some(sound) = &self.mix {
++            sound.content.hash(h);
++        }
+         let facts = CompFacts {
++            mix: None,
+             project: None,
+             ..self.clone()
+         };
+@@ -1320,6 +1330,11 @@ pub trait Effect: Send + Sync {
+         Vec::new()
+     }
+ 
++    /// Reads audio at composition time, independent of the effect layer's stretch.
++    fn listens_to_mix(&self) -> bool {
++        false
++    }
++
+     /// Reads what layers sound like ([`SceneLayer::comp_sound`]).
+     fn listens(&self) -> bool {
+         false
+diff --git a/crates/bae-render/src/eval.rs b/crates/bae-render/src/eval.rs
+index f27f3278261..9acc95d5c9b 100644
+--- a/crates/bae-render/src/eval.rs
++++ b/crates/bae-render/src/eval.rs
+@@ -132,7 +132,12 @@ impl crate::graph::CompFrames for EvaluatorFrames<'_> {
+         {
+             return Some(known.clone());
+         }
+-        let source = self.stage.prim(layer)?.value("source")?.as_prim_ref()?;
++        let item = self.stage.prim(layer)?;
++        let source = if item.is_a(&PrimType::COMP) {
++            layer
++        } else {
++            item.value("source")?.as_prim_ref()?
++        };
+         let place = |item: &PrimView<'_>| self.evaluator.footage_file(item);
+         let sound = crate::effect::CompSound::of(self.stage, source, &place);
+         Some(std::sync::Arc::new(sound))
+@@ -1103,6 +1108,7 @@ pub fn comp_facts(stage: &Stage, path: &PrimPath) -> Option<crate::effect::CompF
+         int(&view, attr, t).map_or(default, |v| v.clamp(0, i64::from(u32::MAX)) as u32)
+     };
+     Some(crate::effect::CompFacts {
++        mix: None,
+         path: path.clone(),
+         ae_id: u32::try_from(stage.persistent_id(path)).unwrap_or(0),
+         name: string(&view, "name", t).unwrap_or_default(),
+diff --git a/crates/bae-render/src/graph.rs b/crates/bae-render/src/graph.rs
+index 7a459f80a7a..902d76222e8 100644
+--- a/crates/bae-render/src/graph.rs
++++ b/crates/bae-render/src/graph.rs
+@@ -911,6 +911,19 @@ pub fn scene_layers(
+             facts: None,
+             curves: None,
+             comp_sound: None,
++            exr: match &l.content {
++                LayerContent::Footage(f)
++                    if detail >= LayerDetail::Facts
++                        && f.file
++                            .as_deref()
++                            .and_then(|p| p.extension())
++                            .is_some_and(|ext| ext.eq_ignore_ascii_case("exr"))
++                        && f.blend.is_none() =>
++                {
++                    Some(Arc::new(f.clone()))
++                }
++                _ => None,
++            },
+             tree: None,
+             text_outlines: None,
+             nested: None,
+@@ -7972,12 +7985,16 @@ impl Builder<'_, '_> {
+         if !effect.uses_comp_layers() {
+             return None;
+         }
+-        if let Some(facts) = self.comps.get(comp) {
+-            return facts.clone();
++        let frames = self.frames.as_deref()?;
++        let facts = self
++            .comps
++            .entry(comp.clone())
++            .or_insert_with(|| frames.comp_facts(comp).map(Arc::new));
++        let facts = facts.as_mut()?;
++        if effect.listens_to_mix() && facts.mix.is_none() {
++            Arc::make_mut(facts).mix = comp_sound(frames, comp);
+         }
+-        let facts = self.frames.as_ref()?.comp_facts(comp).map(Arc::new);
+-        self.comps.insert(comp.clone(), facts.clone());
+-        facts
++        Some(facts.clone())
+     }
+ 
+     fn plan_effects(&mut self, layer: &RenderLayer) -> Vec<(Arc<dyn Effect>, RenderEffect)> {
+diff --git a/crates/bae-script/src/project_services.js b/crates/bae-script/src/project_services.js
+index 16ef03b6885..87204add457 100644
+--- a/crates/bae-script/src/project_services.js
++++ b/crates/bae-script/src/project_services.js
+@@ -801,10 +801,11 @@
+   // every `every`th pixel, to a file. Its width and height, and where a layer's begins: a
+   // layer is drawn in its own space, with its masks and its first `effects` effects.
+   function frame(of) {
+-    return function (time, every, bits, path, effects) {
++    return function (time, every, bits, path, effects, switches) {
+       var args = of(this);
+       args.time = time; args.every = every; args.bits = bits; args.path = path;
+       if (effects !== undefined) args.effects = effects;
++      if (switches !== undefined) args.switches = switches;
+       return host("framePixels", args);
+     };
+   }
+diff --git a/crates/bae-ui-motion/src/script_services.rs b/crates/bae-ui-motion/src/script_services.rs
+index f91cc38f49d..e80c07758d9 100644
+--- a/crates/bae-ui-motion/src/script_services.rs
++++ b/crates/bae-ui-motion/src/script_services.rs
+@@ -472,7 +472,7 @@ impl Desktop {
+             bae_render::CompEvaluator::evaluate(anim, stage, comp, time)
+         };
+         let resolution = bae_render::Resolution::Custom(factor);
+-        self.drawn(stage, look, resolution, |engine, frame| {
++        self.drawn(stage, look, resolution, None, |engine, frame| {
+             engine.renderer.set_display_transform(view.as_ref());
+             let straight = bae_render::OutputAlpha::Straight;
+             let image = engine.renderer.read_rgba8(frame, straight);
+@@ -494,6 +494,18 @@ impl Desktop {
+         };
+         let (comp, layer) = (path_of("comp")?, path_of("layer")?);
+         let item = path_of("item")?;
++        let switches = args["switches"].as_object().map(|options| {
++            use bae_render::anim::LayerSwitchUse;
++            let draft = options.get("draft").and_then(Value::as_bool) == Some(true);
++            LayerSwitchUse {
++                guides: options.get("guides").and_then(Value::as_bool) == Some(true),
++                ..if draft {
++                    LayerSwitchUse::DRAFT
++                } else {
++                    LayerSwitchUse::BEST
++                }
++            }
++        });
+         let effects = args["effects"].as_u64().map_or(usize::MAX, |n| n as usize);
+         let time = bae_model::Time::from_seconds(number("time")?);
+         // (Where the layer's picture begins.)
+@@ -519,7 +531,7 @@ impl Desktop {
+         let path = self.output(Path::new(args["path"].as_str().ok_or("expected a file")?));
+         let eight = crate::project::render_depth(stage) == bae_render::BitDepth::Bpc8;
+         let (size, bytes) = if number("bits")? as u32 == 8 {
+-            let image = self.drawn(stage, look, resolution, |engine, frame| {
++            let image = self.drawn(stage, look, resolution, switches, |engine, frame| {
+                 let straight = bae_render::OutputAlpha::Straight;
+                 engine.renderer.read_rgba8(frame, straight)
+             })?;
+@@ -529,7 +541,7 @@ impl Desktop {
+             });
+             ([image.width, image.height], rows.copied().collect())
+         } else {
+-            self.drawn(stage, look, resolution, |engine, frame| {
++            self.drawn(stage, look, resolution, switches, |engine, frame| {
+                 let gpu = engine.renderer.gpu().clone();
+                 let pixels = bae_render::testing::read_pixels(&gpu, &frame.image)?;
+                 let mut bytes = Vec::with_capacity(16 * pixels.len());
+@@ -615,7 +627,7 @@ impl Desktop {
+         let look = |anim: &mut bae_render::anim::AnimEvaluator| {
+             bae_render::CompEvaluator::evaluate(anim, stage, comp, time)
+         };
+-        self.drawn(stage, look, full, |engine, frame| {
++        self.drawn(stage, look, full, None, |engine, frame| {
+             let straight = bae_render::OutputAlpha::Straight;
+             engine.renderer.read_rgba8(frame, straight)
+         })
+@@ -629,6 +641,7 @@ impl Desktop {
+             &mut bae_render::anim::AnimEvaluator,
+         ) -> std::result::Result<bae_render::RenderComp, bae_render::RenderError>,
+         resolution: bae_render::Resolution,
++        switches: Option<bae_render::anim::LayerSwitchUse>,
+         read: impl Fn(
+             &mut crate::gpu_preview::RenderEngine,
+             &bae_render::RenderedFrame,
+@@ -639,6 +652,7 @@ impl Desktop {
+         self.with_engine(stage, None, |engine| {
+             use bae_render::CompEvaluator;
+             engine.anim.set_image_samples(Some(samples.clone()));
++            let saved = switches.map(|s| engine.anim.replace_layer_switches(Some(s)));
+             let image = bae_gpu::drawn_whole(|| {
+                 samples.clear();
+                 let mut rc = look(&mut engine.anim)?;
+@@ -664,8 +678,12 @@ impl Desktop {
+                     .renderer
+                     .render_frame_with(&rc, &request, Some(&mut frames))?;
+                 read(engine, &frame)
+-            })?;
+-            drawn = Some(image);
++            });
++            // The sampler is shared with normal script draws, including after errors.
++            if let Some(previous) = saved {
++                engine.anim.replace_layer_switches(previous);
++            }
++            drawn = Some(image?);
+             Ok(())
+         })?;
+         drawn.ok_or_else(|| "nothing was drawn".to_owned())
