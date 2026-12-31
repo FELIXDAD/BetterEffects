@@ -85,9 +85,7 @@ fn state(doc: &LoroDoc, field: &Field, raw: Option<Vec<u8>>) -> Result<(), SyncE
         .ensure_mergeable_map(&field.attr)?;
     let json = match raw {
         None => String::new(),
-        Some(bytes) if field.binary => {
-            serde_json::to_string(&Value::Bytes(bytes.into())).expect("bytes")
-        }
+        Some(bytes) if field.binary => Sublayer::stored_value(&Value::Bytes(bytes.into())),
         Some(bytes) => String::from_utf8(bytes)
             .map_err(|_| SyncError::Crdt("invalid checkpoint data".into()))?,
     };
@@ -129,7 +127,7 @@ pub(super) fn save(
             let (binary, parts) = match a.value.as_ref() {
                 Some(Value::Bytes(raw)) if raw.len() >= 16 * 1024 => (true, blocks(raw, out)),
                 Some(v @ Value::FloatList(values)) if values.len() >= 2048 => {
-                    (false, blocks(&serde_json::to_vec(v).expect("values"), out))
+                    (false, blocks(Sublayer::stored_value(v).as_bytes(), out))
                 }
                 _ => continue,
             };
@@ -273,6 +271,19 @@ pub(super) fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn archived_values_use_the_existing_json_bytes() {
+        for value in [
+            Value::Bytes((0..=255).cycle().take(16384).collect::<Vec<u8>>().into()),
+            Value::FloatList(vec![0.0, -0.0, 0.1, f64::MIN_POSITIVE, f64::MAX]),
+        ] {
+            assert_eq!(
+                Sublayer::stored_value(&value).as_bytes(),
+                serde_json::to_vec(&value).unwrap()
+            );
+        }
+    }
+
     #[test]
     fn existing_checkpoint_names_keep_numeric_peer_order() {
         let id = SublayerId::root();

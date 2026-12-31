@@ -735,6 +735,13 @@ impl Sublayer {
         }
     }
 
+    /// Encode a checkpoint field exactly like a stored attribute. Share the
+    /// model's value encoder across all callers, including the archive.
+    #[inline(never)]
+    pub fn stored_value(value: &Value) -> String {
+        to_json(value)
+    }
+
     /// Loro normally treats a snapshot imported into a nonempty document as
     /// updates. Below its shallow floor those updates are missing dependencies.
     /// Install a fresh, verified baseline only if it includes every local op.
