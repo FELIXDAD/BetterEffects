@@ -566,6 +566,7 @@ pub(crate) fn execute(
     let mut dropped = 0;
     // Views of images drawn with, which no other frame gets.
     let mut once = Vec::new();
+    let mut borrowed = Vec::new();
     crate::testing::note_frame_plan(crate::testing::FramePlan {
         steps: steps.len(),
         parts: steps.iter().filter(|s| !s.last).count(),
@@ -1327,6 +1328,24 @@ pub(crate) fn execute(
         } else {
             incomplete |= earlier;
         }
+        // Free inputs whose last consumer this was.
+        if drawn[index] {
+            steps::for_each_read(graph, step, |id| {
+                if let Some(image) = &outputs[id.index()] {
+                    pool.hold_read(image, &mut borrowed);
+                }
+                let u = &mut uses[id.index()];
+                *u = u.saturating_sub(1);
+                if *u == 0 {
+                    let image = outputs[id.index()].take();
+                    once.extend(image.filter(|i| i.once).map(|i| i.view));
+                    // The GPU has it until it has drawn with it.
+                    dropped += plan.loose[id.index()];
+                    ctx.mask_outs[id.index()] = None;
+                    ctx.mesh_depths.remove(&id.index());
+                }
+            });
+        }
         // Enough for the GPU to start on while the rest is recorded.
         recorded += 1;
         let left = steps.len() - position - 1;
@@ -1352,7 +1371,13 @@ pub(crate) fn execute(
                 }),
             );
             ctx.flush_writes();
-            submitter.send(gpu, done, std::mem::take(&mut recorded), paced);
+            submitter.send(
+                gpu,
+                done,
+                std::mem::take(&mut recorded),
+                paced,
+                std::mem::take(&mut borrowed),
+            );
             in_parts = true;
         }
         if wait {
@@ -1366,22 +1391,6 @@ pub(crate) fn execute(
         if let Some(started) = started {
             node_times[index] += started.elapsed();
         }
-        // Free inputs whose last consumer this was.
-        if !drawn[index] {
-            continue;
-        }
-        steps::for_each_read(graph, step, |id| {
-            let u = &mut uses[id.index()];
-            *u = u.saturating_sub(1);
-            if *u == 0 {
-                let image = outputs[id.index()].take();
-                once.extend(image.filter(|i| i.once).map(|i| i.view));
-                // The GPU has it until it has drawn with it.
-                dropped += plan.loose[id.index()];
-                ctx.mask_outs[id.index()] = None;
-                ctx.mesh_depths.remove(&id.index());
-            }
-        });
     }
     if !ctx.dof_batch.is_empty() {
         ctx.flush_dof(&mut encoder, format);
@@ -1405,13 +1414,14 @@ pub(crate) fn execute(
     });
     ctx.flush_writes();
     if in_parts {
-        submitter.send(gpu, encoder, recorded, paced);
+        submitter.send(gpu, encoder, recorded, paced, borrowed);
         submitter.wait()?;
     } else {
         // Parts of a frame that failed.
         submitter.wait()?;
         gpu.flush_writes();
         gpu.queue().submit([encoder.finish()]);
+        drop(borrowed);
     }
     ctx.pipelines.forget_views(&mut once);
     ctx.pipelines.end_frame();
