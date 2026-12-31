@@ -603,7 +603,34 @@ pub struct PluggedTool {
 /// Finds them in the plug-ins that are loaded (an app resource).
 pub struct PluggedTools(pub Box<dyn Fn() -> Vec<PluggedTool> + Send + Sync>);
 
+fn preset_drop(ui: &Ui, area: egui::Rect, cx: &mut PanelContext<'_>) {
+    if ui.rect_contains_pointer(area)
+        && let Some(parts) = crate::presets::save::dragged(ui.ctx())
+        && crate::presets::save::can_drop(cx.stage, &common::session(cx.resources), &parts)
+    {
+        crate::drag_feedback::accept(ui.ctx());
+        ui.painter().rect_stroke(
+            area.shrink(1.0),
+            0.0,
+            egui::Stroke::new(2.0, color::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+        if crate::drag_feedback::released(ui.ctx()) {
+            egui::DragAndDrop::clear_payload(ui.ctx());
+            let session = common::session(cx.resources);
+            if let Some(what) = crate::presets::save::dropped(cx.stage, &session, &parts) {
+                session.lock().preset_to_save = Some(what);
+                cx.invoke(actions::ids::SAVE_PRESET);
+            }
+        }
+    }
+}
+
 impl Panel for EffectsPanel {
+    fn tab_drop(&mut self, ui: &Ui, rect: egui::Rect, cx: &mut PanelContext<'_>) {
+        preset_drop(ui, rect, cx);
+    }
+
     fn tab(&self, _cx: &PanelContext<'_>) -> TabInfo {
         TabInfo::new(tr("Effects & Presets"))
     }
@@ -961,26 +988,7 @@ impl Panel for EffectsPanel {
         }
         // Properties, items and effects dragged onto the list are saved in a
         // preset (AE: not on the search field).
-        if ui.rect_contains_pointer(list_area)
-            && let Some(parts) = crate::presets::save::dragged(ui.ctx())
-            && crate::presets::save::can_drop(cx.stage, &common::session(cx.resources), &parts)
-        {
-            crate::drag_feedback::accept(ui.ctx());
-            ui.painter().rect_stroke(
-                list_area.shrink(1.0),
-                0.0,
-                egui::Stroke::new(2.0, color::ACCENT),
-                egui::StrokeKind::Inside,
-            );
-            if crate::drag_feedback::released(ui.ctx()) {
-                egui::DragAndDrop::clear_payload(ui.ctx());
-                let session = common::session(cx.resources);
-                if let Some(what) = crate::presets::save::dropped(cx.stage, &session, &parts) {
-                    session.lock().preset_to_save = Some(what);
-                    cx.invoke(actions::ids::SAVE_PRESET);
-                }
-            }
-        }
+        preset_drop(ui, list_area, cx);
         // Double-click: onto the active composition's selected layers (one
         // undo step); without one, nothing happens (AE).
         if let Some(m) = apply {
