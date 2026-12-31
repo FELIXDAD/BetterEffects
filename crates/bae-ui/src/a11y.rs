@@ -276,6 +276,7 @@ pub fn install(ctx: &egui::Context) {
 
 impl Accessible for Response {
     fn labeled(self, kind: WidgetType, label: &str) -> Self {
+        if label.ends_with(" · Output Module") || label=="OK" || label=="Cancel" {eprintln!("TARGET {label} {:?}",self.rect.center());}
         let enabled = self.enabled();
         self.widget_info(|| WidgetInfo::labeled(kind, enabled, label));
         self

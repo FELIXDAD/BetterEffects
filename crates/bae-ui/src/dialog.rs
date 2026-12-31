@@ -227,7 +227,7 @@ pub fn set_work_area(ctx: &egui::Context, read: impl Fn() -> Option<Rect> + Send
     });
 }
 
-fn work_area(ctx: &egui::Context) -> Rect {
+pub(crate) fn work_area(ctx: &egui::Context) -> Rect {
     let client = ctx.content_rect();
     ctx.data(|d| d.get_temp::<WorkArea>(Id::new("dialog_work")))
         .and_then(|read| read())
@@ -1520,7 +1520,7 @@ mod tests {
                                     }
                                 }
                             });
-                        list.accepted |= buttons(ui, true) == Outcome::Ok;
+                        list.accepted |= button_row(ui, true, "OK", "Cancel") == Outcome::Ok;
                     });
                 },
                 List::default(),
@@ -1546,11 +1546,13 @@ mod tests {
             vec2(1280., 620.),
             vec2(500., 410.),
         ] {
+            let work = Rect::from_min_size(Pos2::ZERO, size);
             let mut h = egui_kittest::Harness::builder()
-                .with_size(size)
+                .with_size(size + vec2(0., 64.))
                 .with_pixels_per_point(if size.x == 1280. { 1.5 } else { 1. })
                 .build_ui_state(
-                    |ui, clicked: &mut Vec<Outcome>| {
+                    move |ui, clicked: &mut Vec<Outcome>| {
+                        set_work_area(ui.ctx(), move || Some(work));
                         if crate::testing::first_pass_installs_fonts(ui.ctx()) {
                             return;
                         }
@@ -1571,7 +1573,6 @@ mod tests {
                     Vec::new(),
                 );
             h.run_steps(5);
-            let work = Rect::from_min_size(Pos2::ZERO, size);
             let ok = h.get_by_label("OK").rect();
             h.hover_at(work.center());
             h.event(egui::Event::MouseWheel {
