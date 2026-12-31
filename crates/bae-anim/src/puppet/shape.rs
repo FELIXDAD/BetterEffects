@@ -635,3 +635,19 @@ mod tests {
         }));
     }
 }
+
+#[cfg(test)]
+#[test]
+fn square_mesh_probe() {
+    let source = Mask { origin: DVec2::ZERO, step: 1.0, cols: 200, rows: 200, on: vec![true; 200*200] }.to_value();
+    let bounds = [DVec2::ZERO, DVec2::splat(200.0)];
+    for legacy in [false,true] {
+        let grow = reach(3.0,legacy);
+        for amount in [1.0, 10.0, 50.0, 100.0, 200.0,350.0,500.0,1000.0,1500.0,2000.0,3500.0,5000.0,10000.0,20000.0] {
+            let density = if legacy {amount/35.0} else {amount};
+            let square = mesh_of(None, bounds, grow,density);
+            let traced = mesh_of(Some(&source),bounds,grow,density);
+            println!("legacy={legacy} value={amount} grid={} outline={}",square.tris.len(),traced.tris.len());
+        }
+    }
+}
