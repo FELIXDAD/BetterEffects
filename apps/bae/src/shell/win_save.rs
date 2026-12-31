@@ -259,6 +259,41 @@ fn take_string(s: PWSTR) -> Option<OsString> {
     }
 }
 
+/// Read only the stored local target, without executing the shortcut,
+/// invoking Resolve (search, network or UI), or saving changes to the link.
+pub(crate) fn preset_shortcut(path: &Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    use windows::Win32::System::Com::{IPersistFile, STGM_READ};
+    use windows::Win32::UI::Shell::{IShellLinkW, SLGP_RAWPATH, ShellLink};
+    use windows::core::Interface;
+    let _com = Com::init();
+    let mut name = [0u16; 260];
+    // SAFETY: this thread holds COM until after both interfaces are dropped.
+    // The path is NUL terminated, the output slice sized by the binding.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        link.cast::<IPersistFile>()
+            .ok()?
+            .Load(&HSTRING::from(path), STGM_READ)
+            .ok()?;
+        link.GetPath(&mut name, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
+            .ok()?;
+    }
+    let end = name.iter().position(|&x| x == 0)?;
+    let target = PathBuf::from(OsString::from_wide(&name[..end]));
+    use std::path::{Component, Prefix};
+    let root = target.ancestors().last()?;
+    if !target.is_absolute()
+        || !matches!(target.components().next()?, Component::Prefix(p) if matches!(p.kind(), Prefix::Disk(_)))
+    {
+        return None;
+    }
+    // SAFETY: the root is a NUL-terminated drive letter and backslash.
+    // DRIVE_REMOVABLE or DRIVE_FIXED only, never a mapped network drive.
+    matches!(unsafe { GetDriveTypeW(&HSTRING::from(root)) }, 2 | 3).then_some(target)
+}
+
 /// COM for this thread while a dialog is up (winit has usually initialized it
 /// already; then this only balances its own reference).
 pub(super) struct Com(bool);
