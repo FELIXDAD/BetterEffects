@@ -1,0 +1,47 @@
+name: Close a saved project and verify every checkpoint
+on:
+  push:
+    branches: ['tmp/gaps-close-017-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  RUST_BACKTRACE: '1'
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 85
+          persist-credentials: false
+      - run: |
+          mkdir -p out/gaps-work/home out/gaps-work/bae
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: |
+          set -euo pipefail
+          pip install pillow comtypes
+          cargo build --locked --release -p bae 2>&1 |tee out/build.log|tail -14
+          cargo build --locked --release -p bae-sync --example probe_cut 2>&1 |tee out/seed.log|tail -14
+          export BAE_HOME="$PWD/out/gaps-work/bae"
+          (cd out && ../target/release/examples/probe_cut.exe make) 2>&1 |tee out/make.log
+          python -u tools/windows/close_017.py target/release/bae.exe out 2>&1 | tee out/window.log
+          (cd out && ../target/release/examples/probe_cut.exe verify) 2>&1 |tee out/read.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: closed
+          path: |
+            out/*.log
+            out/*.png
+            out/bae.txt
+          retention-days: 3
