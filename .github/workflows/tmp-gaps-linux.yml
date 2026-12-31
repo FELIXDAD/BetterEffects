@@ -44,6 +44,20 @@ jobs:
             grep -q 'test result: FAILED' "$out/$name.log" || failures=1
           }
           cargo fmt --all -- --check 2>&1 |tee "$out/format.log"|tail -30 || failures=1
+          git switch --detach 41a98f09ae6
+          old old-blocks -p bae-model --lib -- interrupted_copies_resume
+          git switch --detach b1655bf4db6
+          old old-range -p bae-package --test trim -- queued_range_only_requires
+          git switch --detach d914eac49c7
+          old old-pref -p bae-prefs --lib -- the_current_network_choice
+          git switch --detach 475840379ef
+          old old-output -p bae-render --lib -- queued_originals_use_the_completed
+          git switch --detach "$GITHUB_SHA"
+          check blocks -p bae-model --lib -- asset::mounted::tests || failures=1
+          check intervals -p bae-package --test trim -- queued_range_only_requires || failures=1
+          check preferences -p bae-prefs --lib -- the_current_network_choice || failures=1
+          check queued -p bae-render --lib -- queued_originals_use_the_completed || failures=1
+          check remote -p bae-ui-motion --lib -- mounted:: || failures=1
           git switch --detach af8e457a29e
           old old-private -p bae-hub --test private -- the_hub_protects
           grep -q 'token printed' "$out/old-private.log" || failures=1
@@ -87,7 +101,7 @@ jobs:
           fi
           cargo build --locked --release -p bae-hub 2>&1 | tee "$out/tls.log" | tail -10 || failures=1
           stat -c '%s' target/release/bae-hub | tee -a "$out/tls.log"
-          cargo clippy --locked -p bae-hub -p bae-sync -p xtask --all-targets -- -D warnings 2>&1 |tee "$out/lint.log"|tail -40 || failures=1
+          cargo clippy --locked -p bae-hub -p bae-sync -p xtask -p bae-model -p bae-package -p bae-shell -p bae-ui-motion -p bae-render -p bae-prefs --all-targets -- -D warnings 2>&1 |tee "$out/lint.log"|tail -40 || failures=1
           docker build --progress plain -f deploy/docker/Dockerfile -t bae-lab . 2>&1 |tee "$out/docker.log"|tail -20 || failures=1
           if docker run --detach --name local-hub bae-lab; then
             sleep 2
