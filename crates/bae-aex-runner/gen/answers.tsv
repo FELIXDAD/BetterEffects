@@ -58,14 +58,13 @@ PF Color Settings Suite	AEGP_GetNewWorkingSpaceColorProfile	part	OCIO 的工程�
 command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	nothing	手册写明停用
 command	PF_Cmd_ARBITRARY_CALLBACK	part	六样里会问：释放、压平、还原、插值；不问：新建、复制、比较、转文字、读文字（BAE 直接复制字节）
 command	PF_Cmd_COMPLETELY_GENERAL	part	同一个图层上的 AE 插件之间能互相叫；别的图层、常驻插件不行
-command	PF_Cmd_SMART_RENDER_GPU	part	Metal、CUDA 有；DirectX 12、OpenCL 没有，那样的插件走处理器
+command	PF_Cmd_SMART_RENDER_GPU	part	Metal、CUDA、DirectX 12 可用，DirectX 需插件声明。设备未接受或本帧不支持时用处理器，不提供 OpenCL
 event	PF_Event_KEYDOWN_OBSOLETE	nothing	手册写明停用
 out_flags	PF_OutFlag_WORKS_IN_PLACE	nothing	不看也对：BAE 总是按“要压平”处理
 out_flags	PF_OutFlag_SEQUENCE_DATA_NEEDS_FLATTENING	nothing	不看也对：BAE 总是按“要压平”处理
 out_flags	PF_OutFlag_PiPL_OVERRIDES_OUTDATA_OUTFLAGS	nothing	不看也对：BAE 总是按“要压平”处理
 out_flags2	PF_OutFlag2_DOESNT_NEED_EMPTY_PIXELS	nothing	读了没用上，只影响快慢
 out_flags2	PF_OutFlag2_PRESERVES_FULLY_OPAQUE_PIXELS	nothing	读了没用上，只影响快慢
-out_flags2	PF_OutFlag2_SUPPORTS_DIRECTX_RENDERING	pretends	读了没用上：没有 DirectX 12
 out_flags2	PF_OutFlag2_I_AM_THREADSAFE	nothing	停用的，或者只给 Premiere
 out_flags2	PF_OutFlag2_AE13_5_THREADSAFE	nothing	停用的，或者只给 Premiere
 out_flags2	PF_OutFlag2_CAN_COMBINE_WITH_DESTINATION	nothing	停用的，或者只给 Premiere
