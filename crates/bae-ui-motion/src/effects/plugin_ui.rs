@@ -1552,6 +1552,23 @@ mod tests {
         let second = own.next_key(2.0, event).unwrap();
         assert_eq!(second.kind, UiEventKind::Key(0x8000_0041));
         assert!(second.modifiers.shift && own.next_key(3.0, event).is_none());
+        // The same Ctrl key is a separate modifier on Mac and the primary
+        // shortcut modifier elsewhere. Simulate both egui input streams.
+        for (command, mac_cmd, control) in [
+            (false, false, true),
+            (true, false, false),
+            (true, true, true),
+        ] {
+            let mods = egui::Modifiers {
+                command,
+                mac_cmd,
+                ctrl: true,
+                ..Default::default()
+            };
+            own.keys.push_back(held(egui::Key::A, mods));
+            let got = own.next_key(4.0, event).unwrap().modifiers;
+            assert_eq!((got.command, got.control), (command, control));
+        }
     }
 
     /// The recorded drawings (`installed_plugin_draws_its_controls` writes them)
