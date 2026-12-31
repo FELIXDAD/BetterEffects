@@ -49,22 +49,6 @@ pub mod scripts;
 pub use hearing::hear;
 pub use idle::idle;
 
-// A frame can be prepared on a different thread from the queue worker.
-static ACTIVE_QUEUES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// Keep the queue visible to effects until the worker finishes or is cancelled.
-#[must_use]
-pub fn rendering_queue() -> impl Drop {
-    struct Active;
-    impl Drop for Active {
-        fn drop(&mut self) {
-            ACTIVE_QUEUES.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-    ACTIVE_QUEUES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    Active
-}
-
 /// How much memory the plug-in took that a failed effect's `message` says was stopped for
 /// that, its layer drawn without it.
 pub fn memory_taken(message: &str) -> Option<&str> {
@@ -2214,7 +2198,6 @@ impl AexEffect {
             },
             sounds: Vec::new(),
             ahead: false,
-            queue_rendering: ACTIVE_QUEUES.load(std::sync::atomic::Ordering::Relaxed) != 0,
             place: Self::own_place(params).map(|(_, place)| place),
             beside: Self::beside(params),
             ocio: params.ocio.map(ocio_names),

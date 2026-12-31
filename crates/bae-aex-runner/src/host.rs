@@ -1491,8 +1491,6 @@ pub(crate) struct FrameCall {
     pub(crate) layers_wanted: Option<LayerDetail>,
     /// The comp's layers are as in an earlier frame ([`FrameContext::ahead`]).
     pub(crate) ahead: bool,
-    /// The render queue's state, independent of which frame command is running.
-    pub(crate) queue_rendering: bool,
     /// The plug-in was told what changes from frame to frame of them all the same.
     pub(crate) told_old: bool,
     /// The frame is rendered, not only asked about (SMART_PRE_RENDER for
@@ -6560,7 +6558,6 @@ impl Module {
                 sounds_wanted: Vec::new(),
                 layers_wanted: None,
                 ahead: context.ahead,
-                queue_rendering: context.queue_rendering,
                 told_old: false,
                 rendering: false,
                 read: Vec::new(),

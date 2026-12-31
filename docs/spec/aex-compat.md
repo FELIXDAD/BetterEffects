@@ -340,7 +340,7 @@ AE 的像素世界（`PF_EffectWorld`）是 CPU 内存里的打包缓冲区：�
 
 ### 3.7 SmartFX
 
-准备画面和实际绘制时，插件可以用 `AEGP_GetRenderQueueState` 读取宿主请求这一帧时的渲染队列状态。队列在输出时返回 `RENDERING`，队列停止时返回 `STOPPED`。读取不调用脚本，改队列仍返回错误 6。交互和空闲阶段照旧向当前工程查询。
+`AEGP_GetRenderQueueState` 在初始化时返回停止。AE 26.2.1 的脚本取帧和队列输出都在 SMART_PRE_RENDER、SMART_RENDER 返回错误 3，传入的状态原值 9 不变。BAE 跟随这组实测。交互和空闲阶段照旧向当前工程查询。
 
 这项只读兼容处理与 AE 有差异。自制效果在 macOS arm64 的 AE 26.2.1x2 上，初始化和设置参数时查询成功，状态为 0。脚本取第 0 帧和另一个合成的队列输出第 1 帧时，`SMART_PRE_RENDER` 和 `SMART_RENDER` 四次查询都返回 3，没有改写状态。未测交互式空格播放。
 

@@ -608,7 +608,7 @@
 接口函数	AEGP Render Queue Item Suite	4 5	AEGP_DeleteRQItem	做了		aegp/queue.rs:348	有	
 接口函数	AEGP Render Queue Suite	1	AEGP_AddCompToRenderQueue	做了		aegp/queue.rs:107	有	量过
 接口函数	AEGP Render Queue Suite	1	AEGP_SetRenderQueueState	做了		aegp/queue.rs:123		
-接口函数	AEGP Render Queue Suite	1	AEGP_GetRenderQueueState	和 AE 不同	准备和绘制时读取本帧的队列状态。AE 26.2.1 在脚本取帧和队列输出时均返回错误 3，未写入状态	aegp/queue.rs:135	有	量过
+接口函数	AEGP Render Queue Suite	1	AEGP_GetRenderQueueState	做了		aegp/queue.rs:149	有	量过
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderAndCheckoutFrame	做了		aegp/dynamic.rs:26	有	量过
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_CheckinFrame	做了		aegp/render.rs:519	有	量过
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_GetReceiptWorld	做了		aegp/render.rs:583	有	
