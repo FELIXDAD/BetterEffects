@@ -570,6 +570,20 @@ impl Session {
             ),
             "check" => check(d, num("actors"), n, k),
             "dump" => return Ok(json!(dump(d.stage(), text("file"))?)),
+            "probe" => {
+                let s = d.sharing().unwrap();
+                let c = s.connection().unwrap();
+                return Ok(json!({
+                   "confirmed":!d.unconfirmed_edits(),
+                   "clean":s.clean.is_some(),
+                   "queued":d.edits_to_pump(),
+                   "remote":format!("{:?}",c.session().remote_versions()),
+                   "notes":format!("{:?}",c.link_notes()),
+                   "done":c.folder_writes_finished(),
+                   "access":format!("{:?}",c.access()),
+                   "history":format!("{:?}",d.versions.lock().history.version())
+                }));
+            }
             "status" => {
                 let online = d
                     .sharing()

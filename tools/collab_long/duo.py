@@ -43,12 +43,18 @@ def ask(p,op,**kw):
     if op not in ('init','status'):
         show(p.name,op,reply['us'],reply['value'])
     return reply['value']
-def wait(nodes,versions):
+def wait(nodes,versions,require_confirmation=False):
+    next_report=time.monotonic()
     end=time.monotonic()+360
     while time.monotonic()<end:
         sa,sb=[ask(p,'status') for p in (a,b)]
-        if all(s['confirmed'] and s['nodes']==nodes and s['versions']==versions for s in (sa,sb)) and sa['head']==sb['head']:
-            show('settled',nodes,versions,[(s['peak_us'],s['errors']) for s in (sa,sb)])
+        if time.monotonic() >= next_report:
+            show('progress',sa,sb)
+            for p in (a,b): ask(p,'probe')
+            next_report=time.monotonic()+45
+        if all(s['online'] and (not require_confirmation or s['confirmed']) and s['nodes']==nodes and s['versions']==versions for s in (sa,sb)) and sa['head']==sb['head']:
+            show('settled',nodes,versions,[(s['peak_us'],s['errors'],s['confirmed']) for s in (sa,sb)])
+            for p in (a,b): ask(p,'probe')
             memory('settled')
             return
         time.sleep(.25)
@@ -109,7 +115,11 @@ try:
         ask(p,'dump',file=str(after))
         same(after,base/'zh-current')
     wait(meta['nodes']+1,2)
+    show('CONTENT_PASS')
+    wait(meta['nodes']+1,2,True)
     show('PASS')
 finally:
+    for f in P(os.environ['SMB_ROOT']).rglob('*'):
+        if f.is_file(): show('share',f.name,f.stat().st_size)
     for p in reversed(procs):
         if p.poll() is None: p.terminate()
