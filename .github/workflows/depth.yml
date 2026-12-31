@@ -1,0 +1,47 @@
+name: Advanced 3D collapsed plates
+on: { push: { branches: ['tmp/effects-depth-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  BAE_GPU_BACKEND: vulkan
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libvulkan1
+      - name: Compare both stack orders with and without collapse
+        run: |
+          set -eo pipefail
+          mkdir output
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          sed -i '/^\[profile.dev.package."\*"\]/,+1 s/opt-level = 2/opt-level = 0/' Cargo.toml
+          git rev-parse HEAD^2 HEAD^1 | tee output/commits.txt
+          python3 .github/probe.py
+          failed=0
+          for version in new; do
+            ref=HEAD^2
+            if [[ "$version" = new ]]; then ref=HEAD^1; fi
+            git restore --source="$ref" --worktree -- crates/bae-render/src/three_d.rs
+            cat .github/time.rs >> crates/bae-render/src/three_d.rs
+            export OUT="$PWD/output/$version"
+            cargo test --locked -p bae-render --features bae-gpu/vulkan --lib --test collapse --no-fail-fast -- advanced_collapsed_cards three_d::timing --nocapture --test-threads=1 2>&1 | tee "output/$version.log" || if [[ "$version" = new ]]; then failed=1; fi
+          done
+          git restore crates/bae-render/src/three_d.rs crates/bae-render/tests/collapse.rs
+          cargo test --locked -p bae-render --features bae-gpu/vulkan --lib -- three_d::tests --nocapture 2>&1 | tee output/geometry.log || failed=1
+          cargo clippy --locked -p bae-render --all-targets --features bae-gpu/vulkan -- -D warnings 2>&1 | tee output/clippy.log || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: depth
+          path: output/
+          retention-days: 3
