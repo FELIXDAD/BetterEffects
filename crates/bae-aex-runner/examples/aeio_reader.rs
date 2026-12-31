@@ -319,9 +319,9 @@ unsafe fn open_movie(data: Basic, path: *const u16, spec: Spec, labeled: bool) -
         let Some(bytes) = read(path) else { return BAD };
         input(data, |io, mem| {
             macro_rules! set {
-                ($field:ident, $($arg:expr),+) => {{
+                ($field:ident $(, $arg:expr)*) => {{
                     log::at(stringify!($field));
-                    let err = io.$field.unwrap()(spec, $($arg),+);
+                    let err = io.$field.unwrap()(spec $(, $arg)*);
                     log::note("AEGP IO In Suite", stringify!($field), "InitInSpecFromFile", err, "");
                     if err != 0 { return err; }
                 }};
@@ -356,6 +356,42 @@ unsafe fn open_movie(data: Basic, path: *const u16, spec: Spec, labeled: bool) -
                 set!(AEGP_GetInSpecAlphaLabel, &mut label);
                 set!(AEGP_SetInSpecSize, bytes.len() as ae::AEIO_FileSize);
                 set!(AEGP_GetInSpecSize, &mut size);
+                let mut start = ae::A_Time { value: 0, scale: 0 };
+                let mut drop = 0;
+                set!(
+                    AEGP_SetInSpecNativeStartTime,
+                    &ae::A_Time {
+                        value: 0,
+                        scale: 24
+                    }
+                );
+                set!(AEGP_GetInSpecNativeStartTime, &mut start);
+                let zero = (start.value, start.scale);
+                set!(AEGP_ClearInSpecNativeStartTime);
+                let after = io.AEGP_GetInSpecNativeStartTime.unwrap()(spec, &mut start);
+                let cleared = (after, start.value, start.scale);
+                set!(
+                    AEGP_SetInSpecNativeStartTime,
+                    &ae::A_Time {
+                        value: 37,
+                        scale: 24
+                    }
+                );
+                set!(AEGP_GetInSpecNativeStartTime, &mut start);
+                set!(AEGP_SetInSpecNativeDisplayDropFrame, 1);
+                set!(AEGP_GetInSpecNativeDisplayDropFrame, &mut drop);
+                event(
+                    "SourceClock",
+                    &format!(
+                        "zero={zero:?} clear={cleared:?} start={}/{} drop={drop}",
+                        start.value, start.scale
+                    ),
+                );
+                if log::is_bae()
+                    && (zero != (0, 24) || (start.value, start.scale, drop) != (37, 24, 1))
+                {
+                    return BAD;
+                }
                 let mut field: ae::FIEL_Label = std::mem::zeroed();
                 field.version = ae::FIEL_Label_VERSION as _;
                 field.type_ = ae::FIEL_Type_INTERLACED as _;
