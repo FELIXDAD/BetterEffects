@@ -915,6 +915,20 @@ pub(super) mod tests {
                         k if k == ae::PF_Event_DO_CLICK as i64 => {
                             assert_eq!(context.plugin_state[0], 7);
                             let click = &mut e.u.do_click;
+                            if click.num_clicks == 3 {
+                                let app: &ae::PFAppSuite4 =
+                                    suite(i, ae::kPFAppSuite, ae::kPFAppSuiteVersion4 as i32);
+                                let mut global = ae::PF_Point { h: 0, v: 0 };
+                                let mut pixel: ae::PF_PixelFloat = std::mem::zeroed();
+                                let convert = app.PF_ConvertLocalToGlobal.unwrap();
+                                let sample = app.PF_GetColorAtGlobalPoint.unwrap();
+                                if convert(&click.screen_point, &mut global) == 0
+                                    && sample(&global, 1, 0, &mut pixel) == 0
+                                {
+                                    set(f64::from(pixel.green));
+                                }
+                                return 0;
+                            }
                             if click.num_clicks == 2 {
                                 let app: &ae::PFAppSuite4 =
                                     suite(i, ae::kPFAppSuite, ae::kPFAppSuiteVersion4 as i32);
@@ -1037,6 +1051,23 @@ pub(super) mod tests {
                 assert_eq!(steps, ["draw", "pixels", "ready"]);
             }
         }
+    }
+
+    #[test]
+    fn a_control_samples_a_pixel_at_its_global_position() {
+        let _canvas = canvas();
+        let module = set_up("Sample", bar);
+        let mut editors = Editors::default();
+        let mut click = event(UiEventKind::Click, 12, 3);
+        click.screen_origin = Some([-250, 18]);
+        let request = dialog(DialogAction::Event(click), vec![ParamValue::Float(3.)]);
+        let asks = Asks {
+            sample: Box::new(|at| (at == [-238, 28]).then_some([0., 0.75, 0., 1.])),
+            ..Asks::none()
+        };
+        let done = module.event(&mut editors, request, click, asks).unwrap();
+        module.close_all(editors);
+        assert_eq!(done.values, [(1, Value::Float(0.75))]);
     }
 
     pub(in crate::host) unsafe fn suite<'a, T>(
@@ -1274,6 +1305,7 @@ pub(super) mod tests {
 
     pub(in crate::host) fn event(kind: UiEventKind, x: i32, clicks: u32) -> UiEvent {
         UiEvent {
+            screen_origin: None,
             param: 1,
             panel: 1,
             over: None,

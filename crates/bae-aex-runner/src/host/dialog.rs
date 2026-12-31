@@ -10,12 +10,17 @@ pub type Frames = Box<dyn FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)> +
 /// See `bae_aex_host::ipc::PickColor`.
 pub type Pick = Box<dyn FnMut(&str, Rgba) -> Option<Rgba> + Send>;
 
+/// One point in the BAE window receiving the event.
+pub type Sample = Box<dyn FnMut([i32; 2]) -> Option<Rgba> + Send>;
+
 /// What a plug-in may ask BAE for while the user does something with it.
 pub struct Asks {
     /// The effect's input.
     pub frames: Frames,
     /// A colour.
     pub pick: Pick,
+    /// A window pixel.
+    pub sample: Sample,
 }
 
 impl Asks {
@@ -24,6 +29,7 @@ impl Asks {
         Asks {
             frames: Box::new(|_, _| None),
             pick: Box::new(|_, _| None),
+            sample: Box::new(|_| None),
         }
     }
 }
@@ -38,6 +44,8 @@ pub(crate) struct Session {
     streamed: std::collections::BTreeSet<u32>,
     frames: std::sync::Mutex<Frames>,
     pick: std::sync::Mutex<Pick>,
+    sample: std::sync::Mutex<Option<Sample>>,
+    origin: Option<[i32; 2]>,
     /// Where the pointer is.
     pointer: ae::PF_Point,
     buffers: std::sync::Mutex<std::collections::HashMap<usize, Vec<u8>>>,
@@ -51,6 +59,8 @@ impl Session {
             streamed: Default::default(),
             frames: std::sync::Mutex::new(asks.frames),
             pick: std::sync::Mutex::new(asks.pick),
+            sample: std::sync::Mutex::new(Some(asks.sample)),
+            origin: None,
             pointer: ae::PF_Point { h: 0, v: 0 },
             buffers: Default::default(),
         }
@@ -102,6 +112,26 @@ pub(crate) fn pick(title: &str, color: Rgba) -> Option<Rgba> {
     let session = unsafe { running() }?.dialog.as_deref()?;
     let mut pick = session.pick.lock().ok()?;
     pick(title, color)
+}
+
+pub(crate) fn global(at: ae::PF_Point) -> ae::PF_Point {
+    // SAFETY: as in `pick`. Keep the old local result for a headless caller.
+    let origin = unsafe { running() }
+        .and_then(|c| c.dialog.as_ref()?.origin)
+        .unwrap_or_default();
+    ae::PF_Point {
+        h: at.h.saturating_add(origin[0]),
+        v: at.v.saturating_add(origin[1]),
+    }
+}
+
+pub(crate) fn sample(at: [i32; 2]) -> Option<Rgba> {
+    // SAFETY: as in `pick`. Only actual window events have an origin.
+    let session = unsafe { running() }?.dialog.as_deref()?;
+    session.origin?;
+    // A plug-in looping over pixels must not stall the editor queue.
+    let mut read = session.sample.lock().ok()?.take()?;
+    read(at)
 }
 
 /// Where the pointer is during an event.
@@ -445,6 +475,7 @@ impl Module {
         }
         if let DialogAction::Event(event) = dialog.action {
             session.pointer = events::point(event.point);
+            session.origin = event.screen_origin;
         }
         call.dialog = Some(Box::new(session));
         Ok(call)

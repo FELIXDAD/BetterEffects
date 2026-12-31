@@ -1724,7 +1724,7 @@ pub enum Request {
         /// changed the project).
         stamp: u64,
     },
-    /// The answer to [`Reply::PickColor`].
+    /// The answer to [`Reply::PickColor`] or [`Reply::ScreenColor`].
     Picked(Option<Rgba>),
     /// The answer to [`Reply::SoundBefore`].
     SoundIs(Pcm),
@@ -1749,6 +1749,8 @@ pub enum Reply {
     Loaded(EffectInfo),
     /// The editor wants its input at this comp time and downsample factor.
     DialogFrame(LayerTime, u32),
+    /// A single pixel in the originating BAE viewport, in global points.
+    ScreenColor([i32; 2]),
     /// The plug-in wants the user to pick a colour ([`PickColor`]).
     PickColor {
         /// What the picker says it is for.
@@ -2483,8 +2485,23 @@ impl Runner {
         pick: PickColor<'_>,
         script: RunScript<'_>,
     ) -> Result<DialogResult, RunnerError> {
+        self.dialog_with_sample(plugin, effect, dialog, input, pick, script, &mut |_| None)
+    }
+
+    /// As [`Self::dialog`], with a sampler for a control's own window.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dialog_with_sample(
+        &mut self,
+        plugin: PathBuf,
+        effect: u32,
+        dialog: Dialog,
+        input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
+        pick: PickColor<'_>,
+        script: RunScript<'_>,
+        sample: &mut dyn FnMut([i32; 2]) -> Option<Rgba>,
+    ) -> Result<DialogResult, RunnerError> {
         let silence = &mut |_, count: i64| vec![0.0; count.max(0) as usize * 2];
-        self.dialog_with_sound(plugin, effect, dialog, input, pick, script, silence)
+        self.dialog_with_sound(plugin, effect, dialog, input, pick, script, silence, sample)
     }
 
     /// Has the plug-in change a stretch of sound ([`DialogAction::Sound`]); `before` is asked
@@ -2499,7 +2516,16 @@ impl Runner {
     ) -> Result<Vec<f32>, RunnerError> {
         let pick = &mut |_: &str, _| None;
         let nothing = |_, _| None;
-        let done = self.dialog_with_sound(plugin, effect, dialog, nothing, pick, script, before)?;
+        let done = self.dialog_with_sound(
+            plugin,
+            effect,
+            dialog,
+            nothing,
+            pick,
+            script,
+            before,
+            &mut |_| None,
+        )?;
         done.sound
             .map(|Pcm(sound)| sound)
             .ok_or_else(|| RunnerError::Failed("it gave no sound".into()))
@@ -2515,6 +2541,7 @@ impl Runner {
         pick: PickColor<'_>,
         script: RunScript<'_>,
         before: SoundBefore<'_>,
+        sample: &mut dyn FnMut([i32; 2]) -> Option<Rgba>,
     ) -> Result<DialogResult, RunnerError> {
         let within = (!dialog.action.may_take_long()).then_some(self.answer_within);
         // A new instance has its own runner. Allow a normal cold start,
@@ -2568,6 +2595,10 @@ impl Runner {
                         self.kept.insert(instance, Kept::id(data));
                     }
                     return Ok(result);
+                }
+                Reply::ScreenColor(point) => {
+                    let picked = sample(point);
+                    self.send(&Request::Picked(picked))?;
                 }
                 Reply::PickColor { title, color } => {
                     let picked = pick(&title, color);
@@ -3620,6 +3651,7 @@ mod tests {
         let ask = |action| run(action, "quiet-hang", "sleep 1; exit 3");
         let event = |kind| {
             DialogAction::Event(UiEvent {
+                screen_origin: None,
                 param: 1,
                 panel: 1,
                 over: None,

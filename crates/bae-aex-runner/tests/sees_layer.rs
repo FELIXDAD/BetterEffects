@@ -94,6 +94,7 @@ fn a_plug_in_sees_its_layer() {
         set["value"].to_string()
     };
     let click = DialogAction::Event(UiEvent {
+        screen_origin: None,
         param: seen,
         panel: 1,
         over: None,

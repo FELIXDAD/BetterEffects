@@ -68,7 +68,7 @@ mod times;
 #[cfg(test)]
 mod transfer_test;
 
-pub use dialog::{Asks, Frames, Pick};
+pub use dialog::{Asks, Frames, Pick, Sample};
 pub use events::Editors;
 pub use kept::Around;
 pub use sounding::Sounding;
@@ -11581,6 +11581,23 @@ pub(crate) mod tests {
         assert_eq!(narrow_path(&long, CP_ACP), Some(ends(long.as_bytes())));
         assert_eq!(narrow_path(&format!("{long}x"), CP_ACP), None);
         assert_eq!(cut_path(&format!("{long}x"), CP_ACP), ends(long.as_bytes()));
+    }
+
+    #[test]
+    fn obsolete_mac_resource_queries_match_the_measured_refusal() {
+        let _one = ONE_CALL.lock().unwrap_or_else(|e| e.into_inner());
+        let paths = (PathBuf::from("Demo"), PathBuf::from("Demo"));
+        let old = PLUGIN_PATHS.lock().unwrap().replace(paths);
+        let answers = [ae::PF_PlatData_RES_REFNUM, ae::PF_PlatData_SP_PLUG_REF].map(|which| {
+            let mut first = [0_u8; 2048];
+            // SAFETY: the same zero-initialized buffer and selectors as the examiner.
+            let err = unsafe {
+                get_platform_data(std::ptr::null_mut(), which as _, first.as_mut_ptr().cast())
+            };
+            (which as u32, err, first[..8].iter().any(|b| *b != 0))
+        });
+        *PLUGIN_PATHS.lock().unwrap() = old;
+        assert_eq!(answers, [(3, 516, false), (5, 516, false)]);
     }
 
     /// As plug-ins ask for it: never an error, and it leads to the file where there is a way.
