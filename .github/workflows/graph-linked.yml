@@ -1,0 +1,98 @@
+name: Linked graph drags
+on:
+  push:
+    branches: ['tmp/graph-linked-015']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 115
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-linked
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Reproduce on the old graph and measure a frame
+        run: |
+          git restore --source=6f35f6e9de6 -- crates/bae-ui-motion/src/graph.rs
+          if cargo test --release --locked -p bae-ui-motion --lib coincident_keys_and_handles_follow_the_live_chain >repro.log 2>&1; then
+            echo "expected old graph failure"
+            exit 1
+          fi
+          tail -32 repro.log
+          grep -q 'coincident_keys_and_handles_follow_the_live_chain ... FAILED' repro.log
+          cargo test --release --locked -p bae-ui-motion --lib graph_editor_frame_cost -- --ignored --nocapture 2>&1 | tee before.log
+          git restore --source=HEAD -- crates/bae-ui-motion/src/graph.rs
+      - name: Run graph and related controls
+        shell: bash
+        run: |
+          cargo fmt -p bae-ui-motion --check
+          cargo test --release --locked -p bae-ui-motion --lib -- graph::tests:: tests::graph:: tests::numbers:: scale_corner_uses_the_same_default_and_explicit_chain scale_chain_toggles_and_alt_click_matches_dimensions keyframe_velocity_ layer_selection_and_nudge_shortcuts easy_ease_after_dragging_marquee_selected_keys graph_editor_marquee_shift_toggles_and_cmd_adds 2>&1 | tee tests.log
+          cargo test --release --locked -p bae-ui-motion --lib graph_editor_frame_cost -- --ignored --nocapture 2>&1 | tee after.log
+      - name: Check lints
+        run: cargo clippy --release --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graph-checks
+          path: '*.log'
+          retention-days: 7
+  window:
+    needs: focused
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-linked-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Real pointer, readback and undo
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          cargo xtask size --json after.json
+          python tools/windows/graph_linked.py (Get-Content after.json | ConvertFrom-Json).binary shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graph-window
+          path: |
+            shots/*.png
+            after.json
+          retention-days: 7
+      - name: Measure old graph
+        if: always()
+        run: |
+          git restore --source=6f35f6e9de6 -- crates/bae-ui-motion/src/graph.rs
+          cargo xtask size --json before.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graph-before
+          path: before.json
+          retention-days: 7
