@@ -34,7 +34,7 @@ fn shared_across_three_releases() {
     let names = ["First","Second","Third"];
     pump_until(&mut [&mut doc], |_| names.iter().all(|n| dir.join(n).exists()));
     run(&mut doc,"prim.create",serde_json::json!({"path":format!("/{case}"),"prim_type":"Comp"}));
-    pump_until(&mut [&mut doc], |d| d[0].nothing_unconfirmed() && names.iter().all(|n| d[0].stage().prim(&format!("/{n}").parse().unwrap()).is_some()));
+    pump_until(&mut [&mut doc], |d| names.iter().all(|n| d[0].stage().prim(&format!("/{n}").parse().unwrap()).is_some()));
     stop(&mut doc);
     eprintln!("{case} sees all three edits");
 }

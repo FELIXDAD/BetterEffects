@@ -12,12 +12,12 @@ env:
 jobs:
   focused:
     runs-on: ubuntu-latest
-    timeout-minutes: 145
+    timeout-minutes: 290
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 120
+          fetch-depth: 220
           persist-credentials: false
       - run: |
           mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/gaps-work/home" "$RUNNER_TEMP/gaps-work/bae"
@@ -52,11 +52,31 @@ jobs:
           old old-pref -p bae-prefs --lib -- the_current_network_choice
           git switch --detach 475840379ef
           old old-output -p bae-render --lib -- queued_originals_use_the_completed
+          git switch --detach 10e545cd539
+          old old-precision -p bae-model --lib -- throughput_skips_the_cached_header cached_timestamps_can_be_rounded
+          git switch --detach 19e759871b3
+          old old-edits -p bae-ui-motion --lib -- layer_edits_do_not_restart
+          git switch --detach 4aee4d008a4
+          old old-drag -p bae-ui-motion --lib -- no_prompt_while_playing
+          git switch --detach 6c52c2a39c0
+          old old-unattended -p bae-ui-motion --lib -- a_local_render_with_missing_footage an_unattended_render_copies
+          git switch --detach 40c1b2d710e
+          old old-space -p bae-ui-motion --lib -- reserve_is_checked cleanup_preserves_unmarked_files
+          git switch --detach 8b7799d389c
+          old old-lock -p bae-ui-motion --lib -- clearing_from_another_window
+          git switch --detach d0c86022732
+          old old-cli -p bae-ui-motion --lib -- command_line_render_uses_only
+          git switch --detach f2e887c1859
+          old old-agent -p bae-shell --lib -- agent_checks_every_requested_instant
+          git switch --detach 98cb7807258
+          old old-copy -p bae-ui-motion --lib -- agent_frames_use_only_complete_copies
+          git switch --detach 781e9e65e38
+          old old-shadow -p bae-ui-motion --lib -- agent_frames_use_only_complete_copies
           git switch --detach "$GITHUB_SHA"
           check blocks -p bae-model --lib -- asset::mounted::tests || failures=1
           check intervals -p bae-package --test trim -- queued_range_only_requires || failures=1
           check preferences -p bae-prefs --lib -- the_current_network_choice || failures=1
-          check queued -p bae-render --lib -- queued_originals_use_the_completed || failures=1
+          check queued -p bae-render --lib -- quiet_can_suppress_original_copy_progress queued_originals_use_the_completed || failures=1
           check remote -p bae-ui-motion --lib -- mounted:: || failures=1
           git switch --detach af8e457a29e
           old old-private -p bae-hub --test private -- the_hub_protects
@@ -77,7 +97,7 @@ jobs:
           git switch --detach c3898146892
           old old-media -p bae-shell --lib -- upload_keeps_relative_media
           git switch --detach "$GITHUB_SHA"
-          check mirror -p bae-shell --lib -- server_log_survives_an_offline_restart server_project::tests two_documents_share_a_project_through_a_hub || failures=1
+          check mirror -p bae-shell --lib -- agent_checks_every_requested_instant server_log_survives_an_offline_restart server_project::tests two_documents_share_a_project_through_a_hub || failures=1
           git switch --detach 714ece13bfb
           old old-writer -p bae-hub --test hub -- a_writer_reopening
           git switch --detach e9e8ee3d939
@@ -114,6 +134,11 @@ jobs:
             failures=1
           fi
           exit "$failures"
+      - name: Compare one minute of edits before and after the inventory change
+        if: always() && !cancelled()
+        run: |
+          git switch --detach "$GITHUB_SHA"
+          bash .github/workflows/gaps-mounted.sh
       - name: Old and new clients on one folder, single-user timings
         if: always() && !cancelled()
         run: |
