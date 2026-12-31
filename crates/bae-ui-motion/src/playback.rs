@@ -2687,7 +2687,6 @@ fn render_worker(
             d.read_async(
                 key,
                 scene.disk_marks.frame(time),
-                frame,
                 target,
                 Box::new(move |frame| {
                     let Some((target, rect, pixels)) = frame else {
