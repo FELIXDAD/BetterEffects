@@ -274,6 +274,7 @@ fn scriptui_clamps_huge_minimum_size_and_preserves_tab_sizes() {
         }
         var immediate = String(rows[0].minimumSize);
         rows[3].minimumSize.height = Number.MAX_VALUE;
+        var bar = p.add("scrollbar", undefined, 50, 0, 100);
         var tabs = p.add("tabbedpanel");
         tabs.alignment = ["fill", "fill"];
         var tab = tabs.add("tab", undefined, "Main");
@@ -293,6 +294,7 @@ fn scriptui_clamps_huge_minimum_size_and_preserves_tab_sizes() {
             tab.bounds.left,
             tab.bounds.top,
             immediate,
+            bar.stepdelta, bar.jumpdelta,
             allowance,
             original === String(tab.size),
             tab.size.width < tabs.size.width,
@@ -302,7 +304,7 @@ fn scriptui_clamps_huge_minimum_size_and_preserves_tab_sizes() {
     assert_eq!(
         out,
         norm(json!([
-            true, true, true, true, 0, 0, "60,0", 34, true, true, true
+            true, true, true, true, 0, 0, "60,0", 1, 20, 34, true, true, true
         ]))
     );
 }
