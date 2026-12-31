@@ -46,6 +46,7 @@ mod presence;
 mod protocol;
 mod relay;
 mod session;
+pub mod size;
 mod threaded;
 mod transport;
 
