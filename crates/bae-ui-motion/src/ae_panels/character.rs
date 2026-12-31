@@ -384,8 +384,8 @@ impl Panel for CharacterPanel {
             let black = Rect::from_min_size(r.min, vec2(18.0, 8.0));
             let white = Rect::from_min_size(r.min + vec2(0.0, 9.0), vec2(18.0, 8.0));
             let p = ui.painter();
-            p.rect_filled(black, 0.0, Color32::BLACK);
-            p.rect_filled(white, 0.0, Color32::WHITE);
+            bae_ui::theme::paint_true_color(p, black, Color32::BLACK);
+            bae_ui::theme::paint_true_color(p, white, Color32::WHITE);
             p.rect_stroke(
                 r,
                 0.0,
@@ -786,7 +786,7 @@ impl CharacterPanel {
         };
         // No color: white with AE's red slash.
         let none = |r: Rect| {
-            p.rect_filled(r, 0.0, Color32::WHITE);
+            bae_ui::theme::paint_true_color(p, r, Color32::WHITE);
             p.line_segment(
                 [r.left_bottom(), r.right_top()],
                 Stroke::new(2.0, Color32::from_rgb(0xe0, 0x30, 0x30)),
@@ -804,7 +804,7 @@ impl CharacterPanel {
         let paint_fill = || {
             match selected.character(|s| s.fill_color) {
                 Some(f) if f[3] > 0.0 => {
-                    p.rect_filled(fill_r, 0.0, c(f));
+                    bae_ui::theme::paint_true_color(p, fill_r, c(f));
                 }
                 Some(_) => none(fill_r),
                 None => {
@@ -817,7 +817,7 @@ impl CharacterPanel {
         let paint_stroke = || {
             match selected.character(|s| s.stroke_color) {
                 Some(Some(s)) => {
-                    p.rect_filled(stroke_r, 0.0, c(s));
+                    bae_ui::theme::paint_true_color(p, stroke_r, c(s));
                     p.rect_filled(stroke_r.shrink(7.0), 0.0, bae_ui::theme::color::PANEL);
                 }
                 Some(None) => none(stroke_r),

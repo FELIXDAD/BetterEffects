@@ -1246,11 +1246,11 @@ fn paint_swatch(ui: &Ui, rect: Rect, paint: &Paint, stroke: bool, mixed: bool, h
             }
         }
         _ if stroke => {
-            p.rect_filled(rect, 1.0, c);
+            theme::paint_true_color(p, rect, c);
             p.rect_filled(rect.shrink(4.0), 0.0, color::PANEL);
         }
         _ => {
-            p.rect_filled(rect, 1.0, c);
+            theme::paint_true_color(p, rect, c);
         }
     }
     let border = if hovered {

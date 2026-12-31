@@ -2951,7 +2951,8 @@ const GREEN: [f64; 4] = [0.0, 1.0, 0.0, 1.0];
 /// directly so parallel tests can keep their own appearance.
 pub(crate) fn check_swatch_ink(ink: egui::Color32, paint: impl Fn(&egui::Ui)) {
     let ctx = bae_ui::testing::ctx_with_fonts();
-    let out = ctx.run_ui(Default::default(), |ui| paint(ui));
+    let mut out = ctx.run_ui(Default::default(), |ui| paint(ui));
+    out.textures_delta.clear();
     let texture = bae_ui::theme::true_color_texture(&ctx);
     let meshes = ctx.tessellate(out.shapes, out.pixels_per_point);
     assert!(
