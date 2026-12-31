@@ -181,31 +181,31 @@
 接口函数	AEGP Effect Suite	4 5	AEGP_SetEffectMask	一半	BAE 的效果只能限在一张蒙版里；不给那个属性的流	aegp/idle_effects.rs:379	有	量过
 接口函数	AEGP Effect Suite	5	AEGP_GetIsInternalEffect	做了		aegp.rs:1821	有	量过
 接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavor	做了		aegp/fim.rs:41	有	量过
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorFileTypes	做了		aegp/fim.rs:82	有	
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	做了		aegp/fim.rs:129	有	
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_SetImportedItem	做了		aegp/fim.rs:190	有	
-接口函数	AEGP File Import Manager Suite	4	AEGP_FileSequenceImportOptionsFromFIMImportOptions	做了		aegp/fim.rs:176	有	
-接口函数	AEGP Footage Suite	11	AEGP_GetMainFootageFromItem	做了		aegp/footage.rs:188	有	量过
-接口函数	AEGP Footage Suite	11	AEGP_GetProxyFootageFromItem	做了		aegp/footage.rs:188	有	量过
-接口函数	AEGP Footage Suite	11	AEGP_GetFootageNumFiles	做了		aegp/footage.rs:223	有	量过
-接口函数	AEGP Footage Suite	11	AEGP_GetFootagePath	做了		aegp/footage.rs:259	有	量过
-接口函数	AEGP Footage Suite	11	AEGP_GetFootageSignature	做了		aegp/footage.rs:281	有	量过
-接口函数	AEGP Footage Suite	11	AEGP_NewFootage	做了		aegp/footage.rs:549		
-接口函数	AEGP Footage Suite	11	AEGP_AddFootageToProject	做了		aegp/footage.rs:663	有	量过
-接口函数	AEGP Footage Suite	11	AEGP_SetItemProxyFootage	做了		aegp/footage.rs:721		
-接口函数	AEGP Footage Suite	11	AEGP_ReplaceItemMainFootage	做了		aegp/footage.rs:741	有	
-接口函数	AEGP Footage Suite	11	AEGP_DisposeFootage	做了		aegp/footage.rs:641	有	
-接口函数	AEGP Footage Suite	11	AEGP_GetFootageInterpretation	做了		aegp/footage.rs:350	有	量过
-接口函数	AEGP Footage Suite	11	AEGP_SetFootageInterpretation	做了		aegp/footage.rs:417		
-接口函数	AEGP Footage Suite	11	AEGP_GetFootageLayerKey	做了		aegp/footage.rs:305	有	量过
-接口函数	AEGP Footage Suite	11	AEGP_NewPlaceholderFootage	做了		aegp/footage.rs:603	有	量过
-接口函数	AEGP Footage Suite	11	AEGP_NewPlaceholderFootageWithPath	做了		aegp/footage.rs:621		
-接口函数	AEGP Footage Suite	11	AEGP_NewSolidFootage	做了		aegp/footage.rs:572	有	量过
-接口函数	AEGP Footage Suite	11	AEGP_GetSolidFootageColor	做了		aegp/footage.rs:453	有	量过
-接口函数	AEGP Footage Suite	11	AEGP_SetSolidFootageColor	做了		aegp/footage.rs:472	有	量过
-接口函数	AEGP Footage Suite	11	AEGP_SetSolidFootageDimensions	做了		aegp/footage.rs:490	有	量过
-接口函数	AEGP Footage Suite	11	AEGP_GetFootageSoundDataFormat	做了		aegp/footage.rs:318	有	量过
-接口函数	AEGP Footage Suite	11	AEGP_GetFootageSequenceImportOptions	做了		aegp/footage.rs:338	有	
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorFileTypes	做了		aegp/fim.rs:83	有	
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	做了		aegp/fim.rs:130	有	
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_SetImportedItem	做了		aegp/fim.rs:191	有	
+接口函数	AEGP File Import Manager Suite	4	AEGP_FileSequenceImportOptionsFromFIMImportOptions	做了		aegp/fim.rs:177	有	
+接口函数	AEGP Footage Suite	11	AEGP_GetMainFootageFromItem	做了		aegp/footage.rs:195	有	量过
+接口函数	AEGP Footage Suite	11	AEGP_GetProxyFootageFromItem	做了		aegp/footage.rs:195	有	量过
+接口函数	AEGP Footage Suite	11	AEGP_GetFootageNumFiles	做了		aegp/footage.rs:230	有	量过
+接口函数	AEGP Footage Suite	11	AEGP_GetFootagePath	做了		aegp/footage.rs:266	有	量过
+接口函数	AEGP Footage Suite	11	AEGP_GetFootageSignature	做了		aegp/footage.rs:288	有	量过
+接口函数	AEGP Footage Suite	11	AEGP_NewFootage	做了		aegp/footage.rs:590		
+接口函数	AEGP Footage Suite	11	AEGP_AddFootageToProject	做了		aegp/footage.rs:714	有	量过
+接口函数	AEGP Footage Suite	11	AEGP_SetItemProxyFootage	做了		aegp/footage.rs:797		
+接口函数	AEGP Footage Suite	11	AEGP_ReplaceItemMainFootage	做了		aegp/footage.rs:817	有	
+接口函数	AEGP Footage Suite	11	AEGP_DisposeFootage	做了		aegp/footage.rs:692	有	
+接口函数	AEGP Footage Suite	11	AEGP_GetFootageInterpretation	做了		aegp/footage.rs:357	有	量过
+接口函数	AEGP Footage Suite	11	AEGP_SetFootageInterpretation	做了		aegp/footage.rs:436	有	
+接口函数	AEGP Footage Suite	11	AEGP_GetFootageLayerKey	做了		aegp/footage.rs:312	有	量过
+接口函数	AEGP Footage Suite	11	AEGP_NewPlaceholderFootage	做了		aegp/footage.rs:654	有	量过
+接口函数	AEGP Footage Suite	11	AEGP_NewPlaceholderFootageWithPath	做了		aegp/footage.rs:672		
+接口函数	AEGP Footage Suite	11	AEGP_NewSolidFootage	做了		aegp/footage.rs:623	有	量过
+接口函数	AEGP Footage Suite	11	AEGP_GetSolidFootageColor	做了		aegp/footage.rs:494	有	量过
+接口函数	AEGP Footage Suite	11	AEGP_SetSolidFootageColor	做了		aegp/footage.rs:513	有	量过
+接口函数	AEGP Footage Suite	11	AEGP_SetSolidFootageDimensions	做了		aegp/footage.rs:531	有	量过
+接口函数	AEGP Footage Suite	11	AEGP_GetFootageSoundDataFormat	做了		aegp/footage.rs:325	有	量过
+接口函数	AEGP Footage Suite	11	AEGP_GetFootageSequenceImportOptions	做了		aegp/footage.rs:345	有	
 接口函数	AEGP Hash Suite	1	AEGP_CreateHashFromPtr	做了		aegp/hash.rs:37	有	
 接口函数	AEGP Hash Suite	1	AEGP_HashMixInPtr	做了		aegp/hash.rs:53	有	
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecOptionsHandle	做了		aegp/input.rs:309	有	量过
@@ -561,7 +561,7 @@
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
-接口函数	AEGP Register Suite	6	AEGP_RegisterIO	一半	第 6 版完整登记，7、8 版仅在独立文件进程协商插件提供的第 6 版入口。只带新版的记录布局尚无依据，不解析	aegp/register.rs:79	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterIO	一半	第 6 版完整登记，7、8 版仅在独立文件进程协商插件提供的第 6 版入口。只带新版的记录布局尚无依据，不解析	aegp/register.rs:79	有	量过
 接口函数	AEGP Register Suite	6	AEGP_RegisterIdleHook	一半	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑	aegp/script.rs:191	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	假装成功	收下，跟踪器不出现（日志写一句）	aegp/register.rs:98		
 接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
@@ -606,8 +606,8 @@
 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_SetComment	做了		aegp/idle_effects.rs:482		
 接口函数	AEGP Render Queue Item Suite	3 4 5	AEGP_GetCompFromRQItem	做了		aegp/queue.rs:342	有	
 接口函数	AEGP Render Queue Item Suite	4 5	AEGP_DeleteRQItem	做了		aegp/queue.rs:348	有	
-接口函数	AEGP Render Queue Suite	1	AEGP_AddCompToRenderQueue	做了		aegp/queue.rs:107	有	量过
-接口函数	AEGP Render Queue Suite	1	AEGP_SetRenderQueueState	做了		aegp/queue.rs:123		
+接口函数	AEGP Render Queue Suite	1	AEGP_AddCompToRenderQueue	做了		aegp/queue.rs:121	有	量过
+接口函数	AEGP Render Queue Suite	1	AEGP_SetRenderQueueState	做了		aegp/queue.rs:137		
 接口函数	AEGP Render Queue Suite	1	AEGP_GetRenderQueueState	做了		aegp/queue.rs:149	有	量过
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderAndCheckoutFrame	做了		aegp/dynamic.rs:26	有	量过
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_CheckinFrame	做了		aegp/render.rs:519	有	量过
