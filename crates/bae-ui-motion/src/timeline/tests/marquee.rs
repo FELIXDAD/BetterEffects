@@ -409,3 +409,40 @@ fn key_marquee_scrolls_down_and_up_without_losing_hidden_rows() {
         assert_eq!(tl.rows_offset, offset);
     }
 }
+
+#[test]
+fn layer_marquee_scrolls_in_both_directions_and_keeps_offscreen_rows() {
+    let mut h = H::new();
+    let mut tl = h.bars();
+    for _ in 0..49 {
+        h.run("layer.create", json!({"comp":h.comp,"kind":"solid"}));
+    }
+    h.session().lock().reveal.clear();
+    for down in [true, false] {
+        clear_selection(&h);
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let mut centers: Vec<_> = tl.last_bars.iter().map(|(_, r)| r.center().y).collect();
+        centers.sort_by(f32::total_cmp);
+        assert!(centers.len() < 50);
+        let y = if down {
+            centers[0]
+        } else {
+            *centers.last().unwrap()
+        };
+        let (cols, at) = tl.last_cols.as_ref().unwrap();
+        let x = at.x + cols.right(crate::timeline::Column::Parent) + 8.;
+        let a = pos2(x, y);
+        let b = pos2(x - 10., if down { 799. } else { 0. });
+        press_and_move(&mut h, &mut tl, a, b, Modifiers::NONE);
+        for _ in 0..80 {
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        }
+        release(&mut h, &mut tl, b, Modifiers::NONE);
+        assert_eq!(layers_sel(&h).len(), 50, "down={down}");
+        let offset = tl.rows_offset;
+        assert_eq!(offset > 0., down);
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        assert_eq!(tl.rows_offset, offset);
+    }
+}

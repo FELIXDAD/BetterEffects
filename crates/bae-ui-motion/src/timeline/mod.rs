@@ -2124,7 +2124,6 @@ impl TimelinePanel {
         let mut layer_rows: Vec<(Rect, PrimPath)> = Vec::new();
         // The other rows (properties, groups …) and their layers.
         let mut content_rows: Vec<(Rect, PrimPath)> = Vec::new();
-        let mut group_rows: Vec<(Rect, PrimPath, String)> = Vec::new();
         let mut prop_rows: Vec<(Rect, PrimPath, String)> = Vec::new();
         self.around.update(cx.stage, &info.path);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
@@ -2222,8 +2221,6 @@ impl TimelinePanel {
                     // An effect or a mask: the expression pick whip refers to
                     // it as a whole (empty attribute).
                     RowKind::Group { id, .. } => {
-                        let layer = layers.paths[row.layer_index].clone();
-                        group_rows.push((rect, layer, id.clone()));
                         if let Some(prim) = id
                             .split_once('#')
                             .and_then(|(_, p)| PrimPath::new(p).ok())
@@ -2347,7 +2344,6 @@ impl TimelinePanel {
                 bars: &bars,
                 layer_rows: &layer_rows,
                 content_rows: &content_rows,
-                group_rows: &group_rows,
                 prop_rows: &prop_rows,
             },
             comp_layers,
