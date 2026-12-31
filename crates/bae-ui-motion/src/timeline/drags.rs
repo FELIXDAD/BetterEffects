@@ -339,32 +339,24 @@ impl TimelinePanel {
                     self.drag = None;
                 }
             }
-            Some(Drag::MatteWhip { layer, .. }) => {
+            Some(Drag::MatteWhip { layer, targets, .. }) => {
                 if released {
                     self.drag = None;
                     if let Some(p) = pointer
                         && let Some((_, target)) = layer_rows.iter().find(|(r, _)| r.contains(p))
                         && *target != layer
                     {
-                        let matte = cx
-                            .stage
-                            .prim(&layer)
-                            .and_then(|v| query::static_value(&v, "track_matte"))
-                            .and_then(|v| v.as_str().map(str::to_owned))
-                            .filter(|m| m != "none")
-                            .unwrap_or_else(|| "alpha".into());
-                        cx.invoke_with(
-                            "layer.set_track_matte",
-                            json!({"layers": [layer], "matte": matte, "source": target}),
-                        );
+                        modes::edit_mattes(cx, &targets, modes::MatteEdit::Source(Some(target)));
                     }
                 }
             }
-            Some(Drag::PickWhip { layers, .. }) => {
+            Some(Drag::PickWhip {
+                layer, mut layers, ..
+            }) => {
                 // The layer it would parent to is outlined (AE).
                 if let Some(p) = pointer
                     && let Some((r, target)) = layer_rows.iter().find(|(r, _)| r.contains(p))
-                    && !layers.contains(target)
+                    && *target != layer
                 {
                     outline(ui, *r);
                 }
@@ -372,8 +364,9 @@ impl TimelinePanel {
                     self.drag = None;
                     if let Some(p) = pointer
                         && let Some((_, target)) = layer_rows.iter().find(|(r, _)| r.contains(p))
-                        && !layers.contains(target)
+                        && *target != layer
                     {
+                        layers.retain(|p| p != target);
                         let now = session.lock().time(&info.path);
                         let mods = ui.input(|i| i.modifiers);
                         cx.invoke_with(
