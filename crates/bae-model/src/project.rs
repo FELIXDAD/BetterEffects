@@ -756,6 +756,7 @@ fn open_inner(
     let mut project = Project {
         stage: Stage::from_sublayers(sublayers)?,
         origin: Some(Origin {
+            blocks: None,
             path: path.to_owned(),
             stamp,
             known: manifest.layer_stack.clone(),

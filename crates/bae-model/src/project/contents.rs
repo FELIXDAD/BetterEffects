@@ -55,6 +55,7 @@ impl SideFolder {
 /// Where the project was opened from or saved to last, as it was then.
 #[derive(Clone, Debug)]
 pub(super) struct Origin {
+    pub blocks: Option<super::deflate::Index>,
     pub path: PathBuf,
     pub stamp: Stamp,
     /// The sublayers it listed: one of these missing from the project now
@@ -302,7 +303,9 @@ impl ProjectContents {
             true => tail::lock_to_save(path, job.cancel),
             false => None,
         };
+        let mut blocks = super::deflate::Cache::new(own);
         let (stack, versions, theirs, id, stamp) = loop {
+            blocks.next = None;
             tried += 1;
             if tried >= TRIES && lock.is_none() && own.is_some() {
                 // Whoever else saves waits this time.
@@ -352,7 +355,7 @@ impl ProjectContents {
                 }
             }
             let written = self
-                .write_container(Target::New(&tmp), &id, &theirs, job)
+                .write_container(Target::New(&tmp, Some(&mut blocks)), &id, &theirs, job)
                 .and_then(|w| fault_point().map(|()| w));
             let written = match written {
                 Ok(w) => w,
@@ -415,6 +418,7 @@ impl ProjectContents {
                 written.merge(&theirs);
             }
         }
+        saved.origin.blocks = blocks.next;
         saved.merged = merged;
         saved.origin.holds_files = holds_files && !lost_files;
         saved.lost_files = lost_files;
@@ -513,8 +517,8 @@ impl ProjectContents {
             }
         };
         let stamp = match target {
-            Target::New(tmp) => {
-                container::write(tmp, entries, data)?;
+            Target::New(tmp, cache) => {
+                container::write_entries(tmp, entries, data, cache).map_err(|e| e.of(tmp))?;
                 Some(container::stamp(tmp))
             }
             Target::End(at_end) => container::write_at_end(at_end, entries, data)?,
@@ -639,7 +643,7 @@ impl ProjectContents {
             before,
             written: None,
         };
-        let target = Target::New(&upgrade.tmp);
+        let target = Target::New(&upgrade.tmp, None);
         let written = self.write_container(target, &upgrade.id, &Theirs::default(), job)?;
         fault_point()?;
         upgrade.written = Some((written.0, written.1));
@@ -774,6 +778,7 @@ fn saved(
         lost_files: false,
         made_again: false,
         origin: Origin {
+            blocks: None,
             path,
             stamp,
             known,
@@ -787,7 +792,7 @@ fn saved(
 /// Where a package is written.
 enum Target<'a> {
     /// A new file.
-    New(&'a Path),
+    New(&'a Path, Option<&'a mut super::deflate::Cache>),
     /// The end of the project's own.
     End(AtEnd<'a>),
 }

@@ -344,13 +344,14 @@ pub(super) fn write(
     entries: Entries<'_>,
     data: impl FnOnce(Put<'_>) -> Result<(), ProjectError>,
 ) -> Result<(), ProjectError> {
-    write_entries(tmp, entries, data).map_err(|e| e.of(tmp))
+    write_entries(tmp, entries, data, None).map_err(|e| e.of(tmp))
 }
 
-fn write_entries(
+pub(super) fn write_entries(
     tmp: &Path,
     entries: Entries<'_>,
     data: impl FnOnce(Put<'_>) -> Result<(), ProjectError>,
+    cache: Option<&mut super::deflate::Cache>,
 ) -> Result<(), ProjectError> {
     let Entries {
         source,
@@ -389,7 +390,7 @@ fn write_entries(
     };
     zip.set_raw_comment(format!("{ID_MARK}{id}").into_bytes().into_boxed_slice())?;
     copy_in(&mut zip, assets, progress, cancel)?;
-    let headers = write_data(&mut zip, tmp, data)?;
+    let headers = write_data(&mut zip, tmp, data, cache)?;
     let Out::New(mut file) = zip.finish()? else {
         unreachable!("it was begun as a new file");
     };
@@ -483,7 +484,7 @@ pub(super) fn write_at_end(
     // records of the older ones go (`drop` says so).
     at_end.write(id, &goes, |zip| {
         copy_in(zip, assets, progress, cancel)?;
-        write_data(zip, &path, data)
+        write_data(zip, &path, data, None)
     })
 }
 
@@ -512,6 +513,7 @@ fn write_data(
     zip: &mut ZipWriter<Out<'_>>,
     path: &Path,
     data: impl FnOnce(Put<'_>) -> Result<(), ProjectError>,
+    mut cache: Option<&mut super::deflate::Cache>,
 ) -> Result<Headers, ProjectError> {
     let mut headers = Headers::new();
     let options = SimpleFileOptions::default()
@@ -526,7 +528,16 @@ fn write_data(
                     name,
                     SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
                 )?;
-                let crc = super::deflate::write(zip, bytes).map_err(io_err(path))?;
+                let index = if name == "sublayers/root.loro"
+                    && let Some(cache) = cache.take()
+                    && let Some(Out::New(file)) = zip.get_ref()
+                {
+                    let mut cursor = file;
+                    Some((cache, cursor.stream_position().map_err(io_err(path))?))
+                } else {
+                    None
+                };
+                let crc = super::deflate::write(zip, bytes, index).map_err(io_err(path))?;
                 headers.insert(
                     name.as_bytes().to_vec(),
                     Header {
@@ -536,7 +547,7 @@ fn write_data(
                 );
                 return Ok(());
             }
-            zip.start_file(name, options.compression_level(Some(1)).large_file(true))?;
+            zip.start_file(name, options.compression_level(Some(2)).large_file(true))?;
         } else {
             zip.start_file(name, options)?;
         }
