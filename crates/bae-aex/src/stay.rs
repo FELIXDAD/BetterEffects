@@ -131,8 +131,10 @@ pub fn command_state(plugin: &Path, effect: Option<u32>, id: i32) -> (bool, bool
 
 /// The first load of an effect can announce its commands. A restarted
 /// renderer must not replace the live state of an open panel.
-pub(crate) fn effect_commands(plugin: &Path, index: u32, commands: Vec<MenuCommand>) {
-    let bae = BAE.lock();
+pub(crate) fn effect_commands(plugin: &Path, index: u32, name: &str, commands: Vec<MenuCommand>) {
+    let mut bae = BAE.lock();
+    let id = bae_render::effect::registry_id(name).into_owned();
+    bae.usage.insert((plugin.to_owned(), index), (id, None));
     if !bae
         .residents
         .iter()
@@ -248,7 +250,12 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
         return;
     }
     crate::effect::scripts::hurry();
-    let bae = BAE.lock();
+    let mut bae = BAE.lock();
+    if let Some(i) = effect
+        && let Some((_, since)) = bae.usage.get_mut(&(plugin.to_owned(), i))
+    {
+        *since = None;
+    }
     if let Some((.., resident)) = bae
         .residents
         .iter()
@@ -284,6 +291,8 @@ struct Bae {
     now: Now,
     /// By number, with the file.
     residents: Vec<(u64, PathBuf, Option<u32>, Resident)>,
+    /// Registry id and first check without a layer or a window.
+    usage: BTreeMap<(PathBuf, u32), (String, Option<Instant>)>,
 }
 
 static BAE: Mutex<Bae> = Mutex::new(Bae {
@@ -299,7 +308,58 @@ static BAE: Mutex<Bae> = Mutex::new(Bae {
         rests: false,
     },
     residents: Vec::new(),
+    usage: BTreeMap::new(),
 });
+
+static CHECK_USAGE: AtomicBool = AtomicBool::new(false);
+
+/// Reuse the renderer's five-second maintenance interval.
+pub(crate) fn check_menu_usage() {
+    if BAE.lock().residents.iter().any(|r| r.2.is_some())
+        && !CHECK_USAGE.swap(true, Ordering::AcqRel)
+    {
+        crate::effect::scripts::wake();
+    }
+}
+
+/// Only inspect the project when an effect has a live command process.
+pub fn menu_usage(used: impl FnOnce() -> std::collections::HashSet<String>) {
+    if !CHECK_USAGE.swap(false, Ordering::Acquire) {
+        return;
+    }
+    let used = used();
+    let mut bae = BAE.lock();
+    let Bae {
+        residents, usage, ..
+    } = &mut *bae;
+    for ((path, index), (id, since)) in usage {
+        let live = residents
+            .iter()
+            .find(|r| &r.1 == path && r.2 == Some(*index));
+        if let Some((.., resident)) = live
+            && !id.is_empty()
+            && !used.contains(id)
+        {
+            resident.check_menu_window();
+        } else {
+            *since = None;
+        }
+    }
+}
+
+fn expired(since: &mut Option<Instant>, open: bool, now: Instant) -> bool {
+    if open {
+        *since = None;
+        return false;
+    }
+    now.duration_since(*since.get_or_insert(now)) >= Duration::from_secs(30)
+}
+
+fn count_menus(bae: &Bae) {
+    let count = bae.residents.iter().filter(|r| r.2.is_some()).count();
+    tracing::info!("AE effect menu processes: {count}");
+}
+
 /// BAE's window is there.
 static THERE: Condvar = Condvar::new();
 /// There are plug-ins that stay, or that may: they want to know what [`tell`] says.
@@ -651,6 +711,9 @@ impl Starts {
                     resident.choose(id);
                 }
                 bae.residents.push((number, path, effect, resident));
+                if effect.is_some() {
+                    count_menus(&bae);
+                }
             }
             Err(e) => tracing::warn!("an AE plug-in cannot stay: {e}"),
         }
@@ -707,6 +770,19 @@ struct Host {
 }
 
 impl Serves for Host {
+    fn menu_window(&mut self, open: bool) {
+        let Some(index) = self.effect else { return };
+        let mut bae = BAE.lock();
+        if let Some((_, since)) = bae.usage.get_mut(&(self.path.clone(), index))
+            && expired(since, open, Instant::now())
+        {
+            *since = None;
+            bae.residents.retain(|(n, ..)| *n != self.number);
+            tracing::info!("AE effect menu {} unused for 30 s, closing", self.name);
+            count_menus(&bae);
+        }
+    }
+
     fn script(&mut self, asked: &PluginScript) -> ScriptOutcome {
         crate::effect::scripts::run(&self.name, asked)
     }
@@ -748,6 +824,18 @@ mod tests {
     use super::*;
 
     static MENU_TEST: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn a_menu_process_gets_thirty_seconds_after_its_last_window_closes() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut since = None;
+        assert!(!expired(&mut since, false, at(0)));
+        assert!(!expired(&mut since, true, at(40)));
+        assert!(!expired(&mut since, false, at(45)));
+        assert!(!expired(&mut since, false, at(74)));
+        assert!(expired(&mut since, false, at(75)));
+    }
 
     #[test]
     fn idle_menu_changes_ask_for_one_refresh_without_rebuilding_the_menu() {
@@ -793,8 +881,8 @@ mod tests {
             checked,
         };
         show(plugin, None, vec![item(true, false)]);
-        effect_commands(plugin, 0, vec![item(false, true)]);
-        effect_commands(plugin, 1, vec![item(true, true)]);
+        effect_commands(plugin, 0, "One", vec![item(false, true)]);
+        effect_commands(plugin, 1, "Two", vec![item(true, true)]);
         assert_eq!(state(plugin, 8), (true, false));
         assert_eq!(command_state(plugin, Some(0), 8), (false, true));
         assert_eq!(command_state(plugin, Some(1), 8), (true, true));

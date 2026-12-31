@@ -140,6 +140,10 @@ fn items(menus: &[bae_aex::stay::Menu]) -> (Vec<(String, MenuItemSpec)>, Vec<Str
     (out, taken)
 }
 
+pub fn check_usage(stage: &bae_model::Stage) {
+    bae_aex::stay::menu_usage(|| crate::effects_in_use::used_effects(stage));
+}
+
 /// Has `menu` show the commands plug-ins have now, if they are others than last time.
 pub fn refresh(menu: &Registry<MenuItemSpec>, owner: &Owner) {
     static SHOWN: AtomicU64 = AtomicU64::new(0);

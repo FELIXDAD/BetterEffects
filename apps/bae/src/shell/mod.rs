@@ -3888,6 +3888,7 @@ impl Shell {
                 hash.finish()
             };
             bae_aex::stay::tell(owner, front, facts.as_ref(), stamp, selected);
+            bae_ui_motion::plugin_menus::check_usage(self.document.stage());
             #[cfg(windows)]
             win_stuck::look_after_those_that_stay(owner);
             if bae_aex::stay::take_menu_change() {

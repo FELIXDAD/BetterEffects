@@ -219,7 +219,7 @@ pub(super) fn in_front() -> bool {
 }
 
 /// Whether a window of the plug-in's is there that can have the keyboard.
-fn has_window() -> bool {
+pub(super) fn has_window(keep_minimized: bool) -> bool {
     let baes = BAES.load(Ordering::Relaxed);
     // SAFETY: NSApp's windows, on the main thread.
     unsafe {
@@ -232,14 +232,15 @@ fn has_window() -> bool {
                 msg_send![window, isVisible],
                 msg_send![window, canBecomeKeyWindow],
             );
-            window != baes && seen && keys
+            let minimized: bool = msg_send![window, isMiniaturized];
+            window != baes && (seen && keys || keep_minimized && (seen || minimized))
         })
     }
 }
 
 /// BAE is in front again once the plug-in's window is gone.
 pub(super) fn hand_over() {
-    if TOOK.load(Ordering::Relaxed) && in_front() && !has_window() {
+    if TOOK.load(Ordering::Relaxed) && in_front() && !has_window(false) {
         give_back();
     }
 }

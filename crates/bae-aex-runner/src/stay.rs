@@ -79,6 +79,7 @@ static CHOSEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 static FRONT: AtomicBool = AtomicBool::new(true);
 /// BAE said something new.
 static NEW: AtomicBool = AtomicBool::new(false);
+static CHECK_WINDOW: AtomicBool = AtomicBool::new(false);
 /// BAE is gone.
 static OVER: AtomicBool = AtomicBool::new(false);
 static END: OnceLock<fn(u8) -> !> = OnceLock::new();
@@ -126,6 +127,10 @@ pub fn stay(
                     keys::keep(&now.kept);
                     *NOW.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
                     NEW.store(true, Ordering::Relaxed);
+                    app::wake();
+                }
+                Ok(Request::CheckMenuWindow) => {
+                    CHECK_WINDOW.store(true, Ordering::Release);
                     app::wake();
                 }
                 Ok(Request::Command(id)) => {
@@ -232,6 +237,15 @@ fn tick() -> Next {
     }
     if let Some(all) = aegp::changed() {
         general::turn().say(&Reply::Commands(all));
+    }
+    if CHECK_WINDOW.swap(false, Ordering::Acquire) {
+        #[cfg(windows)]
+        let open = app::has_window() || bae_aex_host::windows::editor_open();
+        #[cfg(target_os = "macos")]
+        let open = app::has_window(true);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let open = true;
+        general::turn().say(&Reply::MenuWindow(open));
     }
     let front = bae_in_front() || app::in_front();
     if FRONT.swap(front, Ordering::Relaxed) != front {
