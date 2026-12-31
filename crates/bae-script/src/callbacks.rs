@@ -55,6 +55,7 @@ impl ScriptApplication for Echo {
 }
 
 struct Desk {
+    console: ScriptConsole,
     windows: ScriptWindows,
     sessions: ScriptSessions,
     commands: CommandRegistry,
@@ -74,8 +75,10 @@ impl Desk {
             application: Some(Arc::new(Echo(Mutex::default()))),
             ..RunScript::standalone(defs)
         };
+        let console = run.console.clone();
         commands.register(run).unwrap();
         Desk {
+            console,
             windows,
             sessions,
             commands,
@@ -640,13 +643,15 @@ this.add("noSuchControl");"#;
     assert!(desk.windows.windows()[0].is_running());
     let (ended, _) = desk.go_on();
     assert!(desk.windows.windows().is_empty());
+    assert!(ended.panel_line.is_none());
+    assert!(!serde_json::to_string(&ended).unwrap().contains("this.add("));
     let reason = ended.error.unwrap();
     assert!(
         reason.contains("line 4") && reason.contains("nosuchcontrol"),
         "{reason}"
     );
     assert_eq!(
-        ended.error_at.as_deref(),
+        desk.console.take().unwrap().panel_line.as_deref(),
         Some(r#"Broken.jsx:4: this.add("noSuchControl");"#)
     );
     assert_eq!(desk.run(json!({"source":"String(6 * 7)"})).result, "42");

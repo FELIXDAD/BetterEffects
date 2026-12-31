@@ -324,7 +324,7 @@ impl Session {
                     reply.send((result, state.versions())).map_err(|_| ENDED)?;
                 }
                 // Sessions have no ScriptUI windows (the engine refuses them).
-                Request::Display(_) => {}
+                Request::Display(_) | Request::PanelLine(_) => {}
             }
         }
     }

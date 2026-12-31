@@ -541,7 +541,7 @@ pub(crate) fn interactive(
                 && let Some(at) = source_line(name, &source, err.line)
                 && let Bridge::Channel { requests, .. } = bridge(&mut e.vm)
             {
-                let _ = requests.send(Request::Location(at));
+                let _ = requests.send(Request::PanelLine(at));
             }
             (result, true, name)
         }

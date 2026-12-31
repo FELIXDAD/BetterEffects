@@ -89,6 +89,10 @@ pub struct ScriptReport {
     /// what After Effects says; "undefined is not an object" alone helps nobody find it.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_at: Option<String>,
+    /// A failed JSX panel's source line, exclusively for its local alert.
+    /// Keep it out of command responses, diagnostics and the schema.
+    #[serde(skip)]
+    pub panel_line: Option<String>,
     /// Lines that say something else to After Effects, and so here, than to a
     /// standard JavaScript engine: for whoever wrote the script for this run
     /// (not told when the user runs one).
