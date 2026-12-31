@@ -1035,6 +1035,75 @@ mod tests {
     }
 
     #[test]
+    fn copied_user_presets_keep_the_newest_and_compare_only_when_files_change() {
+        let home = tempfile::tempdir().unwrap();
+        let mut roots = vec![];
+        let mut paths = vec![];
+        let mut data = vec![0x42; 1024 * 1024 + 1];
+        for year in [2026, 2025, 2024] {
+            let app = format!("After Effects {year}");
+            let path = home.path().join(&app);
+            let folder = path.join("Text");
+            std::fs::create_dir_all(&folder).unwrap();
+            let file = folder.join("Type.ffx");
+            std::fs::write(&file, &data).unwrap();
+            paths.push(file);
+            roots.push(bae_aex::PresetFolder {
+                app,
+                path,
+                own: true,
+            });
+        }
+        let index = PresetIndex::new(home.path().join("BAE"), Box::new(move || roots.clone()));
+        index.scan();
+        let entries = index.entries();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(&*entries[0].path, paths[0]);
+        assert_eq!(entries[0].name, "Type");
+
+        // Deliberately keep both stamps unchanged. A second scan should
+        // reuse the byte comparison, not read the two megabytes again.
+        let edited = &paths[1];
+        let stamp = edited.metadata().unwrap().modified().unwrap();
+        *data.last_mut().unwrap() = 0x43;
+        let change = |time| {
+            std::fs::File::options()
+                .write(true)
+                .open(edited)
+                .unwrap()
+                .set_modified(time)
+                .unwrap()
+        };
+        std::fs::write(edited, &data).unwrap();
+        change(stamp);
+        index.scan();
+        assert_eq!(index.entries().len(), 1);
+        change(stamp + Duration::from_secs(10));
+        index.scan();
+        let entries = index.entries();
+        assert_eq!(entries.len(), 2);
+        for year in [2026, 2025] {
+            assert!(entries.iter().any(|e| e.name == format!("Type ({year})")));
+        }
+        std::fs::write(&paths[2], &data).unwrap();
+        change(stamp + Duration::from_secs(20));
+        index.scan();
+        assert_eq!(
+            index.entries().len(),
+            2,
+            "also compare against the second variant"
+        );
+        std::fs::write(edited, []).unwrap();
+        change(stamp + Duration::from_secs(20));
+        index.scan();
+        assert_eq!(
+            index.entries().len(),
+            3,
+            "size changed without a new timestamp"
+        );
+    }
+
+    #[test]
     fn preset_libraries_survive_restart_and_refresh_without_installing_code() {
         let home = tempfile::tempdir().unwrap();
         let data = home.path().join("BAE");
