@@ -1,0 +1,56 @@
+name: Check startup choices in a real window
+on:
+  push:
+    branches: ['tmp/icons-startup-w3']
+permissions:
+  contents: read
+env:
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Make samples and build
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install pillow comtypes psutil --quiet
+          rustc --edition 2024 plugins.rs -o fixtures.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./fixtures.exe
+          cargo build --locked -p bae -p bae-aex-runner
+      - name: Re-enable only Mint from Preferences
+        if: '!cancelled()'
+        run: python tools/windows/check_failures.py target/debug/bae.exe en
+      - name: Chinese at 125 percent
+        if: '!cancelled()'
+        run: python tools/windows/check_failures.py target/debug/bae.exe zh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: starts
+          path: |
+            starts/*/*.png
+            starts/*/bae.txt
+            starts/*/summary.txt
+          retention-days: 5
+      - name: Notice and plugin window tests
+        if: '!cancelled()'
+        run: |
+          cargo test --locked -p bae-shell --lib -- plugin_failures:: folders_are_listed_and_buttons_are_for_the_row_chosen
+      - name: Shell lints
+        if: '!cancelled()'
+        run: cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings

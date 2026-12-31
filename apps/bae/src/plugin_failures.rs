@@ -23,7 +23,7 @@ pub const SILENT: &str = "It did not answer when BAE read its effects: it may be
 pub const LACKS: &str = "It did not start. It asked for parts of After Effects that BAE does not have yet: {suites}. BAE tries it again when the plug-in or BAE is updated.";
 pub const RUNNER: &str = "BAE's own program that runs plug-ins (bae-aex-runner) did not start. An antivirus program may have removed or blocked it: allow it there, unpack BAE again and restart it.";
 pub const RUNTIME: &str = "This computer does not have Microsoft's libraries it needs: {files}. Install \"Microsoft Visual C++ Redistributable\" (x64) from Microsoft's website, then click Search Again in Preferences > Plug-in & Script Folders, or restart BAE.";
-pub const FILES: &str = "These files it needs are missing: {files}. If you copied the plug-in, copy the files that were next to it too, or install it with its installer. Then click Search Again in Preferences > Plug-in & Script Folders, or restart BAE.";
+pub const FILES: &str = "Missing files: {files}. If you copied the plug-in, copy the files that were next to it too, or install it with its installer. Then click Search Again in Preferences > Plug-in & Script Folders, or restart BAE.";
 pub const OUTDATED: &str = "A library it needs is there, but too old. Install the newest \"Microsoft Visual C++ Redistributable\" (x64) and update Windows, then restart BAE.";
 pub const OTHER_COMPUTER: &str = "It was made for other computers: for a 32-bit system or another processor. Install the version for this computer.";
 pub const FORBIDDEN: &str = "Windows or an antivirus program does not let it run. Allow it there (on Windows 11 also look at Smart App Control), then click Search Again in Preferences > Plug-in & Script Folders, or restart BAE.";
@@ -188,7 +188,11 @@ fn show_row(ui: &mut egui::Ui, row: &mut bae_aex::startup::Failure) {
         .truncate()
         .sense(egui::Sense::click());
     if ui
-        .add_sized([185.0, 22.0], label)
+        .allocate_ui(egui::vec2(185.0, 22.0), |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.add(label)
+        })
+        .inner
         .on_hover_text(row.path.display().to_string())
         .clicked()
     {
@@ -313,7 +317,7 @@ mod tests {
             ),
             (
                 runtime("beside.dll"),
-                "it needs are missing: beside.dll. If you copied",
+                "Missing files: beside.dll. If you copied",
             ),
             (setup("(513): No licence."), "It says: No licence. See if"),
             (setup("(513)"), "(error 513)"),
