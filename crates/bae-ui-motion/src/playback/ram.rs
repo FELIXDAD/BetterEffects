@@ -353,3 +353,6 @@ mod tests {
         assert!(disk.data.iter().all(|v| *v == 20));
     }
 }
+
+#[cfg(test)]
+mod green_bar;
