@@ -1,0 +1,94 @@
+---
+name: 0.2.15 candidate 1 Mac package only
+'on':
+  push:
+    branches:
+    - tmp/train-rc015-1-mac2
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  BAE_BUILD_SHA: 476c34c25f81a618b5366fd034d227c3fc5a1646
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+jobs:
+  mac_package:
+    name: "${{ matrix.part }}"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 170
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - part: mac-package
+          os: macos-15
+          target: aarch64-apple-darwin
+          ref: 476c34c25f81a618b5366fd034d227c3fc5a1646
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 476c34c25f81a618b5366fd034d227c3fc5a1646
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        path: train-kit
+        sparse-checkout: tools/train
+        persist-credentials: false
+    - run: mv train-kit/tools/train "$RUNNER_TEMP/kit" && rm -rf train-kit && (rustup
+        toolchain install || rustup show)
+    - run: test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+    - name: go
+      env:
+        BAE_GPU_VALIDATION: "${{ matrix.os == 'windows-latest' && '0' || '' }}"
+      run: |
+        set -eo pipefail
+        test "$(uname -m)" = arm64
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/bae --remap-path-prefix=$HOME=/home"
+        bash "$RUNNER_TEMP/kit/mac-pack.sh" mac-package
+        dmg=target/dist/BAE-0.2.15-aarch64-macos.dmg
+        hdiutil verify -quiet "$dmg"
+        git rev-parse HEAD > commit.txt
+        shasum -a 256 "$dmg" target/debug/xtask size-report.json commit.txt > candidate.sha256
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: result-${{ matrix.part }}
+        path: |-
+          ${{ runner.temp }}/o/*.log
+          ${{ runner.temp }}/o/result.txt
+          size-report.json
+        if-no-files-found: error
+        retention-days: 1
+    - uses: actions/upload-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: |-
+          target/dist/*.dmg
+          size-report.json
+          commit.txt
+          candidate.sha256
+        if-no-files-found: error
+        retention-days: 1
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-symbols-${{ matrix.target }}
+        path: target/symbols
+        if-no-files-found: error
+        retention-days: 90
+    - uses: actions/upload-artifact@v4
+      with:
+        name: xtask-aarch64-apple-darwin
+        path: target/debug/xtask
+        if-no-files-found: error
+        retention-days: 1
+    - name: Confirm the file list on a fresh mount
+      run: target/debug/xtask list --check target/dist/BAE-0.2.15-aarch64-macos.dmg
