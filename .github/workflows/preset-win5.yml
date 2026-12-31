@@ -1,0 +1,60 @@
+name: Windows user preset folders and drags
+on:
+  push:
+    branches: [tmp/feedback-user-presets-5]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  PYTHONUTF8: '1'
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 210
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 48
+      - name: A desktop and empty data folders
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet comtypes pillow
+          New-Item -Type Directory -Force work/home, work/bae, results/sizes
+          "HOME=$pwd\work\home" >> $env:GITHUB_ENV
+          "BAE_HOME=$pwd\work\bae" >> $env:GITHUB_ENV
+          "CARGO_HOME=$env:USERPROFILE\.cargo" >> $env:GITHUB_ENV
+          "RUSTUP_HOME=$env:USERPROFILE\.rustup" >> $env:GITHUB_ENV
+          python -m py_compile tools/windows/user_presets.py tools/windows/preset_result.py
+      - name: Build both final fixes once, check desktop and drives
+        shell: bash
+        run: |
+          set -eo pipefail
+          errors=0
+          rustup show
+          export CARGO_BUILD_JOBS=4
+          cargo --config 'profile.dev.package."*".opt-level=0' build --locked -p bae 2>&1 | tee results/build.log | tail -22
+          for pair in "folders-scan scan" "Transform Transform" "Keys Keys"; do
+            read -r label test <<< "$pair"
+            python -u tools/windows/user_presets.py target/debug/bae.exe "results/$label" "$test" 2>&1 | tee "results/$label.log" || errors=1
+          done
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-shell --lib preset_shortcuts_accept_mapped_drives 2>&1 | tee results/drive.log | tail -18 || errors=1
+          grep -q 'preset_shortcuts_accept_mapped_drives.*ok' results/drive.log || errors=1
+          exit "$errors"
+      - name: Record actual values and differences
+        if: always()
+        run: python tools/windows/preset_result.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preset-window
+          path: |
+            results/sizes/
+            results/report.md
+            results/*.log
+            results/*/report.json
+            results/*/*.png
+            results/*/*.ffx
+          retention-days: 5
