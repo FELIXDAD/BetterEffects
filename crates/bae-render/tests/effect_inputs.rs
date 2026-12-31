@@ -1209,6 +1209,86 @@ impl CompFrames for Coming {
     }
 }
 
+/// A downstream effect requests the first one a frame early. Only that
+/// request may continue the pipeline. Reads at another time do not.
+#[test]
+fn the_first_effect_in_a_stack_can_start_the_following_frame() {
+    use bae_render::graph::{NoSources, NodeKind, build_with};
+
+    struct Stack(Coming);
+    impl CompFrames for Stack {
+        fn comp_at(&mut self, _: &PrimPath, time: Time) -> Result<Option<RenderComp>, RenderError> {
+            let mut comp = self.0.at(time);
+            let chain = &mut comp.layers[0].effects;
+            let mut first = chain[0].clone();
+            first.path = p("/comps/main/layers/b/effects/first");
+            chain.insert(0, first);
+            Ok(Some(comp))
+        }
+        fn next_times(&self) -> &[Time] {
+            &self.0.next
+        }
+    }
+
+    let mut effects = bae_render::EffectLibrary::new();
+    effects.register(Arc::new(Starts(
+        def("test.starts"),
+        Arc::default(),
+        Default::default(),
+    )));
+    effects.register(Arc::new(Reads(def("test.reads"))));
+    let second = Time::from_seconds;
+    let build = |at: f64| {
+        let mut stack = Stack(Coming {
+            changes: true,
+            matte: false,
+            read: true,
+            count: false,
+            next: vec![second(at + 1.), second(at + 2.)],
+        });
+        let comp = stack
+            .comp_at(&p("/comps/main"), second(at))
+            .unwrap()
+            .unwrap();
+        let graph = build_with(
+            &comp,
+            &RenderRequest::full(),
+            &mut NoSources,
+            &effects,
+            Some(&mut stack),
+        )
+        .unwrap();
+        graph
+            .nodes
+            .iter()
+            .filter_map(|node| {
+                let NodeKind::Effect(fx) = &node.kind else {
+                    return None;
+                };
+                (fx.instance.path.name() == "first").then(|| {
+                    let starts: Vec<_> = fx.layers.iter().map(|(dep, _)| dep.time).collect();
+                    (fx.frame.comp_time, starts, node.key)
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = build(1.);
+    assert!(
+        first
+            .iter()
+            .any(|(t, times, _)| *t == second(0.5) && times.is_empty())
+    );
+    let (_, _, ahead) = first
+        .iter()
+        .find(|(t, times, _)| *t == second(2.) && times.contains(&second(3.)))
+        .expect("upstream frame can start the next one");
+    assert!(
+        build(2.)
+            .iter()
+            .any(|(t, _, key)| *t == second(2.) && key == ahead)
+    );
+}
+
 /// What an effect starts for the frames that come next is not part of this
 /// frame's picture: on a layer that stands still the effect renders once, and
 /// starts nothing for the frames that show the same. Of a layer that moves they ask what
