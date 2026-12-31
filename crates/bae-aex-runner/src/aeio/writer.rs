@@ -105,6 +105,7 @@ impl Formats {
             alpha: setup.alpha,
             sound: setup.sound,
         };
+        movie.spec.set_picture(setup.picture)?;
         movie.spec.set_alpha(movie.alpha);
         if let Some(s) = movie.sound {
             if !module.format.movie.is_some_and(|m| m.audio) || s.len_for(1).is_none() {

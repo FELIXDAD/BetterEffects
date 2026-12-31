@@ -2180,6 +2180,7 @@ fn encode_settings(
         encode.writer = Some(Box::new(bae_media::export::WriterSettings {
             id: key.writer().id().into(),
             options: settings.writer_options.clone(),
+            ..Default::default()
         }));
     }
     encode.hardware_prores = settings.hardware_prores;
@@ -2286,6 +2287,25 @@ struct SinkReport {
     no_constant_bit_rate: bool,
 }
 
+/// Share the same composition metadata between Format Options and the writer.
+#[cfg(feature = "media")]
+pub fn writer_picture(stage: &Stage, path: &PrimPath, settings: &mut bae_media::EncodeSettings) {
+    let (Some(writer), Some(comp)) = (&mut settings.writer, stage.prim(path)) else {
+        return;
+    };
+    writer.poster = comp
+        .value("poster_time")
+        .and_then(|v| v.as_time())
+        .unwrap_or_default();
+    writer.drop_frame = comp
+        .value("drop_frame")
+        .and_then(|v| v.as_bool())
+        .unwrap_or_default();
+    if let Some(aspect) = comp.value("pixel_aspect").and_then(|v| v.as_f64()) {
+        settings.pixel_aspect = bae_media::PixelAspect::from_f32(aspect as f32);
+    }
+}
+
 /// The timecode the composition shows at the first frame of `job`, which a
 /// QuickTime movie starts with (AE).
 #[cfg(feature = "media")]
@@ -2375,6 +2395,9 @@ impl Sink {
                 ExportFormat::Gif | ExportFormat::Installed(_)
             ) {
                 encode.frames = Some(job.times.len() as u64);
+            }
+            if encode.writer.is_some() {
+                writer_picture(job.stage, job.comp, &mut encode);
             }
             if settings.format.is_image() {
                 if let Some(color) = settings.image_color(job.stage) {
@@ -3874,6 +3897,7 @@ mod writer_tests {
         settings.writer = Some(Box::new(bae_media::export::WriterSettings {
             id: "absent".into(),
             options: vec![],
+            ..Default::default()
         }));
         let segments = Segments {
             cancel: None,

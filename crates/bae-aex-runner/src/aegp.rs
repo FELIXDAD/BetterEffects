@@ -1070,6 +1070,16 @@ mod masks;
 mod math;
 mod menus;
 pub(crate) mod output;
+
+fn progressive() -> ae::FIEL_Label {
+    ae::FIEL_Label {
+        signature: 0,
+        version: ae::FIEL_Label_VERSION as _,
+        type_: ae::FIEL_Type_FRAME_RENDERED as _,
+        order: ae::FIEL_Order_UPPER_FIRST as _,
+        reserved: 0,
+    }
+}
 mod panels;
 mod pictures;
 mod places;
