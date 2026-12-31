@@ -690,7 +690,7 @@ impl TimelinePanel {
                     .as_ref()
                     .is_some_and(|(path, rev, _)| path == &info.path && *rev == revision)
             {
-                marks.visit(|span| draw(span, egui::Color32::from_rgb(0x20, 0x80, 0xff)));
+                marks.visit(|span| draw(span, egui::Color32::from_rgb(0x10, 0x20, 0xc1)));
             }
             for &span in s.cached_frames(&info.path, revision) {
                 draw(span, egui::Color32::from_rgb(0x10, 0xc0, 0x20));
