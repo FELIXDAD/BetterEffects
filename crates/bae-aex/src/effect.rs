@@ -2008,10 +2008,10 @@ impl Own {
     }
 }
 
-/// Consecutive plug-in errors for the same evaluated settings, per instance.
+/// Consecutive plug-in errors per instance, even with animated settings.
 /// A timeout, cancellation or crash is never a repeatable settings error.
 #[derive(Default)]
-struct Repeated(HashMap<PrimPath, (u64, bae_render::RenderEffect, String, u8)>);
+struct Repeated(HashMap<PrimPath, (u64, String, u8)>);
 impl Repeated {
     fn note(&mut self, params: &EffectParams<'_>, failure: Option<&RunnerError>) -> bool {
         let path = &params.effect.path;
@@ -2021,9 +2021,8 @@ impl Repeated {
             }
             return false;
         };
-        if let Some((project, settings, previous, n)) = self.0.get_mut(path)
+        if let Some((project, previous, n)) = self.0.get_mut(path)
             && *project == params.document
-            && settings == params.effect
             && previous == why
         {
             *n = n.saturating_add(1);
@@ -2032,10 +2031,8 @@ impl Repeated {
         if self.0.len() >= 64 {
             self.0.clear();
         }
-        self.0.insert(
-            path.clone(),
-            (params.document, params.effect.clone(), why.clone(), 1),
-        );
+        self.0
+            .insert(path.clone(), (params.document, why.clone(), 1));
         false
     }
 }
@@ -6172,12 +6169,14 @@ mod tests {
         let note = |r: &mut Repeated, fx: &bae_render::RenderEffect| {
             r.note(&EffectParams::new(fx), Some(&error))
         };
-        assert!(!note(&mut repeated, fx));
-        assert!(!note(&mut repeated, fx));
-        assert!(note(&mut repeated, fx));
-        fx.params.push((1, Value::Bool(true)));
-        assert!(!note(&mut repeated, fx));
-        assert!(!note(&mut repeated, fx));
+        for i in 1..=3 {
+            fx.params = vec![(1, Value::Vec2([i as f64, 0.0]))];
+            assert_eq!(note(&mut repeated, fx), i == 3);
+        }
+        assert!(!repeated.note(
+            &EffectParams::new(fx),
+            Some(&RunnerError::Failed("another error".into()))
+        ));
         assert!(!repeated.note(
             &EffectParams::new(fx),
             Some(&RunnerError::Crashed("timeout".into()))
