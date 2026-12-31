@@ -1,0 +1,31 @@
+name: Check Chinese preferences
+on:
+  push:
+    branches: ['tmp/icons-names-page-green']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - run: cargo test --locked -p bae-ui -p bae-ui-motion -p bae-prefs --lib -- plugin_translation_page_follows_the_ui_language previous_next_wrap_and_page_list settings_apply_live_without_mutating_other_vendors_or_columns vendor_columns_are_independent_and_names_are_opt_in effect_translation_switch_and_tooltip plugin_effects_join_the_effect_menu_under_their_category scripts_panels_are_last_in_the_window_menu --test-threads=1
+      - run: cargo fmt -p bae -p bae-shell -p bae-ui -p bae-ui-motion -p bae-prefs --check
+        if: '!cancelled()'
+      - run: cargo clippy --locked -p bae-ui -p bae-ui-motion -p bae-prefs --all-targets --no-deps -- -D warnings
+        if: '!cancelled()'
