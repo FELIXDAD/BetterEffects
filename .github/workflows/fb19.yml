@@ -1,0 +1,126 @@
+name: Angle, context menu and floating viewer
+on:
+  push:
+    branches: ['tmp/fb19-016']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 115
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: expr-lines
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Formatting and lint
+        run: |
+          cargo fmt -p bae-ui -p bae-ui-motion --check
+          cargo clippy --release --locked -p bae-ui -p bae-ui-motion --all-targets --no-deps -- -D warnings
+      - name: Pointer, popup and preview cases
+        if: always()
+        shell: bash
+        run: |
+          cargo test --release --locked -p bae-ui-motion -p bae-ui --lib --no-fail-fast -- timeline::tests::numbers:: native_menu::tests:: dragging_the_angle_dial a_rotation_drag_in_another_window a_dragged_number color_picker_keeps_live_scrub dragging_moves_by_the_slider_step --nocapture --test-threads=1 2>&1 | tee tests.log
+      - name: Same machine, before and after in both orders
+        if: always()
+        shell: bash
+        run: |
+          for code in after before; do
+            if [[ "$code" == before ]]; then git restore --source=9864a2151c2 -- crates/bae-ui/src crates/bae-ui-motion/src; fi
+            cat >>crates/bae-ui-motion/src/timeline/tests/numbers.rs <<'RUST'
+          #[test] fn angle_frame_cost() {
+              let mut h = H::new();
+              h.tessellate = true;
+              h.session().lock().selected_layers = vec![h.layer.clone()];
+              set(&mut h, ROT, float(40.));
+              let mut tl = TimelinePanel::default();
+              let at = row(&mut h, &mut tl, ROT)[1].1.center();
+              h.frame(&mut tl, vec![Event::PointerMoved(at)], Modifiers::NONE);
+              h.frame(&mut tl, vec![button(at,true,Modifiers::NONE)], Modifiers::NONE);
+              let t = std::time::Instant::now();
+              for i in 0..1000 {
+                  let x = 10. + (i % 80) as f32;
+                  h.frame(&mut tl, vec![Event::PointerMoved(at+vec2(x,0.))], Modifiers::NONE);
+              }
+              eprintln!("PERF timeline drag: {:.4} ms/frame", t.elapsed().as_secs_f64());
+          }
+          RUST
+            cargo test --release --locked -p bae-ui-motion --lib --no-run --message-format=json > compile.json
+            cp "$(jq -r 'select(.reason=="compiler-artifact" and .target.name=="bae_ui_motion" and .executable!=null)|.executable' compile.json)" "$code"
+          done
+          for rev in before after after before; do
+            "./$rev" angle_frame_cost --nocapture 2>&1 | tee -a "$rev.log"
+            "./$rev" graph_editor_frame_cost --ignored --nocapture 2>&1 | tee -a "$rev.log"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fb19-linux
+          path: '*.log'
+          retention-days: 7
+  window:
+    needs: focused
+    runs-on: windows-latest
+    timeout-minutes: 215
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: expr-lines-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Original window
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          git restore --source=476c34c25f8 -- crates/bae-ui/src crates/bae-ui-motion/src
+          cargo xtask size --json before.json
+          python tools/windows/check_fb19.py (Get-Content before.json | ConvertFrom-Json).binary before --before
+      - name: Incremental release sizes
+        if: always()
+        run: |
+          git restore --source=HEAD -- crates/bae-ui-motion/src/common.rs crates/bae-ui-motion/src/effects/controls.rs
+          cargo xtask size --json angles.json
+          git restore --source=HEAD -- crates/bae-ui/src
+          cargo xtask size --json menus.json
+      - name: Three fixes together in the real window
+        if: always()
+        run: |
+          git restore --source=HEAD -- crates/bae-ui/src crates/bae-ui-motion/src
+          cargo xtask size --json after.json
+          python tools/windows/check_fb19.py (Get-Content after.json | ConvertFrom-Json).binary after
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fb19-window
+          path: |
+            before/*/*.png
+            after/*/*.png
+            before.json
+            angles.json
+            menus.json
+            after.json
+          retention-days: 7
