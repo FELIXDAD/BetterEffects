@@ -1,0 +1,45 @@
+name: Panel switch 3709 per-epoch history
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: panel-3653, cache-on-failure: true }
+      - run: 'sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers >/dev/null'
+      - run: |
+          set -eo pipefail
+          mkdir results
+          export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=0
+          export BAE_HOME="$RUNNER_TEMP/3653" XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          cargo fmt -p bae-anim -- --check
+          cp crates/bae-anim/src/eval.rs "$RUNNER_TEMP/after.rs"
+          git show HEAD~1:crates/bae-anim/src/eval.rs > "$RUNNER_TEMP/before.rs"
+          python3 - <<'PYTHON'
+          import os
+          from pathlib import Path
+          path=Path('crates/bae-anim/src/eval.rs')
+          old=(Path(os.environ['RUNNER_TEMP'])/'before.rs').read_text()
+          new=path.read_text()
+          key="mod sharing {"
+          path.write_text(old[:old.index(key)]+new[new.index(key):])
+          PYTHON
+          if cargo test --release --locked -p bae-anim --lib sharing::settled_keeps_the_three_active_evaluators > results/red.txt 2>&1;then echo "unexpected old pass";exit 1;fi
+          grep -F 'assertion `left == right` failed' results/red.txt || { tail -30 results/red.txt;exit 1; }
+          cp "$RUNNER_TEMP/after.rs" crates/bae-anim/src/eval.rs
+          cargo test --release --locked -p bae-anim --lib sharing:: > results/green.txt 2>&1 || { tail -30 results/green.txt;exit 1; }
+          cargo test --release --locked -p bae-anim --test shared_eval >>results/green.txt 2>&1 || { tail -30 results/green.txt;exit 1; }
+          for case in comp_by_name_and_source settled_calls_replay overrides_show_uncommitted cross_layer_reads;do
+            cargo test --release --locked -p bae-anim --test expressions "$case" >>results/green.txt 2>&1 || { tail -30 results/green.txt;exit 1; }
+          done
+          cargo clippy --locked -p bae-anim --all-targets -- -D warnings >results/lint.txt 2>&1 || { tail -45 results/lint.txt;exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: panel-fix3, path: results/*.txt, retention-days: 3}
