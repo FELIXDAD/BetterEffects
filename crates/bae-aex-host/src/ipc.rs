@@ -1706,6 +1706,27 @@ pub enum Request {
         /// Present only on the first use of a mapping.
         shm: Option<ShmSpec>,
     },
+    /// One RGB file in a dedicated writer process.
+    BeginMovie {
+        /// Full description, to reject a different registration at the same slot.
+        format: Box<FileFormat>,
+        /// Staging path prepared by the movie file guard.
+        path: PathBuf,
+        /// Dimensions before row padding.
+        size: [u32; 2],
+        /// Frames per second in signed 16.16 fixed point.
+        fps: i32,
+        /// A copy of the saved options. No live handles cross this boundary.
+        #[serde(with = "bae_model::base64_bytes")]
+        options: Vec<u8>,
+    },
+    /// A single frame at the next index.
+    WriteMovieFrame {
+        /// The first frame supplies the mapping, subsequent frames reuse it.
+        shm: Option<ShmSpec>,
+    },
+    /// End and flush the active movie before acknowledging success.
+    FinishMovie,
     /// Dispose of one of this process's inputs.
     CloseFile(usize),
     /// Every effect of a plug-in file (a scan: each is set up, then let go).
@@ -2786,7 +2807,8 @@ impl Runner {
         if let (
             Request::Render { shm: Some(_), .. }
             | Request::DialogPixels { shm: Some(_), .. }
-            | Request::ReadFileFrame { shm: Some(_), .. },
+            | Request::ReadFileFrame { shm: Some(_), .. }
+            | Request::WriteMovieFrame { shm: Some(_) },
             Some(shm),
         ) = (request, &self.shm)
             && let Err(e) = shm.send_fd(self.stdin.as_ref().expect("open until dropped"))
@@ -3035,6 +3057,35 @@ impl Runner {
                 self.mapped = true;
                 Ok(&self.shm.as_ref().unwrap().map[..len])
             }
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Reserve a single shared world for the whole export. Consuming this
+    /// runner keeps any other requests from swapping out the frame memory.
+    pub fn begin_movie(
+        mut self,
+        format: &FileFormat,
+        path: &Path,
+        size: [u32; 2],
+        fps: i32,
+        options: Vec<u8>,
+    ) -> Result<MovieEncoder, RunnerError> {
+        let len = format
+            .movie
+            .and_then(|m| m.argb_bytes(size))
+            .filter(|_| fps > 0)
+            .ok_or_else(|| RunnerError::Failed("invalid AEIO movie dimensions or rate".into()))?;
+        self.frame_memory(len + WORLD_SLACK)?;
+        let ask = Request::BeginMovie {
+            format: Box::new(format.clone()),
+            path: path.into(),
+            size,
+            fps,
+            options,
+        };
+        match self.loads(&ask)? {
+            Reply::Done => Ok(MovieEncoder { runner: self, size }),
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         }
     }
@@ -3379,6 +3430,48 @@ impl Runner {
         self.kept.remove(&instance);
         self.exchange(&Request::Forget { instance }, LOAD_TIMEOUT)
             .map(drop)
+    }
+}
+
+/// One writer, with a fixed mapping owned until its last reply.
+pub struct MovieEncoder {
+    runner: Runner,
+    size: [u32; 2],
+}
+
+impl MovieEncoder {
+    /// Swizzle the borrowed rows directly into the runner's shared frame.
+    /// Wait for AddFrame to return before releasing the mapping for reuse.
+    pub fn append(&mut self, stride: usize, rows: &[u8]) -> Result<(), RunnerError> {
+        let r = &mut self.runner;
+        let shm = r.shm.as_mut().expect("reserved by begin_movie");
+        crate::pixel::rgba8_into_argb(
+            self.size,
+            stride,
+            rows,
+            Depth::Eight.row_bytes(self.size[0]),
+            &mut shm.map,
+        )
+        .map_err(|e| RunnerError::Failed(e.to_string()))?;
+        let ask = Request::WriteMovieFrame {
+            shm: (!r.mapped).then(|| shm.spec()),
+        };
+        r.told_where = true;
+        match r.exchange_frame(&ask)? {
+            Reply::Rendered => {
+                r.mapped = true;
+                Ok(())
+            }
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Missing or failed finalization is an error even for a nonempty file.
+    pub fn finish(mut self) -> Result<(), RunnerError> {
+        match self.runner.exchange_frame(&Request::FinishMovie)? {
+            Reply::Done => Ok(()),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
     }
 }
 
