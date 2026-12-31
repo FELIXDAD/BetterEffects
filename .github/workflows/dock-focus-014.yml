@@ -1,0 +1,60 @@
+name: Docked WebView keyboard and floating close
+on:
+  push:
+    branches: [tmp/feedback-dock-focus-014]
+permissions: { contents: read }
+env:
+  PYTHONUTF8: '1'
+  CARGO_TERM_COLOR: never
+  BAE_BUILD_SHA: 2a63d8bdfd9f865760dc6d39079cafc19f012252
+jobs:
+  keyboard:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          rustup show
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet comtypes pillow
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Expose the stale parent on the previous release with native floats enabled
+        id: old
+        shell: bash
+        env:
+          BAE_NATIVE_FLOATING: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p before
+          curl -fLsS --retry 2 -o old.zip https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.13/BAE-0.2.13-x86_64-windows.zip
+          echo '5ffec5b74a3bf8bf9bcc2a0880772e097fa608bb33d2434aafdad64da89790d4  old.zip' | sha256sum --check -
+          python -m zipfile -e old.zip old
+          python -u tools/windows/docked_panel.py old/bae.exe before --only '^Preferences$' 2>&1 | tee before/out.txt && exit 1
+          grep -E 'focus .*, expected [0-9]+' before/out.txt
+      - name: Build patched release
+        if: '!cancelled()'
+        id: patched
+        run: |
+          cargo build --locked --release -p bae
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          (Get-Item target/release/bae.exe).Length
+      - name: Check both docking positions and floating close
+        if: '!cancelled() && steps.patched.outcome == ''success'''
+        run: |
+          python -u tools/windows/run_all.py target/release/bae.exe out docked_panel close_one_panel
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dock-focus
+          path: |
+            before/*.txt
+            before/*.png
+            out/*/*.txt
+            out/*/*.png
+          retention-days: 4
