@@ -964,7 +964,7 @@ mod tests {
     }
 
     #[test]
-    fn slow_frames_are_kept_even_when_reads_are_slower() {
+    fn above_sixty_percent_of_frame_time_always_store_and_read() {
         let Some(gpu) = bae_gpu::testing::shared_context() else {
             return;
         };
@@ -979,7 +979,8 @@ mod tests {
             (target.view().texture().clone(), Arc::new(target))
         };
         let rect = IRect::new(0, 0, 1, 1);
-        // Simulate a disk slower than both renders.
+        // At 25 fps the threshold is exactly 24 ms. Even a very slow
+        // disk must not exclude the 30 ms frame.
         let (t, hold) = frame([2, 2]);
         assert!(!cache.save(
             1,
@@ -988,7 +989,7 @@ mod tests {
                 _hold: hold
             },
             rect,
-            Duration::from_millis(30),
+            Duration::from_millis(24),
             FRAME
         ));
         let (t, hold) = frame([2, 2]);
@@ -1000,7 +1001,7 @@ mod tests {
                 _hold: hold
             },
             rect,
-            Duration::from_millis(50),
+            Duration::from_millis(30),
             FRAME
         ));
         wait(|| (cache.stored() == 1).then_some(()));
