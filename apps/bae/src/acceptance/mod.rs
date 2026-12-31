@@ -89,6 +89,7 @@ mod render_queue;
 mod render_templates;
 #[cfg(any(target_os = "macos", windows))]
 mod responsiveness;
+mod retention;
 mod says_why;
 mod script_services;
 mod settings;
@@ -526,6 +527,14 @@ impl Gui {
             ids::NOTICE => self.notice(&inv.params),
             // Sharing needs the shell's event loop to wake it; the document's
             // tests share projects through a folder.
+            bae_ui_motion::dialogs::retention::APPLY => {
+                if let Err(message) =
+                    crate::collab::apply_retention(&mut self.doc, self.app.resources())
+                {
+                    self.dialogs.errors.push(message);
+                }
+                crate::collab::publish_retention(&self.doc, self.app.resources(), false);
+            }
             id if crate::collab::is_command(id) => {}
             // As `Shell::run_version`.
             id if crate::collab::is_version_command(id) => {
