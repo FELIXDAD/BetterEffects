@@ -2550,6 +2550,8 @@ fn render_worker(
             job,
             graph,
             disk_key,
+            from_disk,
+            frame,
         }) = coming.wait(&shared)
         else {
             continue;
@@ -2637,10 +2639,9 @@ fn render_worker(
         }
         let (epoch, time) = (job.epoch, job.time);
         let scene = job.scene.clone();
-        // A stored frame that reads back faster than it renders: the disk thread
-        // reads it while this one goes on with the next frame.
+        // While the disk thread reads it, go on with the next frame.
         if let (Some(d), Some(key)) = (&disk, disk_key)
-            && d.worth_reading(key)
+            && from_disk
         {
             let target = {
                 let (spares, gpu) = (spares.clone(), gpu.clone());
@@ -2854,9 +2855,6 @@ fn render_worker(
                 } else {
                     reads
                 };
-                let frame =
-                    Duration::try_from_secs_f64(job.rc.frame_rate.frame_duration().as_seconds())
-                        .unwrap_or_default();
                 let store = disk
                     .clone()
                     .zip(disk_key)
