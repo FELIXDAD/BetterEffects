@@ -347,7 +347,9 @@ impl EffectsPanel {
             }
             let selected =
                 matches!(&self.selection, Some(Selection::Preset(p)) if *p == entry.path);
-            let resp = preset_row(ui, selected, &entry.name);
+            let resp = preset_row(ui, selected, &entry.name).on_hover_ui(|ui| {
+                ui.label(entry.path.display().to_string());
+            });
             self.reveal_if(selected, &resp);
             rows.push((Selection::Preset(entry.path.clone()), None));
             crate::drag_feedback::source(
@@ -695,6 +697,10 @@ impl Panel for EffectsPanel {
             bae_platform::reveal(path);
             ui.close();
         }
+        if ui.button(tr(crate::presets::ADD_FOLDER)).clicked() {
+            cx.invoke(actions::ids::ADD_PRESET_FOLDER);
+            ui.close();
+        }
         if ui.button(tr("Refresh List")).clicked() {
             if let Some(index) = cx.resources.get::<Arc<PresetIndex>>() {
                 index.refresh(true);
@@ -830,6 +836,12 @@ impl Panel for EffectsPanel {
                         self.preset_files(ui, "presets/plugged", plugged, "", &query, &mut apply_preset, &mut list);
                         if users_found && self.preset_folder(ui, "presets/user", tr("User Presets")) {
                             ui.indent("presets/user", |ui| {
+                                if users.is_empty() && cx.resources.get::<Arc<PresetIndex>>().is_some_and(|i| i.is_listed()) {
+                                    ui.weak(tr("No user presets found."));
+                                    if widgets::link(ui,tr(crate::presets::ADD_FOLDER)).clicked() {
+                                        cx.invoke(actions::ids::ADD_PRESET_FOLDER);
+                                    }
+                                }
                                 self.preset_files(ui, "presets/user", users, "", &query, &mut apply_preset, &mut list);
                             });
                         }

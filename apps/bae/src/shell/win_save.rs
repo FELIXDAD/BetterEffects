@@ -259,6 +259,51 @@ fn take_string(s: PWSTR) -> Option<OsString> {
     }
 }
 
+/// Read only the stored target on the background indexer. No execution,
+/// no Resolve (search, network or UI), and no changes to the link.
+pub(crate) fn preset_shortcut(path: &Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    use windows::Win32::System::Com::{IPersistFile, STGM_READ};
+    use windows::Win32::UI::Shell::{IShellLinkW, SLGP_RAWPATH, ShellLink};
+    use windows::core::Interface;
+    let _com = Com::init();
+    let mut name = [0u16; 260];
+    // SAFETY: this thread holds COM until after both interfaces are dropped.
+    // The path is NUL terminated, the output slice sized by the binding.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        link.cast::<IPersistFile>()
+            .ok()?
+            .Load(&HSTRING::from(path), STGM_READ)
+            .ok()?;
+        link.GetPath(&mut name, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
+            .ok()?;
+    }
+    let end = name.iter().position(|&x| x == 0)?;
+    let target = PathBuf::from(OsString::from_wide(&name[..end]));
+    if !preset_drive(&target, |root| {
+        // SAFETY: the root is a NUL-terminated drive letter and backslash.
+        unsafe { GetDriveTypeW(&HSTRING::from(root)) }
+    }) {
+        return None;
+    }
+    // A disconnected mapped library is retried on the next background scan.
+    target.exists().then_some(target)
+}
+
+fn preset_drive(path: &Path, kind: impl FnOnce(&Path) -> u32) -> bool {
+    use std::path::{Component, Prefix};
+    // Reject UNC before asking Windows anything about that host. A drive
+    // explicitly mapped by the user is allowed (removable, fixed or remote).
+    path.is_absolute()
+        && matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+        && path
+            .ancestors()
+            .last()
+            .is_some_and(|root| matches!(kind(root), 2..=4))
+}
+
 /// COM for this thread while a dialog is up (winit has usually initialized it
 /// already; then this only balances its own reference).
 pub(super) struct Com(bool);
@@ -289,6 +334,27 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn preset_shortcuts_accept_mapped_drives_without_probing_unc_hosts() {
+        for link in [
+            r"\\example.invalid\share\A.ffx",
+            r"\\?\UNC\example.invalid\share\A.ffx",
+            r"Z:relative.ffx",
+        ] {
+            assert!(!preset_drive(Path::new(link), |_| panic!(
+                "unexpected probe"
+            )));
+        }
+        let mapped = Path::new(r"Z:\Presets\A.ffx");
+        for kind in [2, 3, 4] {
+            assert!(preset_drive(mapped, |root| {
+                assert_eq!(root, Path::new(r"Z:\"));
+                kind
+            }));
+        }
+        assert!(!preset_drive(mapped, |_| 1));
+    }
 
     fn item(path: &Path) -> IShellItem {
         // SAFETY: COM is initialized by `setup` on this test thread.
