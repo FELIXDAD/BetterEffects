@@ -86,6 +86,18 @@ pub fn public_key(cert: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((unsigned(modulus), unsigned(exponent)))
 }
 
+/// Compare the encoded issuer and subject before offering to pin a
+/// self-issued certificate. Trust, validity and host checks are separate.
+pub fn self_issued(cert: &[u8]) -> Option<bool> {
+    let (_, cert, _) = der(cert)?;
+    let (_, tbs, _) = der(cert)?;
+    let (tag, _, rest) = der(tbs)?;
+    let serial = if tag == 0xa0 { rest } else { tbs };
+    let (_, issuer, rest) = der(der(der(serial)?.2)?.2)?;
+    let (_, subject, _) = der(der(rest)?.2)?;
+    Some(issuer == subject)
+}
+
 /// When DER certificate `cert` is valid: its notBefore and notAfter, in
 /// seconds since 1970 (UTC).
 pub fn validity(cert: &[u8]) -> Option<(i64, i64)> {

@@ -41,6 +41,8 @@ mod recent;
 #[cfg(test)]
 mod save_roundtrip;
 mod script_commands;
+#[cfg(any(windows, target_os = "macos"))]
+pub mod secure_hub;
 mod session;
 #[cfg(test)]
 mod sharing_followups;

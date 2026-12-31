@@ -1,13 +1,17 @@
 use crate::wire::Wire;
-use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, StreamOwned};
+use rustls::ServerConfig;
+#[cfg(test)]
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use std::io::{self, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
+#[cfg(test)]
+use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Fill both send queues before either side reads. Throttle each reader
 /// separately, so a writer always has encrypted bytes pending.
-fn duplex(mut link: impl Read + Write, outgoing: u8, incoming: u8) {
+pub fn duplex(mut link: impl Read + Write, outgoing: u8, incoming: u8) {
     const TOTAL: usize = 20 << 20;
     let limit = Instant::now() + Duration::from_secs(40);
     let mut sent = 0;
@@ -99,4 +103,40 @@ fn the_header_deadline_is_not_renewed_by_each_byte() {
         wire.read(&mut [0]).unwrap_err().kind(),
         io::ErrorKind::TimedOut
     );
+}
+
+/// Real, generated TLS peer for the desktop backend. Discard credential-free
+/// probes until a verified client starts its bidirectional transfer.
+#[cfg(feature = "test-tls")]
+pub fn desktop_peer() -> (std::net::SocketAddr, String, std::thread::JoinHandle<()>) {
+    use sha2::{Digest, Sha256};
+    let pair = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let cert = pair.cert.der().clone();
+    let fingerprint = format!("{:X}", Sha256::digest(cert.as_ref()));
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(pair.signing_key.serialize_der());
+    let tls = Arc::new(
+        ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key.into())
+            .unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = std::thread::spawn(move || {
+        for socket in listener.incoming().take(5) {
+            let mut wire = Wire::new(socket.unwrap(), Some(tls.clone())).unwrap();
+            wire.deadline = Some(Instant::now() + Duration::from_secs(8));
+            if wire.read_exact(&mut [0]).is_err() {
+                continue;
+            }
+            wire.deadline = None;
+            wire.write_all(&[1]).unwrap();
+            wire.flush().unwrap();
+            wire.socket.set_nonblocking(true).unwrap();
+            duplex(wire, 47, 56);
+            return;
+        }
+        panic!("no verified peer");
+    });
+    (addr, fingerprint, task)
 }

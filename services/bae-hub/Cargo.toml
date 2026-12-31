@@ -15,6 +15,9 @@ workspace = true
 name = "bae-hub"
 path = "src/main.rs"
 
+[features]
+test-tls = []
+
 [dependencies]
 # `hub`: HubTransport, the WebSocket transport the clients use as well.
 bae-sync = { workspace = true, features = ["hub"] }
