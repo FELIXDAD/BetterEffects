@@ -3,7 +3,7 @@
 use super::*;
 
 #[test]
-fn switch_titles_and_layer_cells_both_explain_the_icons_on_hover() {
+fn switch_tips_wait_for_the_pointer_on_the_header_only() {
     use crate::timeline::{COLS_H, Column, SW};
     let mut h = H::new();
     h.painted_text = Some(Vec::new());
@@ -12,25 +12,45 @@ fn switch_titles_and_layer_cells_both_explain_the_icons_on_hover() {
     let row = tl.last_bars[0].1.center().y;
     for (column, index, label) in [
         (Column::Av, 0, "Video"),
+        (Column::Av, 1, "Audio"),
+        (Column::Av, 2, "Solo"),
+        (Column::Av, 3, "Lock"),
+        (Column::Switches, 0, "Shy"),
+        (Column::Switches, 1, "Collapse Transformations"),
+        (Column::Switches, 2, "Quality and Sampling"),
+        (Column::Switches, 3, "Effect"),
+        (Column::Switches, 4, "Frame Blending"),
         (Column::Switches, 5, "Motion Blur"),
+        (Column::Switches, 6, "Adjustment Layer"),
         (Column::Switches, 7, "3D Layer"),
     ] {
         let x = origin.x + cols.x(column) + SW * (index as f32 + 0.5);
-        for y in [origin.y - COLS_H / 2.0, row] {
-            let at = pos2(x, y);
-            h.frame(&mut tl, vec![Event::PointerMoved(at)], Modifiers::NONE);
-            for _ in 0..60 {
-                h.frame(&mut tl, Vec::new(), Modifiers::NONE);
-            }
-            assert!(
-                h.painted_text
-                    .as_ref()
-                    .unwrap()
-                    .iter()
-                    .any(|(s, _)| s.starts_with(label)),
-                "missing {label} at {at:?}"
-            );
+        let seen = |h: &H| {
+            h.painted_text
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|(s, _)| s.contains(label))
+        };
+        let at = pos2(x, origin.y - COLS_H / 2.0);
+        h.frame(&mut tl, vec![Event::PointerMoved(at)], Modifiers::NONE);
+        for _ in 0..36 {
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
         }
+        assert!(!seen(&h), "too soon: {label}");
+        for _ in 0..24 {
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        }
+        assert!(seen(&h), "missing {label} at {at:?}");
+        h.frame(
+            &mut tl,
+            vec![Event::PointerMoved(pos2(x, row))],
+            Modifiers::NONE,
+        );
+        for _ in 0..60 {
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        }
+        assert!(!seen(&h), "header tip over the layer: {label}");
     }
 }
 
