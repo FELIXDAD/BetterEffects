@@ -346,6 +346,7 @@ struct IndexState {
     took: Duration,
     busy: bool,
     refresh_again: bool,
+    reveal: Option<PathBuf>,
 }
 
 /// Finds the folders After Effects has presets in, the newest first.
@@ -401,6 +402,19 @@ impl PresetIndex {
     pub(crate) fn listed(&self) -> (PresetList, usize) {
         let state = self.state.lock().unwrap();
         (state.entries.clone(), state.users)
+    }
+
+    /// The requested row may not exist until the background listing completes.
+    pub(crate) fn saved_entry(&self) -> Option<IndexedPreset> {
+        let mut state = self.state.lock().unwrap();
+        let wanted = state.reveal.as_deref()?;
+        let entry = state
+            .entries
+            .iter()
+            .find(|e| e.path.as_ref() == wanted)?
+            .clone();
+        state.reveal = None;
+        Some(entry)
     }
 
     /// The user's own folders in After Effects' documents, the newest first.

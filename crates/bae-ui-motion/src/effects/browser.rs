@@ -722,6 +722,24 @@ impl Panel for EffectsPanel {
         self.navigate();
         // Browse Presets…: the presets folder open, on top, unfiltered.
         let browse = std::mem::take(&mut common::session(cx.resources).lock().browse_presets);
+        if let Some(entry) = cx
+            .resources
+            .get::<Arc<PresetIndex>>()
+            .and_then(|i| i.saved_entry())
+        {
+            self.search.clear();
+            self.options.show_presets = true;
+            self.open.insert(PRESETS.to_owned());
+            let mut key = "presets/user".to_owned();
+            self.open.insert(key.clone());
+            for folder in entry.folder.split('/').filter(|s| !s.is_empty()) {
+                key.push('/');
+                key.push_str(folder);
+                self.open.insert(key.clone());
+            }
+            self.selection = Some(Selection::Preset(entry.path));
+            self.reveal = true;
+        }
         if browse {
             self.search.clear();
             self.options.show_presets = true;
@@ -945,14 +963,22 @@ impl Panel for EffectsPanel {
         // preset (AE: not on the search field).
         if ui.rect_contains_pointer(list_area)
             && let Some(parts) = crate::presets::save::dragged(ui.ctx())
+            && crate::presets::save::can_drop(cx.stage, &common::session(cx.resources), &parts)
         {
             crate::drag_feedback::accept(ui.ctx());
+            ui.painter().rect_stroke(
+                list_area.shrink(1.0),
+                0.0,
+                egui::Stroke::new(2.0, color::ACCENT),
+                egui::StrokeKind::Inside,
+            );
             if crate::drag_feedback::released(ui.ctx()) {
                 egui::DragAndDrop::clear_payload(ui.ctx());
                 let session = common::session(cx.resources);
-                let what = crate::presets::save::dropped(cx.stage, &session, &parts);
-                session.lock().preset_to_save = what;
-                cx.invoke(actions::ids::SAVE_PRESET);
+                if let Some(what) = crate::presets::save::dropped(cx.stage, &session, &parts) {
+                    session.lock().preset_to_save = Some(what);
+                    cx.invoke(actions::ids::SAVE_PRESET);
+                }
             }
         }
         // Double-click: onto the active composition's selected layers (one
