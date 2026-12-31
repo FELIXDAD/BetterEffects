@@ -1,0 +1,49 @@
+name: Verify WGSL draw bands
+on: { push: { branches: ['tmp/effects-3594-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  BAE_GPU_BACKEND: vulkan
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 4, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libvulkan1
+      - name: Check continuous 4K rendering against separate frames
+        run: |
+          set -eo pipefail
+          mkdir output
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          files="crates/bae-gpu/src/draws.rs crates/bae-plugin/src/declarative.rs"
+          git restore --source HEAD~2 --worktree -- $files
+          if cargo test --locked -p bae-plugin --features bae-gpu/vulkan --lib drawn_bands_ -- --include-ignored --test-threads=1 --nocapture > output/rejected.log 2>&1; then exit 1; fi
+          tail -20 output/rejected.log
+          grep -q 'bands lost pixels' output/rejected.log
+          grep -q '3 failed' output/rejected.log
+          git restore --source HEAD --worktree -- $files
+          cargo test --locked -p bae-plugin --features bae-gpu/vulkan --lib drawn_bands_ -- --include-ignored --test-threads=1 --nocapture 2>&1 | tee output/frames.log
+      - name: Check that the renderer keeps the layer and reports failures
+        run: |
+          set -eo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          cargo test --locked -p bae-render --features bae-gpu/vulkan --test stopped_submissions an_export_draws_again_what_the_system_stopped -- --nocapture 2>&1 | tee output/retry.log
+          cargo test --locked -p bae-render --features bae-gpu/vulkan --test effect_failures -- an_effect_without_a_pipeline_leaves_the_layer a_failed_effect_warning_names_the_frames --nocapture --test-threads=1 2>&1 | tee output/report.log
+          cargo test --locked -p bae-plugin --features bae-gpu/vulkan --lib what_takes_long_is_drawn_in_parts_and_looks_the_same -- --nocapture 2>&1 | tee output/compute.log
+      - run: |
+          cargo fmt -p bae-plugin -p bae-gpu -- --check
+          cargo clippy --locked -p bae-plugin -p bae-gpu --features bae-gpu/vulkan --all-targets --no-deps -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bands
+          path: output/
+          retention-days: 1
