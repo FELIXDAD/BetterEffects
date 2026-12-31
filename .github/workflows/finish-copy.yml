@@ -1,0 +1,65 @@
+name: 391 seek retention, two laps and playback cadence
+on:
+  push:
+    branches: ['tmp/feedback-finish-copy*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      BAE_GPU_BACKEND: vulkan
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_VALIDATION: '0'
+      XDG_RUNTIME_DIR: /tmp/bae-green-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 15
+      - run: |
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers libxkbcommon-dev libfontconfig1-dev libudev-dev fonts-dejavu-core
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-green-ubuntu
+          cache-on-failure: true
+
+      - name: Playback
+        run: |
+          set -euxo pipefail
+          mkdir results
+          for rev in f15a16fe845 cfbda103171; do
+            git restore --source="$rev" -- crates/bae-ui-motion/src
+            f=crates/bae-ui-motion/src/playback.rs
+            cat .github/copy_worker.rs >> "$f"
+            sed -i '/bae_gpu::warm_up::raise_priority(write.urgent);/a\        std::thread::sleep(Duration::from_millis(LAG_COPY.load(std::sync::atomic::Ordering::Relaxed)));' "$f"
+            cat .github/copy_timing.rs >> crates/bae-ui-motion/src/tests/playback_worker.rs
+            result=0
+            cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- feedback_copy_ scrubbing_past_a_shown_picture --test-threads=1 --nocapture |& tee "results/$rev.txt" || result=$?
+            if [[ "$rev" == f15a16fe845 ]]; then
+              test "$result" = 101
+              grep -q 'RAM copy after seek' "results/$rev.txt"
+            else
+              test "$result" = 0
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: finish-copy
+          path: results
+          retention-days: 2
+      - name: Playback tests and clippy
+        if: always() && !cancelled()
+        run: |
+          set -euxo pipefail
+          git restore -- crates
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- tests::playback_worker:: tests::playback_views:: --test-threads=1
+          cargo clippy --locked -p bae-ui-motion --tests --lib --features bae-gpu/vulkan --no-deps -- -D warnings
