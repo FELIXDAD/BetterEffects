@@ -995,6 +995,7 @@ pub struct SyncView {
     /// This user may only read the project ([`crate::document::Document::read_only`]):
     /// the toolbar says so whatever the link's state.
     pub read_only: bool,
+    pub folder_write_failed: bool,
     /// `None`: working offline.
     pub status: Option<ConnectionStatus>,
     /// The link's last skipped problem (the engine's text).
@@ -1032,6 +1033,7 @@ pub fn sync_view(doc: &crate::document::Document) -> Option<SyncView> {
         place: s.place.clone(),
         read_only: doc.read_only(),
         pending_download: s.pending_download,
+        folder_write_failed: s.folder_write_failed,
         too_large: s.upload_too_large || unwritable(false),
         history_too_large: s.history_too_large || unwritable(true),
         presence_too_large: s
@@ -1059,6 +1061,11 @@ pub fn sync_notes(view: &SyncView) -> Vec<&'static str> {
         .as_ref()
         .is_some_and(|s| matches!(s.state, ConnectionState::Online { .. }));
     let mut notes = Vec::new();
+    if matches!(view.place, crate::document::SharedPlace::Folder(_))
+        && (view.read_only || view.folder_write_failed)
+    {
+        notes.push(tr(FOLDER_WRITE_FAILED));
+    }
     if view.too_large {
         notes.push(tr(TOO_LARGE));
     }
@@ -1078,6 +1085,8 @@ pub fn sync_notes(view: &SyncView) -> Vec<&'static str> {
 /// cannot take what the link has to say (#1056).
 pub const LIMIT_TOO_SMALL: &str = "The hub's message limit for this connection is too small for this project. Ask its administrator to raise it.";
 
+const FOLDER_WRITE_FAILED: &str =
+    "Your edits weren't written to the shared folder. Others can't see them.";
 /// Some sublayers' edits do not fit (toolbar).
 pub const TOO_LARGE: &str = "Some edits are too large to sync";
 /// The version history does not fit (toolbar).
@@ -1666,6 +1675,10 @@ pub const ZH: &[(&str, &str)] = &[
         "无法使用此共享文件夹。",
     ),
     ("Shared Folder", "共享文件夹"),
+    (
+        FOLDER_WRITE_FAILED,
+        "你的改动没有写进共享文件夹，别人看不到。",
+    ),
     (
         "Edits to some layers are not written to the shared folder: open it with a newer BAE.",
         "部分图层的修改没有写入共享文件夹：请用新版本的 BAE 打开。",

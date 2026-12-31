@@ -169,6 +169,7 @@ fn the_toolbar_notes_follow_the_state() {
         status,
         last_error: None,
         not_written: 0,
+        folder_write_failed: false,
         pending_download: pending,
         too_large,
         history_too_large: history,

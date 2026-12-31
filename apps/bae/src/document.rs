@@ -364,6 +364,8 @@ pub struct Sharing {
     /// while the others go on; a moment's gap between its `Hello` and the
     /// changes it names is not shown, #1056).
     pub pending_download: bool,
+    /// Keep a failed write visible while reconnecting, until the folder confirms our edits.
+    pub folder_write_failed: bool,
     /// Since when the hub has had more than the link got.
     behind_since: Option<Instant>,
     /// Sublayers whose edits do not fit in one message on an online hub
@@ -2439,6 +2441,7 @@ impl Document {
             online_since: None,
             twins_since: None,
             pending_download: false,
+            folder_write_failed: false,
             behind_since: None,
             upload_too_large: false,
             history_too_large: false,
@@ -2967,6 +2970,18 @@ impl Document {
             _ => None,
         };
         let confirmed = online && has_all_of(connection.session().remote_versions(), &docs);
+        if matches!(sharing.place, SharedPlace::Folder(_)) {
+            // A live link can be repairing a replaced log normally. A failed
+            // append leaves the same note but also takes the link down.
+            let failed = !confirmed
+                && (sharing.folder_write_failed
+                    || (!was_clean
+                        && connection.link_notes().not_written.iter().any(|(_, why)| {
+                            !online || !matches!(why, bae_sync::NotWritten::Rewriting)
+                        })));
+            outcome.status_changed |= failed != sharing.folder_write_failed;
+            sharing.folder_write_failed = failed;
+        }
         let hub = online && matches!(sharing.place, SharedPlace::Hub { .. });
         let file = connection.link_notes().file.clone();
         let alone = !sharing.others_here;
