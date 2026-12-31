@@ -1145,7 +1145,18 @@ impl Mailbox {
             0
         };
         let frames = frames.max(reach.at_once);
-        let may = |n: i64, t: Time| n < frames || ram.suspect(&d.scene.key.frame(t)).is_some();
+        // Keep half a second ahead on disk hits, without enlarging the
+        // render queue or evicting earlier frames for a speculative read.
+        let disk = if beyond || reach.room {
+            (0.5 * d.preview_fps / stride as f64).ceil() as i64 + 1
+        } else {
+            0
+        };
+        let may = |n: i64, t: Time| {
+            n < frames
+                || (n < disk && d.scene.disk_marks.contains(t))
+                || ram.suspect(&d.scene.key.frame(t)).is_some()
+        };
         let mut passed = d.passed.filter(|n| beyond || *n >= frames);
         let again = d.passed.filter(|_| passed.is_none() || beyond);
         let mut index = again.unwrap_or(d.fill_index);
@@ -1618,6 +1629,16 @@ impl PlaybackPreview {
             .scene
             .as_ref()
             .map_or(0, |s| state.cache.ram.cached_times(&s.path).len())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ram_has(&self, time: Time) -> bool {
+        let state = self.shared.state.lock().unwrap();
+        state
+            .cache
+            .scene
+            .as_ref()
+            .is_some_and(|s| state.cache.ram.contains(&s.frame(time)))
     }
 
     /// The green bar: how many frames are in RAM, and in how many pieces.
@@ -2670,7 +2691,11 @@ fn render_worker(
                 Box::new(move |frame| {
                     let Some((target, rect, pixels)) = frame else {
                         // Unreadable: render it after all.
-                        shared.state.lock().unwrap().queued.retain(|t| *t != time);
+                        let mut state = shared.state.lock().unwrap();
+                        if state.epoch == epoch && state.is_current(&scene) {
+                            state.queued.retain(|t| *t != time);
+                        }
+                        drop(state);
                         shared.changed.notify_all();
                         return;
                     };

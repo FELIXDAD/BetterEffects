@@ -25,6 +25,15 @@ impl Marks {
         }
     }
 
+    pub fn contains(&self, time: Time) -> bool {
+        self.spans
+            .lock()
+            .unwrap()
+            .range(..=time)
+            .next_back()
+            .is_some_and(|(_, &end)| time < end)
+    }
+
     pub fn frame(self: &Arc<Self>, at: Time) -> Mark {
         Mark {
             marks: Arc::downgrade(self),
@@ -109,7 +118,10 @@ mod tests {
         marks.frame(t(0)).confirm(&mut files[0]);
         pending.confirm(&mut files[1]);
         assert_eq!(shown(), [(t(0), t(3))]);
+        assert!(marks.contains(t(1)));
+        assert!(!marks.contains(t(3)));
         files[1].clear();
+        assert!(!marks.contains(t(1)));
         assert_eq!(shown(), [(t(0), t(1)), (t(2), t(3))]);
         drop(files);
         assert!(shown().is_empty());
