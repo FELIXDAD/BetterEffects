@@ -133,15 +133,15 @@ fn realigned(bytes: &[u8], order: Order) -> Vec<Property> {
     starts.iter().zip(ends).filter_map(property).collect()
 }
 
-/// A text of a PiPL: UTF-8, or else (on Windows) in the system's ANSI code page, as AE
-/// reads it. Plug-ins translated for Chinese Windows have their names in GBK.
+/// A PiPL text: prefer UTF-8 even on a legacy system. Older translations
+/// can be in the system locale's ANSI code page, e.g. GBK.
 fn letters(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(text) => text.to_owned(),
         #[cfg(windows)]
         Err(_) => {
             use bae_platform::code_page;
-            code_page::decode(code_page::ansi(), bytes)
+            code_page::decode(code_page::legacy_ansi(), bytes)
                 .unwrap_or_else(|_| String::from_utf8_lossy(bytes).into_owned())
         }
         #[cfg(not(windows))]

@@ -1,4 +1,4 @@
-//! Windows text encodings used by ExtendScript's File API.
+//! Windows text encodings used by ExtendScript and plug-in metadata.
 
 use std::io;
 use windows_sys::Win32::Globalization::{
@@ -9,6 +9,30 @@ use windows_sys::Win32::Globalization::{
 pub fn ansi() -> u32 {
     // SAFETY: GetACP takes no arguments.
     unsafe { GetACP() }
+}
+
+/// Code page for unmarked text that has already failed UTF-8 validation.
+/// A UTF-8 ACP does not change the bytes in an older localized resource.
+pub fn legacy_ansi() -> u32 {
+    legacy_page(
+        ansi(),
+        windows_sys::Win32::Globalization::LOCALE_SYSTEM_DEFAULT,
+    )
+}
+
+fn legacy_page(acp: u32, locale: u32) -> u32 {
+    use windows_sys::Win32::Globalization::{
+        CP_UTF8, GetLocaleInfoW, LOCALE_IDEFAULTANSICODEPAGE, LOCALE_NOUSEROVERRIDE,
+        LOCALE_RETURN_NUMBER,
+    };
+    if acp != CP_UTF8 {
+        return acp;
+    }
+    let field = LOCALE_IDEFAULTANSICODEPAGE | LOCALE_NOUSEROVERRIDE | LOCALE_RETURN_NUMBER;
+    let mut page = 0u32;
+    // SAFETY: the numeric result is a DWORD, with capacity in UTF-16 code units.
+    let n = unsafe { GetLocaleInfoW(locale, field, (&raw mut page).cast(), 2) };
+    if n == 2 && page != 0 { page } else { acp }
 }
 
 /// The code page of that name (`GBK`, `windows-1252`, `MACINTOSH`, `CP932` …).
@@ -92,4 +116,20 @@ pub fn encode(page: u32, text: &str) -> io::Result<Vec<u8>> {
     let mut bytes = vec![0; convert(&mut [])?];
     convert(&mut bytes)?;
     Ok(bytes)
+}
+
+#[test]
+fn legacy_names_follow_the_system_locale_only_with_a_utf8_acp() {
+    let chinese = legacy_page(65001, 0x0804);
+    let japanese = legacy_page(65001, 0x0411);
+    assert_eq!(
+        decode(chinese, b"\xd6\xd0\xce\xc4\xb7\xd6\xc0\xe0").unwrap(),
+        "中文分类"
+    );
+    assert_eq!(
+        decode(japanese, b"\x93\xfa\x96\x7b\x8c\xea").unwrap(),
+        "日本語"
+    );
+    assert_eq!(legacy_page(1252, 0x0804), 1252);
+    assert_eq!(legacy_page(65001, u32::MAX), 65001);
 }
