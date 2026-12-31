@@ -820,6 +820,59 @@ mod tests {
         }
     }
 
+    #[test]
+    fn puppet_mesh_matches_the_measured_counts() {
+        let bounds = IRect::new(0, 0, 200, 200);
+        let at = DVec2::splat(100.0);
+        let pins = [pin(PinKind::Position, at, at)];
+        // AE 26.2.1, a 200 px opaque square with expansion 3, one position pin.
+        for (engine, cases) in [
+            (
+                2,
+                &[
+                    (0, 9),
+                    (2, 9),
+                    (4, 9),
+                    (6, 11),
+                    (8, 18),
+                    (10, 208),
+                    (11, 362),
+                    (12, 2027),
+                ][..],
+            ),
+            (
+                1,
+                &[(2, 2), (10, 11), (50, 47), (100, 101), (1500, 1405)][..],
+            ),
+        ] {
+            for &(value, expected) in cases {
+                let mode = Value::Int(engine);
+                let triangles = Value::Float(value as f64);
+                let rig = rig(
+                    &pins,
+                    bounds,
+                    |id| match id {
+                        ENGINE => Some(&mode),
+                        8 => Some(&triangles),
+                        _ => None,
+                    },
+                    if engine == 2 { value as f64 } else { 10.0 },
+                    3.0,
+                );
+                let actual = rig.mesh.tris.len();
+                assert!(
+                    actual.abs_diff(expected) * 100 <= expected * 15,
+                    "engine {engine} value {value}: {actual} triangles, expected about {expected}"
+                );
+            }
+        }
+        let old = rig(&pins, bounds, |_| None, 50.0, 3.0);
+        assert_eq!(
+            old.mesh.tris,
+            grid(DVec2::splat(-4.5), DVec2::splat(204.5), 50.0).tris
+        );
+    }
+
     /// Puppet Engine picks the algorithm: a Starch pin holds its point in the
     /// Advanced one, not in the Legacy one.
     #[test]
