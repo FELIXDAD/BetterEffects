@@ -1583,7 +1583,7 @@ pub enum WorkspaceEvent {
 }
 
 /// The workspace switcher at the right of the toolbar ("Default ☰  Review  …").
-/// Names are translated with [`crate::i18n::tr`]. Items that do not fit go
+/// Names are display strings, including user names. Items that do not fit go
 /// into the » menu.
 pub fn workspace_bar(
     ui: &mut Ui,
@@ -1602,7 +1602,7 @@ pub fn workspace_bar(
     let mut x = rect.left() + LEFT;
     let mut hidden = Vec::new();
     for (i, name) in names.iter().enumerate() {
-        let text = crate::i18n::tr(name);
+        let text = *name;
         let galley = ui
             .painter()
             .layout_no_wrap(text.to_owned(), font.clone(), color::TEXT);
@@ -1685,7 +1685,7 @@ pub fn workspace_bar(
     icons::paint(ui.painter(), r, Icon::ChevronDoubleRight, c);
     crate::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
         for &i in &hidden {
-            if ui.button(crate::i18n::tr(names[i])).clicked() {
+            if ui.button(names[i]).clicked() {
                 event = Some(WorkspaceEvent::Switch(i));
             }
         }

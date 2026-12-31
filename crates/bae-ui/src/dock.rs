@@ -557,6 +557,8 @@ pub enum DropZone {
 /// What a frame shows on a tab, supplied by the host every frame.
 #[derive(Clone, Debug, Default)]
 pub struct TabInfo {
+    /// Display text, already localized by the panel for built-in titles.
+    /// Document, script and extension names are never translation keys.
     pub title: String,
     /// What screen readers and menus call the tab when the title alone is
     /// short (AE's Timeline tab shows only the comp name: "Comp 1" is
@@ -691,11 +693,7 @@ impl FrameTab {
     }
 
     fn title(&self) -> &str {
-        if self.document.is_some() {
-            &self.info.title
-        } else {
-            tr(&self.info.title)
-        }
+        &self.info.title
     }
 
     fn close_label(&self) -> &'static str {
@@ -1693,7 +1691,7 @@ impl Dock {
                 .iter()
                 .map(|s| {
                     let [a, b] = s.between.clone().map(|p| {
-                        p.map(|p| tr(host.tab(&p).spoken()).to_owned())
+                        p.map(|p| host.tab(&p).spoken().to_owned())
                             .unwrap_or_default()
                     });
                     crate::a11y::context(&[tr("Resize Panels"), &format!("{a} / {b}")])
@@ -1957,7 +1955,7 @@ impl Dock {
                 .map_or(panel_id, |key| panel_id.with(key));
             let resp = ui
                 .interact(tab_rect, tab_id, Sense::click_and_drag())
-                .labeled_toggle(egui::WidgetType::SelectableLabel, tr(info.spoken()), active);
+                .labeled_toggle(egui::WidgetType::SelectableLabel, info.spoken(), active);
             let hovered = resp.hovered();
 
             if frame.stacked && active && resp.clicked() {
@@ -2027,7 +2025,7 @@ impl Dock {
                 )
                 .labeled(
                     egui::WidgetType::Button,
-                    &crate::a11y::context(&[tr(info.spoken()), tab.close_label()]),
+                    &crate::a11y::context(&[info.spoken(), tab.close_label()]),
                 );
             if (active && pinned_close) || hovered || close_resp.hovered() {
                 let c = if close_resp.hovered() {
@@ -2059,7 +2057,7 @@ impl Dock {
                     .interact(r.intersect(strip), tab_id.with("lock"), Sense::click())
                     .labeled_toggle(
                         egui::WidgetType::Checkbox,
-                        &crate::a11y::context(&[tr(info.spoken()), tr("Lock")]),
+                        &crate::a11y::context(&[info.spoken(), tr("Lock")]),
                         locked,
                     );
                 let icon = if locked { Icon::Lock } else { Icon::Unlock };
@@ -2094,7 +2092,7 @@ impl Dock {
                     )
                     .labeled(
                         egui::WidgetType::Button,
-                        &crate::a11y::context(&[tr(info.spoken()), tr("Panel Menu")]),
+                        &crate::a11y::context(&[info.spoken(), tr("Panel Menu")]),
                     );
                 // AE's ☰ stays #b0b0b0 beside the brighter active title.
                 let mc = if menu_resp.hovered() {
@@ -2132,7 +2130,7 @@ impl Dock {
         if grip.width() >= 1.0
             && let Some(tab) = tabs.get(active_index)
         {
-            let name = crate::a11y::context(&[tr(tab.info.spoken()), tr("Panel Group")]);
+            let name = crate::a11y::context(&[tab.info.spoken(), tr("Panel Group")]);
             let resp = ui
                 .interact(
                     grip,
@@ -2207,7 +2205,7 @@ impl Dock {
             )
             .labeled(
                 egui::WidgetType::Button,
-                &crate::a11y::context(&[tr(tabs[0].info.spoken()), tr("More Panels")]),
+                &crate::a11y::context(&[tabs[0].info.spoken(), tr("More Panels")]),
             );
         let c = if resp.hovered() {
             color::TEXT_STRONG
@@ -2415,7 +2413,7 @@ impl Dock {
                     .interact(handle, id.with("stack-resize"), Sense::drag())
                     .labeled(
                         egui::WidgetType::ResizeHandle,
-                        &crate::a11y::context(&[tr("Resize Panels"), tr(info.spoken())]),
+                        &crate::a11y::context(&[tr("Resize Panels"), info.spoken()]),
                     );
                 if hr.hovered() || hr.dragged() {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
@@ -2462,11 +2460,7 @@ impl Dock {
         let compact = if frame.small_tabs { 4.0 } else { 0.0 };
         let resp = ui
             .interact(header, id, Sense::click_and_drag())
-            .labeled_toggle(
-                egui::WidgetType::CollapsingHeader,
-                tr(info.spoken()),
-                is_open,
-            );
+            .labeled_toggle(egui::WidgetType::CollapsingHeader, info.spoken(), is_open);
         if resp.clicked() {
             if is_open {
                 self.actions.push(Action::Collapse(frame.id, i));
@@ -2493,7 +2487,7 @@ impl Dock {
             color::TAB_INACTIVE
         };
         let baseline_off = if is_open { geom::BASELINE } else { 18.0 } - compact * 0.5;
-        let galley = painter.layout_no_wrap(tr(&info.title).to_owned(), theme::body(), tc);
+        let galley = painter.layout_no_wrap(info.title.clone(), theme::body(), tc);
         let top = y + baseline_off - theme::baseline_offset(&galley);
         let mut title_x = header.left() + 13.0;
         if let Some(label) = info.label {
@@ -2518,7 +2512,7 @@ impl Dock {
             );
             let menu_resp = ui.interact(mr, id.with("menu"), Sense::click()).labeled(
                 egui::WidgetType::Button,
-                &crate::a11y::context(&[tr(info.spoken()), tr("Panel Menu")]),
+                &crate::a11y::context(&[info.spoken(), tr("Panel Menu")]),
             );
             // AE's ☰ stays #b0b0b0 beside the brighter active title.
             let mc = if menu_resp.hovered() {
@@ -2683,11 +2677,8 @@ impl Dock {
         if drag.window.is_none() && ae::GHOST_LABEL {
             // The dragged panel's name follows the pointer.
             let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, self.id.with("dnd")));
-            let galley = painter.layout_no_wrap(
-                tr(&drag.title).to_owned(),
-                theme::body(),
-                color::TAB_ACTIVE,
-            );
+            let galley =
+                painter.layout_no_wrap(drag.title.clone(), theme::body(), color::TAB_ACTIVE);
             let ghost = Rect::from_min_size(pos + vec2(10.0, 8.0), galley.size() + vec2(16.0, 8.0));
             painter.rect_filled(ghost, 3.0, color::BUTTON_ON);
             painter.galley(ghost.min + vec2(8.0, 4.0), galley, color::TAB_ACTIVE);
@@ -2954,7 +2945,7 @@ impl Dock {
             (screen.center() - size / 2.0 + Vec2::splat(24.0 * (n % 8) as f32)).max(screen.min)
         });
         let title = first_tab(&fl.root)
-            .map(|p| tr(host.tab(&p).spoken()).to_owned())
+            .map(|p| host.tab(&p).spoken().to_owned())
             .unwrap_or_default();
         let moving = self
             .drag
@@ -3060,7 +3051,7 @@ impl Dock {
             return;
         };
         let title = first_tab(&fl.root)
-            .map(|p| tr(host.tab(&p).spoken()).to_owned())
+            .map(|p| host.tab(&p).spoken().to_owned())
             .unwrap_or_default();
         // The window holds its title bar where the app draws it (macOS).
         let bar = vec2(0.0, crate::titlebar::height());
@@ -3546,7 +3537,7 @@ fn panel_contents_clipped(
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     child.set_clip_rect(shown.intersect(ui.clip_rect()));
-    let title = tr(host.tab(panel).spoken()).to_owned();
+    let title = host.tab(panel).spoken().to_owned();
     let pane = child.unique_id();
     child.ctx().accesskit_node_builder(pane, |node| {
         node.set_role(egui::accesskit::Role::Pane);
@@ -3616,7 +3607,7 @@ fn panel_contents(ui: &mut Ui, rect: Rect, panel: &PanelId, host: &mut impl Pane
     // The panel is a named region for screen readers; widgets inside it are
     // told apart within it (issue #128). Tests find a widget's panel through
     // its author id.
-    let title = tr(host.tab(panel).spoken()).to_owned();
+    let title = host.tab(panel).spoken().to_owned();
     let pane = child.unique_id();
     child.ctx().accesskit_node_builder(pane, |node| {
         node.set_role(egui::accesskit::Role::Pane);

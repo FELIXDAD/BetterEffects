@@ -446,6 +446,7 @@ fn registry_rows(defs: &bae_app::Registry<EffectDef>) -> Vec<Row> {
                 &def.category,
                 folder,
                 capabilities,
+                def.plugin.is_some(),
             )
         })
         .collect()
@@ -457,12 +458,28 @@ fn is_listed(match_name: &str, category: &str) -> bool {
         && !bae_effects::is_preset_control(match_name)
 }
 
-fn row(match_name: &str, name: &str, category: &str, folder: String, capabilities: u8) -> Row {
+fn row(
+    match_name: &str,
+    name: &str,
+    category: &str,
+    folder: String,
+    capabilities: u8,
+    plugin: bool,
+) -> Row {
     let category = super::listed_category(category);
-    let zh = i18n::translation(name).unwrap_or(name);
+    let zh = if plugin {
+        name
+    } else {
+        i18n::translation(name).unwrap_or(name)
+    };
     Row {
         match_name: match_name.to_owned(),
-        name: tr(name).to_owned(),
+        name: if i18n::lang() == i18n::Lang::Zh {
+            zh
+        } else {
+            name
+        }
+        .to_owned(),
         category: category.to_owned(),
         folder,
         capabilities,
@@ -487,7 +504,7 @@ pub(crate) fn not_read(
             && !manager.is_some_and(|m| m.disabled(&e.match_name))
             && is_listed(&e.match_name, &e.category)
     });
-    new.map(|e| row(&e.match_name, &e.name, &e.category, String::new(), 7))
+    new.map(|e| row(&e.match_name, &e.name, &e.category, String::new(), 7, true))
         .collect()
 }
 
@@ -506,7 +523,12 @@ pub(crate) struct Row {
 
 /// What an effect is found by.
 fn names(en: &str, zh: &str, category: &str, match_name: &str) -> Arc<Names> {
-    let categories = [category, i18n::translation(category).unwrap_or(category)];
+    let zh_category = if super::standard_category(category) {
+        i18n::translation(category).unwrap_or(category)
+    } else {
+        category
+    };
+    let categories = [category, zh_category];
     let mut names = [(en, categories[0]), (zh, categories[1])];
     if i18n::lang() == i18n::Lang::Zh {
         names.swap(0, 1);
@@ -804,8 +826,13 @@ impl Panel for EffectsPanel {
                 Grouping::Folders => row.folder.as_str(),
                 Grouping::Alphabetical => "",
             };
+            let shown = match self.options.grouping {
+                Grouping::Categories => super::category_title(group),
+                Grouping::Folders if group == "Built-in Effects" => tr(group),
+                _ => group,
+            };
             by_category
-                .entry(tr(group).to_owned())
+                .entry(shown.to_owned())
                 .or_insert_with(|| (group.to_owned(), Vec::new()))
                 .1
                 .push(row);

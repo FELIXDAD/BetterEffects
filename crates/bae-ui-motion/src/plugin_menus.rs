@@ -128,6 +128,7 @@ fn items(menus: &[bae_aex::stay::Menu]) -> (Vec<(String, MenuItemSpec)>, Vec<Str
                 params["effect"] = index.into();
             }
             let spec = MenuItemSpec::new(path, name, CHOOSE)
+                .literal()
                 .params(params)
                 .workspace(crate::menus::WORKSPACE)
                 .at(at)

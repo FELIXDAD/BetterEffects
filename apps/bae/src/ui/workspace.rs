@@ -1761,7 +1761,7 @@ impl Workspace {
         all.map(|(_, w)| w.title.clone()).collect()
     }
 
-    /// English title of the active workspace.
+    /// Display title of the active workspace.
     pub fn active_workspace_title(&self) -> &str {
         self.workspace_title(self.workbench.active_workspace())
             .unwrap_or("")
@@ -1771,7 +1771,7 @@ impl Workspace {
         self.workbench
             .workspaces()
             .find(|(id, _)| *id == workspace)
-            .map(|(_, p)| p.title.as_str())
+            .map(|(id, p)| p.display_title(id))
     }
 
     /// Workspace ids and English titles in bar order (Window menu).
