@@ -156,7 +156,7 @@ fn properties(doc: &LoroDoc, report: &mut Report) -> Option<()> {
         // private to measure(), so visit the retained root in place.
         doc.checkout(&cut).ok()?;
         let root = state(doc, &mut items, true);
-        doc.checkout_to_latest();
+        doc.try_checkout_to_latest().ok()?;
         root?;
     }
     state(doc, &mut items, false)?;
