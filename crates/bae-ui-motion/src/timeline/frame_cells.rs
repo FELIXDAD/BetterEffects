@@ -41,6 +41,10 @@ impl TimeAxis {
         }
     }
 
+    pub(super) fn cell_colors(&self, info: &CompInfo) -> Option<[Color32; 4]> {
+        (self.frame_width(info) >= 9.).then(|| cell_grays(theme::appearance()))
+    }
+
     /// The column under the CTI continues below the layers, but the
     /// alternating backgrounds stop at the last row. Paint both before
     /// drawing any keys, markers or waveforms. The bar tint goes above bars.
@@ -51,25 +55,15 @@ impl TimeAxis {
         area: Rect,
         bottom: f32,
         now: Time,
-    ) -> Option<Rect> {
+        [ground, even, odd, highlight]: [Color32; 4],
+    ) -> Rect {
         let width = self.frame_width(info);
-        if width < 9. {
-            return None;
-        }
         let rate = info.frame_rate;
         let x = |n| self.x(rate.frame_to_time(n).min(info.duration));
         let current = rate.time_to_frame(now);
         let column =
             Rect::from_x_y_ranges(x(current)..=x(current + 1), area.y_range()).intersect(area);
         let mut mesh = egui::Mesh::default();
-        let [ground, even, odd, highlight] = cell_grays(theme::appearance());
-        if ground != color::TIMELINE_BG {
-            let span = Rect::from_x_y_ranges(x(0)..=self.x(info.duration), area.y_range());
-            let visible = area.intersect(span);
-            if visible.is_positive() {
-                mesh.add_colored_rect(visible, ground);
-            }
-        }
         // Fade in over the last few points before switching to per-frame labels.
         let fade = ((width - LABEL_SPACING + 6.) / 6.).clamp(0., 1.);
         if fade > 0. && bottom > area.top() {
@@ -92,7 +86,7 @@ impl TimeAxis {
         if !mesh.is_empty() {
             p.add(Shape::mesh(mesh));
         }
-        Some(column)
+        column
     }
 
     pub(crate) fn graph_rules(&self, p: &egui::Painter, info: &CompInfo, area: Rect) {
