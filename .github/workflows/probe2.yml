@@ -1,0 +1,28 @@
+name: C group isolated examiner for the shared AE run
+on:
+  push:
+    branches: ['tmp/sdk-c-probe-*']
+permissions:
+  contents: read
+jobs:
+  examiner:
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -eu
+          cp -R crates/bae-aex-runner/examples/examiner "$RUNNER_TEMP/examiner"
+          cd "$RUNNER_TEMP/examiner"
+          printf '%s\n' '[package]' 'name = "sdk_c"' 'version = "0.0.0"' 'edition = "2024"' '[lib]' 'crate-type = ["cdylib"]' 'path = "lib.rs"' '[dependencies]' 'after-effects-sys = "=0.4.0"' '[profile.dev]' 'debug = false' 'strip = true' '[workspace]' > Cargo.toml
+          rustup target add aarch64-apple-darwin
+          cargo build --target aarch64-apple-darwin
+          cp target/aarch64-apple-darwin/debug/libsdk_c.dylib "$GITHUB_WORKSPACE/"
+          shasum -a 256 "$GITHUB_WORKSPACE/libsdk_c.dylib"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: examiner-c
+          path: libsdk_c.dylib
+          retention-days: 2
