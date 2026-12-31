@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -50,6 +50,7 @@ pub(super) struct ClosingLinks {
     /// Projects closed, to be put away once the links are done.
     leaving: Vec<(PathBuf, HowToLeave)>,
     compact: Vec<PathBuf>,
+    exiting: Arc<AtomicBool>,
     /// Being put away; the sender goes when done.
     away: Vec<Away>,
     /// Where projects still to be put away are noted, for the next launch.
@@ -66,12 +67,15 @@ pub(super) enum HowToLeave {
     /// The user gave them up: this client's go, unless somebody else has the
     /// project open or edited it too.
     GiveUp(ClientId),
+    /// No outstanding edits. Never replay a discard after a crash.
+    Compact,
 }
 
 /// A project being put away.
 struct Away {
     place: PathBuf,
     rx: mpsc::Receiver<PutAway>,
+    saved: bool,
     progress: Arc<Progress>,
     /// Somebody else seemed to have it open, or it could not be written; tried
     /// again in a while.
@@ -183,7 +187,8 @@ impl ClosingLinks {
             }
         }
         for (place, how) in jobs {
-            let final_cut = compact.contains(&place);
+            let final_cut = compact.contains(&place) || how == Some(HowToLeave::Compact);
+            let exiting = self.exiting.clone();
             let (done, rx) = mpsc::channel();
             let progress = Arc::<Progress>::default();
             let wake = self.wake.clone();
@@ -198,10 +203,18 @@ impl ClosingLinks {
                         }
                         open
                     };
-                    if let Some(how) = how {
-                        run(&to, &how, &job, &pending, final_cut, tell);
-                    } else {
-                        finish_compaction(&to, bae_sync::history::HUB_BASELINE);
+                    let how = how.unwrap_or(HowToLeave::Compact);
+                    if run(&to, &how, &job, &pending, final_cut, tell)
+                        && !exiting.load(Ordering::Acquire)
+                    {
+                        if !bae_sync::is_open(&to) {
+                            finish_compaction(
+                                &to,
+                                bae_sync::history::folder_baseline()
+                                    .min(bae_sync::history::HUB_BASELINE),
+                            );
+                        }
+                        pending.forget(&to);
                         if let Some(wake) = &wake {
                             wake();
                         }
@@ -211,6 +224,7 @@ impl ClosingLinks {
                 Ok(_) => self.away.push(Away {
                     place,
                     rx,
+                    saved: false,
                     progress,
                     waiting: false,
                 }),
@@ -227,6 +241,7 @@ impl ClosingLinks {
                 match away.rx.try_recv() {
                     Ok(result) => {
                         away.waiting = result.waiting;
+                        away.saved = !result.waiting && result.failed.is_none();
                         results.push(result);
                     }
                     Err(mpsc::TryRecvError::Empty) => return true,
@@ -240,6 +255,7 @@ impl ClosingLinks {
     /// The projects being put away, to wait for; also those whose link did
     /// not finish closing.
     pub fn take_put_away(&mut self) -> PuttingAway {
+        self.exiting.store(true, Ordering::Release);
         self.links.clear();
         self.start_putting_away();
         PuttingAway(std::mem::take(&mut self.away))
@@ -321,7 +337,7 @@ impl PuttingAway {
     /// the file ([`super::put_away`]).
     pub fn wait(self) {
         let started = Instant::now();
-        for away in self.0.iter().filter(|a| !a.waiting) {
+        for away in self.0.iter().filter(|a| !a.waiting && !a.saved) {
             let size = std::fs::metadata(&away.place).map_or(0, |m| m.len());
             let deadline = started + STAY.max(Duration::from_secs(size / SLOWEST));
             if away.is_done_by(deadline) {
@@ -361,6 +377,7 @@ const LOOKS: u32 = 3;
 
 /// Puts the project at `place` away. `tell` hears how it went, more than once
 /// if somebody else has the project open; it says whether anybody listens.
+/// A true return asks the worker to compact after signalling that quitting is safe.
 fn run(
     place: &Path,
     how: &HowToLeave,
@@ -368,7 +385,7 @@ fn run(
     pending: &Pending,
     final_cut: bool,
     tell: impl Fn(PutAway) -> bool,
-) {
+) -> bool {
     let copied = |copied: u64, total: u64, _: &str| progress.report(copied, total);
     let job = WriteJob {
         progress: Some(&copied),
@@ -376,18 +393,11 @@ fn run(
     };
     for look in 1.. {
         let result = match how {
+            HowToLeave::Compact => Ok(Folded::Nothing),
             HowToLeave::Keep => bae_sync::fold_with(place, job),
             HowToLeave::GiveUp(client) => bae_sync::discard(place, client, job),
         };
-        // A successful fold that wrote the file already checked its history.
-        if final_cut
-            && matches!(
-                result,
-                Ok(Folded::Done { written: false } | Folded::Nothing)
-            )
-        {
-            finish_compaction(place, bae_sync::history::folder_baseline());
-        }
+        let compact = final_cut && matches!(result, Ok(Folded::Done { .. } | Folded::Nothing));
         let open = matches!(result, Ok(Folded::Open));
         let failed = match result {
             Ok(Folded::Nothing | Folded::Done { .. } | Folded::Open) => None,
@@ -405,7 +415,9 @@ fn run(
         // What may pass is tried again: in a while, and by the next launch.
         // Another try at the rest would find the same.
         let again = open || failed == Some(NotPutAway::Failed);
-        if !again || (open && look >= LOOKS) {
+        if compact {
+            pending.note(place, &HowToLeave::Compact);
+        } else if !again || (open && look >= LOOKS) {
             pending.forget(place);
         }
         let listening = tell(PutAway {
@@ -415,10 +427,11 @@ fn run(
             waiting: again && look < LOOKS,
         });
         if !again || look >= LOOKS || !listening {
-            return;
+            return compact;
         }
         std::thread::sleep(LOOK_AGAIN);
     }
+    unreachable!()
 }
 
 #[test]
@@ -440,7 +453,7 @@ fn exit_leaves_only_the_optional_history_job_for_the_next_launch() {
     let todo = note.read();
     assert_eq!(todo.len(), 1);
     assert_eq!(todo[0].place, place);
-    assert!(!matches!(todo[0].how, HowToLeave::GiveUp(_)));
+    assert_eq!(todo[0].how, HowToLeave::Compact);
     let mut next = ClosingLinks {
         pending: note.clone(),
         ..Default::default()
