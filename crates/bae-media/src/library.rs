@@ -602,6 +602,7 @@ struct QueueState {
     /// All movies needed by the current graph, even when their frames
     /// are already cached or there is no room for a speculative job.
     visible_movies: HashSet<u64>,
+    playing: bool,
     previous: Vec<FrameKey>,
     times: HashMap<FrameKey, (Time, Time)>,
     /// When the last batch came.
@@ -640,6 +641,31 @@ fn play_step(previous: &[FrameKey], key: FrameKey, step: impl Fn(i64, i64) -> i6
 }
 
 impl QueueState {
+    // A forward step within one GOP is cheap, but not when the other
+    // layer needs the same cursor back on the next tick. Look at the
+    // entire visible batch, including cache hits. Consecutive samples
+    // and different sizes of one picture still share their decoder.
+    fn peer(&self, file: &OpenFile, index: i64) -> Option<i64> {
+        if !self.playing
+            || self.previous.len() < 2
+            || file.info.kind != MediaKind::Movie
+            || !matches!(file.info.video.as_ref()?.codec.as_str(), "h264" | "hevc")
+        {
+            return None;
+        }
+        let same = self
+            .previous
+            .iter()
+            .filter(|k| k.source == file.id)
+            .map(|k| k.index);
+        if !same.clone().any(|i| i == index) {
+            return None;
+        }
+        same.filter(|&i| i != index)
+            .min_by_key(|i| i.abs_diff(index))
+            .filter(|&i| file.step(index, i).unsigned_abs() > 1)
+    }
+
     fn schedule(&mut self, job: FrameJob, cache: &FrameCache) {
         let key = job.key();
         if self.wanted.insert(key)
@@ -658,6 +684,7 @@ impl QueueState {
         playback: Option<&SequencePlayback>,
     ) {
         self.budget = cache.stats().budget;
+        self.playing = playback.is_some_and(|p| p.fps > 0.);
         self.visible_movies.clear();
         self.visible_movies.extend(
             jobs.iter()
@@ -903,7 +930,21 @@ impl QueueState {
                 && (j.working_bytes() <= self.free()
                     || (self.working_bytes == 0 && self.previous.contains(&j.key())))
         };
-        let direct = self.pending.iter().position(|j| !staged(j) && fits(j));
+        let direct = self.pending.iter().position(|j| {
+            if staged(j) || !fits(j) {
+                return false;
+            }
+            // Until a second decoder is admitted, read in increasing
+            // order even when the later layer was submitted first.
+            if self.peer(&j.file, j.request.index).is_some() && j.file.sessions.lock().len() < 2 {
+                let first = |k: &FrameKey| {
+                    k.source == j.file.id && k.index < j.request.index && self.wanted.contains(k)
+                };
+                return !self.running.iter().any(first)
+                    && !self.pending.iter().any(|p| first(&p.key()));
+            }
+            true
+        });
         let visible = |j: &FrameJob| self.previous.contains(&j.key());
         let ready = self
             .ready
@@ -1209,11 +1250,6 @@ impl DecodeQueue {
         }
     }
 
-    /// Whether the picture drawn last has the movie `id`.
-    fn shows(&self, id: u64) -> bool {
-        self.state.lock().visible_movies.contains(&id)
-    }
-
     fn wait(&self, key: FrameKey) -> Result<bool, MediaError> {
         let mut waited = false;
         let mut state = self.state.lock();
@@ -1508,14 +1544,14 @@ impl MediaLibrary {
             true => self.has_room(decoder_cost(&file.info)),
             false => !crate::memory::under_pressure(),
         };
-        if !required && !room() {
+        let cost = decoder_cost(&file.info);
+        if !required && (cost > self.limits.budget || !room()) {
             return false;
         }
         let visible = self.queue.state.lock().visible_movies.clone();
         if required && visible.contains(&file.id) {
             return true;
         }
-        let cost = decoder_cost(&file.info);
         loop {
             let files = self.files();
             let reserved: u64 = files
@@ -1704,7 +1740,13 @@ impl MediaLibrary {
         }
         let select = |close: bool| {
             // Before the sessions: nothing takes the queue's lock with them.
-            let visible = close && self.queue.shows(file.id);
+            let (visible, peer) = {
+                let state = self.queue.state.lock();
+                (
+                    close && state.visible_movies.contains(&file.id),
+                    state.peer(file, index),
+                )
+            };
             let mut sessions = file.sessions.lock();
             let closed = if close {
                 close_idle(&mut sessions, movie, visible, now, &self.limits)
@@ -1727,6 +1769,24 @@ impl MediaLibrary {
                 .iter()
                 .min_by_key(|s| s.used.load(Ordering::Relaxed))
                 .cloned();
+            // The first worker to get here must not decide whether
+            // both layers share one decoder. Admission still gets the
+            // last word, including its memory check.
+            if let [only] = sessions.as_slice()
+                && let Some(other) = peer
+                && matches!(pick, Pick::Open | Pick::Continuing)
+                && max_sessions() > 1
+            {
+                let at = only.asked.load(Ordering::Relaxed);
+                if at != NOT_ASKED && at.abs_diff(other) < at.abs_diff(index) {
+                    let found = if pick == Pick::Open {
+                        Found::Open(oldest)
+                    } else {
+                        Found::Nothing
+                    };
+                    return (found, closed);
+                }
+            }
             let found = match (continuing, oldest) {
                 (Some((_, s)), _) => Found::Use(take(s)),
                 _ if pick == Pick::Continuing => Found::Nothing,
@@ -2276,6 +2336,28 @@ impl MediaLibrary {
             Some(frame) => frame,
             None => {
                 let started = Instant::now();
+                // Sharing under pressure: keep a short gap as we pass
+                // through it, only if it fits the read-ahead budget.
+                let gap = index.saturating_sub(asked);
+                if (2..=READ_AHEAD_SKIP).contains(&gap)
+                    && self.queue.state.lock().peer(&file, index) == Some(asked)
+                {
+                    let stats = self.cache.stats();
+                    let spare = (stats.budget / READ_AHEAD_SHARE)
+                        .min(stats.budget.saturating_sub(stats.needed));
+                    if file.frame_bytes(&request).saturating_mul((gap - 1) as u64) <= spare {
+                        for i in asked + 1..index {
+                            let next = FrameRequest {
+                                index: i,
+                                ..request
+                            };
+                            let k = FrameKey::new(file.id, &next);
+                            if !try_next(&session, &file, &self.cache, k, &next, gpu) {
+                                break;
+                            }
+                        }
+                    }
+                }
                 let frame = decode(&session, &self.cache, key, &request, gpu)
                     .inspect_err(|e| self.failed(path, options, e))?;
                 crate::timing::waited(started.elapsed());
@@ -3207,8 +3289,13 @@ mod tests {
     #[cfg(any(target_vendor = "apple", target_os = "windows"))]
     #[test]
     fn simultaneous_movie_positions_do_not_share_a_cursor_by_arrival_order() {
-        for order in [[0, 5], [5, 0], [0, 1]] {
-            let Some(m) = TwoSizes::new() else { return };
+        for (order, limited) in [
+            ([0, 5], false),
+            ([5, 0], false),
+            ([0, 1], false),
+            ([5, 0], true),
+        ] {
+            let Some(mut m) = TwoSizes::new() else { return };
             let options = OpenOptions::default();
             let clock = SequencePlayback {
                 at: Time::ZERO,
@@ -3232,6 +3319,23 @@ mod tests {
                 .state
                 .lock()
                 .replace(jobs.into(), &m.library.cache, Some(&clock));
+            if limited {
+                m.library.limits.budget = 0;
+                let state = &m.library.queue.state;
+                for index in [0, 5] {
+                    let (mut job, input) = state.lock().take(Stage::Decode).unwrap();
+                    assert_eq!(job.request.index, index);
+                    assert!(state.lock().take(Stage::Decode).is_none());
+                    job.decode(&m.library, input).unwrap();
+                    state.lock().finish(job.key(), job.working_bytes(), Ok(()));
+                }
+                assert_eq!(m.file.sessions.lock().len(), 1);
+                for i in 0..=5 {
+                    let key = FrameKey::new(m.file.id, &FrameRequest::new(i));
+                    assert!(m.library.cache.contains(&key), "missing {i}");
+                }
+                continue;
+            }
             let acquire = |index| {
                 m.library
                     .session(&m.file, &m.path, &options, index, Pick::Open)
