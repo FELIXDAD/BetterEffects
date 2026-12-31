@@ -187,24 +187,70 @@ fn list(folder: &Path, shortcut: Shortcut) -> Vec<(String, String, PathBuf)> {
 
 type Shortcut = fn(&Path) -> Option<PathBuf>;
 
-// Never hydrate placeholders or guess from a matching size alone. For large
-// or unreadable files keep both. Only compare names shared across installs.
-fn same_preset(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
+type FileStamp = (PathBuf, std::time::SystemTime, u64);
+type Comparisons = HashMap<[FileStamp; 2], bool>;
+
+// One generation only: renamed or removed files leave no cache behind.
+struct Copies {
+    previous: Comparisons,
+    current: Comparisons,
+}
+
+impl Copies {
+    fn start(cache: &mut Comparisons) -> Self {
+        Self {
+            previous: std::mem::take(cache),
+            current: HashMap::new(),
+        }
     }
-    let online = |path: &Path| {
-        path.metadata()
-            .ok()
-            .filter(|m| m.is_file() && m.len() <= 1024 * 1024 && !bae_platform::disk::is_away(m))
-    };
-    if let (Some(a_meta), Some(b_meta)) = (online(a), online(b))
-        && a_meta.len() == b_meta.len()
-        && let (Ok(a), Ok(b)) = (std::fs::read(a), std::fs::read(b))
-    {
-        return a == b;
+
+    fn same(&mut self, a: &Path, b: &Path) -> bool {
+        if a == b {
+            return true;
+        }
+        let stamp = |path: &Path| {
+            let m = path.metadata().ok()?;
+            if !m.is_file() || bae_platform::disk::is_away(&m) {
+                return None;
+            }
+            Some((path.to_owned(), m.modified().ok()?, m.len()))
+        };
+        let (Some(a), Some(b)) = (stamp(a), stamp(b)) else {
+            return false;
+        };
+        if a.2 != b.2 {
+            return false;
+        }
+        let pair = [a, b];
+        let same = self
+            .previous
+            .get(&pair)
+            .copied()
+            .or_else(|| equal_bytes(&pair[0].0, &pair[1].0, pair[0].2).ok());
+        // Keep both entries if a file is unreadable. Retry on the next scan.
+        if let Some(same) = same {
+            self.current.insert(pair, same);
+            same
+        } else {
+            false
+        }
     }
-    false
+}
+
+fn equal_bytes(a: &Path, b: &Path, mut remaining: u64) -> std::io::Result<bool> {
+    use std::io::Read;
+    let (mut a, mut b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    let (mut x, mut y) = ([0; 16384], [0; 16384]);
+    while remaining > 0 {
+        let n = remaining.min(x.len() as u64) as usize;
+        a.read_exact(&mut x[..n])?;
+        b.read_exact(&mut y[..n])?;
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+        remaining -= n as u64;
+    }
+    Ok(true)
 }
 
 /// By folder, name by name, so what is inside a folder stays together.
@@ -290,7 +336,9 @@ struct IndexState {
     /// The newest first; of an older one, what the newer do not have.
     ae: Arc<[AePresets]>,
     /// The user's own folders in After Effects' documents, of every version.
-    own: Vec<PathBuf>,
+    own: Vec<bae_aex::PresetFolder>,
+    user_copies: Comparisons,
+    installed_copies: Comparisons,
     /// After Effects was looked for.
     looked: Option<Instant>,
     scanned: Option<Instant>,
@@ -357,7 +405,13 @@ impl PresetIndex {
 
     /// The user's own folders in After Effects' documents, the newest first.
     pub(crate) fn own_folders(&self) -> Vec<PathBuf> {
-        self.state.lock().unwrap().own.clone()
+        self.state
+            .lock()
+            .unwrap()
+            .own
+            .iter()
+            .map(|f| f.path.clone())
+            .collect()
     }
 
     // Separate from the plug-in search path: choosing a library does not
@@ -443,24 +497,22 @@ impl PresetIndex {
             if discover {
                 // (A folder that was added may be on a server that is away.)
                 let found = (self.find_ae)();
-                let own = found.iter().filter(|f| f.own).map(|f| f.path.clone());
+                let own = found.iter().filter(|f| f.own).cloned();
                 self.state.lock().unwrap().own = own.collect();
                 self.scan_users();
                 bae_gpu::warm_up::request_redraw();
-                let mut seen = HashMap::<_, PathBuf>::new();
+                let mut copies = Copies::start(&mut self.state.lock().unwrap().installed_copies);
+                let mut seen = HashMap::<_, Vec<PathBuf>>::new();
                 let mut ae = Vec::new();
                 for folder in found.into_iter().filter(|f| !f.own) {
                     let mut presets = list(&folder.path, self.shortcut);
                     presets.retain(|(folder, name, path)| {
-                        match seen.entry((folder.clone(), name.clone())) {
-                            std::collections::hash_map::Entry::Vacant(slot) => {
-                                slot.insert(path.clone());
-                                true
-                            }
-                            std::collections::hash_map::Entry::Occupied(slot) => {
-                                !same_preset(slot.get(), path)
-                            }
+                        let variants = seen.entry((folder.clone(), name.clone())).or_default();
+                        if variants.iter().any(|p| copies.same(p, path)) {
+                            return false;
                         }
+                        variants.push(path.clone());
+                        true
                     });
                     let entries = presets
                         .into_iter()
@@ -479,7 +531,9 @@ impl PresetIndex {
                         ae.push(AePresets { app, entries });
                     }
                 }
-                self.state.lock().unwrap().ae = ae.into();
+                let mut state = self.state.lock().unwrap();
+                state.installed_copies = copies.current;
+                state.ae = ae.into();
             }
             let mut state = self.state.lock().unwrap();
             state.took = begun.elapsed();
@@ -497,28 +551,49 @@ impl PresetIndex {
     /// Effects copies them to a newer version) may differ despite its name.
     fn scan_users(&self) {
         let previous = self.entries();
-        let own = self.state.lock().unwrap().own.clone();
-        let mut presets = list(&self.folder, self.shortcut);
+        let (own, mut copies) = {
+            let mut state = self.state.lock().unwrap();
+            (state.own.clone(), Copies::start(&mut state.user_copies))
+        };
         let extra = self.added();
-        presets.extend(
-            own.iter()
-                .chain(&extra)
-                .flat_map(|folder| list(folder, self.shortcut)),
-        );
+        let roots = std::iter::once((&self.folder, "BAE"))
+            .chain(own.iter().map(|f| (&f.path, f.app.as_str())))
+            .chain(
+                extra
+                    .iter()
+                    .map(|p| (p, p.file_name().and_then(|n| n.to_str()).unwrap_or("BAE"))),
+            );
+        let mut presets: Vec<(String, String, PathBuf)> = Vec::new();
+        let mut seen = HashMap::<_, Vec<(usize, &str)>>::new();
+        for (root, source) in roots {
+            for (folder, name, path) in list(root, self.shortcut) {
+                let ffx = path
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(AE_EXTENSION));
+                let variants = seen.entry((folder.clone(), name.clone(), ffx)).or_default();
+                if variants
+                    .iter()
+                    .any(|&(i, _)| !ffx || copies.same(&presets[i].2, &path))
+                {
+                    continue;
+                }
+                variants.push((presets.len(), source));
+                presets.push((folder, name, path));
+            }
+        }
+        // Only disambiguate after dropping copies, including those from a
+        // third version identical to the second but different from the first.
+        for variants in seen.values().filter(|v| v.len() > 1) {
+            for &(i, source) in variants {
+                presets[i].1.push_str(&format!(" ({source})"));
+            }
+        }
         let plugged = (self.plugged)();
         let also: HashMap<PathBuf, String> = (plugged.iter())
             .map(|p| (p.path.clone(), p.also.clone()))
             .collect();
         let plugged = plugged.into_iter().map(|p| (p.plugin, p.name, p.path));
         let mut plugged: Vec<_> = plugged.collect();
-        let mut seen = std::collections::HashSet::new();
-        presets.retain(|(folder, name, path)| {
-            let kind = path.extension().map(|x| x.to_ascii_lowercase());
-            // The same filename in two user libraries need not be the same preset.
-            let file =
-                (kind.as_deref() == Some(std::ffi::OsStr::new(AE_EXTENSION))).then(|| path.clone());
-            seen.insert((folder.clone(), name.clone(), kind, file))
-        });
         in_order(&mut presets);
         in_order(&mut plugged);
         let users = presets.len();
@@ -553,6 +628,7 @@ impl PresetIndex {
         });
         let entries = entries.collect();
         let mut state = self.state.lock().unwrap();
+        state.user_copies = copies.current;
         (state.entries, state.users) = (entries, users);
     }
 
@@ -1029,7 +1105,16 @@ mod tests {
         let index = PresetIndex::new(dir.path().join("BAE"), Box::new(move || roots.clone()));
         index.scan();
         let entries = index.entries();
-        assert_eq!(entries.iter().filter(|e| e.name == "Same").count(), 2);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.name == "Same (After Effects 2026)")
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.name == "Same (After Effects 2025)")
+        );
         assert_eq!(entries.len(), 3);
         assert_eq!(index.ae().len(), 2);
     }
@@ -1083,7 +1168,11 @@ mod tests {
         let entries = index.entries();
         assert_eq!(entries.len(), 2);
         for year in [2026, 2025] {
-            assert!(entries.iter().any(|e| e.name == format!("Type ({year})")));
+            assert!(
+                entries
+                    .iter()
+                    .any(|e| e.name == format!("Type (After Effects {year})"))
+            );
         }
         std::fs::write(&paths[2], &data).unwrap();
         change(stamp + Duration::from_secs(20));
