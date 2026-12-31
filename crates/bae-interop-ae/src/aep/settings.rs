@@ -221,6 +221,13 @@ pub(super) fn footage(sspc: &Fields<'_>) -> Vec<(&'static str, Value)> {
             out.push((FINE_FIELDS, Value::Bool(true)));
         }
     }
+    // AE 26.2.1: the switch and a frame count with its time base. The
+    // file timecode stays independent, including when the override is zero.
+    if sspc.u8(213) == Some(1)
+        && let (Some(n), Some(1..)) = (sspc.u32(214), sspc.u32(218))
+    {
+        out.push(("timecode:override", Value::Int(i64::from(n))));
+    }
     out
 }
 
@@ -235,6 +242,15 @@ pub(super) fn assumed_rate(sspc: &Fields<'_>, native: f64) -> Option<f64> {
 /// The same into the record of footage item `t`, which has pictures; `movie`:
 /// with a rate of its own.
 pub(super) fn interpret(t: &PrimTree, movie: bool, sspc: &mut [u8]) {
+    if let Some(Value::Int(n)) = value(t, "timecode:override")
+        && let Ok(n) = u32::try_from(*n)
+        && let Some(Value::FrameRate(fps)) = value(t, "frame_rate")
+        && let Some(fields) = sspc.get_mut(213..222)
+    {
+        fields[0] = 1;
+        fields[1..5].copy_from_slice(&n.to_be_bytes());
+        fields[5..].copy_from_slice(&(fps.as_f64().round().max(1.) as u32).to_be_bytes());
+    }
     // (AE's scripts say "off" where an `.aep` says nothing.)
     if let Some(first) = string(t, FIELDS).filter(|first| *first != "off") {
         sspc[83] = 1;
@@ -309,6 +325,32 @@ pub(super) fn guide_records(guides: Option<&Value>) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn override_in_movie_and_sequence_records() {
+        for (movie, fps, frame) in [(true, 25, 48), (false, 30, 53)] {
+            let mut spec = bae_model::PrimSpec::def(bae_model::PrimType::ASSET);
+            super::super::set(
+                &mut spec,
+                "frame_rate",
+                Value::FrameRate(FrameRate::from_fps(fps as f64)),
+            );
+            super::super::set(&mut spec, "timecode:override", Value::Int(frame));
+            let item = PrimTree {
+                name: "film".into(),
+                spec,
+                children: Vec::new(),
+            };
+            let mut record = [0; 222];
+            interpret(&item, movie, &mut record);
+            assert_eq!(record[213], 1);
+            assert_eq!(Fields(&record).u32(214), Some(frame as u32));
+            assert_eq!(Fields(&record).u32(218), Some(fps));
+            assert!(footage(&Fields(&record)).contains(&("timecode:override", Value::Int(frame))));
+            record[213] = 0;
+            assert!(footage(&Fields(&record)).is_empty());
+        }
+    }
 
     #[test]
     fn footage_whose_fields_are_off_is_not_separated() {

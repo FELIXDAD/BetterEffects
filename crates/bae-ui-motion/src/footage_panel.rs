@@ -68,7 +68,7 @@ impl Footage {
             },
             duration,
             marks: bae_motion::query::footage_range(stage, asset, duration.unwrap_or(Time::ZERO)),
-            start_frame: match get("timecode:start_frame") {
+            start_frame: match get("timecode:override").or_else(|| get("timecode:start_frame")) {
                 Some(Value::Int(n)) => n.max(0) as u64,
                 _ => 0,
             },

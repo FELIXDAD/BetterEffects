@@ -462,6 +462,7 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "footage:out",
         "guide_colors",
         "file:frame_rate",
+        "timecode:override",
         "sequence:first_frame",
         "sequence:pattern",
         "sequence:part",
