@@ -1,0 +1,119 @@
+name: AEIO packed output, writer guard and targeted AlphaMain retest
+on: { push: { branches: ['tmp/aeio-delivery-016-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 73
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers
+      - run: rustup toolchain install || rustup show
+      - name: Require the old writers to lose the previous movie and the raw RGBA to fail the B3ow pixel check
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-host/src/pixel.rs crates/bae-aex-runner/examples/examiner/writer.rs crates/bae-render/src/export.rs crates/bae-media/src/movie_file.rs crates/bae-aex-host/src/stay.rs crates/bae-aex-host/src/ipc.rs crates/bae-aex-runner/src/aeio.rs crates/bae-aex-runner/tests/install/mod.rs crates/bae-aex-runner/tests/aeio_writer.rs
+          export BAE_REQUIRE_GPU=1 BAE_GPU_BACKEND=vulkan XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          src=crates/bae-aex-runner/src
+          sed -i 's/match \&self.backend {/match self.backend {/' "$src/gpu.rs"
+          printf '\nmod app {\n    pub(super) fn begin(_: usize) {}\n    pub(super) fn wake() {}\n    pub(super) fn in_front() -> bool { true }\n    pub(super) fn hand_over() {}\n    pub(super) fn run() {}\n}\n' >> "$src/stay.rs"
+          printf '\nmod system {\n    use super::*;\n    pub(super) fn program(is: &Path) -> Program { Program { text: is.as_os_str().as_encoded_bytes().to_vec() } }\n    pub(super) unsafe fn lead(_: *const c_void) {}\n}\n' >> "$src/stay/program.rs"
+          function prior_writer() {
+            git show 9e5e98b5082:"$1" | sed "/^mod $2 {/,\$d" > "$RUNNER_TEMP/old.rs"
+            sed -n "/^mod $2 {/,\$p" "$1" >> "$RUNNER_TEMP/old.rs"
+            cp "$RUNNER_TEMP/old.rs" "$1"
+          }
+          prior_writer crates/bae-render/src/export.rs writer_tests
+          prior_writer crates/bae-media/src/movie_file.rs tests
+          if cargo test --locked -p bae-media -p bae-render --features bae-gpu/vulkan --lib --no-fail-fast -- installed_movie_writer_aborts_ installed_movie_writer_cannot_publish_empty_success --test-threads=1 > "$RUNNER_TEMP/red.log" 2>&1; then
+            echo "baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -65 "$RUNNER_TEMP/red.log" | cut -c1-240
+          grep -q "bad movie replaced destination" "$RUNNER_TEMP/red.log"
+          grep -q "installed_movie_writer_aborts_on_render_error_but_not_on_stop .*FAILED" "$RUNNER_TEMP/red.log"
+          grep -q "installed_movie_writer_aborts_on_rejected_frame_even_during_drain .*FAILED" "$RUNNER_TEMP/red.log"
+          git restore --worktree -- crates/bae-render/src/export.rs crates/bae-media/src/movie_file.rs
+          sed -i -e 's/let (width, height) = (64, 34);/let (width, height) = (64u32, 34u32);/' -e '/^ *rgba8_into_argb(\[width, height\]/c\                shm.map[..len].copy_from_slice(\&rows);' crates/bae-aex-runner/examples/examiner/writer.rs
+          if cargo test --locked -p bae-aex-runner --example aeio_reader writer_rgba8 > "$RUNNER_TEMP/rgba.log" 2>&1; then
+            echo "the B3ow test cannot detect raw RGBA"
+            exit 1
+          fi
+          tail -26 "$RUNNER_TEMP/rgba.log" | cut -c1-240
+          grep -q "writer_rgba8_reads_three_frames_from_the_same_shared_world .*FAILED" "$RUNNER_TEMP/rgba.log"
+          git restore --worktree -- crates/bae-aex-runner/examples/examiner/writer.rs
+          sed -i '/^        \&\& calls.AEIO_AddFrame.is_some()/d' "$src/aeio.rs"
+          if cargo test --locked -p bae-aex-runner --lib movie_output_needs_all_three_frame_callbacks > "$RUNNER_TEMP/descriptor.log" 2>&1; then
+            echo "Missing callback accepted"
+            exit 1
+          fi
+          tail -24 "$RUNNER_TEMP/descriptor.log" | cut -c1-240
+          grep -q 'movie_output_needs_all_three_frame_callbacks .*FAILED' "$RUNNER_TEMP/descriptor.log"
+          git restore --worktree -- "$src/aeio.rs"
+          cargo test --locked -p bae-aex-runner --lib movie_output_needs_all_three_frame_callbacks
+          cargo test --locked -p bae-aex-host --lib output_dimensions_are_checked_before_allocating_a_world
+          cargo test --locked -p bae-media -p bae-render --features bae-gpu/vulkan --lib --no-fail-fast -- installed_movie_writer_aborts_ installed_movie_writer_cannot_publish_empty_success --test-threads=1
+          cargo test --locked -p bae-aex-host --lib writer_rgba8
+          cargo test --locked -p bae-aex-runner --example aeio_reader writer_rgba8 2>&1 | tee "$RUNNER_TEMP/fixture.log"
+          grep -q 'writer_rgba8_reads_three_frames_from_the_same_shared_world .*ok' "$RUNNER_TEMP/fixture.log"
+          cargo clippy --locked -p bae-media -p bae-render -p bae-aex-host --features bae-gpu/vulkan --all-targets --keep-going --no-deps -- -D warnings
+          # The full native runner lint follows on Windows, without the Linux stand-ins.
+      - name: Compare one and two passes through shared movie memory
+        run: |
+          set -euo pipefail
+          printf '%s\n' '#[test]' 'fn export_rows_cost_and_identity() {' '    use bae_ipc::shm::Shm;' '    use std::{hint::black_box,time::Instant};' '    for [width,height] in [[1920u32,1080u32],[3840,2160]] {' '        let row=width as usize*4;' '        let len=row*height as usize;' '        let src:Vec<u8> = (0..len).map(|i| (i*37 + i/137) as u8).collect();' '        let mut shm=Shm::create(len+crate::ipc::WORLD_SLACK).unwrap();' '        let mut scratch=vec![0u8;len];' '        let mut expected=Vec::new();' '        for direct in [false,true] {' '            shm.map[..len].fill(0);' '            let mut first=0;' '            let mut elapsed=0;' '            for n in 0..=16 {' '                let t=Instant::now();' '                let input=if direct{black_box(src.as_slice())}else{' '                    scratch.copy_from_slice(black_box(&src));' '                    black_box(scratch.as_slice())' '                };' '                rgba8_into_argb([width,height],row,input,row,&mut shm.map).unwrap();' '                black_box(&shm.map[..len]);' '                if n==0{first=t.elapsed().as_nanos()}else{elapsed+=t.elapsed().as_nanos()}' '            }' '            if direct {' '                assert!(expected==shm.map[..len]);' '            } else {' '                expected.extend_from_slice(&shm.map[..len]);' '            }' '            println!("ROWS {width}x{height} direct={direct} first_ns={first} later_ns={} extra_frame_bytes={}",elapsed/16,if direct {0}else{len});' '        }' '        for (src,out) in src.chunks_exact(4).zip(expected.chunks_exact(4)) {' '            assert_eq!(out,[src[3],src[0],src[1],src[2]]);' '        }' '    }' '}' >> crates/bae-aex-host/src/pixel.rs
+          cargo --config 'profile.test.package.bae-aex-host.opt-level=3' test --locked -p bae-aex-host --lib export_rows_cost_and_identity -- --nocapture
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    env: { WGPU_BACKEND: dx12, WGPU_DX12_COMPILER: fxc }
+    timeout-minutes: 120
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - name: Check D3D12 error paths, writer fixture and world boundaries
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          export BAE_REQUIRE_GPU=1
+          cargo test --locked -p bae-aex-host --lib output_dimensions_are_checked_before_allocating_a_world
+          cargo build --locked -p bae-aex-runner --example aeio_reader --bin bae-aex-runner
+          cargo test --locked -p bae-aex-runner --test aeio_writer -- --nocapture
+          cargo test --locked -p bae-media -p bae-render --lib --no-fail-fast -- installed_movie_writer_aborts_ installed_movie_writer_cannot_publish_empty_success --test-threads=1
+          cargo test --locked -p bae-aex-host --lib writer_rgba8
+          cargo test --locked -p bae-aex-runner --example aeio_reader writer_rgba8 2>&1 | tee "$RUNNER_TEMP/fixture.log"
+          grep -q 'writer_rgba8_reads_three_frames_from_the_same_shared_world .*ok' "$RUNNER_TEMP/fixture.log"
+          cargo clippy --locked -p bae-media -p bae-render -p bae-aex-host --all-targets --keep-going --no-deps -- -D warnings
+          cargo clippy --locked -p bae-aex-runner --all-targets --no-deps -- -D warnings
+      - name: Compare one and two passes through shared movie memory
+        run: |
+          set -euo pipefail
+          printf '%s\n' '#[test]' 'fn export_rows_cost_and_identity() {' '    use bae_ipc::shm::Shm;' '    use std::{hint::black_box,time::Instant};' '    for [width,height] in [[1920u32,1080u32],[3840,2160]] {' '        let row=width as usize*4;' '        let len=row*height as usize;' '        let src:Vec<u8> = (0..len).map(|i| (i*37 + i/137) as u8).collect();' '        let mut shm=Shm::create(len+crate::ipc::WORLD_SLACK).unwrap();' '        let mut scratch=vec![0u8;len];' '        let mut expected=Vec::new();' '        for direct in [false,true] {' '            shm.map[..len].fill(0);' '            let mut first=0;' '            let mut elapsed=0;' '            for n in 0..=16 {' '                let t=Instant::now();' '                let input=if direct{black_box(src.as_slice())}else{' '                    scratch.copy_from_slice(black_box(&src));' '                    black_box(scratch.as_slice())' '                };' '                rgba8_into_argb([width,height],row,input,row,&mut shm.map).unwrap();' '                black_box(&shm.map[..len]);' '                if n==0{first=t.elapsed().as_nanos()}else{elapsed+=t.elapsed().as_nanos()}' '            }' '            if direct {' '                assert!(expected==shm.map[..len]);' '            } else {' '                expected.extend_from_slice(&shm.map[..len]);' '            }' '            println!("ROWS {width}x{height} direct={direct} first_ns={first} later_ns={} extra_frame_bytes={}",elapsed/16,if direct {0}else{len});' '        }' '        for (src,out) in src.chunks_exact(4).zip(expected.chunks_exact(4)) {' '            assert_eq!(out,[src[3],src[0],src[1],src[2]]);' '        }' '    }' '}' >> crates/bae-aex-host/src/pixel.rs
+          cargo --config 'profile.test.package.bae-aex-host.opt-level=3' test --locked -p bae-aex-host --lib export_rows_cost_and_identity -- --nocapture
+      - name: Retest the isolated AlphaMain dialog with the queue and import trees
+        if: always()
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD^2 --worktree -- apps crates
+          git diff --exit-code HEAD^2 -- apps crates
+          rustfmt --edition 2024 --check --config skip_children=true apps/bae/src/acceptance/import_preferences/alpha_guess.rs
+          mkdir -p "$RUNNER_TEMP/alpha-notes"
+          export BAE_EXAMINER="$(cygpath -aw "$RUNNER_TEMP/alpha-notes")"
+          trap 'tail -20 "$RUNNER_TEMP/alpha-notes/answers.tsv" || true' EXIT
+          cargo build --locked -p bae-aex-runner --example aeio_reader --bin bae-aex-runner
+          export BAE_AEX_RUNNER="$(cygpath -aw target/debug/bae-aex-runner.exe)"
+          export BAE_AEX_TEST_UNLABELED="$(cygpath -aw "$RUNNER_TEMP/alpha/aeio_reader.aex")"
+          printf '%s\n' 'mod install;' '#[test]' 'fn install_alpha_reader() {' '    let path = std::path::PathBuf::from(std::env::var_os("BAE_AEX_TEST_UNLABELED").unwrap());' '    assert_eq!(install::install_entry(path.parent().unwrap(),"aeio_reader",Some("AlphaMain")),path);' '}' > crates/bae-aex-runner/tests/aeio_alpha_fixture.rs
+          cargo test --locked -p bae-aex-runner --test aeio_alpha_fixture
+          export BAE_HOME="$(cygpath -aw "$RUNNER_TEMP/alpha-state")"
+          export BAE_AEX_ONLY_PLUGIN_PATH=1
+          export BAE_AEX_PLUGIN_PATH="$(cygpath -aw "$RUNNER_TEMP/alpha")"
+          cargo test --locked -p bae-shell --lib aeio_untagged_argb_asks_in_the_window_but_not_for_the_script -- --ignored --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/ask.log"
+          grep -q '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/ask.log"
+          grep -q 'B3na' "$RUNNER_TEMP/alpha-notes/answers.tsv"
+          cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings
