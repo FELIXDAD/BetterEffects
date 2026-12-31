@@ -69,6 +69,8 @@ mod win_menu_colors;
 #[cfg(windows)]
 mod win_save;
 #[cfg(windows)]
+pub(crate) use win_save::preset_shortcut;
+#[cfg(windows)]
 mod win_stuck;
 mod window_state;
 

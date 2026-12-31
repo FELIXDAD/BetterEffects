@@ -88,6 +88,10 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                 folders.into_iter().map(|(_, folder)| folder).collect()
             }),
             plugged,
+            #[cfg(windows)]
+            crate::shell::preset_shortcut,
+            #[cfg(not(windows))]
+            |_| None,
         );
         let tools = plugged_tools(&app);
         app.insert_resource(tools);
