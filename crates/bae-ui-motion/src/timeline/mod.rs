@@ -230,6 +230,7 @@ enum Drag {
         base: MarqueeBase,
     },
     PickWhip {
+        layer: PrimPath,
         layers: Vec<PrimPath>,
         origin: Pos2,
     },
@@ -244,6 +245,7 @@ enum Drag {
     /// The Track Matte pick whip of a layer.
     MatteWhip {
         layer: PrimPath,
+        targets: Vec<PrimPath>,
         origin: Pos2,
     },
     /// A comp or layer marker, or only its end (`tail`).
