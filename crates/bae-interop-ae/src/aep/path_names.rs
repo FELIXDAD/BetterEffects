@@ -14,7 +14,8 @@ use std::collections::{HashMap, HashSet};
 
 use bae_model::{PrimPath, PrimTree, PrimType, Value};
 
-use super::write::{children, string};
+use super::settings::FILE_RATE;
+use super::write::{children, id_in, sequence_length, string, value};
 use crate::Interchange;
 use crate::import::unique_name;
 
@@ -39,11 +40,36 @@ pub(super) fn keep(doc: &Interchange, back: &Interchange, file: Vec<u8>) -> Vec<
             compare(&id, ours, theirs, &mut list);
         }
     }
+    // AE has just one rate for a sequence. Keep the import rate for BAE's
+    // Interpret Footage, keyed by item and the range and rate AE received.
+    for t in children(&doc.prims, "assets") {
+        if let Some(Value::FrameRate(rate)) = value(t, FILE_RATE)
+            && let Some((id, shown)) = sequence(t)
+        {
+            list.push((id, shown, format!("{}_{}", rate.num, rate.den)));
+        }
+    }
     if list.is_empty() {
         return bare;
     }
     let json = serde_json::to_string(&list).expect("texts");
     put(bare, &json)
+}
+
+fn sequence(t: &PrimTree) -> Option<(String, String)> {
+    let pattern = string(t, "sequence:pattern")?;
+    let id = id_in(t, "ae:id").or_else(|| id_in(t, bae_model::AE_ID))?;
+    let Value::FrameRate(rate) = value(t, "frame_rate")? else {
+        return None;
+    };
+    let first = value(t, "sequence:first_frame")
+        .and_then(Value::as_f64)
+        .unwrap_or_default();
+    let count = sequence_length(t);
+    Some((
+        format!("s{id}"),
+        format!("{}:{}:{first}:{count}:{pattern}", rate.num, rate.den),
+    ))
 }
 
 /// The comps and layers of a project, by their ids in the file.
@@ -108,6 +134,22 @@ pub(super) fn restore(doc: &mut Interchange, file: &[u8]) {
         lists: HashSet::new(),
         moved: HashMap::new(),
     };
+    if let Some(assets) = doc.prims.iter_mut().find(|t| t.name == "assets") {
+        for t in &mut assets.children {
+            if let Some((id, shown)) = sequence(t)
+                && let Some((saved, original)) = names.of.get(&id)
+                && shown == *saved
+                && let Some((num, den)) = original.split_once('_')
+                && let (Ok(num), Ok(den)) = (num.parse(), den.parse())
+                && (1.0..=65535.).contains(&bae_model::FrameRate::new(num, den).as_f64())
+            {
+                let rate = bae_model::FrameRate::new(num, den);
+                let duration = rate.frame_to_time(sequence_length(t));
+                super::set(&mut t.spec, FILE_RATE, Value::FrameRate(rate));
+                super::set(&mut t.spec, "duration", Value::Time(duration));
+            }
+        }
+    }
     for place in names.of.keys() {
         let mut place = place.as_str();
         while let Some((list, _)) = place.rsplit_once('/') {
