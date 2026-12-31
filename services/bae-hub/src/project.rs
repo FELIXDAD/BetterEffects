@@ -3,8 +3,8 @@
 //!
 //! The directory uses the shared-folder format of `bae-sync` (`docs/spec/sync.md`
 //! §4): the hub is client `hub` and appends to `updates/<doc>/hub.log`, compacted
-//! into a snapshot when it grows, unless that snapshot is larger than a log
-//! record (`ProjectStatus::not_compacted`: the log keeps growing). On start the
+//! into a snapshot for small logs only. Large logs keep their independent
+//! update records instead of encoding a full snapshot on upload. On start the
 //! relay reads it back through the same transport, so loading, saving and crash
 //! repair are `bae-sync`'s code.
 //! Like any shared-folder peer it is written at most every few hundred
@@ -301,10 +301,16 @@ fn hub_client() -> ClientId {
     ClientId::new(HUB_CLIENT).expect("valid client ID")
 }
 
+// Half the target update size: import one large frame before reading
+// another. Keep the same headroom for optional compaction so a segmented
+// upload does not freeze a second copy of the live document into tables.
+const LARGE_UPDATE: usize = 4 << 20;
+
 /// Settings of the project directory's `DirTransport`.
 fn store_dir_config() -> DirConfig {
     DirConfig {
         poll_interval: STORE_POLL,
+        compact_max_bytes: LARGE_UPDATE,
         watch: false,
         // The cleanup of departed clients (spec 4.7) is off by default. A
         // project directory of the hub normally holds only the hub's own logs,
@@ -653,6 +659,7 @@ fn size(n: usize) -> String {
 fn client_config(relay: &Relay, max_backlog: usize) -> SessionConfig {
     let mut config = relay.peer_config();
     config.max_backlog = Some(max_backlog);
+    config.receive_bytes_per_pump = LARGE_UPDATE as u64;
     config
 }
 
@@ -1172,6 +1179,89 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn hub_imports_a_large_frame_before_reading_the_next() {
+        use bae_sync::{MemDocs, MemoryTransport, Message, SyncSession};
+
+        let mut session = SyncSession::new(client_config(&Relay::new(hub_client()), 16 << 20));
+        let mut source = MemDocs::new();
+        let mut docs = MemDocs::new();
+        let (mut client, mut link) = MemoryTransport::pair();
+        let keys = ["root", "anim/a"].map(|s| DocKey::parse(s).unwrap());
+        for key in &keys {
+            source.load(key.clone(), &base()).unwrap();
+            let d = source.get(key).unwrap();
+            d.get_map("m").insert("large", "a".repeat(5 << 20)).unwrap();
+            d.commit();
+            client
+                .send(Message::Updates {
+                    doc: key.clone(),
+                    version: d.oplog_vv(),
+                    data: source.export_updates(key, &Default::default()).unwrap(),
+                })
+                .unwrap();
+        }
+        for key in &keys {
+            let out = session.pump(&mut docs, &mut link).unwrap();
+            assert!(out.errors.is_empty());
+            assert_eq!(out.received, 1);
+            assert_eq!(docs.version(key), source.version(key));
+        }
+    }
+
+    #[test]
+    fn hub_skips_large_automatic_snapshots_but_still_repairs_a_lost_log() {
+        use bae_sync::{MemDocs, Message};
+
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = DirTransport::open(temp.path(), hub_client(), store_dir_config()).unwrap();
+        while store.recv().unwrap().is_some() {}
+        let key = DocKey::parse("root").unwrap();
+        let mut source = MemDocs::new();
+        source.load(key.clone(), &base()).unwrap();
+        let d = source.get(&key).unwrap();
+        let update = |size, before| {
+            d.get_map("m").insert("value", "x".repeat(size)).unwrap();
+            d.commit();
+            Message::Updates {
+                doc: key.clone(),
+                version: d.oplog_vv(),
+                data: source.export_updates(&key, &before).unwrap(),
+            }
+        };
+        // A small log can still ask. By the time the worker answers the
+        // live document may have grown well past the compaction budget.
+        // The first record sets the baseline. Only an append can request compaction.
+        store.send(update(50, Default::default())).unwrap();
+        store.send(update(2 << 20, d.oplog_vv())).unwrap();
+        assert!(matches!(
+            store.recv().unwrap(),
+            Some(Message::SnapshotRequest { .. })
+        ));
+        assert!(!store.send_snapshot_of(&key, d));
+        let large = update(6 << 20, d.oplog_vv());
+        assert!(store.send_snapshot_of(&key, d));
+        store.send(large).unwrap();
+        assert!(store.recv().unwrap().is_none());
+        assert_eq!(store.stats().records_written, 3);
+        fs::remove_file(store.log_path(&key)).unwrap();
+        store.send(update(100, d.oplog_vv())).unwrap();
+        assert!(matches!(
+            store.recv().unwrap(),
+            Some(Message::SnapshotRequest { .. })
+        ));
+        assert!(!store.send_snapshot_of(&key, d));
+        store
+            .send(Message::Snapshot {
+                doc: key.clone(),
+                version: d.oplog_vv(),
+                data: source.export_snapshot(&key).unwrap(),
+            })
+            .unwrap();
+        assert!(store.log_path(&key).exists());
+        assert!(store.not_written().is_empty());
+    }
 
     #[test]
     fn project_ids() {
