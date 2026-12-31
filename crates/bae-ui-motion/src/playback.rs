@@ -2505,7 +2505,9 @@ fn disk_key(job: &Job, engine: &RenderEngine, binary_stamp: u64) -> Option<u64> 
     job.disk_revision.hash(&mut state);
     job.scene.key.resolution.hash(&mut state);
     job.scene.key.sources.hash(&mut state);
-    job.scene.key.effects.hash(&mut state);
+    // content_hash includes the implementations used in this picture.
+    // The generation of the entire registry can change on every startup.
+    job.scene.key.display.hash(&mut state);
     job.time.hash(&mut state);
     engine.renderer.content_hash(&job.rc).hash(&mut state);
     media_versions(&job.rc, &job.scene.files, &mut state)?;

@@ -43,6 +43,7 @@ struct Slot {
 
 /// A declarative WGSL effect (manifest + shaders), ready to render.
 pub struct DeclarativeEffect {
+    shader_version: u64,
     def: EffectDef,
     shader: Arc<Shader>,
     slots: Vec<Slot>,
@@ -192,7 +193,15 @@ impl DeclarativeEffect {
             .as_ref()
             .and_then(|r| r.size.as_ref())
             .map(|[w, h]| [parse(w), parse(h)]);
+        let mut shaders = rustc_hash::FxHasher::default();
+        // The entire parsed effect section, including pass order, ROI and
+        // defaults. Its fields are ordered and the app build scopes disk keys.
+        format!("{decl:?}").hash(&mut shaders);
+        for file in &effect.shader_files {
+            file.text.hash(&mut shaders);
+        }
         Self {
+            shader_version: shaders.finish(),
             def: effect.def.clone(),
             timed: effect.shader_files.iter().any(|f| reads_time(&f.text)),
             shader: Arc::new(Shader {
@@ -830,14 +839,10 @@ impl DeclarativeEffect {
     // ---- The first time ([`crate::trial`]) ------------------------------------------------
 
     fn key(&self, gpu: &GpuContext) -> Key {
-        let mut shaders = rustc_hash::FxHasher::default();
-        for file in &self.shader.files {
-            file.text.hash(&mut shaders);
-        }
         let card = gpu.adapter_info();
         Key {
             effect: self.def.match_name.clone(),
-            shaders: shaders.finish(),
+            shaders: self.shader_version,
             card: format!("{} ({:?})", card.name, card.backend),
         }
     }
@@ -1111,6 +1116,10 @@ impl DeclarativeEffect {
 }
 
 impl Effect for DeclarativeEffect {
+    fn variant(&self) -> u64 {
+        self.shader_version
+    }
+
     fn def(&self) -> &EffectDef {
         &self.def
     }
@@ -1930,6 +1939,18 @@ fn vignette() -> DeclarativeEffect {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples/vignette");
     let package = Package::load(&crate::DirSource::new(path)).unwrap();
     DeclarativeEffect::new(&package.effects[0])
+}
+
+#[test]
+fn same_shader_with_different_manifest_settings_is_a_new_picture() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples/vignette");
+    let mut package = Package::load(&crate::DirSource::new(path)).unwrap();
+    let fx = &mut package.effects[0];
+    let version = DeclarativeEffect::new(fx).variant();
+    assert_eq!(version, DeclarativeEffect::new(fx).variant());
+    fx.decl.identity_when = None;
+    assert_ne!(version, DeclarativeEffect::new(fx).variant());
 }
 
 #[test]
