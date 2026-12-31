@@ -34,6 +34,7 @@ struct Key {
     clips: bool,
     /// The image is a picture as it is kept ([`GpuImage::kept`]).
     kept: bool,
+    field: Option<crate::input::SourceField>,
 }
 
 struct Compiled {
@@ -110,7 +111,7 @@ fn pixel(in: Place) -> vec4<f32> {
 }
 ";
 
-const WHOLE: &str = "
+const VERTEX: &str = "
 struct Place {
     @builtin(position) pos: vec4<f32>,
 }
@@ -119,7 +120,8 @@ fn vs_full(@builtin(vertex_index) vi: u32) -> Place {
     let uv = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u));
     return Place(vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0));
 }
-fn pixel(in: Place) -> vec4<f32> {
+";
+const WHOLE: &str = "fn pixel(in: Place) -> vec4<f32> {
     return textureLoad(t_in, vec2<i32>(floor(in.pos.xy)), 0);
 }
 ";
@@ -132,7 +134,22 @@ fn source(snippet: Option<&GpuSnippet>, key: Key) -> String {
         ..
     } = key;
     let mut s = String::from("@group(0) @binding(0) var t_in: texture_2d<f32>;\n");
-    s.push_str(if key.kept { KEPT } else { WHOLE });
+    if let Some(field) = key.field {
+        // Field separation shares the input pass. Whole progressive pictures
+        // submit the original shader and need no extra texture reads.
+        s.push_str(VERTEX);
+        s.push_str(&format!(
+            "const parity = {}i; const fine = {};\n",
+            i32::from(field.lower),
+            field.fine
+        ));
+        s.push_str(include_str!("gpu/separate.wgsl"));
+    } else {
+        if !key.kept {
+            s.push_str(VERTEX);
+        }
+        s.push_str(if key.kept { KEPT } else { WHOLE });
+    }
     let apply = match snippet {
         None => "c".to_owned(),
         Some(snippet) => {
@@ -265,6 +282,7 @@ impl ColorPasses {
                     premul,
                     clips,
                     kept,
+                    field: None,
                 };
                 self.compiled_now(device, Some(&snippet), key);
             }
@@ -329,7 +347,19 @@ impl ColorPasses {
         image: &GpuImage,
         prepared: &Prepared,
     ) -> Result<GpuImage, crate::error::RenderError> {
+        self.convert_picture(ctx, image, prepared, None)
+    }
+
+    #[cfg(any(feature = "media", test))]
+    pub(crate) fn convert_picture(
+        self: &Arc<Self>,
+        ctx: &mut crate::source::EncodeContext<'_>,
+        image: &GpuImage,
+        prepared: &Prepared,
+        field: Option<crate::input::SourceField>,
+    ) -> Result<GpuImage, crate::error::RenderError> {
         let key = Key {
+            field,
             transform: Some(prepared.snippet.key),
             format: ctx.format,
             premul: image.alpha != ImageAlpha::Straight,
@@ -379,6 +409,7 @@ impl ColorPasses {
             premul: true,
             clips: false,
             kept: true,
+            field: None,
         };
         let compiled = match prepared {
             // (A short one: compiled where it is not yet.)
@@ -442,6 +473,7 @@ impl ColorPasses {
             premul: image.alpha != ImageAlpha::Straight,
             clips: prepared.clips,
             kept: false,
+            field: None,
         };
         let compiled = self.compiled_now(device, Some(&prepared.snippet), key);
         let [w, h] = out.texel_size();

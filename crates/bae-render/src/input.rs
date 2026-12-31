@@ -1081,6 +1081,8 @@ pub struct FootageColor {
     pub alpha: Option<FootageAlpha>,
     /// Interpret Footage ▸ Invert Alpha.
     pub invert_alpha: bool,
+    /// First field of an interlaced picture, if fields are separated.
+    pub field: Option<SourceField>,
     /// Interpret Footage ▸ Premultiplied – Matted With Color: the matte
     /// (16-bit straight RGB) when it is not black.
     pub matte: Option<[u16; 3]>,
@@ -1100,6 +1102,25 @@ pub enum FootageAlpha {
     Ignore,
     Straight,
     Premultiplied,
+}
+
+/// Which set of scanlines belongs to a single display time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SourceField {
+    pub lower: bool,
+    pub fine: bool,
+}
+
+impl SourceField {
+    /// Alternate fields on a half-frame boundary without accumulating drift.
+    pub fn at(self, rate: bae_model::FrameRate, time: bae_model::Time) -> Self {
+        let span = i128::from(bae_model::Time::FLICKS_PER_SECOND) * i128::from(rate.den);
+        let phase = (i128::from(time.0) * i128::from(rate.num)).rem_euclid(span);
+        Self {
+            lower: self.lower ^ (phase * 2 >= span),
+            ..self
+        }
+    }
 }
 
 impl FootageColor {
@@ -1155,7 +1176,20 @@ impl FootageColor {
         {
             interpretation = interpretation.preserving_rgb();
         }
+        let field = view.as_ref().and_then(|v| {
+            let lower = match v.value("ae:fieldSeparationType")?.as_str()? {
+                "upper_field_first" => false,
+                "lower_field_first" => true,
+                _ => return None,
+            };
+            let fine = v
+                .value("ae:highQualityFieldSeparation")
+                .and_then(Value::as_bool)
+                == Some(true);
+            Some(SourceField { lower, fine })
+        });
         Arc::new(FootageColor {
+            field,
             interpretation,
             working,
             alpha,

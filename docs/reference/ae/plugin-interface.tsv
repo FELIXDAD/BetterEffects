@@ -1672,7 +1672,7 @@
 结构字段	AEGP_FootageInterp		native_fpsF	做了				
 结构字段	AEGP_FootageInterp		conform_fpsF	做了				
 结构字段	AEGP_FootageInterp		depthL	做了			有	
-结构字段	AEGP_FootageInterp		motion_dB	一半	读写高质量分场设置，画面分场另接		有	
+结构字段	AEGP_FootageInterp		motion_dB	一半	按场序交替取行，高质量沿边缘重建缺行。待用真 AE 的斜线像素核对		有	
 结构字段	AEGP_SoundDataFormat		sample_rateF	做了				
 结构字段	AEGP_SoundDataFormat		encoding	做了				
 结构字段	AEGP_SoundDataFormat		bytes_per_sampleL	做了				

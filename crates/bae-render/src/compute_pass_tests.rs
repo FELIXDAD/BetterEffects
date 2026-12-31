@@ -31,10 +31,14 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 ";
 
 fn fill_pipeline(gpu: &GpuContext) -> wgpu::ComputePipeline {
+    from_source(gpu, FILL)
+}
+
+fn from_source(gpu: &GpuContext, source: &str) -> wgpu::ComputePipeline {
     let device = gpu.device();
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("bae-render.test.fill"),
-        source: wgpu::ShaderSource::Wgsl(FILL.into()),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("bae-render.test.fill"),
@@ -118,4 +122,74 @@ fn colour_conversion_and_frame_blend_after_dispatches_follow_them() {
     assert_eq!(pixels(&gpu, &converted), expected);
     assert_eq!(pixels(&gpu, &nested), pixels(&gpu, &nested_alone));
     assert_eq!(pixels(&gpu, &nested_alone), expected);
+}
+
+#[test]
+fn separate_fields_before_conversion_without_borrowing_an_opposite_line() {
+    use crate::input::SourceField;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let pipeline = fill_pipeline(&gpu);
+    let passes = Arc::new(ColorPasses::default());
+    let prepared = Prepared::new(gpu.device(), gpu.queue(), &Default::default());
+    let source = with_encode_context(&gpu, |ctx| fill(ctx, &pipeline)).unwrap();
+    let original = read_pixels(&gpu, &source).unwrap();
+    for fine in [true, false] {
+        for lower in [true, false] {
+            let field = SourceField { lower, fine };
+            let out = with_encode_context(&gpu, |ctx| {
+                passes.convert_picture(ctx, &source, &prepared, Some(field))
+            })
+            .unwrap();
+            let result = read_pixels(&gpu, &out).unwrap();
+            for y in 0..8 {
+                let row = if lower { y.max(1) } else { y.min(6) };
+                for x in 0..16 {
+                    assert_eq!(
+                        result[y * 16 + x],
+                        original[row * 16 + x],
+                        "{lower} {fine} {x} {y}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fine_field_separation_keeps_a_diagonal_edge() {
+    use crate::input::SourceField;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let shader = FILL.replace("p.x, p.y, 0.6", "select(0.0,1.0,id.x >= id.y), 0.0, 0.0");
+    let pipeline = from_source(&gpu, &shader);
+    let source = with_encode_context(&gpu, |ctx| fill(ctx, &pipeline)).unwrap();
+    let passes = Arc::new(ColorPasses::default());
+    let prepared = Prepared::new(gpu.device(), gpu.queue(), &Default::default());
+    for (fine, expected) in [(true, 1.0), (false, 0.5)] {
+        let field = SourceField { lower: false, fine };
+        let out = with_encode_context(&gpu, |ctx| {
+            passes.convert_picture(ctx, &source, &prepared, Some(field))
+        })
+        .unwrap();
+        assert_eq!(read_pixels(&gpu, &out).unwrap()[17][0], expected);
+    }
+}
+
+#[test]
+fn separate_fields_follow_half_frame_times() {
+    use crate::input::SourceField;
+    use bae_model::{FrameRate, Time};
+    for rate in [FrameRate::FPS_24, FrameRate::FPS_29_97] {
+        let first = SourceField {
+            lower: true,
+            fine: false,
+        };
+        let second = first.at(rate, Time(rate.frame_duration().0 / 2));
+        assert!(!second.lower);
+        assert_eq!(first, first.at(rate, rate.frame_duration()));
+        assert_eq!(first, first.at(rate, Time::ZERO));
+    }
 }
