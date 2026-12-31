@@ -515,6 +515,7 @@ impl AvWriterEncoder {
             Ok(AvWriterEncoder {
                 settings: EncodeSettings {
                     // What the encoder took.
+                    bit_rate: settings.effective_bit_rate(),
                     constant_bit_rate: rate == RateControl::Constant,
                     ..settings.clone()
                 },
@@ -1022,7 +1023,8 @@ fn video_settings(
 
         // Compression properties and the hardware encoder only apply to the
         // long-GOP codecs; ProRes rejects unknown keys.
-        let bit_rate = settings.bit_rate.map(NSNumber::new_u64);
+        let target = settings.effective_bit_rate();
+        let bit_rate = target.map(NSNumber::new_u64);
         let quality = settings
             .quality
             .map(|q| NSNumber::new_f32(q.clamp(0.0, 1.0)));
@@ -1040,7 +1042,7 @@ fn video_settings(
         let constant_key = NSString::from_str(CONSTANT_BIT_RATE_KEY);
         let frame_rate = NSNumber::new_f64(settings.frame_rate.as_f64());
         // No second with more bytes than the bit rate gives it.
-        let limits = settings.bit_rate.map(|rate| {
+        let limits = target.map(|rate| {
             NSArray::from_retained_slice(&[NSNumber::new_u64(rate / 8), NSNumber::new_f64(1.0)])
         });
         if matches!(settings.codec, VideoCodec::H264 | VideoCodec::Hevc) {

@@ -2148,16 +2148,17 @@ fn option_row(ui: &mut Ui, label_w: f32, label: &str, add: impl FnOnce(&mut Ui))
 }
 
 fn target_bitrate(ui: &mut Ui, rate: &mut f64) {
+    let max = bae_media::export::MAX_BIT_RATE_MBPS as f64;
     let label = tr("Target Bitrate [Mbps]:");
     option_row(ui, 140.0, label, |ui| {
-        // Only dragging uses the shorter range. Keep typed and preset rates on repaint.
+        // Old presets can be outside the editable range. Keep them on repaint.
         ui.add(
-            egui::Slider::new(rate, 1.0..=240.0)
+            egui::Slider::new(rate, 1.0..=max)
                 .clamping(egui::SliderClamping::Never)
                 .show_value(false),
         );
         ui.add_space(8.0);
-        fields::number(ui, rate, 0.1..=800.0, 2, "", label);
+        fields::number(ui, rate, 0.1..=max, 2, "", label);
     });
 }
 

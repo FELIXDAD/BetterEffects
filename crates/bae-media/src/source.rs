@@ -43,6 +43,17 @@ pub enum MediaError {
         /// The file, without its end.
         path: PathBuf,
     },
+    /// The header could not be verified. Keep the rendered file for recovery.
+    #[error("could not verify the movie header. The file was kept at {path}")]
+    UnverifiedMovie {
+        /// Actual path, possibly next to the previous export.
+        path: PathBuf,
+    },
+    /// The system encoder closed the file but produced no playable video.
+    #[error(
+        "The encoder could not write a movie at this bit rate. Choose a lower bit rate or another codec."
+    )]
+    RejectedBitRate,
     /// The system's encoder failed on frames of a size it may not take.
     #[error(
         "{codec} could not be encoded at {width}×{height}; choose another codec or a smaller size"

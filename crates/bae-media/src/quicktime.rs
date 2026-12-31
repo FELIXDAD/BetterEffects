@@ -438,6 +438,7 @@ pub fn encode(
     Ok(Box::new(Movie {
         settings: EncodeSettings {
             // What the encoder took.
+            bit_rate: inner.settings().bit_rate,
             constant_bit_rate: inner.settings().constant_bit_rate,
             ..settings.clone()
         },

@@ -332,7 +332,29 @@ pub struct EncodeSettings {
     pub hardware_prores: bool,
 }
 
+/// Highest target accepted for new exports, in decimal megabits per second.
+pub const MAX_BIT_RATE_MBPS: u64 = 240;
+
 impl EncodeSettings {
+    /// Limit a requested rate only for encoding. Old projects and presets keep
+    /// their target, and an unspecified rate still uses the encoder default.
+    pub fn effective_bit_rate(&self) -> Option<u64> {
+        self.rate_for_platform(cfg!(target_os = "macos"))
+    }
+
+    fn rate_for_platform(&self, mac: bool) -> Option<u64> {
+        let requested = self.bit_rate?;
+        // Excessive rates can hang the Mac hardware encoder. Use the same
+        // budget per frame as 80 Mbps at 24 fps, rounded down to whole Mbps.
+        let mbps = if mac && matches!(self.codec, VideoCodec::H264 | VideoCodec::Hevc) {
+            let FrameRate { num, den } = self.frame_rate;
+            (u64::from(num) * 80 / (24 * u64::from(den.max(1)))).clamp(80, MAX_BIT_RATE_MBPS)
+        } else {
+            MAX_BIT_RATE_MBPS
+        };
+        Some(requested.min(mbps * 1_000_000))
+    }
+
     /// The keyframe distance the long-GOP encoders use: the setting, or a
     /// keyframe every two seconds (Adobe Media Encoder's H.264 / HEVC
     /// default range). Encoder defaults can be a single keyframe, which
@@ -1726,6 +1748,46 @@ impl EncoderFormat for ImageSequenceFormat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn movie_bit_rate_limits_do_not_change_the_preset() {
+        for codec in [VideoCodec::H264, VideoCodec::Hevc] {
+            for (fps, ceiling) in [
+                (FrameRate::new(12, 1), 80),
+                (FrameRate::FPS_23_976, 80),
+                (FrameRate::FPS_24, 80),
+                (FrameRate::FPS_25, 83),
+                (FrameRate::FPS_29_97, 99),
+                (FrameRate::FPS_30, 100),
+                (FrameRate::FPS_59_94, 199),
+                (FrameRate::FPS_60, 200),
+                (FrameRate::FPS_120, 240),
+            ] {
+                let mut s = EncodeSettings::new("movie.mp4", codec, 128, 96, fps);
+                assert_eq!(s.effective_bit_rate(), None);
+                for asked in [
+                    100_000,
+                    15_500_000,
+                    80_000_000,
+                    240_000_000,
+                    800_000_000,
+                    u64::MAX,
+                ] {
+                    s.bit_rate = Some(asked);
+                    assert_eq!(
+                        s.rate_for_platform(true),
+                        Some(asked.min(ceiling * 1_000_000))
+                    );
+                    assert_eq!(s.rate_for_platform(false), Some(asked.min(240_000_000)));
+                    assert_eq!(
+                        s.effective_bit_rate(),
+                        s.rate_for_platform(cfg!(target_os = "macos"))
+                    );
+                    assert_eq!(s.bit_rate, Some(asked));
+                }
+            }
+        }
+    }
 
     #[test]
     fn sequence_patterns() {
