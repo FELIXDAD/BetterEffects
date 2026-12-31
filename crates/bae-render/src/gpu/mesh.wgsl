@@ -192,7 +192,7 @@ fn fs_mesh(i: VsOut, @builtin(front_facing) front: bool) -> FsOut {
     let a = coverage(i.uv, alpha, metallic) * f.out.y;
     var n = normalize(i.normal);
     if m.maps[2].y.w > 0.5 {
-        let map = 2.0 * textureSample(t_normal, s_mat, coord(2u,i.uv)).xyz - 1.0;
+        let map = 2.0 * textureSample(t_normal, s_normal, coord(2u,i.uv)).xyz - 1.0;
         let tangent = i.tangent.xyz - n * dot(n,i.tangent.xyz);
         if dot(tangent,tangent) > 1e-10 {
             let t = normalize(tangent);
@@ -203,11 +203,11 @@ fn fs_mesh(i: VsOut, @builtin(front_facing) front: bool) -> FsOut {
     if !facing { n = -n; }
     var emission = m.emissive.rgb;
     if m.maps[3].y.w > 0.5 {
-        emission *= textureSample(t_emission, s_mat, coord(3u,i.uv)).rgb;
+        emission *= textureSample(t_emission, s_emission, coord(3u,i.uv)).rgb;
     }
     var ao = 1.0;
     if m.maps[4].y.w > 0.5 {
-        ao = mix(1.0,textureSample(t_ao, s_mat, coord(4u,i.uv)).r,m.pbr.w);
+        ao = mix(1.0,textureSample(t_ao, s_ao, coord(4u,i.uv)).r,m.pbr.w);
     }
     let a2 = highlight_width(rough, i.normal);
     if a <= 0.0 { discard; }

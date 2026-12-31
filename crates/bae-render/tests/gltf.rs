@@ -226,6 +226,82 @@ fn light(kind: LightKind) -> Light {
 }
 
 #[test]
+fn glb_sampler_slots() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = Chart::default();
+    for i in 0..6 {
+        c.object(i);
+    }
+    // One image, three texture objects. Red and green vary with U, blue with V.
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_fn(2, 2, |x, y| {
+        image::Rgba([x as u8 * 255, x as u8 * 255, y as u8 * 255, 255])
+    })
+    .write_to(&mut png, image::ImageFormat::Png)
+    .unwrap();
+    let png = png.into_inner();
+    let view = c.views.len();
+    c.views
+        .push(json!({"buffer":0,"byteOffset":c.data.len(),"byteLength":png.len()}));
+    c.data.extend(png);
+    let flat = |index: usize, scale: f32| {
+        json!({"pbrMetallicRoughness":{"baseColorTexture":{
+            "index":index,"extensions":{"KHR_texture_transform":{"offset":[-0.25,1.75],"scale":[scale,scale]}}
+        }}})
+    };
+    let doc = json!({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "extensionsUsed":["KHR_texture_transform"],"meshes":[{"primitives":c.primitives}],
+        "images":[{"bufferView":view,"mimeType":"image/png"}],
+        "textures":[{"source":0,"sampler":1},{"source":0,"sampler":0},{"source":0}],
+        "samplers":[{"magFilter":9729,"minFilter":9728},{"magFilter":9728,"minFilter":9984,"wrapS":33071,"wrapT":33648}],
+        "materials":[flat(2,0.),flat(0,0.),
+            {"pbrMetallicRoughness":{"baseColorTexture":{"index":0},"baseColorFactor":[1,0,0,1]},
+             "emissiveFactor":[0,1,0],"emissiveTexture":{"index":1}},
+            flat(1,128.),flat(2,128.),{}],
+        "buffers":[{"byteLength":c.data.len()}],"bufferViews":c.views,"accessors":c.accessors});
+    let mut json = doc.to_string().into_bytes();
+    json.resize(json.len().next_multiple_of(4), b' ');
+    c.data.resize(c.data.len().next_multiple_of(4), 0);
+    let mut glb = b"glTF\x02\0\0\0".to_vec();
+    glb.extend(((28 + json.len() + c.data.len()) as u32).to_le_bytes());
+    for (name, bytes) in [(b"JSON", json), (b"BIN\0", c.data)] {
+        glb.extend((bytes.len() as u32).to_le_bytes());
+        glb.extend(name);
+        glb.extend(bytes);
+    }
+    let file = dir.path().join("samplers.glb");
+    std::fs::write(&file, glb).unwrap();
+    let mut comp = scene(&file, 700, 220);
+    comp.layers[0].material.accepts_lights = false;
+    let image = pixels(&mut Renderer::new(gpu), &comp, &RenderRequest::full());
+    let midtones = |center: u32, channel: usize| {
+        (center - 12..center + 12)
+            .filter(|&x| (4..=251).contains(&image.get_pixel(x, 110)[channel]))
+            .count()
+    };
+    let counts = [
+        midtones(300, 0),
+        midtones(300, 1),
+        midtones(400, 0),
+        midtones(500, 0),
+    ];
+    let repeat = image.get_pixel(100, 110);
+    let wrapped = image.get_pixel(200, 110);
+    println!("sampler pixels {counts:?}, repeat {repeat:?}, clamp/mirror {wrapped:?}");
+    // The base and emission slots magnify differently. Only box five uses a smaller mip.
+    assert_eq!(counts[0], 0);
+    assert!(counts[1] > 18);
+    assert_eq!(counts[2], 0);
+    assert_eq!(counts[3], 24);
+    assert!(image.get_pixel(288, 110)[0] < 4 && image.get_pixel(311, 110)[0] > 251);
+    assert!(repeat[0] > 150 && repeat[2] > 150);
+    assert!(wrapped[0] < 4 && wrapped[2] < 4 && wrapped[3] == 255);
+}
+
+#[test]
 fn imported_material_chart() {
     let dir = tempfile::tempdir().unwrap();
     let file = chart(dir.path());

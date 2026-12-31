@@ -456,9 +456,35 @@ impl Default for Material {
     }
 }
 
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, Default)]
+pub enum Wrap {
+    #[default]
+    Repeat,
+    Mirror,
+    Clamp,
+}
+
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, Default)]
+pub enum MipFilter {
+    #[default]
+    Linear,
+    Nearest,
+    Off,
+}
+
+/// Sampling belongs to the texture, not the source image it references.
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, Default)]
+pub struct TextureSampler {
+    pub mag_nearest: bool,
+    pub min_nearest: bool,
+    pub mip: MipFilter,
+    pub wrap: [Wrap; 2],
+}
+
 /// A decoded texture.
 #[derive(Debug)]
 pub struct Texture {
+    pub sampler: TextureSampler,
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
@@ -733,6 +759,7 @@ fn decode_texture(bytes: &[u8]) -> Result<Texture, String> {
     if let Some(decoded) = bae_media::still::rgba8(bytes) {
         let (width, height, rgba) = decoded.map_err(|e| e.to_string())?;
         return Ok(Texture {
+            sampler: Default::default(),
             width,
             height,
             rgba,
@@ -761,6 +788,7 @@ fn decode_texture(bytes: &[u8]) -> Result<Texture, String> {
             let (width, height, rgba) =
                 bae_media::still::tga::rgba8(bytes).map_err(|e| e.to_string())?;
             return Ok(Texture {
+                sampler: Default::default(),
                 width,
                 height,
                 rgba,
@@ -772,6 +800,7 @@ fn decode_texture(bytes: &[u8]) -> Result<Texture, String> {
     .map_err(|e| e.to_string())?
     .to_rgba8();
     Ok(Texture {
+        sampler: Default::default(),
         width: image.width(),
         height: image.height(),
         rgba: image.into_raw(),

@@ -18,7 +18,7 @@ use super::pose::{self, GpuBody, GpuPose, MOVING_FLOATS, PosePipelines};
 use crate::camera::Projection;
 use crate::graph::{MeshModel, MeshNode, SkyNode};
 use crate::light::{Falloff, LightKind};
-use crate::model::{Model, Shown};
+use crate::model::{MipFilter, Model, Shown, TextureSampler, Wrap};
 use crate::packed::wgsl;
 use crate::source::GpuImage;
 
@@ -182,6 +182,7 @@ pub(crate) struct MeshPipelines {
     pipeline_layout: wgpu::PipelineLayout,
     pipelines: FxHashMap<(wgpu::TextureFormat, Option<wgpu::Face>, u32), wgpu::RenderPipeline>,
     sampler: wgpu::Sampler,
+    samplers: FxHashMap<TextureSampler, wgpu::Sampler>,
     mips: Option<super::mips::Mips>,
     /// Untextured materials sample it.
     white: Option<wgpu::TextureView>,
@@ -522,6 +523,39 @@ fn plane_caster_pipeline(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu:
     (layout, pipeline)
 }
 
+fn material_sampler(device: &wgpu::Device, s: TextureSampler) -> wgpu::Sampler {
+    let [u, v] = s.wrap.map(|mode| match mode {
+        Wrap::Repeat => wgpu::AddressMode::Repeat,
+        Wrap::Mirror => wgpu::AddressMode::MirrorRepeat,
+        Wrap::Clamp => wgpu::AddressMode::ClampToEdge,
+    });
+    let filter = |nearest| {
+        if nearest {
+            wgpu::FilterMode::Nearest
+        } else {
+            wgpu::FilterMode::Linear
+        }
+    };
+    let linear = !s.mag_nearest && !s.min_nearest && s.mip == MipFilter::Linear;
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("bae-render.mesh"),
+        address_mode_u: u,
+        address_mode_v: v,
+        mag_filter: filter(s.mag_nearest),
+        min_filter: filter(s.min_nearest),
+        mipmap_filter: if s.mip == MipFilter::Linear {
+            wgpu::MipmapFilterMode::Linear
+        } else {
+            wgpu::MipmapFilterMode::Nearest
+        },
+        // Keep LOD positive for minification but below the first mip transition.
+        // Clamping to zero would force the magnification filter on Vulkan.
+        lod_max_clamp: if s.mip == MipFilter::Off { 0.25 } else { 32.0 },
+        anisotropy_clamp: if linear { 8 } else { 1 },
+        ..Default::default()
+    })
+}
+
 impl MeshPipelines {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         super::studio::texels();
@@ -564,23 +598,19 @@ impl MeshPipelines {
             },
             count: None,
         };
+        let mut slots = vec![uniform(0, wgpu::ShaderStages::FRAGMENT)];
+        for i in 0..6 {
+            slots.push(sampled_texture(i + 1));
+            slots.push(wgpu::BindGroupLayoutEntry {
+                binding: i + 7,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            });
+        }
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("bae-render.mesh.material"),
-            entries: &[
-                uniform(0, wgpu::ShaderStages::FRAGMENT),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                sampled_texture(2),
-                sampled_texture(3),
-                sampled_texture(4),
-                sampled_texture(5),
-                sampled_texture(6),
-                sampled_texture(7),
-            ],
+            entries: &slots,
         });
         let env_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("bae-render.mesh.env"),
@@ -672,16 +702,10 @@ impl MeshPipelines {
             compare: Some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("bae-render.mesh"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 8,
-            ..Default::default()
-        });
+        let default = TextureSampler::default();
+        let sampler = material_sampler(device, default);
+        let mut samplers = FxHashMap::default();
+        samplers.insert(default, sampler.clone());
         Self {
             module,
             frame_layout,
@@ -690,6 +714,7 @@ impl MeshPipelines {
             pipeline_layout,
             pipelines: FxHashMap::default(),
             sampler,
+            samplers,
             mips: None,
             white: None,
             models: FxHashMap::default(),
@@ -925,12 +950,24 @@ impl MeshPipelines {
             .enumerate()
             .map(|(i, t)| {
                 let size = [t.width, t.height];
-                let texture = mips.texture(device, queue, size, &t.rgba, colors.contains(&i));
+                let texture = mips.texture(
+                    device,
+                    queue,
+                    size,
+                    &t.rgba,
+                    colors.contains(&i),
+                    t.sampler.mip != MipFilter::Off,
+                );
+                let sampler = self
+                    .samplers
+                    .entry(t.sampler)
+                    .or_insert_with(|| material_sampler(device, t.sampler))
+                    .clone();
                 let color = texture.create_view(&wgpu::TextureViewDescriptor {
                     format: Some(wgpu::TextureFormat::Rgba8UnormSrgb),
                     ..Default::default()
                 });
-                (texture.create_view(&Default::default()), color)
+                (texture.create_view(&Default::default()), color, sampler)
             })
             .collect();
         let materials = model
@@ -975,12 +1012,14 @@ impl MeshPipelines {
                     m.occlusion_texture,
                     m.transmission_texture,
                 ];
-                let mut entries = Vec::with_capacity(8);
+                let mut entries = Vec::with_capacity(13);
                 for (i, map) in maps.into_iter().enumerate() {
                     let mut view = &white;
+                    let mut sampler = &self.sampler;
                     if let Some(t) = map
-                        && let Some((linear, color)) = textures.get(t.index)
+                        && let Some((linear, color, filter)) = textures.get(t.index)
                     {
+                        sampler = filter;
                         view = if i == 3 { color } else { linear };
                         data.extend(t.transform[0]);
                         data.push(f32::from(t.uv1));
@@ -990,8 +1029,12 @@ impl MeshPipelines {
                         data.extend([0.; 8]);
                     }
                     entries.push(wgpu::BindGroupEntry {
-                        binding: i as u32 + 2,
+                        binding: i as u32 + 1,
                         resource: wgpu::BindingResource::TextureView(view),
+                    });
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: i as u32 + 7,
+                        resource: wgpu::BindingResource::Sampler(sampler),
                     });
                 }
                 let uniform = device.buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1002,10 +1045,6 @@ impl MeshPipelines {
                 entries.push(wgpu::BindGroupEntry {
                     binding: 0,
                     resource: uniform.as_entire_binding(),
-                });
-                entries.push(wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
                 });
                 let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("bae-render.mesh.material"),

@@ -582,6 +582,7 @@ impl Reader<'_> {
                 }
             }
             Texture {
+                sampler: Default::default(),
                 width,
                 height,
                 rgba,
@@ -627,6 +628,7 @@ impl Reader<'_> {
             p[3] = if holes_in_alpha { a } else { r.max(g).max(b) };
         }
         let made = Texture {
+            sampler: Default::default(),
             width,
             height,
             rgba,

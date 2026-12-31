@@ -12,13 +12,18 @@ struct Material {
     maps: array<MapUV, 6>,
 }
 @group(1) @binding(0) var<uniform> m: Material;
-@group(1) @binding(1) var s_mat: sampler;
-@group(1) @binding(2) var t_base: texture_2d<f32>;
-@group(1) @binding(3) var t_mr: texture_2d<f32>;
-@group(1) @binding(4) var t_normal: texture_2d<f32>;
-@group(1) @binding(5) var t_emission: texture_2d<f32>;
-@group(1) @binding(6) var t_ao: texture_2d<f32>;
-@group(1) @binding(7) var t_transmission: texture_2d<f32>;
+@group(1) @binding(1) var t_base: texture_2d<f32>;
+@group(1) @binding(2) var t_mr: texture_2d<f32>;
+@group(1) @binding(3) var t_normal: texture_2d<f32>;
+@group(1) @binding(4) var t_emission: texture_2d<f32>;
+@group(1) @binding(5) var t_ao: texture_2d<f32>;
+@group(1) @binding(6) var t_transmission: texture_2d<f32>;
+@group(1) @binding(7) var s_base: sampler;
+@group(1) @binding(8) var s_mr: sampler;
+@group(1) @binding(9) var s_normal: sampler;
+@group(1) @binding(10) var s_emission: sampler;
+@group(1) @binding(11) var s_ao: sampler;
+@group(1) @binding(12) var s_transmission: sampler;
 
 fn coord(slot: u32, uv: vec4<f32>) -> vec2<f32> {
     let t = m.maps[slot];
@@ -42,7 +47,7 @@ fn albedo(uv: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
         base *= color;
     }
     if m.maps[0].y.w > 0.5 {
-        base *= from_srgb(textureSample(t_base, s_mat, coord(0u,uv)));
+        base *= from_srgb(textureSample(t_base, s_base, coord(0u,uv)));
     }
     return base;
 }
@@ -50,7 +55,7 @@ fn albedo(uv: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
 fn metal_rough(uv: vec4<f32>) -> vec2<f32> {
     var mr = m.pbr.xy;
     if m.maps[1].y.w > 0.5 {
-        mr *= textureSample(t_mr, s_mat, coord(1u,uv)).bg;
+        mr *= textureSample(t_mr, s_mr, coord(1u,uv)).bg;
     }
     return mr;
 }
@@ -65,7 +70,7 @@ fn coverage(uv: vec4<f32>, alpha: f32, metallic: f32) -> f32 {
     // Thin straight-through approximation, no refraction. Metallic areas
     // cannot transmit. Retain the normal-incidence dielectric reflection.
     if m.surface.y > 0.0 {
-        let transmit = m.surface.y * textureSample(t_transmission, s_mat, coord(5u,uv)).r;
+        let transmit = m.surface.y * textureSample(t_transmission, s_transmission, coord(5u,uv)).r;
         let f0 = (m.emissive.w - 1.0) / (m.emissive.w + 1.0);
         a *= 1.0 - transmit * (1.0 - metallic) * (1.0 - f0 * f0);
     }

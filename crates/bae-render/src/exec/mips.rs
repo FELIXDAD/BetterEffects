@@ -89,13 +89,18 @@ impl Mips {
         [width, height]: [u32; 2],
         rgba: &[u8],
         color: bool,
+        mipmaps: bool,
     ) -> wgpu::Texture {
         let size = wgpu::Extent3d {
             width: width.max(1),
             height: height.max(1),
             depth_or_array_layers: 1,
         };
-        let levels = size.max_mips(wgpu::TextureDimension::D2);
+        let levels = if mipmaps {
+            size.max_mips(wgpu::TextureDimension::D2)
+        } else {
+            1
+        };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("bae-render.mesh.texture"),
             size,

@@ -10,7 +10,8 @@ use serde_json::Value as Json;
 
 use super::motion::{Body, Clip, Ease, Joint, Motion, Node, Place, Pull, Shape, Target, Track};
 use super::{
-    AlphaMode, LeftOut, Material, Model, ModelCamera, ModelLight, Part, Texture, TextureMap,
+    AlphaMode, LeftOut, Material, MipFilter, Model, ModelCamera, ModelLight, Part, Texture,
+    TextureMap, TextureSampler, Wrap,
 };
 
 const GLB_MAGIC: u32 = 0x4654_6C67; // "glTF"
@@ -300,6 +301,24 @@ fn index(j: &Json, key: &str) -> Option<usize> {
     j.get(key).and_then(Json::as_u64).map(|v| v as usize)
 }
 
+fn texture_sampler(s: &Json) -> TextureSampler {
+    let min = index(s, "minFilter");
+    TextureSampler {
+        mag_nearest: index(s, "magFilter") == Some(9728),
+        min_nearest: matches!(min, Some(9728 | 9984 | 9986)),
+        mip: match min {
+            Some(9728 | 9729) => MipFilter::Off,
+            Some(9984 | 9985) => MipFilter::Nearest,
+            _ => MipFilter::Linear,
+        },
+        wrap: ["wrapS", "wrapT"].map(|key| match index(s, key) {
+            Some(33071) => Wrap::Clamp,
+            Some(33648) => Wrap::Mirror,
+            _ => Wrap::Repeat,
+        }),
+    }
+}
+
 /// Validate before allocating (including interleaved vertex attributes).
 fn validate_range(
     len: usize,
@@ -520,13 +539,19 @@ impl<'a> Reader<'a> {
                         self.view(view).ok().map(|(d, _)| d.to_vec())
                     }
                 });
-                bytes
+                let mut texture = bytes
                     .and_then(|b| super::decode_texture(&b).ok())
                     .unwrap_or_else(|| Texture {
+                        sampler: Default::default(),
                         width: 1,
                         height: 1,
                         rgba: vec![255; 4],
-                    })
+                    });
+                if let Some(s) = index(t, "sampler").and_then(|i| arr(self.doc, "samplers").get(i))
+                {
+                    texture.sampler = texture_sampler(s);
+                }
+                texture
             })
             .collect()
     }
@@ -1023,6 +1048,27 @@ fn local(node: &Json) -> Place {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texture_filters() {
+        for (min, nearest, mip) in [
+            (9728, true, MipFilter::Off),
+            (9729, false, MipFilter::Off),
+            (9984, true, MipFilter::Nearest),
+            (9985, false, MipFilter::Nearest),
+            (9986, true, MipFilter::Linear),
+            (9987, false, MipFilter::Linear),
+        ] {
+            let s = texture_sampler(&serde_json::json!({"minFilter":min}));
+            assert_eq!((s.min_nearest, s.mip), (nearest, mip));
+        }
+        for s in [
+            serde_json::json!({}),
+            serde_json::json!({"minFilter":0,"magFilter":9984,"wrapS":null}),
+        ] {
+            assert_eq!(texture_sampler(&s), TextureSampler::default());
+        }
+    }
 
     #[test]
     fn compression_requires_a_readable_fallback() {
