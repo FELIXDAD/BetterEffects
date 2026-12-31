@@ -1,0 +1,70 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: 'sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers >/dev/null'
+      - run: |
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+
+          cargo fmt -p bae-media -- --check 2>&1 | tee results/fmt.txt
+          cargo test --locked -p bae-media --features bae-gpu/vulkan --lib -- sequence_batch_replaces_lookahead_and_respects_the_frame_budget sequence_step_is_local_to_each_source_and_delivery spare_pixels_share_the_working_budget_and_drop_on_cancel --test-threads=1 2>&1 | tee results/tests.txt
+          cargo clippy --locked -p bae-media --features bae-gpu/vulkan --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: trace-linux, path: results/*.txt, retention-days: 3}
+  handles:
+    needs: focused
+    runs-on: macos-15
+    timeout-minutes: 145
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: |
+
+          mkdir -p results
+          set -o pipefail
+          python3 -m pip install --break-system-packages --quiet imageio-ffmpeg==0.6.0
+          sed -i '' '/hflip/d' generate.py
+          python3 generate.py generate > results/streams.txt
+          git restore -- generate.py
+          export BAE_SEQUENCE_FPS=30 BAE_SEQUENCE_HZ=60 BAE_SEQUENCE_MODE=play BAE_SEQUENCE_LOG=1
+          export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0
+          export BAE_REQUIRE_GPU=1 PAIR=offset
+          git restore --source=2443071dfb637be759ed75d06bac675083753a42 -- crates/bae-media/src/library.rs
+          if cargo test --release --locked -p bae-media --lib one_texture_slot_still_has_two_visible_movie_positions -- --nocapture 2>&1 | tee results/before.txt; then exit 1;fi
+          grep -q 'left: None' results/before.txt
+          git restore --source=HEAD -- crates/bae-media/src/library.rs
+          cargo test --release --locked -p bae-media --lib -- one_texture_slot_still_has_two_visible_movie_positions --nocapture 2>&1 | tee results/after.txt
+          cargo clippy --locked -p bae-media --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+          python3 trace.py
+          cargo test --release --locked -p bae-ui-motion --lib --no-run --message-format=json-render-diagnostics > target-files.json 2>results/trace-build.txt || { tail -60 results/trace-build.txt; exit 1; }
+          binary=$(python3 -c 'import json;print(next(o["executable"] for o in map(json.loads,open("target-files.json")) if o.get("executable") and o["target"]["name"]=="bae_ui_motion"))')
+          for anchor in 58 60 62; do
+            export START_AT=$anchor
+            for codec in h264 hevc; do
+              export BAE_SEQUENCE="$PWD/$codec-2160.mp4"
+              "$binary" tests::playback_sequence::playback_sequence --exact --ignored --nocapture 2>&1 | tee results/$codec-$anchor.txt
+            done
+          done
+          grep -H '^PLAY ' results/*.txt | tee summary.txt
+          test $(wc -l <summary.txt) -eq 6
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: trace-mac, path: results/*.txt, retention-days: 3}
