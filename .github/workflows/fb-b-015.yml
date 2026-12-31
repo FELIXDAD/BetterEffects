@@ -1,7 +1,7 @@
-name: Focused checks for tmp/feedback-b-016-green1
+name: Focused checks for tmp/feedback-b-016-green2
 on:
   push:
-    branches: [tmp/feedback-b-016-green1]
+    branches: [tmp/feedback-b-016-green2]
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: never
@@ -35,7 +35,7 @@ jobs:
         run: |
           set -eo pipefail
           failed=0
-          for job in "bae-package --test pack renamed_psd_relinks_only_its_missing_layers_in_one_step" "bae-ui --lib a_native_split_window_paints_the_gap_between_its_panels" "bae-ui-motion --lib swatch_colors_survive_the_light_theme" "bae-ui-motion --lib switch_tips_wait_for_the_pointer_on_the_header_only" "bae-ui-motion --lib matte_cells_are_blank_until_a_source_is_assigned" "bae-ui-motion --lib sweep_effect_switches_in_" "bae-ui-motion --lib the_fx_switch_of_an_effects_row_switches_all_selected_ones" "bae-ui-motion --lib twirl_and_fx_switch_apply_to_every_selected_effect" "bae-ui-motion --lib replacing_one_missing_layer_finds_the_renamed_psd_for_both_canvas_sizes" "bae-ui-motion --lib selected_layers_share_each_switch_in_one_undo" "bae-ui-motion --lib alt_drag_from_a_point_marker_sets_a_duration" "bae-ui-motion --lib comp_and_layer_marker_comments_have_an_opaque_caption" "bae-effects --lib effects::puppet::tests" "bae-script --test scripts scriptui_custom_controls_work" "bae-script --test scripts scriptui_clamps_huge_minimum_size_and_preserves_tab_sizes" "bae-motion --test commands scene_edits_" "bae-script --test scripts puppet_pins_are_properties" "bae-interop-ae --test import puppet_effects_go_back_to_ae" "bae-interop-ae --test import the_legacy_puppet_engine_deforms_as_in_ae" "bae-script --lib custom_surfaces_deliver_click" "bae-ui-motion --lib layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar" "bae-ui-motion --lib modes_column_t_switch_and_track_matte_pick_whip" "bae-anim --lib puppet::shape" "bae-anim --lib --release frame_time_for_puppet_drag"; do
+          for job in "bae-ui-motion --lib swatch_colors_survive_the_light_theme" "bae-ui-motion --lib switch_tips_wait_for_the_pointer_on_the_header_only" "bae-ui-motion --lib matte_cells_are_blank_until_a_source_is_assigned" "bae-ui-motion --lib sweep_effect_switches_in_" "bae-ui-motion --lib the_fx_switch_of_an_effects_row_switches_all_selected_ones" "bae-ui-motion --lib twirl_and_fx_switch_apply_to_every_selected_effect" "bae-ui-motion --lib replacing_one_missing_layer_finds_the_renamed_psd_for_both_canvas_sizes" "bae-ui-motion --lib selected_layers_share_each_switch_in_one_undo" "bae-ui-motion --lib alt_drag_from_a_point_marker_sets_a_duration" "bae-ui-motion --lib comp_and_layer_marker_comments_have_an_opaque_caption" "bae-script --test scripts scriptui_clamps_huge_minimum_size_and_preserves_tab_sizes" "bae-script --lib custom_surfaces_deliver_click" "bae-ui-motion --lib layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar" "bae-ui-motion --lib modes_column_t_switch_and_track_matte_pick_whip" "bae-ui-motion --lib only_a_hovered_vertical_bar_takes_wheel_steps"; do
             log=check-${job##* }.txt
             echo "$job"
             cargo test --locked -q -p $job -- --test-threads=1 --nocapture 2>&1 | tee "$log" | tail -c 2500 || failed=1

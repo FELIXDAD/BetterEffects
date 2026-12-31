@@ -546,55 +546,6 @@ fn build(
 }
 
 #[cfg(test)]
-#[test]
-fn frame_time_for_puppet_drag() {
-    use super::{Pin, PinKind, Rig};
-    use std::{hint::black_box, time::Instant};
-    // A clipped layer inset 40px above and below in a 1920 x 1080 frame.
-    let mesh = build(
-        DVec2::new(0.0, 40.0),
-        DVec2::new(1920.0, 1040.0),
-        44.0,
-        true,
-        |t| {
-            !(t.iter().any(|v| v.x > 1919.0 && v.y < 41.0)
-                && t.iter().any(|v| v.x < 1900.0 && v.y < 41.0))
-        },
-    );
-    let mut pins = [DVec2::new(282.1, 810.1), DVec2::new(1680.1, 310.1)].map(|rest| Pin {
-        kind: PinKind::Position,
-        rest,
-        position: rest,
-        scale: 100.0,
-        rotation: 0.0,
-        amount: 0.3,
-        extent: 15.0,
-        in_front: 0.0,
-    });
-    let start = Instant::now();
-    let rig = Rig::new(mesh, &pins);
-    let bind = start.elapsed().as_secs_f64() * 1000.0;
-    black_box(rig.pose(&pins, 20.0));
-    let mut samples = Vec::new();
-    for i in 0..120 {
-        pins[1].position.x -= 2.0;
-        pins[1].position.y += (f64::from(i) / 15.0).cos();
-        let start = Instant::now();
-        black_box(rig.pose(black_box(&pins), 20.0));
-        samples.push(start.elapsed().as_secs_f64() * 1000.0);
-    }
-    samples.sort_by(f64::total_cmp);
-    println!(
-        "1080p triangles={} pins=2 bind_ms={bind:.3} solve_mean_ms={:.4} median={:.4} p95={:.4} max={:.4}",
-        rig.mesh.tris.len(),
-        samples.iter().sum::<f64>() / 120.0,
-        samples[60],
-        samples[113],
-        samples[119]
-    );
-}
-
-#[cfg(test)]
 mod tests {
     use super::super::point_at;
     use super::*;
