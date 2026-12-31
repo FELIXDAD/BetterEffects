@@ -385,3 +385,69 @@ fn layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar() {
         }
     }
 }
+
+#[test]
+fn point_marker_shortcuts_delete() {
+    point_marker_gesture(false);
+}
+
+#[test]
+fn point_marker_shortcuts_extend() {
+    point_marker_gesture(true);
+}
+
+fn point_marker_gesture(extend: bool) {
+    let mut h = H::new();
+    let comp = h.comp.clone();
+    let layer = h.layer.clone();
+    h.run("layer.shift_time", json!({"layers":[layer],"delta":SEC}));
+    let cm = path(&h.run("marker.add", json!({"owner":comp,"time":SEC}))["path"]);
+    let lm = path(&h.run("marker.add", json!({"owner":layer,"comp_time":2*SEC}))["path"]);
+    let mut tl = h.bars();
+    let selected = h.session().lock().selected_layers.clone();
+    for m in [&cm, &lm] {
+        let from = marker_pos(&tl, m);
+        if extend {
+            let to = from + vec2(x_of(&tl, 1.) - x_of(&tl, 0.), 0.);
+            let r = h.drag(&mut tl, from, to, Modifiers::ALT);
+            h.apply(&r);
+            let view = h.stage.prim(m).unwrap();
+            assert_eq!(
+                query::static_value(&view, "time"),
+                Some(Value::Time(Time(SEC)))
+            );
+            assert_eq!(
+                query::static_value(&view, "duration"),
+                Some(Value::Time(Time(SEC)))
+            );
+        } else {
+            let r = h.click(&mut tl, from, Modifiers::COMMAND);
+            h.apply(&r);
+            assert!(h.stage.prim(m).is_none());
+        }
+        assert_eq!(h.session().lock().selected_layers, selected);
+        h.undo();
+        assert!(h.stage.prim(m).is_some());
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    }
+}
+
+#[test]
+fn point_marker_shortcuts_respect_locked_markers() {
+    let mut h = H::new();
+    let comp = h.comp.clone();
+    let marker = path(&h.run("marker.add", json!({"owner":comp,"time":SEC}))["path"]);
+    h.run("marker.lock", json!({"owners":[comp],"locked":true}));
+    let mut tl = h.bars();
+    let from = marker_pos(&tl, &marker);
+    assert!(
+        h.click(&mut tl, from, Modifiers::COMMAND)
+            .invocations
+            .is_empty()
+    );
+    assert!(
+        h.drag(&mut tl, from, from + vec2(60., 0.), Modifiers::ALT)
+            .invocations
+            .is_empty()
+    );
+}
