@@ -22,6 +22,9 @@ use crate::meta::AudioInfo;
 use crate::source::MediaError;
 use crate::time::Time;
 
+/// A plug-in sound stream. The mixer borrows samples until the next read.
+pub type AudioReader = Box<dyn crate::AudioWindow + Send>;
+
 /// The footage item whose sound a layer plays: one with sound, and a file.
 /// Nothing is cloned or opened.
 pub fn layer_footage<'a>(
@@ -467,6 +470,7 @@ enum Reader {
     Native(Box<NativeAudio>),
     System(Box<crate::system_sound::SystemSound>),
     Component(Box<crate::component::Sound>),
+    Installed(AudioReader),
 }
 
 impl FileAudio {
@@ -492,13 +496,18 @@ impl FileAudio {
                 tracing::debug!(%system, path = %path.display(), "no system decoder for this sound");
                 let component = (crate::component::installed() && crate::component::supports(path))
                     .then(|| crate::component::Sound::open(path));
+                let fallback = |error| {
+                    crate::source::installed_audio(path)?
+                        .map(Reader::Installed)
+                        .ok_or(error)
+                };
                 match (component, native) {
                     (Some(Ok(reader)), _) => Reader::Component(Box::new(reader)),
                     // What was found by chance is not sound, but noise: rather none.
                     (_, Ok(reader)) if !reader.searched => Reader::Native(Box::new(reader)),
-                    (Some(Err(error)), _) | (None, Err(error)) => return Err(error),
+                    (Some(Err(error)), _) | (None, Err(error)) => fallback(error)?,
                     (None, Ok(_)) => {
-                        return Err(MediaError::decode(path, "no sound that can be read"));
+                        fallback(MediaError::decode(path, "no sound that can be read"))?
                     }
                 }
             }
@@ -510,6 +519,7 @@ impl FileAudio {
             Reader::Native(reader) => reader.read_window(start, count),
             Reader::System(reader) => reader.read_window(start, count),
             Reader::Component(reader) => reader.read_window(start, count),
+            Reader::Installed(reader) => reader.read_window(start, count),
         }
     }
 }
@@ -527,6 +537,7 @@ impl AudioSource for FileAudio {
             Reader::Native(reader) => &reader.info,
             Reader::System(reader) => &reader.info,
             Reader::Component(reader) => &reader.info,
+            Reader::Installed(reader) => reader.info(),
         }
     }
     fn read(&mut self, start: u64, count: u64) -> Result<AudioBuffer, MediaError> {

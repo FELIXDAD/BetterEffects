@@ -35,7 +35,7 @@ use crate::keys::{KeySet, KeysHeld};
 use crate::layers::{CompList, ListTold, ListsHeld};
 use crate::memory::{self, Watch};
 use crate::params::{ParamDescriptor, ParamValue};
-use crate::stay::{MenuCommand, Now, Stays};
+use crate::stay::{FileFormat, MenuCommand, Now, Stays};
 use crate::turns::{Turn, Turns};
 use crate::ui::{Rgba, UiAnswer, UiEvent, UiEventKind};
 
@@ -1618,9 +1618,78 @@ pub struct UndoStep {
 /// Runs a script a plug-in asks for while the user uses it ([`Reply::Script`]).
 pub type RunScript<'a> = &'a mut dyn FnMut(&PluginScript) -> ScriptOutcome;
 
+/// File alpha interpretation as given by the reader, including the matte colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileAlpha {
+    /// Version of the reader's alpha label.
+    pub version: i16,
+    /// Label flags, including inversion.
+    pub flags: u32,
+    /// RGB matte in byte order.
+    pub color: [u8; 3],
+    /// Reader's alpha interpretation code.
+    pub kind: u8,
+}
+
+/// Metadata returned by an AEIO file reader. Keep the original time bases.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileInfo {
+    /// Stored width and height in pixels.
+    pub size: [i32; 2],
+    /// Source depth as supplied by the file module.
+    pub depth: i16,
+    /// Frames per second in signed 16.16 fixed point.
+    pub fps: i32,
+    /// Ticks and ticks per second.
+    pub duration: (i32, u32),
+    /// Absent until the reader supplies an alpha label.
+    pub alpha: Option<FileAlpha>,
+}
+
+impl FileInfo {
+    /// Full-size 8-bit ARGB output, including row padding. The dimensions
+    /// come from another process. Check them before creating a mapping.
+    pub fn argb_bytes(self) -> Option<usize> {
+        let [w, h] = self.size;
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let stride = i32::try_from(Depth::Eight.row_bytes(w as u32)).ok()?;
+        Some(stride.checked_mul(h)? as usize)
+    }
+}
+
+/// A movie frame. AE requests source time and duration on different clocks.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct FileTime {
+    /// Source ticks and ticks per second.
+    pub start: (i32, u32),
+    /// One frame in the composition's finer time units.
+    pub duration: (i32, u32),
+}
+
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
+    /// Start a general plug-in in a dedicated file I/O process.
+    FileFormats(PathBuf),
+    /// Ask one registered reader whether it can open this file.
+    VerifyFile(usize, i32, PathBuf),
+    /// Keep a file open in the registered reader.
+    OpenFile(usize, i32, PathBuf),
+    /// Draw an input into the same shared mapping as effect renders.
+    ReadFileFrame {
+        /// Live input in this runner.
+        id: usize,
+        /// Dimensions expected by the consumer.
+        size: [i32; 2],
+        /// Source time and duration.
+        at: FileTime,
+        /// Present only on the first use of a mapping.
+        shm: Option<ShmSpec>,
+    },
+    /// Dispose of one of this process's inputs.
+    CloseFile(usize),
     /// Every effect of a plug-in file (a scan: each is set up, then let go).
     Describe {
         /// `.plugin` bundle or `.aex`.
@@ -1737,6 +1806,12 @@ pub enum Request {
 /// The runner's answer.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
+    /// The formats in this process, in registration order.
+    FileFormats(Vec<FileFormat>),
+    /// The result of file verification, distinct from a failed call.
+    Verified(bool),
+    /// The process-local input number and its description, never any pointers.
+    OpenedFile(usize, FileInfo),
     /// [`Request::Describe`]: each effect, or why it could not be set up.
     Described(Vec<Result<EffectInfo, String>>),
     /// [`Request::Load`].
@@ -2691,7 +2766,9 @@ impl Runner {
         }
         #[cfg(unix)]
         if let (
-            Request::Render { shm: Some(_), .. } | Request::DialogPixels { shm: Some(_), .. },
+            Request::Render { shm: Some(_), .. }
+            | Request::DialogPixels { shm: Some(_), .. }
+            | Request::ReadFileFrame { shm: Some(_), .. },
             Some(shm),
         ) = (request, &self.shm)
             && let Err(e) = shm.send_fd(self.stdin.as_ref().expect("open until dropped"))
@@ -2883,6 +2960,73 @@ impl Runner {
             "the plug-in did not answer within {} s and was stopped",
             timeout.as_secs()
         ))
+    }
+
+    /// Start just the file plug-in. Unlike a resident, it keeps serving
+    /// requests on this connection for as long as it is needed.
+    pub fn file_formats(&mut self, plugin: &Path) -> Result<Vec<FileFormat>, RunnerError> {
+        match self.loads(&Request::FileFormats(plugin.to_owned()))? {
+            Reply::FileFormats(formats) => Ok(formats),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Test a file in the process that owns the callbacks.
+    pub fn verify_file(&mut self, reader: &FileFormat, path: &Path) -> Result<bool, RunnerError> {
+        let ask = Request::VerifyFile(reader.index, reader.signature, path.to_owned());
+        match self.exchange_frame(&ask)? {
+            Reply::Verified(yes) => Ok(yes),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Start a reader and keep its private options in this process.
+    pub fn open_file(
+        &mut self,
+        reader: &FileFormat,
+        path: &Path,
+    ) -> Result<(usize, FileInfo), RunnerError> {
+        let ask = Request::OpenFile(reader.index, reader.signature, path.to_owned());
+        match self.exchange(&ask, LOAD_TIMEOUT)? {
+            Reply::OpenedFile(id, info) => Ok((id, info)),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Draw directly into frame memory. Rows are padded as in
+    /// [`Depth::row_bytes`]. The bytes stay borrowed until the next request.
+    pub fn read_file_frame(
+        &mut self,
+        id: usize,
+        info: FileInfo,
+        at: FileTime,
+    ) -> Result<&[u8], RunnerError> {
+        let len = info
+            .argb_bytes()
+            .ok_or_else(|| RunnerError::Failed("invalid AEIO frame dimensions".into()))?;
+        self.frame_memory(len + WORLD_SLACK)?;
+        let ask = Request::ReadFileFrame {
+            id,
+            size: info.size,
+            at,
+            shm: (!self.mapped).then(|| self.shm.as_ref().unwrap().spec()),
+        };
+        self.told_where = true;
+        match self.exchange_frame(&ask)? {
+            Reply::Rendered => {
+                self.mapped = true;
+                Ok(&self.shm.as_ref().unwrap().map[..len])
+            }
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Close the input. The reader can open more files without another startup.
+    pub fn close_file(&mut self, id: usize) -> Result<(), RunnerError> {
+        match self.exchange(&Request::CloseFile(id), LOAD_TIMEOUT)? {
+            Reply::Done => Ok(()),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
     }
 
     /// Every effect of a plug-in file.

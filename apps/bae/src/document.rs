@@ -35,6 +35,7 @@ pub use links::{NotPutAway, PuttingAway};
 #[cfg(test)]
 mod package_tests;
 pub mod put_away;
+mod queues;
 mod saving;
 use saving::Kind;
 pub use saving::SaveCanceled;
@@ -102,6 +103,7 @@ const MANIFEST: &str = "project.json";
 /// The open project (an untitled one until a file is opened or saved).
 pub struct Document {
     project: Project,
+    queues: Option<queues::Queues>,
     /// When the user last did something (input, playback): a shared
     /// folder's link waits for a quiet moment before it asks for a large
     /// snapshot that can wait (#1110, `bae_sync::Activity`).
@@ -593,6 +595,7 @@ pub struct SyncPump {
 /// needs. Open Project makes it on its worker: the UI thread does not wait for
 /// the file server the project is on.
 pub struct ReadProject {
+    queue: queues::Prepared,
     opened: OpenedProject,
     /// It is a `.bae` folder.
     folder: bool,
@@ -619,9 +622,11 @@ impl From<OpenedProject> for ReadProject {
             (Some(dir), Ok(history)) => Lines::load(dir, history, &mut opened.project.stage),
             _ => Ok(Lines::new()),
         };
+        let folder = dir.as_ref().is_some_and(|d| d.is_dir());
         ReadProject {
+            queue: queues::Prepared::read(&opened.project, folder),
             place: dir.as_deref().map(Place::of),
-            folder: dir.is_some_and(|d| d.is_dir()),
+            folder,
             fonts: opened.font_data(),
             history,
             lines,
@@ -658,7 +663,7 @@ struct SavePoint(Vec<(SublayerId, VersionVector)>);
 
 /// [`Document::state`]: every line's sublayer versions and the versions'.
 #[derive(Debug, PartialEq)]
-pub struct ProjectState(Vec<(Line, SavePoint)>, VersionVector);
+pub struct ProjectState(Vec<(Line, SavePoint)>, VersionVector, u64);
 
 impl SavePoint {
     fn of(stage: &Stage) -> Self {
@@ -678,6 +683,7 @@ impl Document {
     pub fn new(history: Option<Arc<HistoryLog>>) -> Self {
         let project = Project::new();
         let mut doc = Document {
+            queues: None,
             activity: bae_sync::Activity::new(),
             saved: vec![(Line::Main, SavePoint::of(&project.stage))],
             project,
@@ -858,6 +864,9 @@ impl Document {
     /// Nobody else is there ([`Document::is_private`]): what is not in the
     /// project's file, as in any other program.
     pub fn is_dirty(&self) -> bool {
+        if self.queues.as_ref().is_some_and(queues::Queues::dirty) {
+            return true;
+        }
         let unsaved = || {
             self.lost_on_close
                 || self.converted().is_some()
@@ -1026,7 +1035,11 @@ impl Document {
     /// The project and its versions as they are now, to tell later whether
     /// anything changed (auto-save does not copy the same state twice).
     pub fn state(&self) -> ProjectState {
-        ProjectState(self.save_points(), self.versions.lock().history.version())
+        ProjectState(
+            self.save_points(),
+            self.versions.lock().history.version(),
+            self.queues.as_ref().map_or(0, queues::Queues::revision),
+        )
     }
 
     /// The line being edited.
@@ -1658,7 +1671,7 @@ impl Document {
         }
         // The same for what reached the folder or hub (a line not built
         // until now is not in the point).
-        if let Some(ProjectState(points, _)) = self.sharing.as_mut().and_then(|s| s.clean.as_mut())
+        if let Some(ProjectState(points, ..)) = self.sharing.as_mut().and_then(|s| s.clean.as_mut())
             && !points.iter().any(|(l, _)| l == to)
         {
             points.push((to.clone(), SavePoint::of(&self.project.stage)));
@@ -2010,6 +2023,7 @@ impl Document {
     /// it reads nothing from the project's disk.
     pub fn replace(&mut self, opened: impl Into<ReadProject>) {
         let ReadProject {
+            queue,
             opened,
             folder,
             fonts,
@@ -2025,6 +2039,9 @@ impl Document {
         self.generation += 1;
         self.renamed_to = None;
         self.project = opened.project;
+        if let Some(queues) = &mut self.queues {
+            queues.open(&self.project, queue);
+        }
         self.recovered = self
             .project
             .location()
@@ -2276,6 +2293,7 @@ impl Document {
         CrashSnapshot {
             read: self.main_stage().crash_reader(),
             manifest: self.project.manifest.clone(),
+            queue: self.queue_copy(false),
         }
     }
 
@@ -2284,7 +2302,7 @@ impl Document {
     /// never copies footage): copying them into every version multiplied the
     /// disk use.
     pub fn copy_job(&self) -> CopyJob {
-        CopyJob(self.contents().with_files_of(None))
+        CopyJob(self.contents().with_files_of(None), self.queue_copy(false))
     }
 
     /// [`Document::copy_job`], written here.
@@ -2889,6 +2907,7 @@ impl Document {
     /// marks the project offline; once back online and caught up, the merge
     /// of what happened meanwhile comes out to be summarized.
     pub fn pump_sync(&mut self) -> Option<SyncPump> {
+        self.poll_queue();
         // What we make now must not meet a prim of the same name: others are
         // here, or may be while there is no link.
         let sharing = self.sharing.as_ref();
@@ -2970,9 +2989,20 @@ impl Document {
         let hub = online && matches!(sharing.place, SharedPlace::Hub { .. });
         let file = connection.link_notes().file.clone();
         let alone = !sharing.others_here;
-        if online {
-            sharing.others_here = !connection.presence().is_empty();
-        }
+        let other = if online {
+            let peers = connection.presence();
+            sharing.others_here = !peers.is_empty();
+            peers.iter().any(|peer| {
+                peer.client != *connection.client()
+                    || peer
+                        .state
+                        .user
+                        .as_ref()
+                        .is_some_and(|user| user != &self.author)
+            })
+        } else {
+            false
+        };
         let first_came = alone && sharing.others_here;
         sharing.others_unsaved = file.others_unsaved;
         // The folder's edits are all here: is there something nobody saved?
@@ -2989,6 +3019,11 @@ impl Document {
         } else {
             Vec::new()
         };
+        if (online || unshared.is_some())
+            && let Some(queues) = &mut self.queues
+        {
+            queues.online(&self.project, other);
+        }
         let history_too_large = too_large.contains(&DocKey::History);
         let too_large = too_large.iter().any(|d| *d != DocKey::History);
         outcome.status_changed |= pending != sharing.pending_download
@@ -3626,18 +3661,26 @@ fn is_undo(id: &str) -> bool {
 
 /// A copy of the project's data ([`Document::copy_job`]), to be written on
 /// any thread.
-pub struct CopyJob(bae_model::ProjectContents);
+pub struct CopyJob(bae_model::ProjectContents, Option<queues::Copy>);
 
 impl CopyJob {
     /// The same copy, for a place that has nothing to do with the project's:
     /// writing it does not wait for that one.
     pub fn in_memory(&self) -> CopyJob {
-        CopyJob(self.0.clone().in_memory())
+        CopyJob(self.0.clone().in_memory(), self.1.clone())
     }
 
     /// Writes the copy to `target`, replacing a copy already there.
     pub fn write(&self, target: &Path) -> anyhow::Result<()> {
-        saving::write_whole(&self.0, target, bae_model::WriteJob::default())
+        let mut contents;
+        let data = if let Some(queue) = &self.1 {
+            contents = self.0.clone();
+            queue.apply(&mut contents, target.parent().unwrap_or(Path::new("")));
+            &contents
+        } else {
+            &self.0
+        };
+        saving::write_whole(data, target, bae_model::WriteJob::default())
             .map(drop)
             .with_context(|| target.display().to_string())
     }
@@ -3646,6 +3689,7 @@ impl CopyJob {
 /// The project as of a [`Document::crash_snapshot`], to be written on any
 /// thread.
 pub struct CrashSnapshot {
+    queue: Option<queues::Copy>,
     read: Box<dyn FnOnce() -> bae_model::Result<Stage> + Send>,
     manifest: bae_model::ProjectManifest,
 }
@@ -3655,7 +3699,7 @@ impl CrashSnapshot {
     pub fn job(self) -> anyhow::Result<CopyJob> {
         let mut project = Project::from_stage((self.read)()?);
         project.manifest = self.manifest;
-        Ok(CopyJob(project.contents()))
+        Ok(CopyJob(project.contents(), self.queue))
     }
 
     /// Writes the project to `target`; the copy already there is replaced
@@ -3767,7 +3811,7 @@ fn local_author() -> AuthorId {
 mod tests {
     use super::*;
 
-    fn create(doc: &mut Document, path: &str) {
+    pub(super) fn create(doc: &mut Document, path: &str) {
         let inv = Invocation::with_params(
             "prim.create",
             serde_json::json!({ "path": path, "prim_type": "Comp" }),
@@ -3783,7 +3827,11 @@ mod tests {
     }
 
     /// Pumps both shared documents until `done` (a minute at most).
-    fn sync_until(a: &mut Document, b: &mut Document, done: impl Fn(&Document, &Document) -> bool) {
+    pub(super) fn sync_until(
+        a: &mut Document,
+        b: &mut Document,
+        done: impl Fn(&Document, &Document) -> bool,
+    ) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while !done(a, b) {
             assert!(
@@ -3814,7 +3862,7 @@ mod tests {
 
     /// Stop sharing a project whose link is open and let the link close:
     /// `true` when it delivered what it took.
-    fn stop(doc: &mut Document) -> bool {
+    pub(super) fn stop(doc: &mut Document) -> bool {
         assert!(
             doc.sharing().and_then(Sharing::connection).is_some(),
             "no open link"

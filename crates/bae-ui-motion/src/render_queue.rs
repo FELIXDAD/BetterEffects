@@ -6,11 +6,11 @@
 //!
 //! Rendering never blocks the UI: the stage is snapshotted when Render is
 //! pressed (later edits do not affect the running render, as in AE), and the
-//! worker has its own renderer on the shared GPU context. The queue is runtime
-//! state of the app ([`SharedRenderQueue`] resource), not project data.
+//! worker has its own renderer on the shared GPU context. Only the durable
+//! fields of the queue go into the project. Worker state stays local.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
@@ -36,7 +36,9 @@ mod chrome;
 mod claims;
 mod filenames;
 mod item_menu;
+mod project;
 pub(crate) use filenames::add as add_to_queue;
+pub use project::QueueSnapshot;
 pub mod ae_templates;
 pub(crate) mod scripting;
 pub(crate) mod templates;
@@ -290,7 +292,7 @@ pub(crate) fn output_summary(module: &QueueOutput) -> Vec<(&'static str, String)
     {
         lines.push(("Size:", format!("{w} x {h}")));
     }
-    if !module.format.is_image() && module.format != ExportFormat::Gif {
+    if module.format.carries_audio() {
         let audio = module.audio;
         lines.push(("Audio:", format!("{} kHz", f64::from(audio.rate) / 1000.0)));
     }
@@ -431,7 +433,8 @@ pub fn format_available(format: ExportFormat) -> bool {
     }
     // Animation movies are written by BAE itself on every platform, ProRes where the system
     // has no encoder.
-    format.is_audio()
+    matches!(format, ExportFormat::Installed(_))
+        || format.is_audio()
         || format == ExportFormat::Gif
         || format == ExportFormat::QuickTimeAnimation
         || format.is_prores()
@@ -668,7 +671,7 @@ pub(crate) const RENDER_DEPTHS: [(Option<u8>, &str); 4] = [
 ];
 
 /// State of a queued item.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ItemStatus {
     /// Waiting for Render.
     Queued,
@@ -709,7 +712,7 @@ pub enum ItemStatus {
 /// AE's Post-Render Action: what happens to the rendered file once the
 /// item is Done. Nothing happens after a failed or stopped render (AE
 /// 26.2.1). It acts on the first output module's file.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum PostRender {
     #[default]
     None,
@@ -786,6 +789,25 @@ pub struct QueueItem {
 }
 
 impl QueueItem {
+    fn push_output(&mut self, mut output: QueueOutput) {
+        output.id = self.outputs.iter().map(|o| o.id).max().unwrap_or(0) + 1;
+        self.outputs.push(output);
+    }
+
+    fn waiting(&self) -> bool {
+        self.status == ItemStatus::Queued
+            && self.render
+            && self.outputs.iter().any(QueueOutput::available)
+    }
+
+    fn needs_output(&self) -> bool {
+        !self.outputs.iter().any(QueueOutput::available)
+            || self
+                .outputs
+                .iter()
+                .any(|o| o.available() && o.output.trim().is_empty())
+    }
+
     /// Render Settings ▸ Time Span. Frames set by themselves are a custom one.
     pub(crate) fn time_span(&self) -> Span {
         let (span, frames) = &self.span;
@@ -898,10 +920,17 @@ impl Frames {
 
 #[derive(Clone, Debug)]
 pub struct QueueOutput {
+    // Stable within an item, including after a module to its left is removed.
+    id: u64,
+    unavailable: Option<Box<templates::Output>>,
+    // A drive rooted on another OS must never be treated as relative.
+    foreign_path: Option<String>,
     naming: filenames::Naming,
     template: Option<String>,
     /// Output format.
     pub format: ExportFormat,
+    /// Flattened settings for the selected movie module.
+    pub(crate) writer_options: Vec<u8>,
     /// Output file; for sequences a pattern (`name_[####].png`).
     pub output: String,
     /// Channels written.
@@ -1051,12 +1080,24 @@ impl Default for OutputGeometry {
 }
 
 impl QueueOutput {
+    fn available(&self) -> bool {
+        self.unavailable.is_none() && !self.needs_path()
+    }
+
+    fn needs_path(&self) -> bool {
+        self.foreign_path.as_ref() == Some(&self.output)
+    }
+
     /// A new output module of `format` writing `output`.
     fn new(format: ExportFormat, output: String, naming: filenames::Naming) -> Self {
         Self {
+            id: 0,
+            unavailable: None,
+            foreign_path: None,
             naming,
             template: None,
             format,
+            writer_options: Vec::new(),
             output,
             channels: default_channels(format),
             bit_rate_mbps: DEFAULT_BIT_RATE_MBPS,
@@ -1080,6 +1121,7 @@ impl QueueOutput {
     /// Writes `path`, picked in the system's save dialog (it asks before a
     /// file is replaced).
     fn set_picked(&mut self, path: &Path) {
+        self.foreign_path = None;
         self.output = path.to_string_lossy().into_owned();
         self.replace_agreed = Some(self.output.clone());
     }
@@ -1116,7 +1158,11 @@ impl QueueOutput {
     /// with it (a movie is one file, a sequence numbers its files), and the
     /// channels to the format's default.
     pub fn set_format(&mut self, format: ExportFormat) {
+        self.unavailable = None;
         let from = self.format;
+        if from != format {
+            self.writer_options.clear();
+        }
         self.format = format;
         self.channels = default_channels(format);
         self.bits = default_bits(format);
@@ -1137,9 +1183,10 @@ impl QueueOutput {
             self.audio.rate = 48_000;
         }
         let path = Path::new(&self.output);
-        if !path.extension().is_some_and(|e| {
-            ExportFormat::parse(&e.to_string_lossy().to_ascii_lowercase()).is_some()
-        }) {
+        if !path
+            .extension()
+            .is_some_and(|e| known_extension(e).is_some())
+        {
             return;
         }
         let stem = path
@@ -1163,6 +1210,8 @@ impl QueueOutput {
 #[derive(Debug, Default)]
 pub struct RenderQueue {
     items: Vec<QueueItem>,
+    revision: Arc<AtomicU64>,
+    snapshot: OnceLock<QueueSnapshot>,
     next_id: u64,
     started_since_autosave: bool,
     running: bool,
@@ -1251,7 +1300,9 @@ impl RenderQueue {
 
     /// Mutable access to an item (output settings of queued items).
     pub fn item_mut(&mut self, id: u64) -> Option<&mut QueueItem> {
-        self.items.iter_mut().find(|i| i.id == id)
+        let index = self.items.iter().position(|i| i.id == id)?;
+        self.changed();
+        Some(&mut self.items[index])
     }
 
     /// Apply the output preference to the item just added from the workbench.
@@ -1345,6 +1396,7 @@ impl RenderQueue {
     }
 
     fn add_with_format(&mut self, comp: &CompInfo, output_dir: &Path, format: ExportFormat) -> u64 {
+        self.changed();
         let id = self.next_id;
         self.next_id += 1;
         let name = sanitize(&comp.name);
@@ -1530,18 +1582,25 @@ impl RenderQueue {
         let before = self.items.len();
         self.items
             .retain(|i| i.id != id || matches!(i.status, ItemStatus::Rendering { .. }));
-        self.items.len() != before
+        let removed = self.items.len() != before;
+        if removed {
+            self.changed();
+        }
+        removed
     }
 
     /// Empties the queue for another project (AE: the render queue belongs to
     /// the project). A running render is stopped; the worker finishes the
     /// frame it is on and finds nothing left.
     pub fn clear(&mut self) {
+        self.changed();
         self.started_since_autosave = false;
         for item in &self.items {
             item.cancel.store(true, Ordering::Relaxed);
         }
         self.items.clear();
+        self.selected.clear();
+        self.error = None;
         self.batch.clear();
         if let Some(ctx) = &self.repaint {
             ctx.request_repaint();
@@ -1569,6 +1628,7 @@ impl RenderQueue {
                 used.insert(output_key(Path::new(&out.output)));
             }
         }
+        self.changed();
         self.items.insert(index + 1, copy);
     }
 
@@ -1584,10 +1644,17 @@ impl RenderQueue {
         if let Some(it) = self.item_mut(id)
             && !matches!(it.status, ItemStatus::Rendering { .. })
         {
-            let mut module = it.outputs[0].clone();
+            let mut module = it
+                .outputs
+                .iter()
+                .find(|o| o.available())
+                .cloned()
+                .unwrap_or_else(|| {
+                    QueueOutput::new(DEFAULT_FORMAT, String::new(), Default::default())
+                });
             module.output = unique_name(&module.output, &used);
             module.naming.pattern = None;
-            it.outputs.push(module);
+            it.push_output(module);
         }
     }
 
@@ -1603,6 +1670,7 @@ impl RenderQueue {
                     first: None,
                 };
                 self.batch.retain(|b| *b != id);
+                self.changed();
             }
         }
     }
@@ -1628,10 +1696,7 @@ impl RenderQueue {
 
     /// Items waiting for Render.
     pub fn queued(&self) -> usize {
-        self.items
-            .iter()
-            .filter(|i| i.status == ItemStatus::Queued && i.render)
-            .count()
+        self.items.iter().filter(|i| i.waiting()).count()
     }
 
     /// Starts a render of the items queued now. `false` when already
@@ -1644,7 +1709,7 @@ impl RenderQueue {
         self.batch = self
             .items
             .iter()
-            .filter(|i| i.status == ItemStatus::Queued && i.render)
+            .filter(|i| i.waiting())
             .map(|i| i.id)
             .collect();
         true
@@ -1659,16 +1724,24 @@ impl RenderQueue {
             .items
             .iter_mut()
             .find(|i| i.status == ItemStatus::Queued && batch.contains(&i.id))?;
+        self.snapshot.take();
+        self.revision.fetch_add(1, Ordering::Relaxed);
         batch.retain(|id| *id != item.id);
         // A missing comp or a range outside it renders nothing (and fails).
         let total = comp_frames(&item.comp)
             .and_then(|frames| limited_range(item.start, item.end, frames))
             .map_or(0, |range| item.frames(range).count as usize);
-        let total = total * item.outputs.len();
-        item.status = ItemStatus::Rendering { done: 0, total };
         for output in &mut item.outputs {
             output.replace_agreed = None;
         }
+        let outputs: Vec<_> = item
+            .outputs
+            .iter()
+            .filter(|o| o.available())
+            .cloned()
+            .collect();
+        let total = total * outputs.len();
+        item.status = ItemStatus::Rendering { done: 0, total };
         item.started = Some(std::time::SystemTime::now());
         item.written.clear();
         Some(Job {
@@ -1678,7 +1751,7 @@ impl RenderQueue {
             frame_rate: item.frame_rate,
             skip: item.skip,
             skip_existing: item.skip_existing,
-            outputs: item.outputs.clone(),
+            outputs,
             log: item.log,
             sequence_files_per_folder: self.sequence_files_per_folder,
             audio_block: self.audio_block.map(|[h, m, s, frames]| {
@@ -1701,9 +1774,18 @@ impl RenderQueue {
         })
     }
 
+    /// Progress between the beginning and end of a render is transient.
+    pub fn report_progress(&mut self, id: u64, done: usize, total: usize) {
+        self.set_status(id, ItemStatus::Rendering { done, total });
+    }
+
     fn set_status(&mut self, id: u64, status: ItemStatus) {
-        if let Some(item) = self.item_mut(id) {
+        if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
+            let finished = !matches!(status, ItemStatus::Rendering { .. });
             item.status = status;
+            if finished {
+                self.changed();
+            }
         }
         if let Some(ctx) = &self.repaint {
             ctx.request_repaint();
@@ -1786,17 +1868,27 @@ pub(crate) fn panel_progress(resources: &Resources, stage: &Stage) -> Option<Str
 
 /// The queue as an app resource.
 #[derive(Clone, Debug)]
-pub struct SharedRenderQueue(Arc<Mutex<RenderQueue>>, Arc<OnceLock<Arc<Store>>>);
+pub struct SharedRenderQueue(
+    Arc<Mutex<RenderQueue>>,
+    Arc<OnceLock<Arc<Store>>>,
+    Arc<AtomicU64>,
+);
 
 impl Default for SharedRenderQueue {
     fn default() -> Self {
         let queue = RenderQueue::default();
         let templates = queue.templates.clone();
-        Self(Arc::new(Mutex::new(queue)), templates)
+        let revision = queue.revision.clone();
+        Self(Arc::new(Mutex::new(queue)), templates, revision)
     }
 }
 
 impl SharedRenderQueue {
+    /// Also safe to ask from an action that holds the queue.
+    pub fn revision(&self) -> u64 {
+        self.2.load(Ordering::Relaxed)
+    }
+
     /// New items begin with the templates chosen in `store`.
     pub(crate) fn use_templates(&self, store: &Arc<Store>) {
         self.1.get_or_init(|| store.clone());
@@ -1942,6 +2034,7 @@ fn export_settings(
     audio_block: Option<Time>,
 ) -> ExportSettings {
     let mut settings = ExportSettings::new(job.format, output);
+    settings.writer_options.clone_from(&job.writer_options);
     // Colour bars nobody asked for do not belong in the movie.
     settings.stop_at_unreadable = true;
     if let Some(duration) = audio_block {
@@ -1952,7 +2045,7 @@ fn export_settings(
         settings.frames_in_flight = threads.min(bae_render::export::READBACK_DEPTH);
     }
     settings.pcm_audio = job.pcm_audio && job.format.is_quicktime();
-    if !job.format.is_image() && job.format != ExportFormat::Gif {
+    if job.format.carries_audio() {
         settings.audio = job.audio.export();
         if job.format.is_audio() {
             settings.audio.output = bae_render::export::AudioOutput::On;
@@ -2559,6 +2652,13 @@ const LAYER_TOO_LARGE: &str = "The render stopped at frame {frame}: layer “{la
 const NO_MEMORY: &str = "There is not enough graphics memory for frame {frame}, so the render stopped there. Close other programs that use the graphics card, render at a lower resolution, or turn off Enable Multi-Frame Rendering in Preferences > Memory & CPU, then render again.";
 const GPU_STOPPED: &str = "The GPU stopped drawing, so the frames would come out black. Save the project and restart BAE, then render again.";
 
+// Only for replacing a suffix. A matching extension never chooses a module.
+fn known_extension(ext: &std::ffi::OsStr) -> Option<ExportFormat> {
+    let ext = ext.to_str()?;
+    ExportFormat::parse(&ext.to_ascii_lowercase())
+        .or_else(|| ExportFormat::writers().find(|f| ext.eq_ignore_ascii_case(f.extension())))
+}
+
 /// The output file to write (AE rules):
 /// - an empty one is refused (it would land in the process's working
 ///   directory, `/` for an app started from Finder);
@@ -2596,11 +2696,15 @@ fn output_path_if(
     if is_folder || output.file_name().is_none() || is_folder_there(output) {
         return Ok(output.join(default_file_name(comp, format)));
     }
-    let known = output
-        .extension()
-        .and_then(|e| ExportFormat::parse(&e.to_string_lossy().to_ascii_lowercase()));
+    let known = output.extension().and_then(known_extension);
     Ok(match known {
-        Some(f) if f == format => output.to_owned(),
+        Some(f)
+            if f == format
+                || (matches!(format, ExportFormat::Installed(_))
+                    && f.extension() == format.extension()) =>
+        {
+            output.to_owned()
+        }
         Some(_) => output.with_extension(format.extension()),
         None => {
             let mut name = output.file_name().unwrap_or_default().to_os_string();
@@ -2707,7 +2811,7 @@ impl Place {
 /// format (`None` when it matches or there is none yet).
 fn extension_follows_format(output: &str, format: ExportFormat) -> Option<&'static str> {
     let ext = Path::new(output.trim()).extension()?;
-    let typed = ExportFormat::parse(&ext.to_string_lossy().to_ascii_lowercase())?;
+    let typed = known_extension(ext)?;
     (typed.extension() != format.extension()).then(|| format.extension())
 }
 
@@ -2750,7 +2854,7 @@ impl RenderQueue {
         let mut found = Vec::new();
         for item in &self.items {
             // Skip existing files writes over none.
-            if item.status != ItemStatus::Queued || !item.render || item.skip_existing {
+            if !item.waiting() || item.skip_existing {
                 continue;
             }
             let Some(info) = bae_motion::query::comp_info(stage, &item.comp) else {
@@ -2759,7 +2863,7 @@ impl RenderQueue {
             let Some(range) = limited_range(item.start, item.end, info.frame_count()) else {
                 continue;
             };
-            for output in &item.outputs {
+            for output in item.outputs.iter().filter(|o| o.available()) {
                 let Some(w) = Written::of(output, &info.name, item.frames(range)) else {
                     continue;
                 };
@@ -2784,7 +2888,7 @@ pub(crate) fn render(cx: &PanelContext<'_>) {
             return;
         }
         queue.follow(cx.stage);
-        let waiting = |i: &&QueueItem| i.status == ItemStatus::Queued && i.render;
+        let waiting = |i: &&QueueItem| i.waiting();
         let comps = queue.items.iter().filter(waiting).map(|i| &i.comp);
         let layers = comps.flat_map(|comp| crate::styles_lacking::layers(cx.stage, comp));
         layers.collect::<std::collections::HashSet<_>>().len()
@@ -2842,12 +2946,8 @@ pub fn start(
         let mut queue = queue.lock();
         queue.follow(stage);
         // Check the whole batch before the first item can replace a file.
-        for item in queue
-            .items
-            .iter()
-            .filter(|i| i.status == ItemStatus::Queued && i.render)
-        {
-            for module in &item.outputs {
+        for item in queue.items.iter().filter(|i| i.waiting()) {
+            for module in item.outputs.iter().filter(|o| o.available()) {
                 if module.format == ExportFormat::Wav {
                     continue;
                 }
@@ -3013,7 +3113,7 @@ pub(crate) fn run_worker(
                     }
                     log.progress(&job, done, total);
                     let mut q = queue.lock();
-                    q.set_status(job.id, ItemStatus::Rendering { done, total });
+                    q.report_progress(job.id, done, total);
                 };
                 // Preview Output During Render Queue Output: the comp's
                 // viewer shows the frames as they render (AE).
@@ -3275,7 +3375,7 @@ impl Panel for RenderQueuePanel {
         if let Some(id) = inv.params["queue_item"].as_u64() {
             let queue = shared(cx.resources);
             let mut queue = queue.lock();
-            let Some(item) = queue.item_mut(id) else {
+            let Some(item) = queue.items.iter().find(|i| i.id == id) else {
                 return true;
             };
             let action = match inv.id.as_str() {
@@ -3352,7 +3452,9 @@ impl Panel for RenderQueuePanel {
         let queue = shared(cx.resources);
         let request = queue
             .lock()
-            .item_mut(id)
+            .items
+            .iter()
+            .find(|i| i.id == id)
             .and_then(|i| i.outputs.get(index))
             .map(|module| {
                 let initial = Path::new(&module.output);
@@ -3432,7 +3534,11 @@ impl RenderQueuePanel {
             .iter_mut()
             .filter_map(|i| match &i.status {
                 ItemStatus::Done { first, .. } if i.post_render != PostRender::None => {
-                    let straight = i.outputs.first().is_some_and(QueueOutput::is_straight);
+                    let straight = i
+                        .outputs
+                        .iter()
+                        .find(|o| o.available())
+                        .is_some_and(QueueOutput::is_straight);
                     let action = std::mem::take(&mut i.post_render);
                     let rate = i.frames((i.start, i.end)).rate;
                     Some((action, first.clone(), rate, straight))
@@ -3549,6 +3655,7 @@ impl RenderQueuePanel {
                 let mut select = None;
                 // No scroll area of its own: the dock scrolls a panel that does not fit
                 // (AE opens the Render Queue in the short Timeline frame).
+                let mut edited = false;
                 for (i, item) in q.items.iter_mut().enumerate() {
                     let comp = bae_motion::query::comp_info(cx.stage, &item.comp);
                     if let Some(comp) = &comp {
@@ -3556,7 +3663,7 @@ impl RenderQueuePanel {
                     }
                     let view = self.views.entry(item.id).or_default();
                     ui.push_id(item.id, |ui| {
-                        item_ui(
+                        edited |= item_ui(
                             ui,
                             i + 1,
                             item,
@@ -3571,6 +3678,9 @@ impl RenderQueuePanel {
                             &mut select,
                         );
                     });
+                }
+                if edited {
+                    q.changed();
                 }
                 if let Some((id, mods)) = select {
                     let order: Vec<u64> = q.items.iter().map(|i| i.id).collect();
@@ -3819,7 +3929,8 @@ fn item_ui(
     command: &mut Option<(u64, ItemAction)>,
     open: &mut Option<(u64, QueueLink)>,
     select: &mut Option<(u64, egui::Modifiers)>,
-) {
+) -> bool {
+    let mut edited = false;
     let rendering = matches!(item.status, ItemStatus::Rendering { .. });
     let editable = matches!(
         item.status,
@@ -3892,6 +4003,7 @@ fn item_ui(
                         .changed()
                     {
                         item.render = render;
+                        edited = true;
                     }
                 });
                 continue;
@@ -3913,6 +4025,7 @@ fn item_ui(
                             .selectable_value(&mut item.label, i, bae_ui::theme::label_name(i))
                             .clicked()
                         {
+                            edited = true;
                             ui.close();
                         }
                     }
@@ -3922,9 +4035,7 @@ fn item_ui(
             "#" => number.to_string(),
             "Comp Name" => item.comp_name.clone(),
             "Status" => match &item.status {
-                ItemStatus::Queued if item.outputs.iter().any(|o| o.output.trim().is_empty()) => {
-                    tr("Needs Output").to_owned()
-                }
+                ItemStatus::Queued if item.needs_output() => tr("Needs Output").to_owned(),
                 ItemStatus::Queued => {
                     tr(if item.render { "Queued" } else { "Unqueued" }).to_owned()
                 }
@@ -3970,16 +4081,18 @@ fn item_ui(
             },
             "Comment" => {
                 ui.add_space(4.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut item.comment)
-                        .frame(egui::Frame::NONE)
-                        .desired_width(col.width - 8.0),
-                );
+                edited |= ui
+                    .add(
+                        egui::TextEdit::singleline(&mut item.comment)
+                            .frame(egui::Frame::NONE)
+                            .desired_width(col.width - 8.0),
+                    )
+                    .changed();
                 continue;
             }
             "Notify" => {
                 ui.add_space((col.width / 2.0 - 6.0).max(4.0));
-                bae_ui::widgets::checkbox(ui, &mut item.notify, "");
+                edited |= bae_ui::widgets::checkbox(ui, &mut item.notify, "").changed();
                 continue;
             }
             "Comp Size" => comp
@@ -4034,7 +4147,7 @@ fn item_ui(
         }
     }
     if view.collapsed {
-        return;
+        return edited;
     }
 
     // Render Settings: template arrow, link; Log.
@@ -4070,7 +4183,7 @@ fn item_ui(
             ) {
                 Some(TemplatePick::Name(n)) => {
                     if let Some(comp) = comp {
-                        templates::apply_render(item, comp, library, &n);
+                        edited |= templates::apply_render(item, comp, library, &n);
                     }
                 }
                 Some(TemplatePick::Custom) => *open = Some((item.id, QueueLink::RenderSettings)),
@@ -4093,6 +4206,7 @@ fn item_ui(
             chrome::field_menu(ui, 114.0, label, &name("Log"), |ui| {
                 for (mode, title) in LogMode::ALL {
                     if ui.radio_value(&mut item.log, mode, tr(title)).clicked() {
+                        edited = true;
                         ui.close();
                     }
                 }
@@ -4138,15 +4252,41 @@ fn item_ui(
     let mut remove_output = None;
     let state = std::mem::discriminant(&item.status);
     view.places.resize_with(item.outputs.len(), Place::default);
+    let mut written = item.written.iter();
     for (index, module) in item.outputs.iter_mut().enumerate() {
+        if let Some(original) = &module.unavailable {
+            let label =
+                tr("Missing output module “{name}”").replace("{name}", original.format_id());
+            ui.horizontal(|ui| {
+                ui.add_space(indent);
+                ui.label(label);
+                ui.label(&module.output);
+                if editable
+                    && chrome::step_box(ui, true, index + 1 == count)
+                        .labeled(egui::WidgetType::Button, &name("Add Output Module"))
+                        .clicked()
+                {
+                    *command = Some((id, ItemAction::AddOutput));
+                }
+                if editable
+                    && chrome::step_box(ui, false, multiple)
+                        .labeled(egui::WidgetType::Button, &name("Remove Output Module"))
+                        .clicked()
+                {
+                    remove_output = Some(index);
+                }
+            });
+            continue;
+        }
         // What was rendered is where it was written; the others are where they will be.
         let place = match editable {
+            true if module.needs_path() => None,
             true => {
                 let place = &mut view.places[index];
                 place.follow(module, &comp_name, state, disk, ui.ctx());
                 place.path.clone()
             }
-            false => item.written.get(index).cloned(),
+            false => written.next().cloned(),
         };
         let place = place.as_deref();
         ui.push_id(("output_module", index), |ui| {
@@ -4215,7 +4355,7 @@ fn item_ui(
                             ))
                         }
                         Some(TemplatePick::Name(name)) => {
-                            templates::apply_output(module, library, &name);
+                            edited |= templates::apply_output(module, library, &name);
                         }
                         None => {}
                     }
@@ -4334,7 +4474,9 @@ fn item_ui(
                 }
                 details(ui, indent, &text);
             }
-            if editable && let Some(path) = view.places[index].other_than(&module.output) {
+            if editable && module.needs_path() {
+                details(ui, indent, tr("Choose an output path on this computer."));
+            } else if editable && let Some(path) = view.places[index].other_than(&module.output) {
                 let text = tr("The file will be “{file}”.");
                 details(
                     ui,
@@ -4359,12 +4501,15 @@ fn item_ui(
     }
     if let Some(i) = remove_output {
         item.outputs.remove(i);
+        edited = true;
     }
+    edited
 }
 
 /// The format's name in AE's output module (translated with `tr`).
 pub(crate) fn format_label(format: ExportFormat) -> &'static str {
     match format {
+        ExportFormat::Installed(key) => key.writer().name(),
         ExportFormat::Png => "PNG Sequence",
         ExportFormat::Tiff => "TIFF Sequence",
         ExportFormat::Jpeg => "JPEG Sequence",
@@ -4465,6 +4610,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Render Settings", "渲染设置"),
     ("Log", "日志"),
     ("Output Module", "输出模块"),
+    ("Missing output module “{name}”", "缺少输出模块“{name}”"),
+    (
+        "Choose an output path on this computer.",
+        "请在这台电脑上重新选择输出位置。",
+    ),
     ("Output Module {n}", "输出模块 {n}"),
     ("Output Module:", "输出模块:"),
     ("Render Settings:", "渲染设置:"),
@@ -4757,7 +4907,7 @@ mod tests {
         assert_eq!(failed_effect(&project.stage, &effect), effect.warning());
     }
 
-    fn comp_info(path: &str, name: &str) -> CompInfo {
+    pub(super) fn comp_info(path: &str, name: &str) -> CompInfo {
         CompInfo {
             path: PrimPath::new(path).unwrap(),
             name: name.into(),
@@ -5008,6 +5158,152 @@ mod tests {
 
     /// Bitrate Encoding is part of an output module template; templates
     /// saved before it are VBR, 1 pass.
+    #[test]
+    #[ignore = "owns the one-time startup list of movie modules"]
+    fn installed_movie_module_round_trips_its_id_suffix_and_private_options() {
+        use bae_media::export::MovieWriter;
+        use bae_media::{EncodeSettings, Encoder, EncoderFormat, MediaEncoders, MediaError};
+
+        struct TestWriter(&'static str, &'static str);
+        impl EncoderFormat for TestWriter {
+            fn id(&self) -> &str {
+                self.0
+            }
+            fn supports(&self, _: &EncodeSettings) -> bool {
+                true
+            }
+            fn create(&self, _: &EncodeSettings) -> Result<Box<dyn Encoder>, MediaError> {
+                panic!("choosing a format must not create a file")
+            }
+        }
+
+        impl MovieWriter for TestWriter {
+            fn name(&self) -> &str {
+                "Shared name"
+            }
+            fn extension(&self) -> &str {
+                self.1
+            }
+            fn carries_alpha(&self) -> bool {
+                self.1 == "b3o"
+            }
+        }
+
+        let before = ExportFormat::parse("mov");
+        let mut out = QueueOutput::new(
+            ExportFormat::Png,
+            "clip_[####].png".into(),
+            Default::default(),
+        );
+        MediaEncoders::install_writers(vec![
+            Arc::new(TestWriter("test/2", "b3o")),
+            Arc::new(TestWriter("test/1", "mov")),
+        ]);
+        let a = ExportFormat::writers()
+            .find(|f| f.name() == "test/1")
+            .unwrap();
+        let b = ExportFormat::writers()
+            .find(|f| f.name() == "test/2")
+            .unwrap();
+        assert_eq!(ExportFormat::parse("test/2"), None);
+        assert_eq!(ExportFormat::parse("mov"), before);
+        assert_eq!(ExportFormat::parse("b3o"), None);
+        assert_eq!(format_label(a), format_label(b));
+        assert!(format_available(a) && format_available(b));
+        assert!(!a.is_quicktime() && !a.carries_audio() && !a.carries_alpha());
+        assert!(b.carries_alpha() && !b.carries_audio());
+        out.set_format(b);
+        assert_eq!(out.output, "clip.b3o");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(&out.output);
+        assert_eq!(output_path(&path, b, "comp").unwrap(), path);
+        out.writer_options = vec![255, 0, 7];
+        out.preserve_rgb = true;
+        out.embed_profile = true;
+        out.output_profile = "Test: RGB".into();
+        out.linear_light = Some(false);
+        check_writer_library(&out);
+        let saved = serde_json::to_string(&templates::Output::capture(&out)).unwrap();
+        let template: templates::Output = serde_json::from_str(&saved).unwrap();
+        assert!(template.matches(&out));
+        out.set_format(a);
+        assert_eq!(out.output, "clip.mov");
+        assert!(out.writer_options.is_empty());
+        assert!(!template.matches(&out));
+        template.apply(&mut out);
+        assert_eq!(out.format, b);
+        assert_eq!(out.output, "clip.b3o");
+        let job = export_settings(&out, path, None, None);
+        assert_eq!(job.writer_options, [255, 0, 7]);
+        out.writer_options[2] = 8;
+        assert!(!template.matches(&out));
+        let missing: templates::Output =
+            serde_json::from_str(&saved.replace("test/2", "gone")).unwrap();
+        missing.apply(&mut out);
+        assert_eq!(out.writer_options[2], 8);
+        assert!(!missing.matches(&out));
+        out.set_format(ExportFormat::Png);
+        assert_eq!(out.output, "clip_[####].png");
+        assert!(out.writer_options.is_empty());
+    }
+
+    fn check_writer_library(out: &QueueOutput) {
+        let native = QueueOutput::new(ExportFormat::Png, "frame.png".into(), Default::default());
+        let mut library = Library::default();
+        library
+            .outputs
+            .insert("Probe".into(), templates::Output::capture(out));
+        library
+            .outputs
+            .insert("Still".into(), templates::Output::capture(&native));
+        library
+            .output_defaults
+            .insert(Purpose::Movie, "Probe".into());
+        library
+            .output_defaults
+            .insert(Purpose::Frame, "Still".into());
+        let check = |lib: &Library| {
+            assert_eq!(lib.output_defaults, library.output_defaults);
+            assert_eq!(lib.outputs.len(), 2);
+            assert!(lib.outputs["Still"].matches(&native));
+            let mut restored = native.clone();
+            assert!(templates::apply_output(&mut restored, Some(lib), "Probe"));
+            assert_eq!(restored.format, out.format);
+            assert_eq!(restored.writer_options, out.writer_options);
+            assert!(templates::Output::capture(out).matches(&restored));
+        };
+        let mut legacy = serde_json::to_value(&library).unwrap();
+        let format = legacy["outputs"]["Probe"]["format"].as_str().unwrap();
+        assert!(format.starts_with("aeio:1:"));
+        assert_eq!(legacy["outputs"]["Still"]["format"], "png");
+        let entry = legacy["outputs"]["Probe"].as_object_mut().unwrap();
+        for field in [
+            "preserve_rgb",
+            "embed_profile",
+            "output_profile",
+            "linear_light",
+        ] {
+            entry.remove(field);
+        }
+        check(&serde_json::from_value(legacy.clone()).unwrap());
+        // A damaged or newer format must survive, without hiding other templates.
+        legacy["outputs"]["Probe"]["format"] = "aeio:1:{".into();
+        let unknown: Library = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(unknown.outputs["Probe"].settings().is_none());
+        assert!(unknown.outputs["Still"].matches(&native));
+        assert_eq!(serde_json::to_value(unknown).unwrap(), legacy);
+
+        // Interchange with the actual older releases when run in the compatibility job.
+        if let Some(path) = std::env::var_os("BAE_TEST_WRITE_WRITER_LIBRARY") {
+            library.write(Path::new(&path)).unwrap();
+        }
+        if let Some(files) = std::env::var_os("BAE_TEST_READ_WRITER_LIBRARIES") {
+            for path in std::env::split_paths(&files) {
+                check(&Library::read(&path).unwrap());
+            }
+        }
+    }
+
     #[test]
     fn output_templates_keep_the_bitrate_encoding() {
         let module = |constant| QueueOutput {

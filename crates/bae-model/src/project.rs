@@ -301,6 +301,11 @@ impl Project {
         self.origin.as_ref().map(|o| &*o.path)
     }
 
+    /// The stored file ID, without opening the project again on the UI thread.
+    pub fn file_identity(&self) -> Option<&str> {
+        self.origin.as_ref()?.id.as_deref()
+    }
+
     /// What relative paths (assets, cross-project references) start from
     /// ([`base_dir`]).
     pub fn base_dir(&self) -> Option<&Path> {

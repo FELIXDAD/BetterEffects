@@ -2,7 +2,7 @@
 use super::*;
 use std::io::{BufWriter, Write};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum LogMode {
     #[default]
     Errors,

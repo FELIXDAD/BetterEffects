@@ -243,9 +243,56 @@ impl Render {
     }
 }
 
+// Both 0.2.13 and 0.2.14 preserve unknown format strings verbatim, but
+// discard unknown fields when saving. Keep the module state in that string,
+// including the profile settings that 0.2.13 predates. Decode once on load.
+const WRITER_PREFIX: &str = "aeio:1:";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WriterData {
+    id: String,
+    options: Vec<u8>,
+    preserve_rgb: bool,
+    embed_profile: bool,
+    output_profile: String,
+    linear_light: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(from = "String")]
+enum SavedFormat {
+    Named(String),
+    Installed(Box<WriterData>),
+}
+
+impl From<String> for SavedFormat {
+    fn from(name: String) -> Self {
+        match name
+            .strip_prefix(WRITER_PREFIX)
+            .and_then(|s| serde_json::from_str(s).ok())
+        {
+            Some(writer) => Self::Installed(writer),
+            None => Self::Named(name),
+        }
+    }
+}
+
+impl Serialize for SavedFormat {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Named(name) => serializer.serialize_str(name),
+            Self::Installed(writer) => {
+                let data = serde_json::to_string(writer).map_err(serde::ser::Error::custom)?;
+                serializer.collect_str(&format_args!("{WRITER_PREFIX}{data}"))
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Output {
-    format: String,
+    format: SavedFormat,
     alpha: bool,
     mbps: f64,
     /// Templates saved before it was stored wrote PCM, like new modules.
@@ -288,9 +335,29 @@ fn pcm_by_default() -> bool {
 }
 
 impl Output {
+    pub(super) fn format_id(&self) -> &str {
+        match &self.format {
+            SavedFormat::Installed(writer) => &writer.id,
+            SavedFormat::Named(name) => name,
+        }
+    }
+
     pub fn capture(module: &QueueOutput) -> Self {
+        if let Some(original) = &module.unavailable {
+            return (**original).clone();
+        }
         Self {
-            format: module.format.name().into(),
+            format: match module.format {
+                ExportFormat::Installed(_) => SavedFormat::Installed(Box::new(WriterData {
+                    id: module.format.name().into(),
+                    options: module.writer_options.clone(),
+                    preserve_rgb: module.preserve_rgb,
+                    embed_profile: module.embed_profile,
+                    output_profile: module.output_profile.clone(),
+                    linear_light: module.linear_light,
+                })),
+                _ => SavedFormat::Named(module.format.name().into()),
+            },
             alpha: module.channels != Channels::Rgb,
             mbps: module.bit_rate_mbps,
             pcm_audio: module.pcm_audio,
@@ -318,7 +385,7 @@ impl Output {
         mbps: f64,
     ) -> Self {
         Self {
-            format: format.name().into(),
+            format: SavedFormat::Named(format.name().into()),
             alpha: channels != 0,
             mbps,
             pcm_audio: true,
@@ -338,7 +405,12 @@ impl Output {
     }
 
     pub fn settings(&self) -> Option<OmSettings> {
-        let format = ExportFormat::parse(&self.format)?;
+        let format = match &self.format {
+            SavedFormat::Named(name) => ExportFormat::parse(name)?,
+            SavedFormat::Installed(writer) => {
+                ExportFormat::writers().find(|f| f.name() == writer.id)?
+            }
+        };
         let channels = match (self.alpha && supports_alpha(format), self.alpha_only) {
             (false, _) => Channels::Rgb,
             (true, true) => Channels::Alpha,
@@ -368,6 +440,13 @@ impl Output {
         module.embed_profile = self.embed_profile;
         module.output_profile.clone_from(&self.output_profile);
         module.linear_light = self.linear_light;
+        if let SavedFormat::Installed(writer) = &self.format {
+            module.writer_options.clone_from(&writer.options);
+            module.preserve_rgb = writer.preserve_rgb;
+            module.embed_profile = writer.embed_profile;
+            module.output_profile.clone_from(&writer.output_profile);
+            module.linear_light = writer.linear_light;
+        }
         module.geometry = self.geometry.clone();
         module.audio = self
             .audio
@@ -377,9 +456,13 @@ impl Output {
 
     /// `module` has exactly these settings.
     pub fn matches(&self, module: &QueueOutput) -> bool {
+        if self.settings().is_none() {
+            return false;
+        }
         let mut copy = module.clone();
         self.apply(&mut copy);
         copy.format == module.format
+            && copy.writer_options == module.writer_options
             && copy.channels == module.channels
             && (!has_bit_rate(module.format)
                 || (copy.bit_rate_mbps - module.bit_rate_mbps).abs() < 1e-6)
@@ -706,6 +789,9 @@ pub(super) fn output_name<'a>(
     module: &'a QueueOutput,
     library: Option<&Library>,
 ) -> Option<&'a str> {
+    if let Some(original) = &module.unavailable {
+        return Some(original.format_id());
+    }
     let saved = module.template.as_deref().filter(|n| {
         library
             .and_then(|l| l.outputs.get(*n))
@@ -766,7 +852,10 @@ pub(crate) fn apply_output(
     name: &str,
 ) -> bool {
     let user = library.and_then(|l| l.outputs.get(name));
-    if let Some(user) = user.filter(|p| p.settings().is_some()) {
+    if let Some(user) = user {
+        if user.settings().is_none() {
+            return false;
+        }
         user.apply(module);
         module.template = Some(name.to_owned());
         return true;
