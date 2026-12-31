@@ -2135,6 +2135,20 @@ fn option_row(ui: &mut Ui, label_w: f32, label: &str, add: impl FnOnce(&mut Ui))
     });
 }
 
+fn target_bitrate(ui: &mut Ui, rate: &mut f64) {
+    let label = tr("Target Bitrate [Mbps]:");
+    option_row(ui, 140.0, label, |ui| {
+        // Only dragging uses the shorter range. Keep typed and preset rates on repaint.
+        ui.add(
+            egui::Slider::new(rate, 1.0..=240.0)
+                .clamping(egui::SliderClamping::Never)
+                .show_value(false),
+        );
+        ui.add_space(8.0);
+        fields::number(ui, rate, 0.1..=800.0, 2, "", label);
+    });
+}
+
 fn h264_video(
     ui: &mut Ui,
     format: ExportFormat,
@@ -2183,11 +2197,7 @@ fn h264_video(
             bae_ui::widgets::radio_value(ui, constant, false, tr("VBR, 1 pass"));
         });
         ui.add_space(14.0);
-        option_row(ui, 140.0, tr("Target Bitrate [Mbps]:"), |ui| {
-            ui.add(egui::Slider::new(rate, 1.0..=80.0).show_value(false));
-            ui.add_space(8.0);
-            super::fields::number(ui, rate, 0.1..=800.0, 2, "", tr("Target Bitrate [Mbps]:"));
-        });
+        target_bitrate(ui, rate);
     });
     ui.add_space(12.0);
     dialog::group_box(ui, GroupTitle::Text(tr("Advanced Settings")), |ui| {
@@ -2346,11 +2356,7 @@ fn quicktime_video(ui: &mut Ui, format: &mut ExportFormat, rate: &mut f64, bits:
     if render_queue::has_bit_rate(*format) {
         ui.add_space(12.0);
         dialog::group_box(ui, GroupTitle::Text(tr("Bitrate Settings")), |ui| {
-            option_row(ui, 140.0, tr("Target Bitrate [Mbps]:"), |ui| {
-                ui.add(egui::Slider::new(rate, 1.0..=80.0).show_value(false));
-                ui.add_space(8.0);
-                super::fields::number(ui, rate, 0.1..=800.0, 2, "", tr("Target Bitrate [Mbps]:"));
-            });
+            target_bitrate(ui, rate);
             if *format == ExportFormat::QuickTimeHevc {
                 ui.add_space(8.0);
                 option_row(ui, 140.0, tr("Profile:"), |ui| {
@@ -2687,6 +2693,140 @@ mod tests {
         assert_eq!(ae_format_label(hevc), label);
         assert_eq!(hevc.extension(), "mp4");
         assert!(QT_CODECS.contains(&(ExportFormat::QuickTimeHevc, label)));
+    }
+
+    #[test]
+    fn target_bitrate_survives_typing_and_reopening_templates() {
+        use egui::{Event, Key, Modifiers, accesskit};
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let mut stage = Stage::new();
+        bae_model::CommandRegistry::with_builtins()
+            .execute(
+                &mut stage,
+                &author,
+                "prim.create",
+                serde_json::json!({"path":"/movie","prim_type":"Comp"}),
+            )
+            .unwrap();
+        let comp = query::comp_info(&stage, &PrimPath::new("/movie").unwrap()).unwrap();
+        let resources = bae_app::Resources::new();
+        let mut requests = bae_ui::PanelRequests::default();
+        let panel = bae_ui::PanelId::new("render_queue");
+        let cx = PanelContext::new(
+            &panel,
+            "Render Queue",
+            &stage,
+            &author,
+            &resources,
+            &mut requests,
+        );
+        let session = crate::session::SharedSession::default();
+        let enter = |pressed| Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        for format in [
+            ExportFormat::H264,
+            ExportFormat::Hevc,
+            ExportFormat::QuickTimeH264,
+            ExportFormat::QuickTimeHevc,
+        ] {
+            for (saved, typed) in [
+                (15.0, Some(200.0)),
+                (150.0, None),
+                (0.5, None),
+                (800.0, None),
+            ] {
+                let queue = SharedRenderQueue::default();
+                let id = queue.lock().add(&comp, std::path::Path::new(""));
+                let template: render_queue::templates::Output = serde_json::from_value(
+                    serde_json::json!({"format":format.name(), "alpha":false, "mbps":saved}),
+                )
+                .unwrap();
+                template.apply(&mut queue.lock().item_mut(id).unwrap().outputs[0]);
+                let mut dialog = OutputModule::new(&queue, id, 0).unwrap();
+                assert_eq!(dialog.o.format, format);
+                let ctx = bae_ui::testing::ctx_with_fonts();
+                ctx.enable_accesskit();
+                let frame = |dialog: &mut OutputModule, events| {
+                    let raw = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1400.0, 1100.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    };
+                    let out = ctx.run_ui(raw, |ui| {
+                        dialog.ui(ui.ctx(), &cx, &session);
+                    });
+                    out.platform_output.accesskit_update.unwrap()
+                };
+                let open = |dialog: &mut OutputModule| {
+                    dialog.sub = Some((
+                        video_options(format, dialog.channels).unwrap(),
+                        dialog.o.clone(),
+                    ));
+                };
+                frame(&mut dialog, vec![]);
+                open(&mut dialog);
+                for _ in 0..3 {
+                    frame(&mut dialog, vec![]);
+                }
+                if let Some(value) = typed {
+                    let update = frame(&mut dialog, vec![]);
+                    let (target_node, _) = update
+                        .nodes
+                        .iter()
+                        .find(|(_, n)| {
+                            n.role() == accesskit::Role::SpinButton
+                                && n.label() == Some(tr("Target Bitrate [Mbps]:"))
+                        })
+                        .expect("target bitrate number field");
+                    frame(
+                        &mut dialog,
+                        vec![Event::AccessKitActionRequest(accesskit::ActionRequest {
+                            action: accesskit::Action::Focus,
+                            target_tree: accesskit::TreeId::ROOT,
+                            target_node: *target_node,
+                            data: None,
+                        })],
+                    );
+                    frame(&mut dialog, vec![]);
+                    assert!(ctx.text_edit_focused());
+                    frame(&mut dialog, vec![Event::Text(value.to_string())]);
+                    frame(&mut dialog, vec![enter(true)]);
+                    frame(&mut dialog, vec![enter(false)]);
+                    // Enter can also confirm the child dialog. Redraw the slider
+                    // several more times in either case before saving the module.
+                    if dialog.sub.is_none() {
+                        open(&mut dialog);
+                    }
+                }
+                let expected = typed.unwrap_or(saved);
+                for _ in 0..4 {
+                    frame(&mut dialog, vec![]);
+                    assert_eq!(
+                        dialog.sub.as_ref().unwrap().1.bit_rate,
+                        expected,
+                        "{format:?}"
+                    );
+                }
+                frame(&mut dialog, vec![enter(true)]);
+                frame(&mut dialog, vec![enter(false)]);
+                assert!(dialog.sub.is_none());
+                frame(&mut dialog, vec![enter(true)]);
+                assert!(dialog.accepted);
+                assert_eq!(
+                    queue.lock().items()[0].outputs[0].bit_rate_mbps,
+                    expected,
+                    "{format:?}"
+                );
+            }
+        }
     }
 
     /// H.264 Options ▸ Bitrate Encoding: a click on CBR picks it, a click on
