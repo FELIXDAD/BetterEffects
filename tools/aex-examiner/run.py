@@ -9,6 +9,7 @@ and says where their answers differ.
     run.py keep                           After Effects' answers to tests/examiner/ae-26.2.1.tsv
     run.py pack-reader <library> <new directory>   prepare the AEIO measurement kit, without starting AE
     run.py pack-pulse <library> <new directory>    prepare a separate stereo PCM kit
+    run.py pack-alpha <library> <new directory>    prepare a separate unlabeled alpha kit
 
 `<library>`: the examiner as cargo built it. Answers go to $EXAMINER_WORK (target/examiner).
 """
@@ -85,23 +86,30 @@ def make_bundle(library, folder, name, kind, identifier, data):
     return folder
 
 
-def pack_reader(library, destination, sound=False):
+def pack_reader(library, destination, probe="reader"):
     """A relocatable kit. Put the result path in plug-ins/examiner-folder.txt after extraction."""
     out = pathlib.Path(destination)
     out.mkdir(parents=True, exist_ok=False)
-    name = "BAE Pulse" if sound else "BAE Three"
-    entry = pascal("AudioMain" if sound else "GeneralMain")
+    name, main, filename = {
+        "reader": ("BAE Three", "GeneralMain", "three.b3f"),
+        "pulse": ("BAE Pulse", "AudioMain", "pulse.b3a"),
+        "alpha": ("BAE Alpha", "AlphaMain", "unlabeled.b3n"),
+    }[probe]
+    entry = pascal(main)
     pipl = resource([(b"kind", b"AEgx"), (b"name", pascal(name)), (b"catg", pascal("General Plugin")),
                      (b"ma64", entry), (b"mi64", entry)])
-    probe = "pulse" if sound else "reader"
     make_bundle(library, out / "plug-ins", name, "AEgx", f"org.bae.examiner.{probe}", pipl)
-    sample = out / ("pulse.b3a" if sound else "three.b3f")
+    sample = out / filename
     sample.write_bytes(b"BAE3" + bytes([255, 0, 0, 128, 0, 255, 0, 64, 0, 0, 255, 192]))
     shutil.copyfile(here / f"{probe}.jsx", out / f"{probe}.jsx")
 
 
 def pack_pulse(library, destination):
-    pack_reader(library, destination, sound=True)
+    pack_reader(library, destination, "pulse")
+
+
+def pack_alpha(library, destination):
+    pack_reader(library, destination, "alpha")
 
 
 def answers(host):
@@ -283,4 +291,5 @@ def keep():
 if __name__ == "__main__":
     work.mkdir(parents=True, exist_ok=True)
     {"ae": ae, "bae": bae, "used": used, "diff": diff, "keep": keep,
-     "pack-reader": pack_reader, "pack-pulse": pack_pulse}[sys.argv[1]](*sys.argv[2:])
+     "pack-reader": pack_reader, "pack-pulse": pack_pulse,
+     "pack-alpha": pack_alpha}[sys.argv[1]](*sys.argv[2:])
