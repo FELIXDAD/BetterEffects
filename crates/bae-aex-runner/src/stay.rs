@@ -184,6 +184,11 @@ pub fn stay(
             } else {
                 Vec::new()
             }),
+            artisans: Some(if effect.is_none() {
+                aegp::artisans()
+            } else {
+                Vec::new()
+            }),
         }),
         Err(e) => Reply::Failed(e),
     };

@@ -1092,6 +1092,7 @@ pub(crate) use idle_effects::answers_for_several;
 pub use menus::commands;
 pub(crate) use menus::{asked, changed, chosen};
 pub(crate) use panels::float;
+pub(crate) use register::artisans;
 pub use register::over;
 pub(crate) use scene::scene_at;
 pub use script::{Script, has_idle_hooks, idle, set_idle_stamp, with_scripts};

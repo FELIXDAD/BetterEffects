@@ -19,8 +19,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
-pub use bae_aex_host::stay::{Keys, MenuCommand};
-use bae_aex_host::stay::{Now, Resident, Serves, Stays};
+pub use bae_aex_host::stay::{Artisan, Keys, MenuCommand};
+use bae_aex_host::stay::{FileFormat, Now, Resident, Serves, Stays};
 use bae_plugin::{Notice, NoticeKind, Notices};
 use bae_render::effect::CompFacts;
 pub use fx_console::{ConsoleFavorite, ConsoleItem, ConsoleSettings, ConsoleShortcut};
@@ -84,6 +84,10 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
             stays.idle
                 || (known.runner != runner
                     && (!known.checked_importers
+                        || stays
+                            .artisans
+                            .as_ref()
+                            .is_none_or(|entries| !entries.is_empty())
                         || stays
                             .formats
                             .as_ref()
@@ -557,15 +561,63 @@ struct Starts {
 
 static STARTS: OnceLock<Starts> = OnceLock::new();
 
-fn readers(runner_exe: &Path, known: &BTreeMap<PathBuf, Known>) {
+/// Renderers found by the general plug-in scan, including colliding names.
+#[derive(Default)]
+pub struct Renderers(Vec<(PathBuf, Artisan)>);
+
+impl Renderers {
+    /// Each description is tied to the file BAE scanned.
+    pub fn all(&self) -> &[(PathBuf, Artisan)] {
+        &self.0
+    }
+
+    /// A saved renderer key is usable only with one unambiguous provider.
+    /// Never pick the first plug-in by scan or registration order.
+    pub fn resolve(&self, key: &str, interactive: bool) -> Option<(&Path, &Artisan)> {
+        let mut matches = self
+            .0
+            .iter()
+            .filter(|(_, r)| r.match_name == key && r.interactive == interactive);
+        let (path, artisan) = matches.next()?;
+        matches
+            .next()
+            .is_none()
+            .then_some((path.as_path(), artisan))
+    }
+}
+
+static RENDERERS: OnceLock<Renderers> = OnceLock::new();
+
+/// Empty before discovery or if no plug-in supplied a renderer.
+pub fn renderers() -> &'static Renderers {
+    static EMPTY: Renderers = Renderers(Vec::new());
+    RENDERERS.get().unwrap_or(&EMPTY)
+}
+
+fn providers(known: &BTreeMap<PathBuf, Known>) -> (Vec<(PathBuf, FileFormat)>, Renderers) {
     let mut found = Vec::new();
+    let mut renderers = Renderers::default();
     for (path, k) in known {
         if k.crashes < CRASHES_BEFORE_GIVING_UP
             && let Ok(stays) = &k.stays
-            && let Some(formats) = &stays.formats
         {
-            found.extend(formats.iter().cloned().map(|m| (path.clone(), m)));
+            if let Some(formats) = &stays.formats {
+                found.extend(formats.iter().cloned().map(|m| (path.clone(), m)));
+            }
+            if let Some(entries) = &stays.artisans {
+                renderers
+                    .0
+                    .extend(entries.iter().cloned().map(|r| (path.clone(), r)));
+            }
         }
+    }
+    (found, renderers)
+}
+
+fn readers(runner_exe: &Path, known: &BTreeMap<PathBuf, Known>) {
+    let (found, renderers) = providers(known);
+    if !renderers.0.is_empty() {
+        let _ = RENDERERS.set(renderers);
     }
     crate::writer::publish(runner_exe, &found);
     crate::reader::publish(runner_exe, found);
@@ -940,6 +992,74 @@ mod tests {
     }
 
     #[test]
+    fn pre_artisan_cache_is_probed_once_on_upgrade() {
+        let mut cached: Known = serde_json::from_str(
+            r#"{"stamp":[1,1],"runner":[2,2],"checked_importers":true,"stays":{"Ok":{"idle":false,"commands":[],"formats":[]}}}"#,
+        ).unwrap();
+        assert!(!is_started(Some(&cached), (2, 2)));
+        assert!(is_started(Some(&cached), (3, 3)));
+        cached.stays.as_mut().unwrap().artisans = Some(Vec::new());
+        assert!(!is_started(Some(&cached), (3, 3)));
+    }
+
+    #[test]
+    fn renderer_lookup_never_selects_by_order_or_display_name() {
+        let renderer = |key: &str, interactive| Artisan {
+            name: "Scene".into(),
+            match_name: key.into(),
+            interactive,
+            api: [1, 0],
+            version: [1, 3],
+            query: false,
+        };
+        let provider = |entries, crashes| Known {
+            stamp: (1, 1),
+            runner: (2, 2),
+            checked_importers: true,
+            crashes,
+            stays: Ok(Stays {
+                artisans: Some(entries),
+                ..Stays::default()
+            }),
+        };
+        let first = provider(vec![renderer("a", true), renderer("a", false)], 0);
+        let mut files = BTreeMap::from([
+            (PathBuf::from("first"), first),
+            (
+                PathBuf::from("second"),
+                provider(vec![renderer("b", false)], 0),
+            ),
+            (
+                PathBuf::from("broken"),
+                provider(vec![renderer("a", false)], CRASHES_BEFORE_GIVING_UP),
+            ),
+        ]);
+        let mut failed = provider(Vec::new(), 0);
+        failed.stays = Err("startup failed".into());
+        files.insert("failed".into(), failed);
+        let (_, found) = providers(&files);
+        assert!(found.resolve("Scene", false).is_none());
+        assert!(found.resolve("b", true).is_none());
+        assert_eq!(found.resolve("b", false).unwrap().0, Path::new("second"));
+        for interactive in [true, false] {
+            assert_eq!(
+                found.resolve("a", interactive).unwrap().0,
+                Path::new("first")
+            );
+        }
+        files.insert("duplicate".into(), provider(vec![renderer("a", false)], 0));
+        let (_, found) = providers(&files);
+        assert!(found.resolve("a", false).is_none());
+        assert!(found.resolve("a", true).is_some());
+        assert!(
+            found
+                .all()
+                .iter()
+                .any(|(path, _)| path == Path::new("duplicate"))
+        );
+    }
+
+    #[test]
     fn empty_aeio_cache_needs_one_probe_for_file_importers() {
         let cached: Known = serde_json::from_str(
             r#"{"stamp":[1,1],"runner":[2,2],"stays":{"Ok":{"idle":false,"commands":[],"formats":[]}}}"#,
@@ -965,6 +1085,7 @@ mod tests {
                 idle,
                 commands: Vec::new(),
                 formats: Some(Vec::new()),
+                artisans: Some(Vec::new()),
             })
         };
         assert!(is_started(None, bae));

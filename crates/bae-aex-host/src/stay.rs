@@ -108,6 +108,24 @@ pub struct MovieOutput {
     pub audio: bool,
 }
 
+/// A renderer a general plug-in can supply. Function pointers and private
+/// state belong to the runner that loaded the library.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Artisan {
+    /// Stable, untranslated renderer key.
+    pub match_name: String,
+    /// Name for the current locale.
+    pub name: String,
+    /// Registered for the interactive viewer.
+    pub interactive: bool,
+    /// Major and minor revision of the renderer API.
+    pub api: [i16; 2],
+    /// Major and minor revision of the renderer.
+    pub version: [i16; 2],
+    /// The renderer supplies a query callback.
+    pub query: bool,
+}
+
 /// What a general plug-in asked for when it was started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stays {
@@ -118,6 +136,9 @@ pub struct Stays {
     /// None in the cache from before runners reported file formats.
     #[serde(default)]
     pub formats: Option<Vec<FileFormat>>,
+    /// None for old caches, Some(empty) after a probe that found none.
+    #[serde(default)]
+    pub artisans: Option<Vec<Artisan>>,
 }
 
 /// What BAE does for one of them, on a thread of its own.
