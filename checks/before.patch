@@ -1,0 +1,592 @@
+diff --git a/apps/bae/src/shell/mod.rs b/apps/bae/src/shell/mod.rs
+index b15a8e1846c..9751e55aebe 100644
+--- a/apps/bae/src/shell/mod.rs
++++ b/apps/bae/src/shell/mod.rs
+@@ -6609,9 +6609,10 @@ impl ApplicationHandler<UserEvent> for Shell {
+     }
+ 
+     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
++        self.save_window_state();
++        bae_ui_motion::release_project(self.app.resources(), self.workspace.workbench());
+         #[cfg(any(target_os = "macos", windows))]
+         bae_aex::effect::scripts::shutdown();
+-        self.save_window_state();
+         self.take_windows_away();
+         leaving::begins(self.what_is_left());
+         // What is still to send to the shared folder or hub goes out first
+diff --git a/apps/bae/src/ui/workspace.rs b/apps/bae/src/ui/workspace.rs
+index 23644eb4a1f..93afac8dad5 100644
+--- a/apps/bae/src/ui/workspace.rs
++++ b/apps/bae/src/ui/workspace.rs
+@@ -1717,7 +1717,6 @@ impl Workspace {
+         self.workbench.set_standard_system_shortcuts(standard);
+     }
+ 
+-    #[cfg(test)]
+     pub fn workbench(&mut self) -> &mut Workbench {
+         &mut self.workbench
+     }
+diff --git a/apps/bae/src/view_state.rs b/apps/bae/src/view_state.rs
+index bf448784c16..5b2554fa5b1 100644
+--- a/apps/bae/src/view_state.rs
++++ b/apps/bae/src/view_state.rs
+@@ -303,6 +303,7 @@ fn script_save(app: &App, inv: &Invocation) -> Option<bae_ui_motion::script_serv
+ /// workspace come back, the render queue empties (it belongs to the
+ /// project, AE #231), and motion tracking ends.
+ pub fn project_opened(app: &mut App, doc: &Document, workspace: &mut crate::ui::Workspace) {
++    bae_ui_motion::release_project(app.resources(), workspace.workbench());
+     workspace.dismiss_home();
+     restore(app, doc);
+     workspace.restore_project_workspace(doc);
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index 0a57e8b25c7..29aba14974a 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -206,6 +206,36 @@ const ONCE_MORE: &str = "the plug-in renders the frame once more, with more memo
+ /// The plug-ins of the registered effects (for idle time).
+ static PLUGINS: Mutex<Vec<std::sync::Weak<AexEffect>>> = Mutex::new(Vec::new());
+ 
++/// Lifetime of one viewer worker. Unlike a seek, closing a viewer also
++/// retires its speculative frames. Other viewers and exports are independent.
++#[derive(Clone, Default)]
++pub struct PreviewWork(Arc<std::sync::atomic::AtomicBool>);
++
++thread_local! {
++    static PREVIEW: std::cell::OnceCell<PreviewWork> = const { std::cell::OnceCell::new() };
++}
++
++impl PreviewWork {
++    /// Called once at the start of a dedicated preview thread.
++    pub fn on_worker(&self) {
++        PREVIEW.with(|p| {
++            let _ = p.set(self.clone());
++        });
++    }
++
++    pub fn close(&self) {
++        self.0.store(true, std::sync::atomic::Ordering::Release);
++    }
++
++    fn closed(&self) -> bool {
++        self.0.load(std::sync::atomic::Ordering::Acquire)
++    }
++
++    fn stopped() -> bool {
++        PREVIEW.with(|p| p.get().is_some_and(Self::closed))
++    }
++}
++
+ /// Frames of an MFR-safe plug-in rendered ahead of their time (export, RAM
+ /// preview), each in a runner of its own while BAE goes on.
+ #[derive(Default)]
+@@ -235,6 +265,7 @@ struct Ahead {
+ 
+ /// A frame rendered ahead: which, how, and its rendering.
+ struct AheadFrame {
++    preview: Option<PreviewWork>,
+     /// Cleared on a seek. Even if the user seeks back, the old output is stale.
+     effect: Option<PrimPath>,
+     /// Comp time.
+@@ -1268,6 +1299,9 @@ impl Plugin {
+         ) -> Result<T, RunnerError>,
+     ) -> Result<T, String> {
+         let mut state = self.state_for_a_frame()?;
++        if PreviewWork::stopped() {
++            return Err(RunnerError::Abandoned.to_string());
++        }
+         if state.disabled {
+             return Err("disabled".into());
+         }
+@@ -1640,7 +1674,9 @@ impl Plugin {
+             let (stale, frames): (Vec<_>, Vec<_>) = std::mem::take(&mut ahead.frames)
+                 .into_iter()
+                 .partition(|f| {
+-                    f.job.is_finished() && now.saturating_duration_since(f.started) >= ahead_idle
++                    f.job.is_finished()
++                        && (f.preview.as_ref().is_some_and(PreviewWork::closed)
++                            || now.saturating_duration_since(f.started) >= ahead_idle)
+                 });
+             ahead.frames = frames;
+             for f in stale {
+@@ -1859,7 +1895,9 @@ impl Plugin {
+         let stale: Vec<_> = ahead
+             .frames
+             .extract_if(.., |f| {
+-                if f.effect.as_ref() == Some(effect) && !wanted.contains(&f.time) {
++                if f.preview.as_ref().is_some_and(PreviewWork::closed)
++                    || (f.effect.as_ref() == Some(effect) && !wanted.contains(&f.time))
++                {
+                     f.effect = None;
+                 }
+                 f.effect.is_none() && f.job.is_finished()
+@@ -3211,7 +3249,12 @@ impl AexEffect {
+             let job_values = values.clone();
+             let (kept, masks) = (context.kept.id, context.masks.clone());
+             let document = (!context.ahead).then_some(params.document);
++            let preview = PREVIEW.with(|p| p.get().cloned());
++            let owner = preview.clone();
+             let job = std::thread::spawn(move || {
++                if owner.as_ref().is_some_and(PreviewWork::closed) {
++                    return (Some((runner, memory)), Ok(Default::default()), None);
++                }
+                 let began = Instant::now();
+                 let result = runner
+                     .render_in_place(seed, at, &job_values, frame, &[], &comp, &context)
+@@ -3222,6 +3265,7 @@ impl AexEffect {
+                 (runner, result, Some(span))
+             });
+             self.plugin.ahead.lock().frames.push(AheadFrame {
++                preview,
+                 effect: Some(params.effect.path.clone()),
+                 time: t,
+                 values,
+@@ -3251,7 +3295,9 @@ impl AexEffect {
+     ) -> Result<Option<GpuImage>, String> {
+         let mut ahead = self.plugin.ahead.lock();
+         let Some(i) = ahead.frames.iter().position(|f| {
+-            f.effect.as_ref() == Some(&params.effect.path) && f.time == params.comp_time
++            !f.preview.as_ref().is_some_and(PreviewWork::closed)
++                && f.effect.as_ref() == Some(&params.effect.path)
++                && f.time == params.comp_time
+         }) else {
+             return Ok(None);
+         };
+@@ -4846,6 +4892,9 @@ impl Effect for AexEffect {
+         input: &GpuImage,
+         output_roi: IRect,
+     ) -> Result<GpuImage, RenderError> {
++        if PreviewWork::stopped() {
++            return Err(RenderError::Canceled);
++        }
+         // (A frame planned before the plug-in failed.)
+         if let Some(own) = &self.own
+             && self.gave_up.load(std::sync::atomic::Ordering::Relaxed)
+@@ -5056,6 +5105,28 @@ mod tests {
+         assert!(plugin.state_for_a_frame().is_ok());
+     }
+ 
++    #[test]
++    fn project_release_only_stops_the_outgoing_preview() {
++        let old = PreviewWork::default();
++        let next = PreviewWork::default();
++        std::thread::scope(|scope| {
++            scope
++                .spawn(|| {
++                    old.on_worker();
++                    assert!(!PreviewWork::stopped());
++                    old.close();
++                    assert!(PreviewWork::stopped());
++                })
++                .join()
++                .unwrap();
++            scope.spawn(|| {
++                next.on_worker();
++                assert!(!PreviewWork::stopped());
++            });
++        });
++        assert!(!PreviewWork::stopped());
++    }
++
+     #[test]
+     fn slow_plugin_can_finish_an_unwanted_frame_after_a_seek() {
+         let plugin = unstartable("Seeking");
+@@ -5068,6 +5139,7 @@ mod tests {
+         });
+         plugin.ahead.lock().runners = 1;
+         plugin.ahead.lock().frames.push(AheadFrame {
++            preview: None,
+             effect: Some(effect.clone()),
+             time: Time::ZERO,
+             values: Vec::new(),
+@@ -5456,6 +5528,7 @@ mod tests {
+                 std::thread::sleep(Duration::from_millis(5));
+             }
+             ahead.frames.push(AheadFrame {
++                preview: None,
+                 effect: Some(PrimPath::new("/comp/layers/solid/effects/fx").unwrap()),
+                 time: Time::ZERO,
+                 values: Vec::new(),
+diff --git a/crates/bae-ui-motion/src/common.rs b/crates/bae-ui-motion/src/common.rs
+index c6a9082c598..4f70c967993 100644
+--- a/crates/bae-ui-motion/src/common.rs
++++ b/crates/bae-ui-motion/src/common.rs
+@@ -237,6 +237,10 @@ pub(crate) fn layers_at<'a>(
+ pub(crate) struct ActionEval(Arc<std::sync::Mutex<EvalCache>>);
+ 
+ impl ActionEval {
++    pub(super) fn clear(&self) {
++        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = EvalCache::default();
++    }
++
+     /// `comp` at comp time `time`.
+     pub(crate) fn evaluate_comp(
+         &self,
+diff --git a/crates/bae-ui-motion/src/content_aware_fill.rs b/crates/bae-ui-motion/src/content_aware_fill.rs
+index fc217b4d7ce..92d7c23a70a 100644
+--- a/crates/bae-ui-motion/src/content_aware_fill.rs
++++ b/crates/bae-ui-motion/src/content_aware_fill.rs
+@@ -102,6 +102,7 @@ impl Default for Strength {
+ }
+ #[derive(Default)]
+ struct FillPanel {
++    gpu: Option<GpuPreview>,
+     eval: common::EvalCache,
+     method: usize,
+     /// Lighting Correction, and its strength (Subtle, Moderate, Strong).
+@@ -246,10 +247,18 @@ impl FillPanel {
+         let Some(preview) = cx.resources.get::<Arc<TargetPreview>>() else {
+             return;
+         };
+-        let Ok(mut lock) = preview.gpu.try_lock() else {
+-            return;
+-        };
+-        let Some(gpu) = lock.as_mut() else { return };
++        // The warm-up supplies the first viewer. From then on the panel
++        // owns the target so no project outlives its panel in the registry.
++        if self.gpu.is_none() {
++            let Ok(mut warm) = preview.gpu.try_lock() else {
++                return;
++            };
++            self.gpu = warm
++                .take()
++                .or_else(|| GpuPreview::new(cx.resources, ui.ctx()));
++        }
++        let Some(gpu) = self.gpu.as_mut() else { return };
++        gpu.display.channel = 4;
+         let eval = crate::viewer::live_evaluator(&mut self.eval, cx, &session);
+         let Ok(evaluated) = eval.evaluate_comp(cx.stage, &comp.path, time) else {
+             return;
+diff --git a/crates/bae-ui-motion/src/lib.rs b/crates/bae-ui-motion/src/lib.rs
+index 8ba745d9239..1a5226366ee 100644
+--- a/crates/bae-ui-motion/src/lib.rs
++++ b/crates/bae-ui-motion/src/lib.rs
+@@ -235,6 +235,37 @@ pub(crate) fn register_panel(app: &mut AppBuilder, id: &str, kind: PanelKind) {
+     });
+ }
+ 
++/// End all views of the outgoing project, even when no panel will paint
++/// again. Keeping the session itself preserves the audio device and scripts.
++pub fn release_project(resources: &bae_app::Resources, workbench: &mut bae_ui::Workbench) {
++    if let Some(session) = resources.get::<SharedSession>() {
++        session.lock().stop();
++    }
++    // Viewers own their playback and live workers, the timeline its curves
++    // and waveforms, the project panel its atlases. Other evaluated panels
++    // can also hold compiled layers while their tabs are hidden.
++    workbench.release_panels(|kind| {
++        matches!(
++            kind,
++            "composition"
++                | "layer"
++                | "footage"
++                | "timeline"
++                | "project"
++                | "effect_controls"
++                | "audio"
++                | "properties"
++                | "align"
++                | essential_graphics::ID
++                | "content_aware_fill"
++        )
++    });
++    common::action_eval(resources).clear();
++    if let Some(thumbnails) = resources.get::<std::sync::Arc<thumbnails::Thumbnails>>() {
++        thumbnails.forget_project();
++    }
++}
++
+ /// App module: the motion commands ([`bae_motion::MotionModule`]) plus the panels,
+ /// shortcuts and session of the Motion workspace.
+ #[derive(Debug, Default)]
+diff --git a/crates/bae-ui-motion/src/live_preview.rs b/crates/bae-ui-motion/src/live_preview.rs
+index 3368efc4b04..1956b9bace1 100644
+--- a/crates/bae-ui-motion/src/live_preview.rs
++++ b/crates/bae-ui-motion/src/live_preview.rs
+@@ -120,6 +120,7 @@ struct State {
+ 
+ #[derive(Default)]
+ struct Shared {
++    plugins: bae_aex::effect::PreviewWork,
+     state: Mutex<State>,
+     wake: Condvar,
+     /// Project versions restored and updated (tests count them).
+@@ -258,12 +259,14 @@ impl LivePreview {
+ 
+ impl Drop for LivePreview {
+     fn drop(&mut self) {
++        self.shared.plugins.close();
+         self.shared.state.lock().unwrap().shutdown = true;
+         self.shared.wake.notify_one();
+     }
+ }
+ 
+ fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
++    shared.plugins.on_worker();
+     let mut engine = RenderEngine::new(gpu, 0);
+     // Its frames are the viewer's while a value is dragged.
+     engine.extended = true;
+diff --git a/crates/bae-ui-motion/src/playback.rs b/crates/bae-ui-motion/src/playback.rs
+index 658249738ad..26323a1ae24 100644
+--- a/crates/bae-ui-motion/src/playback.rs
++++ b/crates/bae-ui-motion/src/playback.rs
+@@ -769,6 +769,9 @@ struct Mailbox {
+     cache: DisplayCache,
+     demand: Option<Demand>,
+     ready: VecDeque<Ready>,
++    /// Submitted pictures awaiting presentation. The viewer owns them, not
++    /// the device: there may be no further polls after closing the project.
++    presenting: Vec<(Arc<Slot>, Arc<Scene>)>,
+     /// A frame of the project as it is now was shown since the last edit. An
+     /// edit that comes before one was (another person dragging a value in a
+     /// shared project, many edits a second) lets the frames on their way
+@@ -1213,6 +1216,7 @@ impl Mailbox {
+ 
+ #[derive(Default)]
+ struct Shared {
++    plugins: bae_aex::effect::PreviewWork,
+     state: Mutex<Mailbox>,
+     changed: Condvar,
+     /// The later times looked at for the pictures they show ([`lanes`]).
+@@ -2299,7 +2303,15 @@ impl PlaybackPreview {
+ 
+ impl Drop for PlaybackPreview {
+     fn drop(&mut self) {
+-        self.shared.state.lock().unwrap().shutdown = true;
++        self.shared.plugins.close();
++        let mut state = self.shared.state.lock().unwrap();
++        state.shutdown = true;
++        state.presenting.clear();
++        // A job already on the render channel must fail the epoch check,
++        // even when the viewer will never poll another composition.
++        state.start_over();
++        state.demand = None;
++        drop(state);
+         self.shared.changed.notify_all();
+     }
+ }
+@@ -2528,6 +2540,7 @@ fn render_worker(
+     // One renderer for the whole playback (its pipelines, texture pool and
+     // remembered vector images survive edits); sources and effects are
+     // registered again when their registries changed.
++    shared.plugins.on_worker();
+     let mut engine = RenderEngine::new(gpu.clone(), 0);
+     // A worker: its frames never hold the UI's frames back on the GPU.
+     engine.renderer.yield_to_ui(true);
+@@ -2931,10 +2944,14 @@ fn render_worker(
+                 }
+                 {
+                     let (cost, last_done) = (cost.clone(), last_done.clone());
+-                    let slot = slot.clone();
+-                    let (scene, deps, reads) = (scene.clone(), deps.clone(), reads.clone());
++                    let token = Arc::downgrade(&slot);
++                    let (deps, reads) = (deps.clone(), reads.clone());
+                     let eager = {
+-                        let state = shared.state.lock().unwrap();
++                        let mut state = shared.state.lock().unwrap();
++                        if state.shutdown {
++                            return;
++                        }
++                        state.presenting.push((slot.clone(), scene.clone()));
+                         state.epoch == epoch
+                             && state.demand.as_ref().is_some_and(|d| d.present_on_submit)
+                     };
+@@ -2949,6 +2966,14 @@ fn render_worker(
+                         // maps and copies it. Keep the request queued until
+                         // its RAM entry exists so a cache pass cannot repeat it.
+                         let mut state = shared.state.lock().unwrap();
++                        let Some(i) = state
++                            .presenting
++                            .iter()
++                            .position(|(slot, _)| Arc::as_ptr(slot) == token.as_ptr())
++                        else {
++                            return;
++                        };
++                        let (slot, scene) = state.presenting.swap_remove(i);
+                         if state.is_late(epoch) && state.is_current(&scene) && !state.shutdown {
+                             state.late = Some(slot);
+                             let repaint = state.demand.as_ref().map(|d| d.repaint.clone());
+@@ -3853,6 +3878,21 @@ const RAM_FLOOR: u64 = 512 << 20;
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn project_release_rejects_jobs_already_on_the_render_channel() {
++        let Some(gpu) = bae_gpu::testing::shared_context() else {
++            return;
++        };
++        let viewer = super::PlaybackPreview::new(gpu, Default::default());
++        let shared = viewer.shared.clone();
++        let epoch = shared.state.lock().unwrap().epoch;
++        drop(viewer);
++        let state = shared.state.lock().unwrap();
++        assert!(state.shutdown);
++        assert_ne!(state.epoch, epoch);
++        assert!(!state.is_late(epoch));
++    }
++
+     #[test]
+     fn the_frames_playback_needs_last_go_first_either_way() {
+         use super::{FrameRate, PlayOrder, TimeRange};
+diff --git a/crates/bae-ui-motion/src/playback/lanes.rs b/crates/bae-ui-motion/src/playback/lanes.rs
+index c2407e3eaf0..e58e5ff27fa 100644
+--- a/crates/bae-ui-motion/src/playback/lanes.rs
++++ b/crates/bae-ui-motion/src/playback/lanes.rs
+@@ -603,6 +603,7 @@ fn run_lane(
+     load: &AtomicUsize,
+     knows: &AtomicU64,
+ ) {
++    shared.plugins.on_worker();
+     let mut local: Option<Evaluate> = None;
+     for task in work {
+         let (version, epoch, time, stride, urgent, result) = match task {
+diff --git a/crates/bae-ui-motion/src/thumbnails.rs b/crates/bae-ui-motion/src/thumbnails.rs
+index 2468a5b69ba..fd647ca6c4d 100644
+--- a/crates/bae-ui-motion/src/thumbnails.rs
++++ b/crates/bae-ui-motion/src/thumbnails.rs
+@@ -34,6 +34,13 @@ pub(crate) struct Thumbnails {
+ }
+ 
+ impl Thumbnails {
++    pub(super) fn forget_project(&self) {
++        self.item.forget();
++        self.cells.under.forget();
++        self.cells.forget();
++        self.rows.forget();
++    }
++
+     fn worker(&self) -> Option<&mpsc::SyncSender<Request>> {
+         self.worker
+             .get_or_init(|| {
+diff --git a/crates/bae-ui-motion/src/thumbnails/cells.rs b/crates/bae-ui-motion/src/thumbnails/cells.rs
+index 526e3877b86..e1d38dd6674 100644
+--- a/crates/bae-ui-motion/src/thumbnails/cells.rs
++++ b/crates/bae-ui-motion/src/thumbnails/cells.rs
+@@ -94,7 +94,7 @@ enum What {
+ }
+ 
+ impl Cells {
+-    fn forget(&self) {
++    pub(super) fn forget(&self) {
+         self.wanted.lock().unwrap().clear();
+         let mut made = self.made.lock().unwrap();
+         self.turn.fetch_add(1, Ordering::AcqRel);
+diff --git a/crates/bae-ui-motion/src/thumbnails/items.rs b/crates/bae-ui-motion/src/thumbnails/items.rs
+index cb7432a413b..11daa4e4e38 100644
+--- a/crates/bae-ui-motion/src/thumbnails/items.rs
++++ b/crates/bae-ui-motion/src/thumbnails/items.rs
+@@ -66,6 +66,8 @@ impl<J, R> Latest<J, R> {
+     /// Wants nothing any more.
+     pub(super) fn forget(&self) -> u64 {
+         *self.next.lock().unwrap() = None;
++        let mut made = self.made.lock().unwrap();
++        *made = None;
+         self.newest.fetch_add(1, Ordering::AcqRel) + 1
+     }
+ 
+@@ -85,8 +87,9 @@ impl<J, R> Latest<J, R> {
+             };
+             let wanted = || self.newest.load(Ordering::Acquire) == number;
+             let result = make(job, &wanted);
++            let mut made = self.made.lock().unwrap();
+             if wanted() {
+-                *self.made.lock().unwrap() = Some((number, result));
++                *made = Some((number, result));
+             }
+         }
+     }
+diff --git a/crates/bae-ui-motion/src/thumbnails/rows.rs b/crates/bae-ui-motion/src/thumbnails/rows.rs
+index e123a68f2df..9248fc217be 100644
+--- a/crates/bae-ui-motion/src/thumbnails/rows.rs
++++ b/crates/bae-ui-motion/src/thumbnails/rows.rs
+@@ -35,6 +35,7 @@ const AT_ONCE: usize = 8;
+ /// The rows that are to have a picture, the most wanted one last, and what came of them.
+ #[derive(Default)]
+ pub(super) struct Rows {
++    turn: std::sync::atomic::AtomicU64,
+     wanted: Mutex<Vec<Job>>,
+     made: Mutex<Vec<(PrimPath, u64, Option<Small>)>>,
+ }
+@@ -49,17 +50,32 @@ struct Job {
+ }
+ 
+ impl Rows {
++    pub(super) fn forget(&self) {
++        self.wanted.lock().unwrap().clear();
++        let mut made = self.made.lock().unwrap();
++        self.turn.fetch_add(1, std::sync::atomic::Ordering::Release);
++        made.clear();
++    }
++
+     /// Makes the most wanted one; whether there was any.
+     pub(super) fn work(&self) -> bool {
+-        let Some(job) = self.wanted.lock().unwrap().pop() else {
++        let mut wanted = self.wanted.lock().unwrap();
++        let turn = self.turn.load(std::sync::atomic::Ordering::Acquire);
++        let Some(job) = wanted.pop() else {
+             return false;
+         };
++        drop(wanted);
+         if super::is_away(&job.file) {
+             // (It is not fetched for this. [`RowPictures::end`] asks again.)
+             return true;
+         }
+         let small = make(&job);
+-        self.made.lock().unwrap().push((job.item, job.key, small));
++        let mut made = self.made.lock().unwrap();
++        if self.turn.load(std::sync::atomic::Ordering::Acquire) != turn {
++            return true;
++        }
++        made.push((job.item, job.key, small));
++        drop(made);
+         job.ctx.request_repaint();
+         true
+     }
+diff --git a/crates/bae-ui/src/workbench.rs b/crates/bae-ui/src/workbench.rs
+index bf0588f77bf..36977a12066 100644
+--- a/crates/bae-ui/src/workbench.rs
++++ b/crates/bae-ui/src/workbench.rs
+@@ -569,6 +569,21 @@ impl Workbench {
+         self.dock.set_layout(layout);
+     }
+ 
++    /// Release project-bound instances, including hidden tabs and additional
++    /// views. Keep their place and preferences, just as on a layout change.
++    /// The host creates the next instance when the panel is shown again.
++    pub fn release_panels(&mut self, release: impl Fn(&str) -> bool) {
++        self.panels.retain(|id, panel| {
++            if !release(id.kind()) {
++                return true;
++            }
++            if let Some(state) = panel.save_state() {
++                self.state.panels.insert(id.0.clone(), state);
++            }
++            false
++        });
++    }
++
+     /// Store the live layout and panel view state into `self.state`.
+     fn capture(&mut self) {
+         if !self.active.is_empty() {
+@@ -2486,6 +2501,22 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn project_release_includes_hidden_instances_and_keeps_settings() {
++        let (kinds, presets, keymaps, actions) = registries();
++        let mut wb =
++            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default());
++        frame(&mut wb, vec![]);
++        wb.panels.insert("a:hidden".into(), Box::new(Echo));
++        wb.release_panels(|kind| kind == "a");
++        assert!(!wb.has_instance(&"a".into()));
++        assert!(!wb.has_instance(&"a:hidden".into()));
++        assert!(wb.has_instance(&"b".into()));
++        assert_eq!(wb.state.panels["a:hidden"], "kept");
++        frame(&mut wb, vec![]);
++        assert!(wb.has_instance(&"a".into()));
++    }
++
+     #[test]
+     fn shortcuts_switch_workspaces_and_keymaps() {
+         let (kinds, presets, keymaps, actions) = registries();
