@@ -764,8 +764,19 @@ impl std::ops::Deref for Ready {
     }
 }
 
+/// Keep the evaluation for the picture being drawn, not one per cached
+/// frame. A cache hit skips evaluation, so a lane supplies just its controls.
+#[derive(Default)]
+struct Ruler {
+    fresh: Option<Arc<bae_anim::EvaluatedComp>>,
+    pending: Option<Arc<Slot>>,
+    dispatched: bool,
+    ready: Option<Arc<bae_anim::EvaluatedComp>>,
+}
+
 #[derive(Default)]
 struct Mailbox {
+    ruler: Option<Ruler>,
     cache: DisplayCache,
     demand: Option<Demand>,
     ready: VecDeque<Ready>,
@@ -1732,6 +1743,7 @@ impl PlaybackPreview {
 
     pub(super) fn stop(&mut self) {
         let mut state = self.shared.state.lock().unwrap();
+        state.ruler = None;
         if state.demand.take().is_some() {
             state.start_over();
             state.ready.clear();
@@ -1986,6 +1998,12 @@ impl PlaybackPreview {
                 repaint: repaint.clone(),
             });
         }
+        if replaced || !dragging_time {
+            state.ruler = None;
+        }
+        if dragging_time {
+            state.ruler.get_or_insert_default();
+        }
         let before = self.shown.clone();
         let stride = i64::from(skip) + 1;
         // The pictures the display gets to show come first.
@@ -2199,6 +2217,31 @@ impl PlaybackPreview {
         }
         let shown = self.shown.as_ref()?;
         Some((shown.image()?, shown.time, &shown.errors))
+    }
+
+    /// Return only matched pairs. While a cached picture waits for its
+    /// controls, the viewer keeps its previous pair. Don't chase the mouse
+    /// by cancelling work in progress.
+    pub(super) fn ruler_picture(&mut self) -> Option<(PreviewImage, Arc<bae_anim::EvaluatedComp>)> {
+        let mut state = self.shared.state.lock().unwrap();
+        let ruler = state.ruler.as_mut()?;
+        if let Some(slot) = &ruler.pending {
+            let image = slot.image()?;
+            let comp = ruler.ready.take()?;
+            self.shown = ruler.pending.take();
+            ruler.fresh = Some(comp.clone());
+            return Some((image, comp));
+        }
+        let slot = self.shown.as_ref()?;
+        if let Some(comp) = &ruler.fresh
+            && comp.time == slot.time
+        {
+            return Some((slot.image()?, comp.clone()));
+        }
+        ruler.pending = Some(slot.clone());
+        ruler.dispatched = false;
+        self.shared.changed.notify_all();
+        None
     }
 
     pub(super) fn scope_source(&self) -> Option<bae_render::GpuImage> {
