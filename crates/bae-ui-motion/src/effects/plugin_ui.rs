@@ -1300,7 +1300,7 @@ mod tests {
     fn only_a_declined_handle_press_goes_back_to_selection() {
         let ctx = egui::Context::default();
         let at = pos2(77.0, 33.0);
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
             for (handled, drag, changed, window, released) in [
                 (false, false, false, false, false),
                 (true, false, false, false, false),
@@ -1348,6 +1348,7 @@ mod tests {
                 assert_eq!(own.held, !released && !give_back);
             }
         });
+        out.textures_delta.clear();
     }
 
     /// A question asked in a pass egui throws away is asked in the next one.
