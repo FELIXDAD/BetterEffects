@@ -64,6 +64,8 @@ fn unsupported_renderers_and_floaters_do_not_block_progress_or_rendering() {
     let log = String::from_utf8_lossy(&output.stderr);
     let frames = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{frames}\n{log}");
+    assert!(frames.contains("rendered "), "{frames}\n{log}");
+    eprintln!("{log}");
     for name in [
         "AEGP_RegisterArtisan",
         "AEGP_RegisterInteractiveArtisan",
