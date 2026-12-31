@@ -142,7 +142,7 @@ impl Columns {
         self.shown[Column::Switches as usize] = !switches || modes;
         self.shown[Column::Modes as usize] = switches && !modes;
     }
-    pub(super) fn layout(&mut self, ui: &Ui, full: Rect) -> Cols {
+    pub(super) fn layout(&mut self, ui: &Ui, full: Rect, stage: &Stage) -> Cols {
         let mut edges = [(0.0, 0.0); 14];
         let mut x = 5.0;
         for c in Column::ALL {
@@ -205,6 +205,7 @@ impl Columns {
             edge.0 -= self.offset;
         }
         Cols {
+            time_style: common::TimeStyle::read(stage),
             edges,
             end: x - self.offset,
             viewport: width,
@@ -433,6 +434,7 @@ impl Columns {
 
 #[cfg_attr(test, derive(Clone))]
 pub(crate) struct Cols {
+    pub(super) time_style: common::TimeStyle,
     edges: [(f32, f32); 14],
     pub(super) end: f32,
     pub(super) viewport: f32,
@@ -486,11 +488,21 @@ impl Cols {
         let timing = query::layer_timing(stage, layer);
         let first = timing.in_point.min(timing.out_point);
         let end = timing.in_point.max(timing.out_point);
+        let style = self.time_style;
+        let start = common::frame_of(info, info.display_start);
+        let format = |time, origin| {
+            style.format(
+                info.frame_rate.as_f64(),
+                common::frame_of(info, time),
+                origin,
+                false,
+            )
+        };
         for c in times.into_iter().filter(|&c| self.visible(c)) {
             let text = match c {
-                Column::In => common::timecode(info, first),
-                Column::Out => common::timecode(info, (end - info.frame_duration()).max(first)),
-                Column::Duration => common::duration_code(info, end - first),
+                Column::In => format(first, Some(start)),
+                Column::Out => format((end - info.frame_duration()).max(first), Some(start)),
+                Column::Duration => format(end - first, None),
                 Column::Stretch => format!("{:.1}%", timing.stretch),
                 _ => unreachable!(),
             };
