@@ -3110,6 +3110,7 @@ impl Dock {
                 }
             }
             let rect = crate::titlebar::show_floating(ui, rect, &title);
+            ui.painter().rect_filled(rect, 0.0, color::APP_BG);
             self.show_tree(ui, Tree::Floating(window), rect, host);
             self.windows.push(DrawnWindow {
                 window,
