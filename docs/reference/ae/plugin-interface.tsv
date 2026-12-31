@@ -763,7 +763,7 @@
 接口函数	PF AE App Suite	1 6 7	PF_GetMouse	做了		aegp.rs:3605		
 接口函数	PF AE App Suite	1 6 7	PF_InvalidateRect	做了		aegp.rs:3594		
 接口函数	PF AE App Suite	1 6 7	PF_ConvertLocalToGlobal	做了		aegp.rs:3614		
-接口函数	PF AE App Suite	1 6 7	PF_GetColorAtGlobalPoint	一半	自绘事件中取所在 BAE 窗口一个像素，窗口外、多点或无结果返回 515	aegp.rs:3665	有	量过
+接口函数	PF AE App Suite	1 6 7	PF_GetColorAtGlobalPoint	一半	自绘事件中取所在 BAE 窗口一个像素，窗口外、多点或无结果返回 515	aegp.rs:3664	有	量过
 接口函数	PF AE App Suite	1	PF_CreateNewAppProgressDialog	假装成功	进度窗口不出现，插件照样往下做（日志说一次 BAE 还没有）	aegp/dialogs.rs:66	有	量过
 接口函数	PF AE App Suite	1	PF_AppProgressDialogUpdate	假装成功	进度窗口不出现，永远答“没有取消”	aegp/dialogs.rs:88	有	量过
 接口函数	PF AE App Suite	1	PF_DisposeAppProgressDialog	做了		aegp/dialogs.rs:97	有	量过
