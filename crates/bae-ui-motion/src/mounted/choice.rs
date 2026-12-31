@@ -9,6 +9,8 @@ use std::thread;
 pub(super) struct Choice {
     pub role: Role,
     remember: bool,
+    pub showing: bool,
+    last_busy: Option<Instant>,
     pub paused: bool,
     pub working: bool,
     pub failed: bool,
@@ -18,6 +20,19 @@ pub(super) struct Choice {
 }
 
 impl State {
+    fn show_offer(&mut self, now: Instant, busy: bool) -> bool {
+        if !self.offer() {
+            self.choice.showing = false;
+        } else if !self.choice.showing {
+            let since = self.choice.last_busy.get_or_insert(now);
+            if busy {
+                *since = now;
+            } else {
+                self.choice.showing = now.duration_since(*since) >= Duration::from_secs(2);
+            }
+        }
+        self.choice.showing
+    }
     fn offer(&self) -> bool {
         self.policy.remote()
             && self.choice.role == Role::Ask
@@ -47,7 +62,7 @@ pub(super) fn estimate(ui: &mut egui::Ui, bytes: u64, speed: u64) {
 impl Mounted {
     pub(crate) fn asking(&self) -> bool {
         let state = self.0.state.lock();
-        state.output.is_some() || (!state.preparing && state.offer())
+        state.output.is_some() || (!state.preparing && state.choice.showing)
     }
 
     pub(crate) fn dialog(&self, ctx: &egui::Context, playing: bool) -> bool {
@@ -59,7 +74,21 @@ impl Mounted {
         if state.preparing {
             return false;
         }
-        if state.offer() {
+        if state.show_offer(
+            Instant::now(),
+            playing
+                || ctx.input(|i| {
+                    i.pointer.any_down()
+                        || i.events.iter().any(|e| {
+                            matches!(
+                                e,
+                                egui::Event::Key { .. }
+                                    | egui::Event::Text(_)
+                                    | egui::Event::MouseWheel { .. }
+                            )
+                        })
+                }),
+        ) {
             let id = egui::Id::new("remote-originals");
             let result = dialog::window(ctx, id, tr("Remote Footage"), |ui| {
                 ui.set_width((ctx.content_rect().width() - 60.).clamp(280., 430.));
@@ -79,6 +108,7 @@ impl Mounted {
             if matches!(result, Some(Outcome::Ok | Outcome::Cancel))
                 || dialog::closed_by_title_bar(ctx, id)
             {
+                state.choice.showing = false;
                 state.choice.role = if result == Some(Outcome::Ok) {
                     Role::Export
                 } else {
@@ -93,6 +123,9 @@ impl Mounted {
                 ctx.request_repaint();
             }
             return true;
+        }
+        if state.offer() {
+            ctx.request_repaint_after(Duration::from_millis(200));
         }
         if state.fetch()
             && !state.choice.started
@@ -113,6 +146,7 @@ impl Mounted {
                 if matches!(result, Ok(false)) {
                     s.choice.started = false;
                 }
+                drop(s);
                 ctx.request_repaint();
             });
         }
@@ -309,4 +343,22 @@ fn edit_only_keeps_the_worker_idle_and_a_metered_profile_needs_consent() {
     assert!(s.fetch());
     s.policy.mode = Mode::Local;
     assert!(!s.fetch());
+}
+
+#[test]
+fn no_prompt_while_playing_or_dragging_and_clicking_does_not_close_it() {
+    let mut s = State::default();
+    s.policy.mode = Mode::Remote;
+    s.plan = Some(Arc::new(FootagePlan {
+        missing: [bae_model::PrimPath::new("/card").unwrap()]
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    }));
+    let now = Instant::now();
+    assert!(!s.show_offer(now, true));
+    assert!(!s.show_offer(now + Duration::from_secs(8), true));
+    assert!(!s.show_offer(now + Duration::from_millis(9999), false));
+    assert!(s.show_offer(now + Duration::from_secs(10), false));
+    assert!(s.show_offer(now + Duration::from_secs(11), true));
 }
