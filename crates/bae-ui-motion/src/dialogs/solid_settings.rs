@@ -718,7 +718,7 @@ pub(crate) fn color_name(rgb: [f64; 3]) -> String {
 /// "<color> Solid <n>": the next free number among the solid items.
 pub(crate) fn default_name(stage: &Stage, color: [f64; 4]) -> String {
     let base = tr("{color} Solid").replace("{color}", &color_name([color[0], color[1], color[2]]));
-    let folder = PrimPath::new(query::SOLIDS_FOLDER).expect("valid");
+    let folder = bae_motion::solid::folder(stage);
     query::next_numbered_name(stage, &folder, &base)
 }
 
