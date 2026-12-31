@@ -75,6 +75,46 @@ fn hide_shy_layers_switch_hides_shy_layers_from_the_timeline() {
 }
 
 #[test]
+fn matte_cells_are_blank_until_a_source_is_assigned() {
+    let mut h = H::new();
+    h.painted_text = Some(Vec::new());
+    let fill = h.layer.clone();
+    let matte = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}))["path"]);
+    let mut tl = h.bars();
+    show_modes(&mut h, &mut tl);
+    for mode in [
+        "none",
+        "alpha",
+        "luma",
+        "alpha_inverted",
+        "luma_inverted",
+        "none",
+    ] {
+        h.run(
+            "layer.set_track_matte",
+            json!({"layers": [fill], "matte": mode, "source": matte}),
+        );
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let (.., left) = modes_cell(&tl, &fill);
+        assert!(
+            !h.painted_text
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|(s, r)| { (s == "α" || s == "L") && r.contains(left) }),
+            "unexpected text at {mode}"
+        );
+        for at in [left, left + vec2(17., 0.)] {
+            let cell = h
+                .painted_fills
+                .iter()
+                .any(|(r, _)| r.contains(at) && r.width() <= 16.0 && r.height() <= 16.);
+            assert_eq!(cell, mode != "none", "{mode} at {at:?}");
+        }
+    }
+}
+
+#[test]
 fn modes_column_t_switch_and_track_matte_pick_whip() {
     let mut h = H::new();
     let comp = h.comp.clone();
