@@ -1,0 +1,4 @@
+RESULT size   "bytes": 53442560,
+total 30668
+drwxr-xr-x 1 runneradmin 197121        0 Dec 31 03:53 BAE-0.2.13-x86_64-windows
+-rw-r--r-- 1 runneradmin 197121 31398898 Dec 31 03:53 BAE-0.2.13-x86_64-windows.zip
