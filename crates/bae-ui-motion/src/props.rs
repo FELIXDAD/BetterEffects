@@ -973,6 +973,7 @@ pub(crate) fn effect_nodes(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
                 .unwrap_or_default();
             let controls = crate::effects::instance_controls(stage, &e);
             let control = |id: u32| controls.as_ref()?.get(&id);
+            let fixed = crate::effects::dictionary::fixed_labels(&match_name);
             let mut children: Vec<Node> = params
                 .into_iter()
                 .filter(|a| {
@@ -983,7 +984,16 @@ pub(crate) fn effect_nodes(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
                 .map(|a| Node::Prop {
                     path: e.clone(),
                     attr: a.to_owned(),
-                    label: effect_param_label(&match_name, a, controls.as_deref()),
+                    label: fixed
+                        .as_ref()
+                        .and_then(|labels| {
+                            let id = bae_model::effect::param_id(a)?;
+                            if control(id).is_some_and(|p| !p.name.trim().is_empty()) {
+                                return None;
+                            }
+                            labels.get(&id).cloned()
+                        })
+                        .unwrap_or_else(|| effect_param_label(&match_name, a, controls.as_deref())),
                 })
                 .collect();
             if match_name == bae_motion::puppet::PUPPET {

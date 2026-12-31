@@ -266,6 +266,7 @@ static CURRENT: OnceLock<RwLock<Book>> = OnceLock::new();
 pub(crate) fn install(dirs: &bae_platform::AppDirs) {
     let path = path(dirs);
     CURRENT.get_or_init(|| RwLock::new(Book::load(&path).unwrap_or_default()));
+    super::invalidate();
 }
 
 fn path(dirs: &bae_platform::AppDirs) -> PathBuf {
@@ -318,6 +319,7 @@ impl Store {
         self.book = next;
         if let Some(current) = CURRENT.get() {
             *current.write() = self.book.clone();
+            super::invalidate();
         }
         Ok(())
     }

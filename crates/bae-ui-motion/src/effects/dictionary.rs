@@ -34,6 +34,7 @@ pub(crate) fn showing_translations() -> bool {
 
 pub(crate) fn toggle_translations() {
     SHOW_TRANSLATIONS.fetch_xor(true, Ordering::Relaxed);
+    invalidate();
 }
 
 fn selected(vendor: &str, category: Category) -> bool {
@@ -68,6 +69,7 @@ pub fn set_enabled(vendor: &str, category: Category, on: bool) {
         .entry(vendor.into())
         .or_default()
         .insert(category, on);
+    invalidate();
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -609,6 +611,61 @@ pub(super) fn lookup(match_name: &str, key: Text, source: &str) -> Option<String
     resolve(match_name, key, source).map(|caption| caption.value)
 }
 
+// Timeline layers reuse a plug-in definition. Cache its fixed labels together;
+// instance-specific names and hover notes always follow the live control.
+static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn invalidate() {
+    REVISION.fetch_add(1, Ordering::Release);
+}
+
+type Fixed = std::sync::Arc<HashMap<u32, String>>;
+pub(crate) fn fixed_labels(match_name: &str) -> Option<Fixed> {
+    if !super::chinese() {
+        return None;
+    }
+    let def = super::definition(match_name)?;
+    if def.plugin.as_ref()?.id != bae_aex::catalog::OWNER || def.match_name != match_name {
+        return None;
+    }
+    type EffectLabels = (std::sync::Weak<EffectDef>, Fixed);
+    #[derive(Default)]
+    struct Labels {
+        revision: u64,
+        effects: HashMap<String, EffectLabels>,
+    }
+    thread_local! {
+        static CACHE: std::cell::RefCell<Labels> = std::cell::RefCell::default();
+    }
+    CACHE.with_borrow_mut(|cache| {
+        let revision = REVISION.load(Ordering::Acquire);
+        if revision != cache.revision {
+            cache.effects.clear();
+            cache.revision = revision;
+        }
+        let name = &def.match_name;
+        if let Some((owner, labels)) = cache.effects.get(name)
+            && owner.as_ptr() == std::sync::Arc::as_ptr(&def)
+        {
+            return Some(labels.clone());
+        }
+        if cache.effects.len() >= 128 {
+            cache.effects.clear();
+        }
+        let labels: HashMap<_, _> = def
+            .params
+            .iter()
+            .map(|p| (p.id, super::param_label(name, p)))
+            .collect();
+        let labels = std::sync::Arc::new(labels);
+        cache.effects.insert(
+            name.clone(),
+            (std::sync::Arc::downgrade(&def), labels.clone()),
+        );
+        Some(labels)
+    })
+}
+
 fn tips_enabled(resources: &bae_app::Resources) -> bool {
     resources
         .get::<std::sync::Arc<bae_prefs::PrefsStore>>()
@@ -634,6 +691,43 @@ pub(super) fn hover(
     {
         response.clone().on_hover_text(tip);
     }
+}
+
+#[cfg(test)]
+pub(super) fn check_cached_labels(dirs: &bae_platform::AppDirs) {
+    use personal::{Entry, Store};
+    let mut def = tests::glow();
+    def.match_name = "Label Test".into();
+    def.params.truncate(2);
+    def.params[0].name = "Flow".into();
+    def.params[1].name = "Opacity".into();
+    let mut row = Entry::new(&def, &def.params[0]).unwrap();
+    row.value = "个人译文".into();
+    let name = def.match_name.clone();
+    super::global()
+        .unwrap()
+        .defs
+        .register(
+            bae_app::Owner::plugin(bae_aex::catalog::OWNER),
+            bae_render::effect::registry_id(&name),
+            def,
+        )
+        .unwrap();
+    let get = || fixed_labels(&name).unwrap();
+    let labels = get();
+    assert_eq!(labels[&50], "Flow");
+    assert_eq!(labels[&1000], "不透明度");
+    assert!(std::sync::Arc::ptr_eq(&labels, &get()));
+    let mut store = Store::open(dirs).unwrap();
+    let mut book = store.book.clone();
+    book.insert(row);
+    store.save(book).unwrap();
+    assert_eq!(get()[&50], "个人译文");
+    toggle_translations();
+    assert_eq!(get()[&50], "Flow");
+    assert_eq!(get()[&1000], "Opacity");
+    toggle_translations();
+    assert_eq!(get()[&50], "个人译文");
 }
 
 #[cfg(test)]

@@ -4010,6 +4010,7 @@ fn effect_translation_switch_and_tooltip() {
     editor.test_edit_and_restore(fx.resources.get::<bae_platform::AppDirs>().unwrap(), || {
         assert_eq!(names, external_names(&fx, &layer, &effect));
     });
+    dictionary::check_cached_labels(fx.resources.get::<bae_platform::AppDirs>().unwrap());
     assert_eq!(fx.stage.revision(), revision);
     bae_ui::i18n::set_lang(bae_ui::Lang::En);
     assert!(!dictionary::can_switch());
