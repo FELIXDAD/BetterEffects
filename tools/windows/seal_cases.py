@@ -245,19 +245,51 @@ class Walk(Desktop):
                 wait(lambda: not self.find("^Quick Search$"), "dismissal")
         return f"{len(seen)}/18, three rounds and three gallery entries"
 
+    def plain_mouse(self):
+        from seal_ui import apple
+        apple.ours()
+        print("Current modifier flags", apple.osa('ObjC.import("CoreGraphics"); $.CGEventSourceFlagsState(0)'), flush=True)
+        return """
+        ObjC.import("CoreGraphics");
+        function mouse(kind, x, y) {
+            const e = $.CGEventCreateMouseEvent(null, kind, {x: x, y: y}, 0);
+            $.CGEventSetFlags(e, 0);
+            $.CGEventSetIntegerValueField(e, 1, 1);
+            $.CGEventPost(0, e);
+            delay(kind === 6 ? 0.06 : 0.22);
+        }
+        """
+
+    def swatch(self, stage):
+        if not MAC:
+            self.tap("^Seal · Label$")
+            return
+        from seal_ui import apple, mid
+        box = self.box("^Seal · Label$")
+        x, y = mid(box)
+        print("Seal label", box, (x, y), flush=True)
+        events = self.plain_mouse()
+        apple.osa(events + f"mouse(5,{x},{y});mouse(1,{x},{y});")
+        try:
+            self.shot(stage + "-pressed")
+        finally:
+            apple.ours()
+            apple.osa(events + f"mouse(2,{x},{y});")
+        self.shot(stage + "-released")
+
     def label(self):
         self.scene('c.label=3;var other=app.project.items.addComp("Peer",32,32,1,1,25);other.label=2;')
         read = 'var n=-1;for(var i=1;i<=app.project.numItems;i++){var a=app.project.item(i);if(a.name=="Seal")n=a.label;}n;'
         old = self.js(read)
         self.before()
-        self.tap("^Seal · Label$")
+        self.swatch("change")
         self.box("^Select Label Group$")
         self.shot("menu")
         self.tap("^Yellow$", -1)
         now = self.js(read)
         check(old == 3 and now == 2, f"old={old} new={now}")
         self.shot("changed")
-        self.tap("^Seal · Label$")
+        self.swatch("group")
         self.tap("^Select Label Group$")
         group = self.js('var a=app.project.selection,n=[];for(var i=0;i<a.length;i++)n.push(a[i].name);n.join("|");')
         check({"Seal", "Peer"} <= set(group.split("|")), f"selected: {group}")
@@ -405,7 +437,17 @@ class Walk(Desktop):
                    'var x=l.position.getSeparationFollower(0),y=l.position.getSeparationFollower(1);'
                    '[x.keyValue(1),y.keyValue(1),x.keyValue(2),y.keyValue(2)].join(",");'))
         before = self.js(read)
-        self.drag(start, (start[0]+30, start[1]+20))
+        if MAC and anchor:
+            from seal_ui import apple
+            self.key("V")
+            x, y = start
+            print("Anchor", start, "drag by 30,20", flush=True)
+            self.shot("selection-tool")
+            apple.osa(self.plain_mouse() + f"mouse(5,{x},{y});mouse(1,{x},{y});"
+                      f"for(let i=1;i<=16;i++)mouse(6,{x}+30*i/16,{y}+20*i/16);mouse(2,{x+30},{y+20});")
+            time.sleep(.8)
+        else:
+            self.drag(start, (start[0]+30, start[1]+20))
         after = self.js(read)
         old, new = [list(map(float, s.split(","))) for s in (before, after)]
         stride = len(old) // 3 if anchor else 2

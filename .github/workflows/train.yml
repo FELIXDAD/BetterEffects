@@ -1,0 +1,45 @@
+name: Mac project labels and anchor points on candidate 4
+on:
+  push:
+    branches: [tmp/train-rc016-4-menu]
+permissions:
+  contents: read
+env:
+  BAE_BUILD_SHA: 005f09183741dae5101b424ae3b878a91c495d67
+  PYTHONUTF8: '1'
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: bae-aarch64-apple-darwin
+          run-id: 53019345107
+          github-token: ${{ github.token }}
+          path: package
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+          test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA"
+          echo '9d9fb8ee7c0acdfa372de5c2dd1d4bc3519f5ceae6b0fe57ae35a51e7f1e09b5  package/target/dist/BAE-0.2.16-aarch64-macos.dmg' | shasum -a 256 -c -
+          python -m pip install -q pillow
+          export SEAL_REV="$BAE_BUILD_SHA"
+          python -u tools/windows/seal_package.py package results/mac --only label anchor
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-label-anchor
+          path: |
+            results/mac/result.md
+            results/mac/*/*.png
+            results/mac/*/walk.log
+            results/mac/*/*.json
+          retention-days: 3
