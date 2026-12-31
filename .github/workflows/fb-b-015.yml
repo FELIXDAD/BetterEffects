@@ -73,7 +73,6 @@ jobs:
           python -u tools/windows/puppet_probe.py "$exe" results/puppet 2>&1 | tee results/puppet.txt || fail=1
           python -u tools/windows/swatch_probe.py "$exe" results/colors 2>&1 | tee results/colors.txt || fail=1
           python -u tools/windows/controls_probe.py "$exe" results/controls 2>&1 | tee results/controls.txt || fail=1
-          python -u tools/windows/float_probe.py "$exe" results/floats 2>&1 | tee results/floats.txt || fail=1
           exit "$fail"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -85,4 +84,20 @@ jobs:
             results/*/*.txt
             results/*/*.png
             results/old/*/*.png
+          retention-days: 2
+      - name: Thirty native panel cycles
+        shell: bash
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          test -s "results/$GITHUB_SHA.json"
+          python -u tools/windows/float_probe.py target/release/bae.exe results/floats 2>&1 | tee results/floats.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: floats
+          path: |
+            results/floats.txt
+            results/floats/*.txt
+            results/floats/*.png
           retention-days: 2
