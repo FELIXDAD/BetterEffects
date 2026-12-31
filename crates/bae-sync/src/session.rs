@@ -1278,6 +1278,11 @@ impl SyncSession {
         };
         if let Some(mut remote) = self.remote.take() {
             let known = remote.entry(doc.clone()).or_default();
+            // Do not bypass a refused or oversized baseline with a second
+            // snapshot, even on an explicit request.
+            let needs_base = docs.document(&doc).is_some_and(|d| {
+                d.is_shallow() && !known.includes_vv(&d.shallow_since_vv().to_vv())
+            });
             let sent = if known.includes_vv(&version) || self.may_not_fit(&doc, &version, known) {
                 None
             } else {
@@ -1286,6 +1291,9 @@ impl SyncSession {
             self.remote = Some(remote);
             if let Some(Err(e)) = sent {
                 return Err(e);
+            }
+            if needs_base {
+                return Ok(());
             }
         }
         if let Some(source) = docs.document(&doc)
@@ -1606,12 +1614,41 @@ impl SyncSession {
                 self.stats.held_back += 1;
                 break;
             }
+            let mut baseline = None;
             let next = (|| {
                 if let Some(source) = &source
                     && source.is_shallow()
                     && !known.includes_vv(&source.shallow_since_vv().to_vv())
                 {
-                    return Err(SyncError::SnapshotRequired(key.clone()));
+                    // A delta from the empty vector on a shallow document
+                    // imports successfully but leaves its predecessors missing.
+                    // Give the receiver the state at the floor, then let normal
+                    // flow control and batching deliver the remaining edits.
+                    if !local.includes_vv(known) {
+                        return Err(SyncError::SnapshotRequired(key.clone()));
+                    }
+                    let f = source.shallow_since_frontiers();
+                    let root = source
+                        .try_frontiers_to_vv(&f)?
+                        .filter(|v| v.includes_vv(&source.shallow_since_vv().to_vv()))
+                        .ok_or_else(|| SyncError::SnapshotRequired(key.clone()))?;
+                    // A folder replaces its log with this record. Never
+                    // regress a writer that already has part of the tail.
+                    let (version, data) = if root.includes_vv(known) {
+                        (
+                            root,
+                            source.export(bae_model::loro::ExportMode::state_only(Some(&f)))?,
+                        )
+                    } else {
+                        (local.clone(), docs.export_snapshot(key)?)
+                    };
+                    plan = None;
+                    baseline = Some(version.clone());
+                    return Ok(Message::Snapshot {
+                        doc: key.clone(),
+                        version,
+                        data,
+                    });
                 }
                 if plan.is_none() {
                     let msg = Message::Updates {
@@ -1641,7 +1678,7 @@ impl SyncSession {
                 Ok(msg) => {
                     // A blocked range did not advance. A folder still needs the
                     // refused record for its link notes, including the Hub's store.
-                    if plan.is_some()
+                    if (plan.is_some() || baseline.is_some())
                         && let Err(error) = crate::transport::check_size(&msg, limit)
                     {
                         if transport.max_message_size().is_none() {
@@ -1682,7 +1719,12 @@ impl SyncSession {
             if !self.link_docs.contains(key) {
                 self.link_docs.insert(key.clone());
             }
-            let reached = plan.as_ref().map_or(local, Batches::reached);
+            if baseline.is_some() && result.is_err() {
+                return Some(result);
+            }
+            let reached = baseline
+                .as_ref()
+                .unwrap_or_else(|| plan.as_ref().map_or(local, Batches::reached));
             known.merge(reached);
             if self.config.hello_interval.is_some() {
                 self.in_flight.sent(key, self.hello_seq, reached);
