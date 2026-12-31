@@ -888,6 +888,17 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn large_major_versions_sort_above_seven() {
+        let seven = version((7 << 19) | 0x7ffff);
+        let eight = version(1 << 26);
+        assert!(eight > seven);
+        assert_eq!(eight.major, 8);
+        let last = version((15 << 26) | (7 << 19) | (3 << 15) | (9 << 11) | (2 << 9) | 45);
+        assert_eq!((last.major, last.minor, last.bug), (127, 3, 9));
+        assert_eq!((last.stage, last.build), (VersionStage::Beta, 45));
+    }
+
+    #[test]
     fn a_mac_bundle_pipl_describes_the_effect() {
         let mut version = 1u32 << 19; // 1.0.0 develop
         version |= 7;
