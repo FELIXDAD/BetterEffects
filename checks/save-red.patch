@@ -1,0 +1,38 @@
+diff --git a/crates/bae-model/src/project/container.rs b/crates/bae-model/src/project/container.rs
+index 56581e0ee30..945eddfd7f0 100644
+--- a/crates/bae-model/src/project/container.rs
++++ b/crates/bae-model/src/project/container.rs
+@@ -804,3 +804,33 @@ pub(super) fn in_use(e: &io::Error) -> bool {
+         false => e.kind() == io::ErrorKind::ResourceBusy,
+     }
+ }
++
++#[test]
++fn large_layer_is_one_seekable_deflate_stream() {
++    use std::io::Cursor;
++    let dir = tempfile::tempdir().unwrap();
++    let path = dir.path().join("big.bae");
++    let name = "sublayers/root.loro";
++    let mut bytes = vec![0; (64 << 20) + 77];
++    for (i, b) in bytes.iter_mut().step_by(101).enumerate() {
++        *b = i as u8;
++    }
++    write(&path,Entries{ source: None, drop: &|_| false, assets: &[], id: &new_id(), progress: None, cancel: None }, |put|{
++        put(name, &bytes)?;
++        put("project.json", b"{}")
++    }).unwrap();
++    let raw = fs::read(&path).unwrap();
++    let mut zip=ZipArchive::new(Cursor::new(&raw)).unwrap();
++    assert_eq!(zip.len(), 2);
++    let mut entry=zip.by_name(name).unwrap();
++    assert_eq!(entry.compression(), CompressionMethod::Deflated);
++    let mut back = Vec::new();
++    entry.read_to_end(&mut back).unwrap();
++    assert_eq!(back.len(),bytes.len());
++    assert!(back==bytes);
++    let stream=&raw[entry.data_start().unwrap() as usize..][..entry.compressed_size() as usize];
++    let split = stream.windows(4).position(|s| s==[0,0,255,255]).expect("sync flush") + 4;
++    back.clear();
++    flate2::read::DeflateDecoder::new(&stream[split..]).read_to_end(&mut back).unwrap();
++    assert!(back==bytes[2<<20..]);
++}

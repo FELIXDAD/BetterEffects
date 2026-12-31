@@ -1,0 +1,35 @@
+diff --git a/crates/bae-model/src/sublayer.rs b/crates/bae-model/src/sublayer.rs
+index 9603b687971..88dc3b89f7f 100644
+--- a/crates/bae-model/src/sublayer.rs
++++ b/crates/bae-model/src/sublayer.rs
+@@ -3134,6 +3134,30 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn opened_snapshot_keeps_its_buffer_and_checks_the_payload() {
++        let id = SublayerId::root();
++        let mut layer = Sublayer::new(id.clone());
++        layer.apply(&Op::SetMeta {
++            key: "note".into(),
++            value: Some("abc".repeat(8192)),
++        }).unwrap();
++        layer.commit("note");
++        let mut raw = layer.export_snapshot().unwrap();
++        let bytes = loro::bytes::Bytes::from(raw.clone());
++        let opened = Sublayer::from_snapshot(id.clone(), &bytes).unwrap();
++        assert_eq!(opened.meta("note"), layer.meta("note"));
++        assert!(!bytes.is_unique(), "the document must retain slices of the input");
++        drop(opened);
++        assert!(bytes.is_unique());
++
++        *raw.last_mut().unwrap() ^= 1;
++        assert!(Sublayer::from_snapshot(id.clone(), &raw).is_err());
++        let updates = layer.doc().export(ExportMode::all_updates()).unwrap();
++        let old = Sublayer::from_snapshot(id, &updates).unwrap();
++        assert_eq!(old.meta("note"), layer.meta("note"));
++    }
++
+     /// The sublayer's metadata is saved, loaded and synced like its prims,
+     /// undoes through its inverse, and a collaborator's import of it reads no
+     /// prim again.
