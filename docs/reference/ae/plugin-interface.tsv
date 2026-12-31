@@ -247,22 +247,22 @@
 接口函数	AEGP IO In Suite	6 7 8	AEGP_SetInSpecStillSequenceNativeFPS	一半	读入静帧序列时采用首个文件声明的帧率，未指定就沿用导入偏好。限已支持的八位图像	aegp/input.rs:229	有	
 接口函数	AEGP IO In Suite	7 8	AEGP_SetInSpecColorSpaceFromCICP	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO In Suite	8	AEGP_SetInSpecColorSpaceFromCICP2	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecOptionsHandle	做了		aegp/output.rs:230	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecOptionsHandle	做了		aegp/output.rs:219	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecFilePath	做了		aegp/output.rs:238	有	量过
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecOptionsHandle	做了		aegp/output.rs:245	有	量过
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecOptionsHandle	做了		aegp/output.rs:234	有	量过
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecFilePath	做了		aegp/output.rs:253	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecFPS	做了		aegp/output.rs	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecNativeFPS	做了		aegp/output.rs:292		
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecNativeFPS	做了		aegp/output.rs:307		
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecDepth	做了		aegp/output.rs	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecDepth	做了		aegp/output.rs:368	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecDepth	做了		aegp/output.rs:424	有	
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecInterlaceLabel	做了		aegp/output.rs	有	
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecInterlaceLabel	做了		aegp/output.rs:311		
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecInterlaceLabel	做了		aegp/output.rs:326		
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecAlphaLabel	做了		aegp/output.rs	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecAlphaLabel	做了		aegp/output.rs:374	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecAlphaLabel	做了		aegp/output.rs:430	有	
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecDuration	做了		aegp/output.rs	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecDuration	做了		aegp/output.rs:385	有	
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecDimensions	做了		aegp/output.rs:248	有	量过
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecHSF	做了		aegp/output.rs		
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecHSF	做了		aegp/output.rs:300		
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecDuration	做了		aegp/output.rs:441	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecDimensions	做了		aegp/output.rs:263	有	量过
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecHSF	做了		aegp/output.rs	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecHSF	做了		aegp/output.rs:315	有	
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecSoundRate	做了		aegp/output.rs	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundRate	做了		aegp/output.rs	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecSoundEncoding	做了		aegp/output.rs	有	量过
@@ -272,17 +272,17 @@
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecSoundChannels	做了		aegp/output.rs	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundChannels	做了		aegp/output.rs	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecIsStill	做了		aegp/output.rs	有	
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecPosterTime	做了		aegp/output.rs		
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecPosterTime	做了		aegp/output.rs	有	
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecStartFrame	做了		aegp/output.rs	有	
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecPullDown	做了		aegp/output.rs		
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecIsMissing	做了		aegp/output.rs:323	有	
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecShouldEmbedICCProfile	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetNewOutSpecColorProfile	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecIsMissing	做了		aegp/output.rs:338	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecShouldEmbedICCProfile	做了		aegp/output.rs		
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetNewOutSpecColorProfile	做了		aegp/output.rs:384	有	
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecOutputModule	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO Out Suite	8 9	AEGP_GetOutSpecStartTime	做了		aegp/output.rs	有	
 接口函数	AEGP IO Out Suite	8 9	AEGP_GetOutSpecFrameTime	做了		aegp/output.rs	有	
-接口函数	AEGP IO Out Suite	8 9	AEGP_GetOutSpecIsDropFrame	做了		aegp/output.rs		
-接口函数	AEGP IO Out Suite	9	AEGP_GetOutSpecColorSpaceAsCICPIfCompatible	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO Out Suite	8 9	AEGP_GetOutSpecIsDropFrame	做了		aegp/output.rs	有	
+接口函数	AEGP IO Out Suite	9	AEGP_GetOutSpecColorSpaceAsCICPIfCompatible	做了		aegp/output.rs:402	有	
 接口函数	AEGP Item Suite	3 4 5 6 7	AEGP_GetNextItem	做了		aegp/project.rs:397	有	量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetActiveItem	做了		aegp/items.rs:151	有	
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_IsItemSelected	做了		aegp/library.rs:152		

@@ -55,6 +55,8 @@ struct State {
     size: [i32; 2],
     fps: i32,
     timing: MovieTiming,
+    icc: Option<std::sync::Arc<[u8]>>,
+    cicp: Option<[u8; 4]>,
     aspect: ae::A_Ratio,
     field: ae::FIEL_Label,
     poster: bae_model::Time,
@@ -88,6 +90,8 @@ impl Spec {
             fps,
             timing,
             aspect: ae::A_Ratio { num: 1, den: 1 },
+            icc: None,
+            cicp: None,
             field: super::progressive(),
             poster: bae_model::Time::ZERO,
             drop_frame: false,
@@ -127,6 +131,17 @@ impl Spec {
 
     pub(crate) fn accepts(&self, s: bae_aex_host::ipc::MovieSound) -> bool {
         live()[&self.0].sound == s.into()
+    }
+
+    pub(crate) fn set_color(&self, cicp: Option<[u8; 4]>, icc: Vec<u8>) -> Result<(), String> {
+        if icc.len() > 16 * 1024 * 1024 {
+            return Err("oversized AEIO output profile".into());
+        }
+        let mut specs = live();
+        let s = specs.get_mut(&self.0).unwrap();
+        s.cicp = cicp;
+        s.icc = (!icc.is_empty()).then(|| icc.into());
+        Ok(())
     }
 
     pub(crate) fn set_picture(
@@ -364,6 +379,47 @@ fn spec_time(mut ticks: i128, mut scale: u32) -> Option<ae::A_Time> {
     })
 }
 
+getter!(embed, ae::A_Boolean, |s| s.icc.is_some().into());
+
+unsafe extern "C" fn profile(
+    id: ae::AEGP_PluginID,
+    h: Handle,
+    out: *mut ae::AEGP_ColorProfileP,
+) -> Err {
+    // SAFETY: a writable handle slot; do not retain the plug-in's address.
+    let Some(out) = (unsafe { fresh(out) }) else {
+        return bad();
+    };
+    let Some(icc) = live().get(&(h as usize)).map(|s| s.icc.clone()) else {
+        return bad();
+    };
+    let Some(icc) = icc else { return ok() };
+    // SAFETY: the blob is pinned by our Arc and bounded in set_color. The
+    // Color Settings suite creates a separate disposable profile each time.
+    unsafe { super::profiles::from_icc(id, icc.len() as i32, icc.as_ptr().cast(), out) }
+}
+
+unsafe extern "C" fn codes(
+    h: Handle,
+    p: *mut i32,
+    t: *mut i32,
+    m: *mut i32,
+    full: *mut i32,
+    valid: *mut u8,
+) -> Err {
+    // SAFETY: the suite specifies five distinct writable scalar outputs.
+    let (Some(p), Some(t), Some(m), Some(full), Some(valid)) =
+        (unsafe { (fresh(p), fresh(t), fresh(m), fresh(full), fresh(valid)) })
+    else {
+        return bad();
+    };
+    access(h, |s| {
+        if let Some([a, b, c, d]) = s.cicp {
+            (*p, *t, *m, *full, *valid) = (a.into(), b.into(), c.into(), d.into(), 1);
+        }
+    })
+}
+
 getter!(depth, i16, |s| s.depth);
 unsafe extern "C" fn set_depth(h: Handle, v: i16) -> Err {
     if !matches!(v, 24 | 32) {
@@ -424,6 +480,9 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_SetOutSpecSoundSampleSize", set_bytes, i16),
         f!("AEGP_GetOutSpecSoundChannels", channels, *mut i16),
         f!("AEGP_SetOutSpecSoundChannels", set_channels, i16),
+        f!("AEGP_GetOutSpecShouldEmbedICCProfile",embed,*mut ae::A_Boolean),
+        ("AEGP_GetNewOutSpecColorProfile", slot!(profile,unsafe extern "C" fn(ae::AEGP_PluginID,Handle,*mut ae::AEGP_ColorProfileP)->Err)),
+        f!("AEGP_GetOutSpecColorSpaceAsCICPIfCompatible",codes,*mut i32,*mut i32,*mut i32,*mut i32,*mut u8),
         f!("AEGP_GetOutSpecDepth", depth, *mut i16),
         f!("AEGP_SetOutSpecDepth",set_depth,i16),
         f!("AEGP_SetOutSpecAlphaLabel",set_alpha,*const ae::AEIO_AlphaLabel),
@@ -444,6 +503,40 @@ mod tests {
     use super::*;
     use bae_model::FrameRate;
     use std::ptr::null_mut;
+
+    #[test]
+    fn each_profile_outlives_the_movie_and_unavailable_codes_have_no_claim() {
+        let spec = Spec::new(
+            "one",
+            [1; 2],
+            24 << 16,
+            MovieTiming {
+                first: 0,
+                rate: FrameRate::FPS_24,
+            },
+            null_mut(),
+        );
+        let h = spec.handle();
+        let (mut a, mut b) = (null_mut(), null_mut());
+        let (mut p, mut t, mut m, mut r, mut valid) = (1, 2, 3, 4, 1);
+        // SAFETY: local output slots and handles created by this suite.
+        unsafe {
+            assert_eq!(profile(1, h, &mut a), 0);
+            assert!(a.is_null());
+            assert_eq!(codes(h, &mut p, &mut t, &mut m, &mut r, &mut valid), 0);
+            assert_eq!((p, t, m, r, valid), (0, 0, 0, 0, 0));
+            let icc = bae_model::icc::rgb_profile("Panel", [[0.25; 3]; 3], &[]);
+            spec.set_color(None, icc).unwrap();
+            assert_eq!(profile(1, h, &mut a), 0);
+            assert_eq!(profile(1, h, &mut b), 0);
+            assert_ne!(a, b);
+            drop(spec);
+            assert_eq!(super::super::profiles::dispose(a), 0);
+            assert_eq!(super::super::profiles::dispose(b), 0);
+            assert_ne!(profile(1, h, &mut b), 0);
+            assert!(b.is_null());
+        }
+    }
 
     #[test]
     fn movie_queries_keep_fractional_times_and_reject_invalid_outputs() {

@@ -1304,7 +1304,7 @@ impl ExportFormat {
             self,
             Self::H264 | Self::Hevc | Self::QuickTimeH264 | Self::QuickTimeHevc
         );
-        let rgb = self == Self::QuickTimeAnimation;
+        let rgb = matches!(self, Self::QuickTimeAnimation | Self::Installed(_));
         if !(rgb || self.is_prores() || system && cfg!(any(windows, target_vendor = "apple"))) {
             return None;
         }
@@ -1363,6 +1363,11 @@ impl ExportFormat {
                 space
             }
         };
+        if matches!(self, Self::Installed(_)) {
+            space.gamut()?;
+            space.transfer()?;
+            return Some(space);
+        }
         if !matches!(self, Self::Png | Self::Jpeg | Self::Tiff | Self::Exr) {
             self.movie_codes(&space)?;
             return Some(space);
@@ -1787,7 +1792,7 @@ impl ExportSettings {
     /// Keep the encoder's original HD/SD defaults unless the module requests
     /// embedded color. Use the same matrix for encoding and for the tags.
     #[cfg(feature = "media")]
-    fn tag_movie(&self, stage: &Stage, encode: &mut bae_media::EncodeSettings) {
+    pub fn tag_movie(&self, stage: &Stage, encode: &mut bae_media::EncodeSettings) {
         if !self.embed_profile || self.preserve_rgb || self.alpha == ExportAlpha::AlphaOnly {
             return;
         }
@@ -1798,9 +1803,13 @@ impl ExportSettings {
             &self.output_profile,
             self.linear_light,
             self.bits,
-        ) && let Some([p, t, m]) = self.format.movie_codes(&space)
-        {
-            encode.color = bae_media::ColorInfo::from_cicp(p, t, m, m == 0);
+        ) {
+            if let Some([p, t, m]) = self.format.movie_codes(&space) {
+                encode.color = bae_media::ColorInfo::from_cicp(p, t, m, m == 0);
+            }
+            if matches!(self.format, ExportFormat::Installed(_)) {
+                encode.color.icc_profile = rgb_profile(&space).map(Into::into);
+            }
         }
     }
 
