@@ -71,7 +71,7 @@ pub(crate) struct ExprProp {
 /// found in (a comp compiled again has another), behind its own lock:
 /// threads evaluating different properties never wait for each other.
 #[derive(Debug, Default)]
-pub(crate) struct Settled(std::sync::RwLock<Option<SettledValue>>);
+pub(crate) struct Settled(std::sync::RwLock<smallvec::SmallVec<[SettledValue; 1]>>);
 
 #[derive(Debug)]
 struct SettledValue {
@@ -94,22 +94,32 @@ impl Settled {
         epoch: u64,
         replay: impl FnOnce(Option<&Arc<[crate::ExprRead]>>) -> bool,
     ) -> Option<Value> {
-        let cached = self.0.read().unwrap();
-        let cached = cached.as_ref()?;
-        (cached.epoch == epoch && replay(cached.reads.as_ref())).then(|| cached.value.clone())
+        let values = self.0.read().unwrap();
+        let cached = values.iter().find(|v| v.epoch == epoch)?;
+        replay(cached.reads.as_ref()).then(|| cached.value.clone())
     }
 
     fn is_set(&self, epoch: u64) -> bool {
-        let value = self.0.read().unwrap();
-        value.as_ref().is_some_and(|v| v.epoch == epoch)
+        self.0.read().unwrap().iter().any(|v| v.epoch == epoch)
     }
 
     pub(crate) fn set(&self, epoch: u64, value: Value, reads: Option<Arc<[crate::ExprRead]>>) {
-        *self.0.write().unwrap() = Some(SettledValue {
+        // Preview, controls and export can alternate on the same layer.
+        // Keep one inline, with room for two other epochs only when needed.
+        let mut values = self.0.write().unwrap();
+        let entry = SettledValue {
             epoch,
             value,
             reads,
-        });
+        };
+        if let Some(previous) = values.iter_mut().find(|v| v.epoch == epoch) {
+            *previous = entry;
+        } else {
+            if values.len() == 3 {
+                values.remove(0);
+            }
+            values.push(entry);
+        }
     }
 }
 
@@ -5219,6 +5229,26 @@ mod sharing {
             );
         });
         assert_eq!(dragged(&layer), (false, false));
+    }
+
+    #[test]
+    fn settled_keeps_the_three_active_evaluators() {
+        let settled = Settled::default();
+        for epoch in 1..=3 {
+            settled.set(epoch, Value::Int(epoch as i64), None);
+        }
+        let read = |epoch| settled.get(epoch, |_| true);
+        for epoch in 1..=3 {
+            assert_eq!(read(epoch), Some(Value::Int(epoch as i64)));
+        }
+        // A traced call fills the same entry even with all three in use.
+        assert!(settled.get(2, |reads| reads.is_some()).is_none());
+        settled.set(2, Value::Int(2), Some(Arc::from([])));
+        assert_eq!(settled.get(2, |reads| reads.is_some()), Some(Value::Int(2)));
+        assert!(settled.is_set(1) && settled.is_set(3));
+        settled.set(4, Value::Int(4), None);
+        assert!(read(1).is_none());
+        assert_eq!(read(4), Some(Value::Int(4)));
     }
 
     /// One compilation for all; after an edit of one layer the others are still the same ones.
