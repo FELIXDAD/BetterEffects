@@ -1,4 +1,4 @@
-name: Selection timings and label panel readback
+name: Selection timings, label panel and measured script APIs
 on:
   push:
     branches: [tmp/feedback-panels-015-c]
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 5
+          fetch-depth: 7
       - run: |
           mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
           rustup show
@@ -49,11 +49,19 @@ jobs:
           print(before, after, after/before)
           assert after <= before * 1.10
           PY
+      - name: Compare measured APIs on the base version
+        if: always()
+        run: |
+          set -euo pipefail
+          trap 'git restore --source=HEAD -- crates' EXIT
+          git restore --source=b7b20fcb617 -- crates/bae-script/src/{host,lib}.rs crates/bae-script/src/{prelude,project_services}.js
+          if cargo test --release --locked -p bae-script --test scripts -- layer_points_require scale_ease_has spatial_speed_and_temporal layer_position_and_anchor property_type_is_read_only 2>&1 | tee "$RUNNER_TEMP/results/old-d.log" | tail -65; then exit 1; fi
+          grep -E "test layer_points_require.*FAILED" "$RUNNER_TEMP/results/old-d.log"
       - name: New property reads and edits
         if: always()
         run: |
           set -eo pipefail
-          cargo test --release --locked -p bae-script --test scripts -- selected_key_times_follow_replacement what_is_selected_in_a_layer a_comp_keeps_its_time 2>&1 | tee "$RUNNER_TEMP/results/scripts.log" | tail -45
+          cargo test --release --locked -p bae-script --test scripts -- layer_points_require scale_ease_has spatial_speed_and_temporal layer_position_and_anchor property_type_is_read_only selected_key_times_follow_replacement what_is_selected_in_a_layer a_comp_keeps_its_time 2>&1 | tee "$RUNNER_TEMP/results/scripts.log" | tail -45
       - name: Labels through CEP evalScript before and after
         if: always()
         run: |

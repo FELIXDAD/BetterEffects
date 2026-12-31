@@ -2724,8 +2724,8 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             } else {
                 layer.world_matrix.inverse()
             };
-            let v = m.transform_point3(bae_anim::glam::DVec3::new(c(0), c(1), c(2)));
-            Ok(if point.len() > 2 { json!([v.x, v.y, v.z]) } else { json!([v.x, v.y]) })
+            let v = m.transform_point3(bae_anim::glam::DVec3::new(c(0), c(1), 0.0));
+            Ok(json!([v.x, v.y]))
         }
         // `comp.openInViewer()`.
         "openComp" => {
