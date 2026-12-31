@@ -1687,6 +1687,17 @@ impl SyncSession {
         out: &mut PumpOutcome,
     ) -> Option<Result<(), SyncError>> {
         let source = docs.document(key);
+        if self.remote_protocol.is_some_and(|v| v < 3)
+            && !known.is_empty()
+            && source.as_ref().is_some_and(|d| {
+                d.is_shallow() && !known.includes_vv(&d.shallow_since_vv().to_vv())
+            })
+        {
+            // A nonempty legacy reader cannot replace its own baseline.
+            // Retain the gap instead of answering every Hello with the same file.
+            self.legacy_gap = true;
+            return None;
+        }
         let mut plan = self
             .batches
             .remove(key)

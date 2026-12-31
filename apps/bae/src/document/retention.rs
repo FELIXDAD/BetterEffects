@@ -158,7 +158,7 @@ fn save_offline(
                 format!(" {n}")
             };
             let path = dir.join(format!("{stem}{suffix}.bae"));
-            match std::fs::hard_link(&tmp, &path) {
+            match bae_model::durable::publish_new(&tmp, &path) {
                 Ok(()) => return Ok(path),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e.into()),
