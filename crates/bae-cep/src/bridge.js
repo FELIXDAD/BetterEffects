@@ -154,8 +154,21 @@
   }
   window.addEventListener("error", function (event) {
     if (!event.message) return;
-    var where = (event.filename || "").split("/").pop();
-    log(event.message + (where ? " (" + where + ":" + event.lineno + ")" : ""));
+    var where = (event.filename || "").split(/[?#]/)[0].split(/[\\/]/).pop();
+    var message = event.message + (where ? " (" + where + ":" + event.lineno + ")" : "");
+    // A conflicting lexical declaration leaves no property. Count matching tags
+    // without printing their URLs, reading the value or changing the page.
+    var redeclared = /Identifier '([^']+)' has already been declared/.exec(event.message);
+    if (redeclared) {
+      var descriptor = Object.getOwnPropertyDescriptor(window, redeclared[1]);
+      var property = !descriptor ? "absent" : descriptor.configurable ? "configurable" : "fixed";
+      var count = 0, scripts = document.scripts || [];
+      for (var i = 0; i < scripts.length; ++i) {
+        if (scripts[i].src && scripts[i].src === event.filename) count++;
+      }
+      message += " [script tags: " + count + ", window property: " + property + "]";
+    }
+    log(message);
   });
   // (A file of the page that is not there tells only its element.)
   window.addEventListener("error", function (event) {
