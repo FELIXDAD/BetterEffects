@@ -10,10 +10,11 @@ env:
   CARGO_PROFILE_TEST_DEBUG: '0'
   BAE_GPU_VALIDATION: '0'
   BAE_REQUIRE_GPU: '1'
-  XDG_RUNTIME_DIR: /tmp
 jobs:
   focused:
     runs-on: ubuntu-latest
+    env:
+      XDG_RUNTIME_DIR: /tmp
     timeout-minutes: 95
     steps:
       - uses: actions/checkout@v4
@@ -54,4 +55,44 @@ jobs:
         with:
           name: focused
           path: "check-*.txt"
+          retention-days: 2
+  desktop:
+    needs: focused
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: '1'
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: |
+          rustup show
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow comtypes
+          New-Item -ItemType Directory -Force results, work
+          Copy-Item tools/windows -Destination work/windows -Recurse
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Measure and run the real desktop gestures
+        shell: bash
+        run: |
+          set -eo pipefail
+          for pair in baseline:b7b20fcb617 csv:733700c972f scripts:a39e3496a30 markers:a7eaafa1331; do
+            name=${pair%:*}
+            git switch --detach "${pair#*:}"
+            cargo xtask size --no-breakdown --json "results/$name.json" 2>&1 | tee "results/$name-build.txt" | tail -22 || test -s "results/$name.json"
+          done
+          python -u work/windows/marker_window.py target/release/bae.exe results/window 2>&1 | tee results/window.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop
+          path: |
+            results/**/*.png
+            results/*.txt
+            results/*.json
           retention-days: 2
