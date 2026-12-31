@@ -1,0 +1,58 @@
+name: Preview comparison binaries
+on:
+  push:
+    branches: ['tmp/feedback-card-2030-*']
+permissions: {contents: read}
+env:
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: {shared-key: aex-gpt-release, save-if: false}
+      - name: Self-authored fixture without memory allocation
+        run: |
+          set -euxo pipefail
+          mkdir -p kit
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("crates/bae-aex-runner/examples/takes_memory.rs")
+          s=p.read_text().replace('const TAKES: i32 = 1000;', 'const TAKES: i32 = 0;')
+          a=s.index('    if megabytes >= WITHOUT_END')
+          b=s.index('    let (rows, row)',a)
+          s=s[:a]+'''    let _ = megabytes;
+              if let Ok(ms) = std::env::var("BAE_PROBE_MS") {
+                  std::thread::sleep(std::time::Duration::from_millis(ms.parse::<u64>().unwrap_or(0).min(40)));
+              }
+          '''+s[b:]
+          p.write_text(s)
+          PY
+          cargo build --locked --release -p bae-aex-runner --example takes_memory
+          cp target/release/examples/takes_memory.dll kit/fixture.aex
+          sha256sum kit/*
+      - uses: actions/upload-artifact@v4
+        with: {name: sample, path: kit/fixture.aex, retention-days: 2}
+      - name: Build preview comparison
+        run: |
+          set -euxo pipefail
+          f=crates/bae-ui-motion/src/playback.rs
+          sed -i '/let ram = Some(Arc::new(RamFrame::from_disk/i\                            tracing::debug!("reopen read {:.3} s {}x{} {key:x}", time.as_seconds(), slot.texture.width(), slot.texture.height());' "$f"
+          sed -i '/(A plug-in may have asked for the first time.)/a\                tracing::debug!("reopen draw {:.3} s {}x{} {:?}", time.as_seconds(), slot.texture.width(), slot.texture.height(), disk_key);' "$f"
+          sed -i '/dir: p.preview_cache_dir(base),/i\            // cache location recorded by the harness' crates/bae-ui-motion/src/disk_frames.rs
+          cargo build --release --locked -p bae -p bae-aex-runner --bins
+          cp target/release/{bae,bae-aex-runner}.exe kit/
+          sha256sum kit/*
+      - uses: actions/upload-artifact@v4
+        with: {name: preview, path: kit, retention-days: 2}
