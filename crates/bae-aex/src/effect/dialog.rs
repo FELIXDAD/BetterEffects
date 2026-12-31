@@ -1134,6 +1134,62 @@ mod tests {
     }
 
     #[test]
+    fn one_edit_keeps_only_the_last_state_but_each_parameter_and_error() {
+        let reply = |byte: u8| {
+            let (_, _, _, mut answer) = opened();
+            answer.parameters.push(Parameter {
+                attr: STATE_ATTR.into(),
+                name: "state".into(),
+                before: None,
+                value: Value::Bytes(vec![byte].into()),
+            });
+            Ok(answer)
+        };
+        let (stage, _, _, without) = opened();
+        let batch = one_edit([reply(1), reply(2), Err("failed".into()), Ok(without)].into_iter());
+        let mut replies = batch.into_iter();
+        let first = replies.next().unwrap().unwrap().prepare(&stage).unwrap();
+        assert_eq!(first.edits.len(), 1);
+        let last = replies.next().unwrap().unwrap().prepare(&stage).unwrap();
+        assert_eq!(last.edits.len(), 2);
+        assert_eq!(last.edits[1]["value"], json!(Value::Bytes(vec![2].into())));
+        assert!(replies.next().unwrap().is_err());
+        assert_eq!(
+            replies
+                .next()
+                .unwrap()
+                .unwrap()
+                .prepare(&stage)
+                .unwrap()
+                .edits
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn equal_opaque_bytes_are_not_encoded_for_writeback() {
+        let (mut stage, cmd, user, mut answer) = opened();
+        let bytes = Value::Bytes(vec![7; 65536].into());
+        cmd.execute(
+            &mut stage,
+            &user,
+            "attr.set",
+            json!({"path":answer.effect,"attr":STATE_ATTR,"value":bytes}),
+        )
+        .unwrap();
+        answer.parameters = vec![Parameter {
+            attr: STATE_ATTR.into(),
+            name: "state".into(),
+            before: None,
+            value: bytes,
+        }];
+        let write = answer.prepare(&stage).unwrap();
+        assert!(write.edits.is_empty());
+        assert!(write.conflict.is_none());
+    }
+
+    #[test]
     fn editor_bytes_survive_undo_redo_and_reopening() {
         use bae_model::project::Project;
         let (mut stage, commands, user, mut changes) = opened();
