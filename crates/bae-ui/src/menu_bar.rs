@@ -641,6 +641,17 @@ mod tests {
                 checked,
                 keys: Some("Ctrl+C".into()),
             };
+            if menu == 2 {
+                return (0..60)
+                    .map(|i| Line::Submenu {
+                        text: format!("Category {i}"),
+                        enabled: true,
+                        lines: (0..5)
+                            .map(|j| item(&format!("Effect {i}-{j}"), true, None))
+                            .collect(),
+                    })
+                    .collect();
+            }
             vec![
                 item("copy", true, None),
                 item("grey", false, None),
@@ -752,6 +763,51 @@ mod tests {
             self.frame(Vec::new());
             down.or(up)
         }
+    }
+
+    fn effects() -> Window {
+        let mut w = Window::new(1280.0);
+        w.size.y = 720.0;
+        w.click(w.place("Effects & Presets"));
+        w
+    }
+
+    #[test]
+    fn long_effect_menu_uses_columns_and_keeps_action_ids() {
+        let mut w = effects();
+        let first = w.place("Category 0");
+        let last = w.place("Category 59");
+        assert!(last.x > first.x && last.y < w.size.y, "{first:?} {last:?}");
+        w.point(last);
+        let child = w.place("Effect 59-4");
+        assert!(child.x > last.x && child.y < w.size.y, "{child:?}");
+        assert_eq!(w.click(child).as_deref(), Some("2.Effect 59-4"));
+    }
+
+    #[test]
+    fn long_effect_menu_reflows_and_crosses_columns_with_the_keyboard() {
+        use egui::Key;
+        let mut w = effects();
+        let mut key = |k| {
+            w.frame(vec![Event::Key {
+                key: k,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+            w.bar.place.clone().unwrap().lit
+        };
+        assert_eq!(key(Key::ArrowDown), [0]);
+        let second = key(Key::ArrowRight)[0];
+        assert!(second > 0);
+        assert_eq!(key(Key::ArrowUp), [second - 1]);
+        assert_eq!(key(Key::ArrowDown), [second]);
+        assert_eq!(key(Key::ArrowLeft), [0]);
+        w.size.y = 2200.0;
+        w.frame(vec![]);
+        w.frame(vec![]);
+        assert_eq!(w.place("Category 0").x, w.place("Category 59").x);
     }
 
     #[test]
