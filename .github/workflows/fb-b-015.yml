@@ -1,0 +1,63 @@
+name: Windows CEP focus and text properties
+on:
+  push:
+    branches: [tmp/feedback-b-cep-stroke-win]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: '1'
+    timeout-minutes: 130
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 110
+          persist-credentials: false
+      - run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install -q pillow comtypes
+          New-Item -ItemType Directory -Force results
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-b-016
+          cache-on-failure: true
+          cache-all-crates: true
+      - name: Test the affected controls
+        shell: bash
+        run: |
+          set -eo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+          fail=0
+          cargo test --locked -q -p bae-shell --lib -- modal_dialog_extensions_open_as_modal_dialogs page_keys_run_shortcuts --test-threads=1 --format pretty 2>&1 |tee results/cep-test.txt |tail -c 1500 || fail=1
+          cargo test --locked -q -p bae-ui-motion --lib -- text_stroke_in_properties_keeps_color_and_edits_width_and_order --test-threads=1 --format pretty 2>&1 |tee results/text-test.txt |tail -c 1500 || fail=1
+          cargo clippy --locked -q -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 |tee results/lint.txt |tail -c 1500 || fail=1
+          git restore Cargo.toml
+          echo "$fail" > results/checks.txt
+      - name: Test real windows
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo xtask size --no-breakdown --json results/size.json 2>&1 |tee results/build.txt|tail -c 800 || test -s results/size.json
+          fail=$(cat results/checks.txt)
+          python -u tools/windows/stroke_zh.py target/release/bae.exe results/text 2>&1 |tee results/stroke.txt || fail=1
+          python -u tools/windows/cep_probe.py target/release/bae.exe results 2>&1 |tee results/cep.txt || fail=1
+          exit "$fail"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows
+          path: |
+            results/*.txt
+            results/*.json
+            results/*/*.txt
+            results/*/*.png
+          retention-days: 2
