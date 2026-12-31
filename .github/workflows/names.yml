@@ -1,0 +1,53 @@
+name: Capture the Chinese Effect menu in candidate 3
+on:
+  push:
+    branches: ['tmp/icons-names-menu']
+permissions:
+  contents: read
+  actions: read
+env:
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: 0
+jobs:
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: bae-x86_64-pc-windows-msvc
+          run-id: 52986696599
+          github-token: ${{ github.token }}
+          path: package
+      - name: Verify the package, extract and build fixture dependencies
+        shell: bash
+        run: |
+          cd package
+          test "$(cat commit.txt)" = '0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760'
+          grep -q "^d7d371bcd0daed74949f766b938847cd3a312ba9b07200a10b6f6a00f16aeb2f " candidate.sha256
+          head -1 candidate.sha256 | sha256sum --check -
+          python -m zipfile -e target/dist/BAE-0.2.16-x86_64-windows.zip packed
+          sha256sum -c candidate.sha256
+          cd ..
+          rustup toolchain install || rustup show
+          python -m pip install pillow comtypes psutil --quiet
+          cargo build --locked -p after-effects-sys --message-format json > fixture-build.jsonl
+      - name: Check the real application
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          $env:RUSTUP_TOOLCHAIN = (rustup show active-toolchain).Split(" ")[0]
+          $exe = (Get-ChildItem package/packed -Recurse -Filter bae.exe | Select-Object -First 1).FullName
+          python tools/windows/check_titles.py $exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop
+          path: |
+            result/*/*.png
+            result/*/bae.txt
+          retention-days: 5
