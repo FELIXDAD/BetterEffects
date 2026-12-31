@@ -210,6 +210,96 @@ mod tests {
     use super::*;
 
     #[test]
+    fn image_readback_is_per_spec_in_all_four_input_suites() {
+        use std::ptr::null_mut;
+        let a = Spec::new("one.0001.b3f");
+        let b = Spec::new("two.0001.b3f");
+        let h = a.handle();
+        let bytes = (1_u64 << 33) + 99;
+        // SAFETY: each table is acquired at its declared version. All output
+        // pointers refer to local variables or test a missing slot.
+        unsafe {
+            let io = &*crate::aegp::suite(NAME, 8)
+                .unwrap()
+                .cast::<ae::AEGP_IOInSuite7>();
+            let mut size = 17;
+            assert_ne!(io.AEGP_GetInSpecSize.unwrap()(h, &mut size), 0);
+            assert_eq!(size, 0);
+            assert_eq!(io.AEGP_SetInSpecSize.unwrap()(h, bytes), 0);
+            assert_eq!(io.AEGP_SetInSpecSize.unwrap()(b.handle(), 0), 0);
+            assert_eq!(io.AEGP_SetInSpecNativeFPS.unwrap()(h, 1_571_293), 0);
+            assert_eq!(io.AEGP_SetInSpecDepth.unwrap()(h, 32), 0);
+            assert_eq!(io.AEGP_SetInSpecDimensions.unwrap()(h, 65, 33), 0);
+            let t = ae::A_Time {
+                value: 1001,
+                scale: 24_000,
+            };
+            assert_eq!(io.AEGP_SetInSpecDuration.unwrap()(h, &t), 0);
+            let label = ae::AEIO_AlphaLabel {
+                version: 1,
+                flags: 3,
+                red: 48,
+                green: 5,
+                blue: 1,
+                alpha: 1,
+            };
+            assert_eq!(io.AEGP_SetInSpecAlphaLabel.unwrap()(h, &label), 0);
+            macro_rules! read {
+                ($version:literal, $suite:ty) => {{
+                    let s = &*crate::aegp::suite(NAME, $version).unwrap().cast::<$suite>();
+                    let (mut depth, mut rate, mut side) = (0, 0, 0);
+                    let mut time: ae::A_Time = std::mem::zeroed();
+                    let mut alpha: ae::AEIO_AlphaLabel = std::mem::zeroed();
+                    let dims = s.AEGP_GetInSpecDimensions.unwrap();
+                    assert_eq!(dims(h, &mut side, null_mut()), 0);
+                    assert_eq!(side, 65);
+                    assert_eq!(dims(h, null_mut(), &mut side), 0);
+                    assert_eq!(side, 33);
+                    assert_eq!(s.AEGP_GetInSpecDepth.unwrap()(h, &mut depth), 0);
+                    assert_eq!(s.AEGP_GetInSpecNativeFPS.unwrap()(h, &mut rate), 0);
+                    assert_eq!(s.AEGP_GetInSpecDuration.unwrap()(h, &mut time), 0);
+                    assert_eq!(s.AEGP_GetInSpecAlphaLabel.unwrap()(h, &mut alpha), 0);
+                    assert_eq!(
+                        (depth, rate, time.value, time.scale),
+                        (32, 1_571_293, 1001, 24_000)
+                    );
+                    assert_eq!(
+                        (
+                            alpha.version,
+                            alpha.flags,
+                            alpha.red,
+                            alpha.green,
+                            alpha.blue,
+                            alpha.alpha
+                        ),
+                        (1, 3, 48, 5, 1, 1)
+                    );
+                    assert_eq!(s.AEGP_GetInSpecSize.unwrap()(h, &mut size), 0);
+                    assert_eq!(size, bytes);
+                    assert_eq!(s.AEGP_GetInSpecSize.unwrap()(b.handle(), &mut size), 0);
+                    assert_eq!(size, 0);
+                }};
+            }
+            read!(5, ae::AEGP_IOInSuite4);
+            read!(6, ae::AEGP_IOInSuite5);
+            read!(7, ae::AEGP_IOInSuite6);
+            read!(8, ae::AEGP_IOInSuite7);
+            let depth = io.AEGP_GetInSpecDepth.unwrap();
+            let mut bits = 1;
+            assert_ne!(depth(b.handle(), &mut bits), 0);
+            assert_eq!(bits, 0);
+            assert_eq!(io.AEGP_SetInSpecDepth.unwrap()(h, 24), 0);
+            assert_eq!(depth(h, &mut bits), 0);
+            assert_eq!(bits, 24);
+            assert_ne!(depth(h, null_mut()), 0);
+            drop(a);
+            assert_ne!(depth(h, &mut bits), 0);
+            assert_eq!(bits, 0);
+            assert_ne!(io.AEGP_SetInSpecSize.unwrap()(h, 8), 0);
+        }
+    }
+
+    #[test]
     fn pulse_sound_fields_match_the_four_pairs_on_io_in_eight() {
         let spec = Spec::new("pulse.b3a");
         let h = spec.handle();

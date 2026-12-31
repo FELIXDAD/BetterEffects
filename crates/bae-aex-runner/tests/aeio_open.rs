@@ -12,6 +12,30 @@ use install::{RUNNER, install};
 use std::path::Path;
 
 #[test]
+fn a_reader_can_verify_its_input_before_the_first_frame_and_on_reopen() {
+    use bae_aex_host::ipc::FileTime;
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = install(dir.path(), "aeio_reader", true);
+    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    let formats = runner.file_formats(&plugin).unwrap();
+    let path = dir.path().join("take.0001.b3f");
+    // The first colour selects the readback checks in the sample reader.
+    std::fs::write(&path, b"BAE3infogrn!blu!").unwrap();
+    for i in [0, 2] {
+        let (id, info) = runner.open_file(&formats[0], &path).expect("verify input");
+        assert_eq!((info.size, info.depth, info.fps), ([65, 33], 32, 24 << 16));
+        let at = FileTime {
+            start: (i, 24),
+            duration: (1, 24),
+        };
+        let pixels = runner.read_file_frame(id, info, at).unwrap();
+        let expected = if i == 0 { b"inf" } else { b"blu" };
+        assert_eq!(&pixels[1..4], expected);
+        runner.close_file(id).unwrap();
+    }
+}
+
+#[test]
 fn the_reader_opens_two_files_and_keeps_working_after_a_bad_file() {
     let dir = tempfile::tempdir().unwrap();
     let plugin = install(dir.path(), "aeio_reader", true);
