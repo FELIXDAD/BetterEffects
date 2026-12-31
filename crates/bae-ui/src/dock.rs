@@ -5559,6 +5559,12 @@ mod native_tests {
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| viewport_ui_cb(ui));
+            let middle = Pos2::ZERO + inner.size() * 0.5;
+            let painted = out.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Rect(r)
+                    if r.fill == color::APP_BG && r.rect.contains(middle))
+            });
+            ctx.data_mut(|d| d.insert_temp(ids.this.0.with("gap"), painted));
             out.textures_delta.clear();
         });
         crate::dock::set_screens(&ctx, vec![SCREEN]);
@@ -5592,6 +5598,25 @@ mod native_tests {
             .find(|f| f.root.frame_of(&panel.into()).is_some())
             .unwrap()
             .window
+    }
+
+    #[test]
+    fn a_native_split_window_paints_the_gap_between_its_panels() {
+        let ctx = context();
+        let mut dock = Dock::new(layout());
+        let mut window = FloatingFrame::new(Frame::new(&["info"]), None, [640.0, 300.0]);
+        window.root = Node::row(vec![
+            (1.0, Node::tabs(&["info"])),
+            (1.0, Node::tabs(&["audio"])),
+        ]);
+        dock.layout.floating.push(window);
+        dock = Dock::from_layout(dock.layout);
+        pass(&ctx, &mut dock, &mut Host(Vec::new()), Vec::new());
+        let id = dock.viewport_id(window_of(&dock, "info"));
+        assert_eq!(
+            ctx.data(|d| d.get_temp::<bool>(id.0.with("gap"))),
+            Some(true)
+        );
     }
 
     /// A floating panel opens where its layout put it on the screen; a place
