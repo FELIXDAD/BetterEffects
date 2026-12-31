@@ -496,7 +496,7 @@ fn connect(
 ) -> Connection {
     let mut config = ConnectionConfig::new(client.clone(), wake);
     #[cfg(any(windows, target_os = "macos"))]
-    if matches!(target, Target::Hub { .. }) {
+    if matches!(target, Target::Hub { url, .. } if url.contains("?existing=1")) {
         config.hub_credentials = Some(crate::secure_hub::token);
     }
     if matches!(target, Target::Folder(_)) {
@@ -2389,7 +2389,7 @@ impl Document {
         client: ClientId,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) {
-        self.link_server(address, project, token, client, wake, false);
+        self.link_server(address, project, token, client, wake, None);
     }
 
     pub(crate) fn link_server(
@@ -2399,7 +2399,7 @@ impl Document {
         token: Option<String>,
         client: ClientId,
         wake: Arc<dyn Fn() + Send + Sync>,
-        existing: bool,
+        server_copy_writable: Option<bool>,
     ) {
         self.stop_sharing();
         #[cfg(any(windows, target_os = "macos"))]
@@ -2410,7 +2410,11 @@ impl Document {
             "wss"
         };
         let address = &hub_address(address);
-        let suffix = if existing { "?existing=1" } else { "" };
+        let suffix = match server_copy_writable {
+            Some(true) => "?existing=1&write=1",
+            Some(false) => "?existing=1",
+            None => "",
+        };
         let target = Target::Hub {
             url: format!("{scheme}://{address}/projects/{project}{suffix}"),
             token,
