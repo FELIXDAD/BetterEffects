@@ -22,7 +22,8 @@ try:
         profile=out/label
         (profile/'config').mkdir(parents=True)
         (profile/'state').mkdir()
-        settings={'appearance.language':'en','startup_repair.show_system_compatibility_issues':False,'startup_repair.enable_home_screen':not filename,'previews.cache_frames_when_idle':False}
+        (profile/'state'/'window.json').write_text(json.dumps({'kind':'bae-window-state','version':1,'data':{'size':[1300,780],'position':[70,60]}}))
+        settings={'appearance.language':('zh-CN' if label=='unreadable' else 'en'),'startup_repair.show_system_compatibility_issues':False,'startup_repair.enable_home_screen':not filename,'previews.cache_frames_when_idle':False}
         if filename:
             settings.update({'project.new_project_loads_template':True,'project.project_template':filename})
         else:
@@ -54,6 +55,7 @@ try:
                 if filename:
                     def at(step):
                         return next((int(m.group(1)) for l in records if (m:=re.search('PROBE '+step+r' \S+ (\d+)ms',l))),None)
+                    if not any('PROBE visible' in l for l in records): failed.append('status bar '+label)
                     if any('PROBE reading main' in l for l in records): failed.append('synchronous')
                     if None in [at('first'),at('reading'),at('notice')]: failed.append('timing '+label)
                     elif at('first')>at('reading') or at('notice')-at('reading')>3800: failed.append('slow '+label)
