@@ -54,6 +54,13 @@ jobs:
           cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- viewer::tests::continuity live_update_ scrubbing_past_a_shown_picture timeline::tests::layer_bars timeline::tests::graph --test-threads=1 --nocapture |& tee results/ui.txt
           cargo test --locked -p bae-anim --lib |& tee results/anim.txt
           cargo test --locked -p bae-motion --lib -- slip |& tee results/slip.txt
+      - name: Reopen after scanning unrelated effects on 0.2.14
+        if: always() && !cancelled()
+        run: |
+          set -euxo pipefail
+          git restore --source=6293902b541 -- crates/bae-ui-motion/src
+          cat .github/registry.rs >> crates/bae-ui-motion/src/tests/playback_worker.rs
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- feedback_3491_project_reopen --test-threads=1 --nocapture |& tee results/registry.txt
       - name: Clippy
         if: always() && !cancelled()
         run: |
