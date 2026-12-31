@@ -3103,7 +3103,6 @@ impl Panel for CompositionViewer {
                         &view,
                         effective,
                         &painter,
-                        self.plugin_handles.returned,
                     )
                 })
         };

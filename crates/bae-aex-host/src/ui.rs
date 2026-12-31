@@ -167,10 +167,6 @@ pub struct Modifiers {
 /// What a plug-in made of a [`UiEvent`], besides the parameters it changed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UiAnswer {
-    /// Host-side guard against applying an edit twice if an effect
-    /// changed a parameter without setting HANDLED_EVENT.
-    #[serde(skip)]
-    pub changed: bool,
     /// Host-side generation of the refresh requested with this drawing.
     #[serde(skip)]
     pub refreshed: Option<u64>,

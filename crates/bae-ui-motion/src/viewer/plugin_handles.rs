@@ -24,7 +24,6 @@ use super::effect_points::{PointsFrame, Shown};
 #[derive(Default)]
 pub(crate) struct PluginHandles {
     effects: HashMap<PrimPath, Own>,
-    pub(super) returned: Option<egui::Pos2>,
 }
 
 /// How the panel shows the input of `layer`'s effects
@@ -160,7 +159,6 @@ pub(crate) fn frame(
     now: Time,
     taken: bool,
 ) -> PointsFrame {
-    state.returned = None;
     let mut out = PointsFrame {
         owns: false,
         cursor: None,
@@ -233,17 +231,6 @@ pub(crate) fn frame(
                 .hover_pos()
                 .is_some_and(|p| own.is_near(p - area.min) && !taken && !out.owns);
             own.step(ui, cx, asked, near);
-            if let Some(at) = own.returned
-                && !taken
-                && !out.owns
-                && cx.focused
-                && tool == Tool::Selection
-                && !ui.input(|i| i.pointer.primary_pressed())
-                && (ui.input(|i| i.pointer.primary_down()) || resp.clicked())
-                && (!resp.dragged() || resp.drag_started())
-            {
-                state.returned = Some(at);
-            }
             own.inform(session);
             if own.is_never() {
                 continue;
