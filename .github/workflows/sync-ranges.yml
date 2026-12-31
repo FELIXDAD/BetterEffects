@@ -1,0 +1,64 @@
+name: Verify 8 MiB ranges and compare both release clients
+on:
+  push:
+    branches: [tmp/feedback-sync-ranges-017]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 9
+      - run: |
+          mkdir -p "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/sync-build" >> "$GITHUB_ENV"
+      - name: Confirm soft cap and direct repair fail on former code
+        run: |
+          trap 'git restore --source=HEAD -- crates/bae-sync/src vendor/loro-internal/src/oplog/change_store.rs' EXIT
+          git restore --source=84b47d6db28 -- crates/bae-sync/src vendor/loro-internal/src/oplog/change_store.rs
+          if cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-sync --test segmented -- the_first_update_is_bounded a_folder_repairs_from_ranges >red.log 2>&1; then exit 1; fi
+          tail -32 red.log
+          grep -q 'the_first_update_is_bounded_even_on_an_unlimited_link ... FAILED' red.log
+          grep -q 'a_folder_repairs_from_ranges_without_a_whole_snapshot ... FAILED' red.log
+      - name: Interactive updates
+        if: "!cancelled()"
+        run: |
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-sync --test segmented -- --nocapture background_export three_offline a_thousand the_first_update_is_bounded a_folder_repairs_from_ranges one_huge
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-sync --lib -- snapshot_requests_are_answered_a_few_per_pump flush_answers_every_waiting_snapshot_request a_segmented_repair_does_not_replace only_a_gap_in_the_requested_ranges
+      - name: Clippy
+        if: "!cancelled()"
+        run: cargo --config 'profile.dev.package."*".opt-level=0' clippy --locked -p bae-sync --all-targets --features hub -- -D warnings
+      - name: Measure 400 MiB prepared in ranges
+        if: "!cancelled()"
+        run: cargo run --release --locked -p bae-hub --example pump_clock
+      - name: Linux release clients from the two pinned tags
+        if: "!cancelled()"
+        run: |
+          cargo build --release --locked -p bae-hub --example sync_probe --message-format=json > current.json || { tail -5 current.json; exit 1; }
+          cp "$(jq -r 'select(.executable != null and .target.name == "sync_probe") | .executable' current.json)" "$RUNNER_TEMP/current"
+          cp services/bae-hub/examples/sync_probe.rs "$RUNNER_TEMP/probe.rs"
+          git fetch --no-tags --depth=1 origin refs/tags/v0.2.14:refs/tags/v0.2.14 refs/tags/v0.2.15:refs/tags/v0.2.15
+          for tag in v0.2.14 v0.2.15; do
+            git switch --detach "$tag"
+            git rev-parse HEAD
+            mkdir -p services/bae-hub/examples
+            cp "$RUNNER_TEMP/probe.rs" services/bae-hub/examples/sync_probe.rs
+            cargo build --release --locked -p bae-hub --example sync_probe --message-format=json > legacy.json || { tail -5 legacy.json; exit 1; }
+            cp "$(jq -r 'select(.executable != null and .target.name == "sync_probe") | .executable' legacy.json)" "$RUNNER_TEMP/$tag"
+          done
+          "$RUNNER_TEMP/current" serve "$RUNNER_TEMP/v0.2.14" "$RUNNER_TEMP/v0.2.15"
