@@ -1,0 +1,601 @@
+---
+name: 0.2.16 candidate 3 packages and checks
+'on':
+  push:
+    branches:
+    - tmp/train-rc016-3
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  BAE_BUILD_SHA: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+jobs:
+  pack:
+    runs-on: windows-latest
+    timeout-minutes: 125
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+        persist-credentials: false
+    - run: |
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        rustup toolchain install || rustup show
+        cargo metadata --locked --no-deps --format-version 1 > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: x86_64-pc-windows-msvc-build
+        save-if: false
+    - name: Build once and check this archive
+      run: |
+        set -euo pipefail
+        echo "$BAE_BUILD_SHA" > commit.txt
+        cat > "$RUNNER_TEMP/collect_map.rs" <<'RUST'
+        use std::{env,process::Command,path::PathBuf};
+        fn main() {
+            let mut args = env::args_os().skip(1);
+            let mut compiler = Command::new(args.next().unwrap());
+            let flags: Vec<_> = args.collect();
+            compiler.args(&flags);
+            if flags.windows(2).any(|p| p[0]=="--crate-name" && p[1]=="bae") &&
+                flags.windows(2).any(|p| p[0]=="--crate-type" && p[1]=="bin") {
+                let dest=PathBuf::from(env::var_os("GITHUB_WORKSPACE").unwrap()).join("bae.map");
+                compiler.arg("-C").arg(format!("link-arg=/MAP:{}",dest.display()));
+            }
+            std::process::exit(compiler.status().unwrap().code().unwrap_or(1));
+        }
+        RUST
+        rustc --edition=2021 "$RUNNER_TEMP/collect_map.rs" -o "$RUNNER_TEMP/collect_map.exe"
+        RUSTC_WRAPPER="$(cygpath -w "$RUNNER_TEMP/collect_map.exe")" cargo xtask size --json size-report.json 2>&1 | tee size.log
+        bin=$(cygpath -u "$(jq -r .binary size-report.json)")
+        test "$(wc -c < "$bin" | tr -d ' ')" = "$(jq -r .bytes size-report.json)"
+        test "$(jq -r .bytes size-report.json)" -le 54525952
+        grep -aFq "$BAE_BUILD_SHA" "$bin"
+        mkdir -p target/symbols
+        dir=$(dirname "$bin")
+        test -s "$dir/bae.pdb"
+        cp "$dir/bae.pdb" "$bin" target/symbols/
+        # Cargo may use the Rust crate name for the runner PDB.
+        pdb="$dir/bae-aex-runner.pdb"
+        if [[ ! -s "$pdb" ]]; then pdb="$dir/bae_aex_runner.pdb"; fi
+        if [[ -s "$pdb" ]]; then
+          cp "$pdb" target/symbols/bae-aex-runner.pdb
+        else
+          echo "::error::Missing bae-aex-runner.pdb"
+          exit 1
+        fi
+        cargo xtask dist --no-build --official
+        zip=target/dist/BAE-0.2.16-x86_64-windows.zip
+        cargo xtask list --check "$zip"
+        python -m zipfile -e "$zip" packed
+        exe=$(find packed -type f -name bae.exe -print -quit)
+        test -n "$exe"
+        cmp "$bin" "$exe"
+        cmp "$dir/bae-aex-runner.exe" "$(dirname "$exe")/bae-aex-runner.exe"
+        test -z "$(find packed -iname '*.pdb' -print -quit)"
+        python tools/ci/system_libraries.py "$exe" "$(dirname "$exe")/bae-aex-runner.exe"
+        sha256sum "$zip" "$exe" > candidate.sha256
+        cat candidate.sha256
+        "$exe" --version || true
+        "$exe" --headless --smoke-test 30 2>&1 | tee smoke.log
+        cp commit.txt revision.txt
+        if test ! -s bae.map; then echo "::warning::No link map from MSVC"; fi
+    - uses: actions/upload-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: |
+          target/dist/BAE-0.2.16-x86_64-windows.zip
+          size-report.json
+          commit.txt
+          candidate.sha256
+        if-no-files-found: error
+        retention-days: 14
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: candidate-size
+        path: |
+          size.log
+          smoke.log
+          size-report.json
+          commit.txt
+        if-no-files-found: warn
+        retention-days: 14
+    - uses: actions/upload-artifact@v4
+      with:
+        name: bae-symbols-x86_64-pc-windows-msvc
+        path: target/symbols
+        if-no-files-found: error
+        retention-days: 90
+    - uses: actions/upload-artifact@v4
+      if: always() && hashFiles('bae.map') != ''
+      with:
+        name: bae-map-x86_64-pc-windows-msvc
+        path: |
+          bae.map
+          revision.txt
+          size-report.json
+        if-no-files-found: error
+        retention-days: 7
+  examples:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+        persist-credentials: false
+    - run: |
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: x86_64-pc-windows-msvc-test
+        save-if: false
+    - run: cargo build --locked -p bae-aex-runner --example opens_windows --example
+        stays --example asks_first
+    - name: Check official examples with the real release version
+      run: |
+        set -eo pipefail
+        cargo test --locked -p bae-plugin --test host -- official_examples_load_through_the_host 2>&1 | tee example-test.log
+        grep -F 'official_examples_load_through_the_host ... ok' example-test.log
+    - name: Check both keyboard dialog buttons at the three approved widths
+      run: |
+        set -eo pipefail
+        cargo test --locked -p bae-ui --lib -- workbench::shortcuts::tests::shortcuts_buttons_fit_narrow_work_areas --exact 2>&1 | tee -a example-test.log
+        grep -F 'shortcuts_buttons_fit_narrow_work_areas ... ok' example-test.log
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: candidate-examples-test
+        path: example-test.log
+        retention-days: 7
+    - uses: actions/upload-artifact@v4
+      with:
+        name: examples
+        path: |
+          target/debug/examples/opens_windows.dll
+          target/debug/examples/stays.dll
+          target/debug/examples/asks_first.dll
+        if-no-files-found: error
+        retention-days: 2
+  pinyin:
+    needs: pack
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+        persist-credentials: false
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: package
+    - run: |
+        test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA"
+        python -m zipfile -e package/target/dist/BAE-0.2.16-x86_64-windows.zip program
+    - shell: powershell
+      run: |
+        Add-WindowsCapability -Online -Name 'Language.Basic~~~zh-CN~0.0.1.0' | Out-String
+        $list = New-WinUserLanguageList en-US
+        $list.Add('zh-Hans-CN')
+        Set-WinUserLanguageList $list -Force
+    - run: |
+        set -eo pipefail
+        pip install pillow comtypes --quiet
+        pwsh -c 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+        mkdir -p out
+        python -u tools/windows/quick_apply_keys.py "$(find program -name bae.exe -print -quit)" out 2>&1 | tee out/out.txt
+        grep -E '^RESULT failed: 0' out/out.txt
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: pinyin
+        path: |-
+          out/**/*.png
+          out/out.txt
+        retention-days: 7
+  window:
+    name: window / ${{ matrix.test }}
+    needs: pack
+    runs-on: windows-latest
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+        - panel_checks
+        - docked_panel
+        - covered_panel
+        - close_one_panel
+        - drag_edges
+        - press_keys
+        - paste_keys
+        - quick_apply
+        - card_gone
+        - use_mouse
+        - market_typing
+        - plugin_market
+        - presets
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        path: train-kit
+        sparse-checkout: tools/train/desktop
+        persist-credentials: false
+    - run: test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA" && cp train-kit/tools/train/desktop/*.py
+        tools/windows/
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: package
+    - run: |-
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA" && (cd package && head -1 candidate.sha256 | sha256sum --check -)
+    - shell: pwsh
+      run: |
+        $zip = (Get-ChildItem package -Recurse -Filter 'BAE-*-x86_64-windows.zip')[0].FullName
+        Expand-Archive -LiteralPath $zip -DestinationPath program
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        pip install pillow comtypes --quiet
+        $env:BAE_PACKAGE = $zip
+        $exe = (Get-ChildItem program -Recurse -Filter bae.exe -File)[0].FullName
+        if (!$exe) { throw "No packaged executable" }
+        $test = "${{ matrix.test }}"
+        if ($test.StartsWith("probe_")) {
+          $env:PYTHONUTF8 = "1"
+          New-Item -ItemType Directory -Force "out/$test" | Out-Null
+          python -u "tools/windows/$test.py" "$exe" 1080 2>&1 | Tee-Object -FilePath "out/$test/out.txt"
+          exit $LASTEXITCODE
+        }
+        python tools/windows/run_all.py "$exe" out ${{ matrix.test }}
+        $first = $LASTEXITCODE
+        if ($test -eq "close_one_panel") {
+          $env:BAE_NATIVE_FLOATING = "0"
+          python tools/windows/run_all.py "$exe" out/embedded close_one_panel
+          if ($first) { exit $first }
+        }
+        exit $LASTEXITCODE
+    - name: Record light theme and graph with the candidate
+      if: always() && matrix.test == 'quick_apply'
+      shell: pwsh
+      continue-on-error: true
+      timeout-minutes: 6
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $exe = (Get-ChildItem program -Recurse -Filter bae.exe -File)[0].FullName
+        if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'No candidate' }
+        python -X utf8 -B tools/windows/frame_cells.py "$exe" out/frame-cells
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        foreach ($name in '01_light.png','02_graph.png') {
+          if (!(Test-Path -LiteralPath "out/frame-cells/$name" -PathType Leaf)) { throw "Missing $name" }
+        }
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: window-tests-${{ matrix.test }}
+        path: |-
+          out/**/*.png
+          out/**/*.txt
+        if-no-files-found: error
+        retention-days: 14
+  plugins:
+    name: plug-in / ${{ matrix.test }}
+    needs:
+    - pack
+    - examples
+    runs-on: windows-latest
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+        - plugin_asks
+        - plugin_windows
+        - plugin_menus
+        - system_windows
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        path: train-kit
+        sparse-checkout: tools/train/desktop
+        persist-credentials: false
+    - run: test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA" && cp train-kit/tools/train/desktop/*.py
+        tools/windows/
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: package
+    - uses: actions/download-artifact@v4
+      with:
+        name: examples
+        path: examples
+    - run: test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA" && (cd package && head
+        -1 candidate.sha256 | sha256sum --check -)
+    - shell: pwsh
+      run: |
+        $zip = (Get-ChildItem package -Recurse -Filter 'BAE-*-x86_64-windows.zip')[0].FullName
+        Expand-Archive -LiteralPath $zip -DestinationPath program
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        pip install pillow comtypes --quiet
+        $env:BAE_PACKAGE = $zip
+        $exe = (Get-ChildItem program -Recurse -Filter bae.exe -File)[0].FullName
+        if (!$exe) { throw "No packaged executable" }
+        $test = "${{ matrix.test }}"
+        if ($test.StartsWith("probe_")) {
+          $env:PYTHONUTF8 = "1"
+          New-Item -ItemType Directory -Force "out/$test" | Out-Null
+          python -u "tools/windows/$test.py" "$exe" 1080 2>&1 | Tee-Object -FilePath "out/$test/out.txt"
+          exit $LASTEXITCODE
+        }
+        python tools/windows/run_all.py "$exe" out ${{ matrix.test }}
+        exit $LASTEXITCODE
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: window-tests-${{ matrix.test }}
+        path: |-
+          out/**/*.png
+          out/**/*.txt
+        if-no-files-found: error
+        retention-days: 14
+  against:
+    name: against / ${{ matrix.what }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        what:
+        - projects
+        - effects
+        - scenes
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+        persist-credentials: false
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: package
+    - run: test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA" && (cd package && head
+        -1 candidate.sha256 | sha256sum --check -)
+    - env:
+        GH_TOKEN: "${{ github.token }}"
+      run: |
+        last=v0.2.15; gh release download "$last" --repo "$GITHUB_REPOSITORY" -p "BAE-${last#v}-x86_64-windows.zip" -D last # (Not the update beside it.)
+        python - <<'P'
+        import glob, zipfile
+        for where, to in (("package/**/BAE-*-x86_64-windows.zip", "now"), ("last/*.zip", "before")):
+            zipfile.ZipFile(glob.glob(where, recursive=True)[0]).extractall(to)
+        P
+        echo "NOW=$(find now -name bae.exe | head -1)" >> "$GITHUB_ENV"; echo "BEFORE=$(find before -name bae.exe | head -1)" >> "$GITHUB_ENV"; pip install pillow --quiet
+    - env:
+        PYTHONUTF8: '1'
+      run: |
+        mkdir -p out; "$NOW" --version || true; "$BEFORE" --version || true; powershell -c "(Get-CimInstance Win32_Processor).Name"
+        case ${{ matrix.what }} in
+          projects) python tools/versions/versions.py check "$NOW" "$BEFORE" --out "$(pwd -W)/out/projects" 2>&1 | tee out/said.txt;;
+          effects) python tools/windows/shipped_shaders.py "$NOW" out/effects --own --than "$BEFORE" 2>&1 | tee out/said.txt;;
+          scenes) python tools/windows/shipped_shaders.py "$NOW" out/scenes --own --than "$BEFORE" --scenes tools/windows/shipped_scenes.jsx 2>&1 | tee out/said.txt;;
+          itself) # (One program beside itself: what differs then says nothing about a new version. The layer styles without a graphics card, 12-29.)
+            only=("style bevel down" "style inner bevel smooth" "style inner glow" "style inner glow from the centre" "style inner shadow" "style satin" "style satin not inverted" "style emboss smooth" "style pillow emboss smooth")
+            ! grep -q '"far "' tools/windows/shipped_scenes.jsx || only+=("style outer glow precise" "style far 12 0 2 without" "style far 12 0 2 with" "style far 12 40 1 without" "style far 12 40 1 with" "style far 12 100 2 without" "style far 12 100 2 with" "style far 60 0 1 without" "style far 60 0 1 with" "style far 60 40 2 without" "style far 60 40 2 with")
+            for n in 1 2; do echo "== the last release twice, $n"; python tools/windows/shipped_shaders.py "$BEFORE" out/last-$n --own --than "$BEFORE" --scenes tools/windows/shipped_scenes.jsx --only "${only[@]}"; done 2>&1 | tee out/said.txt
+            echo "== the candidate twice" | tee -a out/said.txt; python tools/windows/shipped_shaders.py "$NOW" out/new --own --than "$NOW" --scenes tools/windows/shipped_scenes.jsx --only "${only[@]}" 2>&1 | tee -a out/said.txt;;
+        esac; exit "${PIPESTATUS[0]}"
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: against-${{ matrix.what }}
+        path: |-
+          out/said.txt
+          out/*/sheet.png
+          out/projects/**
+        if-no-files-found: warn
+        retention-days: 14
+    needs: pack
+  suite:
+    name: Checks / ${{ matrix.part }}
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 170
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - part: linux
+          os: ubuntu-latest
+          target: x86_64-unknown-linux-gnu
+          ref: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+        - part: win-a
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          ref: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+        - part: win-b
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          ref: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+        - part: mac
+          os: macos-26
+          target: aarch64-apple-darwin
+          ref: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        path: train-kit
+        sparse-checkout: tools/train
+        persist-credentials: false
+    - run: mv train-kit/tools/train "$RUNNER_TEMP/kit" && rm -rf train-kit && (rustup
+        toolchain install || rustup show)
+    - if: matrix.part == 'linux'
+      run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev
+        pkg-config mesa-vulkan-drivers > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: "${{ matrix.target }}-build"
+        save-if: false
+    - run: test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+    - name: go
+      env:
+        BAE_GPU_VALIDATION: "${{ matrix.os == 'windows-latest' && '0' || '' }}"
+      run: bash "$RUNNER_TEMP/kit/train.sh" ${{ matrix.part }}
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: result-${{ matrix.part }}
+        path: |
+          ${{ runner.temp }}/o/*.log
+          ${{ runner.temp }}/o/result.txt
+        if-no-files-found: error
+        retention-days: 1
+  mac_package:
+    name: "${{ matrix.part }}"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 170
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - part: mac-package
+          os: macos-26
+          target: aarch64-apple-darwin
+          ref: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        path: train-kit
+        sparse-checkout: tools/train
+        persist-credentials: false
+    - run: mv train-kit/tools/train "$RUNNER_TEMP/kit" && rm -rf train-kit && (rustup
+        toolchain install || rustup show)
+    - run: test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+    - name: go
+      env:
+        BAE_GPU_VALIDATION: "${{ matrix.os == 'windows-latest' && '0' || '' }}"
+      run: |
+        set -eo pipefail
+        test "$(uname -m)" = arm64
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/bae --remap-path-prefix=$HOME=/home"
+        bash "$RUNNER_TEMP/kit/mac-pack.sh" mac-package
+        dmg=target/dist/BAE-0.2.16-aarch64-macos.dmg
+        hdiutil verify -quiet "$dmg"
+        git rev-parse HEAD > commit.txt
+        shasum -a 256 "$dmg" target/debug/xtask size-report.json commit.txt > candidate.sha256
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: result-${{ matrix.part }}
+        path: |-
+          ${{ runner.temp }}/o/*.log
+          ${{ runner.temp }}/o/result.txt
+          size-report.json
+        if-no-files-found: error
+        retention-days: 1
+    - uses: actions/upload-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: |-
+          target/dist/*.dmg
+          size-report.json
+          commit.txt
+          candidate.sha256
+        if-no-files-found: error
+        retention-days: 1
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-symbols-${{ matrix.target }}
+        path: target/symbols
+        if-no-files-found: error
+        retention-days: 90
+    - uses: actions/upload-artifact@v4
+      with:
+        name: xtask-aarch64-apple-darwin
+        path: target/debug/xtask
+        if-no-files-found: error
+        retention-days: 1
+    - name: Confirm the file list on a fresh mount
+      run: target/debug/xtask list --check target/dist/BAE-0.2.16-aarch64-macos.dmg
+  mac_second:
+    name: Checks / ${{ matrix.part }}
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 170
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - part: mac-b
+          os: macos-26
+          target: aarch64-apple-darwin
+          ref: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        path: train-kit
+        sparse-checkout: tools/train
+        persist-credentials: false
+    - run: mv train-kit/tools/train "$RUNNER_TEMP/kit" && rm -rf train-kit && (rustup
+        toolchain install || rustup show)
+    - if: matrix.part == 'linux'
+      run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev
+        pkg-config mesa-vulkan-drivers > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: "${{ matrix.target }}-build"
+        save-if: false
+    - run: test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+    - name: go
+      env:
+        BAE_GPU_VALIDATION: "${{ matrix.os == 'windows-latest' && '0' || '' }}"
+      run: bash "$RUNNER_TEMP/kit/train.sh" ${{ matrix.part }}
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: result-${{ matrix.part }}
+        path: |
+          ${{ runner.temp }}/o/*.log
+          ${{ runner.temp }}/o/result.txt
+        if-no-files-found: error
+        retention-days: 1
+    needs: mac_package
+    if: "!cancelled()"
