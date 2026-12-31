@@ -51,7 +51,7 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          for rev in 38dcf1a31c6 "$GITHUB_SHA"; do
+          for rev in 38dcf1a31c6 a607a63194c "$GITHUB_SHA"; do
             git switch --detach "$rev"
             cargo xtask size --no-breakdown --json "results/$rev.json" 2>&1 |tee "results/$rev-build.txt" |tail -c 2500 || test -s "results/$rev.json"
             wc -c target/release/bae.exe
@@ -70,6 +70,7 @@ jobs:
           old=$(find old-app -iname bae.exe | head -1)
           python -u tools/windows/cep_probe.py "$old" results/old alert-only 2>&1 | tee results/baseline.txt || fail=1
           python -u tools/windows/cep_probe.py "$exe" results 2>&1 | tee results/cep.txt || fail=1
+          python -u tools/windows/puppet_probe.py "$exe" results/puppet 2>&1 | tee results/puppet.txt || fail=1
           python -u tools/windows/swatch_probe.py "$exe" results/colors 2>&1 | tee results/colors.txt || fail=1
           python -u tools/windows/controls_probe.py "$exe" results/controls 2>&1 | tee results/controls.txt || fail=1
           python -u tools/windows/float_probe.py "$exe" results/floats 2>&1 | tee results/floats.txt || fail=1
