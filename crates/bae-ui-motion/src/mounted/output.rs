@@ -16,6 +16,7 @@ enum Answer {
 pub(super) struct Question {
     count: usize,
     bytes: u64,
+    shortage: u64,
     answer: mpsc::Sender<Answer>,
 }
 
@@ -38,11 +39,18 @@ impl State {
             ui.set_width((ctx.content_rect().width() - 60.).clamp(280., 450.));
             ui.label(tr("Original files still needed: {n}").replace("{n}", &q.count.to_string()));
             choice::estimate(ui, q.bytes, self.policy.speed);
+            space::explain(ui, q.shortage);
             if self.metered {
                 ui.label(tr("Metered connection. Copying uses data."));
             }
             ui.horizontal_wrapped(|ui| {
-                if dialog::button(ui, tr("Copy Then Render"), 0.).clicked() {
+                if ui
+                    .add_enabled_ui(q.shortage == 0, |ui| {
+                        dialog::button(ui, tr("Copy Then Render"), 0.)
+                    })
+                    .inner
+                    .clicked()
+                {
                     Some(Answer::Copy)
                 } else if dialog::button(ui, tr("Render Directly"), 0.).clicked() {
                     Some(Answer::Direct)
@@ -153,6 +161,7 @@ impl Check {
         if count > 0 {
             if !automatic {
                 let Some(ctx) = ctx else { return Ok(()) };
+                let shortage = space::missing(&core.cache, bytes);
                 let (answer, rx) = mpsc::channel();
                 {
                     let mut s = core.state.lock();
@@ -162,6 +171,7 @@ impl Check {
                     s.output = Some(Question {
                         count,
                         bytes,
+                        shortage,
                         answer,
                     });
                 }

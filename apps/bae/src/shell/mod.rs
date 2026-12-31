@@ -2676,8 +2676,12 @@ impl Shell {
             && self.app.resource::<Mounted>().is_none()
             && let Some(dirs) = self.app.resource::<AppDirs>()
         {
-            self.app
-                .insert_resource(Mounted::new(path, dirs, network::current));
+            self.app.insert_resource(Mounted::with_cache(
+                path,
+                dirs,
+                network::current,
+                &self.prefs.current().preview_cache_dir(&dirs.cache),
+            ));
         }
         let read_only = self.document.read_only();
         if let Some(flag) = self.app.resource::<bae_ui::ProjectReadOnly>() {
@@ -2730,6 +2734,13 @@ impl Shell {
         }
         self.prefs_generation = generation;
         let prefs = self.prefs.current();
+        if let Some(m) = self.app.resource::<bae_ui_motion::Mounted>()
+            && let Some(dirs) = self.app.resource::<AppDirs>()
+            && !m.uses_cache(&prefs.preview_cache_dir(&dirs.cache))
+        {
+            self.app.remove_resource::<bae_ui_motion::Mounted>();
+            self.publish_sync();
+        }
         crate::i18n::apply_setting(prefs.str(bae_prefs::keys::LANGUAGE));
         bae_ui::settings::apply(&prefs);
         #[cfg(target_os = "macos")]

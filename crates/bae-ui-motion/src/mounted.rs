@@ -1,8 +1,8 @@
 //! Installed only when another editor is present or the project lives on a hub.
 //! A worker owns every probe, filesystem check, and settings read.
 mod choice;
-mod space;
 mod output;
+mod space;
 use crate::preview_snapshot::PreviewSnapshot;
 use bae_model::{
     Stage,
@@ -58,6 +58,8 @@ struct State {
     output: Option<output::Question>,
     preparing: bool,
     remaining: usize,
+    shortage: u64,
+    clearing: bool,
     choice: choice::Choice,
     profile: PathBuf,
     policy: Policy,
@@ -98,16 +100,27 @@ impl Mounted {
         dirs: &bae_platform::AppDirs,
         network: fn() -> (String, bool),
     ) -> Self {
+        Self::with_cache(
+            project,
+            dirs,
+            network,
+            &dirs.cache.join("BAE Preview Frames"),
+        )
+    }
+
+    pub fn with_cache(
+        project: &Path,
+        dirs: &bae_platform::AppDirs,
+        network: fn() -> (String, bool),
+        preview: &Path,
+    ) -> Self {
         Self(Arc::new(Core {
             project: project.to_owned(),
             settings: dirs
                 .state
                 .join("mounts")
                 .join(key(project.as_os_str().as_encoded_bytes())),
-            cache: dirs
-                .cache
-                .join("originals")
-                .join(key(project.as_os_str().as_encoded_bytes())),
+            cache: space::project_cache(preview, project),
             playing: AtomicBool::new(false),
             writer: Mutex::default(),
             writes: Mutex::default(),
@@ -260,7 +273,11 @@ impl Core {
                 policy.slow = !plan.missing.is_empty();
             }
         }
-        let size = plan.bytes();
+        if changed {
+            space::visit(&self.cache);
+        }
+        let size = plan.pending(&self.cache).1;
+        let shortage = space::missing(&self.cache, size);
         let _guard = self.writes.lock();
         let mut state = self.state.lock();
         if changed {
@@ -269,7 +286,9 @@ impl Core {
                 state.choice.role = policy.role;
             }
         }
+        state.shortage = shortage;
         state.choice.size = size;
+        state.choice.done = 0;
         state.choice.started = false;
         if !changed {
             policy.mode = state.policy.mode;

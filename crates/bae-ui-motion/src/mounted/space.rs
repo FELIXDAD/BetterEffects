@@ -1,16 +1,134 @@
+//! Only BAE-owned, marked directories below the configured disk cache.
 use super::*;
 use std::fs;
+use std::time::SystemTime;
 
-const RESERVE: u64 = 10 << 30;
+const RESERVE: u64 = 10_000_000_000;
+const MARK: &str = ".bae-originals";
+const EXPIRES: Duration = Duration::from_secs(30 * 86400);
 
-fn shortage(_free: Option<u64>, _need: u64) -> u64 {
-    0
+fn shortage(free: Option<u64>, need: u64) -> u64 {
+    free.map_or(u64::MAX, |free| {
+        RESERVE.saturating_add(need).saturating_sub(free)
+    })
 }
-fn clean(_root: &Path, _all: bool) {}
+
+pub(super) fn missing(dir: &Path, need: u64) -> u64 {
+    shortage(bae_platform::disk::available_bytes(dir), need)
+}
+
+pub(super) fn explain(ui: &mut egui::Ui, bytes: u64) {
+    use bae_ui::tr;
+    if bytes == u64::MAX {
+        ui.label(tr("Could not check free disk space."));
+    } else if bytes != 0 {
+        let amount = format!("{:.2}", bytes.div_ceil(10_000_000) as f64 / 100.);
+        ui.label(tr("Free another {gb} GB to copy the originals.").replace("{gb}", &amount));
+    }
+}
+
+fn base(preview: &Path) -> PathBuf {
+    preview.with_file_name("BAE Originals")
+}
+
+impl Mounted {
+    pub fn uses_cache(&self, preview: &Path) -> bool {
+        self.0.cache.parent() == Some(base(preview).as_path())
+    }
+
+    pub fn clear_cache(active: Option<&Self>, preview: &Path) {
+        let root = base(preview);
+        let core = active
+            .filter(|m| m.uses_cache(preview))
+            .map(|m| m.0.clone());
+        if let Some(core) = &core {
+            let mut s = core.state.lock();
+            s.choice.started = true;
+            s.choice.done = 0;
+            s.clearing = true;
+        }
+        std::thread::spawn(move || {
+            let _guard = core.as_ref().map(|c| c.writer.lock());
+            clean(&root, true);
+            if let Some(core) = &core {
+                let mut s = core.state.lock();
+                s.clearing = false;
+                s.choice.started = true;
+            }
+        });
+    }
+}
+
+pub(super) fn visit(dir: &Path) {
+    if dir.join(MARK).symlink_metadata().is_ok_and(|m| m.is_file()) {
+        let _ = mark(dir);
+    }
+    if let Some(parent) = dir.parent() {
+        clean(parent, false);
+    }
+}
+
+pub(super) fn mark(dir: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join(MARK);
+    if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?
+        .set_modified(SystemTime::now())
+}
+
+fn clean(root: &Path, all: bool) {
+    if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    let Ok(items) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in items.flatten() {
+        let name = entry.file_name();
+        let name = name.as_encoded_bytes();
+        if name.len() != 64
+            || !name.iter().all(u8::is_ascii_hexdigit)
+            || !entry.file_type().is_ok_and(|t| t.is_dir())
+        {
+            continue;
+        }
+        let dir = entry.path();
+        let Ok(marker) = dir.join(MARK).symlink_metadata() else {
+            continue;
+        };
+        let expired = marker
+            .modified()
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= EXPIRES);
+        if marker.is_file() && (all || expired) {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
+pub(super) fn project_cache(preview: &Path, project: &Path) -> PathBuf {
+    base(preview).join(key(project.as_os_str().as_encoded_bytes()))
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moving_the_preview_cache_also_moves_the_originals() {
+        let project = Path::new("Film.bae");
+        let preview = Path::new("custom").join("BAE Preview Frames");
+        let path = project_cache(&preview, project);
+        assert!(path.starts_with(Path::new("custom").join("BAE Originals")));
+        assert!(!path.starts_with(preview));
+    }
+
     #[test]
     fn reserve_is_checked_before_copying_and_again_for_each_block() {
         assert_eq!(shortage(Some(RESERVE + 9), 10), 1);
@@ -22,7 +140,7 @@ mod tests {
     #[test]
     fn cleanup_preserves_unmarked_files_and_only_expires_inactive_projects() {
         let root = tempfile::tempdir().unwrap();
-        let make = |name: &str, days| {
+        let make = |name: &str, days: u64| {
             let path = root.path().join(key(name.as_bytes()));
             fs::create_dir(&path).unwrap();
             let marker = fs::File::create(path.join(".bae-originals")).unwrap();

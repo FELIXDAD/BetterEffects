@@ -94,6 +94,7 @@ impl Mounted {
                 ui.set_width((ctx.content_rect().width() - 60.).clamp(280., 430.));
                 ui.label(tr("Will you export this project on this computer?"));
                 estimate(ui, state.choice.size, state.policy.speed);
+                space::explain(ui, state.shortage);
                 if state.metered {
                     ui.label(tr("Metered connection. Copying uses data."));
                 }
@@ -103,7 +104,7 @@ impl Mounted {
                     ));
                 }
                 ui.checkbox(&mut state.choice.remember, tr("Remember on this network"));
-                dialog::buttons_labeled(ui, true, tr("Export Here"), tr("Edit Only"))
+                dialog::buttons_labeled(ui, state.shortage == 0, tr("Export Here"), tr("Edit Only"))
             });
             if matches!(result, Some(Outcome::Ok | Outcome::Cancel))
                 || dialog::closed_by_title_bar(ctx, id)
@@ -128,6 +129,7 @@ impl Mounted {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
         if state.fetch()
+            && !state.clearing
             && !state.choice.started
             && !state.choice.working
             && let Some(plan) = state.plan.clone()
@@ -143,7 +145,7 @@ impl Mounted {
                 let mut s = core.state.lock();
                 s.choice.working = false;
                 s.choice.failed = result.is_err();
-                if matches!(result, Ok(false)) {
+                if matches!(result, Ok(false)) && !s.clearing {
                     s.choice.started = false;
                 }
                 drop(s);
@@ -212,7 +214,8 @@ impl Mounted {
                     s.choice.size.saturating_sub(s.choice.done),
                     s.policy.speed,
                 );
-                if s.choice.failed || s.error {
+                space::explain(ui, s.shortage);
+                if s.choice.failed || s.error || s.shortage != 0 {
                     ui.label(tr("Check the shared folder and local disk space."));
                     if ui.button(tr("Retry")).clicked() {
                         s.choice.started = false;
@@ -245,6 +248,16 @@ impl Core {
         cancelled: &dyn Fn() -> bool,
     ) -> std::io::Result<bool> {
         let _guard = self.writer.lock();
+        let (count, bytes) = plan.pending(&self.cache);
+        if count == 0 {
+            return Ok(true);
+        }
+        let shortage = space::missing(&self.cache, bytes);
+        self.state.lock().shortage = shortage;
+        if shortage != 0 {
+            return Err(std::io::ErrorKind::StorageFull.into());
+        }
+        space::mark(&self.cache)?;
         let mut done = 0;
         for file in plan.files.values() {
             let dir = FootagePlan::directory(&self.cache, &file.source);
@@ -252,8 +265,14 @@ impl Core {
                 if cancelled() {
                     return false;
                 }
+                let shortage = space::missing(&self.cache, (file.bytes - at).min(1 << 20));
+                if shortage != 0 {
+                    self.state.lock().shortage = shortage;
+                    return false;
+                }
                 let mut s = self.state.lock();
-                if (!output && s.preparing)
+                if s.clearing
+                    || (!output && s.preparing)
                     || self.closed.load(Ordering::Acquire)
                     || profile != s.profile
                     || (!output && !s.fetch())
@@ -263,17 +282,23 @@ impl Core {
                 if !output {
                     s.choice.done = done + at;
                 }
-                if (output || !s.choice.paused) && !self.playing.load(Ordering::Relaxed) {
+                if output || (!s.choice.paused && !self.playing.load(Ordering::Relaxed)) {
                     return true;
                 }
                 drop(s);
                 thread::sleep(Duration::from_millis(100));
             };
-            let pending = output && !file.ready(&dir);
-            if !step(0) || !file.fetch(&dir, step)? {
+            if file.ready(&dir) {
+                continue;
+            }
+            let finished = step(0) && file.fetch(&dir, step)?;
+            if self.state.lock().shortage != 0 {
+                return Err(std::io::ErrorKind::StorageFull.into());
+            }
+            if !finished {
                 return Ok(false);
             }
-            if pending {
+            if output {
                 let mut s = self.state.lock();
                 s.remaining = s.remaining.saturating_sub(1);
             }
@@ -287,6 +312,11 @@ impl Core {
 }
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Could not check free disk space.", "无法检查磁盘剩余空间。"),
+    (
+        "Free another {gb} GB to copy the originals.",
+        "还需腾出 {gb} GB 才能拉原片。",
+    ),
     ("Remote Footage", "异地素材"),
     (
         "Will you export this project on this computer?",
