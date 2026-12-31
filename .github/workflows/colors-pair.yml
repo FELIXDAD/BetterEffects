@@ -1,0 +1,63 @@
+name: Released ScriptUI and profile pair
+on:
+  push:
+    branches: [tmp/feedback-colors-016-pair]
+permissions: { contents: read }
+env:
+  PYTHONUTF8: '1'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the two released applications
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet comtypes pillow psutil
+          $digests = @{
+            "14" = "0b80e81208970202f1cd7aa45c59801cb8a70368d430f01f0000a903d257f385"
+            "15" = "aa0fb05327463a9da999d5c0ff12b813dabbc70ccab96f4fde5c4425c0bf656e"
+          }
+          foreach ($n in "14", "15") {
+            $url = "https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.$n/BAE-0.2.$n-x86_64-windows.zip"
+            curl.exe --retry 2 -fsSL $url -o "$n.zip"
+            if ((Get-FileHash "$n.zip").Hash -ne $digests[$n]) { throw "hash mismatch $n" }
+            Expand-Archive "$n.zip" -DestinationPath "dist/$n"
+          }
+      - name: Script errors from the home screen
+        run: python tools/windows/colors_pair.py script-fast script-partial-slow
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: script-pair
+          path: results/script-*/
+          retention-days: 1
+      - name: Portable, fresh and lingering browser
+        if: always()
+        run: python tools/windows/colors_pair.py fresh upgrade residual
+      - name: Both opening orders with normal and intentionally overridden profiles
+        if: always()
+        run: python tools/windows/colors_pair.py normal-bae normal-cep shared-bae shared-cep
+      - name: Check coverage and preserve negative controls
+        if: always()
+        run: |
+          $rows = Get-Content results/rows.jsonl | ForEach-Object { $_ | ConvertFrom-Json }
+          $rows | Format-Table name,version,legacyBefore,forced,error
+          if ($rows.Count -ne 22) { throw "Incomplete matrix: $($rows.Count)" }
+          foreach ($r in $rows) {
+            if ($r.error -or $r.marketError) { throw "Test error $($r.name)" }
+            if ($r.name -like "script-*" -and !($r.evidence -match 'unknown ScriptUI control custombutton')) { throw "No custom control error $($r.name)" }
+            if (!$r.forced -and ($r.cep.failed -or $r.bae.failed)) { throw "Page failed $($r.name)" }
+            if ($r.cep.box -and (!($r.cep.js.clicked) -or $r.cep.js.fetched -ne "ok")) { throw "CEP interaction failed $($r.name)" }
+            if ($r.name -like "upgrade-*" -and $r.cep.js.visits -ne 2) { throw "No persisted visit $($r.name)" }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: colors-evidence
+          path: results/
+          retention-days: 2
