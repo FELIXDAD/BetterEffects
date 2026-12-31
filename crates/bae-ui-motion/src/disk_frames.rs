@@ -5,7 +5,7 @@ use bae_gpu::{GpuContext, WarmUp, transfer, wgpu};
 use bae_prefs::{Preferences, PrefsStore};
 use bae_render::{IRect, OutputTarget};
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -137,12 +137,16 @@ impl Index {
         }
         Ok(index)
     }
+    fn oldest_over(&mut self, limit: u64) -> Option<u64> {
+        if self.bytes <= limit {
+            return None;
+        }
+        let &(_, key) = self.order.first()?;
+        self.remove(key);
+        Some(key)
+    }
     fn trim(&mut self, dir: &Path, limit: u64) {
-        while self.bytes > limit {
-            let Some(&(_, key)) = self.order.first() else {
-                break;
-            };
-            self.remove(key);
+        while let Some(key) = self.oldest_over(limit) {
             let _ = fs::remove_file(file_path(dir, key));
         }
     }
@@ -205,6 +209,7 @@ struct State {
     ready: bool,
     index: Option<Index>,
     speed: ReadSpeed,
+    saving: HashSet<(u64, u64)>,
     /// Tests: every rendered frame counts as slower than it lasts (a test
     /// frame renders faster than 1/999 s on a fast GPU).
     #[cfg(test)]
@@ -235,25 +240,13 @@ struct PendingSave {
     cost_us: u32,
 }
 
-/// Saves that wait while one is written; more drop the oldest (a frame the
-/// playback has long moved past).
+/// Keep the pixels alive until persisted, without an unbounded allocation
+/// when the disk is slower than the renderer.
 const MAX_PENDING_SAVES: usize = 4;
 
-/// Queues `item` unless one with its key already waits, dropping the oldest
-/// when the queue is full; returns whether it was queued.
-fn enqueue<T>(
-    pending: &mut std::collections::VecDeque<T>,
-    item: T,
-    key: impl Fn(&T) -> u64,
-) -> bool {
-    if pending.iter().any(|p| key(p) == key(&item)) {
-        return false;
-    }
-    if pending.len() == MAX_PENDING_SAVES {
-        pending.pop_front();
-    }
-    pending.push_back(item);
-    true
+struct Writer {
+    tasks: mpsc::Receiver<Task>,
+    saves: mpsc::Receiver<PendingSave>,
 }
 
 /// Makes the texture a stored frame of this size is uploaded into.
@@ -272,16 +265,17 @@ pub struct DiskFrames {
     state: Arc<Mutex<State>>,
     binary_stamp: OnceLock<u64>,
     /// Frames waiting to be written, oldest first.
-    pending: Arc<Mutex<std::collections::VecDeque<PendingSave>>>,
+    pending: mpsc::SyncSender<PendingSave>,
     tx: mpsc::Sender<Task>,
-    rx: Mutex<Option<mpsc::Receiver<Task>>>,
+    rx: Mutex<Option<Writer>>,
     reads: mpsc::Sender<ReadTask>,
     reads_rx: Mutex<Option<mpsc::Receiver<ReadTask>>>,
 }
 impl DiskFrames {
     /// The configured cache is indexed by the app's background warm-up.
     pub fn new(base: PathBuf, prefs: &PrefsStore) -> Arc<Self> {
-        let (tx, rx) = mpsc::channel();
+        let (tx, tasks) = mpsc::channel();
+        let (pending, saves) = mpsc::sync_channel(MAX_PENDING_SAVES);
         let (reads, reads_rx) = mpsc::channel();
         let cache = Arc::new(Self {
             base: base.clone(),
@@ -291,13 +285,14 @@ impl DiskFrames {
                 ready: false,
                 index: None,
                 speed: ReadSpeed::default(),
+                saving: HashSet::new(),
                 #[cfg(test)]
                 slow_renders: false,
             })),
             binary_stamp: OnceLock::new(),
-            pending: Arc::default(),
+            pending,
             tx,
-            rx: Mutex::new(Some(rx)),
+            rx: Mutex::new(Some(Writer { tasks, saves })),
             reads,
             reads_rx: Mutex::new(Some(reads_rx)),
         });
@@ -371,7 +366,7 @@ impl DiskFrames {
         cost: Duration,
         frame: Duration,
     ) -> bool {
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         let Some(index) = &state.index else {
             return false;
         };
@@ -396,8 +391,18 @@ impl DiskFrames {
             rect,
             cost_us: u32::try_from(cost.as_nanos().div_ceil(1000)).unwrap_or(u32::MAX),
         };
-        let queued = enqueue(&mut self.pending.lock().unwrap(), save, |p| p.key);
-        queued && self.tx.send(Task::Save).is_ok()
+        let id = (save.epoch, key);
+        if !state.saving.insert(id) {
+            return false;
+        }
+        // Only a background cache worker can wait for a free slot. Keep reads,
+        // preference changes and purges independent of that wait.
+        drop(state);
+        if self.pending.send(save).is_err() || self.tx.send(Task::Save).is_err() {
+            self.state.lock().unwrap().saving.remove(&id);
+            return false;
+        }
+        true
     }
 }
 
@@ -432,13 +437,13 @@ impl WarmUp for DiskFrames {
                 })
                 .map_err(|e| e.to_string())?;
         }
-        let (state, pending, gpu) = (self.state.clone(), self.pending.clone(), gpu.clone());
+        let (state, gpu) = (self.state.clone(), gpu.clone());
         std::thread::Builder::new()
             .name("bae-disk-preview".into())
             .spawn(move || {
                 bae_gpu::warm_up::lower_priority();
                 refresh(&state);
-                for task in rx {
+                for task in rx.tasks {
                     match task {
                         Task::Refresh => refresh(&state),
                         Task::Clear(dir) => {
@@ -448,13 +453,9 @@ impl WarmUp for DiskFrames {
                             refresh(&state);
                         }
                         Task::Save => {
-                            // A dropped save leaves its wake-up behind.
-                            let next = pending.lock().unwrap().pop_front();
-                            if let Some(p) = next {
-                                save_frame(
-                                    &state, &gpu, p.epoch, p.key, p.image, p.rect, p.cost_us,
-                                );
-                            }
+                            let Ok(p) = rx.saves.recv() else { return };
+                            save_frame(&state, &gpu, p.epoch, p.key, p.image, p.rect, p.cost_us);
+                            state.lock().unwrap().saving.remove(&(p.epoch, p.key));
                         }
                     }
                 }
@@ -550,6 +551,21 @@ fn refresh(state: &Mutex<State>) {
     }
 }
 
+/// Keep the index available to readers while the writer removes old files.
+fn trim_live(state: &Mutex<State>, epoch: u64, dir: &Path, limit: u64) {
+    loop {
+        let key = {
+            let mut s = state.lock().unwrap();
+            if s.epoch != epoch {
+                return;
+            }
+            s.index.as_mut().and_then(|i| i.oldest_over(limit))
+        };
+        let Some(key) = key else { return };
+        let _ = fs::remove_file(file_path(dir, key));
+    }
+}
+
 fn save_frame(
     state: &Mutex<State>,
     gpu: &GpuContext,
@@ -611,13 +627,12 @@ fn save_frame(
         }
         Err(_) => return,
     };
-    let mut index = {
-        let mut s = state.lock().unwrap();
-        if s.epoch != epoch {
-            return;
-        }
-        let Some(i) = s.index.take() else { return };
-        i
+    let mut s = state.lock().unwrap();
+    if s.epoch != epoch {
+        return;
+    }
+    let Some(index) = s.index.as_mut() else {
+        return;
     };
     index.add(
         key,
@@ -629,10 +644,9 @@ fn save_frame(
             cost_us,
         },
     );
-    index.trim(&cfg.dir, limit);
-    let mut s = state.lock().unwrap();
-    if s.epoch == epoch {
-        s.index = Some(index);
+    if index.bytes > limit {
+        drop(s);
+        trim_live(state, epoch, &cfg.dir, limit);
     }
 }
 
