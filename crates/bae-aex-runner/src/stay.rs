@@ -99,6 +99,8 @@ fn bae_rests() -> bool {
 /// is said to it goes where [`general::Turn::through`] sends it. `owner` is BAE's main window
 /// on Windows; `end` ends the process.
 pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> ! {
+    // As before, start in English until the first Now message from the UI.
+    aegp::in_chinese(false);
     let _ = END.set(end);
     let (answers, answered) = channel();
     let mut turn = general::turn();
