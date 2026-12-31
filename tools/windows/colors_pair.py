@@ -15,6 +15,7 @@ from close_one_panel import COLORS, WM_CLOSE, post
 from extension_pages import make, where
 from panel_checks import unsigned
 from plugin_market import Market
+from use_mouse import Mouse
 from press_keys import press
 from PIL import ImageGrab
 import psutil
@@ -153,7 +154,7 @@ def session(base, version, name, row, forced=False):
         assert wait(app.endpoint, 25), "no endpoint"
         app.prepared(50 if name.startswith("script") else 1)
         app.front()
-        mouse = Market(app, "")
+        mouse = Market(app, "") if name.startswith("script") else Mouse(app, "")
         # Don't call the scripting endpoint during a modal script or blocked browser creation.
         mouse.settle = lambda *args: time.sleep(.45)
         app.shot("start")
@@ -291,7 +292,7 @@ def open_page(app, mouse, base, name, kind, row):
     app.front()
     green = kind == "cep"
     file = base / "home/data/CEP/extensions/org.bae.cover/green.txt"
-    if green:
+    if green and not row["legacyBefore"]:
         file.unlink(missing_ok=True)
     def read():
         try:
@@ -302,8 +303,11 @@ def open_page(app, mouse, base, name, kind, row):
         box, count = where(ImageGrab.grab(), (0,255,0) if green else (255,0,255))
         return box if count > 10000 else None
     item = row[kind] = {"before": browsers(base)}
-    mouse.menu("Window", "Extensions", "Cover green" if green else "Probe BAE")
-    box = wait(visible, 8)
+    box = wait(visible, 3) if green and row["legacyBefore"] else None
+    item["restored"] = bool(box)
+    if not box:
+        mouse.menu("Window", "Extensions", "Cover green" if green else "Probe BAE")
+        box = wait(visible, 8)
     item.update(box=box, processes=browsers(base))
     app.shot(kind)
     if green and box:
@@ -317,6 +321,7 @@ def open_page(app, mouse, base, name, kind, row):
         app.shot("clicked")
     if not box:
         item["failed"] = True
+    (OUT / name / "partial.json").write_text(json.dumps(row))
 
 
 def launch(name, version, order, base, forced=False, hold=None):
@@ -334,11 +339,19 @@ def launch(name, version, order, base, forced=False, hold=None):
                     if kind == "market":
                         try:
                             app.front()
-                            mouse.open_market()
+                            if order[0] == "market":
+                                mouse = Market(app, "")
+                                mouse.settle = lambda *args: time.sleep(.45)
+                                mouse.open_market()
+                            else:
+                                mouse.menu("Window", "Plug-in Market")
+                                time.sleep(2)
                             row["market"] = browsers(base)
                             app.shot("market")
                             if order[0] == "market":
                                 mouse.close_market()
+                                mouse = Mouse(app, "")
+                                mouse.settle = lambda *args: time.sleep(.45)
                         except Exception:
                             row["marketError"] = traceback.format_exc()
                             press("Esc")

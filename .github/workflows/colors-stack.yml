@@ -72,6 +72,16 @@ jobs:
           name: stack-desktop
           path: results/
           retention-days: 1
+      - name: Capture the restored window and the remaining browser orders
+        if: "!cancelled()"
+        timeout-minutes: 6
+        run: python tools/windows/colors_pair.py upgrade normal-bae normal-cep shared-bae shared-cep
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: stack-profiles
+          path: results/
+          retention-days: 1
       - name: Relevant script regressions
         if: "!cancelled()"
         shell: bash
