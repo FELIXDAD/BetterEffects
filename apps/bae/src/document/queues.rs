@@ -530,6 +530,15 @@ mod tests {
 
     #[test]
     fn queue_first_owner_keeps_their_jobs_and_save_as_makes_them_portable() {
+        handoff(true);
+    }
+
+    #[test]
+    fn queue_second_person_saved_first_and_the_original_owner_closed_without_saving() {
+        handoff(false);
+    }
+
+    fn handoff(save_original_owner: bool) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("team.bae");
         let (mut a, qa) = owner("user:alice", dir.path());
@@ -566,24 +575,24 @@ mod tests {
             Project::open(&path).unwrap().manifest.extra[FIELD],
             original
         );
-        a.save().unwrap();
-        b.save().unwrap();
+        if save_original_owner {
+            add(&a, &qa, &dir.path().join("another"));
+            a.save().unwrap();
+            b.save().unwrap();
+        }
         let project = Project::open(&path).unwrap();
         assert!(project.manifest.extra.contains_key(PERSONAL));
-        assert!(!project.manifest.extra.contains_key(FIELD));
+        assert_eq!(project.manifest.extra[FIELD], original);
         assert!(stop(&mut a));
         assert!(stop(&mut b));
         for (doc, queue, name) in [(&mut a, qa, "alice-only"), (&mut b, qb, "bob-only")] {
             doc.open(&path).unwrap();
-            let queues = doc.queues.as_mut().unwrap();
-            let (local, restored) = queues
-                .loading
-                .take()
-                .unwrap()
-                .recv_timeout(std::time::Duration::from_secs(10))
-                .unwrap();
-            queues.personal = Some(local);
-            queues.receive(restored);
+            sync_until(doc, &mut Document::new(None), |d, _| {
+                let queues = d.queues.as_ref().unwrap();
+                queues.loading.is_none() && queues.waiting.is_none()
+            });
+            let expected = 1 + usize::from(save_original_owner && name == "alice-only");
+            assert_eq!(queue.lock().items().len(), expected);
             assert!(queue.lock().items()[0].outputs[0].output.contains(name));
             let out = dir.path().join(name).join("single.bae");
             std::fs::create_dir_all(out.parent().unwrap()).unwrap();
@@ -595,7 +604,7 @@ mod tests {
                     .as_array()
                     .unwrap()
                     .len(),
-                1
+                expected
             );
         }
     }
@@ -618,11 +627,10 @@ mod tests {
         assert!(doc.is_dirty());
         let local = Local {
             id: 1,
-            visitor: false,
             path: dir.path().join("user.json"),
             written: Arc::default(),
         };
-        send.send((local, *previous)).unwrap();
+        send.send((local, Some(*previous))).unwrap();
         doc.pump_sync();
         assert_eq!(queue.lock().items().len(), 2);
         assert!(doc.is_dirty());
@@ -667,11 +675,12 @@ mod tests {
         std::fs::write(&path, b"incomplete").unwrap();
         let local = Local {
             id: 1,
-            visitor: false,
             path: path.clone(),
             written: Arc::default(),
         };
-        let (local, mut restored) = local.read();
+        let (local, loaded) = local.read();
+        assert!(loaded.is_none());
+        let mut restored = RenderQueue::default();
         let empty = restored.snapshot();
         let (mut doc, queue, _) = fixture(dir.path());
         restored.receive(*doc.queues.take().unwrap().waiting.unwrap());
@@ -679,6 +688,6 @@ mod tests {
         local.write(&empty, 1).unwrap();
         assert_eq!(std::fs::read(path).unwrap(), b"incomplete");
         assert!(queue.lock().items().is_empty());
-        assert_eq!(local.read().1.items().len(), 1);
+        assert_eq!(local.read().1.unwrap().items().len(), 1);
     }
 }
