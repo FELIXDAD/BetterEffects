@@ -23,7 +23,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bae_model::loro::{
-    ContainerID, Frontiers, ID, IdSpan, Lamport, LoroDoc, LoroValue, PeerID, TreeID, VersionVector,
+    ChangeMeta, ContainerID, Frontiers, ID, IdSpan, Lamport, LoroDoc, LoroValue, PeerID, TreeID,
+    VersionVector,
 };
 use bae_model::{
     AttrSpec, AuthorId, EventOrigin, Expression, Keyframe, PrimPath, Stage, StageEvent, Sublayer,
@@ -424,7 +425,8 @@ impl ConflictTracker {
             };
             let doc = layer.doc();
             let peer = doc.peer_id();
-            let end = doc.oplog_vv().get(&peer).copied().unwrap_or(0);
+            let version = doc.oplog_vv();
+            let end = version.get(&peer).copied().unwrap_or(0);
             // The ops since the last local event (for a sublayer not seen
             // yet, the last commit).
             let start = match self.local_seen.insert(id.clone(), (peer, end)) {
@@ -450,8 +452,8 @@ impl ConflictTracker {
                 let (upto, checked) = match doc.get_change(ID::new(peer, at)) {
                     Some(c) => {
                         let len = i32::try_from(c.len).unwrap_or(i32::MAX);
-                        let past = doc
-                            .frontiers_to_vv(&c.deps)
+                        let past = tip_base(doc, &version, &c)
+                            .or_else(|| doc.frontiers_to_vv(&c.deps))
                             .unwrap_or_else(|| doc.oplog_vv());
                         (c.id.counter.saturating_add(len).clamp(at + 1, end), past)
                     }
@@ -1134,6 +1136,24 @@ fn age(r: &Recent, mark: Option<Instant>, now: Instant) -> Duration {
         Some(t) if r.edited_at < t => t.saturating_duration_since(r.edited_at),
         _ => now.saturating_duration_since(r.edited_at),
     }
+}
+
+// A sole tip at the end of this change means every other operation is
+// an ancestor. Remove the entire Loro change, including any earlier commits
+// coalesced into it, rather than just the span observed in this frame.
+fn tip_base(doc: &LoroDoc, version: &VersionVector, change: &ChangeMeta) -> Option<VersionVector> {
+    let end = change
+        .id
+        .counter
+        .checked_add(i32::try_from(change.len).ok()?)?;
+    if version.get(&change.id.peer) != Some(&end)
+        || doc.oplog_frontiers().as_single() != Some(ID::new(change.id.peer, end - 1))
+    {
+        return None;
+    }
+    let mut base = version.clone();
+    base.set_end(change.id);
+    Some(base)
 }
 
 /// Whether `version` holds ops of a peer other than `ours` that `known` does
@@ -1843,3 +1863,6 @@ fn summarize_layer(
     out.prims.extend(prims);
     Ok(())
 }
+
+#[cfg(test)]
+mod tip_tests;
