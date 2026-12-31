@@ -118,6 +118,7 @@ fn a_frame_lists_the_effects_left_out_of_it() {
         frame.effect_failures[0].message,
         "SMART_RENDER failed (515)"
     );
+    assert!(frame.retry_effect && frame.content_key.is_none());
     let short = &frame.effect_shortages[..];
     assert_eq!(short.len(), 1);
     assert_eq!((short[0].used, short[0].asked), (3, 8));
@@ -178,9 +179,9 @@ fn an_effect_without_a_pipeline_leaves_the_layer() {
     assert_eq!(red.to_f32(), 1.0);
     // With other settings the driver takes it: the note is gone.
     fail.store(false, Ordering::Relaxed);
-    assert!(frame.content_key.is_none());
+    assert!(!frame.retry_effect);
+    comp.time = bae_model::Time::from_flicks(1);
     let frame = r.render_frame(&comp, &RenderRequest::default()).unwrap();
-    assert!(!frame.from_cache);
     assert!(frame.effect_failures.is_empty());
     assert!(!without_pipeline(&comp.layers[0].effects[0].path));
 }

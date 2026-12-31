@@ -332,7 +332,7 @@ impl RenderEngine {
         if !frame.from_cache {
             self.render_time = Some(started.elapsed());
         }
-        self.effect_failed = !frame.effect_failures.is_empty();
+        self.effect_failed = frame.retry_effect;
         self.content_key = (frame.content_key).filter(|_| !self.renderer.display_waits());
         self.layer_times = (!frame.from_cache).then(|| (frame.comp.clone(), frame.layer_times));
         self.channels = ChannelFrame::from_comp(&self.renderer, rc);

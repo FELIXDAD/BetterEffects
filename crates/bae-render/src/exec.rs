@@ -909,7 +909,7 @@ pub(crate) fn execute(
                     // Settings it cannot draw, as a colour profile BAE does not have: that
                     // is no reason for an export to end.
                     Err(RenderError::Other(why)) => {
-                        crate::effect::effect_failed(&fx.effect.def().name, &why);
+                        crate::effect::effect_unavailable(&fx.effect.def().name, &why);
                         input
                     }
                     // Nor is a picture larger than there is room for.
