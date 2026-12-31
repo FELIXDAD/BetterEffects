@@ -79,7 +79,8 @@ pub use history::{
 };
 #[cfg(feature = "hub")]
 pub use hub::{
-    ACCESS_HEADER, HubLimits, HubStream, HubTransport, MAX_INCOMING_HEADER, install_hub_tls,
+    ACCESS_HEADER, HubCatalog, HubLimits, HubProject, HubStream, HubTransport, MAX_INCOMING_HEADER,
+    create_hub_project, hub_catalog, install_hub_tls,
 };
 pub use lines::{BRANCHES_DIR, Lines, Refreshed, fork};
 pub use merge::{

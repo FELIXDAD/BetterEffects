@@ -357,38 +357,98 @@ pub(crate) fn status_access(url: &str, token: Option<&str>, timeout: Duration) -
         .unwrap_or(Access::Unknown)
 }
 
-/// The JSON body of a `200` reply to `GET /v1/status` on the hub of `url`.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct HubProject {
+    pub id: String,
+    pub name: String,
+}
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct HubCatalog {
+    pub projects: Vec<HubProject>,
+    pub writable: bool,
+}
+
+pub fn hub_catalog(
+    url: &str,
+    token: Option<&str>,
+    timeout: Duration,
+) -> Result<HubCatalog, SyncError> {
+    json_reply(url, token, timeout, Some("/v1/projects?compact=1"), false)
+}
+
+/// Returns 409 if the name was taken, even by a concurrent upload.
+pub fn create_hub_project(
+    url: &str,
+    token: Option<&str>,
+    name: &str,
+    timeout: Duration,
+) -> Result<HubProject, SyncError> {
+    use std::fmt::Write as _;
+    let mut path = String::from("/v1/projects?name=");
+    for byte in name.bytes() {
+        let _ = write!(path, "%{byte:02X}");
+    }
+    json_reply(url, token, timeout, Some(&path), true)
+}
+
 fn status_reply(url: &str, token: Option<&str>, timeout: Duration) -> Option<serde_json::Value> {
-    let (request, host, port) = client_request(url, token).ok()?;
-    let path = match request.uri().query() {
-        Some(q) => format!("/v1/status?{q}"),
-        None => "/v1/status".to_owned(),
-    };
+    json_reply(url, token, timeout, None, false).ok()
+}
+
+fn json_reply<T: serde::de::DeserializeOwned>(
+    url: &str,
+    token: Option<&str>,
+    timeout: Duration,
+    path: Option<&str>,
+    create: bool,
+) -> Result<T, SyncError> {
+    let (request, host, port) = client_request(url, token)?;
+    let limit = if path.is_some() { 1 << 20 } else { STATUS_MAX };
+    let path = path
+        .map(str::to_owned)
+        .unwrap_or_else(|| match request.uri().query() {
+            Some(q) => format!("/v1/status?{q}"),
+            None => "/v1/status".to_owned(),
+        });
+    let method = if create { "PUT" } else { "GET" };
     let mut stream = dial(
         &host,
         port,
         request.uri().scheme_str() == Some("wss"),
         timeout,
     )
-    .ok()?;
+    .map_err(hub_err)?;
     let authority = if host.contains(':') {
         format!("[{host}]:{port}")
     } else {
         format!("{host}:{port}")
     };
     let mut head = format!(
-        "GET {path} HTTP/1.1\r\nHost: {authority}\r\nAccept: application/json\r\nConnection: close\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: {authority}\r\nAccept: application/json\r\nConnection: close\r\n"
     );
     // Checked by `client_request`: no line breaks in it.
     if let Some(auth) = request.headers().get(AUTHORIZATION) {
-        head.push_str(&format!("Authorization: {}\r\n", auth.to_str().ok()?));
+        head.push_str(&format!(
+            "Authorization: {}\r\n",
+            auth.to_str().map_err(hub_err)?
+        ));
+    }
+    if create {
+        head.push_str("Content-Length: 0\r\n");
     }
     head.push_str("\r\n");
-    stream.write_all(head.as_bytes()).ok()?;
+    stream.write_all(head.as_bytes()).map_err(hub_err)?;
+    stream.flush().map_err(hub_err)?;
+    let malformed = || SyncError::Hub("Invalid server response".into());
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let (head_len, body_len) = loop {
-        let end = buf.windows(4).position(|w| w == b"\r\n\r\n");
+        if buf.len() > limit {
+            return Err(malformed());
+        }
+        let end = buf[..buf.len().min(16384)]
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n");
         if let Some(at) = end {
             let len = content_length(&buf[..at]);
             // A peer's Content-Length: no overflow (a huge one never fits).
@@ -397,23 +457,31 @@ fn status_reply(url: &str, token: Option<&str>, timeout: Duration) -> Option<ser
                 break (at, len);
             }
         }
-        if buf.len() > STATUS_MAX {
-            return None;
-        }
+
         match stream.read(&mut chunk) {
             // Closed: the body is what came (no `Content-Length`).
-            Ok(0) => break (end?, None),
+            Ok(0) => break (end.ok_or_else(malformed)?, None),
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
-            Err(_) => return None,
+            Err(e) => return Err(hub_err(e)),
         }
     };
-    let head = std::str::from_utf8(&buf[..head_len]).ok()?;
-    if head.split_whitespace().nth(1) != Some("200") {
-        return None;
+    let head = std::str::from_utf8(&buf[..head_len]).map_err(hub_err)?;
+    let status: u16 = head
+        .split_whitespace()
+        .nth(1)
+        .ok_or_else(malformed)?
+        .parse()
+        .map_err(hub_err)?;
+    let expected = if create { 201 } else { 200 };
+    if status != expected {
+        return Err(SyncError::HubRefused {
+            status,
+            message: format!("HTTP {status}"),
+        });
     }
     let body = &buf[head_len + 4..];
     let body = body_len.map_or(body, |n| &body[..n]);
-    bae_model::read_json(body).ok()
+    bae_model::read_json(body).map_err(|_| malformed())
 }
 
 /// The `Content-Length` of an HTTP response head.

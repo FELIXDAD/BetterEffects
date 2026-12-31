@@ -1,9 +1,13 @@
 //! Desktop TLS and credentials. All operations run on a connection thread.
+#[cfg(not(test))]
 mod vault;
 use native_tls::{Certificate, TlsConnector, TlsStream};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const TIMEOUT: Duration = Duration::from_secs(8);
@@ -35,13 +39,8 @@ pub fn authority(typed: &str) -> io::Result<String> {
         .strip_prefix("wss://")
         .unwrap_or(text)
         .trim_end_matches('/');
-    if bare.is_empty()
-        || bare.contains(['/', '@', '?', '#', '\\'])
-        || !bare.is_ascii()
-        || bare
-            .bytes()
-            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
-    {
+    let valid = |c: char| c.is_ascii_alphanumeric() || ".-_:[]".contains(c);
+    if !bare.chars().all(valid) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let address = crate::document::hub_address(bare).to_ascii_lowercase();
@@ -49,42 +48,63 @@ pub fn authority(typed: &str) -> io::Result<String> {
         .rsplit_once(':')
         .ok_or(io::ErrorKind::InvalidInput)?;
     let port = port.parse::<u16>().map_err(io::Error::other)?;
-    if port == 0
-        || host.is_empty()
-        || (host.contains([':', '[', ']'])
-            && !host
-                .strip_prefix('[')
-                .and_then(|x| x.strip_suffix(']'))
-                .is_some_and(|x| x.parse::<std::net::Ipv6Addr>().is_ok()))
-    {
+    let invalid_ip =
+        host.contains([':', '[', ']']) && address.parse::<std::net::SocketAddrV6>().is_err();
+    if port == 0 || host.is_empty() || invalid_ip {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     Ok(format!("{host}:{port}"))
 }
 
-pub fn token(address: &str) -> io::Result<Option<String>> {
-    vault::read(&format!("token/{address}"))?
-        .map(String::from_utf8)
-        .transpose()
-        .map_err(io::Error::other)
+static TOKENS: Mutex<BTreeMap<String, Option<String>>> = Mutex::new(BTreeMap::new());
+
+/// Only after a challenge. Cache refusals as well as successes.
+pub fn token(address: &str) -> Option<String> {
+    TOKENS
+        .lock()
+        .unwrap()
+        .entry(address.to_owned())
+        .or_insert_with(|| {
+            vault::read(address)
+                .ok()
+                .flatten()
+                .and_then(|b| String::from_utf8(b).ok())
+        })
+        .clone()
 }
 
 pub fn remember_token(address: &str, value: &str) -> io::Result<()> {
-    vault::write(&format!("token/{address}"), value.as_bytes())
+    TOKENS
+        .lock()
+        .unwrap()
+        .insert(address.to_owned(), Some(value.to_owned()));
+    vault::write(address, value.as_bytes())
+}
+
+const SYSTEM: &str = "system";
+fn trust(address: &str) -> io::Result<std::path::PathBuf> {
+    let dirs = bae_platform::AppDirs::resolve().map_err(io::Error::other)?;
+    let key = Sha256::digest(address.as_bytes());
+    Ok(dirs.state_file(&format!("hub-{key:x}.trust")))
 }
 
 fn pin(address: &str) -> io::Result<Option<String>> {
-    vault::read(&format!("certificate/{address}"))?
-        .map(String::from_utf8)
-        .transpose()
-        .map_err(io::Error::other)
+    match fs::read_to_string(trust(address)?) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        result => result.map(Some),
+    }
 }
 
 pub fn confirm(address: &str, fingerprint: &str) -> io::Result<()> {
-    if pin(address)?.is_some_and(|old| old != fingerprint) {
-        return Err(io::Error::other("The server certificate changed."));
+    if pin(address)?.as_deref() == Some(fingerprint) {
+        return Ok(());
     }
-    vault::write(&format!("certificate/{address}"), fingerprint.as_bytes())
+    fs::File::create_new(trust(address)?)?.write_all(fingerprint.as_bytes())
+}
+
+pub fn forget_trust(address: &str) -> io::Result<()> {
+    remember_token(address, "")?;
+    fs::remove_file(trust(address)?)
 }
 
 fn connect(host: &str, socket: TcpStream, root: Option<Certificate>) -> io::Result<Channel> {
@@ -162,12 +182,27 @@ pub fn probe(address: &str) -> io::Result<Option<String>> {
         .to_socket_addrs()?
         .find_map(|addr| redial(addr).ok())
         .ok_or(io::ErrorKind::NotConnected)?;
-    if let Some(old) = pin(address)? {
-        pinned(host, socket, Some(&old))?;
+    check_trust(address, host, socket, pin(address)?)
+}
+
+fn check_trust(
+    address: &str,
+    host: &str,
+    socket: TcpStream,
+    old: Option<String>,
+) -> io::Result<Option<String>> {
+    if let Some(old) = old {
+        if old == SYSTEM {
+            connect(host, socket, None)
+                .map_err(|_| io::Error::other("The server certificate changed."))?;
+        } else {
+            pinned(host, socket, Some(&old))?;
+        }
         return Ok(None);
     }
     let addr = socket.peer_addr()?;
     if connect(host, socket, None).is_ok() {
+        confirm(address, SYSTEM)?;
         return Ok(None);
     }
     pinned(host, redial(addr)?, None).map(|(_, fingerprint)| Some(fingerprint))
@@ -181,15 +216,41 @@ pub fn install() {
             format!("{host}:{port}")
         };
         Ok(Box::new(match pin(&address)? {
-            Some(expected) => pinned(host, socket, Some(&expected))?.0,
-            None => connect(host, socket, None)?,
+            Some(expected) if expected != SYSTEM => pinned(host, socket, Some(&expected))?.0,
+            _ => connect(host, socket, None)?,
         }))
     });
 }
 
 #[cfg(test)]
+mod vault {
+    use std::{
+        io,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+    pub static READS: AtomicUsize = AtomicUsize::new(0);
+    pub fn read(_: &str) -> io::Result<Option<Vec<u8>>> {
+        READS.fetch_add(1, Ordering::SeqCst);
+        Err(io::ErrorKind::PermissionDenied.into())
+    }
+    pub fn write(_: &str, _: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn refusing_a_keychain_prompt_is_remembered_until_manual_entry() {
+        let address = "refused.invalid:7341";
+        assert!(token(address).is_none());
+        assert!(token(address).is_none());
+        remember_token(address, "entered").unwrap();
+        assert_eq!(token(address).as_deref(), Some("entered"));
+        assert_eq!(vault::READS.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
     #[test]
     fn only_a_server_authority_can_key_a_password() {
         for invalid in [
@@ -209,6 +270,15 @@ mod tests {
     #[test]
     fn the_native_tls_peer_checks_names_and_pins_and_transfers_twenty_mib_each_way() {
         let (addr, pin, peer) = bae_hub::wire_tests::desktop_peer();
+        assert!(
+            check_trust(
+                "localhost",
+                "localhost",
+                redial(addr).unwrap(),
+                Some(SYSTEM.into())
+            )
+            .is_err()
+        );
         assert!(pinned("localhost", redial(addr).unwrap(), Some("wrong")).is_err());
         assert!(pinned("wrong.invalid", redial(addr).unwrap(), None).is_err());
         let (mut link, actual) = pinned("localhost", redial(addr).unwrap(), Some(&pin)).unwrap();
