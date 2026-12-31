@@ -2282,6 +2282,56 @@ pub(crate) fn related_tab(
     }
 }
 
+/// Cache the composition's 3D eligibility independently of the selection.
+#[derive(Debug, Default)]
+pub(crate) struct Comp3d(Option<(PrimPath, u64, bool)>);
+
+impl Comp3d {
+    pub(crate) fn active(&mut self, cx: &PanelContext<'_>) -> bool {
+        let path = session(cx.resources).lock().active_comp.clone();
+        path.is_some_and(|path| self.check(cx.stage, &path))
+    }
+
+    pub(crate) fn check(&mut self, stage: &bae_model::Stage, path: &bae_model::PrimPath) -> bool {
+        let revision = stage.revision();
+        if let Some((comp, rev, result)) = &mut self.0
+            && comp == path
+        {
+            // Without one, only the layers that changed can be one.
+            let layers = path.child("layers").ok();
+            let mut looked = None;
+            let mut may_differ = |change: &bae_model::Change| {
+                use bae_model::Change;
+                if matches!(change, Change::AttrChanged { attr, .. }
+                    if !matches!(attr.as_str(), "three_d" | "kind"))
+                {
+                    return false;
+                }
+                let at = change.path();
+                if *result || layers.as_ref().is_none_or(|l| at.is_prefix_of(l)) {
+                    return true;
+                }
+                let layer = layers.as_ref().and_then(|l| at.child_of_holding(l));
+                if layer.is_none() || looked == layer {
+                    return false;
+                }
+                let is = layer.as_ref().is_some_and(|l| is_3d(stage, l));
+                looked = layer;
+                is
+            };
+            if stage.holds_since(*rev, &mut may_differ) {
+                *rev = revision;
+                return *result;
+            }
+        }
+        let result = query::comp_layers(stage, path)
+            .iter()
+            .any(|layer| is_3d(stage, layer));
+        self.0 = Some((path.clone(), revision, result));
+        result
+    }
+}
+
 /// Whether a layer is 3D (`three_d` switch; cameras and lights always are).
 pub(crate) fn is_3d(stage: &Stage, layer: &PrimPath) -> bool {
     let Some(v) = stage.prim(layer) else {
