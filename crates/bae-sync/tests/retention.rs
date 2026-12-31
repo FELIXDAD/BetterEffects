@@ -363,3 +363,67 @@ fn first_limit_counts_unseen_recent_editors_until_their_own_receipt() {
         .unwrap();
     assert!(h.blockers(&here).is_empty());
 }
+
+#[test]
+fn copies_carry_checkpoints_after_the_source_is_gone() {
+    use bae_model::{BaezAsset, Project, WriteJob};
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("Source.bae");
+    let cmd = CommandRegistry::with_builtins();
+    let mut p = Project::new();
+    let mut h = History::new();
+    let a = AuthorId::system();
+    let mut cp = None;
+    for name in ["First", "Second", "Third"] {
+        cmd.execute(
+            &mut p.stage,
+            &a,
+            "prim.create",
+            json!({"path":format!("/{name}"),"prim_type":"Comp"}),
+        )
+        .unwrap();
+        if cp.is_none() {
+            cp = Some(
+                h.create_checkpoint(&bae_sync::Line::Main, &p.stage, &a, "V1", "")
+                    .unwrap(),
+            );
+        }
+    }
+    let cp = cp.unwrap();
+    h.set_retention(&a, HistoryRetention::Day).unwrap();
+    p.save_as(&src).unwrap();
+    h.save(&src).unwrap();
+    assert!(bae_sync::history::compact_file(&src, i64::MAX / 2).unwrap());
+    let mut p = Project::open(&src).unwrap();
+    let copy = d.path().join("Backup.bae");
+    let normal = d.path().join("Another.bae");
+    let package = d.path().join("WithFootage.baez");
+    p.contents()
+        .with_files_of(None)
+        .write(&copy, WriteJob::default())
+        .unwrap();
+    let image = d.path().join("image.bin");
+    std::fs::write(&image, b"test").unwrap();
+    p.write_baez(
+        &package,
+        &[BaezAsset {
+            name: "assets/image.bin".into(),
+            source: image,
+        }],
+    )
+    .unwrap();
+    p.save_as(&normal).unwrap();
+    std::fs::remove_file(src).unwrap();
+    let check = |s: &Stage, h: &History| {
+        let old = h.view(s, &cp.id).unwrap();
+        assert!(old.stage().has_prim(&"/First".parse().unwrap()));
+        assert!(!old.stage().has_prim(&"/Second".parse().unwrap()));
+    };
+    check(&p.stage, &h);
+    for f in [normal, copy, package] {
+        check(
+            &Project::open(&f).unwrap().stage,
+            &History::load(f).unwrap(),
+        );
+    }
+}
