@@ -1,8 +1,8 @@
 //! Desktop TLS and credentials. All operations run on a connection thread.
 #[cfg(not(test))]
 mod vault;
+use crate::hub_key::hash_hex;
 use native_tls::{Certificate, TlsConnector, TlsStream};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -84,8 +84,8 @@ pub fn remember_token(address: &str, value: &str) -> io::Result<()> {
 const SYSTEM: &str = "system";
 fn trust(address: &str) -> io::Result<std::path::PathBuf> {
     let dirs = bae_platform::AppDirs::resolve().map_err(io::Error::other)?;
-    let key = Sha256::digest(address.as_bytes());
-    Ok(dirs.state_file(&format!("hub-{key:x}.trust")))
+    let key = hash_hex(address.as_bytes());
+    Ok(dirs.state_file(&format!("hub-{key}.trust")))
 }
 
 fn pin(address: &str) -> io::Result<Option<String>> {
@@ -151,7 +151,7 @@ fn pinned(host: &str, socket: TcpStream, expected: Option<&str>) -> io::Result<(
         .map_err(|e| io::Error::other(e.to_string()))?;
     let der = peer(&probe)?;
     drop(probe);
-    let fingerprint = format!("{:X}", Sha256::digest(&der));
+    let fingerprint = hash_hex(&der).to_ascii_uppercase();
     if expected.is_some_and(|old| old != fingerprint) {
         return Err(io::Error::other("The server certificate changed."));
     }

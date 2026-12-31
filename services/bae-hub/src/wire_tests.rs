@@ -59,10 +59,13 @@ fn simultaneous_twenty_mib_transfers_make_progress() {
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(pair.signing_key.serialize_der());
     let mut roots = RootCertStore::empty();
     roots.add(cert.clone()).unwrap();
-    let tls = ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(vec![cert], key.into())
-        .unwrap();
+    let tls =
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key.into())
+            .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let server = std::thread::spawn(move || {
@@ -76,9 +79,12 @@ fn simultaneous_twenty_mib_transfers_make_progress() {
         wire.socket.set_nonblocking(true).unwrap();
         duplex(wire, 47, 56);
     });
-    let config = ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let config =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
     let session = ClientConnection::new(Arc::new(config), "localhost".try_into().unwrap()).unwrap();
     let mut peer = StreamOwned::new(session, tcp);
     peer.write_all(&[1]).unwrap();
@@ -115,7 +121,9 @@ pub fn desktop_peer() -> (std::net::SocketAddr, String, std::thread::JoinHandle<
     let fingerprint = format!("{:X}", Sha256::digest(cert.as_ref()));
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(pair.signing_key.serialize_der());
     let tls = Arc::new(
-        ServerConfig::builder()
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(vec![cert], key.into())
             .unwrap(),
