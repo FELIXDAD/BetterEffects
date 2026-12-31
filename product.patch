@@ -1,0 +1,939 @@
+diff --git a/apps/bae/src/ae_import/mod.rs b/apps/bae/src/ae_import/mod.rs
+index 066b948253e..0281c7af739 100644
+--- a/apps/bae/src/ae_import/mod.rs
++++ b/apps/bae/src/ae_import/mod.rs
+@@ -164,13 +164,25 @@ pub fn run(
+         at: now.map_or(0, |d| d.as_secs()),
+         ..Import::default()
+     };
+-    let preferences = window.chosen_preferences();
++    let mut preferences = window.chosen_preferences();
++    let count = preferences.len();
++    let source = window.new_source(&store.current());
++    if let Some(version) = source {
++        preferences.push((bae_prefs::keys::AE_VERSION, version.into()));
++    }
+     if !preferences.is_empty() {
+-        let said = counted("{n} changed", preferences.len());
+         match take_preferences(store, preferences, &mut import) {
+             Ok(()) => {
+-                done.moved(Kind::Preferences, said);
+-                left_out(&contents.values, &mut done);
++                if count > 0 {
++                    done.moved(Kind::Preferences, counted("{n} changed", count));
++                    left_out(&contents.values, &mut done);
++                }
++                if source.is_some() {
++                    done.moved(
++                        Kind::Scripts,
++                        tr("Preferred for scripts and presets").to_owned(),
++                    );
++                }
+             }
+             Err(error) => done.left(tr("Preferences").to_owned(), &error.to_string()),
+         }
+diff --git a/apps/bae/src/ae_import/window.rs b/apps/bae/src/ae_import/window.rs
+index 6c85d766716..ae5c7f72a28 100644
+--- a/apps/bae/src/ae_import/window.rs
++++ b/apps/bae/src/ae_import/window.rs
+@@ -80,7 +80,7 @@ pub struct Window {
+ }
+ 
+ impl Window {
+-    /// Opens on what `kind` has, for the newest of `all`. `last`: what the last import was
++    /// Opens on what `kind` has, for the last settings written in `all`. `last`: what the last import was
+     /// from.
+     pub fn new(
+         all: Vec<AfterEffects>,
+@@ -89,8 +89,8 @@ impl Window {
+         ctx: &egui::Context,
+     ) -> Self {
+         let mut window = Window {
++            at: ae_prefs::most_recent(&all),
+             all,
+-            at: 0,
+             found: None,
+             reading: None,
+             shown: kind,
+@@ -120,7 +120,10 @@ impl Window {
+         });
+         match started {
+             Ok(_) => self.reading = Some(told),
+-            Err(error) => tracing::warn!("After Effects' settings are not read: {error}"),
++            Err(error) => self.take(Contents {
++                unread: vec![(self.all[self.at].folder.clone(), error.to_string())],
++                ..Default::default()
++            }),
+         }
+     }
+ 
+@@ -174,7 +177,7 @@ impl Window {
+         if found.is_empty() {
+             return false;
+         }
+-        self.at = self.all.len();
++        self.at = self.all.len() + ae_prefs::most_recent(&found);
+         self.all.append(&mut found);
+         self.read();
+         true
+@@ -188,6 +191,16 @@ impl Window {
+         self.found.as_ref().map(|f| &f.contents)
+     }
+ 
++    /// A copied settings folder does not change which installed files are used.
++    pub fn new_source(&self, mine: &Preferences) -> Option<&str> {
++        let ae = self.after_effects()?;
++        let current = mine.str(keys::AE_VERSION);
++        (ae.here
++            && current != ae.version
++            && (!current.is_empty() || self.all.iter().filter(|a| a.here).count() > 1))
++            .then_some(ae.version.as_str())
++    }
++
+     pub fn chosen_preferences(&self) -> Vec<(&'static str, serde_json::Value)> {
+         let mut chosen = Vec::new();
+         for pick in self.preferences() {
+@@ -276,7 +289,8 @@ impl Window {
+             Kind::Templates,
+             Kind::Recent,
+         ];
+-        let can_import = can_import.iter().any(|kind| self.is_chosen(*kind));
++        let can_import = can_import.iter().any(|kind| self.is_chosen(*kind))
++            || self.found.is_some() && self.new_source(mine).is_some();
+         let (ok, cancel, ready) = match self.done {
+             Some(_) => (tr("Done"), self.last.as_ref().map(|_| tr("Put Back")), true),
+             None => (tr("Import"), Some(tr("Cancel")), can_import),
+@@ -336,7 +350,7 @@ impl Window {
+             pos2(list.right() + 14.0, list.top()),
+             pos2(right, bottom),
+         );
+-        let scroll = egui::ScrollArea::vertical().id_salt(("ae import", self.shown as u8));
++        let scroll = egui::ScrollArea::vertical().id_salt(("ae import", self.at, self.shown as u8));
+         scroll.auto_shrink([false, false]).show(&mut page, |ui| {
+             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+             self.page(ui, workbench, mine);
+@@ -386,7 +400,22 @@ impl Window {
+             self.at = at;
+             self.read();
+         }
+-        if self.found.as_ref().is_some_and(|f| f.contents.open) {
++        if let Some(ae) = self
++            .after_effects()
++            .filter(|a| a.here && !a.has_preferences())
++        {
++            ui.label(tr("No preferences file was found for this version."))
++                .on_hover_text(ae.folder.display().to_string());
++        } else if self
++            .after_effects()
++            .is_some_and(AfterEffects::has_preferences)
++            && self
++                .found
++                .as_ref()
++                .is_some_and(|f| f.contents.values.is_empty() && f.contents.unread.is_empty())
++        {
++            ui.label(tr("No recognizable settings in this preferences file."));
++        } else if self.found.as_ref().is_some_and(|f| f.contents.open) {
+             let open = tr(
+                 "After Effects is open. What was changed in it just now is written when it quits; this is what it wrote last.",
+             );
+diff --git a/apps/bae/src/folders.rs b/apps/bae/src/folders.rs
+index 577dbdb6cae..64a8daa708e 100644
+--- a/apps/bae/src/folders.rs
++++ b/apps/bae/src/folders.rs
+@@ -131,8 +131,10 @@ pub fn begin(
+     menus: Option<ScriptMenus>,
+     dirs: AppDirs,
+     added: Vec<PathBuf>,
++    version: &str,
+ ) -> Option<std::thread::JoinHandle<()>> {
+-    if added.is_empty() {
++    let changed = bae_aex::prefer_ae(version);
++    if !changed && added.is_empty() {
+         return None;
+     }
+     bae_aex::set_added_folders(added.clone());
+diff --git a/apps/bae/src/i18n.rs b/apps/bae/src/i18n.rs
+index bfe520a989c..4a6e782e893 100644
+--- a/apps/bae/src/i18n.rs
++++ b/apps/bae/src/i18n.rs
+@@ -12,6 +12,23 @@ pub const LANG_ENV: &str = "BAE_LANG";
+ 
+ const ZH: &[(&str, &str)] = &[
+     ("Import from After Effects", "从 After Effects 导入"),
++    (
++        "Import from After Effects (found {versions})...",
++        "从 After Effects 导入（找到 {versions}）…",
++    ),
++    (
++        "No preferences file was found for this version.",
++        "没找到这个版本的首选项文件。",
++    ),
++    (
++        "Preferred for scripts and presets",
++        "脚本和预设优先用这个版本",
++    ),
++    (
++        "No recognizable settings in this preferences file.",
++        "首选项文件里没有能识别的设置。",
++    ),
++    ("After Effects Version", "After Effects 版本"),
+     ("Settings of:", "从:"),
+     (
+         "The folder of an After Effects' settings, copied from another computer",
+diff --git a/apps/bae/src/shell/mod.rs b/apps/bae/src/shell/mod.rs
+index 37ba7f4342e..b0fc2ac1971 100644
+--- a/apps/bae/src/shell/mod.rs
++++ b/apps/bae/src/shell/mod.rs
+@@ -790,9 +790,14 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
+         }
+     });
+     if let Some(folders) = folders.clone() {
++        let refresh_presets = bae_ui_motion::presets_changed(app.resources());
+         prefs.subscribe(move |p| {
+             let now = crate::folders::added(p);
+-            if now != bae_aex::added_folders() {
++            let changed = bae_aex::prefer_ae(p.str(bae_prefs::keys::AE_VERSION));
++            if changed {
++                refresh_presets();
++            }
++            if changed || now != bae_aex::added_folders() {
+                 folders.search(now);
+             }
+         });
+diff --git a/apps/bae/src/startup.rs b/apps/bae/src/startup.rs
+index f0c03967163..e18ae34d54d 100644
+--- a/apps/bae/src/startup.rs
++++ b/apps/bae/src/startup.rs
+@@ -125,7 +125,12 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
+     let added = crate::folders::added(&prefs.current());
+     let menus = app.resource::<bae_ui_motion::scripts::ScriptMenus>();
+     let menus = menus.filter(|_| !is_subcommand).cloned();
+-    crate::folders::begin(menus, dirs.clone(), added);
++    crate::folders::begin(
++        menus,
++        dirs.clone(),
++        added,
++        prefs.current().str(bae_prefs::keys::AE_VERSION),
++    );
+     if !global.safe_mode && cli::loads_plugins(&invocation, &registry) {
+         bae_plugin::load_installed(&app);
+         let reading = match cli::asks_for_plugins(&invocation, &registry) {
+diff --git a/apps/bae/src/ui/home.rs b/apps/bae/src/ui/home.rs
+index b4f21f7465a..106679d4e98 100644
+--- a/apps/bae/src/ui/home.rs
++++ b/apps/bae/src/ui/home.rs
+@@ -78,6 +78,41 @@ pub(super) fn rows(list: Vec<RecentProject>) -> Vec<Row> {
+         .collect()
+ }
+ 
++pub(super) enum Offer {
++    One(String),
++    Several(String),
++}
++
++pub(super) fn versions(names: Vec<String>) -> Option<Offer> {
++    match names.as_slice() {
++        [] => None,
++        [one] => Some(Offer::One(one.clone())),
++        _ => {
++            let mut releases: Vec<_> = names
++                .iter()
++                .map(|name| {
++                    let name = name.trim_start_matches("After Effects ");
++                    name.split(" (").next().unwrap_or(name)
++                })
++                .collect();
++            releases.sort_unstable();
++            releases.dedup();
++            let list = if releases.len() == 1 {
++                names
++                    .iter()
++                    .map(|n| n.trim_start_matches("After Effects "))
++                    .collect::<Vec<_>>()
++                    .join(tr(", "))
++            } else {
++                releases.join(tr(", "))
++            };
++            Some(Offer::Several(
++                tr("Import from After Effects (found {versions})...").replace("{versions}", &list),
++            ))
++        }
++    }
++}
++
+ /// Draws Home over `area` (the window below its title bar); `now` is the
+ /// time in seconds since 1970 (for "2 hours ago"); `ae`: the After Effects whose
+ /// settings are offered for import.
+@@ -86,7 +121,7 @@ pub(super) fn show(
+     area: Rect,
+     recent: &[Row],
+     now: u64,
+-    ae: Option<&str>,
++    ae: Option<&Offer>,
+ ) -> Option<Choice> {
+     let mut choice = None;
+     egui::Area::new(egui::Id::new("bae-home"))
+@@ -105,7 +140,13 @@ pub(super) fn show(
+     choice
+ }
+ 
+-fn contents(ui: &egui::Ui, r: Rect, recent: &[Row], now: u64, ae: Option<&str>) -> Option<Choice> {
++fn contents(
++    ui: &egui::Ui,
++    r: Rect,
++    recent: &[Row],
++    now: u64,
++    ae: Option<&Offer>,
++) -> Option<Choice> {
+     let mut choice = None;
+     let p = ui.painter().clone();
+     p.rect_filled(r, 0.0, BG);
+@@ -213,7 +254,7 @@ fn contents(ui: &egui::Ui, r: Rect, recent: &[Row], now: u64, ae: Option<&str>)
+ }
+ 
+ /// The line that offers to import the settings of `ae`, until it is closed.
+-fn offer(ui: &egui::Ui, r: Rect, ae: &str) -> Option<Choice> {
++fn offer(ui: &egui::Ui, r: Rect, ae: &Offer) -> Option<Choice> {
+     let p = ui.painter();
+     let border = Stroke::new(1.0, DIVIDER);
+     p.rect(r, 4.0, CARD, border, egui::StrokeKind::Inside);
+@@ -223,7 +264,10 @@ fn offer(ui: &egui::Ui, r: Rect, ae: &str) -> Option<Choice> {
+     closed.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+     let ink = if closed.hovered() { TEXT } else { TEXT_DIM };
+     bae_ui::widgets::paint_cross(p, close.shrink(5.0), ink);
+-    let label = tr("Import from After Effects...");
++    let label = match ae {
++        Offer::One(_) => tr("Import from After Effects..."),
++        Offer::Several(label) => label,
++    };
+     let width = text_width(ui, label, 13.0) + 8.0;
+     let link = Rect::from_min_max(
+         pos2(close.left() - 10.0 - width, r.top()),
+@@ -236,20 +280,22 @@ fn offer(ui: &egui::Ui, r: Rect, ae: &str) -> Option<Choice> {
+         false => bae_ui::theme::color::ACCENT,
+     };
+     bold(p, link.center(), Align2::CENTER_CENTER, label, 13.0, ink);
+-    let text = tr(
+-        "{name} is on this computer. Its preferences, keyboard shortcuts and workspaces can be taken over.",
+-    );
+-    let text = text.replace("{name}", ae);
+-    let font = FontId::proportional(13.0);
+-    let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), font, ART);
+-    let room = link.left() - r.left() - 24.0;
+-    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+-    let galley = p.layout_job(job);
+-    let at = pos2(r.left() + 14.0, r.center().y - galley.size().y / 2.0);
+-    let place = Rect::from_min_size(at, galley.size());
+-    p.galley(at, galley, ART);
+-    let said = ui.interact(place, ui.id().with("ae-offer-text"), Sense::hover());
+-    said.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text));
++    if let Offer::One(ae) = ae {
++        let text = tr(
++            "{name} is on this computer. Its preferences, keyboard shortcuts and workspaces can be taken over.",
++        );
++        let text = text.replace("{name}", ae);
++        let font = FontId::proportional(13.0);
++        let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), font, ART);
++        let room = link.left() - r.left() - 24.0;
++        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
++        let galley = p.layout_job(job);
++        let at = pos2(r.left() + 14.0, r.center().y - galley.size().y / 2.0);
++        let place = Rect::from_min_size(at, galley.size());
++        p.galley(at, galley, ART);
++        let said = ui.interact(place, ui.id().with("ae-offer-text"), Sense::hover());
++        said.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text));
++    }
+     if asked
+         .on_hover_cursor(egui::CursorIcon::PointingHand)
+         .clicked()
+@@ -527,6 +573,17 @@ fn size(bytes: u64) -> String {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn choose_ae_version_lists_each_year_on_home() {
++        let one = "After Effects 2026 (26.2)".to_owned();
++        assert!(matches!(versions(vec![one.clone()]), Some(Offer::One(_))));
++        let Some(Offer::Several(text)) = versions(vec![one, "After Effects 2025 (25.6)".into()])
++        else {
++            panic!("expected both releases")
++        };
++        assert!(text.contains("2025, 2026"));
++    }
++
+     #[test]
+     fn dates_and_ages() {
+         // (At noon in London: the same day nearly everywhere.)
+diff --git a/apps/bae/src/ui/workspace.rs b/apps/bae/src/ui/workspace.rs
+index 1be80b88789..d78e1ba7f29 100644
+--- a/apps/bae/src/ui/workspace.rs
++++ b/apps/bae/src/ui/workspace.rs
+@@ -490,7 +490,7 @@ pub struct Workspace {
+     /// Home's Recent list, read when Home opens.
+     home_rows: Option<Vec<super::home::Row>>,
+     /// The After Effects whose settings Home offers to import, once looked for.
+-    ae_to_offer: Option<Option<String>>,
++    ae_to_offer: Option<Option<super::home::Offer>>,
+     /// A project is open or being opened / imported: Home no longer shows.
+     project_requested: bool,
+     /// AE's Clear Disk Cache / Clear 3D Cache question before a purge.
+@@ -985,7 +985,7 @@ impl Workspace {
+     /// Home offers to import from `ae` (tests: as if it were on this computer).
+     #[cfg(test)]
+     pub fn offer_ae(&mut self, ae: &str) {
+-        self.ae_to_offer = Some(Some(ae.to_owned()));
++        self.ae_to_offer = Some(Some(super::home::Offer::One(ae.to_owned())));
+     }
+ 
+     /// Home does not offer the import from After Effects again.
+@@ -1453,10 +1453,11 @@ impl Workspace {
+                     true => Vec::new(),
+                     false => bae_host::ae_prefs::on_this_computer(),
+                 };
+-                self.ae_to_offer = Some(all.into_iter().next().map(|ae| ae.name));
++                self.ae_to_offer =
++                    Some(home::versions(all.into_iter().map(|ae| ae.name).collect()));
+             }
+             let ae = self.ae_to_offer.iter().flatten().next().filter(|_| offer);
+-            if let Some(choice) = home::show(ui.ctx(), area, rows, now, ae.map(String::as_str)) {
++            if let Some(choice) = home::show(ui.ctx(), area, rows, now, ae) {
+                 let mut stays = false;
+                 match choice {
+                     Choice::ImportFromAe => self.ae_import_asked = true,
+diff --git a/crates/bae-aex-host/src/scan.rs b/crates/bae-aex-host/src/scan.rs
+index 80bdd5dd249..07161e71825 100644
+--- a/crates/bae-aex-host/src/scan.rs
++++ b/crates/bae-aex-host/src/scan.rs
+@@ -51,6 +51,57 @@ struct AfterEffects {
+     app: PathBuf,
+ }
+ 
++/// The local release chosen in Import from After Effects. Only the order
++/// of AE's folders changes, not which plug-ins qualify or their version rank.
++static PREFERRED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
++
++pub fn prefer_ae(version: &str) -> bool {
++    let mut current = PREFERRED.lock().unwrap();
++    if current.as_str() == version {
++        return false;
++    }
++    version.clone_into(&mut current);
++    true
++}
++
++/// Installations that may not have a settings file yet.
++pub fn installed_ae_years() -> Vec<u32> {
++    installed_ae()
++        .into_iter()
++        .filter(AfterEffects::is_there)
++        .map(|a| a.year)
++        .collect()
++}
++
++fn preferred_year(version: &str) -> Option<u32> {
++    let major = version.split('.').next()?.parse::<u16>().ok()? as u32;
++    Some(year_of(major))
++}
++
++/// A removed installation can still have scripts and plug-ins on disk. Keep
++/// them as fallbacks, behind the remaining installation. Never hold the
++/// preferences lock during a disk lookup.
++fn available_year(apps: &[AfterEffects], version: &str) -> Option<u32> {
++    let selected = preferred_year(version)?;
++    let mut live = apps.iter().rev().filter(|a| a.is_there());
++    if let Some(newest) = live.next()
++        && newest.year != selected
++        && !live.any(|a| a.year == selected)
++    {
++        return Some(newest.year);
++    }
++    Some(selected)
++}
++
++/// Preserve the existing newest-first fallback order.
++fn preferred_first(apps: &mut [AfterEffects], version: &str) {
++    let year = available_year(apps, version);
++    apps.reverse();
++    if let Some(year) = year {
++        apps.cold_sort_by_key(|app| app.year != year);
++    }
++}
++
+ /// Where AE keeps plug-ins on this machine: the Plug-ins folder of every After Effects,
+ /// the newest first (some plug-ins are installed for one version only, and an uninstalled
+ /// one leaves them behind), then those for all of Adobe's programs.
+@@ -64,7 +115,9 @@ pub fn ae_folders() -> Vec<PathBuf> {
+         found.cold_sort();
+         found.dedup();
+     }
+-    let own = found.into_iter().rev().map(|ae| ae.plug_ins());
++    let version = PREFERRED.lock().unwrap().clone();
++    preferred_first(&mut found, &version);
++    let own = found.into_iter().map(|ae| ae.plug_ins());
+     own.filter(|f| f.is_dir()).chain(common_folders()).collect()
+ }
+ 
+@@ -96,8 +149,7 @@ pub fn count(folder: &Path) -> usize {
+ /// Where After Effects finds scripts, the newest first: with the program, then the user's own
+ /// (tried with AE 26.2.1 on macOS: next to its preferences, by version).
+ pub fn ae_script_folders() -> Vec<PathBuf> {
+-    let with_program = installed_ae().into_iter().rev();
+-    let with_program = with_program.map(|ae| ae.program().join("Scripts"));
++    let apps = installed_ae();
+     let settings = if cfg!(windows) {
+         std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join(r"Adobe\After Effects"))
+     } else {
+@@ -105,7 +157,37 @@ pub fn ae_script_folders() -> Vec<PathBuf> {
+         home.map(|h| h.join("Library/Preferences/Adobe/After Effects"))
+     };
+     let own = settings.map(|d| scripts_by_version(&d)).unwrap_or_default();
+-    with_program.chain(own).filter(|f| f.is_dir()).collect()
++    let version = PREFERRED.lock().unwrap().clone();
++    script_paths(apps, own, &version)
++        .into_iter()
++        .filter(|f| f.is_dir())
++        .collect()
++}
++
++fn script_paths(mut apps: Vec<AfterEffects>, own: Vec<PathBuf>, version: &str) -> Vec<PathBuf> {
++    let year = available_year(&apps, version);
++    let fallback = year != preferred_year(version);
++    apps.reverse();
++    let bundled = apps
++        .into_iter()
++        .map(|ae| (Some(ae.year) != year, ae.program().join("Scripts")));
++    let user = own.into_iter().map(|path| {
++        let selected = path
++            .parent()
++            .and_then(Path::file_name)
++            .and_then(|v| v.to_str())
++            .is_some_and(|v| {
++                if fallback {
++                    preferred_year(v) == year
++                } else {
++                    v == version
++                }
++            });
++        (!selected, path)
++    });
++    let mut paths: Vec<_> = bundled.chain(user).collect();
++    paths.cold_sort_by_key(|(fallback, _)| *fallback);
++    paths.into_iter().map(|(_, path)| path).collect()
+ }
+ 
+ /// `<settings>/26.2/Scripts` and those of other versions, the newest first.
+@@ -413,7 +495,19 @@ pub fn ae_preset_folders() -> Vec<PresetFolder> {
+     let mut own: Vec<_> = own.flat_map(|d| user_presets_in(&d)).collect();
+     own.cold_sort();
+     let own = own.into_iter().rev().map(|(_, folder)| folder);
+-    own.chain(presets_of(installed_ae())).collect()
++    let apps = installed_ae();
++    let version = PREFERRED.lock().unwrap().clone();
++    let year = available_year(&apps, &version);
++    let mut folders: Vec<_> = own.chain(presets_of(apps)).collect();
++    prefer_presets(&mut folders, year);
++    folders
++}
++
++fn prefer_presets(folders: &mut [PresetFolder], year: Option<u32>) {
++    if let Some(year) = year {
++        let release = year.to_string();
++        folders.cold_sort_by_key(|f| (!f.own, !f.app.ends_with(&release)));
++    }
+ }
+ 
+ /// The `Presets` folders of `installed`, the newest first (an uninstalled one
+@@ -614,6 +708,11 @@ fn leads_back(path: &Path) -> bool {
+ /// The plug-in files in `folders`, each once, in the folders' order. Of an After Effects
+ /// that is not the newest, only what the newest does not come with too.
+ fn files_in(folders: &[PathBuf], installed: &[AfterEffects]) -> Walked {
++    let compare = !PREFERRED.lock().unwrap().is_empty();
++    collect_files(folders, installed, compare)
++}
++
++fn collect_files(folders: &[PathBuf], installed: &[AfterEffects], compare: bool) -> Walked {
+     let newest = installed.last();
+     let mut seen = std::collections::HashSet::new();
+     let real = |path: &PathBuf| path.canonicalize().unwrap_or_else(|_| path.clone());
+@@ -630,7 +729,8 @@ fn files_in(folders: &[PathBuf], installed: &[AfterEffects]) -> Walked {
+         if let Some(newest) = newest.filter(|_| older).map(AfterEffects::plug_ins) {
+             let again = |file: &PathBuf| {
+                 let of = file.strip_prefix(folder);
+-                of.is_ok_and(|of| newest.join(of).exists())
++                // After a choice, compare third-party versions even at identical relative paths.
++                of.is_ok_and(|of| newest.join(of).exists()) && (!compare || is_adobes(file))
+             };
+             found.retain(|file| !again(file));
+         }
+@@ -1107,8 +1207,70 @@ mod folder_tests {
+         let mine = root.path().join("mine");
+         let own = put(mine.join("Own"));
+         let folders = [mine.clone(), new.plug_ins(), old.plug_ins(), mine];
+-        let found = files_in(&folders, &[old, new]).files;
+-        assert_eq!(found, [own, levels, alone]);
++        let found = files_in(&folders, &[old.clone(), new.clone()]).files;
++        assert_eq!(found, [own, levels, alone.clone()]);
++        let a = alone;
++        let b = put(new.plug_ins().join("Vendor/Glow"));
++        let folders = [old.plug_ins(), new.plug_ins()];
++        let both = collect_files(&folders, &[old, new], true).files;
++        let copies: Vec<_> = both.into_iter().filter(|p| p == &a || p == &b).collect();
++        assert_eq!(copies, [a, b]);
++    }
++
++    #[test]
++    fn choose_ae_version_prioritizes_its_own_folders_without_losing_fallbacks() {
++        let mut apps = [2025, 2026].map(|year| AfterEffects {
++            year,
++            app: PathBuf::from(format!("Adobe After Effects {year}")),
++        });
++        let own = ["26.2/Scripts", "25.6/Scripts"].map(PathBuf::from);
++        let scripts = script_paths(apps.to_vec(), own.to_vec(), "25.6");
++        assert_eq!(
++            scripts,
++            [
++                apps[0].program().join("Scripts"),
++                own[1].clone(),
++                apps[1].program().join("Scripts"),
++                own[0].clone()
++            ]
++        );
++        preferred_first(&mut apps, "25.6");
++        assert_eq!(apps[0].year, 2025);
++        let mut presets = [2026, 2025].map(|year| PresetFolder {
++            app: format!("After Effects {year}"),
++            path: PathBuf::new(),
++            own: true,
++        });
++        prefer_presets(&mut presets, Some(2025));
++        assert_eq!(presets[0].app, "After Effects 2025");
++    }
++
++    #[test]
++    fn choose_ae_version_falls_back_when_its_program_was_removed() {
++        let root = tempfile::tempdir().unwrap();
++        let mut apps = [2025, 2026].map(|year| AfterEffects {
++            year,
++            app: root.path().join(format!("Adobe After Effects {year}")),
++        });
++        let programs = apps.each_ref().map(|app| {
++            let path = if cfg!(windows) {
++                app.program().join(PROGRAM)
++            } else {
++                app.app.join("Test.app")
++            };
++            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
++            std::fs::write(&path, "").unwrap();
++            path
++        });
++        assert_eq!(available_year(&apps, "25.6"), Some(2025));
++        std::fs::remove_file(&programs[0]).unwrap();
++        assert_eq!(available_year(&apps, "25.6"), Some(2026));
++        let own = ["25.6/Scripts", "26.2/Scripts"].map(PathBuf::from);
++        let scripts = script_paths(apps.to_vec(), own.to_vec(), "25.6");
++        assert_eq!(scripts[0], apps[1].program().join("Scripts"));
++        assert_eq!(scripts[1], own[1]);
++        preferred_first(&mut apps, "25.6");
++        assert_eq!(apps[0].year, 2026);
+     }
+ 
+     #[test]
+diff --git a/crates/bae-aex/src/lib.rs b/crates/bae-aex/src/lib.rs
+index 5f13bf24fbc..ab149580c05 100644
+--- a/crates/bae-aex/src/lib.rs
++++ b/crates/bae-aex/src/lib.rs
+@@ -143,7 +143,7 @@ fn searched(dirs: &bae_platform::AppDirs) -> Vec<PathBuf> {
+     folders.into_iter().map(|(_, folder)| folder).collect()
+ }
+ 
+-pub use bae_aex_host::scan::PresetFolder;
++pub use bae_aex_host::scan::{PresetFolder, installed_ae_years, prefer_ae};
+ 
+ /// The folders with animation presets of After Effects (`.ffx`): those of every
+ /// After Effects of this machine, the newest first, then the folders `added` in
+diff --git a/crates/bae-host/src/ae_prefs.rs b/crates/bae-host/src/ae_prefs.rs
+index 58bcd0d6920..005a98216b7 100644
+--- a/crates/bae-host/src/ae_prefs.rs
++++ b/crates/bae-host/src/ae_prefs.rs
+@@ -38,11 +38,53 @@ pub struct AfterEffects {
+     pub here: bool,
+     /// Its preferences files.
+     files: Vec<PathBuf>,
++    modified: Option<std::time::SystemTime>,
+ }
+ 
+-/// The After Effects that have run on this computer, the newest first.
++/// Settings left on disk, and installed versions that have not written settings yet.
+ pub fn on_this_computer() -> Vec<AfterEffects> {
+-    root().map(|adobe| all_in(&adobe)).unwrap_or_default()
++    let Some(adobe) = root() else {
++        return Vec::new();
++    };
++    let mut all = all_in(&adobe);
++    include_installed(&mut all, &adobe, &bae_aex::installed_ae_years());
++    all
++}
++
++/// Prefer the last settings written. Ties keep the highest version first.
++pub fn most_recent(all: &[AfterEffects]) -> usize {
++    all.iter()
++        .enumerate()
++        .rev()
++        .max_by_key(|(_, ae)| ae.modified)
++        .map_or(0, |(i, _)| i)
++}
++
++fn include_installed(all: &mut Vec<AfterEffects>, adobe: &Path, years: &[u32]) {
++    for &year in years {
++        // The installer can identify a release year without knowing the minor version.
++        let major = match year {
++            2022.. => year - 2000,
++            2004..=2021 => year - 2003,
++            _ => continue,
++        };
++        let version = major.to_string();
++        if all.iter().any(|a| {
++            a.version.split('.').next() == Some(version.as_str()) && !a.name.contains("(Beta)")
++        }) {
++            continue;
++        }
++        let folder = adobe.join("After Effects").join(&version);
++        all.push(AfterEffects {
++            name: format!("After Effects {year}"),
++            version,
++            folder,
++            here: true,
++            files: Vec::new(),
++            modified: None,
++        });
++    }
++    newest_first(all);
+ }
+ 
+ fn all_in(adobe: &Path) -> Vec<AfterEffects> {
+@@ -55,7 +97,10 @@ fn all_in(adobe: &Path) -> Vec<AfterEffects> {
+         for version in folders(&program) {
+             // (Its folders are named for their versions, copies somebody made are not.)
+             if numbers(name(&version)).is_some() {
+-                all.extend(settings(&version, more.contains("Beta"), true));
++                let beta = more.contains("Beta");
++                let ae = settings(&version, beta, true)
++                    .or_else(|| source(&version, name(&version), beta, true, Vec::new()));
++                all.extend(ae);
+             }
+         }
+     }
+@@ -64,7 +109,12 @@ fn all_in(adobe: &Path) -> Vec<AfterEffects> {
+ }
+ 
+ fn newest_first(all: &mut [AfterEffects]) {
+-    all.cold_sort_by(|a, b| numbers(&b.version).cmp(&numbers(&a.version)));
++    all.cold_sort_by(|a, b| {
++        a.files
++            .is_empty()
++            .cmp(&b.files.is_empty())
++            .then_with(|| numbers(&b.version).cmp(&numbers(&a.version)))
++    });
+ }
+ 
+ /// The settings in `chosen`, a folder copied from another computer: that of a version, one
+@@ -96,6 +146,7 @@ pub fn in_folder(chosen: &Path) -> Vec<AfterEffects> {
+                 folder: chosen.to_owned(),
+                 here: false,
+                 files: Vec::new(),
++                modified: None,
+             }];
+         }
+     }
+@@ -164,29 +215,48 @@ fn settings(folder: &Path, beta: bool, here: bool) -> Option<AfterEffects> {
+     }
+     let main = main?;
+     let version = main.strip_prefix(BEGINS)?.split(' ').next()?;
+-    let major = *numbers(version)?.first()?;
+-    let called = match (beta, major) {
+-        (true, _) => "(Beta)".to_owned(),
+-        (_, 22..) => (2000 + major).to_string(),
+-        (_, 17..=21) => (2003 + major).to_string(),
+-        _ => "CC".to_owned(),
+-    };
+     let mut files = Vec::new();
+     for (name, path) in &all {
+         if *name == main || is_part(name, &main) {
+             files.push(path.clone());
+         }
+     }
++    source(folder, version, beta, here, files)
++}
++
++fn source(
++    folder: &Path,
++    version: &str,
++    beta: bool,
++    here: bool,
++    files: Vec<PathBuf>,
++) -> Option<AfterEffects> {
++    let major = u32::from(u16::try_from(*numbers(version)?.first()?).ok()?);
++    let called = match (beta, major) {
++        (true, _) => "(Beta)".to_owned(),
++        (_, 22..) => (2000 + major).to_string(),
++        (_, 17..=21) => (2003 + major).to_string(),
++        _ => "CC".to_owned(),
++    };
++    let modified = files
++        .iter()
++        .filter_map(|file| file.metadata().ok()?.modified().ok())
++        .max();
+     Some(AfterEffects {
+         name: format!("After Effects {called} ({version})"),
+         version: version.to_owned(),
+         folder: folder.to_owned(),
+         here,
++        modified,
+         files,
+     })
+ }
+ 
+ impl AfterEffects {
++    pub fn has_preferences(&self) -> bool {
++        !self.files.is_empty()
++    }
++
+     /// What its preferences say, and the files that could not be read.
+     pub fn read(&self) -> (Values, Vec<(PathBuf, io::Error)>) {
+         let mut values = Values::default();
+@@ -254,7 +324,8 @@ impl AfterEffects {
+ 
+ /// Called when BAE starts without a preferences file of its own.
+ pub fn import_scripting(store: &bae_prefs::PrefsStore) {
+-    let Some(ae) = on_this_computer().into_iter().next() else {
++    let all = on_this_computer();
++    let Some(ae) = all.get(most_recent(&all)) else {
+         return;
+     };
+     let (values, unread) = ae.read();
+@@ -376,6 +447,29 @@ mod tests {
+         assert_eq!(names(&in_folder(&some)), [is("copied", false)]);
+     }
+ 
++    #[test]
++    fn choose_ae_version_includes_installs_and_leftover_folders() {
++        let temp = tempfile::tempdir().unwrap();
++        let root = temp.path();
++        put(root, "26.2", "设置.txt", GENERAL, 4);
++        put(root, "25.6", "Prefs.txt", AE_26_2, 1);
++        std::fs::create_dir_all(root.join("After Effects/24.1")).unwrap();
++        let mut all = all_in(root);
++        include_installed(&mut all, root, &[2026, 2023]);
++        assert_eq!(all.len(), 4);
++        assert!(
++            all.iter()
++                .any(|a| a.name == "After Effects 2023" && !a.has_preferences())
++        );
++        assert!(
++            all.iter()
++                .any(|a| a.version == "24.1" && !a.has_preferences())
++        );
++        let picked = &all[most_recent(&all)];
++        assert_eq!(picked.name, "After Effects 2025 (25.6)");
++        assert!(picked.read().0.preference(SCRIPTING[0]).is_some());
++    }
++
+     #[test]
+     fn the_shortcuts_in_use_are_read() {
+         let root = tempfile::tempdir().unwrap();
+diff --git a/crates/bae-prefs/src/lib.rs b/crates/bae-prefs/src/lib.rs
+index 7fb03c7de8c..3ef0a05a4e5 100644
+--- a/crates/bae-prefs/src/lib.rs
++++ b/crates/bae-prefs/src/lib.rs
+@@ -487,6 +487,8 @@ pub mod keys {
+     pub const DISK_LIMIT_GB: &str = "disk.max_disk_cache_size_gb";
+     pub const RAM_RESERVED_GB: &str = "memory_cpu.ram_reserved_for_other_apps_gb";
+     pub const LEVELS_OF_UNDO: &str = "general.levels_of_undo";
++    /// Local release preferred for scripts, presets and otherwise equal effects.
++    pub const AE_VERSION: &str = "folders.ae_version";
+     /// BAE: more folders with plug-ins and scripts, one on each line.
+     pub const ADDED_FOLDERS: &str = "folders.added";
+     /// Home offers to import After Effects' settings (no control).
+diff --git a/crates/bae-prefs/src/schema.rs b/crates/bae-prefs/src/schema.rs
+index 3290f223ffc..0ec06cc9e1f 100644
+--- a/crates/bae-prefs/src/schema.rs
++++ b/crates/bae-prefs/src/schema.rs
+@@ -386,6 +386,7 @@ pub static HIDDEN: &[Pref] = &[
+         "The Performance Level Was Asked For",
+         false,
+     ),
++    text(crate::keys::AE_VERSION, "After Effects Version", ""),
+     // BAE: the folders added on the page Plug-in & Script Folders, one on each line.
+     text(crate::keys::ADDED_FOLDERS, "Added Folders", ""),
+ ];
+diff --git a/crates/bae-script/src/interactive.rs b/crates/bae-script/src/interactive.rs
+index e26270e6e9c..72e54803a7a 100644
+--- a/crates/bae-script/src/interactive.rs
++++ b/crates/bae-script/src/interactive.rs
+@@ -169,6 +169,16 @@ impl ScriptWindows {
+         self.0.lock().unwrap().programs.insert(id, program);
+     }
+ 
++    /// A panel keeps its menu key if the preferred installation changes.
++    pub fn panel_uses(&self, id: &str, file: &std::path::Path) -> bool {
++        self.0
++            .lock()
++            .unwrap()
++            .programs
++            .get(id)
++            .is_some_and(|p| p.path == file)
++    }
++
+     /// Compile installed panel files on the application's warm-up thread.
+     pub fn prewarm_panels(&self) {
+         let programs: Vec<_> = self.0.lock().unwrap().programs.values().cloned().collect();
+diff --git a/crates/bae-script/src/panel_program.rs b/crates/bae-script/src/panel_program.rs
+index 67a04ad0ebc..7cf11e4aaf8 100644
+--- a/crates/bae-script/src/panel_program.rs
++++ b/crates/bae-script/src/panel_program.rs
+@@ -11,7 +11,7 @@ type Stamp = Option<(SystemTime, u64)>;
+ type Code = Arc<Result<Vec<u8>, String>>;
+ 
+ pub struct PanelProgram {
+-    path: PathBuf,
++    pub(crate) path: PathBuf,
+     code: Mutex<Option<(Stamp, Code)>>,
+     compiling: AtomicBool,
+ }
+diff --git a/crates/bae-ui-motion/src/scripts.rs b/crates/bae-ui-motion/src/scripts.rs
+index f93bfef1bf4..edd63edfb6e 100644
+--- a/crates/bae-ui-motion/src/scripts.rs
++++ b/crates/bae-ui-motion/src/scripts.rs
+@@ -880,6 +880,19 @@ mod tests {
+         assert_eq!(search(), (2, "b.jsx p.jsx".to_owned()));
+         assert!(Arc::ptr_eq(&before, &kept("p.jsx").unwrap()) && kept("q.jsx").is_none());
+         assert_eq!(count_scripts(dir.path()), 2);
++        // Same panel key in another installation: the next open must use its file.
++        let other = tempfile::tempdir().unwrap();
++        let panel = other.path().join("ScriptUI Panels/p.jsx");
++        std::fs::create_dir_all(panel.parent().unwrap()).unwrap();
++        std::fs::write(&panel, "2").unwrap();
++        let first = (Whose::AfterEffects, other.path().to_owned());
++        menus.search(|| vec![first, folders[0].clone()]);
++        assert!(
++            menus
++                .windows
++                .panel_uses(&crate::scriptui::key(&panel), &panel)
++        );
++        assert!(!Arc::ptr_eq(&before, &kept("p.jsx").unwrap()));
+     }
+ 
+     /// Choosing an installed script runs `script.run` with the session's comp,
+diff --git a/crates/bae-ui-motion/src/scriptui.rs b/crates/bae-ui-motion/src/scriptui.rs
+index 7924372a4df..58c4fe3e45b 100644
+--- a/crates/bae-ui-motion/src/scriptui.rs
++++ b/crates/bae-ui-motion/src/scriptui.rs
+@@ -67,7 +67,7 @@ pub(crate) fn keep_panels(menus: &crate::scripts::ScriptMenus, files: &[PanelFil
+         menus.menu.unregister(&format!("menu.window.{id}"));
+     }
+     for (file, key) in files.iter().zip(&keys) {
+-        if !menus.panels.contains(key) {
++        if !menus.panels.contains(key) || !menus.windows.panel_uses(key, &file.path) {
+             let (panels, menu) = (&menus.panels, &menus.menu);
+             register_panel(panels, menu, &menus.owner, &menus.windows, file);
+         }

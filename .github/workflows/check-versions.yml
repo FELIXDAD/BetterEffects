@@ -1,0 +1,105 @@
+name: Choose AE source, time plug-ins and measure toolbar popups
+on:
+  push:
+    branches: ['tmp/icons-choose-015a']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: Reproduce the old default
+        run: |
+          git apply -R product.patch width.patch
+          trap 'git restore -- apps crates' EXIT
+          if cargo test --locked --no-fail-fast -p bae-shell -p bae-ui-motion --lib -- choose_ae_version_by_last_edit_then_switch_before_import flyout_width_fits flyout_keeps_open > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -62 "$RUNNER_TEMP/red"
+          grep 'most recently edited version' "$RUNNER_TEMP/red"
+          grep 'release outside' "$RUNNER_TEMP/red"
+          grep 'oversized flyout' "$RUNNER_TEMP/red"
+      - name: Switch versions and verify what was imported
+        if: '!cancelled()'
+        run: |
+          cargo test --locked --no-fail-fast -p bae-shell -p bae-host -p bae-aex-host -p bae-ui-motion --lib -- window_import_from_ae:: ae_prefs::tests:: choose_ae_version scripts_are_found_again_while_the_app_runs flyout_width_fits flyout_keeps_open --nocapture
+      - name: Clippy and format
+        if: '!cancelled()'
+        run: |
+          cargo fmt -p bae-shell -p bae-host -p bae-aex-host -p bae-aex -p bae-script -p bae-prefs -p bae-ui-motion --check
+          cargo clippy --locked -p bae-shell -p bae-host -p bae-aex-host -p bae-aex -p bae-script -p bae-prefs -p bae-ui-motion --all-targets --no-deps -- -D warnings
+  window:
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 175
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Measure and run the fixed version
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          cargo xtask size --json after.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release -p bae-aex-runner
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check both toolbar languages
+        run: |
+          python tools/windows/check_width.py (Get-Content after.json | ConvertFrom-Json).binary
+      - name: Import from two installations
+        if: '!cancelled()'
+        run: |
+          rustc --edition 2024 plugins.rs -o fixtures.exe
+          ./fixtures.exe
+          python tools/windows/check_versions.py (Get-Content after.json | ConvertFrom-Json).binary
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: versions
+          path: |
+            versions/**/*.png
+            versions/*.png
+            after.json
+          retention-days: 7
+      - name: Size without menu resizing
+        if: '!cancelled()'
+        run: |
+          git apply -R width.patch
+          cargo xtask size --json without_width.json
+      - name: Size without preference changes
+        if: '!cancelled()'
+        run: |
+          git apply -R product.patch
+          cargo xtask size --json before.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: before
+          path: |
+            before.json
+            without_width.json
+          retention-days: 7
