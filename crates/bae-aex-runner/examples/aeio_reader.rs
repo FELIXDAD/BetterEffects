@@ -123,7 +123,35 @@ pub unsafe extern "C" fn AlphaMain(
     unsafe { register(basic, id, Probe::Unlabeled) }
 }
 
+/// # Safety
+/// The host supplies the live basic suite and the plug-in ID at startup.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn StillMain(
+    basic: *mut ae::SPBasicSuite,
+    _: i32,
+    _: i32,
+    id: i32,
+    _: *mut ae::AEGP_GlobalRefcon,
+) -> i32 {
+    // SAFETY: the suite remains live through registration.
+    unsafe { register(basic, id, Probe::Still) }
+}
+
+unsafe extern "C" fn open_still(data: Basic, path: *const u16, spec: Spec) -> i32 {
+    // SAFETY: this is a live input and the host owns the name until we return.
+    unsafe {
+        let err = open_movie(data, path, spec, true);
+        if err != 0 {
+            return err;
+        }
+        input(data, |io, _| {
+            io.AEGP_SetInSpecStillSequenceNativeFPS.unwrap()(spec, 25 << 16)
+        })
+    }
+}
+
 enum Probe {
+    Still,
     Three,
     Pulse,
     Unlabeled,
@@ -174,6 +202,14 @@ unsafe fn register(basic: *mut ae::SPBasicSuite, id: i32, probe: Probe) -> i32 {
         calls.AEIO_CloseSourceFiles = Some(close);
         calls.AEIO_DisposeInSpec = Some(dispose);
         let tag = match probe {
+            Probe::Still => {
+                info.flags =
+                    (ae::AEIO_MFlag_INPUT | ae::AEIO_MFlag_FILE | ae::AEIO_MFlag_STILL) as _;
+                info.create_ext.extension = b"b3s".map(|b| b as _);
+                info.read_kinds[1].ext = info.create_ext;
+                calls.AEIO_InitInSpecFromFile = Some(open_still);
+                "B3fr"
+            }
             Probe::Three => "B3fr",
             Probe::Pulse => {
                 audio::describe(&mut info, &mut calls);

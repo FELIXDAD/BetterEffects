@@ -1090,6 +1090,40 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs BAE_AEX_RUNNER and the StillMain example in BAE_AEX_TEST_STILL"]
+    fn registered_stills_keep_native_sequence_rate_and_read_each_member_at_zero() {
+        let exe = PathBuf::from(std::env::var_os("BAE_AEX_RUNNER").unwrap());
+        let plugin = PathBuf::from(std::env::var_os("BAE_AEX_TEST_STILL").unwrap());
+        let mut runner = Runner::start_for(&exe, &plugin).unwrap();
+        let module = runner.file_formats(&plugin).unwrap().remove(0);
+        drop(runner);
+        publish(&exe, vec![(plugin, module)]);
+        let formats = MediaFormats::builtin();
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("still01.b3s");
+        let mut bytes = *b"BAE3............";
+        bytes[4..8].copy_from_slice(&[255, 0, 0, 128]);
+        std::fs::write(&first, bytes).unwrap();
+        bytes[4..8].copy_from_slice(&[0, 255, 0, 64]);
+        std::fs::write(dir.path().join("still02.b3s"), bytes).unwrap();
+
+        let one = formats.open(&first, &Default::default()).unwrap();
+        assert_eq!(one.info().kind, MediaKind::Still);
+        assert!(one.info().video.as_ref().unwrap().frame_rate.is_none());
+        drop(one);
+        let options = bae_media::OpenOptions::sequence(FrameRate::FPS_30);
+        let mut seq = formats.open(&first, &options).unwrap();
+        let video = seq.info().video.as_ref().unwrap();
+        assert_eq!(seq.info().kind, MediaKind::ImageSequence);
+        assert_eq!(video.frame_rate, Some(FrameRate::FPS_25));
+        assert_eq!(video.frame_count, Some(2));
+        for (i, rgba) in [(0, [255, 0, 0, 128]), (1, [0, 255, 0, 64])] {
+            let frame = seq.decode_cpu(&FrameRequest::new(i)).unwrap();
+            assert_eq!(frame.pixel(56, 16), &rgba);
+        }
+    }
+
+    #[test]
     #[ignore = "needs BAE_AEX_RUNNER and the installed BAE_AEX_TEST_READER example"]
     fn the_registered_reader_draws_into_the_media_library() {
         let exe = PathBuf::from(std::env::var_os("BAE_AEX_RUNNER").unwrap());
