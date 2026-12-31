@@ -954,6 +954,20 @@ mod tests {
     }
 
     #[test]
+    fn deep_glow_keeps_the_brand_and_the_two_view_menus_distinct() {
+        let mut def = glow();
+        def.match_name = "PEDG2".into();
+        let (vendor, effect) = BUNDLED.effects.get(&def.match_name).expect("bundled PEDG2");
+        assert_eq!(vendor, "plugin-everything");
+        assert!(!effect.terms.contains_key(&Text::Name));
+        assert_eq!(effect.terms[&Text::Parameter(55)].value, "去黑底");
+        assert_eq!(effect.terms[&Text::Option(53, 4)].value, "查看光圈");
+        assert_eq!(effect.terms[&Text::Option(135, 4)].value, "镜头污渍输入");
+        assert!(!effect.terms.contains_key(&Text::Parameter(119)));
+        assert_eq!(personal::vendor(&def), Some(vendor.as_str()));
+    }
+
+    #[test]
     fn hover_uses_the_matched_original_and_never_explains_an_unmatched_state() {
         let d = read(&sample());
         let mut def = glow();
