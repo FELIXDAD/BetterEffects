@@ -41,6 +41,7 @@
 
 ## 进度
 
+- [x] `bae size` 只读统计工程文件，分开列出磁盘占用和现状、历史的载荷字节，按类型汇总并列前十项。
 - [x] 在线状态里的“正在编辑”细到图层和属性（2026-12-19，#737 协作盘点第 5 组第 1 条）：`PresenceState` 新增 `editing_props`（`[{path, attr}]`，正在拖、正在输入、刚改过 4 秒内的属性），`editing` 加上这些属性所在的图层。旧版本客户端把新字段留在 `extra` 里原样转发（有测试）。规格 6.1、6.2。
 - [x] Hub 的 WebSocket 客户端传输（PR E，feature `hub`）：`HubTransport`，回环延迟中位数 2.9 ms；测试里有基于 `Relay` 的参考 Hub
 - [x] 同步协议与 Transport 抽象（PR A，#14 已合并）：`Message` 二进制编码、`SyncSession`、`DocSet`、`Relay`（Hub 端逻辑）、`MemoryTransport`；规格见 `docs/spec/sync.md`
