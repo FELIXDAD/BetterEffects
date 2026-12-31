@@ -178,6 +178,72 @@ mod tests {
     }
 
     #[test]
+    fn upload_keeps_relative_media_online_without_publishing_its_original_folder() {
+        use bae_model::{AuthorId, CommandRegistry, Project};
+        let root = tempfile::tempdir().unwrap();
+        let original = root.path().join("Source.bae");
+        let mut source = Project::new();
+        let mut commands = CommandRegistry::with_builtins();
+        commands
+            .register(bae_package::commands::SetAssetFiles)
+            .unwrap();
+        for (command, params) in [
+            (
+                "prim.create",
+                serde_json::json!({"path":"/Card","prim_type":"Asset"}),
+            ),
+            (
+                "asset.set_files",
+                serde_json::json!({"assets":[{"path":"/Card","file":{
+                    "relative":"card.png", "original":"/old-volume/private-folder/card.png","size":4
+                }}]}),
+            ),
+        ] {
+            commands
+                .execute(&mut source.stage, &AuthorId::system(), command, params)
+                .unwrap();
+        }
+        source.save_as_folder(&original).unwrap();
+        let media = original.join("card.png");
+        std::fs::write(&media, b"card").unwrap();
+        let mut doc = Document::new(None);
+        doc.open(&original).unwrap();
+        let path = prepare(
+            &root.path().join("state"),
+            HubChoice {
+                address: "127.0.0.1:1".into(),
+                id: "film".into(),
+                name: "Film".into(),
+                writable: true,
+                created: true,
+                upload: true,
+            },
+            &mut doc,
+        )
+        .unwrap();
+        let loaded = Document::load(&path).unwrap();
+        let asset = loaded
+            .project
+            .stage
+            .prim(&"/Card".parse().unwrap())
+            .unwrap();
+        let file = bae_model::AssetFile::from_prim(&asset).unwrap();
+        let found = loaded.assets.locate_recorded(&file);
+        assert_eq!(
+            found.path().and_then(|p| p.canonicalize().ok()),
+            Some(media.canonicalize().unwrap())
+        );
+        assert!(!path.join("card.png").exists());
+        let recorded = asset
+            .value(bae_model::asset::attrs::ORIGINAL)
+            .unwrap()
+            .as_str()
+            .unwrap();
+        assert!(!recorded.contains("private-folder"));
+        assert!(!recorded.contains("Source.bae"));
+    }
+
+    #[test]
     fn uploading_switches_to_a_copy_and_never_overwrites_the_source() {
         let root = tempfile::tempdir().unwrap();
         let mut doc = Document::new(None);
