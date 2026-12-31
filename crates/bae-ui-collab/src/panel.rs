@@ -82,13 +82,11 @@ impl VersionHistory {
             ui.ctx().request_repaint_after(RECOMPARE_AFTER);
             return;
         }
-        let versions = versions.lock();
-        let diffs = versions.check_view(stage, id).and_then(|_| {
-            versions
-                .history
-                .diff(stage, id, None)
-                .map_err(|e| e.to_string())
-        });
+        let diffs = versions
+            .lock()
+            .history
+            .diff(stage, id, None)
+            .map_err(|e| e.to_string());
         self.compared = Some(Compared {
             id: id.clone(),
             revision,
@@ -631,9 +629,7 @@ fn layer_name_at(cx: &PanelContext<'_>, c: &Checkpoint, layer: &PrimPath) -> Opt
         return None;
     }
     let versions = cx.resources.get::<SharedVersions>()?;
-    let versions = versions.lock();
-    versions.check_view(cx.stage, &c.id).ok()?;
-    let view = versions.history.view(cx.stage, &c.id).ok()?;
+    let view = versions.lock().history.view(cx.stage, &c.id).ok()?;
     view.stage()
         .prim(layer)
         .map(|_| bae_motion::query::display_name_of(view.stage(), layer))

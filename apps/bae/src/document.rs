@@ -665,7 +665,6 @@ impl From<OpenedProject> for ReadProject {
 
 /// A version shown read-only (Version History ▸ View).
 struct Viewing {
-    large: bool,
     /// As the Version History panel lists it.
     name: String,
     view: VersionView,
@@ -1378,20 +1377,16 @@ impl Document {
     /// Show a version read-only in place of the project.
     pub fn view_version(&mut self, id: &CheckpointId, name: &str) -> anyhow::Result<()> {
         // Release the previous large view before measuring headroom for another.
-        if self.viewing.as_ref().is_some_and(|v| v.large) {
+        if self.viewing.as_ref().is_some_and(|v| v.view.large) {
             self.return_to_current();
         }
         let mut versions = self.versions.lock();
-        let large = versions
-            .check_view(&self.project.stage, id)
-            .map_err(anyhow::Error::msg)?;
         let view = versions
             .history
             .view(&self.project.stage, id)
             .map_err(|e| Self::local_version_error(e.into()))?;
         versions.viewing = Some(id.clone());
         self.viewing = Some(Viewing {
-            large,
             name: name.to_owned(),
             view,
         });
@@ -1399,7 +1394,7 @@ impl Document {
     }
 
     pub fn release_closed_view(&mut self, panel_open: impl FnOnce() -> bool) {
-        if self.viewing.as_ref().is_some_and(|v| v.large) && !panel_open() {
+        if self.viewing.as_ref().is_some_and(|v| v.view.large) && !panel_open() {
             self.return_to_current();
         }
     }
@@ -1500,7 +1495,7 @@ impl Document {
                 (to, what.clone())
             }
         };
-        let pending = bae_sync::history::prepare_revert(&self.project.stage, &to);
+        let pending = bae_sync::history::prepare_revert(&self.project.stage, &to)?;
         if let Some(wake) = self.restore_wake.clone() {
             pending.on_ready(move || wake());
         }
@@ -1770,8 +1765,7 @@ impl Document {
         let versions = self.versions.lock();
         let reader = |line: &Line| -> anyhow::Result<LineReader> {
             if *line == versions.line {
-                let read = self.project.stage.snapshot_reader();
-                return Ok(Box::new(move || Ok(read()?)));
+                return Ok(bae_sync::history::checked_reader(&self.project.stage));
             }
             self.lines
                 .snapshot_reader(line, &versions.history)
@@ -4713,7 +4707,7 @@ mod tests {
         d.view_version(&id, "One").unwrap();
         d.release_closed_view(|| false);
         assert!(d.viewing.is_some());
-        d.viewing.as_mut().unwrap().large = true;
+        d.viewing.as_mut().unwrap().view.large = true;
         d.release_closed_view(|| true);
         assert!(d.viewing.is_some());
         d.release_closed_view(|| false);

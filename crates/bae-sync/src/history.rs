@@ -1142,6 +1142,8 @@ fn parse_entry(line: &Line, id: &str, v: &LoroValue) -> Option<(Checkpoint, Opti
 /// The project at some version. Read-only: only `&Stage` is handed out.
 #[derive(Debug)]
 pub struct VersionView {
+    /// Release this view when the history panel closes.
+    pub large: bool,
     stage: Stage,
     version: ProjectVersion,
     missing: Vec<SublayerId>,
@@ -1168,6 +1170,42 @@ impl VersionView {
 /// Above this project size, prepare versions only on demand.
 pub const PREPARE_LIMIT: u64 = 64_000_000;
 
+// The host supplies the OS memory query and localized refusal, including
+// for headless MCP. The sync core has neither platform nor UI dependencies.
+type MemoryCheck = fn(u64) -> Result<(), String>;
+static MEMORY_CHECK: std::sync::OnceLock<MemoryCheck> = std::sync::OnceLock::new();
+
+pub fn install_memory_check(check: MemoryCheck) {
+    let _ = MEMORY_CHECK.set(check);
+}
+
+pub(crate) fn check_memory(bytes: u64) -> Result<(), SyncError> {
+    if bytes != 0
+        && let Some(check) = MEMORY_CHECK.get()
+    {
+        check(bytes).map_err(SyncError::HistoryMemory)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn history_bytes(doc: &LoroDoc) -> u64 {
+    let store = doc.inner().oplog().lock().change_store().clone();
+    doc.inner()
+        .shallow_root_bytes()
+        .saturating_add(store.history_bytes()) as u64
+}
+
+/// Pin only handles on the UI thread. Check memory on the worker, before
+/// the first copy of the active or inactive branch, or reconnect summary.
+pub fn checked_reader(stage: &Stage) -> Box<dyn FnOnce() -> Result<Stage, SyncError> + Send> {
+    let read = stage.snapshot_reader();
+    let docs: Vec<_> = stage.sublayers().map(|l| l.doc().clone()).collect();
+    Box::new(move || {
+        check_memory(docs.iter().map(history_bytes).fold(0, u64::saturating_add))?;
+        Ok(read()?)
+    })
+}
+
 /// Estimated encoded bytes in the project and in the layers a view must
 /// reconstruct. Count a shallow base once, plus its remaining change blocks.
 /// Called on a new checkpoint list or selection, never on every redraw.
@@ -1175,11 +1213,7 @@ pub fn view_sizes(stage: &Stage, version: Option<&ProjectVersion>) -> (u64, u64)
     let (mut total, mut replay) = (0u64, 0u64);
     for layer in stage.sublayers() {
         let doc = layer.doc();
-        let store = doc.inner().oplog().lock().change_store().clone();
-        let bytes = doc
-            .inner()
-            .shallow_root_bytes()
-            .saturating_add(store.history_bytes()) as u64;
+        let bytes = history_bytes(doc);
         total = total.saturating_add(bytes);
         if let Some(want) = version.and_then(|v| v.sublayers.get(layer.id()))
             && !want.is_empty()
@@ -1198,6 +1232,8 @@ pub fn view_at(
     version: &ProjectVersion,
     layer_stack: Option<&[SublayerId]>,
 ) -> Result<VersionView, SyncError> {
+    let (total, replay) = view_sizes(stage, Some(version));
+    check_memory(replay)?;
     let stack = layer_stack.unwrap_or(stage.layer_stack());
     let mut layers = Vec::new();
     let mut missing = Vec::new();
@@ -1217,6 +1253,7 @@ pub fn view_at(
         ));
     }
     Ok(VersionView {
+        large: total > PREPARE_LIMIT,
         stage: Stage::from_sublayers(layers)?,
         version: version.clone(),
         missing,
@@ -1275,6 +1312,9 @@ pub(crate) fn layer_at<'a>(
     if let Some(past) = prepared(live.id(), vv) {
         return Ok(LayerAt::Prepared(past));
     }
+    // Also covers one-edit undo, branch conflict planning and each
+    // additional past layer held by the automatic merge summary.
+    check_memory(history_bytes(doc))?;
     REPLAYED.with(|n| n.set(n.get() + 1));
     Ok(LayerAt::Past(Box::new(past_layer(
         live.id(),
@@ -1529,7 +1569,7 @@ impl RevertState {
 /// Restore Layer, going back to before a step of the activity log):
 ///
 /// ```ignore
-/// let pending = bae_sync::history::prepare_revert(&stage, &to);
+/// let pending = bae_sync::history::prepare_revert(&stage, &to)?;
 /// pending.on_ready(move || wake_the_ui());   // or poll `is_ready()`
 /// // later, on the UI thread, once `pending.is_ready()`:
 /// let event = bae_sync::history::revert(&mut stage, &author, label, pending.version(), &scope)?;
@@ -1539,7 +1579,12 @@ impl RevertState {
 /// Keep `pending` alive until the rollback is applied: it holds what was
 /// made. A version whose operations have not all arrived here yet is not
 /// made ([`revert`] then fails with `VersionNotAvailable`, as before).
-pub fn prepare_revert(stage: &Stage, version: &ProjectVersion) -> PreparedRevert {
+pub fn prepare_revert(
+    stage: &Stage,
+    version: &ProjectVersion,
+) -> Result<PreparedRevert, SyncError> {
+    // jobs_for also prepares unchanged layers while edits may still arrive.
+    check_memory(view_sizes(stage, None).0)?;
     let state = Arc::new(RevertState::default());
     let mut keys = Vec::new();
     let mut jobs = Vec::new();
@@ -1579,7 +1624,7 @@ pub fn prepare_revert(stage: &Stage, version: &ProjectVersion) -> PreparedRevert
             watcher.finish();
         });
     }
-    pending
+    Ok(pending)
 }
 
 impl PreparedRevert {
@@ -2685,7 +2730,7 @@ mod prepared_tests {
                 opacity(&format!("/comps/main/layers/l{i}"), 90.0),
             );
         }
-        let pending = prepare_revert(&stage, &version);
+        let pending = prepare_revert(&stage, &version).unwrap();
         // Edited while it is being made.
         edit(&mut stage, layer("/comps/main/layers/new"));
         assert!(pending.wait(std::time::Duration::from_secs(30)));

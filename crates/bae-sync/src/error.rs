@@ -6,6 +6,8 @@ use bae_model::ModelError;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum SyncError {
+    #[error("{0}")]
+    HistoryMemory(String),
     #[error("invalid client ID {0:?}: use 1-64 ASCII letters, digits, '_' or '-'")]
     InvalidClientId(String),
     #[error("invalid document key {0:?}")]

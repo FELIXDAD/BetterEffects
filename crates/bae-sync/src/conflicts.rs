@@ -1082,7 +1082,7 @@ pub struct DetachedMerge {
     /// The stage's Loro peer per sublayer: the copy's documents get new ones,
     /// and "ours" are the ops of these.
     peers: Vec<(SublayerId, PeerID)>,
-    read: Box<dyn FnOnce() -> Result<Stage, bae_model::ModelError> + Send>,
+    read: Box<dyn FnOnce() -> Result<Stage, SyncError> + Send>,
 }
 
 impl std::fmt::Debug for DetachedMerge {
@@ -1105,7 +1105,7 @@ impl DetachedMerge {
                 .sublayers()
                 .map(|l| (l.id().clone(), l.doc().peer_id()))
                 .collect(),
-            read: stage.snapshot_reader(),
+            read: history::checked_reader(stage),
         }
     }
 
@@ -1457,6 +1457,12 @@ struct MyEdit {
 /// The stage's peers change when the project is reopened, so `since` must
 /// come from this stage, not from before a restart.
 pub fn merge_summary(stage: &Stage, since: &ProjectVersion) -> Result<MergeSummary, SyncError> {
+    // Two past stages may coexist during diff. Refuse before any replay;
+    // the shell logs this error and keeps the individual conflict notices.
+    let (total, changed) = history::view_sizes(stage, Some(since));
+    if total > history::PREPARE_LIMIT {
+        history::check_memory(changed.saturating_mul(2))?;
+    }
     let now = ProjectVersion::current(stage);
     // What we had right before merging, and that plus all of the others' ops.
     let mut before = ProjectVersion::default();

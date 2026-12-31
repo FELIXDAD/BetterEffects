@@ -148,25 +148,20 @@ fn check_memory(bytes: u64, free: Option<u64>) -> Result<(), String> {
         return Ok(());
     }
     let gb = |value: u64| format!("{:.1}", value as f64 / 1e9);
-    Err(bae_ui::tr("This project is too large to view an older version. About {need} GB is needed, but only {free} GB is available.")
+    Err(bae_ui::tr("This project is too large to open an older version. About {need} GB is needed, but only {free} GB is available.")
         .replace("{need}", &gb(need)).replace("{free}", &gb(free)))
 }
 
-impl Versions {
-    /// Both selecting a checkpoint (for comparison) and opening it can
-    /// reconstruct past layers. Check before either operation.
-    pub fn check_view(&self, stage: &bae_model::Stage, id: &CheckpointId) -> Result<bool, String> {
-        let Some(cp) = self.history.checkpoint(id) else {
-            return Ok(false);
-        };
-        let (total, replay) = bae_sync::history::view_sizes(stage, Some(&cp.version));
-        let large = total > bae_sync::history::PREPARE_LIMIT;
-        if large && replay > 0 {
-            check_memory(replay, bae_platform::memory::available_bytes())?;
+pub fn install_history_budget() {
+    bae_sync::history::install_memory_check(|bytes| {
+        if bytes > bae_sync::history::PREPARE_LIMIT {
+            check_memory(bytes, bae_platform::memory::available_bytes())?;
         }
-        Ok(large)
-    }
+        Ok(())
+    });
+}
 
+impl Versions {
     /// Another project's history: the automatic snapshot timer starts over
     /// with the same settings.
     pub fn reset(&mut self, history: History) {

@@ -465,6 +465,7 @@ pub fn version_error(error: &anyhow::Error) -> String {
         tr("The edit could not be taken back: {reason}").replace("{reason}", tr(reason))
     };
     match error.downcast_ref::<SyncError>() {
+        Some(SyncError::HistoryMemory(message)) => message.clone(),
         Some(SyncError::CannotUndoOne) => undo("it can only go back with everything after it."),
         Some(SyncError::UndoTargetGone) => undo("what it changed has been deleted since."),
         Some(SyncError::UndoParentGone) => {
