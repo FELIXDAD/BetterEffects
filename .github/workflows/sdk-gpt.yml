@@ -36,14 +36,11 @@ jobs:
           cmp target/release/bae.exe measured/stack/bae.exe
           cmp target/release/bae-aex-runner.exe measured/stack/bae-aex-runner.exe
           cargo xtask dist --no-build
-          for file in bae.exe bae-aex-runner.exe; do
-            unzip -p target/dist/BAE-*-x86_64-windows.zip "$file" | cmp - "measured/stack/$file"
-          done
+          python .github/verify-archive.py
           cp .github/stack.txt target/dist/sdk-commits.txt
           echo "Workflow $GITHUB_SHA" >> target/dist/sdk-commits.txt
           cat results/bytes.txt results/hashes.txt > target/dist/executables.txt
-          cd target/dist
-          sha256sum BAE-*-x86_64-windows.zip | tee SHA256SUMS
+          cat target/dist/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: sdk-two-package
@@ -55,6 +52,7 @@ jobs:
           compression-level: 0
           retention-days: 7
       - name: Record light samples in the unmodified host
+        if: always() && hashFiles('measured/stack/bae.exe') != ''
         run: bash .github/old-windows.sh
       - uses: actions/upload-artifact@v4
         if: always()
@@ -67,8 +65,6 @@ jobs:
           retention-days: 5
       - if: always() && hashFiles('measured/before/bae-aex-runner.exe') != ''
         run: bash .github/idle-windows.sh
-      - if: always() && hashFiles('measured/stack/bae.exe') != ''
-        run: bash .github/undo-windows.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -76,8 +72,10 @@ jobs:
           path: results/*.txt
           retention-days: 5
       - name: Separate follow-up experiments after closing the archive
-        if: always() && hashFiles('target/dist/SHA256SUMS') != ''
-        run: bash .github/outside.sh
+        if: always() && hashFiles('measured/stack/bae.exe') != ''
+        run: |
+          git restore --source=HEAD -- apps crates
+          bash .github/outside.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
