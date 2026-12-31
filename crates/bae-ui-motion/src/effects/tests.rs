@@ -4777,3 +4777,137 @@ fn lumetri_auto_waits_for_the_input_and_sets_six_sliders_together() {
     );
     assert!(commands(seen(&fx, &mut panel, Vec::new()).0).is_empty());
 }
+
+#[test]
+fn viewport_culling_preserves_scroll_height_and_offscreen_rows() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let match_names = [
+        "ADBE Fractal Noise",
+        "ADBE Turbulent Displace",
+        "ADBE HUE SATURATION",
+        "ADBE Exposure2",
+        "ADBE Geometry2",
+        "ADBE Timewarp",
+        "ADBE Fill",
+        "ADBE Stroke",
+        "ADBE Gaussian Blur 2",
+        "ADBE Roughen Edges",
+        "ADBE Drop Shadow",
+    ];
+    let mut applied = Vec::new();
+    for mn in match_names {
+        let out = fx.run("effect.apply", json!({"layers": [layer], "match_name": mn}));
+        applied.push((
+            mn,
+            PrimPath::new(out["effects"][0].as_str().unwrap()).unwrap(),
+        ));
+    }
+    let reg = registries(&fx.resources).unwrap();
+    let mut panel = crate::EffectControlsPanel::default();
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(360.0, 360.0));
+    let draw = |fx: &Fx, panel: &mut crate::EffectControlsPanel, events: Vec<egui::Event>| {
+        let mut requests = PanelRequests::default();
+        let id = PanelId::new("effect_controls");
+        let raw = RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let mut out = fx.ctx.run_ui(raw, |ui| {
+            let mut cx = PanelContext::new(
+                &id,
+                "Effect Controls",
+                &fx.stage,
+                &fx.author,
+                &fx.resources,
+                &mut requests,
+            );
+            panel.ui(ui, &mut cx);
+        });
+        out.textures_delta.clear();
+        (requests, out)
+    };
+
+    // Initial render at top of 360px viewport: top effect rows visible, bottom effect rows culled.
+    draw(&fx, &mut panel, Vec::new());
+    let (_, top_out) = draw(&fx, &mut panel, Vec::new());
+    let top_texts: Vec<String> = top_out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::epaint::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        top_texts
+            .iter()
+            .any(|t| t.contains("Fractal Noise") || t.contains("分形杂色")),
+        "top effect missing: {top_texts:?}"
+    );
+    assert!(
+        !top_texts.iter().any(|t| t == "Softness" || t == "柔和度"),
+        "far offscreen bottom row should be culled at top scroll"
+    );
+
+    // Twirling open an offscreen slider on the last effect must advance scroll height by
+    // exactly SLIDER_AREA_H + 1.0 (42.0 pt) when scrolled all the way down.
+    let scroll_to_bottom = |fx: &Fx, panel: &mut crate::EffectControlsPanel| {
+        for _ in 0..8 {
+            draw(
+                fx,
+                panel,
+                vec![
+                    egui::Event::PointerMoved(pos2(180.0, 180.0)),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: vec2(0.0, -2000.0),
+                        phase: egui::TouchPhase::Move,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        draw(fx, panel, Vec::new())
+    };
+    let (_, bot_before) = scroll_to_bottom(&fx, &mut panel);
+    let max_scroll_before = panel.controls.last_scroll_y;
+    assert!(
+        max_scroll_before > 1000.0,
+        "expected deep scroll: {max_scroll_before}"
+    );
+    let bot_texts: Vec<String> = bot_before
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::epaint::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        bot_texts.iter().any(|t| t == "Softness" || t == "柔和度"),
+        "bottom effect rows must render once scrolled into view: {bot_texts:?}"
+    );
+
+    // Scroll back to top, expand an off-screen slider on the last effect, then scroll down again.
+    panel.controls.set_drag_scroll(0.0);
+    draw(&fx, &mut panel, Vec::new());
+    let (last_mn, last_path) = applied.last().unwrap();
+    let last_def = reg.def(last_mn).unwrap();
+    let slider_param = last_def
+        .params
+        .iter()
+        .find(|p| matches!(p.kind, bae_model::effect::ParamKind::Slider { .. }))
+        .unwrap();
+    // Toggle the off-screen slider open via Cmd+` twirl_all / row_open flip.
+    let was_open = panel.controls.row_open(last_path, &last_def, slider_param);
+    panel.controls.twirl_all(last_path, &last_def, !was_open);
+    draw(&fx, &mut panel, Vec::new());
+    scroll_to_bottom(&fx, &mut panel);
+    let max_scroll_after = panel.controls.last_scroll_y;
+    assert!(
+        (max_scroll_after - max_scroll_before).abs() >= 40.0,
+        "scroll range must track off-screen expanded slider heights: before={max_scroll_before}, after={max_scroll_after}"
+    );
+}

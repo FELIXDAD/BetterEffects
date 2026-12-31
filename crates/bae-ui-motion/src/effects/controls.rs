@@ -1142,6 +1142,17 @@ fn params(
         invoke_dialog(cx, effect, now, DialogAction::Update);
     }
     let controls = super::instance_controls(cx.stage, effect);
+    let clip = ui.clip_rect();
+    let scrubbing_this = session
+        .lock()
+        .scrub
+        .as_ref()
+        .is_some_and(|s| s.path == *effect);
+    let outside_clip = |ui: &Ui, h: f32| {
+        let top = ui.cursor().top();
+        top >= clip.bottom() + ROW_H || top + h <= clip.top() - ROW_H
+    };
+    let mut own_values: Option<Vec<Option<Value>>> = None;
     let mut depth = 1usize;
     // Depth at which a closed group hides its contents.
     let mut hidden_from: Option<usize> = None;
@@ -1175,28 +1186,37 @@ fn params(
                 }
                 if hidden_from.is_none() {
                     let mut open = state.group_open(effect, param);
-                    ae_row(ui, |ui, left| {
-                        goto(ui, left + 18.0 + STEP * depth.saturating_sub(1) as f32);
-                        if widgets::disclosure(ui, &mut open).clicked() {
-                            if recursive_click(ui) {
-                                state.twirl_group(effect, def, index, open);
-                            } else {
-                                state.twirl_params(effect, def, std::slice::from_ref(param), open);
+                    if !scrubbing_this && outside_clip(ui, ROW_H + 1.0) {
+                        ui.allocate_space(vec2(ui.available_width(), ROW_H + 1.0));
+                    } else {
+                        ae_row(ui, |ui, left| {
+                            goto(ui, left + 18.0 + STEP * depth.saturating_sub(1) as f32);
+                            if widgets::disclosure(ui, &mut open).clicked() {
+                                if recursive_click(ui) {
+                                    state.twirl_group(effect, def, index, open);
+                                } else {
+                                    state.twirl_params(
+                                        effect,
+                                        def,
+                                        std::slice::from_ref(param),
+                                        open,
+                                    );
+                                }
                             }
-                        }
-                        // AE: a group's name follows its twirl (greyed with
-                        // what switches it off).
-                        goto(ui, left + 27.0 + STEP * depth.saturating_sub(1) as f32);
-                        let greyed = greyed_by(def, param, &mut |id| {
-                            shown_value(session, eval, cx.stage, effect, def, id, now)
+                            // AE: a group's name follows its twirl (greyed with
+                            // what switches it off).
+                            goto(ui, left + 27.0 + STEP * depth.saturating_sub(1) as f32);
+                            let greyed = greyed_by(def, param, &mut |id| {
+                                shown_value(session, eval, cx.stage, effect, def, id, now)
+                            });
+                            let name = super::param_label(&def.match_name, param);
+                            if greyed || param.flags.disabled {
+                                ui.colored_label(GREYED_TEXT, name);
+                            } else {
+                                ui.label(name);
+                            }
                         });
-                        let name = super::param_label(&def.match_name, param);
-                        if greyed || param.flags.disabled {
-                            ui.colored_label(GREYED_TEXT, name);
-                        } else {
-                            ui.label(name);
-                        }
-                    });
+                    }
                     if !open {
                         hidden_from = Some(depth + 1);
                     }
@@ -1278,6 +1298,13 @@ fn params(
         }
         let fx = plugin.as_deref();
         let own = fx.and_then(|fx| fx.own_control(param.id));
+        if !scrubbing_this
+            && let Some(h) = fixed_row_height(cx.stage, effect, def, param, state, own)
+            && outside_clip(ui, h)
+        {
+            ui.allocate_space(vec2(ui.available_width(), h));
+            continue;
+        }
         let button = if matches!(param.kind, ParamKind::Button) {
             plugin
                 .as_ref()
@@ -1294,14 +1321,78 @@ fn params(
             let specified = bae_motion::camera_track::Settings::read(cx.stage, effect).shot == 4;
             ui.add_enabled_ui(specified, |ui| {
                 param_row(
-                    ui, cx, session, eval, state, effect, def, param, depth, now, button, own, fx,
+                    ui,
+                    cx,
+                    session,
+                    eval,
+                    state,
+                    effect,
+                    def,
+                    param,
+                    depth,
+                    now,
+                    button,
+                    own,
+                    fx,
+                    &mut own_values,
                 );
             });
         } else {
             param_row(
-                ui, cx, session, eval, state, effect, def, param, depth, now, button, own, fx,
+                ui,
+                cx,
+                session,
+                eval,
+                state,
+                effect,
+                def,
+                param,
+                depth,
+                now,
+                button,
+                own,
+                fx,
+                &mut own_values,
             );
         }
+    }
+}
+
+/// Exact height of `param`'s row (plus any fixed-height twirled-open area) when it can be
+/// safely skipped with `allocate_space` outside the scroll viewport without affecting
+/// scroll metrics or side effects; `None` for dynamic-height custom areas and plug-in
+/// custom controls.
+fn fixed_row_height(
+    stage: &bae_model::Stage,
+    effect: &PrimPath,
+    def: &EffectDef,
+    param: &EffectParamDef,
+    state: &ControlsState,
+    own: Option<[f32; 2]>,
+) -> Option<f32> {
+    if own.is_some() || (def.match_name == "ADBE MESH WARP" && param.id == 4) {
+        return None;
+    }
+    let row_step = ROW_H + 1.0;
+    let twirl = row_twirl(def, param).filter(|_| !is_own(def, param));
+    let open_now = twirl.is_some() && state.row_open(effect, def, param);
+    if !open_now {
+        return Some(row_step);
+    }
+    let custom_area = (def.match_name == "ADBE Lumetri" && super::lumetri_ui::has_area(param.id))
+        || is_hue_range(def, param)
+        || is_levels_histogram(def, param)
+        || is_curves(def, param)
+        || is_output_cycle(def, param);
+    if custom_area {
+        return None;
+    }
+    if super::slider_range(stage, effect, param).is_some() {
+        Some(row_step + SLIDER_AREA_H + 1.0)
+    } else if matches!(param.kind, ParamKind::Angle) {
+        Some(row_step + 44.0 + 1.0)
+    } else {
+        Some(row_step * 2.0)
     }
 }
 
@@ -1320,6 +1411,7 @@ fn param_row(
     button: Option<&str>,
     own: Option<[f32; 2]>,
     plugin: Option<&AexEffect>,
+    own_values: &mut Option<Vec<Option<Value>>>,
 ) {
     let stage = cx.stage;
     let attr = param_attr(row_param(eval, stage, effect, def, param.id, now));
@@ -1378,36 +1470,6 @@ fn param_row(
             }
             bae_motion::effect::instance_default(stage, &layer, param)
         });
-    // The stopwatch of a stored-channels effect's data: turning it on keys
-    // BAE's numbers holding what the controls show (so the keys interpolate
-    // and the picture stays); turning it off leaves the controls showing the
-    // data's current values (they give the shown slot again).
-    let stopwatch_sync: Vec<(u32, Value)> = bae_effects::stored_channels(&def.match_name)
-        .filter(|(_, data_id, _)| *data_id == param.id)
-        .map(|(selector, data_id, shown_ids)| {
-            let data = instance_value(session, eval, stage, effect, data_id, now);
-            let slot = shown_value(session, eval, stage, effect, def, selector, now)
-                .and_then(|v| v.as_f64())
-                .map_or(0, |v| (v.max(1.0) as usize) - 1);
-            if data_keyed(stage, effect, data_id) {
-                let values = bae_effects::stored_shown(&def.match_name, data.as_ref(), slot)
-                    .unwrap_or_default();
-                return shown_ids
-                    .zip(values.into_iter().map(Value::Float))
-                    .collect();
-            }
-            let shown: Vec<f64> = shown_ids
-                .map(|id| {
-                    shown_value(session, eval, stage, effect, def, id, now)
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(0.0)
-                })
-                .collect();
-            bae_effects::with_stored(&def.match_name, data.as_ref(), slot, &shown)
-                .map(|numbers| vec![(data_id, numbers)])
-                .unwrap_or_default()
-        })
-        .unwrap_or_default();
     // A layer's source menu: its id and the chosen option. AE has it beside the menu of
     // every layer parameter, whatever the effect and the layer, on None too (AE 26.2.1);
     // the effect itself does not know of it.
@@ -1443,6 +1505,7 @@ fn param_row(
         // (A logo, a row of buttons.)
         own_control(
             ui, cx, session, eval, state, effect, def, param, &label, height, disabled, now,
+            own_values,
         );
         return;
     }
@@ -1471,6 +1534,39 @@ fn param_row(
             if clicked && ui.input(|i| i.modifiers.alt) {
                 crate::expr::add_or_remove(cx, session, effect, &attr);
             } else if clicked {
+                // The stopwatch of a stored-channels effect's data: turning it on keys
+                // BAE's numbers holding what the controls show (so the keys interpolate
+                // and the picture stays); turning it off leaves the controls showing the
+                // data's current values (they give the shown slot again).
+                let stopwatch_sync: Vec<(u32, Value)> =
+                    bae_effects::stored_channels(&def.match_name)
+                        .filter(|(_, data_id, _)| *data_id == param.id)
+                        .map(|(selector, data_id, shown_ids)| {
+                            let data = instance_value(session, eval, stage, effect, data_id, now);
+                            let slot =
+                                shown_value(session, eval, stage, effect, def, selector, now)
+                                    .and_then(|v| v.as_f64())
+                                    .map_or(0, |v| (v.max(1.0) as usize) - 1);
+                            if data_keyed(stage, effect, data_id) {
+                                let values =
+                                    bae_effects::stored_shown(&def.match_name, data.as_ref(), slot)
+                                        .unwrap_or_default();
+                                return shown_ids
+                                    .zip(values.into_iter().map(Value::Float))
+                                    .collect();
+                            }
+                            let shown: Vec<f64> = shown_ids
+                                .map(|id| {
+                                    shown_value(session, eval, stage, effect, def, id, now)
+                                        .and_then(|v| v.as_f64())
+                                        .unwrap_or(0.0)
+                                })
+                                .collect();
+                            bae_effects::with_stored(&def.match_name, data.as_ref(), slot, &shown)
+                                .map(|numbers| vec![(data_id, numbers)])
+                                .unwrap_or_default()
+                        })
+                        .unwrap_or_default();
                 let t = query::to_key_time(stage, effect, now);
                 let sync: Vec<_> = stopwatch_sync
                     .iter()
@@ -1788,6 +1884,7 @@ fn param_row(
         if open_now {
             own_control(
                 ui, cx, session, eval, state, effect, def, param, &label, height, disabled, now,
+                own_values,
             );
         }
         return;
@@ -2088,13 +2185,9 @@ fn own_control(
     height: f32,
     disabled: bool,
     now: Time,
+    own_values: &mut Option<Vec<Option<Value>>>,
 ) {
     let stage = cx.stage;
-    let value = |p: &EffectParamDef| {
-        common::current_value(eval.get(stage), stage, effect, &param_attr(p.id), now)
-    };
-    // It may draw what it keeps besides them.
-    let kept = stage.prim(effect).map(|p| p.value(STATE_ATTR).cloned());
     let control = super::plugin_ui::Control {
         effect,
         param: param.id,
@@ -2103,13 +2196,23 @@ fn own_control(
         enabled: !disabled,
         playing: session.lock().is_playing(),
         now,
-        values: def.params.iter().map(value).chain(kept).collect(),
     };
     if state.own.len() > 100 {
         state.own.clear();
     }
     let own = state.own.entry((effect.clone(), param.id)).or_default();
-    super::plugin_ui::show(ui, cx, own, control);
+    super::plugin_ui::show(ui, cx, own, control, || {
+        own_values
+            .get_or_insert_with(|| {
+                let value = |p: &EffectParamDef| {
+                    common::current_value(eval.get(stage), stage, effect, &param_attr(p.id), now)
+                };
+                // It may draw what it keeps besides them.
+                let kept = stage.prim(effect).map(|p| p.value(STATE_ATTR).cloned());
+                def.params.iter().map(value).chain(kept).collect()
+            })
+            .clone()
+    });
     own.inform(session);
 }
 

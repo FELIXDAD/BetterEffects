@@ -183,7 +183,8 @@ pub(crate) fn interface() -> Interface {
     }
 }
 
-/// What the row knows of the control.
+/// What the row knows of the control (parameter values are evaluated lazily by
+/// the caller closure only when the control is visible and actually needs them).
 pub(super) struct Control<'a> {
     pub effect: &'a PrimPath,
     /// The parameter's disk id.
@@ -193,7 +194,39 @@ pub(super) struct Control<'a> {
     pub enabled: bool,
     pub playing: bool,
     pub now: Time,
-    pub values: Vec<Option<Value>>,
+}
+
+/// [`Asked`] without eager parameter values, so [`Own::step_lazy`] can skip
+/// evaluating effect parameters when the control is off-screen, waiting,
+/// disabled (`never`), or already drawn during playback.
+struct AskedMeta<'a> {
+    effect: &'a PrimPath,
+    param: u32,
+    now: Time,
+    playing: bool,
+    enabled: bool,
+    visible: bool,
+    active: bool,
+    hover: Option<Pos2>,
+    rect: Rect,
+    frame: [i32; 4],
+    scale: f32,
+    interface: Interface,
+    over: Option<Over>,
+    refreshed: u64,
+}
+
+impl AskedMeta<'_> {
+    fn look_with(&self, values: Vec<Option<Value>>) -> Look {
+        Look {
+            values,
+            frame: self.frame,
+            scale: self.scale,
+            interface: self.interface,
+            over: self.over,
+            refreshed: self.refreshed,
+        }
+    }
 }
 
 fn panel_id(cx: &PanelContext<'_>) -> u64 {
@@ -201,7 +234,13 @@ fn panel_id(cx: &PanelContext<'_>) -> u64 {
     BuildHasherDefault::<DefaultHasher>::default().hash_one(cx.panel.as_str())
 }
 
-pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, control: Control<'_>) {
+pub(super) fn show(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    own: &mut Own,
+    control: Control<'_>,
+    values: impl FnOnce() -> Vec<Option<Value>>,
+) {
     // (A plug-in that keeps something there and shows nothing.)
     let height = if own.empty { 0.0 } else { control.height };
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
@@ -243,7 +282,7 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
     let response = ui
         .interact(rect, id, Sense::click_and_drag())
         .labeled(egui::WidgetType::Other, control.label);
-    let asked = Asked {
+    let asked = AskedMeta {
         effect: control.effect,
         param: control.param,
         now: control.now,
@@ -255,16 +294,13 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
             .hover_pos()
             .filter(|_| control.enabled && !control.playing),
         rect,
-        look: Look {
-            values: control.values,
-            frame: [0.0, 0.0, rect.width(), control.height].map(|v| v.round() as i32),
-            scale: ui.pixels_per_point(),
-            interface: interface(),
-            over: None,
-            refreshed: drawn::refreshed(),
-        },
+        frame: [0.0, 0.0, rect.width(), control.height].map(|v| v.round() as i32),
+        scale: ui.pixels_per_point(),
+        interface: interface(),
+        over: None,
+        refreshed: drawn::refreshed(),
     };
-    own.step(ui, cx, asked, response.contains_pointer());
+    own.step_lazy(ui, cx, asked, response.contains_pointer(), values);
     if (response.contains_pointer() || own.is_held())
         && let Some(icon) = own.icon()
     {
@@ -361,6 +397,41 @@ impl Own {
         asked: Asked<'_>,
         takes: bool,
     ) {
+        let Look {
+            values,
+            frame,
+            scale,
+            interface,
+            over,
+            refreshed,
+        } = asked.look;
+        let meta = AskedMeta {
+            effect: asked.effect,
+            param: asked.param,
+            now: asked.now,
+            playing: asked.playing,
+            enabled: asked.enabled,
+            visible: asked.visible,
+            active: asked.active,
+            hover: asked.hover,
+            rect: asked.rect,
+            frame,
+            scale,
+            interface,
+            over,
+            refreshed,
+        };
+        self.step_lazy(ui, cx, meta, takes, || values);
+    }
+
+    fn step_lazy(
+        &mut self,
+        ui: &Ui,
+        cx: &mut PanelContext<'_>,
+        asked: AskedMeta<'_>,
+        takes: bool,
+        values: impl FnOnce() -> Vec<Option<Value>>,
+    ) {
         let panel = panel_id(cx);
         let now = ui.input(|i| i.time);
         match drawn::new_answer(asked.effect, asked.param, panel, &mut self.seen) {
@@ -396,15 +467,14 @@ impl Own {
         if self.undrawn.is_some() {
             self.draw(ui);
         }
-        let look = asked.look.clone();
         let event = |kind, at: Pos2, clicks| UiEvent {
             param: asked.param,
             panel,
-            over: look.over,
+            over: asked.over,
             kind,
-            frame: look.frame,
-            scale: look.scale,
-            interface: look.interface,
+            frame: asked.frame,
+            scale: asked.scale,
+            interface: asked.interface,
             point: [at.x - asked.rect.left(), at.y - asked.rect.top()].map(|v| v.round() as i32),
             clicks,
             modifiers: ui.input(|i| Modifiers {
@@ -435,12 +505,20 @@ impl Own {
             *pass = Pass::now(ui.ctx());
             cx.invoke_with(ACTION, json!(request));
         } else if self.waiting.is_none() && asked.visible {
+            let mut values = Some(values);
+            let mut built_look: Option<Look> = None;
             let next = self.next_event();
             // (What the user pressed comes before a drawing that is due.)
             let next = next.or_else(|| self.next_key(now, event));
             let next = next.or_else(|| {
-                let due = self.is_due(&look, asked.playing);
-                due.then(|| event(UiEventKind::Draw, asked.rect.min, 0))
+                if self.never || (asked.playing && self.look.is_some()) {
+                    self.refreshing = false;
+                    return None;
+                }
+                let v = values.take().expect("evaluated at most once")();
+                let look = built_look.insert(asked.look_with(v));
+                self.is_due(look, asked.playing)
+                    .then(|| event(UiEventKind::Draw, asked.rect.min, 0))
             });
             let next = next.or_else(|| self.hover(ui, asked.hover, event));
             let next = next.or_else(|| self.nothing_happened(ui, &asked, now, event));
@@ -448,6 +526,10 @@ impl Own {
                 self.is_told(event.kind);
                 self.waiting = Some((ui.input(|i| i.time), event.kind));
                 if !event.kind.is_quiet() {
+                    let look = built_look.unwrap_or_else(|| {
+                        let v = values.take().expect("evaluated at most once")();
+                        asked.look_with(v)
+                    });
                     self.look = Some(look);
                 }
                 let request = Request {
@@ -746,8 +828,12 @@ impl Own {
 
     /// The panel with the picture is used now, or another one is: handles hear of it, but not
     /// when they are first drawn (AE 26.2.1).
-    fn panel_is(&mut self, asked: &Asked<'_>, event: impl Fn(UiEventKind, Pos2, u32) -> UiEvent) {
-        if asked.look.over.is_none() || self.look.is_none() || self.never {
+    fn panel_is(
+        &mut self,
+        asked: &AskedMeta<'_>,
+        event: impl Fn(UiEventKind, Pos2, u32) -> UiEvent,
+    ) {
+        if asked.over.is_none() || self.look.is_none() || self.never {
             return;
         }
         if self
@@ -800,14 +886,14 @@ impl Own {
     fn nothing_happened(
         &mut self,
         ui: &Ui,
-        asked: &Asked<'_>,
+        asked: &AskedMeta<'_>,
         now: f64,
         event: impl Fn(UiEventKind, Pos2, u32) -> UiEvent,
     ) -> Option<UiEvent> {
         let idle = asked.active
             && asked.enabled
             && !asked.playing
-            && asked.look.over.is_some()
+            && asked.over.is_some()
             && !self.held
             && !self.never
             && self.look.is_some();
@@ -1499,6 +1585,102 @@ mod tests {
         let second = own.next_key(2.0, event).unwrap();
         assert_eq!(second.kind, UiEventKind::Key(0x8000_0041));
         assert!(second.modifiers.shift && own.next_key(3.0, event).is_none());
+    }
+
+    #[test]
+    fn lazy_show_skips_values_when_offscreen_playing_waiting_or_never() {
+        let stage = bae_model::Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let resources = bae_app::Resources::new();
+        let panel_id = bae_ui::PanelId::new("effect_controls");
+        let effect = PrimPath::new("/comp/layers/l1/effects/fx1").unwrap();
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        let mut own = Own::default();
+
+        let run = |own: &mut Own,
+                   offset_y: f32,
+                   playing: bool,
+                   value: f64|
+         -> (usize, Vec<bae_ui::Invocation>) {
+            let mut calls = 0usize;
+            let mut requests = bae_ui::PanelRequests::default();
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(320.0, 200.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                ui.set_clip_rect(Rect::from_min_size(Pos2::ZERO, vec2(320.0, 200.0)));
+                if offset_y > 0.0 {
+                    ui.add_space(offset_y);
+                }
+                let mut cx = PanelContext::new(
+                    &panel_id,
+                    "Effect Controls",
+                    &stage,
+                    &author,
+                    &resources,
+                    &mut requests,
+                );
+                show(
+                    ui,
+                    &mut cx,
+                    own,
+                    Control {
+                        effect: &effect,
+                        param: 1,
+                        label: "Custom",
+                        height: 40.0,
+                        enabled: true,
+                        playing,
+                        now: Time::ZERO,
+                    },
+                    || {
+                        calls += 1;
+                        vec![Some(Value::Float(value))]
+                    },
+                );
+            });
+            out.textures_delta.clear();
+            (calls, requests.invocations)
+        };
+
+        // 1. Off-screen control must never evaluate effect parameters.
+        let (calls, invs) = run(&mut own, 500.0, false, 1.0);
+        assert_eq!(calls, 0);
+        assert!(invs.is_empty());
+
+        // 2. First visible frame evaluates once and dispatches Draw.
+        let (calls, invs) = run(&mut own, 0.0, false, 1.0);
+        assert_eq!(calls, 1);
+        assert_eq!(invs.len(), 1);
+        assert!(own.waiting.is_some());
+
+        // 3. While waiting for a reply, subsequent frames skip parameter evaluation.
+        let (calls, invs) = run(&mut own, 0.0, false, 2.0);
+        assert_eq!(calls, 0);
+        assert!(invs.is_empty());
+
+        // 4. After reply arrives, playback skips parameter evaluation when already drawn.
+        own.waiting = None;
+        let (calls, invs) = run(&mut own, 0.0, true, 2.0);
+        assert_eq!(calls, 0);
+        assert!(invs.is_empty());
+
+        // 5. When `never` is set, parameter evaluation is skipped even when visible and idle.
+        own.never = true;
+        let (calls, invs) = run(&mut own, 0.0, false, 3.0);
+        assert_eq!(calls, 0);
+        assert!(invs.is_empty());
+
+        // 6. Visible, idle, not waiting, not `never`: unchanged value does not redraw;
+        //    changed value triggers Draw.
+        own.never = false;
+        let (calls, invs) = run(&mut own, 0.0, false, 1.0);
+        assert_eq!(calls, 1);
+        assert!(invs.is_empty());
+        let (calls, invs) = run(&mut own, 0.0, false, 42.0);
+        assert_eq!(calls, 1);
+        assert_eq!(invs.len(), 1);
     }
 
     /// The recorded drawings (`installed_plugin_draws_its_controls` writes them)
