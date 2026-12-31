@@ -1,0 +1,70 @@
+name: Check BAE Mac signing pages
+'on':
+  push:
+    branches: ['tmp/train-381pageb']
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  BAE_BUILD_SHA: 'deb3f3710ddba775bddbc91c4e0f77b5d4281a58'
+defaults:
+  run:
+    shell: bash
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 105
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Check the Mac bundle and updater
+        env:
+          DOWNLOAD_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out
+          set -o pipefail
+          bash tools/train-page/repack.sh 2>&1 | tee out/checks.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac26-results
+          path: out/
+          retention-days: 7
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-dmg
+          path: target/dist/*.dmg
+          if-no-files-found: error
+          retention-days: 3
+  open15:
+    needs: package
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-dmg
+          path: package
+      - run: |
+          mkdir -p out
+          set -o pipefail
+          python3 -u tools/train-page/open.py package 2>&1 | tee out/checks.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac15-results
+          path: out/
+          retention-days: 7
