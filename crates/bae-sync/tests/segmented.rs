@@ -244,9 +244,119 @@ fn no_delta_claims_a_missing_shallow_base() {
         .pump(&mut MemDocs::new(), &mut b)
         .unwrap();
     let outcome = sender.pump(&mut data, &mut link).unwrap();
-    assert!(!outcome.errors.is_empty());
-    assert_eq!(sender.unsynced(&data), [key()]);
+    assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+    let joined = LoroDoc::new();
     while let Some(msg) = b.recv().unwrap() {
-        assert!(!matches!(msg, Message::Updates { .. }));
+        match msg {
+            Message::Snapshot { version, data, .. } => {
+                joined.import(&data).unwrap();
+                assert_eq!(version, joined.oplog_vv());
+            }
+            Message::Updates { .. } => panic!("no updates without a baseline"),
+            _ => {}
+        }
+    }
+    assert_eq!(
+        joined.get_deep_value_with_id(),
+        full.get_deep_value_with_id()
+    );
+    assert_eq!(joined.oplog_vv(), full.oplog_vv());
+}
+
+#[test]
+fn shallow_join_supplies_the_floor_before_the_tail_on_main_and_branches() {
+    use bae_model::SublayerId;
+    use bae_sync::BranchId;
+    let branch = DocKey::branch(&BranchId::parse("alternate").unwrap(), &SublayerId::root());
+    for doc in [key(), branch] {
+        let d = LoroDoc::new();
+        let m = d.get_map("props");
+        m.insert("base", 10).unwrap();
+        d.commit();
+        let old = d.oplog_vv();
+        m.insert("earlier", 20).unwrap();
+        m.insert("root", 30).unwrap();
+        d.commit();
+        let cut = d.oplog_frontiers();
+        m.insert("later", 40).unwrap();
+        d.commit();
+        let mut source = MemDocs::new();
+        source
+            .load(
+                doc.clone(),
+                &d.export(ExportMode::shallow_snapshot(&cut)).unwrap(),
+            )
+            .unwrap();
+        assert!(!old.includes_vv(&source.get(&doc).unwrap().shallow_since_vv().to_vv()));
+        for known in [VersionVector::new(), old] {
+            let mut session = SyncSession::new(SessionConfig::new(client("sender")));
+            let (mut link, mut reader) = MemoryTransport::pair();
+            reader
+                .send(Message::Hello {
+                    protocol: bae_sync::PROTOCOL_VERSION,
+                    client: client("reader"),
+                    versions: vec![(doc.clone(), known)],
+                    seq: 1,
+                    ack: None,
+                })
+                .unwrap();
+            let out = session.pump(&mut source, &mut link).unwrap();
+            assert!(out.errors.is_empty(), "{:?}", out.errors);
+            let mut order = vec![];
+            let copy = LoroDoc::new();
+            while let Some(msg) = reader.recv().unwrap() {
+                let snapshot = matches!(msg, Message::Snapshot { .. });
+                if let Message::Snapshot { version, data, .. }
+                | Message::Updates { version, data, .. } = msg
+                {
+                    order.push(snapshot);
+                    copy.import(&data).unwrap();
+                    assert_eq!(copy.oplog_vv(), version);
+                }
+            }
+            assert_eq!(order, [true, false]);
+            assert_eq!(copy.get_deep_value_with_id(), d.get_deep_value_with_id());
+        }
+    }
+}
+
+#[test]
+fn shallow_join_refuses_an_unmerged_offline_writer_even_on_snapshot_request() {
+    let full = edits();
+    let mut source = MemDocs::new();
+    source
+        .load(
+            key(),
+            &full
+                .export(ExportMode::shallow_snapshot(&full.oplog_frontiers()))
+                .unwrap(),
+        )
+        .unwrap();
+    let offline = LoroDoc::new();
+    offline.get_map("props").insert("local", 1).unwrap();
+    offline.commit();
+    let mut session = SyncSession::new(SessionConfig::new(client("sender")));
+    let (mut link, mut peer) = MemoryTransport::pair();
+    peer.send(Message::Hello {
+        protocol: bae_sync::PROTOCOL_VERSION,
+        client: client("reader"),
+        versions: vec![(key(), offline.oplog_vv())],
+        seq: 1,
+        ack: None,
+    })
+    .unwrap();
+    peer.send(Message::SnapshotRequest { doc: key() }).unwrap();
+    let out = session.pump(&mut source, &mut link).unwrap();
+    assert!(
+        out.errors
+            .iter()
+            .any(|e| matches!(e, SyncError::SnapshotRequired(_)))
+    );
+    assert_eq!(session.unsynced(&source), [key()]);
+    while let Some(msg) = peer.recv().unwrap() {
+        assert!(!matches!(
+            msg,
+            Message::Snapshot { .. } | Message::Updates { .. }
+        ));
     }
 }
