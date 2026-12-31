@@ -2066,16 +2066,24 @@ impl TimelinePanel {
             self.press_mods = m;
         }
         self.start_key_drag(ui, stage, &session);
-        self.key_plan = self.plan_key_drag(
-            stage,
-            &info,
-            &axis,
-            &rows,
-            &layers.paths,
-            now,
-            pointer_x,
-            shift,
-        );
+        // Esc, or a target drawn earlier in the frame taking the keys.
+        if matches!(self.drag, Some(Drag::Keys { .. }))
+            && !egui::DragAndDrop::has_payload_of_type::<KeyRef>(ui.ctx())
+        {
+            self.drag = None;
+        }
+        self.key_plan = self
+            .plan_key_drag(
+                stage,
+                &info,
+                &axis,
+                &rows,
+                &layers.paths,
+                now,
+                pointer_x,
+                shift,
+            )
+            .filter(|_| ui.rect_contains_pointer(ui.clip_rect()));
         // The comp follows a keyframe drag (#593).
         {
             let preview = self
