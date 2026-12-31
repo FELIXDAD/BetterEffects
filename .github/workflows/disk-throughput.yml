@@ -1,0 +1,69 @@
+name: Cache pressure, disk bars and read throughput
+on:
+  push:
+    branches: ['tmp/feedback-disk-throughput*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      BAE_GPU_BACKEND: vulkan
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_VALIDATION: '0'
+      XDG_RUNTIME_DIR: /tmp/bae-green-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 15
+      - run: |
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers libxkbcommon-dev libfontconfig1-dev libudev-dev fonts-dejavu-core
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-green-ubuntu
+          cache-on-failure: true
+
+      - name: Queue and space regressions
+        run: |
+          set -euxo pipefail
+          mkdir report
+          df -h .
+          git restore --source=f5acbcba5f6 -- crates/bae-prefs/src/{lib,tests}.rs
+          fail=0
+          cargo test --locked -p bae-prefs --lib automatic_disk_space_uses_quarter_gib_steps > report/space-old.txt 2>&1 || fail=$?
+          tail -25 report/space-old.txt
+          test "$fail" = 101
+          grep -q 'right: 0.25' report/space-old.txt
+          git restore -- crates/bae-prefs/src/{lib,tests}.rs
+          cargo test --locked -p bae-prefs --lib |& tee report/space.txt
+          git restore --source=bbdb97a2c6b -- crates/bae-ui-motion/src
+          fail=0
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib a_full_write_queue_preserves_every_slow_frame > report/queue-old.txt 2>&1 || fail=$?
+          tail -32 report/queue-old.txt
+          test "$fail" = 101
+          grep -q 'the fifth save displaced another frame' report/queue-old.txt
+      - name: Disk bar and read-ahead
+        if: always() && !cancelled()
+        run: |
+          set -euxo pipefail
+          git restore -- crates/bae-ui-motion/src crates/bae-prefs/src
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- disk_frames:: disk_marks:: disk_hits_are_in_ram a_loop_longer_than_ram slow_frames_are_all_drawn a_new_composition_viewer_can_present_previews_from_disk previews_reach_the_disk_cache_without_ram_to_spare --test-threads=1 --nocapture |& tee report/results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: disk-throughput
+          path: report
+          retention-days: 2
+      - name: Lint
+        if: always() && !cancelled()
+        run: |
+          git restore --source=a138cb50af0 -- crates/bae-ui-motion/src/disk_frames.rs
+          cargo clippy --locked -p bae-ui-motion -p bae-prefs -p bae-ui --tests --lib --features bae-gpu/vulkan --no-deps -- -D warnings

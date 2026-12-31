@@ -1187,4 +1187,97 @@ mod tests {
         assert!(file_path(dir.path(), 1).exists());
         assert!(!file_path(dir.path(), 2).exists());
     }
+    #[test]
+    fn read_throughput() {
+        let gpu = bae_gpu::testing::shared_context().unwrap();
+        let marks =
+            crate::disk_marks::Marks::new(bae_model::FrameRate::FPS_60, &egui::Context::default());
+        let w = 3840;
+        let h = 2160;
+        for compressed in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut prefs = Preferences::default();
+            prefs.set(bae_prefs::keys::DISK_LIMIT_GB, 1);
+            prefs.set("disk.enable_compressed_frames_lossless", compressed);
+            let store = PrefsStore::new(prefs);
+            let cache = DiskFrames::new(tmp.path().to_owned(), &store);
+            cache.run(&gpu).unwrap();
+            wait(|| cache.enabled().then_some(()));
+            let rgba: Vec<u8> = (0..w * h)
+                .flat_map(|i| [((i / w) % 200) as u8, (i % 256) as u8, 17, 255])
+                .collect();
+            for key in 0..8 {
+                let mut data = rgba.clone();
+                data[0] = key as u8;
+                let image = Arc::new(transfer::ImageData {
+                    width: w,
+                    height: h,
+                    bytes_per_row: w * 4,
+                    data,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                });
+                assert!(cache.save(
+                    key,
+                    SaveImage::Pixels(image),
+                    IRect::from_size(w, h),
+                    SLOW,
+                    FRAME,
+                    None
+                ));
+            }
+            wait(|| (cache.stored() == 8).then_some(()));
+            for (name, deadline) in [
+                ("single", Duration::MAX),
+                ("adaptive", Duration::from_secs_f64(1. / 60.)),
+                ("pair", Duration::ZERO),
+            ] {
+                for round in 1..=3 {
+                    let mut threads = std::collections::BTreeMap::new();
+                    let (tx, rx) = mpsc::channel();
+                    let fetch = |i: u64| {
+                        let gpu = gpu.clone();
+                        let tx = tx.clone();
+                        let key = i % 8;
+                        let mark =
+                            marks.frame(bae_model::FrameRate::FPS_60.frame_to_time(key as i64));
+                        cache.read_async(
+                            key,
+                            mark,
+                            deadline,
+                            Box::new(move |size| OutputTarget::new(gpu.device(), size)),
+                            Box::new(move |result| {
+                                let (_, _, data) = result.unwrap();
+                                assert_eq!(data[0], key as u8);
+                                tx.send(std::thread::current().name().unwrap().to_string())
+                                    .unwrap();
+                            }),
+                        );
+                    };
+                    let start = Instant::now();
+                    let n = 48_u64;
+                    for i in 0..n {
+                        if i >= 3 {
+                            let name = rx.recv_timeout(Duration::from_secs(8)).unwrap();
+                            *threads.entry(name).or_insert(0_u32) += 1;
+                            gpu.queue().submit([]);
+                        }
+                        fetch(i);
+                    }
+                    for _ in 0..3 {
+                        *threads
+                            .entry(rx.recv_timeout(Duration::from_secs(8)).unwrap())
+                            .or_insert(0_u32) += 1;
+                        gpu.queue().submit([]);
+                    }
+                    let secs = start.elapsed().as_secs_f64();
+                    eprintln!(
+                        "RATE compression={compressed} mode={name} round={round} n={n} bytes={} mean_ms={:.3} fps={:.3} threads={threads:?}",
+                        cache.stored_bytes() / 8,
+                        1000. * secs / n as f64,
+                        n as f64 / secs
+                    );
+                }
+            }
+        }
+    }
 }
