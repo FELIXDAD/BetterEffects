@@ -90,6 +90,11 @@ impl Plan {
 }
 
 #[cfg(test)]
+pub(super) fn around(range: TimeRange, time: Time, rate: FrameRate) -> Plan {
+    Plan::new(range, time, rate, Order::AroundCurrent).unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
