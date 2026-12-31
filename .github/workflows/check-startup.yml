@@ -1,0 +1,45 @@
+name: Plug-in startup and picker checks
+on:
+  push:
+    branches: ['tmp/icons-startup-linux']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Check the old Preferences and picker
+        run: |
+          git apply -R buttons.patch b.patch
+          trap 'git restore -- crates' EXIT
+          if cargo test --locked -p bae-prefs --lib startup_choices_can_be_reopened > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          tail -20 "$RUNNER_TEMP/old"
+          grep 'no way to re-enable' "$RUNNER_TEMP/old"
+          if cargo test --locked -p bae-ui --lib preview_switch_reverts_without_dismissing_the_picker > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -25 "$RUNNER_TEMP/red"
+          grep 'picker control' "$RUNNER_TEMP/red"
+      - name: Check current behavior
+        if: '!cancelled()'
+        run: |
+          cargo test --locked -p bae-prefs -p bae-ui -p bae-aex -p bae-aex-host --lib -- startup_choices_can_be_reopened startup::tests:: color_picker::tests:: scan::folder_tests::
+      - name: Lints
+        if: '!cancelled()'
+        run: |
+          cargo fmt -p bae-prefs -p bae-ui -p bae-aex -p bae-aex-host --check
+          cargo clippy --locked -p bae-prefs -p bae-ui -p bae-aex -p bae-aex-host --all-targets --no-deps -- -D warnings

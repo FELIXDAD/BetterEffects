@@ -1,0 +1,133 @@
+diff --git a/crates/bae-ui/src/color_picker.rs b/crates/bae-ui/src/color_picker.rs
+index 9b3960b1041..807bc5e91c9 100644
+--- a/crates/bae-ui/src/color_picker.rs
++++ b/crates/bae-ui/src/color_picker.rs
+@@ -285,6 +285,15 @@ pub enum ColorEdit {
+     Cancel,
+ }
+ 
++fn preview_id() -> Id {
++    Id::new("bae-ui.color-picker.preview")
++}
++
++/// Start a new UI context with the saved choice. All its pickers share it.
++pub(crate) fn preview_enabled(ctx: &egui::Context, saved: bool) -> bool {
++    ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(preview_id(), || saved))
++}
++
+ fn channel_id() -> Id {
+     Id::new("bae-ui.color-picker.channel")
+ }
+@@ -398,13 +407,18 @@ pub fn picker(ctx: &egui::Context, id: Id, title: &str, color: [f64; 4]) -> Colo
+     });
+     let mut channel: Channel = ctx.data(|d| d.get_temp(channel_id())).unwrap_or_default();
+     let before = st.color;
++    let was_preview = preview_enabled(ctx, true);
++    let mut preview = was_preview;
+     let shown = dialog::window(ctx, id.with("window"), title, |ui| {
+-        let out = picker_body(ui, id, &mut st, &mut channel);
++        let out = picker_body(ui, id, &mut st, &mut channel, &mut preview);
+         let keys = dialog::keys(ui.ctx(), true);
+         if out == Outcome::None { keys } else { out }
+     });
+     let closed = dialog::closed_by_title_bar(ctx, id.with("window"));
+-    ctx.data_mut(|d| d.insert_temp(channel_id(), channel));
++    ctx.data_mut(|d| {
++        d.insert_temp(channel_id(), channel);
++        d.insert_temp(preview_id(), preview);
++    });
+     let rgba = |c: &PickerColor| [c.rgb[0], c.rgb[1], c.rgb[2], st.original[3]];
+     match shown {
+         Some(Outcome::Ok) => {
+@@ -421,9 +435,13 @@ pub fn picker(ctx: &egui::Context, id: Id, title: &str, color: [f64; 4]) -> Colo
+         }
+         _ => {
+             let changed = st.color != before;
+-            let live = rgba(&st.color);
++            let live = if preview {
++                rgba(&st.color)
++            } else {
++                st.original
++            };
+             ctx.data_mut(|d| d.insert_temp(id, st));
+-            if changed {
++            if was_preview != preview || (preview && changed) {
+                 ColorEdit::Live(live)
+             } else {
+                 ColorEdit::None
+@@ -435,7 +453,13 @@ pub fn picker(ctx: &egui::Context, id: Id, title: &str, color: [f64; 4]) -> Colo
+ const FIELD: f32 = 200.0;
+ const SLIDER_W: f32 = 18.0;
+ 
+-fn picker_body(ui: &mut Ui, id: Id, st: &mut PickerState, channel: &mut Channel) -> Outcome {
++fn picker_body(
++    ui: &mut Ui,
++    id: Id,
++    st: &mut PickerState,
++    channel: &mut Channel,
++    preview: &mut bool,
++) -> Outcome {
+     let mut out = Outcome::None;
+     ui.horizontal_top(|ui| {
+         // Field and slider.
+@@ -538,6 +562,8 @@ fn picker_body(ui: &mut Ui, id: Id, st: &mut PickerState, channel: &mut Channel)
+             if crate::dialog::pill_width(ui, tr("Cancel"), false, true, 72.0).clicked() {
+                 out = Outcome::Cancel;
+             }
++            ui.add_space(8.);
++            crate::widgets::checkbox(ui, preview, tr("Preview"));
+         });
+     });
+     out
+@@ -866,6 +892,16 @@ pub fn swatch_picker(
+                 open = false;
+             }
+             ColorEdit::Cancel => open = false,
++            // Drop the temporary override on every target, including mixed
++            // selections. The picker itself stays open with the new color.
++            ColorEdit::Live(_)
++                if ctx.data(|d| {
++                    d.get_temp::<bool>(preview_id()) == Some(false)
++                        && d.get_temp::<SystemSlot>(system_id()).is_none()
++                }) =>
++            {
++                out = ColorEdit::Cancel
++            }
+             _ => {}
+         }
+     }
+@@ -1031,6 +1067,7 @@ pub const LABELS: &[&str] = &[
+     "Hex Color",
+     "Eyedropper",
+     "Only Web Colors",
++    "Preview",
+     "Hue",
+     "Saturation",
+     "Brightness",
+diff --git a/crates/bae-ui/src/workbench.rs b/crates/bae-ui/src/workbench.rs
+index bf0588f77bf..696963f144a 100644
+--- a/crates/bae-ui/src/workbench.rs
++++ b/crates/bae-ui/src/workbench.rs
+@@ -70,6 +70,9 @@ pub struct WorkbenchState {
+     /// Panels whose first-use instruction the user dismissed.
+     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+     pub dismissed_coachmarks: BTreeSet<String>,
++    /// The built-in picker previews colors unless the user unchecked Preview.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub picker_preview: Option<bool>,
+     /// Workspace bar order chosen in Edit Workspaces (ids; others follow).
+     pub order: Vec<String>,
+     /// Workspaces not shown in the bar (still in Window > Workspace).
+@@ -795,6 +798,12 @@ impl Workbench {
+     ) -> Vec<Invocation> {
+         self.refresh_registries();
+         crate::a11y::install(ui.ctx());
++        let saved = self.state.picker_preview.unwrap_or(true);
++        let preview = crate::color_picker::preview_enabled(ui.ctx(), saved);
++        if preview != saved {
++            self.state.picker_preview = Some(preview);
++            self.save_requested = true;
++        }
+         crate::theme::sync_contrast(ui);
+         crate::theme::sync_skin(ui);
+         ime_undo_before(ui.ctx());

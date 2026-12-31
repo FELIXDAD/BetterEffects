@@ -22,6 +22,14 @@ pub struct Waiting {
     pub asks: bool,
 }
 
+static ASKED: Mutex<std::collections::BTreeSet<PathBuf>> =
+    Mutex::new(std::collections::BTreeSet::new());
+
+/// A question may already have gone by the time the whole scan finishes.
+pub fn asked(plugin: &Path) -> bool {
+    lock(&ASKED).contains(plugin)
+}
+
 static WAITING: Mutex<Vec<(u64, Waiting)>> = Mutex::new(Vec::new());
 /// The plug-ins whose next process is to be where the user is.
 static SHOWN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -214,6 +222,7 @@ impl Waits {
             says,
             asks,
         };
+        lock(&ASKED).insert(plugin.to_owned());
         lock(&WAITING).push((number, waiting));
         changed();
         Waits(number)
