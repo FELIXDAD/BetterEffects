@@ -561,7 +561,11 @@ pub const HUB_PORT: u16 = 7341;
 /// front and a `/` after are dropped; a bare IPv6 address gets brackets.
 pub fn hub_address(typed: &str) -> String {
     let a = typed.trim();
-    let a = a.strip_prefix("ws://").unwrap_or(a).trim_end_matches('/');
+    let a = a
+        .strip_prefix("wss://")
+        .or_else(|| a.strip_prefix("ws://"))
+        .unwrap_or(a)
+        .trim_end_matches('/');
     if let Some(rest) = a.strip_prefix('[') {
         // [v6] or [v6]:port
         return match rest.split_once(']') {
@@ -2360,7 +2364,7 @@ impl Document {
     }
 
     /// Share the project as `project` on the hub at `address` (`host:port`,
-    /// over ws://; without a port the hub's own, [`HUB_PORT`]): the hub gets
+    /// over wss://; without a port the hub's own, [`HUB_PORT`]): the hub gets
     /// what it does not have, and everyone on that project gets the edits as
     /// they happen. In a new project this joins it. `token`: the hub's, if
     /// it asks for one.
@@ -2373,9 +2377,16 @@ impl Document {
         wake: Arc<dyn Fn() + Send + Sync>,
     ) {
         self.stop_sharing();
+        #[cfg(any(windows, target_os = "macos"))]
+        crate::secure_hub::install();
+        let scheme = if cfg!(test) && !address.starts_with("wss://") {
+            "ws"
+        } else {
+            "wss"
+        };
         let address = &hub_address(address);
         let target = Target::Hub {
-            url: format!("ws://{address}/projects/{project}"),
+            url: format!("{scheme}://{address}/projects/{project}"),
             token,
         };
         let place = SharedPlace::Hub {

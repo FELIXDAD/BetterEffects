@@ -153,6 +153,34 @@ impl HubStream for TcpStream {
     }
 }
 
+/// Desktop-provided TLS. Neither opening a project nor the status fallback
+/// may write a request until the host certificate has been verified.
+pub type HubTls = fn(&str, u16, TcpStream) -> io::Result<Box<dyn HubStream>>;
+static TLS: std::sync::OnceLock<HubTls> = std::sync::OnceLock::new();
+
+pub fn install_hub_tls(connector: HubTls) {
+    let _ = TLS.set(connector);
+}
+
+fn dial(host: &str, port: u16, secure: bool, timeout: Duration) -> io::Result<Box<dyn HubStream>> {
+    let addrs: Vec<_> = (host, port)
+        .to_socket_addrs()?
+        .filter(|addr| secure || addr.ip().is_loopback())
+        .collect();
+    let stream = connect_any(&addrs, timeout)?;
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+    if secure {
+        let tls = TLS
+            .get()
+            .ok_or_else(|| io::Error::other("TLS unavailable"))?;
+        tls(host, port, stream)
+    } else {
+        Ok(Box::new(stream))
+    }
+}
+
 /// The socket, counting the bytes written to it and read from it: how
 /// [`HubTransport`] tells a slow peer (bytes keep leaving) from one that
 /// stopped reading, and a peer sending a large message (bytes keep arriving)
@@ -164,9 +192,9 @@ struct Counted {
 }
 
 impl Counted {
-    fn new(stream: impl HubStream + 'static) -> Self {
+    fn new(stream: Box<dyn HubStream>) -> Self {
         Counted {
-            stream: Box::new(stream),
+            stream,
             written: 0,
             read: 0,
         }
@@ -273,15 +301,12 @@ fn client_request(
     token: Option<&str>,
 ) -> Result<(ClientRequest, String, u16), SyncError> {
     let mut request = url.into_client_request().map_err(hub_err)?;
-    match request.uri().scheme_str() {
-        Some("ws") => {}
-        Some("wss") => {
-            return Err(SyncError::Hub(
-                "wss:// is not supported yet (LAN hub only)".into(),
-            ));
-        }
+    let secure = match request.uri().scheme_str() {
+        Some("ws") => false,
+        Some("wss") if TLS.get().is_some() => true,
+        Some("wss") => return Err(SyncError::Hub("TLS unavailable".into())),
         other => return Err(SyncError::Hub(format!("unsupported scheme {other:?}"))),
-    }
+    };
     if let Some(token) = token {
         let value = HeaderValue::from_str(&format!("Bearer {token}")).map_err(hub_err)?;
         request.headers_mut().insert(AUTHORIZATION, value);
@@ -293,7 +318,20 @@ fn client_request(
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_owned();
-    let port = request.uri().port_u16().unwrap_or(80);
+    if !secure
+        && host != "localhost"
+        && !host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+    {
+        return Err(SyncError::Hub(
+            "Only loopback tests may use ws://. Use wss://.".into(),
+        ));
+    }
+    let port = request
+        .uri()
+        .port_u16()
+        .unwrap_or(if secure { 443 } else { 80 });
     Ok((request, host, port))
 }
 
@@ -326,10 +364,13 @@ fn status_reply(url: &str, token: Option<&str>, timeout: Duration) -> Option<ser
         Some(q) => format!("/v1/status?{q}"),
         None => "/v1/status".to_owned(),
     };
-    let addrs: Vec<SocketAddr> = (host.as_str(), port).to_socket_addrs().ok()?.collect();
-    let mut stream = connect_any(&addrs, timeout).ok()?;
-    stream.set_read_timeout(Some(timeout)).ok()?;
-    stream.set_write_timeout(Some(timeout)).ok()?;
+    let mut stream = dial(
+        &host,
+        port,
+        request.uri().scheme_str() == Some("wss"),
+        timeout,
+    )
+    .ok()?;
     let authority = if host.contains(':') {
         format!("[{host}]:{port}")
     } else {
@@ -424,17 +465,13 @@ impl HubTransport {
         request
             .headers_mut()
             .insert(MAX_INCOMING_HEADER, max_incoming_value(&limits));
-        let addrs: Vec<SocketAddr> = (host.as_str(), port)
-            .to_socket_addrs()
-            .map_err(hub_err)?
-            .collect();
-        if addrs.is_empty() {
-            return Err(SyncError::Hub(format!("cannot resolve {host}")));
-        }
-        let stream = connect_any(&addrs, timeout).map_err(hub_err)?;
-        stream.set_nodelay(true).map_err(hub_err)?;
-        stream.set_read_timeout(Some(timeout)).map_err(hub_err)?;
-        stream.set_write_timeout(Some(timeout)).map_err(hub_err)?;
+        let stream = dial(
+            &host,
+            port,
+            request.uri().scheme_str() == Some("wss"),
+            timeout,
+        )
+        .map_err(hub_err)?;
         let (ws, response) =
             tungstenite::client::client(request, Counted::new(stream)).map_err(|e| match e {
                 tungstenite::HandshakeError::Failure(WsError::Http(resp)) => refused(&resp),
@@ -510,7 +547,7 @@ impl HubTransport {
                 }
             }
         };
-        let ws = tungstenite::accept_hdr(Counted::new(stream), check).map_err(hub_err)?;
+        let ws = tungstenite::accept_hdr(Counted::new(Box::new(stream)), check).map_err(hub_err)?;
         Self::ready(ws, limits, access, peer_max_incoming)
     }
 
