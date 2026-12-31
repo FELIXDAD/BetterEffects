@@ -1,0 +1,117 @@
+name: Focused checks for tmp/feedback-b-red-016
+on:
+  push:
+    branches: [tmp/feedback-b-red-016]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    env:
+      XDG_RUNTIME_DIR: /tmp
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - run: |
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq mesa-vulkan-drivers libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-c
+          cache-on-failure: true
+          cache-all-crates: true
+      - name: Focused cases
+        run: |
+          set -eo pipefail
+          failed=0
+          for job in "bae-package --test pack renamed_psd_relinks_only_its_missing_layers_in_one_step" "bae-ui --lib a_native_split_window_paints_the_gap_between_its_panels"; do
+            log=check-${job##* }.txt
+            echo "$job"
+            cargo test --locked -q -p $job -- --test-threads=1 --nocapture 2>&1 | tee "$log" | tail -c 2500 || failed=1
+            grep -q '^test result: .* [1-9][0-9]* passed' "$log" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: focused
+          path: "check-*.txt"
+          retention-days: 2
+  compare:
+    needs: focused
+    if: always() && !cancelled()
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        system: [windows-latest]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Windows'
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - shell: bash
+        run: |
+          set -eo pipefail
+          mkdir results
+          url=https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.14
+          if [[ $RUNNER_OS == Windows ]]; then
+            python -m pip install -q pillow comtypes
+            curl -fsSL "$url/BAE-0.2.14-x86_64-windows.zip" -o bae.zip
+            echo "0b80e81208970202f1cd7aa45c59801cb8a70368d430f01f0000a903d257f385  bae.zip" | sha256sum -c -
+            python -m zipfile -e bae.zip dist
+            exe=$(find dist -iname bae.exe | head -1)
+          else
+            python3 -m venv "$RUNNER_TEMP/testenv"
+            source "$RUNNER_TEMP/testenv/bin/activate"
+            pip install -q pillow
+            curl -fsSL "$url/BAE-0.2.14-aarch64-macos.dmg" -o bae.dmg
+            echo "a22954d0f892adfcdf6d86b908e1af202a49d5778fb93c2ba7e310a58b6a5fd0  bae.dmg" | shasum -a 256 -c -
+            hdiutil attach bae.dmg -readonly -nobrowse -mountpoint "$RUNNER_TEMP/volume"
+            ditto "$(find "$RUNNER_TEMP/volume" -name '*.app' -maxdepth 1 | head -1)" "$RUNNER_TEMP/BAE.app"
+            exe=$(find "$RUNNER_TEMP/BAE.app/Contents/MacOS" -type f -iname bae |head -1)
+          fi
+          test -f "$exe"
+          python -u tools/windows/cep_probe.py "$exe" results 2>&1 |tee results/trace.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ runner.os }}
+          path: |
+            results/trace.txt
+            results/*/*.txt
+            results/*/*.png
+          retention-days: 2
+      - if: always() && !cancelled()
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-b-016
+          cache-on-failure: true
+          cache-all-crates: true
+      - name: Test CEP, templates and feedback
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -eo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+          cargo test --locked -q -p bae-shell --lib -- modal_dialog_extensions_open_as_modal_dialogs an_ae_template_starts_an_untitled_project_without_overwriting_the_source help_lists_the_feedback_command_once --test-threads=1 --nocapture 2>&1 | tee check-shell.txt | tail -c 2600
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shell
+          path: check-shell.txt
+          retention-days: 2
