@@ -3822,6 +3822,127 @@ fn click(at: Pos2) -> [Vec<egui::Event>; 2] {
     [down, vec![press(false)]]
 }
 
+/// Isolate process-wide language and dictionary preferences from other tests.
+#[test]
+fn effect_translation_switch_and_tooltip() {
+    use dictionary::Category;
+    const CHILD: &str = "BAE_TEST_EFFECT_TRANSLATIONS";
+    if std::env::var_os(CHILD).is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "effects::tests::effect_translation_switch_and_tooltip",
+                "--exact",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env_remove("BAE_AEX_PARAMETER_DICTIONARY")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    fx.apply(&layer, "CC Light Sweep");
+    let store = std::sync::Arc::new(bae_prefs::PrefsStore::default());
+    fx.resources.insert(store.clone());
+    let mut panel = crate::EffectControlsPanel::default();
+    bae_ui::i18n::set_lang(bae_ui::Lang::Zh);
+    assert!(!dictionary::can_switch());
+    dictionary::set_enabled("cc", Category::ParameterName, true);
+    let revision = fx.stage.revision();
+    seen(&fx, &mut panel, Vec::new());
+    let (_, widgets) = seen(&fx, &mut panel, Vec::new());
+    let switch = widgets
+        .iter()
+        .find(|w| w.1 == bae_ui::tr("Use effect translations"))
+        .expect("switch")
+        .3
+        .center();
+    // Width's name is just to the right of its stopwatch.
+    let watch = widgets
+        .iter()
+        .find(|w| w.1.contains("宽度") && w.1.contains(bae_ui::tr("Time-Vary Stopwatch")))
+        .expect("width stopwatch")
+        .3;
+    let at = pos2(watch.right() + 10.0, watch.center().y);
+    for (general, dictionary, expected) in [
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
+        (true, true, true),
+    ] {
+        let mut prefs = (*store.current()).clone();
+        prefs.set("appearance.show_tool_tips", general);
+        prefs.set(bae_prefs::keys::EFFECT_DICTIONARY_TIPS, dictionary);
+        store.set(prefs).unwrap();
+        seen(&fx, &mut panel, vec![egui::Event::PointerMoved(at)]);
+        let mut tip = false;
+        for _ in 0..60 {
+            tip = drawn_texts(&fx, &mut panel)
+                .iter()
+                .any(|s| s.contains("Width\n") && s.contains("亮带"));
+        }
+        assert_eq!(tip, expected, "general {general}, dictionary {dictionary}");
+        assert_eq!(param_label_of("CC Light Sweep", 4).as_deref(), Some("宽度"));
+    }
+    for (label, on) in [("Width", false), ("宽度", true)] {
+        for events in click(switch) {
+            seen(&fx, &mut panel, events);
+        }
+        assert_eq!(dictionary::showing_translations(), on);
+        assert_eq!(param_label_of("CC Light Sweep", 4).as_deref(), Some(label));
+        let texts = drawn_texts(&fx, &mut panel);
+        assert!(texts.iter().any(|s| s == label), "{texts:?}");
+        assert!(dictionary::enabled("cc", Category::ParameterName));
+        assert!(!dictionary::enabled("cc", Category::EffectName));
+        assert_eq!(fx.stage.revision(), revision);
+    }
+    // The entry is available through the normal property menu. A personal
+    // translation must survive reload, but leave the effect and its keys alone.
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = bae_platform::AppDirs::under_root(dir.path());
+    dictionary::install(&dirs);
+    fx.resources.insert(dirs);
+    seen(&fx, &mut panel, vec![egui::Event::PointerMoved(at)]);
+    for pressed in [true, false] {
+        seen(
+            &fx,
+            &mut panel,
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Default::default(),
+            }],
+        );
+    }
+    let (_, menu) = seen(&fx, &mut panel, vec![]);
+    let edit = menu
+        .iter()
+        .find(|w| w.1 == bae_ui::tr("Edit Parameter Translation..."))
+        .expect("Edit Parameter Translation")
+        .3
+        .center();
+    for events in click(edit) {
+        seen(&fx, &mut panel, events);
+    }
+    let dialogs = crate::dialogs::shared(&fx.resources);
+    let Some(crate::dialogs::Dialog::ParameterTranslation(mut editor)) = dialogs.lock().open.take()
+    else {
+        panic!("editor did not open")
+    };
+    editor.test_edit_and_restore(fx.resources.get::<bae_platform::AppDirs>().unwrap());
+    assert_eq!(fx.stage.revision(), revision);
+    bae_ui::i18n::set_lang(bae_ui::Lang::En);
+    assert!(!dictionary::can_switch());
+}
+
 /// Alt+click on a stopwatch in Effect Controls: an expression, not a keyframe, and
 /// the Timeline is open for it to be written (AE); again takes it away.
 #[test]

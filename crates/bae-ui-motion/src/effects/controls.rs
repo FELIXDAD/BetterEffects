@@ -19,6 +19,7 @@ use egui::{Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
 use super::BoxText;
+use super::dictionary::{self, Text as DictionaryText};
 use crate::common::{self, Edit, EvalCache};
 use crate::session::SharedSession;
 
@@ -1038,6 +1039,18 @@ fn header(
                     },
                 )
                 .inner;
+            if title.contains_pointer()
+                && let Some(def) = def
+                && query::display_name_of(stage, effect) == def.name
+            {
+                dictionary::hover(
+                    cx.resources,
+                    &title,
+                    match_name,
+                    DictionaryText::Name,
+                    &def.name,
+                );
+            }
             if title.clicked() {
                 // AE: the effects are now the selection (Delete removes
                 // them, not their layer).
@@ -1072,16 +1085,27 @@ fn header(
                 && let Some(label) = plugin.options()
             {
                 ui.add_space(10.0);
-                if widgets::link(
-                    ui,
-                    if label.is_empty() {
-                        tr("Options...")
-                    } else {
-                        label
-                    },
-                )
-                .clicked()
-                {
+                let source = if label.is_empty() {
+                    "Options..."
+                } else {
+                    label
+                };
+                let translated =
+                    dictionary::lookup(match_name, DictionaryText::OptionsButton, source);
+                let original = if label.is_empty() {
+                    tr("Options...")
+                } else {
+                    label
+                };
+                let link = widgets::link(ui, translated.as_deref().unwrap_or(original));
+                dictionary::hover(
+                    cx.resources,
+                    &link,
+                    match_name,
+                    DictionaryText::OptionsButton,
+                    source,
+                );
+                if link.clicked() {
                     invoke_dialog(cx, effect, now, DialogAction::Options);
                 }
             }
@@ -1191,11 +1215,26 @@ fn params(
                             shown_value(session, eval, cx.stage, effect, def, id, now)
                         });
                         let name = super::param_label(&def.match_name, param);
-                        if greyed || param.flags.disabled {
-                            ui.colored_label(GREYED_TEXT, name);
+                        let heading = if greyed || param.flags.disabled {
+                            ui.colored_label(GREYED_TEXT, name)
                         } else {
-                            ui.label(name);
+                            ui.label(name)
+                        };
+                        if dictionary::editor::available(&def.match_name, param.id) {
+                            heading.clone().interact(Sense::click()).context_menu(|ui| {
+                                if ui.button(tr(dictionary::editor::EDIT_ACTION)).clicked() {
+                                    ui.close();
+                                    dictionary::editor::open(cx, &def.match_name, param.id);
+                                }
+                            });
                         }
+                        dictionary::hover(
+                            cx.resources,
+                            &heading,
+                            &def.match_name,
+                            DictionaryText::Parameter(param.id),
+                            &param.name,
+                        );
                     });
                     if !open {
                         hidden_from = Some(depth + 1);
@@ -1493,6 +1532,15 @@ fn param_row(
         if box_text != Some(BoxText::Beside) {
             let w = (left + value_x(ui) - 4.0 - ui.cursor().left()).max(0.0);
             let (r, name) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click());
+            if !unnamed && !label.is_empty() {
+                dictionary::hover(
+                    cx.resources,
+                    &name,
+                    &def.match_name,
+                    DictionaryText::Parameter(param.id),
+                    &param.name,
+                );
+            }
             // AE: double-clicking a property name reveals it in the Timeline.
             if bae_ui::clicks::double_clicked(&name) {
                 crate::essential_graphics::reveal(cx, session, effect, &attr);
@@ -1702,7 +1750,8 @@ fn param_row(
                         &options,
                         *current,
                         half,
-                    );
+                    )
+                    .0;
                     return;
                 }
                 edit = value_control(
@@ -2123,7 +2172,7 @@ fn popup_field(
     text: &str,
     options: &[String],
     current: i64,
-) -> Option<i64> {
+) -> (Option<i64>, egui::Response) {
     let width = (value_right(ui) - ui.cursor().left()).clamp(60.0, 200.0);
     popup_well(ui, id, label, text, options, current, width)
 }
@@ -2142,7 +2191,7 @@ fn popup_well(
     options: &[String],
     current: i64,
     width: f32,
-) -> Option<i64> {
+) -> (Option<i64>, egui::Response) {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::click());
     let resp = resp.labeled_value(egui::WidgetType::ComboBox, label, text);
     if ui.is_rect_visible(rect) {
@@ -2177,7 +2226,7 @@ fn popup_well(
         let lines: Vec<Option<&str>> = lines.collect();
         chosen = widgets::list_menu(ui, popup, below, &lines, Some(selected), |_| true);
     });
-    chosen.map(|i| i as i64 + 1)
+    (chosen.map(|i| i as i64 + 1), resp)
 }
 
 /// The value column of one parameter (red when an expression drives it; `under` is then
@@ -2260,13 +2309,47 @@ fn value_control(
             let on = value.and_then(Value::as_bool).unwrap_or(false);
             let mut now_on = on;
             // AE: the box 1 pt into the value column, its text 4 pt after it.
+            let beside = if matches!(box_text, Some(BoxText::Beside)) {
+                dictionary::lookup(
+                    &def.match_name,
+                    DictionaryText::Checkbox(param.id),
+                    &param.name,
+                )
+            } else {
+                None
+            };
             let (text, called) = match &box_text {
-                Some(BoxText::Beside) | None => (label, label),
+                Some(BoxText::Beside) | None => {
+                    let text = beside.as_deref().unwrap_or(label);
+                    (text, text)
+                }
                 Some(BoxText::Name) => ("", label),
                 Some(BoxText::Both(text)) => (text.as_str(), text.as_str()),
             };
             ui.add_space(1.0);
-            if widgets::checkbox_named(ui, &mut now_on, text, called, 4.0).changed() {
+            let response = widgets::checkbox_named(ui, &mut now_on, text, called, 4.0);
+            if !text.is_empty() && response.contains_pointer() {
+                let source = if matches!(box_text, Some(BoxText::Both(_))) {
+                    dialog::registered(def)
+                        .and_then(|fx| fx.beside_box(param.id).map(str::to_owned))
+                        .or_else(|| match bae_effects::box_text(&def.match_name, param.id) {
+                            bae_effects::BoxText::Both(en, _) => Some(en.to_owned()),
+                            _ => None,
+                        })
+                } else {
+                    Some(param.name.clone())
+                };
+                if let Some(source) = source {
+                    dictionary::hover(
+                        cx.resources,
+                        &response,
+                        &def.match_name,
+                        DictionaryText::Checkbox(param.id),
+                        &source,
+                    );
+                }
+            }
+            if response.changed() {
                 Edit::Commit(Value::Bool(now_on))
             } else {
                 Edit::None
@@ -2300,7 +2383,19 @@ fn value_control(
             } else {
                 &shown
             };
-            let chosen = popup_field(ui, id, label, text, &options, current);
+            let (chosen, response) = popup_field(ui, id, label, text, &options, current);
+            if let ParamKind::Popup { options } = &param.kind
+                && let Ok(n) = usize::try_from(current)
+                && let Some(source) = n.checked_sub(1).and_then(|i| options.get(i))
+            {
+                dictionary::hover(
+                    cx.resources,
+                    &response,
+                    &def.match_name,
+                    DictionaryText::Option(param.id, n),
+                    source,
+                );
+            }
             if let Some(slot) = lut {
                 let needs_file = current > 4 && slot.missing_preset(current)
                     || current == 2 && filename.is_none();
@@ -2345,11 +2440,23 @@ fn value_control(
         ParamKind::Path => mask_picker(ui, cx, effect, id, value),
         ParamKind::Button => {
             let enabled = button.is_some() && param.flags.supervise && !param.flags.disabled;
-            let caption = button.filter(|c| !c.is_empty()).unwrap_or(label);
-            if ui
-                .add_enabled(enabled, egui::Button::new(caption))
-                .clicked()
-            {
+            let caption = button.filter(|c| !c.is_empty());
+            let translated = dictionary::lookup(
+                &def.match_name,
+                DictionaryText::Caption(param.id),
+                caption.unwrap_or(&param.name),
+            );
+            let source = caption.unwrap_or(&param.name);
+            let caption = translated.as_deref().or(caption).unwrap_or(label);
+            let response = ui.add_enabled(enabled, egui::Button::new(caption));
+            dictionary::hover(
+                cx.resources,
+                &response,
+                &def.match_name,
+                DictionaryText::Caption(param.id),
+                source,
+            );
+            if response.clicked() {
                 invoke_dialog(cx, effect, now, DialogAction::Button(param.id));
             }
             Edit::None
@@ -2601,7 +2708,7 @@ fn prim_picker(
         .map(str::to_owned)
         .collect();
     let index = current.map_or(1, |i| (i + BEFORE + 1) as i64);
-    match popup_well(ui, id, shown, shown, &options, index, width) {
+    match popup_well(ui, id, shown, shown, &options, index, width).0 {
         Some(1) => Edit::Commit(Value::String(String::new())),
         Some(n) => match items.get((n as usize).wrapping_sub(BEFORE + 1)) {
             Some((prim, _)) => Edit::Commit(Value::PrimRef(prim.clone())),

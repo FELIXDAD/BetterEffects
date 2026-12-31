@@ -932,6 +932,7 @@ pub(crate) fn effect_param_label(
                 .and_then(|c| c.get(&id))
                 .map(|u| u.name.clone())
                 .filter(|name| !name.trim().is_empty())
+                .map(|name| crate::effects::plugin_caption(match_name, id, &name).unwrap_or(name))
                 .or_else(|| crate::effects::param_label_of(match_name, id))
         })
         .unwrap_or_else(|| format!("{} {}", tr("Param"), attr.trim_start_matches("param:")))

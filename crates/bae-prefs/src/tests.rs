@@ -49,8 +49,8 @@ fn keys_unique_and_defaults_valid() {
     // more of what a level decides (the size while playing, frames at once, a plug-in's
     // processes, a movie's decoders), whether floating panels are windows of their own, and whether
     // its own Quick Search takes FX Console's place. The selected After Effects
-    // version (folders.ae_version) is one more hidden preference.
-    assert_eq!(schema::all().len(), 242);
+    // version (folders.ae_version) and the effect dictionary tips are also counted.
+    assert_eq!(schema::all().len(), 243);
     for p in schema::all() {
         assert!(seen.insert(p.key), "duplicate key {}", p.key);
         let v = defaults.get(p.key).unwrap();
@@ -150,6 +150,24 @@ fn lenient_reading() {
     let out = p.to_json();
     assert_eq!(out["future.setting"], json!([1, 2]));
     assert_eq!(out["labels.label_name_1"], json!("Hot"));
+}
+
+#[test]
+fn effect_dictionary_tips_are_saved_separately_from_general_tips() {
+    let key = keys::EFFECT_DICTIONARY_TIPS;
+    let mut p = Preferences::default();
+    assert!(p.bool(key));
+    assert!(p.set(key, false));
+    let (mut saved, fixed) = Preferences::from_json(&p.to_json());
+    assert!(fixed.is_empty());
+    assert!(!saved.bool(key));
+    assert!(saved.bool("appearance.show_tool_tips"));
+    let control = schema::find(key).unwrap();
+    assert!(saved.enabled(control));
+    saved.set("appearance.show_tool_tips", false);
+    assert!(!saved.enabled(control));
+    saved.set("appearance.show_tool_tips", true);
+    assert!(!saved.bool(key));
 }
 
 #[test]
@@ -274,6 +292,7 @@ fn file_roundtrip_and_corrupt_fallback() {
     let mut p = (*store.current()).clone();
     p.set(keys::LEVELS_OF_UNDO, 12);
     p.set(keys::GRID_COLOR, "#123456");
+    p.set(keys::EFFECT_DICTIONARY_TIPS, false);
     store.set(p.clone()).unwrap();
     // "Restart": read the file again.
     let (again, status) = PrefsStore::open(&path);
