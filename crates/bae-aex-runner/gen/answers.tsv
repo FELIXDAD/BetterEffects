@@ -180,3 +180,8 @@ AEGP Canvas Suite	AEGP_GetCompDestinationBuffer	part	目标、分层纹理和整
 AEGP Canvas Suite	AEGP_RenderTexture	part	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。
 AEGP Canvas Suite	AEGP_DisposeTexture	part	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。
 AEGP Canvas Suite	AEGP_RenderLayerPlus	part	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。
+AEGP Canvas Suite	AEGP_RenderTextureWithReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。
+AEGP Canvas Suite	AEGP_RenderLayerPlusWithReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。
+AEGP Canvas Suite	AEGP_DisposeRenderReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。
+AEGP Canvas Suite	AEGP_CheckRenderReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。
+AEGP Canvas Suite	AEGP_GenerateRenderReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。

@@ -19,6 +19,8 @@ pub struct Group<'a> {
     pub current: usize,
     /// Layer index and whether it is already composited, in input order.
     pub sources: Vec<(usize, bool)>,
+    /// Content keys from the same nodes in the same order.
+    pub keys: Vec<u64>,
     /// Channel depth requested by the project.
     pub bits: u8,
     /// Output region in reduced-resolution pixels.
@@ -130,6 +132,7 @@ impl Builder<'_, '_> {
                 first,
                 current,
                 sources,
+                keys: inputs.iter().map(|id| self.nodes[id.index()].key).collect(),
                 bits: if self.float_output {
                     32
                 } else if self.sixteen_bpc {

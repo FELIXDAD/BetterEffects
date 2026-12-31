@@ -124,6 +124,7 @@ pub fn set_layers(
                 flat: three_d.then(|| graph::layer_world_2d(l).to_cols_array_2d()),
                 parent: None,
                 source_time: source.as_seconds(),
+                keys: [None; 2],
                 opacity: l.opacity,
                 matte: l.track_matte.map(|m| m.layer),
                 active: l.active && l.visible,
@@ -197,6 +198,10 @@ pub(crate) fn prepare(group: Group<'_>) -> Result<Box<dyn Work>, RenderError> {
         scene.blank = true;
     }
     set_layers(&mut scene, comp, group.frames);
+    scene.bits = group.bits;
+    for (&(index, whole), key) in group.sources.iter().zip(group.keys) {
+        scene.layers[index].keys[usize::from(whole)] = Some(key);
+    }
     let depth = match group.bits {
         8 => Depth::Eight,
         16 => Depth::Sixteen,

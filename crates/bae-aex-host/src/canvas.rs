@@ -24,6 +24,8 @@ pub struct Scene {
     pub blank: bool,
     /// Horizontal and vertical reduction factors for texture requests.
     pub downsample: [i16; 2],
+    /// Bits per color channel for receipt validation.
+    pub bits: u8,
 }
 
 /// A progressive frame or one field of an interlaced output.
@@ -77,6 +79,8 @@ pub struct Layer {
     pub effects: i16,
     /// The compositor needs this layer flattened.
     pub flatten: bool,
+    /// Render-graph identities for the source and its placed result.
+    pub keys: [Option<u64>; 2],
 }
 
 /// A picture in the common aligned frame mapping.

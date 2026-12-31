@@ -540,6 +540,59 @@ unsafe extern "C" fn draw(
                         let result = slot!(io.AEGP_GetLayerFromLayerContext)(r, layer, &mut handle);
                         event(role, "LayerHandle", result, number(handle));
                         if result == 0 && !handle.is_null() {
+                            for request in ["Generated", "PlacedReceipt", "TextureReceipt"] {
+                                let mut receipt = null_mut();
+                                let mut image = null_mut();
+                                let code = match request {
+                                    "Generated" => slot!(io.AEGP_GenerateRenderReceipt)(
+                                        r,
+                                        layer,
+                                        -1,
+                                        &mut receipt,
+                                    ),
+                                    "PlacedReceipt" => slot!(io.AEGP_RenderLayerPlusWithReceipt)(
+                                        r,
+                                        handle,
+                                        layer,
+                                        0,
+                                        &mut receipt,
+                                        &mut image,
+                                    ),
+                                    _ => slot!(io.AEGP_RenderTextureWithReceipt)(
+                                        r,
+                                        layer,
+                                        0,
+                                        -1,
+                                        null_mut(),
+                                        null_mut(),
+                                        null_mut(),
+                                        &mut receipt,
+                                        &mut image,
+                                    ),
+                                };
+                                event(role, request, code, number(receipt));
+                                if code != 0 {
+                                    continue;
+                                }
+                                if !image.is_null() {
+                                    let release = slot!(io.AEGP_DisposeTexture)(r, layer, image);
+                                    event(role, "ReturnReceiptPixels", release, request);
+                                }
+                                if !receipt.is_null() {
+                                    let mut status = 0;
+                                    let check = slot!(io.AEGP_CheckRenderReceipt)(
+                                        r,
+                                        layer,
+                                        receipt,
+                                        1,
+                                        -1,
+                                        &mut status,
+                                    );
+                                    event(role, "ReceiptStatus", check, status);
+                                    let release = slot!(io.AEGP_DisposeRenderReceipt)(receipt);
+                                    event(role, "DisposeReceipt", release, request);
+                                }
+                            }
                             for whole in [false, true] {
                                 let mut image = null_mut();
                                 let code = if whole {

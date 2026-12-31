@@ -371,6 +371,7 @@ impl Drop for Session {
             // SAFETY: only a fully initialized instance has a context.
             c.enter(|| unsafe { stop(&self.input, c.g, c.i, c.global, c.instance) });
         }
+        canvas::receipts::retire(c.i);
         c.i = null_mut();
         c.instance = null_mut();
         if let Some(stop) = self.renderer.calls.global_setdown_func0 {

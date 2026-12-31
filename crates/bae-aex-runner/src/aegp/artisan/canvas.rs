@@ -14,10 +14,12 @@ use super::{ACTIVE, Render, bad, fresh, ok};
 
 mod layers;
 mod pictures;
+pub(super) mod receipts;
 use layers::*;
 pub(super) use pictures::Pictures;
 pub(in crate::aegp) use pictures::borrowed;
 use pictures::*;
+use receipts::*;
 
 struct Canvas {
     keys: Vec<ae::AEGP_RenderLayerContextH>,
@@ -286,6 +288,41 @@ macro_rules! callback {
 
 pub(crate) fn suite(version: i32) -> Option<*const c_void> {
     let functions = [
+        callback!("AEGP_GenerateRenderReceipt", issue, Key, i16, *mut Receipt),
+        callback!(
+            "AEGP_CheckRenderReceipt",
+            validate,
+            Key,
+            Receipt,
+            u8,
+            i16,
+            *mut u32
+        ),
+        callback!(
+            "AEGP_RenderTextureWithReceipt",
+            texture_receipt,
+            Key,
+            u32,
+            i16,
+            *mut ae::A_FloatPoint,
+            *mut ae::A_FloatRect,
+            *mut ae::A_Matrix3,
+            *mut Receipt,
+            *mut World
+        ),
+        callback!(
+            "AEGP_RenderLayerPlusWithReceipt",
+            layer_receipt,
+            Handle,
+            Key,
+            u32,
+            *mut Receipt,
+            *mut World
+        ),
+        (
+            "AEGP_DisposeRenderReceipt",
+            slot!(release, unsafe extern "C" fn(Receipt) -> i32),
+        ),
         callback!(
             "AEGP_GetCompDestinationBuffer",
             destination,
@@ -453,6 +490,7 @@ mod tests {
             parent: Some((1, 2)),
             matte: Some(1),
             source_time: 1.5,
+            keys: [Some(71), Some(98)],
             opacity: 0.25,
             active: true,
             effects: 2,
@@ -544,6 +582,7 @@ mod tests {
         let _scope = Scope::install(draw.scene, Some(pictures));
         let r = token();
         let ctx = Context {
+            i: token(),
             r,
             ..Context::default()
         };
@@ -566,8 +605,104 @@ mod tests {
             assert_eq!(dispose(r, k, raw), 0);
             assert_ne!(dispose(r, k, raw), 0);
             assert_eq!(dispose(r, k, placed), 0);
+            let mut receipt = null_mut();
+            assert_eq!(layer_receipt(r, h, k, 0, &mut receipt, &mut placed), 0);
+            assert_eq!(dispose(r, k, placed), 0);
+            assert_eq!(release(receipt), 0);
+            assert_eq!(
+                texture_receipt(
+                    r,
+                    k,
+                    0,
+                    -1,
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                    &mut receipt,
+                    &mut raw
+                ),
+                0
+            );
+            assert_eq!(dispose(r, k, raw), 0);
+            assert_eq!(release(receipt), 0);
+            assert_ne!(
+                texture_receipt(
+                    r,
+                    k,
+                    0,
+                    1,
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                    &mut receipt,
+                    &mut raw
+                ),
+                0
+            );
+            assert!(receipt.is_null() && raw.is_null());
             ok()
         });
+    }
+
+    #[test]
+    fn receipts_compare_the_new_sample_and_belong_to_one_instance() {
+        let _alone = crate::gaps::alone();
+        let r = token();
+        let i = token();
+        let owner = Context {
+            r,
+            i,
+            ..Context::default()
+        };
+        let mut scene = layered();
+        let mut receipt = std::ptr::null_mut();
+        let mut partial = receipt;
+        let mut k = std::ptr::null_mut();
+        let mut status = 0;
+        // SAFETY: all handles are produced here and all results writable.
+        owner.enter(|| unsafe {
+            let _scope = Scope::install(scene.clone(), None);
+            assert_eq!(nth_layer(r, 0, &mut k), 0);
+            assert_eq!(issue(r, k, -1, &mut receipt), 0);
+            assert_eq!(issue(r, k, 1, &mut partial), 0);
+            assert_eq!(validate(r, k, partial, 1, 2, &mut status), 0);
+            assert_eq!(
+                status,
+                ae::AEGP_RenderReceiptStatus_VALID_BUT_INCOMPLETE as u32
+            );
+            ok()
+        });
+        scene.layers[0].keys[1] = Some(41);
+        let foreign = Context {
+            r,
+            i: token(),
+            ..Context::default()
+        };
+        // SAFETY: compare the previous receipt against another frame's key.
+        unsafe {
+            let _scope = Scope::install(scene.clone(), None);
+            foreign.enter(|| {
+                assert_ne!(release(receipt), 0);
+                ok()
+            });
+            owner.enter(|| {
+                assert_eq!(nth_layer(r, 0, &mut k), 0);
+                assert_eq!(validate(r, k, receipt, 0, -1, &mut status), 0);
+                assert_eq!(status, ae::AEGP_RenderReceiptStatus_VALID as u32);
+                assert_eq!(validate(r, k, receipt, 1, -1, &mut status), 0);
+                assert_eq!(status, ae::AEGP_RenderReceiptStatus_INVALID as u32);
+                scene.layers[0].keys[0] = Some(56);
+                let _next = Scope::install(scene, None);
+                assert_eq!(nth_layer(r, 0, &mut k), 0);
+                assert_eq!(validate(r, k, receipt, 0, -1, &mut status), 0);
+                assert_eq!(status, ae::AEGP_RenderReceiptStatus_INVALID as u32);
+                assert_eq!(release(receipt), 0);
+                assert_ne!(release(receipt), 0);
+                receipts::retire(i);
+                assert_ne!(release(partial), 0);
+                ok()
+            });
+        }
     }
 
     #[test]
