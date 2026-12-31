@@ -2,8 +2,9 @@
 //! answer is planned again with it, and the next ones come with it.
 
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
+use bae_aex_host::history::Windows;
 use bae_aex_host::ipc::MOST_MOMENTS;
 use bae_model::{PrimPath, Time};
 use bae_render::effect::{LayerDetail, Moment, ReadMoment};
@@ -31,8 +32,8 @@ pub(super) struct Moments {
     asked: HashMap<PrimPath, Asked>,
     /// Keep a frame's actual reads separate from the predictions for its neighbours.
     again: HashMap<(PrimPath, i64), Retry>,
-    /// Just the most recent window. Never hold the planning lock across evaluation.
-    history: Option<Arc<Window>>,
+    /// One recent window per effect path. Never hold the lock across evaluation.
+    history: Windows<PrimPath, Arc<Window>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -46,7 +47,7 @@ struct Scope {
 #[derive(Debug)]
 struct Sample {
     scene: Moment,
-    packed: OnceLock<Arc<bae_aex_host::ipc::Moment>>,
+    packed: Arc<bae_aex_host::ipc::Moment>,
 }
 
 #[derive(Debug)]
@@ -56,6 +57,17 @@ struct Window {
 }
 
 impl Window {
+    fn bytes(&self) -> usize {
+        self.samples
+            .iter()
+            .map(|s| {
+                s.packed.bytes
+                    + std::mem::size_of_val(&s.scene.layers[..])
+                    + std::mem::size_of_val(&s.scene.masks[..])
+            })
+            .sum()
+    }
+
     fn at(&self, time: Time) -> Option<&Arc<Sample>> {
         let i = self
             .samples
@@ -69,6 +81,7 @@ impl Window {
         previous: Option<&Self>,
         times: Vec<Time>,
         read: &mut ReadMoment<'_>,
+        encode: impl Fn(&Moment) -> Arc<bae_aex_host::ipc::Moment>,
     ) -> Result<Self, RenderError> {
         let previous = previous.filter(|old| scope.document != 0 && old.scope == scope);
         let mut samples = Vec::with_capacity(times.len());
@@ -77,8 +90,8 @@ impl Window {
                 samples.push(known.clone());
             } else if let Some(scene) = read(time)? {
                 samples.push(Arc::new(Sample {
+                    packed: encode(&scene),
                     scene,
-                    packed: OnceLock::new(),
                 }));
             }
         }
@@ -103,10 +116,27 @@ impl AexEffect {
             scale: p.scale.to_bits(),
             detail: self.layer_detail(),
         };
-        let previous = self.moments.lock().history.clone();
-        let window = Window::next(scope, previous.as_deref(), times, read)?;
+        if scope.document == 0 {
+            return times
+                .into_iter()
+                .filter_map(|t| read(t).transpose())
+                .collect();
+        }
+        let previous = {
+            let mut plans = self.moments.lock();
+            plans.history.open(scope.document);
+            plans.history.get(&scope.effect).cloned()
+        };
+        let window = Window::next(scope, previous.as_deref(), times, read, |m| {
+            self.moment(p, m).measured()
+        })?;
         let scenes = window.samples.iter().map(|s| s.scene.clone()).collect();
-        self.moments.lock().history = Some(Arc::new(window));
+        let bytes = window.bytes();
+        let mut plans = self.moments.lock();
+        plans.history.open(window.scope.document);
+        plans
+            .history
+            .put(p.effect.path.clone(), Arc::new(window), bytes);
         Ok(scenes)
     }
 
@@ -117,7 +147,7 @@ impl AexEffect {
         if p.moments.is_empty() {
             return Vec::new();
         }
-        let window = self.moments.lock().history.clone();
+        let window = self.moments.lock().history.get(&p.effect.path).cloned();
         p.moments
             .iter()
             .map(|m| {
@@ -131,10 +161,9 @@ impl AexEffect {
                         Arc::ptr_eq(&s.scene.layers, &m.layers)
                             && Arc::ptr_eq(&s.scene.masks, &m.masks)
                     });
-                let encode = || Arc::new(self.moment(p, m));
                 match sample {
-                    Some(s) => s.packed.get_or_init(encode).clone(),
-                    None => encode(),
+                    Some(s) => s.packed.clone(),
+                    None => self.moment(p, m).measured(),
                 }
             })
             .collect()
@@ -193,6 +222,12 @@ impl Asked {
 }
 
 impl Moments {
+    /// Also discard the old project when the new frame does not ask for
+    /// historical samples at all.
+    pub(super) fn document(&mut self, document: u64) {
+        self.history.open(document);
+    }
+
     /// The times `effect` is to be told of in its frame at `now`.
     pub(super) fn of(&self, effect: &PrimPath, now: f64) -> Vec<f64> {
         let Some(asked) = self.asked.get(effect) else {
@@ -269,30 +304,45 @@ mod tests {
                 .map(|i| Time::from_seconds(f64::from(i) / 25.0))
                 .collect()
         };
-        let mut window = None;
+        let encode = |scene: &Moment| {
+            bae_aex_host::ipc::Moment {
+                time: scene.time.as_seconds(),
+                bytes: 0,
+                layers: Vec::new(),
+                masks: Vec::new(),
+            }
+            .measured()
+        };
+        let mut windows: Windows<PrimPath, Window> = Windows::default();
         for i in 0..60 {
-            window = Some(
-                Window::next(
-                    scope(1, LayerDetail::Keys),
-                    window.as_ref(),
-                    times(i),
-                    &mut read,
-                )
-                .unwrap(),
-            );
-            assert_eq!(calls.get(), 200 + i);
+            for id in ["a", "b", "c"] {
+                let mut key = scope(1, LayerDetail::Keys);
+                key.effect = PrimPath::new(&format!("/comps/main/layers/{id}/effects/b")).unwrap();
+                windows.open(key.document);
+                let path = key.effect.clone();
+                let before = calls.get();
+                let window =
+                    Window::next(key, windows.get(&path), times(i), &mut read, encode).unwrap();
+                let bytes = window.bytes();
+                windows.put(path, window, bytes);
+                assert_eq!(calls.get() - before, if i == 0 { 200 } else { 1 });
+            }
         }
-        for (i, key) in [
+        assert_eq!(calls.get(), 3 * 259);
+        for key in [
             scope(2, LayerDetail::Keys),
             scope(2, LayerDetail::Trees),
             scope(0, LayerDetail::Trees),
             scope(0, LayerDetail::Trees),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            window = Some(Window::next(key, window.as_ref(), times(59), &mut read).unwrap());
-            assert_eq!(calls.get(), 259 + 200 * (i as i32 + 1));
+        ] {
+            windows.open(key.document);
+            let path = key.effect.clone();
+            let before = calls.get();
+            let window =
+                Window::next(key, windows.get(&path), times(59), &mut read, encode).unwrap();
+            let bytes = window.bytes();
+            windows.put(path, window, bytes);
+            assert_eq!(calls.get() - before, 200);
         }
     }
 

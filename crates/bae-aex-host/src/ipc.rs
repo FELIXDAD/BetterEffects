@@ -484,6 +484,9 @@ pub struct FrameContext {
     /// index in the preceding window of snapshots held by this runner.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moment_order: Vec<u16>,
+    /// Window serial and the serial its indices refer to (zero for a full window).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moment_window: Option<[u64; 2]>,
     /// All that there is of the input (left, top, right, bottom, in its pixels), where the
     /// frame has only the part of it that is needed. `None`: the frame has all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -493,6 +496,9 @@ pub struct FrameContext {
 /// The layers of the effect's comp and the masks of its layer at another time.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Moment {
+    /// Size charged against the retained history budget.
+    #[serde(default)]
+    pub bytes: usize,
     /// Comp time, seconds.
     pub time: f64,
     /// The comp's layers then.
@@ -594,6 +600,7 @@ impl FrameContext {
             masks_move: self.masks_move,
             moments: self.moments.clone(),
             moment_order: self.moment_order.clone(),
+            moment_window: self.moment_window,
             all: self.all,
         }
     }
@@ -2370,7 +2377,7 @@ impl Runner {
 
     fn frame_told(&mut self, instance: u64, context: &FrameContext) -> FrameContext {
         let mut frame = self.told(instance, context);
-        self.history.pack(&mut frame);
+        self.history.pack(instance, &mut frame);
         frame
     }
 
@@ -2473,7 +2480,7 @@ impl Runner {
     fn tell_all_again(&mut self) {
         tracing::debug!("{}: the list of layers is sent again", self.serves);
         self.lists.clear();
-        self.history = Default::default();
+        self.history.forget();
         self.keys = KeysHeld::default();
         self.kept.clear();
     }

@@ -2194,6 +2194,7 @@ impl AexEffect {
             masks_move: params.masks_move,
             moments: self.packed_moments(params),
             moment_order: Vec::new(),
+            moment_window: None,
             // Of what an effect before drew around the layer AE 26.2.1 names all, whatever
             // part shows; of a layer with a mask only what that leaves, which is what it gets.
             all: (params.input_all)
@@ -2218,6 +2219,7 @@ impl AexEffect {
             (l.keys, l.definitions) = (None, Vec::new());
         }
         bae_aex_host::ipc::Moment {
+            bytes: 0,
             time: m.time.as_seconds(),
             layers,
             masks: (1..).zip(m.masks.iter()).map(mask_path).collect(),
@@ -4808,7 +4810,8 @@ impl Effect for AexEffect {
     }
 
     fn scene_times(&self, params: &EffectParams<'_>) -> Vec<Time> {
-        let moments = self.moments.lock();
+        let mut moments = self.moments.lock();
+        moments.document(params.document);
         let times = moments.of(&params.effect.path, params.comp_time.as_seconds());
         times.into_iter().map(Time::from_seconds).collect()
     }

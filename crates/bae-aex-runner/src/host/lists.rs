@@ -3,13 +3,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bae_aex_host::history::{Windows, weight};
 use bae_aex_host::ipc::CompLayer;
 use bae_aex_host::layers::{ListTold, ListsHeld};
 
 use super::{keys, tree};
 
 struct Window {
-    document: u64,
     when: super::When,
     samples: Vec<(Arc<bae_aex_host::ipc::Moment>, Arc<super::Moment>)>,
 }
@@ -17,24 +17,19 @@ struct Window {
 /// Keep the converted layer slots of the last window as well as the raw IPC
 /// data. Only the fields of When inherited by comp_slot_at affect these slots.
 pub(super) fn history(
+    instance: u64,
     when: &super::When,
     context: &bae_aex_host::ipc::FrameContext,
 ) -> Vec<Arc<super::Moment>> {
     thread_local! {
-        static LAST: std::cell::RefCell<Option<Window>> = const { std::cell::RefCell::new(None) };
+        static LAST: std::cell::RefCell<Windows<u64, Window>> = std::cell::RefCell::default();
     }
     LAST.with_borrow_mut(|last| {
-        let document = context.animation.document;
-        if last
-            .as_ref()
-            .is_some_and(|w| w.document != document || document == 0)
-        {
-            *last = None;
-        }
+        last.open(context.animation.document);
         if context.moments.is_empty() {
             return Vec::new();
         }
-        let previous = last.as_ref().filter(|w| {
+        let previous = last.get(&instance).filter(|w| {
             let old = &w.when;
             old.at.step == when.at.step
                 && old.at.scale == when.at.scale
@@ -66,11 +61,19 @@ pub(super) fn history(
             samples.push((m.clone(), slot.clone()));
             slots.push(slot);
         }
-        *last = Some(Window {
-            document,
-            when: *when,
-            samples,
-        });
+        let bytes = weight(&context.moments)
+            + slots
+                .iter()
+                .map(|s| std::mem::size_of_val(&s.comp[..]) + std::mem::size_of_val(&s.masks[..]))
+                .sum::<usize>();
+        last.put(
+            instance,
+            Window {
+                when: *when,
+                samples,
+            },
+            bytes,
+        );
         slots
     })
 }

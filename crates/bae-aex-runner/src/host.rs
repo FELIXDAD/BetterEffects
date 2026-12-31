@@ -6546,7 +6546,7 @@ impl Module {
                 all: context.all,
                 asked_values: std::sync::Mutex::default(),
                 masks_move: context.masks_move,
-                moments: lists::history(&when, context),
+                moments: lists::history(instance.id, &when, context),
                 moments_wanted: Default::default(),
                 arbitrary,
                 comp: comp.iter().map(|l| comp_slot(&when, l)).collect(),
@@ -8410,6 +8410,7 @@ pub(crate) mod tests {
         context.animation.document = 1;
         let sample = |time| {
             Arc::new(bae_aex_host::ipc::Moment {
+                bytes: 128,
                 time,
                 layers: Vec::new(),
                 masks: Vec::new(),
@@ -8417,17 +8418,19 @@ pub(crate) mod tests {
         };
         context.moments = vec![sample(0.), sample(1.)];
         let mut when = still_frame();
-        let first = lists::history(&when, &context);
+        let first = lists::history(1, &when, &context);
+        let other = lists::history(2, &when, &context);
+        assert!(!Arc::ptr_eq(&first[1], &other[1]));
         context.moments.remove(0);
         context.moments.push(sample(2.));
         when.at.time += when.at.step;
-        let next = lists::history(&when, &context);
+        let next = lists::history(1, &when, &context);
         assert!(Arc::ptr_eq(&first[1], &next[0]));
         when.at.scale += 1;
-        let scaled = lists::history(&when, &context);
+        let scaled = lists::history(1, &when, &context);
         assert!(!Arc::ptr_eq(&next[0], &scaled[0]));
         context.animation.document += 1;
-        let edited = lists::history(&when, &context);
+        let edited = lists::history(1, &when, &context);
         assert!(!Arc::ptr_eq(&scaled[0], &edited[0]));
     }
 

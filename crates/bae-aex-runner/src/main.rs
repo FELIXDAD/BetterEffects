@@ -1148,9 +1148,20 @@ fn serve() -> u8 {
             }
         };
         match &mut request {
-            Request::Render { comp, context, .. } | Request::Bounds { comp, context, .. } => {
+            Request::Render {
+                instance,
+                comp,
+                context,
+                ..
+            }
+            | Request::Bounds {
+                instance,
+                comp,
+                context,
+                ..
+            } => {
                 state.layers = bae_aex_runner::host::receive_list(comp);
-                if !state.history.receive(context) {
+                if !state.history.receive(*instance, context) {
                     state.layers = None;
                 }
             }
