@@ -1130,6 +1130,9 @@ impl Document {
 
     /// The group of the user's last step ([`bae_model::Stage::undo_group`]).
     pub fn undo_group(&self) -> Option<bae_model::UndoGroup> {
+        if self.queue_edit_label().is_some() {
+            return None;
+        }
         self.project.stage.undo_group(&self.author)
     }
 
@@ -1143,6 +1146,9 @@ impl Document {
     pub fn undo_state(&self) -> (Option<String>, Option<String>) {
         if self.read_only() {
             return (None, None);
+        }
+        if let Some(label) = self.queue_edit_label() {
+            return (Some(shown_label(label)), None);
         }
         let stage = &self.project.stage;
         let undo = stage
@@ -1172,6 +1178,19 @@ impl Document {
         let read_only = self.read_only();
         if read_only && is_undo(&inv.id) {
             return (Outcome::ReadOnly, serde_json::Value::Null);
+        }
+        self.collect_queue_edits();
+        if is_undo(&inv.id)
+            && let Some(swapped) = self.swap_queue_edit(inv.id == ids::UNDO)
+        {
+            return (
+                if swapped {
+                    Outcome::Changed
+                } else {
+                    Outcome::Unchanged
+                },
+                serde_json::Value::Null,
+            );
         }
         let command = self.command(&inv.id);
         let stage = &mut self.project.stage;
@@ -2098,6 +2117,7 @@ impl Document {
     /// Edit ▸ Purge ▸ Undo (and All Memory): no undo or redo steps left; the
     /// History panel empties too.
     pub fn clear_undo(&mut self) {
+        self.collect_queue_edits();
         self.project.stage.clear_undo();
         if let Some(log) = &self.history {
             log.clear();

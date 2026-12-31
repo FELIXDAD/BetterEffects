@@ -1117,7 +1117,7 @@ impl OutputModule {
             Some(Outcome::Ok) => {
                 self.accepted = true;
                 let mut q = self.queue.lock();
-                if let Some(item) = q.item_mut(self.item) {
+                if let Some(item) = q.edit_item(self.item, "Set Output Module") {
                     item.post_render = post_action(self.post, || {
                         self.post_target
                             .clone()
