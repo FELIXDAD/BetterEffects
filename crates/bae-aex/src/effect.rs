@@ -90,6 +90,7 @@ macro_rules! timing {
 pub struct Plugin {
     /// The plug-in file.
     pub path: PathBuf,
+    file_version: u64,
     /// Which of its effects.
     pub effect: u32,
     /// Its display name (notices).
@@ -1159,6 +1160,9 @@ impl Plugin {
             bae_render::effect::known_to_look_around(&match_name);
         }
         Plugin {
+            file_version: bae_aex_host::binary::library(&path)
+                .as_deref()
+                .map_or(0, bae_render::effect::file_variant),
             path,
             effect,
             name,
@@ -4561,9 +4565,10 @@ impl Effect for AexEffect {
         self.resolve_alias(instance)
     }
 
-    /// The frames BAE draws are other ones.
     fn variant(&self) -> u64 {
-        u64::from(self.ours.is_some())
+        // A built-in taking the plug-in's place is also a different picture.
+        let substitute = self.ours.as_ref().map(|ours| ours.effect.variant());
+        self.plugin.file_version ^ substitute.map_or(0, |v| v.wrapping_add(1))
     }
 
     /// Starts and warms up the plug-in's own runner in the background.
