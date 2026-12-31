@@ -176,11 +176,13 @@
     this.enabled = true;
     this.visible = true;
     this.orientation = this.type === "group" ? "row" : "column";
-    this.alignChildren = "center";
+    this.alignChildren = this.type === "tabbedpanel" ? ["left", "top"] : "center";
     // AE's spacing and margins; a panel without a parent is the docked root.
     var win = /^(dialog|palette|window)$/.test(this.type);
     this.spacing = win ? 15 : 10;
     this.margins = this.type === "group" ? 0 : win ? 15 : this.type !== "panel" ? 0 : parent ? [15, 10, 15, 10] : 5;
+    if (this.type === "tab") this.margins = 5;
+    if (this.type === "scrollbar") { this.stepdelta = 1; this.jumpdelta = 20; }
     this.layout = new AutoLayoutManager(this);
     this.minimumSize = [0, 0];
     this.maximumSize = [LARGEST[0], LARGEST[1]];
@@ -199,7 +201,14 @@
   ["minimumSize", "maximumSize"].forEach(function (name) {
     Object.defineProperty(Control.prototype, name, {
       get: function () { return this["_" + name]; },
-      set: function (v) { this["_" + name] = dimension(v); }
+      set: function (v) {
+        var d = dimension(v);
+        if (d && name === "minimumSize") {
+          if (!(d.width >= 0 && d.width <= MAX_DIM)) d.width = 0;
+          if (!(d.height >= 0 && d.height <= MAX_DIM)) d.height = 0;
+        }
+        this["_" + name] = d;
+      }
     });
   });
   Object.defineProperty(Control.prototype, "image", {
@@ -624,15 +633,23 @@
     }
   }
   function edges(node) { return Array.isArray(node.margins) ? node.margins : [node.margins, node.margins, node.margins, node.margins]; }
+  // Adobe ScriptUI stores Dimensions as signed 32-bit integers, so sentinels
+  // like Number.MAX_VALUE overflow and act as no minimum.
+  var MAX_DIM = 0x7fffffff;
   function limited(node, size) {
     return [0, 1].map(function (i) {
       var side = i ? "height" : "width";
       var of = function (d, or) { return d ? Number(d[i] !== undefined ? d[i] : d[side]) : or; };
-      return Math.min(Math.max(size[i], of(node.minimumSize, 0)), of(node.maximumSize, Infinity));
+      var min = of(node.minimumSize, 0);
+      if (!(min > 0 && min <= MAX_DIM)) min = 0;
+      var max = of(node.maximumSize, Infinity);
+      if (!(max >= 0)) max = Infinity;
+      return Math.min(Math.max(size[i], min), max);
     });
   }
-  // What the frame of a panel takes: [on both sides, above and below].
+  // What the frame of a panel (or a tabbedpanel's tab bar) takes: [on both sides, above and below].
   function frame(node) {
+    if (node.type === "tabbedpanel") return [0, 34];
     return node.type === "panel" && node.parent ? [4, String(node.text) ? 12 : 4] : [0, 0];
   }
   function given(node) {
@@ -649,8 +666,10 @@
         size[1 - main] = Math.max(size[1 - main], s[1 - main]);
         size[main] = stacked(node) ? Math.max(size[main], s[main]) : size[main] + s[main] + (i ? node.spacing : 0);
       });
+      // All pages have the natural size of the largest page. Growing the outer panel does not grow them.
+      if (node.type === "tabbedpanel") node.children.forEach(function (page) { page._wanted = size.slice(); });
       var line = frame(node);
-      size = [size[0] + m[0] + m[2] + line[0], size[1] + m[1] + m[3] + line[1] + (node.type === "tabbedpanel" ? 34 : 0)];
+      size = [size[0] + m[0] + m[2] + line[0], size[1] + m[1] + m[3] + line[1]];
     } else size = natural(node);
     if (container && mode === 2) node._size = node._bounds = null;
     var asked = preferred(node), fixed = given(node);
@@ -672,16 +691,24 @@
     node._box = [x, y, width, height];
     if (!CONTAINERS.test(node.type) || mode === 1 && node._bounds) return;
     var m = edges(node), main = node.orientation === "row" ? 0 : 1, stack = stacked(node), at = m[main];
-    var line = frame(node), inside = [width - m[0] - m[2] - line[0], height - m[1] - m[3] - line[1]], left = inside[main], filling = 0;
+    var line = frame(node), inside = [width - m[0] - m[2] - line[0], height - m[1] - m[3] - line[1]], left = inside[main], filling = 0, flexible = 0;
     node.children.forEach(function (c, i) {
       left -= c._wanted[main] + (i ? node.spacing : 0);
-      if (side(node, c, main) === "fill") filling++;
+      if (side(node, c, main) === "fill") { filling++; flexible += c._wanted[main]; }
     });
+    // When the window shrinks, an equal deduction can exceed a short
+    // control's entire height and push the last button outside. Divide
+    // the available space in proportion to the original sizes instead.
+    var taken = 0, scale = left < 0 && flexible > 0 ? Math.max(0, 1 + left / flexible) : 1;
     node.children.forEach(function (c) {
       var size = c._wanted.slice(), from = [];
       [0, 1].forEach(function (axis) {
         var word = side(node, c, axis), row = axis === main && !stack;
-        if (word === "fill") size[axis] = Math.max(0, row ? Math.round(size[axis] + left / filling) : inside[axis]);
+        if (word === "fill" && row && scale < 1) {
+          var start = Math.round(taken * scale);
+          taken += size[axis];
+          size[axis] = Math.round(taken * scale) - start;
+        } else if (word === "fill") size[axis] = Math.max(0, row ? Math.round(size[axis] + left / filling) : inside[axis]);
         var room = inside[axis] - size[axis];
         from[axis] = row ? at : m[axis] + (word === "center" ? Math.round(room / 2) : /right|bottom/.test(word) ? room : 0);
       });
@@ -900,7 +927,7 @@
     function asks(name) { return typeof node[name] === "function"; }
     function heard(type) { return !!(listeners[type] && listeners[type].length); }
     return {id: node.id, type: node.type, text: String(node.text), enabled: !!node.enabled, draw: draw,
-      value: node.value, min: node.minvalue, max: node.maxvalue,
+      value: node.value, min: node.minvalue, max: node.maxvalue, step: node.stepdelta, jump: node.jumpdelta,
       items: items.map(function (i) {
         if (i.type === "separator") return null;
         if (tree) {

@@ -659,7 +659,7 @@ fn pair(v: &Value) -> Option<egui::Vec2> {
 const TITLE: f32 = 10.;
 const INSIDE: f32 = 2.;
 /// How high the tabs are above what the chosen one holds.
-const TABS: f32 = 34.;
+const TABS: f32 = 24.;
 
 /// A panel's frame over `rect`, its title in a gap of the top line.
 fn panel_frame(
@@ -719,7 +719,70 @@ fn picture(ui: &egui::Ui, rect: egui::Rect, texture: &egui::TextureHandle, tint:
         );
 }
 
-/// AE's ScriptUI slider: a hollow knob on a thin track, no number.
+/// A vertical ScriptUI scrollbar has a rounded thumb, without arrows.
+fn scrollbar(
+    ui: &mut egui::Ui,
+    size: egui::Vec2,
+    value: &mut f64,
+    min: f64,
+    max: f64,
+    node: &Value,
+) -> egui::Response {
+    let (rect, mut r) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+    let thumb = egui::vec2(14.0_f32.min(size.x), 17.0_f32.min(size.y));
+    let span = (size.y - thumb.y - 8.).max(1.);
+    let center = |v: f64| {
+        let t = if max > min {
+            ((v - min) / (max - min)).clamp(0., 1.) as f32
+        } else {
+            0.
+        };
+        egui::pos2(rect.center().x, rect.center().y + (t - 0.5) * span)
+    };
+    let mut next = *value;
+    if r.dragged() {
+        next += f64::from(r.drag_delta().y / span) * (max - min);
+    } else if r.clicked()
+        && let Some(p) = r.interact_pointer_pos()
+    {
+        let dy = p.y - center(next).y;
+        if dy.abs() > thumb.y / 2.0 {
+            next += f64::from(dy.signum()) * node["jump"].as_f64().unwrap_or(20.);
+        }
+    } else if r.hovered() {
+        let steps = ui.input_mut(|input| {
+            input.smooth_scroll_delta.y = 0.;
+            input
+                .events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::MouseWheel { delta, unit, .. } if delta.y != 0. => {
+                        Some(if *unit == egui::MouseWheelUnit::Line {
+                            delta.y
+                        } else {
+                            delta.y.signum()
+                        })
+                    }
+                    _ => None,
+                })
+                .sum::<f32>()
+        });
+        next -= f64::from(steps) * node["step"].as_f64().unwrap_or(1.);
+    }
+    next = next.clamp(min, max);
+    if *value != next {
+        *value = next;
+        r.mark_changed();
+    }
+    ui.painter().rect_filled(
+        egui::Rect::from_center_size(center(next), thumb),
+        7.,
+        egui::Color32::from_gray(128),
+    );
+    r
+}
+
+/// A ScriptUI slider: a hollow knob on a thin track, no number.
 fn slider(
     ui: &mut egui::Ui,
     size: egui::Vec2,
@@ -728,13 +791,22 @@ fn slider(
     max: f64,
 ) -> egui::Response {
     let (rect, mut r) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
-    let (left, right) = (
-        rect.left() + look::KNOB_RADIUS + 1.,
-        rect.right() - look::KNOB_RADIUS - 1.,
-    );
-    let span = (right - left).max(1.);
+    let vertical = rect.height() > rect.width();
+    let (start, end) = if vertical {
+        (
+            rect.top() + look::KNOB_RADIUS + 1.,
+            rect.bottom() - look::KNOB_RADIUS - 1.,
+        )
+    } else {
+        (
+            rect.left() + look::KNOB_RADIUS + 1.,
+            rect.right() - look::KNOB_RADIUS - 1.,
+        )
+    };
+    let span = (end - start).max(1.);
     if let Some(p) = r.interact_pointer_pos() {
-        let t = f64::from(((p.x - left) / span).clamp(0., 1.));
+        let pos = if vertical { p.y } else { p.x };
+        let t = f64::from(((pos - start) / span).clamp(0., 1.));
         let v = min + t * (max - min);
         if v != *value {
             *value = v;
@@ -746,13 +818,23 @@ fn slider(
     } else {
         0.
     };
-    let knob = egui::pos2(left + t * span, rect.center().y);
+    let at = start + t * span;
+    let knob = if vertical {
+        egui::pos2(rect.center().x, at)
+    } else {
+        egui::pos2(at, rect.center().y)
+    };
     let painter = ui.painter();
     let track = egui::Stroke::new(2., look::BUTTON);
     let gap = look::KNOB_RADIUS + 2.;
-    for (a, b) in [(left, knob.x - gap), (knob.x + gap, right)] {
+    for (a, b) in [(start, at - gap), (at + gap, end)] {
         if b > a {
-            painter.line_segment([egui::pos2(a, knob.y), egui::pos2(b, knob.y)], track);
+            let line = if vertical {
+                [egui::pos2(knob.x, a), egui::pos2(knob.x, b)]
+            } else {
+                [egui::pos2(a, knob.y), egui::pos2(b, knob.y)]
+            };
+            painter.line_segment(line, track);
         }
     }
     painter.circle_stroke(
@@ -1157,7 +1239,7 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                     if let Some(tabs) = node["items"].as_array() {
                         let line = egui::Layout::left_to_right(egui::Align::Center);
                         let head =
-                            egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 26.));
+                            egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), TABS));
                         let head = egui::UiBuilder::new().max_rect(head).layout(line);
                         let ui = &mut ui.new_child(head);
                         for (i, tab) in tabs.iter().enumerate() {
@@ -1479,17 +1561,18 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                     let max = node["max"].as_f64().unwrap_or(100.).max(min);
                     let mut value = node["value"].as_f64().unwrap_or(min);
                     if node["type"] != "progressbar" {
-                        let r = slider(
-                            ui,
-                            fixed.unwrap_or(egui::vec2(100., 20.)),
-                            &mut value,
-                            min,
-                            max,
-                        );
+                        let size = fixed.unwrap_or(egui::vec2(100., 20.));
+                        let vertical_bar = node["type"] == "scrollbar" && size.y > size.x;
+                        let r = if vertical_bar {
+                            scrollbar(ui, size, &mut value, min, max, node)
+                        } else {
+                            slider(ui, size, &mut value, min, max)
+                        };
+                        if r.changed() && (vertical_bar || r.dragged()) {
+                            event(cx, "onChanging", json!(value));
+                        }
                         if r.drag_stopped() || (r.changed() && !r.dragged()) {
                             event(cx, "onChange", json!(value));
-                        } else if r.changed() {
-                            event(cx, "onChanging", json!(value));
                         }
                         response = Some(r);
                     } else {
@@ -1535,6 +1618,44 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
 mod tests {
     use super::*;
     use egui::vec2;
+
+    #[test]
+    fn only_a_hovered_vertical_bar_takes_wheel_steps() {
+        let ctx = egui::Context::default();
+        let mut value = 74.;
+        let mut bar = egui::Rect::NOTHING;
+        let mut step = |at: Option<egui::Pos2>, amount: i32| {
+            let mut raw = egui::RawInput::default();
+            if let Some(p) = at {
+                raw.events.push(egui::Event::PointerMoved(p));
+                raw.events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: vec2(0., -1.),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: Default::default(),
+                });
+            }
+            ctx.run_ui(raw, |ui| {
+                bar = scrollbar(
+                    ui,
+                    vec2(22., 160.),
+                    &mut value,
+                    0.,
+                    100.,
+                    &json!({"step":amount}),
+                )
+                .rect;
+            })
+            .textures_delta
+            .clear();
+            (bar.center(), value)
+        };
+        let (p, _) = step(None, 1);
+        assert_eq!(step(Some(p), 1).1, 75.);
+        assert_eq!(step(Some(p), 1).1, 76.);
+        assert_eq!(step(Some(p + vec2(30., 0.)), 1).1, 76.);
+        assert_eq!(step(Some(p), 4).1, 80.);
+    }
 
     /// The frames of a window whose edge the user drags, and a script that answers with `answer`:
     /// how often that is told, and the size there is at the end.
