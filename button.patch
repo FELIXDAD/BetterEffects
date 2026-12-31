@@ -1,0 +1,57 @@
+diff --git a/crates/bae-ui/src/dialog.rs b/crates/bae-ui/src/dialog.rs
+index 30f8a663a25..6274b31c0f4 100644
+--- a/crates/bae-ui/src/dialog.rs
++++ b/crates/bae-ui/src/dialog.rs
+@@ -1468,6 +1468,52 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn tall_list_keeps_one_pass_and_clickable_rows() {
++        use egui_kittest::kittest::Queryable as _;
++        #[derive(Default)]
++        struct List {
++            passes: usize,
++            selected: bool,
++            accepted: bool,
++        }
++        let mut h = egui_kittest::Harness::builder()
++            .with_size(vec2(740., 410.))
++            .build_ui_state(
++                |ui, list: &mut List| {
++                    if crate::testing::first_pass_installs_fonts(ui.ctx()) {
++                        return;
++                    }
++                    list.passes += 1;
++                    window(ui.ctx(), Id::new("list"), "Choose", |ui| {
++                        ui.set_width(360.);
++                        ui.label("Title");
++                        egui::ScrollArea::vertical()
++                            .max_height(400.)
++                            .show(ui, |ui| {
++                                for i in 0..40 {
++                                    if ui.button(format!("Item {i}")).clicked() {
++                                        list.selected = true;
++                                    }
++                                }
++                            });
++                        list.accepted |= buttons(ui, true) == Outcome::Ok;
++                    });
++                },
++                List::default(),
++            );
++        h.run_steps(5);
++        let before = h.state().passes;
++        h.run_steps(10);
++        assert_eq!(h.state().passes - before, 10, "unstable dialog layout");
++        h.get_by_label("Item 1").click();
++        h.run_steps(3);
++        assert!(h.state().selected);
++        h.get_by_label("OK").click();
++        h.run_steps(3);
++        assert!(h.state().accepted);
++    }
++
+     #[test]
+     fn oversized_dialog_keeps_both_buttons_in_the_work_area() {
+         use egui_kittest::kittest::Queryable as _;

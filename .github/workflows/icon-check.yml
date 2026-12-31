@@ -1,0 +1,46 @@
+name: Dialog measurements before and after
+on:
+  push:
+    branches: ['tmp/icons-dialog-layout']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: Test click targets and nested lists on 7c2cee067b8
+        run: cargo test --locked -p bae-ui --lib -- dialog::tests:: dialog::alert_tests:: --nocapture
+      - name: Check dialog implementation
+        if: '!cancelled()'
+        run: cargo clippy --locked -p bae-ui --all-targets --no-deps -- -D warnings
+      - name: Measure the original forms on train 383
+        if: '!cancelled()'
+        run: |
+          git apply -R button.patch
+          cp crates/bae-ui/src/dialog.rs "$RUNNER_TEMP/base.rs"
+          cp dialog-before.rs crates/bae-ui/src/dialog.rs
+          python matrix.py
+          cargo test --locked --no-fail-fast -p bae-ui -p bae-ui-market -p bae-ui-motion --lib seal_dialog_matrix -- --nocapture --test-threads=1
+      - name: Measure the constrained forms on train 383
+        if: '!cancelled()'
+        run: |
+          git restore -- crates
+          python matrix.py
+          cargo test --locked --no-fail-fast -p bae-ui -p bae-ui-market -p bae-ui-motion --lib seal_dialog_matrix -- --nocapture --test-threads=1
