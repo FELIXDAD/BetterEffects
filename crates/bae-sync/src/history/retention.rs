@@ -1,0 +1,148 @@
+//! Per-project policy and durable receipts. These are history metadata like names and
+//! layout, outside the user's undo stack. A relay acknowledging a message is not a
+//! receipt from another editor.
+use super::{History, ProjectVersion, VersionJson};
+use crate::{ClientId, SyncError};
+use bae_model::{
+    AuthorId, ColdSort as _,
+    loro::{LoroValue, ValueOrContainer},
+};
+
+const SETTINGS: &str = "edit-history";
+const READERS: &str = "edit-readers";
+const RECEIPTS: &str = "edit-receipts";
+const RELEASED: &str = "edit-released";
+
+/// How much individual editing history the project keeps between checkpoints.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HistoryRetention {
+    #[default]
+    All,
+    Week,
+    Day,
+    Hour,
+}
+impl HistoryRetention {
+    pub fn seconds(self) -> Option<i64> {
+        match self {
+            Self::All => None,
+            Self::Week => Some(604800),
+            Self::Day => Some(86400),
+            Self::Hour => Some(3600),
+        }
+    }
+}
+
+impl History {
+    /// None means no decision yet. An explicit All must not prompt again.
+    pub fn retention(&self) -> Option<HistoryRetention> {
+        let ValueOrContainer::Value(LoroValue::I64(n)) =
+            self.doc().get_map(SETTINGS).get("seconds")?
+        else {
+            return None;
+        };
+        Some(match n {
+            3600 => HistoryRetention::Hour,
+            86400 => HistoryRetention::Day,
+            604800 => HistoryRetention::Week,
+            _ => HistoryRetention::All,
+        })
+    }
+    pub fn set_retention(
+        &mut self,
+        author: &AuthorId,
+        value: HistoryRetention,
+    ) -> Result<(), SyncError> {
+        if self.retention() != Some(value) {
+            self.doc()
+                .get_map(SETTINGS)
+                .insert("seconds", value.seconds().unwrap_or(0))?;
+            self.commit(author, "history.retention");
+        }
+        Ok(())
+    }
+    /// Even a reader that has never sent a receipt must prevent truncation.
+    pub fn note_reader(
+        &mut self,
+        author: &AuthorId,
+        client: &ClientId,
+        name: &str,
+    ) -> Result<(), SyncError> {
+        let readers = self.doc().get_map(READERS);
+        if readers.get(client.as_str()).is_none() {
+            readers.insert(client.as_str(), name)?;
+            self.commit(author, "history.reader");
+        }
+        Ok(())
+    }
+    pub fn confirm_read(
+        &mut self,
+        author: &AuthorId,
+        client: &ClientId,
+        name: &str,
+        version: &ProjectVersion,
+    ) -> Result<(), SyncError> {
+        let key = client.as_str();
+        let data = serde_json::to_string(&version.to_json()).expect("version");
+        let ack = self.doc().get_map(RECEIPTS);
+        let release = self.doc().get_map(RELEASED);
+        let readers = self.doc().get_map(READERS);
+        if !matches!(readers.get(key),Some(ValueOrContainer::Value(LoroValue::String(s))) if s.as_str()==name)
+        {
+            readers.insert(key, name)?;
+        }
+        if !matches!(ack.get(key),Some(ValueOrContainer::Value(LoroValue::String(s))) if s.as_str()==data)
+        {
+            ack.insert(key, data)?;
+        }
+        if release.get(key).is_some() {
+            release.delete(key)?;
+        }
+        self.commit(author, "history.receipt");
+        Ok(())
+    }
+    /// A malformed or missing receipt is an empty version, never permission to prune.
+    pub fn blockers(&self, wanted: &ProjectVersion) -> Vec<(String, String)> {
+        let LoroValue::Map(readers) = self.doc().get_map(READERS).get_value() else {
+            return Vec::new();
+        };
+        let ack = self.doc().get_map(RECEIPTS);
+        let release = self.doc().get_map(RELEASED);
+        let mut waiting = Vec::new();
+        for (id, display) in readers.iter() {
+            if matches!(
+                release.get(id),
+                Some(ValueOrContainer::Value(LoroValue::Bool(true)))
+            ) {
+                continue;
+            }
+            if let Some(ValueOrContainer::Value(LoroValue::String(s))) = ack.get(id)
+                && let Ok(v) = serde_json::from_str::<VersionJson>(&s)
+                && let Ok(v) = ProjectVersion::from_json(&v)
+                && v.includes(wanted)
+            {
+                continue;
+            }
+            let name = match display {
+                LoroValue::String(s) if !s.is_empty() => s.to_string(),
+                _ => id.to_string(),
+            };
+            waiting.push((id.to_string(), name));
+        }
+        waiting.cold_sort();
+        waiting
+    }
+    pub fn stop_waiting(
+        &mut self,
+        author: &AuthorId,
+        id: &str,
+        wanted: &ProjectVersion,
+    ) -> Result<bool, SyncError> {
+        if !self.blockers(wanted).iter().any(|(key, _)| key == id) {
+            return Ok(false);
+        }
+        self.doc().get_map(RELEASED).insert(id, true)?;
+        self.commit(author, "history.stop_waiting");
+        Ok(true)
+    }
+}

@@ -38,6 +38,8 @@ use crate::ops::Walker;
 use crate::protocol::DocKey;
 
 mod auto;
+mod retention;
+pub use retention::HistoryRetention;
 
 pub use auto::{AutoSnapshotStats, AutoSnapshots, Retention, RetentionTier, auto_snapshot_name};
 

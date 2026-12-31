@@ -74,8 +74,8 @@ pub use docs::{
 pub use error::SyncError;
 pub use history::{
     AutoSnapshotStats, AutoSnapshots, Branch, Checkpoint, CheckpointId, CheckpointKind, History,
-    Layout, MergeRecord, Placement, Placements, PrimChange, PrimDiff, ProjectDocs, ProjectVersion,
-    Retention, RetentionTier, RevertScope, VersionJson, VersionView,
+    HistoryRetention, Layout, MergeRecord, Placement, Placements, PrimChange, PrimDiff,
+    ProjectDocs, ProjectVersion, Retention, RetentionTier, RevertScope, VersionJson, VersionView,
 };
 #[cfg(feature = "hub")]
 pub use hub::{ACCESS_HEADER, HubLimits, HubTransport, MAX_INCOMING_HEADER};

@@ -35,6 +35,8 @@ pub use links::{NotPutAway, PuttingAway};
 #[cfg(test)]
 mod package_tests;
 pub mod put_away;
+mod retention;
+pub(crate) use retention::RetentionStatus;
 mod saving;
 use saving::Kind;
 pub use saving::SaveCanceled;
@@ -285,6 +287,13 @@ impl Named {
                 .iter()
                 .map(|b| [b.id.to_string(), b.name.clone(), b.note.clone()]),
         );
+        if let Some(policy) = history.retention() {
+            named.push([
+                "history.retention".into(),
+                policy.seconds().unwrap_or(0).to_string(),
+                String::new(),
+            ]);
+        }
         named.cold_sort();
         Named(named)
     }
@@ -418,6 +427,7 @@ pub struct Sharing {
     /// Our name as last checked against the history's names while online
     /// ([`Document::publish_name`]); `None` before.
     name_checked: Option<String>,
+    receipt: Option<Instant>,
 }
 
 impl Sharing {
@@ -2457,6 +2467,7 @@ impl Document {
             recovering: self.is_file(),
             set_aside: None,
             name_checked: None,
+            receipt: None,
         });
         *self.local_events.lock().unwrap() = Some(Vec::new());
     }
@@ -3068,6 +3079,7 @@ impl Document {
         if recovered && self.is_private() && self.project_changed() {
             self.notices.push(SharingNotice::Recovered);
         }
+        self.record_readers(first_came);
         self.follow_file(file);
         if let Some(why) = unshared {
             self.leave_unshared(&why);
