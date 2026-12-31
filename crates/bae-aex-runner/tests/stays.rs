@@ -187,6 +187,65 @@ fn a_registered_point_tracker_does_not_need_an_idle_loop() {
 }
 
 #[test]
+fn point_tracking_uses_the_selected_world_and_keeps_context_between_frames() {
+    use bae_aex_host::ipc::{TrackFrame, TrackPoint};
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "tracker_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    runner
+        .open_tracker(&plugin, "BAE Test Tracker".into())
+        .unwrap();
+    let point = TrackPoint {
+        feature: [2., 4., 6., 8.],
+        search: [0., 0., 12., 16.],
+        reference: 0,
+        enabled: true,
+    };
+    for pass in 0..2 {
+        let frame = TrackFrame {
+            pictures: vec![[16, 16], [32, 24]],
+            current: 1,
+            points: vec![
+                point,
+                TrackPoint {
+                    enabled: false,
+                    ..point
+                },
+            ],
+        };
+        let result = runner
+            .track(frame, |memory, ranges, reused| {
+                assert_eq!(reused, pass != 0);
+                if !reused {
+                    memory[ranges[0].clone()].fill(42);
+                    let first = ranges[0].start + (4 * 16 + 2) * 4;
+                    memory[first..first + 4].copy_from_slice(&[255, 77, 128, 179]);
+                }
+                memory[ranges[1].clone()].fill(1 + pass);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(result, [[5., 6., 0.875], [4., 6., 0.]]);
+    }
+    runner.close_tracker().unwrap();
+    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    for row in [
+        "source\tsize\ttrack\t0\t2 32 24",
+        "frame\tworld\ttrack\t0\t32 24 Some([2, 2, 2, 2])",
+        "feature\tworld\ttrack\t0\t4 4 Some([255, 77, 128, 179])",
+        "AEGP_GetTrackData\tread\ttracker\t0\ttrue",
+    ] {
+        assert!(text.contains(row), "{text}");
+    }
+}
+
+#[test]
 fn a_queue_listener_stays_without_an_idle_hook() {
     let _one = alone();
     let folder = tempfile::tempdir().unwrap();

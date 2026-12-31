@@ -1703,6 +1703,62 @@ pub enum FileRead {
     Sound(u32, u32),
 }
 
+/// One reference rectangle and its search window in the current picture.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct TrackPoint {
+    /// Feature box in layer pixels.
+    pub feature: [f64; 4],
+    /// Search box in layer pixels.
+    pub search: [f64; 4],
+    /// Index of the reference picture.
+    pub reference: usize,
+    /// Whether the tracker should analyze this point.
+    pub enabled: bool,
+}
+
+/// Unique pictures, in slot order so a current frame can become a
+/// reference without being read back or copied again.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TrackFrame {
+    /// Dimensions of the distinct pictures.
+    pub pictures: Vec<[u32; 2]>,
+    /// Index of the current frame.
+    pub current: usize,
+    /// Track points in layer order.
+    pub points: Vec<TrackPoint>,
+}
+
+impl TrackFrame {
+    /// Checked, aligned pixel ranges inside shared frame memory.
+    pub fn layout(&self) -> Option<Vec<std::ops::Range<usize>>> {
+        if self.current >= self.pictures.len()
+            || self.points.len() > i32::MAX as usize
+            || self.points.iter().any(|p| {
+                p.reference >= self.pictures.len()
+                    || p.feature.iter().chain(&p.search).any(|x| !x.is_finite())
+            })
+        {
+            return None;
+        }
+        let mut start = 0usize;
+        self.pictures
+            .iter()
+            .map(|&[w, h]| {
+                if w == 0 || h == 0 || w > i32::MAX as u32 / 4 || h > i32::MAX as u32 {
+                    return None;
+                }
+                let len = (w as usize * 4).checked_mul(h as usize)?;
+                let end = start.checked_add(len)?;
+                let range = start..end;
+                start = end
+                    .checked_add(WORLD_SLACK + 1)?
+                    .checked_next_multiple_of(REGION_ALIGN)?;
+                (start <= isize::MAX as usize).then_some(range)
+            })
+            .collect()
+    }
+}
+
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
@@ -1725,10 +1781,20 @@ pub enum Request {
     CloseFile(usize),
     /// One analysis in a dedicated general plug-in runner.
     OpenTracker {
+        /// Plug-in binary.
         plugin: PathBuf,
+        /// Stable identifier.
         match_name: String,
     },
+    /// Finish the active analysis and release its instance.
     CloseTracker,
+    /// Analyze one frame and return each point and its confidence.
+    Track {
+        /// Picture layout and search regions.
+        frame: TrackFrame,
+        /// New mapping, if the previous one cannot be reused.
+        shm: Option<ShmSpec>,
+    },
     /// Every effect of a plug-in file (a scan: each is set up, then let go).
     Describe {
         /// `.plugin` bundle or `.aex`.
@@ -1861,6 +1927,8 @@ pub enum Reply {
     Verified(bool),
     /// The process-local input number and its description, never any pointers.
     OpenedFile(usize, FileInfo),
+    /// x, y and confidence in feature order.
+    Tracked(Vec<[f32; 3]>),
     /// [`Request::Describe`]: each effect, or why it could not be set up.
     Described(Vec<Result<EffectInfo, String>>),
     /// [`Request::Load`].
@@ -2862,7 +2930,8 @@ impl Runner {
         if let (
             Request::Render { shm: Some(_), .. }
             | Request::DialogPixels { shm: Some(_), .. }
-            | Request::ReadFile { shm: Some(_), .. },
+            | Request::ReadFile { shm: Some(_), .. }
+            | Request::Track { shm: Some(_), .. },
             Some(shm),
         ) = (request, &self.shm)
             && let Err(e) = shm.send_fd(self.stdin.as_ref().expect("open until dropped"))
@@ -3055,14 +3124,15 @@ impl Runner {
     /// Sends a frame's request ([`Self::exchange`]) and waits for its reply
     /// with [`Patience`].
     fn exchange_frame(&mut self, request: &Request) -> Result<Reply, RunnerError> {
-        let renders = matches!(request, Request::Render { .. });
+        let renders = matches!(request, Request::Render { .. } | Request::Track { .. });
         let _turn = renders.then(|| self.turn());
         let cancellable = matches!(
             request,
-            Request::Render {
-                cancellable: true,
-                ..
-            }
+            Request::Track { .. }
+                | Request::Render {
+                    cancellable: true,
+                    ..
+                }
         );
         if cancellable {
             let last = self
@@ -3272,6 +3342,7 @@ impl Runner {
         }
     }
 
+    /// Load a point tracker in a separate analysis process.
     pub fn open_tracker(&mut self, plugin: &Path, match_name: String) -> Result<(), RunnerError> {
         match self.loads(&Request::OpenTracker {
             plugin: plugin.to_owned(),
@@ -3284,6 +3355,34 @@ impl Runner {
         }
     }
 
+    /// Fill the shared pictures directly. The old slots are still valid
+    /// when the mapping was reused and their ranges have not changed.
+    pub fn track(
+        &mut self,
+        frame: TrackFrame,
+        fill: impl FnOnce(&mut [u8], &[std::ops::Range<usize>], bool) -> Result<(), String>,
+    ) -> Result<Vec<[f32; 3]>, RunnerError> {
+        let ranges = frame
+            .layout()
+            .ok_or_else(|| RunnerError::Failed("invalid tracker pictures".into()))?;
+        let len = ranges.last().unwrap().end + WORLD_SLACK;
+        self.frame_memory(len + 1)?;
+        let shm = self.shm.as_mut().unwrap();
+        fill(&mut shm.map[..len], &ranges, self.mapped).map_err(RunnerError::Failed)?;
+        let shm = (!self.mapped).then(|| shm.spec());
+        let count = frame.points.len();
+        match self.exchange_frame(&Request::Track { frame, shm })? {
+            Reply::Tracked(points)
+                if points.len() == count && points.iter().flatten().all(|x| x.is_finite()) =>
+            {
+                self.mapped = true;
+                Ok(points)
+            }
+            _ => Err(RunnerError::Failed("invalid tracker result".into())),
+        }
+    }
+
+    /// Release the context, instance and global data in that order.
     pub fn close_tracker(&mut self) -> Result<(), RunnerError> {
         match self.exchange(&Request::CloseTracker, self.load_timeout)? {
             Reply::Done => Ok(()),

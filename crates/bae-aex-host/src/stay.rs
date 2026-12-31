@@ -93,7 +93,9 @@ pub struct FileFormat {
 /// A point tracker, identified within its plug-in by its stable match name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tracker {
+    /// Plug-in label displayed in tracker options.
     pub name: String,
+    /// Stable identifier supplied at registration.
     pub match_name: String,
 }
 
