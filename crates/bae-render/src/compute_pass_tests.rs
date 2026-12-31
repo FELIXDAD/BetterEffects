@@ -119,3 +119,52 @@ fn colour_conversion_and_frame_blend_after_dispatches_follow_them() {
     assert_eq!(pixels(&gpu, &nested), pixels(&gpu, &nested_alone));
     assert_eq!(pixels(&gpu, &nested_alone), expected);
 }
+
+#[test]
+fn separate_fields_before_conversion_without_borrowing_an_opposite_line() {
+    use crate::input::SourceField;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let pipeline = fill_pipeline(&gpu);
+    let passes = Arc::new(ColorPasses::default());
+    let prepared = Prepared::new(gpu.device(), gpu.queue(), &Default::default());
+    let source = with_encode_context(&gpu, |ctx| fill(ctx, &pipeline)).unwrap();
+    let original = read_pixels(&gpu, &source).unwrap();
+    for fine in [true, false] {
+        for lower in [true, false] {
+            let field = SourceField { lower, fine };
+            let out = with_encode_context(&gpu, |ctx| {
+                passes.convert_picture(ctx, &source, &prepared, Some(field))
+            })
+            .unwrap();
+            let result = read_pixels(&gpu, &out).unwrap();
+            for y in 0..8 {
+                let row = if lower { y.max(1) } else { y.min(6) };
+                for x in 0..16 {
+                    assert_eq!(
+                        result[y * 16 + x],
+                        original[row * 16 + x],
+                        "{lower} {fine} {x} {y}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn two_field_times_do_not_share_a_cache_entry() {
+    use crate::input::SourceField;
+    use bae_model::{FrameRate, Time};
+    for rate in [FrameRate::FPS_24, FrameRate::FPS_29_97] {
+        let first = SourceField {
+            lower: true,
+            fine: false,
+        };
+        let second = first.at(rate, Time(rate.frame_duration().0 / 2));
+        assert!(!second.lower);
+        assert_eq!(first, first.at(rate, rate.frame_duration()));
+        assert_eq!(first, first.at(rate, Time::ZERO));
+    }
+}
