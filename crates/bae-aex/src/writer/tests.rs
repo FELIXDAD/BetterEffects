@@ -368,6 +368,7 @@ fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
         log.contains("icc=1 rgb=1 cicp=1/13/0/1 valid=1 errors=0,0,0,0,0"),
         "{log}"
     );
+    assert!(log.contains("count=2 index=1 file=confirmed.b3o"), "{log}");
     for stage in ["changed", "start"] {
         let expected = format!(
             "stage={stage} still=0 first=37 start=37037/24000 step=1001/24000 errors=[0, 0, 0, 0]"

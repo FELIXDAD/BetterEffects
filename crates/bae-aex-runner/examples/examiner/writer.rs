@@ -233,6 +233,55 @@ fn mode() -> Option<String> {
     .then(|| value.to_owned())
 }
 
+unsafe fn confirmed_output(data: Basic, io: &Output, mem: &Memory, spec: Out) -> Option<()> {
+    // SAFETY: query only the current output and return the path allocation
+    // to the same host. Queue and module references are borrowed.
+    unsafe {
+        let basic = &*(*data).pica_basicP;
+        let items = acquire::<ae::AEGP_RQItemSuite4>(basic, c"AEGP Render Queue Item Suite", 5)?;
+        let modules =
+            acquire::<ae::AEGP_OutputModuleSuite4>(basic, c"AEGP Output Module Suite", 4)?;
+        let (mut item, mut module) = (null_mut(), null_mut());
+        let err = io.AEGP_GetOutSpecOutputModule?(spec, &mut item, &mut module);
+        if err != 0 || module.is_null() || item.is_null() {
+            event("ConfirmedOutput", &format!("missing={err}"));
+            return None;
+        }
+        let mut count = 0;
+        if items.table.AEGP_GetNumOutputModulesForRQItem?(item, &mut count) != 0
+            || !(1..=1024).contains(&count)
+        {
+            return None;
+        }
+        let mut place = -1;
+        for i in 0..count {
+            let mut found = null_mut();
+            if modules.table.AEGP_GetOutputModuleByIndex?(item, i, &mut found) == 0
+                && found == module
+            {
+                place = i;
+                break;
+            }
+        }
+        let mut path = null_mut();
+        let free = mem.AEGP_FreeMemHandle?;
+        if modules.table.AEGP_GetOutputFilePath?(item, module, &mut path) != 0 || path.is_null() {
+            return None;
+        }
+        let name = filename(mem, path);
+        free(path);
+        let name = name?;
+        event(
+            "ConfirmedOutput",
+            &format!(
+                "count={count} index={place} file={}",
+                name.file_name()?.to_str()?
+            ),
+        );
+    }
+    Some(())
+}
+
 unsafe fn output_color(data: Basic, io: &Output, spec: Out) -> Option<()> {
     // SAFETY: all results are local. Dispose each returned profile exactly
     // once using the same host's Color Settings suite.
@@ -768,6 +817,7 @@ unsafe extern "C" fn start(data: Basic, spec: Out, flags: i32) -> i32 {
                         "different"
                     },
                 );
+                let _ = confirmed_output(data, io, mem, spec);
                 let _ = output_color(data, io, spec);
                 let same = revisions(data, spec, mem, &path).is_some();
                 event("OutRevisions", if same { "match" } else { "different" });
