@@ -43,7 +43,7 @@ impl Field {
     fn set(self, p: &mut FeatherPoint, value: f64) {
         match self {
             Self::Tension => p.tension = (value / 100.).clamp(0., 1.),
-            Self::Radius => p.radius = value.max(0.),
+            Self::Radius => p.radius = value.max(0.).copysign(p.radius),
         }
     }
 
