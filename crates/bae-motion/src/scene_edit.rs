@@ -1,16 +1,18 @@
 //! Layer > Scene Edit Detection… applies what the analysis found
 //! (`layer.apply_scene_edits`, AE's undo name "Apply Detections"), one undo
-//! step: at each detected cut a layer marker, and/or the layer split there,
-//! each piece optionally pre-composed into a "Scene Edit Detection" folder.
+//! step: at each detected cut a layer marker, or the layer split there,
+//! each piece optionally pre-composed into "Scene Edit Detection / layer name".
 
 use bae_model::ColdSort as _;
-use bae_model::{Command, CommandError, PrimPath, Time, Transaction};
+use bae_model::{Command, CommandError, PrimPath, PrimType, Time, Transaction};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::comp::{CreateFolder, CreateFolderParams, MoveItems, MoveItemsParams};
+use crate::comp::{MoveItems, MoveItemsParams, create_project_folder};
 use crate::layer::{LayersOutput, SplitLayers, SplitLayersParams};
-use crate::markers::{AddMarker, AddMarkerParams};
+use crate::markers::{
+    AddMarker, AddMarkerParams, DeleteMarkers, DeleteMarkersParams, MarkerFields, markers_of,
+};
 use crate::precompose::{Precompose, PrecomposeMode, PrecomposeParams};
 use crate::query;
 use crate::util::{ensure_unlocked, fail};
@@ -42,7 +44,7 @@ impl Command for ApplySceneEdits {
     type Output = LayersOutput;
     const ID: &'static str = "layer.apply_scene_edits";
     const TITLE: &'static str = "Apply Detections";
-    const DESCRIPTION: &'static str = "AE Layer > Scene Edit Detection: at each detected cut (comp times) a layer marker and/or a split of the layer; with `precomps` each piece is pre-composed into a 'Scene Edit Detection' folder. Returns the pieces (pre-comp layers with `precomps`), first shot first.";
+    const DESCRIPTION: &'static str = "AE Layer > Scene Edit Detection: at each detected cut (comp times) a layer marker or a split of the layer; with `precomps` each piece is pre-composed into a 'Scene Edit Detection' folder. Returns the pieces (pre-comp layers with `precomps`), first shot first.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<LayersOutput, CommandError> {
         let layer = p.layer;
@@ -59,7 +61,19 @@ impl Command for ApplySceneEdits {
         times.cold_sort();
         times.dedup();
         let mut pieces = vec![layer.clone()];
+        if times.is_empty() {
+            return Ok(LayersOutput { paths: pieces });
+        }
+        let layer_name = query::display_name_of(tx.stage(), &layer);
         if p.split {
+            // SplitLayers duplicates markers, so remove them once before splitting.
+            let markers: Vec<_> = markers_of(tx.stage(), &layer)
+                .into_iter()
+                .map(|(path, _)| path)
+                .collect();
+            if !markers.is_empty() {
+                DeleteMarkers.run(tx, DeleteMarkersParams { markers })?;
+            }
             for &t in &times {
                 let last = pieces.last().cloned().expect("not empty");
                 let out = SplitLayers.run(
@@ -72,11 +86,18 @@ impl Command for ApplySceneEdits {
                 )?;
                 pieces.extend(out.paths.into_iter().take(1));
             }
-        }
-        if p.markers {
-            // After the split each cut marks the start of its own piece.
+        } else if p.markers {
+            // Keep annotations and do not stack a second marker on a repeated detection.
+            let existing = markers_of(tx.stage(), &layer);
             for (i, &t) in times.iter().enumerate() {
-                let owner = pieces.get(i + 1).unwrap_or(&layer).clone();
+                let key = query::to_key_time(tx.stage(), &layer, t);
+                if existing
+                    .binary_search_by_key(&key, |(_, time)| *time)
+                    .is_ok()
+                {
+                    continue;
+                }
+                let owner = layer.clone();
                 AddMarker.run(
                     tx,
                     AddMarkerParams {
@@ -84,7 +105,14 @@ impl Command for ApplySceneEdits {
                         owners: Vec::new(),
                         time: None,
                         comp_time: Some(t),
-                        fields: Default::default(),
+                        fields: MarkerFields {
+                            comment: Some((i + 1).to_string()),
+                            segment: Some(false),
+                            protected_region: Some(false),
+                            duration: Some(Time::ZERO),
+                            label: Some(5),
+                            ..Default::default()
+                        },
                     },
                 )?;
             }
@@ -92,25 +120,33 @@ impl Command for ApplySceneEdits {
         if p.split && p.precomps {
             let name = p
                 .folder_name
+                .filter(|name| !name.trim().is_empty())
                 .unwrap_or_else(|| "Scene Edit Detection".to_owned());
-            let folder = CreateFolder
-                .run(
-                    tx,
-                    CreateFolderParams {
-                        items: Vec::new(),
-                        name: Some(name),
-                        parent: None,
-                        label: None,
-                    },
-                )?
-                .path;
+            let root = PrimPath::root();
+            let parent = tx
+                .stage()
+                .children_of_type(&root, &PrimType::FOLDER)
+                .into_iter()
+                .find(|path| query::display_name_of(tx.stage(), path) == name);
+            let parent = match parent {
+                Some(folder) => folder,
+                None => create_project_folder(tx, &root, name, None)?,
+            };
+            // Two layers can have the same display name but distinct shots.
+            let folder = create_project_folder(tx, &parent, layer_name.clone(), None)?;
             let mut layers = Vec::new();
-            for piece in pieces {
+            let comp = crate::names::localized("Comp");
+            let source = crate::markers::marker_source(tx.stage(), &layer)
+                .map(|p| query::display_name_of(tx.stage(), &p));
+            for (i, piece) in pieces.into_iter().enumerate() {
+                if let Some(source) = &source {
+                    crate::rename::rename(tx, &piece, source)?;
+                }
                 let out = Precompose.run(
                     tx,
                     PrecomposeParams {
                         layers: vec![piece],
-                        name: None,
+                        name: Some(format!("{layer_name} {comp} {}", i + 1)),
                         mode: PrecomposeMode::Move,
                         adjust_duration: true,
                         time: None,
@@ -126,6 +162,11 @@ impl Command for ApplySceneEdits {
                 layers.push(out.layer);
             }
             pieces = layers;
+        }
+        if p.split {
+            for (i, piece) in pieces.iter().enumerate() {
+                crate::rename::rename(tx, piece, &format!("{layer_name} {}", i + 1))?;
+            }
         }
         Ok(LayersOutput { paths: pieces })
     }
