@@ -758,25 +758,48 @@ impl Sublayer {
         next.tree = doc.get_tree(TREE);
         next.doc = doc;
         next.rebuild();
-        let changes = self.set_mirror(next.mirror());
+        // Keep a drag visible. Its saved mirror now points at the new
+        // baseline, so releasing/cancelling applies to the received state.
+        let changes = if let Some(mut preview) = self.preview.take() {
+            let visible = self.mirror();
+            self.set_mirror(preview.mirror);
+            preview.mirror = next.mirror();
+            preview.meta = std::mem::replace(&mut next.meta, std::mem::take(&mut self.meta));
+            let changes = self.set_mirror(next.mirror());
+            next.set_mirror(visible);
+            next.preview = Some(preview);
+            changes
+        } else {
+            self.set_mirror(next.mirror())
+        };
+        next.archive = self.archive.take();
         next.own_deletes = std::mem::take(&mut self.own_deletes);
         *self = next;
         changes
     }
 
-    /// Import several update blobs, updating the mirror once.
-    pub(crate) fn import_batch(&mut self, blobs: &[Vec<u8>]) -> Result<Vec<Change>> {
+    pub(crate) fn replace_baseline<B: AsRef<[u8]>>(
+        &mut self,
+        blobs: &[B],
+    ) -> Result<Option<Vec<Change>>> {
         for (index, blob) in blobs.iter().enumerate() {
-            if let Some(base) = Self::incoming_baseline(&self.doc, blob)? {
+            if let Some(base) = Self::incoming_baseline(&self.doc, blob.as_ref())? {
                 // Logs can arrive out of order. Replay the rest on the copy
                 // before changing either the live layer or its mirror.
                 for (i, other) in blobs.iter().enumerate() {
                     if i != index {
-                        base.import(other)?;
+                        base.import(other.as_ref())?;
                     }
                 }
-                return Ok(self.adopt_baseline(base));
+                return Ok(Some(self.adopt_baseline(base)));
             }
+        }
+        Ok(None)
+    }
+    /// Import several update blobs, updating the mirror once.
+    pub(crate) fn import_batch(&mut self, blobs: &[Vec<u8>]) -> Result<Vec<Change>> {
+        if let Some(changes) = self.replace_baseline(blobs)? {
+            return Ok(changes);
         }
         // As one update, if they are updates: `LoroDoc::import_batch` checks the
         // document out, and goes through its whole history the first time (27 ms
