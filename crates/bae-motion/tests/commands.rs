@@ -4591,6 +4591,12 @@ fn preset_effects_come_with_their_switch_and_mask() {
         "{}/masks/Circle",
         bae_interop_ae::aep::PRESET_LAYER
     ));
+    // Only the first layer already has a mask with this name.
+    fx.run(
+        "effect.apply_preset",
+        json!({"layers": [layers[0]], "contents": [{"container": "masks", "tree": mask}]}),
+    );
+    let old = fx.stage.children(&layers[0].child("masks").unwrap())[0].clone();
     let angle = param_attr(3);
     let path = param_attr(4);
     fx.run(
@@ -4606,7 +4612,12 @@ fn preset_effects_come_with_their_switch_and_mask() {
     );
     for layer in &layers {
         let effects = bae_motion::effect::effects_of(&fx.stage, layer);
-        let mask = fx.stage.children(&layer.child("masks").unwrap())[0].clone();
+        let mask = fx
+            .stage
+            .children(&layer.child("masks").unwrap())
+            .into_iter()
+            .find(|m| m != &old)
+            .unwrap();
         assert_eq!(
             fx.value(&effects[1], &path),
             Some(Value::PrimRef(mask.clone()))
