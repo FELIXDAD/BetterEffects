@@ -64,6 +64,28 @@ pub struct Writeback {
     pub is_error: bool,
 }
 
+/// One command may notify multiple supervised parameters on the same
+/// instance. Keep the last returned state, even if a later call fails or
+/// has no state. Drop superseded buffers before asking another question.
+pub fn one_edit(
+    replies: impl Iterator<Item = Result<Changes, String>>,
+) -> Vec<Result<Changes, String>> {
+    let mut answers: Vec<Result<Changes, String>> = Vec::new();
+    let mut state: Option<usize> = None;
+    for reply in replies {
+        if reply
+            .as_ref()
+            .is_ok_and(|r| r.parameters.iter().any(|p| p.attr == STATE_ATTR))
+            && let Some(previous) = state.replace(answers.len())
+            && let Ok(old) = &mut answers[previous]
+        {
+            old.parameters.retain(|p| p.attr != STATE_ATTR);
+        }
+        answers.push(reply);
+    }
+    answers
+}
+
 impl Changes {
     /// The effect, and what became of its own control ([`super::drawn`]).
     pub fn take_ui(&mut self) -> Option<(PrimPath, u32, u64, UiAnswer)> {
@@ -104,6 +126,13 @@ impl Changes {
         }
         let edit = |attr: &str, value: Value| json!({"path":self.effect,"attr":attr,"time":self.time,"value":value});
         for p in self.parameters {
+            if p.attr == STATE_ATTR
+                && current
+                    .attr(&p.attr)
+                    .is_some_and(|a| a.keyframes.is_empty() && a.value.as_ref() == Some(&p.value))
+            {
+                continue;
+            }
             if self.quiet && current.attr(&p.attr) != p.before.as_ref() {
                 continue;
             }

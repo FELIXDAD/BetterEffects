@@ -11,6 +11,7 @@ pub(super) struct Question {
     /// Its `step` is the undo step the answer belongs to (`None`: no step of the
     /// user's).
     request: dialog::Request,
+    also: Vec<u32>,
     stage: bae_model::Stage,
     base: Option<std::path::PathBuf>,
     /// The window a plug-in's own one belongs to (Windows).
@@ -41,6 +42,7 @@ type Drawing = Option<(Arc<GpuContext>, bae_render::Renderer)>;
 const DRAWING_STAYS: Duration = Duration::from_secs(5);
 
 /// What it takes to draw a layer for a plug-in.
+#[derive(Clone)]
 pub(super) struct Draws {
     /// `None`: BAE has no window yet.
     gpu: Option<Arc<GpuContext>>,
@@ -90,6 +92,23 @@ pub(super) struct Added {
     open: Option<(PrimPath, Option<UndoGroup>)>,
 }
 
+/// The first question determines order, even when two effects are edited together.
+fn group_changes(asks: Vec<(PrimPath, DialogAction)>) -> Vec<(PrimPath, DialogAction, Vec<u32>)> {
+    let mut groups: Vec<(PrimPath, DialogAction, Vec<u32>)> = Vec::with_capacity(asks.len());
+    let mut first = std::collections::BTreeMap::<PrimPath, usize>::new();
+    for (path, action) in asks {
+        if let DialogAction::Changed(id) = action {
+            if let Some(&i) = first.get(&path) {
+                groups[i].2.push(id);
+                continue;
+            }
+            first.insert(path.clone(), groups.len());
+        }
+        groups.push((path, action, Vec::new()));
+    }
+    groups
+}
+
 impl Shell {
     /// Runs a command on the project; AE plug-ins hear of the changes to their
     /// parameters, and their answer joins the command's undo step. So do the
@@ -117,8 +136,10 @@ impl Shell {
                 "effect.apply" => dialog::By::Adding,
                 _ => dialog::By::Other,
             };
-            for (effect, action) in dialog::questions(self.document.stage(), before, by) {
-                self.ask_aex(effect, action, step);
+            // The same undo group can span independent commands.
+            let asks = dialog::questions(self.document.stage(), before, by);
+            for (effect, action, also) in group_changes(asks) {
+                self.ask_aex(effect, action, step, also);
             }
             if edit {
                 let time = |effect: &PrimPath| self.time_of(effect);
@@ -165,7 +186,13 @@ impl Shell {
 
     /// Asks the plug-in of `effect` on a thread of its own ([`Question`]); its
     /// answer comes back as an event.
-    fn ask_aex(&mut self, effect: PrimPath, action: DialogAction, step: Option<UndoGroup>) {
+    fn ask_aex(
+        &mut self,
+        effect: PrimPath,
+        action: DialogAction,
+        step: Option<UndoGroup>,
+        also: Vec<u32>,
+    ) {
         let time = self.time_of(&effect);
         let stage = self.document.stage();
         let kind = (stage.prim(&effect)).and_then(|prim| prim.value("match_name")?.as_str());
@@ -195,6 +222,7 @@ impl Shell {
         questions.last = now;
         let (send, open) = (questions.send.clone(), questions.open.clone());
         let question = Question {
+            also,
             request: dialog::Request {
                 effect,
                 time,
@@ -346,7 +374,7 @@ impl Shell {
         if let Ok(request) = serde_json::from_value::<dialog::Request>(params.clone())
             && request.action.is_quiet()
         {
-            self.ask_aex(request.effect, request.action, request.step);
+            self.ask_aex(request.effect, request.action, request.step, Vec::new());
             return;
         }
         if self.aex_dialog {
@@ -511,29 +539,48 @@ fn answer(questions: &std::sync::mpsc::Receiver<Question>, proxy: &Proxy) {
             }
             _ => None,
         };
-        #[cfg(windows)]
-        let (watch, stage) = (win_stuck::Watch::default(), &question.stage);
-        #[cfg(windows)]
-        let name = dialog::plugin_name(stage, &question.request.effect).unwrap_or_default();
-        #[cfg(windows)]
-        let allow_foreground = |pid| {
-            allow_foreground(pid);
-            watch.start(pid, name);
+        let mut run = |action| {
+            #[cfg(windows)]
+            let (watch, stage) = (win_stuck::Watch::default(), &question.stage);
+            #[cfg(windows)]
+            let name = dialog::plugin_name(stage, &question.request.effect).unwrap_or_default();
+            #[cfg(windows)]
+            let allow_foreground = |pid| {
+                allow_foreground(pid);
+                watch.start(pid, name);
+            };
+            dialog::run(
+                &question.stage,
+                dialog::Request {
+                    action,
+                    effect: question.request.effect.clone(),
+                    time: question.request.time,
+                    step,
+                },
+                question.owner,
+                allow_foreground,
+                || question.draws.clone().on(&mut drawing),
+                question.base.clone(),
+            )
         };
-        let result = dialog::run(
-            &question.stage,
-            question.request,
-            question.owner,
-            allow_foreground,
-            || question.draws.on(&mut drawing),
-            question.base,
-        );
-        if let (Err(e), Some((effect, param, panel))) = (&result, control) {
-            drawn::answered(effect, param, panel, Err(e.clone()));
-        }
-        let event = UserEvent::AexAnswer(Box::new(result), step);
-        if proxy.send_event(event).is_err() {
-            break;
+        let first = question.request.action;
+        let send = |result: Result<dialog::Changes, String>| {
+            if let (Err(e), Some((effect, param, panel))) = (&result, &control) {
+                drawn::answered(effect.clone(), *param, *panel, Err(e.clone()));
+            }
+            let event = UserEvent::AexAnswer(Box::new(result), step);
+            proxy.send_event(event).is_ok()
+        };
+        if question.also.is_empty() {
+            if !send(run(first)) {
+                return;
+            }
+        } else {
+            let actions =
+                std::iter::once(first).chain(question.also.into_iter().map(DialogAction::Changed));
+            if !dialog::one_edit(actions.map(run)).into_iter().all(send) {
+                return;
+            }
         }
     }
 }
@@ -557,6 +604,22 @@ fn allow_foreground(_pid: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supervised_parameters_group_by_effect_and_keep_disk_id_order() {
+        use DialogAction::{Changed, Update};
+        let a = PrimPath::new("/First").unwrap();
+        let b = PrimPath::new("/Second").unwrap();
+        assert_eq!(
+            group_changes(vec![
+                (a.clone(), Changed(9)),
+                (b.clone(), Update),
+                (a.clone(), Changed(2)),
+                (a.clone(), Changed(4))
+            ]),
+            vec![(a, Changed(9), vec![2, 4]), (b, Update, vec![])]
+        );
+    }
 
     /// What draws layers for plug-ins lets the window's frames through, however heavy the layer:
     /// controls ask for it while the user drags. It stays from one question to the next.
