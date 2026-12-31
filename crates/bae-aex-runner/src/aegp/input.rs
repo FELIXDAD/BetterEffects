@@ -24,6 +24,8 @@ struct State {
     depth: Option<i16>,
     fps: Option<i32>,
     sequence_fps: i32,
+    start: Option<(i32, u32)>,
+    drop_frame: Option<u8>,
     aspect: Option<ae::A_Ratio>,
     fields: Option<ae::FIEL_Label>,
     duration: Option<(i32, u32)>,
@@ -74,10 +76,6 @@ impl Spec {
         self.0 as Handle
     }
 
-    pub(crate) fn sequence_fps(&self) -> i32 {
-        live()[&self.0].sequence_fps
-    }
-
     pub(crate) fn info(&self) -> FileInfo {
         let all = live();
         let state = &all[&self.0];
@@ -85,6 +83,9 @@ impl Spec {
             size: state.size.unwrap_or_default(),
             depth: state.depth.unwrap_or_default(),
             fps: state.fps.unwrap_or_default(),
+            sequence_fps: state.sequence_fps,
+            native_start: state.start,
+            drop_frame: state.drop_frame.map(|d| d != 0),
             duration: state.duration.unwrap_or_default(),
             alpha: state.alpha,
             aspect: state.aspect.map(|a| [a.num as u32, a.den]),
@@ -301,6 +302,30 @@ unsafe extern "C" fn input_options(h: Handle, out: *mut Options) -> Err {
     update(h, |s| *out = s.options as Options)
 }
 
+getter!(start, ae::A_Time, |s| Some(
+    s.start
+        .map_or(ae::A_Time { value: 0, scale: 0 }, |(value, scale)| {
+            ae::A_Time { value, scale }
+        })
+));
+unsafe extern "C" fn set_start(h: Handle, time: *const ae::A_Time) -> Err {
+    // SAFETY: copy the borrowed fraction before returning.
+    let Some(&v) = (unsafe { time.as_ref() }) else {
+        return bad();
+    };
+    if v.scale == 0 {
+        return bad();
+    }
+    update(h, |s| s.start = Some((v.value, v.scale)))
+}
+unsafe extern "C" fn clear_start(h: Handle) -> Err {
+    update(h, |s| s.start = None)
+}
+getter!(drop_frame, u8, |s| Some(s.drop_frame.unwrap_or_default()));
+unsafe extern "C" fn set_drop_frame(h: Handle, value: u8) -> Err {
+    update(h, |s| s.drop_frame = Some(u8::from(value != 0)))
+}
+
 unsafe extern "C" fn still_rate(h: Handle, value: i32) -> Err {
     if value < 0 {
         return bad();
@@ -327,6 +352,11 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_InSpecGetRationalDimensions",rational,*const ae::AEIO_RationalScale,*mut i32,*mut i32,*mut ae::A_Rect),
         f!("AEGP_GetInSpecNativeFPS", get_fps, *mut i32),
         f!("AEGP_SetInSpecNativeFPS", fps, i32),
+        f!("AEGP_GetInSpecNativeStartTime",start,*mut ae::A_Time),
+        f!("AEGP_SetInSpecNativeStartTime",set_start,*const ae::A_Time),
+        f!("AEGP_ClearInSpecNativeStartTime",clear_start),
+        f!("AEGP_GetInSpecNativeDisplayDropFrame",drop_frame,*mut ae::A_Boolean),
+        f!("AEGP_SetInSpecNativeDisplayDropFrame",set_drop_frame,ae::A_Boolean),
         f!("AEGP_SetInSpecStillSequenceNativeFPS", still_rate, i32),
         f!("AEGP_GetInSpecDepth", get_depth, *mut i16),
         f!("AEGP_SetInSpecDepth", depth, i16),
@@ -393,8 +423,20 @@ mod tests {
             assert_eq!(set(h, 25 << 16), 0);
             assert_ne!(set(h, -1), 0);
             assert_eq!(first.info().fps, 24 << 16);
-            assert_eq!(first.sequence_fps(), 25 << 16);
-            assert_eq!(later.sequence_fps(), 0);
+            assert_eq!(first.info().sequence_fps, 25 << 16);
+            assert_eq!(later.info().sequence_fps, 0);
+            let zero = ae::A_Time {
+                value: 0,
+                scale: 24,
+            };
+            assert_eq!(set_start(h, &zero), 0);
+            assert_eq!(first.info().native_start, Some((0, 24)));
+            assert_eq!(clear_start(h), 0);
+            assert_eq!(first.info().native_start, None);
+            assert_ne!(set_start(h, &ae::A_Time { value: 0, scale: 0 }), 0);
+            assert_eq!(set_drop_frame(h, 1), 0);
+            assert_eq!(first.info().drop_frame, Some(true));
+            assert_eq!(later.info().drop_frame, None);
             drop(first);
             assert_ne!(set(h, 25 << 16), 0);
         }

@@ -25,6 +25,8 @@ fn a_reader_can_verify_its_input_before_the_first_frame_and_on_reopen() {
         let (id, info) = runner.open_file(&formats[0], &path).expect("verify input");
         assert_eq!(info.aspect, Some([4, 3]));
         assert_eq!(info.fields, Some([1, 0]));
+        assert_eq!(info.native_start, Some((37, 24)));
+        assert_eq!(info.drop_frame, Some(true));
         assert_eq!((info.size, info.depth, info.fps), ([65, 33], 32, 24 << 16));
         let at = FileTime {
             start: (i, 24),
