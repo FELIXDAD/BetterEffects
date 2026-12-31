@@ -1654,6 +1654,22 @@ impl PlaybackPreview {
             .is_some_and(|s| state.cache.ram.contains(&s.frame(time)))
     }
 
+    /// Simulate losing the last display copy after a zero-budget render.
+    #[cfg(test)]
+    pub(crate) fn lose_uncached_display(&mut self, time: Time) -> bool {
+        let mut state = self.shared.state.lock().unwrap();
+        if !state.cache.uncached.contains(&time) || state.queued.contains(&time) {
+            return false;
+        }
+        // Withdraw the display request as well so the worker cannot draw
+        // the evicted copy again between this call and the next poll.
+        state.demand.as_mut().unwrap().display_times = 0;
+        self.shown = None;
+        state.ready.clear();
+        state.cache.frames.clear();
+        true
+    }
+
     /// Evict every display texture while retaining the RAM preview.
     #[cfg(test)]
     pub(crate) fn evict_display(&mut self) {
@@ -1782,7 +1798,7 @@ impl PlaybackPreview {
             sources: sources.map(|s| s.0.generation()),
             effects: effects.map(|e| self.effects_version(stage, e)),
         };
-        let (fps, dragging_time) =
+        let (fps, mut dragging_time) =
             resources
                 .get::<crate::session::SharedSession>()
                 .map_or((None, false), |session| {
@@ -1818,6 +1834,7 @@ impl PlaybackPreview {
             && let Some(old) = state.cache.scene.as_mut()
             && old.revision != key.revision
         {
+            dragging_time = false;
             old.revision = key.revision;
             state.cache.revision += 1;
         }
@@ -1979,11 +1996,7 @@ impl PlaybackPreview {
             // A ruler drag can outrun evaluation, decoding and even texture registration.
             // Keep one request alive. The session already holds the latest pointer time.
             let mut finished = None;
-            let d = if scrubbed
-                && dragging_time
-                && !replaced
-                && d.scene.key.revision == stage.revision()
-            {
+            let d = if scrubbed && dragging_time && !replaced {
                 let at = d.at;
                 let old = d.scene.key.frame(at);
                 if before.as_ref().is_none_or(|s| s.time != at)
@@ -1997,9 +2010,15 @@ impl PlaybackPreview {
                             .find(|r| r.current && r.time == at)
                             .map(|r| r.slot.clone())
                     });
-                    let slot = finished.as_ref()?;
-                    if slot.image().is_none() {
-                        repaint.request_repaint();
+                    if let Some(slot) = &finished {
+                        if slot.image().is_none() {
+                            repaint.request_repaint();
+                            return None;
+                        }
+                    } else if state.queued.contains(&at)
+                        || state.uploading.contains(&at)
+                        || state.missing(state.demand.as_ref().unwrap(), at)
+                    {
                         return None;
                     }
                 }

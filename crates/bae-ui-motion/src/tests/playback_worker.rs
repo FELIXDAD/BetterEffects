@@ -2122,6 +2122,32 @@ fn dragging_time_finishes_the_frame_being_prepared_then_skips_to_the_latest() {
     }
 }
 
+#[test]
+fn dragging_time_moves_past_an_evicted_frame_with_no_ram_budget() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 600);
+    let _colors = stay_as_in(&p.h.stage);
+    p.worker.set_ram_budget(0);
+    p.worker.simulate_memory(16 << 30, 0, true, Duration::ZERO);
+    p.h.session().lock().dragging_time = true;
+    let deadline = crate::tests::hang_deadline();
+    while !p.worker.lose_uncached_display(Time::ZERO) {
+        p.shows_parked(0);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(p.worker.ram_budget(), 0);
+    let epoch = p.worker.scene_generation().0;
+    p.shows_parked(30);
+    assert!(p.worker.scene_generation().0 > epoch);
+    while !p.shows_parked(30) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// The playhead is dragged on before any picture is done (footage on a slow
 /// disk): each one that was begun shows all the same, and at last the one
 /// the playhead rests on.
