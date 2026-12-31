@@ -1,7 +1,7 @@
 name: Mac extension dialog keyboard and ownership
 on:
   push:
-    branches: [tmp/feedback-b-cep-alert-mac]
+    branches: [tmp/feedback-b-cep-alert-mac2]
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: never
