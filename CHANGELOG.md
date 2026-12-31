@@ -6,6 +6,8 @@
 
 ### 行为变化
 
+- 脚本的 `sourcePointToComp` 和 `compPointToSource` 在二维、三维图层上都只接受两个坐标。传三项时与 AE 一样提示参数 1 有误。
+
 ### 新增
 
 ### 变更

@@ -2928,6 +2928,14 @@
     var p = new Property(layer._p, "time_remap", "Time Remap", "ADBE Time Remapping", layer);
     return layer.timeRemapEnabled ? p : shownWhile(p, never, 0);
   }
+  // The scripting methods take source and comp pixels even on a 3D layer.
+  // Expression toComp and fromComp have different signatures.
+  function layerPoint(layer, point, toComp) {
+    if (!Array.isArray(point) || point.length !== 2)
+      g.__refuse(toComp ? "sourcePointToComp" : "compPointToSource", 1, "Value array does not have 2 elements.");
+    return H("layerPoint", { path: layer._p, point: point, toComp: toComp });
+  }
+
   function AVLayer(path) { return once(this, path, Layer); }
   var MATTES = { none: 5012, alpha: 5013, alpha_inverted: 5014, luma: 5015, luma_inverted: 5016 };
   var matteName = function (type) {
@@ -3017,10 +3025,10 @@
     },
     width: { get: function () { var s = this.source; return s ? s.width : this.containingComp.width; } },
     sourcePointToComp: {
-      value: function (point) { return H("layerPoint", { path: this._p, point: point, toComp: true }); },
+      value: function (point) { return layerPoint(this, point, true); },
     },
     compPointToSource: {
-      value: function (point) { return H("layerPoint", { path: this._p, point: point, toComp: false }); },
+      value: function (point) { return layerPoint(this, point, false); },
     },
     sourceRectAtTime: {
       value: function (t, includeExtents) {
