@@ -323,6 +323,9 @@ mod imp {
             })?;
             let still = info.kind == bae_media::MediaKind::Still;
             let mut request = request_of(&color, still, depth.full_floats);
+            if color.field.is_some() {
+                request.compact = false;
+            }
             if color.hidden && request.alpha_override.unwrap_or(video.alpha) == AlphaMode::Straight
             {
                 request.alpha_output = bae_media::AlphaOutput::Straight;
@@ -399,10 +402,11 @@ mod imp {
             .unwrap_or_default();
             // Whole numbers are within 0–1 as they are.
             let clips = self.clips && (self.float || !transform.is_identity());
-            let prepared = (clips || !transform.is_identity()).then(|| {
-                let prepared = Prepared::new(gpu.device(), gpu.queue(), &transform);
-                Arc::new(prepared.clipped(clips))
-            });
+            let prepared =
+                (self.color.field.is_some() || clips || !transform.is_identity()).then(|| {
+                    let prepared = Prepared::new(gpu.device(), gpu.queue(), &transform);
+                    Arc::new(prepared.clipped(clips))
+                });
             *cell = Some((tags.clone(), prepared.clone()));
             prepared
         }
@@ -467,10 +471,19 @@ mod imp {
         }
 
         fn content_hash(&self, time: Time) -> u64 {
-            self.source.content_hash(&self.request, time) ^ self.color_hash
+            let hash = self.source.content_hash(&self.request, time) ^ self.color_hash;
+            match (self.rate, self.color.field) {
+                (Some(rate), Some(f)) if f.at(rate, time).lower => hash ^ 0x7d92_66bd_55d8_ca6b,
+                _ => hash,
+            }
         }
 
         fn frame_rate(&self) -> Option<FrameRate> {
+            if self.color.field.is_some()
+                && let Some(rate) = self.rate
+            {
+                return Some(FrameRate::new(rate.num.checked_mul(2)?, rate.den));
+            }
             self.rate
         }
 
@@ -511,7 +524,11 @@ mod imp {
         fn takes_texture(&self) -> bool {
             match &*self.prepared.lock().unwrap() {
                 Some((_, conversion)) => conversion.is_some(),
-                None => self.color.working.is_managed() || self.clips && self.float,
+                None => {
+                    self.color.field.is_some()
+                        || self.color.working.is_managed()
+                        || self.clips && self.float
+                }
             }
         }
 
@@ -666,9 +683,13 @@ mod imp {
             image.channels = frame.channels;
             let image = image.for_one_frame();
             match self.conversion(ctx.gpu, &frame.color) {
-                Some(p) => crate::gpu::Shared::get(ctx.gpu)
-                    .input_color
-                    .convert(ctx, &image, &p),
+                Some(p) => {
+                    let pass = &crate::gpu::Shared::get(ctx.gpu).input_color;
+                    if let (Some(field), Some(rate)) = (self.color.field, self.rate) {
+                        return pass.convert_picture(ctx, &image, &p, Some(field.at(rate, time)));
+                    }
+                    pass.convert(ctx, &image, &p)
+                }
                 None => Ok(image),
             }
         }
@@ -700,7 +721,7 @@ mod imp {
             FrameRequest {
                 region,
                 compact: self.request.compact && (large.is_none() || region.is_some()),
-                downscale: if self.scalable {
+                downscale: if self.scalable && self.color.field.is_none() {
                     downscale_for(request.scale)
                 } else {
                     1

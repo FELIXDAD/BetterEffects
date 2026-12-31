@@ -122,4 +122,4 @@ AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	当场画好再给，不是先给旧的
 AEGP IO In Suite	AEGP_SetInSpecStillSequenceNativeFPS	part	读入静帧序列时采用首个文件声明的帧率，未指定就沿用导入偏好。限已支持的八位图像
 field	il	part	设置、读取上下场优先。标签的签名尚待实测
-field	motion_dB	part	读写高质量分场设置，画面分场另接
+field	motion_dB	part	按场序交替取行，高质量沿边缘重建缺行。待用真 AE 的斜线像素核对
