@@ -1654,6 +1654,11 @@ impl Shell {
                     self.workspace.alert(PendingAlert::new(alert));
                 }
             }
+            crate::plugin_waits::CANCEL => {
+                if let Some(id) = inv.params.get("task").and_then(|p| p.as_u64()) {
+                    bae_aex::windows::cancel(id);
+                }
+            }
             crate::plugin_waits::SHOW => {
                 if let Some(plugin) = inv.params.get("plugin").and_then(|p| p.as_str()) {
                     bae_aex::windows::show(std::path::Path::new(plugin));
@@ -3404,7 +3409,16 @@ impl Shell {
             .dismissed_plugin_waits
             .first(&waiting)
             .map(crate::plugin_waits::notice_with_dismiss);
-        if view.status.say_waiting(waits) {
+        if waits.is_none()
+            && let Some(task) = bae_aex::windows::work()
+        {
+            if view.status.is_free() {
+                crate::plugin_waits::progress(&mut view.status, task);
+            } else {
+                view.egui_ctx
+                    .request_repaint_after(Duration::from_millis(250));
+            }
+        } else if view.status.say_waiting(waits) {
             // (When the other notice goes nothing else may have BAE draw again.)
             (view.egui_ctx).request_repaint_after(Duration::from_millis(250));
         }
@@ -3888,6 +3902,7 @@ impl Shell {
                 hash.finish()
             };
             bae_aex::stay::tell(owner, front, facts.as_ref(), stamp, selected);
+            bae_ui_motion::plugin_menus::check_usage(self.document.stage());
             #[cfg(windows)]
             win_stuck::look_after_those_that_stay(owner);
             if bae_aex::stay::take_menu_change() {
@@ -3913,8 +3928,10 @@ impl Shell {
                 let name = serde_json::json!(step.name);
                 source.insert_str(0, &format!("app.beginUndoGroup({name}); "));
             }
-            let mut params =
-                serde_json::json!({ "session": "main", "source": source, "name": plugin });
+            let mut params = serde_json::json!({
+                "session": "main", "name": plugin, "for_plugin": !asked.source.starts_with("/*BAE*/")
+            });
+            params["source"] = serde_json::Value::String(source);
             if let Some(step) = &asked.step {
                 let group = bae_aex::effect::scripts::undo_group(plugin, step);
                 params[bae_model::UNDO_GROUP] = serde_json::json!(group);
@@ -3924,7 +3941,10 @@ impl Shell {
             let stamp = self.document.stage().revision();
             let result = report.and_then(|report| match report.error {
                 Some(error) => Err(error),
-                None => Ok(bae_cep::bridge::eval_result(Ok(&report.result))),
+                None => match report.result {
+                    serde_json::Value::String(text) => Ok(text),
+                    value => Ok(bae_cep::bridge::eval_result(Ok(&value))),
+                },
             });
             (result, stamp)
         });
@@ -6494,6 +6514,8 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        #[cfg(any(target_os = "macos", windows))]
+        bae_aex::effect::scripts::shutdown();
         self.save_window_state();
         self.take_windows_away();
         leaving::begins(self.what_is_left());

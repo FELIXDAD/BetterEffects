@@ -441,6 +441,9 @@ pub struct FrameContext {
     /// counting layer renders, then as [`OtherFrame::param`] and `at`.
     #[serde(default)]
     pub same: Vec<(u32, u32, LayerTime)>,
+    /// Parameters that read a solid's source without masks or effects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub solid_sources: Vec<u32>,
     /// The layer parameters on the effect's own layer whose picture is not its input: the
     /// layer without its masks or the effects before this one. The plug-in that asks for
     /// one gets it as another layer's.
@@ -578,6 +581,7 @@ impl FrameContext {
             comp: self.comp.clone(),
             masks: self.masks.clone(),
             same: self.same.clone(),
+            solid_sources: self.solid_sources.clone(),
             apart: self.apart.clone(),
             kept: self.kept.clone(),
             shutter: self.shutter,
@@ -1345,7 +1349,8 @@ const KEPT_FRAME_MEMORY: usize = 512 << 20;
 
 /// Where a frame's pixels are in the frame memory: the input, the other
 /// frames in their order, the output; each region aligned, with at least
-/// [`WORLD_SLACK`] bytes after it.
+/// [`WORLD_SLACK`] bytes after it. The last byte of the mapping, past the
+/// output's slack, is reserved for a preview's cancellation signal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameLayout {
     /// The input.
@@ -1370,11 +1375,12 @@ impl FrameLayout {
         let input = region(frame.input_len());
         let others = others.iter().map(|o| region(o.len(frame.depth))).collect();
         let output = region(frame.output_len());
+        let len = (output.end + WORLD_SLACK + 1).next_multiple_of(REGION_ALIGN);
         FrameLayout {
             input,
             others,
             output,
-            len: at.max(REGION_ALIGN),
+            len,
         }
     }
 }
@@ -1424,6 +1430,9 @@ pub struct EffectInfo {
     /// The plug-in asked for idle time (AEGP_RegisterIdleHook).
     #[serde(default)]
     pub idle: bool,
+    /// Commands of this effect, announced only by its own process.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<MenuCommand>,
 }
 
 /// What a script a plug-in ran gave: its result as text or its error, and
@@ -1511,6 +1520,9 @@ impl DialogAction {
 /// Per-instance controls. Strings belong to BAE after the callback returns.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ParamUi {
+    /// Dimensions explicitly requested for a custom topic or control.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[i16; 2]>,
     /// Row label.
     pub name: String,
     /// PF_PUI_DISABLED.
@@ -1565,6 +1577,9 @@ pub struct DialogResult {
     pub is_error: bool,
     /// After a [`DialogAction::Event`].
     pub ui: Option<UiAnswer>,
+    /// What an effect wrote outside a custom control's event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info: Option<crate::ui::Info>,
     /// What the plug-in keeps besides its parameters, if that changed.
     #[serde(default)]
     pub kept: Option<KeptData>,
@@ -1664,6 +1679,9 @@ pub enum Request {
         others: Vec<OtherFrame>,
         /// Shared memory to map first (the first frame, or after growing).
         shm: Option<ShmSpec>,
+        /// The last byte is an atomic cancellation flag. Older hosts have none.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cancellable: bool,
         /// The layers of the effect's comp.
         #[serde(default)]
         comp: ListTold,
@@ -1702,11 +1720,16 @@ pub enum Request {
     Stay {
         /// Its file.
         plugin: PathBuf,
+        /// A menu command of this effect in the file, or a general plug-in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effect: Option<u32>,
         /// BAE's main window, on Windows ([`Dialog::owner`]).
         owner: usize,
     },
     /// What the plug-ins that stay are told as it changes. No reply.
     Now(Now),
+    /// Ask an idle effect menu process whether it still has a window.
+    CheckMenuWindow,
     /// The user chose this command ([`MenuCommand::id`]) of a plug-in that stays. No reply.
     Command(i32),
     /// What the script a plug-in asked to run (a [`Reply::Script`]) gave: its
@@ -1802,6 +1825,8 @@ pub enum Reply {
     Stays(Stays),
     /// The commands in the menus of a plug-in that stays, when they are others. No answer.
     Commands(Vec<MenuCommand>),
+    /// Answer to [`Request::CheckMenuWindow`].
+    MenuWindow(bool),
     /// On Windows: this window of the plug-in's (an HWND) is to come before BAE's, which
     /// only the program in front may do. No answer.
     InFront(usize),
@@ -1827,6 +1852,8 @@ pub enum LayerDetail {
 pub enum RunnerError {
     /// The runner could not be started.
     Start(String),
+    /// A hidden discovery process would run the startup script twice.
+    NeedsStartupScript,
     /// The runner exited (the plug-in crashed) or did not answer in time;
     /// it has been stopped.
     Crashed(String),
@@ -1842,6 +1869,8 @@ pub enum RunnerError {
     NeedsSounds(Vec<SoundAsk>),
     /// The plug-in cancelled the frame ([`Reply::Cancelled`]).
     Cancelled,
+    /// The plug-in acknowledged a stale preview. Its runner can be reused.
+    Superseded,
     /// NVIDIA's CUDA driver crashed under the plug-in, as it does when the
     /// graphics card has no memory left: the plug-in's runners start without CUDA
     /// from now on ([`Runner::start_for`]), and it renders on the processor. Try
@@ -1905,6 +1934,11 @@ impl std::fmt::Display for RunnerError {
             RunnerError::Unseen => {
                 write!(f, "the plug-in opened a window; it starts again to show it")
             }
+            RunnerError::NeedsStartupScript => write!(
+                f,
+                "the plug-in needs its regular process to run a startup script"
+            ),
+            RunnerError::Superseded => write!(f, "the preview has moved on"),
             RunnerError::Abandoned => write!(
                 f,
                 "the frame was no longer wanted; the plug-in working on it was stopped"
@@ -2147,6 +2181,8 @@ pub struct Runner {
     /// Tells whether it works on a frame ([`Runner::watch_cpu`]).
     cpu: Option<CpuTime>,
     patience: Patience,
+    /// Last progress update acknowledged without cancellation.
+    progress_at: Option<std::time::Instant>,
     /// How long a question no window belongs to may take, its plug-in's start
     /// included.
     answer_within: Duration,
@@ -2228,7 +2264,7 @@ impl Runner {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
         drop(without);
-        let mut set: Vec<(&str, &str)> = Vec::new();
+        let mut set = vec![("BAE_AEX_PROGRESS", "1")];
         if plugin.is_some() && cuda.is_none() {
             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
         }
@@ -2311,6 +2347,7 @@ impl Runner {
             alive: true,
             cpu: None,
             patience: Patience::FRAME,
+            progress_at: None,
             answer_within: Duration::from_secs(60),
             wanted: None,
             asked: Vec::new(),
@@ -2365,10 +2402,9 @@ impl Runner {
         self.load_timeout = 2 * LOAD_TIMEOUT;
     }
 
-    /// A frame past [`Patience::min`] that `wanted` says nobody wants any
-    /// more (a preview moved on) is given up: the runner is stopped
-    /// ([`RunnerError::Abandoned`]). `None`: every frame is waited for (an
-    /// export).
+    /// Ask a plug-in to cancel a preview nobody wants any more. If it does
+    /// not respond by [`Patience::min`], stop the runner ([`RunnerError::Abandoned`]).
+    /// With `None` (an export) wait for every frame.
     pub fn set_wanted(&mut self, wanted: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>) {
         self.wanted = wanted;
     }
@@ -2640,6 +2676,7 @@ impl Runner {
 
     fn stop(&mut self, why: String) -> RunnerError {
         self.alive = false;
+        crate::windows::finished(self.pid());
         self.windows = Default::default();
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -2715,9 +2752,11 @@ impl Runner {
     ) -> Result<Reply, RunnerError> {
         let mut watch = Watch::default();
         loop {
-            let until = std::time::Instant::now() + timeout;
+            let began = std::time::Instant::now();
+            let until = began + timeout;
             match self.message(until, &mut watch)? {
                 Some(message) => return self.reply(message),
+                None if self.progress_at.is_some_and(|at| at >= began) => {}
                 None if waits(&self.windows) => {}
                 None => return Err(self.not_answering(timeout)),
             }
@@ -2731,10 +2770,13 @@ impl Runner {
         until: std::time::Instant,
         watch: &mut Watch,
     ) -> Result<Option<io::Result<Vec<u8>>>, RunnerError> {
+        let mut check = std::time::Instant::now() + memory::EVERY;
         loop {
             let left = until.saturating_duration_since(std::time::Instant::now());
             match self.replies.recv_timeout(left.min(memory::EVERY)) {
                 Ok(message) => match self.answered(message)? {
+                    // Continuous updates must not starve the memory and preview checks.
+                    None if std::time::Instant::now() >= check.min(until) => {}
                     None => continue,
                     message => return Ok(message),
                 },
@@ -2754,7 +2796,9 @@ impl Runner {
                 self.stop("it opened a window".into());
                 return Err(RunnerError::Unseen);
             }
-            if left <= memory::EVERY {
+            let now = std::time::Instant::now();
+            check = now + memory::EVERY;
+            if now >= until {
                 return Ok(None);
             }
         }
@@ -2777,6 +2821,15 @@ impl Runner {
         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
             return Ok(Some(message));
         };
+        if let Asked::Progress(progress) = question {
+            let tick = matches!(progress, crate::windows::Progress::Tick(..));
+            let reply = crate::windows::update(self.pid(), progress);
+            if tick && reply != Answer::Cancelled {
+                self.progress_at = Some(std::time::Instant::now());
+            }
+            self.send(&Request::Answer(reply))?;
+            return Ok(None);
+        }
         self.starting = None;
         let answer = match General::installed() {
             Some(general) => general.answer(&question),
@@ -2791,17 +2844,39 @@ impl Runner {
 
     /// The runner's reply to a frame, waited for with [`Patience`]: as long
     /// as the runner works on it.
-    fn receive_frame(&mut self) -> Result<Reply, RunnerError> {
+    fn receive_frame(&mut self, cancellable: bool) -> Result<Reply, RunnerError> {
+        let mut signalled = false;
         let p = self.patience;
         let asked = std::time::Instant::now();
         let mut last = (asked, self.cpu.and_then(|f| f(&self.child)));
         let mut working = asked;
         let mut watch = Watch::default();
         loop {
-            if let Some(message) = self.message(last.0 + p.every, &mut watch)? {
-                return self.reply(message);
+            // Reuse the memory watch's wakeups. Keep the CPU sampling interval
+            // and the hard stop for plug-ins which never poll the host.
+            let check = last.0 + p.every;
+            let until = if cancellable && !signalled {
+                check.min(std::time::Instant::now() + memory::EVERY)
+            } else {
+                check
+            };
+            if let Some(message) = self.message(until, &mut watch)? {
+                let reply = self.reply(message);
+                if signalled && matches!(reply, Err(RunnerError::Cancelled)) {
+                    // Only a runner that mapped this frame can have polled its flag.
+                    self.mapped = true;
+                    return Err(RunnerError::Superseded);
+                }
+                return reply;
             }
             let now = std::time::Instant::now();
+            if cancellable && !signalled && self.wanted.as_ref().is_some_and(|wanted| !wanted()) {
+                self.shm.as_mut().unwrap().signal();
+                signalled = true;
+            }
+            if now < check {
+                continue;
+            }
             let cpu = self.cpu.and_then(|f| f(&self.child));
             let quiet = match (last.1, cpu) {
                 (Some(before), Some(after)) => {
@@ -2814,7 +2889,8 @@ impl Runner {
                 _ => None,
             };
             last = (now, cpu);
-            if let Some(why) = p.give_up(now - asked, quiet) {
+            let since = now - self.progress_at.unwrap_or(asked).max(asked);
+            if let Some(why) = p.give_up(since, quiet.map(|q| q.min(since))) {
                 return Err(self.stop(why));
             }
             if now - asked >= p.min && self.wanted.as_ref().is_some_and(|w| !w()) {
@@ -2847,8 +2923,23 @@ impl Runner {
     fn exchange_frame(&mut self, request: &Request) -> Result<Reply, RunnerError> {
         let renders = matches!(request, Request::Render { .. });
         let _turn = renders.then(|| self.turn());
+        let cancellable = matches!(
+            request,
+            Request::Render {
+                cancellable: true,
+                ..
+            }
+        );
+        if cancellable {
+            let last = self
+                .shm
+                .as_mut()
+                .and_then(|s| s.map.last_mut())
+                .ok_or_else(|| RunnerError::Failed("no frame memory to render in".into()))?;
+            *last = 0;
+        }
         self.send(request)?;
-        self.receive_frame()
+        self.receive_frame(cancellable)
     }
 
     /// [`Self::exchange`] for what loads the plug-in, which may wait for the user. One that
@@ -2865,6 +2956,9 @@ impl Runner {
                 return self.reply(message);
             }
             let waits = self.windows.any();
+            if let Some(at) = self.progress_at {
+                until = until.max(at + timeout);
+            }
             if std::time::Instant::now() >= until {
                 if !waits {
                     return Err(self.not_answering(timeout));
@@ -3045,6 +3139,7 @@ impl Runner {
                 frame,
                 others: others.to_vec(),
                 shm: (!self.mapped).then(|| shm.spec()),
+                cancellable: self.wanted.is_some(),
                 comp,
                 context,
             };
@@ -3170,13 +3265,58 @@ impl Runner {
     /// Starts the general plug-in `plugin` as one that stays, `owner` BAE's main window on
     /// Windows.
     pub fn stay(&mut self, plugin: &Path, owner: usize) -> Result<Stays, RunnerError> {
-        let request = Request::Stay {
+        self.stay_with_scripts(plugin, owner, |_| {
+            (Err("BAE runs no scripts here".into()), 0)
+        })
+    }
+
+    /// As [`Self::stay`], also answering scripts during the entry point, before
+    /// a [`crate::stay::Resident`] can serve the plug-in. Only time spent waiting
+    /// for the plug-in counts towards its startup timeout.
+    pub fn stay_with_scripts(
+        &mut self,
+        plugin: &Path,
+        owner: usize,
+        script: impl FnMut(&PluginScript) -> ScriptOutcome,
+    ) -> Result<Stays, RunnerError> {
+        self.stay_for_commands(plugin, None, owner, script)
+    }
+
+    /// Host the menus of an effect or of the general plug-ins of this file.
+    pub fn stay_for_commands(
+        &mut self,
+        plugin: &Path,
+        effect: Option<u32>,
+        owner: usize,
+        mut script: impl FnMut(&PluginScript) -> ScriptOutcome,
+    ) -> Result<Stays, RunnerError> {
+        let mut request = Request::Stay {
             plugin: plugin.to_owned(),
+            effect,
             owner,
         };
-        match self.exchange(&request, self.load_timeout)? {
-            Reply::Stays(stays) => Ok(stays),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        let mut left = self.load_timeout;
+        loop {
+            let start = std::time::Instant::now();
+            match self.exchange(&request, left)? {
+                Reply::Stays(stays) => return Ok(stays),
+                Reply::Script(asked) => {
+                    if self.is_unseen() {
+                        // Discovery may be followed by a second, visible start.
+                        // Run the script only in the latter process. This
+                        // runner is waiting for an answer it will never get.
+                        self.stop("restarting before a startup script".into());
+                        return Err(RunnerError::NeedsStartupScript);
+                    }
+                    left = left.saturating_sub(start.elapsed());
+                    if left.is_zero() {
+                        return Err(self.not_answering(self.load_timeout));
+                    }
+                    let (result, stamp) = script(&asked);
+                    request = Request::ScriptDone { result, stamp };
+                }
+                other => return Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            }
         }
     }
 
@@ -3226,6 +3366,7 @@ const SETDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl Drop for Runner {
     fn drop(&mut self) {
+        crate::windows::finished(self.pid());
         // The end of its input: the runner sets the plug-in down and exits.
         drop(self.stdin.take());
         if self.alive {
@@ -3465,7 +3606,13 @@ mod tests {
         assert_eq!(layout.input, 0..16384);
         assert!(layout.output.start >= layout.input.end + WORLD_SLACK);
         assert_eq!(layout.output.start % REGION_ALIGN, 0);
-        assert!(layout.len >= layout.output.end + WORLD_SLACK);
+        assert!(layout.len > layout.output.end + WORLD_SLACK);
+        // 64 x 48 x 4 plus exactly one slack region fills a page.
+        let mut exact = frame;
+        exact.output = Rect::sized(64, 48);
+        let layout = FrameLayout::new(&exact, &[]);
+        assert!(layout.len > layout.output.end + WORLD_SLACK);
+        assert_eq!(layout.len % REGION_ALIGN, 0);
     }
 
     /// A crash in CUDA's driver is not the plug-in's: its next runners have no CUDA,
@@ -3519,7 +3666,7 @@ mod tests {
     fn a_hang_is_told_from_a_crash() {
         let mut blind = script("blind-hang", "exec sleep 30");
         blind.set_patience(quick());
-        let e = blind.receive_frame().unwrap_err();
+        let e = blind.receive_frame(false).unwrap_err();
         assert!(e.timed_out(), "{e:?}");
         let mut killed = script("killed-hang", "head -c 1 >/dev/null; kill -KILL $$");
         let e = killed.describe(Path::new("x.plugin")).unwrap_err();
@@ -3768,7 +3915,7 @@ done"#;
             "while [ $SECONDS -lt 2 ]; do :; done\nprintf '\\012\\000\\000\\000\"Rendered\"'\nexec sleep 30",
         ));
         let asked = std::time::Instant::now();
-        let reply = slow.receive_frame();
+        let reply = slow.receive_frame(false);
         assert!(matches!(reply, Ok(Reply::Rendered)), "{reply:?}");
         assert!(asked.elapsed() >= Duration::from_millis(1000));
         assert!(slow.alive());
@@ -3790,7 +3937,7 @@ done"#;
             std::thread::sleep(Duration::from_millis(100));
             wanted.store(false, std::sync::atomic::Ordering::Relaxed);
         });
-        let e = busy.receive_frame().unwrap_err();
+        let e = busy.receive_frame(false).unwrap_err();
         flip.join().unwrap();
         let took = asked.elapsed();
         assert!(matches!(e, RunnerError::Abandoned), "{e:?}");
@@ -3808,7 +3955,7 @@ done"#;
     fn a_stuck_runner_is_stopped() {
         let mut idle = watched(script("idle", "exec sleep 30"));
         let asked = std::time::Instant::now();
-        let e = idle.receive_frame().unwrap_err();
+        let e = idle.receive_frame(false).unwrap_err();
         let took = asked.elapsed();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("stopped working")),
@@ -3822,7 +3969,7 @@ done"#;
 
         let mut busy = watched(script("busy", "while :; do :; done"));
         let asked = std::time::Instant::now();
-        let e = busy.receive_frame().unwrap_err();
+        let e = busy.receive_frame(false).unwrap_err();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("still not done")),
             "{e:?}"
@@ -3832,7 +3979,7 @@ done"#;
         let mut blind = script("blind", "exec sleep 30");
         blind.set_patience(quick());
         let asked = std::time::Instant::now();
-        let e = blind.receive_frame().unwrap_err();
+        let e = blind.receive_frame(false).unwrap_err();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("did not answer")),
             "{e:?}"

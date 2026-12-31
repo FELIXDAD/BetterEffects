@@ -890,6 +890,7 @@ pub fn scene_layers(
             adjustment: l.adjustment,
             three_d: l.matrix_3d.is_some(),
             kind: crate::effect::LayerKind::of(&l.content),
+            solid_source: matches!(l.content, LayerContent::Solid { .. }) && !l.adjustment,
             sound: l.sound,
             world: layer_world(l),
             effects: l

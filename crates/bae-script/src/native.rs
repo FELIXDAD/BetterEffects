@@ -575,7 +575,11 @@ pub(crate) fn interactive(
 /// A persistent session ([`crate::ScriptSessions`]): each source runs in
 /// the same engine, one after another; each ends with
 /// [`Request::Done`].
-pub(crate) fn session(code: Receiver<String>, requests: SyncSender<Request>, limit: Duration) {
+pub(crate) fn session(
+    code: Receiver<(String, bool)>,
+    requests: SyncSender<Request>,
+    limit: Duration,
+) {
     let bridge = Bridge::Channel {
         requests: requests.clone(),
         runs: 0,
@@ -592,7 +596,7 @@ pub(crate) fn session(code: Receiver<String>, requests: SyncSender<Request>, lim
         }
     };
     e.vm.track_access_errors();
-    for source in code {
+    for (source, for_plugin) in code {
         e.vm.begin(Some(Instant::now() + limit));
         // A new run: the host code's caches start over.
         if let Bridge::Channel { runs, .. } = self::bridge(&mut e.vm) {
@@ -600,6 +604,25 @@ pub(crate) fn session(code: Receiver<String>, requests: SyncSender<Request>, lim
         }
         let result = refresh_locale(&mut e.vm).and_then(|()| {
             let r = e.run(&source, "script");
+            if for_plugin {
+                match &r {
+                    Ok(Value::Null | Value::Undefined) => {
+                        flush_output(&mut e.vm)?;
+                        let text = if matches!(r, Ok(Value::Null)) {
+                            "null"
+                        } else {
+                            "undefined"
+                        };
+                        return Ok(Json::String(text.into()));
+                    }
+                    Err(err) if !e.vm.is_halted() => {
+                        flush_output(&mut e.vm)?;
+                        let message = err.message.strip_prefix("Error: ").unwrap_or(&err.message);
+                        return Err(format!("Uncaught JavaScript exception: {message}"));
+                    }
+                    _ => {}
+                }
+            }
             finish(&mut e, r, Some(limit), false)
         });
         if let Some(at) = e.vm.access_errors() {
