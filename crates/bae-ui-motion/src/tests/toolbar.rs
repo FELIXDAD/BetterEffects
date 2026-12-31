@@ -1,0 +1,130 @@
+//! A real toolbar press, move and release, including the paint before release.
+
+use super::*;
+use crate::tools::{Group, SharedTools, Tool};
+use bae_ui::{theme::color, tr};
+
+struct Bar {
+    h: Harness,
+    tools: SharedTools,
+    panel: crate::ae_shells::ToolsPanel,
+    time: f64,
+}
+
+impl Bar {
+    fn frame(&mut self, pos: Pos2, pressed: Option<bool>) -> egui::FullOutput {
+        let mut events = Vec::new();
+        pointer(&mut events, pos, pressed);
+        self.time += 0.02;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let h = &self.h;
+        h.ctx.run_ui(input, |ui| {
+            let id = PanelId::new("tools");
+            let mut requests = PanelRequests::default();
+            let mut cx = PanelContext::new(
+                &id,
+                "tools",
+                &h.stage,
+                &h.author,
+                &h.resources,
+                &mut requests,
+            );
+            self.panel.ui(ui, &mut cx);
+        })
+    }
+
+    fn hold(group: Group) -> (Self, Pos2, Vec<Pos2>) {
+        let tools = SharedTools::default();
+        let mut bar = Self {
+            h: Harness::new(),
+            panel: crate::ae_shells::ToolsPanel::new(tools.clone()),
+            tools,
+            time: 0.0,
+        };
+        bar.h.ctx.enable_accesskit();
+        let frame = bar.frame(Pos2::ZERO, None);
+        let tree = frame.platform_output.accesskit_update.unwrap();
+        let label = tr(group.members()[0].name());
+        let b = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .unwrap()
+            .1
+            .bounds()
+            .unwrap();
+        let start = pos2((b.x0 + b.x1) as f32 * 0.5, (b.y0 + b.y1) as f32 * 0.5);
+        bar.frame(start, Some(true));
+        bar.time += 0.4;
+        bar.frame(start, None);
+        bar.time += 0.2; // Let the menu finish fading in.
+        let open = bar.frame(start, None);
+        let rows = group
+            .members()
+            .iter()
+            .map(|t| {
+                project_columns::texts(&open.shapes, tr(t.name()))[0]
+                    .1
+                    .center()
+            })
+            .collect();
+        (bar, start, rows)
+    }
+}
+
+#[test]
+fn flyout_tracks_each_row_before_release() {
+    for group in Group::ALL.into_iter().filter(|g| g.members().len() > 1) {
+        let (mut bar, _, rows) = Bar::hold(group);
+        for &at in &rows {
+            let frame = bar.frame(at, None);
+            let lit: Vec<_> = frame
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill == color::ACCENT_DIM => Some(r.rect),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(lit.len(), 1, "held highlight: {group:?} at {at:?}");
+            assert!(lit[0].contains(at));
+            assert_eq!(bar.tools.current(), Tool::Selection);
+        }
+        bar.frame(rows[1], None);
+        bar.frame(rows[1], Some(false));
+        assert_eq!(bar.tools.current(), group.members()[1]);
+        assert!(!egui::Popup::is_any_open(&bar.h.ctx));
+    }
+}
+
+#[test]
+fn flyout_drag_out_cancels() {
+    for back_to_button in [false, true] {
+        let (mut bar, start, rows) = Bar::hold(Group::Shape);
+        bar.frame(rows[1], None);
+        let outside = if back_to_button {
+            start
+        } else {
+            pos2(900.0, 400.0)
+        };
+        bar.frame(outside, None);
+        bar.frame(outside, Some(false));
+        assert!(!egui::Popup::is_any_open(&bar.h.ctx), "release outside");
+        assert_eq!(bar.tools.current(), Tool::Selection);
+    }
+}
+
+#[test]
+fn flyout_stationary_release_allows_a_later_click() {
+    let (mut bar, start, rows) = Bar::hold(Group::Shape);
+    bar.frame(start, Some(false));
+    assert!(egui::Popup::is_any_open(&bar.h.ctx));
+    bar.frame(rows[2], Some(true));
+    bar.frame(rows[2], Some(false));
+    assert_eq!(bar.tools.current(), Tool::Ellipse);
+}
