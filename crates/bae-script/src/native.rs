@@ -413,7 +413,6 @@ pub(crate) fn last_place() -> Option<String> {
 /// The file's name, the line and what is in it. (Not of a JSXBIN script: its text is hidden on
 /// purpose.)
 fn place(err: &ScriptError) -> Option<String> {
-    const LONGEST: usize = 200;
     if err.line == 0 || err.jsxbin {
         return None;
     }
@@ -424,11 +423,16 @@ fn place(err: &ScriptError) -> Option<String> {
     if crate::jsxbin::is_jsxbin(&text) {
         return None;
     }
+    source_line(&name, &text, err.line)
+}
+
+fn source_line(name: &str, text: &str, number: u32) -> Option<String> {
+    const LONGEST: usize = 200;
     // (AE's own line ends: a file of an old Mac has only returns.)
     let lines = text.replace("\r\n", "\n").replace('\r', "\n");
-    let line = lines.lines().nth(err.line as usize - 1)?.trim();
+    let line = lines.lines().nth(number.checked_sub(1)? as usize)?.trim();
     let line: String = line.chars().take(LONGEST).collect();
-    Some(format!("{name}:{}: {line}", err.line))
+    Some(format!("{name}:{number}: {line}"))
 }
 
 /// The run's end: its result as JSON (objects give null, as the QuickJS
@@ -527,7 +531,19 @@ pub(crate) fn interactive(
             let dock = e
                 .run_host("var __dock = new Panel(); __dock", "bae-host.js")
                 .map_err(|err| describe(&err, None))?;
-            (e.run_with_this(&source, &path, dock), true, name)
+            let result = e.run_with_this(&source, &path, dock);
+            // The console lives on the UI thread. Only quote the panel text
+            // we actually ran, never another file named by a thrown object.
+            if let Err(err) = &result
+                && !err.jsxbin
+                && err.file == path
+                && let Some(name) = &name
+                && let Some(at) = source_line(name, &source, err.line)
+                && let Bridge::Channel { requests, .. } = bridge(&mut e.vm)
+            {
+                let _ = requests.send(Request::Location(at));
+            }
+            (result, true, name)
         }
         InteractiveSource::Text(source, file) => {
             let name = file.as_deref().and_then(crate::script_file::name);

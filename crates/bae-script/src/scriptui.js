@@ -1113,7 +1113,10 @@
   // The script has ended, with `error` (or null). False: there is no window and no
   // task, so nobody has told the error.
   g.__finishUI = function (panel, error) {
-    docked = panel && panel.children.length ? panel : null;
+    // A failed constructor leaves the dock half built. Its first snapshot
+    // could call onDraw and block on a second dialog before showing the error.
+    // Already shown palettes and scheduled tasks still belong to the script.
+    docked = error === null && panel && panel.children.length ? panel : null;
     var root = docked || palettes.filter(function (w) { return w.visible; })[0] || null;
     if (!root && !g.__tasksLeft()) return false;
     if (root) { interact(root, error); error = null; }

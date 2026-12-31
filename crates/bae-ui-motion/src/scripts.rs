@@ -699,6 +699,9 @@ impl ActionHandler for ScriptActions {
                 let mut lines = report.alerts;
                 if let Some(error) = report.error {
                     lines.push(error_text(&error));
+                    if let Some(at) = report.error_at {
+                        lines.push(at);
+                    }
                 }
                 if !lines.is_empty() {
                     crate::dialogs::alert(cx, &report.name, lines.join("\n\n"));
