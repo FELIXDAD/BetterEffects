@@ -1110,7 +1110,7 @@
 参数标志	PF_ParamFlag		PF_ParamFlag_SUPERVISE	做了			有	
 参数标志	PF_ParamFlag		PF_ParamFlag_START_COLLAPSED	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_USE_VALUE_FOR_OLD_PROJECTS	做了				
-参数标志	PF_ParamFlag		PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	假装成功	读了没用上（Premiere 用）			
+参数标志	PF_ParamFlag		PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	一半	保留标志，指向同一纯色源的两种参数均按源返回 solid。含遮罩、效果和其他素材的组合未测		有	量过
 参数标志	PF_ParamFlag		PF_ParamFlag_EXCLUDE_FROM_HAVE_INPUTS_CHANGED	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_SKIP_REVEAL_WHEN_UNHIDDEN	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_unused1	做了				

@@ -65,6 +65,8 @@ pub struct SceneLayer {
     pub three_d: bool,
     /// What it holds.
     pub kind: LayerKind,
+    /// The unprocessed source is a solid, independent of the masks and effects.
+    pub solid_source: bool,
     /// It is only heard.
     pub sound: bool,
     /// Layer pixels to comp pixels at the frame's time.
