@@ -631,6 +631,31 @@ unsafe fn frames(a: &Ask) {
             a.note("AEGP Render Suite", &about, e, said);
             call!(r, AEGP_CheckinFrame(receipt));
         }
+        // Optional isolated comparison: a comp with a guide covering one side
+        // and a rotated opaque square on the other distinguishes both flags.
+        if std::env::var_os("BAE_EXAMINER_RENDER_OPTIONS").is_some() {
+            call!(o, AEGP_SetWorldType(h, 1));
+            call!(o, AEGP_SetDownsampleFactor(h, 1, 1));
+            for (quality, guides) in [(0, 1), (1, 0)] {
+                let q = call!(o, AEGP_SetRenderQuality(h, quality));
+                let g = call!(o, AEGP_SetRenderGuideLayers(h, guides));
+                let mut receipt = std::ptr::null_mut();
+                let e = call!(
+                    r,
+                    AEGP_RenderAndCheckoutFrame(h, None, std::ptr::null_mut(), &mut receipt)
+                );
+                let about = format!("quality {quality} guides {guides}");
+                a.note(
+                    S,
+                    &about,
+                    e,
+                    format!("{q} {g} {}", picture(r, w, receipt, 1)),
+                );
+                if !receipt.is_null() {
+                    call!(r, AEGP_CheckinFrame(receipt));
+                }
+            }
+        }
         // A part of it, at times nothing was asked at (AE gives all of a frame it has; one that
         // reaches beyond the frame is the end of it).
         call!(o, AEGP_SetWorldType(h, 1));

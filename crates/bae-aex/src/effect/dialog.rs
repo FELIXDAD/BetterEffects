@@ -708,6 +708,7 @@ pub fn try_new_state(name: &str) -> Result<Option<Vec<u8>>, RunnerError> {
     params.layer_bounds = IRect::from_size(1920, 1080);
     let dialog = Dialog {
         action: DialogAction::New,
+        disabled: false,
         instance: 0,
         owner: 0,
         at: AexEffect::at(&params),
@@ -881,6 +882,7 @@ fn run_with<'r>(
     let mut layer = AexEffect::layer(&params);
     layer.to_world = Some(layers[index].world.to_cols_array_2d());
     let previous = controls(stage, &effect);
+    let disabled = !instance.enabled;
     let instance = {
         use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
         // AE has a context for each panel the effect is shown in.
@@ -893,6 +895,7 @@ fn run_with<'r>(
     }
     let dialog = Dialog {
         action,
+        disabled,
         instance,
         owner,
         layer,

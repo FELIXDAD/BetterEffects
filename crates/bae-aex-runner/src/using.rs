@@ -508,6 +508,7 @@ impl Use {
 
     fn dialog(&self, action: DialogAction, state: &State) -> Dialog {
         Dialog {
+            disabled: false,
             action,
             instance: 1,
             owner: 0,

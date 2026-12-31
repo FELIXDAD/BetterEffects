@@ -746,6 +746,7 @@ pub(super) mod tests {
     /// `action` on a small layer, with the parameters at `values`.
     pub(in crate::host) fn dialog(action: DialogAction, values: Vec<ParamValue>) -> Dialog {
         Dialog {
+            disabled: false,
             action,
             instance: 1,
             owner: 0,

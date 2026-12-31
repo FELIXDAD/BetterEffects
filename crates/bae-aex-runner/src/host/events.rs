@@ -863,6 +863,53 @@ pub(super) mod tests {
     /// How many contexts are open.
     static OPEN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
+    #[test]
+    fn disabled_effect_answers_only_for_its_live_context() {
+        static ANSWERS: std::sync::Mutex<Vec<[i32; 4]>> = std::sync::Mutex::new(Vec::new());
+        unsafe extern "C" fn probe(
+            cmd: ae::PF_Cmd,
+            input: *mut ae::PF_InData,
+            out: *mut ae::PF_OutData,
+            params: ae::PF_ParamList,
+            output: *mut ae::PF_LayerDef,
+            extra: *mut c_void,
+        ) -> ae::PF_Err {
+            // SAFETY: the command gives the event and the suite, out values are locals.
+            unsafe {
+                if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
+                    let event = &*extra.cast::<ae::PF_EventExtra>();
+                    if event.e_type as i64 == ae::PF_Event_DO_CLICK as i64 {
+                        let adv: &ae::PF_AdvItemSuite1 = suite(&*input, ae::kPFAdvItemSuite, 1);
+                        let enabled = adv.PF_EffectIsActiveOrEnabled.unwrap();
+                        let (mut current, mut other) = (7, 7);
+                        let a = enabled(event.contextH, &mut current);
+                        let mut foreign = std::ptr::null_mut();
+                        let b = enabled(&mut foreign, &mut other);
+                        ANSWERS
+                            .lock()
+                            .unwrap()
+                            .push([a, current.into(), b, other.into()]);
+                    }
+                }
+                bar(cmd, input, out, params, output, extra)
+            }
+        }
+        let _canvas = canvas();
+        let module = set_up("State", probe);
+        let mut editors = Editors::default();
+        for disabled in [false, true, false] {
+            let event = event(UiEventKind::Click, 2, 1);
+            let mut question = dialog(DialogAction::Event(event), vec![ParamValue::Float(0.0)]);
+            question.disabled = disabled;
+            module
+                .event(&mut editors, question, event, Asks::none())
+                .unwrap();
+        }
+        module.close_all(editors);
+        let got = std::mem::take(&mut *ANSWERS.lock().unwrap());
+        assert_eq!(got, [[0, 1, 0, 1], [0, 0, 0, 1], [0, 1, 0, 1]]);
+    }
+
     /// An effect with a bar it draws itself: as wide as its value, which a
     /// click and the drag after it set; a double-click asks for a colour, and
     /// its red is the value.

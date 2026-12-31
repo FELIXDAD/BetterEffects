@@ -1562,6 +1562,9 @@ pub type ParamControls = std::collections::BTreeMap<u32, ParamUi>;
 pub struct Dialog {
     /// Action at the current layer time.
     pub action: DialogAction,
+    /// The switch of this instance when the user interacted with it.
+    #[serde(default)]
+    pub disabled: bool,
     /// Which use of the effect it is: what the plug-in keeps for a control from
     /// one [`DialogAction::Event`] to the next.
     pub instance: u64,
@@ -3770,6 +3773,7 @@ mod tests {
             };
             let dialog = Dialog {
                 action,
+                disabled: false,
                 instance: 1,
                 owner: 0,
                 at,

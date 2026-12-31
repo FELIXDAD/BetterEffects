@@ -655,6 +655,49 @@ pub(super) fn options_suite(version: i32) -> Option<*const std::ffi::c_void> {
 mod tests {
     use super::*;
 
+    /// Act as an idle plug-in. Stop at the boundary with the script host instead
+    /// of requiring a GPU and a project. No file is written, so no receipt is due.
+    #[test]
+    fn requested_item_switches_reach_the_draw() {
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut draws = Vec::new();
+        let mut host = |source: &str| {
+            if source.contains("o.__frame(") {
+                draws.push(source.to_string());
+            }
+            Ok(String::new())
+        };
+        script::with_idle(None, 56, &mut host, || {
+            let mut h = std::ptr::null_mut();
+            let mut out = std::ptr::null_mut();
+            // SAFETY: this test plug-in uses the handle before returning it and
+            // supplies writable, properly typed slots for every out parameter.
+            unsafe {
+                assert_eq!(new_from_item(0, script::item_handle(919), &mut h), ok());
+                for (quality, guides) in [(0, 1), (1, 0)] {
+                    assert_eq!(set_quality(h, quality), ok());
+                    assert_eq!(set_guides(h, guides), ok());
+                    assert_ne!(render(h, None, std::ptr::null_mut(), &mut out), ok());
+                    assert!(out.is_null());
+                }
+                assert_eq!(dispose(h), ok());
+            }
+        });
+        assert_eq!(draws.len(), 2);
+        assert!(
+            draws[0].contains("{draft:true,guides:true}"),
+            "{}",
+            draws[0]
+        );
+        assert!(
+            draws[1].contains("{draft:false,guides:false}"),
+            "{}",
+            draws[1]
+        );
+    }
+
     /// A part of a frame is as large as it is, and begins where it does (AE 26.2.1); one that
     /// ends beyond the frame ends with it.
     #[test]

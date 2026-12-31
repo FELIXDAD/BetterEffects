@@ -131,3 +131,61 @@ pub(super) static ADV_APP_SUITE2: ae::PF_AdvAppSuite2 = ae::PF_AdvAppSuite2 {
     PF_InfoDrawText3Plus: Some(info_text3_plus),
     PF_AppendInfoText: Some(append_info_text),
 };
+
+/// Two real windows in a disposable Windows desktop. Both versions operate on
+/// the same stack. A third window taking focus cancels the pending restore.
+#[cfg(all(test, windows))]
+#[test]
+fn foreground_returns_only_to_the_saved_window() {
+    use crate::host::dialog::OWNER;
+    use std::sync::atomic::Ordering;
+    use windows_sys::Win32::UI::WindowsAndMessaging as ui;
+    let _one = crate::host::ONE_CALL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // SAFETY: all windows belong to the test thread, and the suite calls have no arguments.
+    unsafe {
+        let [host, previous, other] = [0, 1, 2].map(|i| {
+            let w = ui::CreateWindowExW(
+                0,
+                windows_sys::core::w!("STATIC"),
+                windows_sys::core::w!("BAE test"),
+                ui::WS_POPUP | ui::WS_VISIBLE,
+                10 + i * 32,
+                10,
+                30,
+                30,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!w.is_null());
+            w
+        });
+        let old = OWNER.swap(host as usize, Ordering::Relaxed);
+        let save = ADV_APP_SUITE1.PF_SaveBackgroundState.unwrap();
+        let show = ADV_APP_SUITE2.PF_ForceForeground.unwrap();
+        let restore = ADV_APP_SUITE1.PF_RestoreBackgroundState.unwrap();
+        ui::SetForegroundWindow(previous);
+        assert_eq!(ui::GetForegroundWindow(), previous);
+        assert_eq!(save(), none());
+        assert_eq!(show(), none());
+        assert_eq!(ui::GetForegroundWindow(), host);
+        assert_eq!(save(), none());
+        assert_eq!(show(), none());
+        assert_eq!(restore(), none());
+        assert_eq!(ui::GetForegroundWindow(), host);
+        assert_eq!(restore(), none());
+        assert_eq!(ui::GetForegroundWindow(), previous);
+        assert_eq!(save(), none());
+        assert_eq!(show(), none());
+        ui::SetForegroundWindow(other);
+        assert_eq!(restore(), none());
+        assert_eq!(ui::GetForegroundWindow(), other);
+        OWNER.store(old, Ordering::Relaxed);
+        for w in [host, previous, other] {
+            ui::DestroyWindow(w);
+        }
+    }
+}
