@@ -545,7 +545,7 @@ impl TimelinePanel {
                         cols,
                         rect,
                         layer,
-                        &layers.paths,
+                        layers,
                         layer_selected,
                         &layer_ctx,
                         base,
@@ -572,22 +572,15 @@ impl TimelinePanel {
                             egui::WidgetType::Button,
                             &bae_ui::a11y::context(&[&layer_ctx, tr("Parent Pick Whip")]),
                         );
+                    let targets = || modes::row_targets(stage, session, layer, layer_selected);
                     // Cmd/Ctrl-click: remove the parent (Alt too: the layer jumps).
-                    if wresp.clicked() && ui.input(|i| i.modifiers.command) {
-                        let layers = if layer_selected {
-                            session.lock().selected_layers.clone()
-                        } else {
-                            vec![layer.clone()]
-                        };
+                    if !locked && wresp.clicked() && ui.input(|i| i.modifiers.command) {
+                        let layers = targets();
                         let mods = ui.input(|i| i.modifiers);
                         cx.invoke_with("layer.set_parent", parent_params(&layers, None, now, mods));
                     }
-                    if wresp.drag_started_by(egui::PointerButton::Primary) {
-                        let layers = if layer_selected {
-                            session.lock().selected_layers.clone()
-                        } else {
-                            vec![layer.clone()]
-                        };
+                    if !locked && wresp.drag_started_by(egui::PointerButton::Primary) {
+                        let layers = targets();
                         self.drag = Some(Drag::PickWhip {
                             layers,
                             origin: whip.center(),
@@ -628,16 +621,13 @@ impl TimelinePanel {
                     }
                     if sel != before {
                         let parent = (sel > 0).then(|| layers.paths[sel - 1].clone());
-                        if parent.as_ref() != Some(layer) {
+                        if !locked && parent.as_ref() != Some(layer) {
+                            let mut children = targets();
+                            children.retain(|l| Some(l) != parent.as_ref());
                             let mods = ui.input(|i| i.modifiers);
                             cx.invoke_with(
                                 "layer.set_parent",
-                                parent_params(
-                                    std::slice::from_ref(layer),
-                                    parent.as_ref(),
-                                    now,
-                                    mods,
-                                ),
+                                parent_params(&children, parent.as_ref(), now, mods),
                             );
                         }
                     }
