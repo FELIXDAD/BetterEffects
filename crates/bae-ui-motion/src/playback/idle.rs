@@ -95,6 +95,11 @@ pub(super) fn around(range: TimeRange, time: Time, rate: FrameRate) -> Plan {
 }
 
 #[cfg(test)]
+pub(super) fn from_start(range: TimeRange, time: Time, rate: FrameRate) -> Plan {
+    Plan::new(range, time, rate, Order::FromStart).unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

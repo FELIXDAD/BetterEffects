@@ -152,3 +152,26 @@ fn adjacent_rounded_frame_starts_still_describe_a_parked_view() {
         rate
     ));
 }
+
+#[test]
+fn from_start_does_not_render_frames_that_cannot_stay() {
+    let Some(p) = parked(3, [9, 10, 11]) else {
+        return;
+    };
+    p.prefetch(Some(idle::from_start(
+        TimeRange::new(at(0), at(20)),
+        at(10),
+        RATE,
+    )));
+    let mut m = p.shared.state.lock().unwrap();
+    let wasted = (0..3)
+        .filter(|_| matches!(m.next_frame(), Work::Render(..)))
+        .count();
+    assert_eq!(wasted, 0);
+    // Free one slot. Resume at the same ordinal and reserve it until delivery.
+    let key = m.cache.scene.as_ref().unwrap().frame(at(11));
+    m.cache.ram.remove(&key);
+    assert!(matches!(m.next_frame(), Work::Render(_, t, _) if t == at(0)));
+    m.queued.push(at(0));
+    assert!(matches!(m.next_frame(), Work::Wait));
+}
