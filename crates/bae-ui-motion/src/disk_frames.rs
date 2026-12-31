@@ -840,7 +840,7 @@ mod tests {
     }
 
     #[test]
-    fn a_full_write_queue_preserves_every_slow_frame() {
+    fn a_full_write_queue_skips_new_textures_without_blocking_delivery() {
         let Some(gpu) = bae_gpu::testing::shared_context() else {
             return;
         };
@@ -849,18 +849,15 @@ mod tests {
         prefs.set(bae_prefs::keys::DISK_LIMIT_GB, 1);
         let cache = DiskFrames::new(tmp.path().to_owned(), &PrefsStore::new(prefs));
         refresh(&cache.state);
-        let image = Arc::new(transfer::ImageData {
-            width: 1,
-            height: 1,
-            bytes_per_row: 4,
-            data: vec![1, 2, 3, 255],
-            format: wgpu::TextureFormat::Rgba8Unorm,
-        });
         let send = |key| {
+            let target = OutputTarget::new(gpu.device(), [2, 2]);
             cache.save(
                 key,
-                SaveImage::Pixels(image.clone()),
-                IRect::from_size(1, 1),
+                SaveImage::Texture {
+                    texture: target.view().texture().clone(),
+                    _hold: Arc::new(target),
+                },
+                IRect::from_size(2, 2),
                 SLOW,
                 FRAME,
             )
@@ -874,9 +871,10 @@ mod tests {
             scope.spawn(|| sent.send(send(9)).unwrap());
             let early = received.recv_timeout(Duration::from_millis(100));
             cache.run(&gpu).unwrap();
-            assert!(early.is_err(), "the fifth save displaced another frame");
-            assert!(received.recv_timeout(Duration::from_secs(5)).unwrap());
+            assert_eq!(early, Ok(false), "must skip the new texture immediately");
         });
+        wait(|| (cache.stored() == MAX_PENDING_SAVES).then_some(()));
+        assert!(send(9));
         wait(|| (cache.stored() == MAX_PENDING_SAVES + 1).then_some(()));
         assert!(cache.worth_reading(0, FRAME));
     }
