@@ -839,6 +839,15 @@ pub(super) mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    // Checked outside the C callback so a mismatch cannot unwind across the ABI.
+    thread_local! {
+        static EMPTY_AT_OPEN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+
+    fn empty(rect: ae::PF_Rect) -> bool {
+        [rect.left, rect.top, rect.right, rect.bottom] == [0; 4]
+    }
+
     /// How many contexts are open.
     static OPEN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
@@ -878,6 +887,12 @@ pub(super) mod tests {
                     };
                     match e.e_type as i64 {
                         k if k == ae::PF_Event_NEW_CONTEXT as i64 => {
+                            EMPTY_AT_OPEN.set(Some(
+                                e.evt_in_flags == 0
+                                    && e.effect_win.horiz_offset == 0
+                                    && empty(e.effect_win.current_frame)
+                                    && empty(e.effect_win.param_title_frame),
+                            ));
                             context.plugin_state[0] = 7;
                             OPEN.fetch_add(1, Ordering::Relaxed);
                         }
@@ -1031,12 +1046,18 @@ pub(super) mod tests {
                 value.param_type = ae::PF_Param_FLOAT_SLIDER;
                 i.inter.add_param.unwrap()(i.effect_ref, -1, &mut value);
                 let mut ui: ae::PF_CustomUIInfo = std::mem::zeroed();
+                (ui.comp_ui_width, ui.comp_ui_height) = (37, 19);
+                (ui.layer_ui_width, ui.layer_ui_height) = (41, 23);
                 ui.events = (ae::PF_CustomEFlag_COMP | ae::PF_CustomEFlag_LAYER) as _;
                 i.inter.register_ui.unwrap()(i.effect_ref, &mut ui);
                 o.num_params = 2;
             } else if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
                 let e = &mut *extra.cast::<ae::PF_EventExtra>();
                 let window = (**e.contextH).w_type;
+                if e.e_type as i64 == ae::PF_Event_NEW_CONTEXT as i64 {
+                    let port: *const ae::PF_ItemWindowInfo = (&raw const e.effect_win).cast();
+                    EMPTY_AT_OPEN.set(Some(e.evt_in_flags == 0 && empty((*port).port_rect)));
+                }
                 if e.e_type as i64 == ae::PF_Event_DO_CLICK as i64 {
                     let value = &mut **params.add(1);
                     value.u.fs_d.value = f64::from(e.u.do_click.screen_point.h);
@@ -1131,7 +1152,9 @@ pub(super) mod tests {
         let [x, y, w] = [0, 1, 2].map(|i| 10.0 * turned[0][i] + 20.0 * turned[1][i] + turned[2][i]);
         let there = [x / w * 2.0 + 0.5, y / w * 2.0 + 0.25];
         for (window, there) in [(Window::Comp, there), (Window::Layer, [20.5, 40.25])] {
+            EMPTY_AT_OPEN.set(None);
             let (drawn, _) = ask(window, UiEventKind::Draw, [0.0; 2]);
+            assert_eq!(EMPTY_AT_OPEN.take(), Some(true));
             let off = (drawn[0] - there[0]).hypot(drawn[1] - there[1]);
             assert!(off < 0.05, "{window:?}: {drawn:?}, not {there:?}");
         }
@@ -1360,7 +1383,9 @@ pub(super) mod tests {
             }
             other => panic!("{other:?}"),
         };
+        EMPTY_AT_OPEN.set(None);
         let (values, ui) = ask(1, UiEventKind::Draw, 0, 0, 30.0);
+        assert_eq!(EMPTY_AT_OPEN.take(), Some(true));
         assert!(values.is_empty() && !ui.drag);
         assert_eq!(wide(&ui), 30.0);
         let DrawCmd::Fill { path, even_odd, .. } = &ui.drawing[1] else {
