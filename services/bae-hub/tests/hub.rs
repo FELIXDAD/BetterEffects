@@ -1002,3 +1002,33 @@ fn a_slow_upload_of_one_large_message_is_not_cut_off() {
     }
     assert!(silent.elapsed() < Duration::from_secs(10));
 }
+
+#[test]
+fn the_catalog_distinguishes_read_access_and_exclusive_creation() {
+    use std::io::{BufRead, BufReader, Write};
+    let data = tempfile::tempdir().unwrap();
+    let hub = start(config(data.path()));
+    let addr = hub.local_addr();
+    let put = |secret: &str| {
+        let mut stream = std::net::TcpStream::connect(addr).unwrap();
+        write!(stream, "PUT /v1/projects?name=Demo HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {secret}\r\nContent-Length: 0\r\n\r\n").unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        line.split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u16>()
+            .unwrap()
+    };
+    assert_eq!(put(READ), 403);
+    let mut codes = std::thread::scope(|s| {
+        let other = s.spawn(|| put(WRITE));
+        [put(WRITE), other.join().unwrap()]
+    });
+    codes.sort();
+    assert_eq!(codes, [201, 409]);
+    let response = http_get(addr, "/v1/projects?compact=1", Some(READ));
+    let body: serde_json::Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(body["writable"], false);
+    assert_eq!(body["projects"][0]["id"], "Demo");
+}
