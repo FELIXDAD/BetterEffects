@@ -1688,7 +1688,7 @@
 入口	通用插件（AEGP）		入口函数	一半	只在效果要它的接口时启动	general.rs	有	
 GPU	框架		Metal	做了		gpu.rs	有	
 GPU	框架		CUDA	做了		gpu.rs	有	
-GPU	框架		DirectX 12	没做	告诉插件没有，它走处理器：画面对，慢	gpu.rs		
+GPU	框架		DirectX 12	一半	Windows 已接声明支持的效果，未接受设备或本帧不支持时回退处理器，未逐个测真插件	gpu.rs		
 GPU	框架		OpenCL	没做	告诉插件没有，它走处理器：画面对，慢	gpu.rs		
 画面	位深		8 位、16 位、32 位浮点	做了		host.rs	有	量过
 画面	多帧渲染		同时画几帧，每个线程一份自己的数据	做了		host/kept.rs	有	量过
