@@ -62,7 +62,11 @@ fn fractal_sample(uv:vec2f,julia:bool,inverse:bool)->vec4f {
             rgb=light+(2.*tint-1.)*min(light,1.-light);
         }
         case 3u: { rgb=vec3f(f32((i+1)&1)); }
-        case 5u: { rgb=0.5+0.5*cos(atan2(z.y,z.x)+6.2831853*(hue+vec3f(0,0.3333,0.6667))); }
+        case 5u: {
+            // Escape Angle follows the outgoing step, in screen coordinates.
+            let delta=complex_power(z)+c-z;
+            rgb=hue_rgb(hue-atan2(delta.y,delta.x)/6.2831853);
+        }
         case 6u: { rgb=vec3f(phase); }
         case 7u: { let apple=array<vec3f,6>(vec3f(0),vec3f(0.65,0,0.85),vec3f(0.1,0.85,0),vec3f(0,0.45,1),vec3f(1,0.45,0),vec3f(1)); rgb=apple[min(5u,u32(phase*6.0))]; }
         default: {}
