@@ -88,3 +88,31 @@ fn overview_has_no_cells_and_graph_has_only_rules() {
         "{rules:?}"
     );
 }
+
+#[test]
+fn the_band_precedes_the_alternating_rows_and_single_frame_labels() {
+    use crate::timeline::{PAD, TimeAxis};
+    let mut h = H::new();
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    let rate = info.frame_rate;
+    for (width, step) in [(9.81, 30), (10., 5), (25., 5), (49.47, 5), (49.53, 1)] {
+        let axis = TimeAxis {
+            left: 0.,
+            width: width * 10. + PAD * 2.,
+            start: Time::ZERO,
+            span: rate.frame_to_time(10),
+        };
+        assert_eq!(axis.label_step(&info), step);
+    }
+    let mut tl = h.bars();
+    let axis = tl.last_axis.unwrap();
+    for width in [10., 25.] {
+        tl.zoom = super::super::zoom_showing(
+            &info,
+            Time(((axis.width - 2. * PAD) as f64 / width * info.frame_duration().0 as f64) as i64),
+        );
+        let bands = grid(&mut h, &mut tl);
+        assert_eq!(bands.len(), 1);
+        assert!((bands[0].0.width() - width as f32).abs() < 0.1);
+    }
+}

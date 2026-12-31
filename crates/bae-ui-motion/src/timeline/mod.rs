@@ -14,6 +14,7 @@ mod columns;
 mod dialogs;
 mod drags;
 mod empty;
+mod frame_cells;
 pub(crate) mod header;
 mod keys;
 mod layer_bar;
@@ -2185,6 +2186,12 @@ impl TimelinePanel {
             let mut clip = ui.clip_rect();
             clip.max.x = clip.max.x.min(graph_left - LINE);
             outline.set_clip_rect(clip);
+            let current = if self.graph_mode {
+                None
+            } else {
+                let bottom = ui.next_widget_position().y + range.len() as f32 * ROW_H;
+                axis.cells(ui.painter(), &info, graph_body, bottom, indicator)
+            };
             let visible_end = range.end;
             for i in range {
                 let row = &rows[i];
@@ -2222,6 +2229,7 @@ impl TimelinePanel {
                     &axis,
                     row,
                     rect,
+                    current,
                     i + 1 == visible_end,
                     switch_input,
                     &layers,
