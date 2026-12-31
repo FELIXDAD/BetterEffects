@@ -1,0 +1,18 @@
+# limit 2400
+l | -p bae-model
+l | -p bae-anim
+l | -p bae-motion
+l | -p bae-script
+l | -p bae-extendscript
+l | -p bae-interop-ae
+l | -p bae-cep
+l | -p bae-catalog
+l | -p bae-update -p bae-delta
+l | -p bae-host
+l | -p bae-agent
+l | -p bae-package
+l | -p bae-prefs -p bae-i18n -p bae-actions -p bae-app
+l | -p bae-plugin
+l b | -p bae-ui-motion --lib -- viewer::gizmo3d::tests:: three_d_edge_on_arc_turns_with_both_tools three_d_tilted_arcs_compose_orientation_and_leave_rotations three_d_tilted_scale_signed_ratios three_d_end_on_tip_controls_depth three_d_first_gizmo_moves_both_layers_with_shift_at_press three_d_edge_midpoints_project_from_the_card three_d_mirrored_parent_follows_z_and_y_drags three_d_cones_foreshorten_and_cover_the_rim three_d_universal_scale_blocks_are_solid_above_arcs
+l b | -p bae-ui-motion --lib -- expression_diagnostic_
+b m | -p bae-plugin --lib -- drawn_bands_preserve_the_layer drawn_bands_report_rejected_commands
