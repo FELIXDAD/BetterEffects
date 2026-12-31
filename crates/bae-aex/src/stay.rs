@@ -1,7 +1,7 @@
 //! General plug-ins that stay while BAE runs ([`bae_aex_host::stay`]): those that ask AE for idle
 //! time. Which ones do is known once each was started; what they asked for is kept with the file's
-//! stamp, so that of the others none is started again, and somebody without such a plug-in has no
-//! process more.
+//! stamp. A new runner probes pre-AEIO cache entries once for formats.
+//! Those with no formats and no idle hook need no further background starts.
 //!
 //! FX Console, which is one, is not started while BAE's own window for what it does is used
 //! ([`use_quick_search`]), which takes over what is set in it ([`console_settings`]).
@@ -77,7 +77,14 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
         return true;
     };
     let wants = match &known.stays {
-        Ok(stays) => stays.idle,
+        Ok(stays) => {
+            stays.idle
+                || (known.runner != runner
+                    && stays
+                        .formats
+                        .as_ref()
+                        .is_none_or(|formats| !formats.is_empty()))
+        }
         Err(why) => why != ADOBES,
     };
     wants && (known.runner != runner || known.crashes < CRASHES_BEFORE_GIVING_UP)
@@ -454,22 +461,28 @@ pub(crate) fn start(
     });
     let kept = &starts.kept;
     files.dedup();
-    files.retain(|path| {
+    let mut probes = Vec::new();
+    files.retain_mut(|path| {
         // (From here on the user starts it with the preference, or ends it.)
         if is_replaced(path) {
             return false;
         }
         let mut kept = kept.lock();
-        if let Some(known) = kept.files.get(path)
+        let known = kept.files.get(path);
+        if let Some(known) = known
             && let Ok(stays) = &known.stays
             && known.crashes < CRASHES_BEFORE_GIVING_UP
         {
             show(path, stays.commands.clone());
         }
-        if !is_started(kept.files.get(path), runner) {
+        if !is_started(known, runner) {
             return false;
         }
-        let adobes = !kept.files.contains_key(path) && bae_aex_host::scan::is_adobes(path);
+        if known.is_some_and(|k| k.stays.as_ref().is_ok_and(|s| !s.idle)) {
+            probes.push(std::mem::take(path));
+            return false;
+        }
+        let adobes = known.is_none() && bae_aex_host::scan::is_adobes(path);
         if adobes {
             let known = Known {
                 stamp: stamp(path),
@@ -482,8 +495,10 @@ pub(crate) fn start(
         !adobes
     });
     kept.lock().save();
-    let any = !files.is_empty();
-    for path in files {
+    let any = !files.is_empty() || !probes.is_empty();
+    // On the scan thread, after the window and the usual resident starts.
+    // TURN and Runner::drop limit extra discovery processes to one at a time.
+    for path in files.into_iter().chain(probes) {
         starts.start(path, None);
     }
     starts.report(startup, |_| true, any);
@@ -754,6 +769,7 @@ mod tests {
             Ok(Stays {
                 idle,
                 commands: Vec::new(),
+                formats: Some(Vec::new()),
             })
         };
         assert!(is_started(None, bae));
@@ -763,6 +779,9 @@ mod tests {
         // Another BAE: what failed is tried again, what it asks for stays known.
         assert!(is_started(Some(&known(idle(true), (2, 2), 3)), bae));
         assert!(!is_started(Some(&known(idle(false), (2, 2), 0)), bae));
+        // A pre-AEIO cache has no record of the file formats. Probe it once.
+        let cached: Stays = serde_json::from_str(r#"{"idle":false,"commands":[]}"#).unwrap();
+        assert!(is_started(Some(&known(Ok(cached), (2, 2), 0)), bae));
         let failed = || Err("it crashed".to_owned());
         assert!(is_started(Some(&known(failed(), bae, 1)), bae));
         assert!(!is_started(Some(&known(failed(), bae, 3)), bae));

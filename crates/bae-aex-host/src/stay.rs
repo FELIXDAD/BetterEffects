@@ -71,6 +71,24 @@ pub struct MenuCommand {
     pub checked: bool,
 }
 
+/// File formats in registration order. No addresses from the registering process.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileFormat {
+    /// Zero-based index among the modules kept from this plug-in.
+    #[serde(default)]
+    pub index: usize,
+    /// The module's four-byte ID. Multiple modules can share one.
+    pub signature: i32,
+    /// The plug-in's name for this format.
+    pub name: String,
+    /// Lowercase input suffixes without a dot.
+    pub extensions: Vec<String>,
+    /// The output suffix, if any.
+    pub creates: Option<String>,
+    /// The two words of module capabilities, preserved separately.
+    pub flags: [u32; 2],
+}
+
 /// What a general plug-in asked for when it was started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stays {
@@ -78,6 +96,9 @@ pub struct Stays {
     pub idle: bool,
     /// Its commands in the menus.
     pub commands: Vec<MenuCommand>,
+    /// None in the cache from before runners reported file formats.
+    #[serde(default)]
+    pub formats: Option<Vec<FileFormat>>,
 }
 
 /// What BAE does for one of them, on a thread of its own.

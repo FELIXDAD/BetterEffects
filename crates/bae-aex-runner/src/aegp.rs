@@ -1150,7 +1150,7 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         }
         n if n == ae::kAEGPUtilitySuite => utility_suite(version)?,
         n if n == ae::kAEGPRegisterSuite && (6..=8).contains(&version) => {
-            stub_pointer(&register::REGISTER_SUITE5)
+            stub_pointer(register::suite(version))
         }
         n if n == ae::kAEGPFIMSuite => register::import_suite(version)?,
         n if n == ae::kAEGPCommandSuite && v(ae::kAEGPCommandSuiteVersion1) => {
