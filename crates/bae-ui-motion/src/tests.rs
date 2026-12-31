@@ -37,6 +37,7 @@ mod project_drops;
 mod project_list;
 mod project_rows;
 mod says_why;
+mod toolbar;
 mod track_survey;
 mod unprecompose;
 mod unread_sounds;
@@ -2945,6 +2946,67 @@ impl Paints {
 }
 
 const GREEN: [f64; 4] = [0.0, 1.0, 0.0, 1.0];
+
+#[test]
+fn toolbar_color_drag_previews_both_shapes_before_ok() {
+    use egui::{Key, Modifiers as M};
+    for stroke in [false, true] {
+        let mut p = Paints::new([GREEN; 2]);
+        let paths = p
+            .contents
+            .each_ref()
+            .map(|c| p.h.stage.children(c)[if stroke { 1 } else { 2 }].clone());
+        let values = |p: &Paints| {
+            paths.each_ref().map(|path| {
+                p.h.stage
+                    .prim(path)
+                    .unwrap()
+                    .value("color")
+                    .cloned()
+                    .unwrap()
+            })
+        };
+        let original = values(&p);
+        for answer in [Key::Escape, Key::Enter] {
+            p.click(false, stroke, M::NONE);
+            let name = if stroke { "stroke" } else { "fill" };
+            let window = egui::Id::new(("paint_color", name))
+                .with("picker")
+                .with("window");
+            let field = p.h.ctx.memory(|m| m.area_rect(window)).unwrap().min + vec2(80., 110.);
+            let end = field + vec2(30., 30.);
+            for (at, pressed) in [(field, None), (field, Some(true)), (end, None)] {
+                let mut events = Vec::new();
+                pointer(&mut events, at, pressed);
+                assert!(p.frame(events, M::NONE).invocations.is_empty());
+            }
+            let live = paths.each_ref().map(|path| {
+                p.h.session()
+                    .lock()
+                    .preview_value(path, "color")
+                    .cloned()
+                    .expect("preview while held")
+            });
+            assert_eq!(live[0], live[1]);
+            assert_ne!(live, original);
+            assert_eq!(values(&p), original);
+            let mut up = Vec::new();
+            pointer(&mut up, end, Some(false));
+            assert!(p.frame(up, M::NONE).invocations.is_empty());
+            let request = p.frame(vec![key(answer)], M::NONE);
+            if answer == Key::Escape {
+                assert!(request.invocations.is_empty());
+                assert!(p.h.session().lock().scrub.is_none());
+            } else {
+                assert_eq!(request.invocations.len(), 1);
+                p.h.apply(request);
+                assert_eq!(values(&p), live);
+                p.undo();
+            }
+            assert_eq!(values(&p), original);
+        }
+    }
+}
 
 /// Alt/Option on the fill's swatch goes through the types, for all that is selected and as one
 /// undo step each; solid again, the color is the one it was (AE 26.2.1).

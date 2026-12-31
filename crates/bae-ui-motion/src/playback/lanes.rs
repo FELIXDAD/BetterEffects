@@ -346,6 +346,7 @@ impl Evaluate {
         job: Job,
         disk: Option<&DiskFrames>,
         soon: Vec<Time>,
+        frame: Duration,
     ) -> Result<Planned, String> {
         let engine = &mut self.engine;
         engine.soon = soon;
@@ -353,7 +354,9 @@ impl Evaluate {
         let disk_key = disk
             .filter(|d| d.enabled() && !job.scene.key.scope_source && !job.scene.key.float)
             .and_then(|d| disk_key(&job, engine, d.binary_stamp()));
-        let from_disk = disk.zip(disk_key).is_some_and(|(d, k)| d.worth_reading(k));
+        let from_disk = disk
+            .zip(disk_key)
+            .is_some_and(|(d, k)| d.worth_reading(k, frame));
         let graph = if from_disk {
             None
         } else {
@@ -365,6 +368,8 @@ impl Evaluate {
             job,
             graph,
             disk_key,
+            from_disk,
+            frame,
         })
     }
 }
@@ -390,6 +395,8 @@ pub(super) struct Planned {
     pub job: Job,
     pub graph: Option<crate::gpu_preview::PlaybackGraph>,
     pub disk_key: Option<u64>,
+    pub from_disk: bool,
+    pub frame: Duration,
 }
 
 /// A frame a lane works on, in its place in the order.
@@ -620,9 +627,9 @@ fn run_lane(
                         local.get_or_insert_with(|| Evaluate::new(scene.clone(), gpu.clone()));
                     local.retarget(&scene);
                     // (An error comes again with the frame itself.)
-                    let done = local
-                        .frame(version, epoch, time, 1)
-                        .and_then(|job| local.plan(job, None, Vec::new()).map(drop));
+                    let done = local.frame(version, epoch, time, 1).and_then(|job| {
+                        local.plan(job, None, Vec::new(), Duration::ZERO).map(drop)
+                    });
                     tracing::debug!(
                         "playback: {} compiled in {:.0} ms ({})",
                         scene.key.path,
@@ -665,14 +672,20 @@ fn run_lane(
             let knew = knows.load(Ordering::Relaxed) == comp;
             let local = local.get_or_insert_with(|| Evaluate::new(scene.clone(), gpu.clone()));
             local.retarget(&scene);
-            let (stage, soon) = (
-                version.stage.clone(),
-                shared.state.lock().unwrap().soon(time),
-            );
+            let stage = version.stage.clone();
+            let (soon, frame) = {
+                let state = shared.state.lock().unwrap();
+                let frame = state.demand.as_ref().map_or(Duration::ZERO, |d| {
+                    Duration::from_secs_f64((1. + f64::from(d.skip)) / d.preview_fps.max(1.))
+                });
+                (state.soon(time), frame)
+            };
             let prepared = local.frame(version, epoch, time, stride).and_then(|job| {
                 // Superseded meanwhile: no graph for it.
                 let soon = soon.clone();
-                wanted().then(|| local.plan(job, disk, soon)).transpose()
+                wanted()
+                    .then(|| local.plan(job, disk, soon, frame))
+                    .transpose()
             });
             knows.store(comp, Ordering::Relaxed);
             match prepared {

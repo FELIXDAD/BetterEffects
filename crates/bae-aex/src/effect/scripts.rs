@@ -23,7 +23,21 @@ struct Asked {
 static ASKED: Mutex<Vec<Asked>> = Mutex::new(Vec::new());
 
 /// The thread that runs them ([`serve`]), and how it is woken.
-static RUNS: OnceLock<(ThreadId, Box<dyn Fn() + Send + Sync>)> = OnceLock::new();
+type Service = (ThreadId, Box<dyn Fn() + Send + Sync>);
+static RUNS: OnceLock<Service> = OnceLock::new();
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
+/// The event loop is leaving. Release queued calls and stop waiting for
+/// replies to calls the main thread has already picked up.
+pub fn shutdown() {
+    let mut pending = ASKED.lock();
+    CLOSING.store(true, Ordering::Release);
+    pending.clear();
+}
+
+pub(crate) fn closing() -> bool {
+    CLOSING.load(Ordering::Acquire)
+}
 
 /// How long a script waits for that thread to come by: it may wait for something itself.
 const TAKEN_WITHIN: Duration = Duration::from_secs(10);
@@ -101,9 +115,18 @@ fn is_held(script: &PluginScript) -> bool {
 
 /// Runs `script` for `plugin` and waits for what it gives.
 pub(crate) fn run(plugin: &str, script: &PluginScript) -> ScriptOutcome {
+    run_with(plugin, script, RUNS.get(), TAKEN_WITHIN)
+}
+
+fn run_with(
+    plugin: &str,
+    script: &PluginScript,
+    service: Option<&Service>,
+    within: Duration,
+) -> ScriptOutcome {
     static NUMBER: AtomicU64 = AtomicU64::new(0);
     let refused = |why: &str| (Err(why.to_owned()), 0);
-    let Some((thread, wake)) = RUNS.get() else {
+    let Some((thread, wake)) = service else {
         return refused("BAE runs no scripts here");
     };
     if *thread == std::thread::current().id() {
@@ -117,6 +140,9 @@ pub(crate) fn run(plugin: &str, script: &PluginScript) -> ScriptOutcome {
     let (answer, answered) = channel();
     {
         let mut asked = ASKED.lock();
+        if closing() {
+            return refused("BAE is closing");
+        }
         // (Under the lock: `away` answers those it finds.)
         if AWAY.load(Ordering::SeqCst) > 0 {
             return refused(IN_A_WINDOW);
@@ -135,9 +161,10 @@ pub(crate) fn run(plugin: &str, script: &PluginScript) -> ScriptOutcome {
             since = Instant::now();
         }
         match answered.recv_timeout(Duration::from_millis(200)) {
+            _ if closing() => return refused("BAE is closing"),
             Ok(outcome) => return outcome,
             Err(RecvTimeoutError::Disconnected) => return refused("the script was not finished"),
-            Err(RecvTimeoutError::Timeout) if since.elapsed() > TAKEN_WITHIN => {
+            Err(RecvTimeoutError::Timeout) if since.elapsed() >= within => {
                 // (One that runs may take its time.)
                 let mut asked = ASKED.lock();
                 if let Some(at) = asked.iter().position(|a| a.number == number) {
@@ -196,6 +223,53 @@ mod tests {
 
     /// (They share what waits.)
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn startup_scripts_stop_waiting_when_the_ui_is_absent_or_closes() {
+        let _one = ONE_AT_A_TIME.lock();
+        let script = PluginScript {
+            source: "app.version".into(),
+            step: None,
+            can_wait: false,
+        };
+        assert!(run_with("Entry", &script, None, TAKEN_WITHIN).0.is_err());
+        let (woken, wake) = channel();
+        let service: Service = (
+            std::thread::current().id(),
+            Box::new(move || woken.send(()).unwrap()),
+        );
+        let limit = Duration::from_secs(3);
+        std::thread::scope(|scope| {
+            let ask = |within| {
+                let (done, reply) = channel();
+                let (script, service) = (&script, &service);
+                scope.spawn(move || {
+                    let result = run_with("Entry", script, Some(service), within);
+                    let _ = done.send(result);
+                });
+                reply
+            };
+            let pending = ask(Duration::ZERO);
+            wake.recv_timeout(limit).unwrap();
+            assert!(pending.recv_timeout(limit).unwrap().0.is_err());
+            assert!(!waiting());
+            serve(&mut |_, _| unreachable!("timed-out work must not run"));
+            let active = ask(TAKEN_WITHIN);
+            wake.recv_timeout(limit).unwrap();
+            let mut ran = false;
+            serve(&mut |_, _| {
+                ran = true;
+                shutdown();
+                // Still holding the reply sender while the worker is released.
+                assert!(active.recv_timeout(limit).unwrap().0.is_err());
+                (Ok("late reply".into()), 1)
+            });
+            assert!(ran);
+            assert!(ask(TAKEN_WITHIN).recv_timeout(limit).unwrap().0.is_err());
+            assert!(!waiting());
+        });
+        CLOSING.store(false, Ordering::Release);
+    }
 
     #[test]
     fn a_script_runs_on_the_thread_that_serves() {

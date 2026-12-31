@@ -712,7 +712,7 @@
 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_WriteToDebugLog	做了		aegp/application.rs:235	有	量过
 接口函数	AEGP Utility Suite	10 11 13	AEGP_GetLastErrorMessage	做了		aegp/application.rs:49	有	量过
 接口函数	AEGP Utility Suite	10 11 13	AEGP_IsScriptingAvailable	做了		aegp/application.rs:124	有	量过
-接口函数	AEGP Utility Suite	10 11 13	AEGP_ExecuteScript	做了		aegp/script.rs:418	有	量过
+接口函数	AEGP Utility Suite	10 11 13	AEGP_ExecuteScript	做了		aegp/script.rs:419	有	量过
 接口函数	AEGP Utility Suite	10 11 13	AEGP_HostIsActivated	做了		aegp/application.rs:140	有	量过
 接口函数	AEGP Utility Suite	10 11 13	AEGP_GetPluginPlatformRef	做了		aegp/register.rs:301		
 接口函数	AEGP Utility Suite	11 13	AEGP_UpdateFontList	做了	不用做事：BAE 自己会看到新装的字体	aegp/application.rs:252	有	量过

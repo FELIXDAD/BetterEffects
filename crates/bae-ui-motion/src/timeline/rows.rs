@@ -928,9 +928,12 @@ impl TimelinePanel {
                         }
                     }
                 }
-                // A mask, a shape, a text animator; Transform, Effects and the
-                // like stay (AE).
-                if effect.is_none() && crate::session::group_prim(id).is_some() {
+                // Headings such as Transform and Layer Styles have no prim of their own.
+                if effect.is_none()
+                    && name.drag_started()
+                    && !mask_locked
+                    && !query::is_locked(stage, layer)
+                {
                     crate::drag_feedback::source(
                         &name,
                         || crate::drag_feedback::Ghost::of(&name, 1),

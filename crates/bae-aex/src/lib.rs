@@ -143,7 +143,7 @@ fn searched(dirs: &bae_platform::AppDirs) -> Vec<PathBuf> {
     folders.into_iter().map(|(_, folder)| folder).collect()
 }
 
-pub use bae_aex_host::scan::PresetFolder;
+pub use bae_aex_host::scan::{PresetFolder, installed_ae_years, prefer_ae};
 
 /// The folders with animation presets of After Effects (`.ffx`): those of every
 /// After Effects of this machine, the newest first, then the folders `added` in
