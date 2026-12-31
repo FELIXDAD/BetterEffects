@@ -3084,15 +3084,15 @@ impl Panel for CompositionViewer {
         } else if tracks {
             Some(cursor::Cursor::System(egui::CursorIcon::Crosshair))
         } else if points.owns {
-            points.cursor.map(cursor::Cursor::System)
+            points.cursor
         } else if path.owns || sketching || guide_busy {
             path.cursor.map(cursor::Cursor::System)
         } else {
             puppet
                 .cursor
-                .or(points.cursor)
-                .or(path.cursor)
                 .map(cursor::Cursor::System)
+                .or(points.cursor)
+                .or_else(|| path.cursor.map(cursor::Cursor::System))
                 .or_else(|| {
                     select_tool::frame(
                         &mut self.select,

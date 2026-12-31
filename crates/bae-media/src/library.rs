@@ -2462,11 +2462,31 @@ impl MediaLibrary {
         request: &FrameRequest,
         time: Time,
     ) -> Option<Arc<bae_gpu::channels::ChannelInfo>> {
+        self.picker_source(path, options, request, time, None)
+            .map(|source| source.info.clone())
+    }
+
+    /// The exact frame's lazy plane loader. Only a rendering worker supplies
+    /// a GPU to recover a source evicted before its composite.
+    pub fn picker_source(
+        &self,
+        path: &Path,
+        options: &OpenOptions,
+        request: &FrameRequest,
+        time: Time,
+        gpu: Option<&MediaGpu>,
+    ) -> Option<Arc<bae_gpu::channels::FootageChannels>> {
         let key = SourceKey {
             path: path.to_owned(),
             options: *options,
         };
-        let file = self.sources.lock().slots.get(&key)?.file.clone();
+        let file = self.sources.lock().slots.get(&key).map(|s| s.file.clone());
+        let reload = || {
+            self.frame_at(path, options, request, time, gpu?)
+                .ok()?
+                .channels
+        };
+        let Some(file) = file else { return reload() };
         let index = clamp_index(&file.info, frame_at(&file.info, time));
         // A sequence's beauty may have been decoded at Half or Quarter. Its
         // other channels are full size, but only the variant used by the
@@ -2474,7 +2494,7 @@ impl MediaLibrary {
         let request = FrameRequest { index, ..*request };
         let mut info = self.cache.channels(&FrameKey::new(file.id, &request));
         if file.info.kind == MediaKind::ImageSequence
-            && info.as_ref().is_none_or(|i| !i.crypto.is_empty())
+            && info.as_ref().is_none_or(|i| !i.info.crypto.is_empty())
         {
             for downscale in [1, 2, 4] {
                 if downscale == request.downscale {
@@ -2490,13 +2510,13 @@ impl MediaLibrary {
                 if let Some(other) = self.cache.channels(&key)
                     && info
                         .as_ref()
-                        .is_none_or(|i| i.pick_bytes() < other.pick_bytes())
+                        .is_none_or(|i| i.info.pick_bytes() < other.info.pick_bytes())
                 {
                     info = Some(other);
                 }
             }
         }
-        info
+        info.or_else(reload)
     }
 
     /// Frame `request.index` decoded to the CPU (thumbnails, packaging, Agent
@@ -3484,7 +3504,10 @@ mod tests {
 
     #[test]
     fn exr_sequence_channels_follow_the_preview_scale_and_frame() {
-        use exr::prelude::{Image, SpecificChannels, Vec2, WritableImage as _};
+        use exr::prelude::{
+            AnyChannel, AnyChannels, AttributeValue, Encoding, FlatSamples, Image, Layer,
+            LayerAttributes, Text, WritableImage as _,
+        };
         let Some(ctx) = bae_gpu::testing::shared_context() else {
             return;
         };
@@ -3496,11 +3519,33 @@ mod tests {
         let library =
             MediaLibrary::new(MediaFormats::builtin(), Arc::new(FrameCache::new(1 << 20)));
         for i in 0..2 {
-            let channels = SpecificChannels::rgba(|_: Vec2<usize>| (0f32, 0f32, 0f32, 1f32));
-            Image::from_channels((16, 16), channels)
-                .write()
-                .to_file(path(i))
-                .unwrap();
+            let mut attrs = LayerAttributes::named("Scene");
+            attrs.other.insert(
+                Text::from("cryptomatte/1234567/name"),
+                AttributeValue::Text(Text::from("Object")),
+            );
+            let planes = [
+                ("R", 0.),
+                ("G", 0.),
+                ("B", 0.),
+                ("Object00.R", i as f32 + 1.),
+                ("Object00.G", 1.),
+            ];
+            let channels = AnyChannels::sort(
+                planes
+                    .into_iter()
+                    .map(|(name, n)| AnyChannel::new(name, FlatSamples::F32(vec![n; 256])))
+                    .collect(),
+            );
+            Image::from_layer(Layer::new(
+                (16, 16),
+                attrs,
+                Encoding::FAST_LOSSLESS,
+                channels,
+            ))
+            .write()
+            .to_file(path(i))
+            .unwrap();
         }
         let full = FrameRequest::new(0);
         let half = FrameRequest {
@@ -3519,7 +3564,15 @@ mod tests {
         // The composite can outlive its decoded source. Recover this frame
         // for the picker, without consulting the next frame's pixels.
         library.cache().clear();
-        assert!(cached(0).is_some());
+        assert!(cached(0).is_none());
+        let restored = library
+            .picker_source(&path(0), &open, &full, Time::ZERO, Some(&gpu))
+            .unwrap();
+        assert!(Arc::ptr_eq(&cached(0).unwrap(), &restored.info));
+        let pass = restored.info.crypto_pass("Object").unwrap();
+        assert!(pass.dominant.get().is_none());
+        restored.planes(&[pass.ranks[0][0] as usize]).unwrap();
+        assert_eq!(restored.info.pick(pass, [15, 15]), Some(1f32.to_bits()));
         assert!(cached(1).is_none());
     }
 

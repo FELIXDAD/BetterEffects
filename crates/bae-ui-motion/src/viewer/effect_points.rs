@@ -2,6 +2,7 @@
 //! effects of the selected layers drawn as crosshairs in the layer's label
 //! color; the Selection tool drags them (one undo step per drag).
 
+use crate::tools::cursor::Cursor;
 use bae_anim::glam::{DMat4, DVec2, DVec3};
 use bae_anim::{EvaluatedComp, EvaluatedLayer};
 use bae_model::effect::{ParamKind, param_attr};
@@ -124,7 +125,7 @@ struct Handle {
 /// not also move the layer) and the cursor to show.
 pub(crate) struct PointsFrame {
     pub owns: bool,
-    pub cursor: Option<CursorIcon>,
+    pub cursor: Option<Cursor>,
 }
 
 fn handles(
@@ -273,7 +274,7 @@ pub(crate) fn frame(
     }
     if let Some(d) = &state.drag {
         out.owns = true;
-        out.cursor = Some(CursorIcon::Move);
+        out.cursor = Some(Cursor::System(CursorIcon::Move));
         let attr = param_attr(d.id);
         let released = !ui.input(|i| i.pointer.primary_down());
         let at = resp.interact_pointer_pos().or(resp.hover_pos());
@@ -298,7 +299,7 @@ pub(crate) fn frame(
     } else if let Some(p) = resp.hover_pos()
         && near(p).is_some()
     {
-        out.cursor = Some(CursorIcon::Move);
+        out.cursor = Some(Cursor::System(CursorIcon::Move));
     }
     out
 }
@@ -348,7 +349,7 @@ fn place_point(
     }
     Some(PointsFrame {
         owns: true,
-        cursor: Some(CursorIcon::Crosshair),
+        cursor: Some(Cursor::System(CursorIcon::Crosshair)),
     })
 }
 
@@ -429,7 +430,7 @@ fn crypto_pick(
         }
         return Some(PointsFrame {
             owns: true,
-            cursor: Some(CursorIcon::Crosshair),
+            cursor: Some(crate::tools::cursor::crypto_pick(ui.input(|i| i.modifiers))),
         });
     }
     None

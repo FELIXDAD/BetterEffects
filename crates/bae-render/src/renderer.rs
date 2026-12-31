@@ -957,6 +957,17 @@ impl Renderer {
         self.footage.channels(footage)
     }
 
+    /// Channel data for the current composite. A pending result asks the
+    /// live renderer to recover missing planes off the UI thread.
+    #[cfg(feature = "media")]
+    pub fn picker_channels(
+        &self,
+        footage: &FootageRef,
+        effects: &[crate::RenderEffect],
+    ) -> std::task::Poll<Option<Arc<bae_gpu::channels::ChannelInfo>>> {
+        self.footage.picker_channels(footage, Some(effects))
+    }
+
     /// Closes every open footage file so the next frame reopens them (after
     /// files changed on disk or assets were relinked).
     pub fn reload_footage(&mut self) {

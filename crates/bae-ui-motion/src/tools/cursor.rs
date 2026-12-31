@@ -147,6 +147,20 @@ pub(crate) fn brush(
     painter.circle_stroke(pos, radius, Stroke::new(1.0, color));
 }
 
+/// The eyedropper tip samples one object. Alt removes it even with Shift held.
+pub(crate) fn crypto_pick(modifiers: egui::Modifiers) -> Cursor {
+    let sign = if modifiers.alt {
+        Some(Sign::Minus)
+    } else {
+        modifiers.shift.then_some(Sign::Plus)
+    };
+    Cursor::Own(Shape::Icon {
+        icon: Icon::Eyedropper,
+        hot: vec2(1.5, 14.5),
+        mark: sign.map(|s| Mark::Sign(s, vec2(12., -2.))),
+    })
+}
+
 /// The pointer of a tool that takes a colour from the picture.
 pub(crate) fn pick_color(ui: &Ui) {
     let mark = Some(Mark::Circle(Vec2::ZERO));

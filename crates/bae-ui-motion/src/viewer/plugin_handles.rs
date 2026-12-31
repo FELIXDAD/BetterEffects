@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use crate::tools::cursor::Cursor;
 use bae_aex::effect::{dialog, drawn};
 use bae_anim::glam::{DVec2, DVec4};
 use bae_anim::{EvaluatedComp, EvaluatedLayer};
@@ -237,7 +238,7 @@ pub(crate) fn frame(
             own.paint(painter, area.min, Some(over), Color32::WHITE);
             out.owns |= own.is_held();
             if (near || own.is_held()) && tool == Tool::Selection {
-                out.cursor = own.icon().or(Some(CursorIcon::Move));
+                out.cursor = Some(Cursor::System(own.icon().unwrap_or(CursorIcon::Move)));
             }
         }
     }

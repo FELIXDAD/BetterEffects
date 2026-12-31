@@ -7,6 +7,7 @@
 //! overrides applied), so dragging previews through the real compositor too.
 
 use std::sync::Arc;
+use std::task::Poll;
 
 use crate::common::StageChanges;
 use crate::comp_effects::{self, CompEffects};
@@ -71,23 +72,28 @@ impl ChannelFrame {
             )
         })
     }
-    fn from_comp(renderer: &Renderer, rc: &bae_render::RenderComp) -> Option<Arc<Self>> {
+    fn from_comp(renderer: &Renderer, rc: &bae_render::RenderComp) -> Poll<Option<Arc<Self>>> {
         let mut layers = std::collections::HashMap::new();
         for layer in &rc.layers {
             if Self::picks_channels(layer)
                 && let bae_render::LayerContent::Footage(f) = &layer.content
-                && let Some(info) = renderer.footage_channels(f)
             {
-                layers.insert(layer.path.clone(), info);
+                match renderer.picker_channels(f, &layer.effects) {
+                    Poll::Ready(Some(info)) => {
+                        layers.insert(layer.path.clone(), info);
+                    }
+                    Poll::Ready(None) => {}
+                    Poll::Pending => return Poll::Pending,
+                }
             }
         }
-        (!layers.is_empty()).then(|| {
+        Poll::Ready((!layers.is_empty()).then(|| {
             Arc::new(Self {
                 comp: rc.path.clone(),
                 time: rc.time,
                 layers,
             })
-        })
+        }))
     }
 }
 
@@ -331,10 +337,18 @@ impl RenderEngine {
         }
         self.content_key = (frame.content_key).filter(|_| !self.renderer.display_waits());
         self.layer_times = (!frame.from_cache).then(|| (frame.comp.clone(), frame.layer_times));
-        self.channels = ChannelFrame::from_comp(&self.renderer, rc);
-        // (Show Channel and Exposure convert the frame after it is drawn.)
-        let incomplete = frame.incomplete || self.renderer.display_waits();
-        let source = (!incomplete).then_some(frame.image);
+        // Publish the picture and its picker data together. A missing
+        // source takes the same live-worker path as a missing beauty.
+        let source = if !frame.incomplete
+            && !self.renderer.display_waits()
+            && let Poll::Ready(channels) = ChannelFrame::from_comp(&self.renderer, rc)
+        {
+            self.channels = channels;
+            Some(frame.image)
+        } else {
+            self.channels = None;
+            None
+        };
         Ok((target, source, frames.sampled))
     }
 
