@@ -7,6 +7,9 @@ and says where their answers differ.
     run.py used <library> <tests> <runner>  BAE's while the user changes a parameter (after `bae`; the tests of apps/bae)
     run.py diff [part of a name ...]      where they differ (known.tsv: what was looked at)
     run.py keep                           After Effects' answers to tests/examiner/ae-26.2.1.tsv
+    run.py pack-reader <library> <new directory>   prepare the AEIO measurement kit, without starting AE
+    run.py pack-pulse <library> <new directory>    prepare a separate stereo PCM kit
+    run.py pack-alpha <library> <new directory>    prepare a separate unlabeled alpha kit
 
 `<library>`: the examiner as cargo built it. Answers go to $EXAMINER_WORK (target/examiner).
 """
@@ -48,6 +51,10 @@ def resources():
         (b"eVER", struct.pack(">I", 1 << 19)), (b"eINF", b"\0\0"), (b"eGLO", struct.pack(">I", one)),
         (b"eGL2", struct.pack(">I", two)), (b"eMNA", pascal(NAME)), (b"aeFL", bytes(4)),
     ]
+    return resource(properties)
+
+
+def resource(properties):
     pipl = struct.pack(">II", 0, len(properties))
     for key, value in properties:
         pipl += b"8BIM" + key + struct.pack(">II", 0, len(value)) + value + bytes(-len(value) % 4)
@@ -60,19 +67,49 @@ def resources():
 def bundle(library):
     folder = work / "plug-ins"
     shutil.rmtree(folder, ignore_errors=True)
-    inside = folder / f"{NAME}.plugin" / "Contents"
+    return make_bundle(library, folder, NAME, "eFKT", "org.bae.examiner", resources())
+
+
+def make_bundle(library, folder, name, kind, identifier, data):
+    inside = folder / f"{name}.plugin" / "Contents"
     (inside / "MacOS").mkdir(parents=True)
     (inside / "Resources").mkdir()
-    shutil.copy(library, inside / "MacOS" / NAME)
-    (inside / "Resources" / f"{NAME}.rsrc").write_bytes(resources())
-    (inside / "PkgInfo").write_text("eFKTFXTC")
-    keys = {"CFBundleExecutable": NAME, "CFBundleIdentifier": "org.bae.examiner", "CFBundlePackageType": "eFKT", "CFBundleSignature": "FXTC", "CFBundleVersion": "1"}
+    shutil.copy(library, inside / "MacOS" / name)
+    (inside / "Resources" / f"{name}.rsrc").write_bytes(data)
+    (inside / "PkgInfo").write_text(kind + "FXTC")
+    keys = {"CFBundleExecutable": name, "CFBundleIdentifier": identifier, "CFBundlePackageType": kind, "CFBundleSignature": "FXTC", "CFBundleVersion": "1"}
     said = "".join(f"<key>{k}</key><string>{v}</string>" for k, v in keys.items())
     head = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
     (inside / "Info.plist").write_text(f'{head}<plist version="1.0"><dict>{said}</dict></plist>')
     if sys.platform == "darwin":
         subprocess.run(["codesign", "-s", "-", "-f", str(inside.parent)], check=True, capture_output=True)
     return folder
+
+
+def pack_reader(library, destination, probe="reader"):
+    """A relocatable kit. Put the result path in plug-ins/examiner-folder.txt after extraction."""
+    out = pathlib.Path(destination)
+    out.mkdir(parents=True, exist_ok=False)
+    name, main, filename = {
+        "reader": ("BAE Three", "GeneralMain", "three.b3f"),
+        "pulse": ("BAE Pulse", "AudioMain", "pulse.b3a"),
+        "alpha": ("BAE Alpha", "AlphaMain", "unlabeled.b3n"),
+    }[probe]
+    entry = pascal(main)
+    pipl = resource([(b"kind", b"AEgx"), (b"name", pascal(name)), (b"catg", pascal("General Plugin")),
+                     (b"ma64", entry), (b"mi64", entry)])
+    make_bundle(library, out / "plug-ins", name, "AEgx", f"org.bae.examiner.{probe}", pipl)
+    sample = out / filename
+    sample.write_bytes(b"BAE3" + bytes([255, 0, 0, 128, 0, 255, 0, 64, 0, 0, 255, 192]))
+    shutil.copyfile(here / f"{probe}.jsx", out / f"{probe}.jsx")
+
+
+def pack_pulse(library, destination):
+    pack_reader(library, destination, "pulse")
+
+
+def pack_alpha(library, destination):
+    pack_reader(library, destination, "alpha")
 
 
 def answers(host):
@@ -253,4 +290,6 @@ def keep():
 
 if __name__ == "__main__":
     work.mkdir(parents=True, exist_ok=True)
-    {"ae": ae, "bae": bae, "used": used, "diff": diff, "keep": keep}[sys.argv[1]](*sys.argv[2:])
+    {"ae": ae, "bae": bae, "used": used, "diff": diff, "keep": keep,
+     "pack-reader": pack_reader, "pack-pulse": pack_pulse,
+     "pack-alpha": pack_alpha}[sys.argv[1]](*sys.argv[2:])
