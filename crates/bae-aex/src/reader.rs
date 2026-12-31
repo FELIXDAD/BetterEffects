@@ -217,10 +217,11 @@ fn video(input: FileInfo, name: &str) -> Result<VideoInfo, String> {
             input.fps
         ));
     }
-    // Both RGB and ARGB are delivered in 8-bit ARGB worlds. Do not rely
-    // on the spare byte being initialized for a source without alpha.
+    // Both depths use ARGB worlds. Only RGB has a spare byte. AE 26.2.1
+    // script import kept unlabeled ARGB straight; the UI can ask or override.
     let (alpha, matte) = match (input.depth, input.alpha) {
-        (24, _) | (32, None) => (AlphaMode::Opaque, [0; 3]),
+        (24, _) => (AlphaMode::Opaque, [0; 3]),
+        (32, None) => (AlphaMode::Straight, [0; 3]),
         (32, Some(label)) => match label.kind {
             2 | 3 => (AlphaMode::Opaque, [0; 3]),
             0 if label.flags & 1 == 0 => (AlphaMode::Straight, [0; 3]),
@@ -245,7 +246,7 @@ fn video(input: FileInfo, name: &str) -> Result<VideoInfo, String> {
         sample_type: SampleType::UInt,
         color: Default::default(),
         alpha,
-        alpha_unlabeled: false,
+        alpha_unlabeled: input.depth == 32 && input.alpha.is_none(),
         matte,
         codec: name.into(),
     })
@@ -708,13 +709,25 @@ mod tests {
         assert_eq!(info.frame_rate, Some(FrameRate::FPS_24));
         assert_eq!(info.frame_count, Some(3));
         assert_eq!(info.alpha, AlphaMode::Straight);
+        assert!(!info.alpha_unlabeled);
         input.duration.1 = 0;
         assert!(video(input, "Reader").is_err());
         input = clip();
-        input.alpha = None;
-        assert_eq!(video(input, "Reader").unwrap().alpha, AlphaMode::Opaque);
         input.fps = 0;
         assert!(video(input, "Reader").is_err());
+    }
+
+    #[test]
+    fn only_untagged_argb_keeps_straight_alpha_and_follows_import_preferences() {
+        let mut input = clip();
+        input.alpha = None;
+        let argb = video(input, "Reader").unwrap();
+        assert_eq!(argb.alpha, AlphaMode::Straight);
+        assert!(argb.alpha_unlabeled);
+        input.depth = 24;
+        let rgb = video(input, "Reader").unwrap();
+        assert_eq!(rgb.alpha, AlphaMode::Opaque);
+        assert!(!rgb.alpha_unlabeled);
     }
 
     #[test]
@@ -726,7 +739,9 @@ mod tests {
         input.depth = 32;
         for kind in [2, 3] {
             input.alpha.as_mut().unwrap().kind = kind;
-            assert_eq!(video(input, "Reader").unwrap().alpha, AlphaMode::Opaque);
+            let tagged = video(input, "Reader").unwrap();
+            assert_eq!(tagged.alpha, AlphaMode::Opaque);
+            assert!(!tagged.alpha_unlabeled);
         }
         for (kind, flags) in [(1, 0), (0, 1)] {
             let label = input.alpha.as_mut().unwrap();
@@ -1034,6 +1049,44 @@ mod tests {
         let fixed = open(0).unwrap().decode_cpu(&request).unwrap();
         assert_eq!(fixed.pixel(56, 16), b"....");
         check(&mut movies);
+    }
+
+    #[test]
+    #[ignore = "needs BAE_AEX_RUNNER and the installed BAE_AEX_TEST_UNLABELED AlphaMain example"]
+    fn untagged_argb_matches_the_script_import_and_respects_ignore() {
+        let exe = PathBuf::from(std::env::var_os("BAE_AEX_RUNNER").unwrap());
+        let plugin = PathBuf::from(std::env::var_os("BAE_AEX_TEST_UNLABELED").unwrap());
+        let mut runner = Runner::start_for(&exe, &plugin).unwrap();
+        let module = runner.file_formats(&plugin).unwrap().remove(0);
+        drop(runner);
+        publish(&exe, vec![(plugin, module)]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("unlabeled.b3n");
+        let mut bytes = *b"BAE3............";
+        bytes[4..].copy_from_slice(&[255, 0, 0, 128, 0, 255, 0, 64, 0, 0, 255, 192]);
+        std::fs::write(&path, bytes).unwrap();
+        let mut source = MediaFormats::builtin()
+            .open(&path, &Default::default())
+            .unwrap();
+        let info = source.info().video.as_ref().unwrap();
+        assert!(info.alpha_unlabeled);
+        assert_eq!(info.alpha, AlphaMode::Straight);
+        let mut request = FrameRequest::new(0);
+        let cpu = source.decode_cpu(&request).unwrap();
+        assert_eq!(cpu.pixel(56, 16), &[255, 0, 0, 128]);
+        let gpu = MediaGpu::new(GpuContext::new_headless(Default::default()).unwrap());
+        for mode in [None, Some(AlphaMode::Opaque)] {
+            request.alpha_override = mode;
+            let frame = source.decode_gpu(&request, &gpu).unwrap();
+            let pixels = gpu.read_back(&frame).unwrap();
+            for y in 0..33 {
+                for x in 0..65 {
+                    let pixel = pixels.pixel_f32(x, y).map(|v| (v * 255.).round() as u8);
+                    let a = if x < 32 || mode.is_some() { 255 } else { 128 };
+                    assert_eq!(pixel, [a, 0, 0, a], "{x},{y} {mode:?}");
+                }
+            }
+        }
     }
 
     #[test]
