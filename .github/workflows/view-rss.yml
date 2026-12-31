@@ -1,0 +1,47 @@
+name: Peak memory for a shared checkpoint, an earlier one and idle history
+on:
+  push:
+    branches: ['tmp/gaps-view-rss-*']
+permissions: { contents: read, actions: read }
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  view:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-history
+          cache-on-failure: true
+      - run: |
+          set -euo pipefail
+          python3 tools/measure-view/hooks.py
+          cargo test --locked -p bae-sync --test view_peak --no-run 2>&1 |tee build.log
+      - uses: actions/download-artifact@v4
+        with:
+          name: remote-seeds
+          path: seeds
+          run-id: 53020164490
+          github-token: ${{ github.token }}
+      - run: |
+          set -euo pipefail
+          export SEED="$PWD/seeds/seed-335.bae"
+          echo "$(jq -r .sha256 "$SEED.json")  $SEED" |sha256sum -c -
+          for c in current mirror past protected-panel panel distinct-panel; do
+            CASE=$c timeout 240 cargo test --locked -p bae-sync --test view_peak -- --nocapture 2>&1 |tee "$c.log"
+          done
+          diff <(grep ^DUMP current.log) <(grep ^DUMP mirror.log)
+          diff <(grep ^DUMP current.log) <(grep ^DUMP past.log)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: view-memory
+          path: '*.log'
