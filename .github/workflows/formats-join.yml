@@ -2,7 +2,7 @@ name: First join through durable compaction and reciprocal receipts
 on:
   push:
     branches: ['tmp/formats-join-run-*', 'tmp/formats-join-mini-*']
-permissions: { contents: read }
+permissions: { contents: read, actions: read }
 env:
   MINI_RUN: ${{ startsWith(github.ref_name, 'tmp/formats-join-mini-') }}
   CARGO_PROFILE_DEV_OPT_LEVEL: ${{ startsWith(github.ref_name, 'tmp/formats-join-mini-') && '0' || '2' }}
@@ -32,6 +32,18 @@ jobs:
       - run: |
           python3 tools/collab_long/patch.py
           bash tools/collab_long/join.sh
+      - if: always() && env.MINI_RUN != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52996017553
+          name: endurance
+          path: control
+      - if: always() && env.MINI_RUN != 'true'
+        shell: bash
+        run: |
+          mkdir -p evidence
+          python3 tools/collab_long/control.py control/folder-trace.txt | tee evidence/control.txt
       - if: always()
         uses: actions/upload-artifact@v4
         with:
