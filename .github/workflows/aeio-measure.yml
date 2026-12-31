@@ -1,0 +1,48 @@
+name: AEIO arm64 isolated alpha and writer probes plus native checks
+on: { push: { branches: ['tmp/aeio-paired-mac-015'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Build one standalone library for two isolated hosts
+        run: |
+          set -eu
+          rustup toolchain install || rustup show
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-runner/examples/aeio_reader.rs crates/bae-aex-runner/examples/examiner/reader_options.rs crates/bae-aex-runner/examples/examiner/writer.rs
+          src="$PWD/crates/bae-aex-runner/examples/aeio_reader.rs"
+          if [ "$RUNNER_OS" = "Windows" ]; then src=$(cygpath -m "$src"); fi
+          mkdir bare
+          printf '[package]\nname = "aeio_reader"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\npath = "%s"\n[dependencies]\nafter-effects-sys = "=0.4.0"\n[workspace]\n' "$src" > bare/Cargo.toml
+          cargo clippy --manifest-path bare/Cargo.toml --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks
+          cargo build --manifest-path bare/Cargo.toml --lib
+      - name: Sign and verify the arm64 bundle and put it with the fixture
+        run: |
+          set -eu
+          mkdir alpha writer
+          python3 tools/aex-examiner/run.py pack-alpha bare/target/debug/libaeio_reader.dylib alpha/kit
+          python3 tools/aex-examiner/run.py pack-writer bare/target/debug/libaeio_reader.dylib writer/kit
+          for p in alpha writer; do
+            if [ "$p" = alpha ]; then mod="BAE Alpha"; else mod="BAE Cells"; fi
+            bundle="$p/kit/plug-ins/$mod.plugin"
+            lipo "$bundle/Contents/MacOS/$mod" -verify_arch arm64
+            codesign --verify --strict --verbose=2 "$bundle"
+            (cd "$p" && ditto -c -k --keepParent kit "../aeio-$p.zip")
+            shasum -a 256 "aeio-$p.zip"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aeio-paired-mac
+          path: aeio-*.zip
+          retention-days: 7
+          if-no-files-found: error
+      - name: Check the built-in Apple writer and mapped readback
+        run: |
+          set -eu
+          perl -0pi -e 's/\[profile.dev.package."\*"\]\nopt-level = 2/[profile.dev.package."*"]\nopt-level = 0/' Cargo.toml
+          cargo clippy --locked -p bae-aex-host -p bae-aex-runner -p bae-aex -p bae-media -p bae-render -p bae-ui-motion --all-targets --keep-going --no-deps -- -D warnings
