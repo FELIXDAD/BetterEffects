@@ -1,0 +1,249 @@
+name: C4 final workspace, compatibility and short endurance
+on:
+  push:
+    branches: ['tmp/gaps-final-c4-*']
+permissions: { contents: read, actions: read }
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+defaults:
+  run:
+    shell: bash
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install || rustup show
+          rustup target add x86_64-pc-windows-gnu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-history
+          cache-on-failure: true
+      - run: |
+          set -o pipefail
+          rm crates/bae-sync/tests/shallow_probe.rs services/bae-hub/examples/history_probe.rs
+          export CARGO_BUILD_TARGET=x86_64-pc-windows-gnu
+          cargo check --workspace --all-targets --locked 2>&1 | tee check.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checked
+          path: check.log
+
+  measure:
+    needs: check
+    env:
+      PYTHONUTF8: '1'
+      BAE_HOME: ${{ github.workspace }}/.history-home
+    defaults:
+      run:
+        shell: bash
+    runs-on: macos-26
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - run: |
+          rustup toolchain install || rustup show
+          mkdir -p "$BAE_HOME" proof
+          cp tools/collab-size/* "$RUNNER_TEMP/"
+          rustc --edition=2021 "$RUNNER_TEMP/collect_map.rs" -o "$RUNNER_TEMP/collect_map"
+      - name: Measure the release executable first
+        run: |
+          set -euo pipefail
+          export BAE_BUILD_SHA=f293b533225d53d6265ac3b79dc7f086c06f0c83
+          git switch --detach "$BAE_BUILD_SHA"
+          git rev-parse HEAD > proof/revision.txt
+          test "$(uname -m)" = arm64
+          export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/bae --remap-path-prefix=$HOME=/home"
+          export RUSTC_WRAPPER="$RUNNER_TEMP/collect_map"
+          cargo xtask size --no-breakdown --json proof/size.json || test -s proof/size.json
+          jq '{target, bytes, headroom_bytes, within_budget}' proof/size.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collab-mac-latest
+          path: |
+            proof/size.json
+            proof/revision.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Check the executable in the signed disk image
+        run: |
+          set -euo pipefail
+          export BAE_BUILD_SHA=f293b533225d53d6265ac3b79dc7f086c06f0c83
+          export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/bae --remap-path-prefix=$HOME=/home"
+          cargo xtask dist --no-build --official
+          mount="$RUNNER_TEMP/actual-app"
+          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" target/dist/*.dmg
+          app="$mount/BAE.app"
+          bin="$app/Contents/MacOS/bae"
+          test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+          codesign --verify --deep --strict "$app"
+          codesign --display --verbose=5 "$bin" > proof/signature.txt 2>&1
+          grep -q '^Page size=16384' proof/signature.txt
+          grep -aFq "$BAE_BUILD_SHA" "$bin"
+          wc -c < "$bin" | tr -d ' ' | tee proof/shipped.txt
+          shasum -a 256 "$bin" | cut -d ' ' -f1 > proof/shipped.sha256
+          hdiutil detach "$mount"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shipped-mac
+          path: |
+            proof/shipped.txt
+            proof/shipped.sha256
+            proof/signature.txt
+            proof/revision.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-test-disk-image
+          path: 'target/dist/*.dmg'
+          compression-level: 0
+          retention-days: 2
+      - name: Keep the final map and source lines
+        if: always() && !cancelled()
+        run: |
+          bin=$(jq -r .binary proof/size.json)
+          otool -l "$bin" > proof/sections.txt
+          if [ -s bae.map ]; then mv bae.map proof/bae.map; fi
+          python3 "$RUNNER_TEMP/mac_byline.py" "$bin.dSYM" proof/byline.tsv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ranges-mac
+          path: |
+            proof/bae.map
+            proof/sections.txt
+            proof/byline.tsv
+          if-no-files-found: warn
+          retention-days: 7
+
+  focused:
+    needs: [check, measure]
+    if: always() && needs.check.result == 'success' && !cancelled()
+    env:
+      CARGO_PROFILE_DEV_OPT_LEVEL: '2'
+      CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 16
+      - run: |
+          python3 tools/collab_long/linux.py
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+          echo "BAE_HOME=$RUNNER_TEMP/portable" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: formats-endurance-full
+          cache-on-failure: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: old-seeds
+          path: seeds
+          run-id: 53017669541
+          github-token: ${{ github.token }}
+      - name: Current writer, old transport clients
+        id: readers
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p evidence
+          mkdir -p probe
+          GENERATE=1 PROBE="$PWD/probe" cargo test --locked -p bae-sync --test shallow_probe -- --nocapture 2>&1 | tee evidence/probe.log
+          bash tools/collab_long/build-old.sh 2>&1 | tee evidence/compare.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compatibility
+          path: |
+            evidence/*log
+            probe/full.bae
+            probe/full.baez
+            probe/slim.bae
+            probe/slim.baez
+      - name: Check legacy collaboration, three peers, interruption and durable receipts
+        run: |
+          python3 tools/collab_long/patch.py
+          bash tools/collab_long/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: endurance
+          path: evidence
+      - if: steps.readers.outcome != 'success'
+        run: exit 1
+  released:
+    needs: focused
+    if: always() && needs.focused.result != 'skipped' && !cancelled()
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: compatibility
+      - uses: actions/download-artifact@v4
+        with:
+          name: endurance
+          path: evidence
+      - shell: bash
+        run: |
+          set -eo pipefail
+          test -s probe/slim.bae
+          export HOME="$RUNNER_TEMP/gaps-work/home" BAE_HOME="$RUNNER_TEMP/gaps-work/bae"
+          mkdir -p "$HOME" "$BAE_HOME"
+          {
+          for n in 13 14 15 16; do
+            name=BAE-0.2.$n-aarch64-macos.dmg
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/v0.2.$n"
+            if ! curl -fsSL --retry 2 "$url/$name" -o "$name"; then
+              test "$n" = 16 && echo "0.2.16 not released" && continue
+              exit 1
+            fi
+            curl -fsSL "$url/SHA256SUMS.txt" | grep " $name$" | shasum -a 256 -c -
+            m=$(mktemp -d)
+            hdiutil attach -readonly -nobrowse -mountpoint "$m" "$name"
+            exe=$(find "$m" -type f -ipath "*/Contents/MacOS/bae" -print -quit)
+            test -x "$exe"
+            "$exe" --version
+            for ext in bae baez; do
+              for f in full slim; do
+                rm -f "$f.json"
+                "$exe" --safe-mode export-json "probe/$f.$ext" -o "$f.json"
+                for prim in Before Boundary After; do grep -q "$prim" "$f.json"; done
+              done
+              diff -u <(jq -S . full.json) <(jq -S . slim.json)
+              echo "PASS 0.2.$n $ext"
+            done
+            if [[ "$n" = 14 || "$n" = 15 ]]; then python3 tools/collab_long/official.py "$exe" "$n" read; fi
+            hdiutil detach "$m"
+          done
+          } 2>&1 | tee released.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-readers
+          path: |
+            released.log
+            *.json
