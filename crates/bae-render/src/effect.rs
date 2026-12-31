@@ -1714,6 +1714,11 @@ thread_local! {
     static FAILURES: std::cell::RefCell<Vec<EffectFailure>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// A fallback may be shown with a warning but is not a reusable rendering.
+pub(crate) fn frame_failed() -> bool {
+    FAILURES.with(|f| !f.borrow().is_empty())
+}
+
 /// Effect `effect` could not render the frame this thread renders and
 /// handed its input on (`message`: why): the renderer reports it with the
 /// frame ([`crate::RenderedFrame::effect_failures`]), so an export says

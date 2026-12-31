@@ -178,8 +178,9 @@ fn an_effect_without_a_pipeline_leaves_the_layer() {
     assert_eq!(red.to_f32(), 1.0);
     // With other settings the driver takes it: the note is gone.
     fail.store(false, Ordering::Relaxed);
-    comp.time = bae_model::Time::from_flicks(1);
+    assert!(frame.content_key.is_none());
     let frame = r.render_frame(&comp, &RenderRequest::default()).unwrap();
+    assert!(!frame.from_cache);
     assert!(frame.effect_failures.is_empty());
     assert!(!without_pipeline(&comp.layers[0].effects[0].path));
 }

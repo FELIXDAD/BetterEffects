@@ -147,6 +147,8 @@ pub(super) struct RenderEngine {
     pub(super) extended: bool,
     /// The last frame's content key ([`bae_render::RenderedFrame::content_key`]).
     pub(super) content_key: Option<u64>,
+    /// A frame shown without an effect is only for this pass.
+    pub(super) effect_failed: bool,
     /// The display transform set on the renderer (its key).
     color: u64,
     /// The comp times rendered after this frame, in order (RAM preview,
@@ -179,6 +181,7 @@ impl RenderEngine {
             render_time: None,
             extended: false,
             content_key: None,
+            effect_failed: false,
             color: 0,
             ahead: Vec::new(),
             soon: Vec::new(),
@@ -329,6 +332,7 @@ impl RenderEngine {
         if !frame.from_cache {
             self.render_time = Some(started.elapsed());
         }
+        self.effect_failed = !frame.effect_failures.is_empty();
         self.content_key = (frame.content_key).filter(|_| !self.renderer.display_waits());
         self.layer_times = (!frame.from_cache).then(|| (frame.comp.clone(), frame.layer_times));
         self.channels = ChannelFrame::from_comp(&self.renderer, rc);

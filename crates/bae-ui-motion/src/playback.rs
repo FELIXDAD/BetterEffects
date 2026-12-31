@@ -2885,6 +2885,20 @@ fn render_worker(
                 if let Some(drawing) = drawing {
                     drawing.end(&scene.key.path, time);
                 }
+                if same.is_none() && engine.effect_failed {
+                    // Show the fallback once, without reusing it for the next
+                    // time, marking it green or writing it to RAM or disk.
+                    last = None;
+                    let mut state = shared.state.lock().unwrap();
+                    if state.epoch == epoch && !state.shutdown {
+                        let current = state.is_current(&scene);
+                        if current && !state.cache.uncached.contains(&time) {
+                            state.cache.uncached.push(time);
+                        }
+                        publish(&shared, state, Ready { slot, current }, true);
+                    }
+                    continue;
+                }
                 let reads = if temporal {
                     Arc::new(FrameReads::untracked())
                 } else {

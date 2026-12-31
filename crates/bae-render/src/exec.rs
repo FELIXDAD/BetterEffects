@@ -918,6 +918,7 @@ pub(crate) fn execute(
                     }
                     Err(e) => return Err(e),
                 };
+                late[index] |= crate::effect::frame_failed();
                 // An input it may overwrite can come back changed: what it
                 // holds is not that input's content any more.
                 if writable.contains(&true) {
@@ -1310,9 +1311,9 @@ pub(crate) fn execute(
             late[index] |= incomplete | ctx.incomplete;
             incomplete |= earlier;
             // One still to change has no identity.
-            if (graph.traced || graph.time_dependent && intermediates.stats().budget > 0)
-                && !late[index]
-            {
+            if late[index] {
+                image.content_key = None;
+            } else if graph.traced || graph.time_dependent && intermediates.stats().budget > 0 {
                 use std::hash::{Hash, Hasher};
                 let mut identity = rustc_hash::FxHasher::default();
                 node.key.hash(&mut identity);
@@ -1437,16 +1438,11 @@ pub(crate) fn execute(
     if gpu_timed && let Some(t) = gpu_timer {
         t.submitted();
     }
-    if !graph.incomplete
-        && !incomplete
-        && let Some(l) = &layers
-    {
+    let keep = !graph.incomplete && !incomplete && !crate::effect::frame_failed();
+    if keep && let Some(l) = &layers {
         l.cache.insert(fresh);
     }
-    if !graph.incomplete
-        && !incomplete
-        && let Some(cache) = tiles
-    {
+    if keep && let Some(cache) = tiles {
         for (key, hash, image) in surfaces {
             let bytes = image.byte_size();
             let deps = cache.comp.dependencies();

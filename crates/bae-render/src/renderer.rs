@@ -1855,6 +1855,7 @@ impl Renderer {
         let output = executed.output;
         let image = executed.image;
         let incomplete = graph.incomplete || executed.incomplete;
+        let root = root.filter(|_| effect_failures.is_empty());
         self.unfinished = executed.unfinished;
         // The frame is to be found by the key it has from now on.
         let root = match graph.later && !incomplete && root.is_some() {
@@ -1863,6 +1864,7 @@ impl Renderer {
         };
         if !graph.time_dependent
             && !incomplete
+            && effect_failures.is_empty()
             && image.byte_size() <= self.frames.stats().budget
             && let Some((key, hash)) = lookup
         {
