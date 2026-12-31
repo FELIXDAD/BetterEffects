@@ -15,6 +15,9 @@ mod log;
 #[path = "examiner/reader_audio.rs"]
 mod audio;
 
+#[path = "examiner/writer.rs"]
+mod writer;
+
 type Basic = *mut ae::AEIO_BasicData;
 type Spec = ae::AEIO_InSpecH;
 type Input = ae::AEGP_IOInSuite7;

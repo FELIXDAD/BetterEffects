@@ -57,13 +57,13 @@ unsafe extern "C" fn unlock(_: Handle) -> i32 {
     0
 }
 
-unsafe extern "C" fn get(spec: Spec, out: *mut *mut c_void) -> i32 {
+unsafe extern "C" fn get<T>(spec: *mut T, out: *mut *mut c_void) -> i32 {
     // SAFETY: this host's spec is a single handle slot.
     unsafe { *out = *spec.cast::<*mut c_void>() };
     0
 }
 
-unsafe extern "C" fn set(spec: Spec, h: *mut c_void, old: *mut *mut c_void) -> i32 {
+unsafe extern "C" fn set<T>(spec: *mut T, h: *mut c_void, old: *mut *mut c_void) -> i32 {
     // SAFETY: spec is a single handle, old receives the displaced value.
     unsafe { *old = spec.cast::<*mut c_void>().replace(h) };
     0
@@ -87,6 +87,13 @@ unsafe extern "C" fn acquire_suite(
         table.AEGP_SetInSpecOptionsHandle = Some(set);
         table
     });
+    static OUT: LazyLock<ae::AEGP_IOOutSuite6> = LazyLock::new(|| {
+        // SAFETY: suite fields are optional callbacks.
+        let mut table: ae::AEGP_IOOutSuite6 = unsafe { std::mem::zeroed() };
+        table.AEGP_GetOutSpecOptionsHandle = Some(get);
+        table.AEGP_SetOutSpecOptionsHandle = Some(set);
+        table
+    });
     static MEMORY: LazyLock<Memory> = LazyLock::new(|| {
         // SAFETY: suite fields are optional callbacks.
         let mut table: Memory = unsafe { std::mem::zeroed() };
@@ -102,6 +109,7 @@ unsafe extern "C" fn acquire_suite(
         *out = match (CStr::from_ptr(name).to_bytes(), version) {
             (b"AEGP Register Suite", 6) => (&raw const *REG).cast(),
             (b"AEGP IO In Suite", 8) => (&raw const *IO).cast(),
+            (b"AEGP IO Out Suite", 9) => (&raw const *OUT).cast(),
             (b"AEGP Memory Suite", 1) => (&raw const *MEMORY).cast(),
             _ => return BAD as _,
         };
@@ -111,6 +119,38 @@ unsafe extern "C" fn acquire_suite(
 
 unsafe extern "C" fn release_suite(_: *const c_char, _: i32) -> ae::SPErr {
     0
+}
+
+#[test]
+fn output_probe_toggles_a_live_choice_without_altering_a_flat_copy() {
+    // SAFETY: the mock owns a handle slot and all the blocks allocated here.
+    unsafe {
+        let mut suite: ae::SPBasicSuite = std::mem::zeroed();
+        suite.AcquireSuite = Some(acquire_suite);
+        suite.ReleaseSuite = Some(release_suite);
+        let mut data: ae::AEIO_BasicData = std::mem::zeroed();
+        data.pica_basicP = &mut suite;
+        let calls = writer::callbacks();
+        let init = calls.AEIO_InitOutputSpec.unwrap();
+        let choose = calls.AEIO_UserOptionsDialog.unwrap();
+        let save = calls.AEIO_GetFlatOutputOptions.unwrap();
+        let release = calls.AEIO_DisposeOutputOptions.unwrap();
+        let mut live: Handle = null_mut();
+        let spec = (&raw mut live).cast();
+        let mut flag = 1;
+        assert_eq!(init(&mut data, spec, &mut flag), 0);
+        assert_eq!(flag, 0);
+        assert_eq!(choose(&mut data, spec, null(), &mut flag), 0);
+        assert_eq!(flag, 1);
+        let mut flat = null_mut();
+        assert_eq!(save(&mut data, spec, &mut flat), 0);
+        assert!(!flat.is_null() && flat != live);
+        assert_eq!(choose(&mut data, spec, null(), null_mut()), 0);
+        assert_eq!((*live.cast::<Block>())[8], 0);
+        assert_eq!((*flat.cast::<Block>())[8], 1);
+        assert_eq!(release(&mut data, live.cast()), 0);
+        assert_eq!(release(&mut data, flat.cast()), 0);
+    }
 }
 
 #[test]
