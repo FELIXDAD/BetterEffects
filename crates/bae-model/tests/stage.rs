@@ -816,6 +816,22 @@ fn registry_metadata_and_param_validation() {
     assert!(serde_json::to_string(schema).unwrap().contains("flicks"));
 
     let mut stage = Stage::new();
+    let missing = reg
+        .execute(&mut stage, &author("user:a"), "prim.create", json!({}))
+        .unwrap_err();
+    assert_eq!(
+        missing.to_string(),
+        "invalid parameters for prim.create: missing field `path`"
+    );
+    let made = reg
+        .execute(
+            &mut stage,
+            &author("user:a"),
+            "prim.create",
+            json!(["/created", "Comp"]),
+        )
+        .unwrap();
+    assert_eq!(made.output, json!({"path": "/created"}));
     let err = reg
         .execute(
             &mut stage,

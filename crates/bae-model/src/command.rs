@@ -193,18 +193,34 @@ impl<C: Command> DynCommand for Typed<C> {
         tx: &mut Transaction<'_>,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, CommandError> {
-        let params: C::Params =
-            serde_json::from_value(params).map_err(|e| CommandError::InvalidParams {
-                command: C::ID.to_owned(),
-                message: e.to_string(),
-            })?;
+        let params = serde_json::from_value(params).map_err(|e| invalid_params(C::ID, e))?;
         let since = tx.changes().len();
-        let out = self.cmd.run(tx, params)?;
-        if let Some(after) = AFTER_EACH.get() {
-            after(tx, since)?;
-        }
-        serde_json::to_value(out).map_err(|e| CommandError::Failed(e.to_string()))
+        let result = self.cmd.run(tx, params);
+        finish(tx, since, result)
     }
+}
+
+#[cold]
+#[inline(never)]
+fn invalid_params(id: &str, error: serde_json::Error) -> CommandError {
+    CommandError::InvalidParams {
+        command: id.to_owned(),
+        message: error.to_string(),
+    }
+}
+
+/// One copy per output type. About half the commands return just `()`.
+#[inline(never)]
+fn finish<T: Serialize>(
+    tx: &mut Transaction<'_>,
+    since: usize,
+    result: Result<T, CommandError>,
+) -> Result<serde_json::Value, CommandError> {
+    let out = result?;
+    if let Some(after) = AFTER_EACH.get() {
+        after(tx, since)?;
+    }
+    serde_json::to_value(out).map_err(|e| CommandError::Failed(e.to_string()))
 }
 
 /// What [`CommandRegistry::register_owned`] does for every command alike, compiled once and
