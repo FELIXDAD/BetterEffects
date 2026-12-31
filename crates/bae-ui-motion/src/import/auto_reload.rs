@@ -140,7 +140,7 @@ impl SequenceStamp {
 /// By the file a sequence was imported from and the part of it.
 type Stamps = HashMap<(String, Option<(i64, i64)>), Arc<SequenceStamp>>;
 
-fn read_photoshop(path: &Path) -> Result<(Arc<PsdFile>, Document), String> {
+pub(super) fn read_photoshop(path: &Path) -> Result<(Arc<PsdFile>, Document), String> {
     let file = bae_media::psd::prepare(path, true).map_err(|e| e.to_string())?;
     let mut document = bae_interop_psd::import::describe(&file).map_err(|e| e.to_string())?;
     document.before = bae_media::psd::before(path);
@@ -841,9 +841,11 @@ mod tests {
                 bae_media::SequenceMode::Single
             ));
             for _ in 0..200 {
-                let _ = ctx.run_ui(Default::default(), |_| {
+                ctx.run_ui(Default::default(), |_| {
                     locate::poll(&ctx, &mut cx);
-                });
+                })
+                .textures_delta
+                .clear();
                 if session.lock().locating.is_none() {
                     break;
                 }
