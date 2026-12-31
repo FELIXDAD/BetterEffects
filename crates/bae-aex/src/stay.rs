@@ -965,6 +965,7 @@ mod tests {
         let idle = |idle| {
             Ok(Stays {
                 monitors: Some(false),
+                trackers: Vec::new(),
                 idle,
                 commands: Vec::new(),
                 formats: Some(Vec::new()),

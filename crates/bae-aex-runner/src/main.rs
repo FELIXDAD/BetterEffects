@@ -892,6 +892,16 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
+            Request::OpenTracker { plugin, match_name } => {
+                match bae_aex_runner::tracker::open(&plugin, &match_name) {
+                    Ok(()) => Reply::Done,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::CloseTracker => match bae_aex_runner::tracker::close() {
+                Ok(()) => Reply::Done,
+                Err(e) => Reply::Failed(e),
+            },
             Request::Describe { plugin } => match describe(&plugin) {
                 Ok(e) => Reply::Described(e),
                 Err(e) => Reply::Failed(e),
@@ -1145,6 +1155,7 @@ impl Drop for SetDown {
 
 impl Drop for State {
     fn drop(&mut self) {
+        let _ = bae_aex_runner::tracker::close();
         // Every instance's sequence setdown before the global setdown.
         if let Some(module) = self.module.as_ref() {
             for (_, i) in self.instances.drain() {

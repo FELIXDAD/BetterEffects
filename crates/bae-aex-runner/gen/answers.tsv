@@ -8,7 +8,7 @@ AEGP Register Suite	AEGP_RegisterIO	part	第 6 版保存通用插件登记的格
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	pretends	收下，这种文件导入不了（日志写一句）
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	pretends	收下，这种文件导入不了
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	pretends	收下，这种文件导入不了，回调永远不会被叫
-AEGP Register Suite	AEGP_RegisterTracker	none	尚不能调用点跟踪器，登记返回 515 并记函数名，空回调表返回参数错误 3
+AEGP Register Suite	AEGP_RegisterTracker	part	登记点跟踪器 v1，按匹配名区分，实例选项尚未持久化
 AEGP Register Suite	AEGP_RegisterVersionHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterAboutStringHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterAboutHook	nothing	收下不用；只影响“关于”里的文字和预设的译名

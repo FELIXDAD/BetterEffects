@@ -1,9 +1,8 @@
 //! What a plug-in sets up for later when it starts: its hooks (the Register suite), and what it
-//! asks about itself then. AE takes all of it from general plug-ins and effects alike. BAE
-//! does too, so that they start; of the hooks it runs the idle ones ([`super::script`]), those
-//! for menus ([`super::menus`]) and, when the runner ends, those for the end.
+//! asks about itself then. The runner runs idle hooks ([`super::script`]), menu hooks
+//! ([`super::menus`]) and, when it ends, the hooks for the end. Renderers are unavailable.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -96,19 +95,29 @@ unsafe extern "C" fn file_kind(
 }
 
 unsafe extern "C" fn tracker(
+    api: ae::A_Version,
     _: ae::A_Version,
-    _: ae::A_Version,
-    _: ae::AEGP_PluginID,
-    _: *const c_void,
-    _: *const c_char,
-    _: *const c_char,
-    entries: *const c_void,
+    id: ae::AEGP_PluginID,
+    _: ae::AEGP_GlobalRefcon,
+    key: *const c_char,
+    name: *const c_char,
+    entries: *const ae::PT_TrackerEntryPoints,
 ) -> ae::A_Err {
     if entries.is_null() {
         return bad();
     }
-    let code = ae::PF_Err_INVALID_CALLBACK as ae::A_Err;
-    crate::gaps::refused_for(code, "AEGP_RegisterTracker: unsupported tracker")
+    if api.majorS != 1
+        || !general::stays()
+        || general::is_guest(id)
+        || general::library_of(id).is_none()
+    {
+        return crate::gaps::refused_for(ae::PF_Err_INVALID_CALLBACK as _, "AEGP_RegisterTracker");
+    }
+    if key.is_null() || name.is_null() {
+        return bad();
+    }
+    // SAFETY: both names and the callback table are borrowed for registration.
+    unsafe { super::tracker::register(CStr::from_ptr(key), CStr::from_ptr(name), *entries) }
 }
 
 unsafe extern "C" fn preset_text(english: *const c_char, own: *const c_char) -> ae::A_Err {
@@ -163,10 +172,10 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
         ae::A_Version,
         ae::A_Version,
         ae::AEGP_PluginID,
-        *const c_void,
+        ae::AEGP_GlobalRefcon,
         *const c_char,
         *const c_char,
-        *const c_void,
+        *const ae::PT_TrackerEntryPoints,
     ) -> ae::A_Err;
     type Text = unsafe extern "C" fn(*const c_char, *const c_char) -> ae::A_Err;
     table(
@@ -385,7 +394,7 @@ fn an_absent_tracker_table_is_a_parameter_error() {
             v,
             v,
             1,
-            std::ptr::null(),
+            std::ptr::null_mut(),
             c"test".as_ptr(),
             c"Test".as_ptr(),
             std::ptr::null(),
