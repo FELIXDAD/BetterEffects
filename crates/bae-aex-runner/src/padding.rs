@@ -9,7 +9,7 @@ use std::mem::MaybeUninit;
 use std::sync::{Mutex, OnceLock};
 
 /// Extra positions beyond the known prefix, including traced copies.
-pub(crate) const EXTRA: usize = 4;
+pub(crate) const EXTRA: usize = 8;
 type Tail = unsafe extern "C" fn() -> ae::PF_Err;
 pub(crate) type Row = [Tail; EXTRA];
 
@@ -110,7 +110,7 @@ unsafe extern "C" fn gap<const R: usize, const I: usize>() -> ae::PF_Err {
 
 macro_rules! rows {
     (row $r:literal; $($i:literal)*) => { [$(gap::<$r, $i>),*] };
-    ($($r:literal)*) => { [$(rows!(row $r; 0 1 2 3)),*] };
+    ($($r:literal)*) => { [$(rows!(row $r; 0 1 2 3 4 5 6 7)),*] };
 }
 static ROWS: [Row; 65] = rows!(
      0  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15
@@ -145,7 +145,7 @@ pub(crate) fn record(table: *const std::ffi::c_void, total: usize, tail: usize) 
 
 #[test]
 fn all_host_tables_have_extension_slots() {
-    const { assert!(EXTRA >= 4) };
+    const { assert!(EXTRA >= 8) };
     crate::host::check_direct_callbacks();
     for &(name, versions) in crate::ae_suites::SUITES {
         for &version in versions {
