@@ -200,6 +200,29 @@ impl AssetFile {
             },
         }
     }
+
+    /// The reference as a project at `place` has it that is to say no more of this computer
+    /// than it must: from the project alone if the file is near it, else the whole path, which
+    /// is the only way to find it.
+    #[must_use]
+    pub fn alone_at(&self, place: &Place) -> AssetFile {
+        let outside = is_absolute(&self.original) && !self.is_embedded();
+        let base = place.0.as_ref().filter(|_| outside);
+        let way = base.and_then(|base| base.relative(&self.original));
+        let near = way.as_ref().is_some_and(|(_, near)| *near);
+        let far = outside && !near;
+        AssetFile {
+            original: match far {
+                true => self.original.clone(),
+                false => name_of(&self.original).to_owned(),
+            },
+            relative: way.map_or_else(
+                || self.relative.clone().filter(|_| !far),
+                |(way, _)| Some(way),
+            ),
+            ..self.clone()
+        }
+    }
 }
 
 impl Places {
@@ -413,5 +436,38 @@ mod tests {
         ] {
             assert_eq!(bae(base, path), None, "{base} {path}");
         }
+    }
+
+    #[test]
+    fn a_project_for_others_names_its_footage() {
+        let place = Place(Some(Base {
+            path: "/Users/me/Film/A.bae".into(),
+            itself: true,
+            carries: false,
+        }));
+        let at = |relative: Option<&str>, original: &str| {
+            let file = AssetFile {
+                relative: relative.map(str::to_owned),
+                original: original.into(),
+                size: 1,
+                mtime_ms: None,
+                hash: None,
+                trim_start: None,
+            };
+            let file = file.alone_at(&place);
+            (file.relative, file.original)
+        };
+        let some = |s: &str| Some(s.to_owned());
+        // Near: from the project alone.
+        let near = at(None, "/Users/me/Film/shots/a.mov");
+        assert_eq!(near, (some("../shots/a.mov"), "a.mov".into()));
+        // Far, or on another disk: the path, and no way that is not one from here.
+        let other = at(some("../old/a.mov").as_deref(), "/Volumes/NAS/a.mov");
+        assert_eq!(other, (None, "/Volumes/NAS/a.mov".into()));
+        // In the project's file, and one that somebody else imported.
+        let inside = at(Some("assets/a.mov"), "/Users/me/Film/shots/a.mov");
+        assert_eq!(inside, (some("assets/a.mov"), "a.mov".into()));
+        let theirs = at(Some("../shots/a.mov"), "local:0123/a.mov");
+        assert_eq!(theirs, (some("../shots/a.mov"), "a.mov".into()));
     }
 }

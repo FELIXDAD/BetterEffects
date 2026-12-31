@@ -648,6 +648,24 @@ impl Sublayer {
         self.doc.oplog_vv()
     }
 
+    /// Everybody the document's history names as the author of an edit.
+    pub fn authors(&self) -> BTreeSet<String> {
+        let mut found = BTreeSet::new();
+        for (peer, end) in self.doc.oplog_vv().iter() {
+            let mut at = 0;
+            while at < *end {
+                let Some(change) = self.doc.get_change(ID::new(*peer, at)) else {
+                    break;
+                };
+                let says = change.message.as_deref().unwrap_or_default();
+                let says: serde_json::Value = serde_json::from_str(says).unwrap_or_default();
+                found.extend(says["author"].as_str().map(str::to_owned));
+                at = change.id.counter + (change.len as i32).max(1);
+            }
+        }
+        found
+    }
+
     pub fn export_snapshot(&self) -> Result<Vec<u8>> {
         self.doc
             .export(ExportMode::Snapshot)
