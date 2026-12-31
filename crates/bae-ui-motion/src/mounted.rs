@@ -1,11 +1,13 @@
 //! Installed only when another editor is present or the project lives on a hub.
 //! A worker owns every probe, filesystem check, and settings read.
+mod choice;
 use crate::preview_snapshot::PreviewSnapshot;
 use bae_model::{
     Stage,
     asset::mounted::{key, measure},
 };
 use bae_package::FootagePlan;
+pub(crate) use choice::ZH;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -49,6 +51,7 @@ impl Policy {
 
 #[derive(Default)]
 struct State {
+    choice: choice::Choice,
     profile: PathBuf,
     policy: Policy,
     metered: bool,
@@ -63,6 +66,10 @@ struct State {
 struct Core {
     project: PathBuf,
     settings: PathBuf,
+    cache: PathBuf,
+    playing: AtomicBool,
+    writer: Mutex<()>,
+    writes: Mutex<()>,
     network: fn() -> (String, bool),
     closed: AtomicBool,
     state: Mutex<State>,
@@ -88,6 +95,13 @@ impl Mounted {
                 .state
                 .join("mounts")
                 .join(key(project.as_os_str().as_encoded_bytes())),
+            cache: dirs
+                .cache
+                .join("originals")
+                .join(key(project.as_os_str().as_encoded_bytes())),
+            playing: AtomicBool::new(false),
+            writer: Mutex::default(),
+            writes: Mutex::default(),
             network,
             closed: AtomicBool::new(false),
             state: Mutex::default(),
@@ -193,7 +207,17 @@ impl Core {
                 policy.slow = !plan.missing.is_empty();
             }
         }
+        let size = plan.bytes();
+        let _guard = self.writes.lock();
         let mut state = self.state.lock();
+        if changed {
+            state.choice = choice::Choice::default();
+            if !metered || policy.role == Role::Edit {
+                state.choice.role = policy.role;
+            }
+        }
+        state.choice.size = size;
+        state.choice.started = false;
         if !changed {
             policy.mode = state.policy.mode;
             policy.role = state.policy.role;
