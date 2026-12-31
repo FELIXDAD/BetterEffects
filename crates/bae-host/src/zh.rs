@@ -248,6 +248,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "渲染队列没法保留，原件已备份到“{file}”。",
     ),
     (
+        "The AE file does not include proxies. Save a .bae project too to keep them.",
+        "AE 文件里不会带上代理，要保留请另存一份 .bae。",
+    ),
+    (
         "Saved. The folders of these image sequences could not be read, so the AE file has only their first frame. Save once more when they can: {files}",
         "已保存。这几个图片序列的文件夹现在读不到，AE 文件里只写进了第一帧，能读到以后再存一次就补全：{files}",
     ),
