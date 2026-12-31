@@ -1,0 +1,136 @@
+name: Collaboration trial 1
+'on':
+  push:
+    branches: [tmp/train-beta017-1]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  BAE_BUILD_SHA: 2decfe03a5c88b74de008f74462d0464e7d7b4fb
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  package:
+    name: trial-${{ matrix.id }}
+    timeout-minutes: 115
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - id: linux
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - id: mac
+            os: macos-26
+            target: aarch64-apple-darwin
+          - id: win
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2decfe03a5c88b74de008f74462d0464e7d7b4fb
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+          rustup toolchain install || rustup show
+          cargo metadata --locked --no-deps --format-version 1 > /dev/null
+          mkdir stage
+          git rev-parse HEAD > stage/commit.txt
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Static Linux x86_64 hub
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sh deploy/scripts/build-linux.sh x86_64
+          cp target/x86_64-unknown-linux-musl/release/bae-hub stage/bae-hub
+          file stage/bae-hub
+          readelf -l stage/bae-hub > headers.txt
+          if grep -F INTERP headers.txt; then exit 1; fi
+          stage/bae-hub --version | tee stage/version.txt
+          grep -F '0.2.16' stage/version.txt
+          (cd stage && sha256sum bae-hub > SHA256SUMS.txt)
+      - name: Desktop package and hub
+        if: runner.os != 'Linux'
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = macOS ]; then
+            test "$(uname -m)" = arm64
+            export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/bae --remap-path-prefix=$HOME=/home"
+            kind=aarch64-macos.dmg
+            h=bae-hub
+          else
+            kind=x86_64-windows.zip
+            h=bae-hub.exe
+          fi
+          cargo xtask dist --official
+          src=target/dist/BAE-0.2.16-$kind
+          name=BAE-0.2.17-beta.1-$kind
+          cargo xtask list --check "$src"
+          cp "$src" "stage/$name"
+          if [ "$RUNNER_OS" = macOS ]; then
+            hdiutil verify -quiet "$src"
+            to="$RUNNER_TEMP/kit"
+            hdiutil attach -quiet -readonly -nobrowse -mountpoint "$to" "$src"
+            trap 'hdiutil detach -quiet "$to"' EXIT
+            p="$to/BAE.app/Contents/MacOS"
+            exe="$p/bae"
+            codesign --verify --deep --strict --verbose=2 "$to/BAE.app"
+            python3 tools/ci/system_libraries.py "$p"/*
+            python3 tools/ci/oldest_macos.py "$to/BAE.app"
+            plutil -extract CFBundleShortVersionString raw "$to/BAE.app/Contents/Info.plist" | grep -Fx 0.2.16
+          else
+            python -m zipfile -e "$src" packed
+            exe=$(find packed -type f -name bae.exe -print -quit)
+            cmp target/release/bae.exe "$exe"
+            cmp target/release/bae-aex-runner.exe "$(dirname "$exe")/bae-aex-runner.exe"
+            test -z "$(find packed -iname '*.pdb' -print -quit)"
+            python tools/ci/system_libraries.py "$exe" "$(dirname "$exe")/bae-aex-runner.exe"
+          fi
+          bytes=$(wc -c < "$exe" | tr -d '[:space:]')
+          echo "BAE_BYTES $bytes" | tee stage/size.txt
+          grep -aFq "$BAE_BUILD_SHA" "$exe"
+          grep -aFq '0.2.17-beta.1' "$exe"
+          grep -aFq '0.2.17 试用 1' "$exe"
+          cargo build --locked --release -p bae-hub
+          cp "target/release/$h" "stage/$h"
+          if [ "$RUNNER_OS" = macOS ]; then
+            codesign --force -s - "stage/$h"
+            codesign --verify --strict "stage/$h"
+            (cd stage && shasum -a 256 "$h" "$name" > SHA256SUMS.txt)
+          else
+            (cd stage && sha256sum "$h" "$name" > SHA256SUMS.txt)
+          fi
+          "stage/$h" --version | tee stage/version.txt
+          grep -F '0.2.16' stage/version.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial-${{ matrix.id }}
+          path: stage
+          retention-days: 7
+          if-no-files-found: error
+      - name: Verify release eligibility and mismatched delta fallback
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-update --lib -- only_releases_are_versions --nocapture 2>&1 | tee parse.log
+          grep -F '1 passed' parse.log
+          cargo test --locked -p bae-update --test updating -- a_small_package_is_enough_where_it_fits --exact --nocapture 2>&1 | tee fallback.log
+          grep -F '1 passed' fallback.log
+      - name: Verify shell and visible version
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-shell --lib -- dirty_follows_the_model_versions --nocapture 2>&1 | tee title.log
+          grep -E '[1-9][0-9]* passed' title.log
+          cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings
