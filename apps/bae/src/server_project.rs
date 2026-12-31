@@ -141,6 +141,43 @@ mod tests {
     }
 
     #[test]
+    fn clearing_caches_and_removing_a_recent_project_keep_its_local_log() {
+        use crate::ui::clear_cache::{Purge, clear};
+        let root = tempfile::tempdir().unwrap();
+        let dirs = bae_platform::AppDirs::under_root(root.path());
+        dirs.create_all().unwrap();
+        let mut doc = Document::new(None);
+        let path = prepare(
+            &dirs.state,
+            HubChoice {
+                address: "127.0.0.1:1".into(),
+                id: "local".into(),
+                name: "Local".into(),
+                writable: true,
+                created: true,
+                upload: true,
+            },
+            &mut doc,
+        )
+        .unwrap();
+        let log = path.join("updates").join("local.log");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::write(&log, b"still here").unwrap();
+        crate::recent::note(&dirs, &path);
+        assert!(crate::recent::paths(&dirs).contains(&path));
+        crate::recent::remove(&dirs, std::slice::from_ref(&path)).unwrap();
+        assert!(!crate::recent::paths(&dirs).contains(&path));
+        clear(
+            Purge::All,
+            &bae_app::Resources::new(),
+            &Default::default(),
+            Some(&dirs.cache),
+        );
+        assert_eq!(std::fs::read(log).unwrap(), b"still here");
+        assert!(path.join("project.json").is_file());
+    }
+
+    #[test]
     fn uploading_switches_to_a_copy_and_never_overwrites_the_source() {
         let root = tempfile::tempdir().unwrap();
         let mut doc = Document::new(None);
