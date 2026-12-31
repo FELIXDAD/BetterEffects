@@ -1439,7 +1439,7 @@ mod tests {
             refreshed,
         };
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
             for (same, serial, expected) in [(false, 8, false), (true, 8, true), (false, 9, true)] {
                 let mut own = Own {
                     look: Some(look(7)),
@@ -1461,6 +1461,7 @@ mod tests {
                 assert!(own.is_due(&look(serial + 1), false));
             }
         });
+        out.textures_delta.clear();
     }
 
     /// A plug-in that wants everything drawn again in each idle event: that ends too.
