@@ -1076,7 +1076,10 @@ impl Exporter {
             for c in &tree.children {
                 let cty = c.spec.prim_type.as_ref().map_or("", PrimType::as_str);
                 let cpath = format!("{path}/{}", c.name);
-                if cty.is_empty() || cty == "Folder" {
+                if cty.is_empty()
+                    || cty == "Folder"
+                    || (prim_type == "Layer" && c.name == "contents")
+                {
                     // BAE's layers / masks / effects … folders: the file's untyped containers.
                     children.push(self.prim_in(c, "", &cpath, &ctx, true));
                 } else if prim_type == "TextAnimator" && cty == "TextSelector" {
@@ -1092,6 +1095,28 @@ impl Exporter {
                     );
                 }
             }
+        }
+        // Low-level commands can put shapes directly in a group. The renderer
+        // visits those and the contents folder in sibling order. AE has just
+        // one contents list. Build it on the export copy only.
+        if prim_type == "ShapeGroup"
+            && children
+                .iter()
+                .any(|c| c.name != "contents" || c.spec.prim_type.is_some())
+        {
+            let mut items = Vec::new();
+            for child in children.drain(..) {
+                if child.spec.prim_type.is_none() {
+                    items.extend(child.children);
+                } else {
+                    items.push(child);
+                }
+            }
+            children.push(PrimTree {
+                name: "contents".into(),
+                spec: PrimSpec::default(),
+                children: items,
+            });
         }
         if !selectors.is_empty() {
             children.push(PrimTree {

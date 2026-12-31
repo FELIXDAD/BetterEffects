@@ -1129,6 +1129,29 @@ fn missing_text(missing: &aep::Missing) -> String {
         "" => String::new(),
         place => format!("{place}: "),
     };
+    if is < should && !missing.names.is_empty() {
+        let line = match (missing.what, should - is) {
+            ("layers", 1) => tr("One layer could not be saved: {names}"),
+            ("layers", _) => tr("{n} layers could not be saved: {names}"),
+            ("shapes", 1) => tr("One shape item could not be saved: {names}"),
+            ("shapes", _) => tr("{n} shape items could not be saved: {names}"),
+            _ => return format!("{place}{what} {is} / {should}"),
+        };
+        let mut names = missing
+            .names
+            .iter()
+            .take(10)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        if missing.names.len() > 10 {
+            names.push_str("…");
+        }
+        return place
+            + &line
+                .replace("{n}", &(should - is).to_string())
+                .replace("{names}", &names);
+    }
     format!("{place}{what} {is} / {should}")
 }
 
