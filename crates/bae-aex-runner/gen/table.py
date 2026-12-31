@@ -51,6 +51,10 @@ line_of = {}
 for file, text in code.items():
     for m in re.finditer(r"\bfn (\w+)", text):
         line_of.setdefault((file, m.group(1)), text.count("\n", 0, m.start()) + 1)
+    # A spec method can share the callback's name. Link to the exported slot.
+    if file in ("aegp/input.rs", "aegp/output.rs"):
+        for m in re.finditer(r'^unsafe extern "C" fn (\w+)', text, re.M):
+            line_of[file, m.group(1)] = text.count("\n", 0, m.start()) + 1
 given = collections.defaultdict(list)
 for file, text in code.items():
     for name, function in re.findall(r'"(\w+)",\s*(?:slot!\(\s*)?(?:\w+::)*(\w+)', text):
