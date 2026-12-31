@@ -179,7 +179,7 @@ fn aep_adjustments_cover_the_canvas_without_painting_empty_layers() {
 }
 
 #[test]
-fn aep_fills_use_descriptors_only_when_no_raster_was_saved() {
+fn aep_empty_fills_use_descriptors_and_raster_gradients_keep_their_pixels() {
     use bae_interop_psd::format::{
         Descriptor, LayerRecord, PsdBuilder, TaggedBlock, VersionedDescriptor,
         descriptor::Value as D,
@@ -242,4 +242,67 @@ fn aep_fills_use_descriptors_only_when_no_raster_was_saved() {
         .blocks
         .extend(file.layers()[0].blocks.clone());
     assert_eq!(decode(&art, Some(sel)).unwrap().rgba, before.rgba);
+}
+
+#[test]
+fn aep_shape_fill_is_not_cropped_to_its_saved_vector_preview() {
+    use bae_interop_psd::format::{
+        Compression, Descriptor, LayerRecord, PsdBuilder, TaggedBlock, VersionedDescriptor,
+        descriptor::Value as D,
+        layer::{ChannelData, Rect},
+    };
+    let mut file = PsdBuilder::new(8, 4).build().unwrap();
+    let color = Descriptor::new("RGBC")
+        .with("Rd  ", D::Double(255.))
+        .with("Grn ", D::Double(0.))
+        .with("Bl  ", D::Double(255.));
+    let fill = Descriptor::new("null").with("Clr ", D::Descriptor(color));
+    let saved = LayerRecord {
+        rect: Rect::from_xywh(3, 1, 2, 2),
+        channels: [(-1, 255), (0, 255), (1, 0), (2, 255)]
+            .into_iter()
+            .map(|(id, v)| ChannelData {
+                id,
+                compression: Some(Compression::Raw),
+                data: vec![v; 4],
+            })
+            .collect(),
+        blocks: vec![TaggedBlock::new(
+            *b"SoCo",
+            VersionedDescriptor::new(fill).to_bytes(),
+        )],
+        ..Default::default()
+    };
+    file.layers_mut().push(saved);
+    let select = |mask, canvas| {
+        Some(LayerImage {
+            key: LayerKey::Index(0),
+            mask,
+            canvas,
+        })
+    };
+    let raster = select(PixelMask::AfterEffects, false);
+    let fallback = decode(&file, raster).unwrap();
+    assert_eq!((fallback.width, fallback.height), (2, 2));
+    for key in [*b"vmsk", *b"vsms"] {
+        file.layers_mut()[0].blocks.truncate(1);
+        file.layers_mut()[0]
+            .blocks
+            .push(TaggedBlock::new(key, vec![0, 0, 0, 3, 0, 0, 0, 0]));
+        let saved = decode(&file, select(PixelMask::AsSaved, false)).unwrap();
+        assert_eq!((saved.width, saved.height), (2, 2));
+        assert_eq!(saved.rgba, fallback.rgba);
+        for canvas in [true, false] {
+            let layer = select(PixelMask::AfterEffects, canvas);
+            let (shown, offset) = decode_shown(&file, layer).unwrap();
+            assert_eq!((shown.width, shown.height, offset), (8, 4, [0, 0]));
+            let Samples::Eight(pixels) = shown.rgba else {
+                panic!("expected 8-bit fill")
+            };
+            assert_eq!(pixels, [[255, 0, 255, 255]; 32]);
+            assert_eq!(decode(&file, layer).unwrap().rgba, [[1., 0., 1., 1.]; 32]);
+        }
+    }
+    file.layers_mut()[0].blocks[0] = TaggedBlock::new(*b"SoCo", vec![]);
+    assert_eq!(decode(&file, raster).unwrap().rgba, fallback.rgba);
 }
