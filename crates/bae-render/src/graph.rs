@@ -2287,6 +2287,9 @@ struct Builder<'a, 'f> {
     /// The rendered comp at its time, and its times rendered next
     /// ([`CompFrames::next_times`]).
     ahead: Option<(PrimPath, Time, Vec<Time>)>,
+    /// While drawing a future input, the preceding instance of the same
+    /// effect, the time it is drawn at and the next time it can start.
+    stacked: Option<(PrimPath, Time, Time)>,
     /// [`CompFrames::shown_soon`], asked for with the first hidden layer.
     soon: Option<Option<ShownSoon>>,
     /// The layer the matte planned next is for.
@@ -2542,6 +2545,7 @@ impl<'a, 'f> Builder<'a, 'f> {
             owners: Vec::new(),
             time: comp.time,
             ahead: None,
+            stacked: None,
             soon: None,
             cut: None,
             drawing: None,
@@ -6668,16 +6672,22 @@ impl Builder<'_, '_> {
         {
             asked.hash(&mut h);
         }
-        // Only the rendered comp's own effects at its time see the times
-        // that come next (not those of other times or nested comps).
-        let ahead = match &self.ahead {
-            Some((path, time, next)) if *path == comp.path && *time == comp.time => next.clone(),
+        // A temporal read gets no work to start. Only a downstream
+        // instance asking for its next input can pass one more time on.
+        let ahead = match (&self.ahead, &self.stacked) {
+            (Some((path, time, next)), _) if *path == comp.path && *time == comp.time => {
+                next.clone()
+            }
+            (_, Some((path, time, next))) if *path == instance.path && *time == comp.time => {
+                vec![*next]
+            }
             _ => Vec::new(),
         };
         for keys in parameter_keys.iter() {
             keys.hash_into(&mut h);
         }
         let params = EffectParams {
+            aside: !ahead.is_empty() && comp.time != self.time,
             ahead: &ahead,
             parameter_keys: &parameter_keys,
             document,
@@ -6893,17 +6903,48 @@ impl Builder<'_, '_> {
         let mut history_at = Vec::new();
         let asks_of_layers =
             effect.uses_comp_layers() && effect.layer_detail() >= LayerDetail::Facts;
-        let starts = effect.starts_ahead(&with_scene);
+        let mut starts = effect.starts_ahead(&with_scene);
+        // Repeated instances on one layer share runners. Let each ask
+        // for its next input instead of the last one occupying the pool.
+        // Passing just one time to the preceding instance bounds this
+        // extra work even for a long chain.
+        let mut stacked = None;
+        if !starts.is_empty()
+            && let [first, second, ..] = ahead.as_slice()
+        {
+            let mut before = None;
+            let mut here = false;
+            let mut count = 0;
+            for sibling in &layer.effects {
+                if sibling.enabled && sibling.effect == instance.effect {
+                    count += 1;
+                    if sibling.path == instance.path {
+                        here = true;
+                    } else if !here {
+                        before = Some(&sibling.path);
+                    }
+                }
+            }
+            if here && count > 1 {
+                let share = starts.len().div_ceil(count);
+                starts.retain(|(time, _)| ahead[..share.min(ahead.len())].contains(time));
+                if let Some(path) = before {
+                    stacked = Some((path.clone(), *first, *second));
+                }
+            }
+        }
         let read = layers.len();
         let mut next = Vec::new();
         let depends = self.time_dependent;
         for (time, dep) in starts {
+            let outer = std::mem::replace(&mut self.stacked, stacked.take());
             let node = match self.input_then(comp, layer, &instance.path, time, scale, depth)? {
                 Some(node) => node,
                 None => self
                     .layer_input(comp, &dep, Some(&layer.path), None, scale, depth)?
                     .map(|(node, _)| node),
             };
+            self.stacked = outer;
             if let Some(node) = node {
                 layers.push((dep, node));
                 next.push(time);
