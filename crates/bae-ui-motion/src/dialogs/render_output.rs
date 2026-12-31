@@ -1313,6 +1313,24 @@ impl OutputModule {
             h,
             self.writer_rate,
         );
+        if self.channels == Channels::RgbAlpha && writer.carries_alpha() {
+            settings.alpha = if self.straight {
+                bae_media::AlphaMode::Straight
+            } else {
+                bae_media::AlphaMode::Premultiplied
+            };
+        }
+        let audio = self.o.audio;
+        if audio.output != render_queue::OutputAudio::Off
+            && writer.carries_audio()
+            && let Some(pcm) = bae_media::pcm::Pcm::from_bits(audio.bits)
+        {
+            settings.audio = Some(bae_media::export::AudioEncodeSettings {
+                channels: audio.channels,
+                sample_rate: audio.rate,
+                codec: pcm.codec().into(),
+            });
+        }
         settings.writer = Some(Box::new(bae_media::export::WriterSettings {
             id: writer.id().into(),
             options: self.o.writer_options.clone(),

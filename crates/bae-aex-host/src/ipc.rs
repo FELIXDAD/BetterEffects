@@ -1736,6 +1736,17 @@ impl MovieSound {
     }
 }
 
+/// The RGB representation already produced by the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MovieAlpha {
+    /// 24-bit RGB in an opaque 8bpc world.
+    Rgb,
+    /// 32-bit ARGB with unassociated color.
+    Straight,
+    /// 32-bit ARGB over black.
+    Premultiplied,
+}
+
 /// Plain settings shared by the separate editor and encoder processes.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MovieSpec {
@@ -1747,6 +1758,8 @@ pub struct MovieSpec {
     pub size: [u32; 2],
     /// Signed 16.16 frame rate.
     pub fps: i32,
+    /// Same association for the output label and the mapped pixels.
+    pub alpha: MovieAlpha,
     /// None for a silent movie.
     pub sound: Option<MovieSound>,
     /// Private flattened data.

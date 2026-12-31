@@ -134,6 +134,13 @@ unsafe extern "C" fn depths(_: Basic, _: Out, bits: *mut i32) -> i32 {
         return BAD;
     };
     *bits = (ae::AEIO_SupportedDepthFlags_DEPTH_24 | ae::AEIO_SupportedDepthFlags_DEPTH_32) as _;
+    if log::is_bae()
+        && log::folder()
+            .as_ref()
+            .is_some_and(|p| p.join("rgb-only").exists())
+    {
+        *bits = ae::AEIO_SupportedDepthFlags_DEPTH_24 as _;
+    }
     0
 }
 
