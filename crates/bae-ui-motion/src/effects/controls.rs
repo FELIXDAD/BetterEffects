@@ -2525,9 +2525,14 @@ fn angle_dial(ui: &mut Ui, v: f64) -> Option<Edit> {
     );
     let pointer = resp.interact_pointer_pos()?;
     let d = pointer - c;
-    let deg = (f64::from(d.y).atan2(f64::from(d.x)).to_degrees() + 90.0).rem_euclid(360.0);
-    let revs = (v / 360.0).floor();
-    let value = Value::Float(revs * 360.0 + deg);
+    // Unwrap each sample against the previous one, including on release.
+    // At the center there is no direction, so keep the last angle.
+    let value = if d == egui::Vec2::ZERO {
+        Value::Float(v)
+    } else {
+        let deg = f64::from(d.y).atan2(f64::from(d.x)).to_degrees() + 90.0;
+        Value::Float(deg + 360.0 * ((v - deg) / 360.0).round())
+    };
     if resp.drag_stopped_by(egui::PointerButton::Primary) || resp.clicked() {
         Some(Edit::Commit(value))
     } else if resp.dragged_by(egui::PointerButton::Primary) {
