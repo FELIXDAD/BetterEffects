@@ -33,6 +33,14 @@ command	PF_Cmd	PF_Cmd_GET_FLATTENED_SEQUENCE_DATA	20-aex-compat: sequence data f
 command	PF_Cmd	PF_Cmd_SEQUENCE_FLATTEN	20-aex-compat: sequence data for rendering
 command	PF_Cmd	PF_Cmd_SEQUENCE_RESETUP	20-aex-compat: sequence data for rendering
 command	PF_Cmd	PF_Cmd_SEQUENCE_SETUP	20-aex-compat: sequence data for rendering
+field	PF_ChannelChunk	dataH	aex-runner tests/examiner/exr-26.2.1.tsv
+field	PF_ChannelChunk	dataPV	aex-runner tests/examiner/exr-26.2.1.tsv
+field	PF_ChannelChunk	data_type	aex-runner tests/examiner/exr-26.2.1.tsv
+field	PF_ChannelChunk	dimensionL	aex-runner tests/examiner/exr-26.2.1.tsv
+field	PF_ChannelChunk	heightL	aex-runner tests/examiner/exr-26.2.1.tsv
+field	PF_ChannelChunk	row_bytesL	aex-runner tests/examiner/exr-26.2.1.tsv
+field	PF_ChannelChunk	widthL	aex-runner tests/examiner/exr-26.2.1.tsv
+field	PF_ChannelDesc	*	aex-runner tests/examiner/exr-26.2.1.tsv
 field	PF_CheckoutResult	max_result_rect	20-aex-compat: the part asked for
 field	PF_CheckoutResult	ref_height	20-aex-compat: the part asked for
 field	PF_CheckoutResult	ref_width	20-aex-compat: the part asked for
@@ -185,6 +193,7 @@ suite	DRAWBOT Surface Suite	GetClipBounds	aex-runner drawbot.rs: AE's answers
 suite	DRAWBOT Surface Suite	GetTransformToScreenScale	aex-runner drawbot.rs: AE's answers
 suite	PF AE App Suite	PF_AppGetBgColor	aex-runner drawbot.rs: AE's answers
 suite	PF AE App Suite	PF_AppGetColor	aex-runner drawbot.rs: AE's answers
+suite	PF AE Channel Suite	*	aex-runner tests/examiner/exr-26.2.1.tsv
 suite	PF Color Settings Suite	AEGP_GetColorProfileApproximateGamma	aex-runner aegp.rs, param_utils.rs: AE's answers
 suite	PF Color Suite	*	aex-runner color.rs: AE's answers
 suite	PF Color16 Suite	*	aex-runner color.rs: AE's answers

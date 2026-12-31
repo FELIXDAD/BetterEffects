@@ -88,7 +88,13 @@ unsafe extern "C" fn find<const TYPED: bool>(
             usize::try_from(key).ok()
         };
         let Some((index, d)) = index.and_then(|i| Some((i, list.get(i)?))) else {
-            return absent;
+            // AE 26.2.1 distinguishes an EXR index past the last plane
+            // from a layer without a channel provider (9985).
+            return if TYPED || list.is_empty() {
+                absent
+            } else {
+                ae::AEIO_Err_PARSING as i32
+            };
         };
         if let Some(h) = reference.as_mut() {
             h.opaque = [
