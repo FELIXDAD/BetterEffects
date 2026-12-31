@@ -1,0 +1,174 @@
+---
+name: Signed updates, playback and three-second playhead drag, candidate 2
+'on':
+  push:
+    branches:
+    - tmp/train-seal014-2
+env:
+  BAE_BUILD_SHA: 6293902b54164057d024ef7569bd9843b9d41b78
+  PYTHONUTF8: '1'
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    steps:
+    - name: Download and verify the private candidate
+      env:
+        GH_TOKEN: "${{ github.token }}"
+      run: |
+        set -euo pipefail
+        gh release download tmp-seal-0214 --repo "$GITHUB_REPOSITORY" --pattern 'BAE-0.2.14-aarch64-macos.dmg'
+        echo 'a22954d0f892adfcdf6d86b908e1af202a49d5778fb93c2ba7e310a58b6a5fd0  BAE-0.2.14-aarch64-macos.dmg' | sha256sum --check -
+        mkdir signed
+        gh release download tmp-seal-0214 --repo "$GITHUB_REPOSITORY" --dir signed --pattern 'BAE-0.2.14-aarch64-macos.dmg.sig' --pattern 'BAE-0.2.14-x86_64-windows.zip.sig' --pattern 'BAE-0.2.14-from-0.2.13-x86_64-windows.zip' --pattern 'BAE-0.2.14-from-0.2.13-x86_64-windows.zip.sig' --pattern 'BAE-0.2.14-from-0.2.13-aarch64-macos.zip' --pattern 'BAE-0.2.14-from-0.2.13-aarch64-macos.zip.sig'
+        echo '1b57c60ea2c285052601bb3420447b0c83f55c22b09e9089ce3309e3c830831c  signed/BAE-0.2.14-aarch64-macos.dmg.sig' | sha256sum --check -
+        echo '36f5bf601dd3c5580d01bf789d8a9f05c892e655b763490fd2c2191f2f5ed5a4  signed/BAE-0.2.14-x86_64-windows.zip.sig' | sha256sum --check -
+        echo '459fb06a987b1c94b10d2c802a5196c45cf754b604901bc4ed7ecd58be4ccf63  signed/BAE-0.2.14-from-0.2.13-x86_64-windows.zip' | sha256sum --check -
+        echo '3518ada85788076d6f4e94d6919590697cd4313ffcb4fddf204169142c971dad  signed/BAE-0.2.14-from-0.2.13-x86_64-windows.zip.sig' | sha256sum --check -
+        echo '3b2c4bac89e5c8953a369843b9c4f2a79f6c7fd2b0f6dd73c81cefc017802d0f  signed/BAE-0.2.14-from-0.2.13-aarch64-macos.zip' | sha256sum --check -
+        echo '85425e863c5dadd2a10ba5c8603d491ffb6c5db59823639a6a394f46e31af149  signed/BAE-0.2.14-from-0.2.13-aarch64-macos.zip.sig' | sha256sum --check -
+    - uses: actions/upload-artifact@v4
+      with:
+        name: bae-aarch64-apple-darwin
+        path: BAE-0.2.14-aarch64-macos.dmg
+        if-no-files-found: error
+        retention-days: 1
+    - uses: actions/upload-artifact@v4
+      with:
+        name: signed-assets
+        path: signed/
+        if-no-files-found: error
+        retention-days: 1
+  update:
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 39
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - lane: win1
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          args: "--group 1"
+          old: 0.2.13
+          source: 84ba2f8b431c850cfdb278078e084c85235d49d4
+        - lane: mac
+          os: macos-15
+          target: aarch64-apple-darwin
+          args: ''
+          old: 0.2.13
+          source: 84ba2f8b431c850cfdb278078e084c85235d49d4
+        - lane: win12
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          args: "--group 1"
+          old: 0.2.12
+          source: cb5ce61477607495d0d343464214cf97e6571f65
+    needs: transfer
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: package
+      if: runner.os == 'macOS'
+    - if: runner.os == 'Windows'
+      uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        run-id: 52895069116
+        github-token: "${{ github.token }}"
+        path: package
+    - name: Match the actual local packages
+      run: |-
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        if [ "$RUNNER_OS" = macOS ]; then
+          echo 'a22954d0f892adfcdf6d86b908e1af202a49d5778fb93c2ba7e310a58b6a5fd0  package/BAE-0.2.14-aarch64-macos.dmg' | shasum -a 256 --check -
+        else
+          test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA"
+          echo '0b80e81208970202f1cd7aa45c59801cb8a70368d430f01f0000a903d257f385  package/target/dist/BAE-0.2.14-x86_64-windows.zip' | sha256sum --check -
+        fi
+      id: packages
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: actions/download-artifact@v4
+      with:
+        name: signed-assets
+        path: signed
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ matrix.source }}"
+        path: previous-source
+        persist-credentials: false
+    - name: Run the original updater on the signed packages
+      run: |
+        set -euo pipefail
+        test "$(git -C previous-source rev-parse HEAD)" = "${{ matrix.source }}"
+        unset BAE_UPDATE_KEY BAE_UPDATE_RELEASES CARGO_TARGET_DIR
+        ext=
+        if [ "$RUNNER_OS" = macOS ]; then
+          cp "package/BAE-0.2.14-aarch64-macos.dmg" signed/
+        else
+          cp "package/target/dist/BAE-0.2.14-x86_64-windows.zip" signed/
+          ext=.exe
+        fi
+        mkdir -p previous-source/crates/bae-update/examples
+        cp tools/windows/rc_approved.rs previous-source/crates/bae-update/examples/
+        (cd previous-source && cargo build --locked -p bae-update --example rc_approved)
+        python -u tools/windows/rc_update.py "previous-source/target/debug/examples/rc_approved$ext" "${{ matrix.old }}" 2>&1 | tee update.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: signed-update-${{ matrix.lane }}
+        path: |
+          update.log
+          update-report.json
+        if-no-files-found: error
+        retention-days: 1
+    - name: Set the Windows test desktop
+      if: matrix.lane == 'win1'
+      shell: pwsh
+      run: |-
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        python -m pip install -q comtypes
+    - name: Prepare Mac accessibility
+      if: matrix.lane == 'mac'
+      run: |
+        swiftc tools/windows/seal_mac.swift -o "$RUNNER_TEMP/ax"
+        echo "SEAL_AX=$RUNNER_TEMP/ax" >> "$GITHUB_ENV"
+        "$RUNNER_TEMP/ax" resolution normal
+    - name: Drag for three seconds and play on the same package
+      if: matrix.lane != 'win12'
+      timeout-minutes: 9
+      env:
+        BAE_GPU_VALIDATION: "${{ runner.os == 'Windows' && '0' || '' }}"
+      run: |-
+        set -euo pipefail
+        python -m pip install -q pillow mss==10.1.0 numpy
+        python -u tools/windows/rc_mouse.py 2>&1 | tee scrub.log
+    - uses: actions/upload-artifact@v4
+      if: always() && matrix.lane != 'win12'
+      with:
+        name: playhead-${{ matrix.lane }}
+        path: |
+          scrub.log
+          results/*.jsonl
+          results/*.txt
+          results/*.png
+        retention-days: 1
+        if-no-files-found: error
