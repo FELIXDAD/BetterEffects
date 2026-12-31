@@ -485,6 +485,7 @@ const ZH: &[(&str, &str)] = &[
         "将“{name}”重置为已保存的布局",
     ),
     ("Workspace", "工作区"),
+    ("Could not open the template.", "模板没能打开"),
     ("Minimize", "最小化"),
     ("Settings...", "设置..."),
     (

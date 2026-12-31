@@ -488,7 +488,7 @@ pub struct Workspace {
     /// Home waits for Crash Repair Options.
     start_after_crash_repair: bool,
     /// Home's Recent list, read when Home opens.
-    home_rows: Option<Vec<super::home::Row>>,
+    home_rows: Option<Arc<std::sync::OnceLock<Vec<super::home::Row>>>>,
     /// The After Effects whose settings Home offers to import, once looked for.
     ae_to_offer: Option<Option<super::home::Offer>>,
     /// A project is open or being opened / imported: Home no longer shows.
@@ -1439,14 +1439,21 @@ impl Workspace {
             }
         } else if self.home {
             use super::home::{self, Choice};
+            // Existence checks, upgrade recovery and file sizes can each
+            // block on a disconnected drive. Use the recent-project worker.
             let rows = self.home_rows.get_or_insert_with(|| {
-                home::rows(
-                    resources
-                        .get::<bae_platform::AppDirs>()
-                        .map(crate::recent::load)
-                        .unwrap_or_default(),
-                )
+                let found = Arc::new(std::sync::OnceLock::new());
+                if let Some(dirs) = resources.get::<bae_platform::AppDirs>().cloned() {
+                    let result = found.clone();
+                    let ctx = ui.ctx().clone();
+                    crate::recent::aside(move || {
+                        let _ = result.set(home::rows(crate::recent::load(&dirs)));
+                        ctx.request_repaint();
+                    });
+                }
+                found
             });
+            let rows = rows.get().map_or(&[][..], Vec::as_slice);
             let screen = ui.ctx().content_rect();
             let area = egui::Rect::from_min_max(
                 egui::pos2(screen.left(), screen.top() + bae_ui::titlebar::height()),

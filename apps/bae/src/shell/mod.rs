@@ -55,6 +55,7 @@ mod save_guard;
 mod script_bindings;
 mod seen;
 pub(crate) mod system_color;
+mod template;
 mod upkeep;
 #[cfg(windows)]
 mod win_close;
@@ -675,7 +676,12 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         .first()
         .filter(|p| files::opens_as_ae(p))
         .map(|p| open_files_invocation(std::slice::from_ref(p)));
-    if let Some(path) = startup.filter(|_| startup_ae.is_none()) {
+    // The smoke test needs a synchronous exit code. Normal startup presents
+    // an empty project before attempting the preferred template.
+    let template = startup
+        .filter(|_| global.open.is_empty() && global.smoke_test.is_none())
+        .map(|path| template::Template::new(&document, path.to_owned()));
+    if let Some(path) = startup.filter(|_| startup_ae.is_none() && template.is_none()) {
         if global.open.len() > 1 {
             tracing::warn!("only the first project is opened: {}", path.display());
         }
@@ -699,14 +705,6 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
                 }
                 tracing::info!("opened {}", path.display());
                 crate::view_state::restore(&mut app, &document);
-            }
-            // A missing template at startup: the blank project, without a
-            // dialog on every launch (File > New Project says why).
-            Err(error) if global.open.is_empty() && global.smoke_test.is_none() => {
-                tracing::warn!(
-                    "project template not loaded: {}",
-                    crate::file_error::describe_open(path, &error)
-                );
             }
             Err(error) if global.smoke_test.is_some() => {
                 eprintln!(
@@ -870,6 +868,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         covered: false,
         drawing: Duration::ZERO,
         reading: None,
+        template,
         join_read: false,
         merging: None,
         merge_preview: None,
@@ -1239,6 +1238,7 @@ struct Shell {
     drawing: Duration,
     /// The project Open Project is reading.
     reading: Option<project_read::ProjectRead>,
+    template: Option<template::Template>,
     /// The WebViews of open CEP panels (`crate::cep`).
     #[cfg(any(target_os = "macos", windows))]
     cep: cep_views::CepViews,
@@ -1830,6 +1830,13 @@ impl Shell {
     /// was shared opens shared again.
     fn run_file_command(&mut self, inv: &Invocation) -> Option<files::FileOutcome> {
         let before = self.document.location().map(std::path::Path::to_owned);
+        // Scripts wait for the requested document. Interactive New can
+        // present the blank project after the discard/save question.
+        let prefs = self.prefs.current();
+        let preferred = files::template_path(&prefs);
+        let defer = inv.id == ids::NEW_PROJECT
+            && inv.params.get("script_window").is_none()
+            && inv.params.get("template").is_none();
         // Saves record the open comps; another project restores its own.
         let outcome = self.with_dialogs(inv, |shell, dialogs| {
             crate::view_state::run_file_command(
@@ -1838,8 +1845,14 @@ impl Shell {
                 &mut shell.workspace,
                 dialogs,
                 inv,
+                preferred.filter(|_| !defer),
             )
         });
+        if outcome == Some(files::FileOutcome::Replaced) {
+            self.template = preferred
+                .filter(|_| defer)
+                .map(|path| template::Template::new(&self.document, path.to_owned()));
+        }
         if outcome == Some(files::FileOutcome::Saving) {
             self.save_begun(inv);
         }
@@ -6430,6 +6443,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         self.run_pending(event_loop);
         self.work_on_pastes();
         self.finish_read();
+        self.poll_template();
         self.sync_prefs();
         self.sync_menus();
         self.run_settings_requests(event_loop);
@@ -6472,6 +6486,13 @@ impl ApplicationHandler<UserEvent> for Shell {
         // resize); with none pending, sleep until the next event.
         let now = Instant::now();
         let mut deadline: Option<Instant> = self.look_at_displays(now);
+        if let Some(at) = self
+            .template
+            .as_ref()
+            .and_then(template::Template::deadline)
+        {
+            deadline = Some(deadline.map_or(at, |d| d.min(at)));
+        }
         if self.workspace.updates.is_some() {
             let busy = self.busy();
             if self.workspace.busy != busy {
