@@ -87,7 +87,7 @@ pub use crate::mask::{Expansion, MaskEdge, MaskNode, MaskRaster};
 use crate::request::RenderRequest;
 use crate::source::{Ink, LayerSource, SourceRequest};
 pub use crate::three_d::Homography;
-use crate::three_d::{Plate, Segment, View, draw_order, points_bounds};
+use crate::three_d::{Plate, Segment, View, plan_order, points_bounds};
 
 /// Maximum nesting of comps (and of mattes of mattes).
 pub const MAX_DEPTH: usize = 64;
@@ -3557,29 +3557,47 @@ impl Builder<'_, '_> {
         let camera = comp.view_camera();
         // A vector with effects has already been projected. Sort its original
         // plane in 3D, but cut the filtered image in composition pixels.
-        let to_plane = |i: usize| {
-            let (index, op) = &planned[i];
-            let layer = &comp.layers[*index];
+        let to_plane = |index: usize, op: &LayerOp| {
+            let layer = &comp.layers[index];
             (op.projection.is_none() && comp_space_effects(layer))
                 .then(|| vector_placement(comp, layer))
                 .and_then(|map| map.inverse())
         };
-        let (plates, bounds): (Vec<Plate>, Vec<IRect>) = (planned.iter().enumerate())
-            .map(|(i, (index, op))| {
+        let (plates, bounds): (Vec<Plate>, Vec<IRect>) = planned
+            .iter()
+            .map(|(index, op)| {
                 let rect = op.content;
                 let plate = Plate {
                     matrix: comp.layers[*index].matrix_3d.unwrap_or_default(),
-                    rect: to_plane(i).map_or(rect, |map| map.image_bounds(&rect.corners())),
+                    rect: to_plane(*index, op)
+                        .map_or(rect, |map| map.image_bounds(&rect.corners())),
                 };
                 (plate, op.bounds)
             })
             .unzip();
         let advanced = (planned.iter()).any(|(i, _)| comp.layers[*i].material.advanced);
-        let order = draw_order(&plates, &bounds, &View::of(&camera, advanced));
-        let clips = |fragment: &crate::three_d::Fragment| {
-            let mut clips = fragment.clips.clone();
+        let order = plan_order(plates, bounds, View::of(&camera, advanced));
+        if order.len() == planned.len()
+            && order
+                .iter()
+                .enumerate()
+                .all(|(i, f)| i == f.item && f.clips.is_empty())
+        {
+            return planned;
+        }
+        let mut pieces = vec![0; planned.len()];
+        order.iter().for_each(|f| pieces[f.item] += 1);
+        let mut planned: Vec<_> = planned.into_iter().map(Some).collect();
+        let mut drawn = Vec::with_capacity(order.len());
+        for fragment in order {
+            let left = &mut pieces[fragment.item];
+            *left -= 1;
+            let of = &mut planned[fragment.item];
+            let whole = if *left == 0 { of.take() } else { of.clone() };
+            let (index, op) = whole.expect("as many as there are pieces");
+            let mut clips = fragment.clips;
             if !clips.is_empty()
-                && let Some(map) = to_plane(fragment.item)
+                && let Some(map) = to_plane(index, &op)
             {
                 for [a, b, c, _] in &mut clips {
                     let line = map.0.transpose() * glam::DVec3::new(*a, *b, *c);
@@ -3589,19 +3607,6 @@ impl Builder<'_, '_> {
                     }
                 }
             }
-            clips
-        };
-        let clips: Vec<_> = order.iter().map(clips).collect();
-        let mut pieces = vec![0; planned.len()];
-        order.iter().for_each(|f| pieces[f.item] += 1);
-        let mut planned: Vec<_> = planned.into_iter().map(Some).collect();
-        let mut drawn = Vec::with_capacity(order.len());
-        for (fragment, clips) in order.iter().zip(clips) {
-            let left = &mut pieces[fragment.item];
-            *left -= 1;
-            let of = &mut planned[fragment.item];
-            let whole = if *left == 0 { of.take() } else { of.clone() };
-            let (index, op) = whole.expect("as many as there are pieces");
             drawn.push((index, LayerOp { clips, ..op }));
         }
         drawn

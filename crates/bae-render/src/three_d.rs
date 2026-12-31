@@ -279,7 +279,7 @@ const PLANE_EPS: f64 = 1e-5;
 
 /// Where a 3D group is seen from. How near something is, is its zoom divided by how far away
 /// it is, as large as it appears: for a flat layer that is linear on the screen.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
     /// The point everything is seen from ([`Camera::eye`]).
     eye: DVec3,
@@ -381,6 +381,32 @@ struct Node {
     on: Vec<Poly>,
     front: Option<usize>,
     back: Option<usize>,
+}
+
+/// Moving footage in fixed 3D planes needs the same intersections every
+/// frame. Keep one bounded group per worker, never its images or layer ops.
+pub(crate) fn plan_order(plates: Vec<Plate>, bounds: Vec<IRect>, view: View) -> Vec<Fragment> {
+    if !view.advanced || plates.len() > 512 {
+        return draw_order(&plates, &bounds, &view);
+    }
+    type Group = (Vec<Plate>, Vec<IRect>, View, Vec<Fragment>);
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<Group>> = const { std::cell::RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| {
+        if let Some((p, b, v, order)) = last
+            && *v == view
+            && *p == plates
+            && *b == bounds
+        {
+            return order.clone();
+        }
+        let order = draw_order(&plates, &bounds, &view);
+        if (order.len() > plates.len() || plates.len() >= 8) && order.len() <= 1024 {
+            *last = Some((plates, bounds, view, order.clone()));
+        }
+        order
+    })
 }
 
 /// Back-to-front drawing order of `plates` (bottom of the stack first), each within its
@@ -544,7 +570,7 @@ fn sorted_together(
 /// from `view`, with layers that pass through each other split
 /// along their intersection. Degenerate plates (zero area) are left out.
 pub fn depth_order(plates: &[Plate], view: &View) -> Vec<Fragment> {
-    let polys: Vec<Poly> = plates
+    let mut polys: Vec<Poly> = plates
         .iter()
         .enumerate()
         .filter(|(_, p)| !p.rect.is_empty() && plane_of(p).is_some())
@@ -575,6 +601,22 @@ pub fn depth_order(plates: &[Plate], view: &View) -> Vec<Fragment> {
     // (A few are sorted as fast as that is found out.)
     if polys.len() > 32 && in_one_plane(polys.iter().map(|p| &plates[p.item])) {
         return polys.into_iter().map(whole).collect();
+    }
+    if view.advanced {
+        // Which plane cuts the other affects antialiasing at their edges.
+        // Pick splitters by geometry, independently of the layer stack.
+        polys.sort_unstable_by(|a, b| {
+            a.points
+                .iter()
+                .zip(&b.points)
+                .map(|(p, q)| {
+                    p.z.total_cmp(&q.z)
+                        .then_with(|| p.x.total_cmp(&q.x))
+                        .then_with(|| p.y.total_cmp(&q.y))
+                })
+                .find(|c| !c.is_eq())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
     }
     let tree = build(polys, plates, view);
     in_order(tree, view.eye).into_iter().map(whole).collect()
@@ -681,15 +723,20 @@ fn divide(
             (false, true) => back.push(poly),
             (true, true) => {
                 // (Where the planes meet beside one of the layers, nothing is seen of it.)
-                let of_poly = plane(poly.item);
-                let of = |sign: f64| {
-                    let mut root = node.on[0].points.iter();
-                    root.any(|p| sign * off(of_poly, p) > 1e-9)
+                let seam = if view.advanced || poly.item == root_item {
+                    None
+                } else {
+                    let of_poly = plane(poly.item);
+                    let of = |sign: f64| {
+                        node.on[0]
+                            .points
+                            .iter()
+                            .any(|p| sign * off(of_poly, p) > 1e-9)
+                    };
+                    (of(1.0) && of(-1.0))
+                        .then(|| view.seam(of_poly, of_root, poly.item > root_item))
+                        .flatten()
                 };
-                let seam = (of(1.0) && of(-1.0))
-                    .then(|| view.seam(of_poly, of_root, poly.item > root_item))
-                    .flatten()
-                    .filter(|_| poly.item != root_item);
                 let (normal, offset) = seam.unwrap_or(of_root);
                 if let Some(seam) = seam {
                     d.clear();
@@ -713,11 +760,15 @@ fn divide(
                     continue;
                 }
                 *budget -= 1;
-                let (f, b) = split(poly, &d, normal, offset, plates, towards_eye);
+                let (f, b) = split(poly, &d, normal, offset, plates, towards_eye, view.advanced);
                 front.extend(f);
                 back.extend(b);
             }
         }
+    }
+    if view.advanced && node.on.len() > 1 {
+        // Coplanar pieces still paint in their original stacking order.
+        node.on.sort_unstable_by_key(|p| p.item);
     }
     (node, front, back)
 }
@@ -733,6 +784,7 @@ fn split(
     offset: f64,
     plates: &[Plate],
     towards_eye: f64,
+    view_advanced: bool,
 ) -> (Option<Poly>, Option<Poly>) {
     let m = plates[poly.item].matrix;
     // The plane's trace on the layer: n · (M · (x, y, 0, 1)) + offset.
@@ -772,13 +824,20 @@ fn split(
     }
     let piece = |points: Vec<DVec3>, sign: f64| {
         (points.len() >= 3).then(|| {
-            let mut clips = poly.clips.clone();
             let first = sign * towards_eye < 0.0;
-            clips.push(
-                (line * sign)
-                    .extend(if first { 1.0 } else { 0.0 })
-                    .to_array(),
-            );
+            let cut = (line * sign)
+                .extend(if first { 1.0 } else { 0.0 })
+                .to_array();
+            // Repeated cuts by parallel planes leave only one edge on each
+            // side of a strip. Keeping the looser edges exhausts MAX_CLIPS
+            // and lets stack order decide which layer covers the rest.
+            let mut clips = Vec::with_capacity(poly.clips.len() + 1);
+            for &c in &poly.clips {
+                if !view_advanced || c[..2] != cut[..2] || c[2] <= cut[2] || c[3] < cut[3] {
+                    clips.push(c);
+                }
+            }
+            clips.push(cut);
             Poly {
                 item: poly.item,
                 points,
@@ -989,6 +1048,45 @@ mod tests {
             order.iter().map(|f| f.item).collect::<Vec<_>>(),
             vec![0, 1, 2]
         );
+    }
+
+    #[test]
+    fn advanced_plan_follows_changes_to_camera_bounds_and_planes() {
+        let v = View {
+            advanced: true,
+            ..view()
+        };
+        let mut plates = vec![plate(0., 0.), plate(0., 45.)];
+        let mut bounds = vec![IRect::new(-100, -100, 100, 100); 2];
+        let check = |p: &[Plate], b: &[IRect], v: View| {
+            let order = plan_order(p.to_vec(), b.to_vec(), v);
+            assert_eq!(order, draw_order(p, b, &v));
+            order.len()
+        };
+        assert_eq!(check(&plates, &bounds, v), 3);
+        assert_eq!(check(&plates, &bounds, v), 3);
+        check(&plates, &bounds, View { eye: -v.eye, ..v });
+        bounds[0] = IRect::new(200, 200, 300, 300);
+        assert_eq!(check(&plates, &bounds, v), 2);
+        bounds[0] = bounds[1];
+        check(&plates, &bounds, v);
+        plates[1] = plate(100., 0.);
+        assert_eq!(check(&plates, &bounds, v), 2);
+    }
+
+    #[test]
+    fn advanced_coplanar_layers_keep_stack_order_even_with_different_corners() {
+        let mut shifted = plate(0., 0.);
+        shifted.matrix.w_axis.x += 5.;
+        let plates = [shifted, plate(0., 0.)];
+        let order = depth_order(
+            &plates,
+            &View {
+                advanced: true,
+                ..view()
+            },
+        );
+        assert_eq!(order.iter().map(|p| p.item).collect::<Vec<_>>(), [0, 1]);
     }
 
     #[test]

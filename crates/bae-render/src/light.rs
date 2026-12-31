@@ -416,11 +416,6 @@ impl Lighting {
         tint: [f32; 3],
         rough: f64,
     ) -> Option<[[f32; 4]; 4]> {
-        use crate::exec::studio;
-        // In the picture: half a level of 255, of the darkest colors too.
-        const NEAR: f64 = 0.002;
-        const NEAR_LIGHT: f64 = NEAR / 12.92;
-        const NODES: usize = 6;
         let hidden = |l: &Light| l.kind == LightKind::Environment && l.environment.is_none();
         let mat = &self.material;
         if mat.metal < 100.0
@@ -429,6 +424,50 @@ impl Lighting {
         {
             return None;
         }
+        // A cut plane can occur many times in one batch. The fit depends
+        // only on geometry, view and these material inputs, not the pixels.
+        // Bound storage per worker and compare the full key on collisions.
+        type Key = (DMat4, Rect, DVec3, DAffine2, DVec3, [f32; 3], f64, bool);
+        type Slot = Option<(Key, Option<[[f32; 4]; 4]>)>;
+        thread_local! {
+            static FITS: std::cell::RefCell<Vec<Slot>> = std::cell::RefCell::new(vec![None; 256]);
+        }
+        let key = (
+            self.matrix,
+            self.rect,
+            self.eye,
+            *from_texel,
+            facing,
+            tint,
+            rough,
+            self.linear,
+        );
+        let mut h = std::hash::DefaultHasher::new();
+        self.matrix.to_cols_array().map(f64::to_bits).hash(&mut h);
+        FITS.with_borrow_mut(|fits| {
+            let at = h.finish() as usize % fits.len();
+            if let Some((old, fit)) = &fits[at]
+                && *old == key
+            {
+                return *fit;
+            }
+            let fit = self.fit_gain(from_texel, facing, tint, rough);
+            fits[at] = Some((key, fit));
+            fit
+        })
+    }
+
+    fn fit_gain(
+        &self,
+        from_texel: &DAffine2,
+        facing: DVec3,
+        tint: [f32; 3],
+        rough: f64,
+    ) -> Option<[[f32; 4]; 4]> {
+        use crate::exec::studio;
+        const NEAR: f64 = 0.002;
+        const NEAR_LIGHT: f64 = NEAR / 12.92;
+        const NODES: usize = 6;
         let to_texel = from_texel.inverse();
         let corners = self.rect.corners().map(|p| to_texel.transform_point2(p));
         let area = crate::three_d::points_bounds(&corners);
