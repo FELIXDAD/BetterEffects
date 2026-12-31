@@ -98,7 +98,7 @@ pub use vision_bake::last_failure as generation_failure;
 mod mounted;
 pub mod plugin_menus;
 pub mod presence;
-pub use mounted::{ActiveMount, Mounted};
+pub use mounted::{AgentCopies, Mounted};
 mod preview_snapshot;
 pub mod progress_metadata;
 mod project;

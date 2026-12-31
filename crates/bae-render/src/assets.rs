@@ -128,7 +128,12 @@ impl AssetFiles {
     /// Only the queued original sources. Other inputs (e.g. package
     /// entries and effects) keep the ordinary resolver.
     pub fn use_originals(&mut self, files: HashMap<PrimPath, PathBuf>) {
-        self.preview = Some(Arc::new(files));
+        self.use_shared_originals(Arc::new(files));
+    }
+
+    /// Share a completed lookup between samples of a contact sheet.
+    pub fn use_shared_originals(&mut self, files: Arc<HashMap<PrimPath, PathBuf>>) {
+        self.preview = Some(files);
         self.partial = true;
     }
 

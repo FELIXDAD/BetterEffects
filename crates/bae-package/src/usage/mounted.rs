@@ -16,9 +16,88 @@ pub struct FootagePlan {
     pub references: HashMap<PrimPath, PathBuf>,
     pub missing: HashSet<PrimPath>,
     pub peak_bytes_per_second: u64,
+    receipts: HashMap<PrimPath, (String, String)>,
+}
+
+fn receipt(item: &AssetEntry) -> Option<String> {
+    let encoded = serde_json::to_vec(&(&item.file, &item.sequence)).ok()?;
+    Some(format!("{}.ready", key(&encoded)))
+}
+
+fn member(bytes: &mut Vec<u8>, path: &Path, len: u64) {
+    bytes.extend_from_slice(path.file_name().unwrap_or_default().as_encoded_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(&len.to_le_bytes());
 }
 
 impl FootagePlan {
+    /// Record complete sets only. The local receipt contains no mount path.
+    pub fn record_copies(&self, root: &Path) -> std::io::Result<()> {
+        for (item, (id, digest)) in &self.receipts {
+            let Some(path) = self.references.get(item) else {
+                continue;
+            };
+            let dir = Self::directory(root, path);
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let data =
+                serde_json::to_vec(&(dir.file_name().unwrap().to_string_lossy(), name, digest))?;
+            use std::io::Write;
+            let file = root.join(id);
+            if file.symlink_metadata().is_ok() {
+                std::fs::remove_file(&file)?;
+            }
+            std::fs::File::create_new(file)?.write_all(&data)?;
+        }
+        Ok(())
+    }
+
+    /// Check only local files, even if the source share is offline.
+    pub fn local_copies(stage: &Stage, root: &Path) -> HashMap<PrimPath, PathBuf> {
+        stage
+            .prims_of(&PrimType::ASSET)
+            .iter()
+            .filter_map(|path| {
+                let asset = AssetEntry::from_prim(&stage.prim(path)?);
+                let data = std::fs::read(root.join(receipt(&asset)?)).ok()?;
+                let (dir, name, expected): (String, String, String) =
+                    serde_json::from_slice(&data).ok()?;
+                if dir.len() != 64
+                    || !dir.bytes().all(|b| b.is_ascii_hexdigit())
+                    || Path::new(&name).file_name()? != std::ffi::OsStr::new(&name)
+                {
+                    return None;
+                }
+                let folder = root.join(dir);
+                let files = folder.join("files");
+                let local = files.join(name);
+                if !folder.symlink_metadata().ok()?.is_dir()
+                    || !files.symlink_metadata().ok()?.is_dir()
+                    || !local.symlink_metadata().ok()?.is_file()
+                {
+                    return None;
+                }
+                let paths = match asset.sequence {
+                    Some(seq) => sequence::members_on_disk(&local, seq.pattern.as_deref()).ok()?,
+                    None => vec![local.clone()],
+                };
+                let mut bytes = Vec::new();
+                for frame in paths {
+                    let meta = frame.symlink_metadata().ok()?;
+                    if !meta.is_file() {
+                        return None;
+                    }
+                    member(&mut bytes, &frame, meta.len());
+                }
+                if key(&bytes) != expected {
+                    return None;
+                }
+                Some((path.clone(), local))
+            })
+            .collect()
+    }
+
     /// None for editing the project, a batch of intervals for rendering.
     pub fn scan(stage: &Stage, locator: &AssetLocator, batch: Option<&[RenderSpan]>) -> Self {
         let mut eval = Evaluator::new();
@@ -179,6 +258,7 @@ impl Scan<'_> {
             return 0;
         };
         let asset = AssetEntry::from_prim(&view);
+        let id = receipt(&asset);
         let Some(file) = asset.file else {
             return 0;
         };
@@ -198,6 +278,7 @@ impl Scan<'_> {
         if !frames.contains(&reference) {
             self.plan.missing.insert(path.clone());
         }
+        let mut bytes = Vec::new();
         self.plan.references.insert(path.clone(), reference);
         let mut size = 0u64;
         for frame in frames {
@@ -206,7 +287,11 @@ impl Scan<'_> {
                 continue;
             };
             size = size.saturating_add(original.bytes);
+            member(&mut bytes, &frame, original.bytes);
             self.plan.files.insert(frame, original);
+        }
+        if let Some(id) = id {
+            self.plan.receipts.insert(path.clone(), (id, key(&bytes)));
         }
         let duration = view
             .value("duration")
