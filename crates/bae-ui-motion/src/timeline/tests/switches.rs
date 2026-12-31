@@ -3,6 +3,38 @@
 use super::*;
 
 #[test]
+fn switch_titles_and_layer_cells_both_explain_the_icons_on_hover() {
+    use crate::timeline::{COLS_H, Column, SW};
+    let mut h = H::new();
+    h.painted_text = Some(Vec::new());
+    let mut tl = h.bars();
+    let (cols, origin) = tl.last_cols.clone().unwrap();
+    let row = tl.last_bars[0].1.center().y;
+    for (column, index, label) in [
+        (Column::Av, 0, "Video"),
+        (Column::Switches, 5, "Motion Blur"),
+        (Column::Switches, 7, "3D Layer"),
+    ] {
+        let x = origin.x + cols.x(column) + SW * (index as f32 + 0.5);
+        for y in [origin.y - COLS_H / 2.0, row] {
+            let at = pos2(x, y);
+            h.frame(&mut tl, vec![Event::PointerMoved(at)], Modifiers::NONE);
+            for _ in 0..60 {
+                h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+            }
+            assert!(
+                h.painted_text
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .any(|(s, _)| s.starts_with(label)),
+                "missing {label} at {at:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn f4_alternates_switches_and_modes() {
     let mut h = H::new();
     let mut tl = h.bars();
