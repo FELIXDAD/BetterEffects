@@ -2332,28 +2332,41 @@ fn finish_selectors(
                                 Some((ts::mode(a), ts::unit_values(a, place, count)?))
                             })
                             .collect();
-                        for i in 0..count {
-                            let v = above
-                                .iter()
-                                .fold(None, |v, (mode, sv)| Some(ts::combine(mode, v, sv[i])))
-                                .unwrap_or([1.0; 3]);
-                            let value = match (&c.selector_expr, cx.js) {
-                                (Some(e), Some(ctx)) => crate::expr::evaluate_selector(
-                                    ctx,
-                                    cx,
-                                    e,
-                                    i,
-                                    count,
-                                    v.map(|x| x * 100.0),
-                                ),
-                                (Some(e), None) => amount3(&e.base.sample(cx)),
-                                (None, _) => s
+                        if let (Some(e), Some(ctx)) = (&c.selector_expr, cx.js) {
+                            let inputs = (!above.is_empty()).then(|| {
+                                (0..count)
+                                    .map(|i| {
+                                        above
+                                            .iter()
+                                            .fold(None, |v, (mode, sv)| {
+                                                Some(ts::combine(mode, v, sv[i]))
+                                            })
+                                            .unwrap_or([1.0; 3])
+                                            .map(|x| x * 100.0)
+                                    })
+                                    .collect::<Vec<_>>()
+                            });
+                            crate::expr::evaluate_selector_units(
+                                ctx,
+                                cx,
+                                e,
+                                count,
+                                inputs.as_deref(),
+                                &mut values,
+                            );
+                        } else {
+                            let value = match &c.selector_expr {
+                                Some(e) => amount3(&e.base.sample(cx)),
+                                None => s
                                     .get("expression_amount")
                                     .and_then(amount3)
                                     .or_else(|| s.f64("amount").map(|a| [a; 3])),
                             }
-                            .unwrap_or([100.0; 3]);
-                            values.extend(value.map(|x| (x / 100.0).clamp(-1.0, 1.0)));
+                            .unwrap_or([100.0; 3])
+                            .map(|x| (x / 100.0).clamp(-1.0, 1.0));
+                            for _ in 0..count {
+                                values.extend_from_slice(&value);
+                            }
                         }
                         s.attrs.insert("values", Value::FloatList(values));
                     }
