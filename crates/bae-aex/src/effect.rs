@@ -1881,6 +1881,8 @@ pub struct AexEffect {
     pub(crate) def: EffectDef,
     plugin: std::sync::Arc<Plugin>,
     params: Vec<ParamDescriptor>,
+    /// Positions in the immutable descriptor list, distinct from AE parameter IDs.
+    layer_slots: Box<[usize]>,
     caps: EffectCaps,
     pub(crate) options_button: Option<String>,
     /// BAE's own of it.
@@ -2007,6 +2009,11 @@ impl AexEffect {
         AexEffect {
             def,
             plugin,
+            layer_slots: params
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, p)| matches!(p.kind, ParamKind::Layer { .. }).then_some(slot))
+                .collect(),
             params,
             caps,
             options_button: None,
@@ -2177,6 +2184,17 @@ impl AexEffect {
             comp: params.comp.map(|c| comp_info(c, params.scale)),
             masks: masks(params),
             same: Vec::new(),
+            solid_sources: self
+                .layer_inputs(params.effect)
+                .filter_map(|(p, path)| {
+                    (Self::stage_of(params, p) == LayerStage::Source
+                        && params
+                            .comp_layers
+                            .iter()
+                            .any(|l| l.solid_source && &l.path == path))
+                    .then_some(p.index)
+                })
+                .collect(),
             apart: self.own_layers(params).iter().map(|(i, _)| *i).collect(),
             kept: Self::kept(params),
             shutter: {
@@ -2454,15 +2472,17 @@ impl AexEffect {
     fn layer_inputs<'a>(
         &'a self,
         effect: &'a bae_render::RenderEffect,
-    ) -> impl Iterator<Item = (u32, &'a PrimPath)> {
-        let own = effect.path.parent().and_then(|p| p.parent());
-        self.params
+    ) -> impl Iterator<Item = (&'a ParamDescriptor, &'a PrimPath)> {
+        let own = if self.layer_slots.is_empty() {
+            None
+        } else {
+            effect.path.parent().and_then(|p| p.parent())
+        };
+        self.layer_slots
             .iter()
-            .filter(|p| matches!(p.kind, ParamKind::Layer { .. }))
+            .map(move |&slot| &self.params[slot])
             .filter_map(move |p| match effect.param(p.disk_id.0) {
-                Some(Value::PrimRef(layer)) if Some(layer) != own.as_ref() => {
-                    Some((p.index, layer))
-                }
+                Some(Value::PrimRef(layer)) if Some(layer) != own.as_ref() => Some((p, layer)),
                 _ => None,
             })
     }
@@ -2488,12 +2508,11 @@ impl AexEffect {
         crate::sound::listen(params, asks, layer_of, again)
     }
 
-    /// How much of the layer layer parameter `index` is set to the plug-in gets: what the
-    /// menu beside it says, its source at first (AE).
-    fn stage_of(&self, params: &EffectParams<'_>, index: u32) -> LayerStage {
-        let param = self.params.iter().find(|p| p.index == index);
-        let menu = param.map(|p| bae_model::effect::layer_stage_id(p.disk_id.0));
-        match menu.and_then(|id| params.popup(id)) {
+    /// The menu beside a layer parameter selects the processing stage.
+    /// AE defaults to the unprocessed source.
+    fn stage_of(params: &EffectParams<'_>, param: &ParamDescriptor) -> LayerStage {
+        let menu = bae_model::effect::layer_stage_id(param.disk_id.0);
+        match params.popup(menu) {
             Some(2) => LayerStage::Masks,
             Some(3) => LayerStage::EffectsAndMasks,
             _ => LayerStage::Source,
@@ -2502,13 +2521,13 @@ impl AexEffect {
 
     fn param_layers(&self, params: &EffectParams<'_>) -> Vec<(u32, LayerDependency)> {
         self.layer_inputs(params.effect)
-            .map(|(index, layer)| {
+            .map(|(p, layer)| {
                 (
-                    index,
+                    p.index,
                     LayerDependency {
                         layer: layer.clone(),
                         time: params.comp_time,
-                        stage: self.stage_of(params, index),
+                        stage: Self::stage_of(params, p),
                     },
                 )
             })
@@ -2518,6 +2537,9 @@ impl AexEffect {
     /// The layer parameters on the effect's own layer that get another picture than its
     /// input: the layer as the menu beside them says, never with effects (AE 26.2.1).
     fn own_layers(&self, params: &EffectParams<'_>) -> Vec<(u32, LayerDependency)> {
+        if self.layer_slots.is_empty() {
+            return Vec::new();
+        }
         let effect = params.effect;
         let Some(own) = effect.path.parent().and_then(|p| p.parent()) else {
             return Vec::new();
@@ -2535,15 +2557,20 @@ impl AexEffect {
             (ParamKind::Layer { default_self }, None) => *default_self,
             _ => false,
         };
-        let gets = self.params.iter().filter(is_own).map(|p| {
-            let stage = self.stage_of(params, p.index);
-            let dep = LayerDependency {
-                layer: own.clone(),
-                time: params.comp_time,
-                stage,
-            };
-            (p.index, dep)
-        });
+        let gets = self
+            .layer_slots
+            .iter()
+            .map(|&slot| &self.params[slot])
+            .filter(is_own)
+            .map(|p| {
+                let stage = Self::stage_of(params, p);
+                let dep = LayerDependency {
+                    layer: own.clone(),
+                    time: params.comp_time,
+                    stage,
+                };
+                (p.index, dep)
+            });
         gets.filter(|(_, d)| after_others || d.stage == LayerStage::Source)
             .collect()
     }
@@ -6297,6 +6324,72 @@ mod tests {
             values(&[(1036, true), (1048, false)]),
             [none, on(true), on(false)]
         );
+    }
+
+    #[test]
+    fn cached_layer_slots_follow_the_binding_and_keep_the_plugin_index() {
+        use bae_aex_host::params::{DiskId, ParamName};
+        let param = |index: u32, kind| ParamDescriptor {
+            index,
+            disk_id: DiskId(index + 100),
+            former_id: None,
+            name: ParamName::new(format!("p{index}")).unwrap(),
+            kind,
+            flags: Default::default(),
+            ui: Default::default(),
+            custom_ui_size: None,
+        };
+        let def = EffectDef {
+            match_name: "TEST Slots".into(),
+            name: "Slots".into(),
+            category: String::new(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: false,
+            gpu: false,
+        };
+        let descriptors = vec![
+            param(
+                1,
+                ParamKind::Checkbox {
+                    default: false,
+                    label: String::new(),
+                },
+            ),
+            param(
+                7,
+                ParamKind::Layer {
+                    default_self: false,
+                },
+            ),
+            param(9, ParamKind::Layer { default_self: true }),
+        ];
+        let fx = AexEffect::new(
+            def,
+            unstartable("Slots"),
+            descriptors,
+            EffectCaps::default(),
+        );
+        let layer = PrimPath::new("/comp/layers/other").unwrap();
+        let own = PrimPath::new("/comp/layers/solid").unwrap();
+        let mut instance = bae_render::RenderEffect {
+            path: PrimPath::new("/comp/layers/solid/effects/slots").unwrap(),
+            effect: "TEST Slots".into(),
+            enabled: true,
+            params: vec![
+                (107, Value::PrimRef(layer.clone())),
+                (109, Value::PrimRef(own)),
+            ],
+        };
+        let inputs = |instance: &bae_render::RenderEffect| {
+            fx.param_layers(&EffectParams::new(instance))
+                .into_iter()
+                .map(|(i, d)| (i, d.layer, d.stage))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(inputs(&instance), [(7, layer.clone(), LayerStage::Source)]);
+        instance.params = vec![(109, Value::PrimRef(layer.clone()))];
+        assert_eq!(inputs(&instance), [(9, layer, LayerStage::Source)]);
     }
 
     /// The comp's shutter only for a layer that is motion blurred.

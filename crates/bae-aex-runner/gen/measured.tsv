@@ -228,3 +228,4 @@ suite	PF iterate16 Suite	iterate_origin_non_clip_src	20-aex-compat: samples and 
 suite	PF iterateFloat Suite	iterate	20-aex-compat: samples and iterate origins
 suite	PF iterateFloat Suite	iterate_origin	20-aex-compat: samples and iterate origins
 suite	PF iterateFloat Suite	iterate_origin_non_clip_src	20-aex-compat: samples and iterate origins
+parameter flag	PF_ParamFlag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	aex-compat 3.16: two parameters set to the same solid

@@ -1419,6 +1419,7 @@ pub(crate) struct FrameCall {
     others: Vec<(u32, LayerTime, ae::PF_EffectWorld)>,
     /// Layer parameters set to a layer: the parameter and the layer's id.
     pub(crate) layer_ids: Vec<(usize, u32)>,
+    solid_sources: Vec<u32>,
     /// [`FrameContext::apart`], by where the parameter is among the effect's.
     apart: Vec<usize>,
     /// See [`FrameContext::all`].
@@ -3016,12 +3017,14 @@ unsafe extern "C" fn checkout_layer(
         Checkout::Nothing => [0, 0],
         _ => frame.layer_size(),
     };
-    let own = match checkout {
-        Checkout::Input | Checkout::Missing => true,
-        Checkout::Other(i) => frame.others[i].0 == 0,
+    result.solid = match checkout {
+        Checkout::Input => frame.when.layer.solid,
+        Checkout::Other(i) if frame.others[i].0 == 0 => frame.when.layer.solid,
+        Checkout::Missing if index == 0 => frame.when.layer.solid,
+        Checkout::Missing | Checkout::Other(_) => frame.solid_sources.contains(&(index as u32)),
         Checkout::Nothing => false,
-    };
-    result.solid = (own && frame.when.layer.solid).into();
+    }
+    .into();
     frame.checkouts.push((checkout_id, checkout, asked));
     ae::PF_Err_NONE as ae::PF_Err
 }
@@ -6463,6 +6466,7 @@ impl Module {
                     all
                 },
                 layer_ids,
+                solid_sources: context.solid_sources.clone(),
                 input_asked: None,
                 asks_whole: false,
                 wanted: Vec::new(),
@@ -10889,6 +10893,55 @@ pub(crate) mod tests {
                 assert_eq!(*wanted, [(0, at(-2)), (3, at(-2))]);
             },
         );
+    }
+
+    /// Two parameters read the same solid with and without the track matte
+    /// hint. Neither should inherit the input's solid flag (AE 26.2.1).
+    #[test]
+    fn a_solid_source_keeps_its_flag_on_both_layer_parameters() {
+        let mut pixels = [0; 64 * 64 * 4];
+        let mut input = World {
+            width: 64,
+            height: 64,
+            depth: Depth::Eight,
+            origin: [0, 0],
+            pixels: &mut pixels,
+        };
+        let when = still_frame();
+        let time = LayerTime {
+            time: when.at.time,
+            scale: when.at.scale,
+        };
+        Call::running_frame(when, &mut input, &mut [], &[], true, |call| {
+            let frame = call.frame.as_mut().unwrap();
+            // SAFETY: zero is a valid layer parameter, request and result.
+            unsafe {
+                frame.defs = vec![std::mem::zeroed(); 4];
+                frame.defs[2].flags = ae::PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE as _;
+                frame.when.layer.solid = false;
+                frame.layer_ids = vec![(1, 7), (2, 7), (3, 8)];
+                frame.solid_sources = vec![1, 2];
+                frame.others = (1..=3).map(|p| (p, time, frame.input)).collect();
+                let effect = (&raw mut *call).cast();
+                let mut result: ae::PF_CheckoutResult = std::mem::zeroed();
+                for (index, solid) in [(1, 1), (2, 1), (3, 0)] {
+                    let err = checkout_layer(
+                        effect,
+                        index,
+                        index,
+                        std::ptr::null(),
+                        time.time,
+                        1,
+                        time.scale,
+                        &mut result,
+                    );
+                    assert_eq!(
+                        (err, result.ref_width, result.ref_height, result.solid),
+                        (0, 64, 64, solid)
+                    );
+                }
+            }
+        });
     }
 
     /// AE 26.2.1 refuses to check out what is not a layer.
