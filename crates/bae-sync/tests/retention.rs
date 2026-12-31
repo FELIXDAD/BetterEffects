@@ -427,3 +427,66 @@ fn copies_carry_checkpoints_after_the_source_is_gone() {
         );
     }
 }
+
+#[test]
+fn interactive_save_avoids_small_cuts_and_ignores_close_throttle_on_exit() {
+    use bae_model::{Project, Value};
+    use bae_sync::history::{HUB_BASELINE, compact_file, compact_on_save};
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("Time.bae");
+    let a = AuthorId::system();
+    let mut p = Project::new();
+    let cmd = CommandRegistry::with_builtins();
+    cmd.execute(
+        &mut p.stage,
+        &a,
+        "prim.create",
+        json!({"path":"/One","prim_type":"Effect"}),
+    )
+    .unwrap();
+    let mut h = History::new();
+    h.set_retention(&a, HistoryRetention::Hour).unwrap();
+    let now = 2_000_000_000;
+    let set = |p: &mut Project, n: u8| {
+        p.stage
+            .sublayers()
+            .next()
+            .unwrap()
+            .doc()
+            .set_next_commit_timestamp(now - 7200 + i64::from(n));
+        let mut data = vec![0; 65536];
+        let mut x = u64::from(n);
+        for b in data.as_chunks_mut::<8>().0 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            b.copy_from_slice(&x.to_le_bytes());
+        }
+        cmd.execute(
+            &mut p.stage,
+            &a,
+            "attr.set",
+            json!({"path":"/One","attr":"state","value":Value::Bytes(data.into())}),
+        )
+        .unwrap();
+    };
+    set(&mut p, 1);
+    p.save_as(&file).unwrap();
+    h.save(&file).unwrap();
+    assert!(!compact_on_save(&file, now, HUB_BASELINE).unwrap().written);
+    for n in 2..12 {
+        set(&mut p, n);
+    }
+    p.save().unwrap();
+    assert!(compact_on_save(&file, now, HUB_BASELINE).unwrap().written);
+    for n in 12..20 {
+        set(&mut p, n);
+    }
+    p.save().unwrap();
+    assert!(
+        !compact_on_save(&file, now + 1799, HUB_BASELINE)
+            .unwrap()
+            .written
+    );
+    assert!(compact_file(&file, now + 1799).unwrap());
+}
