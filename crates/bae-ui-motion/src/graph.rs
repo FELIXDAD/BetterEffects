@@ -3312,11 +3312,19 @@ impl GraphEditor {
         let error = expr
             .enabled
             .then(|| {
-                crate::expr_menu::inline_error(ui, cx.resources, &path, &attr, &buf, &expr.source)
+                crate::expr_menu::inline_error(
+                    ui,
+                    cx.resources,
+                    stage,
+                    &path,
+                    &attr,
+                    &buf,
+                    &expr.source,
+                )
             })
             .flatten();
         let field = if let Some(error) = error {
-            crate::expr_menu::error_line(ui, strip, &error);
+            crate::expr_menu::error_line(ui, strip, &error.label());
             let editor = strip.translate(vec2(0.0, -strip.height()));
             ui.painter().rect_filled(editor, 0.0, color::PANEL);
             editor
@@ -3330,6 +3338,7 @@ impl GraphEditor {
             field.shrink2(vec2(4.0, 1.0)),
             field_id,
             &mut buf,
+            None,
             None,
         );
         let r = shown

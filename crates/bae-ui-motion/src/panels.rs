@@ -292,7 +292,20 @@ fn prop_row(
             common::goto(ui, left + PROP_NAME);
             // Scale's and a rectangle's or ellipse's Size's link (AE).
             let linked = query::chain_attr(stage, path, attr).is_some();
-            let name_end = if linked { PROP_LINK } else { PROP_VALUE } - 4.0;
+            let mut name_end = if linked { PROP_LINK } else { PROP_VALUE } - 4.0;
+            let error = spec
+                .expression
+                .as_ref()
+                .filter(|e| e.enabled)
+                .and_then(|_| session.lock().expression_error(stage, path, attr).cloned());
+            if let Some(error) = error {
+                name_end -= 16.0;
+                let rect = egui::Rect::from_center_size(
+                    egui::pos2(left + name_end + 8.0, ui.max_rect().center().y),
+                    vec2(14., 14.),
+                );
+                crate::viewer::errors::warning(ui, cx, session, rect, tr(label), &error);
+            }
             let (r, _) = ui.allocate_exact_size(
                 vec2((left + name_end - ui.cursor().left()).max(0.0), PROP_ROW_H),
                 Sense::hover(),

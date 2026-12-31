@@ -335,3 +335,174 @@ fn ours_are_fast_enough_to_be_drawn_whole() {
     }
     println!("in parts at 4K, with every slider at its end: {slow:?}");
 }
+
+/// The first pass needs a border. Only it exceeds the budget at the original trial
+/// time, but both passes exceed it at the current settings. Exercise Metal's draw
+/// path even on a software adapter, with a transparent last band.
+fn compare_bands(width: i32, height: i32, frames: i32) {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let (header, _) = TOML.split_once("[[effect.pass]]").unwrap();
+    let manifest = format!(
+        r#"{header}
+[effect.roi]
+extent = "input"
+read = "64"
+[[effect.texture]]
+name = "tmp"
+rect = "input"
+[[effect.pass]]
+entry = "prepare"
+reads = ["input"]
+writes = "tmp"
+[[effect.pass]]
+entry = "work"
+reads = ["tmp"]
+writes = "output"
+"#
+    );
+    let shader = r#"
+@compute @workgroup_size(8, 8)
+fn prepare(@builtin(global_invocation_id) id: vec3<u32>) {
+    let p = bae_target_pixel(id);
+    if (!bae_in_target(p)) { return; }
+    var x = u32(p.x);
+    if (p.y >= 8 && p.y < 48) {
+        for (var i = 0; i < params.n; i++) {
+            x = x * 1664525u + 1013904223u;
+        }
+    }
+    let a = select(0.0, 1.0, (p.y >= 8 && p.y < 48) || p.y == frame.layer_bounds.max.y / 2);
+    bae_store(p, vec4<f32>(f32(x & 255u) / 256.0, 0.0, 0.0, 1.0) * a);
+}
+@compute @workgroup_size(8, 8)
+fn work(@builtin(global_invocation_id) id: vec3<u32>) {
+    let p = bae_target_pixel(id);
+    if (!bae_in_target(p)) { return; }
+    bae_store(p, bae_load_tmp(p));
+}
+"#;
+    let source = MemorySource::new("bands")
+        .with_file("bae-plugin.toml", manifest)
+        .with_file("work.wgsl", shader);
+    let package = Package::load(&source).unwrap();
+    let mut new = New::nothing();
+    let pixels = f64::from(width * height);
+    new.trials.limits.part = 24.0 * pixels;
+    let trials = Arc::new(new.trials);
+    let effect = DeclarativeEffect::from_package_tried(&package, Some(&trials)).remove(0);
+    let device = gpu.device();
+    let program = GpuProgram::build(&effect.shader, "bands", device, FORMAT, true, true).unwrap();
+    program.most.set(23.0).unwrap();
+    let program = Arc::new(program);
+    let rect = IRect::new(0, 0, width, height);
+    let mut frame = FrameInfo::for_a_trial(rect);
+    let input = speckled(&gpu, FORMAT).unwrap();
+    let mut pool = bae_render::pool::TexturePool::new(256 << 20);
+    let mut bad = Vec::new();
+    let mut times = Vec::new();
+    for n in 1..=frames {
+        frame.frame_index = n - 1;
+        let mut values = effect.given(false, f64::from(width));
+        values.slots[0][0] = f64::from(n * 8);
+        // Seed the timing cache so the test does not depend on GPU load.
+        let mut hash = rustc_hash::FxHasher::default();
+        for x in values.slots.iter().flatten().chain([&values.scale]) {
+            x.to_bits().hash(&mut hash);
+        }
+        let ns = f64::from(n * 96 / frames);
+        program.times.lock().push((hash.finish(), ns));
+        let running = effect.running(&program, &values);
+        let plan = effect.plan(&values, rect);
+        let mut render = |split: bool| {
+            let mut allocate = |r, scale, format, drawn| {
+                if drawn {
+                    pool.acquire_target(device, format, r, scale)
+                } else {
+                    create_image(&gpu, r, scale, format)
+                }
+            };
+            let (out, tmp) = effect
+                .targets(&program, &running, &plan, 1.0, FORMAT, &mut allocate)
+                .unwrap();
+            let mut work = InParts {
+                gpu: &gpu,
+                encoder: device.create_command_encoder(&Default::default()),
+                parts: 0,
+            };
+            let start = std::time::Instant::now();
+            let target: &mut dyn Work = if split { &mut work } else { &mut work.encoder };
+            effect
+                .encode(
+                    &gpu, target, &program, &running, &values, &frame, &input, &out, &tmp,
+                )
+                .unwrap();
+            work.submit();
+            gpu.wait_idle().unwrap();
+            if split && work.parts == 1 && n > 1 {
+                times.push(start.elapsed());
+            }
+            if split && n == frames {
+                assert!(work.parts > 1);
+            }
+            transfer::read_texture(&gpu, &out.texture).unwrap()
+        };
+        let (actual, draws) = draws::with_draws(true, || render(true));
+        let (reference, _) = draws::with_draws(false, || render(false));
+        assert!(draws > 0);
+        assert_ne!(reference.pixel(0, 8), &[0; 8]);
+        if (0..height as u32).any(|y| actual.row(y)[..width as usize * 8] != *reference.row(y)) {
+            let blank = (0..height as u32)
+                .all(|y| actual.row(y)[..width as usize * 8].iter().all(|&b| b == 0));
+            bad.push((n - 1, blank));
+        }
+    }
+    println!("{width}x{height}, {frames} frames, unsplit {times:?}");
+    assert!(bad.is_empty(), "bands lost pixels (frame, blank): {bad:?}");
+}
+
+#[test]
+fn drawn_bands_preserve_the_layer() {
+    compare_bands(256, 128, 2);
+}
+
+#[test]
+#[ignore = "4K export comparison"]
+fn drawn_bands_4k() {
+    compare_bands(3840, 2160, 24);
+}
+
+/// A rejected command must go through the renderer's effect failure report,
+/// even if the driver returned a command buffer.
+#[test]
+fn drawn_bands_report_rejected_commands() {
+    struct Rejected(wgpu::CommandEncoder);
+    impl Work for Rejected {
+        fn encoder(&mut self) -> &mut wgpu::CommandEncoder {
+            bae_gpu::simulate_error();
+            &mut self.0
+        }
+    }
+
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let effect = effect(&shader(COUNTS), None);
+    let program = effect.program(&gpu, None, FORMAT).unwrap();
+    let input = speckled(&gpu, FORMAT).unwrap();
+    let output = create_image(&gpu, input.rect, 1.0, FORMAT).unwrap();
+    let mut work = Rejected(gpu.device().create_command_encoder(&Default::default()));
+    let result = effect.encode(
+        &gpu,
+        &mut work,
+        &program,
+        &[true],
+        &effect.given(false, 256.0),
+        &FrameInfo::for_a_trial(input.rect),
+        &input,
+        &output,
+        &[],
+    );
+    assert!(matches!(result, Err(RenderError::Other(_))));
+}

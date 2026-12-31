@@ -129,6 +129,8 @@ enum RowKind {
         attr: String,
         line: usize,
         lines: usize,
+        label: Arc<str>,
+        error: Option<Arc<crate::viewer::errors::Diagnostic>>,
     },
 }
 
@@ -832,6 +834,8 @@ impl Outline<'_> {
                 attr: attr.to_owned(),
                 line: 0,
                 lines: 1,
+                label: Arc::from(label),
+                error: None,
             };
             self.push(kind, depth + 1);
         }
@@ -1383,7 +1387,10 @@ impl TimelinePanel {
         }
         let mut out = Vec::with_capacity(rows.len());
         for row in rows.iter() {
-            let RowKind::Expression { path, attr, .. } = &row.kind else {
+            let RowKind::Expression {
+                path, attr, label, ..
+            } = &row.kind
+            else {
                 out.push(row.clone());
                 continue;
             };
@@ -1396,17 +1403,21 @@ impl TimelinePanel {
                 }
                 _ => stored.map_or("", |e| e.source.as_str()),
             };
+            let error = stored
+                .filter(|e| e.enabled)
+                .and_then(|e| {
+                    crate::expr_menu::inline_error(
+                        ui, resources, stage, path, attr, source, &e.source,
+                    )
+                })
+                .map(Arc::new);
+            let width = if error.is_some() { width - 12.0 } else { width };
             let height = crate::expr_menu::field_height(ui, resources, source, width);
             let hard_lines = source.bytes().filter(|c| *c == b'\n').count() + 1;
             let lines = ((height / ROW_H).ceil() as usize)
                 .max(hard_lines)
                 .min(MAX_EXPR_LINES);
-            let error_line = stored.is_some_and(|e| {
-                e.enabled
-                    && crate::expr_menu::inline_error(ui, resources, path, attr, source, &e.source)
-                        .is_some()
-            });
-            let lines = lines + usize::from(error_line);
+            let lines = lines + usize::from(error.is_some());
             for line in 0..lines {
                 out.push(Row {
                     kind: RowKind::Expression {
@@ -1414,6 +1425,8 @@ impl TimelinePanel {
                         attr: attr.clone(),
                         line,
                         lines,
+                        label: label.clone(),
+                        error: error.clone(),
                     },
                     layer_index: row.layer_index,
                     depth: row.depth,
@@ -1886,6 +1899,7 @@ impl TimelinePanel {
         self.expanded.extend(session.lock().open_groups.drain(..));
         self.unfold_error(cx.stage, &session.lock());
         common::sync_session(cx, &session);
+        crate::expr_menu::check_committed(ui.ctx(), cx.stage, &session);
         let moves = session.lock().items_moved(&mut self.moves_seen).to_vec();
         if !moves.is_empty() {
             let rows = std::mem::take(&mut self.expanded).into_iter();
