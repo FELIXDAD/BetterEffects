@@ -29,6 +29,17 @@ jobs:
             cargo metadata --format-version 1 --no-deps --locked > /dev/null
           done
           cargo --config "$RUNNER_TEMP/fast.toml" run --locked -p bae-host --features bae-gpu/vulkan --example profile_probe -- smoke
+      - name: Compare 20 commands with serde including errors and defaults
+        id: params
+        continue-on-error: true
+        run: |
+          python3 parameter_prepare.py check
+          cargo --config "$RUNNER_TEMP/fast.toml" run --locked -p bae-motion --example parameter_compare 2>&1 | tee "$RUNNER_TEMP/command-comparison.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: parameter-comparison, path: '${{ runner.temp }}/command-comparison.log', retention-days: 7 }
+    outputs:
+      params: ${{ steps.params.outcome }}
   windows:
     needs: smoke
     runs-on: windows-latest
@@ -70,6 +81,24 @@ jobs:
             echo "$variant"
             "./probe-$variant.exe"
           done 2>&1 | tee profiles/times.log
+      - name: Compare 20 commands alone against the same baseline
+        if: needs.smoke.outputs.params == 'success'
+        run: |
+          out="$(cygpath -m "$RUNNER_TEMP")/profiles"
+          git diff --exit-code -- Cargo.toml
+          python parameter_prepare.py release
+          rm -f target/release/bae.exe target/release/examples/profile_probe.exe
+          cargo xtask size --no-breakdown --json "$out/params.json" 2>&1 | tee "$out/params.log" || test -s "$out/params.json"
+          cat "$out/params.json"
+          python -c 'from pathlib import Path; import json,os,sys; r=json.loads(Path(sys.argv[1]).read_text()); b=Path(r["binary"]).read_bytes(); assert len(b)==r["bytes"] and os.environ["BAE_BUILD_SHA"].encode() in b' "$out/params.json"
+          cargo build --locked --release -p bae-host --features bae-sync/hub --example profile_probe
+          cp target/release/examples/profile_probe.exe "$RUNNER_TEMP/probe-params.exe"
+          cd "$RUNNER_TEMP"
+          export HOME="$BAE_HOME"
+          for variant in base params params base base params; do
+            echo "$variant"
+            "./probe-$variant.exe" commands
+          done 2>&1 | tee profiles/commands.log
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: release-profiles, path: '${{ runner.temp }}/profiles', retention-days: 7 }
