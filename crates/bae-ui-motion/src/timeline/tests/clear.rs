@@ -731,3 +731,94 @@ fn copying_a_style_row_replaces_a_previous_layer_copy_without_adding_a_layer() {
         assert!(layer_styles::effective_styles(&h.stage, &target).is_none());
     }
 }
+
+#[test]
+fn tracker_panel_tracks_the_selection_without_following_it() {
+    let mut h = H::new();
+    let source = path(
+        &h.run(
+            "layer.create",
+            json!({"comp":h.comp, "kind":"solid","name":"Source B"}),
+        )["path"],
+    );
+    let selected = h.layer.clone();
+    let session = h.session();
+    session.lock().selected_layers = vec![selected.clone()];
+    let mut panel = crate::tracker::panel_for_test(&mut h.resources);
+    h.painted_text = Some(Vec::new());
+    let mut pick = |h: &mut H, title: &str, dx: f32| {
+        for _ in 0..3 {
+            h.frame(&mut panel, vec![], Modifiers::NONE);
+        }
+        let text = h.painted_text.as_ref().unwrap();
+        let rect = text
+            .iter()
+            .rev()
+            .find(|(t, _)| t == title)
+            .unwrap_or_else(|| panic!("{title}: {text:?}"))
+            .1;
+        let p = if dx == 0. {
+            rect.center()
+        } else {
+            rect.right_center() + vec2(dx, 0.)
+        };
+        let r = h.click(&mut panel, p, Modifiers::NONE);
+        h.apply(&r);
+    };
+    pick(&mut h, bae_ui::tr("Motion Source:"), 40.);
+    let name = query::display_name_of(&h.stage, &source);
+    pick(&mut h, &name, 0.);
+    assert_eq!(session.lock().layer_panel.as_ref(), Some(&source));
+    assert!(session.lock().selected_layers.is_empty());
+    session.lock().selected_layers = vec![selected.clone()];
+    for _ in 0..2 {
+        pick(&mut h, bae_ui::tr("Track Motion"), 0.);
+    }
+    assert!(bae_motion::tracker::trackers(&h.stage, &source).is_empty());
+    assert_eq!(bae_motion::tracker::trackers(&h.stage, &selected).len(), 2);
+    session.lock().selected_layers = vec![source.clone()];
+    h.frame(&mut panel, vec![], Modifiers::NONE);
+    assert_eq!(session.lock().layer_panel.as_ref(), Some(&selected));
+}
+
+#[test]
+fn tracker_panel_clear_only_the_chosen_tracker_and_undo() {
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    let [first, second] = [1, 2].map(|_| {
+        path(&h.run(
+            "tracker.create",
+            json!({"layer":layer, "center":[110.,90.]}),
+        ))
+    });
+    let mut panel = crate::tracker::panel_for_test(&mut h.resources);
+    crate::tracker::show_for_test(&mut h.resources, second.clone());
+    let source = query::display_name_of(&h.stage, &layer);
+    let name = query::display_name_of(&h.stage, &second);
+    let mut check_panel = |h: &mut H, current: &str| {
+        h.painted_text = Some(Vec::new());
+        h.frame(&mut panel, vec![], Modifiers::NONE);
+        let text = h.painted_text.as_ref().unwrap();
+        assert!(text.iter().any(|(t, _)| t == &source), "{text:?}");
+        assert!(text.iter().any(|(t, _)| t == current), "{text:?}");
+    };
+    check_panel(&mut h, &name);
+    let points = bae_motion::tracker::points(&h.stage, &second);
+    assert!(!points.is_empty());
+    assert!(group(&mut h, &layer, &["trackers"], second.as_str()));
+    assert_eq!(
+        bae_motion::tracker::trackers(&h.stage, &layer),
+        [first.clone()]
+    );
+    assert!(!h.stage.has_prim(&points[0]));
+    check_panel(&mut h, bae_ui::tr("None"));
+    assert!(!clear(&mut h, &mut TimelinePanel::default(), &layer));
+    h.undo();
+    check_panel(&mut h, &name);
+    assert_eq!(h.session().lock().selected_groups, [second.to_string()]);
+    assert_eq!(
+        bae_motion::tracker::trackers(&h.stage, &layer),
+        [first, second.clone()]
+    );
+    assert_eq!(bae_motion::tracker::points(&h.stage, &second), points);
+}

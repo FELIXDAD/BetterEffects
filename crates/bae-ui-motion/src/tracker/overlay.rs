@@ -174,7 +174,7 @@ impl Overlay {
         let shared = cx.resources.get::<Shared>();
         shared.is_some_and(|sh| {
             let s = sh.lock().unwrap();
-            let track = s.current.as_ref();
+            let track = s.active_track(cx.stage);
             track.is_some_and(|t| query::owning_layer(cx.stage, t).as_ref() == Some(layer))
         })
     }
@@ -200,8 +200,7 @@ impl Overlay {
         };
         let s = sh.lock().unwrap();
         let Some(track) = s
-            .current
-            .as_ref()
+            .active_track(cx.stage)
             .filter(|p| query::owning_layer(cx.stage, p).as_ref() == Some(layer))
         else {
             self.drag = None;
