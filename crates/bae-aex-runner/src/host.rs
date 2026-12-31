@@ -1750,7 +1750,7 @@ impl FrameCall {
     pub(crate) fn take_back(&self, index: usize, handle: ae::PF_ArbitraryH) {
         // SAFETY: null, or the module that made this and outlives it.
         if let Some(module) = unsafe { self.module.as_ref() } {
-            module.dispose_arbitrary(vec![(index, handle)]);
+            module.dispose_arbitrary([(index, handle)]);
         }
     }
 
@@ -5883,7 +5883,7 @@ impl Module {
                 let mut d = descriptor(i as u32, p);
                 if let ParamKind::ArbitraryData { default_flat, .. } = &mut d.kind {
                     // SAFETY: the definition is arbitrary data.
-                    match self.flatten(i, unsafe { p.u.arb_d.dephault }) {
+                    match self.flat_default(i, unsafe { p.u.arb_d.dephault }) {
                         Ok(flat) => *default_flat = flat,
                         Err(e) => eprintln!(
                             "bae-aex-runner: {}: default not flattened: {e}",
@@ -5973,11 +5973,11 @@ impl Module {
             e.u.copy_func_params.src_arbH = handle;
             e.u.copy_func_params.dst_arbPH = &mut copy;
         });
-        if done.is_err() || copy.is_null() {
+        if done.is_err() || copy.is_null() || copy == handle {
             let flat = self.flatten(index, handle).ok()?;
             copy = self.unflatten(index, &flat).ok()?;
         }
-        (!copy.is_null()).then_some(copy)
+        (!copy.is_null() && copy != handle).then_some(copy)
     }
 
     /// Parameter `index`'s data at layer seconds `t`, in a new handle: between
@@ -6008,7 +6008,7 @@ impl Module {
         let right = match self.unflatten(index, after) {
             Ok(right) => right,
             Err(e) => {
-                self.dispose_arbitrary(vec![(index, left)]);
+                self.dispose_arbitrary([(index, left)]);
                 return Err(e);
             }
         };
@@ -6021,11 +6021,17 @@ impl Module {
             e.u.interp_func_params.interpPH = &mut made;
         });
         // One that cannot has the first until the second.
-        let (kept, over) = match done.is_ok() && !made.is_null() {
-            true => (made, vec![(index, left), (index, right)]),
-            false => (left, vec![(index, right)]),
+        let kept = if done.is_ok() && !made.is_null() {
+            made
+        } else {
+            left
         };
-        self.dispose_arbitrary(over);
+        if !left.is_null() && left != kept {
+            self.dispose_arbitrary([(index, left)]);
+        }
+        if !right.is_null() && right != left && right != kept {
+            self.dispose_arbitrary([(index, right)]);
+        }
         Ok(kept)
     }
 
@@ -6034,12 +6040,12 @@ impl Module {
     pub(crate) fn packed_again(&self, index: usize, flat: &[u8]) -> Result<Vec<u8>, Error> {
         let handle = self.unflatten(index, flat)?;
         let again = self.flatten(index, handle);
-        self.dispose_arbitrary(vec![(index, handle)]);
+        self.dispose_arbitrary([(index, handle)]);
         again
     }
 
     /// Lets the plug-in dispose the data the frame made.
-    fn dispose_arbitrary(&self, made: Vec<(usize, ae::PF_ArbitraryH)>) {
+    fn dispose_arbitrary(&self, made: impl IntoIterator<Item = (usize, ae::PF_ArbitraryH)>) {
         for (index, handle) in made {
             let disposed =
                 self.arbitrary(index, ae::PF_Arbitrary_DISPOSE_FUNC as u32, |e, refcon| {
@@ -6372,7 +6378,10 @@ impl Module {
                     match self.data_at(i, keys, t, flat) {
                         Ok(handle) => {
                             def.u.arb_d.value = handle;
-                            arbitrary.push((i, handle));
+                            // SAFETY: this is the arbitrary parameter selected above.
+                            if !handle.is_null() && handle != unsafe { def.u.arb_d.dephault } {
+                                arbitrary.push((i, handle));
+                            }
                         }
                         Err(e) => {
                             self.dispose_arbitrary(arbitrary);
@@ -8316,6 +8325,8 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
             .then_some((def.ui_width as u16, def.ui_height as u16)),
     }
 }
+
+mod arbitrary;
 
 #[cfg(test)]
 pub(crate) mod tests {

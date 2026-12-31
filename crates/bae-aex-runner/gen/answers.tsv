@@ -56,7 +56,7 @@ PF GPU Device Suite	ReleaseExclusiveDeviceAccess	nothing	没有要清、要锁�
 AEGP Layer Suite	AEGP_SetLayerFlag	part	22 个开关里能改 20 个；不能把图层变成空对象，“每个子图层分开渲染”BAE 没有
 PF Color Settings Suite	AEGP_GetNewWorkingSpaceColorProfile	part	OCIO 的工程一律答 Rec. 709（AE 也这样）
 command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	nothing	手册写明停用
-command	PF_Cmd_ARBITRARY_CALLBACK	part	六样里会问：释放、压平、还原、插值；不问：新建、复制、比较、转文字、读文字（BAE 直接复制字节）
+command	PF_Cmd_ARBITRARY_CALLBACK	part	新建、复制、释放、压平、还原、插值和比较。没有转文字、读文字
 command	PF_Cmd_COMPLETELY_GENERAL	part	同一个图层上的 AE 插件之间能互相叫；别的图层、常驻插件不行
 command	PF_Cmd_SMART_RENDER_GPU	part	Metal、CUDA 有；DirectX 12、OpenCL 没有，那样的插件走处理器
 event	PF_Event_KEYDOWN_OBSOLETE	nothing	手册写明停用
@@ -71,9 +71,9 @@ out_flags2	PF_OutFlag2_AE13_5_THREADSAFE	nothing	停用的，或者只给 Premie
 out_flags2	PF_OutFlag2_CAN_COMBINE_WITH_DESTINATION	nothing	停用的，或者只给 Premiere
 out_flags2	PF_OutFlag2_I_USE_COLORSPACE_ENUMERATION	nothing	停用的，或者只给 Premiere
 out_flags2	PF_OutFlag2_PPRO_DO_NOT_CLONE_SEQUENCE_DATA_FOR_RENDER	nothing	停用的，或者只给 Premiere
-arbitrary data function	PF_Arbitrary_COMPARE_FUNC	part	不问，按字节比
-arbitrary data function	PF_Arbitrary_COPY_FUNC	part	不问，按压平的字节复制
-arbitrary data function	PF_Arbitrary_NEW_FUNC	part	不问，按压平的字节复制
+arbitrary data function	PF_Arbitrary_COMPARE_FUNC	part	编辑无动画的值时调用。插件说相同且保存字节也相同才略过，不能比较仍保留编辑
+arbitrary data function	PF_Arbitrary_COPY_FUNC	part	取流值和编辑默认值时让插件复制，不支持时压平再还原。工程内复制保留原始字节
+arbitrary data function	PF_Arbitrary_NEW_FUNC	part	缺少默认句柄时询问插件新建，已有非空数据沿用原来的还原路径
 arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC	none	不问：复制成文字时没有这个参数
 arbitrary data function	PF_Arbitrary_PRINT_FUNC	none	不问：复制成文字时没有这个参数
 arbitrary data function	PF_Arbitrary_SCAN_FUNC	none	不问：复制成文字时没有这个参数
