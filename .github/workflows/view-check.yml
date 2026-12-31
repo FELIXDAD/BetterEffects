@@ -1,0 +1,69 @@
+name: Check checkpoint mirror independence and on-demand history
+on:
+  push:
+    branches: ['tmp/gaps-view-check-*']
+permissions: { contents: read, actions: read }
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  view:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install || rustup show
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          echo "BAE_HOME=$RUNNER_TEMP/portable" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-history
+          cache-on-failure: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: remote-seeds
+          path: seeds
+          run-id: 53020164490
+          github-token: ${{ github.token }}
+      - name: Current and past checkpoints, edits after opening
+        run: |
+          set -eo pipefail
+          cargo test --locked -p bae-sync --test history -- current_checkpoint_shares_only_the_committed_nodes a_checkpoint_view_shows_the_project_as_it_was 2>&1 |tee mirror.log
+          cargo test --locked -p bae-sync --lib -- restoring_a_layer_to_a_version_made_ahead_replays_nothing a_prepared_revert_replays_nothing_and_keeps_later_edits 2>&1 |tee prepared.log
+      - name: Real large document estimate and cache
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          export SEED="$PWD/seeds/seed-335.bae"
+          echo "$(jq -r .sha256 "$SEED.json")  $SEED" |sha256sum -c -
+          cp tools/collab_long/check-view.rs crates/bae-sync/tests/large_view.rs
+          echo 'pub fn prepared_count() -> usize { prepared_list().len() }' >> crates/bae-sync/src/history.rs
+          trap 'git restore crates/bae-sync/src/history.rs; rm crates/bae-sync/tests/large_view.rs' EXIT
+          cargo test --locked -p bae-sync --test large_view -- --nocapture 2>&1 |tee large.log
+      - name: Memory warning
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          cargo test --locked -p bae-ui-collab --lib old_view_memory_budget_accounts_only_for_replayed_layers 2>&1 |tee warning.log
+      - name: Clippy
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          cargo clippy --locked -p bae-sync -p bae-model -p bae-ui-collab --all-targets -- -D warnings 2>&1 |tee lint.log
+      - name: History panel closure and small project
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          python3 tools/collab_long/linux.py
+          cargo test --locked -p bae-shell --lib -- closing_history_releases_only_a_large_version shared_versions_reach_everyone_and_restore_in_one_step 2>&1 |tee document.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: view-tests
+          path: '*.log'
