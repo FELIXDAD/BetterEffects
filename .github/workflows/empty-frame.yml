@@ -1,0 +1,54 @@
+name: Count empty 4K frame submissions
+on: { push: { branches: ['tmp/effects-warp392-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  BAE_GPU_BACKEND: vulkan
+  BAE_GPU_VALIDATION: '0'
+  BAE_SMOKE_SIZE: 3840x2160
+  BAE_SMOKE_SCALE: '1'
+  BAE_AEX_RUNNERS: '1'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 4, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libvulkan1 fonts-noto-cjk
+      - name: Build both versions with identical probes
+        run: |
+          set -eo pipefail
+          mkdir output
+          git log --oneline -3 > output/versions.txt
+          files="crates/bae-gpu/src/draws.rs crates/bae-plugin/src/declarative.rs"
+          git diff --stat HEAD~2 HEAD~1 | tee -a output/versions.txt
+          for version in before after; do
+            ref=HEAD~2
+            if [[ "$version" = after ]]; then ref=HEAD~1; fi
+            git restore --source "$ref" --worktree -- $files
+            python3 .github/probe.py "$version"
+            cargo build --locked -p bae --bin bae 2>&1 | tee "output/build-$version.log"
+            cp target/debug/bae "$RUNNER_TEMP/$version"
+          done
+      - name: Three pairs, same adapter
+        run: |
+          set -eo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          i=0
+          for version in before after after before before after; do
+            i=$((i+1))
+            export BAE_HOME="$RUNNER_TEMP/home-$i"
+            mkdir "$BAE_HOME"
+            timeout 200 "$RUNNER_TEMP/$version" --headless --smoke-test 30 2>&1 | tee "output/$i-$version.log"
+          done
+          python3 .github/check.py | tee output/summary.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frame-counts
+          path: output/
+          retention-days: 3
