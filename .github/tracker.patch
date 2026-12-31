@@ -1,0 +1,15 @@
+diff --git a/crates/bae-aex-runner/src/aegp/register.rs b/crates/bae-aex-runner/src/aegp/register.rs
+index b88faa6c612..f089d06e019 100644
+--- a/crates/bae-aex-runner/src/aegp/register.rs
++++ b/crates/bae-aex-runner/src/aegp/register.rs
+@@ -104,8 +104,8 @@ unsafe extern "C" fn tracker(
+     if entries.is_null() {
+         return bad();
+     }
+-    not_yet("trackers");
+-    ok()
++    let code = ae::PF_Err_INVALID_CALLBACK as ae::A_Err;
++    crate::gaps::refused_for(code, "AEGP_RegisterTracker: unsupported tracker")
+ }
+ 
+ unsafe extern "C" fn preset_text(english: *const c_char, own: *const c_char) -> ae::A_Err {
