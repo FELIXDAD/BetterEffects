@@ -1511,6 +1511,9 @@ impl DialogAction {
 /// Per-instance controls. Strings belong to BAE after the callback returns.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ParamUi {
+    /// Dimensions explicitly requested for a custom topic or control.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[i16; 2]>,
     /// Row label.
     pub name: String,
     /// PF_PUI_DISABLED.

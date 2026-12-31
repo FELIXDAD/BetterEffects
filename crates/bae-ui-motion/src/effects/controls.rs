@@ -1203,6 +1203,8 @@ fn params(
                 }
                 if hidden_from.is_none() {
                     let mut open = state.group_open(effect, param);
+                    let mut disabled = param.flags.disabled;
+                    let name = super::param_label(&def.match_name, param);
                     ae_row(ui, |ui, left| {
                         goto(ui, left + 18.0 + STEP * depth.saturating_sub(1) as f32);
                         if widgets::disclosure(ui, &mut open).clicked() {
@@ -1218,15 +1220,26 @@ fn params(
                         let greyed = greyed_by(def, param, &mut |id| {
                             shown_value(session, eval, cx.stage, effect, def, id, now)
                         });
-                        let name = super::param_label(&def.match_name, param);
-                        if greyed || param.flags.disabled {
-                            ui.colored_label(GREYED_TEXT, name);
+                        disabled |= greyed;
+                        if disabled {
+                            ui.colored_label(GREYED_TEXT, name.as_str());
                         } else {
-                            ui.label(name);
+                            ui.label(name.as_str());
                         }
                     });
                     if !open {
                         hidden_from = Some(depth + 1);
+                    } else if param.flags.custom_ui
+                        && let Some(fx) = plugin.as_deref()
+                        && let Some([_, height]) =
+                            fx.control_size(param.id, control.and_then(|u| u.size))
+                    {
+                        // A group can draw its entire contents itself, even
+                        // when its next parameter is already the group end.
+                        own_control(
+                            ui, cx, session, eval, state, effect, def, param, &name, height,
+                            disabled, now,
+                        );
                     }
                 }
                 depth += 1;
@@ -1305,7 +1318,7 @@ fn params(
             continue;
         }
         let fx = plugin.as_deref();
-        let own = fx.and_then(|fx| fx.own_control(param.id));
+        let own = fx.and_then(|fx| fx.control_size(param.id, control.and_then(|u| u.size)));
         let button = if matches!(param.kind, ParamKind::Button) {
             plugin
                 .as_ref()

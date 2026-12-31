@@ -170,6 +170,8 @@ pub(super) fn ui(def: &ae::PF_ParamDef) -> ParamUi {
         }
     };
     ParamUi {
+        size: (def.ui_flags & (ae::PF_PUI_TOPIC | ae::PF_PUI_CONTROL) as i32 != 0)
+            .then_some([def.ui_width, def.ui_height]),
         name: c_text(&def.name_do_not_use_directly),
         disabled: def.ui_flags & ae::PF_PUI_DISABLED as i32 != 0,
         hidden: def.ui_flags & ae::PF_PUI_INVISIBLE as i32 != 0,
@@ -247,6 +249,11 @@ pub(crate) fn set_stream(call: &mut Call, i: usize, v: &ae::AEGP_StreamVal2) -> 
 }
 
 fn restore(def: &mut ae::PF_ParamDef, u: &ParamUi, strings: &mut Vec<CString>) {
+    if let Some(size) = u.size
+        && def.ui_flags & (ae::PF_PUI_TOPIC | ae::PF_PUI_CONTROL) as i32 != 0
+    {
+        [def.ui_width, def.ui_height] = size;
+    }
     for (flag, set) in [
         (ae::PF_PUI_DISABLED, u.disabled),
         (ae::PF_PUI_INVISIBLE, u.hidden),
@@ -942,11 +949,77 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_group_can_request_its_drawing_area_during_the_first_update() {
+        unsafe extern "C" fn entry(
+            cmd: ae::PF_Cmd,
+            input: *mut ae::PF_InData,
+            output: *mut ae::PF_OutData,
+            params: ae::PF_ParamList,
+            _: *mut ae::PF_LayerDef,
+            _: *mut c_void,
+        ) -> ae::PF_Err {
+            // SAFETY: the test host supplies a definition for each command.
+            unsafe {
+                let (i, o) = (&*input, &mut *output);
+                match cmd as u32 {
+                    c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
+                        o.out_flags =
+                            (ae::PF_OutFlag_CUSTOM_UI | ae::PF_OutFlag_SEND_UPDATE_PARAMS_UI) as _;
+                    }
+                    c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
+                        let add = i.inter.add_param.unwrap();
+                        let mut group: ae::PF_ParamDef = std::mem::zeroed();
+                        group.param_type = ae::PF_Param_GROUP_START;
+                        group.ui_flags = ae::PF_PUI_TOPIC as _;
+                        add(i.effect_ref, -1, &mut group);
+                        let mut end: ae::PF_ParamDef = std::mem::zeroed();
+                        end.param_type = ae::PF_Param_GROUP_END;
+                        add(i.effect_ref, -1, &mut end);
+                        o.num_params = 3;
+                    }
+                    c if c == ae::PF_Cmd_UPDATE_PARAMS_UI as u32 => {
+                        let suite: &ae::PF_ParamUtilsSuite3 = events::tests::suite(
+                            i,
+                            ae::kPFParamUtilsSuite,
+                            ae::kPFParamUtilsSuiteVersion3 as _,
+                        );
+                        let mut group = **params.add(1);
+                        if group.ui_height == 0 {
+                            (group.ui_width, group.ui_height) = (160, 40);
+                            return suite.PF_UpdateParamUI.unwrap()(i.effect_ref, 1, &group);
+                        }
+                        assert_eq!((group.ui_width, group.ui_height), (160, 40));
+                    }
+                    _ => {}
+                }
+            }
+            0
+        }
+        let module = set_up("PresetGroup", entry);
+        let mut ask = dialog(
+            DialogAction::Update,
+            vec![ParamValue::None, ParamValue::None],
+        );
+        let first = module.answer(ask.clone(), Asks::none()).unwrap();
+        assert_eq!(first.controls.len(), 1);
+        let bytes = serde_json::to_vec(&first.controls).unwrap();
+        ask.controls = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            module
+                .answer(ask, Asks::none())
+                .unwrap()
+                .controls
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn dialog_owns_menu_text_and_restores_ui_flags() {
         // SAFETY: zeroed definition, initialized as a popup below.
         let mut param: ae::PF_ParamDef = unsafe { std::mem::zeroed() };
         param.param_type = ae::PF_Param_POPUP;
         let original = ParamUi {
+            size: None,
             name: "Style".into(),
             disabled: true,
             hidden: false,
