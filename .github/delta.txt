@@ -1,0 +1,144 @@
++++ b/crates/bae-aex-host/src/binary.rs
+@@ -171 +171,2 @@
+@@ -173 +174 @@
+@@ -889,0 +891,11 @@
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1176,0 +1177,3 @@
+@@ -1410,0 +1414,3 @@
+@@ -1721 +1727 @@
+@@ -1745,0 +1752,2 @@
+@@ -2478,0 +2487,15 @@
+@@ -2481 +2504 @@
+@@ -2496 +2519,10 @@
+@@ -2511,0 +2544 @@
+@@ -2565,0 +2599,4 @@
+@@ -3616,0 +3654 @@
++++ b/crates/bae-aex-host/src/pipl.rs
+@@ -67 +67,3 @@
+@@ -83 +85,3 @@
++++ b/crates/bae-aex-host/src/ui.rs
+@@ -33,0 +34,3 @@
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -3661,0 +3662,27 @@
+@@ -3670 +3697 @@
+@@ -3696,0 +3724,6 @@
+@@ -3726,0 +3760 @@
+@@ -3774,0 +3809,27 @@
++++ b/crates/bae-aex-runner/src/aegp/footage.rs
+@@ -99,0 +100 @@
+@@ -102 +103 @@
+@@ -139,0 +141,5 @@
+@@ -366,0 +373,11 @@
+@@ -833,0 +851,41 @@
++++ b/crates/bae-aex-runner/src/aegp/later.rs
+@@ -4 +4 @@
+@@ -8,0 +9,2 @@
+@@ -116 +118 @@
+@@ -122,0 +125,12 @@
+@@ -129 +143 @@
+@@ -135,0 +150,12 @@
++++ b/crates/bae-aex-runner/src/aegp/later/draw.rs
+@@ -0,0 +1,138 @@
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -25 +25 @@
+@@ -39,0 +40,21 @@
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -21 +21 @@
+@@ -34,0 +35,16 @@
+@@ -505 +521 @@
+@@ -1243,0 +1260,65 @@
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -71 +71 @@
+@@ -5829,0 +5830,3 @@
+@@ -6214,0 +6218,11 @@
+@@ -11571,0 +11586,17 @@
++++ b/crates/bae-aex-runner/src/host/dialog.rs
+@@ -12,0 +13,3 @@
+@@ -18,0 +22,2 @@
+@@ -26,0 +32 @@
+@@ -40,0 +47,2 @@
+@@ -53,0 +62,2 @@
+@@ -106,0 +117,20 @@
+@@ -447,0 +478 @@
+@@ -759,0 +791,23 @@
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -359,2 +359,4 @@
+@@ -465,5 +467,13 @@
+@@ -471,3 +481,5 @@
+@@ -841,0 +854,9 @@
+@@ -880,0 +902,6 @@
+@@ -890,0 +918,14 @@
+@@ -927,0 +969,104 @@
+@@ -1033,0 +1179,2 @@
+@@ -1039,0 +1187,4 @@
+@@ -1133,0 +1285 @@
+@@ -1134,0 +1287 @@
+@@ -1154,0 +1308 @@
+@@ -1362,0 +1517 @@
+@@ -1363,0 +1519 @@
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -24,2 +24,2 @@
+@@ -209,0 +210 @@
+@@ -1214 +1215,5 @@
+@@ -1266 +1271,5 @@
+@@ -1427,0 +1437,20 @@
++++ b/crates/bae-aex-runner/src/using.rs
+@@ -1212,0 +1213 @@
++++ b/crates/bae-aex-runner/tests/sees_layer.rs
+@@ -96,0 +97 @@
++++ b/crates/bae-aex/src/catalog.rs
+@@ -695 +695 @@
+@@ -775 +775,5 @@
+@@ -962,0 +967,6 @@
+@@ -966,5 +976 @@
+@@ -976,0 +983,24 @@
+@@ -1457,0 +1488 @@
+@@ -1534,0 +1566 @@
+@@ -1628,0 +1661 @@
+@@ -1702,0 +1736 @@
+@@ -2015,0 +2050,34 @@
+@@ -2017,0 +2086 @@
+@@ -2120,0 +2190 @@
+@@ -2239,0 +2310 @@
++++ b/crates/bae-aex/src/catalog/dialog_test.rs
+@@ -142,0 +143 @@
+@@ -353,0 +355 @@
+@@ -582,0 +585 @@
+@@ -706,0 +710 @@
++++ b/crates/bae-aex/src/effect.rs
+@@ -4462,0 +4463 @@
++++ b/crates/bae-aex/src/effect/dialog.rs
+@@ -498 +498,13 @@
++++ b/crates/bae-aex/src/effect/drawn.rs
+@@ -104,0 +105,56 @@
+@@ -166,0 +223,20 @@
++++ b/crates/bae-interop-ae/src/aep/settings.rs
+@@ -224,0 +225,8 @@
+@@ -273,0 +282,6 @@
++++ b/crates/bae-interop-ae/src/export.rs
+@@ -465,0 +466 @@
++++ b/crates/bae-interop-ae/tests/import.rs
+@@ -9240,0 +9241,35 @@
++++ b/crates/bae-model/src/asset.rs
+@@ -42,0 +43,46 @@
++++ b/crates/bae-model/src/schema.rs
+@@ -1309,0 +1310 @@
++++ b/crates/bae-motion/src/import.rs
+@@ -125,0 +126 @@
++++ b/crates/bae-render/src/effect.rs
+@@ -306,0 +307 @@
++++ b/crates/bae-render/src/eval.rs
+@@ -1296,0 +1297 @@
++++ b/crates/bae-script/src/host.rs
+@@ -442,0 +443 @@
+@@ -473,0 +475 @@
++++ b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+@@ -364,0 +365,3 @@
+@@ -400,0 +404,7 @@
+@@ -855,0 +866,70 @@
+@@ -1147,0 +1228,14 @@
+@@ -1364,0 +1459 @@
+@@ -1398,0 +1494 @@
+@@ -1470,0 +1567 @@
++++ b/crates/bae-ui/src/color_picker.rs
+@@ -1015 +1015 @@

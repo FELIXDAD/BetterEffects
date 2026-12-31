@@ -1,0 +1,762 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index ecf33106c28..c125b69d4af 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1724,7 +1724,7 @@ pub enum Request {
+         /// changed the project).
+         stamp: u64,
+     },
+-    /// The answer to [`Reply::PickColor`].
++    /// The answer to [`Reply::PickColor`] or [`Reply::ScreenColor`].
+     Picked(Option<Rgba>),
+     /// The answer to [`Reply::SoundBefore`].
+     SoundIs(Pcm),
+@@ -1749,6 +1749,8 @@ pub enum Reply {
+     Loaded(EffectInfo),
+     /// The editor wants its input at this comp time and downsample factor.
+     DialogFrame(LayerTime, u32),
++    /// A single pixel in the originating BAE viewport, in global points.
++    ScreenColor([i32; 2]),
+     /// The plug-in wants the user to pick a colour ([`PickColor`]).
+     PickColor {
+         /// What the picker says it is for.
+@@ -2482,9 +2484,24 @@ impl Runner {
+         input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
+         pick: PickColor<'_>,
+         script: RunScript<'_>,
++    ) -> Result<DialogResult, RunnerError> {
++        self.dialog_with_sample(plugin, effect, dialog, input, pick, script, &mut |_| None)
++    }
++
++    /// As [`Self::dialog`], with a sampler for a control's own window.
++    #[allow(clippy::too_many_arguments)]
++    pub fn dialog_with_sample(
++        &mut self,
++        plugin: PathBuf,
++        effect: u32,
++        dialog: Dialog,
++        input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
++        pick: PickColor<'_>,
++        script: RunScript<'_>,
++        sample: &mut dyn FnMut([i32; 2]) -> Option<Rgba>,
+     ) -> Result<DialogResult, RunnerError> {
+         let silence = &mut |_, count: i64| vec![0.0; count.max(0) as usize * 2];
+-        self.dialog_with_sound(plugin, effect, dialog, input, pick, script, silence)
++        self.dialog_with_sound(plugin, effect, dialog, input, pick, script, silence, sample)
+     }
+ 
+     /// Has the plug-in change a stretch of sound ([`DialogAction::Sound`]); `before` is asked
+@@ -2499,7 +2516,16 @@ impl Runner {
+     ) -> Result<Vec<f32>, RunnerError> {
+         let pick = &mut |_: &str, _| None;
+         let nothing = |_, _| None;
+-        let done = self.dialog_with_sound(plugin, effect, dialog, nothing, pick, script, before)?;
++        let done = self.dialog_with_sound(
++            plugin,
++            effect,
++            dialog,
++            nothing,
++            pick,
++            script,
++            before,
++            &mut |_| None,
++        )?;
+         done.sound
+             .map(|Pcm(sound)| sound)
+             .ok_or_else(|| RunnerError::Failed("it gave no sound".into()))
+@@ -2515,6 +2541,7 @@ impl Runner {
+         pick: PickColor<'_>,
+         script: RunScript<'_>,
+         before: SoundBefore<'_>,
++        sample: &mut dyn FnMut([i32; 2]) -> Option<Rgba>,
+     ) -> Result<DialogResult, RunnerError> {
+         let within = (!dialog.action.may_take_long()).then_some(self.answer_within);
+         // A new instance has its own runner. Allow a normal cold start,
+@@ -2569,6 +2596,10 @@ impl Runner {
+                     }
+                     return Ok(result);
+                 }
++                Reply::ScreenColor(point) => {
++                    let picked = sample(point);
++                    self.send(&Request::Picked(picked))?;
++                }
+                 Reply::PickColor { title, color } => {
+                     let picked = pick(&title, color);
+                     self.send(&Request::Picked(picked))?;
+@@ -3620,6 +3651,7 @@ mod tests {
+         let ask = |action| run(action, "quiet-hang", "sleep 1; exit 3");
+         let event = |kind| {
+             DialogAction::Event(UiEvent {
++                screen_origin: None,
+                 param: 1,
+                 panel: 1,
+                 over: None,
+diff --git a/crates/bae-aex-host/src/ui.rs b/crates/bae-aex-host/src/ui.rs
+index d65e1a5327f..444b3fc1be5 100644
+--- a/crates/bae-aex-host/src/ui.rs
++++ b/crates/bae-aex-host/src/ui.rs
+@@ -31,6 +31,9 @@ pub struct UiEvent {
+     pub interface: Interface,
+     /// Where the pointer is, in the coordinates of `frame`.
+     pub point: [i32; 2],
++    /// Local (0,0) in global logical points, when the window position is known.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub screen_origin: Option<[i32; 2]>,
+     /// Which click it is in a row (2: a double-click).
+     pub clicks: u32,
+     /// Keys held.
+diff --git a/crates/bae-aex-runner/src/aegp.rs b/crates/bae-aex-runner/src/aegp.rs
+index b48f08ded69..192acb4f793 100644
+--- a/crates/bae-aex-runner/src/aegp.rs
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -3659,6 +3659,33 @@ unsafe extern "C" fn mouse(out: *mut ae::PF_Point) -> ae::PF_Err {
+     ok()
+ }
+ 
++/// Only an opaque display pixel from the originating BAE window. Other
++/// applications and the desktop are outside the editor session.
++unsafe extern "C" fn screen_color(
++    point: *const ae::PF_Point,
++    size: ae::A_short,
++    mode: ae::PF_EyeDropperSampleMode,
++    color: *mut ae::PF_PixelFloat,
++) -> ae::PF_Err {
++    // SAFETY: the plug-in supplies a point and a writable pixel.
++    let (Some(at), Some(out)) = (unsafe { (point.as_ref(), fresh(color)) }) else {
++        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as _);
++    };
++    if size == 1
++        && (0..=2).contains(&mode)
++        && let Some([red, green, blue, alpha]) = crate::host::dialog::sample([at.h, at.v])
++    {
++        *out = ae::PF_PixelFloat {
++            alpha,
++            red,
++            green,
++            blue,
++        };
++        return ok();
++    }
++    crate::gaps::refused_for(ae::PF_Err_INVALID_CALLBACK as _, "PF_GetColorAtGlobalPoint")
++}
++
+ unsafe extern "C" fn local_to_global(
+     local: *const ae::PF_Point,
+     global: *mut ae::PF_Point,
+@@ -3667,7 +3694,7 @@ unsafe extern "C" fn local_to_global(
+     match unsafe { local.as_ref() } {
+         Some(at) if !global.is_null() => {
+             // SAFETY: not null.
+-            unsafe { global.write(*at) };
++            unsafe { global.write(crate::host::dialog::global(*at)) };
+             ok()
+         }
+         _ => bad(),
+@@ -3694,6 +3721,12 @@ fn app_suite(version: i32) -> Option<*const c_void> {
+     type Cursor = unsafe extern "C" fn(ae::PF_CursorType) -> ae::PF_Err;
+     type Mouse = unsafe extern "C" fn(*mut ae::PF_Point) -> ae::PF_Err;
+     type ToGlobal = unsafe extern "C" fn(*const ae::PF_Point, *mut ae::PF_Point) -> ae::PF_Err;
++    type Screen = unsafe extern "C" fn(
++        *const ae::PF_Point,
++        ae::A_short,
++        ae::PF_EyeDropperSampleMode,
++        *mut ae::PF_PixelFloat,
++    ) -> ae::PF_Err;
+     type Font = unsafe extern "C" fn(
+         ae::PF_FontStyleSheet,
+         *mut ae::PF_FontName,
+@@ -3724,6 +3757,7 @@ fn app_suite(version: i32) -> Option<*const c_void> {
+             ("PF_SetCursor", slot!(set_cursor, Cursor)),
+             ("PF_GetMouse", slot!(mouse, Mouse)),
+             ("PF_ConvertLocalToGlobal", slot!(local_to_global, ToGlobal)),
++            ("PF_GetColorAtGlobalPoint", slot!(screen_color, Screen)),
+             ("PF_GetFontStyleSheet", slot!(dialogs::font, Font)),
+             (
+                 "PF_CreateNewAppProgressDialog",
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 3b4c747fa22..008d36dbc8d 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -68,7 +68,7 @@ mod times;
+ #[cfg(test)]
+ mod transfer_test;
+ 
+-pub use dialog::{Asks, Frames, Pick};
++pub use dialog::{Asks, Frames, Pick, Sample};
+ pub use events::Editors;
+ pub use kept::Around;
+ pub use sounding::Sounding;
+@@ -11583,6 +11583,23 @@ pub(crate) mod tests {
+         assert_eq!(cut_path(&format!("{long}x"), CP_ACP), ends(long.as_bytes()));
+     }
+ 
++    #[test]
++    fn obsolete_mac_resource_queries_match_the_measured_refusal() {
++        let _one = ONE_CALL.lock().unwrap_or_else(|e| e.into_inner());
++        let paths = (PathBuf::from("Demo"), PathBuf::from("Demo"));
++        let old = PLUGIN_PATHS.lock().unwrap().replace(paths);
++        let answers = [ae::PF_PlatData_RES_REFNUM, ae::PF_PlatData_SP_PLUG_REF].map(|which| {
++            let mut first = [0_u8; 2048];
++            // SAFETY: the same zero-initialized buffer and selectors as the examiner.
++            let err = unsafe {
++                get_platform_data(std::ptr::null_mut(), which as _, first.as_mut_ptr().cast())
++            };
++            (which as u32, err, first[..8].iter().any(|b| *b != 0))
++        });
++        *PLUGIN_PATHS.lock().unwrap() = old;
++        assert_eq!(answers, [(3, 516, false), (5, 516, false)]);
++    }
++
+     /// As plug-ins ask for it: never an error, and it leads to the file where there is a way.
+     #[test]
+     fn a_plug_in_is_told_its_path() {
+diff --git a/crates/bae-aex-runner/src/host/dialog.rs b/crates/bae-aex-runner/src/host/dialog.rs
+index cc03f9bf849..229966f17f2 100644
+--- a/crates/bae-aex-runner/src/host/dialog.rs
++++ b/crates/bae-aex-runner/src/host/dialog.rs
+@@ -10,12 +10,17 @@ pub type Frames = Box<dyn FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)> +
+ /// See `bae_aex_host::ipc::PickColor`.
+ pub type Pick = Box<dyn FnMut(&str, Rgba) -> Option<Rgba> + Send>;
+ 
++/// One point in the BAE window receiving the event.
++pub type Sample = Box<dyn FnMut([i32; 2]) -> Option<Rgba> + Send>;
++
+ /// What a plug-in may ask BAE for while the user does something with it.
+ pub struct Asks {
+     /// The effect's input.
+     pub frames: Frames,
+     /// A colour.
+     pub pick: Pick,
++    /// A window pixel.
++    pub sample: Sample,
+ }
+ 
+ impl Asks {
+@@ -24,6 +29,7 @@ impl Asks {
+         Asks {
+             frames: Box::new(|_, _| None),
+             pick: Box::new(|_, _| None),
++            sample: Box::new(|_| None),
+         }
+     }
+ }
+@@ -38,6 +44,8 @@ pub(crate) struct Session {
+     streamed: std::collections::BTreeSet<u32>,
+     frames: std::sync::Mutex<Frames>,
+     pick: std::sync::Mutex<Pick>,
++    sample: std::sync::Mutex<Option<Sample>>,
++    origin: Option<[i32; 2]>,
+     /// Where the pointer is.
+     pointer: ae::PF_Point,
+     buffers: std::sync::Mutex<std::collections::HashMap<usize, Vec<u8>>>,
+@@ -51,6 +59,8 @@ impl Session {
+             streamed: Default::default(),
+             frames: std::sync::Mutex::new(asks.frames),
+             pick: std::sync::Mutex::new(asks.pick),
++            sample: std::sync::Mutex::new(Some(asks.sample)),
++            origin: None,
+             pointer: ae::PF_Point { h: 0, v: 0 },
+             buffers: Default::default(),
+         }
+@@ -104,6 +114,26 @@ pub(crate) fn pick(title: &str, color: Rgba) -> Option<Rgba> {
+     pick(title, color)
+ }
+ 
++pub(crate) fn global(at: ae::PF_Point) -> ae::PF_Point {
++    // SAFETY: as in `pick`. Keep the old local result for a headless caller.
++    let origin = unsafe { running() }
++        .and_then(|c| c.dialog.as_ref()?.origin)
++        .unwrap_or_default();
++    ae::PF_Point {
++        h: at.h.saturating_add(origin[0]),
++        v: at.v.saturating_add(origin[1]),
++    }
++}
++
++pub(crate) fn sample(at: [i32; 2]) -> Option<Rgba> {
++    // SAFETY: as in `pick`. Only actual window events have an origin.
++    let session = unsafe { running() }?.dialog.as_deref()?;
++    session.origin?;
++    // A plug-in looping over pixels must not stall the editor queue.
++    let mut read = session.sample.lock().ok()?.take()?;
++    read(at)
++}
++
+ /// Where the pointer is during an event.
+ pub(crate) fn pointer() -> Option<ae::PF_Point> {
+     // SAFETY: as in `pick`.
+@@ -445,6 +475,7 @@ impl Module {
+         }
+         if let DialogAction::Event(event) = dialog.action {
+             session.pointer = events::point(event.point);
++            session.origin = event.screen_origin;
+         }
+         call.dialog = Some(Box::new(session));
+         Ok(call)
+diff --git a/crates/bae-aex-runner/src/host/events.rs b/crates/bae-aex-runner/src/host/events.rs
+index 8e34603ffc6..5bb9d4002a5 100644
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -915,6 +915,20 @@ pub(super) mod tests {
+                         k if k == ae::PF_Event_DO_CLICK as i64 => {
+                             assert_eq!(context.plugin_state[0], 7);
+                             let click = &mut e.u.do_click;
++                            if click.num_clicks == 3 {
++                                let app: &ae::PFAppSuite4 =
++                                    suite(i, ae::kPFAppSuite, ae::kPFAppSuiteVersion4 as i32);
++                                let mut global = ae::PF_Point { h: 0, v: 0 };
++                                let mut pixel: ae::PF_PixelFloat = std::mem::zeroed();
++                                let convert = app.PF_ConvertLocalToGlobal.unwrap();
++                                let sample = app.PF_GetColorAtGlobalPoint.unwrap();
++                                if convert(&click.screen_point, &mut global) == 0
++                                    && sample(&global, 1, 0, &mut pixel) == 0
++                                {
++                                    set(f64::from(pixel.green));
++                                }
++                                return 0;
++                            }
+                             if click.num_clicks == 2 {
+                                 let app: &ae::PFAppSuite4 =
+                                     suite(i, ae::kPFAppSuite, ae::kPFAppSuiteVersion4 as i32);
+@@ -1039,6 +1053,23 @@ pub(super) mod tests {
+         }
+     }
+ 
++    #[test]
++    fn a_control_samples_a_pixel_at_its_global_position() {
++        let _canvas = canvas();
++        let module = set_up("Sample", bar);
++        let mut editors = Editors::default();
++        let mut click = event(UiEventKind::Click, 12, 3);
++        click.screen_origin = Some([-250, 18]);
++        let request = dialog(DialogAction::Event(click), vec![ParamValue::Float(3.)]);
++        let asks = Asks {
++            sample: Box::new(|at| (at == [-238, 28]).then_some([0., 0.75, 0., 1.])),
++            ..Asks::none()
++        };
++        let done = module.event(&mut editors, request, click, asks).unwrap();
++        module.close_all(editors);
++        assert_eq!(done.values, [(1, Value::Float(0.75))]);
++    }
++
+     pub(in crate::host) unsafe fn suite<'a, T>(
+         i: &ae::PF_InData,
+         name: &[u8],
+@@ -1274,6 +1305,7 @@ pub(super) mod tests {
+ 
+     pub(in crate::host) fn event(kind: UiEventKind, x: i32, clicks: u32) -> UiEvent {
+         UiEvent {
++            screen_origin: None,
+             param: 1,
+             panel: 1,
+             over: None,
+diff --git a/crates/bae-aex-runner/src/main.rs b/crates/bae-aex-runner/src/main.rs
+index f49d310aaaf..13b1a00283c 100644
+--- a/crates/bae-aex-runner/src/main.rs
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -21,8 +21,8 @@ use bae_aex_host::ipc::{
+ use bae_aex_host::params::ParamValue;
+ use bae_aex_host::pipl::PluginKind;
+ use bae_aex_runner::host::{
+-    Around, Asks, Editors, Frames, Instance, Module, Pick, Sounding, When, World, corner_to_world,
+-    layer_corner, moved_point, read_plugin,
++    Around, Asks, Editors, Frames, Instance, Module, Pick, Sample, Sounding, When, World,
++    corner_to_world, layer_corner, moved_point, read_plugin,
+ };
+ use bae_aex_runner::{eprintln, general};
+ use bae_ipc::shm::Mapping;
+@@ -1212,7 +1212,11 @@ fn serve() -> u8 {
+                             &mut editors,
+                             *dialog,
+                             event,
+-                            Asks { frames, pick },
++                            Asks {
++                                frames,
++                                pick,
++                                sample: sample_through(line.clone()),
++                            },
+                             || {
+                                 #[cfg(windows)]
+                                 if interactive
+@@ -1264,7 +1268,11 @@ fn serve() -> u8 {
+                 let pick = pick_through(line.clone());
+                 let mut script = scripts_through(line.clone());
+                 let frames = frames_through(line, pictures.clone());
+-                let asks = Asks { frames, pick };
++                let asks = Asks {
++                    frames,
++                    pick,
++                    ..Asks::none()
++                };
+                 let module = match Module::for_dialog(&plugin, effect as usize, dialog.owner) {
+                     Ok(module) => module,
+                     Err(e) => return u8::from(send(&mut output, &failure(e)).is_err()),
+@@ -1426,6 +1434,26 @@ fn frames_through(
+     })
+ }
+ 
++fn sample_through(
++    line: Arc<
++        Mutex<(
++            impl io::Write + Send + 'static,
++            impl io::Read + Send + 'static,
++        )>,
++    >,
++) -> Sample {
++    Box::new(move |point| {
++        let mut line = line.lock().ok()?;
++        let (pipe, input) = &mut *line;
++        let _turn = general::turn();
++        write_message(pipe, &Reply::ScreenColor(point)).ok()?;
++        match serde_json::from_slice(&read_message(input).ok()?).ok()? {
++            Request::Picked(color) => color,
++            _ => None,
++        }
++    })
++}
++
+ /// Asks BAE for a colour the user picks, over the pipes requests come through.
+ fn pick_through(
+     line: Arc<
+diff --git a/crates/bae-aex-runner/src/using.rs b/crates/bae-aex-runner/src/using.rs
+index a8e3955d532..bd0fad641b0 100644
+--- a/crates/bae-aex-runner/src/using.rs
++++ b/crates/bae-aex-runner/src/using.rs
+@@ -1210,6 +1210,7 @@ impl Use {
+     fn controls(&mut self, base: &State) {
+         let mut places: Vec<(String, UiEvent)> = Vec::new();
+         let event = |param, over, [w, h]: [i32; 2]| UiEvent {
++            screen_origin: None,
+             param,
+             panel: 1,
+             over,
+diff --git a/crates/bae-aex-runner/tests/sees_layer.rs b/crates/bae-aex-runner/tests/sees_layer.rs
+index 3e167bdf30a..23192cbddf7 100644
+--- a/crates/bae-aex-runner/tests/sees_layer.rs
++++ b/crates/bae-aex-runner/tests/sees_layer.rs
+@@ -94,6 +94,7 @@ fn a_plug_in_sees_its_layer() {
+         set["value"].to_string()
+     };
+     let click = DialogAction::Event(UiEvent {
++        screen_origin: None,
+         param: seen,
+         panel: 1,
+         over: None,
+diff --git a/crates/bae-aex/src/catalog/dialog_test.rs b/crates/bae-aex/src/catalog/dialog_test.rs
+index 8f81c094268..77e54b3fd4d 100644
+--- a/crates/bae-aex/src/catalog/dialog_test.rs
++++ b/crates/bae-aex/src/catalog/dialog_test.rs
+@@ -140,6 +140,7 @@ fn every_installed_plugin_draws() {
+             use UiEventKind::{Draw, Hover};
+             for (kind, point) in [(Draw, [0, 0]), (Hover, [320, 180]), (Hover, [40, 30])] {
+                 let event = UiEvent {
++                    screen_origin: None,
+                     param,
+                     panel: u64::from(over.is_some()),
+                     over,
+@@ -351,6 +352,7 @@ fn installed_plugin_draws_its_controls() {
+                 over
+             });
+             let event = UiEvent {
++                screen_origin: None,
+                 param: param.id,
+                 panel: u64::from(over.is_some()),
+                 over,
+@@ -580,6 +582,7 @@ fn a_number_is_dragged_while_controls_are_drawn() {
+                         while let Ok((stage, changed)) = receive.recv() {
+                             let drawn = controls.iter().map(|(param, height)| {
+                                 let event = UiEvent {
++                                    screen_origin: None,
+                                     param: *param,
+                                     panel: 1,
+                                     over: None,
+@@ -704,6 +707,7 @@ fn a_key_is_pressed_in_a_control() {
+         };
+         let event = |kind| {
+             DialogAction::Event(UiEvent {
++                screen_origin: None,
+                 param,
+                 panel: 1,
+                 over,
+diff --git a/crates/bae-aex/src/effect/dialog.rs b/crates/bae-aex/src/effect/dialog.rs
+index d5c3f508765..d4ea1ebc728 100644
+--- a/crates/bae-aex/src/effect/dialog.rs
++++ b/crates/bae-aex/src/effect/dialog.rs
+@@ -495,7 +495,19 @@ fn ask_quietly(
+         }
+         let (path, pick) = (plugin.path.clone(), &mut super::drawn::pick);
+         let script = &mut |asked: &PluginScript| super::scripts::run(&plugin.name, asked);
+-        runner.dialog(path, plugin.effect, dialog, &mut *input, pick, script)
++        let panel = match dialog.action {
++            DialogAction::Event(e) => Some(e.panel),
++            _ => None,
++        };
++        runner.dialog_with_sample(
++            path,
++            plugin.effect,
++            dialog,
++            &mut *input,
++            pick,
++            script,
++            &mut |point| super::drawn::sample(panel?, point),
++        )
+     };
+     let press = match dialog.action {
+         DialogAction::Event(event)
+diff --git a/crates/bae-aex/src/effect/drawn.rs b/crates/bae-aex/src/effect/drawn.rs
+index a1343f16a3b..79d2089b2a6 100644
+--- a/crates/bae-aex/src/effect/drawn.rs
++++ b/crates/bae-aex/src/effect/drawn.rs
+@@ -102,6 +102,62 @@ pub fn refreshed() -> u64 {
+     REFRESHED.load(Ordering::Relaxed)
+ }
+ 
++/// A single pixel for the plug-in handling an event. A busy sampler declines
++/// another request. A late reply cannot reach the next request.
++struct Sampling {
++    number: u64,
++    panel: u64,
++    point: [i32; 2],
++    sent: bool,
++    answer: Sender<Option<Rgba>>,
++}
++
++static SAMPLE: Mutex<Option<Sampling>> = Mutex::new(None);
++
++/// Only the thread servicing the runner waits, never the panel.
++pub(super) fn sample(panel: u64, point: [i32; 2]) -> Option<Rgba> {
++    static NUMBER: AtomicU64 = AtomicU64::new(1);
++    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
++    let (answer, pixel) = channel();
++    {
++        let mut slot = SAMPLE.lock();
++        if slot.is_some() {
++            return None;
++        }
++        *slot = Some(Sampling {
++            number,
++            panel,
++            point,
++            sent: false,
++            answer,
++        });
++    }
++    let result = pixel
++        .recv_timeout(Duration::from_millis(200))
++        .ok()
++        .flatten();
++    SAMPLE.lock().take_if(|s| s.number == number);
++    result
++}
++
++/// A request for this panel, its global point and whether to issue a fresh readback.
++pub fn sampling(panel: u64) -> Option<(u64, [i32; 2], bool)> {
++    let mut slot = SAMPLE.lock();
++    let pending = slot.as_mut().filter(|s| s.panel == panel)?;
++    Some((
++        pending.number,
++        pending.point,
++        !std::mem::replace(&mut pending.sent, true),
++    ))
++}
++
++/// The panel has a pixel or could not read one.
++pub fn sampled(number: u64, value: Option<Rgba>) {
++    if let Some(pending) = SAMPLE.lock().take_if(|s| s.number == number) {
++        let _ = pending.answer.send(value);
++    }
++}
++
+ /// A colour a plug-in waits for.
+ struct Picking {
+     title: String,
+@@ -164,6 +220,26 @@ pub fn picked(color: Option<Rgba>) {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn only_the_asking_panel_can_supply_a_window_pixel() {
++        let (answer, reader) = channel();
++        *SAMPLE.lock() = Some(Sampling {
++            number: 44,
++            panel: 8,
++            point: [-18, 19],
++            sent: false,
++            answer,
++        });
++        assert!(sampling(9).is_none());
++        assert_eq!(sampling(8), Some((44, [-18, 19], true)));
++        assert_eq!(sampling(8), Some((44, [-18, 19], false)));
++        sampled(43, None);
++        let green = Some([0., 1., 0., 1.]);
++        sampled(44, green);
++        assert_eq!(reader.try_recv().unwrap(), green);
++        assert!(sampling(8).is_none());
++    }
++
+     #[test]
+     fn a_panel_gets_its_last_answer_once() {
+         let effect = PrimPath::new("/Comp/Layer/fx_answers").unwrap();
+diff --git a/crates/bae-ui-motion/src/effects/plugin_ui.rs b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+index 2d93f3d79f9..f808e6a28f1 100644
+--- a/crates/bae-ui-motion/src/effects/plugin_ui.rs
++++ b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+@@ -362,6 +362,9 @@ impl Own {
+         takes: bool,
+     ) {
+         let panel = panel_id(cx);
++        if self.waiting.is_some() {
++            screen_sample(ui, panel);
++        }
+         let now = ui.input(|i| i.time);
+         match drawn::new_answer(asked.effect, asked.param, panel, &mut self.seen) {
+             Some(Ok(answer)) => {
+@@ -398,6 +401,13 @@ impl Own {
+         }
+         let look = asked.look.clone();
+         let event = |kind, at: Pos2, clicks| UiEvent {
++            screen_origin: ui.input(|i| {
++                i.viewport().inner_rect.map(|r| {
++                    (r.min + asked.rect.min.to_vec2())
++                        .to_array()
++                        .map(|x| x.round() as i32)
++                })
++            }),
+             param: asked.param,
+             panel,
+             over: look.over,
+@@ -853,6 +863,76 @@ pub(crate) fn color_picker(ui: &Ui) {
+     }
+ }
+ 
++/// Tag the ordinary eyedropper readback with the requesting window geometry.
++struct ScreenPixel {
++    number: u64,
++    window: Rect,
++    scale: f32,
++}
++
++impl ScreenPixel {
++    fn at(&self, image: &ColorImage, point: [i32; 2]) -> Option<Rgba> {
++        let at = pos2(point[0] as f32, point[1] as f32);
++        if !self.window.contains(at) {
++            return None;
++        }
++        let local = at - self.window.min.to_vec2();
++        let [r, g, b] = bae_ui::color_picker::sample(image, local, self.scale)?;
++        Some([r as f32, g as f32, b as f32, 1.0])
++    }
++}
++
++/// Read only this BAE window on demand. The shell reports screenshots of
++/// floating windows in the root input as well.
++fn screen_sample(ui: &Ui, panel: u64) {
++    let Some((number, point, first)) = drawn::sampling(panel) else {
++        return;
++    };
++    let Some(window) = ui.input(|i| i.viewport().inner_rect) else {
++        drawn::sampled(number, None);
++        return;
++    };
++    let ctx = ui.ctx();
++    let scale = ctx.pixels_per_point();
++    if first {
++        if !window.contains(pos2(point[0] as f32, point[1] as f32)) {
++            drawn::sampled(number, None);
++            return;
++        }
++        let tag = ScreenPixel {
++            number,
++            window,
++            scale,
++        };
++        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(tag)));
++        ctx.request_repaint();
++        ctx.request_repaint_of(egui::ViewportId::ROOT);
++        return;
++    }
++    let viewport = ctx.viewport_id();
++    let reply = ctx.input_for(egui::ViewportId::ROOT, |i| {
++        i.raw.events.iter().find_map(|e| {
++            let egui::Event::Screenshot {
++                viewport_id,
++                user_data,
++                image,
++            } = e
++            else {
++                return None;
++            };
++            let tag = user_data.data.as_ref()?.downcast_ref::<ScreenPixel>()?;
++            if number != tag.number {
++                return None;
++            }
++            let valid = *viewport_id == viewport && tag.window == window && tag.scale == scale;
++            Some(if valid { tag.at(image, point) } else { None })
++        })
++    });
++    if let Some(pixel) = reply {
++        drawn::sampled(number, pixel);
++    }
++}
++
+ // ---- drawing ----
+ 
+ fn paint(color: Rgba) -> vello_cpu::peniko::Color {
+@@ -1145,6 +1225,20 @@ fn line(
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn screen_sample_uses_the_window_origin_and_display_scale() {
++        let tag = ScreenPixel {
++            number: 1,
++            window: Rect::from_min_size(pos2(-700., 125.), vec2(3., 2.)),
++            scale: 2.,
++        };
++        let mut image = ColorImage::filled([6, 4], Color32::BLACK);
++        image[(4, 2)] = Color32::from_rgb(0, 255, 0);
++        assert_eq!(tag.at(&image, [-698, 126]), Some([0., 1., 0., 1.]));
++        assert_eq!(tag.at(&image, [-701, 126]), None);
++        assert_eq!(tag.at(&image, [-697, 126]), None);
++    }
++
+     fn pixel(image: &ColorImage, x: usize, y: usize) -> [u8; 4] {
+         image.pixels[y * image.width() + x].to_array()
+     }
+@@ -1362,6 +1456,7 @@ mod tests {
+                 };
+                 let mut output = ctx.run_ui(input, |ui| {
+                     own.pointer(ui, true, |kind, at, clicks| UiEvent {
++                        screen_origin: None,
+                         param: 1,
+                         panel: 1,
+                         over: None,
+@@ -1396,6 +1491,7 @@ mod tests {
+     #[test]
+     fn drags_go_only_to_who_follows_them() {
+         let event = |kind, x| UiEvent {
++            screen_origin: None,
+             param: 1,
+             panel: 1,
+             over: None,
+@@ -1468,6 +1564,7 @@ mod tests {
+         assert_eq!((told.len(), told[0], told[13]), (14, 0.05, 0.5));
+ 
+         let event = |kind, _, _| UiEvent {
++            screen_origin: None,
+             param: 1,
+             panel: 1,
+             over: None,
+diff --git a/crates/bae-ui/src/color_picker.rs b/crates/bae-ui/src/color_picker.rs
+index 9b3960b1041..0454b74e822 100644
+--- a/crates/bae-ui/src/color_picker.rs
++++ b/crates/bae-ui/src/color_picker.rs
+@@ -1012,7 +1012,7 @@ fn aim(ctx: &egui::Context, id: Id) {
+ }
+ 
+ /// The pixel at `pos` (points) of a screenshot.
+-fn sample(image: &egui::ColorImage, pos: Pos2, pixels_per_point: f32) -> Option<[f64; 3]> {
++pub fn sample(image: &egui::ColorImage, pos: Pos2, pixels_per_point: f32) -> Option<[f64; 3]> {
+     let [w, h] = image.size;
+     let x = (pos.x * pixels_per_point).floor() as isize;
+     let y = (pos.y * pixels_per_point).floor() as isize;
