@@ -42,18 +42,21 @@ impl TimelinePanel {
             let bg = ui.interact(rect, under.id.with("click"), Sense::CLICK);
             let press = down && bg.is_pointer_button_down_on() && !menu;
             if press {
-                self.empty_press = Some(id);
+                self.empty_press = Some((id, MarqueeBase::of(&session.lock())));
             }
             // From where the button went down, not where the drag was recognised
             // (a few points later), or a tight marquee misses keys there (#551).
             if under.drag_started_by(egui::PointerButton::Primary)
-                && self.empty_press == Some(id)
+                && self
+                    .empty_press
+                    .as_ref()
+                    .is_some_and(|(place, _)| *place == id)
                 && let Some(origin) = ui
                     .input(|i| i.pointer.press_origin())
                     .or_else(|| under.interact_pointer_pos())
             {
                 let mode = MarqueeMode::of(ui.input(|i| i.modifiers));
-                let base = MarqueeBase::of(&session.lock());
+                let (_, base) = self.empty_press.take().unwrap();
                 self.drag = Some(if id == "graph_bg" {
                     Drag::Marquee {
                         time: self.axis(info, graph.left(), graph.width()).t(origin.x),

@@ -1360,6 +1360,7 @@ impl Panel for CompositionViewer {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
         common::sync_session(cx, &session);
+        self.select.check_capture(ui, &session);
         if let Some((safe, grid)) = self.restore.take() {
             let mut s = session.lock();
             s.view_options.safe = safe;

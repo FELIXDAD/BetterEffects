@@ -111,6 +111,26 @@ pub(crate) struct SelectState {
 }
 
 impl SelectState {
+    pub(super) fn check_capture(&mut self, ui: &Ui, session: &SharedSession) {
+        if (self.busy() || self.press.is_some()) && bae_ui::dock::gesture::interrupted(ui.ctx()) {
+            self.press = None;
+            self.drag = None;
+            self.marquee = None;
+            if let Some(points) = self.points_marquee.take() {
+                self.vertices = points.base;
+            }
+            self.path_drag = None;
+            self.group_drags.clear();
+            self.group_copy = false;
+            if self.target.take().is_some() {
+                super::target_drag::end_preview(session, None);
+            }
+            if self.free.as_ref().is_some_and(FreeTransform::dragging) {
+                self.free = None;
+            }
+        }
+    }
+
     /// What is dragged goes where the hand is now. Called before the picture and its
     /// handles are made of it: [`frame`] comes after them, and they would be where the
     /// hand was a picture ago.
@@ -1641,6 +1661,9 @@ pub(super) fn frame(
         transform::paint_marquee(painter, r);
     }
 
+    if primary_down && state.busy() {
+        bae_ui::dock::gesture::watch(ui.ctx());
+    }
     // Drags end.
     if !primary_down {
         let time = session.lock().time(&info.path);
