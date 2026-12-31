@@ -121,3 +121,77 @@ fn pan_behind_moves_both_values_under_their_expressions() {
     assert_eq!(both(&h, &a, "transform:anchor_point")[0][..2], [80.0, 40.0]);
     assert_eq!(both(&h, &a, "transform:position")[0][..2], [80.0, 150.0]);
 }
+
+#[test]
+fn expression_diagnostic_reappears_after_an_edit_or_project_change() {
+    let mut h = H::new();
+    let a = layer(&mut h, "var x = 1;\nnope * x");
+    let visible = |h: &mut H| {
+        h.frame(vec![], Modifiers::NONE);
+        h.labeled("Reveal Expression Error").is_some()
+    };
+    for next in [Some("var x = 2;\nnope * x"), Some("value"), None] {
+        assert!(visible(&mut h));
+        h.choose("Close");
+        assert!(!visible(&mut h));
+        if let Some(source) = next {
+            expression(&mut h, &a, "transform:position", source);
+            if source == "value" {
+                assert!(!visible(&mut h));
+                expression(&mut h, &a, "transform:position", "var x = 2;\nnope * x");
+            }
+        } else {
+            h.session().replace_project();
+            h.session().lock().open_comp(&h.comp);
+        }
+        assert!(visible(&mut h), "after {next:?}");
+    }
+}
+
+#[test]
+fn expression_diagnostic_in_collapsed_banner_and_properties() {
+    let mut h = H::new();
+    layer(&mut h, "var x = 1;\nnope * x");
+    h.side = Some(Box::new(crate::PropertiesPanel::default()));
+    h.frame(vec![], Modifiers::NONE);
+    let at = h
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t)
+                if t.galley.text().contains("Position")
+                    && t.galley.text().contains("Line 2:")
+                    && t.galley.text().contains("nope") =>
+            {
+                Some(t.pos + egui::vec2(12., 5.))
+            }
+            _ => None,
+        })
+        .expect("the collapsed banner locates and explains the error");
+    let warning = h
+        .access
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find_map(|(_, n)| {
+            n.label()
+                .filter(|s| {
+                    s.contains("Position")
+                        && s.contains("Indicates there is an error")
+                        && s.contains("Line 2:")
+                })
+                .map(str::to_owned)
+        })
+        .expect("the Properties panel has the same warning");
+    for expanded in [true, false] {
+        h.move_to(at, Modifiers::NONE, vec![]);
+        h.pointer_button(at, true, Modifiers::NONE);
+        h.pointer_button(at, false, Modifiers::NONE);
+        h.frame(vec![], Modifiers::NONE);
+        let detail = h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("Error at line 2")));
+        assert_eq!(detail, expanded);
+    }
+    h.choose(&warning);
+    assert_eq!(h.session().lock().error_line, Some(2));
+}

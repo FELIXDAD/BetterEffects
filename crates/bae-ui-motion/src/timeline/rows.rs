@@ -1221,6 +1221,8 @@ impl TimelinePanel {
                 attr,
                 line,
                 lines,
+                label,
+                error,
             } => {
                 self.expression_row(
                     ui,
@@ -1233,8 +1235,9 @@ impl TimelinePanel {
                     path,
                     attr,
                     row.depth,
-                    layer,
+                    label,
                     &layer_ctx,
+                    error.as_deref(),
                     (*line, *lines),
                     last_visible,
                 );
@@ -1943,8 +1946,9 @@ impl TimelinePanel {
         path: &PrimPath,
         attr: &str,
         depth: usize,
-        layer: &PrimPath,
+        label: &str,
         layer_ctx: &str,
+        error: Option<&crate::viewer::errors::Diagnostic>,
         (line, lines): (usize, usize),
         last_visible: bool,
     ) {
@@ -1955,9 +1959,8 @@ impl TimelinePanel {
         };
         let l = rect.left();
         let cy = rect.center().y;
-        let three_d = common::is_3d(stage, layer);
-        let prop = tr(&common::attr_label(None, attr, three_d)).to_owned();
-        let name = bae_ui::a11y::context(&[layer_ctx, &prop]);
+        let prop = tr(label);
+        let name = bae_ui::a11y::context(&[layer_ctx, prop]);
         let id = ui.id().with(("expr", path.as_str(), attr));
         let field_id = id.with("field");
         if line == 0 {
@@ -2058,27 +2061,12 @@ impl TimelinePanel {
             #[cfg(test)]
             self.last_lang
                 .push((path.clone(), attr.to_owned(), mr.center()));
-            // An error in this expression (the viewer's evaluation).
-            let error = session
-                .lock()
-                .expr_errors
-                .iter()
-                .find(|e| e.prim == *path && e.attr == attr)
-                .cloned();
-            if let Some(e) = error {
+            let error = session.lock().expression_error(stage, path, attr).cloned();
+            if expr.enabled
+                && let Some(e) = error
+            {
                 let wr = Rect::from_center_size(pos2(ix + SW * 3.5 + 6.0, cy), vec2(14.0, 14.0));
-                icons::paint(ui.painter(), wr, Icon::Alert, crate::viewer::errors::YELLOW);
-                let what =
-                    tr("Indicates there is an error in the expression applied to this property.");
-                ui.interact(wr, id.with("error"), Sense::hover())
-                    .labeled(
-                        egui::WidgetType::Label,
-                        &bae_ui::a11y::context(&[&name, what]),
-                    )
-                    .on_hover_text(format!(
-                        "{what}\n{}",
-                        crate::viewer::errors::describe(stage, &e)
-                    ));
+                crate::viewer::errors::warning(ui, cx, session, wr, &name, &e);
             }
         }
         if line + 1 < lines && !last_visible {
@@ -2087,7 +2075,7 @@ impl TimelinePanel {
         let ui = graph_ui;
         // The field, in the graph area over the rows of all the lines.
         let top = rect.top() - line as f32 * ROW_H;
-        let mut field = Rect::from_min_max(
+        let field = Rect::from_min_max(
             pos2(axis.left + 4.0, top),
             pos2(rect.right() - 4.0, top + lines as f32 * ROW_H),
         );
@@ -2095,17 +2083,6 @@ impl TimelinePanel {
             Some((p, a, b, base)) if p == path && a == attr && *base == expr.source => b.clone(),
             _ => expr.source.clone(),
         };
-        let mut editor_rows = lines;
-        if expr.enabled
-            && let Some(error) =
-                crate::expr_menu::inline_error(ui, cx.resources, path, attr, &buf, &expr.source)
-        {
-            let annotation =
-                Rect::from_min_max(pos2(field.left(), field.bottom() - ROW_H), field.max);
-            field.max.y = annotation.top();
-            editor_rows = editor_rows.saturating_sub(1).max(1);
-            crate::expr_menu::error_line(ui, annotation, &error);
-        }
         // Just added: the field takes the focus with the whole text selected.
         // (Not in the frame of a click: that was elsewhere, and takes the focus away. A slow frame
         // has the press as well.)
@@ -2151,7 +2128,8 @@ impl TimelinePanel {
             field,
             field_id,
             &mut buf,
-            Some(editor_rows),
+            Some(lines),
+            error,
         );
         let r = shown.response.response.labeled(
             egui::WidgetType::TextEdit,

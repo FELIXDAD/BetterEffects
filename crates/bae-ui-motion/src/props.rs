@@ -919,6 +919,24 @@ fn animator_node(stage: &Stage, animator: &PrimPath, n: usize) -> Node {
     }
 }
 
+/// Names supplied by an individual plug-in instance take precedence over
+/// the registered parameter label in the timeline and expression errors.
+pub(crate) fn effect_param_label(
+    match_name: &str,
+    attr: &str,
+    controls: Option<&bae_aex::effect::dialog::ParamControls>,
+) -> String {
+    bae_model::effect::param_id(attr)
+        .and_then(|id| {
+            controls
+                .and_then(|c| c.get(&id))
+                .map(|u| u.name.clone())
+                .filter(|name| !name.trim().is_empty())
+                .or_else(|| crate::effects::param_label_of(match_name, id))
+        })
+        .unwrap_or_else(|| format!("{} {}", tr("Param"), attr.trim_start_matches("param:")))
+}
+
 /// One group per effect with its parameters (`param:NNNN`).
 pub(crate) fn effect_nodes(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
     let Ok(folder) = layer.child("effects") else {
@@ -964,16 +982,7 @@ pub(crate) fn effect_nodes(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
                 .map(|a| Node::Prop {
                     path: e.clone(),
                     attr: a.to_owned(),
-                    label: bae_model::effect::param_id(a)
-                        .and_then(|id| {
-                            control(id)
-                                .map(|u| u.name.clone())
-                                .filter(|name| !name.trim().is_empty())
-                                .or_else(|| crate::effects::param_label_of(&match_name, id))
-                        })
-                        .unwrap_or_else(|| {
-                            format!("{} {}", tr("Param"), a.trim_start_matches("param:"))
-                        }),
+                    label: effect_param_label(&match_name, a, controls.as_deref()),
                 })
                 .collect();
             if match_name == bae_motion::puppet::PUPPET {
