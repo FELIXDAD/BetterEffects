@@ -670,6 +670,7 @@ impl Transport for HubTransport {
         // drop the link over an oversized one, so fail here with a clear reason.
         check_size(&msg, self.max_message_size())?;
         let bytes = msg.encode();
+        if bytes.len()>65536{crate::measure("socket",self.unsent as usize + bytes.len(),std::time::Duration::ZERO);}
         // Frame header included (at most 14 bytes).
         let len = bytes.len() as u64 + 14;
         if self.unsent > 0 && self.unsent + len > self.limits.max_unsent as u64 {

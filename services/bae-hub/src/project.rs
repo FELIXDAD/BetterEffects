@@ -310,7 +310,7 @@ const LARGE_UPDATE: usize = 4 << 20;
 fn store_dir_config() -> DirConfig {
     DirConfig {
         poll_interval: STORE_POLL,
-        compact_max_bytes: LARGE_UPDATE,
+        compact_max_bytes: if std::env::var_os("OLD_CAP").is_some(){usize::MAX}else{LARGE_UPDATE},
         watch: false,
         // The cleanup of departed clients (spec 4.7) is off by default. A
         // project directory of the hub normally holds only the hub's own logs,

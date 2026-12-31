@@ -92,3 +92,12 @@ pub use relay::{PeerHandle, Relay, RelayOutcome};
 pub use session::{PumpOutcome, SessionConfig, SyncSession, SyncStats};
 pub use threaded::ThreadedTransport;
 pub use transport::{Access, FileNotes, LinkNotes, MemoryTransport, NotWritten, Transport};
+
+pub fn measure(label: &str, bytes: usize, elapsed: std::time::Duration) {
+    if std::env::var_os("MEASURE_HUB").is_none(){return;}
+    static CLOCK:std::sync::OnceLock<std::time::Instant>=std::sync::OnceLock::new();
+    let status=std::fs::read_to_string("/proc/self/status").unwrap();
+    let m=|name:&str|status.lines().find(|l|l.starts_with(name)).unwrap().split_whitespace().nth(1).unwrap().parse::<usize>().unwrap()/1024;
+    let stat=std::fs::read_to_string("/proc/self/stat").unwrap();
+    eprintln!("PHASE {} {} {} {} {} {} {} {}", CLOCK.get_or_init(std::time::Instant::now).elapsed().as_millis(),label,bytes,elapsed.as_micros(),m("VmRSS:"),m("VmHWM:"),m("VmSwap:"),stat.split_whitespace().nth(11).unwrap());
+}

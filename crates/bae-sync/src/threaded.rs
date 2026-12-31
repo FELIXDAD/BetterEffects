@@ -365,11 +365,12 @@ fn run<T: Transport>(
                 }
                 _ => {}
             }
+            let measure=std::time::Instant::now();
             let r = match m {
                 Out::Msg(m, _) => inner.send(m),
                 Out::Snapshot(doc, source) if inner.send_snapshot_of(&doc, &source) => Ok(()),
-                Out::Snapshot(doc, source) => match bae_model::export_in_steps(&source) {
-                    Ok((data, version)) => inner.send(Message::Snapshot { doc, version, data }),
+                Out::Snapshot(doc, source) => match {crate::measure("snapshot_start",backlog.queued.load(Ordering::Acquire),measure.elapsed());bae_model::export_in_steps(&source)} {
+                    Ok((data, version)) => {crate::measure("snapshot_encoded",data.len(),measure.elapsed());inner.send(Message::Snapshot { doc, version, data })},
                     Err(e) => {
                         backlog.notes().last_error = Some(format!("{doc}: {e}"));
                         backlog.notes_seq.fetch_add(1, Ordering::AcqRel);

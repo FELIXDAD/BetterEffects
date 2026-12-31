@@ -4233,6 +4233,7 @@ pub(crate) fn encode_record(payload: &[u8], limit: usize) -> Result<Vec<u8>, Rec
     out.extend_from_slice(&len.to_le_bytes());
     out.extend_from_slice(&checksum(payload));
     out.extend_from_slice(payload);
+    if payload.len()>16<<20 {crate::measure("record",payload.len(),std::time::Duration::ZERO);}
     Ok(out)
 }
 

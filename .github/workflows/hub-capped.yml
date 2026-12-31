@@ -1,0 +1,59 @@
+name: Verify Hub memory bounds, import and directory repair
+on:
+  push:
+    branches: [tmp/feedback-sync-hub-capped-017]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 9
+      - run: |
+          mkdir -p "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/sync-build" >> "$GITHUB_ENV"
+      - name: Build current release probe
+        run: |
+          free -mh
+          df -h .
+          cat /sys/fs/cgroup/memory.max || true
+          cargo build --release --locked -p bae-hub --example stage_clock --message-format=json > clock.json || { tail -8 clock.json; exit 1; }
+          cp "$(jq -r 'select(.executable != null and .target.name == "stage_clock") | .executable' clock.json)" "$RUNNER_TEMP/current"
+      - name: Separate snapshot history and state costs using old policy
+        run: MEASURE_HUB=1 OLD_CAP=1 timeout 180 "$RUNNER_TEMP/current" hub 160
+      - name: First join with large updates
+        if: "!cancelled()"
+        run: |
+          export MEASURE_HUB=1
+          timeout 160 "$RUNNER_TEMP/current" hub 335
+          timeout 400 "$RUNNER_TEMP/current" hub 1331
+      - name: Prove both regressions on old Hub
+        if: "!cancelled()"
+        run: |
+          git switch --detach 18623768fbc
+          if cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-hub --lib -- hub_imports_a_large_frame hub_skips_large_automatic_snapshots > old.log 2>&1; then exit 1; fi
+          tail -32 old.log
+          grep -q 'hub_imports_a_large_frame.*FAILED' old.log
+          grep -q 'hub_skips_large_automatic_snapshots.*FAILED' old.log
+      - name: Focused checks on product commit
+        if: "!cancelled()"
+        run: |
+          git switch --detach 740f6fb5d74
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-hub --lib -- hub_imports_a_large_frame hub_skips_large_automatic_snapshots a_layer_whose_snapshot_is_over_the_store_record_limit_is_saved_uncompacted a_shutdown_reads_what_clients_sent_until_they_answer
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-hub --test hub -- clients_converge_and_the_hub_keeps_the_project idle_projects_are_unloaded_and_reloaded
+          cargo --config 'profile.dev.package."*".opt-level=0' clippy --locked -p bae-sync -p bae-hub --all-targets --features bae-sync/hub -- -D warnings

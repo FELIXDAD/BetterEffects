@@ -4023,7 +4023,12 @@ impl LoroDoc {
             };
             (oplog_kv, state_kv, oplog.vv().clone())
         };
-        let bytes = encoding::export_fast_snapshot_parts(oplog_kv.write(), state_kv.write())?;
+        let note=|label:&str,size:usize|{if std::env::var_os("MEASURE_HUB").is_some(){eprintln!("SNAP {} {} {}",label,size,std::fs::read_to_string("/proc/self/status").unwrap().lines().find(|l|l.starts_with("VmRSS:")).unwrap())}};
+        note("flushed",0);
+        let history=oplog_kv.write(); note("history",history.len());
+        let state=state_kv.write(); note("state",state.len());
+        let bytes = encoding::export_fast_snapshot_parts(history,state)?;
+        note("joined",bytes.len());
         Ok(Some((bytes, version)))
     }
 

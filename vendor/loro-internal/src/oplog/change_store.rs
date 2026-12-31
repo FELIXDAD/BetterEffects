@@ -2243,6 +2243,7 @@ mod mut_inner_kv {
             end: Bound<ID>,
             stop_on_error: bool,
         ) -> LoroResult<()> {
+            let now=std::time::Instant::now();
             let mut whether_need_scan_backward = match start {
                 Bound::Included(id) => Some(id),
                 Bound::Excluded(id) => Some(id.inc(1)),
@@ -2294,6 +2295,7 @@ mod mut_inner_kv {
                     self.ensure_id_lte(start_id);
                 }
             }
+            if now.elapsed().as_millis()>2&&std::env::var_os("MEASURE_HUB").is_some(){eprintln!("SCAN {}",now.elapsed().as_micros());}
             Ok(())
         }
 
