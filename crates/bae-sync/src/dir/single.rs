@@ -13,7 +13,7 @@ use bae_model::project::{
     Inode, ProjectDocs, SavingLock, TEAM_SUFFIX, WriteJob, clear_read_only, file_id, files_not_in,
     find_project, folder_of, hide_folder, inode_of, team_folder,
 };
-use bae_model::{OpenOptions as ProjectOpenOptions, Project};
+use bae_model::{ColdCollect as _, OpenOptions as ProjectOpenOptions, Project};
 
 use crate::history::{HISTORY_FILE, History};
 use crate::lines::{BRANCHES_DIR, Lines};
@@ -614,7 +614,7 @@ fn versions_in(file: &Path) -> Result<BTreeMap<DocKey, VersionVector>, SyncError
     Ok(read_docs(file, &mut docs)?
         .into_iter()
         .map(|(doc, version, _)| (doc, version))
-        .collect())
+        .cold_map())
 }
 
 /// What [`put_in_file`] did.
@@ -678,7 +678,7 @@ fn logs(root: &Path) -> BTreeMap<(String, String), (u64, Option<SystemTime>)> {
             let meta = fs::metadata(path).ok()?;
             Some(((doc, owner), (meta.len(), meta.modified().ok())))
         })
-        .collect()
+        .cold_map()
 }
 
 /// Whether somebody has the project at `project` open, this process included.

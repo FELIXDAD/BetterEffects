@@ -3,6 +3,8 @@
 
 use std::ops::Range;
 
+use bae_model::ColdSort as _;
+
 /// `bae_motion::project_settings::XMP`.
 pub(crate) const PACKET: &str = "ae:xmpPacket";
 
@@ -64,7 +66,7 @@ pub(crate) fn without_people(
             changes.push((node.range(), escaped(&name)));
         }
     }
-    changes.sort_by_key(|(range, _)| range.start);
+    changes.cold_sort_by_key(|(range, _)| range.start);
     let (mut out, mut at) = (String::with_capacity(packet.len()), 0);
     for (range, new) in changes {
         // (Inside of what is gone already.)

@@ -2,6 +2,7 @@
 use bae_interop_ai::{
     AiDocument, AiGroup, AiItem, AiLayer, AiPath, Artboard, ImportOptions, plan_import,
 };
+use bae_model::ColdSort as _;
 use bae_ui::{PanelContext, tr};
 use bae_vector::{
     Brush, FillRule, Gradient, GradientKind, GradientStop, LineCap, LineJoin, Paint, PaintKind,
@@ -256,7 +257,7 @@ fn read_nodes<'a>(doc: &'a roxmltree::Document<'a>, r: &mut Reader<'a, '_>) -> R
         }
     }
     r.css
-        .sort_by_key(|(k, _)| (k.starts_with('#'), k.starts_with('.')));
+        .cold_sort_by_key(|(k, _)| (k.starts_with('#'), k.starts_with('.')));
     Ok(())
 }
 impl<'a> Reader<'a, '_> {

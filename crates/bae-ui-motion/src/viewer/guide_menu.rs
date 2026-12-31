@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bae_model::PrimPath;
+use bae_model::{ColdSort as _, PrimPath};
 use bae_ui::{PanelContext, tr};
 use egui::Ui;
 
@@ -31,7 +31,7 @@ fn names(folder: &Path) -> Vec<String> {
         ours.then(|| path.file_stem()?.to_str().map(str::to_owned))?
     };
     let mut names: Vec<String> = files.filter_map(|file| name(file.path())).collect();
-    names.sort_by_key(|name| name.to_lowercase());
+    names.cold_sort_by_cached_key(|name| name.to_lowercase());
     names
 }
 

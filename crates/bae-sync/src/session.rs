@@ -1,6 +1,6 @@
 //! [`SyncSession`]: the transport-independent half of the protocol.
 
-use bae_model::ColdSort as _;
+use bae_model::{ColdCollect as _, ColdSort as _};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -1175,7 +1175,7 @@ impl SyncSession {
                 // sent before it arrived: that may still be on its way (a large
                 // transfer over a slow link outlasts the hello interval), and
                 // sending it again would only pile up copies.
-                let versions: BTreeMap<DocKey, VersionVector> = versions.into_iter().collect();
+                let versions: BTreeMap<DocKey, VersionVector> = versions.into_iter().cold_map();
                 let listed_before = self.confirmed.replace(versions.clone());
                 let mut remote = versions;
                 match ack.filter(|_| self.config.hello_interval.is_some()) {

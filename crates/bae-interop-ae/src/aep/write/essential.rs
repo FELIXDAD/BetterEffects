@@ -322,16 +322,11 @@ impl<'a> Index<'a> {
         out.text(&c.id);
         self.controller_value(c, &mut out)?;
         out.number(b"CprC", 1);
-        let place: serde_json::Map<_, _> = c
-            .published
-            .place
-            .iter()
-            .enumerate()
-            .map(|(i, (index, mn))| {
-                let step = serde_json::json!({"index": index.unwrap_or(NO_INDEX), "matchName": mn});
-                (i.to_string(), step)
-            })
-            .collect();
+        let mut place = serde_json::Map::new();
+        for (i, (index, mn)) in c.published.place.iter().enumerate() {
+            let step = serde_json::json!({"index": index.unwrap_or(NO_INDEX), "matchName": mn});
+            place.insert(i.to_string(), step);
+        }
         let mut property = Chunks::default();
         let path = format!("/comps/{}", c.published.comp.name);
         let id = |path: &str| {

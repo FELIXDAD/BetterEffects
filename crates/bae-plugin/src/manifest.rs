@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use bae_model::ColdSort as _;
 use bae_plugin_sdk::ApiVersion;
 use serde::{Deserialize, Deserializer};
 
@@ -1278,7 +1279,7 @@ impl PluginManifest {
             files.iter().map(|f| (kind, f.category.clone())).collect()
         };
         all.extend(kinds.into_iter().flat_map(of));
-        all.sort_by_key(|(kind, _)| Some(*kind) != main);
+        all.cold_sort_by_key(|(kind, _)| Some(*kind) != main);
         let mut places: Vec<(&str, Option<String>)> = Vec::new();
         for place in &all {
             // (Where a category of a kind is known, the kind alone says nothing.)

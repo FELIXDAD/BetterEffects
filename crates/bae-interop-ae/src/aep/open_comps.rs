@@ -16,6 +16,8 @@
 //!
 //! `fcid` in the project is the id of the comp in front, 0 for none.
 
+use bae_model::ColdSort as _;
+
 use super::update::body;
 use super::write::{OWN_ID, id_in, time_pair};
 use super::{Fields, parse_chunks};
@@ -114,7 +116,7 @@ pub fn open_comps(file: &[u8]) -> OpenComps {
     if let Some(items) = root.iter().find(|c| c.is_list(b"Fold")) {
         folder(&items.children, &mut found);
     }
-    found.sort_by_key(|(place, last, ..)| (*place, *last));
+    found.cold_sort_by_key(|(place, last, ..)| (*place, *last));
     let front = root.iter().find(|c| c.is(b"fcid"));
     let front = front.and_then(|c| Fields(c.data).u32(0));
     OpenComps {
