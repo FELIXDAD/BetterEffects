@@ -57,6 +57,8 @@ pub fn run(req: HubRequest) -> Result<HubPage, &'static str> {
             return Err("The server certificate changed.");
         }
         confirm(&address, &new).map_err(|_| STORAGE)?;
+    } else if fingerprint.is_some() {
+        return Err("The server certificate changed.");
     }
     let url = format!("wss://{address}/");
     if let Some(name) = create {
@@ -110,4 +112,30 @@ pub fn run(req: HubRequest) -> Result<HubPage, &'static str> {
 fn save(path: &std::path::Path, recent: &[String]) -> Result<(), &'static str> {
     bae_platform::settings::write_atomic(path, &serde_json::to_vec(recent).map_err(|_| STORAGE)?)
         .map_err(|_| STORAGE)
+}
+
+#[test]
+fn the_picker_never_echoes_a_server_message_or_a_password() {
+    for status in [400, 401, 403, 409, 500] {
+        let message = error(SyncError::HubRefused {
+            status,
+            message: "private details".into(),
+        });
+        assert!(!message.contains("private details"));
+        if status == 401 {
+            assert_eq!(message, CREDENTIALS);
+        }
+    }
+}
+
+#[test]
+fn server_history_contains_only_addresses() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("servers.json");
+    let list = vec![authority("wss://studio.example").unwrap()];
+    save(&path, &list).unwrap();
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        r#"["studio.example:7341"]"#
+    );
 }
