@@ -485,6 +485,12 @@ impl FrameCache {
         inner.inks.retain(|key, _| key.source != source);
     }
 
+    /// On a failed allocation, return everything except pictures still
+    /// reserved by renderers. Leave the normal budget alone for later.
+    pub fn trim_unused(&self) {
+        self.counted().evict_to(0, 0);
+    }
+
     /// Drops all frames.
     pub fn clear(&self) {
         let mut inner = self.inner.lock();
@@ -584,6 +590,26 @@ mod tests {
     }
 
     const SIZE: u64 = 32 * 32 * 8;
+
+    #[test]
+    fn memory_retry_keeps_only_the_frames_still_in_use() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let cache = FrameCache::new(4 * SIZE);
+        let [old, current, next] = [1, 2, 3].map(|i| FrameKey::new(1, &FrameRequest::new(i)));
+        for key in [old, current, next] {
+            cache.insert(key, picture(&gpu), true);
+        }
+        cache.needs([(current, SIZE)], None);
+        cache.needs_ahead([(next, SIZE), (current, SIZE)], None);
+        assert_eq!(cache.stats().bytes, 3 * SIZE);
+        cache.forget_ahead();
+        cache.trim_unused();
+        assert!(cache.contains(&current));
+        assert_eq!(cache.stats().bytes, SIZE);
+        assert_eq!(cache.stats().budget, 4 * SIZE);
+    }
 
     /// Frames of a comp with `stills` pictures and two movies, in a cache of ten
     /// frames that may grow to `most`. How many were decoded in each.

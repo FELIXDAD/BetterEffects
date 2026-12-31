@@ -1449,6 +1449,8 @@ impl Renderer {
                 comp.path,
                 comp.time.as_seconds()
             );
+            #[cfg(feature = "media")]
+            self.release_unused_footage();
             // (What it holds is not free, and would be drawn into again.)
             drop(done);
             self.give_all_back();
@@ -1472,6 +1474,34 @@ impl Renderer {
         }
         crate::exec::squeeze(0);
         Err(no_memory())
+    }
+
+    /// On a memory retry, stop speculative reads before returning their
+    /// textures. Keep pictures the renderers are still drawing from.
+    #[cfg(feature = "media")]
+    #[cold]
+    fn release_unused_footage(&self) {
+        let library = self.media_library();
+        let cache = library.cache();
+        let decoded = cache.stats().bytes;
+        library.forget_ahead();
+        cache.trim_unused();
+        let pool = self.pool.stats();
+        let kept = cache.stats().bytes;
+        let memory = bae_media::memory::gpu_memory();
+        tracing::warn!(
+            target: bae_gpu::MEMORY_LOG,
+            process_mib = ?memory.map(|m| m.used >> 20),
+            budget_mib = ?memory.map(|m| m.budget >> 20),
+            pool_live_mib = pool.bytes_in_use >> 20,
+            pool_idle_mib = (pool.bytes - pool.bytes_in_use) >> 20,
+            cached_frames_mib = self.frames.stats().bytes >> 20,
+            cached_layers_mib = self.layers.as_ref().map_or(0, |l| l.stats().bytes) >> 20,
+            retained_all_renderers_mib = bae_media::memory::rendered().bytes() >> 20,
+            decoded_mib = decoded >> 20,
+            decoded_after_trim_mib = kept >> 20,
+            "GPU memory before retry (pool and caches can share textures)"
+        );
     }
 
     /// Before a frame is drawn: what BAE gave back of the card's memory is free only when
