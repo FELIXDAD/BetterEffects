@@ -1,0 +1,147 @@
+name: Windows size and speed of three profiles and 20 command readers on v0.2.15
+on: { push: { branches: ['tmp/size-0216-v015-1'] } }
+permissions: { contents: read }
+env:
+  PYTHONUTF8: '1'
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  BAE_BUILD_SHA: 476c34c25f81a618b5366fd034d227c3fc5a1646
+defaults: { run: { shell: bash } }
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - name: Check release parent, three profiles and fixtures
+        run: |
+          test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+          git diff --exit-code "$BAE_BUILD_SHA" -- apps crates Cargo.toml Cargo.lock .cargo xtask
+          echo '[profile.dev.package."*"]' > "$RUNNER_TEMP/fast.toml"
+          echo 'opt-level = 0' >> "$RUNNER_TEMP/fast.toml"
+          export BAE_HOME="$RUNNER_TEMP/bae"
+          mkdir -p "$BAE_HOME"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev mesa-vulkan-drivers > /dev/null
+          for variant in host sync ae base; do
+            git restore --worktree -- Cargo.toml
+            python3 profile_prepare.py "$variant"
+            cargo metadata --format-version 1 --no-deps --locked > /dev/null
+          done
+          cargo --config "$RUNNER_TEMP/fast.toml" run --locked -p bae-host --features bae-gpu/vulkan --example profile_probe -- smoke
+      - name: Compare typed values and exact diagnostics with serde, then check mixed inputs
+        run: |
+          export BAE_HOME="$RUNNER_TEMP/bae"
+          python3 parameter_prepare.py check
+          cargo --config "$RUNNER_TEMP/fast.toml" run --locked -p bae-motion --example parameter_compare 2>&1 | tee "$RUNNER_TEMP/command-comparison.log"
+          test "$(grep -c ' cases=' "$RUNNER_TEMP/command-comparison.log")" -eq 20
+          python3 profile_prepare.py params
+          cargo --config "$RUNNER_TEMP/fast.toml" run --locked -p bae-host --features bae-gpu/vulkan --example profile_probe -- sample
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: parameter-comparison, path: '${{ runner.temp }}/command-comparison.log', retention-days: 7 }
+
+  size:
+    needs: smoke
+    runs-on: windows-latest
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: v0.2.15 with the released settings
+        run: python -u profile_build.py base
+      - name: Only bae-interop-ae
+        run: python -u profile_build.py ae
+      - name: Only bae-sync
+        run: python -u profile_build.py sync
+      - name: Host, catalog, preferences, i18n and actions
+        run: python -u profile_build.py host
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: release-levels, path: '${{ runner.temp }}/profiles', retention-days: 7 }
+      - name: Only 20 command readers at the released settings
+        run: python -u profile_build.py params
+      - name: Summarize sizes before handing the binaries to a different machine
+        run: |
+          (cd "$RUNNER_TEMP/programs" && sha256sum */*.exe > ../profiles/programs.sha256)
+          python profile_report.py size | tee "$RUNNER_TEMP/profiles/sizes.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-profiles
+          path: '${{ runner.temp }}/profiles'
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: measurement-programs
+          path: '${{ runner.temp }}/programs'
+          retention-days: 1
+          if-no-files-found: error
+
+  window:
+    needs: size
+    runs-on: windows-latest
+    timeout-minutes: 100
+    env:
+      BAE_GPU_VALIDATION: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: release-profiles, path: '${{ runner.temp }}/profiles' }
+      - uses: actions/download-artifact@v4
+        with: { name: measurement-programs, path: '${{ runner.temp }}/programs' }
+      - name: Check all apps and probes against the build receipts
+        id: receipts
+        run: |
+          cd "$RUNNER_TEMP/programs"
+          sha256sum --check ../profiles/programs.sha256
+          test "$(wc -l < ../profiles/programs.sha256)" -eq 15
+          mkdir -p ../timings ../probe ../fixture
+          python -m pip install --quiet pillow
+      - name: Interleave three rounds of project I/O, sync and command measurements
+        run: |
+          export BAE_HOME="$(cygpath -m "$RUNNER_TEMP")/fixture"
+          export HOME="$BAE_HOME"
+          (
+            cd "$RUNNER_TEMP/programs"
+            for variant in base ae sync host host sync ae base sync base host ae; do
+              echo "$variant"
+              "./$variant/profile_probe.exe"
+            done
+          ) 2>&1 | tee "$RUNNER_TEMP/timings/times.log"
+          (
+            cd "$RUNNER_TEMP/programs"
+            for variant in base params params base base params; do
+              echo "$variant"
+              "./$variant/profile_probe.exe" commands
+            done
+          ) 2>&1 | tee "$RUNNER_TEMP/timings/commands.log"
+          python profile_report.py probes | tee "$RUNNER_TEMP/timings/probes.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: release-timings, path: '${{ runner.temp }}/timings', retention-days: 7 }
+      - name: Compare first presentation, opening, playback and export in three alternating rounds
+        if: ${{ !cancelled() && steps.receipts.outcome == 'success' }}
+        run: |
+          python -u window_probe.py base ae sync host params 2>&1 | tee "$RUNNER_TEMP/benchmark.log"
+          python profile_report.py window | tee "$RUNNER_TEMP/probe/window.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-performance
+          path: |
+            ${{ runner.temp }}/benchmark.log
+            ${{ runner.temp }}/probe/data.json
+            ${{ runner.temp }}/probe/window.md
+            ${{ runner.temp }}/probe/*/bae.txt
+            ${{ runner.temp }}/probe/*/playback.txt
+            ${{ runner.temp }}/probe/*/*_play.png
+          retention-days: 7
