@@ -3951,7 +3951,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         }
         ids::TIME_STRETCH => {
             let layers = session.lock().selected_layers.clone();
-            crate::dialogs::time_stretch(cx, session, &layers);
+            crate::dialogs::time_stretch(cx, session, &layers, false);
             return true;
         }
         ids::AUTO_ORIENT => {
