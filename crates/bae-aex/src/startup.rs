@@ -259,7 +259,7 @@ mod tests {
             row.enabled = true;
         }
         assert!(next.save(&rows).unwrap());
-        assert_eq!(next.take_retries(), [c.clone()]);
+        assert_eq!(next.take_retries(), std::slice::from_ref(&c));
         next.begin();
         assert!(next.enabled(&c));
     }
