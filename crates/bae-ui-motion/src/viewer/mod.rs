@@ -2990,8 +2990,9 @@ impl Panel for CompositionViewer {
             &painter,
         );
         // Effect point controls: a press on a crosshair is theirs.
+        // The pointer can lead the displayed picture during a ruler drag.
         let tracks = self.camera_tracks.frame(
-            ui, &resp, cx, &session, &comp, &view, time, &painter, effective,
+            ui, &resp, cx, &session, &comp, &view, comp.time, &painter, effective,
         );
         let shown = effect_points::Shown::selected(&session);
         let points = effect_points::frame(
@@ -3006,7 +3007,7 @@ impl Panel for CompositionViewer {
             effective,
             &painter,
             &self.prefs,
-            time,
+            comp.time,
         );
         // What AE plug-ins draw over the picture.
         let handles = plugin_handles::frame(
@@ -3021,7 +3022,7 @@ impl Panel for CompositionViewer {
             &view,
             effective,
             &painter,
-            time,
+            comp.time,
             points.owns || points.cursor.is_some(),
         );
         let gradients = gradient_points::frame(
@@ -3035,7 +3036,7 @@ impl Panel for CompositionViewer {
             effective,
             &painter,
             &self.prefs,
-            time,
+            comp.time,
         );
         let points = effect_points::PointsFrame {
             owns: points.owns || handles.owns || gradients.owns,
@@ -3053,7 +3054,7 @@ impl Panel for CompositionViewer {
             &view,
             effective,
             &painter,
-            time,
+            comp.time,
             &selected_layers,
         );
         // Motion paths (C): drawn for the selected layers; a press on a keyframe
