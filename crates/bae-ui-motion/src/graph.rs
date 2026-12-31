@@ -49,10 +49,12 @@ const VPAD: f32 = 14.0;
 /// Gap between the selected keys and the transform box.
 const BOX_MARGIN: f32 = 4.0;
 
-/// Graph Type and Options ▸ the graph type radio group.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Graph Type and Options ▸ the graph type radio group. The Timeline panel saves it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum GraphType {
     /// Speed graph for spatial properties, value graph for the others.
+    #[default]
     Auto,
     Value,
     Speed,

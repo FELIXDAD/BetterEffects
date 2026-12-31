@@ -278,6 +278,39 @@ fn speed_graph_handle_drag_on_position() {
     assert_eq!(ys, vec![0, 1], "X and Y of a 2D layer");
 }
 
+/// #3283: the graph type chosen last is there when the panel comes back.
+#[test]
+fn the_graph_type_is_kept_with_the_panel() {
+    use crate::graph::GraphType;
+    let mut h = H::new();
+    h.keys(POS, &[(0.0, vec3(0.0, 0.0)), (1.0, vec3(600.0, 0.0))]);
+    let mut tl = h.graph();
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    // How many curves have a point at each key: X and Y, or the speed.
+    let curves = |tl: &mut TimelinePanel| {
+        let keys = &tl.graph_editor().last.keys;
+        keys.iter().map(|(_, dim, _)| dim + 1).max().unwrap()
+    };
+    assert_eq!(curves(&mut tl), 1, "Position is a speed graph by itself");
+    for (chosen, drawn) in [
+        (GraphType::Value, 2),
+        (GraphType::Speed, 1),
+        (GraphType::Auto, 1),
+    ] {
+        tl.graph_editor().settings.graph_type = chosen;
+        let saved = tl.save_state().unwrap();
+        tl = TimelinePanel::from_state(Some(&saved));
+        assert_eq!(tl.graph_editor().settings.graph_type, chosen);
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        assert_eq!(curves(&mut tl), drawn, "{chosen:?}");
+    }
+    // What was saved before there was one, and what cannot be read.
+    for old in [json!({"zoom": 0.5}), json!({"graph_type": "other"})] {
+        let mut tl = TimelinePanel::from_state(Some(&old));
+        assert_eq!(tl.graph_editor().settings.graph_type, GraphType::Auto);
+    }
+}
+
 #[test]
 fn transform_box_scales_times_about_the_opposite_edge() {
     let mut h = H::new();

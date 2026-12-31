@@ -1573,6 +1573,8 @@ impl TimelinePanel {
         if let Some(state) = state {
             panel.columns = Columns::load(state);
             panel.display = serde_json::from_value(state["display"].clone()).unwrap_or_default();
+            panel.graph.settings.graph_type =
+                serde_json::from_value(state["graph_type"].clone()).unwrap_or_default();
             panel.zoom = state["zoom"].as_f64().unwrap_or_default().clamp(0.0, 1.0) as f32;
         }
         panel
@@ -1767,7 +1769,12 @@ impl Panel for TimelinePanel {
     }
 
     fn save_state(&self) -> Option<serde_json::Value> {
-        Some(json!({"zoom": self.zoom, "columns":self.columns, "display": self.display}))
+        Some(json!({
+            "zoom": self.zoom,
+            "columns": self.columns,
+            "display": self.display,
+            "graph_type": self.graph.settings.graph_type,
+        }))
     }
 
     fn on_action(&mut self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
