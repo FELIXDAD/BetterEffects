@@ -14,12 +14,14 @@ const FIRST: &str = "Editing Together";
 const OPTIONS: [&str; 4] = ["All", "7 Days", "1 Day", "1 Hour"];
 const NOTE: &str = "Keep each edit for this long, then keep only versions.";
 const ALL_NOTE: &str = "Keep every edit and every named version.";
-const TIP: &str = "BAE saves versions less often as they age, up to six months. Named versions are always kept. If individual edits exceed twice the current project size (at least 20 MB), the oldest synced edits become versions sooner.";
+const TIP: &str = "BAE saves versions less often as they age, up to six months. Named versions are always kept. If detailed history exceeds twice the current project size (minimum 20 MB), BAE turns the oldest synced edits into versions early.";
 const ALL_TIP: &str = "This choice applies to everyone in the project. Choosing a time limit keeps older versions and reduces file size.";
 const WAITING: &str = "Waiting for {name} to sync";
 const STOP: &str = "Stop Waiting";
 const RELEASE: &str = "Stop waiting for {name} when you click OK";
 const CONFIRM: &str = "Stop waiting for {name}? Older edits may be removed. When they reconnect, changes that cannot be merged will be saved in a separate project.";
+const LEGACY: &str =
+    "They are using an older version of BAE and will need to upgrade before rejoining.";
 const READ_ONLY: &str = "You can only view this project’s history settings.";
 
 pub(super) const ZH: &[(&str, &str)] = &[
@@ -47,6 +49,7 @@ pub(super) const ZH: &[(&str, &str)] = &[
         CONFIRM,
         "不再等 {name} 同步？较早的编辑明细可能被清理。对方重新上线时，无法合并的修改会另存为独立项目。",
     ),
+    (LEGACY, "他用的是旧版，之后要升级才能回来。"),
     (READ_ONLY, "此项目的历史设置只能查看。"),
 ];
 
@@ -61,14 +64,32 @@ pub enum Period {
 }
 const PERIODS: [Period; 4] = [Period::All, Period::Week, Period::Day, Period::Hour];
 
+/// Names need not be unique. Recheck the version warning as well as the stable ID.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    pub id: String,
+    pub name: String,
+    pub legacy: bool,
+}
+
+impl Waiting {
+    fn prompt(&self) -> String {
+        let mut text = tr(CONFIRM).replace("{name}", &self.name);
+        if self.legacy {
+            text.push_str("\n\n");
+            text.push_str(tr(LEGACY));
+        }
+        text
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Status {
     pub generation: u64,
     pub current: Period,
     pub writable: bool,
     pub ask: bool,
-    /// Stable client ID and display name. Names need not be unique.
-    pub blockers: Vec<(String, String)>,
+    pub blockers: Vec<Waiting>,
 }
 
 /// Consumed by the shell after the frame. An invocation alone cannot release a client.
@@ -78,7 +99,7 @@ pub struct Change {
     pub previous: Period,
     pub value: Period,
     pub first: bool,
-    pub release: Vec<(String, String)>,
+    pub release: Vec<Waiting>,
 }
 
 #[derive(Debug, Default)]
@@ -119,8 +140,8 @@ pub struct Editor {
     previous: Period,
     chosen: Period,
     first: bool,
-    confirm: Option<(String, String)>,
-    release: Vec<(String, String)>,
+    confirm: Option<Waiting>,
+    release: Vec<Waiting>,
 }
 
 impl Editor {
@@ -195,12 +216,12 @@ impl Editor {
     }
 
     pub(super) fn confirmation(&mut self, ctx: &egui::Context, id: Id) -> bool {
-        let Some((_, name)) = &self.confirm else {
+        let Some(client) = &self.confirm else {
             return false;
         };
         let question = Alert::new(
             AlertKind::Warning,
-            tr(CONFIRM).replace("{name}", name),
+            client.prompt(),
             vec![
                 AlertButton::new(tr(STOP)),
                 AlertButton::new(tr("Cancel")).cancel().default(),
@@ -257,7 +278,7 @@ impl Editor {
             .max_height(100.0)
             .show(ui, |ui| {
                 for client in &status.blockers {
-                    let (id, name) = client;
+                    let Waiting { id, name, .. } = client;
                     let pending = self.release.contains(client);
                     let label = if pending { "Undo" } else { STOP };
                     ui.push_id(id, |ui| {
@@ -290,6 +311,20 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_older_editors_trigger_the_upgrade_warning() {
+        let mut client = Waiting {
+            id: "desk".into(),
+            name: "Sam".into(),
+            legacy: false,
+        };
+        let prompt = client.prompt();
+        assert!(prompt.contains("Sam"));
+        assert!(!prompt.contains(tr(LEGACY)));
+        client.legacy = true;
+        assert_eq!(client.prompt(), format!("{prompt}\n\n{}", tr(LEGACY)));
+    }
 
     #[test]
     fn only_a_first_writable_invitation_prompts_once_per_project() {

@@ -96,7 +96,14 @@ pub fn publish_retention(
             current: period(current),
             writable: writable && native,
             ask: ask && native,
-            blockers,
+            blockers: blockers
+                .into_iter()
+                .map(|(id, name)| bae_ui_motion::dialogs::retention::Waiting {
+                    legacy: doc.legacy_editor(&id),
+                    id,
+                    name,
+                })
+                .collect(),
         },
         open,
     );
@@ -121,10 +128,13 @@ pub fn apply_retention(
         || doc.location().is_some_and(|p| !is_team_project(p))
         || change.previous != period(status.current)
         || (change.first && !status.ask)
-        || change
-            .release
-            .iter()
-            .any(|client| !status.blockers.contains(client))
+        || change.release.iter().any(|client| {
+            !status
+                .blockers
+                .iter()
+                .any(|(id, name)| id == &client.id && name == &client.name)
+                || doc.legacy_editor(&client.id) != client.legacy
+        })
     {
         return Err(tr(RETENTION_CHANGED).to_owned());
     }
@@ -137,8 +147,8 @@ pub fn apply_retention(
     if change.first || status.current != value {
         doc.set_retention(value)?;
     }
-    for (id, _) in change.release {
-        doc.stop_waiting_for(&id)?;
+    for client in change.release {
+        doc.stop_waiting_for(&client.id)?;
     }
     doc.save_versions(true)
         .map_err(|error| version_error(&error))
