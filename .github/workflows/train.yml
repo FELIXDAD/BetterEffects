@@ -1,0 +1,64 @@
+---
+name: Observe one three-second Mac drag on the same signed candidate
+'on':
+  push:
+    branches:
+    - tmp/train-seal014-2m
+env:
+  BAE_BUILD_SHA: 6293902b54164057d024ef7569bd9843b9d41b78
+  PYTHONUTF8: '1'
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  drag:
+    runs-on: macos-15
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-aarch64-apple-darwin
+        path: package
+        run-id: 52898768211
+        github-token: "${{ github.token }}"
+    - name: Match the actual local packages
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+          echo 'a22954d0f892adfcdf6d86b908e1af202a49d5778fb93c2ba7e310a58b6a5fd0  package/BAE-0.2.14-aarch64-macos.dmg' | shasum -a 256 --check -
+      id: packages
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Prepare Mac accessibility
+      run: |
+        swiftc tools/windows/seal_mac.swift -o "$RUNNER_TEMP/ax"
+        echo "SEAL_AX=$RUNNER_TEMP/ax" >> "$GITHUB_ENV"
+        "$RUNNER_TEMP/ax" resolution normal
+    - name: One three-second drag with full desktop frames
+      timeout-minutes: 9
+      run: |-
+        set -euo pipefail
+        python -m pip install -q pillow mss==10.1.0 numpy
+        python -u tools/windows/rc_mouse.py 2>&1 | tee scrub.log
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: drag-mac
+        path: |
+          scrub.log
+          results/*.jsonl
+          results/*.txt
+          results/*.png
+        retention-days: 1
+        if-no-files-found: error
