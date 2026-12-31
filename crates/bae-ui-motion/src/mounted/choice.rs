@@ -18,6 +18,9 @@ pub(super) struct Choice {
 }
 
 impl State {
+    fn show_offer(&mut self, _now: Instant, _busy: bool) -> bool {
+        self.offer()
+    }
     fn offer(&self) -> bool {
         self.policy.remote()
             && self.choice.role == Role::Ask
@@ -52,7 +55,10 @@ impl Mounted {
     pub(crate) fn dialog(&self, ctx: &egui::Context, playing: bool) -> bool {
         self.0.playing.store(playing, Ordering::Relaxed);
         let mut state = self.0.state.lock();
-        if state.offer() {
+        if state.show_offer(
+            Instant::now(),
+            playing || ctx.input(|i| i.pointer.any_down()),
+        ) {
             let id = egui::Id::new("remote-originals");
             let result = dialog::window(ctx, id, tr("Remote Footage"), |ui| {
                 ui.set_width((ctx.content_rect().width() - 60.).clamp(280., 430.));
@@ -289,4 +295,22 @@ fn edit_only_keeps_the_worker_idle_and_a_metered_profile_needs_consent() {
     assert!(s.fetch());
     s.policy.mode = Mode::Local;
     assert!(!s.fetch());
+}
+
+#[test]
+fn no_prompt_while_playing_or_dragging_and_clicking_does_not_close_it() {
+    let mut s = State::default();
+    s.policy.mode = Mode::Remote;
+    s.plan = Some(Arc::new(FootagePlan {
+        missing: [bae_model::PrimPath::new("/card").unwrap()]
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    }));
+    let now = Instant::now();
+    assert!(!s.show_offer(now, true));
+    assert!(!s.show_offer(now + Duration::from_secs(8), true));
+    assert!(!s.show_offer(now + Duration::from_millis(9999), false));
+    assert!(s.show_offer(now + Duration::from_secs(10), false));
+    assert!(s.show_offer(now + Duration::from_secs(11), true));
 }
