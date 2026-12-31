@@ -248,3 +248,86 @@ impl Flavor {
             .ok_or_else(|| format!("no imported footage selected ({error})"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ptr::{null, null_mut};
+
+    #[test]
+    fn import_slots_reject_stale_options_and_keep_footage_when_comp_also_registers() {
+        let suite = super::super::register::import_suite(4)
+            .unwrap()
+            .cast::<ae::AEGP_FIMSuite4>();
+        let mut id = 0;
+        // SAFETY: this is v4. All output slots are writable and the callback
+        // is live throughout the test.
+        unsafe {
+            let io = &*suite;
+            let kinds = io.AEGP_RegisterImportFlavorFileTypes.unwrap();
+            let set = io.AEGP_RegisterImportFlavorImportCallbacks.unwrap();
+            let ext = ae::AEIO_FileKind {
+                ext: ae::AEIO_FileExt {
+                    pad: b'.' as _,
+                    extension: b"xyz".map(|b| b as _),
+                },
+            };
+            assert_eq!(
+                io.AEGP_RegisterImportFlavor.unwrap()(c"Test".as_ptr(), &mut id),
+                0
+            );
+            assert_ne!(kinds(0, 0, null(), 1, &ext), 0);
+            assert_ne!(kinds(id, 0, null(), 1, null()), 0);
+            assert_eq!(kinds(id, 0, null(), 1, &ext), 0);
+            let mut calls = ae::AE_FIM_ImportCallbacks {
+                refcon: null_mut(),
+                verify_cb: None,
+                import_cb: Some(select),
+            };
+            assert_eq!(set(id, 0, &calls), 0);
+            calls.refcon = std::ptr::dangling_mut();
+            assert_eq!(set(id, 2, &calls), 0);
+            let flavors = registered(4);
+            assert_eq!(flavors[0].format.index, 4);
+            let request = FileImport {
+                path: "link.xyz".into(),
+                sequence: None,
+                range: None,
+            };
+            assert_eq!(
+                flavors[0].resolve(&request, &[0]).unwrap(),
+                PathBuf::from("still.png")
+            );
+            assert!(stage(Some("other")).is_none());
+            let mut seq: Sequence = std::mem::zeroed();
+            assert_ne!(
+                io.AEGP_FileSequenceImportOptionsFromFIMImportOptions
+                    .unwrap()(LAST.get(), &mut seq),
+                0
+            );
+            assert_ne!(io.AEGP_SetImportedItem.unwrap()(LAST.get(), null_mut()), 0);
+        }
+    }
+
+    thread_local! {
+        static LAST: std::cell::Cell<Options> = const { std::cell::Cell::new(null_mut()) };
+    }
+
+    unsafe extern "C" fn select(
+        _: *const u16,
+        options: Options,
+        _: i32,
+        _: Item,
+        user: ae::AE_FIM_Refcon,
+    ) -> i32 {
+        if !user.is_null() || !accepts(None) {
+            return bad();
+        }
+        LAST.set(options);
+        let Some(Ok(item)) = stage(Some("still.png")) else {
+            return bad();
+        };
+        // SAFETY: these are the matched handles of this import.
+        unsafe { set_imported_item(options, item) }
+    }
+}

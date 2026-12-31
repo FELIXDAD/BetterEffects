@@ -358,6 +358,17 @@ pub trait MediaFormat: Send + Sync {
     /// `true` for single-image formats that can form image sequences.
     fn is_image(&self) -> bool;
 
+    /// An import descriptor can select a source file for the existing decoder
+    /// registry. The selected file is opened directly, without following a
+    /// chain of further descriptors.
+    fn import_path(
+        &self,
+        _path: &Path,
+        _options: &OpenOptions,
+    ) -> Result<Option<PathBuf>, MediaError> {
+        Ok(None)
+    }
+
     /// Optional per-sequence reader. Its lifetime spans all member opens,
     /// allowing out-of-process formats to reuse their decoder process.
     fn sequence_reader(&self) -> Option<Arc<dyn MediaFormat>> {
@@ -550,7 +561,7 @@ impl MediaFormats {
         path: &Path,
         options: &OpenOptions,
     ) -> Result<Box<dyn MediaSource>, MediaError> {
-        self.open_using(path, options, |format| format.open(path))
+        self.open_using(path, options, |format, source| format.open(source))
             .map(|(source, _)| source)
     }
 
@@ -559,14 +570,16 @@ impl MediaFormats {
         path: &Path,
         options: &OpenOptions,
     ) -> Result<OpenedSource, MediaError> {
-        self.open_using(path, options, |format| format.open_for_library(path))
+        self.open_using(path, options, |format, source| {
+            format.open_for_library(source)
+        })
     }
 
     fn open_using(
         &self,
         path: &Path,
         options: &OpenOptions,
-        open: impl FnOnce(&dyn MediaFormat) -> Result<Box<dyn MediaSource>, MediaError>,
+        open: impl FnOnce(&dyn MediaFormat, &Path) -> Result<Box<dyn MediaSource>, MediaError>,
     ) -> Result<OpenedSource, MediaError> {
         if let Some(layer) = options.psd_layer {
             return crate::psd::open(path, Some(layer)).map(|source| (source, None));
@@ -577,7 +590,12 @@ impl MediaFormats {
         {
             return Err(MediaError::UnsupportedRaw("Blackmagic RAW (BRAW)"));
         }
-        let format = self.find(path)?;
+        let mut format = self.find(path)?;
+        let selected = format.import_path(path, options)?;
+        if let Some(target) = &selected {
+            format = self.find(target)?;
+        }
+        let path = selected.as_deref().unwrap_or(path);
         if format.is_image() {
             let sequence = match options.sequence {
                 SequenceMode::Alphabetical => Some(sequence::alphabetical_sequence(path)?),
@@ -593,7 +611,7 @@ impl MediaFormats {
                 return Ok((Box::new(source.clone()), Some(source)));
             }
         }
-        let result = open(format.as_ref());
+        let result = open(format.as_ref(), path);
         if result.is_err()
             && path
                 .extension()

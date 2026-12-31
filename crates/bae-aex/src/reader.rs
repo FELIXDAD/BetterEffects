@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use bae_aex_host::ipc::{
-    Depth, FILE_SOUND_BLOCK, FileInfo, FileTime, Runner, RunnerError, WORLD_SLACK,
+    Depth, FILE_SOUND_BLOCK, FileImport, FileInfo, FileTime, Runner, RunnerError, WORLD_SLACK,
 };
 use bae_aex_host::stay::FileFormat;
 use bae_gpu::{GpuContext, wgpu};
@@ -24,6 +24,12 @@ use crate::gpu_frame::{FrameBuffers, FramePasses, MovieAlpha};
 
 const STILL: u32 = 8;
 
+// AEIO descriptions only carry input suffixes when INPUT is set. FIM
+// registrations have no AEIO flags and can only resolve, never decode.
+fn importer(format: &FileFormat) -> bool {
+    format.flags == [0; 2] && !format.extensions.is_empty()
+}
+
 struct Readers {
     runner: PathBuf,
     modules: &'static [(PathBuf, FileFormat)],
@@ -37,7 +43,10 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
     const INPUT: u32 = 1;
     const VIDEO: u32 = 16;
     found.retain(|(_, m)| {
-        m.flags[0] & INPUT != 0 && m.flags[0] & (VIDEO | STILL) != 0 && !m.extensions.is_empty()
+        importer(m)
+            || (m.flags[0] & INPUT != 0
+                && m.flags[0] & (VIDEO | STILL) != 0
+                && !m.extensions.is_empty())
     });
     if found.is_empty() {
         return;
@@ -60,7 +69,7 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
     for still in [false, true] {
         let mut suffixes: Vec<_> = modules
             .iter()
-            .filter(|(_, m)| (m.flags[0] & STILL != 0) == still)
+            .filter(|(_, m)| !importer(m) && (m.flags[0] & STILL != 0) == still)
             .flat_map(|(_, m)| m.extensions.iter().map(String::as_str))
             .collect();
         suffixes.sort_unstable();
@@ -77,8 +86,116 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
             sequence: None,
         }));
     }
+    let mut suffixes: Vec<_> = modules
+        .iter()
+        .filter(|(_, m)| importer(m))
+        .flat_map(|(_, m)| m.extensions.iter().map(String::as_str))
+        .collect();
+    suffixes.sort_unstable();
+    suffixes.dedup();
+    if !suffixes.is_empty() {
+        readers.push(Arc::new(Importers {
+            runner: runner.into(),
+            modules,
+            suffixes,
+        }));
+    }
     MediaFormats::install_readers(readers);
     bae_gpu::warm_up::request_redraw();
+}
+
+struct Importers {
+    runner: PathBuf,
+    modules: &'static [(PathBuf, FileFormat)],
+    suffixes: Vec<&'static str>,
+}
+
+impl MediaFormat for Importers {
+    fn id(&self) -> &str {
+        "aegp-import"
+    }
+    fn extensions(&self) -> &[&str] {
+        &self.suffixes
+    }
+    fn sniff(&self, _: &[u8]) -> bool {
+        false
+    }
+    fn is_image(&self) -> bool {
+        false
+    }
+    fn open(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError> {
+        Err(MediaError::UnsupportedFormat(path.display().to_string()))
+    }
+
+    fn import_path(
+        &self,
+        path: &Path,
+        options: &bae_media::OpenOptions,
+    ) -> Result<Option<PathBuf>, MediaError> {
+        use bae_media::SequenceMode;
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default();
+        let range = match options.sequence_range {
+            Some((a, b)) => {
+                let frame = |v| i32::try_from(v).map_err(|e| MediaError::decode(path, e));
+                Some((frame(a)?, frame(b)?))
+            }
+            None => None,
+        };
+        let sequence = match options.sequence {
+            SequenceMode::Single => None,
+            SequenceMode::Sequence => Some(false),
+            SequenceMode::Alphabetical => Some(true),
+        };
+        let mut failure = None;
+        for (plugin, flavor) in self.modules {
+            if !importer(flavor)
+                || !flavor
+                    .extensions
+                    .iter()
+                    .any(|e| e.eq_ignore_ascii_case(ext))
+            {
+                continue;
+            }
+            let resolve = || -> Result<PathBuf, RunnerError> {
+                let mut runner = Runner::start_for(&self.runner, plugin)?;
+                if runner.file_formats(plugin)?.get(flavor.index) != Some(flavor) {
+                    return Err(RunnerError::Failed("file registration changed".into()));
+                }
+                runner.import_file(
+                    flavor,
+                    FileImport {
+                        path: path.into(),
+                        sequence,
+                        range,
+                    },
+                )
+            };
+            match resolve() {
+                Ok(chosen) => return sibling(path, &chosen).map(Some),
+                Err(e) => {
+                    failure.get_or_insert(e);
+                }
+            }
+        }
+        Err(match failure {
+            Some(error) => MediaError::decode(path, error),
+            None => MediaError::UnsupportedFormat(path.display().to_string()),
+        })
+    }
+}
+
+fn sibling(path: &Path, chosen: &Path) -> Result<PathBuf, MediaError> {
+    let source = path.canonicalize().map_err(|e| MediaError::io(path, e))?;
+    let file = chosen
+        .canonicalize()
+        .map_err(|e| MediaError::io(chosen, e))?;
+    if source == file || source.parent() != file.parent() || !file.is_file() {
+        return Err(MediaError::decode(path, "expected a sibling footage file"));
+    }
+    Ok(file)
 }
 
 impl MediaFormat for Readers {
@@ -145,7 +262,8 @@ impl Readers {
             .unwrap_or_default();
         let mut failure = None;
         for (plugin, reader) in self.modules {
-            if (reader.flags[0] & STILL != 0) != self.still
+            if importer(reader)
+                || (reader.flags[0] & STILL != 0) != self.still
                 || (sound && reader.flags[0] & AUDIO == 0)
             {
                 continue;
