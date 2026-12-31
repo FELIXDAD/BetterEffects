@@ -4351,6 +4351,16 @@ fn ocio_names(project: &bae_color::OcioProject) -> bae_aex_host::ipc::OcioNames 
 /// Why a frame is planned again with more values ([`AexEffect::again_with_values`]).
 const MORE_VALUES: &str = "the plug-in asks for an animated parameter at more times";
 
+/// An obsolete preview can still arrive during a scrub. Only a complete
+/// picture may replace the previous one or become a reusable cache entry.
+fn stopped_frame<T: Clone>(reason: String, input: &T) -> Result<T, RenderError> {
+    if bae_render::effect::frame_wanted().is_some() {
+        Err(RenderError::Unfinished(reason))
+    } else {
+        Ok(input.clone())
+    }
+}
+
 /// Whether the frame failed (`e`) only for what BAE did not say of its
 /// `layers`, and can, or because CUDA crashed or the user is to see a window of its:
 /// planned again, it comes.
@@ -4886,7 +4896,7 @@ impl Effect for AexEffect {
                 if e == RunnerError::Abandoned.to_string()
                     || e == RunnerError::Superseded.to_string()
                 {
-                    return Ok(input.clone());
+                    return stopped_frame(e, input);
                 }
                 tracing::warn!("{}: {e}", self.def.name);
                 let own = self.own.as_ref();
@@ -6384,13 +6394,20 @@ mod tests {
     }
 
     #[test]
+    fn an_obsolete_preview_is_unfinished_even_after_a_forced_stop() {
+        for error in [RunnerError::Abandoned, RunnerError::Superseded] {
+            let result = bae_render::effect::with_frame_wanted(Arc::new(|| false), || {
+                stopped_frame(error.to_string(), &42)
+            });
+            assert!(matches!(result, Err(RenderError::Unfinished(_))));
+            assert_eq!(stopped_frame(error.to_string(), &42).unwrap(), 42);
+        }
+    }
+
+    #[test]
     fn a_cooperative_stop_keeps_the_runner() {
-        #[cfg(windows)]
-        let program = std::path::Path::new(r"C:\Windows\System32\more.com");
-        #[cfg(not(windows))]
-        let program = std::path::Path::new("/bin/cat");
         let plugin = unstartable("Superseded");
-        let runner = Runner::start(program).unwrap();
+        let runner = stand_in();
         let pid = runner.pid();
         plugin.state.lock().runner = Some(runner);
         let err = plugin

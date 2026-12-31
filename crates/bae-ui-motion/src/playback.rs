@@ -1645,6 +1645,18 @@ impl PlaybackPreview {
     }
 
     #[cfg(test)]
+    pub(crate) fn saved_on_gpu_or_pending_display(&self, time: Time) -> bool {
+        let state = self.shared.state.lock().unwrap();
+        state.late.as_ref().is_some_and(|s| s.time == time)
+            || state.ready.iter().any(|r| r.time == time)
+            || state
+                .cache
+                .scene
+                .as_ref()
+                .is_some_and(|s| state.cache.frames.contains(&s.frame(time)))
+    }
+
+    #[cfg(test)]
     pub(crate) fn saved_in_ram(&self, time: Time) -> bool {
         let state = self.shared.state.lock().unwrap();
         state
