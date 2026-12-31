@@ -1,0 +1,61 @@
+name: Bounded updates and legacy log repair
+on:
+  push:
+    branches: [tmp/feedback-sync-parts-017a]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - run: |
+          mkdir -p "$RUNNER_TEMP/packets" "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+      - name: Observe the old failures and build the unmodified reader
+        run: |
+          trap 'git restore --source=HEAD -- crates/bae-sync/src crates/bae-sync/tests/segmented.rs' EXIT
+          git restore --source=6ee8496d78d -- crates/bae-sync/src crates/bae-sync/tests/segmented.rs
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-sync --test legacy_packets --no-run
+          cp "$(find target/debug/deps -name 'legacy_packets-*' -executable -type f | head -1)" "$RUNNER_TEMP/reader"
+          if cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-sync --test segmented > red.log 2>&1; then exit 1; fi
+          tail -50 red.log
+          grep -q 'each_wire_update_is_a_causal_prefix_even_on_a_slow_link ... FAILED' red.log
+          grep -q 'both_append_and_repair_fit_old_folder_records ... FAILED' red.log
+      - name: Check packet size, causal prefixes, diagnostics, folder repair and the legacy decoder
+        if: "!cancelled()"
+        run: |
+          export BAE_PACKET_DIR="$RUNNER_TEMP/packets"
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-sync --test segmented
+          "$RUNNER_TEMP/reader"
+      - name: Existing focused checks
+        if: "!cancelled()"
+        run: |
+          function check_sync { cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-sync "$@"; }
+          check_sync --lib -- a_document_that_does_not_fit a_document_that_cannot_be_exported is_not_tried_again lost_update a_failed_update_before_a_snapshot a_snapshot_answer_goes_after too_large oversize over_the_limit over_the_record_limit a_message_over_the_limit --test-threads=1
+          check_sync --test too_large
+          check_sync --test shared_dir -- edits_made_before_a_compaction_snapshot_over_the_limit_are_not_lost what_a_threaded_folder_link_does_not_write_reaches_its_notes
+          check_sync --test convergence -- a_lost_update_is_sent_again_while_the_document_keeps_changing a_large_transfer_over_a_slow_link_is_sent_once
+      - name: Sync lint
+        if: "!cancelled()"
+        run: cargo --config 'profile.dev.package."*".opt-level=0' clippy --locked -p bae-sync --all-targets --features hub -- -D warnings
+      - name: Toolbar lint
+        if: "!cancelled()"
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev >/dev/null
+          cargo --config 'profile.dev.package."*".opt-level=0' clippy --locked -p bae --all-targets -- -D warnings
