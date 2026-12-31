@@ -1,0 +1,49 @@
+---
+name: Timeline shortcut after clearing a search field
+'on':
+  push:
+    branches:
+    - tmp/train-391-field
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+env:
+  BAE_BUILD_SHA: 476c34c25f81a618b5366fd034d227c3fc5a1646
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+jobs:
+  pinyin:
+    runs-on: windows-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "${{ github.sha }}"
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with: {name: bae-x86_64-pc-windows-msvc, path: package, run-id: 52930631957, github-token: "${{ github.token }}"}
+      - run: |
+          test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA"
+          echo "aa0fb05327463a9da999d5c0ff12b813dabbc70ccab96f4fde5c4425c0bf656e  package/target/dist/BAE-0.2.15-x86_64-windows.zip" | sha256sum --check -
+          python -m zipfile -e package/target/dist/BAE-0.2.15-x86_64-windows.zip program
+      - shell: powershell
+        run: |
+          Add-WindowsCapability -Online -Name 'Language.Basic~~~zh-CN~0.0.1.0' | Out-String
+          $list = New-WinUserLanguageList en-US
+          $list.Add('zh-Hans-CN')
+          Set-WinUserLanguageList $list -Force
+      - run: |
+          set -eo pipefail
+          pip install pillow comtypes --quiet
+          pwsh -c 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          mkdir -p out
+          python -u tools/windows/quick_apply_keys.py "$(find program -name bae.exe -print -quit)" out unused panels 2>&1 | tee out/out.txt
+          grep -E '^RESULT failed: 0' out/out.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: field, path: "out/**/*.png\nout/out.txt", retention-days: 7}
