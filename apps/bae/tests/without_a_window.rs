@@ -132,7 +132,11 @@ impl Mcp {
     }
 
     fn start_as(name: &str, args: &[&std::ffi::OsStr]) -> Mcp {
-        let mut child = bae()
+        Self::start_in(bae(), name, args)
+    }
+
+    fn start_in(mut command: Command, name: &str, args: &[&std::ffi::OsStr]) -> Mcp {
+        let mut child = command
             .args(["mcp", "--name", name, "--permission", "any-layer"])
             .args(args)
             .stdin(Stdio::piped())
@@ -198,6 +202,66 @@ impl Mcp {
         drop(self.stdin.take());
         assert!(self.child.wait().unwrap().success());
         self.errors.join().unwrap()
+    }
+}
+
+#[test]
+fn export_aep_loads_installed_effects_for_native_projects() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("dots.bae");
+    let packed = dir.path().join("packed.baez");
+    let command = || {
+        let mut command = bae();
+        command
+            .env("BAE_HOME", dir.path().join("home"))
+            .env("BAE_AEX_ONLY_PLUGIN_PATH", "1")
+            .env(
+                "BAE_PLUGIN_PATH",
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/market"),
+            );
+        command
+    };
+    let mut mcp = Mcp::start_in(
+        command(),
+        "tester",
+        &[project.as_os_str(), "--create".as_ref()],
+    );
+    mcp.script(
+        "var c = app.project.items.addComp('C', 64, 64, 1, 1, 25);
+         c.layers.addSolid([1, 0, 0], 'S', 64, 64, 1)
+           .property('ADBE Effect Parade').addProperty('org.bae.halftone/halftone')
+           .property(2).setValue(40); 1",
+    );
+    mcp.end();
+    let out = command()
+        .arg("pack")
+        .arg(&project)
+        .arg("-o")
+        .arg(&packed)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    for input in [project, packed] {
+        let file = input.with_extension("aep");
+        let out = command()
+            .arg("export-aep")
+            .arg(&input)
+            .arg("-o")
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let mut mcp = Mcp::start_in(command(), "tester", &[file.as_os_str()]);
+        let got = mcp.script(
+            "var fx = app.project.item(1).layer(1).property('ADBE Effect Parade');
+             fx.numProperties && fx.property(1).property(2).value",
+        );
+        assert_eq!(
+            got["result"].as_f64(),
+            Some(40.),
+            "{input:?}: {got} {out:?}"
+        );
+        mcp.end();
     }
 }
 
