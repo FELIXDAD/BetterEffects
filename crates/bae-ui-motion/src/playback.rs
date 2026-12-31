@@ -1221,6 +1221,9 @@ struct Shared {
     /// Tests: and how much longer to prepare.
     #[cfg(test)]
     slower_cpu: std::sync::atomic::AtomicU64,
+    /// Tests can hold the next RAM copy after presentation.
+    #[cfg(test)]
+    readback_gate: Mutex<Option<Arc<Mutex<()>>>>,
     /// Tests: frames evaluated.
     #[cfg(test)]
     prepared: std::sync::atomic::AtomicU64,
@@ -1445,6 +1448,13 @@ impl PlaybackPreview {
     #[cfg(test)]
     pub(crate) fn kept_frames(&self) -> u64 {
         self.shared.kept.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn readback_gate(&self) -> Arc<Mutex<()>> {
+        let gate = Arc::new(Mutex::new(()));
+        *self.shared.readback_gate.lock().unwrap() = Some(gate.clone());
+        gate
     }
 
     /// Frames drawn so far (not taken from a cache).
@@ -3072,6 +3082,12 @@ fn cache_worker(
         // Drop the receiver lock before mapping or copying any pixels.
         let received = rx.lock().unwrap().recv();
         let Ok(write) = received else { return };
+        #[cfg(test)]
+        let gate = shared.readback_gate.lock().unwrap().take();
+        #[cfg(test)]
+        if let Some(lock) = &gate {
+            drop(lock.lock().unwrap());
+        }
         bae_gpu::warm_up::raise_priority(write.urgent);
         let (shutdown, stale, budget) = {
             let state = shared.state.lock().unwrap();
