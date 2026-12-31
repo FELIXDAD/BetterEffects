@@ -1,0 +1,56 @@
+name: Candidate 3 installed reader and headless dialog checks
+on:
+  push:
+    branches: [tmp/train-394proof]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  BAE_GPU_VALIDATION: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - run: rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: x86_64-pc-windows-msvc-build
+        save-if: false
+    - name: Build and verify the three example entry points
+      run: |
+        set -euo pipefail
+        root="$RUNNER_TEMP/aeio-trial"
+        mkdir -p "$root"/{aeio,pulse,nolabel}
+        export BAE_AEX_RUNNER="$(cygpath -aw target/debug/bae-aex-runner.exe)"
+        export BAE_AEX_TEST_READER="$(cygpath -aw "$root/aeio/aeio_reader.aex")"
+        export BAE_AEX_TEST_PULSE="$(cygpath -aw "$root/pulse/aeio_reader.aex")"
+        export BAE_AEX_TEST_UNLABELED="$(cygpath -aw "$root/nolabel/aeio_reader.aex")"
+        cargo build --locked -p bae-aex-runner --bin bae-aex-runner --example aeio_reader
+        cargo test --locked -p bae-aex-runner --test aeio_train -- --test-threads=1 2>&1 | tee install.log
+        grep -F 'test result: ok. 2 passed;' install.log
+        for test in shared_picture_and_pulse_reader_delivers_the_measured_samples_to_the_mixer the_registered_reader_draws_into_the_media_library twenty_movies_keep_their_own_input_and_release_idle_processes untagged_argb_matches_the_script_import_and_respects_ignore a_crash_blocks_only_the_responsible_file_until_reload; do
+          unset BAE_AEX_TEST_CRASH_ON_FRAME
+          if [[ "$test" == a_crash* ]]; then export BAE_AEX_TEST_CRASH_ON_FRAME=1; fi
+          cargo test --locked -p bae-aex --lib -- "$test" --ignored --test-threads=1 2>&1 | tee "$test.log"
+          grep -F 'test result: ok. 1 passed;' "$test.log"
+        done
+    - name: Headless dialog with texture cleanup
+      if: always()
+      run: |
+        set -euo pipefail
+        cargo test --locked -p bae-ui-motion --lib -- target_bitrate_survives_typing_and_reopening_templates --test-threads=1 2>&1 | tee dialog.log
+        grep -F 'test result: ok. 1 passed;' dialog.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: candidate3-tests
+        path: '*.log'
+        retention-days: 2
