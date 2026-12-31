@@ -1338,7 +1338,7 @@ impl Plugin {
             Err(e @ (RunnerError::NeedsTimes | RunnerError::NeedsSounds(_))) => Err(e.to_string()),
             // No fault: FMT Metallic Paint does until its idle hook has made
             // the layer it needs. The frame is without the effect all the same.
-            Err(e @ RunnerError::Cancelled) => Err(e.to_string()),
+            Err(e @ (RunnerError::Cancelled | RunnerError::Superseded)) => Err(e.to_string()),
             Err(e) => {
                 let now = Instant::now();
                 let lately = |t: Instant| now.duration_since(t) < CRASH_WINDOW;
@@ -4881,13 +4881,14 @@ impl Effect for AexEffect {
                 Err(RenderError::Unfinished(e))
             }
             Err(e) => {
-                tracing::warn!("{}: {e}", self.def.name);
-                // The frame shows the layer without the effect: an export
-                // says so. A frame given up because nobody wanted it any
-                // more is not a failure.
-                if e == RunnerError::Abandoned.to_string() {
+                // Neither a cooperative stop nor a forced one should disable
+                // the plug-in or switch future frames to the built-in effect.
+                if e == RunnerError::Abandoned.to_string()
+                    || e == RunnerError::Superseded.to_string()
+                {
                     return Ok(input.clone());
                 }
+                tracing::warn!("{}: {e}", self.def.name);
                 let own = self.own.as_ref();
                 let asks = [
                     LayerDetail::Facts,
@@ -6380,6 +6381,26 @@ mod tests {
             };
             assert_eq!(draws_without_a_scene(&caps), !(camera || lights));
         }
+    }
+
+    #[test]
+    fn a_cooperative_stop_keeps_the_runner() {
+        #[cfg(windows)]
+        let program = std::path::Path::new(r"C:\Windows\System32\more.com");
+        #[cfg(not(windows))]
+        let program = std::path::Path::new("/bin/cat");
+        let plugin = unstartable("Superseded");
+        let runner = Runner::start(program).unwrap();
+        let pid = runner.pid();
+        plugin.state.lock().runner = Some(runner);
+        let err = plugin
+            .with_runner(|_| Err::<(), _>(RunnerError::Superseded))
+            .unwrap_err();
+        assert_eq!(err, RunnerError::Superseded.to_string());
+        let state = plugin.state.lock();
+        assert_eq!(state.runner.as_ref().unwrap().pid(), pid);
+        assert!(state.crashes.is_empty());
+        assert!(!state.disabled);
     }
 
     /// Three plug-ins warm up at once while twice the room a runner needs is
