@@ -3223,7 +3223,8 @@ impl Runner {
             .and_then(|m| m.argb_bytes(size))
             .filter(|_| fps > 0)
             .ok_or_else(|| RunnerError::Failed("invalid AEIO movie dimensions or rate".into()))?;
-        self.frame_memory(len + WORLD_SLACK)?;
+        self.frame_memory(len + WORLD_SLACK + 1)?;
+        *self.shm.as_mut().unwrap().map.last_mut().unwrap() = 0;
         let ask = Request::BeginMovie(Box::new(MovieSpec {
             format: format.clone(),
             path: path.into(),
@@ -3708,7 +3709,16 @@ impl MovieEncoder {
             let reply = r.message(until, &mut watch)?;
             if stopped() {
                 if reply.is_none() {
-                    r.stop("movie export cancelled".into());
+                    // A polling writer gets the interrupt and can finish
+                    // cleanup. Bound the wait for one that never polls.
+                    if let Some(shm) = r.shm.as_mut() {
+                        shm.signal();
+                    }
+                    if r.message(Instant::now() + Duration::from_millis(250), &mut watch)?
+                        .is_none()
+                    {
+                        r.stop("movie export cancelled".into());
+                    }
                 }
                 return Err(RunnerError::Cancelled);
             }

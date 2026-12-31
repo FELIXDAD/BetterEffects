@@ -246,4 +246,47 @@ fn check_movie_stop(set: &MediaEncoders, settings: &EncodeSettings, folder: &Pat
         fs::remove_file(folder.join(stage)).unwrap();
     }
     fs::remove_file(&settings.path).unwrap();
+
+    let mut cancel = settings.clone();
+    cancel.path = folder.join("cancel.b3o");
+    let offset = fs::metadata(folder.join("answers.tsv")).unwrap().len() as usize;
+    let mut e = set.create(&cancel).unwrap();
+    let flag = Arc::new(AtomicBool::new(false));
+    e.set_cancel(flag.clone());
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let since = Instant::now();
+            while !fs::read_to_string(folder.join("answers.tsv")).unwrap()[offset..]
+                .contains("StopWindow")
+            {
+                assert!(since.elapsed() < Duration::from_secs(8));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            flag.store(true, Ordering::Relaxed);
+        });
+        assert!(matches!(frame(&mut *e), Err(MediaError::Canceled)));
+        e.abort();
+    });
+    let log = fs::read_to_string(folder.join("answers.tsv")).unwrap();
+    let tail = &log[offset..];
+    let mut lines = tail.lines();
+    for name in [
+        "Interrupted",
+        "GetOutputInfo",
+        "GetSizes",
+        "EndAdding",
+        "Flush",
+        "WriteLabels",
+        "DisposeOutputOptions",
+    ] {
+        assert!(
+            lines.any(|l| l.starts_with(&format!("AEIO\t{name}\t"))),
+            "{tail}"
+        );
+    }
+    assert!(
+        tail.lines()
+            .any(|l| l.contains("Interrupted") && l.ends_with("\t517"))
+    );
+    assert!(!cancel.path.exists());
 }
