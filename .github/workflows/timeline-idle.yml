@@ -1,0 +1,54 @@
+name: train 393 timeline idle
+on:
+  push:
+    branches: [tmp/train-393idle]
+permissions:
+  contents: read
+jobs:
+  idle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 48
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev fonts-liberation > /dev/null
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: linux-timeline-cost
+          save-if: false
+      - name: Build both Rust test executables and interleave three paired 200-frame samples
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir results
+          cp tools/train/whipbench.rs results/
+          for pair in 392=0d83a00f1627b48c0e890ac63b99639204f78b2b 393=4add2a7ba2ade6ffb803ffb257c7dbf964d9e416; do
+            n=${pair%=*}
+            rev=${pair#*=}
+            git switch --detach --discard-changes "$rev"
+            test "$(git rev-parse HEAD)" = "$rev"
+            echo "$n $rev" | tee -a results/sources.txt
+            git diff --exit-code
+            cat results/whipbench.rs >> crates/bae-ui-motion/src/timeline/tests/expressions.rs
+            cargo test --locked -p bae-ui-motion --lib --no-run --message-format=json > "$RUNNER_TEMP/compile.json" || { tail -5 "$RUNNER_TEMP/compile.json"; exit 1; }
+            exe=$(jq -r 'select(.reason=="compiler-artifact" and .target.name=="bae_ui_motion" and .executable!=null) | .executable' "$RUNNER_TEMP/compile.json")
+            test -x "$exe"
+            cp "$exe" "$RUNNER_TEMP/motion-$n"
+          done
+          cd crates/bae-ui-motion
+          for n in 392 393 392 393 392 393; do
+            echo "run $n" | tee -a ../../results/timings.txt
+            "$RUNNER_TEMP/motion-$n" whip_frame_timing --test-threads=1 --nocapture | tee -a ../../results/timings.txt
+          done
+          test "$(grep -c 'Timeline drag=false' ../../results/timings.txt)" = 6
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: idle-393
+          path: results/
+          retention-days: 7
