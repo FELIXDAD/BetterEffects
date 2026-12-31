@@ -14,10 +14,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: rustup toolchain install || rustup show
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libfontconfig1-dev libasound2-dev libudev-dev
+          rustup toolchain install || rustup show
+          printf '\n[profile.dev.package."*"]\nopt-level=0\n' >> .cargo/config.toml
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: gaps-history
+          shared-key: formats-blocks
+          cache-on-failure: true
       - shell: bash
         run: |
           set -o pipefail
