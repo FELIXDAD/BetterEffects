@@ -973,6 +973,48 @@ fn a_color_depth_that_is_not_set_is_the_default() {
     }
 }
 
+#[test]
+fn legacy_project_depth_survives_a_rewrite() {
+    let bytes = aep::encode(&example(), &CONTROLS).unwrap();
+    // None removes a header, 255 cuts it short just before its depth byte.
+    for (old, new, expected) in [
+        (Some(0), None, "8"),
+        (Some(1), None, "16"),
+        (Some(2), None, "32"),
+        (Some(2), Some(0), "8"),
+        (Some(0), Some(1), "16"),
+        (Some(1), Some(2), "32"),
+        (Some(2), Some(9), "32"),
+        (Some(1), Some(255), "16"),
+        (Some(255), None, "8"),
+        (Some(9), Some(9), "8"),
+        (None, None, "8"),
+    ] {
+        let legacy = rewrite(&bytes, &move |ty, body| {
+            let mut data = body.to_vec();
+            match ty {
+                b"nhed" if old == Some(255) => data.truncate(15),
+                b"nnhd" if new == Some(255) => data.truncate(24),
+                b"nhed" => data[15] = old?,
+                b"nnhd" => data[24] = new?,
+                _ => {}
+            }
+            Some(data)
+        });
+        let doc = aep::read_aep(&legacy, "legacy.aep").unwrap();
+        let saved = aep::encode(&doc, &CONTROLS).unwrap();
+        let back = aep::read_aep(&saved, "saved.aep").unwrap();
+        for project in [&doc, &back] {
+            let depth = project.root("project").unwrap().spec.attrs.get("bit_depth");
+            assert_eq!(
+                depth.and_then(|a| a.value.clone()),
+                Some(Value::Enum(expected.into())),
+                "nhed={old:?}, nnhd={new:?}"
+            );
+        }
+    }
+}
+
 /// How much of its layer a layer parameter reads (the menu beside it: Source,
 /// Masks, Effects & Masks) goes with the layer, as AE 26.2.1 keeps it.
 #[test]
