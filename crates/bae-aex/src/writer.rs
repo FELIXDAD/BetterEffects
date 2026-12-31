@@ -13,6 +13,8 @@ use bae_media::{
 
 const FLUSH: &str = "The {name} plug-in failed to finish the output sequence (AEIO_Flush). Any previous file has been kept.";
 const FAILED: &str = "The {name} plug-in could not write the movie. {reason}";
+const TIMEOUT: &str =
+    "The {name} plug-in did not finish writing the file. Any previous file has been kept.";
 
 pub(super) fn publish(exe: &Path, found: &[(PathBuf, FileFormat)]) {
     let mut writers = Vec::new();
@@ -40,6 +42,7 @@ pub(super) fn publish(exe: &Path, found: &[(PathBuf, FileFormat)]) {
                 "“{name}”插件刷新输出序列失败（AEIO_Flush）。已有的文件会保留。",
             ),
             (FAILED, "“{name}”插件未能写出影片。{reason}"),
+            (TIMEOUT, "“{name}”插件没有把文件写完。已有的文件会保留。"),
         ]);
         MediaEncoders::install_writers(writers);
     }
@@ -65,6 +68,12 @@ impl MovieWriter for Writer {
 }
 
 fn failed(name: &str, e: RunnerError) -> MediaError {
+    if matches!(e, RunnerError::Cancelled) {
+        return MediaError::Canceled;
+    }
+    if matches!(&e, RunnerError::Failed(s) if s=="AEIO movie stalled") {
+        return MediaError::Writer(bae_i18n::tr(TIMEOUT).replace("{name}", name));
+    }
     let message = if matches!(&e, RunnerError::Failed(s) if s.starts_with("AEIO_Flush failed (")) {
         tracing::warn!("{name}: {e}");
         bae_i18n::tr(FLUSH).to_owned()
@@ -99,6 +108,7 @@ impl EncoderFormat for Writer {
         }
         let start = || {
             let mut runner = Runner::start_for(&self.exe, &self.plugin)?;
+            runner.watch_cpu(bae_platform::process::cpu_time);
             let modules = runner.file_formats(&self.plugin)?;
             if modules.get(self.format.index) != Some(&self.format) {
                 return Err(RunnerError::Failed("AEIO registration changed".into()));
@@ -180,6 +190,10 @@ impl Encoder for Encoding {
             frames: self.frames,
             ..Default::default()
         })
+    }
+
+    fn set_cancel(&mut self, cancel: Arc<std::sync::atomic::AtomicBool>) {
+        self.movie.set_cancel(cancel);
     }
 
     fn abort(self: Box<Self>) {
