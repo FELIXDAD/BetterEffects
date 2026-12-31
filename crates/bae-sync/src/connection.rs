@@ -929,6 +929,7 @@ impl Connection {
         session_config.client = config.client.clone();
         let send_data = session_config.send_data;
         let mut session = SyncSession::new(session_config);
+        session.export_in_background(config.wake.clone());
         if let Some(p) = config.presence.clone() {
             session.set_presence(p);
         }

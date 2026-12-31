@@ -420,6 +420,16 @@ impl ChangeStore {
         new_store.encode_from(start_vv, start_frontiers, latest_vv, latest_frontiers)
     }
 
+    /// BAE patch: encode fixed, already committed ranges on a cloned store
+    /// handle, without the document's transaction barrier or its oplog lock.
+    pub fn export_ranges_aside(&self, spans: &[IdSpan]) -> Result<Vec<u8>, crate::LoroEncodeError> {
+        use crate::encoding::{encode_with, EncodeMode};
+        encode_with(EncodeMode::FastUpdates, &mut |out| {
+            self.export_blocks_in_range(spans, out);
+            Ok(())
+        })
+    }
+
     pub(super) fn export_blocks_in_range<W: std::io::Write>(&self, spans: &[IdSpan], w: &mut W) {
         // A change store needs each peer's counters to be contiguous, so merge the
         // ranges of each peer and put the k-th range of every peer into the k-th

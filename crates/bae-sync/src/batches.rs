@@ -1,8 +1,7 @@
 //! Splitting *operations*, never bytes. Each prefix must be usable by an old
 //! reader on its own: a later frame can be lost, delayed or never written.
 use bae_model::loro::{
-    Counter, ExportMode, ID, IdSpan, LoroDoc, LoroValue, TreeParentId, ValueOrContainer,
-    VersionVector,
+    Counter, ID, IdSpan, LoroDoc, LoroValue, TreeParentId, ValueOrContainer, VersionVector,
 };
 
 use crate::{
@@ -13,7 +12,7 @@ use crate::{
 /// Only remember split points across backpressure, not the encoded document.
 /// Each pending interval is (from, last end], followed by the other ends in
 /// reverse order. A changed peer version invalidates the plan.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Batches {
     from: VersionVector,
     ends: Vec<VersionVector>,
@@ -110,7 +109,10 @@ impl Batches {
         loop {
             let end = self.ends.last().expect("pending range");
             let spans = self.from.get_missing_span(end);
-            let data = source.export(ExportMode::updates_in_range(spans.as_slice()))?;
+            // Pin the store, not the document lock. Ranges refer only to
+            // committed operations, including when a new edit is in progress.
+            let store = source.inner().oplog().lock().change_store().clone();
+            let data = store.export_ranges_aside(&spans)?;
             let msg = Message::Updates {
                 doc: doc.clone(),
                 version: end.clone(),
