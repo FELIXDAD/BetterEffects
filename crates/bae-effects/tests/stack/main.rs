@@ -839,7 +839,7 @@ fn numbers_sparse_project_keeps_the_old_default_picture() {
     let defaults = draw(&mut fx);
     if let Some(frame) = &defaults {
         assert_eq!(&frame[..4], &[0; 4]);
-        assert!(frame.chunks_exact(4).any(|p| p == [255, 0, 0, 255]));
+        assert!(frame.as_chunks::<4>().0.contains(&[255, 0, 0, 255]));
     }
     for (id, value) in [
         (4, Value::Int(0)),
@@ -866,4 +866,40 @@ fn numbers_sparse_project_keeps_the_old_default_picture() {
     assert_eq!(prim.value("param:0009"), Some(&Value::Bool(true)));
     assert_eq!(prim.value("param:0004"), Some(&Value::Int(0)));
     assert!(old == draw(&mut fx));
+}
+
+#[test]
+fn numbers_native_single_override_moves_even_without_a_saved_point_or_color() {
+    use bae_model::{Value, effect::param_attr};
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let layer = fx.solid(&comp, [0.5; 3], [64, 32]);
+    let cases = [
+        (11, 6, Value::Float(55.)),
+        (12, 10, Value::Float(7.)),
+        (7, 12, Value::Int(4)),
+        (13, 11, Value::Bool(true)),
+        (10, 13, Value::Float(3.)),
+    ];
+    let mut paths = Vec::new();
+    for (from, _, v) in &cases {
+        let path = fx.apply(&layer, "ADBE Numbers2");
+        for id in 4..=14 {
+            fx.run("attr.clear", json!({"path":path,"attr":param_attr(id)}));
+        }
+        fx.param(&path, *from, json!(v));
+        paths.push(path);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("single.bae");
+    Project::from_stage(fx.stage).save_as(&file).unwrap();
+    for _ in 0..2 {
+        let mut project = Project::open(&file).unwrap();
+        for (path, (_, to, v)) in paths.iter().zip(&cases) {
+            let effect = project.stage.prim(path).unwrap();
+            assert_eq!(effect.value(&param_attr(*to)), Some(v));
+            assert_eq!(effect.value("param:0009"), Some(&Value::Bool(true)));
+        }
+        project.save().unwrap();
+    }
 }

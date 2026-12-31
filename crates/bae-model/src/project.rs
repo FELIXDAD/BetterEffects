@@ -700,12 +700,17 @@ fn restore_white_mattes(stage: &mut Stage) {
 }
 
 // Native Numbers effects used panel order through 0.2.16. AE imports already
-// stored the suffix of each match name, even on a type mismatch. Require a
-// distinctive old value and reject mixed layouts, including weaker opinions.
+// stored the suffix of each match name, even on a type mismatch. A file with
+// a retained AE definition can also contain native instances. In that case
+// require positive evidence per instance. Always reject mixed layouts.
 fn restore_numbers(stage: &mut Stage) {
     use crate::effect::param_attr;
     use crate::{AuthorId, Op, PrimType, Value};
 
+    let has_definition = PrimPath::new("/project")
+        .ok()
+        .and_then(|path| stage.prim(&path))
+        .is_some_and(|p| p.attr("ae:effect_definition:ADBE_Numbers2").is_some());
     let ids = [
         (6, 7),
         (7, 12),
@@ -733,7 +738,9 @@ fn restore_numbers(stage: &mut Stage) {
             if !prim.is_a(&PrimType::EFFECT) || prim.attr_source("match_name") != Some(layer.id()) {
                 continue;
             }
-            let mut legacy = false;
+            // New native effects store typed defaults at the new IDs. An old
+            // native effect might only have, for example, size at 0011.
+            let mut legacy = !has_definition;
             for l in stage.sublayers() {
                 for (id, _) in ids {
                     let Some(a) = l.attr(path, &param_attr(id)) else {
@@ -752,9 +759,9 @@ fn restore_numbers(stage: &mut Stage) {
                     }
                 }
             }
-            // New instances and AE imports carry explicit defaults. A sparse
-            // native file may omit every identifying value. In that case do
-            // not move any existing stream, only pin the old fallback values.
+            if !legacy {
+                continue;
+            }
             let old_defaults = [
                 (4, Value::Int(0)),
                 (8, Value::Color([1.; 4])),
@@ -774,22 +781,17 @@ fn restore_numbers(stage: &mut Stage) {
                 ));
             };
             // Snapshot the whole permutation before replacing any opinion.
-            if legacy {
-                for l in stage.sublayers() {
-                    for (from, to) in ids {
-                        let spec = l.attr(path, &param_attr(from));
-                        let attr = param_attr(to);
-                        if spec != l.attr(path, &attr) {
-                            replace(l.id(), attr, spec.cloned());
-                        }
+            for l in stage.sublayers() {
+                for (from, to) in ids {
+                    let spec = l.attr(path, &param_attr(from));
+                    let attr = param_attr(to);
+                    if spec != l.attr(path, &attr) {
+                        replace(l.id(), attr, spec.cloned());
                     }
                 }
             }
             for (to, default) in old_defaults {
-                let from = ids
-                    .iter()
-                    .find(|(_, id)| legacy && *id == to)
-                    .map_or(to, |p| p.0);
+                let from = ids.iter().find(|(_, id)| *id == to).map_or(to, |p| p.0);
                 if prim.attr(&param_attr(from)).is_none() {
                     replace(
                         layer.id(),
