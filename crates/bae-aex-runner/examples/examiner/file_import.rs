@@ -1,0 +1,111 @@
+//! An import descriptor selects the sibling image with the same stem.
+use super::*;
+
+unsafe fn manager<'a>(basic: &'a ae::SPBasicSuite) -> Option<Suite<'a, ae::AEGP_FIMSuite4>> {
+    // SAFETY: this name and version designate the fourth import suite.
+    unsafe { acquire(basic, c"AEGP File Import Manager Suite", 4) }
+}
+
+/// # Safety
+/// The host keeps the basic suite and the plug-in live through import.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ImportMain(
+    basic: *mut ae::SPBasicSuite,
+    _: i32,
+    _: i32,
+    id: i32,
+    _: *mut ae::AEGP_GlobalRefcon,
+) -> i32 {
+    // SAFETY: registration takes copies of both the extension and the callbacks.
+    unsafe {
+        let Some(s) = manager(&*basic) else {
+            return BAD;
+        };
+        let mut flavor = 0;
+        let kind = ae::AEIO_FileKind {
+            ext: ae::AEIO_FileExt {
+                pad: b'.' as _,
+                extension: b"b3i".map(|b| b as _),
+            },
+        };
+        let calls = ae::AE_FIM_ImportCallbacks {
+            refcon: basic.cast(),
+            verify_cb: Some(verify_import),
+            import_cb: Some(import),
+        };
+        let io = s.table;
+        if io.AEGP_RegisterImportFlavor.unwrap()(c"BAE Link".as_ptr(), &mut flavor) != 0
+            || flavor <= 0
+            || io.AEGP_RegisterImportFlavorFileTypes.unwrap()(flavor, 0, null(), 1, &kind) != 0
+            || io.AEGP_RegisterImportFlavorImportCallbacks.unwrap()(flavor, 0, &calls) != 0
+        {
+            return BAD;
+        }
+        register(basic, id, Probe::Still)
+    }
+}
+
+unsafe extern "C" fn verify_import(path: *const u16, _: ae::AE_FIM_Refcon, yes: *mut u8) -> i32 {
+    // SAFETY: the name and the result are supplied by the host.
+    unsafe {
+        *yes = u8::from(read(path).is_some());
+    }
+    0
+}
+
+unsafe extern "C" fn import(
+    path: *const u16,
+    options: ae::AE_FIM_ImportOptions,
+    action: i32,
+    item: ae::AEGP_ItemH,
+    context: ae::AE_FIM_Refcon,
+) -> i32 {
+    // SAFETY: the context is the basic suite passed at startup. The name
+    // and the options are borrowed for this callback only.
+    unsafe {
+        let basic = &*context.cast::<ae::SPBasicSuite>();
+        let Some(s) = manager(basic) else { return BAD };
+        let Some(f) = acquire::<ae::AEGP_FootageSuite5>(basic, c"AEGP Footage Suite", 11) else {
+            return BAD;
+        };
+        let mut seq: ae::AEGP_FileSequenceImportOptions = std::mem::zeroed();
+        let get = s
+            .table
+            .AEGP_FileSequenceImportOptionsFromFIMImportOptions
+            .unwrap();
+        let select = s.table.AEGP_SetImportedItem.unwrap();
+        if action != -1
+            || !item.is_null()
+            || get(null_mut(), &mut seq) == 0
+            || get(options, &mut seq) != 0
+            || seq.all_in_folderB != 1
+            || seq.force_alphabeticalB != 0
+            || seq.start_frameL != 2
+            || seq.end_frameL != 3
+            || select(options, null_mut()) == 0
+        {
+            return BAD;
+        }
+        let Some(len) = (4..32768).find(|&n| *path.add(n) == 0) else {
+            return BAD;
+        };
+        let mut target = std::slice::from_raw_parts(path, len - 3).to_vec();
+        target.extend("b3s".encode_utf16().chain([0]));
+        let mut kept = null_mut();
+        let mut added = null_mut();
+        let new = f.table.AEGP_NewFootage.unwrap();
+        let add = f.table.AEGP_AddFootageToProject.unwrap();
+        if new(0, target.as_ptr(), null(), &seq, 0, null_mut(), &mut kept) != 0
+            || add(kept, null_mut(), &mut added) != 0
+            || added.is_null()
+            || select(null_mut(), added) == 0
+            || select(options, added) != 0
+        {
+            return BAD;
+        }
+        if read(path).is_some_and(|b| b[4] == b'!') {
+            return BAD;
+        }
+    }
+    0
+}

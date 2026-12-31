@@ -1186,6 +1186,40 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs BAE_AEX_RUNNER and the ImportMain example in BAE_AEX_TEST_IMPORT"]
+    fn registered_import_runs_verify_then_selects_one_sibling_sequence() {
+        let exe = PathBuf::from(std::env::var_os("BAE_AEX_RUNNER").unwrap());
+        let plugin = PathBuf::from(std::env::var_os("BAE_AEX_TEST_IMPORT").unwrap());
+        let mut runner = Runner::start_for(&exe, &plugin).unwrap();
+        let modules = runner.file_formats(&plugin).unwrap();
+        assert_eq!(modules.len(), 2);
+        drop(runner);
+        publish(
+            &exe,
+            modules.into_iter().map(|m| (plugin.clone(), m)).collect(),
+        );
+        let formats = MediaFormats::builtin();
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("图01.b3i");
+        for i in 1..=3 {
+            let path = dir.path().join(format!("图{i:02}.b3s"));
+            std::fs::write(path, b"BAE3............").unwrap();
+        }
+        let mut opts = bae_media::OpenOptions::sequence(FrameRate::FPS_30);
+        opts.sequence_range = Some((2, 3));
+        for content in [b"FAIL............", b"BAE3!..........."] {
+            std::fs::write(&link, content).unwrap();
+            assert!(formats.open(&link, &opts).is_err());
+        }
+        std::fs::write(&link, b"BAE3............").unwrap();
+        let source = formats.open(&link, &opts).unwrap();
+        let info = source.info();
+        assert_eq!(info.path, dir.path().join("图02.b3s"));
+        assert_eq!(info.kind, MediaKind::ImageSequence);
+        assert_eq!(info.video.as_ref().unwrap().frame_count, Some(2));
+    }
+
+    #[test]
     #[ignore = "needs BAE_AEX_RUNNER and the StillMain example in BAE_AEX_TEST_STILL"]
     fn registered_stills_keep_native_sequence_rate_and_read_each_member_at_zero() {
         let exe = PathBuf::from(std::env::var_os("BAE_AEX_RUNNER").unwrap());

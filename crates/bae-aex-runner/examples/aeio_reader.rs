@@ -15,6 +15,9 @@ mod log;
 #[path = "examiner/reader_audio.rs"]
 mod audio;
 
+#[path = "examiner/file_import.rs"]
+mod file_import;
+
 #[path = "examiner/writer.rs"]
 mod writer;
 
