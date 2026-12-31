@@ -1,0 +1,41 @@
+name: Single selected preset when CC is the only row
+on:
+  push:
+    branches: ['tmp/icons-names-cc-preset']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - shell: bash
+        run: |
+          file=crates/bae-ui/src/settings/translations.rs
+          git show HEAD~2:"$file" > "$file"
+          if cargo test --locked -p bae-ui --lib cc_alone_highlights_only_the_original_preset > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -32 "$RUNNER_TEMP/red"
+          grep 'left: 2' "$RUNNER_TEMP/red"
+      - shell: bash
+        if: '!cancelled()'
+        run: |
+          git restore crates/bae-ui/src/settings/translations.rs
+          cargo test --locked -p bae-ui --lib cc_alone_highlights_only_the_original_preset
+          cargo fmt -p bae-ui --check
+          cargo clippy --locked -p bae-ui --all-targets --no-deps -- -D warnings
