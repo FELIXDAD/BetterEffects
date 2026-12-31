@@ -1,0 +1,32 @@
+name: Check 4K60 noise at four target bitrates on mac
+on: { push: { branches: ['tmp/bitrate-mac-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: |
+          set -euo pipefail
+          uname -m
+          sw_vers
+          printf '%s\n' '#include <CoreFoundation/CoreFoundation.h>' '#include <VideoToolbox/VideoToolbox.h>' '#include <stdio.h>' 'int main(void) {' '    CMVideoCodecType types[] = {kCMVideoCodecType_H264, kCMVideoCodecType_HEVC};' '    const void *keys[]={kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder};' '    const void *vals[]={kCFBooleanTrue};' '    CFDictionaryRef spec=CFDictionaryCreate(NULL,keys,vals,1,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks);' '    for(int i=0;i<2;i++){' '        CFStringRef name=NULL;' '        CFDictionaryRef props=NULL;' '        OSStatus e=VTCopySupportedPropertyDictionaryForEncoder(3840,2160,types[i],spec,&name,&props);' '        fprintf(stderr,"%s 3840x2160 preferred VT encoder status=%d ",i?"HEVC":"H264",(int)e);' '        if(name) {CFShow(name); CFRelease(name);}' '        if(props) CFRelease(props);' '    }' '    CFRelease(spec);' '    return 0;' '}' > "$RUNNER_TEMP/encoder.c"
+          clang "$RUNNER_TEMP/encoder.c" -framework CoreFoundation -framework CoreMedia -framework VideoToolbox -o "$RUNNER_TEMP/encoder" && "$RUNNER_TEMP/encoder" || echo "Encoder name unavailable"
+          python3 -c 'from pathlib import Path
+          p=Path("Cargo.toml")
+          text=p.read_text().replace("[profile.dev.package.\"*\"]\nopt-level = 2","[profile.dev.package.\"*\"]\nopt-level = 0")
+          p.write_text(text+"\n[profile.dev.package.bae-media]\nopt-level=3\n")'
+          printf '\n#[cfg(test)] mod bitrate_matrix;\n' >> crates/bae-media/src/lib.rs
+          printf '%s\n' 'use crate::{AlphaMode, CpuFrame, EncodeSettings, FrameRate, MediaEncoders, PixelAspect, PixelFormat, VideoCodec};' 'use std::time::Instant;' '' 'fn sample(codec: VideoCodec, rate: u64) -> Result<(), String> {' '    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;' '    let path=dir.path().join("noise.mp4");' '    let (width,height)=(3840u32,2160u32);' '    let mut settings=EncodeSettings::new(&path,codec,width,height,FrameRate::FPS_60);' '    settings.bit_rate=Some(rate*1_000_000);' '    let encoders=MediaEncoders::builtin();' '    let id=encoders.iter().find(|f| f.supports(&settings)).map_or("unavailable", |f| f.id());' '    eprintln!("OPEN {codec:?} target={rate} encoder={id} cbr={}",settings.constant_bit_rate);' '    let start=Instant::now();' '    let mut writer=encoders.create(&settings).map_err(|e| format!("open {e}"))?;' '    let open=start.elapsed();' '    let mut first=std::time::Duration::ZERO;' '    let mut push=std::time::Duration::ZERO;' '    let mut state=0x9E37_79B9_7F4A_7C15u64;' '    let mut frame=CpuFrame {width,height,format:PixelFormat::Rgba8,alpha:AlphaMode::Opaque,' '        pixel_aspect:PixelAspect::SQUARE,color:settings.color.clone(),data:vec![0; (width*height*4) as usize]};' '    for i in 0..180 {' '        for p in frame.data.chunks_exact_mut(4) {' '            state ^= state >> 12;' '            state ^= state << 25;' '            state ^= state >> 27;' '            let x=(state.wrapping_mul(0x2545_F491_4F6C_DD1D)>>32) as u32;' '            p.copy_from_slice(&(x|0xff00_0000).to_le_bytes());' '        }' '        let tick=Instant::now();' '        writer.push_frame(&frame).map_err(|e| format!("frame={i} {e}"))?;' '        let wait=tick.elapsed();' '        if i==0 {first=wait;} else {push+=wait;}' '    }' '    let movie=writer.finish().map_err(|e| format!("finish {e}"))?;' '    let elapsed=start.elapsed();' '    let moov=crate::mp4::read_moov(&path).ok_or("moov")?;' '    let sizes=crate::mp4::video_sample_sizes(&moov).ok_or("sample sizes")?;' '    let bytes:u64=sizes.iter().map(|n|u64::from(*n)).sum();' '    let mut times=crate::mp4::video_samples(&moov).map(|t| t.map(|s|s.presentation).collect::<Vec<_>>()).unwrap_or_default();' '    times.sort_unstable();' '    let total=path.metadata().map_err(|e|e.to_string())?.len();' '    let rate_measured=bytes as f64 * 8.0 / 3_000_000.0;' '    let size=crate::mp4::picture_size(&path);' '    eprintln!("RESULT {codec:?} target={rate} actual={rate_measured:.4} encoder={id} frames={} samples={} size={size:?} bytes={bytes} file={total} stamps={:?}..{:?} open_ms={:.2} first_ms={:.2} next_ms={:.2} wall_s={:.3}",' '        movie.frames,sizes.len(),times.first(),times.last(),open.as_secs_f64()*1000.,first.as_secs_f64()*1000.,push.as_secs_f64()*1000./179., elapsed.as_secs_f64());' '    if movie.frames!=180 || sizes.len()!=180 || size!=Some([width,height]) || sizes.contains(&0) {' '        return Err("invalid samples".into());' '    }' '    if !times.is_empty() && (times.len()!=180 || (times[179]-times[0]-29_833_333).abs()>10000) {' '        return Err("not 60 fps".into());' '    }' '    Ok(())' '}' '' '#[test]' 'fn export_bitrate_noise_matrix() {' '    let mut failures=0;' '    for codec in [VideoCodec::H264, VideoCodec::Hevc] {' '        for rate in [80,240,400,800] {' '            if let Err(e)=sample(codec,rate) {' '                failures+=1;' '                eprintln!("FAILED-EXPORT {codec:?} target={rate} {e}");' '            }' '        }' '    }' '    assert_eq!(failures,0);' '}' > crates/bae-media/src/bitrate_matrix.rs
+          cargo test --locked -p bae-media --lib export_bitrate_noise_matrix -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bitrate.log"
+          grep -q '1 passed; 0 failed' "$RUNNER_TEMP/bitrate.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bitrate-mac
+          path: ${{ runner.temp }}/bitrate.log
+          retention-days: 7
