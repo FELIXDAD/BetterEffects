@@ -1379,7 +1379,7 @@ pub(super) struct PlaybackPreview {
     registry: Arc<ViewportTextureRegistry>,
     running: bool,
     /// The cache's revision the green bar was drawn from, and Preview ▸ Resolution then.
-    ranges_of: Option<(u64, [u32; 2], FrameRate, bool)>,
+    ranges_of: Option<(u64, Option<[u32; 2]>, FrameRate)>,
     published: Option<(SceneKey, Arc<[TimeRange]>)>,
     /// Nothing was shown on the last poll (logged once per gap).
     missing: bool,
@@ -1422,13 +1422,14 @@ impl PlaybackPreview {
     ) {
         let state = self.shared.state.lock().unwrap();
         let cache = &state.cache;
-        let Some(scene) = &cache.scene else { return };
-        let resolution = target.unwrap_or(scene.resolution);
-        let parked = state.demand.as_ref().is_some_and(Demand::stands_still);
-        let stamp = (cache.revision, resolution, rate, parked);
+        // A stopped viewer supplies the next playback resolution. During
+        // playback use the actual scene and never carry over pending marks.
+        let stamp = (cache.revision, target, rate);
         if self.ranges_of == Some(stamp) {
             return;
         }
+        let Some(scene) = &cache.scene else { return };
+        let resolution = target.unwrap_or(scene.resolution);
         let view = SceneKey {
             resolution,
             ..scene.clone()
@@ -1439,7 +1440,7 @@ impl PlaybackPreview {
             let previous = self
                 .published
                 .as_ref()
-                .filter(|(old, _)| parked && old.same_view(scene))
+                .filter(|(old, _)| target.is_some() && old.same_view(scene))
                 .map_or(&[][..], |(_, spans)| spans.as_ref());
             cache.ram.preview_times(&view.frame(Time::ZERO), previous)
         } else {

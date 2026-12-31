@@ -59,7 +59,7 @@ fn parked(capacity: u64, frames: impl IntoIterator<Item = i64>) -> Option<Playba
 }
 
 fn bar(p: &mut PlaybackPreview, session: &SharedSession) -> Vec<i64> {
-    let target = session.lock().preview_options().resolution.map(|r| [r; 2]);
+    let target = Some([session.lock().preview_options().resolution.unwrap_or(1); 2]);
     p.publish_at(session, RATE, target);
     let s = session.lock();
     let (path, _, _) = s.cached_preview.as_ref().unwrap();
