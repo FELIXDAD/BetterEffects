@@ -142,6 +142,8 @@ pub struct ProjectContents {
     pub(super) origin: Option<Origin>,
     /// The project (a single file or a folder) whose embedded files go along.
     pub(super) files_of: Option<PathBuf>,
+    /// A copy without embedded media can still depend on archived revisions.
+    pub(super) archive_of: Option<PathBuf>,
     /// There are some.
     pub(super) holds_files: bool,
     pub(super) side: Option<SideDocs>,
@@ -173,6 +175,7 @@ impl ProjectContents {
     #[must_use]
     pub fn in_memory(mut self) -> Self {
         self.origin = None;
+        self.archive_of = None;
         self.with_files_of(None)
     }
 
@@ -243,6 +246,9 @@ impl ProjectContents {
 
     fn moved_to(&mut self, path: &Path) {
         if let Some(origin) = &mut self.origin {
+            if self.archive_of.as_ref() == Some(&origin.path) {
+                self.archive_of = Some(path.to_owned());
+            }
             if self.files_of.as_ref() == Some(&origin.path) {
                 self.files_of = Some(path.to_owned());
             }
@@ -448,7 +454,20 @@ impl ProjectContents {
         let forgotten = |name: &[u8]| {
             theirs.docs.is_empty() && self.forget.iter().any(|f| f.as_bytes() == name)
         };
+        let archive_only = self.files_of.is_none() && self.archive_of.is_some();
         let drop = |name: &[u8]| {
+            // A new project gets its own safety copy on its first cut.
+            if name == b"checkpoints/original"
+                && self.origin.as_ref().and_then(|o| o.id.as_deref()) != Some(id)
+            {
+                return true;
+            }
+            if archive_only
+                && !name.starts_with(b"checkpoints/")
+                && !std::str::from_utf8(name).is_ok_and(is_side_doc)
+            {
+                return true;
+            }
             (is_project_data(name) && !kept_layer(name)) || side_goes(name) || forgotten(name)
         };
 
@@ -458,7 +477,7 @@ impl ProjectContents {
             _ => Vec::new(),
         };
         let assets: Vec<BaezAsset> = self.assets.iter().cloned().chain(from_folder).collect();
-        let source = match &self.files_of {
+        let source = match self.files_of.as_ref().or(self.archive_of.as_ref()) {
             Some(file) if !file.is_dir() => container::open_package(file)?.map(|p| (&**file, p)),
             _ => None,
         };
