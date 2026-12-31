@@ -274,13 +274,7 @@ impl MediaFormat for Importers {
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or_default();
-        let range = match options.sequence_range {
-            Some((a, b)) => {
-                let frame = |v| i32::try_from(v).map_err(|e| MediaError::decode(path, e));
-                Some((frame(a)?, frame(b)?))
-            }
-            None => None,
-        };
+        let range = options.sequence_range;
         let sequence = match options.sequence {
             SequenceMode::Single => None,
             SequenceMode::Sequence => Some(false),

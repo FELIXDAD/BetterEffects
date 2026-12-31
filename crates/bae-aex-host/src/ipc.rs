@@ -1868,7 +1868,7 @@ pub struct FileImport {
     /// None for a still, otherwise whether members are sorted by name.
     pub sequence: Option<bool>,
     /// Inclusive first and last file numbers, when restricted.
-    pub range: Option<(i32, i32)>,
+    pub range: Option<(i64, i64)>,
 }
 
 /// A request to the runner.

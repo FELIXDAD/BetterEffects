@@ -184,7 +184,7 @@
 接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorFileTypes	做了		aegp/fim.rs:82	有	
 接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	做了		aegp/fim.rs:129	有	
 接口函数	AEGP File Import Manager Suite	3 4	AEGP_SetImportedItem	做了		aegp/fim.rs:190	有	
-接口函数	AEGP File Import Manager Suite	4	AEGP_FileSequenceImportOptionsFromFIMImportOptions	一半	普通导入可取单张或序列、按文件名排序和所选帧范围，限三十二位帧号	aegp/fim.rs:176	有	
+接口函数	AEGP File Import Manager Suite	4	AEGP_FileSequenceImportOptionsFromFIMImportOptions	做了		aegp/fim.rs:176	有	
 接口函数	AEGP Footage Suite	11	AEGP_GetMainFootageFromItem	做了		aegp/footage.rs:188	有	量过
 接口函数	AEGP Footage Suite	11	AEGP_GetProxyFootageFromItem	做了		aegp/footage.rs:188	有	量过
 接口函数	AEGP Footage Suite	11	AEGP_GetFootageNumFiles	做了		aegp/footage.rs:223	有	量过

@@ -272,8 +272,14 @@ impl Flavor {
         }
         static NEXT: AtomicUsize = AtomicUsize::new(1);
         let token = NEXT.fetch_add(2, Ordering::Relaxed);
+        // AEGP_FileSequenceImportOptions uses signed 32-bit file numbers.
+        // Leave an unrepresentable bound open here. The decoder applies the
+        // original 64-bit bounds to the selected sequence, never a wrapped one.
+        let bound = |v| i32::try_from(v).unwrap_or(ae::AEGP_ANY_FRAME);
         let (start, end) = request
             .range
+            .filter(|_| request.sequence.is_some())
+            .map(|(a, b)| (bound(a), bound(b)))
             .unwrap_or((ae::AEGP_ANY_FRAME, ae::AEGP_ANY_FRAME));
         CURRENT.set(Some(Import {
             token,
