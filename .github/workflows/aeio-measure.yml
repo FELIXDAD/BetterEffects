@@ -1,0 +1,56 @@
+name: AEIO message callback and register diagnostics
+on: { push: { branches: ['tmp/aeio-message-015-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation
+      - run: rustup toolchain install || rustup show
+      - name: Check the callback with team one's headless Linux window and GPU stand-ins
+        run: |
+          # Linux-only scaffolding for the platform loop, following the interface team's test job.
+          set -euo pipefail
+          src=crates/bae-aex-runner/src
+          sed -i 's/match \&self.backend {/match self.backend {/' "$src/gpu.rs"
+          printf '\nmod app {\n    pub(super) fn begin(_: usize) {}\n    pub(super) fn wake() {}\n    pub(super) fn in_front() -> bool { true }\n    pub(super) fn hand_over() {}\n    pub(super) fn run() {}\n}\n' >> "$src/stay.rs"
+          printf '\nmod system {\n    use super::*;\n    pub(super) fn program(is: &Path) -> Program { Program { text: is.as_os_str().as_encoded_bytes().to_vec() } }\n    pub(super) unsafe fn lead(_: *const c_void) {}\n}\n' >> "$src/stay/program.rs"
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          sed -i 's/msg_func: Some(message),/msg_func: None,/' "$src/aeio.rs"
+          if cargo test --locked -p bae-aex-runner --lib a_module_can_report_a_file_error > "$RUNNER_TEMP/red.log" 2>&1; then
+            echo "No message callback, test still passed"
+            exit 1
+          fi
+          tail -32 "$RUNNER_TEMP/red.log"
+          grep -F 'missing AEIO message callback' "$RUNNER_TEMP/red.log"
+          git restore --worktree -- "$src/aeio.rs"
+          cargo test --locked -p bae-aex-runner --lib a_module_can_report_a_file_error -- --nocapture 2>&1 | tee "$RUNNER_TEMP/diagnostics.log"
+          grep -F 'AEIO (27): "Invalid movie header"' "$RUNNER_TEMP/diagnostics.log"
+          grep -F 'AEIO (28): ""' "$RUNNER_TEMP/diagnostics.log"
+      - name: Check that the two unresolved API calls stay distinct in the report
+        run: |
+          set -eu
+          printf 'bae-aex-runner: BAE has no %s of plug-ins yet: asked for\n' 'AEGP_RegisterIO in Register Suite v7/v8' AEGP_RegisterImportFlavor > "$RUNNER_TEMP/probe.txt"
+          python3 crates/bae-aex-runner/gen/from_log.py "$RUNNER_TEMP/probe.txt" | tee "$RUNNER_TEMP/actions.txt"
+          grep -A1 '^- AEGP_RegisterImportFlavor$' "$RUNNER_TEMP/actions.txt" | grep '假装成功'
+          grep -A1 '^- AEGP_RegisterIO in Register Suite v7/v8$' "$RUNNER_TEMP/actions.txt" | grep '一半'
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 56
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          cargo test --locked -p bae-aex-runner --lib a_module_can_report_a_file_error -- --nocapture 2>&1 | tee "$RUNNER_TEMP/diagnostics.log"
+          grep -F 'AEIO (27): "Invalid movie header"' "$RUNNER_TEMP/diagnostics.log"
+          grep -F 'AEIO (28): ""' "$RUNNER_TEMP/diagnostics.log"
+          cargo clippy --locked -p bae-aex-host -p bae-aex-runner -p bae-aex --all-targets --no-deps -- -D warnings
