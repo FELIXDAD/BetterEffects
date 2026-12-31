@@ -158,12 +158,14 @@ impl Toolbar for AeToolbar {
         // AE 26: 25 pt per tool, 7 more around each separator (after Home
         // and between the groups of tools).
         ui.spacing_mut().item_spacing.x = 1.0;
-        // Home (AE's Home screen): not available yet.
-        ui.add_enabled_ui(false, |ui| {
-            icons::button(ui, Icon::Home, BUTTON, false)
-                .labeled(egui::WidgetType::Button, tr("Home"))
-                .on_disabled_hover_text(tr("Home"));
-        });
+        let home = tr("Home Screen");
+        if icons::button(ui, Icon::Home, BUTTON, false)
+            .labeled(egui::WidgetType::Button, home)
+            .on_hover_text(home)
+            .clicked()
+        {
+            cx.invoke("app.home");
+        }
         let divider = |ui: &mut Ui, gap: f32| {
             ui.add_space(gap);
             separator(ui, ui.cursor().left() - gap / 2.0 - 1.5);

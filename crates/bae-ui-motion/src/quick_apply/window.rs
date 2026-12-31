@@ -183,6 +183,9 @@ pub(super) fn show(ctx: &egui::Context, open: &mut Open, kept: &Kept) -> Option<
     if first {
         ctx.move_to_top(area.response.layer_id);
     }
+    // Dismissal raises the blocker. Raising both on the next opening
+    // preserves their relative order, so keep the bar above it every pass.
+    ctx.set_sublayer(dialog::blocker_layer(id()), area.response.layer_id);
     // A click beside it closes it.
     let beside = ctx.input(|i| {
         let there = Rect::from_min_size(at, size);

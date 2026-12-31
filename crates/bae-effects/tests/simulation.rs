@@ -1821,6 +1821,75 @@ fn copies_of_a_layer_have_the_same_particles() {
     }
 }
 
+fn weather_alpha(effect: &str, set: Vec<(u32, Value)>) -> Option<f32> {
+    let gpu = context()?;
+    let rect = IRect::from_size(640, 360);
+    let format = TextureFormat::Rgba16Float;
+    let input = Pixels::new(rect, |_, _| [0.; 4]).upload(&gpu, format);
+    let inst = instance(effect, set);
+    let p = EffectParams {
+        time: Time::from_seconds(0.48),
+        layer_bounds: rect,
+        ..EffectParams::new(&inst)
+    };
+    let mut target = Standalone::new(gpu.clone(), format);
+    let out = builtin(effect)
+        .render(&mut target, &p, &input, rect)
+        .unwrap();
+    target.finish().unwrap();
+    Some(
+        Pixels::download(&gpu, &out)
+            .data
+            .iter()
+            .map(|px| px[3])
+            .sum(),
+    )
+}
+
+#[test]
+fn weather_thin_rain_has_the_same_streak_in_both_appearances() {
+    // At a projected radius below one pixel there is no hollow core.
+    let draw = |mode| {
+        weather_alpha(
+            "CSRainfall",
+            vec![(2, Value::Float(0.5)), (18, Value::Int(mode))],
+        )
+    };
+    let Some(solid) = draw(2) else { return };
+    let clear = draw(1).unwrap();
+    assert!(
+        solid > 0. && (clear - solid).abs() < 0.01 * solid,
+        "{clear}, {solid}"
+    );
+}
+
+#[test]
+fn weather_regular_wiggle_sweeps_the_flake_during_the_frame() {
+    // With almost no fall or wind, only wiggle can extend the swept disc.
+    let draw = |amount| {
+        weather_alpha(
+            "CSSnowfall",
+            vec![
+                (1, Value::Float(100.)),
+                (2, Value::Float(3.)),
+                (3, Value::Float(0.)),
+                (4, Value::Float(100.)),
+                (5, Value::Float(0.01)),
+                (7, Value::Float(0.)),
+                (11, Value::Float(amount)),
+                (12, Value::Float(0.)),
+                (13, Value::Float(1.)),
+                (14, Value::Float(0.)),
+                (15, Value::Bool(false)),
+                (16, Value::Float(0.)),
+            ],
+        )
+    };
+    let Some(still) = draw(0.) else { return };
+    let moving = draw(20.).unwrap();
+    assert!(still > 0. && moving > 1.4 * still, "{moving}, {still}");
+}
+
 /// Wave World on a layer of `size`, `t` seconds in, over `ground`.
 fn waves(
     size: [u32; 2],
@@ -2076,5 +2145,48 @@ fn lights_on_water_are_as_in_ae() {
     let shine = caustics(&white, &shine, [None; 2]).unwrap();
     for (channel, ae) in [255, 191, 159].into_iter().enumerate() {
         as_in_ae(&shine, channel, [ae; 5]);
+    }
+}
+
+#[test]
+fn classic_star_keeps_both_tapered_arms_and_empty_corners() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(640, 360);
+    let input = Pixels::new(rect, |_, _| [0.; 4]).upload(&gpu, TextureFormat::Rgba16Float);
+    // 0.8 births/s and a one-second lifetime leave only particle 1, born at
+    // 1.875 s. At age 0.5 its radius is 0.0145 times the image diagonal.
+    let inst = instance(
+        "CC PS Classic",
+        vec![
+            (2, Value::Float(0.01)),
+            (4, Value::Float(0.)),
+            (9, Value::Int(13)),
+        ],
+    );
+    let params = EffectParams {
+        time: Time::from_seconds(2.375),
+        layer_bounds: rect,
+        ..EffectParams::new(&inst)
+    };
+    let mut target = Standalone::new(gpu.clone(), TextureFormat::Rgba16Float);
+    let out = builtin(&inst.effect)
+        .render(&mut target, &params, &input, rect)
+        .unwrap();
+    target.finish().unwrap();
+    let pixels = Pixels::download(&gpu, &out);
+    // The tips are two radii out. Each half-width is 0.3 radii.
+    let center = pixels
+        .data
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| a[3].total_cmp(&b[3]))
+        .unwrap()
+        .0 as i32;
+    let alpha = |x, y| pixels.get(center % 640 + x, center / 640 + y)[3];
+    for sign in [-1, 1] {
+        assert!(alpha(16 * sign, 0) > 0.);
+        assert!(alpha(0, 16 * sign) > 0.);
+        assert_eq!(alpha(6 * sign, 6), 0.);
+        assert_eq!(alpha(6 * sign, -6), 0.);
     }
 }

@@ -26,7 +26,9 @@ use crate::session::{Scrub, Session, SharedSession};
 use crate::tools::Tool;
 
 /// Pointer distance (points) that grabs a pin.
-const HIT: f32 = 6.0;
+const HIT: f32 = 9.0;
+/// The scale square must leave the rotation ring easy to grab.
+const SCALE_HIT: f32 = 6.0;
 /// Radius (points) of a Bend / Advanced pin's rotation ring.
 const RING: f32 = 24.0;
 
@@ -193,9 +195,11 @@ struct Handle {
 
 fn color(kind: &str) -> Color32 {
     match kind {
-        "starch" => Color32::from_rgb(235, 70, 60),
-        "overlap" => Color32::from_rgb(70, 140, 255),
-        _ => Color32::from_rgb(250, 215, 40),
+        "starch" => Color32::RED,
+        "overlap" => Color32::BLUE,
+        "bend" => Color32::from_rgb(159, 103, 20),
+        "advanced" => Color32::from_rgb(127, 209, 119),
+        _ => Color32::YELLOW,
     }
 }
 
@@ -537,8 +541,9 @@ pub(crate) fn frame(
         } else {
             Color32::TRANSPARENT
         };
-        painter.circle(h.pos, 4.0, Color32::from_black_alpha(90), Stroke::NONE);
-        painter.circle(h.pos, 3.5, fill, Stroke::new(1.5, h.color));
+        // AE 26.2.1: ten screen pixels across at both 50% and 100%.
+        super::overlay::handle_dot(painter, h.pos, 5.0, Color32::TRANSPARENT);
+        painter.circle(h.pos, 4.0, fill, Stroke::new(2.0, h.color));
     }
     // The ring of the one selected Bend / Advanced pin, its square at the
     // pin's rotation.
@@ -553,9 +558,9 @@ pub(crate) fn frame(
     });
     if let (Some(h), Some(sq)) = (ringed, square) {
         painter.circle_stroke(h.pos, RING, Stroke::new(1.0, h.color));
-        painter.rect_filled(
+        super::overlay::handle_square(
+            painter,
             egui::Rect::from_center_size(sq, egui::vec2(6.0, 6.0)),
-            0.0,
             h.color,
         );
     }
@@ -603,7 +608,7 @@ pub(crate) fn frame(
     {
         let (rotation, scale) = h.turn.unwrap_or((0.0, 100.0));
         let d = p - h.pos;
-        if p.distance(sq) <= HIT {
+        if p.distance(sq) <= SCALE_HIT {
             state.turn = Some(Turn {
                 pin: h.pin.clone(),
                 centre: h.pos,
@@ -674,7 +679,20 @@ pub(crate) fn frame(
         } else if let Some(kind) = kind {
             if let Some((layer, at, rest)) = target(cx, comp, view, p, kind, selected) {
                 // A new pin where the click is on the layer.
-                session.lock().selected_layers = vec![layer.clone()];
+                {
+                    let first =
+                        bae_motion::puppet::effect_on(cx.stage, &layer).and_then(|effect| {
+                            bae_motion::puppet::pins_of(cx.stage, &effect)
+                                .into_iter()
+                                .next()
+                        });
+                    let mut s = session.lock();
+                    s.selected_layers = vec![layer.clone()];
+                    s.expect(crate::session::Pending::NewPin {
+                        layer: layer.clone(),
+                        first,
+                    });
+                }
                 picked.clear();
                 let o = {
                     let tools = crate::tools::shared(cx.resources);
@@ -709,6 +727,7 @@ pub(crate) fn frame(
             }
         }
     }
+    let mut boxed = false;
     if let Some((from, base)) = &state.marquee
         && let Some(to) = resp.interact_pointer_pos().or(resp.hover_pos())
     {
@@ -721,14 +740,23 @@ pub(crate) fn frame(
             }
         }
         if r.area() > 0.0 {
+            boxed = !ui.input(|i| i.pointer.primary_down());
             super::transform::paint_marquee(painter, r);
         }
         if !ui.input(|i| i.pointer.primary_down()) {
             state.marquee = None;
         }
     }
-    if picked != before {
-        select(cx.stage, &mut session.lock(), &picked);
+    if picked != before || boxed {
+        let mut s = session.lock();
+        select(cx.stage, &mut s, &picked);
+        // AE's marquee selects the position properties too, unlike a click.
+        if boxed {
+            s.selected_props = picked
+                .iter()
+                .map(|p| (p.clone(), "position".to_owned()))
+                .collect();
+        }
     }
     if let Some(r) = state.record.as_mut() {
         out.cursor = Some(CursorIcon::Grabbing);

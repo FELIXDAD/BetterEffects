@@ -706,12 +706,12 @@ pub(crate) fn frame(
             if let Some((_, at)) = d.keys.iter().find(|(x, _)| x == k) {
                 painter.line_segment([*at, *h], Stroke::new(1.0, c));
             }
-            painter.circle_filled(*h, size * 0.45, c);
+            super::overlay::handle_dot(painter, *h, size * 0.45, c);
         }
         for (k, at) in &d.keys {
             let r = Rect::from_center_size(*at, vec2(size, size));
             if selected.contains(k) {
-                painter.rect_filled(r, 0.0, c);
+                super::overlay::handle_square(painter, r, c);
             } else {
                 painter.rect_filled(r, 0.0, Color32::from_gray(30));
                 painter.rect_stroke(r, 0.0, Stroke::new(1.0, c), egui::StrokeKind::Middle);

@@ -33,37 +33,7 @@ fn prewarm(rt: &gpu::Runtime, format: wgpu::TextureFormat) -> Result<(), RenderE
 }
 
 fn cc_environment() -> Builtin {
-    let mut b = DefBuilder::new("CC Environment", "CC Environment", "Perspective");
-    b = b.layer(1, "Environment", "Environment").layer_stage(1);
-    b = b.popup(
-        4,
-        "Mapping",
-        "Mapping",
-        1,
-        &["Spherical", "Probe", "Vertical Cross"],
-    );
-    b = b.slider(
-        2,
-        "Horizontal Pan",
-        "Horizontal Pan",
-        0.0,
-        [-10000.0, 10000.0],
-        [-10000.0, 10000.0],
-        2,
-        "none",
-    );
-    b = b.checkbox(3, "Filter Environment", "Filter Environment", false);
-    b = b.slider(
-        5,
-        "Lens Distortion",
-        "Lens Distortion",
-        0.0,
-        [-200.0, 500.0],
-        [-200.0, 500.0],
-        2,
-        "none",
-    );
-    let (def, labels) = b.reference_points().build();
+    let (def, labels) = DefBuilder::stored("CC Environment").build();
     rust_builtin(
         (Arc::new(Environment(def)), labels),
         "cc-environment",

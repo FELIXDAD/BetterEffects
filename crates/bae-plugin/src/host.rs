@@ -25,7 +25,7 @@ use bae_render::{Effect, EffectLibrary};
 
 use crate::declarative::DeclarativeEffect;
 use crate::diag::Diagnostic;
-use crate::locale::Locale;
+use crate::locale::{Locale, ZH};
 use crate::manifest::{EffectImplementation, MANIFEST_FILE, PluginManifest};
 use crate::native::{NativeConfig, NativeEffect, NativePlugin, Notice, NoticeKind, Notices};
 use crate::package::{DirSource, Package, PackageSource};
@@ -110,6 +110,15 @@ pub struct LoadedPlugin {
 }
 
 impl LoadedPlugin {
+    /// Only installed pages are eligible for the Window menu. A project
+    /// directory was never approved as a source of executable web content.
+    pub fn panels(&self) -> &[crate::manifest::PanelDecl] {
+        if self.scope == Scope::Project || self.package.root.is_none() {
+            return &[];
+        }
+        &self.package.manifest.panels
+    }
+
     /// The plugin id.
     pub fn id(&self) -> &str {
         self.package.id()
@@ -329,7 +338,7 @@ impl PluginHost {
         for c in report.candidates.iter().filter(slow) {
             let locale = Locale::read(&DirSource::new(&c.path)).unwrap_or_default();
             for effect in &c.manifest.effects {
-                let zh = locale.get(&["effect", &effect.id, "name"]);
+                let zh = locale.of(ZH, &["effect", &effect.id, "name"]);
                 let entry = SwitchedOff {
                     effect: c.manifest.effect_full_id(effect),
                     name: effect.name.clone(),
@@ -554,6 +563,13 @@ impl PluginHost {
         target: &mut dyn EffectRegistrar,
     ) -> Result<&LoadedPlugin, LoadError> {
         let id = package.id().to_owned();
+        // A project did not go through the market's installation checks.
+        if scope == Scope::Project {
+            let faults = package.check_loops();
+            if !faults.is_empty() {
+                return Err(LoadError::Invalid(faults));
+            }
+        }
         // Conflicts with entries owned by someone else.
         for e in &package.effects {
             if let Some(owner) = target.foreign_owner(&e.def.match_name, &id) {
@@ -588,11 +604,6 @@ impl PluginHost {
             .install(&id, package.scripts.as_ref(), scope)
             .map_err(|e| LoadError::Invalid(vec![e]))?;
         self.remove_effects(&id, target);
-        if let Some(bindings) = &self.bindings {
-            let scripts = package.scripts.as_ref();
-            let entries = scripts.map_or(&[][..], |p| p.entries.as_slice());
-            bindings.update(&id, entries, &package.template_entries());
-        }
         for effect in &effects {
             target.register(&id, effect.def().clone(), effect.clone() as Arc<dyn Effect>);
         }
@@ -609,6 +620,19 @@ impl PluginHost {
             native_effects,
             warnings,
         };
+        if let Some(bindings) = &self.bindings {
+            let entries = plugin
+                .package
+                .scripts
+                .as_ref()
+                .map_or(&[][..], |p| p.entries.as_slice());
+            bindings.update(
+                &id,
+                entries,
+                &plugin.package.template_entries(),
+                Some(&plugin),
+            );
+        }
         Ok(self.plugins.entry(id).insert_entry(plugin).into_mut())
     }
 
@@ -650,7 +674,7 @@ impl PluginHost {
         let report = self.remove_effects(id, target)?;
         self.commands().unregister_owner(&Owner::plugin(id));
         if let Some(bindings) = &self.bindings {
-            bindings.update(id, &[], &[]);
+            bindings.update(id, &[], &[], None);
         }
         Some(report)
     }

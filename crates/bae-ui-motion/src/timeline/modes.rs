@@ -7,9 +7,29 @@ use std::sync::OnceLock;
 
 use super::*;
 
-/// Width of the Modes column.
-pub(super) const MODES_W: f32 = 286.0;
-const MODE_W: f32 = 96.0;
+// T, pick whip, two matte toggles and field margins do not stretch.
+const FIXED: f32 = SW + 8.0 + 16.0 + 36.0 + 2.0 + 2.0;
+pub(super) const MIN_WIDTH: f32 = 211.0;
+
+pub(super) fn preferred_width(ui: &Ui) -> f32 {
+    let labels = [
+        "Normal",
+        "Multiply",
+        "Screen",
+        "Soft Light",
+        "Linear Dodge",
+        "No Track Matte",
+        "Classic Color Dodge",
+    ]
+    .map(tr);
+    (2.0 * widgets::dropdown_fit_width(ui, &labels) + FIXED).clamp(MIN_WIDTH, 640.0)
+}
+
+impl Cols {
+    pub(super) fn mode_end(&self) -> f32 {
+        2.0 + ((self.width(Column::Modes) - FIXED) * 0.5).floor()
+    }
+}
 
 /// The blending modes in AE's menu order with their English names (the Layer ▸
 /// Blending Mode items of the command catalog).
@@ -78,6 +98,7 @@ impl TimelinePanel {
     ) {
         let stage = cx.stage;
         let x0 = rect.left() + cols.x(Column::Modes);
+        let mode_end = cols.mode_end();
         let cy = rect.center().y;
         let targets: Vec<PrimPath> = if selected {
             session
@@ -100,7 +121,7 @@ impl TimelinePanel {
         let before = sel;
         let r = Rect::from_min_max(
             pos2(x0 + 2.0, rect.top() + 1.0),
-            pos2(x0 + MODE_W, rect.bottom() - 1.0),
+            pos2(x0 + mode_end, rect.bottom() - 1.0),
         );
         let mut child = ui.new_child(
             egui::UiBuilder::new()
@@ -108,10 +129,23 @@ impl TimelinePanel {
                 .id_salt(base.with("mode")),
         );
         child.add_enabled_ui(!locked, |ui| {
-            widgets::dropdown(ui, base.with("mode_dd"), &mut sel, &names, r.width()).labeled_value(
-                egui::WidgetType::ComboBox,
-                &bae_ui::a11y::context(&[layer_ctx, tr("Mode")]),
+            let field =
+                widgets::grouped_dropdown(ui, base.with("mode_dd"), &mut sel, &names, r.width())
+                    .labeled_value(
+                        egui::WidgetType::ComboBox,
+                        &bae_ui::a11y::context(&[layer_ctx, tr("Mode")]),
+                        names.get(sel).copied().unwrap_or(""),
+                    );
+            let inset = if field.rect.height() > 18.0 {
+                30.0
+            } else {
+                24.0
+            };
+            super::rows::full_name(
+                ui,
+                &field,
                 names.get(sel).copied().unwrap_or(""),
+                r.width() - inset,
             );
         });
         if sel != before {
@@ -122,7 +156,7 @@ impl TimelinePanel {
         }
 
         // T: Preserve Underlying Transparency.
-        let t = Rect::from_center_size(pos2(x0 + MODE_W + 4.0 + SW / 2.0, cy), vec2(12.0, 12.0));
+        let t = Rect::from_center_size(pos2(x0 + mode_end + 4.0 + SW / 2.0, cy), vec2(12.0, 12.0));
         let on = bool_attr(stage, layer, "preserve_transparency");
         let resp = ui
             // (As high as the row: above and below it is an empty place.)
@@ -155,7 +189,7 @@ impl TimelinePanel {
         }
 
         // Track Matte: pick whip, matte layer, Alpha / Luma, Inverted.
-        let tx0 = x0 + MODE_W + SW + 8.0;
+        let tx0 = x0 + mode_end + SW + 8.0;
         let matte = enum_attr(stage, layer, "track_matte", "none");
         let source = matte_source(stage, layer, comp_layers).filter(|_| matte != "none");
         let whip = Rect::from_center_size(pos2(tx0 + 7.0, cy), vec2(14.0, 14.0));
@@ -188,7 +222,7 @@ impl TimelinePanel {
             .and_then(|s| others.iter().position(|o| *o == s))
             .map_or(0, |i| i + 1);
         let before = sel;
-        let toggles_x = x0 + MODES_W - 36.0;
+        let toggles_x = x0 + cols.width(Column::Modes) - 36.0;
         #[cfg(test)]
         self.last_modes
             .push((layer.clone(), t, whip.center(), pos2(toggles_x + 8.0, cy)));
@@ -202,12 +236,23 @@ impl TimelinePanel {
                 .id_salt(base.with("matte")),
         );
         child.add_enabled_ui(!locked, |ui| {
-            widgets::dropdown(ui, base.with("matte_dd"), &mut sel, &items, dr.width())
+            let field = widgets::dropdown(ui, base.with("matte_dd"), &mut sel, &items, dr.width())
                 .labeled_value(
                     egui::WidgetType::ComboBox,
                     &bae_ui::a11y::context(&[layer_ctx, tr("Track Matte")]),
                     items.get(sel).copied().unwrap_or(""),
                 );
+            let inset = if field.rect.height() > 18.0 {
+                30.0
+            } else {
+                24.0
+            };
+            super::rows::full_name(
+                ui,
+                &field,
+                items.get(sel).copied().unwrap_or(""),
+                dr.width() - inset,
+            );
         });
         if sel != before {
             let kind = if matte == "none" {

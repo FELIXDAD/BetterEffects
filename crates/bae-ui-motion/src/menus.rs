@@ -471,12 +471,9 @@ fn spec(path: &[&str], item: &'static Item, levels: Vec<MenuPos>) -> MenuItemSpe
     // Layer Settings needs a layer that has settings (solid, adjustment,
     // camera, light) or a solid item in the Project panel.
     if item.action == actions::ids::LAYER_SETTINGS {
-        spec = spec.enabled_when(|cx| {
-            crate::item_keys::enabled(cx, actions::ids::LAYER_SETTINGS).unwrap_or_else(|| {
-                let session = common::session(cx.resources);
-                actions::layer_settings_target(cx.stage, &session, true).is_some()
-            })
-        });
+        spec = spec
+            .enabled_when(|cx| settings_title(cx).is_some())
+            .label_when(|cx| settings_title(cx).map(str::to_owned));
     }
     let id_param = || {
         spec_param(item.params, "id")
@@ -765,6 +762,9 @@ fn spec(path: &[&str], item: &'static Item, levels: Vec<MenuPos>) -> MenuItemSpe
         crate::tools::ids::FREE_TRANSFORM => {
             spec.enabled_when(|cx| crate::path_menu::can_free_transform(cx.stage, cx.resources))
         }
+        actions::ids::UNPRECOMPOSE => {
+            spec.enabled_when(|cx| crate::unprecompose::enabled(cx.stage, cx.resources))
+        }
         crate::path_menu::GROUP => spec.enabled_when(crate::path_menu::can_group),
         crate::path_menu::UNGROUP => spec.enabled_when(crate::path_menu::can_ungroup),
         crate::viewer::view3d::ids::SHARE => {
@@ -866,19 +866,85 @@ fn spec(path: &[&str], item: &'static Item, levels: Vec<MenuPos>) -> MenuItemSpe
         // axis for All Font Axes).
         actions::ids::ANIMATE_TEXT if spec_param(item.params, "property") == Some("font_axes") => {
             let axis = spec_param(item.params, "axis");
-            spec.enabled_when(move |cx| {
-                let session = common::session(cx.resources);
-                let layers = session.lock().selected_layers.clone();
-                layers.iter().any(|l| {
-                    bae_motion::query::layer_kind(cx.stage, l).as_deref() == Some("text")
-                        && actions::text_font_axes(cx.stage, l)
-                            .iter()
-                            .any(|a| axis.is_none_or(|t| t == a.tag))
-                })
-            })
+            spec.enabled_when(move |cx| has_axis(cx, axis))
         }
         _ => spec,
     }
+}
+
+fn settings_title(cx: &MenuContext<'_>) -> Option<&'static str> {
+    if crate::item_keys::enabled(cx, actions::ids::LAYER_SETTINGS) == Some(false) {
+        return None;
+    }
+    let session = common::session(cx.resources);
+    let target = actions::layer_settings_target(cx.stage, &session, cx.focused == Some("project"))?;
+    Some(bae_ui::tr(
+        match bae_motion::query::layer_kind(cx.stage, &target).as_deref() {
+            Some("camera") => "Camera Settings...",
+            Some("light") => "Light Settings...",
+            _ => "Solid Settings...",
+        },
+    ))
+}
+
+fn has_axis(cx: &MenuContext<'_>, axis: Option<&str>) -> bool {
+    let session = common::session(cx.resources);
+    let layers = session.lock().selected_layers.clone();
+    layers.iter().any(|l| {
+        bae_motion::query::layer_kind(cx.stage, l).as_deref() == Some("text")
+            && actions::text_font_axes(cx.stage, l)
+                .iter()
+                .any(|a| axis.is_none_or(|t| t == a.tag))
+    })
+}
+
+/// Extra Animation menu entries supplied by the selected fonts. The five
+/// standard axes already have localized entries in the catalog.
+pub fn sync_font_axes(menu: &bae_app::Registry<MenuItemSpec>, cx: &MenuContext<'_>) -> bool {
+    let layers = common::session(cx.resources).lock().selected_layers.clone();
+    let mut axes = actions::selected_font_axes(cx.stage, &layers);
+    axes.retain(|a| !matches!(a.tag.as_str(), "wght" | "wdth" | "slnt" | "ital" | "opsz"));
+    let id = |i: usize| format!("motion.anim.custom_font_axis.{i}");
+    if axes.is_empty() && !menu.contains("motion.anim.custom_font_axis.0") {
+        return false;
+    }
+    // A changed generation causes a native menu rebuild, so keep unchanged entries.
+    let before = menu.generation();
+    menu.batch(|tx| {
+        let count = axes.len();
+        for (i, axis) in axes.into_iter().enumerate() {
+            let key = id(i);
+            if tx
+                .get(&key)
+                .is_some_and(|item| item.title == axis.name && item.params["axis"] == axis.tag)
+            {
+                continue;
+            }
+            let mut at = vec![MenuPos::new(i32::MAX, i32::MAX); 3];
+            at.push(MenuPos::new(1, 8 + i as i32));
+            let spec = MenuItemSpec::new(
+                &["Animation", "Animate Text", "Variable Font Axes"],
+                axis.name,
+                actions::ids::ANIMATE_TEXT,
+            )
+            .workspace(WORKSPACE)
+            .edits_project()
+            .beside_its_namesakes()
+            .at(at)
+            .params(serde_json::json!({"property":"font_axes", "axis":axis.tag}))
+            .enabled_when(move |cx| has_axis(cx, Some(&axis.tag)));
+            let _ = tx.replace(
+                bae_app::Owner::module("bae-ui-motion"),
+                key,
+                std::sync::Arc::new(within_reach(spec)),
+            );
+        }
+        let mut i = count;
+        while tx.unregister(&id(i)).is_some() {
+            i += 1;
+        }
+    });
+    before != menu.generation()
 }
 
 /// Animation ▸ Set Keyframe's title for one selected property.

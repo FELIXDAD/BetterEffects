@@ -105,10 +105,31 @@ pub unsafe extern "C" fn GeneralMain(
 ) -> i32 {
     event("GeneralMain", "");
     // SAFETY: this entry point is called by the host at start-up.
-    unsafe { register(basic, id, false) }
+    unsafe { register(basic, id, Probe::Three) }
 }
 
-unsafe fn register(basic: *mut ae::SPBasicSuite, id: i32, sound: bool) -> i32 {
+/// # Safety
+/// The test host supplies a live basic suite and the ID for this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn AlphaMain(
+    basic: *mut ae::SPBasicSuite,
+    _: i32,
+    _: i32,
+    id: i32,
+    _: *mut ae::AEGP_GlobalRefcon,
+) -> i32 {
+    event("AlphaMain", "");
+    // SAFETY: the suite remains live through registration.
+    unsafe { register(basic, id, Probe::Unlabeled) }
+}
+
+enum Probe {
+    Three,
+    Pulse,
+    Unlabeled,
+}
+
+unsafe fn register(basic: *mut ae::SPBasicSuite, id: i32, probe: Probe) -> i32 {
     // SAFETY: a zeroed descriptor has empty types and no callbacks. The
     // register suite takes a copy before our entry point returns.
     unsafe {
@@ -152,9 +173,23 @@ unsafe fn register(basic: *mut ae::SPBasicSuite, id: i32, sound: bool) -> i32 {
         calls.AEIO_SynchInSpec = Some(sync);
         calls.AEIO_CloseSourceFiles = Some(close);
         calls.AEIO_DisposeInSpec = Some(dispose);
-        if sound {
-            audio::describe(&mut info, &mut calls);
-        }
+        let tag = match probe {
+            Probe::Three => "B3fr",
+            Probe::Pulse => {
+                audio::describe(&mut info, &mut calls);
+                "B3au"
+            }
+            Probe::Unlabeled => {
+                info.sig = i32::from_be_bytes(*b"B3na");
+                info.name[..9].copy_from_slice(&b"BAE Alpha".map(|b| b as _));
+                info.create_kind.type_ = info.sig;
+                info.create_ext.extension = b"b3n".map(|b| b as _);
+                info.read_kinds[0].mac = info.create_kind;
+                info.read_kinds[1].ext = info.create_ext;
+                calls.AEIO_InitInSpecFromFile = Some(open_unlabeled);
+                "B3na"
+            }
+        };
         log::at("AEGP_RegisterIO");
         let err = s.table.AEGP_RegisterIO.unwrap()(id, null_mut(), &info, &calls);
         log::note(
@@ -162,7 +197,7 @@ unsafe fn register(basic: *mut ae::SPBasicSuite, id: i32, sound: bool) -> i32 {
             "AEGP_RegisterIO",
             "GeneralMain",
             err,
-            if sound { "B3au" } else { "B3fr" },
+            tag,
         );
         err
     }
@@ -212,16 +247,32 @@ unsafe fn read(path: *const u16) -> Option<[u8; LENGTH]> {
     bytes.starts_with(b"BAE3").then_some(bytes)
 }
 
-unsafe extern "C" fn verify(_: Basic, sig: i32, path: *const u16, yes: *mut u8) -> i32 {
-    // SAFETY: input file name and output boolean of this call.
+unsafe extern "C" fn verify(data: Basic, sig: i32, path: *const u16, yes: *mut u8) -> i32 {
+    // SAFETY: the host supplies the name, output boolean and any callback
+    // for this call. The diagnostic is a static, terminated string.
     unsafe {
         *yes = u8::from(read(path).is_some());
+        if *yes == 0
+            && let Some(report) = data.as_ref().and_then(|basic| basic.msg_func)
+        {
+            report(BAD, c"Invalid BAE Three header".as_ptr());
+        }
         event("VerifyFileImportable", &format!("{sig:08x} {}", *yes));
     }
     0
 }
 
 unsafe extern "C" fn open(data: Basic, path: *const u16, spec: Spec) -> i32 {
+    // SAFETY: this is the host's live input and file name.
+    unsafe { open_movie(data, path, spec, true) }
+}
+
+unsafe extern "C" fn open_unlabeled(data: Basic, path: *const u16, spec: Spec) -> i32 {
+    // SAFETY: this is the host's live input and file name.
+    unsafe { open_movie(data, path, spec, false) }
+}
+
+unsafe fn open_movie(data: Basic, path: *const u16, spec: Spec, labeled: bool) -> i32 {
     event("InitInSpecFromFile", "");
     // SAFETY: the host owns spec and path. Only our own locked handle
     // receives the bytes; on success it lives until DisposeInSpec.
@@ -246,9 +297,13 @@ unsafe extern "C" fn open(data: Basic, path: *const u16, spec: Spec) -> i32 {
                     scale: RATE
                 }
             );
-            let mut alpha: ae::AEIO_AlphaLabel = std::mem::zeroed();
-            alpha.alpha = ae::AEIO_Alpha_STRAIGHT as _;
-            set!(AEGP_SetInSpecAlphaLabel, &alpha);
+            if labeled {
+                let mut alpha: ae::AEIO_AlphaLabel = std::mem::zeroed();
+                alpha.alpha = ae::AEIO_Alpha_STRAIGHT as _;
+                set!(AEGP_SetInSpecAlphaLabel, &alpha);
+            } else {
+                event("NoAlphaLabel", "depth=32");
+            }
             let mut filename = null_mut();
             log::at("AEGP_GetInSpecFilePath");
             let err = io.AEGP_GetInSpecFilePath.unwrap()(spec, &mut filename);
@@ -512,6 +567,14 @@ unsafe extern "C" fn draw(
                 Ok(bytes) => bytes,
                 Err(err) => return err,
             };
+            // Only the isolated runner test opts in. No shipped fixture
+            // contains this marker. Terminate before replying to the host.
+            if index == 2
+                && &palette[4..8] == b"STOP"
+                && std::env::var_os("BAE_AEX_TEST_CRASH_ON_FRAME").is_some()
+            {
+                std::process::abort();
+            }
             let [red, green, blue, a] = palette.as_chunks::<4>().0[1 + index as usize];
             let clipped = r.right > r.left && r.bottom > r.top;
             for y in 0..height {
@@ -545,6 +608,25 @@ mod reader_options;
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn a_rejected_input_reports_one_diagnostic_and_returns_success() {
+        static REPORTS: AtomicU32 = AtomicU32::new(0);
+        unsafe extern "C" fn report(err: ae::A_Err, msg: *const ae::A_char) {
+            // SAFETY: verify passes a static C string.
+            if err == BAD && unsafe { CStr::from_ptr(msg) } == c"Invalid BAE Three header" {
+                REPORTS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let mut yes = 1;
+        // SAFETY: only msg_func is needed. An empty path cannot open a movie.
+        unsafe {
+            let mut basic: ae::AEIO_BasicData = std::mem::zeroed();
+            basic.msg_func = Some(report);
+            assert_eq!(verify(&mut basic, SIG, [0].as_ptr(), &mut yes), 0);
+        }
+        assert_eq!((yes, REPORTS.load(Ordering::Relaxed)), (0, 1));
+    }
 
     #[test]
     fn verification_reads_the_header_and_checks_all_three_colours() {

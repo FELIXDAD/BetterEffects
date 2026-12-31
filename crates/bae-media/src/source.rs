@@ -98,9 +98,12 @@ pub enum MediaError {
     Unsupported(String),
     /// The Windows H.264 decoder cannot read 10-bit 4:2:2 video.
     #[error(
-        "BAE cannot yet decode H.264 4:2:2 10-bit on Windows. Convert the footage to ProRes or H.264 4:2:0 first."
+        "H.264 4:2:2 10-bit requires the optional decoder component on Windows. Download it or convert to ProRes or H.264 4:2:0."
     )]
     UnsupportedH264422TenBit,
+    /// A system photo codec could not open this still. The message names the relevant extensions.
+    #[error("{0}")]
+    Photo(&'static str),
     /// A camera raw format needs a dedicated reader.
     #[error("Unsupported camera codec: {0}")]
     UnsupportedRaw(&'static str),

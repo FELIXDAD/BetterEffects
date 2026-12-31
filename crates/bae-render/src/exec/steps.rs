@@ -888,13 +888,20 @@ fn spare_beside(spare: u64, all: u64, rest: u64) -> u64 {
     spare.min(room.max(all / 32))
 }
 
+static GPU_SAMPLE: parking_lot::Mutex<Option<(std::time::Instant, [u64; 3])>> =
+    parking_lot::Mutex::new(None);
+
+/// A retry must plan with the budget left after the GPU finished and its caches were freed.
+pub(crate) fn discard_gpu_sample() {
+    *GPU_SAMPLE.lock() = None;
+}
+
 /// Bytes of GPU memory BAE may use (less while other programs need theirs), those it
 /// uses, and what else it has of the same memory where the GPU has none of its own. Asking
 /// the system takes as long as drawing a few layers, so it is asked once a second.
 fn gpu_memory() -> [u64; 3] {
     use std::time::{Duration, Instant};
-    static LAST: parking_lot::Mutex<Option<(Instant, [u64; 3])>> = parking_lot::Mutex::new(None);
-    let mut last = LAST.lock();
+    let mut last = GPU_SAMPLE.lock();
     if let Some((at, memory)) = *last
         && at.elapsed() < Duration::from_secs(1)
     {
@@ -935,6 +942,19 @@ mod tests {
     use super::*;
 
     const MIB: u64 = 1 << 20;
+
+    #[test]
+    fn immediate_retry_discards_the_sample_taken_before_releasing_gpu_memory() {
+        let _ = gpu_memory();
+        let before = GPU_SAMPLE.lock().unwrap().0;
+        crate::draw_less_at_once(1);
+        let stale = GPU_SAMPLE.lock().is_some_and(|(at, _)| at == before);
+        crate::draw_less_at_once(0);
+        assert!(
+            !stale,
+            "the failed frame's sample was still eligible for reuse"
+        );
+    }
 
     /// A Mac's textures for the next frame give way to what else BAE needs.
     #[test]

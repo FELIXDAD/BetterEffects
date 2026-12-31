@@ -225,7 +225,7 @@ fn args(cmd: clap::Command) -> clap::Command {
             .value_name("FORMAT")
             .value_parser(ExportFormat::NAMES)
             .help(
-                "png | tiff | jpeg | tga | exr image sequences, wav, h264 | hevc | mov-h264 | mov-hevc | mov-animation | \
+                "png | tiff | jpeg | tga | exr image sequences, gif, wav | aiff | m4a | mp3, h264 | hevc | mov-h264 | mov-hevc | mov-animation | \
                  prores-proxy | prores-lt | prores422 | prores (422 HQ) | prores4444 | prores4444-xq movies. Default: from the -o extension, else png",
             ),
     )
@@ -235,7 +235,8 @@ fn args(cmd: clap::Command) -> clap::Command {
             .value_name("LEVEL")
             .help(
                 "png: none | fastest | fast (default) | balanced | high | 0-9; \
-                 tiff: none (default) | lzw | deflate; jpeg: quality 1-100 (default 90); tga: none (default) | rle; exr: none | rle | zips | zip (default) | piz",
+                 gif: dither:plays or plain:plays (0 loops forever); tiff: none (default) | lzw | deflate; jpeg: quality 1-100 (default 90); tga: none (default) | rle; exr: none | rle | zips | zip (default) | piz; \
+                 m4a: 96 | 128 | 160 | 192 (default); mp3: 128 | 192 | 256 | 320 (default), in kbps",
             ),
     )
     .arg(
@@ -2105,7 +2106,11 @@ mod tests {
             ExportFormat::from_path(Path::new("a.jpg")),
             Some(ExportFormat::Jpeg)
         );
-        assert_eq!(ExportFormat::from_path(Path::new("a.gif")), None);
+        assert_eq!(
+            ExportFormat::from_path(Path::new("a.gif")),
+            Some(ExportFormat::Gif)
+        );
+        assert_eq!(ExportFormat::from_path(Path::new("a.unknown")), None);
         assert_eq!(
             parse_roi("10,20,30,40").unwrap(),
             IRect::new(10, 20, 40, 60)
