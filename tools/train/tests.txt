@@ -1,0 +1,8 @@
+# limit 2400
+b m | -p bae-render --lib -- module::tests::frame_file_patterns --exact
+b | -p bae-ui --lib -- dialog::tests:: dialog::alert_tests:: settings::tests:: workbench::shortcuts::
+b | -p bae-shell --lib -- acceptance::modal_text_edit::
+# Mac UI job from 385 cancelled before starting. Include the same three suites on the revised dialog code.
+m | -p bae-ui --lib
+m | -p bae-ui-motion --lib
+m | -p bae-shell --lib
