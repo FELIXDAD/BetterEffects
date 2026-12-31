@@ -1389,3 +1389,85 @@ fn an_error_is_found_wherever_it_is() {
         assert_eq!(shown(&tl), (1, false));
     }
 }
+
+#[test]
+fn whip_target_highlights_only_the_name_and_line_draws_last() {
+    let mut h = H::new();
+    h.keys(ROT, &[(0.0, float(0.0)), (1.0, float(90.0))]);
+    h.keys(
+        POS,
+        &[(0.0, json!({"type":"vec3","value":[10.0,10.0,0.0]}))],
+    );
+    let mut tl = h.bars();
+    let link = |name| tl.last_links.iter().find(|e| e.1 == name).unwrap().2;
+    let a = link(POS);
+    let b = link(ROT) - vec2(185., 0.);
+    let m = Modifiers::NONE;
+    h.painted_text = Some(Vec::new());
+    h.frame(&mut tl, vec![Event::PointerMoved(a)], m);
+    h.frame(&mut tl, vec![button(a, true, m)], m);
+    h.frame(&mut tl, vec![Event::PointerMoved(b)], m);
+    h.frame(&mut tl, vec![Event::PointerMoved(b)], m);
+    let frame = h.painted_shapes.iter().any(|s| {
+        matches!(&s.shape,egui::Shape::Rect(r)
+        if r.rect.contains(b) && r.stroke.width==2. && r.rect.right()<a.x-100.)
+    });
+    assert!(frame, "only the name cell gets a border");
+    let line = h
+        .painted_shapes
+        .iter()
+        .rposition(|s| {
+            matches!(&s.shape,
+        egui::Shape::LineSegment{points,..} if *points==[a,b])
+        })
+        .unwrap();
+    assert!(
+        h.painted_shapes[line + 1..]
+            .iter()
+            .all(|s| matches!(s.shape, egui::Shape::Noop))
+    );
+}
+
+#[test]
+fn whip_dropdown_leaves_the_arrow_clear_with_long_labels() {
+    let mut h = H::new();
+    super::reveal::with_effects(&mut h);
+    let layer = h.layer.clone();
+    let popup = h.effect(&layer, "ADBE Dropdown Control");
+    h.run("attr.set",json!({"path":popup,"attr":"menu_items",
+        "value":{"type":"string","value":r#"["A menu item much wider than the column","Second"]"#}}));
+    let mut state = TimelinePanel::default().save_state().unwrap();
+    state["columns"]["widths"][crate::timeline::Column::Switches as usize] = json!(120.);
+    let mut tl = TimelinePanel::from_state(Some(&state));
+    tl.expanded.extend([
+        layer.to_string(),
+        format!("{layer}#effects"),
+        format!("{layer}#{popup}"),
+    ]);
+    h.painted_text = Some(Vec::new());
+    h.width = 820.;
+    for scale in [1.25, 1.5] {
+        h.ctx.set_pixels_per_point(scale);
+        for _ in 0..3 {
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        }
+        let whip = tl
+            .last_links
+            .iter()
+            .find(|e| e.0 == popup && e.1 == "param:0001")
+            .unwrap()
+            .2;
+        let field = h
+            .painted_fills
+            .iter()
+            .map(|(r, _)| r)
+            .find(|r| {
+                (r.center().y - whip.y).abs() < 1.
+                    && (80.0..=161.0).contains(&r.width())
+                    && r.left() < whip.x - 80.
+                    && r.right() > whip.x - 35.
+            })
+            .unwrap();
+        assert!(field.right() <= whip.x - 10., "{scale}: {field:?} {whip:?}");
+    }
+}

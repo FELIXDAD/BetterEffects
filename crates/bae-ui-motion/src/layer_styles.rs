@@ -311,7 +311,8 @@ pub(super) fn edit(
             let mut current = (*n - 1).clamp(0, names.len() as i64 - 1) as usize;
             let before = current;
             let labels: Vec<_> = names.iter().map(|n| tr(n)).collect();
-            bae_ui::widgets::dropdown(ui, id.with("style_choice"), &mut current, &labels, 140.);
+            let width = ui.available_width().min(140.);
+            bae_ui::widgets::dropdown(ui, id.with("style_choice"), &mut current, &labels, width);
             Some(if before == current {
                 Edit::None
             } else {

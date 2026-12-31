@@ -966,3 +966,25 @@ fn a_2d_layer_under_a_tilted_null_is_dragged_with_the_pointer() {
         "{anchor}"
     );
 }
+
+#[test]
+fn interrupted_gizmo_drag_discards_the_preview() {
+    let mut h = H::new();
+    let l = h.solid([100.0, 100.0], [320.0, 180.0]);
+    h.run(
+        "attr.set",
+        json!({"path":l,"attr":"three_d","value":{"type":"bool","value":true}}),
+    );
+    h.select(&[&l]);
+    let m = Modifiers::NONE;
+    h.frame(Vec::new(), m);
+    let at = 320. + 0.93 * gizmo_length(&h);
+    let to = (at + 45., 180.);
+    h.drag_to((at, 180.), to, m);
+    assert!(h.viewer.select.drag.is_some());
+    let r = h.frame(vec![Event::WindowFocused(false)], m);
+    assert!(r.invocations.is_empty());
+    assert!(h.viewer.select.drag.is_none());
+    h.frame(vec![Event::WindowFocused(true)], m);
+    assert!(h.release(to, m).invocations.is_empty());
+}
