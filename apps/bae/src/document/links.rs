@@ -148,11 +148,24 @@ impl ClosingLinks {
     pub fn is_leaving(&self, place: &Path) -> bool {
         self.compact.iter().any(|p| p == place)
             || self.leaving.iter().any(|(p, _)| p == place)
-            || self.away.iter().any(|a| !a.waiting && a.place == place)
+            || self
+                .away
+                .iter()
+                .any(|a| !a.waiting && !a.saved && a.place == place)
+    }
+
+    /// Opening a file never waits for optional work. Its journal fold,
+    /// if still required, remains scheduled.
+    pub fn reopened(&mut self, place: &Path) {
+        bae_sync::history::Cleanup::cancel(place);
+        self.compact.retain(|p| p != place);
+        self.leaving
+            .retain(|(p, how)| p != place || *how != HowToLeave::Compact);
     }
 
     /// Request a final cut only after all writers have released the project.
     pub fn compact_after_close(&mut self, place: PathBuf) {
+        bae_sync::history::Cleanup::cancel(&place);
         self.compact.push(place);
     }
 
@@ -187,7 +200,13 @@ impl ClosingLinks {
             }
         }
         for (place, how) in jobs {
-            let final_cut = compact.contains(&place) || how == Some(HowToLeave::Compact);
+            let how = how.unwrap_or(HowToLeave::Compact);
+            let final_cut = compact.contains(&place) || how == HowToLeave::Compact;
+            let cleanup = final_cut.then(|| bae_sync::history::Cleanup::new(&place));
+            let idle = how == HowToLeave::Compact && self.wake.is_some();
+            if how == HowToLeave::Compact && compact.contains(&place) {
+                self.pending.note(&place, &how);
+            }
             let exiting = self.exiting.clone();
             let (done, rx) = mpsc::channel();
             let progress = Arc::<Progress>::default();
@@ -203,18 +222,24 @@ impl ClosingLinks {
                         }
                         open
                     };
-                    let how = how.unwrap_or(HowToLeave::Compact);
                     if run(&to, &how, &job, &pending, final_cut, tell)
-                        && !exiting.load(Ordering::Acquire)
+                        && let Some(cleanup) = cleanup
                     {
-                        if !bae_sync::is_open(&to) {
-                            finish_compaction(
-                                &to,
-                                bae_sync::history::folder_baseline()
-                                    .min(bae_sync::history::HUB_BASELINE),
-                            );
+                        let quit = || exiting.load(Ordering::Acquire) || cleanup.cancelled();
+                        let start = Instant::now();
+                        while idle
+                            && !quit()
+                            && (start.elapsed() < Duration::from_secs(2)
+                                || bae_gpu::warm_up::user_is_busy())
+                        {
+                            std::thread::sleep(Duration::from_millis(100));
                         }
-                        pending.forget(&to);
+                        if !quit() && !bae_sync::is_open(&to) {
+                            finish_compaction(&cleanup);
+                        }
+                        if !quit() {
+                            pending.finish_cleanup(&to);
+                        }
                         if let Some(wake) = &wake {
                             wake();
                         }
@@ -256,6 +281,9 @@ impl ClosingLinks {
     /// not finish closing.
     pub fn take_put_away(&mut self) -> PuttingAway {
         self.exiting.store(true, Ordering::Release);
+        for away in &self.away {
+            bae_sync::history::Cleanup::cancel(&away.place);
+        }
         self.links.clear();
         self.start_putting_away();
         PuttingAway(std::mem::take(&mut self.away))
@@ -360,11 +388,12 @@ impl Away {
     }
 }
 
-fn finish_compaction(path: &Path, limit: usize) {
+fn finish_compaction(cleanup: &bae_sync::history::Cleanup) {
+    let limit = bae_sync::history::folder_baseline().min(bae_sync::history::HUB_BASELINE);
     let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
         return;
     };
-    if let Err(e) = bae_sync::history::compact_for_limit(path, now.as_secs() as i64, limit) {
+    if let Err(e) = cleanup.finish(now.as_secs() as i64, limit) {
         tracing::warn!("kept the full editing history: {e}");
     }
 }
@@ -415,9 +444,9 @@ fn run(
         // What may pass is tried again: in a while, and by the next launch.
         // Another try at the rest would find the same.
         let again = open || failed == Some(NotPutAway::Failed);
-        if compact {
+        if compact && *how != HowToLeave::Compact {
             pending.note(place, &HowToLeave::Compact);
-        } else if !again || (open && look >= LOOKS) {
+        } else if !compact && (!again || (open && look >= LOOKS)) {
             pending.forget(place);
         }
         let listening = tell(PutAway {
@@ -466,4 +495,30 @@ fn exit_leaves_only_the_optional_history_job_for_the_next_launch() {
         std::thread::yield_now();
     }
     assert!(note.read().is_empty());
+}
+
+#[test]
+fn reopening_cancels_the_cleanup_without_cancelling_a_fold() {
+    let dir = tempfile::tempdir().unwrap();
+    let place = dir.path().join("Film.bae");
+    bae_model::Project::new().save_as(&place).unwrap();
+    let pending = Pending::in_file(dir.path().join("put-away.json"));
+    let mut links = ClosingLinks {
+        pending: pending.clone(),
+        ..Default::default()
+    };
+    let background = bae_sync::history::Cleanup::new(&place);
+    links.compact.push(place.clone());
+    links.leaving.push((place.clone(), HowToLeave::Keep));
+    let before = std::fs::read(&place).unwrap();
+    let _opened = super::Document::load(&place).unwrap();
+    assert!(background.cancelled());
+    links.reopened(&place);
+    assert!(links.is_leaving(&place));
+    assert!(links.compact.is_empty());
+    assert!(!background.finish(i64::MAX / 2, usize::MAX).unwrap().written);
+    assert_eq!(std::fs::read(&place).unwrap(), before);
+    pending.note(&place, &HowToLeave::Keep);
+    pending.finish_cleanup(&place);
+    assert_eq!(pending.read()[0].how, HowToLeave::Keep);
 }

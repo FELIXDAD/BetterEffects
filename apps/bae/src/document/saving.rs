@@ -134,7 +134,7 @@ impl std::error::Error for SaveCanceled {}
 
 /// What a [`Job`] wrote.
 pub(super) struct Written {
-    too_large: bool,
+    compact: Option<usize>,
     saved: Saved,
     assets: AssetLocator,
     place: Place,
@@ -288,31 +288,12 @@ impl Job {
         // (Where it was renamed to while it was open.)
         let target = &saved.path.clone();
         let folder = target.is_dir();
-        let mut too_large = false;
-        if let Some(limit) = self.compact
-            && !folder
-        {
-            let time = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default();
-            match bae_sync::history::compact_on_save(target, time.as_secs() as i64, limit) {
-                Ok(outcome) => {
-                    too_large = outcome.too_large;
-                    if outcome.written
-                        && let Some(rewrite) = bae_model::project::HistoryRewrite::begin(target)
-                    {
-                        tracing::info!("history backup: {}", rewrite.backup().display());
-                    }
-                }
-                Err(e) => tracing::warn!("kept the full editing history: {e}"),
-            }
-        }
         if folder {
             crate::file_association::mark_project_folder(target);
         }
         let mappings = self.contents.manifest_mut().path_mappings.clone();
         Ok(Box::new(Written {
-            too_large,
+            compact: self.compact.filter(|_| !folder),
             saved,
             assets: AssetLocator::for_location(Some(target), mappings)?,
             place: Place::of(target),
@@ -431,7 +412,7 @@ pub struct SaveDone {
 /// The saves of a [`Document`].
 #[derive(Default)]
 pub(super) struct Saves {
-    pub(super) too_large: bool,
+    pub(super) too_large: Arc<AtomicBool>,
     confirmation: Option<Box<Confirmation>>,
     /// Saves run on another thread; called there when one ends.
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -538,7 +519,7 @@ impl Document {
     /// for the one being written are of what it is now. (Of its versions, an
     /// edited project's go with its save only.)
     pub(super) fn leave_saves(&mut self) {
-        self.saves.too_large = false;
+        self.saves.too_large = Arc::default();
         for (target, kind) in std::mem::take(&mut self.saves.waiting) {
             if !matches!(kind, Kind::Versions { .. }) {
                 let save = self.prepare_save(&target, kind);
@@ -1137,6 +1118,48 @@ impl Document {
         ))
     }
 
+    // A successful save can be acknowledged as soon as its bytes are durable.
+    // The editor never waits for optional history work, even at shutdown.
+    fn schedule_cleanup(&self, path: &Path, limit: usize, copy: bool) {
+        let status = if copy {
+            Arc::default()
+        } else {
+            self.saves.too_large.clone()
+        };
+        let target = path.to_owned();
+        let cleanup = bae_sync::history::Cleanup::new(&target);
+        let work = move || {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            match cleanup.on_save(now.as_secs() as i64, limit) {
+                Ok(outcome) if !cleanup.cancelled() => {
+                    status.store(outcome.too_large, Ordering::Release);
+                    if outcome.written
+                        && let Some(rewrite) = bae_model::project::HistoryRewrite::begin(&target)
+                    {
+                        tracing::info!("history backup: {}", rewrite.backup().display());
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("kept the full editing history: {e}"),
+            }
+        };
+        if let Some(wake) = self.saves.wake.clone() {
+            if let Err(e) = std::thread::Builder::new()
+                .name("bae-history".into())
+                .spawn(move || {
+                    work();
+                    wake();
+                })
+            {
+                tracing::warn!("kept the full editing history: {e}");
+            }
+        } else {
+            work();
+        }
+    }
+
     fn finish_save(
         &mut self,
         begun: Begun,
@@ -1147,6 +1170,12 @@ impl Document {
             && let Some(left_out) = written.left_out.take()
         {
             self.say_left_out(left_out, begun.in_place && begun.kind == Kind::Project);
+        }
+        if let Ok(written) = &result
+            && let Some(limit) = written.compact
+            && begun.generation == self.generation
+        {
+            self.schedule_cleanup(&written.saved.path, limit, begun.kind == Kind::Copy);
         }
         if begun.generation != self.generation || begun.kind == Kind::Copy {
             // Another project is open by now, or it was a copy.
@@ -1192,7 +1221,7 @@ impl Document {
             self.notices.push(SharingNotice::FootageLeftBehind);
         }
         self.recovered = None;
-        self.saves.too_large = written.too_large;
+
         self.folder = written.folder;
         self.assets = written.assets;
         self.note_footage(false, Some(written.place));

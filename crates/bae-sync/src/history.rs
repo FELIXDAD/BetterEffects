@@ -41,7 +41,8 @@ mod archive;
 mod auto;
 mod compact;
 pub use compact::{
-    CompactResult, HUB_BASELINE, compact_file, compact_for_limit, compact_on_save, folder_baseline,
+    Cleanup, CompactResult, HUB_BASELINE, compact_file, compact_for_limit, compact_on_save,
+    folder_baseline,
 };
 mod retention;
 pub use retention::HistoryRetention;

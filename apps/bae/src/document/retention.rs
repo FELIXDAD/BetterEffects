@@ -67,7 +67,9 @@ impl Document {
     }
 
     pub(crate) fn history_too_big(&self) -> bool {
-        self.saves.too_large
+        self.saves
+            .too_large
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub(crate) fn stop_waiting_for(&self, id: &str) -> Result<(), String> {

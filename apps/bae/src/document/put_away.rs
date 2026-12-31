@@ -53,6 +53,12 @@ impl Pending {
         });
     }
 
+    /// Reopening and closing again can enqueue a new fold while the
+    /// previous cut winds down. Never erase that fold or a discard.
+    pub(super) fn finish_cleanup(&self, place: &Path) {
+        self.change(|list| list.retain(|e| !e.compact || e.path != place));
+    }
+
     pub(super) fn forget(&self, place: &Path) {
         self.change(|list| list.retain(|e| e.path != place));
     }

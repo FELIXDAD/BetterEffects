@@ -2021,6 +2021,7 @@ impl Document {
     /// before anything is asked or discarded). `path` is its file, a `.bae`
     /// folder, or the `project.json` inside one.
     pub fn load(path: &Path) -> anyhow::Result<OpenedProject> {
+        bae_sync::history::Cleanup::cancel(&project_path(path));
         let opened = bae_host::files::load(path)?;
         let path = project_path(path);
         if path.is_dir() {
@@ -2073,6 +2074,9 @@ impl Document {
         self.generation += 1;
         self.renamed_to = None;
         self.project = opened.project;
+        if let Some(path) = self.project.location() {
+            self.closing.reopened(path);
+        }
         self.recovered = self
             .project
             .location()
