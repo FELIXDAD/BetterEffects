@@ -1,0 +1,34 @@
+name: Check label menus, effect names and alert keys after changes
+on:
+  push:
+    branches: ['tmp/icons-small-green']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Test drawn label choices, keyboard navigation and effect headers
+        run: |
+          cargo test --locked --no-fail-fast -p bae-ui -p bae-ui-motion --lib -- label_swatch_opens_the_label_menu project_label_swatch_edits keyframe_menu_system_lines node_names_show_label_colors a_dropdowns_divider alert_tests:: long_effect_header_keeps a_row_too_wide effects_select_with_click dragged_effects_reorder --test-threads=1
+      - name: Format and lints
+        if: '!cancelled()'
+        run: |
+          cargo fmt -p bae-ui -p bae-ui-motion -p bae-shell --check
+          cargo clippy --locked -p bae-ui -p bae-ui-motion --all-targets --no-deps -- -D warnings

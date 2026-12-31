@@ -861,6 +861,44 @@ fn empty_place(
     });
 }
 
+/// Keep the identifying suffix (often a version or instance number) visible.
+/// Measure the two halves from the original glyph positions, not by laying
+/// out a series of successively shorter names on every frame.
+fn effect_title(ui: &mut Ui, name: String) -> egui::Response {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let layout = |s| ui.painter().layout_no_wrap(s, font.clone(), color::TEXT);
+    let full = layout(name);
+    let width = ui.available_width();
+    let short = full.size().x > width;
+    let shown = if short && let Some(row) = full.rows.first() {
+        let half = (width - layout("…".into()).size().x - 1.) / 2.;
+        let left = row
+            .glyphs
+            .partition_point(|g| g.pos.x + g.advance_width <= half);
+        let right = row
+            .glyphs
+            .partition_point(|g| g.pos.x < full.size().x - half);
+        let mut text: String = row.glyphs[..left].iter().map(|g| g.chr).collect();
+        text.push('…');
+        text.extend(row.glyphs[right..].iter().map(|g| g.chr));
+        layout(text)
+    } else {
+        full.clone()
+    };
+    let title = ui.add(
+        egui::Label::new(shown)
+            .selectable(false)
+            .sense(Sense::click_and_drag()),
+    );
+    if short {
+        title
+            .labeled(egui::WidgetType::Label, full.text())
+            .on_hover_text(full.text())
+    } else {
+        title
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn header(
     ui: &mut Ui,
@@ -1025,17 +1063,7 @@ fn header(
                 .allocate_ui_with_layout(
                     vec2(name_w, ROW_H + 1.0),
                     egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(super::shown_name(stage, effect))
-                                    .color(color::TEXT),
-                            )
-                            .truncate()
-                            .selectable(false)
-                            .sense(Sense::click_and_drag()),
-                        )
-                    },
+                    |ui| effect_title(ui, super::shown_name(stage, effect)),
                 )
                 .inner;
             if title.clicked() {

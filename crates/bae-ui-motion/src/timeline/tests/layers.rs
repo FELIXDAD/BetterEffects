@@ -1316,6 +1316,26 @@ fn label_swatch_opens_the_label_menu_with_select_label_group() {
     h.click(&mut tl, swatch, Modifiers::NONE);
     assert_eq!(h.session().lock().selected_layers, std::slice::from_ref(&a));
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    for index in 1..bae_ui::theme::LABELS.len() {
+        let name = bae_ui::theme::label_name(index);
+        let text = h
+            .painted_text
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|(t, _)| t == &name)
+            .unwrap()
+            .1;
+        assert!(
+            h.painted_fills.iter().any(|(r, color)| {
+                *color == bae_ui::theme::label_color(index)
+                    && r.size() == vec2(14., 14.)
+                    && (text.left() - r.right() - 7.).abs() <= 1.
+                    && (r.center().y - text.center().y).abs() <= 2.
+            }),
+            "no swatch before {name}"
+        );
+    }
     let item = h
         .painted_text
         .as_ref()
