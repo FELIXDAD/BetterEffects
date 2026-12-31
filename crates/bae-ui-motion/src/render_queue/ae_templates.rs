@@ -123,7 +123,7 @@ fn free(name: &str, taken: &dyn Fn(&str) -> bool) -> String {
     free
 }
 
-fn render(t: &RenderTemplate) -> Result<Render, &'static str> {
+pub(super) fn render(t: &RenderTemplate) -> Result<Render, &'static str> {
     let switch = |ae: u8| match ae {
         0 => SwitchUse::Off,
         1 => SwitchUse::Checked,
@@ -165,7 +165,7 @@ fn render(t: &RenderTemplate) -> Result<Render, &'static str> {
     })
 }
 
-fn output(t: &OutputTemplate) -> Result<Output, &'static str> {
+pub(super) fn output(t: &OutputTemplate) -> Result<Output, &'static str> {
     let format = match (&*t.format, t.codec.as_deref()) {
         ("png!", _) => ExportFormat::Png,
         ("TIF ", _) => ExportFormat::Tiff,

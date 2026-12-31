@@ -32,6 +32,7 @@ use bae_ui::{Panel, PanelContext, TabInfo, tr};
 use crate::gpu_preview::{PreviewEffects, PreviewSources};
 use crate::panel_columns::{Column, Columns};
 
+mod ae_project;
 mod chrome;
 mod claims;
 mod filenames;
@@ -750,6 +751,7 @@ pub struct QueueItem {
     log: LogMode,
     log_file: Option<PathBuf>,
     render_template: Option<String>,
+    ae_preset: Option<Arc<templates::Render>>,
     /// First and last frame (comp frames, inclusive).
     pub start: i64,
     /// Last frame (inclusive).
@@ -927,6 +929,7 @@ pub struct QueueOutput {
     foreign_path: Option<String>,
     naming: filenames::Naming,
     template: Option<String>,
+    ae_preset: Option<Arc<templates::Output>>,
     /// Output format.
     pub format: ExportFormat,
     /// Flattened settings for the selected movie module.
@@ -1096,6 +1099,7 @@ impl QueueOutput {
             foreign_path: None,
             naming,
             template: None,
+            ae_preset: None,
             format,
             writer_options: Vec::new(),
             output,
@@ -1240,6 +1244,7 @@ pub struct RenderQueue {
     selected: Vec<u64>,
     /// Why Render did not start.
     error: Option<String>,
+    ae_unreadable: bool,
     /// The saved templates, with those new items begin with.
     templates: Arc<OnceLock<Arc<Store>>>,
 }
@@ -1414,6 +1419,7 @@ impl RenderQueue {
             skip: 0,
             skip_existing: false,
             render_template: None,
+            ae_preset: None,
             outputs: vec![QueueOutput::new(
                 format,
                 output.to_string_lossy().into_owned(),
@@ -1601,6 +1607,7 @@ impl RenderQueue {
         self.items.clear();
         self.selected.clear();
         self.error = None;
+        self.ae_unreadable = false;
         self.batch.clear();
         if let Some(ctx) = &self.repaint {
             ctx.request_repaint();
@@ -3631,6 +3638,12 @@ impl RenderQueuePanel {
         let mut open = None;
         let mut q = queue.lock();
         let panel_width = ui.available_width();
+        if q.ae_unreadable {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                tr("The AE render queue could not be read. Its original data is preserved."),
+            );
+        }
         let visible: Vec<&Column> = COLUMNS.iter().filter(|c| self.columns.visible(c)).collect();
         egui::ScrollArea::horizontal()
             .id_salt("queue_columns")
@@ -3644,7 +3657,7 @@ impl RenderQueuePanel {
                         columns.header_menu(ui, COLUMNS, col)
                     });
                 });
-                if q.items.is_empty() {
+                if q.items.is_empty() && !q.ae_unreadable {
                     ui.add_space(6.0);
                     ui.weak(tr(
                         "Add a composition with Composition > Add to Render Queue.",
@@ -4611,6 +4624,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Log", "日志"),
     ("Output Module", "输出模块"),
     ("Missing output module “{name}”", "缺少输出模块“{name}”"),
+    (
+        "The AE render queue could not be read. Its original data is preserved.",
+        "AE 的渲染队列读不出来，原样保留。",
+    ),
     (
         "Choose an output path on this computer.",
         "请在这台电脑上重新选择输出位置。",
