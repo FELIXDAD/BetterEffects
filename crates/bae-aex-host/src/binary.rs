@@ -168,9 +168,10 @@ fn c_string(data: &[u8]) -> String {
 }
 
 /// `vers` / `eVER`: major (7 bits), minor (4), bug (4), stage (2), build (9).
-fn version(v: u32) -> EffectVersion {
+/// The three low major bits and the four added in AE 13.5 are not contiguous.
+pub fn version(v: u32) -> EffectVersion {
     EffectVersion {
-        major: ((v >> 19) & 0x7f) as u16,
+        major: (((v >> 19) & 7) | (((v >> 26) & 15) << 3)) as u16,
         minor: ((v >> 15) & 0xf) as u16,
         bug: ((v >> 11) & 0xf) as u16,
         stage: match (v >> 9) & 0x3 {

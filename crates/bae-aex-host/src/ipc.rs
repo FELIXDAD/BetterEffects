@@ -1408,6 +1408,9 @@ pub fn memory_of(shm: &mut Shm, id: u64) -> FrameMemory {
 /// What an effect is, after its global and parameter setup.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EffectInfo {
+    /// Effect version at global setup. Older description caches omitted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<crate::pipl::EffectVersion>,
     /// Display name.
     pub name: String,
     /// Effects-menu category.

@@ -5827,6 +5827,9 @@ impl Module {
             .command(ae::PF_Cmd_GLOBAL_SETUP as u32, "GLOBAL_SETUP", &mut setup)
             .map_err(lacks)?;
         module.set_up = true;
+        if out.my_version != 0 {
+            module.descriptor.version = bae_aex_host::binary::version(out.my_version);
+        }
         module.global = out.global_data;
         module.out_flags = out.out_flags as u32;
         module.out_flags2 = out.out_flags2 as u32;
