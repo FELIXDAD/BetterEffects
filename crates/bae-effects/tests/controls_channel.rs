@@ -118,6 +118,55 @@ fn color_effects_preserve_alpha() {
 }
 
 #[test]
+fn negative_vibrance_desaturates_shadows_and_saturated_primaries() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(4, 1);
+    let inputs = [8, 36, 96, 255];
+    let image = Pixels::new(rect, |x, _| [0., inputs[x as usize] as f32 / 255., 0., 1.]);
+    let out = run_depth(
+        &gpu,
+        F16,
+        get("ADBE Vibrance").unwrap(),
+        vec![(1, Value::Float(-100.))],
+        &image,
+        rect,
+        1.,
+        false,
+    );
+    for ((c, green), level) in out.data.iter().zip(inputs).zip([8, 27, 48, 137]) {
+        let [r, g, b, _] = c.map(|v| (v * 255.).round() as i32);
+        assert_eq!([r, g, b], [level, green, level]);
+    }
+}
+
+#[test]
+fn vibrance_saturation_uses_linear_light_for_primaries() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(3, 1);
+    let primaries = Pixels::new(rect, |x, _| {
+        let mut c = [0., 0., 0., 1.];
+        c[x as usize] = 1.;
+        c
+    });
+    let out = run_depth(
+        &gpu,
+        F16,
+        get("ADBE Vibrance").unwrap(),
+        vec![(2, Value::Float(-50.))],
+        &primaries,
+        rect,
+        1.,
+        false,
+    );
+    // AE at Saturation -50, with Vibrance unchanged.
+    let expected = [[210, 106, 106], [161, 238, 161], [0, 0, 188]];
+    for (c, want) in out.data.iter().zip(expected) {
+        let [r, g, b, _] = c.map(|v| (v * 255.).round() as i32);
+        assert_eq!([r, g, b], want);
+    }
+}
+
+#[test]
 fn minimax_matches_a_direct_extremum_and_is_roi_invariant() {
     let Some(gpu) = context() else { return };
     let r = IRect::from_size(35, 23);
