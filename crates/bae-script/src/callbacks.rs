@@ -212,13 +212,17 @@ fn a_panel_and_a_window_work_after_their_script_ended() {
 #[test]
 fn custom_surfaces_deliver_click_before_mouseup_without_invoking_on_click() {
     let source = r#"var w = new Window("palette", "T"), status = w.add("statictext",undefined,"");
-        ["customView","customBoundedValue"].forEach(function(kind) {
+        function log(e){ status.text += e.type + " "; }
+        function addSurface(kind) {
             var c = w.add(kind);
             c.onClick = function(){ status.text += "method"; };
-            ["mousedown","click","mouseup"].forEach(function(k) {
-                c.addEventListener(k,function(e){ status.text += e.type + " "; });
-            });
-        }); w.show();"#;
+            c.addEventListener("mousedown", log);
+            c.addEventListener("click", log);
+            c.addEventListener("mouseup", log);
+        }
+        addSurface("customView");
+        addSurface("customBoundedValue");
+        w.show();"#;
     let mut desk = Desk::new(false);
     assert_eq!(
         desk.run(json!({"source":source,"interactive":true})).error,
