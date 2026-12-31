@@ -424,10 +424,23 @@ fn note_if_crowded(memory: GpuMemory) {
     if memory.used <= memory.limit() || memory.limit() >= own_limit {
         return;
     }
-    if SAID.swap(true, Ordering::Relaxed) {
+    if SAID.load(Ordering::Relaxed) {
         return;
     }
+    // Reading process counters takes tens of milliseconds. Retry later
+    // if it was our plug-ins, leaving the one notice for a real conflict.
+    static CHECKED: parking_lot::Mutex<Option<Instant>> = parking_lot::Mutex::new(None);
+    {
+        let mut last = CHECKED.lock();
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(10)) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
     let crowded = crowded(memory);
+    if crowded.others <= crowded.total / 8 || SAID.swap(true, Ordering::Relaxed) {
+        return;
+    }
     tracing::warn!(
         used_mib = memory.used >> 20,
         limit_mib = memory.limit() >> 20,
@@ -444,12 +457,22 @@ pub fn crowded_now() -> Option<Crowded> {
     Some(crowded(memory)).filter(|now| now.others > now.total / 8)
 }
 
+// The same live PID list as Preferences. Query it only for attribution,
+// never to raise the amount of memory the card has available.
+static RUNNERS: std::sync::OnceLock<fn() -> Vec<u32>> = std::sync::OnceLock::new();
+
+/// Registers the host's source of plug-in processes for GPU memory notices.
+pub fn set_plugin_processes(list: fn() -> Vec<u32>) {
+    let _ = RUNNERS.set(list);
+}
+
 fn crowded(memory: GpuMemory) -> Crowded {
+    let plugins = RUNNERS.get().map_or_else(Vec::new, |list| list());
     crowded_by(
         memory,
         &system::graphics_card_users(),
         system::graphics_card_used().unwrap_or_default(),
-        (std::process::id(), &[]),
+        (std::process::id(), &plugins),
         bae_platform::process::program_name,
     )
 }
@@ -458,22 +481,19 @@ fn crowded_by(
     memory: GpuMemory,
     users: &[(u32, u64)],
     used: u64,
-    (ours, _plugins): (u32, &[u32]),
+    own: (u32, &[u32]),
     name: impl Fn(u32) -> Option<String>,
 ) -> Crowded {
-    let users: Vec<_> = users
+    let shares = shares_of(memory, users, used, own, name);
+    // Not all adapters report totals. Keep the largest outside process
+    // as a lower bound when the reported total is too small.
+    let other = users
         .iter()
-        .copied()
-        .filter(|&(pid, bytes)| pid != ours && bytes <= memory.total)
-        .collect();
+        .find(|&&(pid, bytes)| pid != own.0 && !own.1.contains(&pid) && bytes <= memory.total);
     Crowded {
         total: memory.total,
-        others: used
-            .saturating_sub(memory.used)
-            .max(users.first().map_or(0, |user| user.1)),
-        most: users
-            .iter()
-            .find_map(|&(pid, bytes)| Some((name(pid)?, bytes))),
+        others: shares.others.max(other.map_or(0, |user| user.1)),
+        most: shares.most,
     }
 }
 
