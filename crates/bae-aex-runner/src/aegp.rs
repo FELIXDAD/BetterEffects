@@ -1050,6 +1050,7 @@ mod comp;
 mod composite;
 mod dialogs;
 mod dynamic;
+pub(crate) mod fim;
 mod footage;
 mod hash;
 mod idle;

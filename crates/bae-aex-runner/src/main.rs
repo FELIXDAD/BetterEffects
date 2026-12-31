@@ -842,6 +842,15 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
+            Request::ImportFile(index, signature, request) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.import(index, signature, &request) {
+                    Ok(path) => Reply::ImportedFile(path),
+                    Err(e) => Reply::Failed(e),
+                }
+            }
             Request::VerifyFile(index, signature, path) => {
                 let Some(files) = &self.files else {
                     return Reply::Failed("no file plug-in loaded".into());

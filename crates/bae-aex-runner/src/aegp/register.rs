@@ -5,7 +5,6 @@
 
 use std::ffi::{c_char, c_void};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use after_effects_sys as ae;
@@ -209,54 +208,13 @@ pub(super) fn suite(version: i32) -> &'static [Stub; STUB_SLOTS] {
     }
 }
 
-/// AEGP_RegisterImportFlavor: a kind of file it imports by itself, by a number from 1.
-unsafe extern "C" fn import_flavor(
-    name: *const c_char,
-    out: *mut ae::AE_FIM_ImportFlavorRef,
-) -> ae::A_Err {
-    // SAFETY: the plug-in's out value.
-    match (name.is_null(), unsafe { fresh(out) }) {
-        (false, Some(out)) => {
-            not_yet("AEGP_RegisterImportFlavor");
-            *out = FLAVORS.fetch_add(1, Ordering::Relaxed) + 1;
-            ok()
-        }
-        _ => bad(),
-    }
-}
-
-/// How many kinds of files plug-ins said they import.
-static FLAVORS: AtomicI32 = AtomicI32::new(0);
-
-fn is_flavor(flavor: ae::AE_FIM_ImportFlavorRef) -> bool {
-    (1..=FLAVORS.load(Ordering::Relaxed)).contains(&flavor)
-}
-
-unsafe extern "C" fn flavor_types(
-    flavor: ae::AE_FIM_ImportFlavorRef,
-    _: ae::A_long,
-    _: *const ae::AEIO_FileKind,
-    _: ae::A_long,
-    _: *const ae::AEIO_FileKind,
-) -> ae::A_Err {
-    if is_flavor(flavor) { ok() } else { bad() }
-}
-
-unsafe extern "C" fn flavor_callbacks(
-    flavor: ae::AE_FIM_ImportFlavorRef,
-    _: ae::AE_FIM_ImportFlags,
-    callbacks: *const ae::AE_FIM_ImportCallbacks,
-) -> ae::A_Err {
-    if is_flavor(flavor) && !callbacks.is_null() {
-        ok()
-    } else {
-        bad()
-    }
-}
-
-/// The File Import Manager suite: BAE imports nothing through a plug-in, but those that say
-/// they could do more than that (Cineware's exporter and OpenEXR have menu commands).
 pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
+    use super::fim::{
+        flavor_callbacks, flavor_types, import_flavor, sequence_options, set_imported_item,
+    };
+    type Options = ae::AE_FIM_ImportOptions;
+    type Item = ae::AEGP_ItemH;
+    type Sequence = ae::AEGP_FileSequenceImportOptions;
     static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
     type Flavor = unsafe extern "C" fn(*const c_char, *mut ae::AE_FIM_ImportFlavorRef) -> ae::A_Err;
     type Types = unsafe extern "C" fn(
@@ -280,6 +238,20 @@ pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
         (
             "AEGP_RegisterImportFlavorImportCallbacks",
             slot!(flavor_callbacks, Callbacks),
+        ),
+        (
+            "AEGP_SetImportedItem",
+            slot!(
+                set_imported_item,
+                unsafe extern "C" fn(Options, Item) -> ae::A_Err
+            ),
+        ),
+        (
+            "AEGP_FileSequenceImportOptionsFromFIMImportOptions",
+            slot!(
+                sequence_options,
+                unsafe extern "C" fn(Options, *mut Sequence) -> ae::A_Err
+            ),
         ),
     ];
     super::by_name(ae::kAEGPFIMSuite, version, &given, &TABLES)

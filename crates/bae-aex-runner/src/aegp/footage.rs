@@ -557,6 +557,9 @@ unsafe extern "C" fn new_file(
 ) -> E {
     // SAFETY: the plug-in's NUL-terminated text and options, or null.
     let (path, options) = unsafe { (idle::name(path.cast(), true), options.as_ref()) };
+    if !super::fim::accepts(options) {
+        return bad();
+    }
     let there = path.filter(|p| Path::new(p).is_file()).ok_or_else(bad);
     let made = there.map(|path| {
         give(Kept::File {
@@ -667,6 +670,22 @@ unsafe extern "C" fn add(h: Handle, into: Item, out: *mut Item) -> E {
     let (Some(kept), Some(folder)) = (of(h), folder(into)) else {
         return bad();
     };
+    let source = match &kept {
+        Kept::File { path, .. } if into.is_null() && !out.is_null() => Some(path.as_str()),
+        _ => None,
+    };
+    if let Some(result) = super::fim::stage(source) {
+        let item = match result {
+            Ok(item) => item,
+            Err(error) => return error,
+        };
+        // SAFETY: stage only accepts a live file handle with a non-null output.
+        unsafe {
+            dispose(h);
+            *out = item;
+        }
+        return ok();
+    }
     let make = match &kept {
         Kept::File { path, sequence } => format!(
             "var o = new ImportOptions(new File({})); {} var i = app.project.importFile(o);",

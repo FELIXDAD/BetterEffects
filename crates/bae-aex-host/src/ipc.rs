@@ -1795,6 +1795,17 @@ pub struct MovieSpec {
     pub options: Vec<u8>,
 }
 
+/// One ordinary file import. The runner receives no project handles.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FileImport {
+    /// File selected by the user.
+    pub path: PathBuf,
+    /// None for a still, otherwise whether members are sorted by name.
+    pub sequence: Option<bool>,
+    /// Inclusive first and last file numbers, when restricted.
+    pub range: Option<(i32, i32)>,
+}
+
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
@@ -1947,6 +1958,8 @@ pub enum Request {
     /// The frame memory goes: its mapping, without which it would stay
     /// ([`Runner::give_frame_memory_back`]).
     Unmap,
+    /// Resolve a source through a file import callback.
+    ImportFile(usize, i32, FileImport),
 }
 
 /// The runner's answer.
@@ -2032,6 +2045,8 @@ pub enum Reply {
     /// On Windows: this window of the plug-in's (an HWND) is to come before BAE's, which
     /// only the program in front may do. No answer.
     InFront(usize),
+    /// A source selected during the current import.
+    ImportedFile(PathBuf),
 }
 
 /// What a plug-in may ask about the comp's layers besides where they are:
@@ -3189,6 +3204,19 @@ impl Runner {
     pub fn file_formats(&mut self, plugin: &Path) -> Result<Vec<FileFormat>, RunnerError> {
         match self.loads(&Request::FileFormats(plugin.to_owned()))? {
             Reply::FileFormats(formats) => Ok(formats),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Resolve the selected source without running the callback in the app.
+    pub fn import_file(
+        &mut self,
+        reader: &FileFormat,
+        request: FileImport,
+    ) -> Result<PathBuf, RunnerError> {
+        let ask = Request::ImportFile(reader.index, reader.signature, request);
+        match self.exchange(&ask, LOAD_TIMEOUT)? {
+            Reply::ImportedFile(path) => Ok(path),
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         }
     }

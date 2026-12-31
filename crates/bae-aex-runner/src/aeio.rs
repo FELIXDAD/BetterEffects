@@ -36,6 +36,7 @@ struct Module {
 /// All modules from one plug-in file, in registration order.
 pub struct Formats {
     modules: Vec<Module>,
+    importers: Vec<aegp::fim::Flavor>,
     inputs: BTreeMap<usize, (usize, Spec)>,
 }
 
@@ -66,7 +67,7 @@ unsafe extern "C" fn message(error: ae::A_Err, text: *const ae::A_char) {
 // start one plug-in. Guest registrations never reach this list.
 static STARTING: Mutex<Vec<Module>> = Mutex::new(Vec::new());
 
-fn extension(ext: ae::AEIO_FileExt) -> Option<String> {
+pub(crate) fn extension(ext: ae::AEIO_FileExt) -> Option<String> {
     let bytes = ext.extension.map(|b| b as u8);
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
     let suffix = &bytes[..end];
@@ -177,6 +178,7 @@ pub(crate) fn register(
 pub(crate) fn registered() -> Formats {
     let modules = std::mem::take(&mut *STARTING.lock().unwrap_or_else(PoisonError::into_inner));
     Formats {
+        importers: aegp::fim::registered(modules.len()),
         modules,
         inputs: BTreeMap::new(),
     }
@@ -187,7 +189,7 @@ pub fn start(plugin: &Path) -> Result<Formats, String> {
     let result = general::started_as(plugin, false);
     let modules = registered();
     result?;
-    if modules.modules.is_empty() {
+    if modules.modules.is_empty() && modules.importers.is_empty() {
         return Err("no AEIO modules registered".into());
     }
     Ok(modules)
@@ -196,7 +198,27 @@ pub fn start(plugin: &Path) -> Result<Formats, String> {
 impl Formats {
     /// What BAE can cache and match without starting the plug-in again.
     pub fn descriptions(&self) -> Vec<FileFormat> {
-        self.modules.iter().map(|m| m.format.clone()).collect()
+        self.modules
+            .iter()
+            .map(|m| m.format.clone())
+            .chain(self.importers.iter().map(|m| m.format.clone()))
+            .collect()
+    }
+
+    /// Invoke only a registered importer from this plug-in and this scan.
+    pub fn import(
+        &self,
+        index: usize,
+        signature: i32,
+        request: &bae_aex_host::ipc::FileImport,
+    ) -> Result<std::path::PathBuf, String> {
+        let importer = self
+            .importers
+            .iter()
+            .find(|f| f.format.index == index && f.format.signature == signature)
+            .ok_or("no such file importer")?;
+        let (_, name) = file_name(&request.path)?;
+        importer.resolve(request, &name)
     }
 
     fn reader(&self, index: usize, signature: i32) -> Result<&Module, String> {
@@ -504,6 +526,7 @@ mod draw_tests {
         info.flags = AUDIO | INPUT;
         calls.AEIO_GetSound = Some(measure);
         let files = Formats {
+            importers: Vec::new(),
             modules: vec![Module {
                 id: 1,
                 refcon: 0,
@@ -569,6 +592,7 @@ mod draw_tests {
         };
         calls.AEIO_DrawSparseFrame = Some(measured);
         let files = Formats {
+            importers: Vec::new(),
             modules: vec![Module {
                 id: 1,
                 refcon: 0,
