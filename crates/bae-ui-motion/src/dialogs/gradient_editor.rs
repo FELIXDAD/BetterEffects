@@ -102,6 +102,17 @@ pub(crate) fn gradients(stage: &Stage, items: &[PrimPath]) -> Vec<PrimPath> {
         .collect()
 }
 
+/// The same stops as the open editor, including newly inserted ones.
+pub(crate) fn preview(cx: &PanelContext<'_>, item: &PrimPath) -> Option<GradientColors> {
+    let dialogs = super::shared(cx.resources);
+    let dialogs = dialogs.lock();
+    let super::Dialog::GradientEditor(editor) = dialogs.open.as_ref()? else {
+        return None;
+    };
+    (editor.preview && editor.targets.iter().any(|(path, _)| path == item))
+        .then(|| editor.g.clone())
+}
+
 /// A gradient item's colors at key time `t`.
 pub(crate) fn colors_of(stage: &Stage, item: &PrimPath, t: Time) -> GradientColors {
     let list = match query::sample_attr(stage, item, "colors", t) {
