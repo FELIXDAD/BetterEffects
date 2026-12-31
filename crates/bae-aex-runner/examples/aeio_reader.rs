@@ -167,6 +167,26 @@ unsafe fn register(basic: *mut ae::SPBasicSuite, id: i32, probe: Probe) -> i32 {
         let Some(s) = acquire::<ae::AEGP_RegisterSuite5>(&*basic, c"AEGP Register Suite", 6) else {
             return BAD;
         };
+        if matches!(probe, Probe::Three)
+            && let Some(input) = acquire::<Input>(&*basic, c"AEGP IO In Suite", 8)
+            && let Some(add) = input.table.AEGP_AddAuxExtMap
+        {
+            let code = add(
+                c"b3x".as_ptr(),
+                i32::from_be_bytes(*b"B3ax"),
+                i32::from_be_bytes(*b"BAET"),
+            );
+            log::note(
+                "AEGP IO In Suite",
+                "AEGP_AddAuxExtMap",
+                "GeneralMain",
+                code,
+                "b3x",
+            );
+            if code != 0 {
+                return code;
+            }
+        }
         let mut info: ae::AEIO_ModuleInfo = std::mem::zeroed();
         info.sig = SIG;
         info.name[..9].copy_from_slice(&b"BAE Three".map(|b| b as _));
