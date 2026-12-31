@@ -5136,21 +5136,11 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .get("matte")
                 .and_then(|v| v.as_str())
                 .unwrap_or("none");
-            let all = query::comp_layers(stage, &info.path);
             let side = inv.params.get("source").and_then(|v| v.as_str());
-            for l in &layers {
-                let mut p = json!({"layers": [l], "matte": matte});
-                let i = all.iter().position(|x| x == l).unwrap_or(0);
-                let src = match side {
-                    Some("above") => i.checked_sub(1).and_then(|j| all.get(j)),
-                    Some("below") => all.get(i + 1),
-                    _ => None,
-                };
-                if let Some(s) = src {
-                    p["source"] = json!(s);
-                }
-                cx.invoke_with("layer.set_track_matte", p);
-            }
+            cx.invoke_with(
+                "layer.set_track_matte",
+                json!({"layers": layers, "matte": matte, "adjacent": side}),
+            );
         }
         ids::LAYER_SWITCH => {
             let Some(attr) = inv.params.get("switch").and_then(|v| v.as_str()) else {
