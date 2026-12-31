@@ -99,7 +99,7 @@ fn queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure() {
             _ => {
                 let done = writer.finish().unwrap();
                 assert_eq!(done.frames, 3);
-                assert_eq!(done.files, [path.clone()]);
+                assert_eq!(done.files, std::slice::from_ref(&path));
             }
         }
         let actual = fs::read(&path).unwrap();
