@@ -163,7 +163,7 @@ mod tests {
     fn a_selected_effect_leaves_shortcuts_alone_until_clicked() {
         let ctx = Context::default();
         let id = Id::new("selected");
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
             let ctx = ui.ctx();
             assert!(claim_unbound(ctx, id).is_empty());
             assert!(takes(ctx, false));
@@ -182,6 +182,7 @@ mod tests {
             assert!(claim_unbound(ctx, id).is_empty());
             assert!(!takes(ctx, true));
         });
+        out.textures_delta.clear();
     }
 
     #[test]
