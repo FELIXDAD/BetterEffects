@@ -58,13 +58,20 @@ def run(root,exe,v,h,length,limit):
             turns=0
             played=[]
             cap={'left':left,'top':top,'width':right-left,'height':bottom+30-top}
-            while time.monotonic()-start<length*4+60:
+            captured=set()
+            while time.monotonic()-start<length*5+90:
                 lines=txt.read().decode(errors='replace')
                 for t in re.findall(r'shows ([0-9.]+) s',lines):
                     i=round(float(t)*FPS)
                     if last-i>n*.65: turns+=1
                     played.append(i)
                     last=i
+                if last>0 and turns<2 and turns not in captured:
+                    shot=grab.grab(grab.monitors[1])
+                    Image.frombytes("RGB",shot.size,shot.bgra,"raw","BGRX").save(out/f'playing-{turns}.png')
+                    captured.add(turns)
+                if time.monotonic()-start>40 and not played and txt.tell()==offset:
+                    raise RuntimeError("no playback activity")
                 row=np.asarray(grab.grab(cap))
                 b,g,r,_=row.transpose(2,0,1)
                 m=(g>125)&(r<100)&(b<108)
@@ -88,11 +95,14 @@ def run(root,exe,v,h,length,limit):
 
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
-    h,seconds,limit=map(int,sys.argv[1:4])
+    exes={v:fetch(root,v) for v in [13,14,12]}
     failures=0
-    for v in [13,14,12]:
-        try: run(root,fetch(root,v),v,h,seconds,limit)
-        except Exception:
-            failures+=1
-            traceback.print_exc()
+    for case in sys.argv[1:]:
+        h,seconds,limit=map(int,case.split('-'))
+        for v,exe in exes.items():
+            try: run(root,exe,v,h,seconds,limit)
+            except Exception:
+                failures+=1
+                traceback.print_exc()
+        if failures >= 3: break
     assert not failures

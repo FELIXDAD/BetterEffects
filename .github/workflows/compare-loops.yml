@@ -7,7 +7,7 @@ permissions:
 jobs:
   packages:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 135
     env:
       PYTHONUTF8: '1'
       BAE_AEX_ONLY_PLUGIN_PATH: '1'
@@ -24,29 +24,15 @@ jobs:
           python -m pip install -q pillow comtypes mss==10.1.0 numpy
           "PHYSICAL=$((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory)" >> $env:GITHUB_ENV
           Get-CimInstance Win32_SoundDevice | Select-Object Name,Status
-      - name: Play 2160p 10s, three releases
-        if: always() && !cancelled()
-        run: python -u tools/windows/compare_loops.py 2160 10 512
+      - name: Compare releases without rebuilding
+        run: python -u tools/windows/compare_loops.py 1080-10-0 2160-10-0 1080-10-512 1080-10-2048 2160-10-2048 1080-60-0 2160-60-0 1080-60-2048 2160-60-2048 2160-60-512
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: loops-2160-10-512
+          name: loops-extra
           path: |
-            results/*-2160-10s-512/*.txt
-            results/*-2160-10s-512/*.csv
-            results/*-2160-10s-512/*.png
-            results/*-2160-10s-512/*.json
-          retention-days: 2
-      - name: Play 1080p 60s, three releases
-        if: always() && !cancelled()
-        run: python -u tools/windows/compare_loops.py 1080 60 512
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: loops-1080-60-512
-          path: |
-            results/*-1080-60s-512/*.txt
-            results/*-1080-60s-512/*.csv
-            results/*-1080-60s-512/*.png
-            results/*-1080-60s-512/*.json
+            results/*/*.txt
+            results/*/*.csv
+            results/*/*.png
+            results/*/*.json
           retention-days: 2
