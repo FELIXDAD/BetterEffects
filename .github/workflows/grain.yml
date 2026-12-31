@@ -1,0 +1,45 @@
+name: Clean Solid Areas
+on: { push: { branches: ['tmp/effects-grain-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  BAE_GPU_BACKEND: vulkan
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libvulkan1
+      - name: Fractional amount and unchanged endpoints
+        run: |
+          set -eo pipefail
+          mkdir output
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          sed -i '/^\[profile.dev.package."\*"\]/,+1 s/opt-level = 2/opt-level = 0/' Cargo.toml
+          git rev-parse HEAD^2 HEAD^1 | tee output/commits.txt
+          python3 .github/probe.py
+          for version in old new; do
+            ref=HEAD^2
+            if [[ "$version" = new ]]; then ref=HEAD^1; fi
+            git restore --source="$ref" --worktree -- crates/bae-effects/definitions.tsv crates/bae-effects/src/categories/noise_grain/grain/remove.wgsl crates/bae-model/src/project.rs
+            cargo test --locked -p bae-effects --features bae-gpu/vulkan --test noise_grain --no-run --message-format json-render-diagnostics 2>"output/build-$version.log" | jq -r 'select(.reason=="compiler-artifact" and .target.name=="noise_grain")|.executable' > "$RUNNER_TEMP/binary" || { tail -30 "output/build-$version.log"; exit 1; }
+            cp "$(tail -1 "$RUNNER_TEMP/binary")" "$RUNNER_TEMP/$version"
+          done
+          for run in old1 new1 new2 old2 old3 new3; do
+            "$RUNNER_TEMP/${run%?}" --exact amount_time --nocapture > "output/$run.txt" 2>&1 || { tail -20 "output/$run.txt";exit 1; }
+          done
+          cargo test --locked -p bae-host --features bae-gpu/vulkan --lib -- grain_amount_keeps_the_fraction --nocapture 2>&1 | tee output/registered.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: grain
+          path: output/
+          retention-days: 3
