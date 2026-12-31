@@ -1,0 +1,132 @@
+name: tmp gaps windows
+on:
+  push:
+    branches: ['tmp/gaps-windows-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  RUST_BACKTRACE: '1'
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 85
+          persist-credentials: false
+      - run: |
+          mkdir -p out/gaps-work/home out/gaps-work/bae
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Check native menu reuse, saved views and viewport drops
+        run: |
+          set -o pipefail
+          failures=0
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
+          export HOME="$PWD/out/gaps-work/home" BAE_HOME="$PWD/out/gaps-work/bae"
+          test_log() {
+            local name="$1"
+            shift
+            cargo test --locked "$@" --nocapture --test-threads=1 2>&1 |tee "out/$name.log"|tail -32
+          }
+          git switch --detach c8d79fd9e20
+          if test_log old-menu -p bae-shell --lib -- history_menu_keeps_native_rows; then failures=1; fi
+          grep -q 'test result: FAILED' out/old-menu.log || failures=1
+          git switch --detach ef5411cf0ff
+          if test_log old-viewer -p bae-ui-motion --lib -- external_png_dropped_on_empty_viewer layer_marquee_scrolls_in_both; then failures=1; fi
+          grep -q '2 failed' out/old-viewer.log || failures=1
+          git switch --detach "$GITHUB_SHA"
+          test_log viewer -p bae-ui-motion --lib -- external_png_dropped_on_empty_viewer layer_marquee_scrolls_in_both project_image_dropped_on_empty_viewer time_navigator_only_shows key_marquee_scrolls the_layer_list_marquee a_drag_from_an_empty_place_of_a_row || failures=1
+          test_log menu -p bae-shell --lib -- history_menu_ history_jumps_preserve_each_undo clear_undo_forgets_the_steps saved_cameras_are_local_to_the_viewer saved_comps_and_times_come_back an_ae_project_opens_with_the_comps_that_were_open --include-ignored || failures=1
+          exit "$failures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-check
+          path: out/*.log
+          retention-days: 3
+      - name: Compare release sizes with one base
+        if: always()
+        run: |
+          set -o pipefail
+          failures=0
+          measure() {
+            git switch --detach "$2" || exit 1
+            cargo xtask size --no-breakdown --json "out/$1.json" 2>&1 | tee "out/$1.log" | tail -15 || test -s "out/$1.json" || failures=1
+          }
+          measure base b7b20fcb617
+          measure history 1f30795ae9b
+          measure viewer d6e27ed4e61
+          measure cameras b643a8172df
+          measure joined "$GITHUB_SHA"
+          exit "$failures"
+      - name: Summarize the independent release differences
+        if: always()
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import os, json
+          sizes={p.stem:json.loads(p.read_bytes())["bytes"] for p in Path("out").glob("*.json")}
+          out=["| Draft | Baseline | Bytes | Change |","| --- | --- | ---: | ---: |"]
+          for name, pr in [["history",3425],["viewer",3451],["cameras",3453],["joined","Combined"]]:
+              base="base"
+              if name not in sizes or base not in sizes:
+                  out.append(f"| {pr} | {base} | missing | |")
+                  continue
+              delta=sizes[name]-sizes[base]
+              out.append(f"| {pr} | {sizes[base]} | {sizes[name]} | {delta:+} |")
+              if name!="joined" and delta>30000:
+                  print(f"::warning::Review the size of {pr} before proceeding ({delta:+} bytes).")
+          table="\n".join(out)
+          print(table)
+          Path("out/deltas.log").write_text(table)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(table,file=summary)
+          PY
+      - name: Exercise the menus in a real window
+        if: always() && hashFiles('out/joined.json') != ''
+        run: |
+          set -o pipefail
+          python -m pip install pillow comtypes --quiet
+          pwsh -c 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          export HOME="$PWD/out/gaps-work/home"
+          failures=0
+          for name in issue_walk; do
+            mkdir -p "out/$name"
+            script="${name%-*}"
+            lang="${name#*-}"
+            timeout 900 python -u "tools/windows/$script.py" target/release/bae.exe "out/$name" 2>&1 | tee "out/$name/test.log" || failures=1
+            tail -40 "out/$name/bae.txt" || true
+            taskkill //F //IM bae.exe >/dev/null 2>&1 || true
+          done
+          exit "$failures"
+      - name: Keep BAE errors from Windows Event Reporting
+        if: always()
+        shell: pwsh
+        run: |
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ID=1000,1001; StartTime=(Get-Date).AddHours(-1)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'bae[.]exe' } | Select-Object -ExpandProperty Message | Out-File out/wer.log
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps-pictures
+          path: |
+            out/*.log
+            out/*.json
+            out/*/bae.txt
+            out/*/home/logs/crashes/crash-*.txt
+            out/*/test.log
+            out/*/*.png
+            out/*/*/*.png
+            out/*/*/bae.txt
+          retention-days: 5
