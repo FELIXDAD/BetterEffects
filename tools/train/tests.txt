@@ -1,0 +1,3 @@
+# limit 2400
+l | -p bae-agent --test command_schemas
+l | -p bae-interop-ae --test import -- settings_of_ae_go_both_ways --exact
