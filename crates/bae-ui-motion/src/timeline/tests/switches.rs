@@ -273,7 +273,7 @@ fn selected_layers_share_each_switch_in_one_undo() {
         "locked",
         "shy",
         "collapse_transformation",
-        "quality",
+        "sampling", // The first click on Best changes bilinear to bicubic.
         "effects_enabled",
         "frame_blending",
         "motion_blur",
