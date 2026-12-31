@@ -851,3 +851,62 @@ fn legacy_reader_below_the_floor_gets_no_repeated_snapshots_for_five_minutes() {
     assert_eq!(current.stats().bytes_sent, 0);
     assert_eq!(current.unsynced(&docs), [key()]);
 }
+
+#[test]
+fn a_departed_writer_is_named_from_their_log_until_the_gap_is_resolved() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = DirConfig {
+        poll_interval: Duration::ZERO,
+        watch: false,
+        ..Default::default()
+    };
+    let author = bae_model::AuthorId::system();
+    let mut history = bae_sync::History::new();
+    history
+        .note_reader(&author, &client("other"), "Robin")
+        .unwrap();
+    let d = LoroDoc::new();
+    d.get_map("props").insert("x", 0).unwrap();
+    d.commit();
+    let old = LoroDoc::from_snapshot(&d.export(ExportMode::Snapshot).unwrap()).unwrap();
+    old.get_map("props").insert("offline", true).unwrap();
+    old.commit();
+    let mut writer = DirTransport::open(dir.path(), client("other"), config.clone()).unwrap();
+    writer
+        .send(Message::Updates {
+            doc: key(),
+            version: old.oplog_vv(),
+            data: old.export(ExportMode::updates(&d.oplog_vv())).unwrap(),
+        })
+        .unwrap();
+    writer.close().unwrap();
+    drop(writer);
+    for i in 1..=4 {
+        d.get_map("props").insert("x", i).unwrap();
+        d.commit();
+    }
+    let mut docs = MemDocs::new();
+    docs.load(key(), &d.export(ExportMode::state_only(None)).unwrap())
+        .unwrap();
+    let mut link = DirTransport::open(dir.path(), client("current"), config).unwrap();
+    let hello = |link: &mut DirTransport, v| {
+        link.send(Message::Hello {
+            protocol: 3,
+            client: client("current"),
+            versions: vec![(key(), v)],
+            seq: 1,
+            ack: None,
+        })
+        .unwrap()
+    };
+    let _ = link.recv().unwrap();
+    hello(&mut link, d.oplog_vv());
+    assert_eq!(
+        history.unmerged_writer(&docs, &link.notes()).as_deref(),
+        Some("Robin")
+    );
+    d.import(&old.export(ExportMode::Snapshot).unwrap())
+        .unwrap();
+    hello(&mut link, d.oplog_vv());
+    assert!(history.unmerged_writer(&docs, &link.notes()).is_none());
+}
