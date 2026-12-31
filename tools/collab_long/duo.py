@@ -1,4 +1,4 @@
-"""Loopback only. The real hub and two independent CLI instances use one seed."""
+"""Loopback only. Two independent clients open one project over separate SMB connections."""
 import os, json, pathlib, secrets, socket, subprocess, time, sys, tempfile, threading, shutil
 P = pathlib.Path
 base = P(os.environ['RUNNER_TEMP']) / 'duo'
@@ -52,6 +52,7 @@ def wait(nodes,versions):
             memory('settled')
             return
         time.sleep(.25)
+    show('timeout',sa,sb)
     raise RuntimeError('did not settle')
 def same(x,y):
     left=x.read_bytes().splitlines()
@@ -62,26 +63,20 @@ def same(x,y):
     show('MATCH',x.name,y.name,len(left))
 try:
     threading.Thread(target=guard,daemon=True).start()
-    key=secrets.token_hex(32)
-    addr='127.0.0.1:18372'
-    hub=launch('hub',[bin_dir/'bae-hub','--listen',addr],BAE_HUB_TOKEN=key)
-    for _ in range(100):
-        try:
-            socket.create_connection(('127.0.0.1',18372),timeout=1).close()
-            break
-        except OSError:
-            time.sleep(.1)
-    assert hub.poll() is None
+    mounts=P(os.environ["SMB_MOUNTS"])
+    shutil.copyfile(seed, P(os.environ["SMB_ROOT"])/'film.bae')
     a,b=[launch(lang,[bin_dir/'bae','--remote-test'],BAE_LANG=lang) for lang in ('zh','en')]
     for i,p in enumerate((a,b)):
         ask(p,'init',actor=i)
-    ask(a,'open',file=str(seed))
+    ask(a,'open',file=str(mounts/'0'/'film.bae'))
     ask(a,'checkpoint',name='first')
     memory('opened')
-    link=dict(room='film',address=addr,token=key)
-    ask(a,'share',**link)
-    ask(b,'join',**link)
+    ask(a,'folder')
+    join=time.monotonic()
+    ask(b,'open',file=str(mounts/'1'/'film.bae'))
+    ask(b,'folder')
     wait(meta['nodes'],1)
+    show('SMB_JOIN_SECONDS',time.monotonic()-join)
     for p in (a,b):
         target=base/(p.name+'-original')
         ask(p,'dump',file=str(target))

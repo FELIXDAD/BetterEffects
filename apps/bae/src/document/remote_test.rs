@@ -486,6 +486,13 @@ impl Session {
             "open" => {
                 d.open(Path::new(text("file")))?;
             }
+            "folder" => {
+                let client = ClientId::new(&format!("artist{actor}")).unwrap();
+                let t = Instant::now();
+                d.share(client, Arc::new(|| {}))?;
+                self.peak = t.elapsed();
+                self.ticks = 0;
+            }
             "share" | "join" => {
                 let client = ClientId::new(&format!("artist{actor}")).unwrap();
                 let t = Instant::now();
