@@ -1418,7 +1418,7 @@ fn whip_target_highlights_only_the_name_and_line_draws_last() {
         .iter()
         .rposition(|s| {
             matches!(&s.shape,
-        egui::Shape::LineSegment{points,..} if points==&[a,b])
+        egui::Shape::LineSegment{points,..} if *points==[a,b])
         })
         .unwrap();
     assert!(

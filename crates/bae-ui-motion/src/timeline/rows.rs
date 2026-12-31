@@ -170,6 +170,23 @@ impl TimelinePanel {
                 );
             }
         }
+        // Whole layers and effect/mask groups also accept expression links.
+        if matches!(self.drag, Some(Drag::ExprWhip { .. }))
+            && ui.input(|i| i.pointer.interact_pos().is_some_and(|p| rect.contains(p)))
+        {
+            let accepts = match &row.kind {
+                RowKind::Layer => true,
+                RowKind::Group { id, .. } => crate::session::group_prim(id).is_some_and(|path| {
+                    stage.prim(&path).is_some_and(|p| {
+                        p.is_a(&bae_model::PrimType::EFFECT) || p.is_a(&bae_model::PrimType::MASK)
+                    })
+                }),
+                _ => false,
+            };
+            if accepts {
+                common::whip_border(ui, cols.cell(Column::Name, rect));
+            }
+        }
         let base = ui.id().with((layer.as_str(), row.depth, row_key(row)));
         let rid = |s: &str| base.with(s);
         // Screen readers tell the rows' controls apart by layer (issue #128).
@@ -1661,11 +1678,7 @@ impl TimelinePanel {
             if animatable && !locked && cols.visible(Column::Parent) {
                 vr.max.x = (l + cols.x(Column::Parent) + PARENT_PAD - 5.0).max(vr.min.x);
                 child.set_max_width(vr.width());
-                child.set_clip_rect(
-                    child
-                        .clip_rect()
-                        .with_max_x(vr.right().min(child.clip_rect().right())),
-                );
+                child.shrink_clip_rect(Rect::EVERYTHING.with_max_x(vr.right()));
             }
             let menu_width = vr.width().min(160.);
             let dims = if common::is_3d(stage, layer) { 3 } else { 2 };
