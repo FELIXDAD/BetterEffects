@@ -62,7 +62,11 @@ impl TimelinePanel {
                         base,
                     }
                 } else {
-                    Drag::LayerMarquee { origin, mode, base }
+                    Drag::LayerMarquee {
+                        origin: origin + vec2(0., self.rows_offset),
+                        mode,
+                        base,
+                    }
                 });
             }
             let mods = ui.input(|i| i.modifiers);
