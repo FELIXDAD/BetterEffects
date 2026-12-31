@@ -2458,6 +2458,17 @@ fn disk_key(job: &Job, engine: &RenderEngine, binary_stamp: u64) -> Option<u64> 
     job.time.hash(&mut state);
     engine.renderer.content_hash(&job.rc).hash(&mut state);
     media_versions(&job.rc, &job.scene.files, &mut state)?;
+    if job.time == Time::ZERO {
+        eprintln!(
+            "KEY stamp={binary_stamp} rev={} resolution={:?} sources={:?} effects={:?} content={} combined={}",
+            job.disk_revision,
+            job.scene.key.resolution,
+            job.scene.key.sources,
+            job.scene.key.effects,
+            engine.renderer.content_hash(&job.rc),
+            state.finish()
+        );
+    }
     Some(state.finish())
 }
 
@@ -3028,6 +3039,7 @@ struct CacheWrite {
     stopped: u64,
 }
 
+pub(crate) static LAG_COPY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn cache_worker(
     gpu: Arc<GpuContext>,
     shared: Arc<Shared>,
@@ -3040,6 +3052,9 @@ fn cache_worker(
         let received = rx.lock().unwrap().recv();
         let Ok(write) = received else { return };
         bae_gpu::warm_up::raise_priority(write.urgent);
+        std::thread::sleep(Duration::from_millis(
+            LAG_COPY.load(std::sync::atomic::Ordering::Relaxed),
+        ));
         let (shutdown, stale) = {
             let state = shared.state.lock().unwrap();
             (state.shutdown, state.epoch != write.epoch)

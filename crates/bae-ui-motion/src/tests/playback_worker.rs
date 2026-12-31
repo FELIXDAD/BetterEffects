@@ -2288,3 +2288,133 @@ fn frames_that_show_the_same_picture_are_drawn_once() {
     assert!((13..18).all(|frame| picture(frame) == first));
     assert!(picture(18) != first && picture(11) != first);
 }
+
+#[test]
+fn feedback_3491_precached_timeline_scrub() {
+    let gpu = bae_gpu::testing::shared_context().unwrap();
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 120);
+    p.resolution = [2, 2];
+    let _colors = stay_as_in(&p.h.stage);
+    p.worker.set_ram_budget(0);
+    p.worker
+        .simulate_memory(32 << 30, 24 << 30, false, Duration::ZERO);
+    let range = TimeRange::new(Time::ZERO, p.rate.frame_to_time(120));
+    for f in 0..120 {
+        p.settles(f, range);
+    }
+    let orig = p.worker.cached_in_ram();
+    eprintln!(
+        "READY n={orig} bytes={} budget={} rendered={}",
+        p.worker.ram_bytes(),
+        p.worker.ram_budget(),
+        p.worker.frames_rendered()
+    );
+    let before = p.worker.frames_rendered();
+    p.h.session().lock().dragging_time = true;
+    for n in 0..360 {
+        let f = (n * 31) % 120;
+        p.shows_parked(f);
+        std::thread::sleep(Duration::from_millis(8));
+        if p.worker.cached_in_ram() < orig {
+            eprintln!(
+                "LOST at {f} n={} {}",
+                p.worker.cached_in_ram(),
+                p.worker.debug_state()
+            );
+            break;
+        }
+    }
+    p.h.session().lock().dragging_time = false;
+    for f in 0..120 {
+        p.settles(f, range);
+    }
+    eprintln!(
+        "AFTER n={} bytes={} budget={} rendered={}",
+        p.worker.cached_in_ram(),
+        p.worker.ram_bytes(),
+        p.worker.ram_budget(),
+        p.worker.frames_rendered() - before
+    );
+    assert_eq!(orig, 120);
+    assert_eq!(p.worker.frames_rendered(), before);
+}
+
+#[test]
+fn feedback_3491_drag_over_slow_copies() {
+    let gpu = bae_gpu::testing::shared_context().unwrap();
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 120);
+    p.resolution = [2, 2];
+    let _colors = stay_as_in(&p.h.stage);
+    p.h.session().lock().dragging_time = true;
+    crate::playback::LAG_COPY.store(40, std::sync::atomic::Ordering::Relaxed);
+    for f in 0..24 {
+        let until = crate::tests::hang_deadline();
+        while !p.shows_parked(f) {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    crate::playback::LAG_COPY.store(0, std::sync::atomic::Ordering::Relaxed);
+    let lost: Vec<_> = (0..24)
+        .filter(|f| !p.worker.saved_in_ram(p.rate.frame_to_time(*f)))
+        .collect();
+    eprintln!(
+        "HELD shown=24 ram={} budget={} missing={lost:?}",
+        p.worker.cached_in_ram(),
+        p.worker.ram_budget()
+    );
+}
+
+#[test]
+fn feedback_3491_project_reopen() {
+    use bae_gpu::WarmUp;
+    let gpu = bae_gpu::testing::shared_context().unwrap();
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 24);
+    let _colors = stay_as_in(&p.h.stage);
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("scratch.bae");
+    let mut project = bae_model::Project::from_stage(std::mem::take(&mut p.h.stage));
+    project.save_as(&file).unwrap();
+    p.h.stage = project.stage;
+    let range = TimeRange::new(Time::ZERO, p.rate.frame_to_time(24));
+    for n in 0..3 {
+        if n > 0 {
+            p.worker.stop();
+            p.h.stage = bae_model::Project::open(&file).unwrap().stage;
+            p.worker = PlaybackPreview::new(gpu.clone(), p.registry.clone());
+            p.worker.set_ram_budget(4 << 30);
+        }
+        let mut prefs = bae_prefs::Preferences::default();
+        prefs.set(bae_prefs::keys::DISK_LIMIT_GB, 1);
+        let prefs = bae_prefs::PrefsStore::new(prefs);
+        let cache = crate::disk_frames::DiskFrames::new(root.path().join("cache"), &prefs);
+        cache.assume_slow_renders();
+        if n != 1 {
+            cache.assume_free_reads();
+        }
+        cache.run(&gpu).unwrap();
+        p.h.resources.insert(cache.clone());
+        let until = crate::tests::hang_deadline();
+        while !cache.enabled() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        eprintln!(
+            "OPEN round={n} files={} revision={} diskrev={}",
+            cache.stored(),
+            p.h.stage.revision(),
+            crate::preview_snapshot::PreviewSnapshot::take(&p.h.stage).disk_revision()
+        );
+        for f in 0..24 {
+            p.settles(f, range);
+        }
+        std::thread::sleep(Duration::from_millis(400));
+        eprintln!(
+            "CLOSED round={n} files={} rendered={} read={}",
+            cache.stored(),
+            p.worker.frames_rendered(),
+            cache.reads()
+        );
+    }
+}
