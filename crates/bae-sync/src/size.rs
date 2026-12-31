@@ -152,7 +152,12 @@ fn properties(doc: &LoroDoc, report: &mut Report) -> Option<()> {
         // The retained initial state precedes the first walkable edit.
         let cut = doc.shallow_since_frontiers();
         start = doc.frontiers_to_vv(&cut)?;
-        state(&doc.fork_at(&cut).ok()?, &mut items, true)?;
+        // fork_at is unsupported on shallow snapshots. This document is
+        // private to measure(), so visit the retained root in place.
+        doc.checkout(&cut).ok()?;
+        let root = state(doc, &mut items, true);
+        doc.checkout_to_latest();
+        root?;
     }
     state(doc, &mut items, false)?;
     for span in doc.oplog_vv().sub_iter(&start) {
@@ -331,6 +336,7 @@ mod tests {
         assert!(shallow.is_shallow());
         let mut report = Report::default();
         properties(&shallow, &mut report).unwrap();
+        assert_eq!(shallow.state_frontiers(), shallow.oplog_frontiers());
         let state = &report.payload_bytes["effect_state"];
         assert_eq!((state.current_bytes, state.history_bytes), (new, old));
     }
