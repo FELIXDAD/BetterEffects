@@ -4685,6 +4685,12 @@ impl Effect for AexEffect {
         self.caps.smart_render
     }
 
+    /// Of what is below an adjustment layer a SmartFX plug-in is told all, and gets what it asks
+    /// for; an older one gets the comp (AE 26.2.1).
+    fn reads_beyond_comp(&self) -> bool {
+        self.caps.smart_render
+    }
+
     /// Plug-ins may ask where their layer is (AEGP_GetLayerToWorldXform):
     /// the scene carries its matrix.
     fn uses_scene(&self, _params: &EffectParams<'_>) -> bool {
