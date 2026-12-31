@@ -3151,14 +3151,18 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &Shar
             ids::COPY | ids::COPY_WITH_LINKS | ids::COPY_WITH_RELATIVE_LINKS
         )
     {
-        let mut s = session.lock();
-        if id == ids::COPY {
-            crate::layer_styles::clipboard::publish(&s);
-        }
-        s.artwork.copied_here();
-        s.item_clipboard.clear();
+        copied(session, id);
     }
     done
+}
+
+fn copied(session: &SharedSession, id: &str) {
+    let mut s = session.lock();
+    if id == ids::COPY {
+        crate::layer_styles::clipboard::publish(&s);
+    }
+    s.artwork.copied_here();
+    s.item_clipboard.clear();
 }
 
 pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) -> bool {
@@ -3265,11 +3269,13 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         return true;
     }
     if id == ids::CUT {
-        // AE: Cut = Copy + Clear (one undo step: the Clear).
-        if handle(&Invocation::new(ids::COPY), cx, session) {
-            if crate::layer_styles::clipboard::cut(cx, &mut session.lock()) {
-                return true;
-            }
+        // A refused Copy is handled, but must never cut the previous clipboard.
+        let copy = Invocation::new(ids::COPY);
+        if !why::can_begin(cx, session, &copy) || !act(&copy, cx, session) {
+            return true;
+        }
+        copied(session, ids::COPY);
+        if !crate::layer_styles::clipboard::cut(cx, &mut session.lock()) {
             handle(&Invocation::new(ids::DELETE), cx, session);
         }
         return true;

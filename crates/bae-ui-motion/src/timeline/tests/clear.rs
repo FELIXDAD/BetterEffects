@@ -678,3 +678,27 @@ fn style_transfer_between_apps_uses_only_the_newest_copy() {
     style_action(&mut other, &mut there, ids::PASTE);
     assert_eq!(query::comp_layers(&other.stage, &other.comp).len(), 2);
 }
+
+#[test]
+fn refused_style_cut_does_not_disable_the_previous_copy() {
+    let (mut h, from, p) = styled();
+    let mut tl = h.bars();
+    style_select(
+        &h,
+        std::slice::from_ref(&from),
+        vec![format!("{from}#styles#dropShadow")],
+    );
+    style_action(&mut h, &mut tl, ids::COPY);
+    let other = h.layer("solid");
+    style_select(
+        &h,
+        std::slice::from_ref(&other),
+        vec![format!("{other}#styles#dropShadow")],
+    );
+    style_action(&mut h, &mut tl, ids::CUT);
+    assert_eq!(
+        query::static_value(&h.stage.prim(&p).unwrap(), &param_attr(100)),
+        Some(Value::Bool(true))
+    );
+    assert!(h.stage.has_prim(&other));
+}
