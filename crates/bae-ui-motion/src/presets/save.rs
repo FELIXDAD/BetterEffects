@@ -151,7 +151,12 @@ pub(crate) fn dropped(stage: &Stage, session: &SharedSession, dragged: &[Part]) 
     let (mut parts, keys) = selected(session);
     // Name a multi-selection for the row under the pointer. Serialization
     // still orders the layer's items by their own indices.
-    if let Some(i) = parts.iter().position(|p| Some(p) == dragged.first()) {
+    let grabbed = dragged.first()?;
+    let same = |p: &Part| match (p, grabbed) {
+        (Part::Group(id), Part::Effect(effect)) => group_prim(id).as_ref() == Some(effect),
+        _ => p == grabbed,
+    };
+    if let Some(i) = parts.iter().position(same) {
         parts[..=i].rotate_right(1);
     }
     of_parts(stage, &parts, &keys)
@@ -171,7 +176,7 @@ pub(crate) fn dragged(ctx: &egui::Context) -> Option<Vec<Part>> {
         return Some(vec![(*part).clone()]);
     }
     match &*egui::DragAndDrop::payload::<EffectDrag>(ctx)? {
-        EffectDrag::Existing(effects) => Some(effects.iter().cloned().map(Part::Effect).collect()),
+        EffectDrag::Existing(_, effect) => Some(vec![Part::Effect(effect.clone())]),
         _ => None,
     }
 }
