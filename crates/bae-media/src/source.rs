@@ -58,6 +58,9 @@ pub enum MediaError {
     /// No registered format recognizes the file.
     #[error("unsupported media format: {0}")]
     UnsupportedFormat(String),
+    /// The external file reader supplied a localized recovery action.
+    #[error("{0}")]
+    Reader(String),
     /// The file is recognized but broken or uses an unsupported variant.
     #[error("cannot decode {path}: {message}")]
     Decode {

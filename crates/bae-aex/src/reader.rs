@@ -33,6 +33,16 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
     if found.is_empty() {
         return;
     }
+    bae_i18n::register_base([
+        (
+            STOPPED,
+            "读这个文件的插件停了：{file}。要再试，请右键素材选‘重新加载素材’。",
+        ),
+        (
+            CHANGED,
+            "这个文件的内容变了：{file}。请右键素材选‘重新加载素材’。",
+        ),
+    ]);
     // The borrowed extension list lives as long as the startup scan.
     static MODULES: OnceLock<Vec<(PathBuf, FileFormat)>> = OnceLock::new();
     let modules = MODULES.get_or_init(|| found);
@@ -162,13 +172,22 @@ struct Location {
     stopped: RwLock<HashSet<PathBuf>>,
 }
 
+const STOPPED: &str = "The plug-in reading {file} stopped. To try again, right-click the footage and choose Reload Footage.";
+const CHANGED: &str =
+    "The contents of {file} changed. Right-click the footage and choose Reload Footage.";
+
+fn reload(path: &Path, message: &str) -> MediaError {
+    let file = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
+    MediaError::Reader(bae_i18n::tr(message).replace("{file}", &file))
+}
+
 impl Location {
     fn check(&self, path: &Path) -> Result<(), MediaError> {
         if self.stopped.read().contains(path) {
-            return Err(MediaError::decode(
-                path,
-                "AEIO reader crashed. Use Reload Footage to try again.",
-            ));
+            return Err(reload(path, STOPPED));
         }
         Ok(())
     }
@@ -180,10 +199,7 @@ impl Location {
         ) {
             self.stopped.write().insert(path.to_owned());
             tracing::warn!("AEIO reader stopped on {}: {error}", path.display());
-            return MediaError::decode(
-                path,
-                format!("AEIO reader stopped: {error}. Use Reload Footage to try again."),
-            );
+            return reload(path, STOPPED);
         }
         MediaError::decode(path, error)
     }
@@ -369,10 +385,7 @@ impl Movie<'_> {
             let (id, input, _) = slot.open(self.reader, path)?;
             if input != self.input {
                 slot.close(id, path);
-                return Err(MediaError::decode(
-                    path,
-                    "AEIO input changed. Use Reload Footage.",
-                ));
+                return Err(reload(path, CHANGED));
             }
             self.epoch.set(slot.epoch);
             self.id.set(id);
@@ -840,6 +853,12 @@ mod tests {
         let request = FrameRequest::new(1);
         let error = bad.decode_cpu(&FrameRequest::new(2)).unwrap_err();
         assert!(error.to_string().contains("shot-0.b3f"), "{error}");
+        assert_eq!(
+            bae_i18n::translation(STOPPED)
+                .unwrap()
+                .replace("{file}", "shot-0.b3f"),
+            "读这个文件的插件停了：shot-0.b3f。要再试，请右键素材选‘重新加载素材’。"
+        );
         // Nine inputs on the dead process and ten on the other one.
         let check = |movies: &mut Vec<Box<dyn MediaSource>>| {
             for (i, movie) in movies.iter_mut().enumerate() {
