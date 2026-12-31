@@ -2,7 +2,7 @@
 
     python tools/windows/close_one_panel.py path/to/bae.exe out_folder [project.aep, not used]
 
-With one screen floating panels are drawn in BAE's window. Programs for mouse gestures close "the window under the
+Panels may be native windows or be drawn in the main window. Programs for mouse gestures close "the window under the
 pointer": they send it WM_CLOSE or SC_CLOSE, or press Alt+F4. An extension's panel is floated, and each of these is done
 to it, with the pointer over its page, over its title, and after a click in the page (Alt+F4 also with the pointer gone
 from there: the keyboard is what counts): only the panel goes. Then the same with nothing floating, and by the frame's
@@ -29,7 +29,21 @@ COMP = """var c = app.project.items.addComp("Kept", 640, 360, 1, 5, 30); c.openI
 
 
 def post(bae, message, word=0):
-    U.PostMessageW(W.HWND(bae.window), message, word, None)
+    # Ascend from the browser child to the top-level BAE window actually under the pointer.
+    U.WindowFromPoint.argtypes = [W.POINT]
+    U.WindowFromPoint.restype = W.HWND
+    U.GetAncestor.argtypes = [W.HWND, W.UINT]
+    U.GetAncestor.restype = W.HWND
+    U.GetWindowThreadProcessId.argtypes = [W.HWND, C.POINTER(W.DWORD)]
+    point, pid = W.POINT(), W.DWORD()
+    assert U.GetCursorPos(C.byref(point))
+    window = U.GetAncestor(U.WindowFromPoint(point), 2)
+    assert window and U.GetWindowThreadProcessId(window, C.byref(pid)) and pid.value == bae.process.pid
+    panel = getattr(bae, "test_panel", False)
+    native = os.environ.get("BAE_NATIVE_FLOATING", "1") != "0"
+    print("close", point.x, point.y, "panel", panel, "native", native, "target", window, "main", bae.window, flush=True)
+    assert (window != bae.window) == (panel and native)
+    assert U.PostMessageW(window, message, word, None)
 
 
 WAYS = {
@@ -65,7 +79,10 @@ class Case:
             self.mouse.hand.click((x, y))
         self.mouse.hand.go(away or (x, y))
         time.sleep(0.5)
+        self.bae.test_panel = True
+        self.bae.shot(name + ' target')
         WAYS[name](self.bae)
+        self.bae.test_panel = False
         gone = until(lambda: not self.page(), 15, None)
         alive, asked = self.bae.process.poll() is None, bool(self.asks()) if self.bae.process.poll() is None else None
         after = "after a click in the page" + (", the pointer elsewhere" if away else "")

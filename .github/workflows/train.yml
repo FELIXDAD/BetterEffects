@@ -1,0 +1,84 @@
+---
+name: Windows panel and system dialog checks, candidate 1
+'on':
+  push:
+    branches:
+    - tmp/train-rc014-1b
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+env:
+  BAE_BUILD_SHA: e5a555602c5fe70ef42854b7cbd6cbc69ed3d7b0
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+jobs:
+  walk:
+    name: window / ${{ matrix.test }}
+    runs-on: windows-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+        - close_one_panel
+        - system_windows
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: package
+        run-id: 52885870127
+        github-token: "${{ github.token }}"
+    - uses: actions/download-artifact@v4
+      with:
+        name: examples
+        path: examples
+        run-id: 52885870127
+        github-token: "${{ github.token }}"
+    - run: |-
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA" && (cd package && head -1 candidate.sha256 | sha256sum --check -)
+    - shell: pwsh
+      run: |
+        $zip = (Get-ChildItem package -Recurse -Filter 'BAE-*-x86_64-windows.zip')[0].FullName
+        Expand-Archive -LiteralPath $zip -DestinationPath program
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        pip install pillow comtypes --quiet
+        $env:BAE_PACKAGE = $zip
+        $exe = (Get-ChildItem program -Recurse -Filter bae.exe -File)[0].FullName
+        if (!$exe) { throw "No packaged executable" }
+        $test = "${{ matrix.test }}"
+        if ($test.StartsWith("probe_")) {
+          $env:PYTHONUTF8 = "1"
+          New-Item -ItemType Directory -Force "out/$test" | Out-Null
+          python -u "tools/windows/$test.py" "$exe" 1080 2>&1 | Tee-Object -FilePath "out/$test/out.txt"
+          exit $LASTEXITCODE
+        }
+        python tools/windows/run_all.py "$exe" out ${{ matrix.test }}
+        $first = $LASTEXITCODE
+        if ($test -eq "close_one_panel") {
+          $env:BAE_NATIVE_FLOATING = "0"
+          python tools/windows/run_all.py "$exe" out/embedded close_one_panel
+          if ($first) { exit $first }
+        }
+        exit $LASTEXITCODE
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: window-tests-${{ matrix.test }}
+        path: |-
+          out/**/*.png
+          out/**/*.txt
+        if-no-files-found: error
+        retention-days: 1
