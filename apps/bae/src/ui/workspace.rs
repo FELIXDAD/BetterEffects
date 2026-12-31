@@ -1513,9 +1513,12 @@ impl Workspace {
         // Over Preferences when a button there opened it: drawn first, it
         // takes Enter and Esc before the Preferences window sees them.
         if let Some(choices) = &mut self.plugin_choices
-            && choices.show(ui.ctx())
+            && let Some(changed) = choices.show(ui.ctx())
         {
             self.plugin_choices = None;
+            if changed {
+                self.host_requests.push(crate::folders::AGAIN.to_owned());
+            }
         }
         if let Some(dialog) = &mut self.clear_cache
             && let Some(ok) = dialog.show(ui.ctx(), resources)

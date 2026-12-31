@@ -467,7 +467,7 @@ impl Known {
 
     fn failure(&self, unused: Unused, notices: &Notices, detail: Option<String>) {
         if let Some(startup) = &self.startup {
-            startup.failed(&unused.path, &unused.why);
+            startup.failed(&unused.path, &unused.why, &unused.effects);
         } else if let Some(detail) = detail {
             notices.post(Notice {
                 detail,
@@ -483,7 +483,13 @@ impl Known {
 
     /// What the last search found and BAE does not use, as far as it is.
     pub fn unused(&self) -> Vec<Unused> {
-        self.unused.lock().clone()
+        let mut unused = self.unused.lock().clone();
+        if let Some(startup) = &self.startup {
+            let disabled = startup.disabled();
+            unused.retain(|file| !disabled.iter().any(|d| d.path == file.path));
+            unused.extend(disabled);
+        }
+        unused
     }
 
     /// Takes the effects that are not in `found` any more out of the registries; how many.
@@ -551,6 +557,9 @@ pub(crate) fn search_again(
         known,
         true,
     );
+    if let Some(startup) = &known.startup {
+        crate::stay::retry(&done.general, startup);
+    }
     Changes {
         found: done.effects,
         gone,
