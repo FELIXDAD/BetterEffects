@@ -1,0 +1,32 @@
+name: Measure history warmup separately after writing the compacted log
+on:
+  push:
+    branches: ['tmp/feedback-merge-prep-017*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 9
+      - run: |
+          mkdir -p "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/sync-build" >> "$GITHUB_ENV"
+      - run: |
+          python3 -c 'from pathlib import Path; p=Path("vendor/loro-internal/src/oplog/change_store.rs"); s=p.read_text(); a="if from.is_none() {\n            self.ensure_block_loaded_in_range(Bound::Unbounded, Bound::Unbounded);"; assert s.count(a)==1; p.write_text(s.replace(a,"let now=std::time::Instant::now(); "+a+" eprintln!(\"SCAN {:?}\",now.elapsed());"))'
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-model --test prep_probe -- --nocapture
