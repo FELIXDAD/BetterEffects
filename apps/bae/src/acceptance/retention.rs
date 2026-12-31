@@ -39,6 +39,62 @@ fn blocker(doc: &Document, id: &str, name: &str) {
         .unwrap();
 }
 
+/// Use the actual folder link, so a solo open cannot be mistaken for an invitation.
+fn join(h: &mut Ui, file: &std::path::Path) -> Document {
+    let gui = h.state_mut();
+    gui.doc.save_as(file).unwrap();
+    gui.doc
+        .share(ClientId::new("desk").unwrap(), Arc::new(|| {}))
+        .unwrap();
+    assert!(!gui.doc.retention_status().ask);
+    let mut other = Document::new(None);
+    other.open(file).unwrap();
+    other
+        .share(ClientId::new("laptop").unwrap(), Arc::new(|| {}))
+        .unwrap();
+    other
+        .sharing_mut()
+        .unwrap()
+        .connection_mut()
+        .unwrap()
+        .set_presence(bae_sync::PresenceState {
+            name: "Sam".to_owned(),
+            ..Default::default()
+        });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !dialog_open(h) {
+        assert!(std::time::Instant::now() < deadline, "no invitation");
+        other.pump_sync();
+        let gui = h.state_mut();
+        if gui.doc.pump_sync().is_some_and(|sync| sync.team_changed) {
+            crate::collab::publish_retention(&gui.doc, gui.app.resources(), false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    settle(h);
+    other
+}
+
+#[test]
+fn history_retention_first_connection_offers_one_day_and_escape_keeps_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = gui();
+    let mut peer = join(&mut h, &dir.path().join("Together.bae"));
+    assert!(find_text(&h, "1 Day").is_some());
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    let gui = h.state();
+    assert_eq!(
+        gui.doc.versions().lock().history.retention(),
+        Some(HistoryRetention::All)
+    );
+    assert!(!gui.doc.retention_status().ask);
+    crate::collab::publish_retention(&gui.doc, gui.app.resources(), false);
+    assert!(!dialog_open(&h));
+    assert!(gui.dialogs.errors.is_empty());
+    peer.stop_sharing();
+    h.state_mut().doc.stop_sharing();
+}
+
 #[test]
 fn history_retention_menu() {
     let mut h = gui();

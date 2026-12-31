@@ -2292,7 +2292,6 @@ impl Shell {
         }
         self.forget_presence();
         self.publish_collaborators();
-        crate::collab::publish_retention(&self.document, self.app.resources(), false);
         self.publish_sync();
         self.request_redraw();
     }
@@ -2340,7 +2339,6 @@ impl Shell {
             Ok(false) => {}
             Err(error) => tracing::warn!("editing together: {error:#}"),
         }
-        crate::collab::publish_retention(&self.document, self.app.resources(), false);
         self.publish_sync();
     }
 
@@ -2437,8 +2435,11 @@ impl Shell {
             s.lock()
                 .peer_edits(self.document.stage(), &outcome.events, Instant::now());
         }
-        if outcome.presence_changed || outcome.status_changed {
+        if pumped.team_changed {
             crate::collab::publish_retention(&self.document, self.app.resources(), false);
+            self.request_redraw();
+        }
+        if outcome.presence_changed || outcome.status_changed {
             self.publish_collaborators();
         }
         for error in &outcome.errors {
