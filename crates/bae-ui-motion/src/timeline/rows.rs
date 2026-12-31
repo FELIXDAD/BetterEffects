@@ -103,6 +103,7 @@ impl TimelinePanel {
         axis: &TimeAxis,
         row: &Row,
         rect: Rect,
+        current: Option<Rect>,
         last_visible: bool,
         switch_input: switches::SwitchInput,
         layers: &super::TimelineLayers,
@@ -155,12 +156,20 @@ impl TimelinePanel {
                 }
                 _ => color::PANEL,
             };
-            p.rect_filled(rect, 0.0, bg);
-            // AE: the time graph is #262626 for layers and properties, from the comp's first
-            // frame to its last; a selected layer's row is highlighted across it.
-            if !matches!(row.kind, RowKind::Layer) || !layer_selected {
+            if matches!(row.kind, RowKind::Layer) && layer_selected {
+                p.rect_filled(rect, 0.0, bg);
+            } else {
                 let [first, last] = [Time::ZERO, info.duration].map(|t| axis.x(t));
-                super::no_comp::ground(p, graph, first, last);
+                if current.is_some() && !matches!(row.kind, RowKind::Layer) {
+                    // Leave the shared frame mesh visible under the keys.
+                    p.rect_filled(rect.with_max_x(first.max(graph.left())), 0.0, bg);
+                    if last < graph.right() {
+                        p.rect_filled(graph.with_min_x(last), 0.0, bg);
+                    }
+                } else {
+                    p.rect_filled(rect, 0.0, bg);
+                    super::no_comp::ground(p, graph, first, last);
+                }
             }
             if !matches!(row.kind, RowKind::Waveform { line } if line + 1 < WAVEFORM_ROWS) {
                 p.hline(
@@ -733,6 +742,14 @@ impl TimelinePanel {
                         rect,
                         layer_selected,
                     );
+                    if let Some(band) = current
+                        .map(|r| r.intersect(graph))
+                        .filter(Rect::is_positive)
+                    {
+                        graph_ui
+                            .painter()
+                            .rect_filled(band, 0., Color32::from_white_alpha(18));
+                    }
                     self.layer_markers_ui(
                         graph_ui,
                         cx,

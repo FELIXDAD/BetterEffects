@@ -1773,6 +1773,7 @@ impl GraphEditor {
             area.max.y = self.expression_editor(ui, cx, session, &props, area);
         }
         ui.painter().rect_filled(area, 0.0, color::TIMELINE_BG);
+        axis.graph_rules(ui.painter(), info, area);
         let selected = session.lock().selected_keys.clone();
         self.sel_dims.retain(|(k, _)| selected.contains(k));
         if self
