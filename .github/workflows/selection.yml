@@ -1,0 +1,49 @@
+name: Copy a clicked style after a whole layer
+on:
+  push:
+    branches: [tmp/selection-1231-styles-*]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev fonts-liberation
+          rustup show
+          cargo fmt -p bae-platform -p bae-motion -p bae-ui-motion --check
+          sed -i '/^\[profile.dev.package."\*"\]/,+1 s/opt-level = 2/opt-level = 0/' Cargo.toml
+      - name: Pasting after a previous layer copy
+        run: |
+          set -euxo pipefail
+          file=crates/bae-ui-motion/src/timeline/tests/clear.rs
+          sed -n '/^fn style_action(/,/^fn style_transfer_whole_group/p' "$file" | sed '/^#\[test\]/,$d' >helpers
+          sed -n '/^fn copying_a_style_row/,$p' "$file" >click
+          git restore --source=476c34c25f8 -- crates
+          cat helpers >>"$file"
+          echo '#[test]' >>"$file"
+          cat click >>"$file"
+          if cargo test --locked -p bae-ui-motion --lib copying_a_style_row -- --nocapture 2>&1 |tee old.txt; then exit 1; fi
+          grep -F 'test result: FAILED' old.txt
+          git restore --source=HEAD -- crates
+          cargo test --locked -p bae-ui-motion --lib copying_a_style_row -- --nocapture 2>&1 |tee after.txt
+          grep -F 'test result: ok. 1 passed' after.txt
+          cargo clippy -p bae-ui-motion --all-targets --locked -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: style-click
+          path: |
+            old.txt
+            after.txt
+          retention-days: 3
