@@ -2043,6 +2043,9 @@ impl Panel for CompositionViewer {
         if ruler
             && !editing
             && playback.is_none()
+            && opts.layer_controls
+            && !matches!(selected_tool, Tool::Hand | Tool::Zoom)
+            && !session.lock().selected_layers.is_empty()
             && let Some(g) = self.gpu.as_mut()
         {
             if let Some((picture, evaluated)) = g.playback.ruler_picture() {
