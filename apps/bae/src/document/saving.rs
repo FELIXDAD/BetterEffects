@@ -731,14 +731,19 @@ impl Document {
         let result = match step {
             Ok(Step::Seen(saved)) => {
                 let begun = self.saves.running.take().expect("just polled").begun;
+                // A failed queued request reports its own target. Don't attach this
+                // copy's notice to it or to the next normal save.
+                if let Some(failed) = self.begin_waiting() {
+                    return Some(failed);
+                }
                 if begun.generation == self.generation {
                     self.saves.seen = Some(*saved);
                 }
-                return Some(self.begin_waiting().unwrap_or(SaveDone {
+                return Some(SaveDone {
                     target: begun.target,
                     copy: true,
                     result: Ok(()),
-                }));
+                });
             }
             Ok(Step::Found(found)) => {
                 let (found, job) = *found;
