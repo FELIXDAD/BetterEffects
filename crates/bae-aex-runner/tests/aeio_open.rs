@@ -68,3 +68,17 @@ fn the_reader_opens_two_files_and_keeps_working_after_a_bad_file() {
     assert!(runner.close_file(a).is_err());
     runner.close_file(b).unwrap();
 }
+
+#[test]
+fn the_reader_can_supply_rgb_and_non_rgb_color_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = install(dir.path(), "aeio_reader", true);
+    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    let formats = runner.file_formats(&plugin).unwrap();
+    for tag in ["icc!", "non!", "cic1", "cic2"] {
+        let path = dir.path().join(format!("{tag}.b3f"));
+        std::fs::write(&path, format!("BAE3{tag}grn!blu!")).unwrap();
+        let (id, _) = runner.open_file(&formats[0], &path).expect("accept color");
+        runner.close_file(id).unwrap();
+    }
+}
