@@ -35,12 +35,19 @@ jobs:
         run: |
           set -eo pipefail
           failed=0
-          for job in "bae-ui-motion --lib guide_layers_"; do
+          if cargo test --locked -q -p bae-ui-motion --lib guide_layers_ -- --test-threads=1 --nocapture > check-guide.txt 2>&1; then
+            echo "No failure on old code" && failed=1
+          fi
+          tail -c 1100 check-guide.txt
+          grep -q 'guide_layers_can_be_clicked_and_marquee_selected' check-guide.txt || failed=1
+          for job in "bae-ui-motion --lib tracker_panel_"; do
             log=check-${job##* }.txt
             echo "$job"
             cargo test --locked -q -p $job -- --test-threads=1 --nocapture 2>&1 | tee "$log" | tail -c 2500 || failed=1
             grep -q '^test result: .* [1-9][0-9]* passed' "$log" || failed=1
           done
+          cargo fmt -p bae-ui-motion -- --check 2>&1 |tee check-fmt.txt|tail -c 900 || failed=1
+          cargo clippy --locked -q -p bae-ui-motion --all-targets --no-deps -- -D warnings 2>&1 |tee check-lint.txt|tail -c 1800 || failed=1
           exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
