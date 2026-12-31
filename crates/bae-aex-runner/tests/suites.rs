@@ -598,7 +598,7 @@ fn examiner_reads_exr_channels() {
     let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
     bae_aex::effect::enable_channels(&mut runner);
     runner.load(&plugin, 0).unwrap();
-    let layer = CompLayer {
+    let mut layer = CompLayer {
         id: 1,
         start: 0.,
         in_point: 0.,
@@ -638,7 +638,7 @@ fn examiner_reads_exr_channels() {
         &mut runner,
         &[0; 256],
         &values,
-        &[layer],
+        std::slice::from_ref(&layer),
         &FrameContext::default(),
     )
     .unwrap();
@@ -665,4 +665,23 @@ fn examiner_reads_exr_channels() {
         "16 4 2 128 true [1073741824, 3212836864]",
     );
     got("checkin Z", "");
+    // A remapped sequence for which the renderer supplied no resolved frame.
+    // Handing out its first member here silently pairs a different depth with RGB.
+    std::fs::write(dir.join("answers.tsv"), []).unwrap();
+    let facts = layer.facts.as_mut().unwrap();
+    facts.time_remap = true;
+    facts.source.as_mut().unwrap().duration = 1.;
+    draw_in(
+        &mut runner,
+        &[0; 256],
+        &values,
+        &[layer],
+        &FrameContext::default(),
+    )
+    .unwrap();
+    let log = std::fs::read_to_string(dir.join("answers.tsv")).unwrap();
+    assert!(
+        log.contains("PF_GetLayerChannelCount\tSMART_RENDER 81 0.000\t0\t0"),
+        "{log}"
+    );
 }
