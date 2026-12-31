@@ -103,7 +103,7 @@ macro_rules! ask {
     ($r:ident, $name:ident, $when:expr, ($($v:expr),*), $result:expr) => {{
         log::at(stringify!($name));
         let code = $r.$name.unwrap()($($v),*);
-        log::note(stringify!($name), "queue", $when, code, ($result).as_ref());
+        log::note(stringify!($name), "queue", $when, code, &$result);
         code
     }};
 }
@@ -289,12 +289,18 @@ pub unsafe extern "C" fn GeneralMain(
                 AEGP_RegisterListener,
                 "start",
                 (id, token(), &EVENTS),
-                ""
+                id.to_string()
             );
             if e != 0 {
                 return e;
             }
-            let e = ask!(r, AEGP_DeregisterListener, "start", (id, token()), "");
+            let e = ask!(
+                r,
+                AEGP_DeregisterListener,
+                "start",
+                (id, token()),
+                id.to_string()
+            );
             if e != 0 {
                 return e;
             }
@@ -303,7 +309,7 @@ pub unsafe extern "C" fn GeneralMain(
                 AEGP_RegisterListener,
                 "again",
                 (id, token(), &EVENTS),
-                ""
+                id.to_string()
             )
         })
     }
