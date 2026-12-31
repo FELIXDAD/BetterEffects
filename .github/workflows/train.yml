@@ -1,0 +1,79 @@
+---
+name: train 384l
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: train-384l
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  BAE_BUILD_SHA: 114532514563a5ca1dafd8b082124bad7e605a16
+defaults:
+  run:
+    shell: bash
+jobs:
+  part:
+    name: "${{ matrix.part }}"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 170
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - part: mac
+          os: macos-26
+          target: aarch64-apple-darwin
+          ref: 114532514563a5ca1dafd8b082124bad7e605a16
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 2
+        persist-credentials: false
+    - if: "!cancelled()"
+      uses: actions/download-artifact@v4
+      with:
+        run-id: 52872072649
+        github-token: "${{ github.token }}"
+        name: bae-aarch64-apple-darwin
+        path: package
+    - if: "!cancelled() && matrix.part == 'mac'"
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - if: "!cancelled() && matrix.part == 'mac'"
+      name: Walk actual dialogs on the Mac DMG at 1024x768
+      timeout-minutes: 40
+      env:
+        BAE_GPU_VALIDATION: '0'
+        PYTHONUTF8: '1'
+        SEAL_REV: 114532514563a5ca1dafd8b082124bad7e605a16
+      run: |-
+        set -euo pipefail
+        python -m pip install --quiet Pillow
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        dmg=$(find package -type f -name BAE-0.2.13-aarch64-macos.dmg)
+        test -f "$dmg"
+        echo '8426b420e42f1f98335fcb35d49134207c9106c0ba71c1d9d71e96eb7103cac8  '"$dmg" | shasum -a 256 --check -
+        mkdir -p "$RUNNER_TEMP/actual-dialogs"
+        python -u tools/windows/seal_package.py package "$RUNNER_TEMP/actual-dialogs" --dialogs 2>&1 | tee "$RUNNER_TEMP/actual-dialogs/driver.log"
+    - if: always() && matrix.part == 'mac'
+      uses: actions/upload-artifact@v4
+      with:
+        name: six-dialogs
+        retention-days: 1
+        if-no-files-found: error
+        path: |-
+          ${{ runner.temp }}/actual-dialogs/driver.log
+          ${{ runner.temp }}/actual-dialogs/dialogs.md
+          ${{ runner.temp }}/actual-dialogs/*/dialogs.jsonl
+          ${{ runner.temp }}/actual-dialogs/*/walk.log
+          ${{ runner.temp }}/actual-dialogs/*/*.png
+'on':
+  push:
+    branches:
+    - tmp/train-384l
