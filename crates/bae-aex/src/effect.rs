@@ -231,6 +231,10 @@ impl PreviewWork {
         self.0.load(std::sync::atomic::Ordering::Acquire)
     }
 
+    fn current() -> Option<Self> {
+        PREVIEW.with(|p| p.get().cloned())
+    }
+
     fn stopped() -> bool {
         PREVIEW.with(|p| p.get().is_some_and(Self::closed))
     }
@@ -1780,7 +1784,11 @@ impl Plugin {
                 .name("bae-aex-runner-start".into())
                 .spawn({
                     let turn = turn.take();
+                    let preview = PreviewWork::current();
                     move || {
+                        if let Some(preview) = preview {
+                            preview.on_worker();
+                        }
                         let room = || !ONE_BY_ONE || plugin.draws_off_the_card() || card_has_room();
                         plugin.start_ahead_runner(&warm, &process, room, turn);
                     }
@@ -1840,7 +1848,9 @@ impl Plugin {
         let runner = match started {
             Ok(mut runner) => {
                 let loaded = Instant::now();
-                warm.run(&mut runner);
+                if !PreviewWork::stopped() {
+                    warm.run(&mut runner);
+                }
                 timing!(
                     "{}: runner to render ahead started and loaded in {}, warmed up in {}",
                     self.name,
@@ -3249,11 +3259,15 @@ impl AexEffect {
             let job_values = values.clone();
             let (kept, masks) = (context.kept.id, context.masks.clone());
             let document = (!context.ahead).then_some(params.document);
-            let preview = PREVIEW.with(|p| p.get().cloned());
+            let preview = PreviewWork::current();
             let owner = preview.clone();
             let job = std::thread::spawn(move || {
                 if owner.as_ref().is_some_and(PreviewWork::closed) {
-                    return (Some((runner, memory)), Ok(Default::default()), None);
+                    return (
+                        Some((runner, memory)),
+                        Err(RunnerError::Abandoned.to_string()),
+                        None,
+                    );
                 }
                 let began = Instant::now();
                 let result = runner
@@ -3312,6 +3326,14 @@ impl AexEffect {
             .job
             .join()
             .unwrap_or_else(|_| (None, Err("its thread panicked".into()), None));
+        // The owner can close while another viewer waits in join(). In
+        // particular a canceled job has no output in the shared buffer.
+        if f.preview.as_ref().is_some_and(PreviewWork::closed) {
+            let mut ahead = self.plugin.ahead.lock();
+            ahead.discarded += 1;
+            Plugin::give_back(&mut ahead, runner);
+            return Ok(None);
+        }
         if self.at_once(params).is_none() {
             let span = span.filter(|_| result.is_ok());
             TRIAL.lock().ahead(&self.of(params), span);
@@ -5129,6 +5151,15 @@ mod tests {
 
     #[test]
     fn slow_plugin_can_finish_an_unwanted_frame_after_a_seek() {
+        check_unwanted(None);
+    }
+
+    #[test]
+    fn project_release_discards_even_a_frame_the_new_view_wants() {
+        check_unwanted(Some(PreviewWork::default()));
+    }
+
+    fn check_unwanted(preview: Option<PreviewWork>) {
         let plugin = unstartable("Seeking");
         let effect = PrimPath::new("/comp/layers/solid/effects/fx").unwrap();
         let (release, wait) = std::sync::mpsc::channel();
@@ -5139,7 +5170,7 @@ mod tests {
         });
         plugin.ahead.lock().runners = 1;
         plugin.ahead.lock().frames.push(AheadFrame {
-            preview: None,
+            preview: preview.clone(),
             effect: Some(effect.clone()),
             time: Time::ZERO,
             values: Vec::new(),
@@ -5153,8 +5184,13 @@ mod tests {
             started: Instant::now(),
         });
         let start = Instant::now();
-        plugin.drop_unwanted(&effect, &[]);
-        eprintln!("seek: {:?}", start.elapsed());
+        if let Some(owner) = preview {
+            owner.close();
+            plugin.drop_unwanted(&effect, &[Time::ZERO]);
+        } else {
+            plugin.drop_unwanted(&effect, &[]);
+        }
+        eprintln!("retire: {:?}", start.elapsed());
         release.send(()).unwrap();
         // Going back must not bring a frame from before the seek back to life.
         while !plugin.ahead.lock().frames[0].job.is_finished() {
