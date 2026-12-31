@@ -2646,8 +2646,9 @@ fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
         .and_then(|p| string(p, "bit_depth"))
     {
         Some("32") => 2,
-        Some("16") => 1,
-        _ => 0,
+        Some("8") => 0,
+        // Also where nobody has set it (`bae_motion::project_settings::bit_depth`).
+        _ => 1,
     };
     let frames = doc
         .root("project")

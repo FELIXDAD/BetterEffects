@@ -946,6 +946,33 @@ fn the_expression_engine_is_kept_and_old_projects_are_extendscript() {
     assert_eq!(engine(&bytes), Some(Value::Enum("extendscript".into())));
 }
 
+/// A project whose color depth nobody has set is written with the default, which it was
+/// shown and rendered with.
+#[test]
+fn a_color_depth_that_is_not_set_is_the_default() {
+    let default = bae_model::schema::attr_def(&PrimType::PROJECT, "bit_depth").unwrap();
+    let default = default.default.to_value();
+    assert!(default.is_some());
+    let depth = |settings: Option<Vec<(&str, Value)>>| {
+        let mut doc = example();
+        let project = settings.map(|attrs| node("project", PrimType::PROJECT, attrs));
+        doc.prims.extend(project);
+        let bytes = aep::encode(&doc, &CONTROLS).unwrap();
+        let back = aep::read_aep(&bytes, "depth.aep").unwrap();
+        let project = back.root("project").unwrap();
+        project.spec.attrs["bit_depth"].value.clone()
+    };
+    // Without settings, and with others.
+    assert_eq!(depth(None), default);
+    let frames = Value::Enum("frames".into());
+    assert_eq!(depth(Some(vec![("time_display", frames)])), default);
+    for bits in ["8", "16", "32"] {
+        let set = Value::Enum(bits.into());
+        let written = depth(Some(vec![("bit_depth", set.clone())]));
+        assert_eq!(written, Some(set));
+    }
+}
+
 /// How much of its layer a layer parameter reads (the menu beside it: Source,
 /// Masks, Effects & Masks) goes with the layer, as AE 26.2.1 keeps it.
 #[test]
