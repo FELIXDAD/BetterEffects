@@ -291,6 +291,9 @@ pub struct FrameRequest {
     /// ([`GpuFrame::part`]). The reader premultiplies [`AlphaMode::Straight`]
     /// texels. A frame that is scaled or whose alpha is changed comes as ever.
     pub compact: bool,
+    /// Native part of a large still in source pixels, as [left, top, right,
+    /// bottom]. None requests the entire picture at a supported resolution.
+    pub region: Option<[u32; 4]>,
     /// A picture whose file has 32-bit floats comes as those, on the GPU as
     /// `Rgba32Float`: twice the memory, for projects of 32 bits per channel.
     /// Half floats end at 65504 and have 11 bits, which a depth in millimetres
@@ -309,6 +312,7 @@ impl FrameRequest {
             matte: None,
             downscale: 1,
             compact: false,
+            region: None,
             full_floats: false,
         }
     }

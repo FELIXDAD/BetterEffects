@@ -120,6 +120,11 @@ impl AssetFile {
         }
     }
 
+    /// Rebase a resolved file after Save As without touching the disk again.
+    pub fn rebase(&mut self, project: Option<&Path>) {
+        self.relative = project.and_then(|base| relative_path(base, Path::new(&self.original)));
+    }
+
     /// Read from an `Asset` prim's attributes.
     pub fn from_prim(prim: &PrimView<'_>) -> Option<Self> {
         let s = |n| prim.value(n).and_then(Value::as_str).map(str::to_owned);

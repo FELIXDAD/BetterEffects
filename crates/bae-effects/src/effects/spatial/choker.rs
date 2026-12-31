@@ -12,46 +12,7 @@ use std::sync::Arc;
 struct MatteChoker(EffectDef);
 
 pub(crate) fn builtin() -> Builtin {
-    let mut b = DefBuilder::new("ADBE Matte Choker", "Matte Choker", "Matte");
-    for (id, en, zh, default, range, display) in [
-        (
-            1,
-            "Geometric Softness 1",
-            "几何柔和度 1",
-            4.,
-            [0., 100.],
-            "pixels",
-        ),
-        (2, "Choke 1", "阻塞 1", 75., [-127., 127.], "none"),
-        (
-            3,
-            "Gray Level Softness 1",
-            "灰色阶柔和度 1",
-            0.100006,
-            [0., 1.],
-            "percent",
-        ),
-        (
-            4,
-            "Geometric Softness 2",
-            "几何柔和度 2",
-            0.,
-            [0., 100.],
-            "pixels",
-        ),
-        (5, "Choke 2", "阻塞 2", 0., [-127., 127.], "none"),
-        (
-            6,
-            "Gray Level Softness 2",
-            "灰色阶柔和度 2",
-            1.,
-            [0., 1.],
-            "percent",
-        ),
-    ] {
-        b = b.slider(id, en, zh, default, range, range, 2, display);
-    }
-    let (def, zh) = b.int(7, "Iterations", "迭代", 1, [1, 100]).build();
+    let (def, zh) = DefBuilder::stored("ADBE Matte Choker").build();
     rust_builtin(
         (Arc::new(MatteChoker(def)), zh),
         "matte-choker",

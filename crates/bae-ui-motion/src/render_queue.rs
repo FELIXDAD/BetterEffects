@@ -51,6 +51,11 @@ pub const FORMATS: &[ExportFormat] = &[
     ExportFormat::Tiff,
     ExportFormat::Jpeg,
     ExportFormat::Targa,
+    ExportFormat::Dpx,
+    ExportFormat::Cineon,
+    ExportFormat::Psd,
+    #[cfg(windows)]
+    ExportFormat::Avi,
     ExportFormat::Exr,
     ExportFormat::H264,
     ExportFormat::Hevc,
@@ -66,6 +71,9 @@ pub const FORMATS: &[ExportFormat] = &[
     ExportFormat::ProRes4444Xq,
     ExportFormat::QuickTimeAnimation,
     ExportFormat::Gif,
+    ExportFormat::Aiff,
+    ExportFormat::M4a,
+    ExportFormat::Mp3,
     ExportFormat::Wav,
 ];
 
@@ -154,7 +162,10 @@ const OM_TEMPLATES: [(&str, Option<OmSettings>); 12] = [
             DEFAULT_BIT_RATE_MBPS,
         )),
     ),
-    ("AIFF 48kHz", None),
+    (
+        "AIFF 48kHz",
+        Some((ExportFormat::Aiff, Channels::Rgb, DEFAULT_BIT_RATE_MBPS)),
+    ),
     (
         "H.264 - Match Render Settings - 40 Mbps",
         Some((ExportFormat::H264, Channels::Rgb, 40.0)),
@@ -227,7 +238,17 @@ pub(crate) fn render_summary(item: &QueueItem) -> Vec<(&'static str, String)> {
             "Quality:",
             tr(label_of(&QUALITIES, &layers.quality)).to_owned(),
         ),
-        ("Resolution:", tr(item.resolution.label()).to_owned()),
+        (
+            "Resolution:",
+            match item.resolution {
+                QueueResolution::Custom([x, y]) => format!("{} ({x} × {y})", tr("Custom")),
+                r => tr(r.label()).to_owned(),
+            },
+        ),
+        (
+            "Color Depth:",
+            tr(label_of(&RENDER_DEPTHS, &item.depth)).to_owned(),
+        ),
         (
             "Proxy Use:",
             tr(label_of(&PROXY_USES, &item.proxy_use)).to_owned(),
@@ -348,7 +369,7 @@ fn template_menu(
 ) -> Option<TemplatePick> {
     let resp = chrome::chevron_box(ui, label);
     let mut picked = None;
-    egui::Popup::menu(&resp).id(id).show(|ui| {
+    bae_ui::native_menu::show_popup(egui::Popup::menu(&resp).id(id), &mut |ui| {
         let current = items.iter().find(|(name, _)| Some(*name) == selected);
         let others = items.iter().filter(|(name, _)| Some(*name) != selected);
         if let Some(&(name, _)) = current {
@@ -391,6 +412,15 @@ fn mf_codec(format: ExportFormat) -> Option<bae_media::VideoCodec> {
 
 /// Formats the host can encode.
 pub fn format_available(format: ExportFormat) -> bool {
+    if format == ExportFormat::Avi {
+        return cfg!(windows);
+    }
+    if matches!(format, ExportFormat::M4a | ExportFormat::Mp3) {
+        #[cfg(windows)]
+        return bae_media::media_foundation::audio_available(format == ExportFormat::Mp3, false);
+        #[cfg(not(windows))]
+        return cfg!(target_os = "macos") && format == ExportFormat::M4a;
+    }
     #[cfg(target_os = "macos")]
     if matches!(format, ExportFormat::Hevc | ExportFormat::QuickTimeHevc) {
         return !bae_media::apple::AvWriterFormat::hevc_encoder_missing();
@@ -401,7 +431,7 @@ pub fn format_available(format: ExportFormat) -> bool {
     }
     // Animation movies are written by BAE itself on every platform, ProRes where the system
     // has no encoder.
-    format == ExportFormat::Wav
+    format.is_audio()
         || format == ExportFormat::Gif
         || format == ExportFormat::QuickTimeAnimation
         || format.is_prores()
@@ -416,7 +446,12 @@ fn probe_movie_formats() {
         if let Err(err) = std::thread::Builder::new()
             .name("bae-output-formats".into())
             .spawn(|| {
-                for format in [ExportFormat::H264, ExportFormat::Hevc] {
+                for format in [
+                    ExportFormat::H264,
+                    ExportFormat::Hevc,
+                    ExportFormat::M4a,
+                    ExportFormat::Mp3,
+                ] {
                     format_available(format);
                     bae_gpu::warm_up::request_redraw();
                 }
@@ -429,6 +464,10 @@ fn probe_movie_formats() {
 
 /// The menu never waits for Media Foundation enumeration on the UI thread.
 pub(crate) fn ui_format_available(format: ExportFormat) -> bool {
+    #[cfg(windows)]
+    if matches!(format, ExportFormat::M4a | ExportFormat::Mp3) {
+        return bae_media::media_foundation::audio_available(format == ExportFormat::Mp3, true);
+    }
     #[cfg(windows)]
     if let Some(codec) = mf_codec(format) {
         return bae_media::media_foundation::cached_encoder_availability(codec) == Some(true);
@@ -451,7 +490,7 @@ pub enum Channels {
 /// Bits per channel a new output module of `format` writes: 8 (Millions of
 /// Colors), EXR half float (its 32-bit float option off, as in AE).
 pub fn default_bits(format: ExportFormat) -> u8 {
-    if format == ExportFormat::Exr { 16 } else { 8 }
+    depths(format).first().copied().unwrap_or(8)
 }
 
 /// The depths AE offers for `format` (bits per channel; EXR's Floating
@@ -460,11 +499,12 @@ pub fn default_bits(format: ExportFormat) -> u8 {
 /// picked in its Format Options (the Depth menu shows Millions of Colors).
 pub fn depths(format: ExportFormat) -> &'static [u8] {
     match format {
+        ExportFormat::Dpx | ExportFormat::Cineon => &[10],
         ExportFormat::Png => &[8, 16],
         ExportFormat::Tiff => &[8, 16, 32],
         ExportFormat::Exr => &[16, 32],
         ExportFormat::Hevc | ExportFormat::QuickTimeHevc => &[8, 10],
-        ExportFormat::Wav => &[],
+        f if f.is_audio() => &[],
         _ => &[8],
     }
 }
@@ -473,7 +513,7 @@ pub fn depths(format: ExportFormat) -> &'static [u8] {
 /// alpha, OpenEXR premultiplied (AE greys the menu).
 pub fn fixed_straight(format: ExportFormat, channels: Channels) -> Option<bool> {
     match (format, channels) {
-        (ExportFormat::Png, Channels::RgbAlpha) => Some(true),
+        (ExportFormat::Png | ExportFormat::Psd, Channels::RgbAlpha) => Some(true),
         (ExportFormat::Exr, Channels::RgbAlpha) => Some(false),
         _ => None,
     }
@@ -571,6 +611,7 @@ pub(crate) enum QueueResolution {
     Half,
     Third,
     Quarter,
+    Custom([u32; 2]),
 }
 
 impl QueueResolution {
@@ -589,20 +630,42 @@ impl QueueResolution {
             Self::Half => "Half",
             Self::Third => "Third",
             Self::Quarter => "Quarter",
+            Self::Custom(_) => "Custom...",
         }
     }
 
-    pub(crate) fn resolve(self, current: u32) -> bae_render::Resolution {
-        use bae_render::Resolution;
-        match self {
-            Self::Current => Resolution::Custom(current),
-            Self::Full => Resolution::Full,
-            Self::Half => Resolution::Half,
-            Self::Third => Resolution::Third,
-            Self::Quarter => Resolution::Quarter,
+    pub(crate) fn from_steps(steps: [u32; 2]) -> Option<Self> {
+        match steps {
+            [0, 0] => Some(Self::Current),
+            [x, y] if x == y && x <= 4 => Some(Self::ALL[x as usize]),
+            [1..=99, 1..=99] => Some(Self::Custom(steps)),
+            _ => None,
         }
     }
+
+    pub(crate) fn steps(self, current: [u32; 2]) -> [u32; 2] {
+        match self {
+            Self::Current => current,
+            Self::Full => [1; 2],
+            Self::Half => [2; 2],
+            Self::Third => [3; 2],
+            Self::Quarter => [4; 2],
+            Self::Custom(steps) => steps.map(|n| n.clamp(1, 99)),
+        }
+    }
+
+    pub(crate) fn size(self, current: [u32; 2], info: &CompInfo) -> [u32; 2] {
+        let [x, y] = self.steps(current);
+        [info.width.div_ceil(x), info.height.div_ceil(y)]
+    }
 }
+
+pub(crate) const RENDER_DEPTHS: [(Option<u8>, &str); 4] = [
+    (None, "Current Settings"),
+    (Some(8), "8 bits per channel"),
+    (Some(16), "16 bits per channel"),
+    (Some(32), "32 bits per channel"),
+];
 
 /// State of a queued item.
 #[derive(Clone, Debug, PartialEq)]
@@ -693,6 +756,7 @@ pub struct QueueItem {
     span: (Span, (i64, i64)),
     /// The rendered size, independent of the output module.
     pub(crate) resolution: QueueResolution,
+    pub(crate) depth: Option<u8>,
     /// Render Settings ▸ Proxy Use (Best Settings: none).
     pub(crate) proxy_use: ProxyUse,
     /// Render Settings ▸ Motion Blur (Best Settings: On for Checked Layers).
@@ -862,6 +926,10 @@ pub struct QueueOutput {
     /// Output Color Space, in a project OCIO manages the colors of
     /// ([`bae_render::export::ExportSettings::color_space`]); empty: the working space.
     pub color_space: String,
+    pub preserve_rgb: bool,
+    pub embed_profile: bool,
+    pub output_profile: String,
+    pub linear_light: Option<bool>,
     /// Resize and Crop.
     pub geometry: OutputGeometry,
     /// Output Audio, sample rate, bit depth and channels.
@@ -897,7 +965,7 @@ impl QueueAudio {
     /// AE's: 48 kHz, 16 Bit, Stereo; Output On for a sound file, else Auto.
     pub fn for_format(format: ExportFormat) -> Self {
         Self {
-            output: if format == ExportFormat::Wav {
+            output: if format.is_audio() {
                 OutputAudio::On
             } else {
                 OutputAudio::Auto
@@ -929,6 +997,9 @@ pub const AUDIO_BITS: [u16; 3] = [8, 16, 32];
 /// The sample rates AE offers for `format`'s sound: AAC (H.264, QuickTime
 /// without PCM) takes fewer (Windows' encoder only 44.1 and 48 kHz).
 pub fn audio_rates(format: ExportFormat, pcm_audio: bool) -> &'static [u32] {
+    if matches!(format, ExportFormat::Mp3 | ExportFormat::M4a) {
+        return &[44100, 48000];
+    }
     let aac = matches!(format, ExportFormat::H264 | ExportFormat::Hevc)
         || (format.is_quicktime() && !format.only_pcm() && !pcm_audio);
     if aac && cfg!(windows) {
@@ -996,6 +1067,10 @@ impl QueueOutput {
             compression: None,
             start_number: None,
             color_space: String::new(),
+            preserve_rgb: false,
+            embed_profile: false,
+            output_profile: String::new(),
+            linear_light: None,
             geometry: OutputGeometry::default(),
             audio: QueueAudio::for_format(format),
             replace_agreed: None,
@@ -1022,6 +1097,10 @@ impl QueueOutput {
             && self.compression.is_none()
             && self.start_number.is_none()
             && self.color_space.is_empty()
+            && !self.preserve_rgb
+            && !self.embed_profile
+            && self.output_profile.is_empty()
+            && self.linear_light.is_none()
             && !self.geometry.resize
             && !self.geometry.crop
             && (self.format.is_image() || self.audio == QueueAudio::for_format(self.format))
@@ -1043,10 +1122,16 @@ impl QueueOutput {
         self.bits = default_bits(format);
         self.compression = None;
         // A sound file always writes sound; leaving one, back to Auto.
-        if format == ExportFormat::Wav {
+        if format.is_audio() {
+            if format != ExportFormat::Wav {
+                self.audio.bits = 16;
+            }
             self.audio.output = OutputAudio::On;
-        } else if from == ExportFormat::Wav {
+        } else if from.is_audio() {
             self.audio.output = OutputAudio::Auto;
+        }
+        if format == ExportFormat::Avi {
+            self.audio.bits = 16;
         }
         if !audio_rates(format, self.pcm_audio).contains(&self.audio.rate) {
             self.audio.rate = 48_000;
@@ -1289,6 +1374,7 @@ impl RenderQueue {
             end,
             span: (Span::WorkArea, (start, end)),
             resolution: QueueResolution::Full,
+            depth: None,
             proxy_use: ProxyUse::None,
             motion_blur: SwitchUse::Checked,
             frame_blending: SwitchUse::Checked,
@@ -1606,6 +1692,7 @@ impl RenderQueue {
             start: item.start,
             end: item.end,
             resolution: item.resolution,
+            depth: item.depth,
             proxy_use: item.proxy_use,
             motion_blur: item.motion_blur,
             frame_blending: item.frame_blending,
@@ -1827,6 +1914,7 @@ pub(crate) struct Job {
     preview_output: bool,
     start: i64,
     end: i64,
+    depth: Option<u8>,
     resolution: QueueResolution,
     proxy_use: ProxyUse,
     motion_blur: SwitchUse,
@@ -1866,7 +1954,7 @@ fn export_settings(
     settings.pcm_audio = job.pcm_audio && job.format.is_quicktime();
     if !job.format.is_image() && job.format != ExportFormat::Gif {
         settings.audio = job.audio.export();
-        if job.format == ExportFormat::Wav {
+        if job.format.is_audio() {
             settings.audio.output = bae_render::export::AudioOutput::On;
         }
     }
@@ -1882,7 +1970,7 @@ fn export_settings(
         settings.bits = Some(job.bits);
     }
     settings.compression = match job.format {
-        ExportFormat::Gif => job.compression.clone(),
+        ExportFormat::Gif | ExportFormat::M4a | ExportFormat::Mp3 => job.compression.clone(),
         ExportFormat::Tiff => job.compression.clone().filter(|c| c == "lzw"),
         ExportFormat::Targa => job.compression.clone().filter(|c| c == "rle"),
         ExportFormat::Jpeg => jpeg_quality(job.compression.as_deref())
@@ -1899,6 +1987,10 @@ fn export_settings(
         settings.start_number = job.start_number;
     }
     settings.color_space.clone_from(&job.color_space);
+    settings.preserve_rgb = job.preserve_rgb;
+    settings.embed_profile = job.embed_profile;
+    settings.output_profile.clone_from(&job.output_profile);
+    settings.linear_light = job.linear_light;
     let g = &job.geometry;
     if g.resize
         && let Some(size) = g.size
@@ -2085,12 +2177,25 @@ pub(crate) fn render_job(
     let total = times.len();
     // A `#` run in the name numbers the frames, one frame too (#207);
     // export_frames decides, like `bae render`.
+    let [x, y] = job
+        .resolution
+        .steps(crate::viewer::comp_steps(stage, &job.comp));
+    // Match the viewer: composite at the finer step, then integrate rectangular
+    // cells in working space before applying any output module settings.
+    let grid = (x != y).then(|| {
+        bae_render::DisplayGrid::new(
+            bae_render::IRect::from_size(info.width, info.height),
+            [x, y],
+        )
+    });
     let request = RenderRequest {
-        resolution: job
-            .resolution
-            .resolve(crate::viewer::comp_resolution(stage, &job.comp)),
+        resolution: bae_render::Resolution::Custom(x.min(y)),
+        roi: grid.map(|g| g.rect()),
         purpose: RenderPurpose::Final,
-        depth: crate::project::render_depth(stage),
+        depth: job
+            .depth
+            .map(bae_render::BitDepth::of_bits)
+            .unwrap_or_else(|| crate::project::render_depth(stage)),
         ..RenderRequest::default()
     };
     let destinations = job
@@ -2100,6 +2205,7 @@ pub(crate) fn render_job(
             let path = output_path(Path::new(&o.output), o.format, &info.name)?;
             let mut settings =
                 export_settings(o, path.clone(), job.render_threads, job.audio_block);
+            settings.grid = grid;
             settings.hardware_prores = job.hardware_prores;
             settings.segment_bytes = job.movie_segment_bytes;
             settings.validate(frames.rate, &request)?;
@@ -2735,6 +2841,25 @@ pub fn start(
     {
         let mut queue = queue.lock();
         queue.follow(stage);
+        // Check the whole batch before the first item can replace a file.
+        for item in queue
+            .items
+            .iter()
+            .filter(|i| i.status == ItemStatus::Queued && i.render)
+        {
+            for module in &item.outputs {
+                if module.format == ExportFormat::Wav {
+                    continue;
+                }
+                let settings = export_settings(module, PathBuf::new(), None, None);
+                if let Err(name) = settings.validate_output_target(stage) {
+                    return Err(tr(
+                        "Output color space “{name}” is unavailable. Choose another space.",
+                    )
+                    .replace("{name}", name));
+                }
+            }
+        }
         if !queue.begin() {
             return Ok(());
         }
@@ -2828,6 +2953,7 @@ pub(crate) fn run_worker(
         }
     };
     let _awake = bae_platform::KeepAwake::new("BAE renders the render queue");
+    let _queue = bae_aex::effect::rendering_queue();
     let mut last_percent = 0;
     let mut completed = 0usize;
     let mut succeeded = true;
@@ -3781,7 +3907,7 @@ fn item_ui(
                     10.0,
                     bae_ui::theme::label_color(item.label),
                 );
-                egui::Popup::menu(&resp).show(|ui| {
+                bae_ui::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
                     for i in 0..bae_ui::theme::LABELS.len() {
                         if ui
                             .selectable_value(&mut item.label, i, bae_ui::theme::label_name(i))
@@ -4243,6 +4369,13 @@ pub(crate) fn format_label(format: ExportFormat) -> &'static str {
         ExportFormat::Tiff => "TIFF Sequence",
         ExportFormat::Jpeg => "JPEG Sequence",
         ExportFormat::Targa => "Targa Sequence",
+        ExportFormat::Dpx => "DPX/Cineon Sequence",
+        ExportFormat::Cineon => "Cineon Sequence",
+        ExportFormat::Psd => "Photoshop Sequence",
+        ExportFormat::Avi => "AVI",
+        ExportFormat::Aiff => "AIFF",
+        ExportFormat::Mp3 => "MP3",
+        ExportFormat::M4a => "AAC (M4A)",
         ExportFormat::Wav => "Waveform Audio (WAV)",
         ExportFormat::Exr => "OpenEXR Sequence",
         ExportFormat::H264 => "H.264",
@@ -4302,6 +4435,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "Output modules must use different files.",
         "每个输出模块需要使用不同的文件。",
+    ),
+    (
+        "Output color space “{name}” is unavailable. Choose another space.",
+        "输出色彩空间“{name}”不可用，请重新选择。",
     ),
     ("Video Codec", "视频编解码器"),
     ("Save Frame As File", "帧另存为文件"),
@@ -4687,6 +4824,122 @@ mod tests {
         assert_eq!(item.outputs[0].output, first);
     }
 
+    #[test]
+    fn output_preserve_rgb_is_per_module_and_old_templates_keep_their_pixels() {
+        let new = || QueueOutput::new(ExportFormat::Tiff, "image.tif".into(), Default::default());
+        let mut module = new();
+        let mut saved = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        let old: templates::Output = serde_json::from_value(saved.clone()).unwrap();
+        assert!(saved.get("preserve_rgb").is_none());
+        saved["preserve_rgb"] = serde_json::json!(true);
+        let imported: templates::Output = serde_json::from_value(saved).unwrap();
+        imported.apply(&mut module);
+        assert!(!module.plain());
+        assert!(!old.matches(&module));
+        assert_eq!(
+            serde_json::to_value(templates::Output::capture(&module)).unwrap()["preserve_rgb"],
+            true
+        );
+        let legacy = export_settings(&new(), "image.tif".into(), None, None);
+        let selected = export_settings(&module, "image.tif".into(), None, None);
+        assert_ne!(selected, legacy);
+        old.apply(&mut module);
+        assert_eq!(
+            export_settings(&module, "image.tif".into(), None, None),
+            legacy
+        );
+    }
+
+    #[test]
+    fn output_linear_light_template_is_optional_and_resets_to_float_only() {
+        let mut module =
+            QueueOutput::new(ExportFormat::Png, "image.png".into(), Default::default());
+        let baseline = export_settings(&module, "image.png".into(), None, None);
+        let mut old = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        assert!(old.get("linear_light").is_none());
+        let legacy: templates::Output = serde_json::from_value(old.clone()).unwrap();
+        for linear in [true, false] {
+            old["linear_light"] = serde_json::json!(linear);
+            let custom: templates::Output = serde_json::from_value(old.clone()).unwrap();
+            custom.apply(&mut module);
+            assert!(!legacy.matches(&module));
+            assert_eq!(
+                serde_json::to_value(templates::Output::capture(&module)).unwrap()["linear_light"],
+                linear
+            );
+            assert_ne!(
+                export_settings(&module, "image.png".into(), None, None),
+                baseline
+            );
+        }
+        legacy.apply(&mut module);
+        assert!(module.plain());
+        assert_eq!(
+            export_settings(&module, "image.png".into(), None, None),
+            baseline
+        );
+    }
+
+    #[test]
+    fn output_profile_does_not_replace_the_ocio_target_or_legacy_pixels() {
+        let mut module =
+            QueueOutput::new(ExportFormat::Png, "image.png".into(), Default::default());
+        module.color_space = "ACES/Rec.709".into();
+        let original = export_settings(&module, "image.png".into(), None, None);
+        let mut old = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        assert!(old.get("output_profile").is_none());
+        let legacy: templates::Output = serde_json::from_value(old.clone()).unwrap();
+        old["output_profile"] = serde_json::json!("image P3");
+        let custom: templates::Output = serde_json::from_value(old).unwrap();
+        custom.apply(&mut module);
+        assert!(!legacy.matches(&module));
+        assert_eq!(module.color_space, "ACES/Rec.709");
+        assert_ne!(
+            export_settings(&module, "image.png".into(), None, None),
+            original
+        );
+        legacy.apply(&mut module);
+        assert_eq!(
+            export_settings(&module, "image.png".into(), None, None),
+            original
+        );
+    }
+
+    #[test]
+    fn output_embedding_is_opt_in_and_old_templates_restore_identical_settings() {
+        let mut module =
+            QueueOutput::new(ExportFormat::Png, "image.png".into(), Default::default());
+        let settings =
+            |module: &QueueOutput| export_settings(module, "image.png".into(), None, None);
+        let original = settings(&module);
+        let mut old = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        assert!(old.get("embed_profile").is_none());
+        let legacy: templates::Output = serde_json::from_value(old.clone()).unwrap();
+        old["embed_profile"] = serde_json::json!(true);
+        let custom: templates::Output = serde_json::from_value(old).unwrap();
+        custom.apply(&mut module);
+        assert!(!legacy.matches(&module));
+        assert!(custom.matches(&module));
+        assert_ne!(settings(&module), original);
+        legacy.apply(&mut module);
+        assert!(module.plain());
+        assert_eq!(settings(&module), original);
+    }
+
+    #[test]
+    fn old_movie_templates_keep_the_encoder_defaults() {
+        let mut module =
+            QueueOutput::new(ExportFormat::ProRes, "file.mov".into(), Default::default());
+        let mut saved = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        saved.as_object_mut().unwrap().remove("embed_profile");
+        module.embed_profile = true;
+        let old: templates::Output = serde_json::from_value(saved).unwrap();
+        old.apply(&mut module);
+        let output = export_settings(&module, "file.mov".into(), None, None);
+        assert!(!output.embed_profile);
+        assert!(output.output_profile.is_empty() && output.linear_light.is_none());
+    }
+
     /// Templates saved by the previous version are kept, not reset.
     #[test]
     fn version_1_templates_load() {
@@ -4772,6 +5025,50 @@ mod tests {
         assert!(old.matches(&module(false)) && !old.matches(&module(true)));
         old.apply(&mut applied);
         assert!(!applied.constant_bit_rate);
+    }
+
+    #[test]
+    fn rectangular_templates_keep_the_legacy_library_readable() {
+        #[derive(serde::Deserialize)]
+        enum LegacyResolution {
+            Full,
+            Third,
+        }
+        #[derive(serde::Deserialize)]
+        struct LegacyRender {
+            resolution: LegacyResolution,
+        }
+        #[derive(serde::Deserialize)]
+        struct LegacyLibrary {
+            render: std::collections::BTreeMap<String, LegacyRender>,
+        }
+
+        let comp = comp_info("/comps/a", "A");
+        let mut queue = RenderQueue::default();
+        let id = queue.add(&comp, Path::new("output"));
+        let item = queue.item_mut(id).unwrap();
+        let mut library = Library::default();
+        item.resolution = QueueResolution::Third;
+        library
+            .render
+            .insert("old".into(), templates::Render::capture(item));
+        item.resolution = QueueResolution::Custom([2, 3]);
+        item.depth = Some(32);
+        library
+            .render
+            .insert("new".into(), templates::Render::capture(item));
+        let data = serde_json::to_string(&library).unwrap();
+        let legacy: LegacyLibrary = serde_json::from_str(&data).unwrap();
+        assert!(matches!(
+            legacy.render["old"].resolution,
+            LegacyResolution::Third
+        ));
+        assert!(matches!(
+            legacy.render["new"].resolution,
+            LegacyResolution::Full
+        ));
+        let restored: Library = serde_json::from_str(&data).unwrap();
+        assert_eq!(library.render, restored.render);
     }
 
     #[test]
@@ -5830,6 +6127,10 @@ mod tests {
     #[test]
     fn movie_formats_channels_and_names() {
         for &f in FORMATS {
+            if matches!(f, ExportFormat::M4a | ExportFormat::Mp3) {
+                assert_eq!(format_available(f), ui_format_available(f));
+                continue;
+            }
             #[cfg(windows)]
             if let Some(codec) = mf_codec(f) {
                 assert_eq!(
@@ -5841,8 +6142,9 @@ mod tests {
             }
             assert_eq!(
                 format_available(f),
-                f == ExportFormat::Wav
+                f.is_audio()
                     || f == ExportFormat::Gif
+                    || f == ExportFormat::Avi
                     || f == ExportFormat::QuickTimeAnimation
                     || f.is_prores()
                     || f.is_image()
@@ -6498,6 +6800,11 @@ mod tests {
                 ..resize(true)
             },
         );
+        add("grid.png", OutputGeometry::default());
+        let last = q.items.last_mut().unwrap();
+        last.resolution = QueueResolution::Custom([3, 2]);
+        last.depth = Some(32);
+        assert_eq!(last.resolution.size([1, 1], &info), [14, 12]);
         assert!(q.begin());
         let mut renderer = Renderer::new(gpu);
         let mut evaluator = AnimEvaluator::new(None);
@@ -6551,6 +6858,10 @@ mod tests {
         let f = decode("both.png");
         assert_eq!((f.width, f.height), (10, 12));
         near(f.pixel_f32(3, 6), BLUE, "resized, then cropped");
+        let f = decode("grid.png");
+        assert_eq!((f.width, f.height), (14, 12));
+        near(f.pixel_f32(1, 4), RED, "rectangular cells");
+        near(f.pixel_f32(10, 4), BLUE, "rectangular cells");
         let f = decode("off.png");
         assert_eq!((f.width, f.height), (40, 24));
     }

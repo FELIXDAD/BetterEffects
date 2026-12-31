@@ -99,6 +99,10 @@ AE 的模态对话框（合成设置、纯色设置、预合成、首选项…�
 - **可搜索的下拉菜单**用 `dialog::searchable_dropdown`。过滤后仍按原列表中非分隔项的顺序计数。`Choice::Unavailable(名称, 原因)` 保留灰项，鼠标悬停显示原因。输出模块的格式和 QuickTime 编码器列表共用这套控件。
 - **表单式面板**（跟踪器、平滑器等）用 `bae_ui::form`：标签右对齐成一列，控件从同一条线开始，并排的按钮等宽，灰掉的颜色和 AE 一致。各面板不要自己写一套列宽和间距。
 
+### 照片导入失败
+
+`MediaError::Photo` 提供系统无法解码照片时的说明。导入对话框翻译后按文件显示，Windows 分别指明 HEIF 配套的 HEVC 或 AV1 扩展。用户不必为 HEIC 安装视频解码组件。
+
 ## 无障碍（accesskit）
 
 自绘控件（`ui.interact` / `allocate_exact_size` 做的按钮、开关、标签页、拆分条、热文本）都要用 `bae_ui::Accessible`（`labeled` / `labeled_toggle` / `labeled_value`）给出标签，固定文字走 `tr`、中英文都要有；egui 自带控件自己带标签。读屏（VoiceOver、讲述人）和 Windows 上的 UI 自动化都靠这些标签找控件，验收测试 `startup::controls_have_accessibility_labels` 要求没有标签的控件不超过 10%。工具栏工具和工作区栏条目用单选按钮角色（同时只有一个处于选中状态）。

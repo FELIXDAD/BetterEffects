@@ -169,6 +169,17 @@ pub fn preset_folders(added: &[PathBuf]) -> Vec<(Whose, PresetFolder)> {
     ae.map(|f| (Whose::AfterEffects, f)).chain(added).collect()
 }
 
+/// Register a reader, without scanning installations during startup.
+pub fn register_camera_luts() {
+    bae_effects::LumetriLut::register_camera_luts(|name| {
+        let file = format!("{name}.cube");
+        bae_aex_host::scan::camera_lut_folders(added_folders()).find_map(|dir| {
+            let path = dir.join(&file);
+            bae_color::lutfile::embed(&path).ok()
+        })
+    });
+}
+
 /// How many plug-ins are in the folders of the After Effects on this computer.
 pub fn ae_plugin_count() -> usize {
     let folders = bae_aex_host::scan::ae_folders();
