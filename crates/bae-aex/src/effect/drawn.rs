@@ -93,8 +93,8 @@ pub fn new_answer(effect: &PrimPath, param: u32, panel: u64, seen: &mut u64) -> 
 static REFRESHED: AtomicU64 = AtomicU64::new(0);
 
 /// A plug-in wants what is drawn in the panels drawn again.
-pub fn refresh() {
-    REFRESHED.fetch_add(1, Ordering::Relaxed);
+pub fn refresh() -> u64 {
+    REFRESHED.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }
 
 /// Changes with each [`refresh`].

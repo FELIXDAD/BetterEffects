@@ -110,7 +110,7 @@ event	PF_Event_KEYDOWN	part	点过插件自己画的控件或手柄以后，按�
 event	PF_Event_IDLE	part	一秒 20 次，连着 8 次没反应改成两次，再 6 次没反应就停，动一下它又开始；AE 一直一秒 30 次
 event out_flags	PF_EO_ALWAYS_UPDATE	nothing	拖的时候 BAE 每次都重画
 event out_flags	PF_EO_HANDLED_EVENT	part	按键看；点画面里的手柄不看（离手柄近的都算插件的）
-out_flags	PF_OutFlag_REFRESH_UI	part	点控件、改参数、弹窗口时看；画帧时不看
+out_flags	PF_OutFlag_REFRESH_UI	part	点控件、按键、空闲、改参数和弹窗可请求重画。事件里已重画的控件直接用本次结果，其他控件仍刷新。画帧时不看
 out_flags	PF_OutFlag_AUDIO_FLOAT_ONLY	nothing	一律给 32 位浮点立体声，AE 也这样
 out_flags	PF_OutFlag_AUDIO_IIR	nothing	和别的声音效果一样给，AE 也这样
 AEGP Camera Suite	AEGP_SetCameraFilmSize	part	插件自己记得住，BAE 的摄像机没有这一项（日志说一次）

@@ -167,6 +167,9 @@ pub struct Modifiers {
 /// What a plug-in made of a [`UiEvent`], besides the parameters it changed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UiAnswer {
+    /// Host-side generation of the refresh requested with this drawing.
+    #[serde(skip)]
+    pub refreshed: Option<u64>,
     /// The control as it looks now.
     pub drawing: Vec<DrawCmd>,
     /// It looks as before: there is no `drawing`.

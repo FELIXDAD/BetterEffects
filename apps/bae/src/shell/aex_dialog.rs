@@ -252,7 +252,10 @@ impl Shell {
             Ok(mut changes) => {
                 control = changes.take_ui();
                 if changes.refreshes() {
-                    drawn::refresh();
+                    let serial = drawn::refresh();
+                    if let Some((.., answer)) = &mut control {
+                        answer.refreshed = Some(serial);
+                    }
                 }
                 if let Some(effect) = changes.asks_dialog() {
                     self.aex_added.waiting.push_back((effect.clone(), step));
