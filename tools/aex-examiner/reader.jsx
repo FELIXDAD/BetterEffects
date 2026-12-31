@@ -6,6 +6,8 @@
     if (app.project && (app.project.file || app.project.numItems)) throw Error("Need an empty project");
     if (!app.project) app.newProject();
     var p = app.project;
+    var saved = new File(dir + "reader-roundtrip.aep");
+    if (saved.exists) throw Error("Need a fresh project path");
     for (var i = 0; i < order.length; ++i) {
         if (new File(dir + order[i] + ".png").exists) throw Error("Need a fresh kit");
     }
@@ -28,5 +30,16 @@
         if (!out.exists) throw Error("Missing frame " + index);
         say("frame " + index + " saved");
     }
-    p.close(CloseOptions.DO_NOT_SAVE_CHANGES);
+    p.save(saved);
+    say("project saved");
+    if (!p.close(CloseOptions.DO_NOT_SAVE_CHANGES)) throw Error("Could not close the probe project");
+    var reopened = app.open(saved);
+    if (!reopened) throw Error("Could not reopen the probe project");
+    for (i = 1; i <= reopened.numItems; ++i) {
+        var source = reopened.item(i);
+        if (source instanceof FootageItem) {
+            say(["reopened", source.width, source.height, source.duration, source.frameRate, source.footageMissing].join("\t"));
+        }
+    }
+    reopened.close(CloseOptions.DO_NOT_SAVE_CHANGES);
 })();
