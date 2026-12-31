@@ -1,0 +1,53 @@
+name: CEP dialog desktop
+on:
+  push:
+    branches: [tmp/feedback-b-cep-check1]
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        system: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Windows'
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - shell: bash
+        run: |
+          set -eo pipefail
+          mkdir results
+          url=https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.14
+          if [[ $RUNNER_OS == Windows ]]; then
+            python -m pip install -q pillow comtypes
+            curl -fsSL "$url/BAE-0.2.14-x86_64-windows.zip" -o bae.zip
+            echo "0b80e81208970202f1cd7aa45c59801cb8a70368d430f01f0000a903d257f385  bae.zip" | sha256sum -c -
+            unzip -q bae.zip -d dist
+            exe=$(find dist -iname bae.exe | head -1)
+          else
+            python3 -m venv "$RUNNER_TEMP/testenv"
+            source "$RUNNER_TEMP/testenv/bin/activate"
+            pip install -q pillow
+            curl -fsSL "$url/BAE-0.2.14-aarch64-macos.dmg" -o bae.dmg
+            echo "a22954d0f892adfcdf6d86b908e1af202a49d5778fb93c2ba7e310a58b6a5fd0  bae.dmg" | shasum -a 256 -c -
+            hdiutil attach bae.dmg -readonly -nobrowse -mountpoint "$RUNNER_TEMP/volume"
+            ditto "$(find "$RUNNER_TEMP/volume" -name '*.app' -maxdepth 1 | head -1)" "$RUNNER_TEMP/BAE.app"
+            exe=$(find "$RUNNER_TEMP/BAE.app/Contents/MacOS" -type f -iname bae |head -1)
+          fi
+          test -f "$exe"
+          python -u tools/windows/cep_probe.py "$exe" results 2>&1 |tee results/trace.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ runner.os }}
+          path: |
+            results/trace.txt
+            results/*/*.txt
+            results/*/*.png
+          retention-days: 2
