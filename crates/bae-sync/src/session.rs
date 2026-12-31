@@ -771,6 +771,11 @@ impl SyncSession {
         self.snapshot_requests.len()
     }
 
+    /// A deferred snapshot receives its own wake when the worker finishes.
+    pub(crate) fn snapshot_needs_pump(&self) -> bool {
+        !self.snapshot_requests.is_empty() && self.exporter.key().is_none()
+    }
+
     /// Whether some of what was received is not imported yet
     /// ([`SessionConfig::import_budget`]): then pump again soon.
     pub fn is_importing(&self) -> bool {
@@ -1017,7 +1022,9 @@ impl SyncSession {
             true => self.config.max_snapshots_per_pump.max(1),
             false => 0,
         };
-        for _ in 0..answers {
+        // A request waiting for an export is requeued. Only consider
+        // requests present at the start of this pass, each at most once.
+        for _ in 0..answers.min(self.snapshot_requests.len()) {
             let Some(doc) = self.snapshot_requests.pop_front() else {
                 break;
             };
@@ -1291,8 +1298,9 @@ impl SyncSession {
             let sent = if known.includes_vv(&version) || self.may_not_fit(&doc, &version, known) {
                 None
             } else {
-                let budget = (flow && self.exporter.enabled())
-                    .then_some(self.config.max_backlog.unwrap_or(usize::MAX));
+                // As before, snapshot answers bypass the backlog limit.
+                // Keep the request queued while a large update encodes.
+                let budget = (flow && self.exporter.enabled()).then_some(usize::MAX);
                 self.send_updates(docs, transport, &doc, (known, &version), budget, out)
             };
             let deferred = flow

@@ -172,6 +172,38 @@ fn background_export_discards_a_frame_after_reset_and_sends_a_small_edit_inline(
 }
 
 #[test]
+fn background_export_sends_a_single_large_edit_before_the_requested_snapshot() {
+    let source = LoroDoc::new();
+    source
+        .get_map("m")
+        .insert("large", "a".repeat(4 << 20))
+        .unwrap();
+    let mut data = docs(&source);
+    let mut sender = SyncSession::new(SessionConfig::new(client("sender")));
+    let (wake, ready) = std::sync::mpsc::channel();
+    sender.export_in_background(std::sync::Arc::new(move || {
+        let _ = wake.send(());
+    }));
+    let (mut a, mut b) = MemoryTransport::pair();
+    b.send(Message::hello(client("folder"), vec![])).unwrap();
+    b.send(Message::SnapshotRequest { doc: key() }).unwrap();
+    sender.pump(&mut data, &mut a).unwrap();
+    assert_eq!(sender.pending_snapshot_requests(), 1);
+    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    sender.pump(&mut data, &mut a).unwrap();
+    assert_eq!(sender.pending_snapshot_requests(), 0);
+    let mut order = vec![];
+    while let Some(msg) = b.recv().unwrap() {
+        match msg {
+            Message::Updates { .. } => order.push("update"),
+            Message::Snapshot { .. } => order.push("snapshot"),
+            _ => {}
+        }
+    }
+    assert_eq!(order, ["update", "snapshot"]);
+}
+
+#[test]
 fn each_wire_update_is_a_causal_prefix_even_on_a_slow_link() {
     let original = edits();
     let mut data = docs(&original);

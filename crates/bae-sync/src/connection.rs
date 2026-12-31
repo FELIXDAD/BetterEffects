@@ -1219,7 +1219,7 @@ impl Connection {
                         *since = Some(now);
                     }
                     if o.received >= self.session.config().max_messages_per_pump
-                        || self.session.pending_snapshot_requests() > 0
+                        || self.session.snapshot_needs_pump()
                         || self.session.is_importing()
                     {
                         // More may be waiting (messages, or snapshot requests
