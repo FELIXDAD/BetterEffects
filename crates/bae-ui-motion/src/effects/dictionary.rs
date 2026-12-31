@@ -75,6 +75,8 @@ pub fn configure(store: &bae_prefs::PrefsStore) {
     store.subscribe(apply);
 }
 
+const OTHER: &str = "other-plugins";
+
 /// Keep families distinct even if a publisher ships several suites. For an
 /// unrecognized plug-in the category comes from its own registration.
 fn family(def: &EffectDef) -> &str {
@@ -94,8 +96,8 @@ fn family(def: &EffectDef) -> &str {
         "RE:Vision Effects"
     } else if name == "Optical Flares" {
         "Video Copilot"
-    } else if def.category.is_empty() || super::standard_category(&def.category) {
-        &def.name
+    } else if super::standard_category(super::listed_category(&def.category)) {
+        OTHER
     } else {
         &def.category
     }
@@ -106,6 +108,7 @@ pub fn installed() -> Vec<(String, String)> {
         return vec![];
     };
     let mut families = std::collections::BTreeMap::new();
+    let mut other = None;
     for entry in registries.defs.snapshot().iter() {
         let def = entry.item();
         if def
@@ -117,6 +120,10 @@ pub fn installed() -> Vec<(String, String)> {
             continue;
         }
         if let Some(id) = personal::vendor(def) {
+            if id == OTHER {
+                other = Some((id.to_owned(), bae_ui::tr("Other Plug-ins").to_owned()));
+                continue;
+            }
             let label = if id == "boris-fx" {
                 "Boris FX · Sapphire"
             } else {
@@ -125,7 +132,11 @@ pub fn installed() -> Vec<(String, String)> {
             families.insert(label.to_owned(), id.to_owned());
         }
     }
-    families.into_iter().map(|(name, id)| (id, name)).collect()
+    families
+        .into_iter()
+        .map(|(name, id)| (id, name))
+        .chain(other)
+        .collect()
 }
 
 pub(super) fn menu_title(spec: bae_ui::MenuItemSpec, match_name: &str) -> bae_ui::MenuItemSpec {

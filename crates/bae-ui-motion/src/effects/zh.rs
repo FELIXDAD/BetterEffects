@@ -2,6 +2,7 @@
 //! see `bae_ui::i18n`; AE's Simplified Chinese UI terms).
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Other Plug-ins", "其他插件"),
     ("Edit Parameter Translation...", "编辑参数翻译…"),
     ("Edit Parameter Translation", "编辑参数翻译"),
     ("Import Personal Dictionary...", "导入个人词典…"),
