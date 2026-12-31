@@ -1,0 +1,24 @@
+# limit 2400
+l | -p bae-model
+l | -p bae-anim
+l | -p bae-motion
+l | -p bae-script
+l | -p bae-extendscript
+l | -p bae-interop-ae
+l | -p bae-cep
+l | -p bae-catalog
+l | -p bae-update -p bae-delta
+l | -p bae-host
+l | -p bae-agent
+l | -p bae-package
+l | -p bae-prefs -p bae-i18n -p bae-actions -p bae-app
+l | -p bae-plugin
+b | -p bae-shell --lib -- button_position_only_belongs_to_one_event_in_one_window
+l b | -p bae-ui-motion --lib -- log_snapshot_includes_the_failure_and_both_logs_without_editing_either review_and_save_use_the_same_redacted_bytes without_file_logging_the_error_is_still_exportable canceling_export_keeps_the_alert_and_the_folder_button_available retains_non_paths_and_hides_accounts_in_file_uris paths_with_spaces_and_escaped_separators punctuation_in_quoted_names_and_adjacent_drives failed_script_export_offers_diagnostics
+b | -p bae-script --lib -- scriptui_images_decode_uri_paths_and_capture_temp_files statements_keep_execution_order_when_lines_reset
+b | build -p bae-aex-runner --example asks_for_more
+b | -p bae-aex-runner --lib -- all_host_tables_have_extension_slots
+b | -p bae-aex-runner --test extension_slots -- an_unknown_slot_does_not_end_parameter_setup
+l b | -p bae-media --lib -- embedded_manifest_preserves_object_names_and_ids non_utf8_manifest_keeps_the_previous_byte_mapping
+l b | -p bae-ui --lib -- small_dialog_titles_keep_latin_weight_and_follow_display_scale keys_choose_like_ae button_order_follows_the_platform
+l b | -p bae-ui-motion --lib -- alerts_wait_for_the_open_dialog importing_a_project_defers_the_file_read_and_the_command --test-threads=1

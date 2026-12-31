@@ -1,0 +1,1 @@
+-p bae-shell -p bae-ui -p bae-ui-motion -p bae-media -p bae-script -p bae-extendscript -p bae-aex-runner
