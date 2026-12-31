@@ -21,6 +21,37 @@ pub struct HistoryRewrite {
     id: String,
 }
 
+// A completed cleanup changes the physical package, never its logical head.
+// Only bridge the exact input and output generations of a verified rewrite.
+// Other processes, evicted entries and incomplete timestamps take the normal
+// disk-merge path. No project-provided metadata can create such a receipt.
+struct Replacement {
+    path: PathBuf,
+    id: String,
+    before: Stamp,
+    after: Stamp,
+    inode: Option<super::Inode>,
+}
+static REPLACED: std::sync::Mutex<Vec<Replacement>> = std::sync::Mutex::new(Vec::new());
+
+pub(super) fn same_save(path: &Path, own: &super::contents::Origin, seen: Stamp) -> bool {
+    if !matches!((own.stamp, seen), (Some((_, Some(_))), Some((_, Some(_))))) {
+        return false;
+    }
+    let file = REPLACED
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|r| {
+            r.path == path
+                && Some(&r.id) == own.id.as_ref()
+                && r.before == own.stamp
+                && r.after == seen
+        })
+        .map(|r| r.inode);
+    file.is_some_and(|inode| inode == super::inode_of(path) && container::file_id(path) == own.id)
+}
+
 impl HistoryRewrite {
     /// Capture the source before planning the cut. In particular a save that
     /// occurs while encoding checkpoints invalidates the plan.
@@ -220,7 +251,27 @@ impl HistoryRewrite {
             }
             super::sync_parent(path);
             super::fault_point()?;
-            container::put_in_place_while(&tmp, path, &still).map_err(io_err(path))
+            // Capture the temporary file, not the destination: a different
+            // writer may replace the latter immediately after our rename.
+            let after = container::stamp(&tmp);
+            let inode = super::inode_of(&tmp);
+            let installed =
+                container::put_in_place_while(&tmp, path, &still).map_err(io_err(path))?;
+            if installed {
+                let mut recent = REPLACED.lock().unwrap();
+                recent.retain(|r| r.path != *path);
+                if recent.len() >= 32 {
+                    recent.swap_remove(0);
+                }
+                recent.push(Replacement {
+                    path: path.clone(),
+                    id: self.id.clone(),
+                    before: self.seen,
+                    after,
+                    inode,
+                });
+            }
+            Ok(installed)
         })();
         if let Some(copy) = original {
             let _ = fs::remove_file(copy);

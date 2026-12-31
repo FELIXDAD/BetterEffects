@@ -310,7 +310,11 @@ impl ProjectContents {
             }
             let seen = container::stamp(path);
             let theirs = match own {
-                Some(o) if seen.is_some() && seen != o.stamp => {
+                Some(o)
+                    if seen.is_some()
+                        && seen != o.stamp
+                        && !super::compact::same_save(path, o, seen) =>
+                {
                     crate::durable::read_again(|| Theirs::read(path, o, self), ProjectError::io)?
                 }
                 _ => Theirs::default(),
