@@ -134,14 +134,24 @@ unsafe extern "C" fn import(
             .AEGP_FileSequenceImportOptionsFromFIMImportOptions
             .unwrap();
         let select = s.table.AEGP_SetImportedItem.unwrap();
+        let any = ae::AEGP_ANY_FRAME;
+        let expected = match read(path).map(|b| b[4]) {
+            Some(b'w') => (1, 0, any, any),
+            Some(b'a') => (1, 1, any, any),
+            Some(b's') => (0, 0, any, any),
+            Some(b'e') => (1, 0, i32::MAX, any),
+            _ => (1, 0, 2, 3),
+        };
         if action != -1
             || !item.is_null()
             || get(null_mut(), &mut seq) == 0
             || get(options, &mut seq) != 0
-            || seq.all_in_folderB != 1
-            || seq.force_alphabeticalB != 0
-            || seq.start_frameL != 2
-            || seq.end_frameL != 3
+            || (
+                seq.all_in_folderB,
+                seq.force_alphabeticalB,
+                seq.start_frameL,
+                seq.end_frameL,
+            ) != expected
             || select(options, null_mut()) == 0
         {
             return BAD;
