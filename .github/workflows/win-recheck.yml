@@ -1,0 +1,88 @@
+---
+name: Windows panel and system dialog checks, candidate 1
+'on':
+  push:
+    branches:
+    - tmp/train-391-wintests
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+env:
+  BAE_BUILD_SHA: 476c34c25f81a618b5366fd034d227c3fc5a1646
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+jobs:
+  walk:
+    name: window / ${{ matrix.test }}
+    runs-on: windows-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+        - system_windows
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 2de7ed633acdcafb15422634a580a88b645688bc
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: package
+        run-id: 52930631957
+        github-token: "${{ github.token }}"
+    - uses: actions/download-artifact@v4
+      with:
+        name: examples
+        path: examples
+        run-id: 52930631957
+        github-token: "${{ github.token }}"
+    - run: |-
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA" && (cd package && head -1 candidate.sha256 | sha256sum --check -)
+    - shell: pwsh
+      run: |
+        $zip = (Get-ChildItem package -Recurse -Filter 'BAE-*-x86_64-windows.zip')[0].FullName
+        Expand-Archive -LiteralPath $zip -DestinationPath program
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        pip install pillow comtypes --quiet
+        $env:BAE_PACKAGE = $zip
+        $exe = (Get-ChildItem program -Recurse -Filter bae.exe -File)[0].FullName
+        if (!$exe) { throw "No packaged executable" }
+        $test = "${{ matrix.test }}"
+        python tools/windows/run_all.py "$exe" out system_windows
+        exit $LASTEXITCODE
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: window-tests-${{ matrix.test }}
+        path: |-
+          out/**/*.png
+          out/**/*.txt
+        if-no-files-found: error
+        retention-days: 1
+
+  menus:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 2de7ed633acdcafb15422634a580a88b645688bc
+        persist-credentials: false
+    - run: |
+        set -eo pipefail
+        test "$(git rev-parse HEAD)" = 2de7ed633acdcafb15422634a580a88b645688bc
+        cargo test --locked -p bae-ui-motion --lib -- tests::every_english_ui_string_has_chinese effects::tests::panel_menus_match_chinese_and_selection --exact --test-threads=1 2>&1 | tee menus.log
+        grep -F '2 passed; 0 failed; 0 ignored' menus.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with: {name: result-menus, path: menus.log, retention-days: 2}
