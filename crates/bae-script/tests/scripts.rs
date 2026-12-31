@@ -1074,7 +1074,6 @@ fn shape_contents_text_animators_and_object_identity() {
     );
 }
 
-/// CompItem.duplicate, moving items with `parentFolder`, `layer.stretch`,
 /// Script API in AE 26.2.1, distinct from the expression coordinate transforms.
 #[test]
 fn layer_points_require_two_coordinates_even_on_a_3d_layer() {
@@ -1205,6 +1204,7 @@ fn property_type_is_read_only_on_host_properties_and_groups_only() {
     assert_eq!(report, norm(json!([1234, 6212, 6213])));
 }
 
+/// CompItem.duplicate, moving items with `parentFolder`, `layer.stretch`,
 /// sourcePointToComp / compPointToSource, `app.effects` and AE's text enums.
 #[test]
 fn duplicate_move_stretch_points_and_effects() {
