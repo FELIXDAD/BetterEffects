@@ -151,6 +151,42 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
 }
 
 #[test]
+fn a_registered_point_tracker_does_not_need_an_idle_loop() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "tracker_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let stays = runner.stay(&plugin, 0).unwrap();
+    assert!(!stays.resident());
+    assert_eq!(stays.trackers.len(), 1);
+    let tracker = &stays.trackers[0];
+    assert_eq!(tracker.name, "BAE Test Tracker");
+    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    assert!(text.contains("AEGP_RegisterTracker\tv1\tstart\t0"));
+    assert!(!text.contains("setup\tallocate"));
+    let mut analysis = Runner::start(Path::new(RUNNER)).unwrap();
+    analysis
+        .open_tracker(&plugin, tracker.match_name.clone())
+        .unwrap();
+    analysis.close_tracker().unwrap();
+    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    assert!(
+        text.contains("AEGP_GetInstanceData\tread\ttracker\t0\ttrue"),
+        "{text}"
+    );
+    assert!(
+        text.contains("AEGP_GetGlobalData\tread\ttracker\t0\ttrue"),
+        "{text}"
+    );
+    assert!(!text.contains("prepare\tallocate"));
+}
+
+#[test]
 fn a_queue_listener_stays_without_an_idle_hook() {
     let _one = alone();
     let folder = tempfile::tempdir().unwrap();
@@ -643,30 +679,4 @@ fn its_window_gets_the_keys() {
         front() as usize == main
     });
     check_hidden();
-}
-
-/// With the same v1 callbacks AE 26.2.1 accepted the registration, called
-/// setup and tracked a point from (32, 32) to (33, 32). Until this host can
-/// dispatch a track, the plug-in must be able to detect missing support.
-#[test]
-fn a_tracker_cannot_register_without_a_host_to_run_it() {
-    let _one = alone();
-    let folder = tempfile::tempdir().unwrap();
-    let plugin = install(folder.path(), "tracker_answers", true);
-    std::fs::write(
-        folder.path().join("examiner-folder.txt"),
-        folder.path().to_str().unwrap(),
-    )
-    .unwrap();
-    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
-    let result = runner.stay(&plugin, 0);
-    let answers = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
-    assert!(
-        answers
-            .lines()
-            .any(|row| row.starts_with("AEGP_RegisterTracker\tv1\tstart\t515\t")),
-        "{answers}"
-    );
-    assert!(!answers.contains("setup\tallocate"));
-    assert!(matches!(result, Err(RunnerError::Failed(_))), "{result:?}");
 }

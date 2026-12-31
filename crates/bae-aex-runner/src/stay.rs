@@ -245,6 +245,7 @@ pub fn stay(
     let reply = match started {
         Ok(()) => Reply::Stays(Stays {
             monitors: Some(aegp::monitor::listening()),
+            trackers: aegp::tracker::registered(),
             idle: effect.is_none() && aegp::has_idle_hooks(),
             commands: aegp::commands(),
             formats: Some(crate::aeio::registered().descriptions()),
