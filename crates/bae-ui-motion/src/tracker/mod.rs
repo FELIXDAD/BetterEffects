@@ -33,6 +33,7 @@ use std::sync::{Arc, Mutex, atomic::Ordering};
 #[derive(Default)]
 struct State {
     source: Option<PrimPath>,
+    // Keep the path while the tracker is deleted, so Undo restores it.
     current: Option<PrimPath>,
     dialog: Option<(PrimPath, Dialog)>,
     job: Option<worker::Job>,
@@ -44,6 +45,21 @@ struct State {
     mask_method: worker::mask::MaskMethod,
     live_masks: Masks,
 }
+impl State {
+    fn active_track(&self, stage: &Stage) -> Option<&PrimPath> {
+        self.current.as_ref().filter(|p| stage.has_prim(p))
+    }
+}
+
+/// Timeline tracker rows use the prim path itself, unlike effects and masks.
+pub(crate) fn tracker_row(stage: &Stage, id: &str) -> Option<PrimPath> {
+    let path = PrimPath::new(id).ok()?;
+    stage
+        .prim(&path)?
+        .is_a(&bae_model::PrimType::MOTION_TRACKER)
+        .then_some(path)
+}
+
 /// Track Mask: a frame's time and the masks' paths there.
 type Masks = Vec<(bae_model::Time, Vec<(PrimPath, bae_model::BezierPath)>)>;
 type Shared = Arc<Mutex<State>>;
@@ -158,6 +174,7 @@ pub(crate) fn mask_for_test(
 #[cfg(test)]
 pub(crate) fn show_for_test(resources: &mut Resources, track: PrimPath) {
     let state = State {
+        source: track.parent().and_then(|p| p.parent()),
         current: Some(track),
         ..State::default()
     };
@@ -190,6 +207,12 @@ pub(crate) fn analyze_for_test(
 struct TrackerPanel {
     width: f32,
 }
+#[cfg(test)]
+pub(crate) fn panel_for_test(resources: &mut Resources) -> impl Panel + use<> {
+    resources.insert(Shared::default());
+    TrackerPanel::default()
+}
+
 pub(crate) fn register(app: &mut AppBuilder) {
     app.insert_resource(stabilizer::Shared::default());
     bae_ui::i18n::register(&[
@@ -271,6 +294,13 @@ fn combo(
     }
 }
 /// A dropdown of layers or trackers, "None" while none is chosen.
+#[derive(Clone, Copy)]
+enum Choices {
+    Required,
+    Sources,
+    Tracks,
+}
+
 fn choose_path(
     ui: &mut Ui,
     stage: &Stage,
@@ -278,37 +308,57 @@ fn choose_path(
     current: &mut Option<PrimPath>,
     paths: &[PrimPath],
     width: f32,
+    choices: Choices,
 ) -> bool {
-    let name = current
-        .as_ref()
-        .map(|p| query::display_name_of(stage, p))
-        .unwrap_or_else(|| tr("None").into());
-    let names: Vec<Option<String>> = paths
-        .iter()
-        .map(|p| Some(query::display_name_of(stage, p)))
-        .collect();
-    let id = ui.id().with(label);
+    let optional = !matches!(choices, Choices::Required);
+    let mut names = Vec::with_capacity(paths.len() + 2);
+    if optional {
+        names.extend([Some(tr("None").to_owned()), None]);
+    }
+    let offset = names.len();
+    names.extend(paths.iter().map(|p| Some(query::display_name_of(stage, p))));
     let index = current
         .as_ref()
-        .and_then(|c| paths.iter().position(|p| p == c));
-    let picked = widgets::list_dropdown(ui, id, &name, index, &names, width, tr(label));
-    match picked.and_then(|i| paths.get(i)) {
-        Some(path) if current.as_ref() != Some(path) => {
-            *current = Some(path.clone());
-            true
-        }
-        _ => false,
+        .and_then(|c| paths.iter().position(|p| p == c))
+        .map(|i| i + offset)
+        .or(optional.then_some(0));
+    let name = index
+        .and_then(|i| names[i].as_deref())
+        .unwrap_or_else(|| tr("None"));
+    let enabled = |i: usize| {
+        i < offset || !matches!(choices, Choices::Sources) || can_track(stage, &paths[i - offset])
+    };
+    let Some(i) = widgets::long_dropdown(
+        ui,
+        ui.id().with(label),
+        name,
+        index,
+        &names,
+        enabled,
+        width,
+        tr(label),
+    ) else {
+        return false;
+    };
+    let next = i.checked_sub(offset).and_then(|i| paths.get(i)).cloned();
+    if *current == next {
+        return false;
     }
+    *current = next;
+    true
 }
+
+fn can_track(stage: &Stage, layer: &PrimPath) -> bool {
+    matches!(
+        query::layer_kind(stage, layer).as_deref(),
+        Some("footage" | "solid" | "shape" | "text" | "pre_comp")
+    )
+}
+
 fn source_layers(stage: &Stage, comp: &PrimPath) -> Vec<PrimPath> {
     query::comp_layers(stage, comp)
         .into_iter()
-        .filter(|p| {
-            matches!(
-                query::layer_kind(stage, p).as_deref(),
-                Some("footage" | "solid" | "shape" | "text" | "pre_comp")
-            )
-        })
+        .filter(|p| can_track(stage, p))
         .collect()
 }
 /// The selected masks (their rows or their properties) of the first selected
@@ -519,22 +569,29 @@ fn controls(ui: &mut Ui, cx: &mut PanelContext<'_>, form: &Form) {
     let info = common::active_comp(cx.stage, &session);
     let layers = info
         .as_ref()
-        .map(|c| source_layers(cx.stage, &c.path))
+        .map(|c| query::comp_layers(cx.stage, &c.path))
         .unwrap_or_default();
     let shared = shared(cx.resources);
     let (mut src, mut tracker, busy) = {
         let s = shared.lock().unwrap();
-        (s.source.clone(), s.current.clone(), s.job.is_some())
+        (
+            s.source.clone(),
+            s.active_track(cx.stage).cloned(),
+            s.job.is_some(),
+        )
     };
-    src = src.filter(|l| layers.contains(l)).or_else(|| {
-        session
-            .lock()
-            .selected_layers
-            .iter()
-            .find(|l| layers.contains(l))
-            .cloned()
-    });
-    let editable = src.as_ref().is_some_and(|l| !query::is_locked(cx.stage, l));
+    // The dropdown stays on the current source while selection changes.
+    // Track Motion starts a new track on the selected layer instead.
+    src = src.filter(|p| layers.contains(p) && can_track(cx.stage, p));
+    let selected = session
+        .lock()
+        .selected_layers
+        .iter()
+        .find(|p| layers.contains(p) && can_track(cx.stage, p))
+        .cloned();
+    let target = selected.as_ref().or(src.as_ref());
+    let effect_layer = src.as_ref().or(selected.as_ref());
+    let editable = effect_layer.is_some_and(|l| !query::is_locked(cx.stage, l));
     let effect = form.buttons(
         ui,
         &[
@@ -542,13 +599,14 @@ fn controls(ui: &mut Ui, cx: &mut PanelContext<'_>, form: &Form) {
             (tr("Warp Stabilizer"), editable),
         ],
     );
-    if let (Some(i), Some(l)) = (effect, &src) {
+    if let (Some(i), Some(l)) = (effect, effect_layer) {
         let name = [
             bae_motion::camera_track::MATCH_NAME,
             bae_model::effect::stabilizer::MATCH_NAME,
         ][i];
         crate::effects::apply(cx, std::slice::from_ref(l), name);
     }
+    let editable = target.is_some_and(|l| !query::is_locked(cx.stage, l));
     let create_track = form.buttons(
         ui,
         &[
@@ -556,7 +614,7 @@ fn controls(ui: &mut Ui, cx: &mut PanelContext<'_>, form: &Form) {
             (tr("Stabilize Motion"), editable && !busy),
         ],
     );
-    if let (Some(i), Some(l)) = (create_track, &src) {
+    if let (Some(i), Some(l)) = (create_track, target) {
         create(cx, l, i == 1);
         return;
     }
@@ -596,33 +654,52 @@ fn controls(ui: &mut Ui, cx: &mut PanelContext<'_>, form: &Form) {
         }
         return;
     }
-    let dropdown = |ui: &mut Ui, label: &str, enabled, current: &mut _, paths: &[_]| {
+    let dropdown = |ui: &mut Ui, label: &str, enabled, current: &mut _, paths: &[_], choices| {
         bae_ui::dialog::enabled_ui(ui, enabled, |ui| {
             form.row(ui, tr(label), |ui| {
-                choose_path(ui, cx.stage, label, current, paths, form.control)
+                choose_path(ui, cx.stage, label, current, paths, form.control, choices)
             })
         })
     };
-    let changed = dropdown(ui, "Motion Source:", !busy, &mut src, &layers);
+    let changed = dropdown(
+        ui,
+        "Motion Source:",
+        !busy,
+        &mut src,
+        &layers,
+        Choices::Sources,
+    );
     let tracks = src
         .as_ref()
         .map(|p| model::trackers(cx.stage, p))
         .unwrap_or_default();
     if changed {
-        tracker = None;
+        tracker = tracks.last().cloned();
+    } else {
+        tracker = tracker.filter(|p| tracks.contains(p));
     }
-    tracker = tracker
-        .filter(|p| tracks.contains(p))
-        .or_else(|| tracks.last().cloned());
     let choosable = !busy && !tracks.is_empty();
-    dropdown(ui, "Current Track:", choosable, &mut tracker, &tracks);
+    let picked_track = dropdown(
+        ui,
+        "Current Track:",
+        choosable,
+        &mut tracker,
+        &tracks,
+        Choices::Tracks,
+    );
     if changed {
-        session.lock().layer_panel = src.clone();
-        cx.open_panel("layer");
+        let mut session = session.lock();
+        session.deselect_all();
+        session.layer_panel = src.clone();
+        if src.is_some() {
+            cx.open_panel("layer");
+        }
     }
     let mut s = shared.lock().unwrap();
     s.source = src.clone();
-    s.current = tracker.clone();
+    if changed || picked_track || src.is_none() {
+        s.current = tracker.clone();
+    }
     let has_track = tracker.is_some();
     let track = tracker.unwrap_or_else(PrimPath::root);
     let locked = !has_track || query::locked_layer_of(cx.stage, &track).is_some();

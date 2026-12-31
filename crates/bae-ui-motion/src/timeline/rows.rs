@@ -1028,7 +1028,9 @@ impl TimelinePanel {
                         .starts_with(&format!("{layer}/{}/", query::CONTENTS))
                 });
                 let style = id.contains("#styles");
-                if name.secondary_clicked() && (mask || shape_item || style) && !selected {
+                let tracker = !id.contains('#') && crate::tracker::tracker_row(stage, id).is_some();
+                if name.secondary_clicked() && (mask || shape_item || style || tracker) && !selected
+                {
                     let mut s = session.lock();
                     s.selected_groups = vec![id.clone()];
                     s.selected_layers = vec![layer.clone()];
@@ -1037,7 +1039,7 @@ impl TimelinePanel {
                     s.sync_effects_from_groups();
                 }
                 if query::locked_layer_of(stage, layer).is_none() && !mask_locked {
-                    if mask {
+                    if mask || tracker {
                         let mut chosen = None;
                         crate::common::context_menu(&name, &mut |ui| {
                             chosen = crate::context_menu::show(
