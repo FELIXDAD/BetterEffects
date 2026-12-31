@@ -6252,6 +6252,91 @@ fn project_panel_renames_the_item_another_panel_asks_for() {
     assert!(h.session().lock().rename_item.is_none());
 }
 
+#[test]
+fn external_png_dropped_on_empty_viewer_creates_a_comp_in_one_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plate.png");
+    std::fs::write(&path, PNG_1X1).unwrap();
+    let mut h = Harness::new();
+    let mut viewer = CompositionViewer::new(None);
+    h.frame("composition", &mut viewer, Vec::new());
+    let id = PanelId::new("composition");
+    let mut requests = PanelRequests::default();
+    let raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+        dropped_files: vec![std::sync::Arc::new(Dropped(path))],
+        events: vec![egui::Event::PointerMoved(pos2(400., 300.))],
+        ..Default::default()
+    };
+    let (stage, author, resources) = (&h.stage, &h.author, &h.resources);
+    let mut out = h.ctx.run_ui(raw, |ui| {
+        let mut cx = PanelContext::new(&id, "composition", stage, author, resources, &mut requests);
+        viewer.ui(ui, &mut cx);
+    });
+    out.textures_delta.clear();
+    let imp = requests
+        .invocations
+        .iter()
+        .find(|i| i.id == "item.import")
+        .unwrap();
+    assert_eq!(imp.params["create_comp"], json!(true));
+    assert!(imp.params.get("comp").is_none());
+    h.apply(requests);
+    h.frame("composition", &mut viewer, Vec::new());
+    let comp = h.session().lock().active_comp.clone().unwrap();
+    assert_eq!(query::comp_layers(&h.stage, &comp).len(), 1);
+    h.stage.undo(&h.author).unwrap();
+    assert!(query::comps(&h.stage).is_empty());
+}
+
+#[test]
+fn project_image_dropped_on_empty_viewer_opens_a_matching_comp() {
+    let mut h = Harness::new();
+    let folder = tempfile::tempdir().unwrap();
+    let plate = folder.path().join("plate.png");
+    let file = std::fs::File::create(&plate).unwrap();
+    let encoder = png::Encoder::new(file, 640, 360);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&vec![128; 640 * 360]).unwrap();
+    writer.finish().unwrap();
+    h.run(
+        "item.import",
+        json!({"files":[{"path":plate,"name":"plate.png","attrs":{
+            "width":{"type":"int","value":640},"height":{"type":"int","value":360}
+        }}]}),
+    );
+    let image = h
+        .stage
+        .children(&PrimPath::new(query::ASSETS_FOLDER).unwrap())[0]
+        .clone();
+    let mut viewer = CompositionViewer::new(None);
+    crate::drag_feedback::install(&h.ctx);
+    h.frame("composition", &mut viewer, Vec::new());
+    egui::DragAndDrop::set_payload(&h.ctx, crate::project::ItemDrag(vec![image.clone()]));
+    for state in [None, Some(false)] {
+        let mut events = Vec::new();
+        pointer(&mut events, egui::pos2(640., 360.), state);
+        let r = h.frame("composition", &mut viewer, events);
+        if state.is_none() {
+            assert!(crate::drag_feedback::accepted(&h.ctx));
+        } else {
+            assert_eq!(r.invocations.len(), 1);
+            assert_eq!(r.invocations[0].id, "comp.create_from_items");
+            h.apply(r);
+        }
+    }
+    h.frame("composition", &mut viewer, Vec::new());
+    let comp = h.session().lock().active_comp.clone().unwrap();
+    let info = query::comp_info(&h.stage, &comp).unwrap();
+    assert_eq!((info.width, info.height), (640, 360));
+    let layers = query::comp_layers(&h.stage, &comp);
+    assert_eq!(layers.len(), 1);
+    assert_eq!(
+        query::static_value(&h.stage.prim(&layers[0]).unwrap(), "source"),
+        Some(Value::PrimRef(image))
+    );
+}
+
 /// A new folder is the item selected, and what is typed right after is its name (AE 26.2.1: by
 /// its key, the button and the menu, which are one action here). Made in a folder that is
 /// closed, it is seen.

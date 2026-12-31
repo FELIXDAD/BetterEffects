@@ -562,6 +562,13 @@ impl TimelinePanel {
         {
             self.last_navigator = Some(nav);
         }
+        let caps = |x: f32| (x < nav.left() + 1.0, x > nav.right() - 1.0);
+        if nav_resp.hovered()
+            && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
+            && caps(pos.x) != (false, false)
+        {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
         if bae_ui::clicks::double_clicked(&nav_resp) {
             let shift = ui.input(|i| i.modifiers.shift);
             let id = if shift {
@@ -577,8 +584,7 @@ impl TimelinePanel {
                 .or(nav_resp.interact_pointer_pos())
         {
             // The ends are the caps just outside the bar.
-            let near_start = pos.x < nav.left() + 1.0;
-            let near_end = pos.x > nav.right() - 1.0;
+            let (near_start, near_end) = caps(pos.x);
             self.drag = Some(Drag::Navigator {
                 origin: pos.x,
                 from: (axis.start, axis.start + axis.span),
