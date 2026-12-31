@@ -1424,6 +1424,9 @@ pub struct EffectInfo {
     /// The plug-in asked for idle time (AEGP_RegisterIdleHook).
     #[serde(default)]
     pub idle: bool,
+    /// Commands of this effect, announced only by its own process.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<MenuCommand>,
 }
 
 /// What a script a plug-in ran gave: its result as text or its error, and
@@ -1786,11 +1789,16 @@ pub enum Request {
     Stay {
         /// Its file.
         plugin: PathBuf,
+        /// A menu command of this effect in the file, or a general plug-in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effect: Option<u32>,
         /// BAE's main window, on Windows ([`Dialog::owner`]).
         owner: usize,
     },
     /// What the plug-ins that stay are told as it changes. No reply.
     Now(Now),
+    /// Ask an idle effect menu process whether it still has a window.
+    CheckMenuWindow,
     /// The user chose this command ([`MenuCommand::id`]) of a plug-in that stays. No reply.
     Command(i32),
     /// What the script a plug-in asked to run (a [`Reply::Script`]) gave: its
@@ -1892,6 +1900,8 @@ pub enum Reply {
     Stays(Stays),
     /// The commands in the menus of a plug-in that stays, when they are others. No answer.
     Commands(Vec<MenuCommand>),
+    /// Answer to [`Request::CheckMenuWindow`].
+    MenuWindow(bool),
     /// On Windows: this window of the plug-in's (an HWND) is to come before BAE's, which
     /// only the program in front may do. No answer.
     InFront(usize),
@@ -3365,10 +3375,22 @@ impl Runner {
         &mut self,
         plugin: &Path,
         owner: usize,
+        script: impl FnMut(&PluginScript) -> ScriptOutcome,
+    ) -> Result<Stays, RunnerError> {
+        self.stay_for_commands(plugin, None, owner, script)
+    }
+
+    /// Host the menus of an effect or of the general plug-ins of this file.
+    pub fn stay_for_commands(
+        &mut self,
+        plugin: &Path,
+        effect: Option<u32>,
+        owner: usize,
         mut script: impl FnMut(&PluginScript) -> ScriptOutcome,
     ) -> Result<Stays, RunnerError> {
         let mut request = Request::Stay {
             plugin: plugin.to_owned(),
+            effect,
             owner,
         };
         let mut left = self.load_timeout;

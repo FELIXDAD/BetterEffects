@@ -1462,6 +1462,7 @@ mod tests {
                     params: Vec::new(),
                     options_button: None,
                     idle: false,
+                    commands: Vec::new(),
                 })])
             });
             let list = || -> Vec<[String; 2]> {
@@ -1539,6 +1540,7 @@ mod tests {
                     params: Vec::new(),
                     options_button: None,
                     idle: false,
+                    commands: Vec::new(),
                 })])
             };
             let (done, gone) = register_known(
@@ -1633,6 +1635,7 @@ mod tests {
                             params: Vec::new(),
                             options_button: None,
                             idle: false,
+                            commands: Vec::new(),
                         })])
                     }),
                 );
@@ -1707,6 +1710,7 @@ mod tests {
                     params: Vec::new(),
                     options_button: None,
                     idle: false,
+                    commands: Vec::new(),
                 })])
             });
             let registries = AppEffectRegistries {
@@ -2022,6 +2026,7 @@ mod tests {
             params: Vec::new(),
             options_button: None,
             idle: false,
+            commands: Vec::new(),
         }
     }
 
@@ -2125,6 +2130,7 @@ mod tests {
                         params: Vec::new(),
                         options_button: None,
                         idle: false,
+                        commands: Vec::new(),
                     })])
                 }),
             );
@@ -2244,6 +2250,7 @@ mod tests {
                         params: Vec::new(),
                         options_button: None,
                         idle: false,
+                        commands: Vec::new(),
                     })])
                 }
             });

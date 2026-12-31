@@ -792,6 +792,7 @@ fn start_reclaimer() {
         .spawn(|| {
             loop {
                 std::thread::sleep(RECLAIM_EVERY);
+                crate::stay::check_menu_usage();
                 reclaim_idle(Instant::now());
             }
         });
@@ -1400,6 +1401,14 @@ impl Plugin {
         match loaded {
             Ok(info) => {
                 (state.idle, state.idled) = (info.idle, None);
+                if !info.commands.is_empty() {
+                    crate::stay::effect_commands(
+                        &self.path,
+                        self.effect,
+                        &self.match_name,
+                        info.commands,
+                    );
+                }
                 timing!(
                     "{}: runner started and loaded in {}",
                     self.name,
