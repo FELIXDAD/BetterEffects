@@ -13,7 +13,7 @@ use bae_model::project::{
     Inode, ProjectDocs, SavingLock, TEAM_SUFFIX, WriteJob, clear_read_only, file_id, files_not_in,
     find_project, folder_of, hide_folder, inode_of, team_folder,
 };
-use bae_model::{ColdCollect as _, OpenOptions as ProjectOpenOptions, Project};
+use bae_model::{OpenOptions as ProjectOpenOptions, Project};
 
 use crate::history::{HISTORY_FILE, History};
 use crate::lines::{BRANCHES_DIR, Lines};
