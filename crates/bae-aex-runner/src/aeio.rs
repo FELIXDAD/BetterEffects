@@ -85,7 +85,15 @@ fn describe(info: &ae::AEIO_ModuleInfo) -> Option<FileFormat> {
         return None;
     }
     let mut extensions = Vec::new();
+    let mut kinds = Vec::new();
     if info.flags & INPUT != 0 {
+        for entry in &info.read_kinds[..first] {
+            // SAFETY: the first num_filetypes records are the classic file kinds.
+            let k = unsafe { entry.mac };
+            if k.type_ != 0 {
+                kinds.push([k.type_, k.creator]);
+            }
+        }
         for kind in &info.read_kinds[first..end] {
             // SAFETY: only the middle section of read_kinds contains file
             // extensions. File type and clipboard entries have different tags.
@@ -103,6 +111,7 @@ fn describe(info: &ae::AEIO_ModuleInfo) -> Option<FileFormat> {
         signature: info.sig,
         name: String::from_utf8_lossy(&name[..end]).into_owned(),
         extensions,
+        kinds,
         auxiliary: Vec::new(),
         creates: if info.flags & OUTPUT != 0 {
             extension(info.create_ext)
