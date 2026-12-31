@@ -133,3 +133,4 @@ field	layer_ui_width	none	按实际图层窗口给绘制范围，缺少 AE 图�
 field	layer_ui_height	none	按实际图层窗口给绘制范围，缺少 AE 图层事件对照
 field	evt_in_flags	part	实测新建、激活、绘制、调整光标均为零，未接禁止绘制标志
 field	horiz_offset	part	效果控件新建上下文时为零，未核对实际标题区偏移
+field	my_version	part	启动时读取插件自报版本，同名效果按版本选用，未接磁盘帧缓存
