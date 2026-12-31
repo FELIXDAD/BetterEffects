@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
 use after_effects_sys as ae;
-use bae_aex_host::ipc::{Depth, FileInfo, FileTime, WORLD_SLACK};
+use bae_aex_host::ipc::{Depth, FILE_SOUND_BLOCK, FileInfo, FileTime, WORLD_SLACK};
 use bae_aex_host::stay::FileFormat;
 
 use crate::aegp::input::Spec;
@@ -16,6 +16,7 @@ use crate::{aegp, gaps, general};
 // Signed constants on Windows, unsigned on macOS and Linux.
 const INPUT: u32 = ae::AEIO_MFlag_INPUT as _;
 const OUTPUT: u32 = ae::AEIO_MFlag_OUTPUT as _;
+const AUDIO: u32 = ae::AEIO_MFlag_AUDIO as _;
 const ALPHA_CONVERTED: i32 = ae::AEIO_DFlags_DID_ALPHA_CONV as _;
 
 struct Module {
@@ -220,7 +221,9 @@ impl Formats {
             return Err(format!("AEIO_InitInSpecFromFile failed ({err})"));
         }
         let id = spec.handle() as usize;
-        let info = spec.info();
+        let mut info = spec.info();
+        info.stereo_pcm &=
+            module.format.flags[0] & AUDIO != 0 && module.calls.AEIO_GetSound.is_some();
         self.inputs.insert(id, (index, spec));
         Ok((id, info))
     }
@@ -275,6 +278,62 @@ impl Formats {
         Ok(())
     }
 
+    /// AE 26.2.1 asked for one more pair than it wrote to the sound track.
+    /// Keep that pair in the mapping, outside the slice returned to the mixer.
+    pub fn sound(
+        &self,
+        id: usize,
+        first: u32,
+        count: u32,
+        mapping: &mut [u8],
+    ) -> Result<(), String> {
+        let (index, spec) = self.inputs.get(&id).ok_or("no such AEIO input")?;
+        let module = &self.modules[*index];
+        let callback = module.calls.AEIO_GetSound.ok_or("no AEIO_GetSound")?;
+        if !spec.info().stereo_pcm || module.format.flags[0] & AUDIO == 0 {
+            return Err("unsupported AEIO sound format".into());
+        }
+        if !(1..=FILE_SOUND_BLOCK).contains(&count)
+            || first.checked_add(count).is_none()
+            || (count as usize + 1) * 4 > mapping.len()
+        {
+            return Err("invalid AEIO sample range".into());
+        }
+        let start = ae::A_Time {
+            value: first.try_into().map_err(|_| "AEIO sample time overflow")?,
+            scale: if first == 0 { 1 } else { 48_000 },
+        };
+        let pairs = count + 1;
+        // Round up on the measured duration clock. The integral sample
+        // range remains authoritative even when a tick is fractional.
+        let scale = 1 << 25;
+        let duration = ae::A_Time {
+            value: (u64::from(pairs) * u64::from(scale)).div_ceil(48_000) as i32,
+            scale,
+        };
+        let _doing = crate::crash::doing("AEIO_GetSound");
+        // SAFETY: the module and input are live. Each stereo pair takes four
+        // bytes and the checked mapping includes the trailing guard pair.
+        let err = unsafe {
+            callback(
+                &mut module.basic(),
+                spec.handle(),
+                ae::AEIO_SndQuality_HI as _,
+                &interrupts(),
+                &start,
+                &duration,
+                first,
+                pairs,
+                mapping.as_mut_ptr().cast(),
+            )
+        };
+        if err == 0 {
+            Ok(())
+        } else {
+            Err(format!("AEIO_GetSound failed ({err})"))
+        }
+    }
+
     /// Let the module release its own private options before removing the spec.
     pub fn close(&mut self, id: usize) -> Result<(), String> {
         let (index, spec) = self.inputs.remove(&id).ok_or("no such AEIO input")?;
@@ -308,6 +367,14 @@ unsafe extern "C" fn progress(_: *mut std::ffi::c_void, _: i32, _: i32) -> i32 {
     0
 }
 
+fn interrupts() -> ae::AEIO_InterruptFuncs {
+    ae::AEIO_InterruptFuncs {
+        refcon: std::ptr::null_mut(),
+        abort0: Some(keep_reading),
+        progress0: Some(progress),
+    }
+}
+
 // AE 26.2.1: original dimensions on both sides of each ratio, an empty
 // required region for the full picture, and separate clocks for tr and duration.
 fn full_frame(
@@ -336,11 +403,7 @@ fn full_frame(
             right: 0,
             bottom: 0,
         },
-        inter: ae::AEIO_InterruptFuncs {
-            refcon: std::ptr::null_mut(),
-            abort0: Some(keep_reading),
-            progress0: Some(progress),
-        },
+        inter: interrupts(),
     })
 }
 
@@ -363,6 +426,63 @@ impl Drop for Formats {
 #[cfg(test)]
 mod draw_tests {
     use super::*;
+
+    #[test]
+    fn pulse_sound_request_matches_the_lossless_render_in_ae_26() {
+        unsafe extern "C" fn measure(
+            _: *mut ae::AEIO_BasicData,
+            _: ae::AEIO_InSpecH,
+            quality: i32,
+            interrupt: *const ae::AEIO_InterruptFuncs,
+            start: *const ae::A_Time,
+            duration: *const ae::A_Time,
+            first: u32,
+            count: u32,
+            out: *mut std::ffi::c_void,
+        ) -> i32 {
+            // SAFETY: this test driver supplies both times and space for the guard pair.
+            unsafe {
+                if quality != 1
+                    || interrupt.is_null()
+                    || (first, count) != (0, 6001)
+                    || ((*start).value, (*start).scale) != (0, 1)
+                    || ((*duration).value, (*duration).scale) != (4195004, 33554432)
+                {
+                    return 1;
+                }
+                out.cast::<[u8; 4]>().add(6000).write([17; 4]);
+            }
+            0
+        }
+        let spec = Spec::new("pulse.b3a");
+        let id = spec.handle() as usize;
+        // SAFETY: real suite slots, zero-initialized descriptor and optional callbacks.
+        let (mut info, mut calls): (ae::AEIO_ModuleInfo, ae::AEIO_FunctionBlock4) = unsafe {
+            let io = &*aegp::suite(b"AEGP IO In Suite\0", 8)
+                .unwrap()
+                .cast::<ae::AEGP_IOInSuite7>();
+            io.AEGP_SetInSpecSoundRate.unwrap()(spec.handle(), 48000.);
+            io.AEGP_SetInSpecSoundEncoding.unwrap()(spec.handle(), 2);
+            io.AEGP_SetInSpecSoundSampleSize.unwrap()(spec.handle(), 2);
+            io.AEGP_SetInSpecSoundChannels.unwrap()(spec.handle(), 2);
+            std::mem::zeroed()
+        };
+        info.flags = AUDIO | INPUT;
+        calls.AEIO_GetSound = Some(measure);
+        let files = Formats {
+            modules: vec![Module {
+                id: 1,
+                refcon: 0,
+                format: describe(&info).unwrap(),
+                calls,
+            }],
+            inputs: BTreeMap::from([(id, (0, spec))]),
+        };
+        let mut bytes = vec![99; 24008];
+        assert!(files.sound(id, 0, 6000, &mut bytes[..24003]).is_err());
+        files.sound(id, 0, 6000, &mut bytes).unwrap();
+        assert_eq!(&bytes[24000..], [17, 17, 17, 17, 99, 99, 99, 99]);
+    }
 
     unsafe extern "C" fn measured(
         _: *mut ae::AEIO_BasicData,
