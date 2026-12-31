@@ -3687,6 +3687,7 @@ impl RenderQueuePanel {
                 // No scroll area of its own: the dock scrolls a panel that does not fit
                 // (AE opens the Render Queue in the short Timeline frame).
                 let mut edits = Vec::new();
+                let mut typed = false;
                 for (i, item) in q.items.iter_mut().enumerate() {
                     let comp = bae_motion::query::comp_info(cx.stage, &item.comp);
                     if let Some(comp) = &comp {
@@ -3694,7 +3695,7 @@ impl RenderQueuePanel {
                     }
                     let view = self.views.entry(item.id).or_default();
                     ui.push_id(item.id, |ui| {
-                        if let Some(before) = item_ui(
+                        let (before, changed) = item_ui(
                             ui,
                             i + 1,
                             item,
@@ -3707,12 +3708,14 @@ impl RenderQueuePanel {
                             &mut command,
                             &mut open,
                             &mut select,
-                        ) {
+                        );
+                        typed |= changed;
+                        if let Some(before) = before {
                             edits.push(before);
                         }
                     });
                 }
-                if !edits.is_empty() {
+                if typed || !edits.is_empty() {
                     for before in edits {
                         q.history.edited(before);
                     }
@@ -3810,6 +3813,7 @@ const CHOOSE_OUTPUT: &str = "motion.render_queue.choose_output";
 /// Twirl state of a render item's rows.
 #[derive(Debug, Default)]
 struct ItemView {
+    typing: bool,
     /// The item's twirl is closed (AE adds items open).
     collapsed: bool,
     /// The item is selected (a click; Shift or Cmd/Ctrl adds). Delete removes
@@ -3823,6 +3827,15 @@ struct ItemView {
     links_end: f32,
     /// Where its outputs will go.
     places: Vec<Place>,
+}
+
+impl ItemView {
+    // Saving must see every keystroke. Undo takes the value on entry.
+    fn first_edit(&mut self, changed: bool, gained: bool, editing: bool) -> bool {
+        let first = changed && (!self.typing || gained);
+        self.typing = editing && (changed || (self.typing && !gained));
+        first
+    }
 }
 
 /// What to say when all of a render is over, wherever the user looks, and what to do about it:
@@ -3965,8 +3978,9 @@ fn item_ui(
     command: &mut Option<(u64, ItemAction)>,
     open: &mut Option<(u64, QueueLink)>,
     select: &mut Option<(u64, egui::Modifiers)>,
-) -> Option<QueueItem> {
+) -> (Option<QueueItem>, bool) {
     let mut before = None;
+    let mut typed = false;
     let rendering = matches!(item.status, ItemStatus::Rendering { .. });
     let editable = matches!(
         item.status,
@@ -4121,15 +4135,20 @@ fn item_ui(
             "Comment" => {
                 ui.add_space(4.0);
                 let mut comment = std::borrow::Cow::Borrowed(item.comment.as_str());
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut comment)
-                            .frame(egui::Frame::NONE)
-                            .desired_width(col.width - 8.0),
-                    )
-                    .changed()
-                {
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut comment)
+                        .frame(egui::Frame::NONE)
+                        .desired_width(col.width - 8.0),
+                );
+                typed = field.changed();
+                if view.first_edit(
+                    typed,
+                    field.gained_focus(),
+                    field.has_focus() && !ui.input(|i| i.key_pressed(egui::Key::Enter)),
+                ) {
                     before.get_or_insert_with(|| item.clone());
+                }
+                if typed {
                     item.comment = comment.into_owned();
                 }
                 continue;
@@ -4195,7 +4214,7 @@ fn item_ui(
         }
     }
     if view.collapsed {
-        return before;
+        return (before, typed);
     }
 
     // Render Settings: template arrow, link; Log.
@@ -4566,7 +4585,7 @@ fn item_ui(
         before.get_or_insert_with(|| item.clone());
         item.outputs.remove(i);
     }
-    before
+    (before, typed)
 }
 
 /// The format's name in AE's output module (translated with `tr`).
@@ -4933,6 +4952,21 @@ mod tests {
     use bae_model::{Project, TimeRange, Value};
 
     use super::*;
+
+    #[test]
+    fn queue_undo_comment_groups_until_enter_or_focus_loss() {
+        let mut view = super::ItemView::default();
+        assert!(!view.first_edit(false, true, true));
+        assert!(view.first_edit(true, false, true));
+        for _ in 1..20 {
+            assert!(!view.first_edit(false, false, true));
+            assert!(!view.first_edit(true, false, true));
+        }
+        assert!(!view.first_edit(false, false, false));
+        assert!(view.first_edit(true, true, true));
+        assert!(!view.first_edit(true, false, false));
+        assert!(view.first_edit(true, false, true));
+    }
 
     /// Composition ▸ Add Output Module: one module more on each render item
     /// selected in the panel, none on the others.
