@@ -349,6 +349,11 @@ fn command_line_render_uses_only_this_network_and_its_remembered_export_choice()
     check_original("cli");
 }
 
+#[test]
+fn agent_frames_use_only_complete_copies_and_check_a_revision_once() {
+    check_original("agent");
+}
+
 #[cfg(test)]
 fn check_original(case: &str) {
     use bae_model::{AssetFile, AuthorId, CommandRegistry, PrimPath, Time};
@@ -448,7 +453,7 @@ fn check_original(case: &str) {
         }
         return;
     }
-    if case == "clear" {
+    if matches!(case, "clear" | "agent") {
         commands
             .execute(
                 &mut stage,
@@ -479,6 +484,47 @@ fn check_original(case: &str) {
                 .unwrap();
             files
         };
+        if case == "agent" {
+            let item = stage.prim(&PrimPath::new("/Card").unwrap()).unwrap();
+            let span = (
+                PrimPath::new("/Film").unwrap(),
+                Time::ZERO,
+                Time::from_flicks(1),
+            );
+            let check = |mount: &Mounted, cached: bool| {
+                let mut files = AssetFiles::new(None);
+                mount
+                    .check(false)
+                    .prepare(
+                        Arc::new(PreviewSnapshot::take(&stage)),
+                        std::slice::from_ref(&span),
+                        &mut files,
+                        || false,
+                    )
+                    .unwrap();
+                assert_eq!(
+                    files
+                        .file(&item)
+                        .unwrap()
+                        .unwrap()
+                        .starts_with(&mount.0.cache),
+                    cached
+                );
+            };
+            check(&mount, false);
+            assert!(!mount.0.cache.exists());
+            let frame = open().file(&item).unwrap().unwrap();
+            let middle = frame.with_file_name("original005.png");
+            let held = root.join("held");
+            std::fs::rename(&middle, &held).unwrap();
+            check(&mount, false);
+            assert!(!middle.exists());
+            std::fs::rename(&held, &middle).unwrap();
+            for _ in 0..20 {
+                check(&mount, true);
+            }
+            return;
+        }
         let first = open();
         let second = open();
         let item = stage.prim(&PrimPath::new("/Card").unwrap()).unwrap();
