@@ -1356,6 +1356,36 @@ mod tests {
 
     /// One test touches the process-wide state.
     #[test]
+    fn filling_the_cache_after_growth_does_not_keep_flushing_it() {
+        let _alone = limits();
+        let gib = 1u64 << 30;
+        set_max_percent(80);
+        let mut card = GpuMemory {
+            used: 0,
+            budget: 7 * gib,
+            total: 8 * gib,
+            beside: None,
+        };
+        let limit = card.limit();
+        let start = Instant::now();
+        let mut w = Watcher::default();
+        let mut cuts = Vec::new();
+        for tick in 0..=240 {
+            let before = cache_scale();
+            card.used = limit * 7 / 10 + scaled(limit * 36 / 100);
+            w.look(card, false, start + TICK * tick);
+            if cache_scale() < before {
+                cuts.push(tick);
+            }
+        }
+        let count = cuts.len();
+        while under_pressure() {
+            grow();
+        }
+        assert!((1..=3).contains(&count), "repeated cuts at ticks {cuts:?}");
+    }
+
+    #[test]
     fn unchanged_card_use_does_not_keep_halving_the_caches() {
         let _alone = limits();
         let mib = 1u64 << 20;
