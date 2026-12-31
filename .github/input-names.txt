@@ -1,0 +1,7 @@
+AEGP_GetInSpecAlphaLabel
+AEGP_GetInSpecDepth
+AEGP_GetInSpecDimensions
+AEGP_GetInSpecDuration
+AEGP_GetInSpecNativeFPS
+AEGP_GetInSpecSize
+AEGP_SetInSpecSize

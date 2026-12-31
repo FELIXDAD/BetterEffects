@@ -1,0 +1,853 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 237b0746063..bacc3ae03bd 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1795,6 +1795,17 @@ pub struct MovieSpec {
+     pub options: Vec<u8>,
+ }
+ 
++/// One ordinary file import. The runner receives no project handles.
++#[derive(Debug, Serialize, Deserialize)]
++pub struct FileImport {
++    /// File selected by the user.
++    pub path: PathBuf,
++    /// None for a still, otherwise whether members are sorted by name.
++    pub sequence: Option<bool>,
++    /// Inclusive first and last file numbers, when restricted.
++    pub range: Option<(i32, i32)>,
++}
++
+ /// A request to the runner.
+ #[derive(Debug, Serialize, Deserialize)]
+ pub enum Request {
+@@ -1947,6 +1958,8 @@ pub enum Request {
+     /// The frame memory goes: its mapping, without which it would stay
+     /// ([`Runner::give_frame_memory_back`]).
+     Unmap,
++    /// Resolve a source through a file import callback.
++    ImportFile(usize, i32, FileImport),
+ }
+ 
+ /// The runner's answer.
+@@ -2032,6 +2045,8 @@ pub enum Reply {
+     /// On Windows: this window of the plug-in's (an HWND) is to come before BAE's, which
+     /// only the program in front may do. No answer.
+     InFront(usize),
++    /// A source selected during the current import.
++    ImportedFile(PathBuf),
+ }
+ 
+ /// What a plug-in may ask about the comp's layers besides where they are:
+@@ -3193,6 +3208,19 @@ impl Runner {
+         }
+     }
+ 
++    /// Resolve the selected source without running the callback in the app.
++    pub fn import_file(
++        &mut self,
++        reader: &FileFormat,
++        request: FileImport,
++    ) -> Result<PathBuf, RunnerError> {
++        let ask = Request::ImportFile(reader.index, reader.signature, request);
++        match self.exchange(&ask, LOAD_TIMEOUT)? {
++            Reply::ImportedFile(path) => Ok(path),
++            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
++        }
++    }
++
+     /// Test a file in the process that owns the callbacks.
+     pub fn verify_file(&mut self, reader: &FileFormat, path: &Path) -> Result<bool, RunnerError> {
+         let ask = Request::VerifyFile(reader.index, reader.signature, path.to_owned());
+diff --git a/crates/bae-aex-runner/src/aegp.rs b/crates/bae-aex-runner/src/aegp.rs
+index 6662ac78c1f..fbceb2f2e7e 100644
+--- a/crates/bae-aex-runner/src/aegp.rs
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1050,6 +1050,7 @@ mod comp;
+ mod composite;
+ mod dialogs;
+ mod dynamic;
++pub(crate) mod fim;
+ mod footage;
+ mod hash;
+ mod idle;
+diff --git a/crates/bae-aex-runner/src/aegp/fim.rs b/crates/bae-aex-runner/src/aegp/fim.rs
+new file mode 100644
+index 00000000000..7b478fc6f0b
+--- /dev/null
++++ b/crates/bae-aex-runner/src/aegp/fim.rs
+@@ -0,0 +1,333 @@
++//! File importers registered at startup. Only plain format descriptions leave
++//! the runner. A callback can select one staged source on its own thread.
++use std::cell::RefCell;
++use std::ffi::c_char;
++use std::path::PathBuf;
++use std::sync::atomic::{AtomicUsize, Ordering};
++
++use super::{bad, fresh, ok};
++use after_effects_sys as ae;
++use bae_aex_host::ipc::FileImport;
++use bae_aex_host::stay::FileFormat;
++
++type Options = ae::AE_FIM_ImportOptions;
++type Item = ae::AEGP_ItemH;
++type Sequence = ae::AEGP_FileSequenceImportOptions;
++
++pub(crate) struct Flavor {
++    pub format: FileFormat,
++    guest: bool,
++    callbacks: Option<ae::AE_FIM_ImportCallbacks>,
++    comp: Option<ae::AE_FIM_ImportCallbacks>,
++}
++
++thread_local! {
++    static STARTING: RefCell<Vec<Flavor>> = const { RefCell::new(Vec::new()) };
++    static CURRENT: RefCell<Option<Import>> = const { RefCell::new(None) };
++}
++
++pub(crate) fn registered(first: usize) -> Vec<Flavor> {
++    let mut entries = STARTING.take();
++    entries.retain(|f| !f.guest && f.callbacks.is_some() && !f.format.extensions.is_empty());
++    for (i, entry) in entries.iter_mut().enumerate() {
++        entry.format.index = first + i;
++    }
++    entries
++}
++
++pub(super) unsafe extern "C" fn import_flavor(name: *const c_char, out: *mut i32) -> ae::A_Err {
++    // SAFETY: the plug-in lends the terminated name and a writable ID.
++    let (Some(name), Some(out)) = (unsafe { super::idle::name(name.cast(), false) }, unsafe {
++        fresh(out)
++    }) else {
++        return bad();
++    };
++    STARTING.with_borrow_mut(|entries| {
++        *out = entries.len() as i32 + 1;
++        entries.push(Flavor {
++            format: FileFormat {
++                index: 0,
++                signature: *out,
++                name,
++                extensions: Vec::new(),
++                creates: None,
++                movie: None,
++                flags: [0; 2],
++            },
++            guest: crate::general::starting_guest(),
++            callbacks: None,
++            comp: None,
++        });
++        ok()
++    })
++}
++
++fn update(id: i32, set: impl FnOnce(&mut Flavor)) -> ae::A_Err {
++    STARTING.with_borrow_mut(|entries| {
++        let Some(f) = entries.get_mut((id as usize).wrapping_sub(1)) else {
++            return bad();
++        };
++        if f.guest != crate::general::starting_guest() {
++            return bad();
++        }
++        set(f);
++        ok()
++    })
++}
++
++pub(super) unsafe extern "C" fn flavor_types(
++    id: i32,
++    kinds: i32,
++    mac: *const ae::AEIO_FileKind,
++    n: i32,
++    exts: *const ae::AEIO_FileKind,
++) -> ae::A_Err {
++    if !(0..=256).contains(&n)
++        || (n > 0 && exts.is_null())
++        || kinds < 0
++        || (kinds > 0 && mac.is_null())
++    {
++        return bad();
++    }
++    update(id, |f| {
++        for i in 0..n as usize {
++            // SAFETY: the host receives n extension entries in the second array.
++            if let Some(ext) = crate::aeio::extension(unsafe { (*exts.add(i)).ext })
++                && !f.format.extensions.contains(&ext)
++            {
++                f.format.extensions.push(ext);
++            }
++        }
++    })
++}
++
++pub(super) unsafe extern "C" fn flavor_callbacks(
++    id: i32,
++    flag: i32,
++    callbacks: *const ae::AE_FIM_ImportCallbacks,
++) -> ae::A_Err {
++    // SAFETY: the plug-in supplies this record only for registration.
++    let Some(calls) = (unsafe { callbacks.as_ref() }) else {
++        return bad();
++    };
++    if calls.import_cb.is_none() {
++        return bad();
++    }
++    // A comp needs a project transaction, not one source. Do not publish it
++    // or accidentally replace the footage callback for this flavor.
++    match flag {
++        0 => update(id, |f| f.callbacks = Some(*calls)),
++        2 => update(id, |f| f.comp = Some(*calls)),
++        _ => bad(),
++    }
++}
++
++struct Import {
++    token: usize,
++    sequence: Sequence,
++    staged: Option<PathBuf>,
++    selected: bool,
++}
++
++impl Import {
++    fn item(&self) -> Item {
++        (self.token + 1) as Item
++    }
++}
++
++fn current(options: Options, call: impl FnOnce(&mut Import) -> ae::A_Err) -> ae::A_Err {
++    CURRENT.with_borrow_mut(|active| {
++        let Some(import) = active.as_mut().filter(|v| v.token == options as usize) else {
++            return bad();
++        };
++        call(import)
++    })
++}
++
++pub(super) unsafe extern "C" fn sequence_options(
++    options: Options,
++    out: *mut Sequence,
++) -> ae::A_Err {
++    // SAFETY: output belongs to the calling plug-in.
++    let Some(out) = (unsafe { fresh(out) }) else {
++        return bad();
++    };
++    current(options, |import| {
++        *out = import.sequence;
++        ok()
++    })
++}
++
++pub(super) unsafe extern "C" fn set_imported_item(options: Options, item: Item) -> ae::A_Err {
++    current(options, |import| {
++        if import.staged.is_none() || item != import.item() {
++            return bad();
++        }
++        import.selected = true;
++        ok()
++    })
++}
++
++// A file callback cannot silently replace the user's sequence selection.
++pub(super) fn accepts(options: Option<&Sequence>) -> bool {
++    CURRENT.with_borrow(|active| {
++        let Some(import) = active else { return true };
++        let s = import.sequence;
++        match options.filter(|o| o.all_in_folderB != 0) {
++            None => s.all_in_folderB == 0,
++            Some(o) => {
++                s.all_in_folderB != 0
++                    && o.force_alphabeticalB == s.force_alphabeticalB
++                    && o.start_frameL == s.start_frameL
++                    && o.end_frameL == s.end_frameL
++            }
++        }
++    })
++}
++
++// None outside an import leaves the existing project command path untouched.
++pub(super) fn stage(file: Option<&str>) -> Option<Result<Item, ae::A_Err>> {
++    CURRENT.with_borrow_mut(|active| {
++        let import = active.as_mut()?;
++        let Some(path) = file.filter(|_| import.staged.is_none()) else {
++            return Some(Err(bad()));
++        };
++        import.staged = Some(path.into());
++        Some(Ok(import.item()))
++    })
++}
++
++impl Flavor {
++    pub fn resolve(&self, request: &FileImport, name: &[u16]) -> Result<PathBuf, String> {
++        let callbacks = self.callbacks.ok_or("no import callbacks")?;
++        let call = callbacks.import_cb.ok_or("no file import")?;
++        if let Some(verify) = callbacks.verify_cb {
++            let _doing = crate::crash::doing("FIM verify");
++            let mut yes = 0;
++            // SAFETY: registered by this loaded module. Name and result live through verification.
++            let error = unsafe { verify(name.as_ptr(), callbacks.refcon, &mut yes) };
++            if error != 0 || yes == 0 {
++                return Err(format!("file not accepted ({error})"));
++            }
++        }
++        if CURRENT.with_borrow(Option::is_some) {
++            return Err("nested import".into());
++        }
++        static NEXT: AtomicUsize = AtomicUsize::new(1);
++        let token = NEXT.fetch_add(2, Ordering::Relaxed);
++        let (start, end) = request
++            .range
++            .unwrap_or((ae::AEGP_ANY_FRAME, ae::AEGP_ANY_FRAME));
++        CURRENT.set(Some(Import {
++            token,
++            sequence: Sequence {
++                all_in_folderB: request.sequence.is_some().into(),
++                force_alphabeticalB: request.sequence.unwrap_or(false).into(),
++                start_frameL: start,
++                end_frameL: end,
++            },
++            staged: None,
++            selected: false,
++        }));
++        let _doing = crate::crash::doing("FIM import");
++        // SAFETY: the same module owns the function and refcon. For an ordinary
++        // import there is no special action or existing destination item.
++        let error = unsafe {
++            call(
++                name.as_ptr(),
++                token as Options,
++                -1,
++                std::ptr::null_mut(),
++                callbacks.refcon,
++            )
++        };
++        CURRENT
++            .take()
++            .filter(|v| error == 0 && v.selected)
++            .and_then(|v| v.staged)
++            .ok_or_else(|| format!("no imported footage selected ({error})"))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::ptr::{null, null_mut};
++
++    #[test]
++    fn import_slots_reject_stale_options_and_keep_footage_when_comp_also_registers() {
++        let suite = super::super::register::import_suite(4)
++            .unwrap()
++            .cast::<ae::AEGP_FIMSuite4>();
++        let mut id = 0;
++        // SAFETY: this is v4. All output slots are writable and the callback
++        // is live throughout the test.
++        unsafe {
++            let io = &*suite;
++            let kinds = io.AEGP_RegisterImportFlavorFileTypes.unwrap();
++            let set = io.AEGP_RegisterImportFlavorImportCallbacks.unwrap();
++            let ext = ae::AEIO_FileKind {
++                ext: ae::AEIO_FileExt {
++                    pad: b'.' as _,
++                    extension: b"xyz".map(|b| b as _),
++                },
++            };
++            assert_eq!(
++                io.AEGP_RegisterImportFlavor.unwrap()(c"Test".as_ptr(), &mut id),
++                0
++            );
++            assert_ne!(kinds(0, 0, null(), 1, &ext), 0);
++            assert_ne!(kinds(id, 0, null(), 1, null()), 0);
++            assert_eq!(kinds(id, 0, null(), 1, &ext), 0);
++            let mut calls = ae::AE_FIM_ImportCallbacks {
++                refcon: null_mut(),
++                verify_cb: None,
++                import_cb: Some(select),
++            };
++            assert_eq!(set(id, 0, &calls), 0);
++            calls.refcon = std::ptr::dangling_mut();
++            assert_eq!(set(id, 2, &calls), 0);
++            let flavors = registered(4);
++            assert_eq!(flavors[0].format.index, 4);
++            let request = FileImport {
++                path: "link.xyz".into(),
++                sequence: None,
++                range: None,
++            };
++            assert_eq!(
++                flavors[0].resolve(&request, &[0]).unwrap(),
++                PathBuf::from("still.png")
++            );
++            assert!(stage(Some("other")).is_none());
++            let mut seq: Sequence = std::mem::zeroed();
++            assert_ne!(
++                io.AEGP_FileSequenceImportOptionsFromFIMImportOptions
++                    .unwrap()(LAST.get(), &mut seq),
++                0
++            );
++            assert_ne!(io.AEGP_SetImportedItem.unwrap()(LAST.get(), null_mut()), 0);
++        }
++    }
++
++    thread_local! {
++        static LAST: std::cell::Cell<Options> = const { std::cell::Cell::new(null_mut()) };
++    }
++
++    unsafe extern "C" fn select(
++        _: *const u16,
++        options: Options,
++        _: i32,
++        _: Item,
++        user: ae::AE_FIM_Refcon,
++    ) -> i32 {
++        if !user.is_null() || !accepts(None) {
++            return bad();
++        }
++        LAST.set(options);
++        let Some(Ok(item)) = stage(Some("still.png")) else {
++            return bad();
++        };
++        // SAFETY: these are the matched handles of this import.
++        unsafe { set_imported_item(options, item) }
++    }
++}
+diff --git a/crates/bae-aex-runner/src/aegp/footage.rs b/crates/bae-aex-runner/src/aegp/footage.rs
+index 12fdb51d2b4..30ca2dadd60 100644
+--- a/crates/bae-aex-runner/src/aegp/footage.rs
++++ b/crates/bae-aex-runner/src/aegp/footage.rs
+@@ -557,6 +557,9 @@ unsafe extern "C" fn new_file(
+ ) -> E {
+     // SAFETY: the plug-in's NUL-terminated text and options, or null.
+     let (path, options) = unsafe { (idle::name(path.cast(), true), options.as_ref()) };
++    if !super::fim::accepts(options) {
++        return bad();
++    }
+     let there = path.filter(|p| Path::new(p).is_file()).ok_or_else(bad);
+     let made = there.map(|path| {
+         give(Kept::File {
+@@ -667,6 +670,22 @@ unsafe extern "C" fn add(h: Handle, into: Item, out: *mut Item) -> E {
+     let (Some(kept), Some(folder)) = (of(h), folder(into)) else {
+         return bad();
+     };
++    let source = match &kept {
++        Kept::File { path, .. } if into.is_null() && !out.is_null() => Some(path.as_str()),
++        _ => None,
++    };
++    if let Some(result) = super::fim::stage(source) {
++        let item = match result {
++            Ok(item) => item,
++            Err(error) => return error,
++        };
++        // SAFETY: stage only accepts a live file handle with a non-null output.
++        unsafe {
++            dispose(h);
++            *out = item;
++        }
++        return ok();
++    }
+     let make = match &kept {
+         Kept::File { path, sequence } => format!(
+             "var o = new ImportOptions(new File({})); {} var i = app.project.importFile(o);",
+diff --git a/crates/bae-aex-runner/src/aegp/input.rs b/crates/bae-aex-runner/src/aegp/input.rs
+index d00efea15fa..f71fe1d6609 100644
+--- a/crates/bae-aex-runner/src/aegp/input.rs
++++ b/crates/bae-aex-runner/src/aegp/input.rs
+@@ -23,6 +23,7 @@ struct State {
+     size: Option<[i32; 2]>,
+     depth: Option<i16>,
+     fps: Option<i32>,
++    sequence_fps: i32,
+     duration: Option<(i32, u32)>,
+     alpha: Option<FileAlpha>,
+     data_bytes: Option<ae::AEIO_FileSize>,
+@@ -71,6 +72,10 @@ impl Spec {
+         self.0 as Handle
+     }
+ 
++    pub(crate) fn sequence_fps(&self) -> i32 {
++        live()[&self.0].sequence_fps
++    }
++
+     pub(crate) fn info(&self) -> FileInfo {
+         let all = live();
+         let state = &all[&self.0];
+@@ -221,6 +226,13 @@ unsafe extern "C" fn input_options(h: Handle, out: *mut Options) -> Err {
+     update(h, |s| *out = s.options as Options)
+ }
+ 
++unsafe extern "C" fn still_rate(h: Handle, value: i32) -> Err {
++    if value < 0 {
++        return bad();
++    }
++    update(h, |s| s.sequence_fps = value)
++}
++
+ pub(super) fn suite(version: i32) -> Option<*const c_void> {
+     static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
+     macro_rules! f {
+@@ -235,6 +247,7 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
+         f!("AEGP_GetInSpecFilePath", file, *mut ae::AEGP_MemHandle),
+         f!("AEGP_GetInSpecNativeFPS", get_fps, *mut i32),
+         f!("AEGP_SetInSpecNativeFPS", fps, i32),
++        f!("AEGP_SetInSpecStillSequenceNativeFPS", still_rate, i32),
+         f!("AEGP_GetInSpecDepth", get_depth, *mut i16),
+         f!("AEGP_SetInSpecDepth", depth, i16),
+         f!("AEGP_GetInSpecSize", get_input_bytes, *mut ae::AEIO_FileSize),
+@@ -261,6 +274,26 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn still_rate_is_separate_from_movie_time_and_dies_with_the_spec() {
++        let first = Spec::new("one");
++        let later = Spec::new("two");
++        let h = first.handle();
++        // SAFETY: the suite is static. A disposed handle is tested by ID only.
++        unsafe {
++            let io = &*suite(8).unwrap().cast::<ae::AEGP_IOInSuite7>();
++            let set = io.AEGP_SetInSpecStillSequenceNativeFPS.unwrap();
++            assert_eq!(io.AEGP_SetInSpecNativeFPS.unwrap()(h, 24 << 16), 0);
++            assert_eq!(set(h, 25 << 16), 0);
++            assert_ne!(set(h, -1), 0);
++            assert_eq!(first.info().fps, 24 << 16);
++            assert_eq!(first.sequence_fps(), 25 << 16);
++            assert_eq!(later.sequence_fps(), 0);
++            drop(first);
++            assert_ne!(set(h, 25 << 16), 0);
++        }
++    }
++
+     #[test]
+     fn image_readback_is_per_spec_in_all_four_input_suites() {
+         use std::ptr::null_mut;
+diff --git a/crates/bae-aex-runner/src/aegp/register.rs b/crates/bae-aex-runner/src/aegp/register.rs
+index 8c2508d3433..11b1d6b36ee 100644
+--- a/crates/bae-aex-runner/src/aegp/register.rs
++++ b/crates/bae-aex-runner/src/aegp/register.rs
+@@ -5,7 +5,6 @@
+ 
+ use std::ffi::{c_char, c_void};
+ use std::path::PathBuf;
+-use std::sync::atomic::{AtomicI32, Ordering};
+ use std::sync::{LazyLock, Mutex, PoisonError};
+ 
+ use after_effects_sys as ae;
+@@ -209,54 +208,13 @@ pub(super) fn suite(version: i32) -> &'static [Stub; STUB_SLOTS] {
+     }
+ }
+ 
+-/// AEGP_RegisterImportFlavor: a kind of file it imports by itself, by a number from 1.
+-unsafe extern "C" fn import_flavor(
+-    name: *const c_char,
+-    out: *mut ae::AE_FIM_ImportFlavorRef,
+-) -> ae::A_Err {
+-    // SAFETY: the plug-in's out value.
+-    match (name.is_null(), unsafe { fresh(out) }) {
+-        (false, Some(out)) => {
+-            not_yet("AEGP_RegisterImportFlavor");
+-            *out = FLAVORS.fetch_add(1, Ordering::Relaxed) + 1;
+-            ok()
+-        }
+-        _ => bad(),
+-    }
+-}
+-
+-/// How many kinds of files plug-ins said they import.
+-static FLAVORS: AtomicI32 = AtomicI32::new(0);
+-
+-fn is_flavor(flavor: ae::AE_FIM_ImportFlavorRef) -> bool {
+-    (1..=FLAVORS.load(Ordering::Relaxed)).contains(&flavor)
+-}
+-
+-unsafe extern "C" fn flavor_types(
+-    flavor: ae::AE_FIM_ImportFlavorRef,
+-    _: ae::A_long,
+-    _: *const ae::AEIO_FileKind,
+-    _: ae::A_long,
+-    _: *const ae::AEIO_FileKind,
+-) -> ae::A_Err {
+-    if is_flavor(flavor) { ok() } else { bad() }
+-}
+-
+-unsafe extern "C" fn flavor_callbacks(
+-    flavor: ae::AE_FIM_ImportFlavorRef,
+-    _: ae::AE_FIM_ImportFlags,
+-    callbacks: *const ae::AE_FIM_ImportCallbacks,
+-) -> ae::A_Err {
+-    if is_flavor(flavor) && !callbacks.is_null() {
+-        ok()
+-    } else {
+-        bad()
+-    }
+-}
+-
+-/// The File Import Manager suite: BAE imports nothing through a plug-in, but those that say
+-/// they could do more than that (Cineware's exporter and OpenEXR have menu commands).
+ pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
++    use super::fim::{
++        flavor_callbacks, flavor_types, import_flavor, sequence_options, set_imported_item,
++    };
++    type Options = ae::AE_FIM_ImportOptions;
++    type Item = ae::AEGP_ItemH;
++    type Sequence = ae::AEGP_FileSequenceImportOptions;
+     static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
+     type Flavor = unsafe extern "C" fn(*const c_char, *mut ae::AE_FIM_ImportFlavorRef) -> ae::A_Err;
+     type Types = unsafe extern "C" fn(
+@@ -281,6 +239,20 @@ pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
+             "AEGP_RegisterImportFlavorImportCallbacks",
+             slot!(flavor_callbacks, Callbacks),
+         ),
++        (
++            "AEGP_SetImportedItem",
++            slot!(
++                set_imported_item,
++                unsafe extern "C" fn(Options, Item) -> ae::A_Err
++            ),
++        ),
++        (
++            "AEGP_FileSequenceImportOptionsFromFIMImportOptions",
++            slot!(
++                sequence_options,
++                unsafe extern "C" fn(Options, *mut Sequence) -> ae::A_Err
++            ),
++        ),
+     ];
+     super::by_name(ae::kAEGPFIMSuite, version, &given, &TABLES)
+ }
+diff --git a/crates/bae-aex-runner/src/aeio.rs b/crates/bae-aex-runner/src/aeio.rs
+index a825b44b91e..df023cf7b79 100644
+--- a/crates/bae-aex-runner/src/aeio.rs
++++ b/crates/bae-aex-runner/src/aeio.rs
+@@ -36,6 +36,7 @@ struct Module {
+ /// All modules from one plug-in file, in registration order.
+ pub struct Formats {
+     modules: Vec<Module>,
++    importers: Vec<aegp::fim::Flavor>,
+     inputs: BTreeMap<usize, (usize, Spec)>,
+ }
+ 
+@@ -66,7 +67,7 @@ unsafe extern "C" fn message(error: ae::A_Err, text: *const ae::A_char) {
+ // start one plug-in. Guest registrations never reach this list.
+ static STARTING: Mutex<Vec<Module>> = Mutex::new(Vec::new());
+ 
+-fn extension(ext: ae::AEIO_FileExt) -> Option<String> {
++pub(crate) fn extension(ext: ae::AEIO_FileExt) -> Option<String> {
+     let bytes = ext.extension.map(|b| b as u8);
+     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+     let suffix = &bytes[..end];
+@@ -177,6 +178,7 @@ pub(crate) fn register(
+ pub(crate) fn registered() -> Formats {
+     let modules = std::mem::take(&mut *STARTING.lock().unwrap_or_else(PoisonError::into_inner));
+     Formats {
++        importers: aegp::fim::registered(modules.len()),
+         modules,
+         inputs: BTreeMap::new(),
+     }
+@@ -187,7 +189,7 @@ pub fn start(plugin: &Path) -> Result<Formats, String> {
+     let result = general::started_as(plugin, false);
+     let modules = registered();
+     result?;
+-    if modules.modules.is_empty() {
++    if modules.modules.is_empty() && modules.importers.is_empty() {
+         return Err("no AEIO modules registered".into());
+     }
+     Ok(modules)
+@@ -196,7 +198,27 @@ pub fn start(plugin: &Path) -> Result<Formats, String> {
+ impl Formats {
+     /// What BAE can cache and match without starting the plug-in again.
+     pub fn descriptions(&self) -> Vec<FileFormat> {
+-        self.modules.iter().map(|m| m.format.clone()).collect()
++        self.modules
++            .iter()
++            .map(|m| m.format.clone())
++            .chain(self.importers.iter().map(|m| m.format.clone()))
++            .collect()
++    }
++
++    /// Invoke only a registered importer from this plug-in and this scan.
++    pub fn import(
++        &self,
++        index: usize,
++        signature: i32,
++        request: &bae_aex_host::ipc::FileImport,
++    ) -> Result<std::path::PathBuf, String> {
++        let importer = self
++            .importers
++            .iter()
++            .find(|f| f.format.index == index && f.format.signature == signature)
++            .ok_or("no such file importer")?;
++        let (_, name) = file_name(&request.path)?;
++        importer.resolve(request, &name)
+     }
+ 
+     fn reader(&self, index: usize, signature: i32) -> Result<&Module, String> {
+@@ -252,6 +274,10 @@ impl Formats {
+         }
+         let id = spec.handle() as usize;
+         let mut info = spec.info();
++        if module.format.flags[0] & STILL != 0 {
++            // A still's movie timing never supplies the sequence preference.
++            info.fps = spec.sequence_fps();
++        }
+         info.stereo_pcm &=
+             module.format.flags[0] & AUDIO != 0 && module.calls.AEIO_GetSound.is_some();
+         self.inputs.insert(id, (index, spec));
+@@ -500,6 +526,7 @@ mod draw_tests {
+         info.flags = AUDIO | INPUT;
+         calls.AEIO_GetSound = Some(measure);
+         let files = Formats {
++            importers: Vec::new(),
+             modules: vec![Module {
+                 id: 1,
+                 refcon: 0,
+@@ -565,6 +592,7 @@ mod draw_tests {
+         };
+         calls.AEIO_DrawSparseFrame = Some(measured);
+         let files = Formats {
++            importers: Vec::new(),
+             modules: vec![Module {
+                 id: 1,
+                 refcon: 0,
+diff --git a/crates/bae-aex-runner/src/main.rs b/crates/bae-aex-runner/src/main.rs
+index bd3b195e87a..1666de1dad9 100644
+--- a/crates/bae-aex-runner/src/main.rs
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -842,6 +842,15 @@ impl State {
+                     Err(e) => Reply::Failed(e),
+                 }
+             }
++            Request::ImportFile(index, signature, request) => {
++                let Some(files) = &self.files else {
++                    return Reply::Failed("no file plug-in loaded".into());
++                };
++                match files.import(index, signature, &request) {
++                    Ok(path) => Reply::ImportedFile(path),
++                    Err(e) => Reply::Failed(e),
++                }
++            }
+             Request::VerifyFile(index, signature, path) => {
+                 let Some(files) = &self.files else {
+                     return Reply::Failed("no file plug-in loaded".into());
+diff --git a/crates/bae-aex-runner/src/stay.rs b/crates/bae-aex-runner/src/stay.rs
+index 33eaee14a67..e6ac65a0573 100644
+--- a/crates/bae-aex-runner/src/stay.rs
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -179,7 +179,11 @@ pub fn stay(
+         Ok(()) => Reply::Stays(Stays {
+             idle: effect.is_none() && aegp::has_idle_hooks(),
+             commands: aegp::commands(),
+-            formats: Some(crate::aeio::registered().descriptions()),
++            formats: Some(if effect.is_none() {
++                crate::aeio::registered().descriptions()
++            } else {
++                Vec::new()
++            }),
+         }),
+         Err(e) => Reply::Failed(e),
+     };
+diff --git a/crates/bae-media/src/sequence.rs b/crates/bae-media/src/sequence.rs
+index 00a894f2b80..2a61ec56f7b 100644
+--- a/crates/bae-media/src/sequence.rs
++++ b/crates/bae-media/src/sequence.rs
+@@ -476,7 +476,12 @@ impl ImageSequenceSource {
+     ) -> Result<Self, MediaError> {
+         // (The first of the range may be missing.)
+         let first_path = sequence.path_for(sequence.frames[0]);
++        let format = format.sequence_reader().unwrap_or(format);
+         let first = format.open(&first_path)?;
++        let frame_rate = first
++            .native_sequence_rate()
++            .filter(|r| is_valid_rate(*r))
++            .unwrap_or(frame_rate);
+         let mut info = first.info().clone();
+         info.kind = MediaKind::ImageSequence;
+         info.sequence = Some(sequence.info());
+diff --git a/crates/bae-media/src/source.rs b/crates/bae-media/src/source.rs
+index 64146805e42..696f7f2c691 100644
+--- a/crates/bae-media/src/source.rs
++++ b/crates/bae-media/src/source.rs
+@@ -193,6 +193,11 @@ pub trait MediaSource: Send {
+     /// Metadata, available immediately after opening.
+     fn info(&self) -> &MediaInfo;
+ 
++    /// Preferred rate reported by a still reader for an image sequence only.
++    fn native_sequence_rate(&self) -> Option<FrameRate> {
++        None
++    }
++
+     /// Opening for metadata alone already holds a live decoder. Include it
+     /// in the library's idle and memory limits before the first frame.
+     fn has_open_decoder(&self) -> bool {
+@@ -353,6 +358,23 @@ pub trait MediaFormat: Send + Sync {
+     /// `true` for single-image formats that can form image sequences.
+     fn is_image(&self) -> bool;
+ 
++    /// An import descriptor can select a source file for the existing decoder
++    /// registry. The selected file is opened directly, without following a
++    /// chain of further descriptors.
++    fn import_path(
++        &self,
++        _path: &Path,
++        _options: &OpenOptions,
++    ) -> Result<Option<PathBuf>, MediaError> {
++        Ok(None)
++    }
++
++    /// Optional per-sequence reader. Its lifetime spans all member opens,
++    /// allowing out-of-process formats to reuse their decoder process.
++    fn sequence_reader(&self) -> Option<Arc<dyn MediaFormat>> {
++        None
++    }
++
+     /// Whether this format takes `path` once [`Self::sniff`] or the extension
+     /// matched: for containers whose codec only the file's tables tell
+     /// (QuickTime Animation movies). Formats that decline leave the file to
+@@ -539,7 +561,7 @@ impl MediaFormats {
+         path: &Path,
+         options: &OpenOptions,
+     ) -> Result<Box<dyn MediaSource>, MediaError> {
+-        self.open_using(path, options, |format| format.open(path))
++        self.open_using(path, options, |format, source| format.open(source))
+             .map(|(source, _)| source)
+     }
+ 
+@@ -548,14 +570,16 @@ impl MediaFormats {
+         path: &Path,
+         options: &OpenOptions,
+     ) -> Result<OpenedSource, MediaError> {
+-        self.open_using(path, options, |format| format.open_for_library(path))
++        self.open_using(path, options, |format, source| {
++            format.open_for_library(source)
++        })
+     }
+ 
+     fn open_using(
+         &self,
+         path: &Path,
+         options: &OpenOptions,
+-        open: impl FnOnce(&dyn MediaFormat) -> Result<Box<dyn MediaSource>, MediaError>,
++        open: impl FnOnce(&dyn MediaFormat, &Path) -> Result<Box<dyn MediaSource>, MediaError>,
+     ) -> Result<OpenedSource, MediaError> {
+         if let Some(layer) = options.psd_layer {
+             return crate::psd::open(path, Some(layer)).map(|source| (source, None));
+@@ -566,7 +590,12 @@ impl MediaFormats {
+         {
+             return Err(MediaError::UnsupportedRaw("Blackmagic RAW (BRAW)"));
+         }
+-        let format = self.find(path)?;
++        let mut format = self.find(path)?;
++        let selected = format.import_path(path, options)?;
++        if let Some(target) = &selected {
++            format = self.find(target)?;
++        }
++        let path = selected.as_deref().unwrap_or(path);
+         if format.is_image() {
+             let sequence = match options.sequence {
+                 SequenceMode::Alphabetical => Some(sequence::alphabetical_sequence(path)?),
+@@ -582,7 +611,7 @@ impl MediaFormats {
+                 return Ok((Box::new(source.clone()), Some(source)));
+             }
+         }
+-        let result = open(format.as_ref());
++        let result = open(format.as_ref(), path);
+         if result.is_err()
+             && path
+                 .extension()
