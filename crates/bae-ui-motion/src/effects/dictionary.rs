@@ -41,35 +41,109 @@ fn selected(vendor: &str, category: Category) -> bool {
     showing_translations() && enabled(vendor, category)
 }
 
-type Selections = HashMap<String, HashMap<Category, bool>>;
-static SELECTIONS: LazyLock<RwLock<Selections>> = LazyLock::new(RwLock::default);
+static SELECTIONS: LazyLock<RwLock<bae_prefs::EffectTranslations>> = LazyLock::new(RwLock::default);
 
-/// The initial state for a dictionary's `vendor.id` and a single column.
 pub fn default_enabled(vendor: &str, category: Category) -> bool {
-    vendor != CC && category != Category::EffectName
+    bae_prefs::EffectTranslations::defaults(vendor)[category as usize]
 }
 
-/// Current state, independent of whether the UI is currently in Chinese.
 pub fn enabled(vendor: &str, category: Category) -> bool {
-    SELECTIONS
-        .read()
-        .unwrap()
-        .get(vendor)
-        .and_then(|row| row.get(&category))
-        .copied()
-        .unwrap_or_else(|| default_enabled(vendor, category))
+    SELECTIONS.read().unwrap().row(vendor)[category as usize]
 }
 
-/// Apply a saved preference or a checkbox change. Settings owns persistence.
-/// Lookups consult this on each draw without reloading dictionaries or plug-ins.
 pub fn set_enabled(vendor: &str, category: Category, on: bool) {
     SELECTIONS
         .write()
         .unwrap()
+        .vendors
         .entry(vendor.into())
-        .or_default()
-        .insert(category, on);
+        .or_insert_with(|| bae_prefs::EffectTranslations::defaults(vendor))[category as usize] = on;
     invalidate();
+}
+
+pub fn configure(store: &bae_prefs::PrefsStore) {
+    fn apply(prefs: &bae_prefs::Preferences) {
+        let next = prefs.effect_translations();
+        let mut current = SELECTIONS.write().unwrap();
+        if *current != next {
+            SHOW_TRANSLATIONS.store(next.enabled, Ordering::Relaxed);
+            *current = next;
+            invalidate();
+        }
+    }
+    apply(&store.current());
+    store.subscribe(apply);
+}
+
+/// Keep families distinct even if a publisher ships several suites. For an
+/// unrecognized plug-in the category comes from its own registration.
+fn family(def: &EffectDef) -> &str {
+    let name = def.match_name.as_str();
+    if name.starts_with("S_") || def.category.starts_with("Sapphire") {
+        "boris-fx"
+    } else if name.starts_with("BCC ") || def.category.starts_with("BCC ") {
+        "Boris FX · Continuum"
+    } else if name.starts_with("tc ")
+        || name.starts_with("Trapcode ")
+        || def.category.contains("Trapcode")
+    {
+        "Maxon · Trapcode"
+    } else if name.starts_with("Deep Glow") {
+        "Plugin Everything"
+    } else if name.starts_with("Twixtor") {
+        "RE:Vision Effects"
+    } else if name == "Optical Flares" {
+        "Video Copilot"
+    } else if def.category.is_empty() || super::standard_category(&def.category) {
+        &def.name
+    } else {
+        &def.category
+    }
+}
+
+pub fn installed() -> Vec<(String, String)> {
+    let Some(registries) = super::global() else {
+        return vec![];
+    };
+    let mut families = std::collections::BTreeMap::new();
+    for entry in registries.defs.snapshot().iter() {
+        let def = entry.item();
+        if def
+            .plugin
+            .as_ref()
+            .is_none_or(|p| p.id != bae_aex::catalog::OWNER)
+            || crate::catalog::ae_effect(&def.match_name).is_some()
+        {
+            continue;
+        }
+        if let Some(id) = personal::vendor(def) {
+            let label = if id == "boris-fx" {
+                "Boris FX · Sapphire"
+            } else {
+                id
+            };
+            families.insert(label.to_owned(), id.to_owned());
+        }
+    }
+    families.into_iter().map(|(name, id)| (id, name)).collect()
+}
+
+pub(super) fn menu_title(spec: bae_ui::MenuItemSpec, match_name: &str) -> bae_ui::MenuItemSpec {
+    let Some((_, effect)) = BUNDLED.effects.get(match_name) else {
+        return spec;
+    };
+    let Some(term) = effect.terms.get(&Text::Name) else {
+        return spec;
+    };
+    if spec.title != term.source {
+        return spec;
+    }
+    let id = match_name.to_owned();
+    spec.label_when(move |_| lookup(&id, Text::Name, &term.source))
+}
+
+pub(super) fn revision() -> u64 {
+    REVISION.load(Ordering::Acquire)
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -533,7 +607,7 @@ static LOCAL: LazyLock<Option<Dictionary>> = LazyLock::new(|| {
 });
 
 pub(crate) fn can_switch() -> bool {
-    super::chinese()
+    super::chinese() && SELECTIONS.read().unwrap().enabled
 }
 
 // The editor needs the default even when translations are temporarily hidden.
@@ -666,6 +740,19 @@ pub(crate) fn fixed_labels(match_name: &str) -> Option<Fixed> {
     })
 }
 
+/// Also index the alternative spelling when translations are off.
+pub(super) fn alternate(match_name: &str, shown: &str) -> Option<&'static str> {
+    let (_, effect) = BUNDLED.effects.get(match_name)?;
+    let term = effect.terms.get(&Text::Name)?;
+    if shown == term.source {
+        Some(&term.value)
+    } else if shown == term.value {
+        Some(&term.source)
+    } else {
+        None
+    }
+}
+
 fn tips_enabled(resources: &bae_app::Resources) -> bool {
     resources
         .get::<std::sync::Arc<bae_prefs::PrefsStore>>()
@@ -698,6 +785,7 @@ pub(super) fn check_cached_labels(dirs: &bae_platform::AppDirs) {
     use personal::{Entry, Store};
     let mut def = tests::glow();
     def.match_name = "Label Test".into();
+    def.category = "Label Vendor".into();
     def.params.truncate(2);
     def.params[0].name = "Flow".into();
     def.params[1].name = "Opacity".into();
@@ -718,6 +806,21 @@ pub(super) fn check_cached_labels(dirs: &bae_platform::AppDirs) {
     assert_eq!(labels[&50], "Flow");
     assert_eq!(labels[&1000], "不透明度");
     assert!(std::sync::Arc::ptr_eq(&labels, &get()));
+    assert!(
+        installed()
+            .iter()
+            .any(|(id, name)| id == "Label Vendor" && name == id)
+    );
+    let prefs = bae_prefs::PrefsStore::default();
+    configure(&prefs);
+    let mut draft = (*prefs.current()).clone();
+    let mut table = draft.effect_translations();
+    table.vendors.insert("Label Vendor".into(), [false; 4]);
+    draft.set_effect_translations(&table);
+    prefs.set(draft).unwrap();
+    assert_eq!(get()[&1000], "Opacity");
+    prefs.set(bae_prefs::Preferences::default()).unwrap();
+    assert_eq!(get()[&1000], "不透明度");
     let mut store = Store::open(dirs).unwrap();
     let mut book = store.book.clone();
     book.insert(row);

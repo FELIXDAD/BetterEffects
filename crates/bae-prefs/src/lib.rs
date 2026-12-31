@@ -49,6 +49,36 @@ pub const FILE_NAME: &str = "preferences.json";
 /// Where the user's skins are kept in the file (not a schema key).
 const CUSTOM_SKINS: &str = "appearance.custom_skins";
 
+/// Effect name, parameter name, pop-up options, buttons and labels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EffectTranslations {
+    pub enabled: bool,
+    pub vendors: BTreeMap<String, [bool; 4]>,
+}
+
+impl Default for EffectTranslations {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            vendors: BTreeMap::new(),
+        }
+    }
+}
+
+impl EffectTranslations {
+    pub fn defaults(vendor: &str) -> [bool; 4] {
+        let on = vendor != "cc";
+        [false, on, on, on]
+    }
+
+    pub fn row(&self, vendor: &str) -> [bool; 4] {
+        self.vendors
+            .get(vendor)
+            .copied()
+            .unwrap_or_else(|| Self::defaults(vendor))
+    }
+}
+
 /// Preference values.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preferences {
@@ -315,6 +345,33 @@ impl Preferences {
         self.values
             .get(keys::RAM_RESERVED_GB)
             .and_then(Value::as_i64)
+    }
+
+    /// Translation choices live outside AE's own schema. Keys for temporarily
+    /// absent plug-ins survive a rescan or a change to another vendor's row.
+    pub fn effect_translations(&self) -> EffectTranslations {
+        let saved = self.extra.get("appearance.effect_translations");
+        let mut settings = EffectTranslations::default();
+        if let Some(saved) = saved {
+            settings.enabled = saved["enabled"].as_bool().unwrap_or(true);
+            if let Some(rows) = saved["vendors"].as_object() {
+                for (id, value) in rows {
+                    if let Ok(row) = serde_json::from_value(value.clone()) {
+                        settings.vendors.insert(id.clone(), row);
+                    }
+                }
+            }
+        }
+        settings
+    }
+
+    pub fn set_effect_translations(&mut self, settings: &EffectTranslations) {
+        self.extra.insert(
+            "appearance.effect_translations".into(),
+            serde_json::json!({
+                "enabled": settings.enabled, "vendors": settings.vendors
+            }),
+        );
     }
 
     /// Restore factory values, keeping this machine's current measurements

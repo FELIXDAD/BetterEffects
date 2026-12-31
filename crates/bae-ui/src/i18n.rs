@@ -56,6 +56,16 @@ macro_rules! tr {
 
 /// Shell strings. Keep in sync with docs/glossary.md.
 const ZH: &[(&str, &str)] = &[
+    ("Plugin Translation", "插件翻译"),
+    ("Enable Plug-in Translation", "启用插件翻译"),
+    ("Vendor", "厂商"),
+    ("Effect Name", "效果名"),
+    ("Parameter Name", "参数名"),
+    ("Pop-up Options", "下拉选项"),
+    ("Buttons and Labels", "按钮和标签"),
+    ("All Original", "全部原文"),
+    ("Parameters Only", "只汉化参数"),
+    ("All Chinese", "全部中文"),
     ("Theme name", "主题名称"),
     (
         crate::read_only::READ_ONLY,

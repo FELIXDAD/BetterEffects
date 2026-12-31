@@ -14,6 +14,7 @@
 mod expression_preview;
 mod memory_bar;
 mod skins;
+mod translations;
 
 pub use memory_bar::MemoryBar;
 pub use skins::{EXPORT_SKIN, IMPORT_SKIN};
@@ -397,6 +398,7 @@ pub struct SettingsDialog {
     save_theme_name: Option<String>,
     display_changed: bool,
     page: usize,
+    translation_vendors: Vec<(String, String)>,
     /// The page the list was last scrolled to.
     listed: Option<usize>,
     draft: Preferences,
@@ -582,7 +584,11 @@ impl SettingsDialog {
     /// page, Startup & Repair) with a copy of `current`.
     pub fn open(&mut self, page: Option<&str>, current: &Preferences) {
         self.page = page
-            .and_then(|id| PAGES.iter().position(|p| p.id == id))
+            .and_then(|id| {
+                translations::pages()
+                    .find(|(_, p)| p.id == id)
+                    .map(|(i, _)| i)
+            })
             .unwrap_or(0);
         self.listed = None;
         self.draft = current.clone();
@@ -607,7 +613,16 @@ impl SettingsDialog {
 
     /// Id of the page shown.
     pub fn page(&self) -> &'static str {
-        PAGES[self.page].id
+        self.active_page().id
+    }
+
+    fn active_page(&self) -> &'static schema::Page {
+        PAGES.get(self.page).unwrap_or(&translations::PAGE)
+    }
+
+    /// The host supplies the installed plug-in families. CC is always available.
+    pub fn set_translation_vendors(&mut self, vendors: Vec<(String, String)>) {
+        self.translation_vendors = vendors;
     }
 
     /// The edited, not yet stored values.
@@ -782,6 +797,9 @@ impl SettingsDialog {
             egui::Stroke::new(1.0, color::FIELD_BORDER),
             egui::StrokeKind::Inside,
         );
+        if self.page == PAGES.len() && crate::i18n::lang() != crate::Lang::Zh {
+            self.page = 0;
+        }
         let mut pages = part(ui, 1.0, LIST_W - 2.0);
         pages.spacing_mut().item_spacing.y = 0.0;
         pages.add_space(2.0);
@@ -792,11 +810,15 @@ impl SettingsDialog {
         let content_w = SIZE.x - CONTENT_X - CONTENT_GAP - button_w;
         let mut page = part(ui, CONTENT_X, content_w);
         egui::ScrollArea::vertical()
-            .id_salt(PAGES[self.page].id)
+            .id_salt(self.page())
             .auto_shrink([false, false])
             .show(&mut page, |ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                self.items(ui, PAGES[self.page].items);
+                if self.page == PAGES.len() {
+                    translations::show(ui, &mut self.draft, &self.translation_vendors);
+                } else {
+                    self.items(ui, self.active_page().items);
+                }
             });
         let mut buttons = part(ui, SIZE.x - button_w, button_w);
         buttons.spacing_mut().item_spacing.y = BUTTON_GAP;
@@ -804,19 +826,25 @@ impl SettingsDialog {
             dialog::pill_width(&mut buttons, text, text == texts[0], true, button_w).clicked()
         });
         // Previous / Next wrap around and are never disabled (AE 26).
-        let n = PAGES.len();
         match clicked.iter().position(|c| *c) {
             Some(0) => outcome = Outcome::Ok(self.draft.clone()),
             Some(1) => outcome = Outcome::Cancel,
-            Some(2) => self.page = (self.page + n - 1) % n,
-            Some(3) => self.page = (self.page + 1) % n,
+            Some(direction @ (2 | 3)) => {
+                let pages: Vec<_> = translations::pages().map(|(i, _)| i).collect();
+                let index = pages
+                    .iter()
+                    .position(|i| *i == self.page)
+                    .unwrap_or_default();
+                let step = if direction == 2 { pages.len() - 1 } else { 1 };
+                self.page = pages[(index + step) % pages.len()];
+            }
             _ => {}
         }
         outcome
     }
 
     fn page_list(&mut self, ui: &mut Ui) {
-        for (i, page) in PAGES.iter().enumerate() {
+        for (i, page) in translations::pages() {
             let selected = i == self.page;
             let size = vec2(ui.available_width(), LIST_ROW);
             let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());

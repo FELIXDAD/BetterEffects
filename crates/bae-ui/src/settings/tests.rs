@@ -455,6 +455,51 @@ fn plugin_translation_page_follows_the_ui_language() {
     english.run();
     assert_eq!(english.state().dialog.page(), "grids_guides");
     crate::i18n::set_lang(crate::Lang::Zh);
-    let zh = harness("plugin_translations", &prefs);
+    let mut zh = harness("plugin_translations", &prefs);
     assert_eq!(zh.state().dialog.page(), "plugin_translations");
+    assert!(zh.query_by_label("CC").is_some());
+    assert!(zh.query_by_label("Boris FX · Sapphire").is_none());
+    zh.state_mut()
+        .dialog
+        .set_translation_vendors(vec![("boris-fx".into(), "Boris FX · Sapphire".into())]);
+    zh.run();
+    let click = |h: &mut Harness<'_, State>, name: &str| {
+        h.get_by_label(name).click();
+        h.run();
+    };
+    let current =
+        |h: &Harness<'_, State>, id: &str| h.state().dialog.draft().effect_translations().row(id);
+    assert_eq!(current(&zh, "cc"), [false; 4]);
+    assert_eq!(current(&zh, "boris-fx"), [false, true, true, true]);
+    let cell = crate::a11y::context(&["CC", "效果名"]);
+    click(&mut zh, &cell);
+    assert_eq!(current(&zh, "cc"), [true, false, false, false]);
+    click(&mut zh, "CC");
+    assert_eq!(current(&zh, "cc"), [true; 4]);
+    click(&mut zh, "参数名");
+    assert_eq!(current(&zh, "boris-fx"), [false, false, true, true]);
+    assert_eq!(current(&zh, "cc"), [true, false, true, true]);
+    click(&mut zh, "全部中文");
+    assert_eq!(current(&zh, "boris-fx"), [true; 4]);
+    click(&mut zh, "全部原文");
+    assert_eq!(current(&zh, "cc"), [false; 4]);
+    click(&mut zh, "只汉化参数");
+    assert_eq!(current(&zh, "boris-fx"), [false, true, true, true]);
+    click(&mut zh, "启用插件翻译");
+    let draft = zh.state().dialog.draft();
+    assert!(!draft.effect_translations().enabled);
+    let (restored, errors) = Preferences::from_json(&draft.to_json());
+    assert!(errors.is_empty());
+    assert_eq!(draft.effect_translations(), restored.effect_translations());
+    assert_eq!(
+        restored.effect_translations().row("boris-fx"),
+        [false, true, true, true]
+    );
+    assert!(prefs.effect_translations().enabled);
+    click(&mut zh, tr("Previous"));
+    assert_eq!(zh.state().dialog.page(), "appearance");
+    click(&mut zh, tr("Next"));
+    assert_eq!(zh.state().dialog.page(), "plugin_translations");
+    click(&mut zh, tr("Cancel"));
+    assert_eq!(zh.state().outcomes.last(), Some(&Outcome::Cancel));
 }

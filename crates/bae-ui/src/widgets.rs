@@ -743,6 +743,17 @@ pub fn checkbox_named(
     name: &str,
     gap: f32,
 ) -> Response {
+    checkbox_group(ui, checked, false, label, name, gap)
+}
+
+pub(crate) fn checkbox_group(
+    ui: &mut Ui,
+    checked: &mut bool,
+    mixed: bool,
+    label: &str,
+    name: &str,
+    gap: f32,
+) -> Response {
     crate::read_only::lockable(ui, |ui| {
         let (layout, mut resp) = Toggle::allocate(ui, label, gap);
         if resp.clicked() {
@@ -752,7 +763,14 @@ pub fn checkbox_named(
         let resp = resp.labeled_toggle(egui::WidgetType::Checkbox, name, *checked);
         let on = *checked;
         layout.paint(ui, &resp, |p, b, ink| {
-            if on {
+            if mixed && !resp.changed() {
+                p.rect_filled(b, Toggle::RADIUS, ink);
+                p.rect_filled(
+                    Rect::from_center_size(b.center(), vec2(8., 2.)),
+                    0.,
+                    color::FIELD,
+                );
+            } else if on {
                 p.rect_filled(b, Toggle::RADIUS, ink);
                 icons::paint(
                     p,
