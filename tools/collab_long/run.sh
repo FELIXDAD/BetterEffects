@@ -42,4 +42,11 @@ for mode in hub folder; do
         PACE=1 run "$mode-hour" 2100 hour_and_return
     fi
 done
+if [[ -n "$FULL" ]]; then
+    for mode in hub folder; do
+        if [[ $mode == hub ]]; then export HUB=1; else unset HUB; fi
+        MIB=130 PACE=1 run "$mode-paced" 1300 first_join
+        MIB=$big run "$mode-join" 1300 first_join
+    done
+fi
 exit "$rc"

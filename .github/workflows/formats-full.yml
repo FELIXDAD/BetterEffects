@@ -8,7 +8,36 @@ env:
   CARGO_INCREMENTAL: '0'
   CARGO_TERM_COLOR: never
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 16
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-history
+          cache-on-failure: true
+      - shell: bash
+        run: |
+          set -o pipefail
+          git restore --source=67192c2fbb4 -- apps/bae/src/document/links.rs
+          rm crates/bae-sync/examples/probe_cut.rs
+          rustup target add x86_64-pc-windows-gnu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+          export CARGO_BUILD_TARGET=x86_64-pc-windows-gnu
+          cargo check --workspace --all-targets --locked 2>&1 | tee check.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checked
+          path: check.log
   seed:
+    needs: check
     runs-on: macos-26
     timeout-minutes: 18
     steps:
@@ -71,6 +100,7 @@ jobs:
           path: 'evidence/speed.log'
       - run: |
           python3 tools/collab_long/patch.py
+          python3 tools/collab_long/trace-join.py
           FULL=1 bash tools/collab_long/run.sh
       - if: always()
         uses: actions/upload-artifact@v4
