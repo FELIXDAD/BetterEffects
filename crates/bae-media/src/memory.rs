@@ -424,10 +424,23 @@ fn note_if_crowded(memory: GpuMemory) {
     if memory.used <= memory.limit() || memory.limit() >= own_limit {
         return;
     }
-    if SAID.swap(true, Ordering::Relaxed) {
+    if SAID.load(Ordering::Relaxed) {
         return;
     }
+    // Reading process counters takes tens of milliseconds. Retry later
+    // if it was our plug-ins, leaving the one notice for a real conflict.
+    static CHECKED: parking_lot::Mutex<Option<Instant>> = parking_lot::Mutex::new(None);
+    {
+        let mut last = CHECKED.lock();
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(10)) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
     let crowded = crowded(memory);
+    if crowded.others <= crowded.total / 8 || SAID.swap(true, Ordering::Relaxed) {
+        return;
+    }
     tracing::warn!(
         used_mib = memory.used >> 20,
         limit_mib = memory.limit() >> 20,
@@ -444,12 +457,22 @@ pub fn crowded_now() -> Option<Crowded> {
     Some(crowded(memory)).filter(|now| now.others > now.total / 8)
 }
 
+// The same live PID list as Preferences. Query it only for attribution,
+// never to raise the amount of memory the card has available.
+static RUNNERS: std::sync::OnceLock<fn() -> Vec<u32>> = std::sync::OnceLock::new();
+
+/// Registers the host's source of plug-in processes for GPU memory notices.
+pub fn set_plugin_processes(list: fn() -> Vec<u32>) {
+    let _ = RUNNERS.set(list);
+}
+
 fn crowded(memory: GpuMemory) -> Crowded {
+    let plugins = RUNNERS.get().map_or_else(Vec::new, |list| list());
     crowded_by(
         memory,
         &system::graphics_card_users(),
         system::graphics_card_used().unwrap_or_default(),
-        (std::process::id(), &[]),
+        (std::process::id(), &plugins),
         bae_platform::process::program_name,
     )
 }
@@ -458,22 +481,19 @@ fn crowded_by(
     memory: GpuMemory,
     users: &[(u32, u64)],
     used: u64,
-    (ours, _plugins): (u32, &[u32]),
+    own: (u32, &[u32]),
     name: impl Fn(u32) -> Option<String>,
 ) -> Crowded {
-    let users: Vec<_> = users
+    let shares = shares_of(memory, users, used, own, name);
+    // Not all adapters report totals. Keep the largest outside process
+    // as a lower bound when the reported total is too small.
+    let other = users
         .iter()
-        .copied()
-        .filter(|&(pid, bytes)| pid != ours && bytes <= memory.total)
-        .collect();
+        .find(|&&(pid, bytes)| pid != own.0 && !own.1.contains(&pid) && bytes <= memory.total);
     Crowded {
         total: memory.total,
-        others: used
-            .saturating_sub(memory.used)
-            .max(users.first().map_or(0, |user| user.1)),
-        most: users
-            .iter()
-            .find_map(|&(pid, bytes)| Some((name(pid)?, bytes))),
+        others: shares.others.max(other.map_or(0, |user| user.1)),
+        most: shares.most,
     }
 }
 
@@ -703,6 +723,7 @@ const TICK: Duration = Duration::from_millis(500);
 /// give the memory back).
 const CUT_EVERY: Duration = Duration::from_secs(2);
 /// Minimum headroom and quiet time before doubling the scale.
+const RETRY_LIMIT: Duration = Duration::from_secs(60);
 const CARD_RECOVERY: (u64, Duration) = (5, Duration::from_secs(4));
 const SHARED_RECOVERY: (u64, Duration) = (15, Duration::from_secs(10));
 /// [`TIGHT`] from which on it is [`still_tight`]: a second after the first look.
@@ -1033,6 +1054,11 @@ struct Watcher {
     changed: Option<Instant>,
     /// Dedicated memory used and overrun when the last cut was made.
     last_cut: Option<(u64, u64)>,
+    /// When we grew and how much the card held just before.
+    grew: Option<(Instant, u64)>,
+    /// Cooldown and headroom needed after growth quickly had to be undone.
+    retry: Duration,
+    needed: u64,
     /// Since when the use has been well under the limit.
     calm: Option<Instant>,
     /// [`TIGHT`].
@@ -1062,8 +1088,14 @@ impl Watcher {
                 "memory is tight: exports have fewer frames under way"
             );
         }
-        let (headroom, wait) = if memory.beside.is_none() {
-            CARD_RECOVERY
+        let card = memory.beside.is_none();
+        let (headroom, wait) = if card {
+            if self.grew.is_some_and(|(at, _)| now - at >= RETRY_LIMIT) {
+                self.grew = None;
+                self.retry = Duration::ZERO;
+                self.needed = 0;
+            }
+            (CARD_RECOVERY.0, CARD_RECOVERY.1.max(self.retry))
         } else {
             SHARED_RECOVERY
         };
@@ -1082,6 +1114,13 @@ impl Watcher {
                 over || self.tight >= TIGHT_FOR_LONG
             };
             if give && since(self.changed) >= CUT_EVERY && cut() {
+                if card
+                    && let Some((at, before)) = self.grew.take()
+                    && now - at <= CARD_RECOVERY.1 * 2
+                {
+                    self.retry = (wait * 2).min(RETRY_LIMIT);
+                    self.needed = memory.used.saturating_sub(before);
+                }
                 self.changed = Some(now);
                 self.last_cut = Some((memory.used, excess));
                 // (That it is kept to is no news where somebody asked for it.)
@@ -1099,8 +1138,13 @@ impl Watcher {
             }
         } else if memory.used < limit / 100 * (100 - headroom) {
             let calm = *self.calm.get_or_insert(now);
-            if under_pressure() && now - calm >= wait && since(self.changed) >= wait {
+            // Don't repeat a known overshoot with unchanged headroom.
+            // Recheck after a minute even if nothing else changed.
+            let fits =
+                !card || limit - memory.used >= self.needed || since(self.changed) >= RETRY_LIMIT;
+            if under_pressure() && fits && now - calm >= wait && since(self.changed) >= wait {
                 grow();
+                self.grew = card.then_some((now, memory.used));
                 self.last_cut = None;
                 self.changed = Some(now);
                 self.calm = Some(now);
@@ -1419,6 +1463,38 @@ mod tests {
             grow();
         }
         assert!((1..=3).contains(&count), "repeated cuts at ticks {cuts:?}");
+    }
+
+    #[test]
+    fn growth_backoff_restarts_after_a_stable_minute() {
+        let _alone = limits();
+        let gib = 1u64 << 30;
+        set_max_percent(80);
+        let mut card = GpuMemory {
+            used: 0,
+            budget: 7 * gib,
+            total: 8 * gib,
+            beside: None,
+        };
+        let limit = card.limit();
+        let mut now = Instant::now();
+        let mut w = Watcher::default();
+        for (i, delay) in [4, 8, 16, 32, 60, 60].into_iter().enumerate() {
+            card.used = limit + (1 << 20);
+            w.look(card, false, now);
+            card.used = limit / 2 - ((i as u64) << 20);
+            now += TICK;
+            w.look(card, false, now);
+            now += Duration::from_secs(delay);
+            w.look(card, false, now - TICK);
+            assert_eq!(cache_scale(), 0.5);
+            w.look(card, false, now);
+            assert_eq!(cache_scale(), 1.);
+            now += CUT_EVERY;
+        }
+        w.look(card, false, now + RETRY_LIMIT);
+        assert!(w.retry.is_zero());
+        assert_eq!(w.needed, 0);
     }
 
     #[test]

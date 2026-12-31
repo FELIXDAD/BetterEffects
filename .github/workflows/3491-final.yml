@@ -1,0 +1,86 @@
+name: Preview retention, per effect identity, ruler overlays and card use
+on:
+  push:
+    branches: ['tmp/feedback-3491-final*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      BAE_GPU_BACKEND: vulkan
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_VALIDATION: '0'
+      XDG_RUNTIME_DIR: /tmp/bae-green-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 15
+      - run: |
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers libxkbcommon-dev libfontconfig1-dev libudev-dev fonts-dejavu-core
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-green-ubuntu
+          cache-on-failure: true
+
+      - name: Before review changes
+        run: |
+          set -euxo pipefail
+          mkdir results
+          git restore --source=fdbced57309 -- crates apps
+          cargo test --locked -p bae-plugin --lib -- same_shader_with_different_manifest_settings |& tee results/decl-red.txt || grep -q 'different_manifest_settings_is_a_new_picture ... FAILED' results/decl-red.txt
+          cargo test --locked -p bae-media --lib -- filling_the_cache_after_growth |& tee results/pressure-red.txt || grep -q 'repeated cuts' results/pressure-red.txt
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- disk_frames_follow_the_effects a_late_copy_only_displaces the_ruler_uses --test-threads=1 --nocapture |& tee results/ui-red.txt || grep -q 'test result: FAILED' results/ui-red.txt
+          grep -q '3 failed' results/ui-red.txt
+      - name: Per-effect cached pictures, controls on ruler drags and memory
+        if: always() && !cancelled()
+        run: |
+          set -euxo pipefail
+          git restore -- crates apps
+          cargo test --locked -p bae-media --lib -- memory::tests --test-threads=1 |& tee results/pressure.txt
+          cargo test --locked -p bae-plugin --lib -- same_shader_with_different_manifest_settings |& tee results/decl.txt
+          f=crates/bae-ui-motion/src/playback.rs
+          cat .github/copy_worker.rs >> "$f"
+          sed -i '/bae_gpu::warm_up::raise_priority(write.urgent);/a\        std::thread::sleep(Duration::from_millis(LAG_COPY.load(std::sync::atomic::Ordering::Relaxed)));' "$f"
+          w=crates/bae-ui-motion/src/tests/playback_worker.rs
+          echo '#[test]' >> "$w"
+          cat .github/copy_drag.rs >> "$w"
+          sed -i '/results.push((case, drawn, disk.reads()));/a\        eprintln!("DISK {case} {drawn} drawn {} read",disk.reads());' "$w"
+          cat .github/ruler_eval.rs >> crates/bae-ui-motion/src/viewer/tests/continuity.rs
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- disk_frames_follow_the_effects disk_frames::tests a_late_copy_only_displaces viewer::tests::continuity scrubbing_past_a_shown_picture feedback_copy_drag --test-threads=1 --nocapture |& tee results/green.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preview-check
+          path: results
+          retention-days: 2
+      - name: Application wiring and clippy
+        if: always() && !cancelled()
+        run: |
+          set -euxo pipefail
+          git restore -- crates apps
+          cargo clippy --locked -p bae-media -p bae-render -p bae-ui-motion -p bae-plugin -p bae-aex -p bae-shell --lib --tests --features bae-gpu/vulkan --no-deps -- -D warnings |& tee results/lint.txt
+      - name: Teardown with and without the seek change
+        if: always() && !cancelled()
+        run: |
+          set -euxo pipefail
+          for rev in 476c34c25f8 cfbda103171; do
+            git restore --source="$rev" -- crates
+            for n in 1 2 3; do
+              cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- frames_are_prepared_side_by_side --test-threads=1 --nocapture |& tee "results/$rev-$n.txt" || grep -q 'a thread stays' "results/$rev-$n.txt"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preview-all
+          path: results
+          retention-days: 2

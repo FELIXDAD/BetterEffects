@@ -392,6 +392,7 @@ enum Backend {
 /// A native library of one plugin, in or out of process, with its health.
 pub struct NativePlugin {
     id: String,
+    file_version: u64,
     backend: Backend,
     info: LibraryInfo,
     disabled: AtomicBool,
@@ -520,6 +521,7 @@ pub fn load_plugin(
     check_exports(manifest, &info).map_err(err)?;
     Ok(Arc::new(NativePlugin {
         id: id.to_owned(),
+        file_version: bae_render::effect::file_variant(&path),
         backend,
         info,
         disabled: AtomicBool::new(false),
@@ -1146,6 +1148,10 @@ const UNBOUNDED: IRect = IRect {
 };
 
 impl Effect for NativeEffect {
+    fn variant(&self) -> u64 {
+        self.plugin.file_version
+    }
+
     fn def(&self) -> &EffectDef {
         &self.def
     }

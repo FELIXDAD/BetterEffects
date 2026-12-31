@@ -764,8 +764,19 @@ impl std::ops::Deref for Ready {
     }
 }
 
+/// Keep the evaluation for the picture being drawn, not one per cached
+/// frame. A cache hit skips evaluation, so a lane supplies just its controls.
+#[derive(Default)]
+struct Ruler {
+    fresh: Option<Arc<bae_anim::EvaluatedComp>>,
+    pending: Option<Arc<Slot>>,
+    dispatched: bool,
+    ready: Option<Arc<bae_anim::EvaluatedComp>>,
+}
+
 #[derive(Default)]
 struct Mailbox {
+    ruler: Option<Ruler>,
     cache: DisplayCache,
     demand: Option<Demand>,
     ready: VecDeque<Ready>,
@@ -919,7 +930,9 @@ impl Mailbox {
     fn can_finish_copy(&self, scene: &Scene, bytes: u64) -> bool {
         self.demand.as_ref().is_some_and(|d| {
             std::ptr::eq(d.scene.as_ref(), scene)
-                && self.cache.ram.stats().bytes.saturating_add(bytes) <= self.cache.ram.capacity()
+                && (d.stands_still() && bytes <= self.cache.ram.capacity()
+                    || self.cache.ram.stats().bytes.saturating_add(bytes)
+                        <= self.cache.ram.capacity())
         })
     }
 
@@ -1751,6 +1764,7 @@ impl PlaybackPreview {
 
     pub(super) fn stop(&mut self) {
         let mut state = self.shared.state.lock().unwrap();
+        state.ruler = None;
         if state.demand.take().is_some() {
             state.start_over();
             state.ready.clear();
@@ -2005,6 +2019,12 @@ impl PlaybackPreview {
                 repaint: repaint.clone(),
             });
         }
+        if replaced || !dragging_time {
+            state.ruler = None;
+        }
+        if dragging_time {
+            state.ruler.get_or_insert_default();
+        }
         let before = self.shown.clone();
         let stride = i64::from(skip) + 1;
         // The pictures the display gets to show come first.
@@ -2218,6 +2238,31 @@ impl PlaybackPreview {
         }
         let shown = self.shown.as_ref()?;
         Some((shown.image()?, shown.time, &shown.errors))
+    }
+
+    /// Return only matched pairs. While a cached picture waits for its
+    /// controls, the viewer keeps its previous pair. Don't chase the mouse
+    /// by cancelling work in progress.
+    pub(super) fn ruler_picture(&mut self) -> Option<(PreviewImage, Arc<bae_anim::EvaluatedComp>)> {
+        let mut state = self.shared.state.lock().unwrap();
+        let ruler = state.ruler.as_mut()?;
+        if let Some(slot) = &ruler.pending {
+            let image = slot.image()?;
+            let comp = ruler.ready.take()?;
+            self.shown = ruler.pending.take();
+            ruler.fresh = Some(comp.clone());
+            return Some((image, comp));
+        }
+        let slot = self.shown.as_ref()?;
+        if let Some(comp) = &ruler.fresh
+            && comp.time == slot.time
+        {
+            return Some((slot.image()?, comp.clone()));
+        }
+        ruler.pending = Some(slot.clone());
+        ruler.dispatched = false;
+        self.shared.changed.notify_all();
+        None
     }
 
     pub(super) fn scope_source(&self) -> Option<bae_render::GpuImage> {
@@ -2508,7 +2553,9 @@ fn disk_key(job: &Job, engine: &RenderEngine, binary_stamp: u64) -> Option<u64> 
     job.disk_revision.hash(&mut state);
     job.scene.key.resolution.hash(&mut state);
     job.scene.key.sources.hash(&mut state);
-    job.scene.key.effects.hash(&mut state);
+    // content_hash includes the implementations used in this picture.
+    // The generation of the entire registry can change on every startup.
+    job.scene.key.display.hash(&mut state);
     job.time.hash(&mut state);
     engine.renderer.content_hash(&job.rc).hash(&mut state);
     media_versions(&job.rc, &job.scene.files, &mut state)?;
@@ -3195,15 +3242,25 @@ fn deliver(
     }
     let time = slot.time;
     if state.epoch != epoch {
-        // Never retire the new request (even for this same time), change
-        // the picture on screen or displace a cached frame for a late copy.
+        // Never retire the new request or change the picture on screen.
+        // At rest prefer nearer frames, and at a tie the earlier one.
         if let Some(frame) = ram
             && state.can_finish_copy(scene, frame.bytes())
         {
             let key = scene.key.frame(time);
+            let d = state.demand.as_ref().unwrap();
+            let rate = d.rate;
+            let at = rate.time_to_frame(d.at);
+            let parked = d.stands_still();
             let cache = &mut state.cache;
-            if cache.ram.content_hash(&key).is_none() {
-                let bytes = frame.bytes();
+            let bytes = frame.bytes();
+            let rank = |t| {
+                let f = rate.time_to_frame(t);
+                (f.abs_diff(at), f > at)
+            };
+            if cache.ram.content_hash(&key).is_none()
+                && (!parked || cache.ram.make_room_near(&key, bytes, rank))
+            {
                 cache
                     .ram
                     .insert(key.clone(), frame, bytes, deps, slot.content_key);

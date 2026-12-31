@@ -397,7 +397,6 @@ pub struct CompositionViewer {
     eval: EvalCache,
     /// Whether expressions follow what is dragged here.
     followers: follow::Followers,
-    #[cfg(test)]
     pub(crate) last_comp: Option<std::sync::Arc<EvaluatedComp>>,
     outlines: outlines::Outlines,
     /// CC Particle World producer paths (expressions evaluated once per time).
@@ -2040,7 +2039,21 @@ impl Panel for CompositionViewer {
             && self.snapshot_shown.is_none()
             && !bae_ui::keylocks::caps_lock(cx.resources)
             && !session.lock().holds_picture();
-        if (playback.is_some() || ruler) && self.gpu.is_some() && !editing {
+        let mut ruler_comp = None;
+        if ruler
+            && !editing
+            && playback.is_none()
+            && let Some(g) = self.gpu.as_mut()
+        {
+            if let Some((picture, evaluated)) = g.playback.ruler_picture() {
+                completed = Some(picture);
+                ruler_comp = Some(evaluated);
+            } else {
+                completed = None;
+                ruler_comp = self.last_comp.clone().filter(|c| c.path == info.path);
+            }
+        }
+        if (playback.is_some() || ruler && ruler_comp.is_none()) && self.gpu.is_some() && !editing {
             // (What was drawn here before is older from now on.)
             if completed.is_some()
                 && let Some(g) = self.gpu.as_mut()
@@ -2188,7 +2201,9 @@ impl Panel for CompositionViewer {
         // The evaluation of the last frame when nothing changed since, and
         // after an edit only the layers it touched evaluated again; shared
         // with the live renderer, copied only when drags change it here.
-        let mut comp = match eval.evaluate_comp_shared(cx.stage, &info.path, time) {
+        let mut comp = match ruler_comp
+            .map_or_else(|| eval.evaluate_comp_shared(cx.stage, &info.path, time), Ok)
+        {
             Ok(c) => c,
             Err(e) => {
                 ui.painter().text(
@@ -2238,10 +2253,8 @@ impl Panel for CompositionViewer {
                 follow = self.followers.follow();
             }
         }
-        #[cfg(test)]
-        {
-            self.last_comp = Some(comp.clone());
-        }
+        // Keep the last controls while a cached picture is being evaluated.
+        self.last_comp = Some(comp.clone());
         // The 3D view: 3D layers are seen through its camera.
         let size = DVec2::new(f64::from(info.width), f64::from(info.height));
         if camera_tool.is_camera() || self.camera_drag.is_some() || dolly_notches != 0.0 {
