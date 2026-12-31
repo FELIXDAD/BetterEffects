@@ -3048,9 +3048,13 @@ fn cache_worker(
         let received = rx.lock().unwrap().recv();
         let Ok(write) = received else { return };
         bae_gpu::warm_up::raise_priority(write.urgent);
-        let (shutdown, stale) = {
+        let (shutdown, stale, budget) = {
             let state = shared.state.lock().unwrap();
-            (state.shutdown, state.epoch != write.epoch)
+            (
+                state.shutdown,
+                state.epoch != write.epoch,
+                state.cache.ram_budget.budget(),
+            )
         };
         let ram = match write.copy {
             // Written before this one was: another thread has it in hand.
@@ -3080,15 +3084,23 @@ fn cache_worker(
         if stale {
             continue;
         }
+        deliver(
+            &shared,
+            write.epoch,
+            &write.scene,
+            write.slot.clone(),
+            write.deps,
+            write.reads,
+            ram.clone(),
+        );
         // The render's cost decides whether the frame is worth storing.
         // Without a RAM copy (no RAM to spare) nothing has waited for the
         // frame's GPU work yet.
         if let Some((disk, key)) = write.store
-            && gpu.wait_until(|| write.cost.get().is_some()).is_ok()
             && whole()
         {
             let image = match &ram {
-                Some(frame) => SaveImage::Pixels(frame.pixels.share()),
+                Some(frame) => SaveImage::Pixels(frame.pixels.share(), budget),
                 None => SaveImage::Texture {
                     texture: write.slot.texture.clone(),
                     _hold: write.slot.clone(),
@@ -3098,20 +3110,11 @@ fn cache_worker(
                 key,
                 image,
                 write.slot.rect,
-                *write.cost.get().expect("waited for"),
+                write.cost,
                 write.frame,
                 Some(write.scene.disk_marks.frame(write.slot.time)),
             );
         }
-        deliver(
-            &shared,
-            write.epoch,
-            &write.scene,
-            write.slot,
-            write.deps,
-            write.reads,
-            ram,
-        );
     }
 }
 
