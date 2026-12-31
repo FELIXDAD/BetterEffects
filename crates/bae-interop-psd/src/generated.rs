@@ -16,50 +16,38 @@ pub(super) enum Generated {
 }
 
 impl Generated {
-    // AE-PRJ-343: both layered AEP import modes use the full solid fill,
-    // with or without a vector mask. The saved raster can be only a small
-    // preview. Fall back to it if the fill descriptor cannot be read.
-    fn solid(layer: &LayerRecord, mask: PixelMask) -> Option<Self> {
-        if mask != PixelMask::AfterEffects {
-            return None;
-        }
-        let block = layer.block(b"SoCo")?;
-        let (fill, _) = VersionedDescriptor::parse_prefix(&block.data).ok()?;
-        let color = rgb(obj(fill.descriptor.get("Clr ")?)?)?;
-        Some(Self::Flat(color.map(|v| v as f32)))
-    }
-
-    pub(super) fn covers(layer: &LayerRecord, mask: PixelMask) -> bool {
-        if !layer.rect.is_empty() {
-            return Self::solid(layer, mask).is_some();
-        }
-        // An ordinary empty layer and a folder have no adjustment coverage.
-        const TAGS: &[[u8; 4]] = &[
-            *b"curv", *b"hue2", *b"hue ", *b"levl", *b"brit", *b"blnc", *b"expA", *b"phfl",
-            *b"mixr", *b"nvrt", *b"post", *b"thrs", *b"grdm", *b"selc", *b"vibA", *b"blwh",
-            *b"SoCo", *b"GdFl",
-        ];
-        mask == PixelMask::AfterEffects && layer.blocks.iter().any(|b| TAGS.contains(&b.key))
-    }
-
     pub(super) fn read(
         layer: &LayerRecord,
         mask: PixelMask,
         width: u32,
         height: u32,
     ) -> Option<Self> {
-        if !layer.rect.is_empty() || layer.block(b"SoCo").is_some() {
-            return Self::solid(layer, mask);
-        }
-        if !Self::covers(layer, mask) {
+        if mask != PixelMask::AfterEffects {
             return None;
         }
-        let Some(block) = layer.block(b"GdFl") else {
-            // With both switches off (adjustment and effects), AE shows a
-            // full black source. The usual raster mask still limits its alpha.
-            return Some(Self::Flat([0., 0., 0., 1.]));
-        };
-        let (gradient, _) = VersionedDescriptor::parse_prefix(&block.data).ok()?;
+        // AE-PRJ-343: both layered AEP import modes generate fills across
+        // the document. The saved pixels may be only a cropped preview.
+        if let Some(block) = layer.block(b"SoCo") {
+            let (fill, _) = VersionedDescriptor::parse_prefix(&block.data).ok()?;
+            let color = rgb(obj(fill.descriptor.get("Clr ")?)?)?;
+            return Some(Self::Flat(color.map(|v| v as f32)));
+        }
+        if let Some(block) = layer.block(b"GdFl") {
+            return Self::linear(layer, &block.data, width, height);
+        }
+        // An ordinary empty layer and a folder have no adjustment coverage.
+        const TAGS: &[[u8; 4]] = &[
+            *b"curv", *b"hue2", *b"hue ", *b"levl", *b"brit", *b"blnc", *b"expA", *b"phfl",
+            *b"mixr", *b"nvrt", *b"post", *b"thrs", *b"grdm", *b"selc", *b"vibA", *b"blwh",
+        ];
+        // With adjustment and effects off, AE shows a full black source.
+        // The usual raster mask still limits its alpha.
+        (layer.rect.is_empty() && layer.blocks.iter().any(|b| TAGS.contains(&b.key)))
+            .then_some(Self::Flat([0., 0., 0., 1.]))
+    }
+
+    fn linear(layer: &LayerRecord, data: &[u8], width: u32, height: u32) -> Option<Self> {
+        let (gradient, _) = VersionedDescriptor::parse_prefix(data).ok()?;
         let d = gradient.descriptor;
         if let Some(D::Enumerated { value, .. }) = d.get("Type")
             && !value.is("Lnr ")
@@ -70,6 +58,13 @@ impl Generated {
         let (sin, cos) = number(&d, "Angl").unwrap_or(0.).to_radians().sin_cos();
         let scale = number(&d, "Scl ").unwrap_or(100.) / 100.;
         let (w, h) = (f64::from(width), f64::from(height));
+        // The editable mask sets the gradient coordinates, but never
+        // clips the generated source. Extend both end stops to the canvas.
+        let [left, top, w, h] = if matches!(d.get("Algn"), Some(D::Boolean(false))) {
+            [0., 0., w, h]
+        } else {
+            vector_bounds(layer, w, h).unwrap_or([0., 0., w, h])
+        };
         let span = (w / cos.abs()).min(h / sin.abs()) * scale;
         if !span.is_finite() || span <= 0. {
             return None;
@@ -85,8 +80,8 @@ impl Generated {
                 / 100.
         };
         let offset = 0.5
-            - direction[0] * w * (0.5 + shift("Hrzn"))
-            - direction[1] * h * (0.5 + shift("Vrtc"));
+            - direction[0] * (left + w * (0.5 + shift("Hrzn")))
+            - direction[1] * (top + h * (0.5 + shift("Vrtc")));
         Some(Self::Linear {
             stops: gradient_colors(g)?,
             direction,
@@ -114,4 +109,29 @@ impl Generated {
             }
         }
     }
+}
+
+fn vector_bounds(layer: &LayerRecord, width: f64, height: f64) -> Option<[f64; 4]> {
+    use crate::format::path::VectorMaskBlock;
+    let block = layer.block(b"vmsk").or_else(|| layer.block(b"vsms"))?;
+    let mask = VectorMaskBlock::from_bytes(&block.data).ok()?;
+    let mut left = f64::INFINITY;
+    let mut top = f64::INFINITY;
+    let mut right = f64::NEG_INFINITY;
+    let mut bottom = f64::NEG_INFINITY;
+    for path in mask.path.subpaths() {
+        for knot in path.knots {
+            let (x, y) = knot.anchor;
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x);
+            bottom = bottom.max(y);
+        }
+    }
+    (right > left && bottom > top).then_some([
+        left * width,
+        top * height,
+        (right - left) * width,
+        (bottom - top) * height,
+    ])
 }

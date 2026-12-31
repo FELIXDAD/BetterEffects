@@ -1,0 +1,50 @@
+name: Check layered fill and styled 3D coverage
+on: { push: { branches: ['tmp/effects-3532-linux-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  BAE_GPU_BACKEND: vulkan
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 3, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libvulkan1
+
+      - name: Verify corrected coverage
+        run: |
+          set -eo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          mkdir -p output/{before,after}
+          psd=(cargo test --locked -p bae-interop-psd --test decoder)
+          style=(cargo test --locked -p bae-effects --features bae-gpu/vulkan --test layer_styles)
+          files=(crates/bae-render/src/graph/layer_styles.rs crates/bae-effects/src/categories/layer_styles/stack.wgsl crates/bae-interop-psd/src/generated.rs crates/bae-interop-psd/src/lib.rs)
+          git restore --source HEAD^ --worktree -- "${files[@]}"
+          if "${psd[@]}" aep_linear_gradient_ >output/gradient-red.log 2>&1; then exit 1;fi
+          tail -20 output/gradient-red.log
+          grep -q '1 failed' output/gradient-red.log
+          if "${style[@]}" outer_glow_at_ >output/glow-red.log 2>&1; then exit 1;fi
+          tail -20 output/glow-red.log
+          grep -q '1 failed' output/glow-red.log
+          for mode in before after;do
+            if [ "$mode" = after ]; then git restore --source HEAD --worktree -- "${files[@]}"; fi
+            export OUTPUT="$PWD/output/$mode"
+            cargo test --locked -p bae-effects --features bae-gpu/vulkan --test coverage_matrix -- --test-threads=1 --nocapture 2>&1 | tee "output/$mode.log"
+          done
+          "${psd[@]}" -- aep_linear_gradient_ aep_empty_fills_ --nocapture 2>&1 | tee output/psd.log
+          "${style[@]}" -- styled_3d_layer_ outer_glow_at_ styles_fall_off --test-threads=1 --nocapture 2>&1 | tee output/style.log
+          cargo clippy --locked -p bae-interop-psd -p bae-render -p bae-effects --features bae-gpu/vulkan --lib --test decoder --test layer_styles -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: output/
+          retention-days: 1
