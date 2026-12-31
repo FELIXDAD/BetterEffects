@@ -272,6 +272,20 @@ impl egui::Plugin for Counter {
         "bae.clicks"
     }
 
+    fn on_begin_pass(&mut self, ui: &mut egui::Ui) {
+        // Popup memory belongs to each viewport. A menu in this window
+        // handles its own clicks, but a menu elsewhere never sees them.
+        let ctx = ui.ctx();
+        if !ctx.embed_viewports()
+            && ctx.input(|i| i.raw.viewports.len() > 1 && i.pointer.any_pressed())
+            && !egui::Popup::is_any_open(ctx)
+        {
+            egui::Popup::close_all(ctx);
+            // The other window may already have painted its menu this frame.
+            ctx.request_repaint();
+        }
+    }
+
     fn input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
         // The pass time as egui computes it (its clock, so seeds agree).
         let now = input
