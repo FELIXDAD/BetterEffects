@@ -408,3 +408,37 @@ fn an_existing_reader_advances_across_a_pruned_prefix_but_never_loses_local_work
         }
     }
 }
+
+#[test]
+fn old_hello_with_a_gap_requires_an_upgrade_until_the_reader_catches_up() {
+    let d = LoroDoc::new();
+    let m = d.get_map("props");
+    m.insert("a", 1).unwrap();
+    d.commit();
+    let prior = d.oplog_vv();
+    for i in 2..6 {
+        m.insert("a", i).unwrap();
+        d.commit();
+    }
+    let mut docs = MemDocs::new();
+    docs.load(key(), &d.export(ExportMode::state_only(None)).unwrap())
+        .unwrap();
+    let mut session = SyncSession::new(SessionConfig::new(client("current")));
+    let (mut link, mut old) = MemoryTransport::pair();
+    for (seq, vv, needs) in [
+        (1, VersionVector::new(), false),
+        (2, prior, true),
+        (3, d.oplog_vv(), false),
+    ] {
+        old.send(Message::Hello {
+            protocol: 2,
+            client: client("older"),
+            versions: vec![(key(), vv)],
+            seq,
+            ack: None,
+        })
+        .unwrap();
+        session.pump(&mut docs, &mut link).unwrap();
+        assert_eq!(session.needs_history_upgrade(), needs);
+    }
+}

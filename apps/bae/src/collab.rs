@@ -1011,6 +1011,7 @@ pub struct SyncView {
     pub too_large: bool,
     /// A single edit that could not be split further.
     pub oversized_edit: Option<String>,
+    pub upgrade_history: Option<String>,
     /// The version history does not fit either (spec 7.9 names it apart).
     pub history_too_large: bool,
     /// Our presence does not fit in one message: the others see our last
@@ -1038,6 +1039,7 @@ pub fn sync_view(doc: &crate::document::Document) -> Option<SyncView> {
         pending_download: s.pending_download,
         folder_write_failed: s.folder_write_failed,
         too_large: s.upload_too_large || unwritable(false),
+        upgrade_history: s.upgrade_history.clone(),
         oversized_edit: s
             .connection()
             .and_then(|c| c.session().oversized_edit())
@@ -1367,6 +1369,12 @@ impl ToolbarBadge for Badge {
         };
         let notes = sync_notes(&view);
         let line = |count: bool| {
+            if let Some(name) = &view.upgrade_history {
+                return (
+                    tr("{name} must update BAE to sync this project.").replace("{name}", name),
+                    AMBER,
+                );
+            }
             let (text, mut dot) = match &view.status {
                 Some(status) => status_line_counting(
                     status,
@@ -1605,6 +1613,10 @@ pub const ZH: &[(&str, &str)] = &[
     (
         "Your offline edits could not be merged. Save a copy before closing.",
         "你的离线修改无法合并，请在关闭前另存一份。",
+    ),
+    (
+        "{name} must update BAE to sync this project.",
+        "{name} 需要升级 BAE 才能继续同步。",
     ),
     ("Collaborate", "协作"),
     ("Show Changes", "查看修改"),

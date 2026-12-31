@@ -398,6 +398,7 @@ pub struct Sharing {
     pub upload_too_large: bool,
     /// The version history (`@history`) does not fit either.
     pub history_too_large: bool,
+    pub upgrade_history: Option<String>,
     /// The link was online at the last pump.
     online: bool,
     /// Since when nothing has come in, while something is there twice
@@ -2473,6 +2474,7 @@ impl Document {
             behind_since: None,
             upload_too_large: false,
             history_too_large: false,
+            upgrade_history: None,
             paused: false,
             access: Access::Unknown,
             same_files: std::collections::BTreeSet::new(),
@@ -3032,7 +3034,30 @@ impl Document {
         let file = connection.link_notes().file.clone();
         let alone = !sharing.others_here;
         if online {
-            sharing.others_here = !connection.presence().is_empty();
+            let peers = connection.presence();
+            sharing.others_here = !peers.is_empty();
+            let upgrade = peers
+                .iter()
+                .find(|peer| {
+                    peer.state
+                        .extra
+                        .get("upgradeHistory")
+                        .and_then(|v| v.as_bool())
+                        == Some(true)
+                        || (connection.session().needs_history_upgrade()
+                            && connection.session().remote_client() == Some(&peer.client))
+                        || (peer.state.extra.get("historyFloor").is_none()
+                            && docs.history.released(peer.client.as_str()))
+                })
+                .map(|p| {
+                    if p.state.name.is_empty() {
+                        p.client.as_str().to_owned()
+                    } else {
+                        p.state.name.clone()
+                    }
+                });
+            outcome.status_changed |= upgrade != sharing.upgrade_history;
+            sharing.upgrade_history = upgrade;
         }
         let first_came = alone && sharing.others_here;
         sharing.others_unsaved = file.others_unsaved;

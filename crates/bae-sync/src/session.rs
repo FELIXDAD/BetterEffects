@@ -405,6 +405,7 @@ pub struct SyncSession {
     import_rate: f64,
     remote_client: Option<ClientId>,
     remote_protocol: Option<u32>,
+    legacy_gap: bool,
     last_hello: Option<Instant>,
     last_send: Option<Instant>,
     /// Documents announced in our last `Hello`.
@@ -489,6 +490,7 @@ impl SyncSession {
             import_rate: START_RATE,
             remote_client: None,
             remote_protocol: None,
+            legacy_gap: false,
             last_hello: None,
             last_send: None,
             announced: BTreeSet::new(),
@@ -535,6 +537,12 @@ impl SyncSession {
     /// Protocol version the remote announced.
     pub fn remote_protocol(&self) -> Option<u32> {
         self.remote_protocol
+    }
+
+    /// The last Hello described a nonempty reader too old to replace
+    /// its own prefix. Empty legacy readers can still join by snapshot.
+    pub fn needs_history_upgrade(&self) -> bool {
+        self.legacy_gap
     }
 
     /// The documents of `docs` this remote is offered: branch documents only
@@ -648,6 +656,7 @@ impl SyncSession {
         self.imported_hello_seq = 0;
         self.remote_client = None;
         self.remote_protocol = None;
+        self.legacy_gap = false;
         self.last_hello = None;
         self.announced.clear();
         self.next_doc = None;
@@ -1187,6 +1196,14 @@ impl SyncSession {
                 seq,
                 ack,
             } => {
+                self.legacy_gap = protocol < 3
+                    && versions.iter().any(|(key, known)| {
+                        !known.is_empty()
+                            && docs.document(key).is_some_and(|doc| {
+                                doc.is_shallow()
+                                    && !known.includes_vv(&doc.shallow_since_vv().to_vv())
+                            })
+                    });
                 self.remote_protocol = Some(protocol);
                 self.remote_client = Some(client);
                 self.remote_hello_seq = self.remote_hello_seq.max(seq);
