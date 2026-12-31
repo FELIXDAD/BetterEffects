@@ -2708,6 +2708,7 @@ impl Document {
     /// Close the link for a save that moves the project's folder: its edits
     /// go out first. The link comes back with [`Document::work_online`].
     fn close_link_to_move(&mut self) -> Option<bae_sync::Closing> {
+        self.record_readers(true, true);
         let sharing = self.sharing.as_mut()?;
         let connection = sharing.connection.take()?;
         sharing.online = false;
@@ -2731,6 +2732,7 @@ impl Document {
     /// only to be waited for: a NAS or hub that does not answer its close
     /// makes no question, and its failure is not told (#737 review I).
     fn close_link(&mut self, own: bool) -> Option<Vec<DocKey>> {
+        self.record_readers(true, true);
         // Every edit of ours reached the folder or hub (or none was made
         // since the project was opened as it is there): what the link still
         // counts as unsynced only means it has not heard from the remote
@@ -3164,7 +3166,7 @@ impl Document {
         if recovered && self.is_private() && self.project_changed() {
             self.notices.push(SharingNotice::Recovered);
         }
-        self.record_readers(first_came);
+        self.record_readers(first_came || outcome.presence_changed, false);
         self.follow_file(file);
         if let Some(why) = unshared {
             self.leave_unshared(&why);

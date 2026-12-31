@@ -48,9 +48,17 @@ impl Document {
         self.versions
             .lock()
             .history
-            .set_retention(&self.author, value)
+            .set_retention_for(
+                &self.author,
+                value,
+                self.main_stage(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64,
+            )
             .map_err(|e| e.to_string())?;
-        self.record_readers(true);
+        self.record_readers(true, false);
         Ok(())
     }
 
@@ -81,15 +89,15 @@ impl Document {
         Ok(())
     }
 
-    pub(super) fn record_readers(&mut self, force: bool) {
+    pub(super) fn record_readers(&mut self, changed: bool, leaving: bool) {
         let Some(s) = &mut self.sharing else { return };
-        if !s.online
-            || s.access != Access::Write
-            || (!force && s.receipt.is_some_and(|t| t.elapsed().as_secs() < 30))
-        {
+        if !s.online || s.access != Access::Write {
             return;
         }
-        s.receipt = Some(std::time::Instant::now());
+        let due = leaving || s.receipt.is_none_or(|t| t.elapsed().as_secs() >= 1800);
+        if !changed && !due {
+            return;
+        }
         let Some(c) = &s.connection else { return };
         let mut versions = self.versions.lock();
         let h = &mut versions.history;
@@ -110,6 +118,10 @@ impl Document {
                 tracing::warn!("recording an editor: {e}");
             }
         }
+        if !due {
+            return;
+        }
+        s.receipt = Some(std::time::Instant::now());
         let main = self
             .lines
             .stage(&bae_sync::Line::Main)

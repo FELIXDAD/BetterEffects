@@ -25,7 +25,63 @@ fn boundary(doc: &LoroDoc, safe: &VersionVector, cutoff: i64) -> Result<VersionV
             cursor = c.id.counter;
         }
     }
-    Ok(floor)
+    close_floor(doc, safe, floor)
+}
+
+// A writer can have an earlier clock than its dependencies. An incomplete
+// vector must move back, never forward into unconfirmed or recent changes.
+fn close_floor(
+    doc: &LoroDoc,
+    safe: &VersionVector,
+    mut cut: VersionVector,
+) -> Result<VersionVector, SyncError> {
+    let f = doc.try_vv_to_frontiers(&cut)?;
+    if doc.try_frontiers_to_vv(&f)?.as_ref() == Some(&cut) {
+        return Ok(cut);
+    }
+    let base = doc.shallow_since_vv().to_vv();
+    let mut pivot = (u64::MAX, u64::MAX);
+    for span in cut.get_missing_span(safe) {
+        let start = span.counter.start;
+        let c = doc
+            .try_get_change(ID::new(span.peer, start))?
+            .ok_or_else(|| SyncError::Crdt("missing history boundary".into()))?;
+        pivot = pivot.min((
+            u64::from(c.lamport) + (start - c.id.counter) as u64,
+            span.peer,
+        ));
+    }
+    // Like a transmission prefix, ordered by (Lamport, peer). Keep whole
+    // transactions. Never ask an already shallow document for a removed op.
+    for span in base.get_missing_span(&cut) {
+        let (mut l, mut r) = (span.counter.start, span.counter.end);
+        while l < r {
+            let at = l + (r - l) / 2;
+            let c = doc
+                .try_get_change(ID::new(span.peer, at))?
+                .ok_or_else(|| SyncError::Crdt("missing history prefix".into()))?;
+            if (u64::from(c.lamport) + (at - c.id.counter) as u64, span.peer) < pivot {
+                l = at + 1;
+            } else {
+                r = at;
+            }
+        }
+        if l < span.counter.end
+            && let Some(c) = doc.try_get_change(ID::new(span.peer, l))?
+        {
+            l = c.id.counter.max(span.counter.start);
+        }
+        if l > 0 {
+            cut.insert(span.peer, l);
+        } else {
+            cut.remove(&span.peer);
+        }
+    }
+    let f = doc.try_vv_to_frontiers(&cut)?;
+    if doc.try_frontiers_to_vv(&f)?.as_ref() != Some(&cut) {
+        return Ok(base);
+    }
+    Ok(cut)
 }
 
 fn snapshot(doc: &LoroDoc, cut: &VersionVector) -> Result<Vec<u8>, SyncError> {
@@ -212,4 +268,40 @@ pub fn compact_for_limit(
         .publish(edits, &live, history.keep_original())
         .map_err(file_error)?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_fast_prerequisite_delays_the_dependent_slow_edit() {
+        let a = LoroDoc::new();
+        let b = LoroDoc::new();
+        let now = 2_000_000_000;
+        a.set_next_commit_timestamp(now - 36 * 3600);
+        a.get_map("m").insert("prefix", 1).unwrap();
+        a.commit();
+        let prefix = a.oplog_vv();
+        a.set_next_commit_timestamp(now + 3 * 3600);
+        a.get_map("m").insert("fast", 2).unwrap();
+        a.commit();
+        b.import(&a.export(ExportMode::Snapshot).unwrap()).unwrap();
+        b.set_next_commit_timestamp(now - 86400);
+        b.get_map("m").insert("slow", 3).unwrap();
+        b.commit();
+        // Modern Loro normally clamps the second clock. Exercise a legacy
+        // timestamp selection explicitly as well.
+        let mut skewed = b.oplog_vv();
+        for (&peer, &end) in prefix.iter() {
+            skewed.insert(peer, end);
+        }
+        assert_eq!(close_floor(&b, &b.oplog_vv(), skewed).unwrap(), prefix);
+        let cut = boundary(&b, &b.oplog_vv(), now - 3600).unwrap();
+        assert_eq!(cut, prefix);
+        snapshot(&b, &cut).unwrap();
+        assert_eq!(
+            boundary(&b, &b.oplog_vv(), now + 4 * 3600).unwrap(),
+            b.oplog_vv()
+        );
+    }
 }

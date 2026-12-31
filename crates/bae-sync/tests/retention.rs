@@ -382,3 +382,45 @@ fn over_limit_snapshot_keeps_full_history_and_the_selected_policy() {
     let outcome = compact_for_limit(&file, far, 1 << 20).unwrap();
     assert!(outcome.written && !outcome.too_large);
 }
+
+#[test]
+fn first_limit_counts_unseen_recent_editors_until_their_own_receipt() {
+    let owner = AuthorId::new("user:owner").unwrap();
+    let bob = AuthorId::new("user:bob").unwrap();
+    let former = AuthorId::new("user:former").unwrap();
+    let mut stage = Stage::new();
+    let mut h = History::new();
+    let now = 2_000_000_000;
+    for (who, name, days) in [
+        (&former, "Old", 31),
+        (&bob, "Away", 29),
+        (&owner, "Here", 0),
+    ] {
+        stage
+            .sublayers()
+            .next()
+            .unwrap()
+            .doc()
+            .set_next_commit_timestamp(now - days * 86400);
+        CommandRegistry::with_builtins()
+            .execute(
+                &mut stage,
+                who,
+                "prim.create",
+                json!({"path":format!("/{name}"),"prim_type":"Comp"}),
+            )
+            .unwrap();
+    }
+    h.set_name(&bob, Some("Bob")).unwrap();
+    h.set_retention_for(&owner, HistoryRetention::Day, &stage, now)
+        .unwrap();
+    let here = ProjectVersion::current(&stage);
+    assert_eq!(
+        h.blockers(&here),
+        vec![("user:bob".to_owned(), "Bob".to_owned())]
+    );
+    assert!(h.legacy_editor("user:bob"));
+    h.confirm_read(&bob, &ClientId::new("mobile").unwrap(), "Bob", &here)
+        .unwrap();
+    assert!(h.blockers(&here).is_empty());
+}
