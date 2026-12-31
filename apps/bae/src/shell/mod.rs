@@ -3975,14 +3975,20 @@ impl Shell {
                     }
                     self.cep.open_page(&panel);
                 }
-                Message::Open { extension, .. } => match extensions.by_id(&extension) {
-                    Some(loaded) if loaded.is_background() => self.cep.start(loaded.clone()),
-                    Some(loaded) => self.pending.push(Invocation::with_params(
-                        crate::cep::open_action(&loaded.extension),
-                        crate::cep::open_params(&loaded.key, &loaded.extension),
-                    )),
-                    None => {}
-                },
+                Message::Open { extension, .. } => {
+                    let target = extensions.by_id(&extension);
+                    tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(),
+                        found = target.is_some(), background = target.is_some_and(|t| t.is_background()),
+                        "CEP requestOpenExtension");
+                    match target {
+                        Some(loaded) if loaded.is_background() => self.cep.start(loaded.clone()),
+                        Some(loaded) => self.pending.push(Invocation::with_params(
+                            crate::cep::open_action(&loaded.extension),
+                            crate::cep::open_params(&loaded.key, &loaded.extension),
+                        )),
+                        None => {}
+                    }
+                }
                 Message::Close => {
                     if self.cep_frame().modal_panel().as_ref() == Some(&panel) {
                         self.cep_frame().close_modal();

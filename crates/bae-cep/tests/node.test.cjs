@@ -798,7 +798,17 @@ test("everything After Effects' pages have is there", () => {
     ctx.window = ctx;
     for (const file of ["bridge.js", "cep.js"]) vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src", file), "utf8"), ctx);
     const load = page(platform, platform === "win32" ? "C:\\CEP" : "/CEP");
-    const roots = { "__adobe_cep__": ctx.__adobe_cep__, cep: ctx.cep };
+    const roots = { "__adobe_cep__": ctx.__adobe_cep__, cep: ctx.cep, cep_node: load.window.cep_node };
+    assert.equal(ctx.cep_node, undefined, "a page without Node");
+    const node = roots.cep_node;
+    for (const name of ["require", "process", "Buffer"]) {
+      assert.equal(node[name], node.global[name]);
+    }
+    assert.equal(node.require("path").sep, platform === "win32" ? "\\" : "/");
+    assert.equal(node.Buffer.from("CEP").toString("hex"), "434550");
+    assert.equal(node.process.platform, platform);
+    ctx.__adobe_cep__.requestOpenExtension("sample.dialog");
+    assert.deepEqual(posted.pop(), { op: "open", extension: "sample.dialog", params: "" });
     const missing = [];
     for (const line of names) {
       const [root, list] = line.split(": ");
@@ -807,7 +817,10 @@ test("everything After Effects' pages have is there", () => {
       const [, binding] = /^binding\((.*)\)$/.exec(of) || [];
       const api = binding ? load("process").binding(binding)
         : of.split(".").slice(1).reduce((o, key) => o && o[key], roots[of.split(".")[0]] || load(of.split(".")[0]));
-      for (const name of list.split(" ")) if (!api || !(name in api) && api[name] === undefined) missing.push(of + "." + name);
+      const host = Object.hasOwn(roots, of.split(".")[0]);
+      for (const name of list.split(" ")) {
+        if (!api || ((host || !(name in api)) && api[name] === undefined)) missing.push(of + "." + name);
+      }
     }
     assert.deepEqual(missing, [], platform);
   }
