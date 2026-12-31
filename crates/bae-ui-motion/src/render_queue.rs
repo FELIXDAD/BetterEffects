@@ -23,7 +23,7 @@ use bae_platform::disk::WriteProblem;
 use bae_render::{
     AnimEvaluator, ExportAlpha, ExportFormat, ExportJob, ExportSettings, LayerSwitchUse, ProxyUse,
     RenderError, RenderPurpose, RenderRequest, Renderer, RendererConfig, SourceProvider, SwitchUse,
-    existing_files, export_frames,
+    existing_files,
 };
 use bae_ui::Accessible as _;
 use bae_ui::theme::color;
@@ -1190,6 +1190,7 @@ pub struct RenderQueue {
     next_id: u64,
     started_since_autosave: bool,
     running: bool,
+    writing_audio: Arc<AtomicBool>,
     /// Items of the running render (queued when Render was pressed; later ones
     /// wait for the next Render, the snapshot does not have their edits).
     batch: Vec<u64>,
@@ -1695,7 +1696,9 @@ impl RenderQueue {
         }
         item.started = Some(std::time::SystemTime::now());
         item.written.clear();
+        self.writing_audio = Arc::default();
         Some(Job {
+            writing_audio: self.writing_audio.clone(),
             id: item.id,
             comp: item.comp.clone(),
             rate: item.rate,
@@ -1802,7 +1805,11 @@ pub(crate) fn panel_progress(resources: &Resources, stage: &Stage) -> Option<Str
         };
         Some(format!(
             "{} {}  {done}/{total}",
-            tr("Rendering"),
+            if queue.writing_audio.load(Ordering::Relaxed) {
+                tr("Writing Audio")
+            } else {
+                tr("Rendering")
+            },
             bae_motion::query::display_name_of(stage, &item.comp)
         ))
     })
@@ -1944,6 +1951,7 @@ pub(crate) struct Job {
     motion_blur: SwitchUse,
     frame_blending: SwitchUse,
     layers: LayerSwitchUse,
+    writing_audio: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -2321,7 +2329,7 @@ pub(crate) fn render_job(
                     }
                     continue;
                 }
-                let report = export_frames(
+                let report = bae_render::export::export_frames_with_signals(
                     renderer,
                     evaluator,
                     &ExportJob {
@@ -2334,7 +2342,10 @@ pub(crate) fn render_job(
                         encoders: None,
                         preview,
                     },
-                    Some(&job.cancel),
+                    bae_render::export::ExportSignals {
+                        cancel: Some(&job.cancel),
+                        writing_audio: Some(&job.writing_audio),
+                    },
                     &mut |frame| {
                         progress(done + frame.index + 1, total);
                         if checked.elapsed() >= GPU_CHECK_INTERVAL {
@@ -2347,6 +2358,12 @@ pub(crate) fn render_job(
                     },
                 );
                 let report = match report {
+                    Err(RenderError::Canceled)
+                        if job.cancel.load(Ordering::Relaxed)
+                            && !gpu_failed.load(Ordering::Relaxed) =>
+                    {
+                        return Ok(ItemStatus::Stopped { done, total, first });
+                    }
                     // Footage cannot be read without a GPU either.
                     Err(RenderError::UnreadableFootage { .. }) if !gpu_runs_work(&gpu) => {
                         return Err(gpu_stopped());
@@ -3574,12 +3591,14 @@ impl RenderQueuePanel {
                 let mut select = None;
                 // No scroll area of its own: the dock scrolls a panel that does not fit
                 // (AE opens the Render Queue in the short Timeline frame).
+                let writing_audio = q.writing_audio.load(Ordering::Relaxed);
                 for (i, item) in q.items.iter_mut().enumerate() {
                     let comp = bae_motion::query::comp_info(cx.stage, &item.comp);
                     if let Some(comp) = &comp {
                         item.follow(comp);
                     }
                     let view = self.views.entry(item.id).or_default();
+                    view.writing_audio = writing_audio;
                     ui.push_id(item.id, |ui| {
                         item_ui(
                             ui,
@@ -3645,7 +3664,13 @@ impl RenderQueuePanel {
         let ram = q.running.then(chrome::ram).flatten();
         chrome::footer(
             ui,
-            if q.running { tr("Rendering") } else { "" },
+            if !q.running {
+                ""
+            } else if q.writing_audio.load(Ordering::Relaxed) {
+                tr("Writing Audio")
+            } else {
+                tr("Rendering")
+            },
             ram.as_deref(),
             started.as_deref(),
             current.as_ref().map(|c| c.2.2),
@@ -3689,6 +3714,7 @@ const CHOOSE_OUTPUT: &str = "motion.render_queue.choose_output";
 /// Twirl state of a render item's rows.
 #[derive(Debug, Default)]
 struct ItemView {
+    writing_audio: bool,
     /// The item's twirl is closed (AE adds items open).
     collapsed: bool,
     /// The item is selected (a click; Shift or Cmd/Ctrl adds). Delete removes
@@ -3952,6 +3978,9 @@ fn item_ui(
                 }
                 ItemStatus::Queued => {
                     tr(if item.render { "Queued" } else { "Unqueued" }).to_owned()
+                }
+                ItemStatus::Rendering { .. } if view.writing_audio => {
+                    tr("Writing Audio").to_owned()
                 }
                 ItemStatus::Rendering { done, total } => {
                     format!("{} {done}/{total}", tr("Rendering"))
@@ -4543,6 +4572,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Add Output Module", "添加输出模块"),
     ("Render", "渲染"),
     ("Rendering", "正在渲染"),
+    ("Writing Audio", "正在写声音"),
     ("Queued", "已加入队列"),
     ("Done", "完成"),
     ("Done (with Warnings)", "完成（有警告）"),

@@ -3,8 +3,24 @@ use super::{CompEvaluator, ExportJob, RenderError, media_error};
 use bae_media::audio::time_to_sample;
 use bae_media::mix::{AudioMix, Switches};
 use bae_model::Time;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+struct Writing<'a>(Option<&'a AtomicBool>);
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        if let Some(flag) = self.0 {
+            flag.store(false, Ordering::Relaxed);
+        }
+    }
+}
 
 pub(super) struct ExportAudio {
+    pub(super) cancel: Option<Arc<AtomicBool>>,
+    pub(super) writing: Option<Arc<AtomicBool>>,
     mix: AudioMix,
     times: Vec<Time>,
     frame_duration: Time,
@@ -30,6 +46,8 @@ impl ExportAudio {
         };
         let rate = job.settings.audio.rate.max(1);
         Self {
+            cancel: None,
+            writing: None,
             mix: AudioMix::with_switches(
                 job.stage,
                 job.comp,
@@ -115,6 +133,10 @@ impl ExportAudio {
         if !(8000..=192000).contains(&rate) || !matches!(channels, 1 | 2) {
             return Err(RenderError::Other("unsupported movie audio".into()));
         }
+        let writing = Writing(self.writing.as_deref());
+        if let Some(flag) = writing.0 {
+            flag.store(true, Ordering::Relaxed);
+        }
         let mut block = bae_media::AudioBuffer {
             sample_rate: rate,
             channels,
@@ -150,8 +172,18 @@ impl ExportAudio {
                 used += n;
                 block.samples.resize(used * 2, 0.);
                 let (stereo, _) = block.samples[first..].as_chunks_mut::<2>();
-                self.mix.render(from, rate, stereo).map_err(media_error)?;
-                from += n as i64;
+                // Keep the full second for the plugin but let Stop interrupt the mix.
+                for part in stereo.chunks_mut(rate as usize / 8) {
+                    if self
+                        .cancel
+                        .as_ref()
+                        .is_some_and(|c| c.load(Ordering::Relaxed))
+                    {
+                        return Err(RenderError::Canceled);
+                    }
+                    self.mix.render(from, rate, part).map_err(media_error)?;
+                    from += part.len() as i64;
+                }
                 done += n as i64;
                 if used == rate as usize || (done == stop && remaining.is_empty()) {
                     if channels == 1 {
@@ -229,6 +261,8 @@ mod tests {
         let d = FrameRate::FPS_24.frame_duration();
         let mut audio = ExportAudio {
             mix: AudioMix::default(),
+            writing: Some(Arc::default()),
+            cancel: Some(Arc::default()),
             times: (0..27).map(|i| Time(i * d.flicks())).collect(),
             frame_duration: d,
             block_samples: 1,
@@ -250,6 +284,16 @@ mod tests {
                 .unwrap();
             assert_eq!(counts, [rate as usize, last]);
         }
+        let writing = audio.writing.clone().unwrap();
+        let cancel = audio.cancel.clone().unwrap();
+        assert!(!writing.load(Ordering::Relaxed));
+        let result = audio.movie_audio(RATE, 2, |_| {
+            assert!(writing.load(Ordering::Relaxed));
+            assert!(!cancel.swap(true, Ordering::Relaxed));
+            Ok(())
+        });
+        assert!(matches!(result, Err(RenderError::Canceled)));
+        assert!(!writing.load(Ordering::Relaxed));
         let mut samples = vec![0.25, -0.125, 0.5, 0.5];
         mix_mono(&mut samples);
         assert_eq!(samples, [0.0625, 0.5]);
@@ -262,6 +306,8 @@ mod tests {
         let times = vec![Time::ZERO, d, d + d, Time::ONE_SECOND];
         let mut audio = ExportAudio {
             mix: AudioMix::default(),
+            writing: None,
+            cancel: None,
             times,
             frame_duration: d,
             block_samples: 3000,
