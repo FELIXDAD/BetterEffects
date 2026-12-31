@@ -1,0 +1,44 @@
+name: Verify untouched Chinese translation defaults
+on:
+  push:
+    branches: ['tmp/icons-names-defaults']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - run: |
+          file=crates/bae-ui-motion/src/effects/dictionary.rs
+          sed -i 's/vendor != CC \&\& category != Category::EffectName/vendor != CC \&\& category != Category::ButtonAndLabel/' "$file"
+          if cargo test --locked -p bae-ui-motion --lib effect_translation_switch_and_tooltip > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -32 "$RUNNER_TEMP/red"
+          git restore "$file"
+          grep 'assertion.*failed' "$RUNNER_TEMP/red"
+      - if: '!cancelled()'
+        run: |
+          git restore crates/bae-ui-motion/src/effects/dictionary.rs
+          cargo test --locked -p bae-ui-motion --lib effect_translation_switch_and_tooltip
+      - run: cargo test --locked -p bae-shell --lib third_party_panel_names_in_chinese
+        if: '!cancelled()'
+      - run: cargo fmt -p bae-ui-motion -p bae-shell --check
+        if: '!cancelled()'
+      - run: cargo clippy --locked -p bae-shell -p bae-ui-motion --lib --tests --no-deps -- -D warnings
+        if: '!cancelled()'
