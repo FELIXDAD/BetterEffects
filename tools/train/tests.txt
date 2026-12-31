@@ -1,0 +1,18 @@
+# limit 2400
+m | -p bae-model
+m | -p bae-anim
+m | -p bae-motion
+m | -p bae-script
+m | -p bae-extendscript
+m | -p bae-interop-ae
+m | -p bae-cep
+m | -p bae-catalog
+m | -p bae-update -p bae-delta
+m | -p bae-host
+m | -p bae-agent
+m | -p bae-package
+m | -p bae-prefs -p bae-i18n -p bae-actions -p bae-app
+m | -p bae-platform
+m | -p bae-text
+m | -p bae-plugin
+m | -p xtask
