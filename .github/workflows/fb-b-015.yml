@@ -64,6 +64,11 @@ jobs:
           test -s "results/$GITHUB_SHA.json"
           fail=0
           exe=target/release/bae.exe
+          curl -fsSL "https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.14/BAE-0.2.14-x86_64-windows.zip" -o bae.zip
+          echo "0b80e81208970202f1cd7aa45c59801cb8a70368d430f01f0000a903d257f385  bae.zip" | sha256sum -c -
+          python -m zipfile -e bae.zip old-app
+          old=$(find old-app -iname bae.exe | head -1)
+          python -u tools/windows/cep_probe.py "$old" results/old alert-only 2>&1 | tee results/baseline.txt || fail=1
           python -u tools/windows/cep_probe.py "$exe" results 2>&1 | tee results/cep.txt || fail=1
           python -u tools/windows/swatch_probe.py "$exe" results/colors 2>&1 | tee results/colors.txt || fail=1
           python -u tools/windows/controls_probe.py "$exe" results/controls 2>&1 | tee results/controls.txt || fail=1
@@ -78,4 +83,5 @@ jobs:
             results/*.json
             results/*/*.txt
             results/*/*.png
+            results/old/*/*.png
           retention-days: 2

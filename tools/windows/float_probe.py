@@ -90,12 +90,15 @@ def move(win):
     U.ShowWindow(win,9)
     wait(lambda:not U.IsIconic(win) and win in windows(),"not restored")
     counts["restore"]+=1
-    assert U.SetWindowPos(win,None,l,t,0,0,0x15)
-    time.sleep(.35)
+    # A slow redraw may leave a newly detached tab right over the target.
+    # Always separate the two windows before starting another drag.
+    assert U.SetWindowPos(win,None,505,246,0,0,0x15)
+    wait(lambda:edges(win)[:2]==(505,246),"restore position")
+    time.sleep(1.0)
 
 def dock(win, target):
     l,t,r,b=edges(win)
-    mouse.hand.drag((l+45,t+int(36*app.scale())),target,hold=.7)
+    mouse.hand.drag((l+45,t+int(45*app.scale())),target,hold=1.2)
     wait(lambda:not U.IsWindow(win),"no dock")
     counts["dock"]+=1
 
@@ -139,6 +142,8 @@ try:
         wait(lambda:tab(project) or len(windows())==2,"no Project")
         place=wait(lambda:tab(project),"Project was not reopened")
         print("target",place,windows())
+        U.SetForegroundWindow(e)
+        time.sleep(.45)
         dock(e,(place[0]+6,place[1]))
         wait(lambda:tab(fx),"effect controls not docked")
         print("iteration",i+1,counts)

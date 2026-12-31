@@ -112,24 +112,16 @@ def probe(kind):
         print(kind,box,count,focus(),flush=True)
         assert box and count>3000
         for i,name in enumerate(['file','save','alert','error','prompt']):
+            if "alert-only" in sys.argv and i<2: continue
             a,b,c,d=box
             tap(a+25, b+int((d-b)*(i+.5)/5))
-            time.sleep(2)
+            time.sleep(3)
             bounds,n=shot(name)
             print(kind,name,'click',said(name+'-click'),'foreground and owner',focus(),'covered',count-n,flush=True)
-            if name=='save' and win and focus()[0]!=bae.window:
-                send("Enter")
-                time.sleep(1)
-                shot("overwrite")
-                print("overwrite",focus(),flush=True)
-                if focus()[1]:
-                    import ctypes
-                    ctypes.windll.user32.PostMessageW(focus()[0],0x111,7,0)
-                time.sleep(1.5)
             send("Esc" if name in ['file','save','prompt'] else 'Enter')
-            time.sleep(1)
+            time.sleep(3)
             send('A')
-            time.sleep(.6)
+            time.sleep(1.3)
             print(kind,name,'after',focus(),'key',said(name+'-key'),'reply',said(name+'-reply')[:100],flush=True)
             box,_=shot(name+"-back")
             if not box: break

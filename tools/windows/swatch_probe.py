@@ -38,8 +38,10 @@ def check(section, what, value):
     name=f"{section}-{what}-{value}"
     rects=until(lambda:controls(section,what),6,None)
     assert rects, [x for x in mouse.panels.read() if "Color" in x[0] or x[0] in ["Fill","Stroke","Properties","Character"]]
-    x,y,x1,y1=rects[0]
+    x,y,x1,y1=max(rects,key=lambda r:r[0]) if section=="properties" else rects[0]
     at=(x+5,y+5) if what=="Fill" else (x1-3,y1-6)
+    if section=="properties":
+        at=((x+x1)//2,(y+y1)//2)
     mouse.hand.click(at)
     mouse.settle()
     if section=="character" and not mouse.rects("^Hex Color$"):
@@ -73,13 +75,12 @@ try:
     mouse.settle()
     app.shot("initial")
     for section in ["toolbar","properties","character"]:
-        if section=="properties" and not controls(section,"Fill"):
-            p=mouse.rects("^Properties")
-            if p: mouse.hand.click((p[0][0]+60,p[0][1]+12))
-            else: mouse.menu("Window","Properties")
-            mouse.settle()
         if section=="properties":
-            mouse.hand.click((1705,354))
+            area=(1610,140,1910,700)
+            if not mouse.rects("^Group 1$",area):
+                mouse.hand.click(mouse.middle("^Properties",area))
+                mouse.settle()
+            mouse.hand.click(mouse.middle("^Group 1$",area))
             mouse.settle()
             time.sleep(2)
             print("property controls", [x for x in mouse.panels.read() if x[1]>1610 and x[2]<740][:55])
