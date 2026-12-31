@@ -573,6 +573,9 @@ fn what_suites_nobody_has_cost() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+/// PF_GetLayerChannelCount, PF_GetLayerChannelIndexedRefAndDesc and
+/// PF_GetLayerChannelTypedRefAndDesc followed by PF_CheckoutLayerChannel and
+/// PF_CheckinLayerChannel. Verify both PF_ChannelDesc and all PF_ChannelChunk fields.
 #[test]
 fn examiner_reads_exr_channels() {
     use bae_aex_host::ipc::{Footage, LayerFacts, SourceItem};
@@ -593,6 +596,7 @@ fn examiner_reads_exr_channels() {
     std::fs::write(dir.join("focused"), []).unwrap();
     let plugin = install(dir, "examiner", false);
     let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    bae_aex::effect::enable_channels(&mut runner);
     runner.load(&plugin, 0).unwrap();
     let layer = CompLayer {
         id: 1,

@@ -959,11 +959,11 @@
 接口函数	SP Basic Suite	4	FreeBlock	做了		host.rs:951		
 接口函数	SP Basic Suite	4	ReallocateBlock	做了		host.rs:957		
 接口函数	SP Basic Suite	4	Undefined	做了		host.rs:967		
-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelCount	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4443		
-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelIndexedRefAndDesc	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4459		
-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelTypedRefAndDesc	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4459		
-接口函数	PF AE Channel Suite	1	PF_CheckoutLayerChannel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF AE Channel Suite	1	PF_CheckinLayerChannel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	PF AE Channel Suite	1	PF_GetLayerChannelCount	一半	画帧时枚举平面 EXR，其他素材无附加通道	host/channels.rs:57	有	
+接口函数	PF AE Channel Suite	1	PF_GetLayerChannelIndexedRefAndDesc	一半	列出原始通道及组合向量，越界答 9985。EXR 的次序待比	host/channels.rs:70	有	
+接口函数	PF AE Channel Suite	1	PF_GetLayerChannelTypedRefAndDesc	一半	按深度、法线、运动、物体编号查找，缺失返回未找到	host/channels.rs:70	有	
+接口函数	PF AE Channel Suite	1	PF_CheckoutLayerChannel	一半	按源时间读取平面 EXR，给浮点或 32 位整数。其他数据格式报错	host/channels.rs:117	有	
+接口函数	PF AE Channel Suite	1	PF_CheckinLayerChannel	做了		host/channels.rs:163	有	
 接口函数	PF ANSI Suite	1	atan	做了		host.rs:5306		
 接口函数	PF ANSI Suite	1	atan2	做了		host.rs:5307		
 接口函数	PF ANSI Suite	1	ceil	做了		host.rs:5308	有	
@@ -1604,19 +1604,19 @@
 结构字段	PF_SoundFormatInfo		num_channels	做了				
 结构字段	PF_SoundFormatInfo		format	做了			有	
 结构字段	PF_SoundFormatInfo		sample_size	做了				
-结构字段	PF_ChannelDesc		channel_type	没做	不填、不读			
+结构字段	PF_ChannelDesc		channel_type	做了				
 结构字段	PF_ChannelDesc		name	做了			有	
-结构字段	PF_ChannelDesc		data_type	没做	不填、不读			
+结构字段	PF_ChannelDesc		data_type	做了				
 结构字段	PF_ChannelDesc		dimension	做了			有	
 结构字段	PF_ChannelRef		opaque	做了			有	
-结构字段	PF_ChannelChunk		channel_ref	没做	不填、不读			
-结构字段	PF_ChannelChunk		widthL	没做	不填、不读			
-结构字段	PF_ChannelChunk		heightL	没做	不填、不读			
-结构字段	PF_ChannelChunk		dimensionL	没做	不填、不读			
-结构字段	PF_ChannelChunk		row_bytesL	没做	不填、不读			
-结构字段	PF_ChannelChunk		data_type	没做	不填、不读			
-结构字段	PF_ChannelChunk		dataH	没做	不填、不读			
-结构字段	PF_ChannelChunk		dataPV	没做	不填、不读			
+结构字段	PF_ChannelChunk		channel_ref	做了				
+结构字段	PF_ChannelChunk		widthL	做了				
+结构字段	PF_ChannelChunk		heightL	做了				
+结构字段	PF_ChannelChunk		dimensionL	做了				
+结构字段	PF_ChannelChunk		row_bytesL	做了				
+结构字段	PF_ChannelChunk		data_type	做了				
+结构字段	PF_ChannelChunk		dataH	做了				
+结构字段	PF_ChannelChunk		dataPV	做了				
 结构字段	PF_MaskWorld		mask	做了			有	
 结构字段	PF_MaskWorld		offset	做了			有	
 结构字段	PF_MaskWorld		what_is_mask	做了			有	
