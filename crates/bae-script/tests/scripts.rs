@@ -188,6 +188,7 @@ fn scriptui_custom_controls_work() {
         var b2 = w.add("custombutton", undefined, "Go");
         var bv = w.add("customBoundedValue", undefined, 40, 10, 90);
         var cv = w.add("customView", [0, 0, 40, 30]);
+        var naturalView = w.add("customView");
         var clicks = 0;
         b1.onClick = function () { clicks++; };
         b1.notify();
@@ -198,7 +199,8 @@ fn scriptui_custom_controls_work() {
             b1.type,
             String(b1.size),
             b2.text,
-            b2.size.width > 0 && b2.size.height > 0,
+            b2.type, String(b2.size), bv.type, String(bv.size),
+            naturalView.type, String(naturalView.size),
             bv.value,
             bv.minvalue,
             bv.maxvalue,
@@ -211,13 +213,18 @@ fn scriptui_custom_controls_work() {
         norm(json!([
             true,
             "Custom",
-            "custombutton",
+            "customButton",
             "25,25",
             "Go",
-            true,
-            40,
-            10,
-            90,
+            "custombutton",
+            "10,29",
+            "customBoundedValue",
+            "10,10",
+            "customView",
+            "10,10",
+            0,
+            0,
+            1,
             "40,30",
             1
         ]))
