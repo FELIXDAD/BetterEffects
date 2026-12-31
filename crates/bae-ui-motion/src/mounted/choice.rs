@@ -262,7 +262,7 @@ impl Core {
         let mut done = 0;
         for file in plan.files.values() {
             let dir = FootagePlan::directory(&self.cache, &file.source);
-            let step = |at| loop {
+            let step = |at: u64| loop {
                 if cancelled() {
                     return false;
                 }
