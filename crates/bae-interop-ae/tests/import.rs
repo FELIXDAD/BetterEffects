@@ -1631,6 +1631,36 @@ fn aep_files_open_at_the_root() {
     assert_eq!(title.text, "Hello BAE");
 }
 
+#[test]
+fn unset_depth_keeps_the_project_default() {
+    use bae_interop_ae::{aep, export};
+    let check = |doc: &bae_interop_ae::Interchange, depth: u8| {
+        let bytes = aep::encode(doc, &effects).unwrap();
+        for (header, offset) in [(b"nhed", 15), (b"nnhd", 24)] {
+            let at = bytes.windows(4).position(|w| w == header).unwrap();
+            assert_eq!(bytes[at + 8 + offset], depth);
+        }
+        let read = aep::read_aep(&bytes, "test.aep").unwrap();
+        let wanted = ["8", "16", "32"][usize::from(depth)];
+        assert_eq!(
+            read.root("project").unwrap().spec.attrs["bit_depth"].value,
+            Some(Value::Enum(wanted.into()))
+        );
+    };
+    check(&export::export(&Stage::new(), &Default::default()), 1);
+    let mut doc = aep::read_aep(&fixture_bytes("settings"), "settings.aep").unwrap();
+    doc.prims.retain(|p| p.name == "project");
+    doc.prims[0].spec.attrs.remove("bit_depth");
+    check(&doc, 1);
+    for (name, code) in [("8", 0), ("16", 1), ("32", 2)] {
+        doc.prims[0].spec.attrs.insert(
+            "bit_depth".into(),
+            bae_model::AttrSpec::with_value(Value::Enum(name.into())),
+        );
+        check(&doc, code);
+    }
+}
+
 /// A project with nothing in it takes the settings of the AE project imported into it,
 /// those AE has not written too; one with something keeps its own and is told what
 /// differs.
