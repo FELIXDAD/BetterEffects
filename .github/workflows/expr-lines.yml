@@ -1,0 +1,85 @@
+name: Expression diagnostics
+on:
+  push:
+    branches: ['tmp/expr-lines-015']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 115
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 7
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: expr-lines
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Format and check changed crates
+        run: |
+          cargo fmt -p bae-ui-motion -p bae-anim -p bae-shell --check
+          cargo clippy --release --locked -p bae-ui-motion -p bae-anim --all-targets --no-deps -- -D warnings
+  window:
+    needs: focused
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: expr-lines-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Real input without a viewer, and reveal from a banner
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          cargo xtask size --json after.json
+          python tools/windows/expression_diagnostics.py (Get-Content after.json | ConvertFrom-Json).binary after
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: expr-window
+          path: |
+            after/*.png
+            after.json
+          retention-days: 7
+      - name: Check shell acceptance on its supported host
+        if: always()
+        run: |
+          cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings
+          cargo test --locked -p bae-shell --lib acceptance::expression_preferences:: -- --test-threads=1
+      - name: Same scene with original editor
+        if: always()
+        run: |
+          git restore --source=2ca5fb11a0f -- crates/bae-ui-motion/src crates/bae-anim/src
+          cargo xtask size --json before.json
+          python tools/windows/expression_diagnostics.py (Get-Content before.json | ConvertFrom-Json).binary before --before
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: expr-before
+          path: |
+            before/*.png
+            before.json
+          retention-days: 7
