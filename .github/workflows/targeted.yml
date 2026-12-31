@@ -1,0 +1,51 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16', CARGO_PROFILE_RELEASE_DEBUG: '0', CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  editor:
+    runs-on: windows-latest
+    timeout-minutes: 200
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt-release, cache-on-failure: true }
+      - run: |
+          mkdir -p results
+          set -o pipefail
+          git fetch origin --depth 1 6293902b54164057d024ef7569bd9843b9d41b78 b289eb23d7082d5e9528d3590a6f568a90efe04d
+          pip install -q pillow comtypes psutil
+          powershell -c "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true
+          examples=()
+          for n in {00..24};do examples+=(--example "probe$n");done
+          rc=0
+          for label in old release pair; do
+            ref=HEAD
+            if [[ "$label" == old ]];then ref=6293902b54164057d024ef7569bd9843b9d41b78;fi
+            git restore --source="$ref" -- Cargo.toml Cargo.lock crates apps tools/windows
+            if [[ "$label" == pair ]];then
+              git restore --source=b289eb23d7082d5e9528d3590a6f568a90efe04d -- apps/bae/src/main.rs apps/bae/src/ui/card_memory.rs apps/bae/src/ui/mod.rs
+              cp checks/pair.rs crates/bae-media/src/memory.rs
+            fi
+            git hash-object crates/bae-media/src/memory.rs >>results/versions.txt
+            python checks/instrument.py
+            cp checks/walk.py tools/windows/run3491.py
+            cargo build --release --locked -p bae-aex-runner "${examples[@]}" 2>&1 | tee results/$label-probe.txt
+            cargo build --release --locked -p bae -p bae-aex-runner --bins 2>&1 | tee results/$label-build.txt
+            timeout 900 python -u tools/windows/run3491.py target/release/bae.exe "$label" 2>&1 | tee results/$label-status.txt || rc=1
+            test -s results/same.bae
+            git hash-object results/same.bae >>results/projects.txt
+          done
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pressure
+          path: |
+            results/*.txt
+            results/*/*/*.txt
+            results/*/*/*.png
+          retention-days: 2
