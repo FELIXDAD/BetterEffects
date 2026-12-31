@@ -1,0 +1,54 @@
+name: Package the half-resolution test for one installed plug-in
+on: { push: { branches: ['tmp/effects-half-scale-windows*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - name: Build the instrumented runner and test only
+        run: |
+          set -eo pipefail
+          mkdir kit
+          git rev-parse HEAD^ | tee kit/baseline.txt
+          python .github/probe-installed.py
+          sed -i '/^\[profile.dev.package."\*"\]/,+1 s/opt-level = 2/opt-level = 0/' Cargo.toml
+          cargo build --locked -p bae-aex-runner --bin bae-aex-runner
+          cargo test --locked -p bae-aex --test samples --no-run --message-format=json > compile.json || { tail -12 compile.json; exit 1; }
+          python - <<'PY'
+          import json, shutil
+          exes=[v['executable'] for v in map(json.loads,open('compile.json',encoding='utf8')) if v.get('executable') and v['target']['name']=='samples']
+          assert len(exes)==1,exes
+          shutil.copyfile(exes[0],'kit/half.exe')
+          PY
+          cp target/debug/bae-aex-runner.exe .github/{run,summary}.py kit/
+          cd kit
+          ./half.exe --list | tee tests.txt
+          grep -q '^1 test,' tests.txt
+          grep -q '^thin_core_half_resolution: test' tests.txt
+          sha256sum --binary half.exe bae-aex-runner.exe run.py summary.py | tee checksums.txt
+          sha256sum -c checksums.txt
+          python -I -B run.py | grep 'SKIP: no installed'
+          python -I -B run.py "$(cygpath -w "$PWD/uninstalled/Saber.aex")" | grep 'SKIP: Saber.aex not installed'
+          test ! -d uninstalled
+          test -z "$(find . -iname '*.aex' -o -name 'result-*')"
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib
+          for n in ('half.exe','bae-aex-runner.exe','run.py','summary.py'):
+              assert hashlib.sha256(Path(n).read_bytes()).hexdigest()+' *'+n in Path('checksums.txt').read_text().splitlines()
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: saber-installed-only
+          path: kit/
+          retention-days: 7
