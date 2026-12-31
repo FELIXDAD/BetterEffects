@@ -1,0 +1,822 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 9c261204cfa..f7a62658c21 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -3371,6 +3371,7 @@ impl Runner {
+         fill(&mut shm.map[..len], &ranges, self.mapped).map_err(RunnerError::Failed)?;
+         let shm = (!self.mapped).then(|| shm.spec());
+         let count = frame.points.len();
++        self.told_where = true;
+         match self.exchange_frame(&Request::Track { frame, shm })? {
+             Reply::Tracked(points)
+                 if points.len() == count && points.iter().flatten().all(|x| x.is_finite()) =>
+diff --git a/crates/bae-aex-host/src/stay.rs b/crates/bae-aex-host/src/stay.rs
+index da7a4a157dc..b69431e1123 100644
+--- a/crates/bae-aex-host/src/stay.rs
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -103,8 +103,8 @@ pub struct Tracker {
+ #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+ pub struct Stays {
+     /// Analysis has its own process and lifetime, independent of idle hooks.
+-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+-    pub trackers: Vec<Tracker>,
++    #[serde(default)]
++    pub trackers: Option<Vec<Tracker>>,
+     /// There is a queue listener, even if the plug-in has no idle hook.
+     #[serde(default)]
+     pub monitors: Option<bool>,
+diff --git a/crates/bae-aex-runner/src/stay.rs b/crates/bae-aex-runner/src/stay.rs
+index fe7ba2ceab8..e1ff8e74669 100644
+--- a/crates/bae-aex-runner/src/stay.rs
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -245,7 +245,7 @@ pub fn stay(
+     let reply = match started {
+         Ok(()) => Reply::Stays(Stays {
+             monitors: Some(aegp::monitor::listening()),
+-            trackers: aegp::tracker::registered(),
++            trackers: Some(aegp::tracker::registered()),
+             idle: effect.is_none() && aegp::has_idle_hooks(),
+             commands: aegp::commands(),
+             formats: Some(crate::aeio::registered().descriptions()),
+diff --git a/crates/bae-aex-runner/tests/stays.rs b/crates/bae-aex-runner/tests/stays.rs
+index d138e95fed1..bfc2d67686c 100644
+--- a/crates/bae-aex-runner/tests/stays.rs
++++ b/crates/bae-aex-runner/tests/stays.rs
+@@ -163,8 +163,9 @@ fn a_registered_point_tracker_does_not_need_an_idle_loop() {
+     let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+     let stays = runner.stay(&plugin, 0).unwrap();
+     assert!(!stays.resident());
+-    assert_eq!(stays.trackers.len(), 1);
+-    let tracker = &stays.trackers[0];
++    let trackers = stays.trackers.unwrap();
++    assert_eq!(trackers.len(), 1);
++    let tracker = &trackers[0];
+     assert_eq!(tracker.name, "BAE Test Tracker");
+     let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+     assert!(text.contains("AEGP_RegisterTracker\tv1\tstart\t0"));
+diff --git a/crates/bae-aex/src/stay.rs b/crates/bae-aex/src/stay.rs
+index d98f0f32f68..801406da80f 100644
+--- a/crates/bae-aex/src/stay.rs
++++ b/crates/bae-aex/src/stay.rs
+@@ -32,6 +32,7 @@ use crate::catalog::stamp;
+ use crate::effect::comp_info;
+ 
+ mod fx_console;
++pub mod point;
+ 
+ /// What is known of a general plug-in's file from when it was started.
+ #[derive(Clone, Debug, Serialize, Deserialize)]
+@@ -82,6 +83,7 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
+             stays.resident()
+                 || (known.runner != runner
+                     && (stays.monitors.is_none()
++                        || stays.trackers.is_none()
+                         || stays
+                             .formats
+                             .as_ref()
+@@ -625,6 +627,9 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+             && known.crashes < CRASHES_BEFORE_GIVING_UP
+         {
+             show(path, None, stays.commands.clone());
++            if let Some(trackers) = &stays.trackers {
++                point::show(path, trackers);
++            }
+         }
+         if !is_started(known, runner) {
+             return false;
+@@ -729,6 +734,14 @@ impl Starts {
+             }
+         }
+         if effect.is_none() {
++            point::show(
++                &path,
++                stays
++                    .as_ref()
++                    .ok()
++                    .and_then(|s| s.trackers.as_deref())
++                    .unwrap_or_default(),
++            );
+             let mut kept = kept.lock();
+             let before = kept.files.get(&path).filter(|known| known.runner == runner);
+             let crashes = before.map_or(0, |known| known.crashes) + u32::from(stays.is_err());
+@@ -965,7 +978,7 @@ mod tests {
+         let idle = |idle| {
+             Ok(Stays {
+                 monitors: Some(false),
+-                trackers: Vec::new(),
++                trackers: Some(Vec::new()),
+                 idle,
+                 commands: Vec::new(),
+                 formats: Some(Vec::new()),
+diff --git a/crates/bae-aex/src/stay/point.rs b/crates/bae-aex/src/stay/point.rs
+new file mode 100644
+index 00000000000..cab4ea427ef
+--- /dev/null
++++ b/crates/bae-aex/src/stay/point.rs
+@@ -0,0 +1,36 @@
++//! Point tracker discovery. A tracker-only plug-in has no resident process.
++pub use bae_aex_host::ipc::{Runner, TrackFrame, TrackPoint};
++use bae_aex_host::stay::Tracker;
++use parking_lot::Mutex;
++use std::path::{Path, PathBuf};
++use std::sync::{Arc, LazyLock};
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Method {
++    pub plugin: PathBuf,
++    pub name: String,
++    pub match_name: String,
++}
++
++static METHODS: LazyLock<Mutex<Arc<Vec<Method>>>> = LazyLock::new(|| Mutex::new(Arc::default()));
++
++pub(super) fn show(plugin: &Path, trackers: &[Tracker]) {
++    let mut methods = METHODS.lock();
++    if trackers.is_empty() && !methods.iter().any(|m| m.plugin == plugin) {
++        return;
++    }
++    let all = Arc::make_mut(&mut *methods);
++    all.retain(|m| m.plugin != plugin);
++    all.extend(trackers.iter().map(|t| Method {
++        plugin: plugin.to_owned(),
++        name: t.name.clone(),
++        match_name: t.match_name.clone(),
++    }));
++    all.sort_by(|a, b| {
++        (&a.name, &a.plugin, &a.match_name).cmp(&(&b.name, &b.plugin, &b.match_name))
++    });
++}
++
++pub fn methods() -> Arc<Vec<Method>> {
++    Arc::clone(&METHODS.lock())
++}
+diff --git a/crates/bae-model/src/schema.rs b/crates/bae-model/src/schema.rs
+index a411cd834a6..45268581888 100644
+--- a/crates/bae-model/src/schema.rs
++++ b/crates/bae-model/src/schema.rs
+@@ -1053,6 +1053,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
+             ),
+             float("threshold", 80.0).fixed(),
+             prim_ref("target"),
++            string("tracker_plugin"),
+             string("target_property"),
+             vec2("origin", [0.0; 2]).fixed(),
+         ],
+diff --git a/crates/bae-motion/tests/tracker.rs b/crates/bae-motion/tests/tracker.rs
+index 208fa735ad7..2811bc07e79 100644
+--- a/crates/bae-motion/tests/tracker.rs
++++ b/crates/bae-motion/tests/tracker.rs
+@@ -347,3 +347,46 @@ fn new_track_points_start_where_ae_puts_them() {
+         [[960., 540.], [1010., 540.], [960., 590.], [1010., 590.]]
+     );
+ }
++
++#[test]
++fn the_tracker_plugin_is_a_per_track_undoable_option() {
++    let mut registry = CommandRegistry::with_builtins();
++    bae_motion::register_commands(&mut registry);
++    let author = AuthorId::new("user:tracker").unwrap();
++    let mut stage = Stage::new();
++    let run = |s: &mut Stage, id, p| registry.execute(s, &author, id, p).unwrap().output;
++    let comp = run(
++        &mut stage,
++        "comp.create",
++        json!({"width":64,"height":64,"fps":24}),
++    )["path"]
++        .clone();
++    let layer = run(
++        &mut stage,
++        "layer.create",
++        json!({"comp":comp,"kind":"solid"}),
++    )["path"]
++        .clone();
++    let create = |s: &mut Stage| {
++        PrimPath::new(
++            run(s, "tracker.create", json!({"layer":layer,"center":[32,32]}))
++                .as_str()
++                .unwrap(),
++        )
++        .unwrap()
++    };
++    let first = create(&mut stage);
++    let other = create(&mut stage);
++    let read = |s: &Stage, path: &PrimPath| bae_motion::tracker::setting(s, path, "tracker_plugin");
++    let before = read(&stage, &first);
++    let value = Value::String("BAE Test Tracker".into());
++    run(
++        &mut stage,
++        "tracker.configure",
++        json!({"tracker":first,"values":{"tracker_plugin":value}}),
++    );
++    assert_eq!(read(&stage, &first), Some(value));
++    assert_eq!(read(&stage, &other), before);
++    stage.undo(&author).unwrap();
++    assert_eq!(read(&stage, &first), before);
++}
+diff --git a/crates/bae-track/src/worker.rs b/crates/bae-track/src/worker.rs
+index c61a921322b..2a141c5651c 100644
+--- a/crates/bae-track/src/worker.rs
++++ b/crates/bae-track/src/worker.rs
+@@ -56,6 +56,18 @@ pub enum Mode {
+     },
+ }
+ 
++/// An optional point matcher supplied by the editor. Only the analysis
++/// thread touches it. Coordinates are in the same pixels as GPU matches.
++pub trait PointMatcher: Send {
++    fn find(
++        &mut self,
++        device: &bae_gpu::GpuContext,
++        image: &Image,
++        regions: &[Region<'_>],
++        stop: &Arc<AtomicBool>,
++    ) -> Result<Vec<[f32; 3]>, String>;
++}
++
+ /// Starts to follow `tracker` (a tracker, a mask or a stabilizer) of `stage`;
+ /// `wake` is called whenever there is an update.
+ pub fn launch(
+@@ -64,6 +76,18 @@ pub fn launch(
+     tracker: &PrimPath,
+     mode: Mode,
+     wake: impl Fn() + Send + 'static,
++) -> Result<Job, String> {
++    launch_with_matcher(stage, input, tracker, mode, wake, None)
++}
++
++/// Start an analysis with the selected external point matcher, if any.
++pub fn launch_with_matcher(
++    stage: &Stage,
++    input: Input,
++    tracker: &PrimPath,
++    mode: Mode,
++    wake: impl Fn() + Send + 'static,
++    matcher: Option<Box<dyn PointMatcher>>,
+ ) -> Result<Job, String> {
+     let source = query::owning_layer(stage, tracker).ok_or("Missing motion source")?;
+     let comp = query::owning_comp(stage, &source).ok_or("Missing composition")?;
+@@ -143,7 +167,7 @@ pub fn launch(
+                 };
+                 match mode {
+                     Mode::Stabilize(quality) => run.stabilize(quality, &mut picture, emit),
+-                    Mode::Point { .. } => run.track(&mut picture, emit),
++                    Mode::Point { .. } => run.track(&mut picture, emit, matcher, &stop),
+                     Mode::Mask { masks, method, .. } => {
+                         run.track_masks(&masks, method, &mut picture, |time, paths, sure| {
+                             tx.send(Update::Mask(time, paths, sure))
+@@ -304,6 +328,10 @@ pub struct Image {
+ }
+ 
+ impl Image {
++    /// Identity of a picture across successive reference checkouts.
++    pub fn picture_id(&self) -> u64 {
++        self.id
++    }
+     pub fn texture(&self) -> &wgpu::Texture {
+         self.target.view().texture()
+     }
+@@ -331,6 +359,8 @@ impl Analysis<'_> {
+         &self,
+         picture: &mut impl FnMut(Time) -> Result<Image, String>,
+         mut emit: impl FnMut(Frame) -> Result<(), String>,
++        mut external: Option<Box<dyn PointMatcher>>,
++        stop: &Arc<AtomicBool>,
+     ) -> Result<(), String> {
+         let stage = self.stage;
+         let tracker = self.tracker;
+@@ -394,7 +424,7 @@ impl Analysis<'_> {
+             }
+             let image = ahead.take().unwrap_or_else(|| picture(next))?;
+             let mut regions = Vec::new();
+-            let fallback = low == "adapt" && !adapt && t != self.start;
++            let fallback = external.is_none() && low == "adapt" && !adapt && t != self.start;
+             for alternate in 0..=usize::from(fallback) {
+                 for p in &pts {
+                     let (reference, center) = if alternate == 1 {
+@@ -443,12 +473,23 @@ impl Analysis<'_> {
+             };
+             let device = &*self.gpu.gpu;
+             let matcher = &self.gpu.matcher;
+-            let matching = matcher.begin(device, image.texture(), &regions, options)?;
+-            // The next frame decodes while this one is matched.
+-            if !self.single && shown(next + self.stride) {
+-                ahead = Some(picture(next + self.stride));
+-            }
+-            let matches = matcher.finish(device, matching)?;
++            let matches = if let Some(plugin) = external.as_mut() {
++                if image.field != 0 {
++                    return Err("Point trackers require full frames".into());
++                }
++                let points = plugin.find(device, &image, &regions, stop)?;
++                if points.len() != regions.len() {
++                    return Err("Invalid tracker result".into());
++                }
++                points
++            } else {
++                let matching = matcher.begin(device, image.texture(), &regions, options)?;
++                // The next frame decodes while this one is matched.
++                if !self.single && shown(next + self.stride) {
++                    ahead = Some(picture(next + self.stride));
++                }
++                matcher.finish(device, matching)?
++            };
+             let mut samples = Vec::new();
+             let n = pts.len();
+             for (i, p) in pts.iter_mut().enumerate() {
+@@ -458,11 +499,11 @@ impl Analysis<'_> {
+                     p.ref_center = p.center;
+                     hit = matches[n + i];
+                 }
+-                let confidence = f64::from(hit[2]).clamp(0., 1.) * 100.;
+-                if confidence < threshold && low == "stop" {
++                let (confidence, below) = point_confidence(hit[2], external.is_some(), threshold);
++                if below && low == "stop" {
+                     return Err("Tracking stopped below the confidence threshold".into());
+                 }
+-                let predicted = confidence < threshold && low == "extrapolate";
++                let predicted = below && low == "extrapolate";
+                 let center = if predicted {
+                     p.center + p.velocity
+                 } else if hit[2] < -1. {
+@@ -484,7 +525,7 @@ impl Analysis<'_> {
+                 });
+                 p.velocity = center - p.center;
+                 p.center = center;
+-                if adapt {
++                if adapt || (external.is_some() && below && low == "adapt") {
+                     p.reference = image.clone();
+                     p.ref_center = center;
+                 }
+@@ -506,3 +547,17 @@ impl Analysis<'_> {
+         Ok(())
+     }
+ }
++
++// AE writes SetAccuracyByIndex verbatim. Compare normalized scores against
++// the percentage threshold separately from the value stored in the key.
++fn point_confidence(raw: f32, external: bool, threshold: f64) -> (f64, bool) {
++    let score = f64::from(raw);
++    let percent = score.clamp(0., 1.) * 100.;
++    (if external { score } else { percent }, percent < threshold)
++}
++
++#[test]
++fn external_tracker_accuracy_is_the_observed_key_value() {
++    assert_eq!(point_confidence(0.875, true, 80.), (0.875, false));
++    assert_eq!(point_confidence(0.875, false, 90.), (87.5, true));
++}
+diff --git a/crates/bae-ui-motion/src/tracker/dialogs.rs b/crates/bae-ui-motion/src/tracker/dialogs.rs
+index 79634a96a73..57abb4368b6 100644
+--- a/crates/bae-ui-motion/src/tracker/dialogs.rs
++++ b/crates/bae-ui-motion/src/tracker/dialogs.rs
+@@ -9,6 +9,8 @@ pub(super) struct Target {
+     point: Option<(PrimPath, String)>,
+ }
+ pub(super) struct Options {
++    plugin: String,
++    previous_plugin: String,
+     name: String,
+     channel: String,
+     subpixel: bool,
+@@ -40,7 +42,10 @@ impl Dialog {
+         })
+     }
+     pub fn options(stage: &Stage, track: &PrimPath) -> Self {
++        let plugin = token(stage, track, "tracker_plugin");
+         Self::Options(Options {
++            previous_plugin: plugin.clone(),
++            plugin,
+             name: query::display_name_of(stage, track),
+             channel: token(stage, track, "channel"),
+             subpixel: flag(stage, track, "subpixel"),
+@@ -280,7 +285,7 @@ impl Options {
+         dialog::line(ui, dialog::CONTROL_H, |ui| {
+             dialog::label_to(ui, label, labels[1]);
+             dialog::at_x(ui, start);
+-            dialog::fixed_dropdown(ui, "plug_in", tr("Built-in"), 120.);
++            super::plugin::choose(ui, &mut self.plugin);
+         });
+         dialog::group(ui, tr("Channel"), |ui| {
+             ui.spacing_mut().item_spacing.y = 10.;
+@@ -344,7 +349,7 @@ impl Options {
+         });
+     }
+     fn values(&self) -> BTreeMap<String, Value> {
+-        [
++        let mut values: BTreeMap<String, Value> = [
+             ("name", Value::String(self.name.trim().into())),
+             ("channel", Value::Enum(self.channel.clone())),
+             ("enhance", Value::Enum(self.enhance.clone())),
+@@ -357,7 +362,11 @@ impl Options {
+         ]
+         .into_iter()
+         .map(|(k, v)| (k.into(), v))
+-        .collect()
++        .collect();
++        if self.previous_plugin != self.plugin {
++            values.insert("tracker_plugin".into(), Value::String(self.plugin.clone()));
++        }
++        values
+     }
+ }
+ pub(super) const ZH: &[(&str, &str)] = &[
+diff --git a/crates/bae-ui-motion/src/tracker/mod.rs b/crates/bae-ui-motion/src/tracker/mod.rs
+index ac9e526be31..07afcffc9c3 100644
+--- a/crates/bae-ui-motion/src/tracker/mod.rs
++++ b/crates/bae-ui-motion/src/tracker/mod.rs
+@@ -5,6 +5,7 @@ use bae_track::gpu;
+ #[cfg(windows)]
+ pub use bae_track::gpu::prepare_distribution;
+ mod menu;
++mod plugin;
+ pub(crate) use menu::{track_this_property, trackable_selection};
+ pub(crate) mod overlay;
+ pub(crate) mod stabilizer;
+@@ -104,7 +105,7 @@ pub(crate) fn track_for_test(
+     track: &PrimPath,
+ ) -> Vec<bae_motion::tracker::Frame> {
+     let ui = egui::Context::default();
+-    let job = worker::start(cx, &ui, track, bae_model::Time::ZERO, 1, false).unwrap();
++    let job = worker::start(cx, &ui, track, bae_model::Time::ZERO, 1, false, None).unwrap();
+     let mut frames = Vec::new();
+     for update in &job.run.updates {
+         match update {
+@@ -196,6 +197,12 @@ pub(crate) fn register(app: &mut AppBuilder) {
+         ("Analyzing", "正在分析"),
+         ("Analyzing in background", "正在后台分析"),
+         ("Analysis cancelled", "分析已取消"),
++        ("Point trackers require full frames", "插件点跟踪不支持分场"),
++        ("Missing tracker plug-in", "未找到跟踪器增效工具"),
++        ("Invalid tracker result", "跟踪器结果无效"),
++        ("Missing tracker reference", "缺少跟踪参考图"),
++        ("Missing plug-in runner", "缺少插件运行程序"),
++        ("Tracker requires 8-bit pictures", "插件点跟踪需要 8 位图像"),
+         ("Analyze", "分析"),
+         // Track Mask (AE 26's Chinese Tracker panel).
+         ("Method:", "方法:"),
+@@ -725,6 +732,7 @@ fn controls(ui: &mut Ui, cx: &mut PanelContext<'_>, form: &Form) {
+             session.lock().active_time(),
+             dir,
+             single,
++            None,
+         ) {
+             Ok(job) => s.job = Some(job),
+             Err(e) => s.message = e,
+diff --git a/crates/bae-ui-motion/src/tracker/plugin.rs b/crates/bae-ui-motion/src/tracker/plugin.rs
+new file mode 100644
+index 00000000000..212a3f72366
+--- /dev/null
++++ b/crates/bae-ui-motion/src/tracker/plugin.rs
+@@ -0,0 +1,218 @@
++//! The per-tracker selection is saved in tracker.configure.
++use bae_aex::stay::point::{self, Method, Runner, TrackFrame, TrackPoint};
++use bae_gpu::{
++    GpuContext,
++    transfer::{TextureReadback, TextureRegion},
++    wgpu,
++};
++use bae_track::{
++    gpu::Region,
++    worker::{Image, PointMatcher},
++};
++use bae_ui::{
++    dialog::{self, Choice},
++    tr,
++};
++use std::sync::{
++    Arc,
++    atomic::{AtomicBool, Ordering},
++};
++
++pub(super) fn choose(ui: &mut egui::Ui, key: &mut String) {
++    let methods = point::methods();
++    if methods.is_empty() && key.is_empty() {
++        dialog::fixed_dropdown(ui, "plug_in", tr("Built-in"), 120.);
++        return;
++    }
++    let mut choices = vec![Choice::Item(tr("Built-in"))];
++    choices.extend(methods.iter().map(|m| Choice::Item(&m.name)));
++    let mut at = if key.is_empty() {
++        0
++    } else if let Some(i) = methods.iter().position(|m| m.match_name == *key) {
++        i + 1
++    } else {
++        choices.push(Choice::Item(key));
++        choices.len() - 1
++    };
++    let before = at;
++    dialog::dropdown(ui, "plug_in", &mut at, &choices, 120.);
++    if before != at {
++        *key = at
++            .checked_sub(1)
++            .and_then(|i| methods.get(i))
++            .map(|m| m.match_name.clone())
++            .unwrap_or_default();
++    }
++}
++
++pub(super) fn selected(key: &str) -> Result<Option<Method>, String> {
++    if key.is_empty() {
++        return Ok(None);
++    }
++    point::methods()
++        .iter()
++        .find(|m| m.match_name == key)
++        .cloned()
++        .map(Some)
++        .ok_or_else(|| "Missing tracker plug-in".into())
++}
++
++pub(super) fn matcher(method: Method) -> Box<dyn PointMatcher> {
++    Box::new(Analysis {
++        method,
++        runner: None,
++        slots: Vec::new(),
++        staging: Vec::new(),
++    })
++}
++
++struct Analysis {
++    method: Method,
++    runner: Option<Runner>,
++    // A picture can be referenced by several points and again in a later frame.
++    slots: Vec<(u64, usize)>,
++    staging: Vec<wgpu::Buffer>,
++}
++
++fn rectangle([x, y]: [i32; 2], [w, h]: [u32; 2]) -> [f64; 4] {
++    let (x, y) = (f64::from(x), f64::from(y));
++    let (w, h) = (f64::from(w) * 0.5, f64::from(h) * 0.5);
++    [x - w, y - h, x + w, y + h]
++}
++
++impl PointMatcher for Analysis {
++    fn find(
++        &mut self,
++        device: &GpuContext,
++        image: &Image,
++        regions: &[Region<'_>],
++        stop: &Arc<AtomicBool>,
++    ) -> Result<Vec<[f32; 3]>, String> {
++        if self.runner.is_none() {
++            let path = bae_aex::runner_exe().ok_or("Missing plug-in runner")?;
++            let mut runner =
++                Runner::start_for(&path, &self.method.plugin).map_err(|e| e.to_string())?;
++            runner
++                .open_tracker(&self.method.plugin, self.method.match_name.clone())
++                .map_err(|e| e.to_string())?;
++            let stop = stop.clone();
++            runner.set_wanted(Some(Arc::new(move || !stop.load(Ordering::Relaxed))));
++            self.runner = Some(runner);
++        }
++
++        let mut pictures = vec![(image.picture_id(), image.texture())];
++        for r in regions {
++            let id = r.picture.ok_or("Missing tracker reference")?;
++            if !pictures.iter().any(|&(number, _)| number == id) {
++                pictures.push((id, r.reference));
++            }
++        }
++        // Keep last frame's unique pictures at the same offsets if possible.
++        for (index, &(id, _)) in self.slots.iter().take(pictures.len()).enumerate() {
++            if let Some(p) = pictures.iter().position(|&(k, _)| k == id) {
++                pictures.swap(index, p);
++            }
++        }
++        let index = |id| pictures.iter().position(|&(k, _)| k == id).unwrap();
++        let frame = TrackFrame {
++            pictures: pictures
++                .iter()
++                .map(|(_, t)| [t.width(), t.height()])
++                .collect(),
++            current: index(image.picture_id()),
++            points: regions
++                .iter()
++                .map(|r| TrackPoint {
++                    reference: index(r.picture.unwrap()),
++                    feature: rectangle(r.center, r.feature),
++                    search: rectangle(r.search_center, r.search),
++                    enabled: true,
++                })
++                .collect(),
++        };
++        let slots = &mut self.slots;
++        let staging = &mut self.staging;
++        self.runner
++            .as_mut()
++            .unwrap()
++            .track(frame, |memory, ranges, reused| {
++                let mut encoder = device.device().create_command_encoder(&Default::default());
++                let mut copies = Vec::new();
++                for (i, &(id, texture)) in pictures.iter().enumerate() {
++                    if reused && slots.get(i) == Some(&(id, ranges[i].start)) {
++                        continue;
++                    }
++                    if texture.format() != wgpu::TextureFormat::Rgba8Unorm {
++                        return Err("Tracker requires 8-bit pictures".into());
++                    }
++                    let copy = TextureReadback::record_reusing(
++                        device,
++                        &mut encoder,
++                        texture,
++                        TextureRegion::full(texture),
++                        staging.pop(),
++                    )
++                    .map_err(|e| e.to_string())?;
++                    copies.push((i, copy));
++                }
++                device.queue().submit([encoder.finish()]);
++                let pending: Vec<_> = copies
++                    .into_iter()
++                    .map(|(i, copy)| (i, copy.map()))
++                    .collect();
++                for (i, copy) in pending {
++                    let ready = copy.wait_mapped(device).map_err(|e| e.to_string())?;
++                    let row = pictures[i].1.width() as usize * 4;
++                    let output = &mut memory[ranges[i].clone()];
++                    ready
++                        .with_rows(|bytes, stride| {
++                            for (src, dst) in
++                                bytes.chunks_exact(stride).zip(output.chunks_exact_mut(row))
++                            {
++                                argb(&src[..row], dst);
++                            }
++                        })
++                        .map_err(|e| e.to_string())?;
++                    staging.push(ready.into_buffer());
++                }
++                slots.clear();
++                slots.extend(
++                    pictures
++                        .iter()
++                        .zip(ranges)
++                        .map(|(&(id, _), range)| (id, range.start)),
++                );
++                Ok(())
++            })
++            .map_err(|e| e.to_string())
++    }
++}
++
++// The display target is straight RGBA. Convert directly into shared memory.
++fn argb(src: &[u8], dst: &mut [u8]) {
++    for (&[r, g, b, a], out) in src
++        .as_chunks::<4>()
++        .0
++        .iter()
++        .zip(dst.as_chunks_mut::<4>().0)
++    {
++        let premul = |v: u8| ((u16::from(v) * u16::from(a) + 127) / 255) as u8;
++        *out = [a, premul(r), premul(g), premul(b)];
++    }
++}
++
++#[test]
++fn tracker_pixels_are_premultiplied_once() {
++    let mut row = [0; 12];
++    argb(&[255, 128, 64, 128, 9, 10, 11, 0, 1, 2, 3, 255], &mut row);
++    assert_eq!(row, [128, 128, 64, 32, 0, 0, 0, 0, 255, 1, 2, 3]);
++}
++
++#[test]
++fn an_unavailable_point_tracker_does_not_change_to_the_builtin() {
++    assert_eq!(selected("").unwrap(), None);
++    assert_eq!(
++        selected("missing.test.tracker").unwrap_err(),
++        "Missing tracker plug-in"
++    );
++}
+diff --git a/crates/bae-ui-motion/src/tracker/tests/analysis.rs b/crates/bae-ui-motion/src/tracker/tests/analysis.rs
+index 9bdf70560e1..82d6d2f0076 100644
+--- a/crates/bae-ui-motion/src/tracker/tests/analysis.rs
++++ b/crates/bae-ui-motion/src/tracker/tests/analysis.rs
+@@ -26,12 +26,27 @@ fn next(job: &super::worker::Job, got: usize) -> super::worker::Update {
+ 
+ #[test]
+ fn background_analysis_follows_motion_inside_a_precomp() {
++    follow_precomp(false)
++}
++
++/// The test runner installs the point tracker with its general plug-in metadata.
++#[test]
++#[ignore = "requires a GPU and the tracker_answers plug-in in BAE_TEST_POINT_TRACKER"]
++fn a_selected_tracker_records_its_own_points_and_confidence() {
++    follow_precomp(true)
++}
++
++fn follow_precomp(plugin: bool) {
+     let _alone = alone();
+     use bae_model::{AuthorId, CommandRegistry, FrameRate, PrimPath, Time, Value};
+     use bae_ui::{PanelContext, PanelId, PanelRequests};
+     use serde_json::json;
+     use std::sync::Arc;
+     let Some(gpu) = shared_context() else {
++        assert!(
++            !plugin,
++            "a test tracker requires a GPU or a software adapter"
++        );
+         return;
+     };
+     let mut scene = bae_render::fixture::SceneBuilder::new();
+@@ -80,8 +95,21 @@ fn background_analysis_follows_motion_inside_a_precomp() {
+     let mut requests = PanelRequests::default();
+     let id = PanelId::new("tracker");
+     let cx = PanelContext::new(&id, "Tracker", &stage, &author, &resources, &mut requests);
+-    let job =
+-        super::worker::start(&cx, &egui::Context::default(), &track, Time::ZERO, 1, false).unwrap();
++    let method = plugin.then(|| bae_aex::stay::point::Method {
++        plugin: std::env::var_os("BAE_TEST_POINT_TRACKER").unwrap().into(),
++        name: "BAE Test Tracker".into(),
++        match_name: "BAE Test Tracker".into(),
++    });
++    let job = super::worker::start(
++        &cx,
++        &egui::Context::default(),
++        &track,
++        Time::ZERO,
++        1,
++        false,
++        method,
++    )
++    .unwrap();
+     let mut frames = Vec::new();
+     loop {
+         match next(&job, frames.len()) {
+@@ -97,10 +125,16 @@ fn background_analysis_follows_motion_inside_a_precomp() {
+     for (i, f) in frames.iter().enumerate() {
+         assert_eq!(f.time, Time(i as i64 * dt.0));
+         let p = &f.points[0];
+-        assert!(
+-            (p.center[0] - 28. - 3. * i as f64).abs() < 0.3 && p.confidence > 99.,
+-            "{p:?}"
+-        );
++        if plugin && i > 0 {
++            assert_eq!(p.confidence, 0.875);
++            assert_eq!(p.center[1], 24.);
++            assert!((29.0..=30.0).contains(&p.center[0]), "{p:?}");
++        } else {
++            assert!(
++                (p.center[0] - 28. - 3. * i as f64).abs() < 0.3 && p.confidence > 99.,
++                "{p:?}"
++            );
++        }
+     }
+     registry
+         .execute(
+diff --git a/crates/bae-ui-motion/src/tracker/worker.rs b/crates/bae-ui-motion/src/tracker/worker.rs
+index 56a84effe97..f763b1da1eb 100644
+--- a/crates/bae-ui-motion/src/tracker/worker.rs
++++ b/crates/bae-ui-motion/src/tracker/worker.rs
+@@ -23,13 +23,18 @@ pub(super) fn start(
+     start: Time,
+     step: i32,
+     single: bool,
++    method: Option<bae_aex::stay::point::Method>,
+ ) -> Result<Job, String> {
++    let method = match method {
++        Some(m) => Some(m),
++        None => super::plugin::selected(&super::token(cx.stage, tracker, "tracker_plugin"))?,
++    };
+     let mode = Mode::Point {
+         start,
+         step,
+         single,
+     };
+-    launch(cx, ui, tracker, mode)
++    with_method(cx, ui, tracker, mode, method)
+ }
+ 
+ pub(super) fn launch(
+@@ -37,6 +42,16 @@ pub(super) fn launch(
+     ui: &egui::Context,
+     tracker: &PrimPath,
+     mode: Mode,
++) -> Result<Job, String> {
++    with_method(cx, ui, tracker, mode, None)
++}
++
++fn with_method(
++    cx: &PanelContext<'_>,
++    ui: &egui::Context,
++    tracker: &PrimPath,
++    mode: Mode,
++    method: Option<bae_aex::stay::point::Method>,
+ ) -> Result<Job, String> {
+     let input = super::input(cx.resources).ok_or("Tracker is warming up")?;
+     let source = query::owning_layer(cx.stage, tracker).ok_or("Missing motion source")?;
+@@ -49,7 +64,14 @@ pub(super) fn launch(
+     let ui = ui.clone();
+     let wake = move || ui.request_repaint();
+     Ok(Job {
+-        run: bae_track::worker::launch(cx.stage, input, tracker, mode, wake)?,
++        run: bae_track::worker::launch_with_matcher(
++            cx.stage,
++            input,
++            tracker,
++            mode,
++            wake,
++            method.map(super::plugin::matcher),
++        )?,
+         end: None,
+         watch,
+         tracker: tracker.clone(),

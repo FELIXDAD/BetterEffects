@@ -1,0 +1,93 @@
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -3373,0 +3374 @@ impl Runner {
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -106,2 +106,2 @@ pub struct Stays {
+@@ -149 +149 @@ pub struct QueueModule {
+@@ -179,0 +180,3 @@ pub enum QueueEvent {
++++ b/crates/bae-aex-runner/examples/monitor_answers.rs
+@@ -45,2 +45,7 @@ unsafe fn observe(
+@@ -49 +53,0 @@ unsafe fn observe(
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -171 +171 @@ AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleProperty	part	本批
++++ b/crates/bae-aex-runner/src/aegp/monitor.rs
+@@ -28 +28 @@ thread_local! {
+@@ -104 +104 @@ pub(crate) fn notify(event: Arc<QueueEvent>) {
+@@ -312,2 +312,9 @@ fn frame(i: Id, f: Id) -> Option<usize> {
+@@ -350,0 +358,92 @@ unsafe extern "C" fn frame_value(s: Id, i: Id, f: Id, n: N, k: *mut Mem, v: *mut
+@@ -369,3 +468 @@ pub(super) static SUITE: ae::AEGP_RenderQueueMonitorSuite1 = ae::AEGP_RenderQueu
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -96,0 +97 @@ fn only_consecutive_updates_of_the_same_job_are_coalesced() {
+@@ -248 +249 @@ pub fn stay(
++++ b/crates/bae-aex-runner/tests/stays.rs
+@@ -166,2 +166,3 @@ fn a_registered_point_tracker_does_not_need_an_idle_loop() {
+@@ -315,0 +317 @@ fn a_queue_listener_stays_without_an_idle_hook() {
+@@ -356,0 +359,4 @@ fn a_queue_listener_stays_without_an_idle_hook() {
++++ b/crates/bae-aex/src/stay.rs
+@@ -34,0 +35 @@ mod fx_console;
+@@ -84,0 +86 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
+@@ -627,0 +630,3 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+@@ -731,0 +737,8 @@ impl Starts {
+@@ -968 +981 @@ mod tests {
++++ b/crates/bae-aex/src/stay/point.rs
+@@ -0,0 +1,36 @@
++++ b/crates/bae-model/src/schema.rs
+@@ -1055,0 +1056 @@ pub static SCHEMAS: &[PrimSchema] = &[
++++ b/crates/bae-motion/tests/tracker.rs
+@@ -349,0 +350,43 @@ fn new_track_points_start_where_ae_puts_them() {
++++ b/crates/bae-render/src/export.rs
+@@ -213,0 +214 @@ impl std::fmt::Debug for MappedFrame {
+@@ -2933,0 +2935 @@ struct Run<'f> {
+@@ -2990,0 +2993,3 @@ impl Run<'_> {
+@@ -3311,0 +3317,13 @@ pub fn export_frames(
+@@ -3317 +3335 @@ pub fn export_frames(
+@@ -3333,0 +3352 @@ fn export_continuous(
+@@ -3368,0 +3388 @@ fn export_continuous(
++++ b/crates/bae-render/src/export/thumbnail.rs
+@@ -0,0 +1,88 @@
++++ b/crates/bae-track/src/worker.rs
+@@ -58,0 +59,12 @@ pub enum Mode {
+@@ -66,0 +79,12 @@ pub fn launch(
+@@ -146 +170 @@ pub fn launch(
+@@ -306,0 +331,4 @@ impl Image {
+@@ -333,0 +362,2 @@ impl Analysis<'_> {
+@@ -397 +427 @@ impl Analysis<'_> {
+@@ -446,6 +476,17 @@ impl Analysis<'_> {
+@@ -461,2 +502,2 @@ impl Analysis<'_> {
+@@ -465 +506 @@ impl Analysis<'_> {
+@@ -487 +528 @@ impl Analysis<'_> {
+@@ -508,0 +550,14 @@ impl Analysis<'_> {
++++ b/crates/bae-ui-motion/src/render_queue.rs
+@@ -26 +26 @@ use bae_render::{
+@@ -2291,0 +2292 @@ pub(crate) fn render_job(
+@@ -2294,0 +2296 @@ pub(crate) fn render_job(
+@@ -2302,0 +2305 @@ fn render_watched(
+@@ -2458 +2461 @@ fn render_watched(
+@@ -2481,0 +2485 @@ fn render_watched(
+@@ -3222,0 +3227,3 @@ pub(crate) fn run_worker(
+@@ -3228,0 +3236 @@ pub(crate) fn run_worker(
+@@ -3297,0 +3306 @@ pub(crate) fn run_worker(
++++ b/crates/bae-ui-motion/src/tracker/dialogs.rs
+@@ -11,0 +12,2 @@ pub(super) struct Options {
+@@ -42,0 +45 @@ impl Dialog {
+@@ -43,0 +47,2 @@ impl Dialog {
+@@ -283 +288 @@ impl Options {
+@@ -347 +352 @@ impl Options {
+@@ -360 +365,5 @@ impl Options {
++++ b/crates/bae-ui-motion/src/tracker/mod.rs
+@@ -7,0 +8 @@ mod menu;
+@@ -107 +108 @@ pub(crate) fn track_for_test(
+@@ -198,0 +200,6 @@ pub(crate) fn register(app: &mut AppBuilder) {
+@@ -727,0 +735 @@ fn controls(ui: &mut Ui, cx: &mut PanelContext<'_>, form: &Form) {
++++ b/crates/bae-ui-motion/src/tracker/plugin.rs
+@@ -0,0 +1,218 @@
++++ b/crates/bae-ui-motion/src/tracker/tests/analysis.rs
+@@ -28,0 +29,11 @@ fn background_analysis_follows_motion_inside_a_precomp() {
+@@ -34,0 +46,4 @@ fn background_analysis_follows_motion_inside_a_precomp() {
+@@ -83,2 +98,15 @@ fn background_analysis_follows_motion_inside_a_precomp() {
+@@ -100,4 +128,10 @@ fn background_analysis_follows_motion_inside_a_precomp() {
++++ b/crates/bae-ui-motion/src/tracker/worker.rs
+@@ -25,0 +26 @@ pub(super) fn start(
+@@ -26,0 +28,4 @@ pub(super) fn start(
+@@ -32 +37 @@ pub(super) fn start(
+@@ -39,0 +45,10 @@ pub(super) fn launch(
+@@ -52 +67,8 @@ pub(super) fn launch(
