@@ -1,0 +1,981 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index e6431da0341..032653abcc5 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -15,6 +15,8 @@
+ 
+ ### 修复
+ 
++- 中文界面保留第三方面板、插件命令和自定义工作区的原名。比如 Flow 面板不再显示成“流量”，画笔的“流量”照旧。
++
+ - 表达式出错时，黄条会写明图层、属性、行号和原因。时间轴最大化时也能看到提示，点黄三角或放大镜就能跳到标红的那一行。
+ - 修复了 macOS 上部分 WGSL 插件分条渲染时，个别帧的图层只剩一小块或完全消失的问题。
+ 
+diff --git a/apps/bae/src/ae_import/mod.rs b/apps/bae/src/ae_import/mod.rs
+index 0281c7af739..88da12f1d2d 100644
+--- a/apps/bae/src/ae_import/mod.rs
++++ b/apps/bae/src/ae_import/mod.rs
+@@ -253,7 +253,7 @@ fn take_workspaces(
+         let layout = workspace.layout(&known, &mut left_out, size.map(Into::into));
+         let taken = |title: &str| {
+             let mut there = workbench.workspaces();
+-            there.any(|(_, w)| w.title == title || tr(&w.title) == title)
++            there.any(|(id, w)| w.title == title || w.display_title(id) == title)
+         };
+         let mut title = workspace.name.clone();
+         if taken(&title) {
+diff --git a/apps/bae/src/cep.rs b/apps/bae/src/cep.rs
+index 2b8eb9802fe..8dcc64719df 100644
+--- a/apps/bae/src/cep.rs
++++ b/apps/bae/src/cep.rs
+@@ -427,6 +427,7 @@ pub fn install(app: &mut AppBuilder) {
+                 &title,
+                 open_action(&extension),
+             )
++            .literal()
+             .params(open_params(&key, &extension))
+             .order(order as i32)
+             .workspace(bae_ui_motion::menus::WORKSPACE);
+diff --git a/apps/bae/src/shell/menu.rs b/apps/bae/src/shell/menu.rs
+index 108305cdd9b..a1c896c22f5 100644
+--- a/apps/bae/src/shell/menu.rs
++++ b/apps/bae/src/shell/menu.rs
+@@ -929,20 +929,20 @@ impl AppMenu {
+     }
+ 
+     /// Names the active workspace in Window ▸ Workspace ▸ Reset “<name>” to Saved
+-    /// Layout, as AE does (`title`: its English title).
++    /// Layout, as AE does.
+     pub fn sync_workspace_titles(&mut self, workspace: &crate::ui::Workspace) {
+         let Some((id, shown)) = &mut self.reset else {
+             return;
+         };
+         let title = workspace.active_workspace_title();
+-        let text = tr("Reset “{name}” to Saved Layout").replace("{name}", tr(title));
++        let text = tr("Reset “{name}” to Saved Layout").replace("{name}", title);
+         if text != *shown {
+             if let Some(c) = self.contributed.get(id.as_str()) {
+                 c.item.set_text(&native_text(&text));
+             }
+             if let Some(sub) = &self.assign {
+                 sub.set_text(native_text(
+-                    &tr("Assign Shortcut to “{name}” Workspace").replace("{name}", tr(title)),
++                    &tr("Assign Shortcut to “{name}” Workspace").replace("{name}", title),
+                 ));
+             }
+             *shown = text;
+@@ -960,7 +960,7 @@ impl AppMenu {
+             let label = match target {
+                 Some(name) => tr("{key} (replaces “{name}”)")
+                     .replace("{key}", key)
+-                    .replace("{name}", tr(name)),
++                    .replace("{name}", name),
+                 None => (*key).to_owned(),
+             };
+             if c.label.as_ref() != Some(&label) {
+@@ -1233,6 +1233,7 @@ fn append_entries(
+                     && c.spec.is_checkable() == spec.is_checkable()
+                     && c.spec.title == spec.title
+                     && c.spec.title_zh == spec.title_zh
++                    && c.spec.literal_title == spec.literal_title
+                     && c.spec.mnemonic == spec.mnemonic
+                     && c.label.is_none()
+                 {
+@@ -1277,6 +1278,12 @@ fn append_entries(
+                 );
+             }
+             MenuEntry::Submenu { title, entries } => {
++                if MenuEntry::literal_submenu(entries) {
++                    let sub = Submenu::new(native_text(title), true);
++                    append_entries(&sub, entries, items, special)?;
++                    menu.append(&sub)?;
++                    continue;
++                }
+                 // AE shows a submenu with nothing in it (History) greyed.
+                 let sub = Submenu::new(
+                     menu_text(tr(title), menu_mnemonic(title)),
+diff --git a/apps/bae/src/shell/script_bindings.rs b/apps/bae/src/shell/script_bindings.rs
+index 4e1cf747ccd..ffd6982e905 100644
+--- a/apps/bae/src/shell/script_bindings.rs
++++ b/apps/bae/src/shell/script_bindings.rs
+@@ -43,6 +43,7 @@ impl ScriptBindings for Bindings {
+                     &title,
+                     bae_ui::action::ids::OPEN_PANEL,
+                 )
++                .literal()
+                 .params(serde_json::json!({"id": key, "float":[636,453]}))
+                 .workspace(bae_ui_motion::menus::WORKSPACE);
+                 if let Err(error) = tx.register(owner.clone(), format!("menu.window.{key}"), menu) {
+@@ -53,7 +54,7 @@ impl ScriptBindings for Bindings {
+                 let Some(path) = &entry.menu else { continue };
+                 let action = &entry.info.id;
+                 let parts: Vec<_> = path.split('/').collect();
+-                let mut item = MenuItemSpec::new(&parts, &entry.info.title, action);
++                let mut item = MenuItemSpec::new(&parts, &entry.info.title, action).literal();
+                 item.title_zh = entry.name_zh.clone();
+                 if let Err(error) = tx.register(owner.clone(), action.as_str(), item) {
+                     tracing::warn!("{error}");
+@@ -63,6 +64,7 @@ impl ScriptBindings for Bindings {
+                 let new = bae_ui::action::ids::NEW_PROJECT;
+                 let path = ["File", "New", "From Template"];
+                 let mut item = MenuItemSpec::new(&path, &template.name, new)
++                    .literal()
+                     .params(serde_json::json!({ "template": template.path }));
+                 item.title_zh = template.name_zh.clone();
+                 let key = format!("template.{id}.{}", template.id);
+@@ -115,7 +117,9 @@ impl ScriptBindings for Bindings {
+                     category => category,
+                 };
+                 let title = format!("{} (too slow here, switched off)", effect.name);
+-                let mut item = MenuItemSpec::new(&["Effect", category], &title, &id).params(params);
++                let mut item = MenuItemSpec::new(&["Effect", category], &title, &id)
++                    .literal_in_group(bae_ui_motion::effects::standard_category(category))
++                    .params(params);
+                 let zh = effect.name_zh.as_ref();
+                 item.title_zh = zh.map(|zh| format!("{zh}（在这张显卡上太慢，已停用）"));
+                 let key = format!("switched-off.{}", effect.effect);
+diff --git a/apps/bae/src/startup.rs b/apps/bae/src/startup.rs
+index 48a35030010..b6b9ea5b37a 100644
+--- a/apps/bae/src/startup.rs
++++ b/apps/bae/src/startup.rs
+@@ -212,7 +212,7 @@ fn plugged_tools(app: &App) -> bae_ui_motion::effects::PluggedTools {
+             }
+         });
+         let templates = runtime.templates().into_iter().map(|template| {
+-            let name = tr(&template.name).to_owned();
++            let name = template.name.clone();
+             PluggedTool {
+                 find: format!("{}\n{name}", template.name),
+                 name,
+@@ -246,14 +246,12 @@ fn plugged_tools(app: &App) -> bae_ui_motion::effects::PluggedTools {
+ /// The animation presets of the loaded plug-ins, by the names the user knows them by.
+ fn plugged_presets(app: &App) -> bae_ui_motion::FindPlugged {
+     let runtime = app.resource::<bae_plugin::PluginRuntime>().cloned();
+-    let tr = |s: &str| bae_ui::tr(s).to_owned();
+     Box::new(move || {
+         let files = runtime.iter().flat_map(|r| r.presets());
+         let presets = files.map(|f| bae_ui_motion::PluggedPreset {
+-            plugin: tr(&f.plugin_name),
+-            name: tr(&f.name),
+-            // (In English there is nothing else to find it by: who has BAE so types so.)
+             also: format!("{}\n{}", f.name, f.plugin_name),
++            plugin: f.plugin_name,
++            name: f.name,
+             path: f.path,
+         });
+         presets.collect()
+diff --git a/apps/bae/src/ui/workspace.rs b/apps/bae/src/ui/workspace.rs
+index 949fe3f67a6..106f8bf28a9 100644
+--- a/apps/bae/src/ui/workspace.rs
++++ b/apps/bae/src/ui/workspace.rs
+@@ -1739,7 +1739,7 @@ impl Workspace {
+         all.map(|(_, w)| w.title.clone()).collect()
+     }
+ 
+-    /// English title of the active workspace.
++    /// Display title of the active workspace.
+     pub fn active_workspace_title(&self) -> &str {
+         self.workspace_title(self.workbench.active_workspace())
+             .unwrap_or("")
+@@ -1749,7 +1749,7 @@ impl Workspace {
+         self.workbench
+             .workspaces()
+             .find(|(id, _)| *id == workspace)
+-            .map(|(_, p)| p.title.as_str())
++            .map(|(id, p)| p.display_title(id))
+     }
+ 
+     /// Workspace ids and English titles in bar order (Window menu).
+diff --git a/crates/bae-ui-market/src/place.rs b/crates/bae-ui-market/src/place.rs
+index b67bd559bfd..2f45b259976 100644
+--- a/crates/bae-ui-market/src/place.rs
++++ b/crates/bae-ui-market/src/place.rs
+@@ -63,13 +63,13 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
+     for effect in &manifest.effects {
+         // (As the menu has it: it leaves a space before the name where it is.)
+         let category = match effect.category.trim() {
+-            "" => "Uncategorized",
++            "" => tr("Uncategorized"),
+             _ => effect.category.as_str(),
+         };
+         let name = name("effect", &effect.id, &effect.name);
+         let match_name = manifest.effect_full_id(effect);
+         all.push(Place {
+-            at: way(&["Effect", category]),
++            at: format!("{} > {category}", tr("Effect")),
+             shows: Some(Invocation::search_in(EFFECTS, &name)),
+             button: Button {
+                 text: "Add to Layer",
+diff --git a/crates/bae-ui-motion/src/effects/browser.rs b/crates/bae-ui-motion/src/effects/browser.rs
+index 315fc6563c3..00a5aa607b7 100644
+--- a/crates/bae-ui-motion/src/effects/browser.rs
++++ b/crates/bae-ui-motion/src/effects/browser.rs
+@@ -446,6 +446,7 @@ fn registry_rows(defs: &bae_app::Registry<EffectDef>) -> Vec<Row> {
+                 &def.category,
+                 folder,
+                 capabilities,
++                def.plugin.is_some(),
+             )
+         })
+         .collect()
+@@ -457,12 +458,28 @@ fn is_listed(match_name: &str, category: &str) -> bool {
+         && !bae_effects::is_preset_control(match_name)
+ }
+ 
+-fn row(match_name: &str, name: &str, category: &str, folder: String, capabilities: u8) -> Row {
++fn row(
++    match_name: &str,
++    name: &str,
++    category: &str,
++    folder: String,
++    capabilities: u8,
++    plugin: bool,
++) -> Row {
+     let category = super::listed_category(category);
+-    let zh = i18n::translation(name).unwrap_or(name);
++    let zh = if plugin {
++        name
++    } else {
++        i18n::translation(name).unwrap_or(name)
++    };
+     Row {
+         match_name: match_name.to_owned(),
+-        name: tr(name).to_owned(),
++        name: if i18n::lang() == i18n::Lang::Zh {
++            zh
++        } else {
++            name
++        }
++        .to_owned(),
+         category: category.to_owned(),
+         folder,
+         capabilities,
+@@ -487,7 +504,7 @@ pub(crate) fn not_read(
+             && !manager.is_some_and(|m| m.disabled(&e.match_name))
+             && is_listed(&e.match_name, &e.category)
+     });
+-    new.map(|e| row(&e.match_name, &e.name, &e.category, String::new(), 7))
++    new.map(|e| row(&e.match_name, &e.name, &e.category, String::new(), 7, true))
+         .collect()
+ }
+ 
+@@ -506,7 +523,12 @@ pub(crate) struct Row {
+ 
+ /// What an effect is found by.
+ fn names(en: &str, zh: &str, category: &str, match_name: &str) -> Arc<Names> {
+-    let categories = [category, i18n::translation(category).unwrap_or(category)];
++    let zh_category = if super::standard_category(category) {
++        i18n::translation(category).unwrap_or(category)
++    } else {
++        category
++    };
++    let categories = [category, zh_category];
+     let mut names = [(en, categories[0]), (zh, categories[1])];
+     if i18n::lang() == i18n::Lang::Zh {
+         names.swap(0, 1);
+@@ -804,8 +826,13 @@ impl Panel for EffectsPanel {
+                 Grouping::Folders => row.folder.as_str(),
+                 Grouping::Alphabetical => "",
+             };
++            let shown = match self.options.grouping {
++                Grouping::Categories => super::category_title(group),
++                Grouping::Folders if group == "Built-in Effects" => tr(group),
++                _ => group,
++            };
+             by_category
+-                .entry(tr(group).to_owned())
++                .entry(shown.to_owned())
+                 .or_insert_with(|| (group.to_owned(), Vec::new()))
+                 .1
+                 .push(row);
+diff --git a/crates/bae-ui-motion/src/effects/manager.rs b/crates/bae-ui-motion/src/effects/manager.rs
+index 2280639a685..98a09115656 100644
+--- a/crates/bae-ui-motion/src/effects/manager.rs
++++ b/crates/bae-ui-motion/src/effects/manager.rs
+@@ -147,15 +147,19 @@ impl EffectManager {
+             .filter(|row| {
+                 let def = &row.def;
+                 query.is_empty()
+-                    || [tr(&def.name), &def.name, &def.match_name]
+-                        .iter()
+-                        .any(|n| n.to_lowercase().contains(&query))
++                    || [
++                        super::effect_name(&def.match_name, Some(def)).as_str(),
++                        &def.name,
++                        &def.match_name,
++                    ]
++                    .iter()
++                    .any(|n| n.to_lowercase().contains(&query))
+             })
+             .collect();
+         let text = |row: &InstalledEffect, column: usize| -> String {
+             match column {
+-                1 => tr(&row.def.name).to_owned(),
+-                2 => tr(super::listed_category(&row.def.category)).to_owned(),
++                1 => super::effect_name(&row.def.match_name, Some(&row.def)),
++                2 => super::category_title(super::listed_category(&row.def.category)).to_owned(),
+                 3 => version(row).to_owned(),
+                 6 => path(row),
+                 _ => String::new(),
+@@ -358,8 +362,8 @@ impl EffectManager {
+                 continue;
+             }
+             let text = match n {
+-                1 => tr(&row.def.name).to_owned(),
+-                2 => tr(super::listed_category(&row.def.category)).to_owned(),
++                1 => super::effect_name(&row.def.match_name, Some(&row.def)),
++                2 => super::category_title(super::listed_category(&row.def.category)).to_owned(),
+                 3 => version(row).to_owned(),
+                 6 => path(row),
+                 // BAE keeps no crash record or support link per effect.
+@@ -474,7 +478,7 @@ mod tests {
+         let names = |m: &EffectManager| -> Vec<String> {
+             m.shown(installed)
+                 .iter()
+-                .map(|r| tr(&r.def.name).to_owned())
++                .map(|r| crate::effects::effect_name(&r.def.match_name, Some(&r.def)))
+                 .collect()
+         };
+         let all = names(&m);
+diff --git a/crates/bae-ui-motion/src/effects/mod.rs b/crates/bae-ui-motion/src/effects/mod.rs
+index 801907d0b3b..476af2c4605 100644
+--- a/crates/bae-ui-motion/src/effects/mod.rs
++++ b/crates/bae-ui-motion/src/effects/mod.rs
+@@ -87,10 +87,11 @@ pub use bae_effects::registries::{
+ 
+ /// Localized effect name of `match_name` (AE directory, then the definition).
+ pub(crate) fn effect_name(match_name: &str, def: Option<&EffectDef>) -> String {
+-    if let Some(e) = directory().iter().find(|e| e.match_name == match_name) {
++    if let Some(e) = crate::catalog::ae_effect(match_name) {
+         return if chinese() { e.name_zh } else { e.name }.to_owned();
+     }
+     match def {
++        Some(d) if d.plugin.is_some() => d.name.clone(),
+         Some(d) => i18n::tr(&d.name).to_owned(),
+         None => match_name.to_owned(),
+     }
+@@ -190,9 +191,7 @@ pub(crate) fn instance_name(stage: &bae_model::Stage, effect: &bae_model::PrimPa
+ /// [`instance_name`] of an effect stored as `name`, which may be gone.
+ pub(crate) fn named(match_name: &str, name: &str) -> String {
+     let def = global().and_then(|r| r.def(match_name));
+-    let english_of_ae = directory()
+-        .iter()
+-        .find(|e| e.match_name == match_name)
++    let english_of_ae = crate::catalog::ae_effect(match_name)
+         .map(|e| e.name.to_owned())
+         .or_else(|| def.as_ref().map(|d| d.name.clone()));
+     let Some(english_of_ae) = english_of_ae else {
+@@ -906,6 +905,19 @@ fn listed_category(category: &str) -> &str {
+     }
+ }
+ 
++/// Only the standard Effect submenus have UI translation keys.
++pub fn standard_category(category: &str) -> bool {
++    category == "Uncategorized" || crate::catalog::effect_categories().contains(&category)
++}
++
++fn category_title(name: &str) -> &str {
++    if standard_category(name) {
++        bae_ui::tr(name)
++    } else {
++        name
++    }
++}
++
+ /// Menu ids of plug-in effects.
+ const PLUGIN_ITEM: &str = "motion.effect.plugin.";
+ 
+@@ -945,7 +957,7 @@ fn menu_categories(plugins: &[std::sync::Arc<bae_model::EffectDef>]) -> Vec<Stri
+         .map(str::to_owned)
+         .collect();
+     all.extend(more);
+-    all.sort_by_cached_key(|c| bae_ui::tr(c).to_owned());
++    all.sort_by_cached_key(|c| category_title(c).to_owned());
+     all
+ }
+ 
+@@ -966,7 +978,7 @@ fn menu_effects(
+         .iter()
+         .filter(|def| listed_category(&def.category) == category);
+     let more = more.map(|def| InMenu {
+-        title: bae_ui::tr(&def.name).to_owned(),
++        title: def.name.clone(),
+         match_name: def.match_name.clone(),
+         there: true,
+     });
+@@ -992,7 +1004,7 @@ fn choose_effect(ui: &mut egui::Ui, cx: &PanelContext<'_>) -> Option<String> {
+     let plugins = defs.as_deref().map(of_plugins).unwrap_or_default();
+     let may = !bae_ui::read_only::ProjectReadOnly::of(cx.resources);
+     for category in menu_categories(&plugins) {
+-        common::submenu(ui, bae_ui::tr(&category), &mut |ui| {
++        common::submenu(ui, category_title(&category), &mut |ui| {
+             let [own, more] = menu_effects(&category, &plugins, defs.as_deref());
+             let line = !own.is_empty() && !more.is_empty();
+             for (i, effect) in own.iter().chain(&more).enumerate() {
+@@ -1033,7 +1045,7 @@ pub(crate) fn native_layer_menu(
+             items.extend(line.then_some(Item::Separator));
+             items.extend(more.into_iter().map(item));
+             Item::Submenu {
+-                label: bae_ui::tr(category).to_owned(),
++                label: category_title(category).to_owned(),
+                 enabled: enabled && !items.is_empty(),
+                 items,
+             }
+@@ -1063,6 +1075,7 @@ pub(crate) fn publish_plugin_menu(
+             let match_name = def.match_name.clone();
+             let check = match_name.clone();
+             let spec = MenuItemSpec::new(&submenu, def.name.clone(), APPLY)
++                .literal_in_group(standard_category(listed_category(&def.category)))
+                 .workspace(workspace)
+                 .params(json!({"match_name": match_name}))
+                 .at(at)
+@@ -1169,6 +1182,9 @@ mod directory_tests {
+         let spec = menu.get(&id).unwrap();
+         assert_eq!(spec.path.last().map(String::as_str), Some("Vendor"));
+         assert_eq!(spec.title, "Vendor Glow");
++        assert!(spec.literal_title && spec.literal_parent);
++        assert!(standard_category("Stylize"));
++        assert!(!standard_category("Flow"));
+         defs.unregister(&registry_id("Vendor Glow"));
+         defs.unregister(&registry_id("Vendor Glow for Premiere"));
+         publish_plugin_menu(&defs, &menu, &owner, "motion");
+diff --git a/crates/bae-ui-motion/src/plugin_menus.rs b/crates/bae-ui-motion/src/plugin_menus.rs
+index cf03610db23..e7b6c28c6fc 100644
+--- a/crates/bae-ui-motion/src/plugin_menus.rs
++++ b/crates/bae-ui-motion/src/plugin_menus.rs
+@@ -124,6 +124,7 @@ fn items(menus: &[bae_aex::stay::Menu]) -> (Vec<(String, MenuItemSpec)>, Vec<Str
+             let (plugin, id) = (menu.plugin.clone(), c.id);
+             let checked = plugin.clone();
+             let spec = MenuItemSpec::new(path, name, CHOOSE)
++                .literal()
+                 .params(json!({ "plugin": menu.plugin, "id": id }))
+                 .workspace(crate::menus::WORKSPACE)
+                 .at(at)
+diff --git a/crates/bae-ui-motion/src/quick_apply.rs b/crates/bae-ui-motion/src/quick_apply.rs
+index 0c5da2dcbd5..3227dc61917 100644
+--- a/crates/bae-ui-motion/src/quick_apply.rs
++++ b/crates/bae-ui-motion/src/quick_apply.rs
+@@ -328,12 +328,19 @@ fn command(id: &str, spec: &bae_ui::MenuItemSpec, mcx: &bae_ui::MenuContext<'_>)
+     } else {
+         (
+             spec.title.as_str(),
+-            spec.title_zh.as_deref().unwrap_or_else(|| zh(&spec.title)),
++            spec.title_zh.as_deref().unwrap_or_else(|| {
++                if spec.literal_title {
++                    &spec.title
++                } else {
++                    zh(&spec.title)
++                }
++            }),
+         )
+     };
+     let path = |tr: &dyn Fn(&str) -> String| {
+-        let names = spec.path.iter().map(|p| match p.as_str() {
++        let names = spec.path.iter().enumerate().map(|(i, p)| match p.as_str() {
+             "App" => bae_platform::APP_NAME.to_owned(),
++            p if spec.literal_parent && i + 1 == spec.path.len() => p.to_owned(),
+             p => tr(p),
+         });
+         names.collect::<Vec<_>>().join(" > ")
+diff --git a/crates/bae-ui-motion/src/scripts.rs b/crates/bae-ui-motion/src/scripts.rs
+index bb732a73c57..f1695cb7ef3 100644
+--- a/crates/bae-ui-motion/src/scripts.rs
++++ b/crates/bae-ui-motion/src/scripts.rs
+@@ -332,6 +332,7 @@ fn menu_item(whose: Whose, path: &Path, order: i32) -> (String, MenuItemSpec) {
+         .map(|n| n.to_string_lossy().into_owned())
+         .unwrap_or_default();
+     let spec = MenuItemSpec::new(&["File", "Scripts"], title.clone(), RUN_INSTALLED)
++        .literal()
+         .params(json!({ "path": path }))
+         .workspace(crate::menus::WORKSPACE)
+         .at(vec![MenuPos::new(i32::MAX, i32::MAX), place]);
+@@ -435,6 +436,7 @@ impl RecentScripts {
+                         path.display().to_string(),
+                         RUN_INSTALLED,
+                     )
++                    .literal()
+                     .params(json!({"path": path}))
+                     .enabled_when(move |_| available.load(Ordering::Relaxed))
+                     .workspace(crate::menus::WORKSPACE)
+diff --git a/crates/bae-ui-motion/src/scriptui.rs b/crates/bae-ui-motion/src/scriptui.rs
+index 58c4fe3e45b..f37c18c9a22 100644
+--- a/crates/bae-ui-motion/src/scriptui.rs
++++ b/crates/bae-ui-motion/src/scriptui.rs
+@@ -108,6 +108,7 @@ pub(crate) fn register_panel(
+     let program = Arc::new(bae_script::PanelProgram::new(path.to_owned()));
+     windows.register_panel(key.clone(), program.clone());
+     let item = bae_ui::MenuItemSpec::new(&["Window"], &name, bae_ui::action::ids::OPEN_PANEL)
++        .literal()
+         .params(json!({"id": key}))
+         .at(vec![crate::menus::place_of_script_panel(file.with_ae)])
+         .workspace(crate::menus::WORKSPACE);
+@@ -319,6 +320,10 @@ struct Dock {
+ }
+ 
+ impl Panel for Dock {
++    fn tab(&self, cx: &PanelContext<'_>) -> bae_ui::TabInfo {
++        bae_ui::TabInfo::new(cx.kind_title)
++    }
++
+     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
+         if !self.started {
+             if !self.program.ready() {
+diff --git a/crates/bae-ui/src/dock.rs b/crates/bae-ui/src/dock.rs
+index 7389c772de7..31340a102ae 100644
+--- a/crates/bae-ui/src/dock.rs
++++ b/crates/bae-ui/src/dock.rs
+@@ -556,6 +556,8 @@ pub enum DropZone {
+ /// What a frame shows on a tab, supplied by the host every frame.
+ #[derive(Clone, Debug, Default)]
+ pub struct TabInfo {
++    /// Display text, already localized by the panel for built-in titles.
++    /// Document, script and extension names are never translation keys.
+     pub title: String,
+     /// What screen readers and menus call the tab when the title alone is
+     /// short (AE's Timeline tab shows only the comp name: "Comp 1" is
+@@ -690,11 +692,7 @@ impl FrameTab {
+     }
+ 
+     fn title(&self) -> &str {
+-        if self.document.is_some() {
+-            &self.info.title
+-        } else {
+-            tr(&self.info.title)
+-        }
++        &self.info.title
+     }
+ 
+     fn close_label(&self) -> &'static str {
+@@ -1692,7 +1690,7 @@ impl Dock {
+                 .iter()
+                 .map(|s| {
+                     let [a, b] = s.between.clone().map(|p| {
+-                        p.map(|p| tr(host.tab(&p).spoken()).to_owned())
++                        p.map(|p| host.tab(&p).spoken().to_owned())
+                             .unwrap_or_default()
+                     });
+                     crate::a11y::context(&[tr("Resize Panels"), &format!("{a} / {b}")])
+@@ -1956,7 +1954,7 @@ impl Dock {
+                 .map_or(panel_id, |key| panel_id.with(key));
+             let resp = ui
+                 .interact(tab_rect, tab_id, Sense::click_and_drag())
+-                .labeled_toggle(egui::WidgetType::SelectableLabel, tr(info.spoken()), active);
++                .labeled_toggle(egui::WidgetType::SelectableLabel, info.spoken(), active);
+             let hovered = resp.hovered();
+ 
+             if frame.stacked && active && resp.clicked() {
+@@ -2026,7 +2024,7 @@ impl Dock {
+                 )
+                 .labeled(
+                     egui::WidgetType::Button,
+-                    &crate::a11y::context(&[tr(info.spoken()), tab.close_label()]),
++                    &crate::a11y::context(&[info.spoken(), tab.close_label()]),
+                 );
+             if (active && pinned_close) || hovered || close_resp.hovered() {
+                 let c = if close_resp.hovered() {
+@@ -2058,7 +2056,7 @@ impl Dock {
+                     .interact(r.intersect(strip), tab_id.with("lock"), Sense::click())
+                     .labeled_toggle(
+                         egui::WidgetType::Checkbox,
+-                        &crate::a11y::context(&[tr(info.spoken()), tr("Lock")]),
++                        &crate::a11y::context(&[info.spoken(), tr("Lock")]),
+                         locked,
+                     );
+                 let icon = if locked { Icon::Lock } else { Icon::Unlock };
+@@ -2093,7 +2091,7 @@ impl Dock {
+                     )
+                     .labeled(
+                         egui::WidgetType::Button,
+-                        &crate::a11y::context(&[tr(info.spoken()), tr("Panel Menu")]),
++                        &crate::a11y::context(&[info.spoken(), tr("Panel Menu")]),
+                     );
+                 // AE's ☰ stays #b0b0b0 beside the brighter active title.
+                 let mc = if menu_resp.hovered() {
+@@ -2131,7 +2129,7 @@ impl Dock {
+         if grip.width() >= 1.0
+             && let Some(tab) = tabs.get(active_index)
+         {
+-            let name = crate::a11y::context(&[tr(tab.info.spoken()), tr("Panel Group")]);
++            let name = crate::a11y::context(&[tab.info.spoken(), tr("Panel Group")]);
+             let resp = ui
+                 .interact(
+                     grip,
+@@ -2206,7 +2204,7 @@ impl Dock {
+             )
+             .labeled(
+                 egui::WidgetType::Button,
+-                &crate::a11y::context(&[tr(tabs[0].info.spoken()), tr("More Panels")]),
++                &crate::a11y::context(&[tabs[0].info.spoken(), tr("More Panels")]),
+             );
+         let c = if resp.hovered() {
+             color::TEXT_STRONG
+@@ -2414,7 +2412,7 @@ impl Dock {
+                     .interact(handle, id.with("stack-resize"), Sense::drag())
+                     .labeled(
+                         egui::WidgetType::ResizeHandle,
+-                        &crate::a11y::context(&[tr("Resize Panels"), tr(info.spoken())]),
++                        &crate::a11y::context(&[tr("Resize Panels"), info.spoken()]),
+                     );
+                 if hr.hovered() || hr.dragged() {
+                     ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+@@ -2461,11 +2459,7 @@ impl Dock {
+         let compact = if frame.small_tabs { 4.0 } else { 0.0 };
+         let resp = ui
+             .interact(header, id, Sense::click_and_drag())
+-            .labeled_toggle(
+-                egui::WidgetType::CollapsingHeader,
+-                tr(info.spoken()),
+-                is_open,
+-            );
++            .labeled_toggle(egui::WidgetType::CollapsingHeader, info.spoken(), is_open);
+         if resp.clicked() {
+             if is_open {
+                 self.actions.push(Action::Collapse(frame.id, i));
+@@ -2492,7 +2486,7 @@ impl Dock {
+             color::TAB_INACTIVE
+         };
+         let baseline_off = if is_open { geom::BASELINE } else { 18.0 } - compact * 0.5;
+-        let galley = painter.layout_no_wrap(tr(&info.title).to_owned(), theme::body(), tc);
++        let galley = painter.layout_no_wrap(info.title.clone(), theme::body(), tc);
+         let top = y + baseline_off - theme::baseline_offset(&galley);
+         let mut title_x = header.left() + 13.0;
+         if let Some(label) = info.label {
+@@ -2517,7 +2511,7 @@ impl Dock {
+             );
+             let menu_resp = ui.interact(mr, id.with("menu"), Sense::click()).labeled(
+                 egui::WidgetType::Button,
+-                &crate::a11y::context(&[tr(info.spoken()), tr("Panel Menu")]),
++                &crate::a11y::context(&[info.spoken(), tr("Panel Menu")]),
+             );
+             // AE's ☰ stays #b0b0b0 beside the brighter active title.
+             let mc = if menu_resp.hovered() {
+@@ -2682,11 +2676,8 @@ impl Dock {
+         if drag.window.is_none() && ae::GHOST_LABEL {
+             // The dragged panel's name follows the pointer.
+             let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, self.id.with("dnd")));
+-            let galley = painter.layout_no_wrap(
+-                tr(&drag.title).to_owned(),
+-                theme::body(),
+-                color::TAB_ACTIVE,
+-            );
++            let galley =
++                painter.layout_no_wrap(drag.title.clone(), theme::body(), color::TAB_ACTIVE);
+             let ghost = Rect::from_min_size(pos + vec2(10.0, 8.0), galley.size() + vec2(16.0, 8.0));
+             painter.rect_filled(ghost, 3.0, color::BUTTON_ON);
+             painter.galley(ghost.min + vec2(8.0, 4.0), galley, color::TAB_ACTIVE);
+@@ -2953,7 +2944,7 @@ impl Dock {
+             (screen.center() - size / 2.0 + Vec2::splat(24.0 * (n % 8) as f32)).max(screen.min)
+         });
+         let title = first_tab(&fl.root)
+-            .map(|p| tr(host.tab(&p).spoken()).to_owned())
++            .map(|p| host.tab(&p).spoken().to_owned())
+             .unwrap_or_default();
+         let moving = self
+             .drag
+@@ -3059,7 +3050,7 @@ impl Dock {
+             return;
+         };
+         let title = first_tab(&fl.root)
+-            .map(|p| tr(host.tab(&p).spoken()).to_owned())
++            .map(|p| host.tab(&p).spoken().to_owned())
+             .unwrap_or_default();
+         // The window holds its title bar where the app draws it (macOS).
+         let bar = vec2(0.0, crate::titlebar::height());
+@@ -3545,7 +3536,7 @@ fn panel_contents_clipped(
+             .layout(egui::Layout::top_down(egui::Align::Min)),
+     );
+     child.set_clip_rect(shown.intersect(ui.clip_rect()));
+-    let title = tr(host.tab(panel).spoken()).to_owned();
++    let title = host.tab(panel).spoken().to_owned();
+     let pane = child.unique_id();
+     child.ctx().accesskit_node_builder(pane, |node| {
+         node.set_role(egui::accesskit::Role::Pane);
+@@ -3615,7 +3606,7 @@ fn panel_contents(ui: &mut Ui, rect: Rect, panel: &PanelId, host: &mut impl Pane
+     // The panel is a named region for screen readers; widgets inside it are
+     // told apart within it (issue #128). Tests find a widget's panel through
+     // its author id.
+-    let title = tr(host.tab(panel).spoken()).to_owned();
++    let title = host.tab(panel).spoken().to_owned();
+     let pane = child.unique_id();
+     child.ctx().accesskit_node_builder(pane, |node| {
+         node.set_role(egui::accesskit::Role::Pane);
+diff --git a/crates/bae-ui/src/menu.rs b/crates/bae-ui/src/menu.rs
+index 58559b22563..6ba2f736474 100644
+--- a/crates/bae-ui/src/menu.rs
++++ b/crates/bae-ui/src/menu.rs
+@@ -195,6 +195,10 @@ pub struct MenuItemSpec {
+     pub path: Vec<String>,
+     /// English title of the item.
+     pub title: String,
++    /// Supplied by a user, file or plug-in, not a key in the UI dictionary.
++    pub literal_title: bool,
++    /// The containing submenu is itself a contributed category.
++    pub literal_parent: bool,
+     /// Optional package-supplied Simplified Chinese title.
+     pub title_zh: Option<String>,
+     /// Command id run when the item is chosen.
+@@ -249,7 +253,23 @@ impl MenuItemSpec {
+         {
+             return title;
+         }
+-        crate::i18n::tr(&self.title)
++        if self.literal_title {
++            &self.title
++        } else {
++            crate::i18n::tr(&self.title)
++        }
++    }
++
++    /// Keep a contributed name verbatim unless its owner supplied a translation.
++    pub fn literal(mut self) -> Self {
++        self.literal_title = true;
++        self
++    }
++
++    /// The item and, unless already in a built-in group, its category.
++    pub fn literal_in_group(mut self, builtin_group: bool) -> Self {
++        self.literal_parent = !builtin_group;
++        self.literal()
+     }
+ 
+     /// An item in `path` (English menu titles) running `action`.
+@@ -258,6 +278,8 @@ impl MenuItemSpec {
+             path: path.iter().map(|s| (*s).to_owned()).collect(),
+             title: title.into(),
+             title_zh: None,
++            literal_title: false,
++            literal_parent: false,
+             action: action.into(),
+             params: serde_json::Value::Null,
+             group: 0,
+@@ -456,6 +478,15 @@ pub struct MenuTree {
+     pub conflicts: Vec<String>,
+ }
+ 
++impl MenuEntry {
++    /// A contributed category can share its spelling with an unrelated UI label.
++    pub fn literal_submenu(entries: &[Self]) -> bool {
++        entries
++            .iter()
++            .any(|e| matches!(e, Self::Item { spec, .. } if spec.literal_parent))
++    }
++}
++
+ impl MenuTree {
+     /// All items, depth first.
+     pub fn items(&self) -> Vec<(&str, &Arc<MenuItemSpec>)> {
+@@ -530,11 +561,23 @@ impl Level {
+     /// alphabetically in English, by code point in Chinese).
+     fn finish(mut self, localize: &dyn Fn(&str) -> String) -> Vec<MenuEntry> {
+         self.entries.cold_sort_by_cached_key(|(pos, index, node)| {
+-            let title = match node {
+-                Node::Item(_, spec) if pos.sorted => localize(&spec.title),
+-                Node::Sub(title, _) if pos.sorted => localize(title),
+-                _ => String::new(),
+-            };
++            let title =
++                match node {
++                    Node::Item(_, spec) if pos.sorted && spec.literal_title => {
++                        spec.display_title().to_owned()
++                    }
++                    Node::Item(_, spec) if pos.sorted => localize(&spec.title),
++                    Node::Sub(title, level) if pos.sorted => {
++                        if level.entries.iter().any(
++                            |(_, _, n)| matches!(n, Node::Item(_, spec) if spec.literal_parent),
++                        ) {
++                            title.clone()
++                        } else {
++                            localize(title)
++                        }
++                    }
++                    _ => String::new(),
++                };
+             let title = pos.collate.map_or(title.clone(), |key| key(&title));
+             let unsorted = (!pos.sorted).then_some((pos.order, *index));
+             (pos.group, unsorted, title)
+diff --git a/crates/bae-ui/src/widgets.rs b/crates/bae-ui/src/widgets.rs
+index b78ec20ca30..2eae6a3e57c 100644
+--- a/crates/bae-ui/src/widgets.rs
++++ b/crates/bae-ui/src/widgets.rs
+@@ -1522,7 +1522,7 @@ pub enum WorkspaceEvent {
+ }
+ 
+ /// The workspace switcher at the right of the toolbar ("Default ☰  Review  …").
+-/// Names are translated with [`crate::i18n::tr`]. Items that do not fit go
++/// Names are display strings, including user names. Items that do not fit go
+ /// into the » menu.
+ pub fn workspace_bar(
+     ui: &mut Ui,
+@@ -1541,7 +1541,7 @@ pub fn workspace_bar(
+     let mut x = rect.left() + LEFT;
+     let mut hidden = Vec::new();
+     for (i, name) in names.iter().enumerate() {
+-        let text = crate::i18n::tr(name);
++        let text = *name;
+         let galley = ui
+             .painter()
+             .layout_no_wrap(text.to_owned(), font.clone(), color::TEXT);
+@@ -1624,7 +1624,7 @@ pub fn workspace_bar(
+     icons::paint(ui.painter(), r, Icon::ChevronDoubleRight, c);
+     crate::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
+         for &i in &hidden {
+-            if ui.button(crate::i18n::tr(names[i])).clicked() {
++            if ui.button(names[i]).clicked() {
+                 event = Some(WorkspaceEvent::Switch(i));
+             }
+         }
+diff --git a/crates/bae-ui/src/workbench.rs b/crates/bae-ui/src/workbench.rs
+index bf0588f77bf..7ab59f8376e 100644
+--- a/crates/bae-ui/src/workbench.rs
++++ b/crates/bae-ui/src/workbench.rs
+@@ -1025,7 +1025,7 @@ impl Workbench {
+             .iter()
+             .filter(|(id, _)| !self.state.hidden.contains(id) || *id == self.active)
+             .collect();
+-        let names: Vec<&str> = visible.iter().map(|(_, p)| p.title.as_str()).collect();
++        let names: Vec<&str> = visible.iter().map(|(id, p)| p.display_title(id)).collect();
+         let active = visible
+             .iter()
+             .position(|(id, _)| *id == self.active)
+diff --git a/crates/bae-ui/src/workbench/shortcuts/mod.rs b/crates/bae-ui/src/workbench/shortcuts/mod.rs
+index 9e9e88e26b0..7c632bb7a43 100644
+--- a/crates/bae-ui/src/workbench/shortcuts/mod.rs
++++ b/crates/bae-ui/src/workbench/shortcuts/mod.rs
+@@ -439,7 +439,20 @@ impl Workbench {
+     pub fn command_title(&self, id: &str, params: &serde_json::Value) -> String {
+         let (base, arg) = self.command_title_parts(id, params);
+         match arg {
+-            Some(arg) => format!("{}: {}", tr(&base), tr(&arg)),
++            Some(arg) => {
++                let key = params["id"].as_str().or_else(|| {
++                    let i = params["index"].as_u64()?;
++                    self.workspaces.get(i as usize).map(|(id, _)| id.as_str())
++                });
++                let literal = key.is_some_and(|k| {
++                    self.state.custom.contains_key(k)
++                        || self
++                            .menus
++                            .get(&format!("menu.window.{k}"))
++                            .is_some_and(|m| m.literal_title)
++                });
++                format!("{}: {}", tr(&base), if literal { &arg } else { tr(&arg) })
++            }
+             None => tr(&base).to_owned(),
+         }
+     }
+@@ -851,12 +864,12 @@ impl Workbench {
+             let (text, ok) = match &confirm {
+                 Confirm::Overwrite(name) => (
+                     tr("A custom shortcut set named “{name}” already exists. Do you want to overwrite it?")
+-                        .replace("{name}", tr(name)),
++                        .replace("{name}", name),
+                     tr("OK"),
+                 ),
+                 Confirm::Delete(name) => (
+                     tr("Are you sure you want to delete the keyboard layout set “{name}”?")
+-                        .replace("{name}", tr(name)),
++                        .replace("{name}", name),
+                     tr("Delete"),
+                 ),
+             };
+@@ -955,11 +968,17 @@ impl Workbench {
+         ui.horizontal(|ui| {
+             right_label(ui, label_w, tr("Preset:"));
+             let names = s.presets.names();
+-            let current = tr(&s.preset).to_owned();
++            fn preset_name(name: &str) -> &str {
++                match name {
++                    DEFAULT_PRESET | CUSTOM_PRESET => tr(name),
++                    _ => name,
++                }
++            }
++            let current = preset_name(&s.preset).to_owned();
+             let mut picked = None;
+             combo(ui, "preset", tr("Preset:"), &current, 258.0, |ui| {
+                 for n in &names {
+-                    if check_item(ui, tr(n), *n == s.preset, true).clicked() {
++                    if check_item(ui, preset_name(n), *n == s.preset, true).clicked() {
+                         picked = Some(n.clone());
+                     }
+                 }
+@@ -970,12 +989,12 @@ impl Workbench {
+             ui.add_space(14.0);
+             if ui.add(button(tr("Save As..."))).clicked() {
+                 let name = if s.preset == DEFAULT_PRESET {
+-                    presets::UNTITLED
++                    tr(presets::UNTITLED)
+                 } else {
+                     &s.preset
+                 };
+                 s.save_as = Some(SaveAs {
+-                    name: tr(name).to_owned(),
++                    name: name.to_owned(),
+                     error: None,
+                     fresh: true,
+                 });
+diff --git a/crates/bae-ui/src/workbench/shortcuts/tree.rs b/crates/bae-ui/src/workbench/shortcuts/tree.rs
+index dbeb3f32938..11737fa739d 100644
+--- a/crates/bae-ui/src/workbench/shortcuts/tree.rs
++++ b/crates/bae-ui/src/workbench/shortcuts/tree.rs
+@@ -211,7 +211,12 @@ impl Workbench {
+                     }
+                     MenuEntry::Submenu { title, entries } => {
+                         let key = format!("{key}/{title}");
+-                        b.open(key.clone(), tr(title).to_owned(), None);
++                        let shown = if MenuEntry::literal_submenu(entries) {
++                            title
++                        } else {
++                            tr(title)
++                        };
++                        b.open(key.clone(), shown.to_owned(), None);
+                         walk(b, &key, entries);
+                         b.close();
+                     }
+diff --git a/crates/bae-ui/src/workbench/workspaces.rs b/crates/bae-ui/src/workbench/workspaces.rs
+index e15f43419e7..28467f2f674 100644
+--- a/crates/bae-ui/src/workbench/workspaces.rs
++++ b/crates/bae-ui/src/workbench/workspaces.rs
+@@ -18,6 +18,17 @@ use crate::workspace::WorkspacePreset;
+ /// Prefix of user-created workspace ids.
+ const CUSTOM_PREFIX: &str = "user:";
+ 
++impl WorkspacePreset {
++    /// Saved and imported names belong to the user, including names like "Text".
++    pub fn display_title(&self, id: &str) -> &str {
++        if id.starts_with(CUSTOM_PREFIX) {
++            &self.title
++        } else {
++            tr(&self.title)
++        }
++    }
++}
++
+ #[derive(Default)]
+ pub(super) struct Dialogs {
+     pub edit_open: bool,
+@@ -170,6 +181,7 @@ impl Workbench {
+             title,
+             crate::action::ids::SWITCH_WORKSPACE,
+         )
++        .literal()
+         .params(serde_json::json!({"id":id}))
+         .at(vec![MenuPos::new(0, 1), MenuPos::new(0, 0).sorted()])
+         .checked_when(move |cx| cx.workspace == workspace);
+@@ -270,7 +282,7 @@ impl Workbench {
+             .iter()
+             .map(|(id, preset)| EditRow {
+                 id: id.clone(),
+-                title: preset.title.clone(),
++                title: preset.display_title(id).to_owned(),
+                 deletable: id.starts_with(CUSTOM_PREFIX) && *id != self.active,
+             })
+             .collect();
+@@ -420,7 +432,7 @@ impl EditList {
+             let size = egui::vec2(ui.available_width(), Self::ROW_H);
+             let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+             let selected = self.selected == Some(index);
+-            let title = tr(&row.title);
++            let title = row.title.as_str();
+             let resp = resp.labeled_toggle(egui::WidgetType::SelectableLabel, title, selected);
+             if resp.clicked() || resp.drag_started() {
+                 self.selected = Some(index);
