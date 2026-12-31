@@ -1,0 +1,23 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  runner_check:
+    runs-on: windows-latest
+    timeout-minutes: 155
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt-release, cache-on-failure: true }
+      - run: |
+          mkdir -p results
+          set -o pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          cargo clippy --locked -p bae-aex-runner --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: runner-check, path: results/*.txt, retention-days: 3}
