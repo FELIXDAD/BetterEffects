@@ -4006,6 +4006,15 @@ impl LoroDoc {
     pub fn export_snapshot_aside(
         &self,
     ) -> Result<Option<(Vec<u8>, VersionVector)>, LoroEncodeError> {
+        self.export_snapshot_tables(false)
+    }
+
+    /// BAE patch: optionally write the two independent tables at the same
+    /// time. Both are pinned to one revision before releasing the locks.
+    pub fn export_snapshot_tables(
+        &self,
+        parallel: bool,
+    ) -> Result<Option<(Vec<u8>, VersionVector)>, LoroEncodeError> {
         let (oplog_kv, state_kv, version) = {
             let txn = self.txn.lock();
             if txn.as_ref().is_some_and(|txn| !txn.is_empty()) || self.is_detached() {
@@ -4023,7 +4032,19 @@ impl LoroDoc {
             };
             (oplog_kv, state_kv, oplog.vv().clone())
         };
-        let bytes = encoding::export_fast_snapshot_parts(oplog_kv.write(), state_kv.write())?;
+        let (history, state) = if parallel {
+            let Ok(job) = std::thread::Builder::new().spawn(move || oplog_kv.write()) else {
+                return Ok(None);
+            };
+            let state = state_kv.write();
+            let history = job
+                .join()
+                .map_err(|_| LoroEncodeError::internal("snapshot writer failed"))?;
+            (history, state)
+        } else {
+            (oplog_kv.write(), state_kv.write())
+        };
+        let bytes = encoding::export_fast_snapshot_parts(history, state)?;
         Ok(Some((bytes, version)))
     }
 

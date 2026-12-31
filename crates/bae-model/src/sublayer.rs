@@ -2292,11 +2292,19 @@ fn in_steps(mut step: impl FnMut() -> ExportFlushStep) {
 /// tables written without holding it, so an edit never waits for long. With
 /// the version it holds.
 pub fn export_in_steps(doc: &LoroDoc) -> Result<(Vec<u8>, VersionVector)> {
+    export_for_save(doc, false)
+}
+
+pub(crate) fn export_for_save(doc: &LoroDoc, parallel: bool) -> Result<(Vec<u8>, VersionVector)> {
     let storage = |e: loro::LoroEncodeError| ModelError::Storage(e.to_string());
     // Again when an edit was open between the last step and the export.
     for _ in 0..16 {
         encode_in_steps(doc);
-        if let Some(done) = doc.inner().export_snapshot_aside().map_err(storage)? {
+        if let Some(done) = doc
+            .inner()
+            .export_snapshot_tables(parallel)
+            .map_err(storage)?
+        {
             return Ok(done);
         }
     }

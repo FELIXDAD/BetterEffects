@@ -169,6 +169,18 @@ fn a_snapshot_written_aside_has_the_same_bytes() {
     );
 }
 
+#[test]
+fn parallel_snapshot_tables_preserve_bytes_and_version() {
+    let (plain, parallel) = (edits(), edits());
+    let (bytes, version) = parallel
+        .inner()
+        .export_snapshot_tables(true)
+        .unwrap()
+        .unwrap();
+    assert!(bytes == plain.export(ExportMode::Snapshot).unwrap());
+    assert_eq!(version, parallel.oplog_vv());
+}
+
 /// It never commits an open edit, and leaves detached documents to `export`.
 #[test]
 fn a_snapshot_is_not_written_aside_of_an_open_edit() {

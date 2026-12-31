@@ -52,7 +52,9 @@ pub fn audio_rate(stage: &Stage) -> u32 {
 
 mod compact;
 mod container;
+mod deflate;
 pub use compact::HistoryRewrite;
+pub use deflate::set_preview_playing;
 mod contents;
 mod tail;
 
@@ -754,6 +756,7 @@ fn open_inner(
     let mut project = Project {
         stage: Stage::from_sublayers(sublayers)?,
         origin: Some(Origin {
+            blocks: None,
             path: path.to_owned(),
             stamp,
             known: manifest.layer_stack.clone(),

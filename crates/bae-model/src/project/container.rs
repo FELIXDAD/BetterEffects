@@ -344,13 +344,14 @@ pub(super) fn write(
     entries: Entries<'_>,
     data: impl FnOnce(Put<'_>) -> Result<(), ProjectError>,
 ) -> Result<(), ProjectError> {
-    write_entries(tmp, entries, data).map_err(|e| e.of(tmp))
+    write_entries(tmp, entries, data, None).map_err(|e| e.of(tmp))
 }
 
-fn write_entries(
+pub(super) fn write_entries(
     tmp: &Path,
     entries: Entries<'_>,
     data: impl FnOnce(Put<'_>) -> Result<(), ProjectError>,
+    cache: Option<&mut super::deflate::Cache>,
 ) -> Result<(), ProjectError> {
     let Entries {
         source,
@@ -389,10 +390,32 @@ fn write_entries(
     };
     zip.set_raw_comment(format!("{ID_MARK}{id}").into_bytes().into_boxed_slice())?;
     copy_in(&mut zip, assets, progress, cancel)?;
-    write_data(&mut zip, tmp, data)?;
-    let Out::New(file) = zip.finish()? else {
+    let headers = write_data(&mut zip, tmp, data, cache)?;
+    let Out::New(mut file) = zip.finish()? else {
         unreachable!("it was begun as a new file");
     };
+    if !headers.is_empty() {
+        // Only the directory is read back. All changes still go to the
+        // temporary file before syncing it or replacing the old project.
+        let reader = fs::File::open(tmp).map_err(io_err(tmp))?;
+        let archive = ZipArchive::new(io::BufReader::new(&reader))?;
+        for (name, header) in headers {
+            let i = archive
+                .index_for_name_raw(&name)
+                .ok_or(zip::result::ZipError::FileNotFound)?;
+            let entry = archive.by_index_data(i)?;
+            let mut reader = &reader;
+            let at = entry.central_header_start() + 6;
+            reader.seek(SeekFrom::Start(at)).map_err(io_err(tmp))?;
+            let mut fields = [0; 22];
+            reader.read_exact(&mut fields).map_err(io_err(tmp))?;
+            header.apply(&mut fields);
+            for offset in [entry.header_start() + 4, at] {
+                file.seek(SeekFrom::Start(offset)).map_err(io_err(tmp))?;
+                file.write_all(&fields).map_err(io_err(tmp))?;
+            }
+        }
+    }
     // On disk before the rename makes it the project: after a power cut the
     // package is the old one or the new one, never a truncated one.
     crate::durable::sync_file(&file).map_err(io_err(tmp))
@@ -461,8 +484,28 @@ pub(super) fn write_at_end(
     // records of the older ones go (`drop` says so).
     at_end.write(id, &goes, |zip| {
         copy_in(zip, assets, progress, cancel)?;
-        write_data(zip, &path, data)
+        write_data(zip, &path, data, None)
     })
+}
+
+// The zip writer only accepts a pre-compressed entry as one complete
+// allocation. Stream it through a Stored entry and set its final metadata
+// before publication. Keep the writer's flags, date, packed size and offsets.
+pub(super) type Headers = std::collections::BTreeMap<Vec<u8>, Header>;
+pub(super) struct Header {
+    crc: u32,
+    size: u32,
+}
+
+impl Header {
+    // Relative to "version needed" in either header (APPNOTE 4.3.7/4.3.12).
+    pub(super) fn apply(&self, fields: &mut [u8]) {
+        let version = u16::from_le_bytes([fields[0], fields[1]]).max(20);
+        fields[..2].copy_from_slice(&version.to_le_bytes());
+        fields[4..6].copy_from_slice(&8u16.to_le_bytes());
+        fields[10..14].copy_from_slice(&self.crc.to_le_bytes());
+        fields[18..22].copy_from_slice(&self.size.to_le_bytes());
+    }
 }
 
 /// The documents and the manifest.
@@ -470,15 +513,47 @@ fn write_data(
     zip: &mut ZipWriter<Out<'_>>,
     path: &Path,
     data: impl FnOnce(Put<'_>) -> Result<(), ProjectError>,
-) -> Result<(), ProjectError> {
+    mut cache: Option<&mut super::deflate::Cache>,
+) -> Result<Headers, ProjectError> {
+    let mut headers = Headers::new();
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
         .compression_level(Some(DATA_LEVEL));
     data(&mut |name, bytes| {
-        let large = bytes.len() as u64 >= u64::from(u32::MAX);
-        zip.start_file(name, options.large_file(large))?;
+        if bytes.len() > 64 << 20 {
+            // Reserve room for DEFLATE expansion. Leave ZIP64 size fields
+            // to the library, including the case where only one size fits.
+            if bytes.len() <= (u32::MAX as usize / 5) * 4 {
+                zip.start_file(
+                    name,
+                    SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+                )?;
+                let index = if name == "sublayers/root.loro"
+                    && let Some(cache) = cache.take()
+                    && let Some(Out::New(file)) = zip.get_ref()
+                {
+                    let mut cursor = file;
+                    Some((cache, cursor.stream_position().map_err(io_err(path))?))
+                } else {
+                    None
+                };
+                let crc = super::deflate::write(zip, bytes, index).map_err(io_err(path))?;
+                headers.insert(
+                    name.as_bytes().to_vec(),
+                    Header {
+                        crc,
+                        size: bytes.len() as u32,
+                    },
+                );
+                return Ok(());
+            }
+            zip.start_file(name, options.compression_level(Some(2)).large_file(true))?;
+        } else {
+            zip.start_file(name, options)?;
+        }
         zip.write_all(bytes).map_err(io_err(path))
-    })
+    })?;
+    Ok(headers)
 }
 
 /// Writes the project file at `path` anew without what nothing is in any more,
@@ -803,4 +878,52 @@ pub(super) fn in_use(e: &io::Error) -> bool {
         true => matches!(e.raw_os_error(), Some(5 | 32 | 33)),
         false => e.kind() == io::ErrorKind::ResourceBusy,
     }
+}
+
+#[test]
+fn large_layer_is_one_seekable_deflate_stream() {
+    use std::io::Cursor;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("big.bae");
+    let name = "sublayers/root.loro";
+    let mut bytes = vec![0; (64 << 20) + 77];
+    for (i, b) in bytes.iter_mut().step_by(101).enumerate() {
+        *b = i as u8;
+    }
+    write(
+        &path,
+        Entries {
+            source: None,
+            drop: &|_| false,
+            assets: &[],
+            id: &new_id(),
+            progress: None,
+            cancel: None,
+        },
+        |put| {
+            put(name, &bytes)?;
+            put("project.json", b"{}")
+        },
+    )
+    .unwrap();
+    let raw = fs::read(&path).unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(&raw)).unwrap();
+    assert_eq!(zip.len(), 2);
+    let mut entry = zip.by_name(name).unwrap();
+    assert_eq!(entry.compression(), CompressionMethod::Deflated);
+    let mut back = Vec::new();
+    entry.read_to_end(&mut back).unwrap();
+    assert_eq!(back.len(), bytes.len());
+    assert!(back == bytes);
+    let stream = &raw[entry.data_start().unwrap() as usize..][..entry.compressed_size() as usize];
+    let split = stream
+        .windows(4)
+        .position(|s| s == [0, 0, 255, 255])
+        .expect("sync flush")
+        + 4;
+    back.clear();
+    flate2::read::DeflateDecoder::new(&stream[split..])
+        .read_to_end(&mut back)
+        .unwrap();
+    assert!(back == bytes[2 << 20..]);
 }
