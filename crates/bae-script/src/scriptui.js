@@ -1028,6 +1028,11 @@
         }
         continue;
       }
+      // AE 26.2.1: on a custom button with an onClick method, a completed
+      // press goes straight from mousedown to that method. Don't also send
+      // mouseup and click to listeners. A release outside still gets mouseup.
+      var customAction = event.kind === "onClick" && /^custombutton$/i.test(c.type) && typeof c.onClick === "function";
+      if (customAction) c._pressed = false;
       if (event.kind === "onClick" && c._pressed) {
         c._pressed = false;
         try { listen(c, "mouseup", g.ScriptUI.environment.keyboardState); } catch (e) { error = describe(e); }
@@ -1058,7 +1063,7 @@
       if (event.kind === "onChange" && LISTS.test(c.type)) {
         fn = function () { if (c.type === "dropdownlist") c.selection = event.value; else choose(c, event.value, keys); };
       }
-      var clicks = event.kind === "onClick" && c._listeners && c._listeners.click && c._listeners.click.length;
+      var clicks = !customAction && event.kind === "onClick" && c._listeners && c._listeners.click && c._listeners.click.length;
       if (typeof fn === "function" || clicks) {
         try {
           if (typeof fn === "function") fn.call(c);

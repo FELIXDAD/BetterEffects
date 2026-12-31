@@ -239,6 +239,48 @@ fn custom_surfaces_deliver_click_before_mouseup_without_invoking_on_click() {
     );
 }
 
+/// AE 26.2.1: when a custom button has both listeners and an onClick,
+/// mousedown and the method fire, without a second action from click.
+#[test]
+fn a_drawn_custom_button_paints_and_acts_once() {
+    let source = r#"var w = new Window("palette", "T"), b = w.add("customButton");
+        b.preferredSize = [120, 40];
+        var events = [], clicks = 0;
+        function record(e) { events.push(e.type); }
+        b.addEventListener("mousedown", record);
+        b.addEventListener("mouseup", record);
+        b.addEventListener("click", record);
+        b.onClick = function () { clicks++; events.push("onClick"); };
+        b.onDraw = function (state) {
+            var g = this.graphics, path = g.newPath();
+            g.ellipsePath(2, 2, 36, 36);
+            var color = state.leftButtonPressed ? [1,0,0] : clicks ? [0,1,0] : [0,0,1];
+            g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, color), path);
+            var pen = g.newPen(g.PenType.SOLID_COLOR, [1,1,1], 1);
+            g.drawString(clicks + ":" + events.join(","), pen, 40, 8);
+        };
+        w.show();"#;
+    let mut desk = Desk::new(false);
+    let opened = desk.run(json!({"source": source, "interactive": true}));
+    assert_eq!(opened.error, None);
+    let button = desk.control("custombutton");
+    let id = &button["id"];
+    assert_eq!(
+        button["draw"][0],
+        json!({"path":[["ellipsePath",2,2,36,36]],"fill":[0,0,1,1]})
+    );
+    desk.event(id, "mousedown", json!([12, 14]));
+    assert_eq!(
+        desk.control("custombutton")["draw"][0]["fill"],
+        json!([1, 0, 0, 1])
+    );
+    desk.event(id, "onClick", json!([12, 14]));
+    let drawn = desk.control("custombutton");
+    assert_eq!(drawn["draw"][0]["fill"], json!([0, 1, 0, 1]));
+    assert_eq!(drawn["draw"][1]["text"], "1:mousedown,onClick");
+    assert_eq!(drawn["draw"][1]["color"], json!([1, 1, 1, 1]));
+}
+
 /// What `onDraw` draws goes with the control, drawn again when the pointer comes and presses;
 /// listeners hear where that was.
 #[test]
