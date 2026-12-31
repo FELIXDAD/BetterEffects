@@ -1,0 +1,4 @@
+# limit 2400
+l | -p bae-render --lib -- held_feather_stays_ten_pixels_wide_up_to_the_next_point feather_radii_go_as_after_effects feather_outlines_are_clean_at_corners feather_points_make_nested_contours_out_to_their_radius
+l | -p bae-ui-motion --lib -- inward_feather_radius_keeps_its_sign_when_confirmed_or_edited feather_tension_drag_preserves_radius_and_opens_point_menu feather_hold_and_angle_target_only_the_right_clicked_point
+b | -p bae-ui-motion --lib -- unlabeled_alpha_preview_remains_disabled_for_all_interpretations canceling_unlabeled_alpha_does_not_import_the_item
