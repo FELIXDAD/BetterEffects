@@ -121,7 +121,9 @@ pub fn desktop_peer() -> (std::net::SocketAddr, String, std::thread::JoinHandle<
     let fingerprint = format!("{:X}", Sha256::digest(cert.as_ref()));
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(pair.signing_key.serialize_der());
     let tls = Arc::new(
-        ServerConfig::builder()
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(vec![cert], key.into())
             .unwrap(),
