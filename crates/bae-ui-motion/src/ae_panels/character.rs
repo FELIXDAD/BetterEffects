@@ -930,12 +930,13 @@ pub(crate) enum Gesture {
 pub(crate) fn style_menu(
     resp: &egui::Response,
     id: Id,
-    cx: &PanelContext<'_>,
+    cx: &mut PanelContext<'_>,
     faces: &[bae_text::FontFace],
     current: &str,
     family: &str,
     change: &mut Json,
 ) {
+    let mut hovered = None;
     egui::Popup::menu(resp).id(id).show(|ui| {
         // Measure only while open, with the popup's own button font and padding.
         // Set both bounds so switching to a shorter family can shrink the same popup.
@@ -958,6 +959,9 @@ pub(crate) fn style_menu(
             for (face, name) in faces.iter().zip(&names) {
                 let response = ui.selectable_label(name == current, name);
                 bae_ui::a11y::value_source(&response, bae_ui::a11y::VERBATIM_VALUE);
+                if response.hovered() {
+                    hovered = Some(face.postscript_name.as_str());
+                }
                 if response.clicked() {
                     change["font"] = json!(face.postscript_name);
                     crate::dialogs::project_fonts::selected(cx.resources, family);
@@ -965,6 +969,16 @@ pub(crate) fn style_menu(
             }
         });
     });
+    let ctx = &resp.ctx;
+    let key = id.with("preview");
+    let mut previous = ctx.data_mut(|d| d.remove_temp::<String>(key));
+    if !egui::Popup::is_id_open(ctx, id) {
+        hovered = None;
+    }
+    font_menu::preview_face(ctx, cx, &mut previous, hovered);
+    if let Some(font) = previous {
+        ctx.data_mut(|d| d.insert_temp(key, font));
+    }
 }
 
 /// A hot number: while dragged its value is previewed (`Gesture::Live`), it
@@ -1250,7 +1264,7 @@ mod tests {
         let resources = bae_app::Resources::new();
         let panel = bae_ui::PanelId::new("character");
         let mut requests = bae_ui::PanelRequests::default();
-        let cx = PanelContext::new(
+        let mut cx = PanelContext::new(
             &panel,
             "Character",
             &stage,
@@ -1272,14 +1286,14 @@ mod tests {
             face("特粗斜体加宽样式特粗斜体加宽样式特粗斜体加宽样式"),
             face("Bold"),
         ];
-        let width = |faces: &[bae_text::FontFace]| {
+        let mut width = |faces: &[bae_text::FontFace]| {
             let mut size = 0.0;
             let mut needed = 0.0_f32;
             for _ in 0..3 {
                 let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                     let resp = combo(ui, "Regular", 94.0, "Style");
                     egui::Popup::open_id(ui.ctx(), id);
-                    style_menu(&resp, id, &cx, faces, "Regular", "Test", &mut json!({}));
+                    style_menu(&resp, id, &mut cx, faces, "Regular", "Test", &mut json!({}));
                     size = egui::Popup::menu(&resp)
                         .id(id)
                         .get_expected_size()
