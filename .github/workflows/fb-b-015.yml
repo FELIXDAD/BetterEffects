@@ -1,0 +1,54 @@
+name: First frame with isolated imported preferences
+on:
+  push:
+    branches: [tmp/feedback-b-startup-prefs1]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    env:
+      XDG_RUNTIME_DIR: /tmp
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - run: |
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq mesa-vulkan-drivers libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation libgtk-3-dev xvfb xauth >/dev/null
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-c
+          save-if: false
+      - name: Start once per synthetic settings file
+        run: |
+          set -eo pipefail
+          mkdir result
+          python3 tools/temp-first-window/prepare.py
+          if cargo build -q -p bae --bin bae >result/build.log 2>&1 && xvfb-run -a python3 tools/temp-first-window/run.py target/debug/bae |tee result/times.txt; then
+            echo "Native first frame"
+          else
+            tail -c 1500 result/build.log
+            git restore crates/bae-shell/Cargo.toml apps/bae/src/main.rs apps/bae/src/shell/mod.rs Cargo.lock
+            python3 tools/temp-first-window/prepare.py fallback
+            cargo build -q -p bae-ui-motion --example first_window
+            echo "Headless startup components"
+            python3 tools/temp-first-window/run.py target/debug/examples/first_window |tee result/components.txt
+          fi
+          test ! -f result/fail.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: startup
+          path: result
+          retention-days: 2
