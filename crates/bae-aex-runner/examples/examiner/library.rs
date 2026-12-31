@@ -196,6 +196,28 @@ unsafe fn footage(a: &Ask, all: &[(String, ae::AEGP_ItemH)]) {
                 e,
                 interpretation(&how),
             );
+            if e == 0 && name == "FieldProbe" {
+                let (sig, rev) = (how.il.signature, how.il.version);
+                a.note(S, "FieldLabel", e, format!("{sig:08x} {rev}"));
+                for lower in [true, false] {
+                    let mut next = how;
+                    next.il.version = ae::FIEL_Label_VERSION as _;
+                    next.il.type_ = ae::FIEL_Type_INTERLACED as _;
+                    next.il.order = if lower {
+                        ae::FIEL_Order_LOWER_FIRST
+                    } else {
+                        ae::FIEL_Order_UPPER_FIRST
+                    } as _;
+                    next.motion_dB = u8::from(lower);
+                    let e = call!(s, AEGP_SetFootageInterpretation(item, 0, &next));
+                    a.note(S, "FieldWrite", e, lower);
+                    let mut read = zeroed();
+                    let e = call!(s, AEGP_GetFootageInterpretation(item, 0, &mut read));
+                    a.note(S, "FieldRead", e, interpretation(&read));
+                }
+                let e = call!(s, AEGP_SetFootageInterpretation(item, 0, &how));
+                a.note(S, "FieldRestore", e, interpretation(&how));
+            }
             let mut c: ae::AEGP_ColorVal = zeroed();
             let e = call!(s, AEGP_GetSolidFootageColor(item, 0, &mut c));
             a.note(

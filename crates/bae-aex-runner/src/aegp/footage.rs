@@ -890,6 +890,16 @@ fn footage_interpretation_reports_source_fields_and_pixel_depth() {
     // The movie in settings.aep has 24 bits per pixel and, for the high
     // quality example, lower fields first. A proxy may have other settings.
     let mut script = |source: &str| {
+        if source.contains("var s = i.") && source.contains("s.loop =") {
+            let lower = !source.contains("i.proxySource");
+            assert!(source.contains(if lower {
+                "LOWER_FIELD_FIRST"
+            } else {
+                "UPPER_FIELD_FIRST"
+            }));
+            assert!(source.contains(&format!("highQualityFieldSeparation = {lower}")));
+            return Ok(String::new());
+        }
         if source.contains("pixelAspect") {
             return Ok("1".to_string());
         }
@@ -912,6 +922,8 @@ fn footage_interpretation_reports_source_fields_and_pixel_depth() {
             let mut answer: ae::AEGP_FootageInterp = unsafe { std::mem::zeroed() };
             // SAFETY: a live item and a writable result.
             assert_eq!(unsafe { interpretation(item, proxy, &mut answer) }, 0);
+            // SAFETY: this is the exact record from the get call above.
+            assert_eq!(unsafe { set_interpretation(item, proxy, &answer) }, 0);
             let got = (
                 answer.depthL,
                 answer.il.type_,
