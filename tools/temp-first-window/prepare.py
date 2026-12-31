@@ -19,6 +19,10 @@ if 'fallback' in sys.argv:
 else:
     patch('crates/bae-shell/Cargo.toml','muda.workspace = true','muda = {workspace=true, features=["gtk3"]}\ngtk = "0.18"')
     patch('crates/bae-shell/Cargo.toml','\nwinit.workspace = true','\nwinit = { workspace=true, features=["x11"] }')
+    patch('crates/bae-shell/Cargo.toml','gtk = "0.18"', 'gtk = "0.18"\\nlibc.workspace = true\\nrfd = { workspace=true, features=["gtk3"] }'.replace('\\n','\n'))
+    patch(shell,'mod cep_cut;', '#[cfg(any(windows, target_os="macos"))]\nmod cep_cut;')
+    patch(shell,'locks.set_caps_lock(caps_lock::on());','locks.set_caps_lock(false);')
+    patch('apps/bae/src/shell/dialogs.rs','#[cfg(any(target_os = "macos", windows))]\npub(crate) fn in_a_window()', 'pub(crate) fn in_a_window()')
     patch('apps/bae/src/main.rs','pub fn main() -> ExitCode {','pub fn main() -> ExitCode { gtk::init().unwrap();')
     for s,stage in [('let settings = prefs.current();','prefs'),('Document::load_template(path).map','template'),('let root = dirs.cache.clone();','audio-cache'),('app.insert_resource(bae_ui_motion::disk_frames::DiskFrames::new(', 'frames'),('bae_ui::settings::apply(&prefs.current());','colors'),('document.set_undo_limit(prefs.current().levels_of_undo());','undo')]:
         patch(shell,s,'eprintln!("PHASE '+stage+'"); '+s)

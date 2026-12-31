@@ -1,7 +1,7 @@
 name: First frame with isolated imported preferences
 on:
   push:
-    branches: [tmp/feedback-b-startup-prefs1]
+    branches: [tmp/feedback-b-startup-prefs2]
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: never

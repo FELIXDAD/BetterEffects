@@ -1,5 +1,6 @@
 // Linux fallback when the native menu backend is unavailable.
 use std::sync::Arc;
+use std::path::Path;
 fn main(){
     let dirs=bae_platform::AppDirs::under_root(std::env::var_os("BAE_HOME").unwrap());
     let prefs=Arc::new(bae_host::prefs::open(&dirs));
