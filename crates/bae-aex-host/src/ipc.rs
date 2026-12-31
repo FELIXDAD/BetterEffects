@@ -1652,13 +1652,31 @@ impl FileInfo {
     /// Full-size 8-bit ARGB output, including row padding. The dimensions
     /// come from another process. Check them before creating a mapping.
     pub fn argb_bytes(self) -> Option<usize> {
-        let [w, h] = self.size;
-        if w <= 0 || h <= 0 {
-            return None;
-        }
-        let stride = i32::try_from(Depth::Eight.row_bytes(w as u32)).ok()?;
-        Some(stride.checked_mul(h)? as usize)
+        file_argb_bytes(self.size)
     }
+}
+
+impl crate::stay::MovieOutput {
+    /// Validate the requested frame before opening the file or allocating
+    /// its shared world. Only positive advertised maxima provide a bound.
+    pub fn argb_bytes(self, size: [u32; 2]) -> Option<usize> {
+        let [w, h] = size;
+        let size = [i32::try_from(w).ok()?, i32::try_from(h).ok()?];
+        for (requested, max) in size.into_iter().zip(self.max_size) {
+            if max > 0 && requested > max {
+                return None;
+            }
+        }
+        file_argb_bytes(size)
+    }
+}
+
+fn file_argb_bytes([w, h]: [i32; 2]) -> Option<usize> {
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let stride = i32::try_from(Depth::Eight.row_bytes(w as u32)).ok()?;
+    Some(stride.checked_mul(h)? as usize)
 }
 
 /// A movie frame. AE requests source time and duration on different clocks.

@@ -460,6 +460,50 @@ unsafe extern "C" fn end(_: Basic, spec: Out, flags: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writer_rgba8_reads_three_frames_from_the_same_shared_world() {
+        use bae_aex_host::ipc::{Depth, WORLD_SLACK};
+        use bae_aex_host::pixel::rgba8_into_argb;
+        use bae_ipc::shm::Shm;
+
+        let (width, height) = (64, 34);
+        let stride = Depth::Eight.row_bytes(width);
+        let len = stride * height as usize;
+        let mut shm = Shm::create(len + WORLD_SLACK).unwrap();
+        shm.map[len..].fill(0xdd);
+        let mut encoded = Vec::new();
+        // SAFETY: the mapping outlives all three synchronous calls. It holds
+        // every visible row and the extra space required by the runner.
+        unsafe {
+            let mut world: ae::PF_EffectWorld = std::mem::zeroed();
+            world.width = width as i32;
+            world.height = height as i32;
+            world.rowbytes = stride as i32;
+            for (index, channel) in [0, 2, 1].into_iter().enumerate() {
+                let mut rgba = [0; 4];
+                rgba[channel] = 255;
+                rgba[3] = 255;
+                let rows = rgba.repeat(len / 4);
+                rgba8_into_argb([width, height], stride, &rows, stride, &mut shm.map).unwrap();
+                world.data = shm.map.as_mut_ptr().cast();
+                write_pixels(&mut encoded, index as i32, &world).unwrap();
+            }
+        }
+        assert!(shm.map[len..].iter().all(|&b| b == 0xdd));
+        assert_eq!(encoded.len(), 3 * (12 + len));
+        for (frame, (index, pixel)) in encoded.chunks_exact(12 + len).zip([
+            (0i32, [255, 255, 0, 0]),
+            (1, [255, 0, 0, 255]),
+            (2, [255, 0, 255, 0]),
+        ]) {
+            assert_eq!(frame[..4], index.to_le_bytes());
+            assert_eq!(frame[4..8], width.to_le_bytes());
+            assert_eq!(frame[8..12], height.to_le_bytes());
+            assert!(frame[12..].chunks_exact(4).all(|p| p == pixel));
+        }
+    }
+
     #[test]
     fn output_probe_preserves_visible_pixels_and_rejects_reuse() {
         let mut pixels = [
