@@ -11,9 +11,12 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
 use symphonia::core::codecs::audio::AudioCodecParameters;
+use symphonia::core::errors::{Error, SeekErrorKind};
 use symphonia::core::formats::FormatReader;
 
 mod bare;
@@ -290,32 +293,45 @@ fn starts_with(path: &std::path::Path) -> Option<[u8; 10]> {
 struct PastTags {
     file: std::fs::File,
     from: u64,
+    streaming_probe: Option<Arc<AtomicBool>>,
 }
 
 impl PastTags {
     fn open(mut file: std::fs::File) -> std::io::Result<Self> {
         let mut from = 0;
-        let mut head = [0; 10];
+        let mut head = [0; 12];
         loop {
             file.seek(SeekFrom::Start(from))?;
             // "ID3", the version, flags, and the length in four times 7 bits.
             if file.read_exact(&mut head).is_err()
                 || !head.starts_with(b"ID3")
-                || head[6..].iter().any(|b| *b > 127)
+                || head[6..10].iter().any(|b| *b > 127)
             {
                 break;
             }
-            let length = head[6..].iter().fold(0, |n, b| n << 7 | u64::from(*b));
+            let length = head[6..10].iter().fold(0, |n, b| n << 7 | u64::from(*b));
             // (Version 4 may have a footer as long as the header.)
             let footer = if head[5] & 0x10 != 0 { 10 } else { 0 };
             from += 10 + length + footer;
         }
         // (A tag longer than its file is none.)
-        if from >= file.metadata()?.len() {
+        let len = file.metadata()?.len();
+        if from >= len {
             from = 0;
         }
+        // A seekable AIFF reader scans for metadata *after* the entire SSND
+        // chunk before returning a track. A short FORM cannot be scanned
+        // that far. Probe it as a stream, stopping at the first audio byte.
+        let streaming_probe = (head.starts_with(b"FORM")
+            && matches!(&head[8..], b"AIFF" | b"AIFC")
+            && u64::from(u32::from_be_bytes(head[4..8].try_into().unwrap())) + 8 > len - from)
+            .then(|| Arc::new(AtomicBool::new(true)));
         file.seek(SeekFrom::Start(from))?;
-        Ok(Self { file, from })
+        Ok(Self {
+            file,
+            from,
+            streaming_probe,
+        })
     }
 }
 
@@ -339,7 +355,10 @@ impl Seek for PastTags {
 
 impl symphonia::core::io::MediaSource for PastTags {
     fn is_seekable(&self) -> bool {
-        true
+        !self
+            .streaming_probe
+            .as_ref()
+            .is_some_and(|p| p.load(Ordering::Relaxed))
     }
     fn byte_len(&self) -> Option<u64> {
         Some(self.file.metadata().ok()?.len() - self.from)
@@ -369,24 +388,32 @@ fn open_format(path: &std::path::Path) -> Result<Box<dyn FormatReader>, MediaErr
                 .iter()
                 .any(|x| x.eq_ignore_ascii_case(ext))
         });
+    let mut streaming_probe = None;
     let input: Box<dyn symphonia::core::io::MediaSource> = if iso {
         Box::new(crate::mp4::AudioTracks::open(file).map_err(|e| MediaError::io(path, e))?)
     } else {
-        Box::new(PastTags::open(file).map_err(|e| MediaError::io(path, e))?)
+        let input = PastTags::open(file).map_err(|e| MediaError::io(path, e))?;
+        streaming_probe = input.streaming_probe.clone();
+        Box::new(input)
     };
     let stream = MediaSourceStream::new(input, Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
-    symphonia::default::get_probe()
+    let format = symphonia::default::get_probe()
         .probe(
             &hint,
             stream,
             FormatOptions::default(),
             MetadataOptions::default(),
         )
-        .map_err(|e| MediaError::decode(path, e))
+        .map_err(|e| MediaError::decode(path, e))?;
+    if let Some(probing) = streaming_probe {
+        // The reader can now seek normally, including back from the end.
+        probing.store(false, Ordering::Relaxed);
+    }
+    Ok(format)
 }
 
 /// Symphonia takes the 24 and 32 bit sound of a QuickTime movie for one with the low byte first
@@ -553,6 +580,7 @@ struct NativeAudio {
     start: u64,
     /// No packets left.
     at_end: bool,
+    warned_short: bool,
     /// Encoder delay to drop (decoded frame `priming` is frame `delay`).
     priming: u64,
     /// Not what it seems ([`bare`]): nothing to listen to.
@@ -628,6 +656,7 @@ impl NativeAudio {
             window: Vec::new(),
             start: 0,
             at_end: false,
+            warned_short: false,
             priming: trim.priming,
             delay: trim.delay,
         })
@@ -673,16 +702,29 @@ impl NativeAudio {
             false => frame.saturating_sub(self.delay) + self.priming,
         };
         let ts = ts_from_frames(decoded as i64, self.time_base, self.info.sample_rate);
-        let seeked = self
-            .format
-            .seek(
-                SeekMode::Accurate,
-                SeekTo::Timestamp {
-                    ts: Timestamp::new(ts),
-                    track_id: self.track_id,
-                },
-            )
-            .map_err(|e| MediaError::decode(&self.path, e))?;
+        let seeked = match self.format.seek(
+            SeekMode::Accurate,
+            SeekTo::Timestamp {
+                ts: Timestamp::new(ts),
+                track_id: self.track_id,
+            },
+        ) {
+            Ok(seeked) => seeked,
+            // Accurate MP3 seeks scan frames. Inside the declared duration
+            // a missing frame header gives OutOfRange, a partial body EOF.
+            Err(e)
+                if self.format.format_info().short_name == "mp3"
+                    && self.info.frame_count.is_some_and(|n| wanted < n)
+                    && (matches!(e, Error::SeekError(SeekErrorKind::OutOfRange))
+                        || unexpected_eof(&e)) =>
+            {
+                self.window.clear();
+                self.start = wanted;
+                self.finish_stream();
+                return Ok(());
+            }
+            Err(e) => return Err(MediaError::decode(&self.path, e)),
+        };
         self.decoder.reset();
         self.window.clear();
         let sought = seeked.actual_ts.get();
@@ -705,6 +747,22 @@ impl NativeAudio {
         frame - self.priming as i64 + self.delay as i64
     }
 
+    // Keep every decoded frame. The mixer supplies silence for the rest
+    // without allocating a buffer the size claimed by a damaged header.
+    fn finish_stream(&mut self) {
+        self.at_end = true;
+        if !self.warned_short
+            && matches!(
+                self.format.format_info().short_name,
+                "wave" | "aiff" | "mp3"
+            )
+            && self.info.frame_count.is_some_and(|n| self.window_end() < n)
+        {
+            self.warned_short = true;
+            tracing::warn!(path = %self.path.display(), "audio ends early, mixing the missing tail as silence");
+        }
+    }
+
     /// Decodes the next packet of the stream into the window.
     fn decode_next(&mut self) -> Result<(), MediaError> {
         let silence = self.delay.saturating_sub(self.window_end());
@@ -717,7 +775,14 @@ impl NativeAudio {
             let packet = match self.format.next_packet() {
                 Ok(Some(packet)) => packet,
                 Ok(None) => {
-                    self.at_end = true;
+                    self.finish_stream();
+                    return Ok(());
+                }
+                Err(e)
+                    if unexpected_eof(&e)
+                        && matches!(self.format.format_info().short_name, "wave" | "aiff") =>
+                {
+                    self.finish_stream();
                     return Ok(());
                 }
                 Err(e) => return Err(MediaError::decode(&self.path, e)),
@@ -731,7 +796,7 @@ impl NativeAudio {
             let decoded = match self.decoder.decode(&packet) {
                 Ok(decoded) => decoded,
                 // A corrupt packet: skip it, like players do.
-                Err(symphonia::core::errors::Error::DecodeError(_)) => continue,
+                Err(Error::DecodeError(_)) => continue,
                 Err(e) => return Err(MediaError::decode(&self.path, e)),
             };
             let mut samples = vec![0.0_f32; decoded.samples_interleaved()];
@@ -758,6 +823,10 @@ impl NativeAudio {
     }
 }
 
+fn unexpected_eof(e: &Error) -> bool {
+    matches!(e, Error::IoError(io) if io.kind() == std::io::ErrorKind::UnexpectedEof)
+}
+
 impl NativeAudio {
     /// Borrow decoded PCM from the streaming window until the next read.
     pub(crate) fn read_window(&mut self, start: u64, count: u64) -> Result<&[f32], MediaError> {
@@ -770,7 +839,7 @@ impl NativeAudio {
         // Encoder padding past the valid length is not audio.
         let end = start.saturating_add(count).min(known);
         let ahead = u64::from(self.info.sample_rate) * READ_AHEAD_SECONDS;
-        if start < self.start || start > self.window_end() + ahead {
+        if start < self.start || (!self.at_end && start > self.window_end() + ahead) {
             self.seek(start)?;
         }
         while self.window_end() < end && !self.at_end {
