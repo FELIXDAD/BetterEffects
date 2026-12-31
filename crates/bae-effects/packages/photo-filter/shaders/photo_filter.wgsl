@@ -40,16 +40,27 @@ fn photo_gamma(color: vec3f, power: f32) -> vec3f {
     return sign(color) * pow(abs(color), vec3f(power));
 }
 
+fn photo_luma8(rgb: vec3f) -> f32 {
+    return floor((dot(rgb, vec3f(30., 59., 11.)) + 50.) / 100.);
+}
+
 // Preserve Luminosity restores brightness on clamped, gamma-encoded RGB.
 // Shifting by a neutral offset preserves chroma until a component clips;
 // scale the chroma back at that point to retain the target brightness.
-fn photo_set_luminosity(filtered: vec3f, original: vec3f) -> vec3f {
+fn photo_set_luminosity(filtered: vec3f, original: vec3f, levels_in: vec3f, bytes: bool) -> vec3f {
     let weights = vec3f(0.30, 0.59, 0.11);
     let lo = min(0.0, min(original.r, min(original.g, original.b)));
     let hi = max(1.0, max(original.r, max(original.g, original.b)));
     let color = clamp(filtered, vec3f(lo), vec3f(hi));
-    let luminosity = dot(original, weights);
-    let delta = color - dot(color, weights);
+    var luminosity = dot(original, weights);
+    var delta = color - dot(color, weights);
+    if bytes {
+        // Preserve Luminosity compares two integer luminances. Rounding
+        // their difference instead shifts all three channels by a level.
+        let levels = floor(color * 255. + 0.5);
+        luminosity = photo_luma8(levels_in) / 255.;
+        delta = (levels - photo_luma8(levels)) / 255.;
+    }
     let dark = min(delta.r, min(delta.g, delta.b));
     let bright = max(delta.r, max(delta.g, delta.b));
     var scale = 1.0;
@@ -73,8 +84,14 @@ fn photo_filter(c: vec4f, px: BaePixel) -> vec4f {
         filter_color = photo_gamma(params.color.rgb, g);
     }
 
-    let rgb = straight.rgb;
-    let linear = select(photo_gamma(rgb, g), rgb, is_linear);
+    let bytes = params.preserve != 0u && !is_linear &&
+        (frame.flags & (BAE_FRAME_INPUT_WHOLE8 | BAE_FRAME_FLOAT | BAE_FRAME_16_BPC)) == BAE_FRAME_INPUT_WHOLE8;
+    let levels_in = round(straight.rgb * 255.);
+    let rgb = select(straight.rgb, levels_in / 255., bytes);
+    var linear = rgb;
+    if !is_linear {
+        linear = photo_gamma(rgb, g);
+    }
     let filtered = linear * filter_color.b
         + (RED_FILTER * linear) * (filter_color.r - filter_color.b)
         + (GREEN_FILTER * linear) * (filter_color.g - filter_color.b);
@@ -84,8 +101,11 @@ fn photo_filter(c: vec4f, px: BaePixel) -> vec4f {
         out = photo_gamma(out, 1.0 / g);
     }
     if params.preserve != 0u {
-        let original = select(rgb, photo_gamma(rgb, 1.0 / g), is_linear);
-        out = photo_set_luminosity(out, original);
+        var original = rgb;
+        if is_linear {
+            original = photo_gamma(rgb, 1.0 / g);
+        }
+        out = photo_set_luminosity(out, original, levels_in, bytes);
         if is_linear {
             out = photo_gamma(out, g);
         }

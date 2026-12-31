@@ -1009,3 +1009,31 @@ fn fractal_respects_coverage_and_paints_only_the_set_in_solid_color() {
     assert_eq!(draw(3).get(4, 4), [0., 0., 0., 0.5]);
     assert!((draw(6).get(4, 4)[0] - 1. / 29.).abs() < 1e-5);
 }
+
+#[test]
+fn fractal_escape_angle_uses_the_outgoing_step() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(17, 17);
+    let input = Pixels::new(rect, |_, _| [0., 0., 0., 0.5]);
+    // With c = 1 + i the first escape is z = 1 + 3i. The following
+    // step points along (z*z + c) - z = -8 + 4i, at hue 206.565 degrees.
+    let result = run(
+        &gpu,
+        F32,
+        builtin("ADBE Fractal"),
+        vec![
+            (4, Value::Float(1.)),
+            (5, Value::Float(1.)),
+            (6, Value::Float(12.)),
+            (18, Value::Int(5)),
+        ],
+        &input,
+        rect,
+        1.,
+    );
+    let [r, g, b, a] = result.get(8, 8);
+    assert_eq!(a, 0.5);
+    assert!(r.abs() < 0.001 && (b - a).abs() < 0.001);
+    let hue = 180. + 0.5_f32.atan().to_degrees();
+    assert!((g - a * (240. - hue) / 60.).abs() < 0.001);
+}

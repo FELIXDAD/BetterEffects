@@ -71,6 +71,9 @@ pub const FRAME_WHOLE: u32 = 128;
 /// The project's working gamma is 2.2, not 2.4 (`EffectParams::gamma_22`):
 /// `bae_light_gamma()`.
 pub const FRAME_GAMMA_22: u32 = 256;
+/// The effect's input was stored at 8-bit precision, independently of
+/// whether the output will be rounded (`FRAME_WHOLE`).
+pub const FRAME_INPUT_WHOLE8: u32 = 512;
 
 /// Summary of what the prelude provides, for documentation and error messages.
 pub const PRELUDE_DOC: &str = "\
@@ -229,6 +232,7 @@ const BAE_FRAME_INPUT_OPAQUE: u32 = 32u;
 const BAE_FRAME_16_BPC: u32 = 64u;
 const BAE_FRAME_WHOLE: u32 = 128u;
 const BAE_FRAME_GAMMA_22: u32 = 256u;
+const BAE_FRAME_INPUT_WHOLE8: u32 = 512u;
 const BAE_FRAME_HIGH_QUALITY: u32 = 4u;
 
 @group(0) @binding(0) var<uniform> frame: BaeFrame;
