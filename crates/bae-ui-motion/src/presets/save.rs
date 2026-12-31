@@ -49,7 +49,7 @@ impl Part {
         match self {
             Self::Group(id) => match group_prim(id) {
                 Some(prim) => query::owning_layer(stage, &prim),
-                None => PrimPath::new(id.split('#').next()?).ok(),
+                None => query::owning_layer(stage, &PrimPath::new(id.split('#').next()?).ok()?),
             },
             Self::Property(path, _) | Self::Effect(path) => query::owning_layer(stage, path),
         }
@@ -60,6 +60,9 @@ impl Part {
             Self::Group(id) => s.selected_groups.contains(id),
             Self::Property(path, attr) => {
                 (s.selected_props.iter()).any(|(p, a)| p == path && a == attr)
+                    || s.selected_keys
+                        .iter()
+                        .any(|k| &k.path == path && &k.attr == attr)
             }
             Self::Effect(effect) => s.selected_effects.contains(effect),
         }
@@ -128,21 +131,39 @@ fn layer_of(stage: &Stage, parts: &[Part]) -> Option<PrimPath> {
     others.all(|l| l.as_ref() == Some(&layer)).then_some(layer)
 }
 
+/// Keep hover cheap. Resolve the property tree only on release.
+pub(crate) fn can_drop(stage: &Stage, session: &SharedSession, dragged: &[Part]) -> bool {
+    let s = session.lock();
+    layer_of(stage, dragged).is_some()
+        && (s.selected_layers.len() <= 1 || !dragged.iter().all(|p| p.is_selected(&s)))
+}
+
 /// What a drop of `dragged` on Effects & Presets saves: all that is selected
 /// when it is part of it, else it alone.
 pub(crate) fn dropped(stage: &Stage, session: &SharedSession, dragged: &[Part]) -> Option<ToSave> {
-    let selected = {
+    let included = {
         let s = session.lock();
         dragged.iter().all(|p| p.is_selected(&s))
     };
-    let all = selected.then(|| to_save(stage, session)).flatten();
-    all.or_else(|| of_parts(stage, dragged, &[]))
+    if !included {
+        return of_parts(stage, dragged, &[]);
+    }
+    let (mut parts, keys) = selected(session);
+    // Name a multi-selection for the row under the pointer. Serialization
+    // still orders the layer's items by their own indices.
+    if let Some(i) = parts.iter().position(|p| Some(p) == dragged.first()) {
+        parts[..=i].rotate_right(1);
+    }
+    of_parts(stage, &parts, &keys)
 }
 
 /// What of a layer is being dragged from the Timeline or Effect Controls.
 pub(crate) fn dragged(ctx: &egui::Context) -> Option<Vec<Part>> {
     use crate::effects::EffectDrag;
     use crate::essential_graphics::PropDrag;
+    if let Some(key) = egui::DragAndDrop::payload::<bae_motion::KeyRef>(ctx) {
+        return Some(vec![Part::Property(key.path.clone(), key.attr.clone())]);
+    }
     if let Some(prop) = egui::DragAndDrop::payload::<PropDrag>(ctx) {
         return Some(vec![Part::Property(prop.path.clone(), prop.attr.clone())]);
     }
@@ -201,6 +222,7 @@ fn group(stage: &Stage, layer: &PrimPath, tree: &[Node], id: &str) -> Selected {
     };
     let own = id.strip_prefix(layer.as_str()).unwrap_or(id);
     let what = match own {
+        "#transform" => of(layer, &["ADBE Transform Group"]),
         "#effects" => of(layer, &["ADBE Effect Parade"]),
         "#masks" => of(layer, &["ADBE Mask Parade"]),
         "#contents" => of(layer, &["ADBE Root Vectors Group"]),
@@ -257,7 +279,7 @@ fn usual_folder(cx: &PanelContext<'_>) -> Option<PathBuf> {
 }
 
 /// Asks for a file and saves `what` there.
-pub(crate) fn save(cx: &PanelContext<'_>, what: &ToSave) {
+pub(crate) fn save(cx: &PanelContext<'_>, what: &ToSave, dragged: bool) {
     let title = tr("Save Animation Preset");
     let Some(write) = cx.resources.get::<Writer>().map(|w| w.0.clone()) else {
         return;
@@ -270,6 +292,14 @@ pub(crate) fn save(cx: &PanelContext<'_>, what: &ToSave) {
     if let Some(d) = &directory {
         let _ = std::fs::create_dir_all(d);
     }
+    let name = what
+        .selected
+        .first()
+        .filter(|_| dragged)
+        .map(|p| p.name.as_str())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| tr("Untitled"));
+    let name = crate::render_queue::sanitize(name);
     let request = SaveRequest {
         title: tr("Save Animation Preset As:").to_owned(),
         filters: vec![(
@@ -277,8 +307,7 @@ pub(crate) fn save(cx: &PanelContext<'_>, what: &ToSave) {
             vec![AE_EXTENSION.to_owned()],
         )],
         directory,
-        // (AE's, whatever is selected.)
-        file_name: format!("{}.{AE_EXTENSION}", tr("Untitled")),
+        file_name: format!("{name}.{AE_EXTENSION}"),
     };
     let Some(mut path) = SharedFilePicker::save(cx.resources, &request) else {
         return;
@@ -311,7 +340,9 @@ pub(crate) fn save(cx: &PanelContext<'_>, what: &ToSave) {
         notes.push(format!("{head}\n{}", left_out.join("\n")));
     }
     if let Some(index) = cx.resources.get::<Arc<PresetIndex>>() {
-        if !index.lists(&path) {
+        if index.lists(&path) {
+            index.state.lock().unwrap().reveal = Some(path.clone());
+        } else {
             notes.push(tr("The preset is outside the presets folders, so Effects & Presets does not list it. Animation ▸ Apply Animation Preset finds it.").to_owned());
         }
         index.refresh(true);

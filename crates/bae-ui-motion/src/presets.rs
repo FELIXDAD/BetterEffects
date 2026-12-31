@@ -250,6 +250,7 @@ struct IndexState {
     took: Duration,
     busy: bool,
     refresh_again: bool,
+    reveal: Option<PathBuf>,
 }
 
 /// Finds the folders After Effects has presets in, the newest first.
@@ -303,6 +304,19 @@ impl PresetIndex {
     pub(crate) fn listed(&self) -> (PresetList, usize) {
         let state = self.state.lock().unwrap();
         (state.entries.clone(), state.users)
+    }
+
+    /// The requested row may not exist until the background listing completes.
+    pub(crate) fn saved_entry(&self) -> Option<IndexedPreset> {
+        let mut state = self.state.lock().unwrap();
+        let wanted = state.reveal.as_deref()?;
+        let entry = state
+            .entries
+            .iter()
+            .find(|e| e.path.as_ref() == wanted)?
+            .clone();
+        state.reveal = None;
+        Some(entry)
     }
 
     /// The user's own folders in After Effects' documents, the newest first.
@@ -517,8 +531,9 @@ pub fn presets_changed(
 /// Animation ▸ Save Animation Preset...: a file for what is selected.
 pub(crate) fn save(cx: &PanelContext<'_>, session: &SharedSession) {
     let dropped = session.lock().preset_to_save.take();
+    let dragged = dropped.is_some();
     match dropped.or_else(|| save::to_save(cx.stage, session)) {
-        Some(what) => save::save(cx, &what),
+        Some(what) => save::save(cx, &what, dragged),
         None => why::say(cx, crate::actions::ids::SAVE_PRESET, why::NO_PROPERTIES),
     }
 }

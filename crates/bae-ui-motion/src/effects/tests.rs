@@ -4122,6 +4122,15 @@ fn what_is_selected_or_dragged_onto_the_panel_is_saved() {
     assert!(alone.properties.is_empty());
     let selected = drop_on_panel(&fx, Part::Property(rotation.0, rotation.1));
     assert_eq!((selected.effects.len(), selected.properties.len()), (1, 1));
+    let saved = dir.path().join("Rotation.ffx");
+    assert!(saved.is_file(), "the dragged row names the multi-selection");
+    index.scan();
+    let texts = drawn_texts(&fx, &mut panel);
+    assert!(texts.iter().any(|t| t == "Rotation"), "{texts:?}");
+    assert!(
+        index.saved_entry().is_none(),
+        "the panel consumed the requested reveal"
+    );
 }
 
 #[test]
