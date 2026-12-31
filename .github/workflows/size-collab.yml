@@ -1,0 +1,50 @@
+name: Check collaboration release size on mac
+on:
+  push:
+    branches: ['tmp/collab-size-mac-017-1']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+  BAE_HOME: ${{ github.workspace }}/.history-home
+jobs:
+  measure:
+    runs-on: macos-26
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 12
+      - run: |
+          rustup toolchain install || rustup show
+          mkdir -p "$BAE_HOME" proof
+          cp tools/collab-size/* "$RUNNER_TEMP/"
+          rustc --edition=2021 "$RUNNER_TEMP/collect_map.rs" -o "$RUNNER_TEMP/collect_map"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Measure the combined build
+        run: bash "$RUNNER_TEMP/measure.sh" 5a593cd0b1e2ab10c38b5aaca22af6b9c435a3ce new
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collab-mac-new
+          path: proof/new/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Measure the baseline on the same runner
+        run: bash "$RUNNER_TEMP/measure.sh" 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760 base
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collab-mac-base
+          path: proof/base/
+          if-no-files-found: warn
+          retention-days: 7
