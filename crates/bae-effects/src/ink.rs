@@ -648,6 +648,16 @@ const BEYOND_MASKS: &[&str] = &[
 /// included ([`Effect::sees_colors_under`]). They are in [`BEYOND_MASKS`].
 const SEE_COLORS: &[&str] = &["CC Blobbylize", "CC Glass", "CC Hair", "CC Plastic"];
 
+/// Effects that read what the layers below an adjustment layer draw beyond the comp
+/// ([`Effect::reads_beyond_comp`]).
+const BEYOND_COMP: &[&str] = &[
+    "ADBE Box Blur2",
+    "ADBE Gaussian Blur 2",
+    "ADBE Geometry2",
+    "ADBE Glo2",
+    "ADBE Motion Blur",
+];
+
 /// `effect` with what the lists above say of it, where they do. `draws_for`: the
 /// one of AE's obsolete effects it draws for, none of which runs on the GPU.
 pub(crate) fn told(effect: Arc<dyn Effect>, draws_for: Option<&str>) -> Arc<dyn Effect> {
@@ -677,10 +687,12 @@ pub(crate) fn told(effect: Arc<dyn Effect>, draws_for: Option<&str>) -> Arc<dyn 
         _ => Parts::Same,
     };
     let beyond = BEYOND_MASKS.contains(&draws_for.unwrap_or(name));
+    let beyond_comp = !obsolete && BEYOND_COMP.contains(&name);
     if !ink
         && parts == Parts::Others
         && hairs == Hairs::Split
         && !beyond
+        && !beyond_comp
         && range == Range::default()
         && colors == Some(Colors::Lost)
     {
@@ -694,6 +706,7 @@ pub(crate) fn told(effect: Arc<dyn Effect>, draws_for: Option<&str>) -> Arc<dyn 
         parts,
         hairs,
         beyond,
+        beyond_comp,
     })
 }
 
@@ -725,6 +738,8 @@ struct Told {
     hairs: Hairs,
     /// One of [`BEYOND_MASKS`].
     beyond: bool,
+    /// One of [`BEYOND_COMP`].
+    beyond_comp: bool,
 }
 
 impl Told {
@@ -932,6 +947,10 @@ impl Effect for Told {
 
     fn moved(&self, params: &EffectParams<'_>) -> Option<bae_render::effect::Moved> {
         self.effect.moved(params)
+    }
+
+    fn reads_beyond_comp(&self) -> bool {
+        self.beyond_comp || self.effect.reads_beyond_comp()
     }
 
     fn varies_with_time(&self, params: &EffectParams<'_>) -> bool {

@@ -235,3 +235,289 @@ fn modes_of_adjustment_layers_reach_out_of_a_collapsed_pre_comp() {
         }
     }
 }
+
+/// An adjustment layer's Motion Tile expands past the comp bounds for effects
+/// after it (Transform rotation, Gaussian Blur with Repeat Edge Pixels, and
+/// extreme Output Width/Height past the GPU texture limit), leaving no black
+/// corners and matching the same stack on a normal layer.
+#[test]
+fn adjustment_motion_tile_expands_before_transform_and_blur() {
+    let Some(gpu) = context() else { return };
+    let mut renderer = renderer(&gpu);
+    let main = PrimPath::new("/comps/main").unwrap();
+    let tile = |output_pct: f64| {
+        instance(
+            "ADBE Tile",
+            vec![
+                (4, Value::Float(output_pct)),
+                (5, Value::Float(output_pct)),
+                (6, Value::Bool(true)),
+            ],
+        )
+    };
+    let rotate = || instance("ADBE Geometry2", vec![(7, Value::Float(15.0))]);
+    let blur = || {
+        instance(
+            "ADBE Gaussian Blur 2",
+            vec![(1, Value::Float(6.0)), (3, Value::Bool(true))],
+        )
+    };
+    let stacks: [(&str, Vec<RenderEffect>); 3] = [
+        ("tile+transform", vec![tile(200.0), rotate()]),
+        ("tile+blur+transform", vec![tile(200.0), blur(), rotate()]),
+        ("huge_tile+transform", vec![tile(10000.0), rotate()]),
+    ];
+    let corners = [(0, 0), (199, 0), (0, 99), (199, 99)];
+    for (name, effects) in stacks {
+        let mut adjusted = RenderComp::new(main.clone(), 200, 100);
+        let mut adj = solid("adj", [1.0; 4], 200, 1.0);
+        adj.adjustment = true;
+        adj.effects = effects.clone();
+        let left_bg = solid("left_bg", [0.8, 0.2, 0.1, 1.0], 100, 1.0);
+        let right_bg = solid("right_bg", [0.1, 0.3, 0.9, 1.0], 200, 1.0);
+        adjusted.layers = vec![adj, left_bg.clone(), right_bg.clone()];
+
+        let mut inner = RenderComp::new(PrimPath::new("/comps/inner").unwrap(), 200, 100);
+        inner.layers = vec![left_bg, right_bg];
+        let mut direct = RenderComp::new(main.clone(), 200, 100);
+        let mut direct_layer = RenderLayer::new(
+            main.child("pre").unwrap(),
+            LayerContent::Comp(std::sync::Arc::new(inner)),
+        );
+        direct_layer.effects = effects;
+        direct.layers = vec![direct_layer];
+
+        let req = RenderRequest {
+            depth: BitDepth::Float32,
+            ..RenderRequest::full()
+        };
+        let got = Pixels::download(&gpu, &renderer.render_frame(&adjusted, &req).unwrap().image);
+        let want = Pixels::download(&gpu, &renderer.render_frame(&direct, &req).unwrap().image);
+        for &(x, y) in &corners {
+            let p = got.get(x, y);
+            let dominant = if x == 0 { p[0] } else { p[2] };
+            assert!(
+                p[3] > 0.99 && dominant > 0.7,
+                "{name}: black or wrong-colour edge at corner ({x}, {y}): {p:?}"
+            );
+        }
+        for y in 0..100 {
+            for x in 0..200 {
+                let a = got.get(x, y);
+                let b = want.get(x, y);
+                assert!(
+                    a.iter().zip(b).all(|(u, v)| (u - v).abs() < 0.002),
+                    "{name} mismatch at ({x}, {y}): adjustment {a:?} vs layer {b:?}"
+                );
+            }
+        }
+    }
+}
+
+/// An adjustment layer whose effect stack produces empty bounds (such as Motion
+/// Tile with 0% output width) clears the backdrop rather than leaking it.
+#[test]
+fn adjustment_empty_motion_tile_output_clears_backdrop() {
+    let Some(gpu) = context() else { return };
+    let mut renderer = renderer(&gpu);
+    let comp = scene(
+        instance(
+            "ADBE Tile",
+            vec![(4, Value::Float(0.0)), (5, Value::Float(100.0))],
+        ),
+        BlendMode::Normal,
+        1.0,
+        true,
+    );
+    let frame = renderer
+        .render_frame(&comp, &RenderRequest::full())
+        .unwrap();
+    let picture = Pixels::download(&gpu, &frame.image);
+    assert!(
+        picture.data.iter().all(|p| p[3] < 1e-4),
+        "expected empty output, got alpha {:?}",
+        picture.get(100, 50)
+    );
+}
+
+/// An adjustment layer above a layer expanded past the comp bounds (such as
+/// Motion Tile on a lower layer, matching Sapphire S_Shake Wrap=No / Transform
+/// above a Motion-Tiled pre-comp) reads the lower layer's offscreen pixels so
+/// rotated/shifted corners show tiled imagery instead of black transparent
+/// triangles, while Gaussian Blur with Repeat Edge Pixels still repeats the
+/// comp edge.
+#[test]
+fn adjustment_reads_expanded_motion_tile_from_lower_layer() {
+    let Some(gpu) = context() else { return };
+    let mut renderer = renderer(&gpu);
+    let main = PrimPath::new("/comps/main").unwrap();
+    let tile = |output_pct: f64| {
+        instance(
+            "ADBE Tile",
+            vec![
+                (4, Value::Float(output_pct)),
+                (5, Value::Float(output_pct)),
+                (6, Value::Bool(true)),
+            ],
+        )
+    };
+    let rotate = || instance("ADBE Geometry2", vec![(7, Value::Float(15.0))]);
+    let repeat_blur = || {
+        instance(
+            "ADBE Gaussian Blur 2",
+            vec![(1, Value::Float(16.0)), (3, Value::Bool(true))],
+        )
+    };
+    let req = RenderRequest {
+        depth: BitDepth::Float32,
+        ..RenderRequest::full()
+    };
+
+    let make_inner = || {
+        let mut inner = RenderComp::new(PrimPath::new("/comps/inner").unwrap(), 200, 100);
+        let left_bg = solid("left_bg", [0.8, 0.2, 0.1, 1.0], 100, 1.0);
+        let right_bg = solid("right_bg", [0.1, 0.3, 0.9, 1.0], 200, 1.0);
+        inner.layers = vec![left_bg, right_bg];
+        inner
+    };
+
+    // Case 1 & 2: lower layer has Motion Tile (150% and extreme 10000%),
+    // separate adjustment layer above has Transform Rotate 15 deg.
+    let corners = [(0, 0), (199, 0), (0, 99), (199, 99)];
+    for pct in [150.0, 10000.0] {
+        let mut pre = RenderLayer::new(
+            main.child("pre").unwrap(),
+            LayerContent::Comp(std::sync::Arc::new(make_inner())),
+        );
+        pre.effects = vec![tile(pct)];
+
+        let mut adj = solid("adj", [1.0; 4], 200, 1.0);
+        adj.adjustment = true;
+        adj.effects = vec![rotate()];
+
+        let mut cross_layer = RenderComp::new(main.clone(), 200, 100);
+        cross_layer.layers = vec![adj, pre.clone()];
+
+        let mut direct = RenderComp::new(main.clone(), 200, 100);
+        pre.effects.push(rotate());
+        direct.layers = vec![pre];
+
+        let got = Pixels::download(
+            &gpu,
+            &renderer.render_frame(&cross_layer, &req).unwrap().image,
+        );
+        let want = Pixels::download(&gpu, &renderer.render_frame(&direct, &req).unwrap().image);
+        for &(x, y) in &corners {
+            let p = got.get(x, y);
+            let dominant = if x == 0 { p[0] } else { p[2] };
+            assert!(
+                p[3] > 0.99 && dominant > 0.7,
+                "tile {pct}%: black/transparent corner at ({x}, {y}): {p:?}"
+            );
+        }
+        for y in 0..100 {
+            for x in 0..200 {
+                let a = got.get(x, y);
+                let b = want.get(x, y);
+                assert!(
+                    a.iter().zip(b).all(|(u, v)| (u - v).abs() < 0.002),
+                    "tile {pct}% mismatch at ({x}, {y}): cross-layer {a:?} vs direct {b:?}"
+                );
+            }
+        }
+    }
+
+    // Case 3: an adjustment layer as large as the comp (Invert) between the
+    // lower Motion Tile layer and the rotating one works on what it covers: the
+    // offscreen pixels are pulled in as they are (AE 26.2.1).
+    {
+        let mut pre = RenderLayer::new(
+            main.child("pre").unwrap(),
+            LayerContent::Comp(std::sync::Arc::new(make_inner())),
+        );
+        pre.effects = vec![tile(150.0)];
+        let over = |name: &str, effect: RenderEffect| {
+            let mut layer = solid(name, [1.0; 4], 200, 1.0);
+            layer.adjustment = true;
+            layer.effects = vec![effect];
+            layer
+        };
+        let mut draw = |layers: Vec<RenderLayer>| {
+            let mut comp = RenderComp::new(main.clone(), 200, 100);
+            comp.layers = layers;
+            Pixels::download(&gpu, &renderer.render_frame(&comp, &req).unwrap().image)
+        };
+        let got = draw(vec![
+            over("top", rotate()),
+            over("mid", invert()),
+            pre.clone(),
+        ]);
+        let plain = draw(vec![over("top", rotate()), pre]);
+        for &(x, y) in &corners {
+            let (a, b) = (got.get(x, y), plain.get(x, y));
+            assert!(
+                a[3] > 0.99 && a.iter().zip(b).all(|(u, v)| (u - v).abs() < 0.002),
+                "corner ({x}, {y}): got {a:?} vs {b:?} without the inverting layer"
+            );
+        }
+        let (a, b) = (got.get(130, 50), plain.get(130, 50));
+        assert!(
+            (0..3).all(|i| (a[i] - (1.0 - b[i])).abs() < 0.002),
+            "inside: {a:?} is not {b:?} inverted"
+        );
+    }
+
+    // Case 4: Gaussian Blur (Repeat Edge Pixels = ON) on an adjustment layer
+    // over a Motion-Tiled lower layer still repeats the comp edge rather than
+    // bleeding distinct offscreen pixels in.
+    {
+        let mut inner = RenderComp::new(PrimPath::new("/comps/inner_edge").unwrap(), 200, 100);
+        let left_strip = solid("left", [0.0, 0.0, 0.0, 1.0], 10, 1.0);
+        let rest = solid("rest", [1.0, 1.0, 1.0, 1.0], 200, 1.0);
+        inner.layers = vec![left_strip, rest];
+
+        let mut tiled = RenderLayer::new(
+            main.child("tiled").unwrap(),
+            LayerContent::Comp(std::sync::Arc::new(inner.clone())),
+        );
+        // Non-mirrored tile places white pixels immediately to the left of x=0.
+        tiled.effects = vec![instance(
+            "ADBE Tile",
+            vec![
+                (4, Value::Float(200.0)),
+                (5, Value::Float(200.0)),
+                (6, Value::Bool(false)),
+            ],
+        )];
+        let mut plain = RenderLayer::new(
+            main.child("plain").unwrap(),
+            LayerContent::Comp(std::sync::Arc::new(inner)),
+        );
+
+        let mut adj = solid("adj", [1.0; 4], 200, 1.0);
+        adj.adjustment = true;
+        adj.effects = vec![repeat_blur()];
+
+        let mut with_tile = RenderComp::new(main.clone(), 200, 100);
+        with_tile.layers = vec![adj.clone(), tiled];
+
+        let mut without_tile = RenderComp::new(main.clone(), 200, 100);
+        plain.effects.clear();
+        without_tile.layers = vec![adj, plain];
+
+        let got = Pixels::download(
+            &gpu,
+            &renderer.render_frame(&with_tile, &req).unwrap().image,
+        );
+        let want = Pixels::download(
+            &gpu,
+            &renderer.render_frame(&without_tile, &req).unwrap().image,
+        );
+        let a = got.get(0, 50);
+        let b = want.get(0, 50);
+        assert!(
+            a.iter().zip(b).all(|(u, v)| (u - v).abs() < 0.002),
+            "repeat-edge blur leaked offscreen pixels at (0, 50): tiled {a:?} vs plain {b:?}"
+        );
+    }
+}
