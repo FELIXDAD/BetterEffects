@@ -274,13 +274,7 @@ impl MediaFormat for Importers {
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or_default();
-        let range = match options.sequence_range {
-            Some((a, b)) => {
-                let frame = |v| i32::try_from(v).map_err(|e| MediaError::decode(path, e));
-                Some((frame(a)?, frame(b)?))
-            }
-            None => None,
-        };
+        let range = options.sequence_range;
         let sequence = match options.sequence {
             SequenceMode::Single => None,
             SequenceMode::Sequence => Some(false),
@@ -1540,6 +1534,33 @@ mod tests {
         assert_eq!(info.path, dir.path().join("图02.b3s"));
         assert_eq!(info.kind, MediaKind::ImageSequence);
         assert_eq!(info.video.as_ref().unwrap().frame_count, Some(2));
+        for (marker, order) in [
+            (b's', bae_media::SequenceMode::Single),
+            (b'a', bae_media::SequenceMode::Alphabetical),
+        ] {
+            let mut data = *b"BAE3............";
+            data[4] = marker;
+            std::fs::write(&link, data).unwrap();
+            opts.sequence = order;
+            opts.sequence_range = None;
+            assert!(formats.open(&link, &opts).is_ok());
+        }
+        let wide = dir.path().join("Wide3000000001.b3i");
+        std::fs::write(&wide, b"BAE3w...........").unwrap();
+        for n in 3_000_000_001i64..=3_000_000_003 {
+            std::fs::write(dir.path().join(format!("Wide{n}.b3s")), b"BAE3............").unwrap();
+        }
+        opts.sequence = bae_media::SequenceMode::Sequence;
+        opts.sequence_range = Some((3_000_000_002, 3_000_000_003));
+        let wide_source = formats.open(&wide, &opts).unwrap();
+        assert_eq!(
+            wide_source.info().path,
+            dir.path().join("Wide3000000002.b3s")
+        );
+        assert_eq!(
+            wide_source.info().video.as_ref().unwrap().frame_count,
+            Some(2)
+        );
     }
 
     #[test]

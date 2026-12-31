@@ -758,6 +758,7 @@ struct ImportProject {
     commands: ScriptRegistry,
     defs: Arc<Registry<EffectDef>>,
     provider: ProjectFileImporter,
+    application: Option<Arc<dyn ScriptApplication>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -796,12 +797,15 @@ impl bae_model::Command for ImportProject {
         };
         // One failed import reverts every earlier edit made by its callbacks.
         let mut call = |source: &str| {
-            let r = run_in(tx, &env, Self::TITLE, source);
-            match (r.error, r.result) {
-                (Some(error), _) => Err(error),
-                (_, serde_json::Value::String(text)) => Ok(text),
-                (_, value) => Ok(value.to_string()),
+            let mut state = new_state(tx, &env, Self::TITLE, ProjectAccess::Write);
+            if source.starts_with("/*BAE*/") {
+                state.application = self.application.as_deref();
             }
+            engine::execute(&mut state, engine::Program::File(source)).map(|value| match value {
+                serde_json::Value::String(text) => text,
+                serde_json::Value::Number(n) if n.is_f64() => n.as_f64().unwrap().to_string(),
+                value => value.to_string(),
+            })
         };
         let id = (self.provider.0)(&file.path, file.sequence, file.composition, &mut call)
             .map_err(CommandError::Failed)?;
@@ -984,6 +988,7 @@ impl AppModule for ScriptModule {
                 commands: ScriptRegistry::Application(Arc::downgrade(&commands)),
                 defs: defs.clone(),
                 provider,
+                application: app.resource::<Arc<dyn ScriptApplication>>().cloned(),
             })
             .expect("unique import command");
         }
@@ -1037,6 +1042,7 @@ mod tests {
             commands: ScriptRegistry::Standalone(standard_commands(defs.clone())),
             defs,
             provider,
+            application: None,
         })
         .unwrap();
         let mut stage = Stage::new();
