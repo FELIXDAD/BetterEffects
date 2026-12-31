@@ -1,0 +1,63 @@
+name: Measure first Hub join, drag and folder readback
+on:
+  push:
+    branches: [tmp/feedback-sync-stage-017]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 9
+      - run: |
+          mkdir -p "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/sync-build" >> "$GITHUB_ENV"
+      - name: Build current release probe
+        run: |
+          free -mh
+          df -h .
+          cat /sys/fs/cgroup/memory.max || true
+          cargo build --release --locked -p bae-hub --example stage_clock --message-format=json > clock.json || { tail -8 clock.json; exit 1; }
+          cp "$(jq -r 'select(.executable != null and .target.name == "stage_clock") | .executable' clock.json)" "$RUNNER_TEMP/current"
+          "$RUNNER_TEMP/current" drag
+      - name: Repair with snapshot
+        if: "!cancelled()"
+        run: timeout 500 "$RUNNER_TEMP/current" snapshot 335
+      - name: Repair with ranges
+        if: "!cancelled()"
+        run: timeout 500 "$RUNNER_TEMP/current" parts 335
+      - name: First join
+        if: "!cancelled()"
+        run: timeout 720 "$RUNNER_TEMP/current" hub 335
+      - name: Large first join
+        if: "!cancelled()"
+        run: timeout 720 "$RUNNER_TEMP/current" hub 1331
+      - name: Verify the folder keeps a snapshot larger than the wire target
+        if: "!cancelled()"
+        run: |
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-sync --test segmented -- the_first_update_is_bounded
+          cargo --config 'profile.dev.package."*".opt-level=0' clippy --locked -p bae-sync --all-targets --features hub -- -D warnings
+      - name: Release baseline
+        if: "!cancelled()"
+        run: |
+          sed '/sender.export_in_background/d' services/bae-hub/examples/stage_clock.rs > "$RUNNER_TEMP/base.rs"
+          git fetch --no-tags --depth=1 origin refs/tags/v0.2.15:refs/tags/v0.2.15
+          git switch --detach v0.2.15
+          mkdir -p services/bae-hub/examples
+          cp "$RUNNER_TEMP/base.rs" services/bae-hub/examples/stage_clock.rs
+          cargo run --release --locked -p bae-hub --example stage_clock -- drag
