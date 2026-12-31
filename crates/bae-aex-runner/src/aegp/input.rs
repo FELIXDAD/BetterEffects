@@ -23,6 +23,7 @@ struct State {
     size: Option<[i32; 2]>,
     depth: Option<i16>,
     fps: Option<i32>,
+    sequence_fps: i32,
     duration: Option<(i32, u32)>,
     alpha: Option<FileAlpha>,
     data_bytes: Option<ae::AEIO_FileSize>,
@@ -69,6 +70,10 @@ impl Spec {
 
     pub(crate) fn handle(&self) -> Handle {
         self.0 as Handle
+    }
+
+    pub(crate) fn sequence_fps(&self) -> i32 {
+        live()[&self.0].sequence_fps
     }
 
     pub(crate) fn info(&self) -> FileInfo {
@@ -221,6 +226,13 @@ unsafe extern "C" fn input_options(h: Handle, out: *mut Options) -> Err {
     update(h, |s| *out = s.options as Options)
 }
 
+unsafe extern "C" fn still_rate(h: Handle, value: i32) -> Err {
+    if value < 0 {
+        return bad();
+    }
+    update(h, |s| s.sequence_fps = value)
+}
+
 pub(super) fn suite(version: i32) -> Option<*const c_void> {
     static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
     macro_rules! f {
@@ -235,6 +247,7 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_GetInSpecFilePath", file, *mut ae::AEGP_MemHandle),
         f!("AEGP_GetInSpecNativeFPS", get_fps, *mut i32),
         f!("AEGP_SetInSpecNativeFPS", fps, i32),
+        f!("AEGP_SetInSpecStillSequenceNativeFPS", still_rate, i32),
         f!("AEGP_GetInSpecDepth", get_depth, *mut i16),
         f!("AEGP_SetInSpecDepth", depth, i16),
         f!("AEGP_GetInSpecSize", get_input_bytes, *mut ae::AEIO_FileSize),
@@ -260,6 +273,26 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn still_rate_is_separate_from_movie_time_and_dies_with_the_spec() {
+        let first = Spec::new("one");
+        let later = Spec::new("two");
+        let h = first.handle();
+        // SAFETY: the suite is static. A disposed handle is tested by ID only.
+        unsafe {
+            let io = &*suite(8).unwrap().cast::<ae::AEGP_IOInSuite7>();
+            let set = io.AEGP_SetInSpecStillSequenceNativeFPS.unwrap();
+            assert_eq!(io.AEGP_SetInSpecNativeFPS.unwrap()(h, 24 << 16), 0);
+            assert_eq!(set(h, 25 << 16), 0);
+            assert_ne!(set(h, -1), 0);
+            assert_eq!(first.info().fps, 24 << 16);
+            assert_eq!(first.sequence_fps(), 25 << 16);
+            assert_eq!(later.sequence_fps(), 0);
+            drop(first);
+            assert_ne!(set(h, 25 << 16), 0);
+        }
+    }
 
     #[test]
     fn image_readback_is_per_spec_in_all_four_input_suites() {

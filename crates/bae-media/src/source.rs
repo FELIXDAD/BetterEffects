@@ -193,6 +193,11 @@ pub trait MediaSource: Send {
     /// Metadata, available immediately after opening.
     fn info(&self) -> &MediaInfo;
 
+    /// Preferred rate reported by a still reader for an image sequence only.
+    fn native_sequence_rate(&self) -> Option<FrameRate> {
+        None
+    }
+
     /// Opening for metadata alone already holds a live decoder. Include it
     /// in the library's idle and memory limits before the first frame.
     fn has_open_decoder(&self) -> bool {
@@ -352,6 +357,12 @@ pub trait MediaFormat: Send + Sync {
 
     /// `true` for single-image formats that can form image sequences.
     fn is_image(&self) -> bool;
+
+    /// Optional per-sequence reader. Its lifetime spans all member opens,
+    /// allowing out-of-process formats to reuse their decoder process.
+    fn sequence_reader(&self) -> Option<Arc<dyn MediaFormat>> {
+        None
+    }
 
     /// Whether this format takes `path` once [`Self::sniff`] or the extension
     /// matched: for containers whose codec only the file's tables tell

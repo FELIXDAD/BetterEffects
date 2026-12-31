@@ -252,6 +252,10 @@ impl Formats {
         }
         let id = spec.handle() as usize;
         let mut info = spec.info();
+        if module.format.flags[0] & STILL != 0 {
+            // A still's movie timing never supplies the sequence preference.
+            info.fps = spec.sequence_fps();
+        }
         info.stereo_pcm &=
             module.format.flags[0] & AUDIO != 0 && module.calls.AEIO_GetSound.is_some();
         self.inputs.insert(id, (index, spec));

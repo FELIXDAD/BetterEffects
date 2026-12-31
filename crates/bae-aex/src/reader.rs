@@ -1,4 +1,4 @@
-//! Movies imported by general plug-ins. Discovery publishes only descriptions.
+//! Movies and stills imported by general plug-ins. Discovery publishes only descriptions.
 //! Inputs have distinct IDs. Up to two processes per plug-in each own one
 //! mapping and serialize writes until the last GPU read has finished.
 
@@ -22,17 +22,23 @@ use parking_lot::{Mutex, RwLock};
 
 use crate::gpu_frame::{FrameBuffers, FramePasses, MovieAlpha};
 
+const STILL: u32 = 8;
+
 struct Readers {
     runner: PathBuf,
     modules: &'static [(PathBuf, FileFormat)],
     suffixes: Vec<&'static str>,
-    pools: Pools,
+    pools: Arc<Pools>,
+    still: bool,
+    sequence: Option<Mutex<Option<SequenceLane>>>,
 }
 
 pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
-    const STILL: u32 = 8;
+    const INPUT: u32 = 1;
     const VIDEO: u32 = 16;
-    found.retain(|(_, m)| m.flags[0] & (VIDEO | STILL) == VIDEO && !m.extensions.is_empty());
+    found.retain(|(_, m)| {
+        m.flags[0] & INPUT != 0 && m.flags[0] & (VIDEO | STILL) != 0 && !m.extensions.is_empty()
+    });
     if found.is_empty() {
         return;
     }
@@ -49,24 +55,35 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
     // The borrowed extension list lives as long as the startup scan.
     static MODULES: OnceLock<Vec<(PathBuf, FileFormat)>> = OnceLock::new();
     let modules = MODULES.get_or_init(|| found);
-    let mut suffixes: Vec<_> = modules
-        .iter()
-        .flat_map(|(_, m)| m.extensions.iter().map(String::as_str))
-        .collect();
-    suffixes.sort_unstable();
-    suffixes.dedup();
-    MediaFormats::install_readers(vec![Arc::new(Readers {
-        runner: runner.into(),
-        modules,
-        suffixes,
-        pools: Pools::default(),
-    })]);
+    let pools = Arc::new(Pools::default());
+    let mut readers: Vec<Arc<dyn MediaFormat>> = Vec::new();
+    for still in [false, true] {
+        let mut suffixes: Vec<_> = modules
+            .iter()
+            .filter(|(_, m)| (m.flags[0] & STILL != 0) == still)
+            .flat_map(|(_, m)| m.extensions.iter().map(String::as_str))
+            .collect();
+        suffixes.sort_unstable();
+        suffixes.dedup();
+        if suffixes.is_empty() {
+            continue;
+        }
+        readers.push(Arc::new(Readers {
+            runner: runner.into(),
+            modules,
+            suffixes,
+            pools: pools.clone(),
+            still,
+            sequence: None,
+        }));
+    }
+    MediaFormats::install_readers(readers);
     bae_gpu::warm_up::request_redraw();
 }
 
 impl MediaFormat for Readers {
     fn id(&self) -> &str {
-        "aeio"
+        if self.still { "aeio-still" } else { "aeio" }
     }
 
     fn extensions(&self) -> &[&str] {
@@ -78,7 +95,18 @@ impl MediaFormat for Readers {
     }
 
     fn is_image(&self) -> bool {
-        false
+        self.still
+    }
+
+    fn sequence_reader(&self) -> Option<Arc<dyn MediaFormat>> {
+        Some(Arc::new(Self {
+            runner: self.runner.clone(),
+            modules: self.modules,
+            suffixes: self.suffixes.clone(),
+            pools: self.pools.clone(),
+            still: self.still,
+            sequence: Some(Mutex::new(None)),
+        }))
     }
 
     fn retry_after_crash(&self, path: &Path) {
@@ -117,14 +145,32 @@ impl Readers {
             .unwrap_or_default();
         let mut failure = None;
         for (plugin, reader) in self.modules {
-            if sound && reader.flags[0] & AUDIO == 0 {
+            if (reader.flags[0] & STILL != 0) != self.still
+                || (sound && reader.flags[0] & AUDIO == 0)
+            {
                 continue;
             }
             let accepts = |e: &String| e.eq_ignore_ascii_case(ext);
             if !reader.extensions.iter().any(accepts) {
                 continue;
             }
-            match self.pools.open(&self.runner, plugin, reader, path) {
+            let opened = if let Some(sequence) = &self.sequence {
+                let mut pin = sequence.lock();
+                if pin.as_ref().is_some_and(|s| s.plugin != plugin.as_path()) {
+                    *pin = None;
+                }
+                let session = pin.get_or_insert_with(|| {
+                    let lane = self.pools.reserve(&self.runner, plugin);
+                    lane.lock().sequences += 1;
+                    SequenceLane { lane, plugin }
+                });
+                let lane = session.lane.clone();
+                drop(pin);
+                Pools::on_lane(lane, reader, path)
+            } else {
+                self.pools.open(&self.runner, plugin, reader, path)
+            };
+            match opened {
                 Ok(movie) if sound && movie.info.audio.is_empty() => continue,
                 Ok(movie) => return Ok(Some(movie)),
                 Err(e) => {
@@ -206,12 +252,12 @@ impl bae_media::AudioWindow for Track {
     }
 }
 
-fn video(input: FileInfo, name: &str) -> Result<VideoInfo, String> {
+fn video(input: FileInfo, name: &str, still: bool) -> Result<VideoInfo, String> {
     if input.argb_bytes().is_none() {
         return Err(format!("invalid AEIO frame size {:?}", input.size));
     }
     let (ticks, scale) = input.duration;
-    if input.fps <= 0 || ticks <= 0 || scale == 0 {
+    if !still && (input.fps <= 0 || ticks <= 0 || scale == 0) {
         return Err(format!(
             "invalid AEIO timing: {} at {ticks}/{scale}",
             input.fps
@@ -233,14 +279,19 @@ fn video(input: FileInfo, name: &str) -> Result<VideoInfo, String> {
         }
         (d, _) => return Err(format!("unsupported AEIO input depth {d}")),
     };
-    let rate = FrameRate::from_fps(f64::from(input.fps) / 65536.0);
-    let count =
-        (ticks as u64 * u64::from(rate.num)).div_ceil(u64::from(scale) * u64::from(rate.den));
+    let (frame_rate, count) = if still {
+        (None, 1)
+    } else {
+        let rate = FrameRate::from_fps(f64::from(input.fps) / 65536.0);
+        let count =
+            (ticks as u64 * u64::from(rate.num)).div_ceil(u64::from(scale) * u64::from(rate.den));
+        (Some(rate), count)
+    };
     Ok(VideoInfo {
         width: input.size[0] as u32,
         height: input.size[1] as u32,
         pixel_aspect: PixelAspect::SQUARE,
-        frame_rate: Some(rate),
+        frame_rate,
         frame_count: Some(count),
         bit_depth: 8,
         sample_type: SampleType::UInt,
@@ -301,7 +352,25 @@ impl Location {
     }
 }
 
+// The last member can close while the sequence still needs this process.
+// The lease pins the lane, never an input file or a particular runner epoch.
+struct SequenceLane {
+    lane: Lane,
+    plugin: &'static Path,
+}
+
+impl Drop for SequenceLane {
+    fn drop(&mut self) {
+        let mut slot = self.lane.lock();
+        slot.sequences -= 1;
+        if slot.sequences == 0 && slot.current.as_ref().is_some_and(|p| p.inputs == 0) {
+            slot.current = None;
+        }
+    }
+}
+
 struct Slot {
+    sequences: usize,
     location: Arc<Location>,
     epoch: u64,
     current: Option<Process>,
@@ -360,7 +429,8 @@ impl Process {
             .runner
             .open_file(reader, path)
             .map_err(|e| self.location.failed(path, e))?;
-        let video = video(input, &reader.name).map_err(|why| {
+        let still = reader.flags[0] & STILL != 0;
+        let video = video(input, &reader.name, still).map_err(|why| {
             let _ = self.runner.close_file(id);
             MediaError::decode(path, why)
         })?;
@@ -394,6 +464,7 @@ impl Pools {
                     location: location.clone(),
                     epoch: 0,
                     current: None,
+                    sequences: 0,
                 }))
             });
             Pool { lanes, location }
@@ -413,7 +484,14 @@ impl Pools {
         reader: &'a FileFormat,
         path: &Path,
     ) -> Result<Movie<'a>, MediaError> {
-        let lane = self.reserve(exe, plugin);
+        Self::on_lane(self.reserve(exe, plugin), reader, path)
+    }
+
+    fn on_lane<'a>(
+        lane: Lane,
+        reader: &'a FileFormat,
+        path: &Path,
+    ) -> Result<Movie<'a>, MediaError> {
         let mut slot = lane.lock();
         let (id, input, video) = slot.open(reader, path)?;
         let epoch = slot.epoch;
@@ -426,10 +504,23 @@ impl Pools {
             input,
             info: MediaInfo {
                 path: path.into(),
-                kind: MediaKind::Movie,
-                format: "aeio".into(),
+                kind: if reader.flags[0] & STILL != 0 {
+                    MediaKind::Still
+                } else {
+                    MediaKind::Movie
+                },
+                format: if reader.flags[0] & STILL != 0 {
+                    "aeio-still"
+                } else {
+                    "aeio"
+                }
+                .into(),
                 video: Some(video),
-                audio: audio(input),
+                audio: if reader.flags[0] & STILL != 0 {
+                    Vec::new()
+                } else {
+                    audio(input)
+                },
                 timecode: None,
                 sequence: None,
             },
@@ -466,7 +557,7 @@ impl Slot {
                 self.location.failed(path, error);
             }
             process.inputs -= 1;
-            if process.inputs == 0 {
+            if process.inputs == 0 && self.sequences == 0 {
                 self.current = None;
             }
         }
@@ -497,7 +588,7 @@ impl Movie<'_> {
         if index < 0 || index as u64 >= count {
             return Err(MediaError::FrameOutOfRange { index, count });
         }
-        let rate = video.frame_rate.unwrap();
+        let rate = video.frame_rate.unwrap_or(FrameRate::new(1, 1));
         let time = (index as u64 * u64::from(rate.den))
             .try_into()
             .map_err(|_| MediaError::decode(&self.info.path, "AEIO time overflow"))?;
@@ -586,6 +677,11 @@ fn rgba(pixels: &[u8], width: u32, mode: AlphaMode, inverted: bool) -> Vec<u8> {
 }
 
 impl MediaSource for Movie<'_> {
+    fn native_sequence_rate(&self) -> Option<FrameRate> {
+        (self.info.kind == MediaKind::Still && self.input.fps > 0)
+            .then(|| FrameRate::from_fps(f64::from(self.input.fps) / 65536.0))
+    }
+
     fn info(&self) -> &MediaInfo {
         &self.info
     }
@@ -705,27 +801,27 @@ mod tests {
     #[test]
     fn only_a_described_movie_can_be_imported() {
         let mut input = clip();
-        let info = video(input, "Reader").unwrap();
+        let info = video(input, "Reader", false).unwrap();
         assert_eq!(info.frame_rate, Some(FrameRate::FPS_24));
         assert_eq!(info.frame_count, Some(3));
         assert_eq!(info.alpha, AlphaMode::Straight);
         assert!(!info.alpha_unlabeled);
         input.duration.1 = 0;
-        assert!(video(input, "Reader").is_err());
+        assert!(video(input, "Reader", false).is_err());
         input = clip();
         input.fps = 0;
-        assert!(video(input, "Reader").is_err());
+        assert!(video(input, "Reader", false).is_err());
     }
 
     #[test]
     fn only_untagged_argb_keeps_straight_alpha_and_follows_import_preferences() {
         let mut input = clip();
         input.alpha = None;
-        let argb = video(input, "Reader").unwrap();
+        let argb = video(input, "Reader", false).unwrap();
         assert_eq!(argb.alpha, AlphaMode::Straight);
         assert!(argb.alpha_unlabeled);
         input.depth = 24;
-        let rgb = video(input, "Reader").unwrap();
+        let rgb = video(input, "Reader", false).unwrap();
         assert_eq!(rgb.alpha, AlphaMode::Opaque);
         assert!(!rgb.alpha_unlabeled);
     }
@@ -734,12 +830,12 @@ mod tests {
     fn rgb_and_labeled_argb_describe_eight_bit_worlds() {
         let mut input = clip();
         input.depth = 24;
-        let rgb = video(input, "Reader").unwrap();
+        let rgb = video(input, "Reader", false).unwrap();
         assert_eq!((rgb.bit_depth, rgb.alpha), (8, AlphaMode::Opaque));
         input.depth = 32;
         for kind in [2, 3] {
             input.alpha.as_mut().unwrap().kind = kind;
-            let tagged = video(input, "Reader").unwrap();
+            let tagged = video(input, "Reader", false).unwrap();
             assert_eq!(tagged.alpha, AlphaMode::Opaque);
             assert!(!tagged.alpha_unlabeled);
         }
@@ -748,13 +844,13 @@ mod tests {
             label.kind = kind;
             label.flags = flags;
             label.color = [128, 23, 45];
-            let tagged = video(input, "Reader").unwrap();
+            let tagged = video(input, "Reader", false).unwrap();
             assert_eq!(tagged.alpha, AlphaMode::Premultiplied);
             assert_eq!(tagged.matte, [128, 23, 45]);
         }
         for (depth, why) in [(16, "depth 16"), (40, "grayscale"), (-16, "grayscale")] {
             input.depth = depth;
-            assert!(video(input, "Reader").unwrap_err().contains(why));
+            assert!(video(input, "Reader", false).unwrap_err().contains(why));
         }
     }
 
@@ -1139,7 +1235,7 @@ mod tests {
         std::fs::write(&path, bytes).unwrap();
         publish(&exe, vec![(plugin, module)]);
         let mut source = formats.open(&path, &Default::default()).unwrap();
-        assert_eq!(source.info().video, video(clip(), "BAE Three").ok());
+        assert_eq!(source.info().video, video(clip(), "BAE Three", false).ok());
         let cpu = source.decode_cpu(&FrameRequest::new(0)).unwrap();
         assert_eq!(cpu.pixel(56, 16), &[255, 0, 0, 128]);
         let gpu = MediaGpu::new(GpuContext::new_headless(Default::default()).unwrap());

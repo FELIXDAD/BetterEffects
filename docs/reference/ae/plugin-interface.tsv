@@ -244,7 +244,7 @@
 接口函数	AEGP IO In Suite	6 7 8	AEGP_ClearInSpecNativeStartTime	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO In Suite	6 7 8	AEGP_GetInSpecNativeDisplayDropFrame	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO In Suite	6 7 8	AEGP_SetInSpecNativeDisplayDropFrame	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	6 7 8	AEGP_SetInSpecStillSequenceNativeFPS	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO In Suite	6 7 8	AEGP_SetInSpecStillSequenceNativeFPS	一半	读入静帧序列时采用首个文件声明的帧率，未指定就沿用导入偏好。限已支持的八位图像	aegp/input.rs:229	有	
 接口函数	AEGP IO In Suite	7 8	AEGP_SetInSpecColorSpaceFromCICP	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO In Suite	8	AEGP_SetInSpecColorSpaceFromCICP2	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecOptionsHandle	一半	仅第 9 版。取当前写入器的私有选项句柄	aegp/output.rs:191	有	量过
