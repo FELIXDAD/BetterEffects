@@ -1,0 +1,49 @@
+name: History transport compatibility
+on:
+  push:
+    branches: ['tmp/gaps-readers-*']
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-readers
+      - shell: bash
+        run: |
+          set -o pipefail
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
+          export HOME="$RUNNER_TEMP/gaps-work/home" BAE_HOME="$RUNNER_TEMP/gaps-work/bae"
+          mkdir -p "$HOME" "$BAE_HOME"
+          src=services/bae-hub/examples/history_probe.rs
+          cp "$src" "$RUNNER_TEMP/history_probe.rs"
+          git fetch origin --depth=1 --no-tags refs/tags/v0.2.13:refs/tags/v0.2.13 refs/tags/v0.2.14:refs/tags/v0.2.14 refs/tags/v0.2.15:refs/tags/v0.2.15 13583afe38fb6029b93fa1404f3d2faf4cf46e3f
+          {
+          for rev in current v0.2.13 v0.2.14 v0.2.15 13583afe38fb6029b93fa1404f3d2faf4cf46e3f; do
+            if [[ "$rev" != current ]]; then
+              rm -f "$src"
+              git switch --detach "$rev"
+              mkdir -p services/bae-hub/examples
+              cp "$RUNNER_TEMP/history_probe.rs" "$src"
+            fi
+            cargo build --locked --release -p bae-hub --example history_probe
+            cp target/release/examples/history_probe "$RUNNER_TEMP/$rev"
+          done
+          "$RUNNER_TEMP/current" serve "$RUNNER_TEMP/current" "$RUNNER_TEMP/v0.2.13" "$RUNNER_TEMP/v0.2.14" "$RUNNER_TEMP/v0.2.15" "$RUNNER_TEMP/13583afe38fb6029b93fa1404f3d2faf4cf46e3f"
+          } 2>&1 | tee compare.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compatibility
+          path: 'compare.log'
