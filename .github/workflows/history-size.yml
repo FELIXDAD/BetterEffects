@@ -1,0 +1,91 @@
+name: Check cold JSON readers and plug-in caches
+on:
+  push:
+    branches: ['tmp/history-lean-check-json-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  CARGO_BUILD_JOBS: '4'
+  BAE_HOME: ${{ github.workspace }}/.bae-test
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 6 }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libfontconfig1-dev libudev-dev libxkbcommon-dev libwayland-dev pkg-config fonts-noto-cjk
+          mkdir -p "$BAE_HOME" "$RUNNER_TEMP/desktop"
+          chmod 700 "$RUNNER_TEMP/desktop"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/desktop" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: shell-linux
+          save-if: false
+      - name: Check affected crates
+        shell: bash
+        run: |
+          set -o pipefail
+          test "$(git rev-parse HEAD^)" = 3855ca28f491d4870f9110acea733802c9d7b360
+          cargo fmt -p bae-ui-motion -p bae-media -p bae-anim -p bae-motion -p bae-plugin -p bae-aex --check
+          sed -i '/^\[profile.dev.package."\*"\]$/,/^$/s/^opt-level = 2/opt-level = 0/' Cargo.toml
+          cargo clippy --locked -p bae-ui-motion -p bae-media -p bae-anim -p bae-motion -p bae-plugin -p bae-aex --all-targets -- -D warnings 2>&1 | tee lint.log
+      - name: Confirm the oversized index fails before the change
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=crates/bae-media/src/conform.rs
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          p = Path("crates/bae-media/src/conform.rs")
+          old = subprocess.check_output(["git", "show", "f293b533225d53d6265ac3b79dc7f086c06f0c83:" + str(p)], text=True)
+          new = p.read_text()
+          tests = "#[cfg(test)]\nmod tests {"
+          assert old.count(tests) == new.count(tests) == 1
+          p.write_text(old[:old.index(tests)]+new[new.index(tests):])
+          PY
+          if cargo test --locked -p bae-media --lib oversized_index_is_not_evidence_for_cleanup 2>&1 | tee old.log; then exit 1; fi
+          grep -F 'oversized_index_is_not_evidence_for_cleanup ... FAILED' old.log
+          grep -F 'assertion failed: index.is_file() && audio.is_file()' old.log
+      - name: Test the new index reader and both clipboard variants
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD -- crates/bae-media/src/conform.rs
+          status=0
+          cargo test --locked -p bae-media --lib -- conform::tests:: 2>&1 | tee audio.log || status=1
+          grep -F 'oversized_index_is_not_evidence_for_cleanup ... ok' audio.log || status=1
+          cargo test --locked -p bae-ui-motion --lib -- style_transfer_ refused_style_cut_ copying_a_style_row_ 2>&1 | tee paste.log || status=1
+          grep -F 'style_transfer_between_apps_uses_only_the_newest_copy ... ok' paste.log || status=1
+          exit "$status"
+      - name: Check camera compatibility, plug-in listings and search
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          cargo test --locked -p bae-motion --test camera_points 2>&1 | tee camera.log || status=1
+          grep -F 'both_forms_show_the_same_bits ... ok' camera.log || status=1
+          cargo test --locked -p bae-plugin --test manifest -- panel_kind_uses_the_market_1_1_rules a_later_manifest_says_where_it_is_listed 2>&1 | tee market.log || status=1
+          grep -F 'a_later_manifest_says_where_it_is_listed ... ok' market.log || status=1
+          cargo test --locked -p bae-aex --lib -- startup::tests:: searching_again_touches_only_what_changed effects_are_listed_before_they_are_read 2>&1 | tee plugins.log || status=1
+          grep -F 'disabled_files_stay_off_until_replaced ... ok' plugins.log || status=1
+          grep -F 'searching_again_touches_only_what_changed ... ok' plugins.log || status=1
+          cargo test --locked -p bae-model --lib -- cold_sort::tests::a_map_is_what_collect_makes 2>&1 | tee map.log || status=1
+          grep -F 'a_map_is_what_collect_makes ... ok' map.log || status=1
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: json-checks
+          path: '*.log'
+          retention-days: 7
