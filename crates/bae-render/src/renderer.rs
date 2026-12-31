@@ -101,6 +101,8 @@ pub struct RenderedFrame {
     /// Effects that could not render this frame and were left out of it
     /// ([`crate::effect::effect_failed`]).
     pub effect_failures: Vec<crate::effect::EffectFailure>,
+    /// A temporary effect failure: display once, retry next time.
+    pub retry_effect: bool,
     /// Effects that drew this frame with fewer pictures than their settings
     /// ask for ([`crate::effect::effect_short`]).
     pub effect_shortages: Vec<crate::effect::EffectShortage>,
@@ -1620,6 +1622,7 @@ impl Renderer {
             let output = output.map(|out| self.submit_output(&image, out, false));
             return Ok((
                 RenderedFrame {
+                    retry_effect: false,
                     effect_failures: [image.failures(), comp.lacking_styles()].concat(),
                     image,
                     comp: comp.path.clone(),
@@ -1718,6 +1721,7 @@ impl Renderer {
             });
             return Ok((
                 RenderedFrame {
+                    retry_effect: false,
                     effect_failures: [image.failures(), comp.lacking_styles()].concat(),
                     image,
                     comp: comp.path.clone(),
@@ -1820,6 +1824,7 @@ impl Renderer {
             graph.coarse.iter().for_each(crate::source::drawn_coarser);
             executed.image.coarse = Some(graph.coarse.as_slice().into());
         }
+        let retry_effect = crate::effect::frame_failed();
         let mut effect_failures = crate::effect::take_effect_failures();
         effect_failures.extend(executed.image.failures());
         effect_failures.extend(comp.lacking_styles());
@@ -1855,6 +1860,7 @@ impl Renderer {
         let output = executed.output;
         let image = executed.image;
         let incomplete = graph.incomplete || executed.incomplete;
+        let root = root.filter(|_| !retry_effect);
         self.unfinished = executed.unfinished;
         // The frame is to be found by the key it has from now on.
         let root = match graph.later && !incomplete && root.is_some() {
@@ -1863,6 +1869,7 @@ impl Renderer {
         };
         if !graph.time_dependent
             && !incomplete
+            && !retry_effect
             && image.byte_size() <= self.frames.stats().budget
             && let Some((key, hash)) = lookup
         {
@@ -1893,6 +1900,7 @@ impl Renderer {
                 },
                 warnings,
                 effect_failures,
+                retry_effect,
                 effect_shortages,
                 footage_failures,
                 undrawn_text,

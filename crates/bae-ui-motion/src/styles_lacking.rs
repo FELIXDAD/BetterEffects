@@ -47,6 +47,81 @@ mod tests {
     use super::*;
 
     #[test]
+    fn old_warp_drops_outer_glow_and_asks_before_rendering() {
+        use crate::{dialogs, render_queue};
+        use bae_model::{FrameRate, Time};
+        use bae_render::{AnimEvaluator, CompEvaluator as _, fixture::SceneBuilder};
+        use bae_ui::{PanelContext, PanelId, PanelRequests};
+
+        // pretend_old changes the whole process. Keep other tests on their own adapter.
+        const CHILD: &str = "BAE_TEST_WARP_OUTER_GLOW";
+        if std::env::var_os(CHILD).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "styles_lacking::tests::old_warp_drops_outer_glow_and_asks_before_rendering",
+                    "--exact",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && stdout.contains("1 passed"),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        }
+
+        let mut b = SceneBuilder::new();
+        let comp = b
+            .comp("main", 64, 32, FrameRate::FPS_30, Time::ONE_SECOND)
+            .unwrap();
+        let layer = b
+            .solid_layer(&comp, "solid", [1.; 4], [16, 16], [8., 8.])
+            .unwrap();
+        let styles = b.prim(&format!("{layer}/layer_styles"), "Effect").unwrap();
+        b.set(
+            &styles,
+            "match_name",
+            Value::String(bae_model::layer_styles::RENDER_ID.into()),
+        )
+        .unwrap();
+        b.set(&styles, &param_attr(300), Value::Bool(true)).unwrap();
+        let stage = b.into_stage();
+        let evaluate = || {
+            AnimEvaluator::new(None)
+                .evaluate(&stage, &comp, Time::ZERO)
+                .unwrap()
+        };
+        assert!(evaluate().layers[0].layer_styles.is_some());
+        assert!(layers(&stage, &comp).is_empty());
+        bae_gpu::software_card::pretend_old();
+        let scene = evaluate();
+        assert!(scene.layers[0].layer_styles.is_none());
+        assert!(scene.layers[0].styles_lack);
+        assert_eq!(layers(&stage, &comp), [layer]);
+
+        let resources = bae_app::Resources::new();
+        let queue = render_queue::shared(&resources);
+        let dir = tempfile::tempdir().unwrap();
+        queue
+            .lock()
+            .add(&query::comp_info(&stage, &comp).unwrap(), dir.path());
+        let id = PanelId::new("render_queue");
+        let author = AuthorId::new("user:a").unwrap();
+        let mut requests = PanelRequests::default();
+        let cx = PanelContext::new(&id, "", &stage, &author, &resources, &mut requests);
+        render_queue::render(&cx);
+        assert!(matches!(
+            dialogs::shared(&resources).lock().open.as_ref(),
+            Some(dialogs::Dialog::StylesLacking(_))
+        ));
+        assert!(!queue.lock().is_running());
+    }
+
+    #[test]
     fn layers_with_styles_the_old_software_card_draws_wrong() {
         let mut stage = Stage::new();
         let mut reg = CommandRegistry::with_builtins();

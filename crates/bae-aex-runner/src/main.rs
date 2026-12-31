@@ -14,9 +14,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use bae_aex_host::ipc::{
-    CompInfo, CompLayer, Depth, DialogAction, EffectInfo, FrameContext, FrameLayout, FrameTime,
-    IDENTITY, Kept, KeptData, LayerFacts, LayerInfo, LayerKind, LayerStream, Pcm, Rect, Reply,
-    Request, Sound, SoundAsk, SourceItem, WORLD_SLACK,
+    CompInfo, CompLayer, Depth, DialogAction, EffectInfo, FileRead, FrameContext, FrameLayout,
+    FrameTime, IDENTITY, Kept, KeptData, LayerFacts, LayerInfo, LayerKind, LayerStream, Pcm, Rect,
+    Reply, Request, Sound, SoundAsk, SourceItem, WORLD_SLACK,
 };
 use bae_aex_host::params::ParamValue;
 use bae_aex_host::pipl::PluginKind;
@@ -214,6 +214,7 @@ fn info(module: &Module) -> EffectInfo {
         params: module.params(),
         options_button: module.options_button.clone(),
         idle: bae_aex_runner::has_idle_hooks(),
+        commands: Vec::new(),
     }
 }
 
@@ -775,6 +776,7 @@ fn scan_cli() -> u8 {
 /// The loaded effect, its instances and the frame memory.
 #[derive(Default)]
 struct State {
+    files: Option<bae_aex_runner::aeio::Formats>,
     module: Option<Module>,
     instances: HashMap<u64, Instance>,
     kept: AllKept,
@@ -826,13 +828,78 @@ impl State {
 
     fn handle(&mut self, request: Request) -> Reply {
         match request {
+            Request::FileFormats(plugin) => {
+                if self.files.is_some() {
+                    return Reply::Failed("file plug-in already started".into());
+                }
+                match bae_aex_runner::aeio::start(&plugin) {
+                    Ok(files) => {
+                        let reply = Reply::FileFormats(files.descriptions());
+                        self.files = Some(files);
+                        reply
+                    }
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::VerifyFile(index, signature, path) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.verify(index, signature, &path) {
+                    Ok(yes) => Reply::Verified(yes),
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::OpenFile(index, signature, path) => {
+                let Some(files) = &mut self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.open(index, signature, &path) {
+                    Ok((id, info)) => Reply::OpenedFile(id, info),
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::ReadFile { id, read, shm } => {
+                // Consume the accompanying descriptor even on a stale input.
+                if let Some(spec) = shm {
+                    match spec.open() {
+                        Ok(m) => self.shm = Some(m),
+                        Err(e) => return Reply::Failed(format!("cannot map frame memory: {e}")),
+                    }
+                }
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                let Some(map) = self.shm.as_mut() else {
+                    return Reply::Failed("no frame memory".into());
+                };
+                let result = match read {
+                    FileRead::Picture(size, at) => files.draw(id, size, at, map),
+                    FileRead::Sound(first, count) => files.sound(id, first, count, map),
+                };
+                match result {
+                    Ok(()) => Reply::Rendered,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::CloseFile(id) => {
+                let Some(files) = &mut self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.close(id) {
+                    Ok(()) => Reply::Done,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
             Request::Describe { plugin } => match describe(&plugin) {
                 Ok(e) => Reply::Described(e),
                 Err(e) => Reply::Failed(e),
             },
             Request::Load { plugin, effect } => match Module::load(&plugin, effect as usize) {
                 Ok(m) => {
-                    let reply = Reply::Loaded(info(&m));
+                    let mut loaded = info(&m);
+                    loaded.commands = bae_aex_runner::commands();
+                    let reply = Reply::Loaded(loaded);
                     self.module = Some(m);
                     reply
                 }
@@ -850,6 +917,7 @@ impl State {
                 mut frame,
                 others,
                 shm,
+                cancellable,
                 comp: _,
                 mut context,
             } => {
@@ -871,10 +939,17 @@ impl State {
                     None => return Reply::Failed("no frame memory".into()),
                 };
                 let layout = FrameLayout::new(&frame, &others);
-                let reply = if shm.len() < layout.len {
+                let needed = layout.output.end + WORLD_SLACK + usize::from(cancellable);
+                let reply = if shm.len() < needed {
                     Reply::Failed("the frame does not fit the frame memory".into())
                 } else {
-                    let mut regions = regions(&mut shm, &layout).into_iter();
+                    let (pixels, signal) = if cancellable {
+                        let (byte, pixels) = shm.split_last_mut().unwrap();
+                        (pixels, Some(byte))
+                    } else {
+                        (&mut shm[..], None)
+                    };
+                    let mut regions = regions(pixels, &layout).into_iter();
                     let input = regions.next().unwrap();
                     let mut input = World {
                         width: frame.width,
@@ -926,26 +1001,29 @@ impl State {
                         context: &context,
                         depth: frame.depth,
                     };
-                    let rendered = match self
-                        .instance(instance, &when, size, kept, around)
-                        .and_then(|(module, instance)| {
-                            module.render(
-                                instance,
-                                &when,
-                                &values,
-                                &mut input,
-                                &mut other_worlds,
-                                &mut renders,
-                                &comp,
-                                &context,
-                                &mut output,
-                            )?;
-                            Ok((
-                                instance.take_asked_values(),
-                                instance.take_unheard(),
-                                instance.take_moments(),
-                            ))
-                        }) {
+                    let result = bae_aex_runner::interrupt::during(signal, || {
+                        self.instance(instance, &when, size, kept, around).and_then(
+                            |(module, instance)| {
+                                module.render(
+                                    instance,
+                                    &when,
+                                    &values,
+                                    &mut input,
+                                    &mut other_worlds,
+                                    &mut renders,
+                                    &comp,
+                                    &context,
+                                    &mut output,
+                                )?;
+                                Ok((
+                                    instance.take_asked_values(),
+                                    instance.take_unheard(),
+                                    instance.take_moments(),
+                                ))
+                            },
+                        )
+                    });
+                    let rendered = match result {
                         Ok((asked, unheard, moments))
                             if asked.is_empty() && unheard.is_empty() && moments.is_empty() =>
                         {
@@ -1032,6 +1110,7 @@ impl State {
             Request::Idle { .. }
             | Request::Stay { .. }
             | Request::Now(_)
+            | Request::CheckMenuWindow
             | Request::Command(_)
             | Request::ScriptDone { .. } => {
                 Reply::Failed("idle time is served by the runner's loop".into())
@@ -1284,8 +1363,12 @@ fn serve() -> u8 {
                 bae_aex_runner::ending();
                 return u8::from(written.is_err());
             }
-            Request::Stay { plugin, owner } => {
-                bae_aex_runner::stay::stay(&plugin, owner, input, end);
+            Request::Stay {
+                plugin,
+                effect,
+                owner,
+            } => {
+                bae_aex_runner::stay::stay(&plugin, effect, owner, input, end);
             }
             // Scripts the idle hooks run go to BAE and back meanwhile.
             Request::Idle { active_comp, stamp } => {

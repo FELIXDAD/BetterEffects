@@ -18,6 +18,17 @@ use crate::workspace::WorkspacePreset;
 /// Prefix of user-created workspace ids.
 const CUSTOM_PREFIX: &str = "user:";
 
+impl WorkspacePreset {
+    /// Saved and imported names belong to the user, including names like "Text".
+    pub fn display_title(&self, id: &str) -> &str {
+        if id.starts_with(CUSTOM_PREFIX) {
+            &self.title
+        } else {
+            tr(&self.title)
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Dialogs {
     pub edit_open: bool,
@@ -170,6 +181,7 @@ impl Workbench {
             title,
             crate::action::ids::SWITCH_WORKSPACE,
         )
+        .literal()
         .params(serde_json::json!({"id":id}))
         .at(vec![MenuPos::new(0, 1), MenuPos::new(0, 0).sorted()])
         .checked_when(move |cx| cx.workspace == workspace);
@@ -270,7 +282,7 @@ impl Workbench {
             .iter()
             .map(|(id, preset)| EditRow {
                 id: id.clone(),
-                title: preset.title.clone(),
+                title: preset.display_title(id).to_owned(),
                 deletable: id.starts_with(CUSTOM_PREFIX) && *id != self.active,
             })
             .collect();
@@ -420,7 +432,7 @@ impl EditList {
             let size = egui::vec2(ui.available_width(), Self::ROW_H);
             let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
             let selected = self.selected == Some(index);
-            let title = tr(&row.title);
+            let title = row.title.as_str();
             let resp = resp.labeled_toggle(egui::WidgetType::SelectableLabel, title, selected);
             if resp.clicked() || resp.drag_started() {
                 self.selected = Some(index);

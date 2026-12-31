@@ -887,3 +887,113 @@ fn time_navigator_only_shows_resize_arrows_on_the_caps() {
         assert_eq!(h.cursor, expected, "{pos:?}");
     }
 }
+
+#[test]
+fn live_update_tracks_bar_moves_and_both_trims_before_release() {
+    for live in [true, false] {
+        for edge in [0, -1, 1] {
+            let mut h = H::new();
+            let layer = h.layer.clone();
+            h.run(
+                "layer.trim",
+                json!({"layers":[layer],"in_point":2*SEC,"out_point":6*SEC}),
+            );
+            let mut tl = h.bars();
+            tl.display.live = live;
+            let b = bar_rect(&tl, &layer);
+            let mut start = b.center();
+            if edge < 0 {
+                start.x = b.left() + 1.;
+            }
+            if edge > 0 {
+                start.x = b.right() - 1.;
+            }
+            let delta = if edge > 0 { -4.0 } else { 2.0 };
+            let end = start + vec2(x_of(&tl, 5.0 + delta) - x_of(&tl, 5.), 0.);
+            let mods = Modifiers::NONE;
+            h.frame(&mut tl, vec![Event::PointerMoved(start)], mods);
+            h.frame(&mut tl, vec![button(start, true, mods)], mods);
+            for i in 1..=4 {
+                let r = h.frame(
+                    &mut tl,
+                    vec![Event::PointerMoved(start.lerp(end, i as f32 / 4.0))],
+                    mods,
+                );
+                assert!(r.invocations.is_empty());
+            }
+            let mut eval = bae_anim::Evaluator::new();
+            eval.set_overrides(h.session().lock().live_overrides(&h.stage));
+            let comp = eval
+                .evaluate_comp(&h.stage, &h.comp, Time(3 * SEC))
+                .unwrap();
+            assert_eq!(comp.layers[0].active, !live, "before release, edge {edge}");
+            let r = h.frame(&mut tl, vec![button(end, false, mods)], mods);
+            h.apply(&r);
+            let t = query::layer_timing(&h.stage, &layer);
+            assert!(t.in_point > Time(3 * SEC) || t.out_point < Time(3 * SEC));
+            h.undo();
+            let t = query::layer_timing(&h.stage, &layer);
+            assert_eq!((t.in_point, t.out_point), (Time(2 * SEC), Time(6 * SEC)));
+        }
+    }
+}
+
+#[test]
+fn live_update_slips_the_source_inside_fixed_in_and_out_points() {
+    for live in [true, false] {
+        let mut h = H::new();
+        let comp = h.comp.clone();
+        let inner =
+            path(&h.run("comp.create", json!({"width": 64, "height": 64, "fps": 30}))["path"]);
+        h.session().lock().open_comp(&comp);
+        let pre = path(
+            &h.run(
+                "layer.create",
+                json!({"comp": comp, "kind": "pre_comp", "source": inner}),
+            )["path"],
+        );
+        h.run(
+            "layer.trim",
+            json!({"layers": [pre], "in_point": 2 * SEC, "out_point": 5 * SEC}),
+        );
+        let mut tl = TimelinePanel::default();
+        tl.display.live = live;
+        h.session().lock().selected_layers = vec![pre.clone()];
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let b = bar_rect(&tl, &pre);
+        // The source (0 .. 10 s) shows pale beyond the bar (2 .. 5 s): drag it 1 s left.
+        let from = pos2(x_of(&tl, 7.0), b.center().y);
+        let to = pos2(x_of(&tl, 6.0), b.center().y);
+        let mods = Modifiers::NONE;
+        h.frame(&mut tl, vec![Event::PointerMoved(from)], mods);
+        h.frame(&mut tl, vec![button(from, true, mods)], mods);
+        for i in 1..=4 {
+            h.frame(
+                &mut tl,
+                vec![Event::PointerMoved(from.lerp(to, i as f32 / 4.0))],
+                mods,
+            );
+        }
+        let mut eval = bae_anim::Evaluator::new();
+        eval.set_overrides(h.session().lock().live_overrides(&h.stage));
+        let frame = eval
+            .evaluate_comp(&h.stage, &h.comp, Time(3 * SEC))
+            .unwrap();
+        let layer = frame.layers.iter().find(|l| l.path == pre).unwrap();
+        assert_eq!(
+            layer.layer_time,
+            Time(if live { 4 * SEC } else { 3 * SEC }),
+            "slip before release"
+        );
+        assert_eq!(
+            (layer.timing.in_point, layer.timing.out_point),
+            (Time(2 * SEC), Time(5 * SEC))
+        );
+        let r = h.frame(&mut tl, vec![button(to, false, mods)], mods);
+        h.apply(&r);
+        assert_eq!(query::layer_timing(&h.stage, &pre).start_time, Time(-SEC));
+        h.undo();
+        assert_eq!(query::layer_timing(&h.stage, &pre).start_time, Time::ZERO);
+    }
+}

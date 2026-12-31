@@ -17,7 +17,7 @@ mod weights;
 
 pub use ae::{MADE, legacy_mesh_of_ae, legacy_meshes_of_ae, made_for, outlines_of_ae, rig_of_ae};
 pub use rig::Rig;
-pub use shape::{Mask, TRACE_CELLS, grid, mesh_of, reach, traced};
+pub use shape::{Mask, MeshSize, TRACE_CELLS, grid, mesh_for, mesh_of, reach, traced};
 
 use std::collections::HashMap;
 

@@ -475,6 +475,7 @@ impl Panel for LayerPanel {
         }
         let full = ui.available_rect_before_wrap();
         let bar_h = bar::HEIGHT;
+        let style = crate::common::TimeStyle::read(cx.stage);
         let ruler_h = 22.0;
         use crate::tools::Group;
         let group = crate::tools::shared(cx.resources).current().group();
@@ -741,16 +742,7 @@ impl Panel for LayerPanel {
             })
         });
         let drawn = self.bar(
-            ui,
-            bar_rect,
-            &info,
-            time,
-            &names,
-            in_out,
-            &mut opts,
-            mag,
-            freeze,
-            crate::common::TimeStyle::read(cx.stage),
+            ui, bar_rect, &info, time, &names, in_out, &mut opts, mag, freeze, style,
         );
         if let Some(edit) = drawn.edit {
             trim(cx, &layer, edit);
@@ -774,7 +766,7 @@ impl Panel for LayerPanel {
         } else {
             self.roto.stop();
         }
-        if let Some(edit) = self.time_ruler(ui, &session, &info, ruler, time, in_out) {
+        if let Some(edit) = self.time_ruler(ui, &session, (&info, style), ruler, time, in_out) {
             trim(cx, &layer, edit);
         }
         if opts != before {
@@ -1543,14 +1535,21 @@ impl LayerPanel {
         &mut self,
         ui: &Ui,
         session: &SharedSession,
-        info: &CompInfo,
+        (info, style): (&CompInfo, crate::common::TimeStyle),
         rect: Rect,
         time: Time,
         (in_point, out_point): (Time, Time),
     ) -> Option<Trim> {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, color::PANEL);
-        let track = rect.shrink2(vec2(10.0, 6.0));
+        let mut track = rect.shrink2(vec2(10.0, 6.0));
+        let axis = crate::timeline::TimeAxis::for_track(track, info.duration);
+        if axis.frame_width(info) >= 9. {
+            axis.draw_ticks(&painter, info, style, time, rect.top() + 7., false);
+            track = track
+                .with_min_y(rect.bottom() - 8.)
+                .with_max_y(rect.bottom() - 2.);
+        }
         let total = info.duration.as_seconds().max(1e-6);
         let x = |t: Time| track.left() + (t.as_seconds() / total) as f32 * track.width();
         let frame = info.frame_duration().as_seconds().max(1e-9);
@@ -1581,8 +1580,13 @@ impl LayerPanel {
             );
         }
         let cti = x(time);
+        let top = if axis.frame_width(info) >= 9. {
+            track.top()
+        } else {
+            rect.top()
+        };
         painter.line_segment(
-            [pos2(cti, rect.top()), pos2(cti, rect.bottom())],
+            [pos2(cti, top), pos2(cti, rect.bottom())],
             Stroke::new(1.5, color::ACCENT),
         );
         let resp = ui.interact(rect, ui.id().with("layer_ruler"), Sense::click_and_drag());

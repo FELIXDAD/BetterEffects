@@ -82,7 +82,7 @@ impl EffectsInUse {
 
 /// The registry ids of every effect in the project and those it links to,
 /// switched on or not, in any comp and any sublayer.
-fn used_effects(stage: &Stage) -> HashSet<String> {
+pub(crate) fn used_effects(stage: &Stage) -> HashSet<String> {
     fn add(stage: &Stage, out: &mut HashSet<String>) {
         for layer in stage.sublayers() {
             for path in layer.paths() {

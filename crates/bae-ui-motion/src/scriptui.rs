@@ -108,6 +108,7 @@ pub(crate) fn register_panel(
     let program = Arc::new(bae_script::PanelProgram::new(path.to_owned()));
     windows.register_panel(key.clone(), program.clone());
     let item = bae_ui::MenuItemSpec::new(&["Window"], &name, bae_ui::action::ids::OPEN_PANEL)
+        .literal()
         .params(json!({"id": key}))
         .at(vec![crate::menus::place_of_script_panel(file.with_ae)])
         .workspace(crate::menus::WORKSPACE);
@@ -319,6 +320,10 @@ struct Dock {
 }
 
 impl Panel for Dock {
+    fn tab(&self, cx: &PanelContext<'_>) -> bae_ui::TabInfo {
+        bae_ui::TabInfo::new(cx.kind_title)
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
         if !self.started {
             if !self.program.ready() {

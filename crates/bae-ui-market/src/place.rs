@@ -63,13 +63,13 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
     for effect in &manifest.effects {
         // (As the menu has it: it leaves a space before the name where it is.)
         let category = match effect.category.trim() {
-            "" => "Uncategorized",
+            "" => tr("Uncategorized"),
             _ => effect.category.as_str(),
         };
         let name = name("effect", &effect.id, &effect.name);
         let match_name = manifest.effect_full_id(effect);
         all.push(Place {
-            at: way(&["Effect", category]),
+            at: format!("{} > {category}", tr("Effect")),
             shows: Some(Invocation::search_in(EFFECTS, &name)),
             button: Button {
                 text: "Add to Layer",

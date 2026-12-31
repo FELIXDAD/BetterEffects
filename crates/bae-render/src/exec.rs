@@ -566,6 +566,7 @@ pub(crate) fn execute(
     let mut dropped = 0;
     // Views of images drawn with, which no other frame gets.
     let mut once = Vec::new();
+    let mut borrowed = Vec::new();
     crate::testing::note_frame_plan(crate::testing::FramePlan {
         steps: steps.len(),
         parts: steps.iter().filter(|s| !s.last).count(),
@@ -908,7 +909,7 @@ pub(crate) fn execute(
                     // Settings it cannot draw, as a colour profile BAE does not have: that
                     // is no reason for an export to end.
                     Err(RenderError::Other(why)) => {
-                        crate::effect::effect_failed(&fx.effect.def().name, &why);
+                        crate::effect::effect_unavailable(&fx.effect.def().name, &why);
                         input
                     }
                     // Nor is a picture larger than there is room for.
@@ -918,6 +919,7 @@ pub(crate) fn execute(
                     }
                     Err(e) => return Err(e),
                 };
+                late[index] |= crate::effect::frame_failed();
                 // An input it may overwrite can come back changed: what it
                 // holds is not that input's content any more.
                 if writable.contains(&true) {
@@ -1310,9 +1312,9 @@ pub(crate) fn execute(
             late[index] |= incomplete | ctx.incomplete;
             incomplete |= earlier;
             // One still to change has no identity.
-            if (graph.traced || graph.time_dependent && intermediates.stats().budget > 0)
-                && !late[index]
-            {
+            if late[index] {
+                image.content_key = None;
+            } else if graph.traced || graph.time_dependent && intermediates.stats().budget > 0 {
                 use std::hash::{Hash, Hasher};
                 let mut identity = rustc_hash::FxHasher::default();
                 node.key.hash(&mut identity);
@@ -1325,6 +1327,24 @@ pub(crate) fn execute(
             outputs[index] = Some(image);
         } else {
             incomplete |= earlier;
+        }
+        // Free inputs whose last consumer this was.
+        if drawn[index] {
+            steps::for_each_read(graph, step, |id| {
+                if let Some(image) = &outputs[id.index()] {
+                    pool.hold_read(image, &mut borrowed);
+                }
+                let u = &mut uses[id.index()];
+                *u = u.saturating_sub(1);
+                if *u == 0 {
+                    let image = outputs[id.index()].take();
+                    once.extend(image.filter(|i| i.once).map(|i| i.view));
+                    // The GPU has it until it has drawn with it.
+                    dropped += plan.loose[id.index()];
+                    ctx.mask_outs[id.index()] = None;
+                    ctx.mesh_depths.remove(&id.index());
+                }
+            });
         }
         // Enough for the GPU to start on while the rest is recorded.
         recorded += 1;
@@ -1351,7 +1371,13 @@ pub(crate) fn execute(
                 }),
             );
             ctx.flush_writes();
-            submitter.send(gpu, done, std::mem::take(&mut recorded), paced);
+            submitter.send(
+                gpu,
+                done,
+                std::mem::take(&mut recorded),
+                paced,
+                std::mem::take(&mut borrowed),
+            );
             in_parts = true;
         }
         if wait {
@@ -1365,22 +1391,6 @@ pub(crate) fn execute(
         if let Some(started) = started {
             node_times[index] += started.elapsed();
         }
-        // Free inputs whose last consumer this was.
-        if !drawn[index] {
-            continue;
-        }
-        steps::for_each_read(graph, step, |id| {
-            let u = &mut uses[id.index()];
-            *u = u.saturating_sub(1);
-            if *u == 0 {
-                let image = outputs[id.index()].take();
-                once.extend(image.filter(|i| i.once).map(|i| i.view));
-                // The GPU has it until it has drawn with it.
-                dropped += plan.loose[id.index()];
-                ctx.mask_outs[id.index()] = None;
-                ctx.mesh_depths.remove(&id.index());
-            }
-        });
     }
     if !ctx.dof_batch.is_empty() {
         ctx.flush_dof(&mut encoder, format);
@@ -1404,13 +1414,14 @@ pub(crate) fn execute(
     });
     ctx.flush_writes();
     if in_parts {
-        submitter.send(gpu, encoder, recorded, paced);
+        submitter.send(gpu, encoder, recorded, paced, borrowed);
         submitter.wait()?;
     } else {
         // Parts of a frame that failed.
         submitter.wait()?;
         gpu.flush_writes();
         gpu.queue().submit([encoder.finish()]);
+        drop(borrowed);
     }
     ctx.pipelines.forget_views(&mut once);
     ctx.pipelines.end_frame();
@@ -1437,16 +1448,11 @@ pub(crate) fn execute(
     if gpu_timed && let Some(t) = gpu_timer {
         t.submitted();
     }
-    if !graph.incomplete
-        && !incomplete
-        && let Some(l) = &layers
-    {
+    let keep = !graph.incomplete && !incomplete && !crate::effect::frame_failed();
+    if keep && let Some(l) = &layers {
         l.cache.insert(fresh);
     }
-    if !graph.incomplete
-        && !incomplete
-        && let Some(cache) = tiles
-    {
+    if keep && let Some(cache) = tiles {
         for (key, hash, image) in surfaces {
             let bytes = image.byte_size();
             let deps = cache.comp.dependencies();

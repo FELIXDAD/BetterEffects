@@ -391,10 +391,9 @@ impl<'a> Asking<'a> {
                 Some(again)
             })
             .collect();
-        out.push(crate::ui::PendingAlert {
-            alert: Alert::new(AlertKind::Warning, message, buttons),
-            then,
-        });
+        let mut alert = Alert::new(AlertKind::Warning, message, buttons);
+        alert.cycle_buttons = matches!(question, Question::Unsaved(_) | Question::Unsent(_));
+        out.push(crate::ui::PendingAlert { alert, then });
         out
     }
 }
@@ -2178,6 +2177,7 @@ mod tests {
             .map(|b| b.label.as_str())
             .collect();
         assert_eq!(labels, ["Save", "Don't Save", "Cancel"]);
+        assert!(question.alert.cycle_buttons);
         assert!(question.alert.buttons[0].default && question.alert.buttons[2].cancel);
         assert!(question.then[2].is_none(), "Cancel runs nothing");
 

@@ -53,6 +53,7 @@ mod ae_suites;
 #[macro_use]
 mod padding;
 mod aegp;
+pub mod aeio;
 #[cfg(target_os = "macos")]
 mod bundle;
 mod color;
@@ -66,6 +67,7 @@ mod gpu;
 pub mod host;
 #[cfg(test)]
 mod interface;
+pub mod interrupt;
 mod lens;
 mod masking;
 mod opengl;
@@ -83,7 +85,7 @@ mod trace;
 pub mod using;
 
 pub use aegp::{
-    Script, discover, discovered, has_idle_hooks, idle, over, script, set_idle_stamp,
+    Script, commands, discover, discovered, has_idle_hooks, idle, over, script, set_idle_stamp,
     wants_idle_time, with_scripts,
 };
 pub use crash::{ending, report_crashes};
