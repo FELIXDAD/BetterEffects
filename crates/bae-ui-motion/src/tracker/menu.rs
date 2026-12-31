@@ -53,6 +53,7 @@ impl SourceDialog {
                     &mut self.source,
                     &layers,
                     width,
+                    Choices::Required,
                 );
             });
             dialog::buttons(ui, self.source.is_some())
