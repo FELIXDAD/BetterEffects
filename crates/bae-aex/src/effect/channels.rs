@@ -274,7 +274,13 @@ fn samples(
         for (y, row) in memory.map.chunks_exact_mut(w * ids.len() * 4).enumerate() {
             for (x, pixel) in row.chunks_exact_mut(ids.len() * 4).enumerate() {
                 let p = (y * sh / h) * sw + x * sw / w;
-                for ((dst, src), kind) in pixel.chunks_exact_mut(4).zip(&raw).zip(&kinds) {
+                for ((dst, src), kind) in pixel
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(&raw)
+                    .zip(&kinds)
+                {
                     let bits = || u32::from_ne_bytes(src.as_chunks::<4>().0[p]);
                     let v = match kind {
                         ChannelKind::Half => {
