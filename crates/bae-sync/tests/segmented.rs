@@ -1,4 +1,6 @@
 //! A sender must never advertise operations in a later packet.
+mod common;
+
 use std::time::Duration;
 
 use bae_model::loro::{ExportMode, LoroDoc, VersionVector};
@@ -441,4 +443,157 @@ fn old_hello_with_a_gap_requires_an_upgrade_until_the_reader_catches_up() {
         session.pump(&mut docs, &mut link).unwrap();
         assert_eq!(session.needs_history_upgrade(), needs);
     }
+}
+
+fn packets(source: &mut dyn DocSet) -> Vec<Message> {
+    let (a, mut b) = MemoryTransport::pair();
+    let mut sender = SyncSession::new(SessionConfig::new(client("sender")));
+    let mut link = Link(a, 0);
+    b.send(Message::hello(client("reader"), vec![])).unwrap();
+    let out = sender.pump(source, &mut link).unwrap();
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    let mut packets = vec![];
+    while let Some(msg) = b.recv().unwrap() {
+        if matches!(msg, Message::Updates { .. }) {
+            packets.push(Message::decode(&msg.encode()).unwrap());
+        }
+    }
+    assert!(packets.len() > 1);
+    packets
+}
+
+#[test]
+fn three_offline_authors_rejoin_at_every_packet_boundary() {
+    let mut cuts = 0;
+    for seed in 0..200 {
+        let mut rng = common::Rng::new(seed);
+        let authors = [LoroDoc::new(), LoroDoc::new(), LoroDoc::new()];
+        for (i, doc) in authors.iter().enumerate() {
+            doc.set_peer_id(i as u64 + 1).unwrap();
+        }
+        // Every writer edits alone first. Then go on and offline, overwriting
+        // some shared fields as well as writing independent values.
+        for n in 0..15 {
+            let i = if n < 3 { n } else { rng.below(3) };
+            let doc = &authors[i];
+            if n >= 3 && rng.chance(55) {
+                let other = &authors[(i + 1 + rng.below(2)) % 3];
+                doc.import(&other.export(ExportMode::updates(&doc.oplog_vv())).unwrap())
+                    .unwrap();
+            }
+            let name = if rng.chance(30) {
+                "shared".into()
+            } else {
+                format!("field{n}")
+            };
+            let value: String = (0..400 + rng.below(300))
+                .map(|_| char::from(b'0' + rng.below(64) as u8))
+                .collect();
+            doc.get_map("m").insert(&name, value).unwrap();
+            doc.commit();
+        }
+        let merged = LoroDoc::new();
+        for doc in &authors {
+            merged
+                .import(&doc.export(ExportMode::all_updates()).unwrap())
+                .unwrap();
+        }
+        let expected = merged.get_deep_value();
+        let version = merged.oplog_vv();
+        for doc in &authors {
+            doc.import(&merged.export(ExportMode::updates(&doc.oplog_vv())).unwrap())
+                .unwrap();
+            assert_eq!(doc.oplog_vv(), version);
+            assert_eq!(doc.get_deep_value(), expected);
+        }
+        let mut source = docs(&merged);
+        let prefix = LoroDoc::new();
+        for msg in packets(&mut source) {
+            let Message::Updates {
+                data,
+                version: reached,
+                ..
+            } = msg
+            else {
+                unreachable!()
+            };
+            prefix.import(&data).unwrap();
+            assert_eq!(prefix.oplog_vv(), reached, "seed {seed}");
+            // Drop every remaining frame. The new sender sees only the
+            // receiver's Hello; no in-flight state crosses this boundary.
+            let mut receiver = docs(&prefix);
+            let mut sender = SyncSession::new(SessionConfig::new(client("sender")));
+            let mut reader = SyncSession::new(SessionConfig::new(client("reader")));
+            let (a, mut b) = MemoryTransport::pair();
+            let mut link = Link(a, 0);
+            for _ in 0..2 {
+                let out = reader.pump(&mut receiver, &mut b).unwrap();
+                assert!(out.errors.is_empty(), "seed {seed}: {:?}", out.errors);
+                let out = sender.pump(&mut source, &mut link).unwrap();
+                assert!(out.errors.is_empty(), "seed {seed}: {:?}", out.errors);
+            }
+            let copy = receiver.get(&key()).unwrap();
+            assert_eq!(copy.oplog_vv(), version, "seed {seed}, cut {cuts}");
+            assert_eq!(copy.get_deep_value(), expected, "seed {seed}, cut {cuts}");
+            cuts += 1;
+        }
+    }
+    eprintln!("200 projects, {cuts} reconnects");
+}
+
+#[test]
+fn a_thousand_layer_transaction_can_be_saved_and_undone_mid_transfer() {
+    use bae_model::{Op, PrimType, Specifier, Stage, project::Project};
+    let create = |path| Op::CreatePrim {
+        path,
+        specifier: Specifier::Def,
+        prim_type: Some(PrimType::new("Layer")),
+        index: None,
+    };
+    let mut source = Stage::new();
+    source
+        .transact(&common::author("alice"), "paste", |tx| {
+            for i in 0..1000 {
+                tx.apply(create(common::p(&format!("/layer{i}"))))?;
+            }
+            Ok::<_, bae_model::ModelError>(())
+        })
+        .unwrap();
+    let packets = packets(&mut source);
+    let (first, rest) = packets.split_at(packets.len() / 2);
+    let mut partial = Stage::new();
+    let import = |stage: &mut Stage, msgs: &[Message]| {
+        for msg in msgs {
+            let Message::Updates { doc, data, version } = msg else {
+                unreachable!()
+            };
+            stage.import(doc, data).unwrap();
+            assert!(stage.version(doc).unwrap().includes_vv(version));
+        }
+    };
+    import(&mut partial, first);
+    let before = common::fingerprint(&partial);
+    assert_ne!(before, common::fingerprint(&Stage::new()));
+    assert_ne!(before, common::fingerprint(&source));
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("partial.bae");
+    Project::from_stage(partial).save_as(&path).unwrap();
+    let mut opened = Project::open(&path).unwrap();
+    assert_eq!(common::fingerprint(&opened.stage), before);
+    let me = common::author("bob");
+    assert!(opened.stage.undo(&me).is_none());
+    opened
+        .stage
+        .transact(&me, "local", |tx| tx.apply(create(common::p("/local"))))
+        .unwrap();
+    assert!(opened.stage.undo(&me).is_some());
+    assert_eq!(common::fingerprint(&opened.stage), before);
+    opened.save().unwrap();
+    drop(opened);
+    let mut reopened = Project::open(&path).unwrap();
+    import(&mut reopened.stage, rest);
+    assert_eq!(
+        common::fingerprint(&reopened.stage),
+        common::fingerprint(&source)
+    );
 }
