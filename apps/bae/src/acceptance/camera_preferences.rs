@@ -63,8 +63,19 @@ fn camera_tools_require_a_3d_layer_in_the_active_comp() {
             assert_eq!(tool(&h), want, "{state}: {shortcut:?}");
             key(&mut h, Modifiers::NONE, Key::V);
         }
-        key(&mut h, Modifiers::NONE, Key::C);
-        assert_eq!(tool(&h).is_camera(), enabled, "{state}: C");
+        for expected in [
+            Tool::DollyCursor,
+            Tool::OrbitCursor,
+            Tool::PanCursor,
+            Tool::DollyCursor,
+        ] {
+            key(&mut h, Modifiers::NONE, Key::C);
+            assert_eq!(
+                tool(&h),
+                if enabled { expected } else { Tool::Selection },
+                "{state}: C"
+            );
+        }
     }
 }
 
