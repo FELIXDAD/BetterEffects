@@ -1,0 +1,57 @@
+name: Check the CSV, project and marker fixes
+on:
+  push:
+    branches: [tmp/feedback-b-q15-fixed]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+  XDG_RUNTIME_DIR: /tmp
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - run: |
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq mesa-vulkan-drivers libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-c
+          cache-on-failure: true
+          cache-all-crates: true
+      - name: Focused cases
+        run: |
+          set -eo pipefail
+          failed=0
+          for job in "bae-interop-ae --test write_aep a_moved_csv" "bae-ui-motion --lib script_imports_two_comps" "bae-ui-motion --lib point_marker_shortcuts" "bae-ui-motion --lib the_end_of_a_marker_is_dragged_by_itself" "bae-interop-ae --test import prepared_import_survives_other_authors_edits" "bae-ui-motion --lib imported_csv_becomes_a_data_layer_with_aes_data_group"; do
+            log=check-${job##* }.txt
+            echo "$job"
+            cargo test --locked -q -p $job -- --test-threads=1 --nocapture 2>&1 | tee "$log" | tail -c 2500 || failed=1
+            grep -q '^test result: .* [1-9][0-9]* passed' "$log" || failed=1
+          done
+          exit "$failed"
+      - name: Check formatting and lint the three affected crates
+        if: always()
+        run: |
+          set -eo pipefail
+          failed=0
+          cargo fmt --all -- --check 2>&1 | tee check-fmt.txt | tail -c 1900 || failed=1
+          cargo clippy --locked -q -p bae-interop-ae -p bae-script -p bae-ui-motion --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee check-clippy.txt | tail -c 3900 || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: focused
+          path: "check-*.txt"
+          retention-days: 2
