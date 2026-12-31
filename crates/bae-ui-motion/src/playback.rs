@@ -1433,7 +1433,7 @@ impl PlaybackPreview {
             resolution,
             ..scene.clone()
         };
-        let times = if resolution == scene.resolution {
+        let (times, ready) = if resolution == scene.resolution {
             // A pending check can preserve a mark, never create one. Playback
             // itself must see only immediately usable frames.
             let previous = self
@@ -1443,7 +1443,7 @@ impl PlaybackPreview {
                 .map_or(&[][..], |(_, spans)| spans.as_ref());
             cache.ram.preview_times(&view.frame(Time::ZERO), previous)
         } else {
-            cache.kept.times(&view)
+            (cache.kept.times(&view), true)
         };
         drop(state);
         let mut spans: Vec<TimeRange> = Vec::new();
@@ -1462,7 +1462,11 @@ impl PlaybackPreview {
             }
         }
         let spans: Arc<[TimeRange]> = spans.into();
-        session.lock().cached_preview = Some((view.path.clone(), spans.clone()));
+        session.lock().cached_preview = Some((
+            view.path.clone(),
+            ready.then_some(view.revision),
+            spans.clone(),
+        ));
         self.published = Some((view, spans));
         self.ranges_of = Some(stamp);
     }

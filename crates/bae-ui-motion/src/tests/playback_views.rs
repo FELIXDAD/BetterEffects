@@ -515,7 +515,7 @@ fn a_preview_at_a_resolution_of_its_own_is_there_when_it_plays_again() {
         let target = session.lock().preview_options().resolution.map(|r| [r; 2]);
         v.worker.publish_at(&session, RATE, target);
         let s = session.lock();
-        let spans = s.cached_frames(&a);
+        let spans = s.cached_frames(&a, v.h.stage.revision());
         let frames = |t: &TimeRange| RATE.time_to_frame(t.end) - RATE.time_to_frame(t.start);
         spans.iter().map(frames).sum()
     };

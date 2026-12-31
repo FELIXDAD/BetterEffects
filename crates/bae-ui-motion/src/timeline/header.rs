@@ -676,7 +676,7 @@ impl TimelinePanel {
         }
         if self.display.cache {
             // Green segments under the work area bar, one per cached run (AE-UI-064).
-            for span in session.lock().cached_frames(&info.path) {
+            for span in session.lock().preview_marks(&info.path) {
                 p.hline(
                     axis.x(span.start)..=axis.x(span.end),
                     wa.bottom() + 2.5,

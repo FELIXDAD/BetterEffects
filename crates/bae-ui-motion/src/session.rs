@@ -854,7 +854,7 @@ pub struct Session {
     pub(crate) remembered_interpretation: Option<serde_json::Value>,
     /// Last published bar, retained while an edit is being checked. Reset
     /// with the session on project replacement.
-    pub(crate) cached_preview: Option<(PrimPath, Arc<[TimeRange]>)>,
+    pub(crate) cached_preview: Option<(PrimPath, Option<u64>, Arc<[TimeRange]>)>,
     pub reveal: HashMap<PrimPath, Reveal>,
     /// The properties whose expression text the Timeline shows (AE keeps it
     /// under an arrow of the property, closed until asked for).
@@ -1576,9 +1576,17 @@ impl Session {
 
     /// Keep the last publication until the viewer processes the edit, even
     /// if the timeline happens to paint first in this UI pass.
-    pub fn cached_frames(&self, comp: &PrimPath) -> &[TimeRange] {
+    pub(crate) fn preview_marks(&self, comp: &PrimPath) -> &[TimeRange] {
         match &self.cached_preview {
-            Some((path, spans)) if path == comp => spans,
+            Some((path, _, spans)) if path == comp => spans,
+            _ => &[],
+        }
+    }
+
+    /// Revision-sensitive readers must never mistake pending marks for hits.
+    pub fn cached_frames(&self, comp: &PrimPath, revision: u64) -> &[TimeRange] {
+        match &self.cached_preview {
+            Some((path, Some(rev), spans)) if path == comp && *rev == revision => spans,
             _ => &[],
         }
     }

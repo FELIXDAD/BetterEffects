@@ -738,23 +738,26 @@ impl<T> FrameCache<T> {
 
     /// Times for exactly one preview request. A pending frame retains an
     /// existing mark until checked, but can never mark a new time.
-    pub fn preview_times(&self, view: &FrameKey, previous: &[TimeRange]) -> Vec<Time> {
+    /// The flag says that every returned time can already be played.
+    pub fn preview_times(&self, view: &FrameKey, previous: &[TimeRange]) -> (Vec<Time>, bool) {
         let marked = |t| {
             let i = previous.partition_point(|r| r.end <= t);
             previous.get(i).is_some_and(|r| r.contains(t))
         };
         let mut times = Vec::with_capacity(self.entries.len());
+        let mut ready = true;
         for (k, entry) in &self.entries {
             if k.request == view.request
                 && k.comp == view.comp
                 && (!entry.suspect || marked(k.time))
             {
+                ready &= !entry.suspect;
                 times.push(k.time);
             }
         }
         // Each (comp, request, time) is unique.
         times.sort_unstable();
-        times
+        (times, ready)
     }
 
     /// The times at which a frame from before an edit may be what shows

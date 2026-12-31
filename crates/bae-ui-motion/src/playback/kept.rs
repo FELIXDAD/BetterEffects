@@ -123,7 +123,7 @@ impl Kept {
         let all = self.all.lock().unwrap();
         let is = |v: &&View| v.viewer == self.viewer && v.key.same_view(key);
         all.iter().find(is).map_or_else(Vec::new, |v| {
-            v.frames.preview_times(&key.frame(Time::ZERO), &[])
+            v.frames.preview_times(&key.frame(Time::ZERO), &[]).0
         })
     }
 

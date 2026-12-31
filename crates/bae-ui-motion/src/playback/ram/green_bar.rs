@@ -62,7 +62,8 @@ fn bar(p: &mut PlaybackPreview, session: &SharedSession) -> Vec<i64> {
     let target = session.lock().preview_options().resolution.map(|r| [r; 2]);
     p.publish_at(session, RATE, target);
     let s = session.lock();
-    let (_, spans) = s.cached_preview.as_ref().unwrap();
+    let (path, _, _) = s.cached_preview.as_ref().unwrap();
+    let spans = s.preview_marks(path);
     spans
         .iter()
         .flat_map(|r| RATE.time_to_frame(r.start)..RATE.time_to_frame(r.end))
@@ -75,7 +76,7 @@ fn no_green_from_another_resolution() {
     let session = SharedSession::default();
     assert_eq!(bar(&mut p, &session), [10]);
     p.publish_at(&session, RATE, Some([2; 2]));
-    assert!(session.lock().cached_preview.as_ref().unwrap().1.is_empty());
+    assert!(session.lock().cached_preview.as_ref().unwrap().2.is_empty());
     session.lock().preview.profiles[0].resolution = Some(4);
     assert!(bar(&mut p, &session).is_empty());
     session.lock().preview.profiles[0].resolution = None;
@@ -100,6 +101,7 @@ fn pending_frames_only_keep_their_previous_marks() {
         assert!(!ram.contains(&scene.frame(at(10))));
     });
     assert_eq!(bar(&mut p, &session), [10]);
+    assert!(session.lock().cached_preview.as_ref().unwrap().1.is_none());
     change(|ram, scene| {
         ram.remove(&scene.frame(at(10)));
         ram.confirm(&scene.frame(at(11)));
