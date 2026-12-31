@@ -91,5 +91,5 @@ pub use presence::{AgentPresence, PeerPresence, Playhead, PointerPos, PresenceSt
 pub use protocol::{BRANCHES_SINCE, BranchDoc, DocKey, Message, PROTOCOL_VERSION};
 pub use relay::{PeerHandle, Relay, RelayOutcome};
 pub use session::{PumpOutcome, SessionConfig, SyncSession, SyncStats};
-pub use threaded::ThreadedTransport;
+pub use threaded::{SnapshotWork, ThreadedTransport};
 pub use transport::{Access, FileNotes, LinkNotes, MemoryTransport, NotWritten, Transport};

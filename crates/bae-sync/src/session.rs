@@ -25,6 +25,7 @@ struct Arrived {
     doc: DocKey,
     version: VersionVector,
     data: UpdateParts,
+    work: Option<crate::SnapshotWork>,
 }
 
 /// How many operations of updates are imported at once at least (a block), with
@@ -1138,12 +1139,13 @@ impl SyncSession {
     ) -> Result<(), SyncError> {
         let start = self.stats.bytes_received;
         for _ in 0..self.config.max_messages_per_pump {
-            let Some(msg) = transport.recv()? else {
+            let mut work = None;
+            let Some(msg) = transport.recv_prepared(&mut work)? else {
                 break;
             };
             out.received += 1;
             self.stats.messages_received += 1;
-            self.handle(docs, msg, incoming, now, out);
+            self.handle(docs, msg, work, incoming, now, out);
             if self.stats.bytes_received - start >= self.config.receive_bytes_per_pump {
                 break;
             }
@@ -1208,6 +1210,7 @@ impl SyncSession {
         &mut self,
         docs: &dyn DocSet,
         msg: Message,
+        work: Option<crate::SnapshotWork>,
         incoming: &mut Incoming,
         now: Instant,
         out: &mut PumpOutcome,
@@ -1274,6 +1277,7 @@ impl SyncSession {
                     doc,
                     version,
                     data: UpdateParts::new(data),
+                    work,
                 });
             }
             Message::Presence { ref client, .. } => {
@@ -1497,15 +1501,46 @@ impl SyncSession {
             let mut taken = 0;
             let mut batch: Vec<(VersionVector, Vec<u8>)> = Vec::new();
             let mut whole = 0;
+            let mut bytes = 0;
+            let mut heavy = false;
+            let mut base = None;
             for a in self.arrived.iter_mut().filter(|a| a.doc == doc) {
                 if retired || have.includes_vv(&a.version) {
                     a.data = UpdateParts::new(Vec::new());
                     self.stats.redundant += 1;
                     continue;
                 }
+                if a.work.is_some() && !batch.is_empty() {
+                    break;
+                }
+                if let Some(work) = a.work.take() {
+                    match work.0 {
+                        crate::threaded::Prepared::Tail(since, delta) => {
+                            if have.includes_vv(&since) {
+                                a.data = UpdateParts::new(delta);
+                            }
+                        }
+                        crate::threaded::Prepared::Base(layer) => {
+                            base = Some(layer);
+                            batch.push((a.version.clone(), a.data.take_rest()));
+                            whole += 1;
+                            heavy = true;
+                            break;
+                        }
+                    }
+                }
                 let part = match step {
                     Some(step) => {
+                        // Never reassemble a large transfer on the UI thread.
+                        // A single value bigger than the budget goes alone.
+                        if bytes > 0 && a.data.left() > UpdateParts::MAX_BYTES.saturating_sub(bytes)
+                        {
+                            heavy = true;
+                            break;
+                        }
+                        heavy = a.data.left() > UpdateParts::MAX_BYTES;
                         let (part, ops) = a.data.take(step - taken);
+                        bytes += part.len();
                         taken = (taken + ops).min(step);
                         part
                     }
@@ -1516,7 +1551,7 @@ impl SyncSession {
                     break;
                 }
                 whole += 1;
-                if step == Some(taken) {
+                if heavy || step == Some(taken) {
                     break;
                 }
             }
@@ -1525,7 +1560,11 @@ impl SyncSession {
                 continue;
             }
             let began = Instant::now();
-            match docs.import_batch(&doc, &batch) {
+            let installed = base.map_or(Ok(None), |next| docs.import_baseline(&doc, *next));
+            match installed.and_then(|got| match got {
+                Some(done) => Ok(done),
+                None => docs.import_batch(&doc, &batch),
+            }) {
                 Ok(Imported::Done(event)) => {
                     self.stats.imports += whole;
                     if let Some(ev) = event.filter(|e| !e.is_empty()) {
@@ -1545,7 +1584,7 @@ impl SyncSession {
             if let (Some(budget), Some(aimed)) = (budget, aimed) {
                 let took = began.elapsed().as_secs_f64();
                 self.import_rate = next_rate(self.import_rate, aimed, taken, took);
-                if !self.arrived.is_empty() && started.elapsed() * 2 >= budget {
+                if !self.arrived.is_empty() && (heavy || started.elapsed() * 2 >= budget) {
                     return;
                 }
             }
@@ -2104,6 +2143,38 @@ mod tests {
         assert!(!all_in(&docs, &s));
         s.finish_import(&mut docs);
         assert!(all_in(&docs, &s));
+    }
+
+    #[test]
+    fn a_budget_yields_between_large_values_even_with_few_operations() {
+        use bae_model::loro::{ExportMode, LoroDoc};
+        let source = LoroDoc::new();
+        let mut docs = MemDocs::new();
+        docs.load(key("a"), &source.export(ExportMode::Snapshot).unwrap())
+            .unwrap();
+        let mut link = Lagging::default();
+        for i in 0..3 {
+            let vv = source.oplog_vv();
+            source
+                .get_map("m")
+                .insert(&i.to_string(), text(i, 700_000))
+                .unwrap();
+            source.commit();
+            link.inbox.push_back(Message::Updates {
+                doc: key("a"),
+                version: source.oplog_vv(),
+                data: bae_model::small_blocks(source.export(ExportMode::updates(&vv)).unwrap()),
+            });
+        }
+        let mut settings = SessionConfig::new(ClientId::new("reader").unwrap());
+        settings.import_budget = Some(Duration::from_secs(60));
+        let mut session = SyncSession::new(settings);
+        for n in 1..=3 {
+            session.pump(&mut docs, &mut link).unwrap();
+            assert_eq!(docs.get(&key("a")).unwrap().get_map("m").len(), n);
+        }
+        assert!(!session.is_importing());
+        assert_eq!(docs.version(&key("a")).unwrap(), source.oplog_vv());
     }
 
     /// One import, one event for whoever listens to the document.

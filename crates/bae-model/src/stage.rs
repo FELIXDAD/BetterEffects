@@ -1085,6 +1085,17 @@ impl Stage {
         })
     }
 
+    /// Install a decoded snapshot only if the live layer still needs its
+    /// baseline. Otherwise the caller imports the original normally.
+    pub fn import_baseline(&mut self, next: Sublayer) -> Result<Option<StageEvent>> {
+        let id = next.id().clone();
+        let Some(layer) = self.sublayers.get_mut(&id) else {
+            return Ok(None);
+        };
+        let changes = layer.install(next)?;
+        Ok(changes.map(|c| self.imported(&id, None, c)))
+    }
+
     /// Import updates (or a snapshot) for one sublayer from a collaborator.
     /// Import several update blobs for one sublayer in one go: the mirror is rebuilt
     /// once and one event is emitted (use this for bursts of small hub updates).

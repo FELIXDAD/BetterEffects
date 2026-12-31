@@ -1477,7 +1477,33 @@ pub(crate) fn write_small_blocks<W: std::io::Write>(
     w: &mut W,
 ) -> LoroResult<()> {
     let changes = ChangeStore::decode_block_bytes(block.clone(), arena)?;
-    if changes.iter().map(|c| c.atom_len()).sum::<usize>() <= max_ops {
+    // Include the update header and the longest possible length prefix.
+    const LIMIT: usize = crate::encoding::IMPORT_BYTES - crate::encoding::UPDATE_BLOCKS_START - 10;
+    let count = changes.iter().map(|c| c.atom_len()).sum::<usize>();
+    if block.len() > LIMIT && count > 1 {
+        // Map writes can hold megabytes while counting as just one op.
+        // Start near the average, then check the actual encoding before
+        // emitting it. Slicing keeps the original dependencies and clocks.
+        let step = max_ops.min((LIMIT / (block.len() / count).max(1)).max(1));
+        for change in changes {
+            let mut start = 0;
+            while start < change.atom_len() {
+                let mut n = step.min(change.atom_len() - start);
+                loop {
+                    let bytes = encode_block(&[change.slice(start, start + n)], arena);
+                    if bytes.len() <= LIMIT || n == 1 {
+                        leb128::write::unsigned(w, bytes.len() as u64).unwrap();
+                        w.write_all(&bytes).unwrap();
+                        start += n;
+                        break;
+                    }
+                    n /= 2;
+                }
+            }
+        }
+        return Ok(());
+    }
+    if count <= max_ops {
         leb128::write::unsigned(w, block.len() as u64).unwrap();
         w.write_all(&block).unwrap();
         return Ok(());
@@ -1504,12 +1530,11 @@ pub(crate) fn write_small_blocks<W: std::io::Write>(
 }
 
 /// BAE patch: writes the blocks of a snapshot's history (its key-value store),
-/// those with something `known` lacks as [`write_small_blocks`] does
+/// as [`write_small_blocks`] does
 /// ([`crate::encoding::update_of_snapshot`]). In the order of their first
 /// changes: one made after another's then seldom comes before it.
 pub(crate) fn write_blocks_of_snapshot<W: std::io::Write>(
     history: Bytes,
-    known: &VersionVector,
     max_ops: usize,
     arena: &SharedArena,
     w: &mut W,
@@ -1522,14 +1547,12 @@ pub(crate) fn write_blocks_of_snapshot<W: std::io::Write>(
     for (key, block) in store.scan(Bound::Unbounded, Bound::Unbounded) {
         // (The other keys are its version and frontiers.)
         if key.len() == 12 {
-            let ((_, end), (lamport, _)) = decode_block_range(&block)?;
-            let has = known.get(&ID::from_bytes(&key).peer).copied();
-            blocks.push((lamport, end <= has.unwrap_or(0), block));
+            let (_, (lamport, _)) = decode_block_range(&block)?;
+            blocks.push((lamport, block));
         }
     }
-    blocks.sort_by_key(|(lamport, ..)| *lamport);
-    for (_, known, block) in blocks {
-        let max_ops = if known { usize::MAX } else { max_ops };
+    blocks.sort_by_key(|(lamport, _)| *lamport);
+    for (_, block) in blocks {
         write_small_blocks(block, max_ops, arena, w)?;
     }
     Ok(())
