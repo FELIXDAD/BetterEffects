@@ -236,7 +236,7 @@
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecSoundSampleSize	做了		aegp/input.rs	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecSoundChannels	做了		aegp/input.rs	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecSoundChannels	做了		aegp/input.rs	有	量过
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_AddAuxExtMap	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_AddAuxExtMap	做了		aegp/input.rs:432	有	
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecEmbeddedColorProfile	做了		aegp/input.rs:341		
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecAssignedColorProfile	做了		aegp/input.rs:372		
 接口函数	AEGP IO In Suite	6 7 8	AEGP_GetInSpecNativeStartTime	做了		aegp/input.rs	有	

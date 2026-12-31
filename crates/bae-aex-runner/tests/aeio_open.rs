@@ -18,6 +18,14 @@ fn a_reader_can_verify_its_input_before_the_first_frame_and_on_reopen() {
     let plugin = install(dir.path(), "aeio_reader", true);
     let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
     let formats = runner.file_formats(&plugin).unwrap();
+    assert_eq!(
+        formats[0].auxiliary,
+        [(
+            "b3x".to_owned(),
+            i32::from_be_bytes(*b"B3ax"),
+            i32::from_be_bytes(*b"BAET")
+        )]
+    );
     let path = dir.path().join("take.0001.b3f");
     // The first colour selects the readback checks in the sample reader.
     std::fs::write(&path, b"BAE3infogrn!blu!").unwrap();

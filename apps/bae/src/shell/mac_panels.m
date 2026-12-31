@@ -47,14 +47,24 @@
 }
 @end
 
+// The ordinary picker has no per-file callback when no sidecars are known.
+@interface BAESidecarOptions : BAEImportOptions
+@property(strong) NSSet<NSString *> *auxiliary;
+@end
+@implementation BAESidecarOptions
+- (BOOL)panel:(id)sender shouldEnableURL:(NSURL *)url {
+    return url.hasDirectoryPath || ![self.auxiliary containsObject:url.pathExtension.lowercaseString];
+}
+@end
+
 NSArray<NSURL *> *bae_import_panel(NSView *owner, bool multiple, NSArray<NSString *> *labels,
                                    NSArray<NSString *> *sequenceExtensions,
-                                   NSArray<NSString *> *sequenceFormats, bool (*inSeries)(const char *path),
+                                   NSArray<NSString *> *sequenceFormats, NSArray<NSString *> *auxiliary, bool (*inSeries)(const char *path),
                                    bool *sequences, bool *alphabetical,
                                    bool *createComp, NSInteger *importKind) NS_RETURNS_RETAINED;
 NSArray<NSURL *> *bae_import_panel(NSView *owner, bool multiple, NSArray<NSString *> *labels,
                                    NSArray<NSString *> *sequenceExtensions,
-                                   NSArray<NSString *> *sequenceFormats, bool (*inSeries)(const char *path),
+                                   NSArray<NSString *> *sequenceFormats, NSArray<NSString *> *auxiliary, bool (*inSeries)(const char *path),
                                    bool *sequences, bool *alphabetical,
                                    bool *createComp, NSInteger *importKind) {
     NSOpenPanel *panel = NSOpenPanel.openPanel;
@@ -68,7 +78,14 @@ NSArray<NSURL *> *bae_import_panel(NSView *owner, bool multiple, NSArray<NSStrin
     sequence.state = NSControlStateValueOn;
     NSButton *create = [NSButton checkboxWithTitle:labels[2] target:nil action:nil];
     NSButton *order = [NSButton checkboxWithTitle:labels[3] target:nil action:nil];
-    __attribute__((objc_precise_lifetime)) BAEImportOptions *delegate = [BAEImportOptions new];
+    __attribute__((objc_precise_lifetime)) BAEImportOptions *delegate;
+    if (auxiliary.count) {
+        BAESidecarOptions *options = [BAESidecarOptions new];
+        options.auxiliary = [NSSet setWithArray:auxiliary];
+        delegate = options;
+    } else {
+        delegate = [BAEImportOptions new];
+    }
     delegate.sequence = sequence;
     delegate.formats = [NSDictionary dictionaryWithObjects:sequenceFormats forKeys:sequenceExtensions];
     delegate.sequenceTemplate = labels[8];
