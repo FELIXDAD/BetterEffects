@@ -1,0 +1,329 @@
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index b70a7693e57..49bc5275ab5 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -2827,7 +2827,12 @@ impl AexEffect {
+             (None, next) => Some(next.is_some_and(two)),
+         };
+         let ahead = self.plugin.ahead.lock();
+-        if ahead.off {
++        // A second instance can only overlap the first with two
++        // working runners. Don't interfere with the initial speed trial.
++        if ahead.off
++            || (params.aside
++                && (turn.is_some() || ahead.runners.saturating_sub(ahead.leaving.len()) < 2))
++        {
+             return Vec::new();
+         }
+         // As many as there are runners for: the others would be drawn up to
+@@ -3010,24 +3015,29 @@ impl AexEffect {
+         output_roi: IRect,
+     ) -> Result<(), String> {
+         if params.aside {
+-            // (The rendered comp's own frames say which are wanted.)
+-            return Ok(());
++            if params.ahead.is_empty() {
++                return Ok(());
++            }
++        } else {
++            // Only the main frame sees the full window. An earlier
++            // instance drawing a future input must not discard it.
++            let mut window = params.ahead.to_vec();
++            window.push(params.comp_time);
++            self.plugin.drop_unwanted(&params.effect.path, &window);
+         }
+-        let mut window = params.ahead.to_vec();
+-        window.push(params.comp_time);
+-        self.plugin.drop_unwanted(&params.effect.path, &window);
+         let at_once = self.at_once(params);
+         // Its frames take long enough for another process to matter.
+         let slow = self.plugin.took.load(std::sync::atomic::Ordering::Relaxed) > 1
+             || std::env::var_os(RUNNERS_ENV).is_some();
+-        if (slow || at_once.is_some())
++        if !params.aside
++            && (slow || at_once.is_some())
+             && self.can_render_ahead(params)
+             && !self.plugin.ahead.lock().off
+         {
+             TRIAL.lock().frame(&self.of(params), at_once.is_some());
+         }
+         let times = self.ahead_times(params);
+-        if slow && self.renders_ahead(params) {
++        if !params.aside && slow && self.renders_ahead(params) {
+             let pool = pool_size(self.frame_bytes(params)) - 1;
+             let pool = match at_once {
+                 Some(AtOnce::Many) => pool,
+@@ -3478,10 +3488,23 @@ impl AexEffect {
+         let (origin, [w, h]) = self.world(params, input);
+         let depth = self.depth(params);
+         let began = Instant::now();
+-        if let Err(e) = self.render_ahead(ctx, params, depth, output_roi) {
+-            tracing::debug!("{}: rendering ahead: {e}", self.def.name);
+-        }
+-        let ahead_done = Instant::now();
++        // A shared pool can have all its runners holding results. In
++        // that case take this frame before asking for the next one.
++        let take_first = !params.ahead.is_empty() && {
++            let ahead = self.plugin.ahead.lock();
++            ahead.idle.is_empty()
++                && ahead
++                    .frames
++                    .iter()
++                    .any(|f| f.effect.as_ref().is_some_and(|p| p != &params.effect.path))
++        };
++        let start = |ctx: &mut EncodeContext<'_>| {
++            if let Err(e) = self.render_ahead(ctx, params, depth, output_roi) {
++                tracing::debug!("{}: rendering ahead: {e}", self.def.name);
++            }
++            Instant::now()
++        };
++        let split = (!take_first).then(|| start(ctx));
+         // A SmartFX effect renders the requested output, others draw over
+         // their input; `s` layer pixels to a texel.
+         let s = input.pixel_scale;
+@@ -3523,17 +3546,24 @@ impl AexEffect {
+             asked: Self::asked(params, s),
+         };
+         let values = self.values(params, s);
+-        if let Some(image) = self.take_ahead(ctx, params, &values, &frame, out)? {
++        let taken = self.take_ahead(ctx, params, &values, &frame, out)?;
++        let collected = Instant::now();
++        let (ahead_span, wait_span, take_done) = if let Some(split) = split {
++            ((began, split), (split, collected), collected)
++        } else {
++            let done = start(ctx);
++            ((collected, done), (began, collected), done)
++        };
++        if let Some(image) = taken {
+             timing!(
+                 "{}: frame at {} s rendered ahead: starting frames ahead {}, waiting for it {}",
+                 self.def.name,
+                 params.comp_time.as_seconds(),
+-                ms_between(began, ahead_done),
+-                ms(ahead_done)
++                ms_between(ahead_span.0, ahead_span.1),
++                ms_between(wait_span.0, wait_span.1)
+             );
+             return Ok(image);
+         }
+-        let take_done = Instant::now();
+         // The other layers the plug-in reads, which BAE rendered for it
+         // (`layer_dependencies`): those its layer parameters are set to,
+         // the layer renders it asks for, its own layer at other times.
+@@ -3832,8 +3862,8 @@ impl AexEffect {
+             input.pixel_scale,
+             output_roi,
+             params.scale,
+-            ms_between(began, ahead_done),
+-            ms_between(ahead_done, take_done),
++            ms_between(ahead_span.0, ahead_span.1),
++            ms_between(wait_span.0, wait_span.1),
+             ms_between(take_done, steps[0]),
+             ms_between(steps[0], steps[1]),
+             ms_between(steps[1], steps[2]),
+diff --git a/crates/bae-render/src/effect.rs b/crates/bae-render/src/effect.rs
+index 584af1b83dd..21eda2d55e1 100644
+--- a/crates/bae-render/src/effect.rs
++++ b/crates/bae-render/src/effect.rs
+@@ -818,8 +818,9 @@ pub struct EffectParams<'a> {
+     /// Echo after the effect does at earlier times.
+     pub aside: bool,
+     /// Comp times rendered next, in order (export, RAM preview), when the
+-    /// effect is in the rendered comp at its time: an effect may start on
+-    /// them now ([`crate::graph::CompFrames::next_times`]).
++    /// effect is in the rendered comp at its time. When preparing the next
++    /// input of a second instance on the same layer, this can contain the
++    /// following time even with [`Self::aside`] set. See [`crate::graph::CompFrames::next_times`].
+     pub ahead: &'a [Time],
+     /// Comp-time seconds per layer-time second (AE time stretch).
+     pub layer_time_scale: f64,
+diff --git a/crates/bae-render/src/graph.rs b/crates/bae-render/src/graph.rs
+index 6ffce5b6957..29151007dd4 100644
+--- a/crates/bae-render/src/graph.rs
++++ b/crates/bae-render/src/graph.rs
+@@ -2287,6 +2287,9 @@ struct Builder<'a, 'f> {
+     /// The rendered comp at its time, and its times rendered next
+     /// ([`CompFrames::next_times`]).
+     ahead: Option<(PrimPath, Time, Vec<Time>)>,
++    /// While drawing a future input, the preceding instance of the same
++    /// effect, the time it is drawn at and the next time it can start.
++    stacked: Option<(PrimPath, Time, Time)>,
+     /// [`CompFrames::shown_soon`], asked for with the first hidden layer.
+     soon: Option<Option<ShownSoon>>,
+     /// The layer the matte planned next is for.
+@@ -2542,6 +2545,7 @@ impl<'a, 'f> Builder<'a, 'f> {
+             owners: Vec::new(),
+             time: comp.time,
+             ahead: None,
++            stacked: None,
+             soon: None,
+             cut: None,
+             drawing: None,
+@@ -6668,16 +6672,22 @@ impl Builder<'_, '_> {
+         {
+             asked.hash(&mut h);
+         }
+-        // Only the rendered comp's own effects at its time see the times
+-        // that come next (not those of other times or nested comps).
+-        let ahead = match &self.ahead {
+-            Some((path, time, next)) if *path == comp.path && *time == comp.time => next.clone(),
++        // A temporal read gets no work to start. Only a downstream
++        // instance asking for its next input can pass one more time on.
++        let ahead = match (&self.ahead, &self.stacked) {
++            (Some((path, time, next)), _) if *path == comp.path && *time == comp.time => {
++                next.clone()
++            }
++            (_, Some((path, time, next))) if *path == instance.path && *time == comp.time => {
++                vec![*next]
++            }
+             _ => Vec::new(),
+         };
+         for keys in parameter_keys.iter() {
+             keys.hash_into(&mut h);
+         }
+         let params = EffectParams {
++            aside: !ahead.is_empty() && comp.time != self.time,
+             ahead: &ahead,
+             parameter_keys: &parameter_keys,
+             document,
+@@ -6893,17 +6903,48 @@ impl Builder<'_, '_> {
+         let mut history_at = Vec::new();
+         let asks_of_layers =
+             effect.uses_comp_layers() && effect.layer_detail() >= LayerDetail::Facts;
+-        let starts = effect.starts_ahead(&with_scene);
++        let mut starts = effect.starts_ahead(&with_scene);
++        // Repeated instances on one layer share runners. Let each ask
++        // for its next input instead of the last one occupying the pool.
++        // Passing just one time to the preceding instance bounds this
++        // extra work even for a long chain.
++        let mut stacked = None;
++        if !starts.is_empty()
++            && let [first, second, ..] = ahead.as_slice()
++        {
++            let mut before = None;
++            let mut here = false;
++            let mut count = 0;
++            for sibling in &layer.effects {
++                if sibling.enabled && sibling.effect == instance.effect {
++                    count += 1;
++                    if sibling.path == instance.path {
++                        here = true;
++                    } else if !here {
++                        before = Some(&sibling.path);
++                    }
++                }
++            }
++            if here && count > 1 {
++                let share = starts.len().div_ceil(count);
++                starts.retain(|(time, _)| ahead[..share.min(ahead.len())].contains(time));
++                if let Some(path) = before {
++                    stacked = Some((path.clone(), *first, *second));
++                }
++            }
++        }
+         let read = layers.len();
+         let mut next = Vec::new();
+         let depends = self.time_dependent;
+         for (time, dep) in starts {
++            let outer = std::mem::replace(&mut self.stacked, stacked.take());
+             let node = match self.input_then(comp, layer, &instance.path, time, scale, depth)? {
+                 Some(node) => node,
+                 None => self
+                     .layer_input(comp, &dep, Some(&layer.path), None, scale, depth)?
+                     .map(|(node, _)| node),
+             };
++            self.stacked = outer;
+             if let Some(node) = node {
+                 layers.push((dep, node));
+                 next.push(time);
+diff --git a/crates/bae-render/tests/effect_inputs.rs b/crates/bae-render/tests/effect_inputs.rs
+index 263128edd8b..4fa6e162152 100644
+--- a/crates/bae-render/tests/effect_inputs.rs
++++ b/crates/bae-render/tests/effect_inputs.rs
+@@ -1209,6 +1209,86 @@ impl CompFrames for Coming {
+     }
+ }
+ 
++/// A downstream effect requests the first one a frame early. Only that
++/// request may continue the pipeline. Reads at another time do not.
++#[test]
++fn the_first_effect_in_a_stack_can_start_the_following_frame() {
++    use bae_render::graph::{NoSources, NodeKind, build_with};
++
++    struct Stack(Coming);
++    impl CompFrames for Stack {
++        fn comp_at(&mut self, _: &PrimPath, time: Time) -> Result<Option<RenderComp>, RenderError> {
++            let mut comp = self.0.at(time);
++            let chain = &mut comp.layers[0].effects;
++            let mut first = chain[0].clone();
++            first.path = p("/comps/main/layers/b/effects/first");
++            chain.insert(0, first);
++            Ok(Some(comp))
++        }
++        fn next_times(&self) -> &[Time] {
++            &self.0.next
++        }
++    }
++
++    let mut effects = bae_render::EffectLibrary::new();
++    effects.register(Arc::new(Starts(
++        def("test.starts"),
++        Arc::default(),
++        Default::default(),
++    )));
++    effects.register(Arc::new(Reads(def("test.reads"))));
++    let second = Time::from_seconds;
++    let build = |at: f64| {
++        let mut stack = Stack(Coming {
++            changes: true,
++            matte: false,
++            read: true,
++            count: false,
++            next: vec![second(at + 1.), second(at + 2.)],
++        });
++        let comp = stack
++            .comp_at(&p("/comps/main"), second(at))
++            .unwrap()
++            .unwrap();
++        let graph = build_with(
++            &comp,
++            &RenderRequest::full(),
++            &mut NoSources,
++            &effects,
++            Some(&mut stack),
++        )
++        .unwrap();
++        graph
++            .nodes
++            .iter()
++            .filter_map(|node| {
++                let NodeKind::Effect(fx) = &node.kind else {
++                    return None;
++                };
++                (fx.instance.path.name() == "first").then(|| {
++                    let starts: Vec<_> = fx.layers.iter().map(|(dep, _)| dep.time).collect();
++                    (fx.frame.comp_time, starts, node.key)
++                })
++            })
++            .collect::<Vec<_>>()
++    };
++    let first = build(1.);
++    assert!(
++        first
++            .iter()
++            .any(|(t, times, _)| *t == second(0.5) && times.is_empty())
++    );
++    let (_, _, ahead) = first
++        .iter()
++        .find(|(t, times, _)| *t == second(2.) && times.contains(&second(3.)))
++        .expect("upstream frame can start the next one");
++    assert!(
++        build(2.)
++            .iter()
++            .any(|(t, _, key)| *t == second(2.) && key == ahead)
++    );
++}
++
+ /// What an effect starts for the frames that come next is not part of this
+ /// frame's picture: on a layer that stands still the effect renders once, and
+ /// starts nothing for the frames that show the same. Of a layer that moves they ask what

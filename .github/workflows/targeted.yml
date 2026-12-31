@@ -1,0 +1,68 @@
+name: Panel switch 3207 card admission and original patches
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: panel-3653, cache-on-failure: true }
+      - run: 'sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers >/dev/null'
+      - run: |
+          set -eo pipefail
+          mkdir results
+          export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=0
+          export BAE_HOME="$RUNNER_TEMP/3653" XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          export BAE_REQUIRE_GPU=1
+          rc=0
+          export BAE_HOME="$RUNNER_TEMP/stack-budget"
+          python3 checks/linux.py
+          cp checks/stack.rs crates/bae-aex-runner/tests/stack_perf.rs
+          cargo build --release --locked -p bae-aex-runner --example takes_memory 2>&1 |tee results/probe.txt
+          git apply checks/reuse.diff
+          for variant in base ours; do
+            git restore --source=HEAD -- crates/bae-aex/src/effect.rs crates/bae-render/src/{effect,graph}.rs
+            if [[ "$variant" == ours ]];then git apply --exclude=crates/bae-render/tests/effect_inputs.rs checks/candidate.diff;fi
+            python3 checks/patch.py
+            sed -i 's/const ONE_BY_ONE: bool = cfg!(windows);/const ONE_BY_ONE: bool = true;/' crates/bae-aex/src/effect.rs
+            export BAE_CHECK_BUILD="$variant"
+            cargo test --release --locked -p bae-aex-runner --features bae-gpu/vulkan --test stack_perf --no-run --message-format=json-render-diagnostics > target-files.json 2>results/build-$variant.txt || { tail -60 results/build-$variant.txt; exit 1; }
+            binary=$(python3 -c 'import json;print(next(o["executable"] for o in map(json.loads,open("target-files.json")) if o.get("executable") and o["target"]["name"]=="stack_perf"))')
+            size "$binary" > results/size-$variant.txt
+            for profile in normal big integrated plain; do
+              export PROFILE_3207="$profile"
+              timeout 180 "$binary" --nocapture --test-threads=1 2>&1 |tee results/$profile-$variant.txt || rc=1
+              if [[ "$profile" != plain ]]; then grep -q 'ROOM ' results/$profile-$variant.txt || rc=1;fi
+            done
+          done
+          a=e3227f9f027b29fd2c8a3be3ac67677570b16886
+          b=fcc1cb040602160813194380bbac2805625f9cce
+          old=8c6cfa69ed971b37dc5ca1929b169536e06f3ff6
+          git fetch origin --depth 1 "$a" "$b" "$old"
+          git restore --source="$old" -- . ':!.github' ':!checks'
+          python3 checks/linux.py
+          export BAE_HOME="$RUNNER_TEMP/stack-author"
+          cp checks/author.rs crates/bae-aex-runner/tests/stack_perf.rs
+          cargo build --release --locked -p bae-aex-runner --example takes_memory 2>&1 | tee results/probe-author.txt
+          for variant in base reuse both; do
+            git restore --source="$old" -- crates/bae-aex/src/effect.rs
+            if [[ "$variant" != base ]]; then
+              git restore --source="$a" -- crates/bae-render/src/export.rs crates/bae-render/src/export/prepare.rs
+            fi
+            if [[ "$variant" == both ]]; then
+              git restore --source="$b" -- crates/bae-aex/src/{effect,lib,stay}.rs crates/bae-media/src/memory.rs crates/bae-render/src/{effect,graph}.rs
+            fi
+            python3 checks/overlay.py "$variant"
+            export BAE_CHECK_BUILD="$variant"
+            timeout 900 cargo test --release --locked -p bae-aex-runner --features bae-gpu/vulkan --test stack_perf -- --nocapture --test-threads=1 2>&1 |tee results/$variant.txt || rc=1
+          done
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: panel-budgetcompare, path: results/*.txt, retention-days: 3}
