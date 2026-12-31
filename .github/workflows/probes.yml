@@ -1,0 +1,33 @@
+name: Build all three D group measurement plug-ins
+on:
+  push:
+    branches: ['tmp/sdk-d-probes-*']
+permissions:
+  contents: read
+jobs:
+  probes:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/probes/examiner" results
+          cp crates/bae-aex-runner/examples/examiner/log.rs "$RUNNER_TEMP/probes/examiner/"
+          cp crates/bae-aex-runner/examples/{field,monitor,tracker}_answers.rs "$RUNNER_TEMP/probes/"
+          cd "$RUNNER_TEMP/probes"
+          printf '%s\n' '[package]' 'name = "sdk_d"' 'version = "0.0.0"' 'edition = "2024"' '[dependencies]' 'after-effects-sys = "=0.4.0"' '[profile.dev]' 'debug = false' 'strip = true' '[workspace]' > Cargo.toml
+          for n in field monitor tracker; do
+            printf '%s\n' '[[example]]' "name = \"${n}_answers\"" "path = \"${n}_answers.rs\"" 'crate-type = ["cdylib"]' >> Cargo.toml
+          done
+          cargo build --examples --target aarch64-apple-darwin
+          cp target/aarch64-apple-darwin/debug/examples/lib{field,monitor,tracker}_answers.dylib "$GITHUB_WORKSPACE/results/"
+          cd "$GITHUB_WORKSPACE/results"
+          shasum -a 256 *.dylib > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: examiner-d
+          path: results
+          retention-days: 2
