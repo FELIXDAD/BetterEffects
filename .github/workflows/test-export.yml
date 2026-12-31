@@ -1,0 +1,47 @@
+name: Windows export comparison on released builds
+on:
+  push:
+    branches: ['tmp/feedback-export-*']
+permissions: {contents: read}
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 105
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build only the slow copy effect
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p rehearsal/plugins
+          cp tools/windows/bae_window.py rehearsal/
+          cp tools/export-test/{menu_trigger.py,desk016.py,run.py,check.py} rehearsal/
+          python tools/export-test/patch_sample.py
+          mkdir -p sample/src
+          cp crates/bae-aex-runner/examples/takes_memory.rs sample/src/lib.rs
+          printf '%s\n' '[workspace]' '[package]' 'name = "takes_memory"' 'version = "1.0.0"' 'edition = "2024"' '[lib]' 'crate-type = ["cdylib"]' '[dependencies]' 'after-effects-sys = "=0.4.0"' > sample/Cargo.toml
+          cargo build --manifest-path sample/Cargo.toml --target-dir target
+          cp target/debug/takes_memory.dll rehearsal/plugins/TakesMemory.aex
+          python -m pip install -q pillow
+      - name: Render synthetic comps and compare every RGBA pixel
+        shell: bash
+        run: |
+          cd rehearsal
+          set -o pipefail
+          python -X utf8 -B -u run.py |& tee lab.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: export-evidence
+          retention-days: 2
+          path: |
+            rehearsal/*/*.log
+            rehearsal/*/*.calls
+            rehearsal/*/*.json
+            rehearsal/*/bad*.png
+            rehearsal/lab.txt
