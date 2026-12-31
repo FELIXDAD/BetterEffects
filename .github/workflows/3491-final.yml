@@ -31,15 +31,17 @@ jobs:
           shared-key: feedback-green-ubuntu
           cache-on-failure: true
 
-      - name: Before review changes
+      - name: Ruler drag on fully cached pictures
         run: |
           set -euxo pipefail
           mkdir results
-          git restore --source=fdbced57309 -- crates apps
-          cargo test --locked -p bae-plugin --lib -- same_shader_with_different_manifest_settings |& tee results/decl-red.txt || grep -q 'different_manifest_settings_is_a_new_picture ... FAILED' results/decl-red.txt
-          cargo test --locked -p bae-media --lib -- filling_the_cache_after_growth |& tee results/pressure-red.txt || grep -q 'repeated cuts' results/pressure-red.txt
-          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- disk_frames_follow_the_effects a_late_copy_only_displaces the_ruler_uses --test-threads=1 --nocapture |& tee results/ui-red.txt || grep -q 'test result: FAILED' results/ui-red.txt
-          grep -q '3 failed' results/ui-red.txt
+          for rev in 382808affbf HEAD; do
+            git restore --source=$rev -- crates/bae-ui-motion/src/viewer/mod.rs
+            f=crates/bae-ui-motion/src/viewer/tests/continuity.rs
+            git restore -- "$f"
+            cat .github/ruler_eval.rs >> "$f"
+            cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- feedback_ruler_timing the_ruler_uses --test-threads=1 --nocapture |& tee results/ruler-$rev.txt || { test "$rev" != HEAD && grep -q 'the_ruler_uses_the_playback_worker_without_replacing_the_ui_evaluation ... FAILED' results/ruler-$rev.txt; }
+          done
       - name: Per-effect cached pictures, controls on ruler drags and memory
         if: always() && !cancelled()
         run: |
