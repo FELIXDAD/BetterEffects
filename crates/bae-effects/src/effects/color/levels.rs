@@ -16,8 +16,8 @@ use crate::gpu::UniformWriter;
 use crate::params::Params;
 use crate::target::{EffectTarget, TargetEffect};
 pub(crate) use bae_anim::shown_sets::LEVELS as DEFAULT;
-use bae_anim::shown_sets::{channels_in, numbers};
-use bae_model::{EffectDef, ParamKind, Value};
+use bae_anim::shown_sets::channels_in;
+use bae_model::{EffectDef, Value};
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderEffect, RenderError};
 
 pub(super) const UNIFORM_BYTES: usize = 16 + 10 * 16 + 16;
@@ -27,51 +27,7 @@ pub(crate) struct Levels(pub EffectDef);
 
 impl Levels {
     pub fn new() -> (Self, Vec<(u32, String)>) {
-        let value = |b: DefBuilder, id, name, zh, default| {
-            b.slider(
-                id,
-                name,
-                zh,
-                default,
-                [-10000.0, 10000.0],
-                [0.0, 1.0],
-                3,
-                "none",
-            )
-        };
-        let mut b = DefBuilder::new("ADBE Easy Levels2", "Levels", "Color Correction").popup(
-            1,
-            "Channel:",
-            "通道:",
-            1,
-            &["RGB", "Red", "Green", "Blue", "Alpha"],
-        );
-        b.push(
-            2,
-            "Histogram",
-            "直方图",
-            ParamKind::ArbitraryData,
-            Some(numbers(&[DEFAULT; 5])),
-        );
-        b = value(b, 3, "Input Black", "输入黑色", 0.0);
-        b = value(b, 4, "Input White", "输入白色", 1.0);
-        b = b.slider(
-            5,
-            "Gamma",
-            "灰度系数",
-            1.0,
-            [0.0, 5.0],
-            [0.0, 5.0],
-            2,
-            "none",
-        );
-        b = value(b, 6, "Output Black", "输出黑色", 0.0);
-        b = value(b, 7, "Output White", "输出白色", 1.0);
-        let clip = ["On", "Off", "Off for 32 bpc Color"];
-        b = b
-            .popup(8, "Clip To Output Black", "剪切以输出黑色", 3, &clip)
-            .popup(9, "Clip To Output White", "剪切以输出白色", 3, &clip);
-        let (mut def, zh) = b.build();
+        let (mut def, zh) = DefBuilder::stored("ADBE Easy Levels2").build();
         for p in &mut def.params {
             // AE: the settings live in the Histogram data, which animates;
             // the controls do not.

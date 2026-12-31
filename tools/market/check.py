@@ -90,6 +90,12 @@ def differs(a, b):
     return total / max(1, sum(len(p[::7]) for p in a[2]))
 
 
+def places(file):
+    """Every `kind` and `kind/category` there is."""
+    kinds = [kind for group in json.loads(file.read_text("utf-8")) for kind in group["kinds"]]
+    return {kind["id"] for kind in kinds} | {f"{k['id']}/{c['id']}" for k in kinds for c in k.get("categories", [])}
+
+
 def says(entry, name, others, before, f):
     """What the entry itself says."""
     if entry.get("id") != name:
@@ -114,6 +120,12 @@ def says(entry, name, others, before, f):
         f.wrong.append("the name is, or contains, that of somebody else's product")
     if "zh-CN" not in entry["name"] or "zh-CN" not in entry["summary"]:
         f.look.append("no Chinese name or description (locales/zh-CN.toml): most users read Chinese")
+    there = places(ROOT / "market/kinds.json")
+    if len(entry.get("shelves", [])) > 4:
+        f.wrong.append("`shelves`: four places at most")
+    for shelf in entry.get("shelves", []):
+        if shelf not in there:
+            f.wrong.append(f"`shelves`: there is no place {shelf} (docs/plugins/market-kinds.md)")
     if entry["license"] not in LICENSES:
         f.look.append(f"licence {entry['license']}: may it be given away?")
     if not (entry.get("repository") or "").startswith("https://"):

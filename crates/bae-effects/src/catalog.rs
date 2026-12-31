@@ -5,6 +5,8 @@
 
 use bae_model::{EffectDef, EffectParamDef, ParamFlags, ParamKind, Value};
 
+mod definitions;
+
 /// How a built-in effect is implemented (plugin spec §19).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
@@ -212,11 +214,6 @@ impl DefBuilder {
     /// The last parameter.
     pub(crate) fn last(&mut self) -> &mut EffectParamDef {
         self.def.params.last_mut().expect("one was added")
-    }
-
-    /// Hides the last parameter from Effect Controls (data the effect keeps).
-    pub(crate) fn hide_last(&mut self) {
-        self.def.params.last_mut().unwrap().flags.hidden = true;
     }
 
     /// The last parameter's default is a fraction of the layer.

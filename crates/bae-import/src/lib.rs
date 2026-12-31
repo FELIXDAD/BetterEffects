@@ -436,6 +436,10 @@ pub fn probe_file(
             out.failed
                 .push(format!("{} — {}", file_name(path), tr(&error.to_string())));
         }
+        Err(bae_media::MediaError::Photo(message)) => {
+            out.failed
+                .push(format!("{} — {}", file_name(path), tr(message)))
+        }
         Err(bae_media::MediaError::UnsupportedRaw(name)) => out.failed.push(format!(
             "{} — {} {name}",
             file_name(path),

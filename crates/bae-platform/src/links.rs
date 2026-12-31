@@ -30,9 +30,13 @@ pub const QQ_GROUP_NAME: &str = "BAE 交流 1 群";
 pub const QQ_GROUP: &str = "1141870662";
 pub const JOIN_QQ_GROUP: &str = "https://qm.qq.com/q/wgpptdayJM";
 
-/// How a plug-in is handed in to the plug-in market: the guide, in Chinese or in English.
-pub fn plug_in_guide(chinese: bool) -> String {
-    let file = if chinese { "market.md" } else { "market.en.md" };
+/// How a plug-in is handed in to the plug-in market: the guide in the language with this BCP 47
+/// tag, or in English where nobody translated it.
+pub fn plug_in_guide(tag: &str) -> String {
+    let file = match tag {
+        "zh-CN" => "market.md",
+        _ => "market.en.md",
+    };
     format!("{REPOSITORY}/blob/main/docs/plugins/{file}")
 }
 

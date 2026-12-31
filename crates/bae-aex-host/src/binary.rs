@@ -523,8 +523,16 @@ pub fn read_plugin(path: &Path) -> std::result::Result<PluginFile, String> {
         }
     } else {
         let bytes = std::fs::read(path).map_err(|e| fail(&e))?;
-        for (_, pipl) in pe_resources(&bytes, "PiPL").map_err(|e| fail(&e))? {
-            effects.push(read_pipl(pipl, Order::Little).map_err(|e| fail(&e))?);
+        let mut general = std::collections::HashSet::new();
+        for (id, pipl) in pe_resources(&bytes, "PiPL").map_err(|e| fail(&e))? {
+            let plugin = read_pipl(pipl, Order::Little).map_err(|e| fail(&e))?;
+            // Windows lists each language of one resource. Starting the same AEGP
+            // twice would register its hooks and create its windows twice.
+            if plugin.kind == PluginKind::Aegp && !general.insert((id, plugin.entry_points.clone()))
+            {
+                continue;
+            }
+            effects.push(plugin);
         }
         by_adobe = dll_by_adobe(&bytes);
     }
@@ -831,6 +839,23 @@ pub(crate) mod tests {
                 .is_empty()
         );
         assert!(pe_imports(&bytes[..600]).is_err() && pe_imports(b"MZ").is_err());
+    }
+
+    #[test]
+    fn one_general_plug_in_with_two_languages_starts_once() {
+        let pipl = crate::testing::pipl_props_windows(&[
+            (b"kind", b"xgEA".to_vec()),
+            (b"name", pascal_bytes("Window")),
+            (b"8664", b"GeneralMain\0".to_vec()),
+        ]);
+        let dll = crate::testing::localized_dll(&[("PIPL", pipl)], &[1033, 2052]);
+        assert_eq!(pe_resources(&dll, "PiPL").unwrap().len(), 2);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("Window.aex");
+        std::fs::write(&path, dll).unwrap();
+        let file = read_plugin(&path).unwrap();
+        assert_eq!(file.effects.len(), 1);
+        assert_eq!(file.effects[0].kind, PluginKind::Aegp);
     }
 
     /// Not the name says whose an effect is (others' have Adobe's from the samples they began
