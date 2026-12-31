@@ -1,0 +1,47 @@
+name: Check checkpoint mirror independence and on-demand history
+on:
+  push:
+    branches: ['tmp/gaps-view-check-*']
+permissions: { contents: read, actions: read }
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  view:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-history
+          cache-on-failure: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: remote-seeds
+          path: seeds
+          run-id: 53020164490
+          github-token: ${{ github.token }}
+      - name: Real large document estimate and cache
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          export SEED="$PWD/seeds/seed-335.bae"
+          echo "$(jq -r .sha256 "$SEED.json")  $SEED" |sha256sum -c -
+          cp tools/collab_long/check-view.rs crates/bae-sync/tests/large_view.rs
+          echo 'pub fn prepared_count() -> usize { prepared_list().len() }' >> crates/bae-sync/src/history.rs
+          trap 'git restore crates/bae-sync/src/history.rs; rm crates/bae-sync/tests/large_view.rs' EXIT
+          cargo test --locked -p bae-sync --test large_view -- --nocapture 2>&1 |tee large.log
+      - name: Check estimate in production module
+        run: set -o pipefail; cargo clippy --locked -p bae-sync --lib -- -D warnings 2>&1 |tee lint.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: view-tests
+          path: '*.log'
