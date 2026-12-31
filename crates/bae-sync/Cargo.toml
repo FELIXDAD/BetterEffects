@@ -35,3 +35,8 @@ tungstenite = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
+bae-anim.workspace = true
+bae-interop-ae.workspace = true
+bae-motion.workspace = true
+bae-vision.workspace = true
+png.workspace = true

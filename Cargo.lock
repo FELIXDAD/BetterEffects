@@ -1289,9 +1289,14 @@ dependencies = [
 name = "bae-sync"
 version = "0.2.16"
 dependencies = [
+ "bae-anim",
+ "bae-interop-ae",
  "bae-model",
+ "bae-motion",
+ "bae-vision",
  "blake3",
  "notify",
+ "png",
  "rustc-hash 2.1.3",
  "schemars",
  "serde",
