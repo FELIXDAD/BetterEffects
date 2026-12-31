@@ -1,0 +1,1021 @@
+diff --git a/crates/bae-aex-runner/Cargo.toml b/crates/bae-aex-runner/Cargo.toml
+index be565b749c3..b60d344f110 100644
+--- a/crates/bae-aex-runner/Cargo.toml
++++ b/crates/bae-aex-runner/Cargo.toml
+@@ -85,6 +85,10 @@ bae-platform.workspace = true
+ libc.workspace = true
+ 
+ # Plug-ins for the tests.
++[[example]]
++name = "asks_for_more"
++crate-type = ["cdylib"]
++
+ [[example]]
+ name = "takes_memory"
+ crate-type = ["cdylib"]
+diff --git a/crates/bae-aex-runner/examples/asks_for_more.rs b/crates/bae-aex-runner/examples/asks_for_more.rs
+new file mode 100644
+index 00000000000..75b91ff21b0
+--- /dev/null
++++ b/crates/bae-aex-runner/examples/asks_for_more.rs
+@@ -0,0 +1,59 @@
++//! An effect built for a longer handle suite. It can still draw when
++//! the extension is unavailable. For BAE's padded tables only.
++#![allow(clippy::unnecessary_cast)]
++use after_effects_sys as ae;
++use std::ffi::c_void;
++use std::ptr;
++
++#[repr(C)]
++struct Longer<T> {
++    prefix: T,
++    next: Option<unsafe extern "C" fn() -> ae::PF_Err>,
++}
++
++/// # Safety
++/// Run only with BAE's test host. The extra slot is part of the test ABI.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn EffectMain(
++    cmd: ae::PF_Cmd,
++    input: *mut ae::PF_InData,
++    out: *mut ae::PF_OutData,
++    params: ae::PF_ParamList,
++    output: *mut ae::PF_LayerDef,
++    _: *mut c_void,
++) -> ae::PF_Err {
++    // SAFETY: BAE provides the additional slot after each prefix and
++    // the layer pointers during RENDER. Release the suite before returning.
++    unsafe {
++        let i = &*input;
++        if cmd as u32 == ae::PF_Cmd_GLOBAL_SETUP as u32 {
++            (*out).my_version = 1 << 19;
++        } else if cmd as u32 == ae::PF_Cmd_PARAMS_SETUP as u32 {
++            let basic = &*i.pica_basicP;
++            let name = ae::kPFHandleSuite.as_ptr().cast();
++            let version = ae::kPFHandleSuiteVersion1 as i32;
++            let mut table = ptr::null();
++            let err = basic.AcquireSuite.unwrap()(name, version, &mut table);
++            if err != 0 || table.is_null() {
++                return 1;
++            }
++            let handles = &*table.cast::<Longer<ae::PF_HandleSuite1>>();
++            let utils = &*i.utils.cast::<Longer<ae::_PF_UtilCallbacks>>();
++            let basic = &*i.pica_basicP.cast::<Longer<ae::SPBasicSuite>>();
++            let missing = Some(ae::PF_Err_INVALID_CALLBACK as ae::PF_Err);
++            let accepted = [handles.next, handles.next, utils.next, basic.next]
++                .into_iter()
++                .all(|f| f.map(|call| call()) == missing);
++            basic.prefix.ReleaseSuite.unwrap()(name, version);
++            if !accepted {
++                return 1;
++            }
++            (*out).num_params = 1;
++        } else if cmd as u32 == ae::PF_Cmd_RENDER as u32 {
++            let none = ptr::null_mut();
++            let input = &mut (**params).u.ld;
++            return (*i.utils).copy.unwrap()(i.effect_ref, input, output, none, none);
++        }
++    }
++    0
++}
+diff --git a/crates/bae-aex-runner/src/aegp.rs b/crates/bae-aex-runner/src/aegp.rs
+index c27c3d52c66..7df3ee5cbdb 100644
+--- a/crates/bae-aex-runner/src/aegp.rs
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -25,7 +25,7 @@ use crate::host::{Call, OtherEffect, When, call, running, unsupported};
+ /// Suites AE always has whose functions the runner does not give yet:
+ /// plug-ins get them, and every function says which one was called (its
+ /// slot in the suite) and fails, so a log shows what to implement next.
+-const STUBBED_SUITES: [&[u8]; 42] = [
++const STUBBED_SUITES: [&[u8]; 35] = [
+     b"AEGP Stream Suite\0",
+     b"AEGP Keyframe Suite\0",
+     b"AEGP Dynamic Stream Suite\0",
+@@ -48,17 +48,10 @@ const STUBBED_SUITES: [&[u8]; 42] = [
+     b"AEGP World Suite\0",
+     b"AEGP Persistent Data Suite\0",
+     b"AEGP Collection Suite\0",
+-    b"AEGP Math Suite\0",
+     b"AEGP Marker Suite\0",
+     b"AEGP Camera Suite\0",
+     b"AEGP Light Suite\0",
+-    b"AEGP Text Document Suite\0",
+-    b"AEGP Text Layer Suite\0",
+     b"AEGP Composite Suite\0",
+-    b"AEGP Iterate Suite\0",
+-    b"AEGP Sound Data Suite\0",
+-    b"AEGP Hash Suite\0",
+-    b"AEGP Compute Cache\0",
+     b"AEGP Item View Suite\0",
+     b"AEGP QueryXform Suite\0",
+     b"PF AE App Suite\0",
+@@ -85,6 +78,37 @@ type Stub =
+ /// The integer arguments a stub saw.
+ pub(crate) type Args = [usize; 8];
+ 
++// Only known slots can have output arguments. Keep the much more numerous
++// extensions as a jump with one index, even on the older untyped tables.
++const NAMED: [usize; STUBBED_SUITES.len()] = {
++    let mut counts = [0; STUBBED_SUITES.len()];
++    let mut n = 0;
++    while n < crate::suite_table::SUITES.len() {
++        let suite = &crate::suite_table::SUITES[n];
++        let mut i = 0;
++        while i < counts.len() {
++            let name = STUBBED_SUITES[i];
++            if name.len() == suite.name.len() && suite.fns.len() > counts[i] {
++                let mut j = 0;
++                while j < name.len() && name[j] == suite.name[j] {
++                    j += 1;
++                }
++                if j == name.len() {
++                    counts[i] = suite.fns.len();
++                }
++            }
++            i += 1;
++        }
++        n += 1;
++    }
++    counts
++};
++
++#[inline(never)]
++extern "C" fn extension(id: usize) -> ae::PF_Err {
++    stub_called(id / STUB_SLOTS, id % STUB_SLOTS, &[0; 8])
++}
++
+ #[allow(clippy::too_many_arguments)]
+ unsafe extern "C" fn stub<const S: usize, const I: usize>(
+     a0: usize,
+@@ -96,6 +120,14 @@ unsafe extern "C" fn stub<const S: usize, const I: usize>(
+     a6: usize,
+     a7: usize,
+ ) -> ae::PF_Err {
++    // Only the two supported ABIs have output slot metadata (see zero).
++    if !cfg!(any(
++        all(windows, target_arch = "x86_64"),
++        all(target_os = "macos", target_arch = "aarch64")
++    )) || (S < NAMED.len() && I >= NAMED[S])
++    {
++        return extension(S * STUB_SLOTS + I);
++    }
+     stub_called(S, I, &[a0, a1, a2, a3, a4, a5, a6, a7])
+ }
+ 
+@@ -399,7 +431,7 @@ fn spare(name: &[u8]) -> Option<*const c_void> {
+         }
+         None => return None,
+     };
+-    Some((&raw const STUB_TABLES[STUBBED_SUITES.len() + i]).cast())
++    Some(stub_pointer(&STUB_TABLES[STUBBED_SUITES.len() + i]))
+ }
+ 
+ macro_rules! stub_table {
+@@ -455,13 +487,6 @@ static STUB_TABLES: [[Stub; STUB_SLOTS]; STUBBED_SUITES.len() + SPARE_TABLES] =
+     stub_table!(41; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
+     stub_table!(42; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
+     stub_table!(43; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
+-    stub_table!(44; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
+-    stub_table!(45; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
+-    stub_table!(46; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
+-    stub_table!(47; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
+-    stub_table!(48; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
+-    stub_table!(49; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
+-    stub_table!(50; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
+ ];
+ 
+ /// The plug-in's out value `out`, emptied: a function that refuses gives no handle, nor
+@@ -962,6 +987,22 @@ unsafe extern "C" fn layer_from_id(
+ 
+ // ---------------------------------------------------------------- tables
+ 
++fn stub_pointer(table: &'static [Stub; STUB_SLOTS]) -> *const c_void {
++    let pointer = std::ptr::from_ref(table).cast();
++    #[cfg(test)]
++    {
++        static STUBS: std::sync::LazyLock<std::collections::HashSet<usize>> =
++            std::sync::LazyLock::new(stubs);
++        let tail = table
++            .iter()
++            .rev()
++            .take_while(|&&f| STUBS.contains(&(f as usize)))
++            .count();
++        crate::padding::record(pointer, table.len(), tail);
++    }
++    pointer
++}
++
+ /// A stubbed suite's table with `slots` given real functions.
+ fn table(stubs: usize, slots: &[(usize, Stub)]) -> [Stub; STUB_SLOTS] {
+     let mut table = STUB_TABLES[stubs];
+@@ -981,7 +1022,7 @@ fn by_name(
+ ) -> Option<*const std::ffi::c_void> {
+     let mut made = tables.lock().unwrap_or_else(|e| e.into_inner());
+     if let Some((_, t)) = made.iter().find(|(v, _)| *v == version) {
+-        return Some((&raw const **t).cast());
++        return Some(stub_pointer(t));
+     }
+     let names = crate::suite_table::SUITES
+         .iter()
+@@ -995,7 +1036,7 @@ fn by_name(
+     }
+     let table: &'static [Stub; STUB_SLOTS] = Box::leak(Box::new(table));
+     made.push((version, table));
+-    Some((&raw const *table).cast())
++    Some(stub_pointer(table))
+ }
+ 
+ mod adv_app;
+@@ -1054,7 +1095,7 @@ pub(crate) use script::{by_itself, called, hooks, now, with_idle};
+ fn function(suite: &[u8], version: i32, name: &str) -> Stub {
+     let table = self::suite(suite, version)
+         .expect("a suite BAE gives")
+-        .cast::<[Stub; STUB_SLOTS]>();
++        .cast::<Stub>();
+     let names = crate::suite_table::SUITES
+         .iter()
+         .find(|s| s.name == suite && s.version == version)
+@@ -1064,8 +1105,8 @@ fn function(suite: &[u8], version: i32, name: &str) -> Stub {
+         .iter()
+         .position(|&f| crate::suite_table::FUNS[usize::from(f)].name == name)
+         .expect("a function of that version");
+-    // SAFETY: `suite` gives a table of STUB_SLOTS stubs.
+-    unsafe { (*table)[slot] }
++    // SAFETY: `slot` is in the known prefix of this version.
++    unsafe { *table.add(slot) }
+ }
+ 
+ fn stubs_of(name: &[u8]) -> usize {
+@@ -1082,7 +1123,7 @@ pub(crate) fn suite(name: &[u8], version: i32) -> Option<*const c_void> {
+     let found = own(name, version).or_else(|| {
+         // AE has it: its functions say that they are missing, when called.
+         let stubs = STUBBED_SUITES.iter().position(|s| *s == name);
+-        stubs.map_or_else(|| spare(name), |i| Some((&raw const STUB_TABLES[i]).cast()))
++        stubs.map_or_else(|| spare(name), |i| Some(stub_pointer(&STUB_TABLES[i])))
+     })?;
+     let mut seen = ACQUIRED.lock().unwrap_or_else(|e| e.into_inner());
+     if !seen.iter().any(|(n, v)| n == name && *v == version) {
+@@ -1096,87 +1137,89 @@ pub(crate) fn suite(name: &[u8], version: i32) -> Option<*const c_void> {
+ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
+     let v = |n: u32| version == n as i32;
+     let found: *const c_void = match name {
+-        n if n == ae::kAEGPPFInterfaceSuite => (&raw const *PF_INTERFACE_SUITE).cast(),
++        n if n == ae::kAEGPPFInterfaceSuite => padded_suite!(name, *PF_INTERFACE_SUITE),
+         n if n == ae::kAEGPLayerSuite => layers::suite(version)?,
+         n if n == ae::kAEGPCollectionSuite => collections::suite(version)?,
+         n if n == ae::kAEGPColorSettingsSuite => color_settings_suite(version)?,
+         n if n == ae::kPFAdvTimeSuite => times::suite(version)?,
+         n if n == ae::kAEGPPersistentDataSuite && v(ae::kAEGPPersistentDataSuiteVersion4) => {
+-            (&raw const *PERSISTENT_DATA_SUITE4).cast()
++            stub_pointer(&PERSISTENT_DATA_SUITE4)
+         }
+         n if n == ae::kAEGPPersistentDataSuite && v(ae::kAEGPPersistentDataSuiteVersion3) => {
+-            (&raw const *PERSISTENT_DATA_SUITE3).cast()
++            stub_pointer(&PERSISTENT_DATA_SUITE3)
+         }
+         n if n == ae::kAEGPUtilitySuite => utility_suite(version)?,
+         n if n == ae::kAEGPRegisterSuite && (6..=8).contains(&version) => {
+-            (&raw const *register::REGISTER_SUITE5).cast()
++            stub_pointer(&register::REGISTER_SUITE5)
+         }
+         n if n == ae::kAEGPFIMSuite => register::import_suite(version)?,
+         n if n == ae::kAEGPCommandSuite && v(ae::kAEGPCommandSuiteVersion1) => {
+-            (&raw const *menus::SUITE1).cast()
++            stub_pointer(&menus::SUITE1)
++        }
++        b"AEGP Workspace Panel Suite\0" if version == 1 => {
++            padded_suite!(name, panels::PANEL_SUITE1)
+         }
+-        b"AEGP Workspace Panel Suite\0" if version == 1 => (&raw const panels::PANEL_SUITE1).cast(),
+         n if n == ae::kPFAppSuite => app_suite(version)?,
+         n if n == ae::kPFAdvAppSuite && v(ae::kPFAdvAppSuiteVersion1) => {
+-            (&raw const adv_app::ADV_APP_SUITE1).cast()
++            padded_suite!(name, adv_app::ADV_APP_SUITE1)
+         }
+         n if n == ae::kPFAdvAppSuite && v(ae::kPFAdvAppSuiteVersion2) => {
+-            (&raw const adv_app::ADV_APP_SUITE2).cast()
++            padded_suite!(name, adv_app::ADV_APP_SUITE2)
+         }
+         n if n == ae::kAEGPEffectSuite => effect_suite(version)?,
+         n if n == ae::kAEGPStreamSuite => streams::suite(version)?,
+         n if n == ae::kAEGPMaskSuite => masks::mask_suite(version)?,
+         n if n == ae::kAEGPMaskOutlineSuite => masks::outline_suite(version)?,
+         n if n == ae::kAEGPComputeCacheSuite && v(ae::kAEGPComputeCacheSuiteVersion1) => {
+-            (&raw const COMPUTE_CACHE_SUITE).cast()
++            padded_suite!(name, COMPUTE_CACHE_SUITE)
+         }
+         n if n == ae::kAEGPHashSuite && v(ae::kAEGPHashSuiteVersion1) => {
+-            (&raw const hash::HASH_SUITE1).cast()
++            padded_suite!(name, hash::HASH_SUITE1)
+         }
+-        n if n == ae::kAEGPIterateSuite && (v(1) || v(2)) => (&raw const iterate::SUITE).cast(),
+-        n if n == ae::kAEGPMathSuite && v(1) => (&raw const math::SUITE).cast(),
++        n if n == ae::kAEGPIterateSuite && (v(1) || v(2)) => padded_suite!(name, iterate::SUITE),
++        n if n == ae::kAEGPMathSuite && v(1) => padded_suite!(name, math::SUITE),
+         n if n == ae::kAEGPCompSuite => comp::suite(version)?,
+         n if n == ae::kAEGPCompositeSuite => composite::suite(version)?,
+         n if n == ae::kAEGPKeyframeSuite => keyframes::suite(version)?,
+         n if n == ae::kAEGPLayerRenderOptionsSuite
+             && v(ae::kAEGPLayerRenderOptionsSuiteVersion1) =>
+         {
+-            (&raw const *render::OPTIONS_SUITE1).cast()
++            stub_pointer(&render::OPTIONS_SUITE1)
+         }
+         n if n == ae::kAEGPLayerRenderOptionsSuite
+             && v(ae::kAEGPLayerRenderOptionsSuiteVersion2) =>
+         {
+-            (&raw const *render::OPTIONS_SUITE2).cast()
++            stub_pointer(&render::OPTIONS_SUITE2)
+         }
+         n if n == ae::kAEGPRenderOptionsSuite => pictures::options_suite(version)?,
+         n if n == ae::kAEGPItemViewSuite => pictures::view_suite(version)?,
+         n if n == ae::kAEGPRenderAsyncManagerSuite => later::suite(version)?,
+         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion1) => {
+-            (&raw const *render::RENDER_SUITE1).cast()
++            stub_pointer(&render::RENDER_SUITE1)
+         }
+         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion2) => {
+-            (&raw const *render::RENDER_SUITE2).cast()
++            stub_pointer(&render::RENDER_SUITE2)
+         }
+         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion3) => {
+-            (&raw const *render::RENDER_SUITE3).cast()
++            stub_pointer(&render::RENDER_SUITE3)
+         }
+         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion4) => {
+-            (&raw const *render::RENDER_SUITE4).cast()
++            stub_pointer(&render::RENDER_SUITE4)
+         }
+         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion5) => {
+-            (&raw const *render::RENDER_SUITE5).cast()
++            stub_pointer(&render::RENDER_SUITE5)
+         }
+         n if n == ae::kAEGPWorldSuite && v(ae::kAEGPWorldSuiteVersion1) => {
+-            (&raw const *render::WORLD_SUITE1).cast()
++            stub_pointer(&render::WORLD_SUITE1)
+         }
+         n if n == ae::kAEGPWorldSuite && v(ae::kAEGPWorldSuiteVersion2) => {
+-            (&raw const *render::WORLD_SUITE2).cast()
++            stub_pointer(&render::WORLD_SUITE2)
+         }
+         n if n == ae::kAEGPWorldSuite && v(ae::kAEGPWorldSuiteVersion3) => {
+-            (&raw const *render::WORLD_SUITE3).cast()
++            stub_pointer(&render::WORLD_SUITE3)
+         }
+         n if n == ae::kAEGPMemorySuite && v(ae::kAEGPMemorySuiteVersion1) => {
+-            (&raw const *script::MEMORY_SUITE1).cast()
++            stub_pointer(&script::MEMORY_SUITE1)
+         }
+         n if n == ae::kAEGPItemSuite => items::suite(version)?,
+         n if n == ae::kAEGPRenderQueueSuite => queue::queue_suite(version)?,
+@@ -1185,16 +1228,16 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
+         n if n == ae::kAEGPFootageSuite => footage::suite(version)?,
+         n if n == ae::kAEGPProjSuite => project::suite(version)?,
+         n if n == ae::kAEGPTextLayerSuite && (v(1) || v(2)) => {
+-            (&raw const text::TEXT_LAYER_SUITE1).cast()
++            padded_suite!(name, text::TEXT_LAYER_SUITE1)
+         }
+         n if n == ae::kAEGPTextDocumentSuite && v(ae::kAEGPTextDocumentSuiteVersion1) => {
+-            (&raw const text::TEXT_DOCUMENT_SUITE1).cast()
++            padded_suite!(name, text::TEXT_DOCUMENT_SUITE1)
+         }
+         n if n == ae::kAEGPCameraSuite => camera::suite(version)?,
+         n if n == ae::kAEGPLightSuite => lights::suite(version)?,
+         n if n == ae::kAEGPMarkerSuite => markers::suite(version)?,
+         n if n == ae::kAEGPSoundDataSuite && v(ae::kAEGPSoundDataVersion1) => {
+-            (&raw const sounds::SUITE1).cast()
++            padded_suite!(name, sounds::SUITE1)
+         }
+         n if n == ae::kAEGPDynamicStreamSuite => dynamic::suite(version)?,
+         _ => return None,
+diff --git a/crates/bae-aex-runner/src/aegp/panels.rs b/crates/bae-aex-runner/src/aegp/panels.rs
+index 03f88a671ed..6ff6bb18820 100644
+--- a/crates/bae-aex-runner/src/aegp/panels.rs
++++ b/crates/bae-aex-runner/src/aegp/panels.rs
+@@ -14,6 +14,7 @@ use crate::general;
+ use crate::stay::Window;
+ 
+ #[repr(C)]
++#[derive(Clone, Copy)]
+ pub(super) struct PanelSuite1 {
+     register: unsafe extern "C" fn(
+         ae::AEGP_PluginID,
+diff --git a/crates/bae-aex-runner/src/general.rs b/crates/bae-aex-runner/src/general.rs
+index db63c73f91c..7d4c26de915 100644
+--- a/crates/bae-aex-runner/src/general.rs
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -255,6 +255,7 @@ type Ref = *mut Suite;
+ 
+ /// "SP Suites Suite" 2, as Adobe's plug-in architecture (PICA) documents it.
+ #[repr(C)]
++#[derive(Clone, Copy)]
+ pub(crate) struct SuitesSuite {
+     allocate_list: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut List) -> ae::SPErr,
+     free_list: unsafe extern "C" fn(List) -> ae::SPErr,
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 5c22dd33fc4..1bea75e9599 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -226,7 +226,7 @@ fn registered(library: PathBuf) -> Result<PluginFile, Error> {
+     let code = std::mem::ManuallyDrop::new(unsafe { open_library(&library) }?);
+     let mut effects: Vec<PluginDescriptor> = Vec::new();
+     let to = (&raw mut effects).cast();
+-    let suites = (&raw const BASIC_SUITE).cast_mut();
++    let suites = suites();
+     let (host, version) = (c"After Effects".as_ptr(), c"26.2".as_ptr());
+     let [third, second, first] = binary::REGISTRATIONS;
+     // SAFETY: the SDK's signatures of the functions (what the third says more comes last and
+@@ -892,101 +892,101 @@ pub(crate) fn given(name: &[u8], version: i32) -> Option<*const c_void> {
+         return None;
+     }
+     let found: Option<*const c_void> = match name {
+-        n if n == ae::kSPBasicSuite => Some((&raw const BASIC_SUITE).cast()),
+-        b"SP Suites Suite\0" => Some((&raw const crate::general::SUITES_SUITE).cast()),
+-        n if n == ae::kPFHandleSuite => Some((&raw const HANDLE_SUITE).cast()),
++        n if n == ae::kSPBasicSuite => Some(suites().cast_const().cast()),
++        b"SP Suites Suite\0" => Some(padded_suite!(name, crate::general::SUITES_SUITE)),
++        n if n == ae::kPFHandleSuite => Some(padded_suite!(name, HANDLE_SUITE)),
+         n if n == ae::kPFWorldSuite && version == ae::kPFWorldSuiteVersion1 as i32 => {
+-            Some((&raw const WORLD_SUITE1).cast())
++            Some(padded_suite!(name, WORLD_SUITE1))
+         }
+         n if n == ae::kPFWorldSuite && version == ae::kPFWorldSuiteVersion2 as i32 => {
+-            Some((&raw const WORLD_SUITE).cast())
++            Some(padded_suite!(name, WORLD_SUITE))
+         }
+         n if n == ae::kPFColorCallbacksSuite
+             && version == ae::kPFColorCallbacksSuiteVersion1 as i32 =>
+         {
+-            Some((&raw const crate::color::COLOR_SUITE8).cast())
++            Some(padded_suite!(name, crate::color::COLOR_SUITE8))
+         }
+         n if n == ae::kPFColorCallbacks16Suite
+             && version == ae::kPFColorCallbacks16SuiteVersion1 as i32 =>
+         {
+-            Some((&raw const crate::color::COLOR_SUITE16).cast())
++            Some(padded_suite!(name, crate::color::COLOR_SUITE16))
+         }
+         n if n == ae::kPFColorCallbacksFloatSuite
+             && version == ae::kPFColorCallbacksFloatSuiteVersion1 as i32 =>
+         {
+-            Some((&raw const crate::color::COLOR_SUITE_FLOAT).cast())
++            Some(padded_suite!(name, crate::color::COLOR_SUITE_FLOAT))
+         }
+         n if n == ae::kPFPointParamSuite && version == ae::kPFPointParamSuiteVersion1 as i32 => {
+-            Some((&raw const crate::param_utils::POINT_PARAM_SUITE1).cast())
++            Some(padded_suite!(name, crate::param_utils::POINT_PARAM_SUITE1))
+         }
+         n if n == ae::kPFAngleParamSuite && version == ae::kPFAngleParamSuiteVersion1 as i32 => {
+-            Some((&raw const crate::param_utils::ANGLE_PARAM_SUITE1).cast())
++            Some(padded_suite!(name, crate::param_utils::ANGLE_PARAM_SUITE1))
+         }
+         n if n == ae::kPFAdvItemSuite && version == ae::kPFAdvItemSuiteVersion1 as i32 => {
+-            Some((&raw const ADV_ITEM_SUITE1).cast())
++            Some(padded_suite!(name, ADV_ITEM_SUITE1))
+         }
+-        n if n == ae::kPFEffectUISuite => Some((&raw const EFFECT_UI_SUITE).cast()),
++        n if n == ae::kPFEffectUISuite => Some(padded_suite!(name, EFFECT_UI_SUITE)),
+         n if n == ae::kPFPixelDataSuite && version == ae::kPFPixelDataSuiteVersion1 as i32 => {
+-            Some((&raw const PIXEL_DATA_SUITE1).cast())
++            Some(padded_suite!(name, PIXEL_DATA_SUITE1))
+         }
+         n if n == ae::kPFPixelDataSuite && version == ae::kPFPixelDataSuiteVersion2 as i32 => {
+-            Some((&raw const *PIXEL_DATA_SUITE2).cast())
+-        }
+-        n if n == ae::kPFSampling8Suite => Some((&raw const SAMPLING8_SUITE).cast()),
+-        n if n == ae::kPFSampling16Suite => Some((&raw const SAMPLING16_SUITE).cast()),
+-        n if n == ae::kPFSamplingFloatSuite => Some((&raw const SAMPLING_FLOAT_SUITE).cast()),
+-        n if n == ae::kPFWorldTransformSuite => Some((&raw const *WORLD_TRANSFORM_SUITE).cast()),
+-        n if n == ae::kPFFillMatteSuite => Some((&raw const *FILL_MATTE_SUITE).cast()),
+-        n if n == ae::kPFIterate8Suite => Some((&raw const *ITERATE8_SUITE).cast()),
+-        n if n == ae::kPFIterate16Suite => Some((&raw const *ITERATE16_SUITE).cast()),
+-        n if n == ae::kPFIterateFloatSuite => Some((&raw const *ITERATE_FLOAT_SUITE).cast()),
+-        n if n == ae::kPFEffectSequenceDataSuite => Some((&raw const SEQUENCE_DATA_SUITE).cast()),
+-        n if n == ae::kPFChannelSuite1 => Some((&raw const *CHANNEL_SUITE).cast()),
++            Some(padded_suite!(name, *PIXEL_DATA_SUITE2))
++        }
++        n if n == ae::kPFSampling8Suite => Some(padded_suite!(name, SAMPLING8_SUITE)),
++        n if n == ae::kPFSampling16Suite => Some(padded_suite!(name, SAMPLING16_SUITE)),
++        n if n == ae::kPFSamplingFloatSuite => Some(padded_suite!(name, SAMPLING_FLOAT_SUITE)),
++        n if n == ae::kPFWorldTransformSuite => Some(padded_suite!(name, *WORLD_TRANSFORM_SUITE)),
++        n if n == ae::kPFFillMatteSuite => Some(padded_suite!(name, *FILL_MATTE_SUITE)),
++        n if n == ae::kPFIterate8Suite => Some(padded_suite!(name, *ITERATE8_SUITE)),
++        n if n == ae::kPFIterate16Suite => Some(padded_suite!(name, *ITERATE16_SUITE)),
++        n if n == ae::kPFIterateFloatSuite => Some(padded_suite!(name, *ITERATE_FLOAT_SUITE)),
++        n if n == ae::kPFEffectSequenceDataSuite => Some(padded_suite!(name, SEQUENCE_DATA_SUITE)),
++        n if n == ae::kPFChannelSuite1 => Some(padded_suite!(name, *CHANNEL_SUITE)),
+         n if n == ae::kPFGPUDeviceSuite && version == ae::kPFGPUDeviceSuiteVersion1 as i32 => {
+-            Some((&raw const crate::gpu::GPU_DEVICE_SUITE).cast())
++            Some(padded_suite!(name, crate::gpu::GPU_DEVICE_SUITE))
+         }
+         n if n == ae::kPFANSISuite && version == ae::kPFANSISuiteVersion1 as i32 => {
+-            Some((&raw const ANSI_SUITE).cast())
++            Some(padded_suite!(name, ANSI_SUITE))
+         }
+-        n if n == ae::kPFANSISuite && version == 2 => Some((&raw const *ANSI_SUITE2).cast()),
++        n if n == ae::kPFANSISuite && version == 2 => Some(padded_suite!(name, *ANSI_SUITE2)),
+         n if n == ae::kPFPathQuerySuite && version == ae::kPFPathQuerySuiteVersion1 as i32 => {
+-            Some((&raw const crate::paths::PATH_QUERY_SUITE).cast())
++            Some(padded_suite!(name, crate::paths::PATH_QUERY_SUITE))
+         }
+         n if n == ae::kPFPathDataSuite && version == ae::kPFPathDataSuiteVersion1 as i32 => {
+-            Some((&raw const crate::paths::PATH_DATA_SUITE).cast())
++            Some(padded_suite!(name, crate::paths::PATH_DATA_SUITE))
+         }
+         n if n == ae::kPF_MaskSuite && version == ae::kPF_MaskSuiteVersion1 as i32 => {
+-            Some((&raw const crate::masking::MASK_SUITE).cast())
++            Some(padded_suite!(name, crate::masking::MASK_SUITE))
+         }
+         n if n == ae::kPFBatchSamplingSuite
+             && version == ae::kPFBatchSamplingSuiteVersion1 as i32 =>
+         {
+-            Some((&raw const crate::paths::BATCH_SAMPLING_SUITE).cast())
++            Some(padded_suite!(name, crate::paths::BATCH_SAMPLING_SUITE))
+         }
+-        n if n == ae::kPFEffectCustomUISuite => Some((&raw const events::CUSTOM_UI_SUITE).cast()),
+-        n if n == ae::kPFHelperSuite => Some((&raw const events::HELPER_SUITE).cast()),
+-        n if n == ae::kPFHelperSuite2 => Some((&raw const events::HELPER_SUITE2).cast()),
++        n if n == ae::kPFEffectCustomUISuite => Some(padded_suite!(name, events::CUSTOM_UI_SUITE)),
++        n if n == ae::kPFHelperSuite => Some(padded_suite!(name, events::HELPER_SUITE)),
++        n if n == ae::kPFHelperSuite2 => Some(padded_suite!(name, events::HELPER_SUITE2)),
+         n if n == ae::kPFEffectCustomUIOverlayThemeSuite => {
+-            Some((&raw const crate::drawbot::OVERLAY_THEME_SUITE).cast())
++            Some(padded_suite!(name, crate::drawbot::OVERLAY_THEME_SUITE))
+         }
+-        n if n == ae::kDRAWBOT_DrawSuite => Some((&raw const crate::drawbot::DRAW_SUITE).cast()),
++        n if n == ae::kDRAWBOT_DrawSuite => Some(padded_suite!(name, crate::drawbot::DRAW_SUITE)),
+         n if n == ae::kDRAWBOT_SupplierSuite => {
+-            Some((&raw const crate::drawbot::SUPPLIER_SUITE).cast())
++            Some(padded_suite!(name, crate::drawbot::SUPPLIER_SUITE))
+         }
+         n if n == ae::kDRAWBOT_SurfaceSuite => {
+-            Some((&raw const crate::drawbot::SURFACE_SUITE).cast())
++            Some(padded_suite!(name, crate::drawbot::SURFACE_SUITE))
+         }
+-        n if n == ae::kDRAWBOT_PathSuite => Some((&raw const crate::drawbot::PATH_SUITE).cast()),
+-        n if n == ae::kDRAWBOT_PenSuite => Some((&raw const crate::drawbot::PEN_SUITE).cast()),
+-        n if n == ae::kDRAWBOT_ImageSuite => Some((&raw const crate::drawbot::IMAGE_SUITE).cast()),
++        n if n == ae::kDRAWBOT_PathSuite => Some(padded_suite!(name, crate::drawbot::PATH_SUITE)),
++        n if n == ae::kDRAWBOT_PenSuite => Some(padded_suite!(name, crate::drawbot::PEN_SUITE)),
++        n if n == ae::kDRAWBOT_ImageSuite => Some(padded_suite!(name, crate::drawbot::IMAGE_SUITE)),
+         n if n == ae::kPFParamUtilsSuite && version == ae::kPFParamUtilsSuiteVersion1 as i32 => {
+-            Some((&raw const crate::param_utils::PARAM_UTILS_SUITE1).cast())
++            Some(padded_suite!(name, crate::param_utils::PARAM_UTILS_SUITE1))
+         }
+         n if n == ae::kPFParamUtilsSuite && version == ae::kPFParamUtilsSuiteVersion3 as i32 => {
+-            Some((&raw const crate::param_utils::PARAM_UTILS_SUITE3).cast())
++            Some(padded_suite!(name, crate::param_utils::PARAM_UTILS_SUITE3))
+         }
+         n if n == ae::kPFColorParamSuite && version == ae::kPFColorParamSuiteVersion1 as i32 => {
+-            Some((&raw const crate::param_utils::COLOR_PARAM_SUITE1).cast())
++            Some(padded_suite!(name, crate::param_utils::COLOR_PARAM_SUITE1))
+         }
+         _ => None,
+     };
+@@ -1083,7 +1083,9 @@ unsafe extern "C" {
+ 
+ /// The basic suite, as plug-ins are handed it.
+ pub(crate) fn suites() -> *mut ae::SPBasicSuite {
+-    (&raw const BASIC_SUITE).cast_mut()
++    padded_suite!(ae::kSPBasicSuite, BASIC_SUITE)
++        .cast_mut()
++        .cast()
+ }
+ 
+ static BASIC_SUITE: ae::SPBasicSuite = ae::SPBasicSuite {
+@@ -1213,7 +1215,7 @@ fn layer_in_data(in_data: &mut ae::PF_InData, when: &When, smart: bool, input: [
+         false => ae::PF_Quality_HI as _,
+     };
+     if when.layer.draft && !crate::spy::on() {
+-        in_data.utils = draft_callbacks();
++        in_data.utils = std::ptr::from_ref(draft_callbacks()).cast_mut().cast();
+     }
+     in_data.pixel_aspect_ratio = aspect_ratio(when.layer.pixel_aspect);
+     in_data.time_step = at.step;
+@@ -2332,9 +2334,9 @@ pub(crate) struct Handed {
+     extra: ExtraRoom,
+     pre_input: std::mem::MaybeUninit<ae::PF_PreRenderInput>,
+     pre_output: std::mem::MaybeUninit<ae::PF_PreRenderOutput>,
+-    pre_cb: std::mem::MaybeUninit<ae::PF_PreRenderCallbacks>,
++    pre_cb: crate::padding::Padded<std::mem::MaybeUninit<ae::PF_PreRenderCallbacks>>,
+     smart_input: std::mem::MaybeUninit<ae::PF_SmartRenderInput>,
+-    smart_cb: std::mem::MaybeUninit<ae::PF_SmartRenderCallbacks>,
++    smart_cb: crate::padding::Padded<std::mem::MaybeUninit<ae::PF_SmartRenderCallbacks>>,
+ }
+ 
+ /// Room for either extra.
+@@ -2358,9 +2360,9 @@ impl Handed {
+             extra: ExtraRoom([0; 64]),
+             pre_input: std::mem::MaybeUninit::uninit(),
+             pre_output: std::mem::MaybeUninit::uninit(),
+-            pre_cb: std::mem::MaybeUninit::uninit(),
++            pre_cb: pad!(b"PF_PreRenderExtra.cb", std::mem::MaybeUninit::uninit()),
+             smart_input: std::mem::MaybeUninit::uninit(),
+-            smart_cb: std::mem::MaybeUninit::uninit(),
++            smart_cb: pad!(b"PF_SmartRenderExtra.cb", std::mem::MaybeUninit::uninit()),
+         })
+     }
+ }
+@@ -5469,8 +5471,8 @@ static ANSI_SUITE2: std::sync::LazyLock<[usize; 17]> = std::sync::LazyLock::new(
+ });
+ 
+ /// The utility callbacks on a draft layer: they take the nearest pixel (AE 26.2.1).
+-fn draft_callbacks() -> *mut ae::_PF_UtilCallbacks {
+-    struct Table(ae::_PF_UtilCallbacks);
++fn draft_callbacks() -> &'static crate::padding::Padded<ae::_PF_UtilCallbacks> {
++    struct Table(crate::padding::Padded<ae::_PF_UtilCallbacks>);
+     // SAFETY: functions, and nothing that changes.
+     unsafe impl Send for Table {}
+     // SAFETY: as above.
+@@ -5482,9 +5484,31 @@ fn draft_callbacks() -> *mut ae::_PF_UtilCallbacks {
+         u.subpixel_sample16 = Some(nn_sample16);
+         u.area_sample16 = Some(nn_sample16);
+         u.copy = Some(copy);
+-        Table(u)
++        Table(pad!(b"in_data.utils", u))
+     });
+-    (&raw const DRAFT.0).cast_mut()
++    &DRAFT.0
++}
++
++fn normal_callbacks() -> crate::padding::Padded<ae::_PF_UtilCallbacks> {
++    let mut u = util_callbacks();
++    if crate::spy::on() {
++        // The last field is a reserved 32-bit value followed by alignment
++        // padding. Never read that pair as a function pointer.
++        const N: usize = std::mem::offset_of!(ae::_PF_UtilCallbacks, reserved) / size_of::<usize>();
++        let prefix = (&raw mut u).cast::<[usize; N]>();
++        // SAFETY: the prefix before reserved contains only callback slots.
++        unsafe { *prefix = crate::spy::callbacks("in_data.utils", &*prefix, UTILS) };
++    }
++    pad!(b"in_data.utils", u)
++}
++
++#[cfg(test)]
++pub(crate) fn check_direct_callbacks() {
++    let handed = Handed::new();
++    normal_callbacks().check_tail();
++    draft_callbacks().check_tail();
++    handed.pre_cb.check_tail();
++    handed.smart_cb.check_tail();
+ }
+ 
+ fn util_callbacks() -> ae::_PF_UtilCallbacks {
+@@ -5705,7 +5729,7 @@ type EntryPoint = unsafe extern "C" fn(
+ pub struct Module {
+     entry: EntryPoint,
+     pub descriptor: PluginDescriptor,
+-    utils: Box<ae::_PF_UtilCallbacks>,
++    utils: Box<crate::padding::Padded<ae::_PF_UtilCallbacks>>,
+     global: ae::PF_Handle,
+     pub out_flags: u32,
+     pub out_flags2: u32,
+@@ -5778,7 +5802,7 @@ impl Module {
+         let mut module = Module {
+             entry,
+             descriptor,
+-            utils: Box::new(util_callbacks()),
++            utils: Box::new(normal_callbacks()),
+             global: std::ptr::null_mut(),
+             out_flags: 0,
+             out_flags2: 0,
+@@ -6065,14 +6089,10 @@ impl Module {
+         d.inter.checkout_layer_audio = Some(sound::checkout);
+         d.inter.checkin_layer_audio = Some(sound::checkin);
+         d.inter.get_audio_data = Some(sound::data);
+-        d.utils = (&raw const *self.utils).cast_mut();
++        d.utils = (&raw const *self.utils).cast_mut().cast();
+         if crate::spy::on() {
+-            // SAFETY: both are pointers only (and a reserved zero).
+-            unsafe {
+-                d.inter = crate::spy::callbacks("in_data.inter", &d.inter, INTER);
+-                let utils = crate::spy::callbacks("in_data.utils", &*self.utils, UTILS);
+-                d.utils = Box::leak(Box::new(utils));
+-            }
++            // SAFETY: the inline table has only pointers and a reserved zero.
++            d.inter = unsafe { crate::spy::callbacks("in_data.inter", &d.inter, INTER) };
+         }
+         d.effect_ref = call.cast();
+         // SAFETY: the caller's `Call` outlives the command.
+@@ -6093,7 +6113,7 @@ impl Module {
+         d.downsample_x = ae::PF_RationalScale { num: 1, den: 1 };
+         d.downsample_y = ae::PF_RationalScale { num: 1, den: 1 };
+         d.global_data = self.global;
+-        d.pica_basicP = (&raw const BASIC_SUITE).cast_mut();
++        d.pica_basicP = suites();
+         d
+     }
+ 
+@@ -6266,6 +6286,23 @@ impl Module {
+         unsafe {
+             let h = &mut *slot;
+             if h.busy {
++                // Nested calls cannot borrow the instance's callback tables.
++                // Only these calls need a fresh tail on the stack.
++                let (mut pre_cb, mut smart_cb);
++                let (mut p, mut s);
++                let extra = if pre {
++                    p = *extra.cast::<ae::PF_PreRenderExtra>();
++                    pre_cb = pad!(b"PF_PreRenderExtra.cb", *p.cb);
++                    p.cb = (&raw mut pre_cb).cast();
++                    (&raw mut p).cast()
++                } else if smart {
++                    s = *extra.cast::<ae::PF_SmartRenderExtra>();
++                    smart_cb = pad!(b"PF_SmartRenderExtra.cb", *s.cb);
++                    s.cb = (&raw mut smart_cb).cast();
++                    (&raw mut s).cast()
++                } else {
++                    extra
++                };
+                 return (self.entry)(cmd as ae::PF_Cmd, in_data, out, params, output, extra);
+             }
+             h.busy = true;
+@@ -6280,22 +6317,22 @@ impl Module {
+                 let e = &*extra.cast::<ae::PF_PreRenderExtra>();
+                 h.pre_input.write(*e.input);
+                 h.pre_output.write(*e.output);
+-                h.pre_cb.write(*e.cb);
++                h.pre_cb.real.write(*e.cb);
+                 let x = (&raw mut h.extra).cast::<ae::PF_PreRenderExtra>();
+                 x.write(ae::PF_PreRenderExtra {
+                     input: h.pre_input.as_mut_ptr(),
+                     output: h.pre_output.as_mut_ptr(),
+-                    cb: h.pre_cb.as_mut_ptr(),
++                    cb: (&raw mut h.pre_cb).cast(),
+                 });
+                 x.cast()
+             } else if smart {
+                 let e = &*extra.cast::<ae::PF_SmartRenderExtra>();
+                 h.smart_input.write(*e.input);
+-                h.smart_cb.write(*e.cb);
++                h.smart_cb.real.write(*e.cb);
+                 let x = (&raw mut h.extra).cast::<ae::PF_SmartRenderExtra>();
+                 x.write(ae::PF_SmartRenderExtra {
+                     input: h.smart_input.as_mut_ptr(),
+-                    cb: h.smart_cb.as_mut_ptr(),
++                    cb: (&raw mut h.smart_cb).cast(),
+                 });
+                 x.cast()
+             } else {
+diff --git a/crates/bae-aex-runner/src/lib.rs b/crates/bae-aex-runner/src/lib.rs
+index 1b5185d52da..01a62678257 100644
+--- a/crates/bae-aex-runner/src/lib.rs
++++ b/crates/bae-aex-runner/src/lib.rs
+@@ -50,6 +50,8 @@ macro_rules! missing {
+ 
+ #[rustfmt::skip]
+ mod ae_suites;
++#[macro_use]
++mod padding;
+ mod aegp;
+ #[cfg(target_os = "macos")]
+ mod bundle;
+diff --git a/crates/bae-aex-runner/src/padding.rs b/crates/bae-aex-runner/src/padding.rs
+new file mode 100644
+index 00000000000..3c6f800a717
+--- /dev/null
++++ b/crates/bae-aex-runner/src/padding.rs
+@@ -0,0 +1,168 @@
++//! An independently passed callback table may have a longer prefix in a
++//! newer SDK. Keep the ABI of the complete prefix, including reserved fields.
++//! Never insert bytes into an inline field of an SDK struct.
++
++#![allow(clippy::unnecessary_cast)] // SDK constants differ on Windows and macOS.
++
++use after_effects_sys as ae;
++use std::mem::MaybeUninit;
++use std::sync::{Mutex, OnceLock};
++
++/// Extra positions beyond the known prefix, including traced copies.
++pub(crate) const EXTRA: usize = 8;
++type Tail = unsafe extern "C" fn() -> ae::PF_Err;
++pub(crate) type Row = [Tail; EXTRA];
++
++#[repr(C)]
++pub(crate) struct Padded<T> {
++    pub(crate) real: T,
++    tail: Row,
++}
++
++// The ABI has no context parameter. Entry points pass just a slot number.
++type Origin = (Box<[u8]>, usize);
++static ORIGINS: Mutex<Vec<Origin>> = Mutex::new(Vec::new());
++
++#[inline(never)]
++fn register(name: &[u8], first: usize) -> &'static Row {
++    let mut list = ORIGINS.lock().unwrap_or_else(|e| e.into_inner());
++    let index = list.iter().position(|(n, i)| &**n == name && *i == first);
++    &ROWS[index.unwrap_or_else(|| {
++        if list.len() == ROWS.len() - 1 {
++            return list.len(); // Shared overflow row, never attributed to a real table.
++        }
++        list.push((name.into(), first));
++        list.len() - 1
++    })]
++}
++
++impl<T> Padded<T> {
++    pub(crate) fn new(real: T, name: &[u8], row: &OnceLock<&'static Row>) -> Self {
++        const { assert!(size_of::<T>().is_multiple_of(size_of::<Tail>())) };
++        let tail = row.get_or_init(|| register(name, size_of::<T>() / size_of::<Tail>()));
++        Self { real, tail: **tail }
++    }
++
++    #[cfg(test)]
++    pub(crate) fn check_tail(&self) {
++        assert_eq!(std::mem::offset_of!(Self, tail), size_of::<T>());
++        for call in [self.tail[0], self.tail[EXTRA - 1]] {
++            // SAFETY: the tail has the uniform, argument-free error signature.
++            assert_eq!(unsafe { call() }, ae::PF_Err_INVALID_CALLBACK as ae::PF_Err);
++        }
++    }
++}
++
++type Slot = [MaybeUninit<u8>; size_of::<usize>()];
++pub(crate) type Table = OnceLock<Box<[MaybeUninit<usize>]>>;
++
++pub(crate) fn slots<T: Copy + Sync>(real: &T) -> &[Slot] {
++    const { assert!(size_of::<T>().is_multiple_of(size_of::<Slot>())) };
++    const { assert!(align_of::<T>() <= align_of::<usize>()) };
++    let len = size_of::<T>() / size_of::<Slot>();
++    // SAFETY: packed tables also have byte alignment. No padding bytes are interpreted.
++    unsafe { std::slice::from_raw_parts(std::ptr::from_ref(real).cast(), len) }
++}
++
++// Keep one allocator and one initializer across all immutable suite types.
++#[inline(never)]
++pub(crate) fn suite(
++    cell: &'static Table,
++    name: &[u8],
++    prefix: &'static [Slot],
++) -> *const std::ffi::c_void {
++    cell.get_or_init(|| {
++        let tail = register(name, prefix.len());
++        let mut table = Box::<[usize]>::new_uninit_slice(prefix.len() + EXTRA);
++        // SAFETY: same slot size, byte alignment, and exclusive access to the whole allocation.
++        let out: &mut [Slot] =
++            unsafe { std::slice::from_raw_parts_mut(table.as_mut_ptr().cast(), table.len()) };
++        out[..prefix.len()].copy_from_slice(prefix);
++        out[prefix.len()..].copy_from_slice(slots(tail));
++        #[cfg(test)]
++        record(table.as_ptr().cast(), table.len(), tail.len());
++        table
++    })
++    .as_ptr()
++    .cast()
++}
++
++// Never read arguments or guess output pointers for an extension slot.
++#[inline(never)]
++extern "C" fn missing(id: usize) -> ae::PF_Err {
++    let slot = {
++        let list = ORIGINS.lock().unwrap_or_else(|e| e.into_inner());
++        let (name, first) = list
++            .get(id / EXTRA)
++            .map_or(("其他".as_bytes(), 0), |(n, i)| (&**n, *i));
++        let name = String::from_utf8_lossy(name.strip_suffix(b"\0").unwrap_or(name));
++        format!("{name} #{}", first + id % EXTRA)
++    };
++    crate::gaps::once(crate::gaps::Key::Text(slot.clone()), || {
++        format!("callback not provided: {slot}")
++    });
++    ae::PF_Err_INVALID_CALLBACK as ae::PF_Err
++}
++
++unsafe extern "C" fn gap<const R: usize, const I: usize>() -> ae::PF_Err {
++    missing(R * EXTRA + I)
++}
++
++macro_rules! rows {
++    (row $r:literal; $($i:literal)*) => { [$(gap::<$r, $i>),*] };
++    ($($r:literal)*) => { [$(rows!(row $r; 0 1 2 3 4 5 6 7)),*] };
++}
++static ROWS: [Row; 65] = rows!(
++     0  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15
++    16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
++    32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47
++    48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64
++);
++
++macro_rules! pad {
++    ($name:expr, $real:expr) => {{
++        static ROW: std::sync::OnceLock<&$crate::padding::Row> = std::sync::OnceLock::new();
++        $crate::padding::Padded::new($real, $name, &ROW)
++    }};
++}
++
++// One stable address per suite, including for tables built lazily.
++macro_rules! padded_suite {
++    ($name:expr, $real:expr) => {{
++        static TABLE: $crate::padding::Table = std::sync::OnceLock::new();
++        $crate::padding::suite(&TABLE, $name, $crate::padding::slots(&$real))
++    }};
++}
++
++// Record counts at allocation. Never scan past an unpadded table for a sentinel.
++#[cfg(test)]
++static TAILS: std::sync::Mutex<Vec<(usize, usize, usize)>> = std::sync::Mutex::new(Vec::new());
++
++#[cfg(test)]
++pub(crate) fn record(table: *const std::ffi::c_void, total: usize, tail: usize) {
++    TAILS.lock().unwrap().push((table as usize, total, tail));
++}
++
++#[test]
++fn all_host_tables_have_extension_slots() {
++    const { assert!(EXTRA >= 8) };
++    crate::host::check_direct_callbacks();
++    for &(name, versions) in crate::ae_suites::SUITES {
++        for &version in versions {
++            let table = crate::host::given(name, version).expect("a suite AE gives");
++            let tails = TAILS.lock().unwrap();
++            let entry = tails.iter().find(|t| t.0 == table as usize);
++            let (_, total, tail) = entry.copied().unwrap_or_default();
++            let known = crate::suite_table::SUITES
++                .iter()
++                .find(|s| s.name == name && s.version == version)
++                .map_or(0, |s| s.fns.len());
++            let extra = tail.min(total.saturating_sub(known));
++            assert!(
++                extra >= EXTRA,
++                "{} v{version} has {total} slots with {extra} spare",
++                String::from_utf8_lossy(name)
++            );
++        }
++    }
++}
+diff --git a/crates/bae-aex-runner/src/spy.rs b/crates/bae-aex-runner/src/spy.rs
+index ddf8fa03467..4813ccacb40 100644
+--- a/crates/bae-aex-runner/src/spy.rs
++++ b/crates/bae-aex-runner/src/spy.rs
+@@ -84,7 +84,7 @@ pub(crate) fn suite(name: &[u8], version: i32, real: *const c_void) -> *const c_
+         .iter()
+         .find(|s| s.name == name && s.version == version);
+     let slots = match known {
+-        Some(s) => s.fns.len(),
++        Some(s) => s.fns.len() + crate::padding::EXTRA,
+         None if crate::aegp::is_stubbed(name) => crate::aegp::STUB_SLOTS,
+         None => {
+             eprintln!("bae-aex-runner call: (its functions are not traced)");
+@@ -117,7 +117,7 @@ pub(crate) unsafe fn callbacks<T: Copy>(label: &str, callbacks: &T, names: &[&'s
+     }
+ }
+ 
+-/// A copy of the table of `slots` functions at `real` with each one traced,
++/// A copy of the table of `slots` functions at `real` with named entries traced,
+ /// made once for the same functions.
+ ///
+ /// # Safety
+@@ -147,7 +147,9 @@ unsafe fn table(
+             if f < 0x10000 || known.all.len() == MOST {
+                 return f;
+             }
+-            let (name, outs) = name_of(i).unwrap_or(("", &[]));
++            let Some((name, outs)) = name_of(i) else {
++                return f;
++            };
+             known.all.push(Function {
+                 label: format!("{label} #{i} {name}"),
+                 outs,
+@@ -479,6 +481,9 @@ mod tests {
+         // SAFETY: a table of three; the functions called as they are.
+         unsafe {
+             let copy = table("Test", real.as_ptr(), 3, &|i| {
++                if i == 1 {
++                    return Some(("second", &[]));
++                }
+                 (i == 0).then_some((
+                     "many",
+                     &[Out {
+diff --git a/crates/bae-aex-runner/tests/extension_slots.rs b/crates/bae-aex-runner/tests/extension_slots.rs
+new file mode 100644
+index 00000000000..1445d0e1470
+--- /dev/null
++++ b/crates/bae-aex-runner/tests/extension_slots.rs
+@@ -0,0 +1,26 @@
++//! A missing extension is an ordinary error, even with tracing on.
++mod install;
++
++#[test]
++fn an_unknown_slot_does_not_end_parameter_setup() {
++    let dir = tempfile::tempdir().unwrap();
++    install::install_as(dir.path(), "asks_for_more", "More", "BAE More");
++    let extension = if cfg!(windows) { "aex" } else { "plugin" };
++    let plugin = dir.path().join(format!("More.{extension}"));
++    let mut runner = std::process::Command::new(install::RUNNER);
++    runner.args(["try", "--frames", "64x64x1"]).arg(plugin);
++    if cfg!(windows) || cfg!(target_os = "macos") {
++        runner.env("BAE_AEX_TRACE", "calls");
++    }
++    let result = runner.output().unwrap();
++    let output = String::from_utf8_lossy(&result.stdout);
++    let log = String::from_utf8_lossy(&result.stderr);
++    assert!(
++        result.status.success() && output.contains("rendered 64×64"),
++        "{output}\n{log}"
++    );
++    for table in ["PF Handle Suite #6", "SP Basic Suite #7", "in_data.utils #"] {
++        let message = format!("callback not provided: {table}");
++        assert_eq!(log.matches(&message).count(), 1, "{log}");
++    }
++}
