@@ -1125,8 +1125,8 @@ fn three_d_first_gizmo_moves_both_layers_with_shift_at_press() {
         .shapes
         .iter()
         .filter(|s| {
-            matches!(&s.shape,egui::Shape::Circle(c)
-        if c.fill==egui::Color32::from_rgb(0x7e,0x7e,0xfc) && (c.radius-6.).abs()<0.1)
+            matches!(&s.shape, egui::Shape::Circle(c)
+                if c.fill == egui::Color32::from_rgb(0x7e, 0x7e, 0xfc) && (6.0..6.6).contains(&c.radius))
         })
         .count();
     assert_eq!(tips, 1);
@@ -1201,4 +1201,54 @@ fn three_d_mirrored_parent_follows_z_and_y_drags() {
     h.frame(Vec::new(), Modifiers::NONE);
     let front = world(&h).transform_vector3(DVec3::NEG_Z);
     assert!(front.x > 0., "{front:?}");
+}
+
+#[test]
+fn three_d_cones_foreshorten_and_cover_the_rim() {
+    let (mut h, l) = measured_card([0., 30., 0.]);
+    let blue = egui::Color32::from_rgb(0x7e, 0x7e, 0xfc);
+    // At 30 degrees the Z cone shows both the curved base and the tip.
+    let tip = h.screen(337., 300.);
+    assert!(h.shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Path(p)
+            if p.fill == blue && p.points.len() > 6 && p.points[0].distance(tip) < 1.)
+    }));
+    let red = egui::Color32::from_rgb(0xfe, 0x80, 0x80);
+    for angle in [80., 100.] {
+        h.run(
+            "attr.set",
+            json!({"path":l,"attr":"transform:rotation_y","value":Value::Float(angle)}),
+        );
+        h.frame(Vec::new(), Modifiers::NONE);
+        // The X tip is inside its own projected base on both sides of 90°.
+        let base = h.screen(if angle < 90. { 419. } else { 381. }, 300.);
+        assert!(h.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Circle(c)
+                if c.fill == red && c.center.distance(base) < 1. && (6.0..6.6).contains(&c.radius))
+        }));
+    }
+}
+
+#[test]
+fn three_d_universal_scale_blocks_are_solid_above_arcs() {
+    let (h, _) = measured_card([20., 30., 15.]);
+    let mut squares = 0;
+    for s in &h.shapes {
+        match &s.shape {
+            egui::Shape::Rect(r)
+                if r.rect.size() == vec2(9., 9.)
+                    && [
+                        egui::Color32::from_rgb(0xfe, 0x80, 0x80),
+                        egui::Color32::from_rgb(0xbd, 0xf9, 0x7c),
+                        egui::Color32::from_rgb(0x7e, 0x7e, 0xfc),
+                    ]
+                    .contains(&r.fill) =>
+            {
+                squares += 1
+            }
+            egui::Shape::Path(p) if !p.closed && p.points.len() == 17 => assert_eq!(squares, 0),
+            _ => {}
+        }
+    }
+    assert_eq!(squares, 3);
 }
