@@ -790,3 +790,51 @@ fn a_thousand_layer_transaction_can_be_saved_and_undone_mid_transfer() {
         common::fingerprint(&source)
     );
 }
+
+#[test]
+fn legacy_reader_below_the_floor_gets_no_repeated_snapshots_for_five_minutes() {
+    let source = LoroDoc::new();
+    source.get_map("props").insert("a", 1).unwrap();
+    source.commit();
+    let behind = source.oplog_vv();
+    for n in 2..8 {
+        source.get_map("props").insert("a", n).unwrap();
+        source.commit();
+    }
+    let mut docs = MemDocs::new();
+    docs.load(key(), &source.export(ExportMode::state_only(None)).unwrap())
+        .unwrap();
+    let (mut link, mut legacy) = MemoryTransport::pair();
+    let mut current = SyncSession::new(SessionConfig::new(client("current")));
+    let start = std::time::Instant::now();
+    for seq in 1..=301 {
+        legacy
+            .send(Message::Hello {
+                protocol: 2,
+                client: client("legacy"),
+                versions: vec![(key(), behind.clone())],
+                seq,
+                ack: None,
+            })
+            .unwrap();
+        legacy
+            .send(Message::SnapshotRequest { doc: key() })
+            .unwrap();
+        current
+            .pump_at(
+                &mut docs,
+                &mut link,
+                start + std::time::Duration::from_secs(seq - 1),
+            )
+            .unwrap();
+        assert!(current.needs_history_upgrade());
+        while let Some(m) = legacy.recv().unwrap() {
+            assert!(!matches!(
+                m,
+                Message::Snapshot { .. } | Message::Updates { .. }
+            ));
+        }
+    }
+    assert_eq!(current.stats().bytes_sent, 0);
+    assert_eq!(current.unsynced(&docs), [key()]);
+}
