@@ -14,7 +14,7 @@ defaults:
 jobs:
   focused:
     runs-on: ubuntu-latest
-    timeout-minutes: 130
+    timeout-minutes: 170
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,10 +53,42 @@ jobs:
       - if: always() && !cancelled()
         run: |
           set -o pipefail
-          PACE=1 LONG=1 timeout 4500 cargo test --locked -p bae-shell --lib document::endurance::hour_and_return -- --exact --nocapture 2>&1 |tee hour.log
-          grep -q '1 passed' hour.log
+          PACE=1 LONG=1 HUB=1 timeout 300 cargo test --locked -p bae-shell --lib document::endurance::trace_wire -- --exact --nocapture 2>&1 |tee wire.log
+          grep -q '1 passed' wire.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: folder
-          path: 'hour.log'
+          name: wire
+          path: 'wire.log'
+      - if: always() && !cancelled()
+        run: |
+          set -eu
+          # Each process gets its own project, user state and network.
+          mkdir -p "$RUNNER_TEMP/second"
+          PACE=1 LONG=1 HUB=1 timeout 4500 cargo test --locked -p bae-shell --lib document::endurance::hour_and_return -- --exact --nocapture >hub.log 2>&1 &
+          hub=$!
+          echo "HUB_PID=$hub" >> "$GITHUB_ENV"
+          while kill -0 "$hub" 2>/dev/null && ! grep -q '^RATIO ' hub.log; do sleep 5; done
+          cp hub.log two.log
+          tail -10 two.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: two
+          path: 'two.log'
+      - if: always() && !cancelled()
+        run: |
+          set -o pipefail
+          BAE_HOME="$RUNNER_TEMP/second" PACE=1 LONG=1 timeout 4500 cargo test --locked -p bae-shell --lib document::endurance::hour_and_return -- --exact --nocapture 2>&1 |tee folder.log
+          grep -q '1 passed' folder.log
+      - if: always() && !cancelled()
+        run: |
+          while kill -0 "$HUB_PID" 2>/dev/null && ! grep -q 'test result:' hub.log; do sleep 5; done
+          grep -q '1 passed' hub.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hour
+          path: |
+            hub.log
+            folder.log

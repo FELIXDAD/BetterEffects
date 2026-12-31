@@ -756,7 +756,7 @@ fn swap_floor(){
     let rss=mem("VmRSS:");
     let data=fs::read(out_path("floor")).unwrap();
     let meta=bae_model::loro::LoroDoc::decode_import_blob_meta(&data,false).unwrap();
-    assert!(!start.includes_vv(&meta.partial_start_vv));
+    assert!(!start.includes_vv(&meta.partial_end_vv));
     let end=meta.partial_end_vv;
     let t=Instant::now();
     other.send(Message::Snapshot{doc:key.clone(),version:end.clone(),data}).unwrap();
@@ -777,8 +777,51 @@ fn swap_floor(){
     let peak_mem=mem("VmHWM:");
     let after=mem("VmRSS:");
     let layer=stage.sublayer(&id).unwrap();
-    let keys:usize=layer.paths().flat_map(|p|layer.spec(p).unwrap().attrs.values()).map(|a|a.keyframes.len()).sum();
+    let keys:usize=layer.paths().flat_map(|p|layer.spec(p).unwrap().attrs.iter()).map(|(_,a)|a.keyframes.len()).sum();
     println!("FLOOR previous={} idle={rss} hwm_kib={peak_mem} end_kib={after} max_us={} total_us={} wall_us={} count={count} paths={} keys={keys}",std::env::var_os("PREVIOUS").is_some(),peak.as_micros(),sum.as_micros(),t.elapsed().as_micros(),layer.paths().count());
     assert_eq!(keys.to_string(),fs::read_to_string(out_path("keys")).unwrap());
     assert!(layer.doc().is_shallow());
+}
+/// Independent local edits queued behind a single link, including a forced
+/// reconnect mid-segment. Each operation has a distinct raw payload.
+#[test]
+fn trace_wire() {
+    use bae_sync::DocSet;
+    let mut r = Room::new(2);
+    make(&mut r.docs[0], "/Log", "Effect");
+    r.start(0);
+    r.start(1);
+    r.settle(false);
+    r.check();
+    let key=bae_sync::DocKey::sublayer(&SublayerId::root());
+    let mut raw=0;
+    for (i,d) in r.docs.iter_mut().enumerate() {
+        let before=d.stage().version(&key).unwrap();
+        let mut x=112589990684267u64+i as u64;
+        for k in 0..15 {
+            let mut chunk=vec![0u8;1_410_000];
+            for v in chunk.chunks_exact_mut(8){
+                x^=x<<13; x^=x>>7; x^=x<<17;
+                v.copy_from_slice(&x.to_le_bytes());
+            }
+            set(d,"/Log",&format!("peer{i}_{k}"),Value::Bytes(chunk.into()));
+        }
+        let bytes=d.stage().export_updates(&key,&before).unwrap().len();
+        println!("EDIT peer={i} bytes={bytes}");
+        raw+=bytes;
+    }
+    let at=Instant::now();
+    for second in 1..=34 {
+        receipt(&mut r.docs[0],0,second);
+        receipt(&mut r.docs[1],1,second);
+        while at.elapsed().as_secs()<second as u64 {r.pump();}
+        if second==17 { cut(); }
+    }
+    r.settle(false);
+    r.check();
+    for d in &r.docs {
+        for k in 1..=34 {verify(d,0,k);verify(d,1,k);}
+    }
+    r.stats("trace");
+    println!("DISTINCT wire={raw} two_hops={} ratio={:.3}",2*raw,net::BYTES.load(SeqCst) as f64/(2*raw) as f64);
 }

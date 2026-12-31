@@ -16,7 +16,7 @@ s=p.read_text()
 a=s.index("    fn import(&mut self, docs: &mut dyn DocSet")
 b=s.index("    /// Send every document",a)
 q=s[a:b].replace('let retired = docs.retired(&doc);','let t0=Instant::now();let retired = docs.retired(&doc);').replace('let left = budget.map(', 'let t1=Instant::now();let left = budget.map(').replace('let began = Instant::now();','let t2=Instant::now();let size:usize=batch.iter().map(|(_,b)|b.len()).sum();let began = Instant::now();').replace('            if let (Some(budget), Some(aimed))','''            if t0.elapsed().as_millis()>12{
-                eprintln!("IMPORT peer={:?} doc={doc} budget={budget:?} size={size} taken={taken} whole={whole} ready={} version={} pack={} crdt={}",self.client(),self.arrived.len(),t1.duration_since(t0).as_micros(),t2.duration_since(t1).as_micros(),began.elapsed().as_micros());
+                eprintln!("IMPORT peer={:?} budget={budget:?} size={size} taken={taken} whole={whole} ready={} version={} pack={} crdt={}",self.client(),self.arrived.len(),t1.duration_since(t0).as_micros(),t2.duration_since(t1).as_micros(),began.elapsed().as_micros());
             }
             if let (Some(budget), Some(aimed))''')
 p.write_text(s[:a]+q+s[b:])
