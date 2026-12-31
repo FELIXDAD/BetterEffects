@@ -109,7 +109,13 @@ impl HistoryRewrite {
             return Ok(false);
         }
         let backup = self.backup();
-        let first = ProjectDocs::open(path)?.read(MARKER)?.is_none()
+        let reservation = || {
+            backup
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.len() == 0)
+        };
+        let first = reservation()
+            || ProjectDocs::open(path)?.read(MARKER)?.is_none()
             || (preserve && !backup.try_exists().map_err(io_err(&backup))?);
         let mut original = None;
         if package.torn
@@ -188,6 +194,10 @@ impl HistoryRewrite {
                 return Ok(false);
             }
             if let Some(copy) = &original {
+                // Only reclaim our reserved backup name under the saving lock.
+                if reservation() {
+                    fs::remove_file(&backup).map_err(io_err(&backup))?;
+                }
                 // No replacement of an existing file, even following a crash
                 // between publishing the backup and committing the new zip.
                 if let Err(e) = crate::durable::publish_new(copy, &backup) {
@@ -226,6 +236,17 @@ mod tests {
     };
     fn change() -> BTreeMap<String, Vec<u8>> {
         BTreeMap::from([("checkpoints/one".into(), vec![7; 4096])])
+    }
+    #[test]
+    fn history_rewrite_retries_an_empty_reserved_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("Film.bae");
+        Project::new().save_as(&file).unwrap();
+        let old = fs::read(&file).unwrap();
+        let rewrite = HistoryRewrite::begin(&file).unwrap();
+        fs::File::create_new(rewrite.backup()).unwrap();
+        assert!(rewrite.replace(change()).unwrap());
+        assert_eq!(fs::read(rewrite.backup()).unwrap(), old);
     }
     #[test]
     fn history_rewrite_never_publishes_an_incomplete_package() {
