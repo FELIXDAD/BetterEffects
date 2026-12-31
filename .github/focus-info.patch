@@ -1,0 +1,377 @@
+diff --git a/apps/bae/src/shell/aex_dialog.rs b/apps/bae/src/shell/aex_dialog.rs
+index 29af23d08f7..b66b007a224 100644
+--- a/apps/bae/src/shell/aex_dialog.rs
++++ b/apps/bae/src/shell/aex_dialog.rs
+@@ -284,6 +284,7 @@ impl Shell {
+             self.request_redraw();
+             return;
+         };
++        self.show_aex_info(answer.info);
+         self.join_step(answer.edits, step);
+         if !answer.message.is_empty() {
+             self.workspace.alert(PendingAlert::new(Alert::ok(
+@@ -295,6 +296,21 @@ impl Shell {
+         self.request_redraw();
+     }
+ 
++    /// Do not label another layer if the user moved on while a plug-in was busy.
++    fn show_aex_info(&self, info: Option<(PrimPath, drawn::Info)>) {
++        if let Some((layer, info)) = info
++            && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
++        {
++            let mut s = session.lock();
++            if s.selected_layers.contains(&layer) {
++                if let Some(color) = info.color {
++                    s.info.color = Some(color);
++                }
++                s.info.note = Some((s.selected_layers.clone(), info.lines.join("\n")));
++            }
++        }
++    }
++
+     /// Opens the dialog of the next effect that was added and needs it, unless one is open.
+     fn open_added(&mut self) {
+         while !self.aex_dialog
+@@ -441,6 +457,7 @@ impl Shell {
+                     self.request_redraw();
+                     return;
+                 };
++                self.show_aex_info(changes.info);
+                 if let Some((_, step)) = added {
+                     // (Part of adding it.)
+                     self.join_step(changes.edits, step);
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index e41b4b5f38f..76d52552c9c 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1577,6 +1577,9 @@ pub struct DialogResult {
+     pub is_error: bool,
+     /// After a [`DialogAction::Event`].
+     pub ui: Option<UiAnswer>,
++    /// What an effect wrote outside a custom control's event.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub info: Option<crate::ui::Info>,
+     /// What the plug-in keeps besides its parameters, if that changed.
+     #[serde(default)]
+     pub kept: Option<KeptData>,
+diff --git a/crates/bae-aex-runner/src/aegp/adv_app.rs b/crates/bae-aex-runner/src/aegp/adv_app.rs
+index 899993925c3..6f11a70895d 100644
+--- a/crates/bae-aex-runner/src/aegp/adv_app.rs
++++ b/crates/bae-aex-runner/src/aegp/adv_app.rs
+@@ -79,25 +79,29 @@ unsafe extern "C" fn info_text3_plus(
+     three_right: *const c_char,
+     three_left: *const c_char,
+ ) -> ae::PF_Err {
+-    let line = |left, right| {
+-        format!("{} {}", c_str(left), c_str(right))
+-            .trim()
+-            .to_owned()
+-    };
+-    let lines = vec![
+-        c_str(one),
+-        line(two_left, two_right),
+-        line(three_left, three_right),
+-    ];
+-    tell(|info| info.lines = lines)
++    tell(|info| {
++        let line = |left, right| {
++            let mut text = format!("{} {}", c_str(left), c_str(right));
++            text.truncate(text.trim_end().len());
++            text.drain(..text.len() - text.trim_start().len());
++            text
++        };
++        info.lines = vec![
++            c_str(one),
++            line(two_left, two_right),
++            line(three_left, three_right),
++        ];
++    })
+ }
+ 
+ /// PF_AppendInfoText: after what is there.
+ unsafe extern "C" fn append_info_text(more: *const c_char) -> ae::PF_Err {
+-    let more = c_str(more);
+-    tell(|info| match info.lines.last_mut() {
+-        Some(last) => last.push_str(&more),
+-        None => info.lines.push(more),
++    tell(|info| {
++        let more = c_str(more);
++        match info.lines.last_mut() {
++            Some(last) => last.push_str(&more),
++            None => info.lines.push(more),
++        }
+     })
+ }
+ 
+diff --git a/crates/bae-aex-runner/src/host/dialog.rs b/crates/bae-aex-runner/src/host/dialog.rs
+index 9215eb22cfb..87d6086f111 100644
+--- a/crates/bae-aex-runner/src/host/dialog.rs
++++ b/crates/bae-aex-runner/src/host/dialog.rs
+@@ -519,6 +519,7 @@ impl Module {
+             .collect();
+         let mut result = DialogResult::default();
+         let mut rerender = false;
++        let interaction = events::During::begin();
+         if let Some((cmd, name, mut extra)) = command {
+             let extra = match cmd {
+                 ae::PF_Cmd_DO_DIALOG => std::ptr::null_mut(),
+@@ -575,6 +576,7 @@ impl Module {
+             result.values.retain(|(i, _)| streamed.contains(i));
+         }
+         self.update_params_ui(&mut data, &mut list)?;
++        result.info = interaction.take_info();
+         result.controls = Self::changed_controls(call, &before);
+         Ok(result)
+     }
+@@ -838,6 +840,68 @@ pub(super) mod tests {
+         0
+     }
+ 
++    #[test]
++    fn an_effect_writes_info_during_a_preset_change_and_update() {
++        unsafe extern "C" fn entry(
++            cmd: ae::PF_Cmd,
++            input: *mut ae::PF_InData,
++            output: *mut ae::PF_OutData,
++            params: ae::PF_ParamList,
++            layer: *mut ae::PF_LayerDef,
++            extra: *mut c_void,
++        ) -> ae::PF_Err {
++            // SAFETY: the command supplies the list and the host's suite table.
++            unsafe {
++                let result = presets(cmd, input, output, params, layer, extra);
++                let changed = cmd as u32 == ae::PF_Cmd_USER_CHANGED_PARAM as u32;
++                let update = cmd as u32 == ae::PF_Cmd_UPDATE_PARAMS_UI as u32;
++                if changed || update {
++                    let app: &ae::PF_AdvAppSuite2 =
++                        events::tests::suite(&*input, ae::kPFAdvAppSuite, 2);
++                    let choice = (**params.add(1)).u.pd.value;
++                    let (a, b, c) = (c"One".as_ptr(), c"Two".as_ptr(), c"Three".as_ptr());
++                    if changed {
++                        app.PF_InfoDrawColor.unwrap()(ae::PF_Pixel {
++                            red: 12,
++                            green: 24,
++                            blue: 36,
++                            alpha: 255,
++                        });
++                        app.PF_InfoDrawText.unwrap()(a, b);
++                    } else if choice == 2 {
++                        app.PF_InfoDrawText3Plus.unwrap()(a, b, a, c, b);
++                        app.PF_AppendInfoText.unwrap()(c"!".as_ptr());
++                    } else if (**params.add(2)).u.fs_d.value == 1.0 {
++                        app.PF_InfoDrawText3.unwrap()(a, b, c);
++                    }
++                }
++                result
++            }
++        }
++        let module = set_up("Info", entry);
++        let ask = |action, choice, slider| {
++            let values = vec![
++                ParamValue::Choice(choice),
++                ParamValue::Float(slider),
++                ParamValue::Float(0.0),
++            ];
++            module
++                .answer(dialog(action, values), Asks::none())
++                .unwrap()
++                .info
++        };
++        let one = ask(DialogAction::Changed(1), 1, 0.0).unwrap();
++        assert_eq!(one.lines, ["One", "Two"]);
++        assert_eq!(one.color, Some([12, 24, 36, 255]));
++        let two = ask(DialogAction::Changed(1), 2, 0.0).unwrap();
++        assert_eq!(two.lines, ["One", "One Two", "Two Three!"]);
++        assert_eq!(two.color, one.color);
++        let updated = ask(DialogAction::Update, 1, 1.0).unwrap();
++        assert_eq!(updated.lines, ["One", "Two", "Three"]);
++        assert_eq!(updated.color, None);
++        assert_eq!(ask(DialogAction::Update, 1, 0.0), None);
++    }
++
+     /// The plug-in hears that its menu changed, and answers with the slider the
+     /// preset sets and what it shows now; asked only for that, it says nothing
+     /// about values. A parameter it does not watch is no question.
+diff --git a/crates/bae-aex-runner/src/host/events.rs b/crates/bae-aex-runner/src/host/events.rs
+index 5d99b7f8d56..53c7b98bdf7 100644
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -631,14 +631,15 @@ unsafe extern "C" fn layer_to_comp_matrix(
+     give_matrix(out, matrix_to_comp(refcon))
+ }
+ 
+-/// What the plug-in wrote into the Info panel during the event that is going on.
++/// What the plug-in wrote during one interaction, including its UI update.
+ static INFO: std::sync::Mutex<Option<Info>> = std::sync::Mutex::new(None);
+ 
+-/// Changes that ([`UiAnswer::info`]). Between events there is nowhere to show it.
++/// Writes from the plug-in can come from its own threads.
+ pub(crate) fn tell(change: impl FnOnce(&mut Info)) -> ae::PF_Err {
+     let mut info = INFO.lock().unwrap_or_else(|e| e.into_inner());
+-    if !IN_EVENT.load(Ordering::Relaxed) {
+-        crate::gaps::not_yet("text in the Info panel outside of events");
++    if !CAPTURING.load(Ordering::Relaxed) {
++        drop(info);
++        crate::gaps::not_yet("text in the Info panel outside of interactions");
+         return ae::PF_Err_NONE as ae::PF_Err;
+     }
+     change(info.get_or_insert_default());
+@@ -647,9 +648,11 @@ pub(crate) fn tell(change: impl FnOnce(&mut Info)) -> ae::PF_Err {
+ 
+ /// Lines for the Info panel: those that are not empty.
+ pub(crate) fn tell_lines(lines: &[*const ae::A_char]) -> ae::PF_Err {
+-    let lines = lines.iter().filter(|l| !l.is_null()).map(|l| c_str(*l));
+-    let lines: Vec<String> = lines.collect();
+-    tell(|info| info.lines = lines)
++    tell(|info| {
++        info.lines.clear();
++        info.lines
++            .extend(lines.iter().filter(|l| !l.is_null()).map(|l| c_str(*l)));
++    })
+ }
+ 
+ pub(crate) fn tell_color(c: ae::PF_Pixel) -> ae::PF_Err {
+@@ -668,8 +671,7 @@ unsafe extern "C" fn info_text(
+     tell_lines(&[one, two])
+ }
+ 
+-/// An event goes on.
+-static IN_EVENT: AtomicBool = AtomicBool::new(false);
++static CAPTURING: AtomicBool = AtomicBool::new(false);
+ 
+ /// The pointer the plug-in set with PF_SetCursor during it (0: none).
+ static CURSOR: AtomicI32 = AtomicI32::new(0);
+@@ -678,15 +680,30 @@ pub(crate) fn set_cursor(to: ae::PF_CursorType) {
+     CURSOR.store(to as i32, Ordering::Relaxed);
+ }
+ 
+-/// [`IN_EVENT`] until this is dropped.
+-struct During;
++/// A runner handles one interaction at a time, including on early return.
++pub(super) struct During {
++    #[cfg(test)]
++    _guard: std::sync::MutexGuard<'static, ()>,
++}
+ 
+ impl During {
+-    fn begin() -> Self {
+-        IN_EVENT.store(true, Ordering::Relaxed);
++    pub(super) fn begin() -> Self {
++        // Only tests run several plug-ins in the same process concurrently.
++        #[cfg(test)]
++        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
++        let during = Self {
++            #[cfg(test)]
++            _guard: ONE.lock().unwrap_or_else(|e| e.into_inner()),
++        };
+         CURSOR.store(0, Ordering::Relaxed);
+-        *INFO.lock().unwrap_or_else(|e| e.into_inner()) = None;
+-        During
++        CAPTURING.store(true, Ordering::Relaxed);
++        during
++    }
++
++    pub(super) fn take_info(self) -> Option<Info> {
++        let mut info = INFO.lock().unwrap_or_else(|e| e.into_inner());
++        CAPTURING.store(false, Ordering::Relaxed);
++        info.take()
+     }
+ 
+     /// What the plug-in wants of the panel and the pointer.
+@@ -695,13 +712,17 @@ impl During {
+         if set != 0 {
+             answer.cursor = set;
+         }
+-        answer.info = INFO.lock().unwrap_or_else(|e| e.into_inner()).take();
++        answer.info = self.take_info();
+     }
+ }
+ 
+ impl Drop for During {
+     fn drop(&mut self) {
+-        IN_EVENT.store(false, Ordering::Relaxed);
++        if CAPTURING.load(Ordering::Relaxed) {
++            let mut info = INFO.lock().unwrap_or_else(|e| e.into_inner());
++            CAPTURING.store(false, Ordering::Relaxed);
++            *info = None;
++        }
+     }
+ }
+ 
+@@ -905,6 +926,20 @@ pub(super) mod tests {
+                                 return 0;
+                             }
+                             set(f64::from(click.screen_point.h));
++                            e.cbs.info_draw_text.unwrap()(
++                                e.cbs.refcon,
++                                c"Bar".as_ptr(),
++                                std::ptr::null(),
++                            );
++                            e.cbs.info_draw_color.unwrap()(
++                                e.cbs.refcon,
++                                ae::PF_Pixel {
++                                    red: 255,
++                                    green: 127,
++                                    blue: 0,
++                                    alpha: 255,
++                                },
++                            );
+                             click.continue_refcon[0] = 42;
+                             click.send_drag = 1;
+                         }
+@@ -1398,7 +1433,11 @@ pub(super) mod tests {
+         let (values, ui) = ask(1, UiEventKind::Click, 70, 1, 30.0);
+         assert_eq!(values, [(1, Value::Float(70.0))]);
+         assert!(ui.drag && wide(&ui) == 70.0);
++        let info = ui.info.unwrap();
++        assert_eq!(info.lines, ["Bar"]);
++        assert_eq!(info.color, Some([255, 127, 0, 255]));
+         let (values, ui) = ask(1, UiEventKind::Drag { last: false }, 80, 1, 70.0);
++        assert!(ui.info.is_none());
+         assert_eq!(values, [(1, Value::Float(80.0))]);
+         assert!(ui.drag);
+         let (values, ui) = ask(1, UiEventKind::Drag { last: true }, 90, 1, 80.0);
+diff --git a/crates/bae-aex/src/effect/dialog.rs b/crates/bae-aex/src/effect/dialog.rs
+index f5ec85239c8..ee9a53c8b16 100644
+--- a/crates/bae-aex/src/effect/dialog.rs
++++ b/crates/bae-aex/src/effect/dialog.rs
+@@ -49,6 +49,7 @@ pub struct Changes {
+     /// The control `DialogAction::Event` was about: its parameter's disk id and
+     /// its panel.
+     ui: Option<((u32, u64), UiAnswer)>,
++    info: Option<drawn::Info>,
+     asks_dialog: bool,
+     refused: bool,
+     refresh: bool,
+@@ -57,6 +58,7 @@ pub struct Changes {
+ }
+ 
+ pub struct Writeback {
++    pub info: Option<(PrimPath, drawn::Info)>,
+     pub edits: Vec<serde_json::Value>,
+     pub conflict: Option<String>,
+     pub message: String,
+@@ -95,6 +97,7 @@ impl Changes {
+     /// None means the effect or its layer disappeared while the editor was open.
+     pub fn prepare(self, stage: &Stage) -> Option<Writeback> {
+         let mut write = Writeback {
++            info: self.info.map(|info| (self.layer.clone(), info)),
+             edits: Vec::new(),
+             conflict: None,
+             message: self.message,
+@@ -675,6 +678,7 @@ impl AexEffect {
+             is_error: result.is_error,
+             quiet,
+             ui: None,
++            info: result.info,
+             asks_dialog: result.asks_dialog,
+             refused: result.refused,
+             refresh: result.refresh,
+@@ -1130,6 +1134,7 @@ mod tests {
+             is_error: false,
+             quiet: false,
+             ui: None,
++            info: None,
+             asks_dialog: false,
+             refused: false,
+             refresh: false,

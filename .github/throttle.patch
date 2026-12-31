@@ -1,0 +1,261 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index b01879f374e..59b3aed3f1a 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -2147,6 +2147,8 @@ pub struct Runner {
+     /// Tells whether it works on a frame ([`Runner::watch_cpu`]).
+     cpu: Option<CpuTime>,
+     patience: Patience,
++    /// Last progress update acknowledged without cancellation.
++    progress_at: Option<std::time::Instant>,
+     /// How long a question no window belongs to may take, its plug-in's start
+     /// included.
+     answer_within: Duration,
+@@ -2311,6 +2313,7 @@ impl Runner {
+             alive: true,
+             cpu: None,
+             patience: Patience::FRAME,
++            progress_at: None,
+             answer_within: Duration::from_secs(60),
+             wanted: None,
+             asked: Vec::new(),
+@@ -2716,9 +2719,11 @@ impl Runner {
+     ) -> Result<Reply, RunnerError> {
+         let mut watch = Watch::default();
+         loop {
+-            let until = std::time::Instant::now() + timeout;
++            let began = std::time::Instant::now();
++            let until = began + timeout;
+             match self.message(until, &mut watch)? {
+                 Some(message) => return self.reply(message),
++                None if self.progress_at.is_some_and(|at| at >= began) => {}
+                 None if waits(&self.windows) => {}
+                 None => return Err(self.not_answering(timeout)),
+             }
+@@ -2732,10 +2737,13 @@ impl Runner {
+         until: std::time::Instant,
+         watch: &mut Watch,
+     ) -> Result<Option<io::Result<Vec<u8>>>, RunnerError> {
++        let mut check = std::time::Instant::now() + memory::EVERY;
+         loop {
+             let left = until.saturating_duration_since(std::time::Instant::now());
+             match self.replies.recv_timeout(left.min(memory::EVERY)) {
+                 Ok(message) => match self.answered(message)? {
++                    // Continuous updates must not starve the memory and preview checks.
++                    None if std::time::Instant::now() >= check.min(until) => {}
+                     None => continue,
+                     message => return Ok(message),
+                 },
+@@ -2755,7 +2763,9 @@ impl Runner {
+                 self.stop("it opened a window".into());
+                 return Err(RunnerError::Unseen);
+             }
+-            if left <= memory::EVERY {
++            let now = std::time::Instant::now();
++            check = now + memory::EVERY;
++            if now >= until {
+                 return Ok(None);
+             }
+         }
+@@ -2779,7 +2789,11 @@ impl Runner {
+             return Ok(Some(message));
+         };
+         if let Asked::Progress(progress) = question {
++            let tick = matches!(progress, crate::windows::Progress::Tick(..));
+             let reply = crate::windows::update(self.pid(), progress);
++            if tick && reply != Answer::Cancelled {
++                self.progress_at = Some(std::time::Instant::now());
++            }
+             self.send(&Request::Answer(reply))?;
+             return Ok(None);
+         }
+@@ -2820,7 +2834,8 @@ impl Runner {
+                 _ => None,
+             };
+             last = (now, cpu);
+-            if let Some(why) = p.give_up(now - asked, quiet) {
++            let since = now - self.progress_at.unwrap_or(asked).max(asked);
++            if let Some(why) = p.give_up(since, quiet.map(|q| q.min(since))) {
+                 return Err(self.stop(why));
+             }
+             if now - asked >= p.min && self.wanted.as_ref().is_some_and(|w| !w()) {
+@@ -2871,6 +2886,9 @@ impl Runner {
+                 return self.reply(message);
+             }
+             let waits = self.windows.any();
++            if let Some(at) = self.progress_at {
++                until = until.max(at + timeout);
++            }
+             if std::time::Instant::now() >= until {
+                 if !waits {
+                     return Err(self.not_answering(timeout));
+diff --git a/crates/bae-aex-host/src/windows.rs b/crates/bae-aex-host/src/windows.rs
+index f43bf6bbf0c..9df023bdea8 100644
+--- a/crates/bae-aex-host/src/windows.rs
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -239,8 +239,8 @@ fn changed() {
+ pub enum Progress {
+     /// Begin a command with the plug-in's title and optional cancel label.
+     Begin(u64, String, String, bool),
+-    /// Work done, total work.
+-    Tick(u64, i32, i32),
++    /// Percentage, or no fixed total.
++    Tick(u64, Option<u8>),
+     /// The plug-in has finished.
+     End(u64),
+ }
+@@ -259,7 +259,6 @@ pub struct Work {
+     /// The user cancelled, but the plug-in is still cleaning up.
+     pub cancelled: bool,
+     owner: (u32, u64),
+-    endless: bool,
+ }
+ 
+ static WORK: Mutex<Vec<Work>> = Mutex::new(Vec::new());
+@@ -303,17 +302,14 @@ pub(crate) fn update(pid: u32, op: Progress) -> crate::general::Answer {
+             percent: (!endless).then_some(0),
+             cancelled: false,
+             owner: (pid, key),
+-            endless,
+         }),
+-        Progress::Tick(key, done, total) => {
++        Progress::Tick(key, percent) => {
+             let Some(work) = list.iter_mut().find(|w| w.owner == (pid, key)) else {
+                 return Answer::Noted;
+             };
+             if work.cancelled {
+                 return Answer::Cancelled;
+             }
+-            let percent = (!work.endless && total > 0)
+-                .then(|| (i64::from(done.clamp(0, total)) * 100 / i64::from(total)) as u8);
+             if percent == work.percent {
+                 return Answer::Noted;
+             }
+@@ -335,12 +331,8 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
+             Progress::Begin(1, "Analysis".into(), String::new(), false),
+         )
+     };
+-    let tick = |pid| update(pid, Progress::Tick(1, 5, 10));
++    let tick = |pid| update(pid, Progress::Tick(1, Some(50)));
+     assert_eq!(begin(41), Answer::Noted);
+-    assert_eq!(update(41, Progress::Tick(1, 11, 10)), Answer::Noted);
+-    assert_eq!(work().unwrap().percent, Some(100));
+-    assert_eq!(update(41, Progress::Tick(1, 0, 0)), Answer::Noted);
+-    assert_eq!(work().unwrap().percent, None);
+     assert_eq!(tick(41), Answer::Noted);
+     let first = work().unwrap();
+     assert_eq!(first.percent, Some(50));
+@@ -359,7 +351,7 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
+     finished(42);
+     assert_eq!(work().unwrap().id, first.id);
+     update(41, Progress::Begin(2, "Scan".into(), "Stop".into(), true));
+-    assert_eq!(update(41, Progress::Tick(2, 1, 2)), Answer::Noted);
++    assert_eq!(update(41, Progress::Tick(2, None)), Answer::Noted);
+     assert_eq!(work().unwrap().percent, None);
+     assert_eq!(work().unwrap().cancel, "Stop");
+     update(41, Progress::End(2));
+diff --git a/crates/bae-aex-runner/src/aegp/dialogs.rs b/crates/bae-aex-runner/src/aegp/dialogs.rs
+index f8beba83ea0..6c82cc0649e 100644
+--- a/crates/bae-aex-runner/src/aegp/dialogs.rs
++++ b/crates/bae-aex-runner/src/aegp/dialogs.rs
+@@ -5,7 +5,8 @@
+ #![allow(clippy::unnecessary_cast)]
+ 
+ use std::collections::HashMap;
+-use std::sync::{Mutex, PoisonError};
++use std::sync::{LazyLock, Mutex, PoisonError};
++use std::time::{Duration, Instant};
+ 
+ use after_effects_sys as ae;
+ use bae_aex_host::windows::Progress;
+@@ -54,8 +55,14 @@ pub(super) unsafe extern "C" fn font(
+     ok()
+ }
+ 
+-/// Opaque local handles and the corresponding serial numbers in the host.
+-static OPEN: Mutex<Option<HashMap<usize, u64>>> = Mutex::new(None);
++struct Dialog {
++    key: u64,
++    endless: bool,
++    sent: Option<(Instant, Option<u8>)>,
++    cancelled: bool,
++}
++
++static OPEN: LazyLock<Mutex<HashMap<usize, Dialog>>> = LazyLock::new(Default::default);
+ 
+ /// PF_CreateNewAppProgressDialog.
+ pub(super) unsafe extern "C" fn new_progress(
+@@ -76,10 +83,17 @@ pub(super) unsafe extern "C" fn new_progress(
+     static NEXT: AtomicU64 = AtomicU64::new(1);
+     let key = NEXT.fetch_add(1, Ordering::Relaxed);
+     let made = Box::into_raw(Box::new(0u8));
+-    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+-    open.get_or_insert_default().insert(made as usize, key);
+-    drop(open);
+-    crate::general::progress(Progress::Begin(key, title, cancel, endless != 0));
++    let endless = endless != 0;
++    let state = Dialog {
++        key,
++        endless,
++        sent: None,
++        cancelled: false,
++    };
++    OPEN.lock()
++        .unwrap_or_else(PoisonError::into_inner)
++        .insert(made as usize, state);
++    crate::general::progress(Progress::Begin(key, title, cancel, endless));
+     *out = made.cast();
+     ok()
+ }
+@@ -90,12 +104,34 @@ pub(super) unsafe extern "C" fn update_progress(
+     done: ae::A_long,
+     total: ae::A_long,
+ ) -> ae::PF_Err {
+-    let open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+-    let Some(&key) = open.as_ref().and_then(|o| o.get(&(dialog as usize))) else {
++    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
++    let Some(state) = open.get_mut(&(dialog as usize)) else {
+         return bad();
+     };
++    if state.cancelled {
++        return ae::PF_Interrupt_CANCEL as _;
++    }
++    let percent = (!state.endless && total > 0)
++        .then(|| (i64::from(done.clamp(0, total)) * 100 / i64::from(total)) as u8);
++    let now = Instant::now();
++    if let Some((at, previous)) = state.sent {
++        let interval = if previous == percent {
++            Duration::from_millis(50)
++        } else {
++            Duration::from_nanos(33_333_334)
++        };
++        if now.duration_since(at) < interval {
++            return ok();
++        }
++    }
++    let key = state.key;
++    state.sent = Some((now, percent));
+     drop(open);
+-    if crate::general::progress(Progress::Tick(key, done, total)) {
++    if crate::general::progress(Progress::Tick(key, percent)) {
++        let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
++        if let Some(current) = open.get_mut(&(dialog as usize)).filter(|d| d.key == key) {
++            current.cancelled = true;
++        }
+         return ae::PF_Interrupt_CANCEL as _;
+     }
+     ok()
+@@ -104,11 +140,11 @@ pub(super) unsafe extern "C" fn update_progress(
+ /// PF_DisposeAppProgressDialog.
+ pub(super) unsafe extern "C" fn end_progress(dialog: ae::PF_AppProgressDialogP) -> ae::PF_Err {
+     let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+-    let Some(key) = open.as_mut().and_then(|o| o.remove(&(dialog as usize))) else {
++    let Some(state) = open.remove(&(dialog as usize)) else {
+         return bad();
+     };
+     drop(open);
+-    crate::general::progress(Progress::End(key));
++    crate::general::progress(Progress::End(state.key));
+     // SAFETY: made by `new_progress`, and no longer known.
+     drop(unsafe { Box::from_raw(dialog.cast::<u8>()) });
+     ok()
