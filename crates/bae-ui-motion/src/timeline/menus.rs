@@ -434,8 +434,25 @@ fn reset_default(
     // Shape groups also have transform attributes, in their own local space.
     if attr.starts_with("transform:") && query::is_layer(stage, path) {
         let comp = query::owning_comp(stage, path)?;
-        let position = || query::comp_info(stage, &comp).map(|info| actions::reset_position(&info));
+        let position = || {
+            let info = query::comp_info(stage, &comp)?;
+            let mut p = actions::reset_position(&info);
+            match query::layer_kind(stage, path)?.as_str() {
+                "camera" => {
+                    p.z = -common::action_eval(cx.resources)
+                        .value(stage, path, "camera:zoom", now)?
+                        .as_f64()?;
+                }
+                "light" => p = bae_motion::layer::default_light_position(&info),
+                _ => {}
+            }
+            Some(p)
+        };
         let value = match attr {
+            "transform:point_of_interest" => {
+                let info = query::comp_info(stage, &comp)?;
+                Some(Value::Vec3(actions::reset_position(&info).to_array()))
+            }
             "transform:position" => Some(Value::Vec3(position()?.to_array())),
             "transform:position_x" => Some(Value::Float(position()?.x)),
             "transform:position_y" => Some(Value::Float(position()?.y)),
