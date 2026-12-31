@@ -3129,6 +3129,7 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &Shar
         if crate::artwork::paste(cx, session) {
             return true;
         }
+        crate::layer_styles::clipboard::receive(&mut session.lock());
         if !session.lock().has_copied() {
             crate::artwork::paste_nothing(cx);
             return true;
@@ -3151,6 +3152,9 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &Shar
         )
     {
         let mut s = session.lock();
+        if id == ids::COPY {
+            crate::layer_styles::clipboard::publish(&s);
+        }
         s.artwork.copied_here();
         s.item_clipboard.clear();
     }
@@ -3263,6 +3267,9 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
     if id == ids::CUT {
         // AE: Cut = Copy + Clear (one undo step: the Clear).
         if handle(&Invocation::new(ids::COPY), cx, session) {
+            if crate::layer_styles::clipboard::cut(cx, &mut session.lock()) {
+                return true;
+            }
             handle(&Invocation::new(ids::DELETE), cx, session);
         }
         return true;
@@ -4083,9 +4090,17 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
     // AE: Duplicate on a top-level group (Effects, like Contents, Masks and
     // Transform) duplicates the layer.
     let effects_group = s.selected_groups.iter().any(|g| g.ends_with("#effects"));
+    let styles = s.selected_groups.iter().any(|g| g.contains("#styles"));
     match id {
-        ids::COPY if keys.is_empty() && !content.is_empty() => {
-            s.content_clipboard = bae_motion::copy_content(stage, &content);
+        ids::COPY if keys.is_empty() && (!content.is_empty() || styles) => {
+            let mut copied = bae_motion::copy_content(stage, &content);
+            if styles {
+                copied.extend(crate::layer_styles::clipboard::copy(stage, &s, &layers));
+            }
+            if copied.is_empty() {
+                return false;
+            }
+            s.content_clipboard = copied;
             s.layer_clipboard.clear();
             s.clipboard = None;
             s.expression_clipboard.clear();
@@ -4223,6 +4238,13 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             cx.invoke_with("effect.remove", json!({ "effects": content }));
             s.selected_groups.clear();
             s.selected_effects.clear();
+        }
+        ids::PASTE
+            if s.content_clipboard
+                .iter()
+                .any(crate::layer_styles::clipboard::is_style) =>
+        {
+            crate::layer_styles::clipboard::paste(cx, &mut s, &layers);
         }
         // Copied effects onto every selected layer that takes effects: at the
         // bottom, a selected effect of the same kind replaced (effect.paste),
@@ -5642,10 +5664,13 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         })
                     })
                     .collect();
-                cx.invoke_with(
-                    "key.paste_many",
-                    json!({"items": items, "reversed": reversed, "values": clip.values}),
-                );
+                cx.one_step(|cx| {
+                    crate::layer_styles::clipboard::prepare(cx, &items);
+                    cx.invoke_with(
+                        "key.paste_many",
+                        json!({"items": items, "reversed": reversed, "values": clip.values}),
+                    );
+                });
                 if !landing.is_empty() {
                     s.selected_keys = landing.clone();
                     s.expect(Pending::Keys(landing));
@@ -5745,7 +5770,10 @@ fn key_paste_items(
             } else {
                 PrimPath::new(&format!("{layer}/{}", prop.rel)).ok()
             };
-            if let Some(path) = path.filter(|p| takes(p, &prop.attr, prop)) {
+            if let Some(path) = path.filter(|p| {
+                takes(p, &prop.attr, prop)
+                    || crate::layer_styles::clipboard::missing_group(stage, p, &prop.attr).is_some()
+            }) {
                 items.push(item(path, &prop.attr, prop));
             }
         }

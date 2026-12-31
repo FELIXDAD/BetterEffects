@@ -386,3 +386,295 @@ fn psd_style_is_removed_from_one_instance_and_undo_restores_inheritance() {
         Some(source)
     );
 }
+
+fn style_action(h: &mut H, tl: &mut TimelinePanel, id: &str) {
+    let r = h.action(tl, Invocation::new(id));
+    h.apply(&r);
+}
+
+fn style_select(h: &H, targets: &[PrimPath], rows: Vec<String>) {
+    let session = h.session();
+    let mut s = session.lock();
+    s.selected_layers = targets.to_vec();
+    s.selected_groups = rows;
+    s.selected_props.clear();
+    s.selected_keys.clear();
+    s.sync_effects_from_groups();
+}
+
+#[test]
+fn style_transfer_whole_group_replaces_all_across_comps_and_survives_reopen() {
+    let (mut h, from, p) = styled();
+    let mut tl = h.bars();
+    let alpha = param_attr(103);
+    for (attr, value) in [
+        (param_attr(3), Value::Float(61.)),
+        (param_attr(300), Value::Bool(false)),
+        ("enabled".to_owned(), Value::Bool(false)),
+    ] {
+        h.run("attr.set", json!({"path":p,"attr":attr,"value":value}));
+    }
+    h.run(
+        "attr.set_animated",
+        json!({"path":p,"attr":alpha,"animated":true,"time":0}),
+    );
+    h.run(
+        "attr.set_at",
+        json!({"path":p,"attr":alpha,"time":SEC,"value":Value::Float(77.)}),
+    );
+    h.run(
+        "attr.set_expression",
+        json!({"path":p,"attr":alpha,"source":"value + 1","enabled":false}),
+    );
+    style_select(
+        &h,
+        std::slice::from_ref(&from),
+        vec![format!("{from}#styles")],
+    );
+    style_action(&mut h, &mut tl, ids::COPY);
+    assert!(h.session().lock().layer_clipboard.is_empty());
+    let other = path(&h.run("comp.create", json!({"width":640,"height":360}))["path"]);
+    let targets =
+        [0, 1].map(|_| path(&h.run("layer.create", json!({"comp":other,"kind":"solid"}))["path"]));
+    h.run(
+        "layer.styles",
+        json!({"layers":[targets[1]],"operation":"add","style":"frameFX"}),
+    );
+    h.session().lock().open_comp(&other);
+    style_select(&h, &targets, vec![]);
+    style_action(&mut h, &mut tl, ids::PASTE);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("styles.bae");
+    bae_model::Project::from_stage(h.stage.reading_copy())
+        .save_as(&file)
+        .unwrap();
+    let saved = bae_model::Project::open(&file).unwrap();
+    for target in &targets {
+        let q = target.child(layer_styles::PRIM).unwrap();
+        for attr in [
+            alpha.clone(),
+            param_attr(300),
+            param_attr(3),
+            "enabled".to_owned(),
+        ] {
+            assert_eq!(
+                query::attr_spec(&saved.stage, &q, &attr),
+                query::attr_spec(&h.stage, &p, &attr)
+            );
+        }
+        assert!(query::attr_spec(&saved.stage, &q, &param_attr(900)).is_none());
+    }
+    h.undo();
+    assert!(layer_styles::effective_styles(&h.stage, &targets[0]).is_none());
+    let q = targets[1].child(layer_styles::PRIM).unwrap();
+    assert!(query::attr_spec(&h.stage, &q, &param_attr(900)).is_some());
+}
+
+#[test]
+fn style_transfer_partial_replaces_only_the_named_style() {
+    let (mut h, from, p) = styled();
+    let mut tl = h.bars();
+    let target = path(&h.run("layer.create", json!({"comp":h.comp,"kind":"solid"}))["path"]);
+    for style in ["dropShadow", "frameFX"] {
+        h.run(
+            "layer.styles",
+            json!({"layers":[target],"operation":"add","style":style}),
+        );
+    }
+    h.run(
+        "attr.set",
+        json!({"path":p,"attr":param_attr(103),"value":Value::Float(23.)}),
+    );
+    style_select(
+        &h,
+        std::slice::from_ref(&from),
+        vec![format!("{from}#styles#dropShadow")],
+    );
+    style_action(&mut h, &mut tl, ids::CUT);
+    assert_eq!(
+        query::static_value(&h.stage.prim(&p).unwrap(), &param_attr(100)),
+        Some(Value::Bool(false))
+    );
+    assert!(query::attr_spec(&h.stage, &p, &param_attr(300)).is_some());
+    style_select(&h, std::slice::from_ref(&target), vec![]);
+    style_action(&mut h, &mut tl, ids::PASTE);
+    let q = target.child(layer_styles::PRIM).unwrap();
+    let read = |h: &H, id| query::static_value(&h.stage.prim(&q).unwrap(), &param_attr(id));
+    assert_eq!(read(&h, 103), Some(Value::Float(23.)));
+    assert_eq!(read(&h, 900), Some(Value::Bool(true)));
+    assert_eq!(read(&h, 300), None);
+    h.undo();
+    assert_eq!(read(&h, 103), Some(Value::Float(75.)));
+    h.undo();
+    assert!(query::attr_spec(&h.stage, &p, &param_attr(100)).is_some());
+}
+
+#[test]
+fn style_transfer_effect_and_shadow_cut_and_paste_together() {
+    let (mut h, from, p) = styled();
+    let mut tl = h.bars();
+    let fx = layers::slider(&mut h);
+    let to = path(&h.run("layer.create", json!({"comp":h.comp,"kind":"solid"}))["path"]);
+    style_select(
+        &h,
+        std::slice::from_ref(&from),
+        vec![format!("{from}#{fx}"), format!("{from}#styles#dropShadow")],
+    );
+    style_action(&mut h, &mut tl, ids::CUT);
+    assert!(!h.stage.has_prim(&fx));
+    assert_eq!(
+        query::static_value(&h.stage.prim(&p).unwrap(), &param_attr(100)),
+        Some(Value::Bool(false))
+    );
+    h.undo();
+    assert!(h.stage.has_prim(&fx));
+    assert!(query::attr_spec(&h.stage, &p, &param_attr(100)).is_some());
+    style_select(&h, std::slice::from_ref(&to), vec![]);
+    style_action(&mut h, &mut tl, ids::PASTE);
+    assert_eq!(bae_motion::effect::effects_of(&h.stage, &to).len(), 1);
+    assert!(layer_styles::effective_styles(&h.stage, &to).is_some());
+    h.undo();
+    assert!(bae_motion::effect::effects_of(&h.stage, &to).is_empty());
+    assert!(layer_styles::effective_styles(&h.stage, &to).is_none());
+}
+
+#[test]
+fn style_transfer_parameter_and_keys_create_missing_group_only() {
+    let (mut h, from, p) = styled();
+    let mut tl = h.bars();
+    let to = path(&h.run("layer.create", json!({"comp":h.comp,"kind":"solid"}))["path"]);
+    let q = to.child(layer_styles::PRIM).unwrap();
+    let dist = param_attr(106);
+    let alpha = param_attr(103);
+    h.run(
+        "attr.set",
+        json!({"path":p,"attr":dist,"value":Value::Float(19.)}),
+    );
+    h.run(
+        "attr.set_animated",
+        json!({"path":p,"attr":alpha,"animated":true,"time":0}),
+    );
+    h.run(
+        "attr.set_at",
+        json!({"path":p,"attr":alpha,"time":SEC,"value":Value::Float(77.)}),
+    );
+    for keys in [false, true] {
+        style_select(&h, std::slice::from_ref(&from), vec![]);
+        if keys {
+            h.session().lock().selected_keys = [Time::ZERO, Time(SEC)]
+                .map(|time| KeyRef::new(p.clone(), &alpha, time))
+                .into();
+        } else {
+            h.session().lock().selected_props = vec![(p.clone(), dist.clone())];
+        }
+        style_action(&mut h, &mut tl, ids::COPY);
+        style_select(&h, std::slice::from_ref(&to), vec![]);
+        style_action(&mut h, &mut tl, ids::PASTE);
+        let value = query::attr_spec(&h.stage, &q, &dist).unwrap().value.clone();
+        assert_eq!(value, Some(Value::Float(if keys { 5. } else { 19. })));
+        let copied = query::attr_spec(&h.stage, &q, &alpha).unwrap();
+        assert_eq!(copied.keyframes.len(), if keys { 2 } else { 0 });
+        assert!(query::attr_spec(&h.stage, &q, &param_attr(300)).is_none());
+        h.undo();
+        assert!(!h.stage.has_prim(&q));
+    }
+}
+
+#[test]
+fn style_transfer_duplicate_copies_layer_and_cut_disables_the_group() {
+    let (mut h, from, p) = styled();
+    let mut tl = h.bars();
+    for suffix in ["styles", "styles#dropShadow"] {
+        style_select(
+            &h,
+            std::slice::from_ref(&from),
+            vec![format!("{from}#{suffix}")],
+        );
+        style_action(&mut h, &mut tl, ids::DUPLICATE);
+        let all = query::comp_layers(&h.stage, &h.comp);
+        assert_eq!(all.len(), 2);
+        assert!(
+            all.iter()
+                .all(|l| layer_styles::effective_styles(&h.stage, l).is_some())
+        );
+        h.undo();
+    }
+    style_select(
+        &h,
+        std::slice::from_ref(&from),
+        vec![format!("{from}#styles")],
+    );
+    style_action(&mut h, &mut tl, ids::CUT);
+    for a in ["enabled".to_owned(), param_attr(100), param_attr(300)] {
+        assert_eq!(
+            query::static_value(&h.stage.prim(&p).unwrap(), &a),
+            Some(Value::Bool(false))
+        );
+    }
+    assert_eq!(
+        query::static_value(&h.stage.prim(&p).unwrap(), &param_attr(103)),
+        Some(Value::Float(75.))
+    );
+    h.undo();
+    assert_eq!(
+        query::static_value(&h.stage.prim(&p).unwrap(), &param_attr(100)),
+        Some(Value::Bool(true))
+    );
+}
+
+#[test]
+fn style_transfer_between_apps_uses_only_the_newest_copy() {
+    #[derive(Default)]
+    struct Board(parking_lot::Mutex<(u64, Vec<u8>)>);
+    impl crate::artwork::Source for Board {
+        fn sequence(&self) -> Option<u64> {
+            Some(self.0.lock().0)
+        }
+        fn glance(&self) -> (Option<u64>, bool) {
+            (self.sequence(), false)
+        }
+        fn native(&self) -> Option<Vec<u8>> {
+            None
+        }
+        fn pdf(&self) -> Option<Vec<u8>> {
+            None
+        }
+        fn text(&self) -> Option<String> {
+            None
+        }
+        fn has_styles(&self) -> bool {
+            !self.0.lock().1.is_empty()
+        }
+        fn read_styles(&self) -> Option<Vec<u8>> {
+            Some(self.0.lock().1.clone())
+        }
+        fn write_styles(&self, bytes: Vec<u8>) {
+            let mut b = self.0.lock();
+            b.0 += 1;
+            b.1 = bytes;
+        }
+    }
+    let board = std::sync::Arc::new(Board::default());
+    let (mut h, from, _) = styled();
+    let mut tl = h.bars();
+    h.session().lock().artwork.source = Some(board.clone());
+    style_select(
+        &h,
+        std::slice::from_ref(&from),
+        vec![format!("{from}#styles#dropShadow")],
+    );
+    style_action(&mut h, &mut tl, ids::COPY);
+    assert!(!board.0.lock().1.is_empty());
+    let mut other = H::new();
+    let mut there = other.bars();
+    other.session().lock().artwork.source = Some(board);
+    style_action(&mut other, &mut there, ids::PASTE);
+    let path = layer_styles::effective_styles(&other.stage, &other.layer).unwrap();
+    assert!(query::attr_spec(&other.stage, &path, &param_attr(100)).is_some());
+    assert!(query::attr_spec(&other.stage, &path, &param_attr(300)).is_none());
+    other.undo();
+    style_select(&other, std::slice::from_ref(&other.layer), vec![]);
+    style_action(&mut other, &mut there, ids::COPY);
+    style_action(&mut other, &mut there, ids::PASTE);
+    assert_eq!(query::comp_layers(&other.stage, &other.comp).len(), 2);
+}

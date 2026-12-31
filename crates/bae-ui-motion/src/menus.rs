@@ -96,7 +96,7 @@ impl Facts {
             // Keyframes, layers, layer contents (effects, masks, shapes) or
             // expressions, or another program's artwork: Edit ▸ Paste is enabled
             // (and so is its Cmd+V).
-            clip: s.has_copied() || s.artwork.is_last(),
+            clip: s.has_copied() || s.artwork.is_last() || s.artwork.other_styles().is_some(),
             switches,
             quality,
         }
