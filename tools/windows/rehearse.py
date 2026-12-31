@@ -25,6 +25,8 @@ def input_time():
 def assoc():return {}
 def driver():pass
 def space():return 0,20000
+def abort(msg):raise RuntimeError(msg)
+(root/'before.json').write_text('{}')
 stamp=0
 assert mode=='test'
 version,case,phase=sys.argv[2:5]
