@@ -234,3 +234,50 @@ fn history_retention_waits_for_the_outer_ok() {
     );
     assert!(h.state().dialogs.errors.is_empty());
 }
+
+#[test]
+fn history_pictures() {
+    crate::i18n::init_from_env();
+    let mut h = gui_sized(Gui::new(), egui::vec2(1110.0, 715.0));
+    let language = std::env::var("BAE_LANG").unwrap();
+    let capture = |h: &mut Ui, what: &str| {
+        settle(h);
+        h.run_steps(12);
+        let img = h.render().expect("offscreen renderer");
+        let out = std::env::var("RUNNER_TEMP").unwrap();
+        let file = std::fs::File::create(format!("{out}/shots/{language}-{what}.png")).unwrap();
+        let mut png = png::Encoder::new(file, img.width(), img.height());
+        png.set_color(png::ColorType::Rgba);
+        png.set_depth(png::BitDepth::Eight);
+        png.write_header()
+            .unwrap()
+            .write_image_data(img.as_raw())
+            .unwrap();
+    };
+
+    new_comp(&mut h);
+    h.state_mut()
+        .doc
+        .set_retention(HistoryRetention::Day)
+        .unwrap();
+    blocker(&h.state().doc, "desk-1", "Sam");
+    blocker(&h.state().doc, "desk-2", "Alex");
+    open_menu(&mut h);
+    capture(&mut h, "collaboration");
+    let stop = bae_ui::tr("Stop Waiting");
+    h.query_all_by_role_and_label(Role::Button, stop)
+        .next()
+        .unwrap()
+        .click();
+    send(&mut h, Event::PointerGone);
+    capture(&mut h, "confirm");
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    blocker(
+        &h.state().doc,
+        "desk-3",
+        "Alexandra Alexandra Alexandra Alexandra Alexandra Alexandra",
+    );
+    open_menu(&mut h);
+    capture(&mut h, "truncated");
+}

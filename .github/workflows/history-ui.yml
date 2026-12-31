@@ -1,0 +1,104 @@
+name: Project history checks
+on:
+  push:
+    branches: ['tmp/history-ui-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  CARGO_BUILD_JOBS: '4'
+  BAE_HOME: ${{ github.workspace }}/.bae-test
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libfontconfig1-dev libudev-dev libxkbcommon-dev libwayland-dev pkg-config fonts-noto-cjk mesa-vulkan-drivers
+          mkdir -p "$BAE_HOME" "$RUNNER_TEMP/desktop"
+          chmod 700 "$RUNNER_TEMP/desktop"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/desktop" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: shell-linux
+          save-if: false
+      - name: Gate unavailable OS panels on the Linux workbench runner only
+        run: |
+          sed -i '/^\[dependencies\]$/a libc.workspace = true' crates/bae-shell/Cargo.toml
+          cd apps/bae/src/shell
+          sed -i -e '/^    use muda::ContextMenu as _;$/d' -e 's/{HasWindowHandle, RawWindowHandle}/HasWindowHandle/' native_menus.rs
+          sed -i '/^mod caps_lock;$/d; s/^mod cep_cut;$/mod cep_cut;\nmod caps_lock;/' mod.rs
+          echo 'pub(crate) fn in_a_window() -> Option<()> { unreachable!("native dialog") }' >> dialogs.rs
+          cat >> mod.rs <<'RUST'
+          #[cfg(target_os = "linux")]
+          mod rfd {
+              use std::path::PathBuf;
+              pub enum MessageLevel { Error }
+              pub struct MessageDialog;
+              impl MessageDialog {
+                  pub fn new() -> Self { panic!("native messages are unavailable in the Linux harness") }
+                  pub fn set_title(self, _: impl AsRef<str>) -> Self { self }
+                  pub fn set_description(self, _: impl AsRef<str>) -> Self { self }
+                  pub fn set_level(self, _: MessageLevel) -> Self { self }
+                  pub fn show(self) { unreachable!() }
+              }
+              pub struct FileDialog;
+              impl FileDialog {
+                  pub fn new() -> Self { panic!("native dialogs are unavailable in the Linux harness") }
+                  pub fn set_parent<T>(self, _: &T) -> Self { self }
+                  pub fn set_directory(self, _: &std::path::Path) -> Self { self }
+                  pub fn set_file_name(self, _: String) -> Self { self }
+                  pub fn add_filter(self, _: &str, _: &[&str]) -> Self { self }
+                  pub fn pick_folder(self) -> Option<PathBuf> { unreachable!() }
+                  pub fn pick_file(self) -> Option<PathBuf> { unreachable!() }
+                  pub fn save_file(self) -> Option<PathBuf> { unreachable!() }
+              }
+          }
+          RUST
+      - name: Enable the existing desktop test harness renderer for this run
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          sed -i -e 's/^egui_kittest.workspace = true/egui_kittest = { workspace = true, features = ["wgpu"] }/' crates/bae-shell/Cargo.toml
+          sed -i -e '/^wgpu = /s/"metal", "dx12"/"metal", "dx12", "vulkan"/' Cargo.toml
+          sed -i '/^\[profile.dev.package."\*"\]$/,/^$/s/^opt-level = 2/opt-level = 0/' Cargo.toml
+          cargo metadata --format-version 1 > /dev/null
+      - name: Format
+        run: git diff --check
+      - name: Show the old centered list fails the left alignment assertion
+        shell: bash
+        run: |
+          file=crates/bae-ui-motion/src/dialogs/retention.rs
+          git show baebf062f64b5d1c7f2221ae527abda8ef0d06c2:$file > "$file"
+          if cargo test --locked -p bae-shell --lib -- history_retention_waiting_names 2>&1 | tee "$RUNNER_TEMP/shots/centered.log"; then exit 1; fi
+          grep -F 'history_retention_waiting_names_start_at_the_label_and_fit_before_the_button ... FAILED' "$RUNNER_TEMP/shots/centered.log"
+          grep -F 'short.left()' "$RUNNER_TEMP/shots/centered.log"
+      - name: Check short and truncated names with the release button
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          git restore --source=HEAD -- crates/bae-ui-motion/src/dialogs/retention.rs
+          cargo test --locked -p bae-shell --lib -- history_retention_waiting_names 2>&1 | tee "$RUNNER_TEMP/shots/shell.log"
+      - name: Real workbench in two languages
+        timeout-minutes: 5
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          if grep -F 'could not compile' "$RUNNER_TEMP/shots/shell.log"; then exit 1; fi
+          ret=0
+          for lang in en zh; do
+            BAE_LANG="$lang" cargo test --locked -p bae-shell --lib history_pictures -- --nocapture 2>&1 | tee "$RUNNER_TEMP/shots/$lang.log" || ret=1
+          done
+          exit $ret
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: history-checks
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
