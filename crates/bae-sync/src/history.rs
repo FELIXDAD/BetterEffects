@@ -2437,6 +2437,21 @@ impl<'a> ProjectDocs<'a> {
 }
 
 impl DocSet for ProjectDocs<'_> {
+    fn import_baseline(
+        &mut self,
+        doc: &DocKey,
+        next: bae_model::Sublayer,
+    ) -> Result<Option<Imported>, SyncError> {
+        self.invalidate(doc);
+        if !matches!(self.route(doc), Route::Stage(id) if id == next.id()) {
+            return Ok(None);
+        }
+        Ok(self
+            .stage
+            .import_baseline(next)?
+            .map(|e| Imported::Done(Some(e))))
+    }
+
     fn offline_fork(&self, client: &crate::ClientId) -> bool {
         let Some(at) = self.history.released_at(client.as_str()) else {
             return false;

@@ -190,6 +190,15 @@ pub trait Transport {
     }
     /// The next received message, or `None` if nothing is waiting.
     fn recv(&mut self) -> Result<Option<Message>, SyncError>;
+
+    /// As recv, with optional work done on the link thread. The original
+    /// stays available in case our document changed in the meantime.
+    fn recv_prepared(
+        &mut self,
+        _work: &mut Option<crate::SnapshotWork>,
+    ) -> Result<Option<Message>, SyncError> {
+        self.recv()
+    }
     /// Finish delivering what was sent, then close the link: the place to see
     /// whether the last messages arrived when `send` only queues them (as in
     /// [`crate::ThreadedTransport`], whose thread writes them later, or a hub
@@ -303,6 +312,12 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     }
     fn recv(&mut self) -> Result<Option<Message>, SyncError> {
         (**self).recv()
+    }
+    fn recv_prepared(
+        &mut self,
+        work: &mut Option<crate::SnapshotWork>,
+    ) -> Result<Option<Message>, SyncError> {
+        (**self).recv_prepared(work)
     }
     fn close(&mut self) -> Result<(), SyncError> {
         (**self).close()

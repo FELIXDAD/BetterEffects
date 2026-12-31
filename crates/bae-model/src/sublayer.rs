@@ -750,16 +750,7 @@ impl Sublayer {
         if have.includes_vv(&meta.partial_start_vv) {
             return Ok(None);
         }
-        if !meta.partial_end_vv.includes_vv(&have)
-            || doc.is_detached()
-            || doc
-                .inner()
-                .export_pending_updates()
-                .map_err(|e| ModelError::Storage(e.to_string()))?
-                .is_some()
-        {
-            return Err(ModelError::OfflineHistory);
-        }
+        Self::check_replacement(doc, &have, &meta.partial_end_vv)?;
         let base = LoroDoc::from_snapshot(blob)?;
         if base.oplog_vv() != meta.partial_end_vv
             || base.state_frontiers() != base.oplog_frontiers()
@@ -770,11 +761,45 @@ impl Sublayer {
         Ok(Some(base))
     }
 
-    fn adopt_baseline(&mut self, doc: LoroDoc) -> Vec<Change> {
-        let mut next = Self::new(self.id.clone());
+    fn check_replacement(doc: &LoroDoc, have: &VersionVector, end: &VersionVector) -> Result<()> {
+        if !end.includes_vv(have)
+            || doc.is_detached()
+            || doc
+                .inner()
+                .export_pending_updates()
+                .map_err(|e| ModelError::Storage(e.to_string()))?
+                .is_some()
+        {
+            return Err(ModelError::OfflineHistory);
+        }
+        Ok(())
+    }
+
+    /// Build the tree mirror on the link thread. The live document is
+    /// checked only by the owner, immediately before the swap.
+    pub fn from_baseline(id: SublayerId, doc: LoroDoc) -> Self {
+        let mut next = Self::new(id);
+        doc.set_record_timestamp(true);
         next.tree = doc.get_tree(TREE);
         next.doc = doc;
         next.rebuild();
+        next
+    }
+
+    pub(crate) fn install(&mut self, next: Self) -> Result<Option<Vec<Change>>> {
+        let have = self.version();
+        if !have.is_empty() && have.includes_vv(&next.doc.shallow_since_vv().to_vv()) {
+            return Ok(None);
+        }
+        Self::check_replacement(&self.doc, &have, &next.version())?;
+        Ok(Some(self.adopt(next)))
+    }
+
+    fn adopt_baseline(&mut self, doc: LoroDoc) -> Vec<Change> {
+        self.adopt(Self::from_baseline(self.id.clone(), doc))
+    }
+
+    fn adopt(&mut self, mut next: Self) -> Vec<Change> {
         // Keep a drag visible. Its saved mirror now points at the new
         // baseline, so releasing/cancelling applies to the received state.
         let changes = if let Some(mut preview) = self.preview.take() {

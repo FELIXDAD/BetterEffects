@@ -25,6 +25,7 @@ struct Arrived {
     doc: DocKey,
     version: VersionVector,
     data: UpdateParts,
+    work: Option<crate::SnapshotWork>,
 }
 
 /// How many operations of updates are imported at once at least (a block), with
@@ -1138,12 +1139,13 @@ impl SyncSession {
     ) -> Result<(), SyncError> {
         let start = self.stats.bytes_received;
         for _ in 0..self.config.max_messages_per_pump {
-            let Some(msg) = transport.recv()? else {
+            let mut work = None;
+            let Some(msg) = transport.recv_prepared(&mut work)? else {
                 break;
             };
             out.received += 1;
             self.stats.messages_received += 1;
-            self.handle(docs, msg, incoming, now, out);
+            self.handle(docs, msg, work, incoming, now, out);
             if self.stats.bytes_received - start >= self.config.receive_bytes_per_pump {
                 break;
             }
@@ -1208,6 +1210,7 @@ impl SyncSession {
         &mut self,
         docs: &dyn DocSet,
         msg: Message,
+        work: Option<crate::SnapshotWork>,
         incoming: &mut Incoming,
         now: Instant,
         out: &mut PumpOutcome,
@@ -1274,6 +1277,7 @@ impl SyncSession {
                     doc,
                     version,
                     data: UpdateParts::new(data),
+                    work,
                 });
             }
             Message::Presence { ref client, .. } => {
@@ -1499,11 +1503,31 @@ impl SyncSession {
             let mut whole = 0;
             let mut bytes = 0;
             let mut heavy = false;
+            let mut base = None;
             for a in self.arrived.iter_mut().filter(|a| a.doc == doc) {
                 if retired || have.includes_vv(&a.version) {
                     a.data = UpdateParts::new(Vec::new());
                     self.stats.redundant += 1;
                     continue;
+                }
+                if a.work.is_some() && !batch.is_empty() {
+                    break;
+                }
+                if let Some(work) = a.work.take() {
+                    match work.0 {
+                        crate::threaded::Prepared::Tail(since, delta) => {
+                            if have.includes_vv(&since) {
+                                a.data = UpdateParts::new(delta);
+                            }
+                        }
+                        crate::threaded::Prepared::Base(layer) => {
+                            base = Some(layer);
+                            batch.push((a.version.clone(), a.data.take_rest()));
+                            whole += 1;
+                            heavy = true;
+                            break;
+                        }
+                    }
                 }
                 let part = match step {
                     Some(step) => {
@@ -1536,7 +1560,11 @@ impl SyncSession {
                 continue;
             }
             let began = Instant::now();
-            match docs.import_batch(&doc, &batch) {
+            let installed = base.map_or(Ok(None), |next| docs.import_baseline(&doc, *next));
+            match installed.and_then(|got| match got {
+                Some(done) => Ok(done),
+                None => docs.import_batch(&doc, &batch),
+            }) {
                 Ok(Imported::Done(event)) => {
                     self.stats.imports += whole;
                     if let Some(ev) = event.filter(|e| !e.is_empty()) {

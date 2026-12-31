@@ -33,6 +33,16 @@ pub trait DocSet {
         false
     }
 
+    /// A link prepared a baseline. Opaque relays and unopened branches
+    /// can decline it and take the original bytes instead.
+    fn import_baseline(
+        &mut self,
+        _doc: &DocKey,
+        _next: bae_model::Sublayer,
+    ) -> Result<Option<Imported>, SyncError> {
+        Ok(None)
+    }
+
     /// Keys of the documents this set synchronizes.
     fn doc_keys(&self) -> Vec<DocKey>;
     /// Version of `doc`, or `None` if the set does not hold it.
@@ -91,6 +101,17 @@ pub trait DocSet {
 }
 
 impl DocSet for Stage {
+    fn import_baseline(
+        &mut self,
+        doc: &DocKey,
+        next: bae_model::Sublayer,
+    ) -> Result<Option<Imported>, SyncError> {
+        if doc.as_sublayer() != Some(next.id()) {
+            return Ok(None);
+        }
+        Ok(self.import_baseline(next)?.map(|e| Imported::Done(Some(e))))
+    }
+
     fn doc_keys(&self) -> Vec<DocKey> {
         self.layer_stack().iter().map(DocKey::sublayer).collect()
     }
