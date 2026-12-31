@@ -209,6 +209,32 @@ fn a_panel_and_a_window_work_after_their_script_ended() {
     assert!(all.iter().all(|shown| *shown == all[0]));
 }
 
+#[test]
+fn custom_surfaces_deliver_click_before_mouseup_without_invoking_on_click() {
+    let source = r#"var w = new Window("palette", "T"), status = w.add("statictext",undefined,"");
+        ["customView","customBoundedValue"].forEach(function(kind) {
+            var c = w.add(kind);
+            c.onClick = function(){ status.text += "method"; };
+            ["mousedown","click","mouseup"].forEach(function(k) {
+                c.addEventListener(k,function(e){ status.text += e.type + " "; });
+            });
+        }); w.show();"#;
+    let mut desk = Desk::new(false);
+    assert_eq!(
+        desk.run(json!({"source":source,"interactive":true})).error,
+        None
+    );
+    for kind in ["customview", "customboundedvalue"] {
+        let id = desk.control(kind)["id"].clone();
+        desk.event(&id, "mousedown", json!([4, 5]));
+        desk.event(&id, "onClick", json!([4, 5]));
+    }
+    assert_eq!(
+        desk.control("statictext")["text"],
+        "mousedown click mouseup mousedown click mouseup "
+    );
+}
+
 /// What `onDraw` draws goes with the control, drawn again when the pointer comes and presses;
 /// listeners hear where that was.
 #[test]
