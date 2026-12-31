@@ -40,17 +40,17 @@ pub(super) struct Asked {
 impl PartialEq for Asked {
     fn eq(&self, other: &Self) -> bool {
         self.item == other.item
-            && self.time == other.time.value
-            && self.time == other.time.scale
-            && self.step == other.step.value
-            && self.step == other.step.scale
+            && self.time.value == other.time.value
+            && self.time.scale == other.time.scale
+            && self.step.value == other.step.value
+            && self.step.scale == other.step.scale
             && self.field == other.field
             && self.world == other.world
             && self.down == other.down
-            && self.region == other.region.left
-            && self.region == other.region.top
-            && self.region == other.region.right
-            && self.region == other.region.bottom
+            && self.region.left == other.region.left
+            && self.region.top == other.region.top
+            && self.region.right == other.region.right
+            && self.region.bottom == other.region.bottom
             && self.matte == other.matte
             && self.order == other.order
             && self.guides == other.guides
