@@ -1,0 +1,49 @@
+name: Check history controls on mac
+on:
+  push:
+    branches: ['tmp/history-ui-native-*']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      BAE_GPU_VALIDATION: 0
+      BAE_HOME: ${{ github.workspace }}/.bae-retention
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 15
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Measure executable sizes with and without this PR
+        run: |
+          mkdir -p "$BAE_HOME" proof
+          ui=$(git rev-parse HEAD)
+          baseline=19e8cc6aff84dc506eb07b4e7b105f0d57f36df5
+          git switch --detach "$baseline"
+          cargo xtask size --json proof/old.json || test -s proof/old.json
+          git switch --detach "$ui"
+          cargo xtask size --json proof/new.json || test -s proof/new.json
+          python3 -c 'import json; a,b=[json.load(open("proof/"+f+".json"))["bytes"] for f in ("old","new")]; print("before",a,"after",b,"delta",b-a)'
+      - name: Lint native code
+        if: always() && !cancelled()
+        run: cargo clippy --locked -p bae-ui-motion -p bae-shell --all-targets --no-deps -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: history-native-mac
+          path: |
+            proof/*.json
+            proof/en/*.png
+            proof/zh/*.png
+          retention-days: 7
