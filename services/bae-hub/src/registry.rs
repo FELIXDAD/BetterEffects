@@ -183,10 +183,28 @@ impl Registry {
 
     /// Every project on disk, sorted by ID.
     pub fn list(&self) -> Result<Vec<ProjectSummary>, HubError> {
+        self.page("", usize::MAX, |_| true)
+            .map(|p| p.into_iter().map(|(item, _)| item).collect())
+    }
+
+    /// Filter before inspecting any project logs. Compute size and last edit
+    /// together from one walk, ignoring presence files and writer locks.
+    pub fn page(
+        &self,
+        after: &str,
+        limit: usize,
+        allowed: impl Fn(&ProjectId) -> bool,
+    ) -> Result<Vec<(ProjectSummary, u64)>, HubError> {
         Ok(scan(&self.root)?
             .into_iter()
-            .map(|(id, disk_bytes)| {
-                ProjectSummary::new(&id, disk_bytes, self.loaded(&id).map(|p| p.status()))
+            .filter(|id| id.as_str() > after && allowed(id))
+            .take(limit)
+            .map(|id| {
+                let (size, modified) = dir_stats(&self.root.join(id.as_str()), 0);
+                (
+                    ProjectSummary::new(&id, size, self.loaded(&id).map(|p| p.status())),
+                    modified,
+                )
             })
             .collect())
     }
@@ -205,7 +223,7 @@ impl Registry {
     }
 }
 
-fn scan(root: &Path) -> Result<Vec<(ProjectId, u64)>, HubError> {
+fn scan(root: &Path) -> Result<Vec<ProjectId>, HubError> {
     let mut out = Vec::new();
     for entry in fs::read_dir(root).map_err(HubError::io(root))? {
         let Ok(entry) = entry else { continue };
@@ -216,28 +234,40 @@ fn scan(root: &Path) -> Result<Vec<(ProjectId, u64)>, HubError> {
             continue;
         }
         if let Ok(id) = ProjectId::new(&name) {
-            out.push((id, dir_size(&entry.path(), 0)));
+            out.push(id);
         }
     }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.sort();
     Ok(out)
 }
 
-fn dir_size(dir: &Path, depth: usize) -> u64 {
+fn dir_stats(dir: &Path, depth: usize) -> (u64, u64) {
     if depth > 16 {
-        return 0;
+        return (0, 0);
     }
     let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
+        return (0, 0);
     };
-    entries
-        .filter_map(Result::ok)
-        .map(|e| match e.file_type() {
-            Ok(t) if t.is_dir() => dir_size(&e.path(), depth + 1),
-            Ok(t) if t.is_file() => e.metadata().map_or(0, |m| m.len()),
-            _ => 0,
-        })
-        .sum()
+    let mut size = 0;
+    let mut latest = 0;
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_dir() {
+            let (bytes, time) = dir_stats(&entry.path(), depth + 1);
+            size += bytes;
+            latest = latest.max(time);
+        } else if meta.is_file() {
+            size += meta.len();
+            if (entry.path().extension().is_some_and(|ext| ext == "log")
+                || entry.file_name() == "display-name")
+                && let Ok(time) = meta.modified()
+                && let Ok(duration) = time.duration_since(std::time::UNIX_EPOCH)
+            {
+                latest = latest.max(duration.as_secs());
+            }
+        }
+    }
+    (size, latest)
 }
 
 #[cfg(test)]
