@@ -2831,7 +2831,12 @@ impl AexEffect {
             (None, next) => Some(next.is_some_and(two)),
         };
         let ahead = self.plugin.ahead.lock();
-        if ahead.off {
+        // A second instance can only overlap the first with two
+        // working runners. Don't interfere with the initial speed trial.
+        if ahead.off
+            || (params.aside
+                && (turn.is_some() || ahead.runners.saturating_sub(ahead.leaving.len()) < 2))
+        {
             return Vec::new();
         }
         // As many as there are runners for: the others would be drawn up to
@@ -3014,24 +3019,29 @@ impl AexEffect {
         output_roi: IRect,
     ) -> Result<(), String> {
         if params.aside {
-            // (The rendered comp's own frames say which are wanted.)
-            return Ok(());
+            if params.ahead.is_empty() {
+                return Ok(());
+            }
+        } else {
+            // Only the main frame sees the full window. An earlier
+            // instance drawing a future input must not discard it.
+            let mut window = params.ahead.to_vec();
+            window.push(params.comp_time);
+            self.plugin.drop_unwanted(&params.effect.path, &window);
         }
-        let mut window = params.ahead.to_vec();
-        window.push(params.comp_time);
-        self.plugin.drop_unwanted(&params.effect.path, &window);
         let at_once = self.at_once(params);
         // Its frames take long enough for another process to matter.
         let slow = self.plugin.took.load(std::sync::atomic::Ordering::Relaxed) > 1
             || std::env::var_os(RUNNERS_ENV).is_some();
-        if (slow || at_once.is_some())
+        if !params.aside
+            && (slow || at_once.is_some())
             && self.can_render_ahead(params)
             && !self.plugin.ahead.lock().off
         {
             TRIAL.lock().frame(&self.of(params), at_once.is_some());
         }
         let times = self.ahead_times(params);
-        if slow && self.renders_ahead(params) {
+        if !params.aside && slow && self.renders_ahead(params) {
             let pool = pool_size(self.frame_bytes(params)) - 1;
             let pool = match at_once {
                 Some(AtOnce::Many) => pool,
@@ -3482,10 +3492,23 @@ impl AexEffect {
         let (origin, [w, h]) = self.world(params, input);
         let depth = self.depth(params);
         let began = Instant::now();
-        if let Err(e) = self.render_ahead(ctx, params, depth, output_roi) {
-            tracing::debug!("{}: rendering ahead: {e}", self.def.name);
-        }
-        let ahead_done = Instant::now();
+        // A shared pool can have all its runners holding results. In
+        // that case take this frame before asking for the next one.
+        let take_first = !params.ahead.is_empty() && {
+            let ahead = self.plugin.ahead.lock();
+            ahead.idle.is_empty()
+                && ahead
+                    .frames
+                    .iter()
+                    .any(|f| f.effect.as_ref().is_some_and(|p| p != &params.effect.path))
+        };
+        let start = |ctx: &mut EncodeContext<'_>| {
+            if let Err(e) = self.render_ahead(ctx, params, depth, output_roi) {
+                tracing::debug!("{}: rendering ahead: {e}", self.def.name);
+            }
+            Instant::now()
+        };
+        let split = (!take_first).then(|| start(ctx));
         // A SmartFX effect renders the requested output, others draw over
         // their input; `s` layer pixels to a texel.
         let s = input.pixel_scale;
@@ -3527,17 +3550,24 @@ impl AexEffect {
             asked: Self::asked(params, s),
         };
         let values = self.values(params, s);
-        if let Some(image) = self.take_ahead(ctx, params, &values, &frame, out)? {
+        let taken = self.take_ahead(ctx, params, &values, &frame, out)?;
+        let collected = Instant::now();
+        let (ahead_span, wait_span, take_done) = if let Some(split) = split {
+            ((began, split), (split, collected), collected)
+        } else {
+            let done = start(ctx);
+            ((collected, done), (began, collected), done)
+        };
+        if let Some(image) = taken {
             timing!(
                 "{}: frame at {} s rendered ahead: starting frames ahead {}, waiting for it {}",
                 self.def.name,
                 params.comp_time.as_seconds(),
-                ms_between(began, ahead_done),
-                ms(ahead_done)
+                ms_between(ahead_span.0, ahead_span.1),
+                ms_between(wait_span.0, wait_span.1)
             );
             return Ok(image);
         }
-        let take_done = Instant::now();
         // The other layers the plug-in reads, which BAE rendered for it
         // (`layer_dependencies`): those its layer parameters are set to,
         // the layer renders it asks for, its own layer at other times.
@@ -3836,8 +3866,8 @@ impl AexEffect {
             input.pixel_scale,
             output_roi,
             params.scale,
-            ms_between(began, ahead_done),
-            ms_between(ahead_done, take_done),
+            ms_between(ahead_span.0, ahead_span.1),
+            ms_between(wait_span.0, wait_span.1),
             ms_between(take_done, steps[0]),
             ms_between(steps[0], steps[1]),
             ms_between(steps[1], steps[2]),
