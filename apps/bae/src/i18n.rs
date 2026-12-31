@@ -10,7 +10,13 @@ use bae_ui::i18n::{self, Lang};
 /// Environment variable forcing the UI language: `zh` or `en`.
 pub const LANG_ENV: &str = "BAE_LANG";
 
+// Only the title and About identify the trial. Updates use the stable baseline.
+pub fn trial_version() -> &'static str {
+    tr("0.2.17-beta.1")
+}
+
 const ZH: &[(&str, &str)] = &[
+    ("0.2.17-beta.1", "0.2.17 试用 1"),
     ("Import from After Effects", "从 After Effects 导入"),
     (
         "Import from After Effects (found {versions})...",
