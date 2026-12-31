@@ -53,14 +53,14 @@ impl<T> Padded<T> {
     }
 }
 
-type Slot = MaybeUninit<usize>;
-pub(crate) type Table = OnceLock<Box<[Slot]>>;
+type Slot = [MaybeUninit<u8>; size_of::<usize>()];
+pub(crate) type Table = OnceLock<Box<[MaybeUninit<usize>]>>;
 
 pub(crate) fn slots<T: Copy + Sync>(real: &T) -> &[Slot] {
     const { assert!(size_of::<T>().is_multiple_of(size_of::<Slot>())) };
-    const { assert!(align_of::<T>() == align_of::<Slot>()) };
+    const { assert!(align_of::<T>() <= align_of::<usize>()) };
     let len = size_of::<T>() / size_of::<Slot>();
-    // SAFETY: equal alignment, full slots, and no padding bytes are interpreted.
+    // SAFETY: packed tables also have byte alignment. No padding bytes are interpreted.
     unsafe { std::slice::from_raw_parts(std::ptr::from_ref(real).cast(), len) }
 }
 
@@ -73,7 +73,12 @@ pub(crate) fn suite(
 ) -> *const std::ffi::c_void {
     cell.get_or_init(|| {
         let tail = register(name, prefix.len());
-        let table = [prefix, slots(tail)].concat().into_boxed_slice();
+        let mut table = Box::<[usize]>::new_uninit_slice(prefix.len() + EXTRA);
+        // SAFETY: same slot size, byte alignment, and exclusive access to the whole allocation.
+        let out: &mut [Slot] =
+            unsafe { std::slice::from_raw_parts_mut(table.as_mut_ptr().cast(), table.len()) };
+        out[..prefix.len()].copy_from_slice(prefix);
+        out[prefix.len()..].copy_from_slice(slots(tail));
         #[cfg(test)]
         record(table.as_ptr().cast(), table.len(), tail.len());
         table

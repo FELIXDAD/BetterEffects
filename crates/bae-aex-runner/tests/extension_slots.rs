@@ -5,12 +5,8 @@ mod install;
 fn an_unknown_slot_does_not_end_parameter_setup() {
     let dir = tempfile::tempdir().unwrap();
     install::install_as(dir.path(), "asks_for_more", "More", "BAE More");
-    let file = if cfg!(windows) {
-        "More.aex"
-    } else {
-        "More.plugin"
-    };
-    let plugin = dir.path().join(file);
+    let extension = if cfg!(windows) { "aex" } else { "plugin" };
+    let plugin = dir.path().join(format!("More.{extension}"));
     let mut runner = std::process::Command::new(install::RUNNER);
     runner.args(["try", "--frames", "64x64x1"]).arg(plugin);
     if cfg!(windows) || cfg!(target_os = "macos") {
