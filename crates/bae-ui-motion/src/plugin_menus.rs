@@ -121,15 +121,19 @@ fn items(menus: &[bae_aex::stay::Menu]) -> (Vec<(String, MenuItemSpec)>, Vec<Str
             if own.is_some() {
                 taken.push(crate::menus::item_id(path, name));
             }
-            let (plugin, id) = (menu.plugin.clone(), c.id);
+            let (plugin, effect, id) = (menu.plugin.clone(), menu.effect, c.id);
             let checked = plugin.clone();
+            let mut params = json!({ "plugin": menu.plugin, "id": id });
+            if let Some(index) = effect {
+                params["effect"] = index.into();
+            }
             let spec = MenuItemSpec::new(path, name, CHOOSE)
-                .params(json!({ "plugin": menu.plugin, "id": id }))
+                .params(params)
                 .workspace(crate::menus::WORKSPACE)
                 .at(at)
                 .beside_its_namesakes()
-                .enabled_when(move |_| bae_aex::stay::state(&plugin, id).0)
-                .checked_when(move |_| bae_aex::stay::state(&checked, id).1);
+                .enabled_when(move |_| bae_aex::stay::command_state(&plugin, effect, id).0)
+                .checked_when(move |_| bae_aex::stay::command_state(&checked, effect, id).1);
             out.push((format!("{ITEM}{of}.{nth}"), spec));
         }
     }
@@ -190,7 +194,16 @@ impl ActionHandler for PluginCommands {
         let (Some(plugin), Some(id)) = (plugin, id) else {
             return false;
         };
-        bae_aex::stay::choose(Path::new(plugin), id as i32);
+        let effect = match inv.params.get("effect") {
+            None => None,
+            Some(v) => {
+                let Some(index) = v.as_u64().and_then(|n| u32::try_from(n).ok()) else {
+                    return false;
+                };
+                Some(index)
+            }
+        };
+        bae_aex::stay::choose_command(Path::new(plugin), effect, id as i32);
         true
     }
 }
@@ -216,6 +229,7 @@ mod tests {
         // Below Info (524298), at the bottom of the Edit menu, at the top of the Layer menu.
         let menus = [bae_aex::stay::Menu {
             plugin: PathBuf::from("/x/One.plugin"),
+            effect: None,
             commands: vec![
                 command(1, "One", 7, -2),
                 command(2, "Two", 7, 524_298),
@@ -288,6 +302,7 @@ mod tests {
         };
         let one = bae_aex::stay::Menu {
             plugin: PathBuf::from("/x/One.plugin"),
+            effect: None,
             commands: vec![
                 command("At the Top", 5, 0),
                 command("At the Bottom", 5, -1),

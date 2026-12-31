@@ -605,6 +605,12 @@ pub(crate) fn stay(plugin: &Path) -> Result<(), String> {
     started_as(plugin, false)
 }
 
+/// This copy owns commands and panels. Rendering remains in the original runner.
+pub(crate) fn stay_effect(plugin: &Path, effect: u32) -> Result<crate::host::Module, String> {
+    STAYS.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::host::Module::load(plugin, effect as usize).map_err(|e| e.to_string())
+}
+
 static STAYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether this process is that of plug-ins that stay.
@@ -614,7 +620,20 @@ pub(crate) fn stays() -> bool {
 
 /// Starts the general plug-ins of the file `plugin` for their suites, unless they are.
 fn start(plugin: &Path) -> Result<(), String> {
-    started_as(plugin, true)
+    let outer = GUEST.replace(true);
+    let started = started_as(plugin, true);
+    GUEST.set(outer);
+    started
+}
+
+thread_local! {
+    static GUEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// InsertMenuCommand has no plug-in id. A borrowed suite must not add
+/// another copy of its menus to the effect that asked for it.
+pub(crate) fn starting_guest() -> bool {
+    GUEST.get()
 }
 
 fn started_as(plugin: &Path, guest: bool) -> Result<(), String> {

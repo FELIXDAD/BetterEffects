@@ -68,7 +68,7 @@
 接口函数	AEGP Collection Suite	1 2	AEGP_CollectionPushBack	做了		aegp/collections.rs:112	有	量过
 接口函数	AEGP Collection Suite	1 2	AEGP_CollectionErase	做了		aegp/collections.rs:170	有	量过
 接口函数	AEGP Command Suite	1	AEGP_GetUniqueCommand	做了		aegp/menus.rs:169	有	
-接口函数	AEGP Command Suite	1	AEGP_InsertMenuCommand	一半	通用插件的命令在 BAE 同一个菜单里；效果自己加的不显示（日志说一次）	aegp/menus.rs:180	有	
+接口函数	AEGP Command Suite	1	AEGP_InsertMenuCommand	一半	支持常驻通用插件和已加载的效果。首次载入前不扫描效果菜单，借用套件的副本不重复登记	aegp/menus.rs:179	有	
 接口函数	AEGP Command Suite	1	AEGP_RemoveMenuCommand	做了		aegp/menus.rs:217	有	
 接口函数	AEGP Command Suite	1	AEGP_SetMenuCommandName	做了		aegp/menus.rs:227	有	
 接口函数	AEGP Command Suite	1	AEGP_EnableCommand	做了		aegp/menus.rs:235		
@@ -554,8 +554,8 @@
 接口函数	AEGP QueryXform Suite	4	AEGP_QueryUnprepareForLineDrawing	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP QueryXform Suite	4	AEGP_QueryGetData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP QueryXform Suite	4	AEGP_QuerySetData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Register Suite	6	AEGP_RegisterCommandHook	一半	通用插件的会叫；效果自己登记的不叫（日志说一次）	aegp/menus.rs:130	有	
-接口函数	AEGP Register Suite	6	AEGP_RegisterUpdateMenuHook	一半	通用插件的会叫；效果自己登记的不叫（日志说一次）	aegp/menus.rs:153	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterCommandHook	一半	常驻通用插件和效果自有命令按优先级执行，点击效果菜单时单独启动常驻进程。借用套件的副本不重复登记	aegp/menus.rs:120	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterUpdateMenuHook	一半	效果菜单首次使用后在常驻进程更新状态，执行效果自己的命令前后也更新。渲染进程和面板不共享全局数据	aegp/menus.rs:149	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterDeathHook	做了		aegp/register.rs:37		
 接口函数	AEGP Register Suite	6	AEGP_RegisterVersionHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		

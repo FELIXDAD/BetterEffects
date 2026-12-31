@@ -1396,6 +1396,9 @@ impl Plugin {
         match loaded {
             Ok(info) => {
                 (state.idle, state.idled) = (info.idle, None);
+                if !info.commands.is_empty() {
+                    crate::stay::effect_commands(&self.path, self.effect, info.commands);
+                }
                 timing!(
                     "{}: runner started and loaded in {}",
                     self.name,

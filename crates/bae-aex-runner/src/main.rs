@@ -214,6 +214,7 @@ fn info(module: &Module) -> EffectInfo {
         params: module.params(),
         options_button: module.options_button.clone(),
         idle: bae_aex_runner::has_idle_hooks(),
+        commands: Vec::new(),
     }
 }
 
@@ -832,7 +833,9 @@ impl State {
             },
             Request::Load { plugin, effect } => match Module::load(&plugin, effect as usize) {
                 Ok(m) => {
-                    let reply = Reply::Loaded(info(&m));
+                    let mut loaded = info(&m);
+                    loaded.commands = bae_aex_runner::commands();
+                    let reply = Reply::Loaded(loaded);
                     self.module = Some(m);
                     reply
                 }
@@ -1284,8 +1287,12 @@ fn serve() -> u8 {
                 bae_aex_runner::ending();
                 return u8::from(written.is_err());
             }
-            Request::Stay { plugin, owner } => {
-                bae_aex_runner::stay::stay(&plugin, owner, input, end);
+            Request::Stay {
+                plugin,
+                effect,
+                owner,
+            } => {
+                bae_aex_runner::stay::stay(&plugin, effect, owner, input, end);
             }
             // Scripts the idle hooks run go to BAE and back meanwhile.
             Request::Idle { active_comp, stamp } => {

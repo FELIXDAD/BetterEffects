@@ -88,6 +88,8 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
 pub struct Menu {
     /// Its file, which says whose command is chosen ([`choose`]).
     pub plugin: PathBuf,
+    /// Two effects in the same file can both use the same command number.
+    pub effect: Option<u32>,
     pub commands: Vec<MenuCommand>,
 }
 
@@ -114,15 +116,35 @@ pub fn menus_number() -> u64 {
 
 /// Whether command `id` of `plugin` can be chosen now, and is checked.
 pub fn state(plugin: &Path, id: i32) -> (bool, bool) {
+    command_state(plugin, None, id)
+}
+
+pub fn command_state(plugin: &Path, effect: Option<u32>, id: i32) -> (bool, bool) {
     let menus = MENUS.lock();
-    let own = menus.1.iter().find(|m| m.plugin == plugin);
+    let own = menus
+        .1
+        .iter()
+        .find(|m| m.plugin == plugin && m.effect == effect);
     let command = own.and_then(|m| m.commands.iter().find(|c| c.id == id));
     command.map_or((false, false), |c| (c.enabled, c.checked))
 }
 
+/// The first load of an effect can announce its commands. A restarted
+/// renderer must not replace the live state of an open panel.
+pub(crate) fn effect_commands(plugin: &Path, index: u32, commands: Vec<MenuCommand>) {
+    let bae = BAE.lock();
+    if !bae
+        .residents
+        .iter()
+        .any(|(_, path, effect, _)| path == plugin && *effect == Some(index))
+    {
+        show(plugin, Some(index), commands);
+    }
+}
+
 /// `plugin` has `commands` in the menus now.
-fn show(plugin: &Path, commands: Vec<MenuCommand>) {
-    if !update_menus(&mut MENUS.lock(), plugin, commands) {
+fn show(plugin: &Path, effect: Option<u32>, commands: Vec<MenuCommand>) {
+    if !update_menus(&mut MENUS.lock(), plugin, effect, commands) {
         return;
     }
     // The command list may be unchanged while an idle callback enables
@@ -133,11 +155,19 @@ fn show(plugin: &Path, commands: Vec<MenuCommand>) {
 }
 
 /// Return whether the native menu needs a refresh, including state-only changes.
-fn update_menus(menus: &mut (u64, Vec<Menu>), plugin: &Path, commands: Vec<MenuCommand>) -> bool {
+fn update_menus(
+    menus: &mut (u64, Vec<Menu>),
+    plugin: &Path,
+    effect: Option<u32>,
+    commands: Vec<MenuCommand>,
+) -> bool {
     let same = |a: &MenuCommand, b: &MenuCommand| {
         (a.id, &a.name, a.menu, a.after) == (b.id, &b.name, b.menu, b.after)
     };
-    match menus.1.binary_search_by(|m| m.plugin.as_path().cmp(plugin)) {
+    match menus
+        .1
+        .binary_search_by(|m| (m.plugin.as_path(), m.effect).cmp(&(plugin, effect)))
+    {
         Ok(index) => {
             let m = &mut menus.1[index];
             if m.commands == commands {
@@ -154,6 +184,7 @@ fn update_menus(menus: &mut (u64, Vec<Menu>), plugin: &Path, commands: Vec<MenuC
                 index,
                 Menu {
                     plugin: plugin.to_owned(),
+                    effect,
                     commands,
                 },
             );
@@ -177,15 +208,30 @@ fn menu_order_and_revision_do_not_depend_on_plugin_start_order() {
         }]
     };
     for path in ["b", "c", "a"] {
-        assert!(update_menus(&mut menus, Path::new(path), commands(true)));
+        assert!(update_menus(
+            &mut menus,
+            Path::new(path),
+            None,
+            commands(true)
+        ));
     }
-    assert!(update_menus(&mut menus, Path::new("b"), commands(false)));
-    assert!(!update_menus(&mut menus, Path::new("b"), commands(false)));
-    assert!(!update_menus(&mut menus, Path::new("d"), Vec::new()));
+    assert!(update_menus(
+        &mut menus,
+        Path::new("b"),
+        None,
+        commands(false)
+    ));
+    assert!(!update_menus(
+        &mut menus,
+        Path::new("b"),
+        None,
+        commands(false)
+    ));
+    assert!(!update_menus(&mut menus, Path::new("d"), None, Vec::new()));
     assert_eq!(menus.0, 3);
     assert!(menus.1.iter().map(|m| &m.plugin).is_sorted());
     assert!(!menus.1[1].commands[0].enabled);
-    assert!(update_menus(&mut menus, Path::new("b"), Vec::new()));
+    assert!(update_menus(&mut menus, Path::new("b"), None, Vec::new()));
     assert_eq!(menus.0, 4);
     assert!(menus.1[1].commands.is_empty());
 }
@@ -193,9 +239,21 @@ fn menu_order_and_revision_do_not_depend_on_plugin_start_order() {
 /// The user chose command `id` of `plugin`: it runs there, and the plug-in is started for it
 /// if it is not there yet. Waits for nothing.
 pub fn choose(plugin: &Path, id: i32) {
+    choose_command(plugin, None, id);
+}
+
+/// Only an installed effect's advertised command can start its menu process.
+pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+    if effect.is_some() && !command_state(plugin, effect, id).0 {
+        return;
+    }
     crate::effect::scripts::hurry();
     let bae = BAE.lock();
-    if let Some((.., resident)) = bae.residents.iter().find(|(_, path, _)| path == plugin) {
+    if let Some((.., resident)) = bae
+        .residents
+        .iter()
+        .find(|(_, path, which, _)| path == plugin && *which == effect)
+    {
         return resident.choose(id);
     }
     drop(bae);
@@ -209,7 +267,7 @@ pub fn choose(plugin: &Path, id: i32) {
     let path = plugin.to_owned();
     let started = std::thread::Builder::new()
         .name("bae-aex-command".into())
-        .spawn(move || starts.start(path, Some(id)));
+        .spawn(move || starts.start(path, effect, Some(id)));
     if let Err(e) = started {
         tracing::warn!("an AE plug-in cannot start: {e}");
     }
@@ -225,7 +283,7 @@ struct Bae {
     of: Option<(bool, Option<u32>, u64, u64, bool)>,
     now: Now,
     /// By number, with the file.
-    residents: Vec<(u64, PathBuf, Resident)>,
+    residents: Vec<(u64, PathBuf, Option<u32>, Resident)>,
 }
 
 static BAE: Mutex<Bae> = Mutex::new(Bae {
@@ -346,7 +404,7 @@ pub fn use_quick_search(on: bool) {
     }
     let started = std::thread::Builder::new()
         .name("bae-aex-fx-console".into())
-        .spawn(move || starts.start(path, None));
+        .spawn(move || starts.start(path, None, None));
     if let Err(e) = started {
         tracing::warn!("FX Console cannot start: {e}");
     }
@@ -360,7 +418,7 @@ fn is_replaced(path: &Path) -> bool {
 fn end_fx_console() {
     let (gone, owner) = {
         let mut bae = BAE.lock();
-        let is_it = |(_, path, _): &mut (u64, PathBuf, Resident)| is_replaced(path);
+        let is_it = |(_, path, _, _): &mut (u64, PathBuf, Option<u32>, Resident)| is_replaced(path);
         let gone: Vec<_> = bae.residents.extract_if(.., is_it).collect();
         (gone, bae.owner)
     };
@@ -458,7 +516,7 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
             && let Ok(stays) = &known.stays
             && known.crashes < CRASHES_BEFORE_GIVING_UP
         {
-            show(path, stays.commands.clone());
+            show(path, None, stays.commands.clone());
         }
         if !is_started(kept.files.get(path), runner) {
             return false;
@@ -480,7 +538,7 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
         return;
     }
     for path in files {
-        starts.start(path, None);
+        starts.start(path, None, None);
     }
     let nobody = BAE.lock().residents.is_empty();
     if nobody {
@@ -491,7 +549,7 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
 impl Starts {
     /// Starts the plug-in file `path`, for its `command` if there is one: it stays if it asks
     /// for idle time, or for its command.
-    fn start(&self, path: PathBuf, command: Option<i32>) {
+    fn start(&self, path: PathBuf, effect: Option<u32>, command: Option<i32>) {
         /// One at a time: chosen twice, a command starts its plug-in once.
         static TURN: Mutex<()> = Mutex::new(());
         let _turn = TURN.lock();
@@ -503,7 +561,10 @@ impl Starts {
             while bae.owner.is_none() {
                 THERE.wait(&mut bae);
             }
-            let there = bae.residents.iter().find(|(_, p, _)| *p == path);
+            let there = bae
+                .residents
+                .iter()
+                .find(|(_, p, which, _)| *p == path && *which == effect);
             if let Some((.., resident)) = there {
                 if let Some(id) = command {
                     resident.choose(id);
@@ -519,7 +580,7 @@ impl Starts {
         let known = command.is_some()
             || (kept.lock().files.get(&path))
                 .is_some_and(|k| k.stays.as_ref().is_ok_and(|s| s.idle));
-        let started = started(&self.runner_exe, &path, owner, known);
+        let started = started(&self.runner_exe, &path, effect, owner, known);
         let (stays, left) = match started {
             Ok((stays, runner)) => (Ok(stays), Some(runner)),
             Err(e) => (Err(e), None),
@@ -535,9 +596,15 @@ impl Starts {
         }
         let stays_on = command.is_some() || stays.as_ref().is_ok_and(|s| s.idle);
         if let Ok(stays) = &stays {
-            show(&path, stays.commands.clone());
+            show(&path, effect, stays.commands.clone());
+            if effect.is_some()
+                && command.is_some_and(|id| !stays.commands.iter().any(|c| c.id == id))
+            {
+                tracing::warn!("AE effect {name} no longer offers the chosen command");
+                return;
+            }
         }
-        {
+        if effect.is_none() {
             let mut kept = kept.lock();
             let before = kept.files.get(&path).filter(|known| known.runner == runner);
             let crashes = before.map_or(0, |known| known.crashes) + u32::from(stays.is_err());
@@ -557,6 +624,7 @@ impl Starts {
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
         let host = Host {
             number,
+            effect,
             name: name.into_owned(),
             path: path.clone(),
             began: Instant::now(),
@@ -575,7 +643,7 @@ impl Starts {
                 if let Some(id) = command {
                     resident.choose(id);
                 }
-                bae.residents.push((number, path, resident));
+                bae.residents.push((number, path, effect, resident));
             }
             Err(e) => tracing::warn!("an AE plug-in cannot stay: {e}"),
         }
@@ -587,6 +655,7 @@ impl Starts {
 fn started(
     runner_exe: &Path,
     path: &Path,
+    effect: Option<u32>,
     owner: usize,
     known: bool,
 ) -> Result<(Stays, Runner), RunnerError> {
@@ -599,7 +668,7 @@ fn started(
             true => bae_aex_host::windows::unseen_owner(),
             false => owner,
         };
-        let stays = runner.stay_with_scripts(path, owner, |asked| {
+        let stays = runner.stay_for_commands(path, effect, owner, |asked| {
             let name = path.file_stem().unwrap_or_default().to_string_lossy();
             crate::effect::scripts::run(&name, asked)
         })?;
@@ -622,6 +691,7 @@ fn started(
 /// BAE for one of them.
 struct Host {
     number: u64,
+    effect: Option<u32>,
     name: String,
     path: PathBuf,
     began: Instant,
@@ -635,7 +705,7 @@ impl Serves for Host {
     }
 
     fn commands(&mut self, all: Vec<MenuCommand>) {
-        show(&self.path, all);
+        show(&self.path, self.effect, all);
     }
 
     fn in_front(&mut self, process: u32, window: usize) {
@@ -651,7 +721,9 @@ impl Serves for Host {
         // (It may have had a window open that BAE's waited for.)
         bae_platform::process::take_input_again(owner.unwrap_or_default());
         let mut kept = self.kept.lock();
-        if let Some(known) = kept.files.get_mut(&self.path) {
+        if self.effect.is_none()
+            && let Some(known) = kept.files.get_mut(&self.path)
+        {
             let soon = self.began.elapsed() < SOON;
             known.crashes = if soon { known.crashes + 1 } else { 1 };
             kept.save();
@@ -668,8 +740,11 @@ impl Serves for Host {
 mod tests {
     use super::*;
 
+    static MENU_TEST: Mutex<()> = Mutex::new(());
+
     #[test]
     fn idle_menu_changes_ask_for_one_refresh_without_rebuilding_the_menu() {
+        let _menu = MENU_TEST.lock();
         let plugin = Path::new("idle-menu.aex");
         let mut item = MenuCommand {
             id: 7,
@@ -677,25 +752,47 @@ mod tests {
             enabled: true,
             ..Default::default()
         };
-        show(plugin, vec![item.clone()]);
+        show(plugin, None, vec![item.clone()]);
         let number = menus_number();
         let _ = take_menu_change();
         item.enabled = false;
-        show(plugin, vec![item.clone()]);
+        show(plugin, None, vec![item.clone()]);
         assert!(take_menu_change());
         assert_eq!(state(plugin, item.id), (false, false));
-        show(plugin, vec![item.clone()]);
+        show(plugin, None, vec![item.clone()]);
         assert!(!take_menu_change());
         item.enabled = true;
-        show(plugin, vec![item.clone()]);
+        show(plugin, None, vec![item.clone()]);
         item.checked = true;
-        show(plugin, vec![item.clone()]);
+        show(plugin, None, vec![item.clone()]);
         assert!(take_menu_change());
         assert!(!take_menu_change());
         assert_eq!(state(plugin, item.id), (true, true));
         assert_eq!(menus_number(), number);
-        show(plugin, Vec::new());
+        show(plugin, None, Vec::new());
         assert!(take_menu_change());
+    }
+
+    #[test]
+    fn menus_in_one_file_have_independent_states() {
+        let _menu = MENU_TEST.lock();
+        let plugin = Path::new("Several menus.plugin");
+        let item = |enabled, checked| MenuCommand {
+            id: 8,
+            name: "Panel".into(),
+            menu: 7,
+            after: -1,
+            enabled,
+            checked,
+        };
+        show(plugin, None, vec![item(true, false)]);
+        effect_commands(plugin, 0, vec![item(false, true)]);
+        effect_commands(plugin, 1, vec![item(true, true)]);
+        assert_eq!(state(plugin, 8), (true, false));
+        assert_eq!(command_state(plugin, Some(0), 8), (false, true));
+        assert_eq!(command_state(plugin, Some(1), 8), (true, true));
+        assert_eq!(command_state(plugin, Some(2), 8), (false, false));
+        MENUS.lock().1.retain(|m| m.plugin != plugin);
     }
 
     /// One is started to see what it asks for, then only if it asks for idle time, and not

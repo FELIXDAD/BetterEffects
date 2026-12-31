@@ -95,10 +95,20 @@ fn bae_rests() -> bool {
     now.as_ref().is_some_and(|now| now.rests)
 }
 
+thread_local! {
+    static EFFECT: std::cell::RefCell<Option<crate::host::Module>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Starts `plugin` and goes on until BAE ends: what BAE says comes through `input`, and what
 /// is said to it goes where [`general::Turn::through`] sends it. `owner` is BAE's main window
 /// on Windows; `end` ends the process.
-pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> ! {
+pub fn stay(
+    plugin: &Path,
+    effect: Option<u32>,
+    owner: usize,
+    mut input: File,
+    end: fn(u8) -> !,
+) -> ! {
     let _ = END.set(end);
     let (answers, answered) = channel();
     let mut turn = general::turn();
@@ -156,10 +166,13 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
     };
     // The entry point itself may run a script before registering any hooks.
     // It is not idle time: it needs the answer to finish starting.
-    let started = aegp::with_scripts(&mut script, || general::stay(plugin));
+    let started = aegp::with_scripts(&mut script, || match effect {
+        None => general::stay(plugin),
+        Some(index) => general::stay_effect(plugin, index).map(|module| EFFECT.set(Some(module))),
+    });
     let reply = match started {
         Ok(()) => Reply::Stays(Stays {
-            idle: aegp::has_idle_hooks(),
+            idle: effect.is_none() && aegp::has_idle_hooks(),
             commands: aegp::commands(),
         }),
         Err(e) => Reply::Failed(e),
@@ -173,6 +186,7 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
 /// BAE is gone: the plug-in's hooks for the end run.
 fn finish() -> ! {
     aegp::over();
+    drop(EFFECT.take());
     match END.get() {
         Some(end) => end(0),
         None => std::process::exit(0),
@@ -241,7 +255,10 @@ fn tick() -> Next {
     };
     drop(quiet);
     if front {
-        aegp::hooks();
+        // The effect's own runner already services its idle hooks.
+        if EFFECT.with(|module| module.borrow().is_none()) {
+            aegp::hooks();
+        }
         app::hand_over();
     }
     RUNS.store(false, Ordering::Relaxed);

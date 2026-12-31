@@ -81,7 +81,7 @@ mod trace;
 pub mod using;
 
 pub use aegp::{
-    Script, discover, discovered, has_idle_hooks, idle, over, script, set_idle_stamp,
+    Script, commands, discover, discovered, has_idle_hooks, idle, over, script, set_idle_stamp,
     wants_idle_time, with_scripts,
 };
 pub use crash::{ending, report_crashes};
