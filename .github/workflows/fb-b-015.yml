@@ -1,7 +1,7 @@
-name: Focused checks for tmp/feedback-b-text-red
+name: Focused checks for tmp/feedback-b-text-red016
 on:
   push:
-    branches: [tmp/feedback-b-text-red]
+    branches: [tmp/feedback-b-text-red016]
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: never
