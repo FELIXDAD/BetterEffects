@@ -1234,6 +1234,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn character_swatch_colors_survive_the_light_theme() {
+        for (v, ink) in [(0.0, Color32::BLACK), (1.0, Color32::WHITE)] {
+            let mut doc = TextDocument::new("A", "Arial", 40.);
+            doc.style.fill_color = [v, v, v, 1.];
+            doc.style.stroke_color = Some([1. - v, 1. - v, 1. - v, 1.]);
+            let selected = common::SelectedStyles {
+                doc: &doc,
+                range: 0..1,
+            };
+            for expected in [ink, Color32::from_gray(255 - ink.r())] {
+                crate::tests::check_swatch_ink(expected, |ui| {
+                    let r = Rect::from_min_size(pos2(12., 12.), vec2(52., 52.));
+                    CharacterPanel::default().swatches_ui(ui, Id::new("test"), r, &selected);
+                });
+            }
+        }
+    }
+
+    #[test]
     fn numbers_drop_trailing_zeros_like_ae() {
         assert_eq!(trimmed(72.0, 1), "72");
         assert_eq!(trimmed(86.4, 1), "86.4");
