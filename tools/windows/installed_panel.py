@@ -18,7 +18,7 @@ from panel_checks import unsigned
 
 PAGE = """<!doctype html><meta charset="utf-8">
 <style>body {{background:rgb{color};font:24px sans-serif}}</style>
-<body onclick="__adobe_cep__.closeExtension()">Click to close
+<body>
 <script>
 const opens = Number(localStorage.getItem('opens') || '0') + 1;
 localStorage.setItem('opens', String(opens));
@@ -68,14 +68,14 @@ def run(exe, out, portable, blocked):
             bae.shot(f"open-{n}")
             actual = opened.read_text()
             assert actual == str(n), f"expected opening {n}, got {actual}"
-            x, y, right, bottom = box
-            case.mouse.hand.click(((x + right) / 2, (y + bottom) / 2))
-            assert until(lambda: not case.page(), 15, "closed page")
+            case.closes("WM_CLOSE", lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2))
+            assert not case.page(), "panel stayed open"
             assert bae.process.poll() is None
             bae.shot(f"closed-{n}")
             print(f"Opened, read and closed panel {n} at {box}")
         assert old.is_dir() == (portable or blocked)
         assert (home / "cache/cep").is_dir() != portable
+        case.mouse.hand.go(bae.at((0.45, 0.35)))
         post(bae, WM_CLOSE)
         assert bae.process.wait(timeout=45) == 0
     finally:
