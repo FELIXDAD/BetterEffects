@@ -130,3 +130,34 @@ impl Draw {
         ))
     }
 }
+
+/// Coordinate systems understood by an Artisan transform query.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub enum Space {
+    /// Local layer pixels.
+    Layer,
+    /// Composition world.
+    World,
+    /// View coordinates.
+    View,
+    /// Projected pixels.
+    Screen,
+}
+
+/// A renderer can replace the application's initial transform. The layer
+/// sample and the view need not have been evaluated at the same time.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Transform {
+    /// Layer and camera data at this sample.
+    pub scene: Scene,
+    /// Source and destination spaces.
+    pub spaces: [Space; 2],
+    /// Composition layer index.
+    pub layer: usize,
+    /// Explicit camera, absent for the default camera.
+    pub camera: Option<usize>,
+    /// View time in the composition's units.
+    pub view_time: i32,
+    /// The caller's initial transform in AE matrix order.
+    pub matrix: [[f64; 4]; 4],
+}

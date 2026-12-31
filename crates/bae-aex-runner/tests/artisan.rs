@@ -92,7 +92,7 @@ fn guest_can_offer_a_suite_after_registering_both_renderers() {
 
 #[test]
 fn renderer_writes_the_shared_destination_in_each_depth() {
-    use bae_aex_host::canvas::{Bin, Draw, Picture, Scene};
+    use bae_aex_host::canvas::{Bin, Draw, Picture, Scene, Space, Transform};
     use bae_aex_host::ipc::Depth;
     let dir = tempfile::tempdir().unwrap();
     let plugin = install(dir.path(), "artisan", true);
@@ -106,6 +106,25 @@ fn renderer_writes_the_shared_destination_in_each_depth() {
     child
         .open_artisan(&plugin, ordinary, Default::default())
         .unwrap();
+    let mut scene = Scene::default();
+    scene.comp.id = 48;
+    scene.comp.frame_rate = [24000, 1001];
+    let mut matrix = [[0.; 4]; 4];
+    matrix[3] = [32., -4., 1., 1.];
+    // The test renderer reads and returns the original matrix.
+    assert_eq!(
+        child
+            .artisan_transform(Transform {
+                scene,
+                layer: 0,
+                camera: None,
+                spaces: [Space::Layer, Space::Screen],
+                view_time: 1001,
+                matrix,
+            })
+            .unwrap(),
+        matrix
+    );
     for depth in [Depth::Eight, Depth::Sixteen, Depth::Float] {
         let mut scene = Scene::default();
         scene.bins.push(Bin {

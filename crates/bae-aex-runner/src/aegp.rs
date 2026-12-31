@@ -1149,6 +1149,9 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
     let v = |n: u32| version == n as i32;
     let found: *const c_void = match name {
         n if n == ae::kAEGPPFInterfaceSuite => padded_suite!(name, *PF_INTERFACE_SUITE),
+        n if n == ae::kAEGPQueryXformSuite && matches!(version, 1 | 4) => {
+            artisan::canvas::query::suite(version)?
+        }
         n if n == ae::kAEGPCanvasSuite && matches!(version, 9 | 10 | 11 | 13 | 14) => {
             artisan::canvas::suite(version)?
         }

@@ -14,6 +14,7 @@ use super::{ACTIVE, Render, bad, fresh, ok};
 
 mod layers;
 mod pictures;
+pub(in crate::aegp) mod query;
 pub(super) mod receipts;
 use layers::*;
 pub(super) use pictures::Pictures;
@@ -24,6 +25,7 @@ use receipts::*;
 struct Canvas {
     keys: Vec<ae::AEGP_RenderLayerContextH>,
     pictures: Option<Pictures>,
+    query: Option<Box<bae_aex_host::canvas::Transform>>,
     scene: Scene,
     progress: Progress,
     sent: Option<Instant>,
@@ -41,6 +43,7 @@ impl Scope {
         Self(CURRENT.replace(Some(Canvas {
             keys: (0..scene.layers.len()).map(|_| super::token()).collect(),
             pictures,
+            query: None,
             scene,
             progress: Progress::default(),
             sent: None,
@@ -144,7 +147,7 @@ unsafe extern "C" fn progress<const LAYER: bool>(r: Render, done: i32, total: i3
 }
 
 pub(in crate::aegp) fn comp_info(id: u32) -> Option<bae_aex_host::ipc::CompInfo> {
-    if ACTIVE.get().r.is_null() {
+    if ACTIVE.get().r.is_null() && ACTIVE.get().q.is_null() {
         return None;
     }
     CURRENT.with(|state| {
@@ -702,6 +705,65 @@ mod tests {
                 assert_ne!(release(partial), 0);
                 ok()
             });
+        }
+    }
+
+    #[test]
+    fn query_validates_spaces_handles_times_and_matrix_lifetime() {
+        use bae_aex_host::canvas::{Space, Transform};
+        let _alone = crate::gaps::alone();
+        let mut scene = layered();
+        scene.time = 7;
+        let _scope = Scope::install(scene, None);
+        CURRENT.with_borrow_mut(|s| {
+            s.as_mut().unwrap().query = Some(Box::new(Transform {
+                scene: Scene::default(),
+                layer: 0,
+                camera: Some(1),
+                view_time: 41,
+                spaces: [Space::Layer, Space::Screen],
+                matrix: [[2.; 4]; 4],
+            }));
+        });
+        let q = token();
+        let ctx = Context {
+            q,
+            ..Context::default()
+        };
+        // SAFETY: the suite's current version and writable local results.
+        unsafe {
+            let io = &*query::suite(4).unwrap().cast::<ae::AEGP_QueryXformSuite2>();
+            let mut matrix = Matrix { mat: [[0.; 4]; 4] };
+            ctx.enter(|| {
+                let (mut src, mut dst) = (9, 9);
+                assert_eq!(io.AEGP_QueryXformGetSrcType.unwrap()(q, &mut src), 0);
+                assert_eq!(io.AEGP_QueryXformGetDstType.unwrap()(q, &mut dst), 0);
+                assert_eq!((src, dst), (0, 3));
+                let (mut layer, mut camera, mut comp) = (
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                );
+                assert_eq!(io.AEGP_QueryXformGetComp.unwrap()(q, &mut comp), 0);
+                assert_eq!(io.AEGP_QueryXformGetLayer.unwrap()(q, &mut layer), 0);
+                assert_eq!(io.AEGP_QueryXformGetCamera.unwrap()(q, &mut camera), 0);
+                assert!(!comp.is_null() && !camera.is_null() && layer != camera);
+                let mut at = Time { value: 0, scale: 0 };
+                assert_eq!(io.AEGP_QueryXformGetTransformTime.unwrap()(q, &mut at), 0);
+                assert_eq!((at.value, at.scale), (7, 24));
+                assert_eq!(io.AEGP_QueryXformGetViewTime.unwrap()(q, &mut at), 0);
+                assert_eq!(at.value, 41);
+                assert_eq!(io.AEGP_QueryXformGetXform.unwrap()(q, &mut matrix), 0);
+                assert_eq!(matrix.mat[2][1], 2.);
+                matrix.mat[2][1] = 5.;
+                assert_eq!(io.AEGP_QueryXformSetXform.unwrap()(q, &mut matrix), 0);
+                matrix.mat[2][1] = f64::NAN;
+                assert_ne!(io.AEGP_QueryXformSetXform.unwrap()(q, &mut matrix), 0);
+                assert_eq!(io.AEGP_QueryXformGetXform.unwrap()(q, &mut matrix), 0);
+                assert_eq!(matrix.mat[2][1], 5.);
+                ok()
+            });
+            assert_ne!(io.AEGP_QueryXformGetXform.unwrap()(q, &mut matrix), 0);
         }
     }
 

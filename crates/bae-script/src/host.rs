@@ -2620,19 +2620,23 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
                 .evaluator
                 .evaluate_comp(s.tx.stage(), &comp, flicks(t))
                 .map_err(|e| e.to_string())?;
-            let layer = evaluated
+            let (index, layer) = evaluated
                 .layers
                 .iter()
-                .find(|l| l.path == p)
+                .enumerate()
+                .find(|(_, l)| l.path == p)
                 .ok_or("the layer is not in its comp")?;
             let point = arg(args, "point")?.as_array().ok_or("expected a point")?;
             let c = |i: usize| point.get(i).and_then(Json::as_f64).unwrap_or(0.0);
-            let m = if args["toComp"].as_bool() == Some(true) {
-                layer.world_matrix
-            } else {
-                layer.world_matrix.inverse()
-            };
-            let v = m.transform_point3(bae_anim::glam::DVec3::new(c(0), c(1), c(2)));
+            let forward = args["toComp"].as_bool() == Some(true);
+            let m = if forward { layer.world_matrix } else { layer.world_matrix.inverse() };
+            let input = bae_anim::glam::DVec3::new(c(0), c(1), c(2));
+            let v = if let Some(renderer) = &evaluated.external_renderer && layer.switches.three_d {
+                let matrix = renderer.project(&evaluated, index, flicks(s.now(&p)), forward, m)?;
+                let v = matrix.project_point3(input);
+                if !v.is_finite() { return Err(renderer.name.clone()); }
+                v
+            } else { m.transform_point3(input) };
             Ok(if point.len() > 2 { json!([v.x, v.y, v.z]) } else { json!([v.x, v.y]) })
         }
         // `comp.openInViewer()`.

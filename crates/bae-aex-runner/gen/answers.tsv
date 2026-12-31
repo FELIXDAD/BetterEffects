@@ -185,3 +185,12 @@ AEGP Canvas Suite	AEGP_RenderLayerPlusWithReceipt	part	回执绑定合成、图�
 AEGP Canvas Suite	AEGP_DisposeRenderReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。
 AEGP Canvas Suite	AEGP_CheckRenderReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。
 AEGP Canvas Suite	AEGP_GenerateRenderReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。
+AEGP QueryXform Suite	AEGP_QueryXformGetSrcType	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
+AEGP QueryXform Suite	AEGP_QueryXformGetDstType	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
+AEGP QueryXform Suite	AEGP_QueryXformGetLayer	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
+AEGP QueryXform Suite	AEGP_QueryXformGetComp	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
+AEGP QueryXform Suite	AEGP_QueryXformGetTransformTime	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
+AEGP QueryXform Suite	AEGP_QueryXformGetViewTime	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
+AEGP QueryXform Suite	AEGP_QueryXformGetCamera	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
+AEGP QueryXform Suite	AEGP_QueryXformGetXform	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
+AEGP QueryXform Suite	AEGP_QueryXformSetXform	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。

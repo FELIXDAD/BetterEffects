@@ -892,6 +892,15 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
+            Request::ArtisanTransform(query) => {
+                let Some(session) = &mut self.artisan else {
+                    return Reply::Failed("no renderer loaded".into());
+                };
+                match session.transform(*query) {
+                    Ok(matrix) => Reply::ArtisanTransform(Box::new(matrix)),
+                    Err(code) => Reply::Failed(format!("renderer transform failed ({code})")),
+                }
+            }
             Request::DrawArtisan { draw, shm } => {
                 if let Some(spec) = shm {
                     match spec.open() {

@@ -232,17 +232,26 @@ thread_local! {
     static LAST: std::cell::RefCell<Option<Live>> = const { std::cell::RefCell::new(None) };
 }
 
+fn start(
+    plugin: &std::path::Path,
+    renderer: &crate::stay::Artisan,
+    options: &bae_model::Bytes,
+) -> Result<Runner, RunnerError> {
+    let exe = crate::runner_exe().ok_or_else(|| RunnerError::Failed(crate::no_runner().why))?;
+    let mut runner = Runner::start_for(&exe, plugin)?;
+    runner.set_patience(Patience::FRAME);
+    runner.set_wanted(bae_render::effect::frame_wanted());
+    runner.open_artisan(plugin, renderer, options.clone())?;
+    Ok(runner)
+}
+
 impl Job {
     fn open(&self, ctx: &EncodeContext<'_>) -> Result<Live, RunnerError> {
         let selection = &self.instance.renderer;
         let (plugin, renderer) = crate::stay::renderers()
             .resolve(&selection.name, false)
             .ok_or_else(|| RunnerError::Failed("renderer missing or ambiguous".into()))?;
-        let exe = crate::runner_exe().ok_or_else(|| RunnerError::Failed(crate::no_runner().why))?;
-        let mut runner = Runner::start_for(&exe, plugin)?;
-        runner.set_patience(Patience::FRAME);
-        runner.set_wanted(bae_render::effect::frame_wanted());
-        runner.open_artisan(plugin, renderer, selection.options.clone())?;
+        let runner = start(plugin, renderer, &selection.options)?;
         Ok(Live {
             instance: self.instance.clone(),
             gpu: Arc::downgrade(ctx.gpu),
@@ -354,4 +363,124 @@ impl Work for Job {
                 other => RenderError::Other(format!("{}: {other}", self.instance.renderer.name)),
             })
     }
+}
+
+/// The scripting host already evaluated the composition. Coordinate
+/// conversion needs no GPU, texture allocation, or drawing operation.
+pub(crate) fn project(
+    comp: &bae_anim::EvaluatedComp,
+    layer: usize,
+    view: bae_model::Time,
+    forward: bool,
+    matrix: bae_anim::glam::DMat4,
+) -> Result<bae_anim::glam::DMat4, String> {
+    use crate::effect::{ae_time_base, comp_ticks, layer_id};
+    use bae_aex_host::canvas::{Layer, Space, Transform};
+    use bae_aex_host::ipc::{LayerInfo, LayerKind};
+    let selected = comp.external_renderer.as_ref().ok_or("no renderer")?;
+    let (path, renderer) = crate::stay::renderers()
+        .resolve(&selected.name, false)
+        .ok_or_else(|| selected.name.clone())?;
+    if !renderer.query {
+        return Ok(matrix);
+    }
+    let mut scene = Scene::default();
+    scene.comp.id = layer_id(&comp.path);
+    scene.comp.frame_rate = ae_time_base(comp.frame_rate);
+    scene.comp.width = comp.width;
+    scene.comp.height = comp.height;
+    scene.comp.duration = comp.duration.as_seconds();
+    scene.comp.pixel_aspect = comp.pixel_aspect;
+    scene.comp.background = [0, 1, 2].map(|i| comp.bg_color[i]);
+    scene.comp.shutter = [
+        comp.motion_blur.shutter_angle,
+        comp.motion_blur.shutter_phase,
+    ];
+    scene.comp.downsample = 1;
+    scene.downsample = [1, 1];
+    let ticks = |time| comp_ticks(time, comp.frame_rate, scene.comp.frame_rate[1]);
+    scene.time = ticks(comp.time);
+    let view_time = ticks(view);
+    scene.layers = comp
+        .layers
+        .iter()
+        .map(|l| {
+            let timing = &l.timing;
+            let kind = if l.camera.is_some() {
+                LayerKind::Camera
+            } else if l.light.is_some() {
+                LayerKind::Light
+            } else {
+                LayerKind::Av
+            };
+            Layer {
+                info: LayerInfo {
+                    start: timing.start_time.as_seconds(),
+                    in_point: timing.in_point.as_seconds(),
+                    out_point: timing.out_point.as_seconds(),
+                    stretch: timing.stretch_percent() / 100.,
+                    draft: false,
+                    pixel_aspect: comp.pixel_aspect,
+                    duration: (timing.out_point - timing.in_point).as_seconds().abs(),
+                    adjustment: false,
+                    three_d: l.switches.three_d,
+                    solid: false,
+                    bounds: [0.; 4],
+                    comp_background: scene.comp.background,
+                    to_world: Some(l.world_matrix.to_cols_array_2d()),
+                    kind,
+                    id: layer_id(&l.path),
+                },
+                flat: None,
+                parent: None,
+                matte: None,
+                keys: [None; 2],
+                source_time: l.layer_time.as_seconds(),
+                opacity: l.opacity as f32,
+                active: l.visible && l.active,
+                effects: 0,
+                flatten: false,
+            }
+        })
+        .collect();
+    let spaces = if forward {
+        [Space::Layer, Space::Screen]
+    } else {
+        [Space::Screen, Space::Layer]
+    };
+    let request = Transform {
+        scene,
+        spaces,
+        layer,
+        camera: comp.camera,
+        view_time,
+        matrix: matrix.to_cols_array_2d(),
+    };
+    // A script may project many vertices. Keep a single query process
+    // separate from the preview and export threads, evicting it on error.
+    type QuerySession = (bae_model::PrimPath, Arc<bae_anim::ExternalRenderer>, Runner);
+    thread_local! {
+        static LAST_QUERY: std::cell::RefCell<Option<QuerySession>> = const { std::cell::RefCell::new(None) };
+    }
+    let ask = || {
+        let mut live = match LAST_QUERY
+            .take()
+            .filter(|(p, r, _)| p == &comp.path && r == selected)
+        {
+            Some(live) => live,
+            None => (
+                comp.path.clone(),
+                Arc::clone(selected),
+                start(path, renderer, &selected.options)?,
+            ),
+        };
+        live.2.set_wanted(bae_render::effect::frame_wanted());
+        let reply = live.2.artisan_transform(request)?;
+        live.2.set_wanted(None);
+        LAST_QUERY.set(Some(live));
+        Ok::<_, RunnerError>(reply)
+    };
+    ask()
+        .map(|m| bae_anim::glam::DMat4::from_cols_array_2d(&m))
+        .map_err(|why| format!("{}: {why}", selected.name))
 }

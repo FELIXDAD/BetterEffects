@@ -41,6 +41,30 @@ pub struct ExternalRenderer {
     pub options: bae_model::Bytes,
 }
 
+/// A host hook for coordinate conversions explicitly requested by a client.
+/// Evaluation itself never loads or calls a renderer.
+type Project = fn(&EvaluatedComp, usize, Time, bool, DMat4) -> Result<DMat4, String>;
+static PROJECT: std::sync::OnceLock<Project> = std::sync::OnceLock::new();
+
+impl ExternalRenderer {
+    /// Install the host's provider once at discovery.
+    pub fn install_projection(project: Project) {
+        let _ = PROJECT.set(project);
+    }
+
+    /// Convert layer to screen coordinates, or vice versa.
+    pub fn project(
+        &self,
+        comp: &EvaluatedComp,
+        index: usize,
+        view: Time,
+        forward: bool,
+        matrix: DMat4,
+    ) -> Result<DMat4, String> {
+        PROJECT.get().ok_or_else(|| self.name.clone())?(comp, index, view, forward, matrix)
+    }
+}
+
 /// One comp evaluated at one time.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct EvaluatedComp {

@@ -425,6 +425,18 @@ unsafe extern "C" fn query(
         suite::<ae::AEGP_QueryXformSuite2>((*p).pica_basicP, ae::kAEGPQueryXformSuite, 4, |io| {
             let (mut src, mut dst) = (0, 0);
             let mut matrix = std::mem::zeroed();
+            macro_rules! read {
+                ($slot:ident) => {{
+                    let mut value = std::mem::zeroed();
+                    let code = slot!(io.$slot)(q, &mut value);
+                    event(role, stringify!($slot), code, format!("{value:?}"));
+                }};
+            }
+            read!(AEGP_QueryXformGetComp);
+            read!(AEGP_QueryXformGetLayer);
+            read!(AEGP_QueryXformGetCamera);
+            read!(AEGP_QueryXformGetTransformTime);
+            read!(AEGP_QueryXformGetViewTime);
             let a = slot!(io.AEGP_QueryXformGetSrcType)(q, &mut src);
             let b = slot!(io.AEGP_QueryXformGetDstType)(q, &mut dst);
             let c = slot!(io.AEGP_QueryXformGetXform)(q, &mut matrix);

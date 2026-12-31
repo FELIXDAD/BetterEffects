@@ -1821,6 +1821,8 @@ pub enum Request {
     OpenArtisan(PathBuf, Box<Artisan>, bae_model::Bytes),
     /// Show About (true) or Options (false) for the loaded renderer.
     ArtisanDialog(bool),
+    /// A coordinate conversion for the active composition.
+    ArtisanTransform(Box<crate::canvas::Transform>),
     /// Render into the same shared mapping used for effect checkouts.
     DrawArtisan {
         /// Scene and pixel locations for this operation.
@@ -1990,6 +1992,8 @@ pub enum Reply {
     MovieStarted(Option<MovieSound>),
     /// A changed, flat copy of the settings. Done means no change.
     PluginOptions(#[serde(with = "bae_model::base64_bytes")] Vec<u8>),
+    /// Replacement or original transform from a renderer query.
+    ArtisanTransform(Box<[[f64; 4]; 4]>),
     /// The result of file verification, distinct from a failed call.
     Verified(bool),
     /// The process-local input number and its description, never any pointers.
@@ -3341,6 +3345,19 @@ impl Runner {
         }
         self.frame_memory((FILE_SOUND_BLOCK as usize + 1) * 4)?;
         self.read_file(id, FileRead::Sound(first, count), count as usize * 4)
+    }
+
+    /// Query the currently loaded renderer under the frame watchdog.
+    pub fn artisan_transform(
+        &mut self,
+        query: crate::canvas::Transform,
+    ) -> Result<[[f64; 4]; 4], RunnerError> {
+        match self.exchange_frame(&Request::ArtisanTransform(Box::new(query)))? {
+            Reply::ArtisanTransform(matrix) => Ok(*matrix),
+            other => Err(RunnerError::Failed(format!(
+                "unexpected renderer reply {other:?}"
+            ))),
+        }
     }
 
     /// Draw after the caller has filled the inputs of this exact mapping.
