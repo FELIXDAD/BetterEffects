@@ -82,8 +82,8 @@ fn disk_page_measures_the_selected_volume_before_confirming_the_folder() {
         h.state()
             .workspace
             .settings_draft()
-            .int(bae_prefs::keys::DISK_LIMIT_GB),
-        ((free / 10) >> 30).min(1024) as i64
+            .float(bae_prefs::keys::DISK_LIMIT_GB),
+        bae_prefs::automatic_disk_limit_bytes(free) as f64 / (1_u64 << 30) as f64
     );
     h.get_by_label("OK").click();
     settle(&mut h);

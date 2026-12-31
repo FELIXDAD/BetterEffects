@@ -131,8 +131,10 @@ pub fn begin(
     menus: Option<ScriptMenus>,
     dirs: AppDirs,
     added: Vec<PathBuf>,
+    version: &str,
 ) -> Option<std::thread::JoinHandle<()>> {
-    if added.is_empty() {
+    let changed = bae_aex::prefer_ae(version);
+    if !changed && added.is_empty() {
         return None;
     }
     bae_aex::set_added_folders(added.clone());
