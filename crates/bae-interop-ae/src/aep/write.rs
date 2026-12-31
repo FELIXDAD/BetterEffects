@@ -1582,6 +1582,36 @@ fn guides(guides: Option<&Value>) -> Chunks {
     g
 }
 
+pub(super) fn view_position(i: usize, [x, y]: [f64; 2], zoom: f64) -> Option<[f64; 3]> {
+    match i {
+        1 => Some([x, y, -5000.]),
+        2 => Some([x - 5000., y, 0.]),
+        3 => Some([x, y - 5000., 0.]),
+        4 => Some([x, y, 5000.]),
+        5 => Some([x + 5000., y, 0.]),
+        6 => Some([x, y + 5000., 0.]),
+        7 => Some([x - zoom, y - zoom, -zoom]),
+        8 => Some([x, y - zoom, -zoom]),
+        9 => Some([x + zoom, y - zoom, -zoom]),
+        _ => None,
+    }
+}
+
+/// A hidden camera's static Scale or Zoom when AE omitted the default.
+pub(super) fn view_property(mn: &str, v: Value, base: u32) -> Option<Vec<u8>> {
+    let mut group = Chunks::default();
+    let timing = Timing {
+        base,
+        start: 0.,
+        stretch: 100.,
+        preset: false,
+    };
+    group
+        .property(mn, &AttrSpec::with_value(v), timing, [1.; 3])
+        .ok()?;
+    Some(group.0)
+}
+
 /// The Transform group of hidden layer `i` of a comp (`center`: the comp's;
 /// `zoom`: its default camera zoom), as AE writes it: the default camera
 /// (0), the six side views (1–6: 5000 pixels out, front, left, top, back,
@@ -1601,18 +1631,7 @@ fn hidden_transform(
     let mut props: Vec<(&str, AttrSpec)> = Vec::new();
     if i < 10 {
         props.push(("ADBE Anchor Point", point([x, y, 0.])));
-        let position = match i {
-            1 => Some([x, y, -5000.]),
-            2 => Some([x - 5000., y, 0.]),
-            3 => Some([x, y - 5000., 0.]),
-            4 => Some([x, y, 5000.]),
-            5 => Some([x + 5000., y, 0.]),
-            6 => Some([x, y + 5000., 0.]),
-            7 => Some([x - zoom, y - zoom, -zoom]),
-            8 => Some([x, y - zoom, -zoom]),
-            9 => Some([x + zoom, y - zoom, -zoom]),
-            _ => None,
-        };
+        let position = view_position(i, center, zoom);
         if let Some(p) = position {
             props.push(("ADBE Position", point(p)));
         }

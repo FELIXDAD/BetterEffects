@@ -39,6 +39,7 @@ pub fn capture(app: &App) -> Option<ViewState> {
             .collect(),
         active: s.active_comp.clone(),
         closed_folders: Some(s.closed_folders.clone()),
+        cameras: vec![(None, s.view_cameras())],
     })
 }
 
@@ -76,6 +77,18 @@ pub fn restore(app: &mut App, doc: &Document) {
     session.replace_project();
     {
         let mut s = session.lock();
+        let who = view_owner(doc);
+        if let Some((_, cameras)) = saved.as_ref().and_then(|v| {
+            v.cameras
+                .iter()
+                .find(|(owner, _)| owner.is_none_or(|key| key == who))
+        }) {
+            for (path, lens) in cameras {
+                if stage.prim(path).is_some() {
+                    s.restore_view_camera(path, *lens);
+                }
+            }
+        }
         s.closed_folders = saved
             .as_ref()
             .and_then(|view| view.closed_folders.clone())
@@ -403,8 +416,36 @@ fn stop_rendering(app: &App, dialogs: &mut dyn FileDialogs) -> bool {
     true
 }
 
+/// A stable local key without writing the login to the view manifest.
+fn view_owner(doc: &Document) -> u64 {
+    doc.author()
+        .as_str()
+        .bytes()
+        .fold(0xcbf29ce484222325, |v, b| {
+            (v ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        })
+}
+
 fn remember(app: &App, doc: &mut Document) {
-    if let Some(view) = capture(app) {
+    if let Some(mut view) = capture(app) {
+        let owner = Some(view_owner(doc));
+        if let Some((key, _)) = view.cameras.first_mut() {
+            *key = owner;
+        }
+        if let Some(previous) = doc
+            .manifest_field(MANIFEST_KEY)
+            .and_then(|v| serde_json::from_value::<ViewState>(v.clone()).ok())
+        {
+            view.cameras.extend(
+                previous
+                    .cameras
+                    .into_iter()
+                    .filter(|(who, rows)| who.is_some() && *who != owner && !rows.is_empty()),
+            );
+        }
+        if view.cameras.len() == 1 && view.cameras[0].1.is_empty() {
+            view.cameras.clear();
+        }
         doc.set_manifest_field(MANIFEST_KEY, Some(serde_json::to_value(view).unwrap()));
     }
 }
@@ -538,6 +579,43 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn saved_cameras_are_local_to_the_viewer_and_do_not_dirty_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Cameras.bae");
+        let (mut app, mut doc) = app_and_doc();
+        run(&mut doc, "comp.create", json!({"name":"A"}));
+        doc.save_as(&path).unwrap();
+        let comp = PrimPath::new("/comps/A").unwrap();
+        let lens = bae_interop_ae::aep::ViewLens {
+            slot: 1,
+            position: [260., 160., -5000.],
+            target: [260., 160., 0.],
+            zoom: 1. / 0.7975,
+        };
+        let session = app.resource::<SharedSession>().unwrap().clone();
+        session.lock().restore_view_camera(&comp, lens);
+        remember(&app, &mut doc);
+        assert!(!doc.is_dirty());
+        doc.save().unwrap();
+        doc.open(&path).unwrap();
+        restore(&mut app, &doc);
+        assert_eq!(session.lock().view_cameras(), [(comp, lens)]);
+        let mut state = doc.manifest_field(MANIFEST_KEY).unwrap().clone();
+        state["cameras"][0][0] = json!(view_owner(&doc) ^ 1);
+        doc.set_manifest_field(MANIFEST_KEY, Some(state));
+        restore(&mut app, &doc);
+        assert!(session.lock().view_cameras().is_empty());
+        remember(&app, &mut doc);
+        assert_eq!(
+            doc.manifest_field(MANIFEST_KEY).unwrap()["cameras"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
     }
 
     #[test]
