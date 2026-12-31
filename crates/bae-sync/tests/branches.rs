@@ -1023,8 +1023,13 @@ fn a_branch_with_a_large_history_reaches_the_hub_in_small_updates() {
     assert!(too_large.is_empty());
     assert!(unsynced.is_empty(), "{unsynced:?}");
     assert_eq!(store.version(&branch_doc), proj.docs().version(&branch_doc));
+    // Opening the layer in the editor also opens its empty metadata root.
+    // That creates no operation. Open the same root on the bare Hub replica
+    // before comparing every container, including any metadata values.
+    let replica = store.get(&branch_doc).unwrap();
+    replica.get_map("meta");
     assert_eq!(
-        store.get(&branch_doc).unwrap().get_deep_value(),
+        replica.get_deep_value(),
         proj.docs().document(&branch_doc).unwrap().get_deep_value()
     );
     assert_eq!(
