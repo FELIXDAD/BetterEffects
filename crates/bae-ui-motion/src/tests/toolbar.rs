@@ -23,7 +23,7 @@ impl Bar {
             ..Default::default()
         };
         let h = &self.h;
-        h.ctx.run_ui(input, |ui| {
+        let mut frame = h.ctx.run_ui(input, |ui| {
             let id = PanelId::new("tools");
             let mut requests = PanelRequests::default();
             let mut cx = PanelContext::new(
@@ -35,7 +35,9 @@ impl Bar {
                 &mut requests,
             );
             self.panel.ui(ui, &mut cx);
-        })
+        });
+        frame.textures_delta.clear();
+        frame
     }
 
     fn hold(group: Group) -> (Self, Pos2, Vec<Pos2>) {
