@@ -96,6 +96,11 @@ fn bae_rests() -> bool {
     now.as_ref().is_some_and(|now| now.rests)
 }
 
+/// A worker thread can ask for an idle call while the timer is asleep.
+pub(crate) fn wake_for_idle() {
+    app::wake();
+}
+
 thread_local! {
     static EFFECT: std::cell::RefCell<Option<crate::host::Module>> = const { std::cell::RefCell::new(None) };
 }
@@ -268,11 +273,14 @@ fn tick() -> Next {
         }
     };
     drop(quiet);
+    // A command can defer work until idle even when a CEP view has focus.
+    // Consume the request in front too, so it cannot fire again on blur.
+    let requested = aegp::wants_idle_time();
+    // The effect's own runner already services its idle hooks.
+    if (front || requested) && EFFECT.with(|module| module.borrow().is_none()) {
+        aegp::hooks();
+    }
     if front {
-        // The effect's own runner already services its idle hooks.
-        if EFFECT.with(|module| module.borrow().is_none()) {
-            aegp::hooks();
-        }
         app::hand_over();
     }
     RUNS.store(false, Ordering::Relaxed);

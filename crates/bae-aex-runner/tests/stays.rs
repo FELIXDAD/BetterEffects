@@ -316,6 +316,20 @@ fn its_windows_hear_while_a_script_waits() {
     trial.waits_for(&format!("script 0 ran {SLOW}"));
 }
 
+/// Explicit idle requests are coalesced, even when a different process has focus.
+#[test]
+fn a_command_can_request_idle_while_bae_is_in_background() {
+    let _alone = alone();
+    let trial = Trial::start(0);
+    trial.front(false);
+    std::fs::write(trial.log.with_extension("defer"), "").unwrap();
+    trial.does("script 1 + 1");
+    trial.resident.choose(trial.command.id);
+    trial.waits_for("script 0 ran 1 + 1");
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(trial.calls(), 1);
+}
+
 /// A command of its in the menus runs when the user chooses it, and shows its panel; BAE
 /// hears that it is checked then. The same again hides it.
 #[test]
