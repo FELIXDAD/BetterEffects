@@ -2908,14 +2908,20 @@ fn render_worker(
                 }
                 {
                     let (cost, last_done) = (cost.clone(), last_done.clone());
-                    let (shared, slot) = (shared.clone(), slot.clone());
+                    let slot = slot.clone();
                     let (scene, deps, reads) = (scene.clone(), deps.clone(), reads.clone());
                     let eager = {
                         let state = shared.state.lock().unwrap();
                         state.epoch == epoch
                             && state.demand.as_ref().is_some_and(|d| d.present_on_submit)
                     };
+                    // A final GPU callback can wait until the next device poll.
+                    // It must not keep a closed viewer and its caches alive.
+                    let viewer = Arc::downgrade(&shared);
                     let publish_frame = move || {
+                        let Some(shared) = viewer.upgrade() else {
+                            return;
+                        };
                         // The UI may show this texture while the cache worker
                         // maps and copies it. Keep the request queued until
                         // its RAM entry exists so a cache pass cannot repeat it.
