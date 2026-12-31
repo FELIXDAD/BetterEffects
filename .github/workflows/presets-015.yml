@@ -1,0 +1,78 @@
+name: User libraries, missing presets and Shell links
+on:
+  push:
+    branches: [tmp/feedback-user-presets-1]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 7
+      - run: |
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+      - name: Compare old and new preset discovery
+        run: |
+          set -eo pipefail
+          out="$RUNNER_TEMP/results"
+          trap 'git restore --source=HEAD -- apps crates' EXIT
+          for rev in dadfba09daa HEAD; do
+            git restore --source="$rev" -- apps crates
+            python3 - <<'PY'
+          from pathlib import Path
+          p=Path('crates/bae-ui-motion/src/effects/tests.rs')
+          src=p.read_text()
+          pos=src.index('    let top = shown(Vec::new());',src.index('fn presets_out_of_sight'))
+          p.write_text(src[:pos]+'    let started = std::time::Instant::now();\n'+src[pos:].replace('    assert!(end.contains','    println!("PRESETS_122_FRAMES_MS={}", started.elapsed().as_secs_f64()*1000.0);\n    assert!(end.contains',1))
+          PY
+            run() {
+              package=$1
+              shift
+              cargo test --locked -p "$package" --lib -- "$@" --test-threads=1 --nocapture 2>&1 | tee "$out/$rev-$package.log" | tail -50
+            }
+            if [ "$rev" != HEAD ]; then
+              run bae-aex-host preset_roots_in && exit 1
+              grep 'preset_roots_in.*FAILED' "$out/$rev-bae-aex-host.log"
+              run bae-ui-motion preset_names_do_not_hide presets_out_of_sight && exit 1
+              grep 'preset_names_do_not_hide.*FAILED' "$out/$rev-bae-ui-motion.log"
+              grep 'PRESETS_122_FRAMES' "$out/$rev-bae-ui-motion.log"
+            else
+              run bae-aex-host preset_roots_in the_users_presets_are_found
+              run bae-ui-motion preset_names_do_not_hide preset_libraries_survive presets_out_of_sight after_effects_presets_are_listed a_search_shows_no_empty presets_round_trip_through_files
+            fi
+          done
+      - name: Lint the changed crates
+        if: always()
+        run: |
+          set -o pipefail
+          cargo clippy --locked -p bae-aex-host -p bae-ui-motion --all-targets --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/lint.log" | tail -100
+      - name: Check Windows shell including CEP message dispatch
+        if: always()
+        run: |
+          set -eo pipefail
+          rustup target add x86_64-pc-windows-msvc
+          for v in CC CXX AR RANLIB; do export "${v}_x86_64_pc_windows_msvc=$PWD/tools/ci/no_cc.sh"; done
+          cargo clippy --locked --target x86_64-pc-windows-msvc -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/windows.log" | tail -100
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-checks
+          path: ${{ runner.temp }}/results
+          retention-days: 4
