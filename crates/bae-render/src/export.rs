@@ -2433,9 +2433,18 @@ impl Sink {
             }
             let no_constant_bit_rate =
                 encode.constant_bit_rate && !encoder.settings().constant_bit_rate;
-            let format = encoder
-                .input_format()
-                .map_or(ReadbackFormat::Rgba8, |(format, _)| readback(format));
+            let input = encoder.input_format();
+            let format = input.map_or(ReadbackFormat::Rgba8, |(format, _)| readback(format));
+            // An installed RGB writer can request the original coverage even
+            // when it won't store an alpha channel. Keep Alpha Only as gray.
+            let alpha = if encode.codec == bae_media::VideoCodec::Installed
+                && settings.alpha != ExportAlpha::AlphaOnly
+                && matches!(input, Some((_, bae_media::AlphaMode::Premultiplied)))
+            {
+                ExportAlpha::Premultiplied
+            } else {
+                alpha_for(&encode)
+            };
             let segments = settings
                 .segment_bytes
                 .filter(|_| !settings.format.is_image() && audio.is_none())
@@ -2452,7 +2461,7 @@ impl Sink {
                     .is_image()
                     .then(|| bae_media::export::SequencePattern::parse(&path)),
                 thread: EncoderThread::spawn(encoder, audio, segments)?,
-                alpha: alpha_for(&encode),
+                alpha,
                 settings: encode,
                 format,
                 no_constant_bit_rate,

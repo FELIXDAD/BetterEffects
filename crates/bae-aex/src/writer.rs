@@ -213,6 +213,15 @@ struct Encoding {
 }
 
 impl Encoding {
+    // Depth describes the file. AE still passes the actual matte in the
+    // ARGB world of a 24-bit RGB output, with black-premultiplied color.
+    fn transfer_alpha(&self) -> AlphaMode {
+        match self.settings.alpha {
+            AlphaMode::Straight => AlphaMode::Straight,
+            _ => AlphaMode::Premultiplied,
+        }
+    }
+
     fn append(&mut self, size: [u32; 2], stride: usize, rows: &[u8]) -> Result<(), MediaError> {
         if size != [self.settings.width, self.settings.height] {
             return Err(MediaError::Unsupported("AEIO frame size changed".into()));
@@ -233,7 +242,7 @@ impl Encoder for Encoding {
         self.frames
     }
     fn input_format(&self) -> Option<(PixelFormat, AlphaMode)> {
-        Some((PixelFormat::Rgba8, self.settings.alpha))
+        Some((PixelFormat::Rgba8, self.transfer_alpha()))
     }
     fn push_mapped_rows(
         &mut self,
@@ -243,14 +252,17 @@ impl Encoder for Encoding {
         stride: usize,
         bytes: &[u8],
     ) -> Result<bool, MediaError> {
-        if Some((format, alpha)) != self.input_format() {
+        if format != PixelFormat::Rgba8
+            || (alpha != self.transfer_alpha()
+                && !(alpha == AlphaMode::Opaque && self.settings.alpha == AlphaMode::Opaque))
+        {
             return Ok(false);
         }
         self.append(size, stride, bytes)?;
         Ok(true)
     }
     fn push_frame(&mut self, frame: &CpuFrame) -> Result<(), MediaError> {
-        let rows = convert_frame_cow(frame, PixelFormat::Rgba8, self.settings.alpha);
+        let rows = convert_frame_cow(frame, PixelFormat::Rgba8, self.transfer_alpha());
         self.append(
             [rows.width, rows.height],
             rows.bytes_per_row() as usize,

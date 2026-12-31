@@ -11,12 +11,8 @@ use bae_aex_host::ipc::MovieAlpha;
 fn alpha_label(mode: MovieAlpha) -> ae::AEIO_AlphaLabel {
     let premul = mode != MovieAlpha::Straight;
     ae::AEIO_AlphaLabel {
-        // B3ow RGB output in AE 26.2.1 reports version zero, premultiplied.
-        version: if mode == MovieAlpha::Rgb {
-            0
-        } else {
-            ae::AEIO_AlphaLabel_VERSION as _
-        },
+        // AE 26.2.1 reports version zero for both RGB and RGB + Alpha.
+        version: 0,
         flags: u32::from(premul),
         red: 0,
         green: 0,
