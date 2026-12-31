@@ -151,17 +151,11 @@ fn history_retention_needs_confirmation_and_checks_for_a_late_sync() {
     let stop = "Stop Waiting";
     h.get_by_role_and_label(Role::Button, stop).click();
     settle(&mut h);
+    assert!(!find_texts(&h, |t| t.contains("upgrade before rejoining")).is_empty());
     key(&mut h, Modifiers::NONE, Key::Escape);
     assert!(dialog_open(&h));
     assert_eq!(h.state().doc.retention_status().blockers.len(), 1);
-    h.get_by_role_and_label(Role::Button, stop).click();
-    settle(&mut h);
-    let button = find_texts(&h, |t| t == stop)
-        .into_iter()
-        .min_by(|a, b| a.center().x.total_cmp(&b.center().x))
-        .unwrap();
-    click_at(&mut h, button.center());
-    assert!(find_text(&h, "Undo").is_some());
+    approve(&mut h);
     // A reply arrived between the click and OK. The project still knows this reader.
     let doc = &h.state().doc;
     let here = bae_sync::ProjectVersion::current(doc.stage());
@@ -177,4 +171,36 @@ fn history_retention_needs_confirmation_and_checks_for_a_late_sync() {
         .unwrap();
     key(&mut h, Modifiers::NONE, Key::Enter);
     assert_eq!(h.state().dialogs.errors, [crate::collab::RETENTION_CHANGED]);
+}
+
+fn approve(h: &mut Ui) {
+    let stop = "Stop Waiting";
+    h.get_by_role_and_label(Role::Button, stop).click();
+    settle(h);
+    let button = find_texts(h, |t| t == stop)
+        .into_iter()
+        .min_by(|a, b| a.center().x.total_cmp(&b.center().x))
+        .unwrap();
+    click_at(h, button.center());
+    assert!(find_text(h, "Undo").is_some());
+}
+
+#[test]
+fn history_retention_waits_for_the_outer_ok() {
+    let mut h = gui();
+    h.state_mut()
+        .doc
+        .set_retention(HistoryRetention::Day)
+        .unwrap();
+    blocker(&h.state().doc, "desk-1", "Sam");
+    open_menu(&mut h);
+    approve(&mut h);
+    assert_eq!(h.state().doc.retention_status().blockers.len(), 1);
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert_eq!(h.state().doc.retention_status().blockers.len(), 1);
+    open_menu(&mut h);
+    approve(&mut h);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(h.state().doc.versions().lock().history.released("desk-1"));
+    assert!(h.state().dialogs.errors.is_empty());
 }
