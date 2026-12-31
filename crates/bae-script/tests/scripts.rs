@@ -1159,9 +1159,32 @@ fn one_undo_restores_non_adjacent_scale_eases() {
         for (var j = 0; j < keys.length; j++)
             p.setTemporalEaseAtKey(keys[j],ease(-9,33),ease(14,32));
         app.endUndoGroup();
-        p.selectedKeys.join()
+        var inc = p.keyInTemporalEase(3), out = p.keyOutTemporalEase(3);
+        [p.selectedKeys.join(),inc[0].speed,inc[2].influence,out[2].speed,out[0].influence,
+         p.valueAtTime(.25,true),p.valueAtTime(.75,true),p.valueAtTime(1.5,true),p.valueAtTime(2.5,true)]
     "#);
-    assert_eq!(result, "1,3,5");
+    assert_eq!(result[0], "1,3,5");
+    assert_eq!(
+        &result.as_array().unwrap()[1..5],
+        &[-9., 35., 42., 32.].map(|v| json!(v))
+    );
+    for (i, expected) in [
+        [33.702622, 34.655083],
+        [83.319070, 70.988160],
+        [74.104566, 71.586446],
+        [80.076641, 78.775045],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (axis, want) in expected.into_iter().enumerate() {
+            let got = result[i + 5][axis].as_f64().unwrap();
+            assert!(
+                (got - want).abs() < 0.001,
+                "segment {i}, axis {axis}: {got} vs {want}"
+            );
+        }
+    }
     let after = scale(&fx);
     assert_eq!(after.keyframes.len(), 5);
     for (i, (time, key)) in before.keyframes.iter().enumerate() {
