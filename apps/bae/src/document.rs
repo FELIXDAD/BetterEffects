@@ -3025,6 +3025,7 @@ impl Document {
             self.keep_offline_edits();
             outcome.status_changed = true;
             return Some(SyncPump {
+                team_changed: true,
                 outcome,
                 notices,
                 merge: None,
