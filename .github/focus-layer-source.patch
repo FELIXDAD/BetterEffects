@@ -1,0 +1,371 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 5419c536fd7..e41b4b5f38f 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -441,6 +441,9 @@ pub struct FrameContext {
+     /// counting layer renders, then as [`OtherFrame::param`] and `at`.
+     #[serde(default)]
+     pub same: Vec<(u32, u32, LayerTime)>,
++    /// Parameters that read a solid's source without masks or effects.
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub solid_sources: Vec<u32>,
+     /// The layer parameters on the effect's own layer whose picture is not its input: the
+     /// layer without its masks or the effects before this one. The plug-in that asks for
+     /// one gets it as another layer's.
+@@ -578,6 +581,7 @@ impl FrameContext {
+             comp: self.comp.clone(),
+             masks: self.masks.clone(),
+             same: self.same.clone(),
++            solid_sources: self.solid_sources.clone(),
+             apart: self.apart.clone(),
+             kept: self.kept.clone(),
+             shutter: self.shutter,
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 58b99bbee5c..01a91753002 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -1421,6 +1421,7 @@ pub(crate) struct FrameCall {
+     others: Vec<(u32, LayerTime, ae::PF_EffectWorld)>,
+     /// Layer parameters set to a layer: the parameter and the layer's id.
+     pub(crate) layer_ids: Vec<(usize, u32)>,
++    solid_sources: Vec<u32>,
+     /// [`FrameContext::apart`], by where the parameter is among the effect's.
+     apart: Vec<usize>,
+     /// See [`FrameContext::all`].
+@@ -3018,12 +3019,14 @@ unsafe extern "C" fn checkout_layer(
+         Checkout::Nothing => [0, 0],
+         _ => frame.layer_size(),
+     };
+-    let own = match checkout {
+-        Checkout::Input | Checkout::Missing => true,
+-        Checkout::Other(i) => frame.others[i].0 == 0,
++    result.solid = match checkout {
++        Checkout::Input => frame.when.layer.solid,
++        Checkout::Other(i) if frame.others[i].0 == 0 => frame.when.layer.solid,
++        Checkout::Missing if index == 0 => frame.when.layer.solid,
++        Checkout::Missing | Checkout::Other(_) => frame.solid_sources.contains(&(index as u32)),
+         Checkout::Nothing => false,
+-    };
+-    result.solid = (own && frame.when.layer.solid).into();
++    }
++    .into();
+     frame.checkouts.push((checkout_id, checkout, asked));
+     ae::PF_Err_NONE as ae::PF_Err
+ }
+@@ -6500,6 +6503,7 @@ impl Module {
+                     all
+                 },
+                 layer_ids,
++                solid_sources: context.solid_sources.clone(),
+                 input_asked: None,
+                 asks_whole: false,
+                 wanted: Vec::new(),
+@@ -10928,6 +10932,55 @@ pub(crate) mod tests {
+         );
+     }
+ 
++    /// Two parameters read the same solid with and without the track matte
++    /// hint. Neither should inherit the input's solid flag (AE 26.2.1).
++    #[test]
++    fn a_solid_source_keeps_its_flag_on_both_layer_parameters() {
++        let mut pixels = [0; 64 * 64 * 4];
++        let mut input = World {
++            width: 64,
++            height: 64,
++            depth: Depth::Eight,
++            origin: [0, 0],
++            pixels: &mut pixels,
++        };
++        let when = still_frame();
++        let time = LayerTime {
++            time: when.at.time,
++            scale: when.at.scale,
++        };
++        Call::running_frame(when, &mut input, &mut [], &[], true, |call| {
++            let frame = call.frame.as_mut().unwrap();
++            // SAFETY: zero is a valid layer parameter, request and result.
++            unsafe {
++                frame.defs = vec![std::mem::zeroed(); 4];
++                frame.defs[2].flags = ae::PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE as _;
++                frame.when.layer.solid = false;
++                frame.layer_ids = vec![(1, 7), (2, 7), (3, 8)];
++                frame.solid_sources = vec![1, 2];
++                frame.others = (1..=3).map(|p| (p, time, frame.input)).collect();
++                let effect = (&raw mut *call).cast();
++                let mut result: ae::PF_CheckoutResult = std::mem::zeroed();
++                for (index, solid) in [(1, 1), (2, 1), (3, 0)] {
++                    let err = checkout_layer(
++                        effect,
++                        index,
++                        index,
++                        std::ptr::null(),
++                        time.time,
++                        1,
++                        time.scale,
++                        &mut result,
++                    );
++                    assert_eq!(
++                        (err, result.ref_width, result.ref_height, result.solid),
++                        (0, 64, 64, solid)
++                    );
++                }
++            }
++        });
++    }
++
+     /// AE 26.2.1 refuses to check out what is not a layer.
+     #[test]
+     fn only_layers_are_checked_out() {
+diff --git a/crates/bae-aex-runner/src/host/scene.rs b/crates/bae-aex-runner/src/host/scene.rs
+index c405123625b..c8522d0f5ff 100644
+--- a/crates/bae-aex-runner/src/host/scene.rs
++++ b/crates/bae-aex-runner/src/host/scene.rs
+@@ -51,6 +51,7 @@ impl FrameCall {
+             whole: None,
+             others: Vec::new(),
+             layer_ids: Vec::new(),
++            solid_sources: Vec::new(),
+             apart: Vec::new(),
+             all: None,
+             input_asked: None,
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index c8ec8414f67..663d44b8d0e 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -1890,6 +1890,8 @@ pub struct AexEffect {
+     pub(crate) def: EffectDef,
+     plugin: std::sync::Arc<Plugin>,
+     params: Vec<ParamDescriptor>,
++    /// Positions in the immutable descriptor list, distinct from AE parameter IDs.
++    layer_slots: Box<[usize]>,
+     caps: EffectCaps,
+     pub(crate) options_button: Option<String>,
+     /// BAE's own of it.
+@@ -2016,6 +2018,11 @@ impl AexEffect {
+         AexEffect {
+             def,
+             plugin,
++            layer_slots: params
++                .iter()
++                .enumerate()
++                .filter_map(|(slot, p)| matches!(p.kind, ParamKind::Layer { .. }).then_some(slot))
++                .collect(),
+             params,
+             caps,
+             options_button: None,
+@@ -2186,6 +2193,17 @@ impl AexEffect {
+             comp: params.comp.map(|c| comp_info(c, params.scale)),
+             masks: masks(params),
+             same: Vec::new(),
++            solid_sources: self
++                .layer_inputs(params.effect)
++                .filter_map(|(p, path)| {
++                    (Self::stage_of(params, p) == LayerStage::Source
++                        && params
++                            .comp_layers
++                            .iter()
++                            .any(|l| l.solid_source && &l.path == path))
++                    .then_some(p.index)
++                })
++                .collect(),
+             apart: self.own_layers(params).iter().map(|(i, _)| *i).collect(),
+             kept: Self::kept(params),
+             shutter: {
+@@ -2463,15 +2481,17 @@ impl AexEffect {
+     fn layer_inputs<'a>(
+         &'a self,
+         effect: &'a bae_render::RenderEffect,
+-    ) -> impl Iterator<Item = (u32, &'a PrimPath)> {
+-        let own = effect.path.parent().and_then(|p| p.parent());
+-        self.params
++    ) -> impl Iterator<Item = (&'a ParamDescriptor, &'a PrimPath)> {
++        let own = if self.layer_slots.is_empty() {
++            None
++        } else {
++            effect.path.parent().and_then(|p| p.parent())
++        };
++        self.layer_slots
+             .iter()
+-            .filter(|p| matches!(p.kind, ParamKind::Layer { .. }))
++            .map(move |&slot| &self.params[slot])
+             .filter_map(move |p| match effect.param(p.disk_id.0) {
+-                Some(Value::PrimRef(layer)) if Some(layer) != own.as_ref() => {
+-                    Some((p.index, layer))
+-                }
++                Some(Value::PrimRef(layer)) if Some(layer) != own.as_ref() => Some((p, layer)),
+                 _ => None,
+             })
+     }
+@@ -2497,12 +2517,11 @@ impl AexEffect {
+         crate::sound::listen(params, asks, layer_of, again)
+     }
+ 
+-    /// How much of the layer layer parameter `index` is set to the plug-in gets: what the
+-    /// menu beside it says, its source at first (AE).
+-    fn stage_of(&self, params: &EffectParams<'_>, index: u32) -> LayerStage {
+-        let param = self.params.iter().find(|p| p.index == index);
+-        let menu = param.map(|p| bae_model::effect::layer_stage_id(p.disk_id.0));
+-        match menu.and_then(|id| params.popup(id)) {
++    /// The menu beside a layer parameter selects the processing stage.
++    /// AE defaults to the unprocessed source.
++    fn stage_of(params: &EffectParams<'_>, param: &ParamDescriptor) -> LayerStage {
++        let menu = bae_model::effect::layer_stage_id(param.disk_id.0);
++        match params.popup(menu) {
+             Some(2) => LayerStage::Masks,
+             Some(3) => LayerStage::EffectsAndMasks,
+             _ => LayerStage::Source,
+@@ -2511,13 +2530,13 @@ impl AexEffect {
+ 
+     fn param_layers(&self, params: &EffectParams<'_>) -> Vec<(u32, LayerDependency)> {
+         self.layer_inputs(params.effect)
+-            .map(|(index, layer)| {
++            .map(|(p, layer)| {
+                 (
+-                    index,
++                    p.index,
+                     LayerDependency {
+                         layer: layer.clone(),
+                         time: params.comp_time,
+-                        stage: self.stage_of(params, index),
++                        stage: Self::stage_of(params, p),
+                     },
+                 )
+             })
+@@ -2527,6 +2546,9 @@ impl AexEffect {
+     /// The layer parameters on the effect's own layer that get another picture than its
+     /// input: the layer as the menu beside them says, never with effects (AE 26.2.1).
+     fn own_layers(&self, params: &EffectParams<'_>) -> Vec<(u32, LayerDependency)> {
++        if self.layer_slots.is_empty() {
++            return Vec::new();
++        }
+         let effect = params.effect;
+         let Some(own) = effect.path.parent().and_then(|p| p.parent()) else {
+             return Vec::new();
+@@ -2544,15 +2566,20 @@ impl AexEffect {
+             (ParamKind::Layer { default_self }, None) => *default_self,
+             _ => false,
+         };
+-        let gets = self.params.iter().filter(is_own).map(|p| {
+-            let stage = self.stage_of(params, p.index);
+-            let dep = LayerDependency {
+-                layer: own.clone(),
+-                time: params.comp_time,
+-                stage,
+-            };
+-            (p.index, dep)
+-        });
++        let gets = self
++            .layer_slots
++            .iter()
++            .map(|&slot| &self.params[slot])
++            .filter(is_own)
++            .map(|p| {
++                let stage = Self::stage_of(params, p);
++                let dep = LayerDependency {
++                    layer: own.clone(),
++                    time: params.comp_time,
++                    stage,
++                };
++                (p.index, dep)
++            });
+         gets.filter(|(_, d)| after_others || d.stage == LayerStage::Source)
+             .collect()
+     }
+@@ -6319,6 +6346,72 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn cached_layer_slots_follow_the_binding_and_keep_the_plugin_index() {
++        use bae_aex_host::params::{DiskId, ParamName};
++        let param = |index: u32, kind| ParamDescriptor {
++            index,
++            disk_id: DiskId(index + 100),
++            former_id: None,
++            name: ParamName::new(format!("p{index}")).unwrap(),
++            kind,
++            flags: Default::default(),
++            ui: Default::default(),
++            custom_ui_size: None,
++        };
++        let def = EffectDef {
++            match_name: "TEST Slots".into(),
++            name: "Slots".into(),
++            category: String::new(),
++            plugin: None,
++            params: Vec::new(),
++            thread_safe: false,
++            gpu: false,
++        };
++        let descriptors = vec![
++            param(
++                1,
++                ParamKind::Checkbox {
++                    default: false,
++                    label: String::new(),
++                },
++            ),
++            param(
++                7,
++                ParamKind::Layer {
++                    default_self: false,
++                },
++            ),
++            param(9, ParamKind::Layer { default_self: true }),
++        ];
++        let fx = AexEffect::new(
++            def,
++            unstartable("Slots"),
++            descriptors,
++            EffectCaps::default(),
++        );
++        let layer = PrimPath::new("/comp/layers/other").unwrap();
++        let own = PrimPath::new("/comp/layers/solid").unwrap();
++        let mut instance = bae_render::RenderEffect {
++            path: PrimPath::new("/comp/layers/solid/effects/slots").unwrap(),
++            effect: "TEST Slots".into(),
++            enabled: true,
++            params: vec![
++                (107, Value::PrimRef(layer.clone())),
++                (109, Value::PrimRef(own)),
++            ],
++        };
++        let inputs = |instance: &bae_render::RenderEffect| {
++            fx.param_layers(&EffectParams::new(instance))
++                .into_iter()
++                .map(|(i, d)| (i, d.layer, d.stage))
++                .collect::<Vec<_>>()
++        };
++        assert_eq!(inputs(&instance), [(7, layer.clone(), LayerStage::Source)]);
++        instance.params = vec![(109, Value::PrimRef(layer.clone()))];
++        assert_eq!(inputs(&instance), [(9, layer, LayerStage::Source)]);
++    }
++
+     /// The comp's shutter only for a layer that is motion blurred.
+     #[test]
+     fn a_blurred_layers_plug_in_is_told_the_shutter() {
+diff --git a/crates/bae-render/src/effect.rs b/crates/bae-render/src/effect.rs
+index 584af1b83dd..42b770d8efb 100644
+--- a/crates/bae-render/src/effect.rs
++++ b/crates/bae-render/src/effect.rs
+@@ -65,6 +65,8 @@ pub struct SceneLayer {
+     pub three_d: bool,
+     /// What it holds.
+     pub kind: LayerKind,
++    /// The unprocessed source is a solid, independent of the masks and effects.
++    pub solid_source: bool,
+     /// It is only heard.
+     pub sound: bool,
+     /// Layer pixels to comp pixels at the frame's time.
+diff --git a/crates/bae-render/src/graph.rs b/crates/bae-render/src/graph.rs
+index 6ffce5b6957..7a459f80a7a 100644
+--- a/crates/bae-render/src/graph.rs
++++ b/crates/bae-render/src/graph.rs
+@@ -890,6 +890,7 @@ pub fn scene_layers(
+             adjustment: l.adjustment,
+             three_d: l.matrix_3d.is_some(),
+             kind: crate::effect::LayerKind::of(&l.content),
++            solid_source: matches!(l.content, LayerContent::Solid { .. }) && !l.adjustment,
+             sound: l.sound,
+             world: layer_world(l),
+             effects: l

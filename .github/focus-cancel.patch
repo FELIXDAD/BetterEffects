@@ -1,0 +1,768 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 2689bae064e..f32f195c2d7 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1345,7 +1345,8 @@ const KEPT_FRAME_MEMORY: usize = 512 << 20;
+ 
+ /// Where a frame's pixels are in the frame memory: the input, the other
+ /// frames in their order, the output; each region aligned, with at least
+-/// [`WORLD_SLACK`] bytes after it.
++/// [`WORLD_SLACK`] bytes after it. The last byte of the mapping, past the
++/// output's slack, is reserved for a preview's cancellation signal.
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub struct FrameLayout {
+     /// The input.
+@@ -1370,11 +1371,12 @@ impl FrameLayout {
+         let input = region(frame.input_len());
+         let others = others.iter().map(|o| region(o.len(frame.depth))).collect();
+         let output = region(frame.output_len());
++        let len = (output.end + WORLD_SLACK + 1).next_multiple_of(REGION_ALIGN);
+         FrameLayout {
+             input,
+             others,
+             output,
+-            len: at.max(REGION_ALIGN),
++            len,
+         }
+     }
+ }
+@@ -1670,6 +1672,9 @@ pub enum Request {
+         others: Vec<OtherFrame>,
+         /// Shared memory to map first (the first frame, or after growing).
+         shm: Option<ShmSpec>,
++        /// The last byte is an atomic cancellation flag. Older hosts have none.
++        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++        cancellable: bool,
+         /// The layers of the effect's comp.
+         #[serde(default)]
+         comp: ListTold,
+@@ -1857,6 +1862,8 @@ pub enum RunnerError {
+     NeedsSounds(Vec<SoundAsk>),
+     /// The plug-in cancelled the frame ([`Reply::Cancelled`]).
+     Cancelled,
++    /// The plug-in acknowledged a stale preview. Its runner can be reused.
++    Superseded,
+     /// NVIDIA's CUDA driver crashed under the plug-in, as it does when the
+     /// graphics card has no memory left: the plug-in's runners start without CUDA
+     /// from now on ([`Runner::start_for`]), and it renders on the processor. Try
+@@ -1924,6 +1931,7 @@ impl std::fmt::Display for RunnerError {
+                 f,
+                 "the plug-in needs its regular process to run a startup script"
+             ),
++            RunnerError::Superseded => write!(f, "the preview has moved on"),
+             RunnerError::Abandoned => write!(
+                 f,
+                 "the frame was no longer wanted; the plug-in working on it was stopped"
+@@ -2384,10 +2392,9 @@ impl Runner {
+         self.load_timeout = 2 * LOAD_TIMEOUT;
+     }
+ 
+-    /// A frame past [`Patience::min`] that `wanted` says nobody wants any
+-    /// more (a preview moved on) is given up: the runner is stopped
+-    /// ([`RunnerError::Abandoned`]). `None`: every frame is waited for (an
+-    /// export).
++    /// Ask a plug-in to cancel a preview nobody wants any more. If it does
++    /// not respond by [`Patience::min`], stop the runner ([`RunnerError::Abandoned`]).
++    /// With `None` (an export) wait for every frame.
+     pub fn set_wanted(&mut self, wanted: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>) {
+         self.wanted = wanted;
+     }
+@@ -2810,17 +2817,39 @@ impl Runner {
+ 
+     /// The runner's reply to a frame, waited for with [`Patience`]: as long
+     /// as the runner works on it.
+-    fn receive_frame(&mut self) -> Result<Reply, RunnerError> {
++    fn receive_frame(&mut self, cancellable: bool) -> Result<Reply, RunnerError> {
++        let mut signalled = false;
+         let p = self.patience;
+         let asked = std::time::Instant::now();
+         let mut last = (asked, self.cpu.and_then(|f| f(&self.child)));
+         let mut working = asked;
+         let mut watch = Watch::default();
+         loop {
+-            if let Some(message) = self.message(last.0 + p.every, &mut watch)? {
+-                return self.reply(message);
++            // Reuse the memory watch's wakeups. Keep the CPU sampling interval
++            // and the hard stop for plug-ins which never poll the host.
++            let check = last.0 + p.every;
++            let until = if cancellable && !signalled {
++                check.min(std::time::Instant::now() + memory::EVERY)
++            } else {
++                check
++            };
++            if let Some(message) = self.message(until, &mut watch)? {
++                let reply = self.reply(message);
++                if signalled && matches!(reply, Err(RunnerError::Cancelled)) {
++                    // Only a runner that mapped this frame can have polled its flag.
++                    self.mapped = true;
++                    return Err(RunnerError::Superseded);
++                }
++                return reply;
+             }
+             let now = std::time::Instant::now();
++            if cancellable && !signalled && self.wanted.as_ref().is_some_and(|wanted| !wanted()) {
++                self.shm.as_mut().unwrap().signal();
++                signalled = true;
++            }
++            if now < check {
++                continue;
++            }
+             let cpu = self.cpu.and_then(|f| f(&self.child));
+             let quiet = match (last.1, cpu) {
+                 (Some(before), Some(after)) => {
+@@ -2866,8 +2895,23 @@ impl Runner {
+     fn exchange_frame(&mut self, request: &Request) -> Result<Reply, RunnerError> {
+         let renders = matches!(request, Request::Render { .. });
+         let _turn = renders.then(|| self.turn());
++        let cancellable = matches!(
++            request,
++            Request::Render {
++                cancellable: true,
++                ..
++            }
++        );
++        if cancellable {
++            let last = self
++                .shm
++                .as_mut()
++                .and_then(|s| s.map.last_mut())
++                .ok_or_else(|| RunnerError::Failed("no frame memory to render in".into()))?;
++            *last = 0;
++        }
+         self.send(request)?;
+-        self.receive_frame()
++        self.receive_frame(cancellable)
+     }
+ 
+     /// [`Self::exchange`] for what loads the plug-in, which may wait for the user. One that
+@@ -3064,6 +3108,7 @@ impl Runner {
+                 frame,
+                 others: others.to_vec(),
+                 shm: (!self.mapped).then(|| shm.spec()),
++                cancellable: self.wanted.is_some(),
+                 comp,
+                 context,
+             };
+@@ -3529,7 +3574,13 @@ mod tests {
+         assert_eq!(layout.input, 0..16384);
+         assert!(layout.output.start >= layout.input.end + WORLD_SLACK);
+         assert_eq!(layout.output.start % REGION_ALIGN, 0);
+-        assert!(layout.len >= layout.output.end + WORLD_SLACK);
++        assert!(layout.len > layout.output.end + WORLD_SLACK);
++        // 64 x 48 x 4 plus exactly one slack region fills a page.
++        let mut exact = frame;
++        exact.output = Rect::sized(64, 48);
++        let layout = FrameLayout::new(&exact, &[]);
++        assert!(layout.len > layout.output.end + WORLD_SLACK);
++        assert_eq!(layout.len % REGION_ALIGN, 0);
+     }
+ 
+     /// A crash in CUDA's driver is not the plug-in's: its next runners have no CUDA,
+@@ -3583,7 +3634,7 @@ mod tests {
+     fn a_hang_is_told_from_a_crash() {
+         let mut blind = script("blind-hang", "exec sleep 30");
+         blind.set_patience(quick());
+-        let e = blind.receive_frame().unwrap_err();
++        let e = blind.receive_frame(false).unwrap_err();
+         assert!(e.timed_out(), "{e:?}");
+         let mut killed = script("killed-hang", "head -c 1 >/dev/null; kill -KILL $$");
+         let e = killed.describe(Path::new("x.plugin")).unwrap_err();
+@@ -3832,7 +3883,7 @@ done"#;
+             "while [ $SECONDS -lt 2 ]; do :; done\nprintf '\\012\\000\\000\\000\"Rendered\"'\nexec sleep 30",
+         ));
+         let asked = std::time::Instant::now();
+-        let reply = slow.receive_frame();
++        let reply = slow.receive_frame(false);
+         assert!(matches!(reply, Ok(Reply::Rendered)), "{reply:?}");
+         assert!(asked.elapsed() >= Duration::from_millis(1000));
+         assert!(slow.alive());
+@@ -3854,7 +3905,7 @@ done"#;
+             std::thread::sleep(Duration::from_millis(100));
+             wanted.store(false, std::sync::atomic::Ordering::Relaxed);
+         });
+-        let e = busy.receive_frame().unwrap_err();
++        let e = busy.receive_frame(false).unwrap_err();
+         flip.join().unwrap();
+         let took = asked.elapsed();
+         assert!(matches!(e, RunnerError::Abandoned), "{e:?}");
+@@ -3872,7 +3923,7 @@ done"#;
+     fn a_stuck_runner_is_stopped() {
+         let mut idle = watched(script("idle", "exec sleep 30"));
+         let asked = std::time::Instant::now();
+-        let e = idle.receive_frame().unwrap_err();
++        let e = idle.receive_frame(false).unwrap_err();
+         let took = asked.elapsed();
+         assert!(
+             matches!(&e, RunnerError::Crashed(m) if m.contains("stopped working")),
+@@ -3886,7 +3937,7 @@ done"#;
+ 
+         let mut busy = watched(script("busy", "while :; do :; done"));
+         let asked = std::time::Instant::now();
+-        let e = busy.receive_frame().unwrap_err();
++        let e = busy.receive_frame(false).unwrap_err();
+         assert!(
+             matches!(&e, RunnerError::Crashed(m) if m.contains("still not done")),
+             "{e:?}"
+@@ -3896,7 +3947,7 @@ done"#;
+         let mut blind = script("blind", "exec sleep 30");
+         blind.set_patience(quick());
+         let asked = std::time::Instant::now();
+-        let e = blind.receive_frame().unwrap_err();
++        let e = blind.receive_frame(false).unwrap_err();
+         assert!(
+             matches!(&e, RunnerError::Crashed(m) if m.contains("did not answer")),
+             "{e:?}"
+diff --git a/crates/bae-aex-runner/Cargo.toml b/crates/bae-aex-runner/Cargo.toml
+index d12cabe8766..e12c785f8bf 100644
+--- a/crates/bae-aex-runner/Cargo.toml
++++ b/crates/bae-aex-runner/Cargo.toml
+@@ -109,6 +109,10 @@ crate-type = ["cdylib"]
+ name = "wants_scene"
+ crate-type = ["cdylib"]
+ 
++[[example]]
++name = "polls_abort"
++crate-type = ["cdylib"]
++
+ [[example]]
+ name = "asks_for_suites"
+ crate-type = ["cdylib"]
+diff --git a/crates/bae-aex-runner/examples/polls_abort.rs b/crates/bae-aex-runner/examples/polls_abort.rs
+new file mode 100644
+index 00000000000..fb357574329
+--- /dev/null
++++ b/crates/bae-aex-runner/examples/polls_abort.rs
+@@ -0,0 +1,76 @@
++//! A preview effect which waits for cancellation on its first frame, then copies input.
++
++use std::ffi::c_void;
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::time::{Duration, Instant};
++
++use after_effects_sys as ae;
++
++/// # Safety
++/// The host's pointers for their respective commands.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn EffectMain(
++    cmd: ae::PF_Cmd,
++    input: *mut ae::PF_InData,
++    out: *mut ae::PF_OutData,
++    params: ae::PF_ParamList,
++    output: *mut ae::PF_LayerDef,
++    _: *mut c_void,
++) -> ae::PF_Err {
++    static FIRST: AtomicBool = AtomicBool::new(true);
++    static CLEANED: AtomicBool = AtomicBool::new(false);
++    // SAFETY: the render command keeps both worlds and the effect reference alive
++    // through the join. The worker only polls the host's interrupt callback.
++    unsafe {
++        if cmd as i64 == ae::PF_Cmd_PARAMS_SETUP as i64 {
++            (*out).num_params = 1;
++        }
++        if cmd as i64 != ae::PF_Cmd_RENDER as i64 {
++            return 0;
++        }
++        let i = &*input;
++        let abort = i.inter.abort.unwrap();
++        if FIRST.swap(false, Ordering::Relaxed) {
++            let utils = &*i.utils;
++            let scratch = utils.host_new_handle.unwrap()(4);
++            if scratch.is_null() {
++                return ae::PF_Err_OUT_OF_MEMORY as _;
++            }
++            let effect = i.effect_ref as usize;
++            let polled = std::thread::spawn(move || {
++                let start = Instant::now();
++                loop {
++                    let err = abort(effect as ae::PF_ProgPtr);
++                    if err != 0 || start.elapsed() >= Duration::from_secs(2) {
++                        return err;
++                    }
++                    std::thread::sleep(Duration::from_millis(5));
++                }
++            })
++            .join()
++            .unwrap();
++            // A cancellation must still allow the plug-in to finish its work
++            // with host resources before returning from the frame.
++            let bytes = utils.host_lock_handle.unwrap()(scratch).cast::<u8>();
++            if !bytes.is_null() {
++                bytes.write(1);
++                utils.host_unlock_handle.unwrap()(scratch);
++            }
++            utils.host_dispose_handle.unwrap()(scratch);
++            if bytes.is_null() || polled != abort(i.effect_ref) {
++                return ae::PF_Err_INTERNAL_STRUCT_DAMAGED as _;
++            }
++            CLEANED.store(polled == ae::PF_Interrupt_CANCEL as _, Ordering::Release);
++            return polled;
++        }
++        if !CLEANED.load(Ordering::Acquire) {
++            return ae::PF_Err_INTERNAL_STRUCT_DAMAGED as _;
++        }
++        let err = abort(i.effect_ref);
++        if err != 0 {
++            return err;
++        }
++        let none = std::ptr::null_mut();
++        (*i.utils).copy.unwrap()(i.effect_ref, &mut (**params).u.ld, output, none, none)
++    }
++}
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 1bea75e9599..58b99bbee5c 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -3136,7 +3136,7 @@ unsafe extern "C" fn const_sequence_data(
+ }
+ 
+ unsafe extern "C" fn abort(_: ae::PF_ProgPtr) -> ae::PF_Err {
+-    ae::PF_Err_NONE as ae::PF_Err
++    crate::interrupt::abort()
+ }
+ 
+ unsafe extern "C" fn progress(_: ae::PF_ProgPtr, _: ae::A_long, _: ae::A_long) -> ae::PF_Err {
+diff --git a/crates/bae-aex-runner/src/interrupt.rs b/crates/bae-aex-runner/src/interrupt.rs
+new file mode 100644
+index 00000000000..6fcaffa91e4
+--- /dev/null
++++ b/crates/bae-aex-runner/src/interrupt.rs
+@@ -0,0 +1,57 @@
++//! A render can be interrupted by its host. The plug-in's own render thread
++//! polls shared memory directly. A worker thread borrows the signal under a
++//! lock so even a late poll cannot outlive the mapping.
++
++use std::cell::Cell;
++use std::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
++use std::sync::{Mutex, PoisonError};
++
++thread_local! {
++    static LOCAL: Cell<*const AtomicU8> = const { Cell::new(std::ptr::null()) };
++}
++static SHARED: AtomicPtr<AtomicU8> = AtomicPtr::new(std::ptr::null_mut());
++static WORKERS: Mutex<()> = Mutex::new(());
++
++/// Make the last byte of a frame mapping visible only while it is in use.
++/// A runner handles one request at a time.
++pub fn during<T>(signal: Option<&mut u8>, render: impl FnOnce() -> T) -> T {
++    let Some(signal) = signal else {
++        return render();
++    };
++    struct Reset;
++    impl Drop for Reset {
++        fn drop(&mut self) {
++            LOCAL.set(std::ptr::null());
++            let _guard = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
++            SHARED.store(std::ptr::null_mut(), Ordering::Release);
++        }
++    }
++    let pointer = std::ptr::from_mut(signal).cast::<AtomicU8>();
++    SHARED.store(pointer, Ordering::Release);
++    LOCAL.set(pointer);
++    let _reset = Reset;
++    render()
++}
++
++pub(crate) fn abort() -> i32 {
++    let local = LOCAL.get();
++    let stopped = if !local.is_null() {
++        // SAFETY: this thread is inside during(). The byte is dedicated to
++        // atomic access by both processes. AtomicU8 has alignment one.
++        unsafe { (*local).load(Ordering::Relaxed) != 0 }
++    } else {
++        // No signal during exports or outside a frame. Avoid taking a lock.
++        if SHARED.load(Ordering::Acquire).is_null() {
++            return 0;
++        }
++        let _guard = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
++        let pointer = SHARED.load(Ordering::Acquire);
++        // SAFETY: Reset cannot return the mapping until this lock is released.
++        !pointer.is_null() && unsafe { (*pointer).load(Ordering::Relaxed) != 0 }
++    };
++    if stopped {
++        after_effects_sys::PF_Interrupt_CANCEL as _
++    } else {
++        0
++    }
++}
+diff --git a/crates/bae-aex-runner/src/lib.rs b/crates/bae-aex-runner/src/lib.rs
+index 47727191ce7..968d1231194 100644
+--- a/crates/bae-aex-runner/src/lib.rs
++++ b/crates/bae-aex-runner/src/lib.rs
+@@ -66,6 +66,7 @@ mod gpu;
+ pub mod host;
+ #[cfg(test)]
+ mod interface;
++pub mod interrupt;
+ mod lens;
+ mod masking;
+ mod opengl;
+diff --git a/crates/bae-aex-runner/src/main.rs b/crates/bae-aex-runner/src/main.rs
+index a49b0c268b6..048c4c545de 100644
+--- a/crates/bae-aex-runner/src/main.rs
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -853,6 +853,7 @@ impl State {
+                 mut frame,
+                 others,
+                 shm,
++                cancellable,
+                 comp: _,
+                 mut context,
+             } => {
+@@ -874,10 +875,17 @@ impl State {
+                     None => return Reply::Failed("no frame memory".into()),
+                 };
+                 let layout = FrameLayout::new(&frame, &others);
+-                let reply = if shm.len() < layout.len {
++                let needed = layout.output.end + WORLD_SLACK + usize::from(cancellable);
++                let reply = if shm.len() < needed {
+                     Reply::Failed("the frame does not fit the frame memory".into())
+                 } else {
+-                    let mut regions = regions(&mut shm, &layout).into_iter();
++                    let (pixels, signal) = if cancellable {
++                        let (byte, pixels) = shm.split_last_mut().unwrap();
++                        (pixels, Some(byte))
++                    } else {
++                        (&mut shm[..], None)
++                    };
++                    let mut regions = regions(pixels, &layout).into_iter();
+                     let input = regions.next().unwrap();
+                     let mut input = World {
+                         width: frame.width,
+@@ -929,26 +937,29 @@ impl State {
+                         context: &context,
+                         depth: frame.depth,
+                     };
+-                    let rendered = match self
+-                        .instance(instance, &when, size, kept, around)
+-                        .and_then(|(module, instance)| {
+-                            module.render(
+-                                instance,
+-                                &when,
+-                                &values,
+-                                &mut input,
+-                                &mut other_worlds,
+-                                &mut renders,
+-                                &comp,
+-                                &context,
+-                                &mut output,
+-                            )?;
+-                            Ok((
+-                                instance.take_asked_values(),
+-                                instance.take_unheard(),
+-                                instance.take_moments(),
+-                            ))
+-                        }) {
++                    let result = bae_aex_runner::interrupt::during(signal, || {
++                        self.instance(instance, &when, size, kept, around).and_then(
++                            |(module, instance)| {
++                                module.render(
++                                    instance,
++                                    &when,
++                                    &values,
++                                    &mut input,
++                                    &mut other_worlds,
++                                    &mut renders,
++                                    &comp,
++                                    &context,
++                                    &mut output,
++                                )?;
++                                Ok((
++                                    instance.take_asked_values(),
++                                    instance.take_unheard(),
++                                    instance.take_moments(),
++                                ))
++                            },
++                        )
++                    });
++                    let rendered = match result {
+                         Ok((asked, unheard, moments))
+                             if asked.is_empty() && unheard.is_empty() && moments.is_empty() =>
+                         {
+diff --git a/crates/bae-aex-runner/tests/suites.rs b/crates/bae-aex-runner/tests/suites.rs
+index 39934ee365c..54bb7c474f1 100644
+--- a/crates/bae-aex-runner/tests/suites.rs
++++ b/crates/bae-aex-runner/tests/suites.rs
+@@ -100,6 +100,37 @@ fn draw_list(
+     Ok(drawn.to_vec())
+ }
+ 
++/// A plug-in polling abort can stop a stale preview without losing its process.
++/// The next frame reuses the same mapping with a fresh cancellation state.
++#[test]
++fn a_cancelled_effect_can_release_its_handle_and_draw_the_next_frame() {
++    let folder = tempfile::tempdir().unwrap();
++    install::install_as(folder.path(), "polls_abort", "Poll", "BAE Poll");
++    let file = if cfg!(windows) {
++        "Poll.aex"
++    } else {
++        "Poll.plugin"
++    };
++    let plugin = folder.path().join(file);
++    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
++    runner.load(&plugin, 0).unwrap();
++    let pid = runner.pid();
++    let input: Vec<u8> = (0..=255).collect();
++    let draw = |runner: &mut Runner| draw_in(runner, &input, &[], &[], &FrameContext::default());
++    runner.set_wanted(Some(Arc::new(|| false)));
++    let cancelled = draw(&mut runner);
++    assert_eq!(
++        cancelled.unwrap_err().to_string(),
++        "the preview has moved on"
++    );
++    assert!(runner.alive());
++    runner.set_wanted(Some(Arc::new(|| true)));
++    assert_eq!(draw(&mut runner).unwrap(), input);
++    runner.set_wanted(None);
++    assert_eq!(draw(&mut runner).unwrap(), input);
++    assert_eq!(runner.pid(), pid);
++}
++
+ /// An effect that needs the suite of a general plug-in starts once that is installed, with
+ /// it in the same process; it is told of every effect there is. A general plug-in that falls
+ /// over takes only the process that asked for its suite, once.
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index 785af4c0f64..c8ec8414f67 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -1339,7 +1339,7 @@ impl Plugin {
+             Err(e @ (RunnerError::NeedsTimes | RunnerError::NeedsSounds(_))) => Err(e.to_string()),
+             // No fault: FMT Metallic Paint does until its idle hook has made
+             // the layer it needs. The frame is without the effect all the same.
+-            Err(e @ RunnerError::Cancelled) => Err(e.to_string()),
++            Err(e @ (RunnerError::Cancelled | RunnerError::Superseded)) => Err(e.to_string()),
+             Err(e) => {
+                 let now = Instant::now();
+                 let lately = |t: Instant| now.duration_since(t) < CRASH_WINDOW;
+@@ -4360,6 +4360,16 @@ fn ocio_names(project: &bae_color::OcioProject) -> bae_aex_host::ipc::OcioNames
+ /// Why a frame is planned again with more values ([`AexEffect::again_with_values`]).
+ const MORE_VALUES: &str = "the plug-in asks for an animated parameter at more times";
+ 
++/// An obsolete preview can still arrive during a scrub. Only a complete
++/// picture may replace the previous one or become a reusable cache entry.
++fn stopped_frame<T: Clone>(reason: String, input: &T) -> Result<T, RenderError> {
++    if bae_render::effect::frame_wanted().is_some() {
++        Err(RenderError::Unfinished(reason))
++    } else {
++        Ok(input.clone())
++    }
++}
++
+ /// Whether the frame failed (`e`) only for what BAE did not say of its
+ /// `layers`, and can, or because CUDA crashed or the user is to see a window of its:
+ /// planned again, it comes.
+@@ -4890,13 +4900,14 @@ impl Effect for AexEffect {
+                 Err(RenderError::Unfinished(e))
+             }
+             Err(e) => {
+-                tracing::warn!("{}: {e}", self.def.name);
+-                // The frame shows the layer without the effect: an export
+-                // says so. A frame given up because nobody wanted it any
+-                // more is not a failure.
+-                if e == RunnerError::Abandoned.to_string() {
+-                    return Ok(input.clone());
++                // Neither a cooperative stop nor a forced one should disable
++                // the plug-in or switch future frames to the built-in effect.
++                if e == RunnerError::Abandoned.to_string()
++                    || e == RunnerError::Superseded.to_string()
++                {
++                    return stopped_frame(e, input);
+                 }
++                tracing::warn!("{}: {e}", self.def.name);
+                 let own = self.own.as_ref();
+                 let asks = [
+                     LayerDetail::Facts,
+@@ -6391,6 +6402,33 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn an_obsolete_preview_is_unfinished_even_after_a_forced_stop() {
++        for error in [RunnerError::Abandoned, RunnerError::Superseded] {
++            let result = bae_render::effect::with_frame_wanted(Arc::new(|| false), || {
++                stopped_frame(error.to_string(), &42)
++            });
++            assert!(matches!(result, Err(RenderError::Unfinished(_))));
++            assert_eq!(stopped_frame(error.to_string(), &42).unwrap(), 42);
++        }
++    }
++
++    #[test]
++    fn a_cooperative_stop_keeps_the_runner() {
++        let plugin = unstartable("Superseded");
++        let runner = stand_in();
++        let pid = runner.pid();
++        plugin.state.lock().runner = Some(runner);
++        let err = plugin
++            .with_runner(|_| Err::<(), _>(RunnerError::Superseded))
++            .unwrap_err();
++        assert_eq!(err, RunnerError::Superseded.to_string());
++        let state = plugin.state.lock();
++        assert_eq!(state.runner.as_ref().unwrap().pid(), pid);
++        assert!(state.crashes.is_empty());
++        assert!(!state.disabled);
++    }
++
+     /// Three plug-ins warm up at once while twice the room a runner needs is
+     /// free, one at a time below that or when the memory is unknown.
+     #[test]
+diff --git a/crates/bae-ipc/src/shm.rs b/crates/bae-ipc/src/shm.rs
+index 7e4efb58ff8..3bf72b2b2c4 100644
+--- a/crates/bae-ipc/src/shm.rs
++++ b/crates/bae-ipc/src/shm.rs
+@@ -12,6 +12,19 @@ pub struct ShmSpec {
+ 
+ pub use platform::{Mapping, Shm};
+ 
++impl Shm {
++    /// Set a one-way signal in the last byte, reserved by the frame protocol.
++    /// While a frame is in flight the other side only reads that byte atomically.
++    pub fn signal(&mut self) {
++        use std::sync::atomic::{AtomicU8, Ordering};
++
++        let last = self.map.last_mut().expect("nonempty frame mapping");
++        // SAFETY: AtomicU8 has alignment one. The borrow keeps the mapping
++        // alive and excludes any other local access until the store completes.
++        unsafe { AtomicU8::from_ptr(last) }.store(1, Ordering::Relaxed);
++    }
++}
++
+ #[cfg(unix)]
+ mod platform {
+     use std::fs::File;
+diff --git a/crates/bae-ui-motion/src/playback.rs b/crates/bae-ui-motion/src/playback.rs
+index 327578abca7..de648846497 100644
+--- a/crates/bae-ui-motion/src/playback.rs
++++ b/crates/bae-ui-motion/src/playback.rs
+@@ -1644,6 +1644,18 @@ impl PlaybackPreview {
+         state.ready.iter().any(ready) || state.cache.frames.get(&key).is_some_and(is_shown)
+     }
+ 
++    #[cfg(test)]
++    pub(crate) fn saved_on_gpu_or_pending_display(&self, time: Time) -> bool {
++        let state = self.shared.state.lock().unwrap();
++        state.late.as_ref().is_some_and(|s| s.time == time)
++            || state.ready.iter().any(|r| r.time == time)
++            || state
++                .cache
++                .scene
++                .as_ref()
++                .is_some_and(|s| state.cache.frames.contains(&s.frame(time)))
++    }
++
+     #[cfg(test)]
+     pub(crate) fn saved_in_ram(&self, time: Time) -> bool {
+         let state = self.shared.state.lock().unwrap();
+diff --git a/crates/bae-ui-motion/src/tests/playback_worker.rs b/crates/bae-ui-motion/src/tests/playback_worker.rs
+index 854ce94e99d..29f56867a26 100644
+--- a/crates/bae-ui-motion/src/tests/playback_worker.rs
++++ b/crates/bae-ui-motion/src/tests/playback_worker.rs
+@@ -2077,6 +2077,108 @@ fn frames_passed_over_do_not_hold_up_the_lanes() {
+     }
+ }
+ 
++/// A late, complete picture can show during a scrub. A cancelled effect
++/// must not publish the unprocessed input as that picture.
++#[test]
++fn a_cancelled_scrub_frame_is_never_shown_or_cached_and_renders_again() {
++    use bae_app::{Owner, Registry};
++    use bae_model::EffectDef;
++    use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
++    use std::sync::atomic::{AtomicUsize, Ordering};
++
++    struct Paused {
++        def: EffectDef,
++        at: Time,
++        attempts: AtomicUsize,
++    }
++    impl Effect for Paused {
++        fn def(&self) -> &EffectDef {
++            &self.def
++        }
++        fn varies_with_time(&self, _: &EffectParams<'_>) -> bool {
++            true
++        }
++        fn render(
++            &self,
++            _: &mut EncodeContext<'_>,
++            params: &EffectParams<'_>,
++            input: &GpuImage,
++            _: IRect,
++        ) -> Result<GpuImage, RenderError> {
++            if params.comp_time == self.at && self.attempts.fetch_add(1, Ordering::SeqCst) == 0 {
++                let wanted = bae_render::effect::frame_wanted().unwrap();
++                let deadline = crate::tests::hang_deadline();
++                while wanted() {
++                    assert!(Instant::now() < deadline);
++                    std::thread::sleep(Duration::from_millis(1));
++                }
++                return Err(RenderError::Unfinished("cancelled preview".into()));
++            }
++            Ok(input.clone())
++        }
++    }
++
++    let Some(gpu) = bae_gpu::testing::shared_context() else {
++        return;
++    };
++    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 120);
++    let _colors = stay_as_in(&p.h.stage);
++    let at = p.rate.frame_to_time(12);
++    let fx = Arc::new(Paused {
++        def: EffectDef {
++            match_name: "test.paused".into(),
++            name: "Paused".into(),
++            category: String::new(),
++            plugin: None,
++            params: Vec::new(),
++            thread_safe: true,
++            gpu: true,
++        },
++        at,
++        attempts: AtomicUsize::new(0),
++    });
++    let id = bae_render::effect::registry_id(&fx.def.match_name);
++    let defs = Arc::new(Registry::<EffectDef>::default());
++    defs.replace(Owner::Core, id.as_ref(), Arc::new(fx.def.clone()))
++        .unwrap();
++    let effects = Arc::new(Registry::<dyn Effect>::default());
++    effects
++        .replace(Owner::Core, id.as_ref(), fx.clone())
++        .unwrap();
++    p.h.resources
++        .insert(crate::gpu_preview::PreviewEffects(effects));
++    bae_motion::effect::register_effect_commands(&mut p.h.reg, defs);
++    p.h.run(
++        "effect.apply",
++        serde_json::json!({"layers": [p.solid], "match_name": fx.def.match_name}),
++    );
++    p.h.session().lock().dragging_time = true;
++    let deadline = crate::tests::hang_deadline();
++    let wait = || {
++        assert!(Instant::now() < deadline);
++        std::thread::sleep(Duration::from_millis(1));
++    };
++    while !p.shows_parked(0) {
++        wait();
++    }
++    while fx.attempts.load(Ordering::SeqCst) == 0 {
++        assert!(!p.shows_parked(12));
++        wait();
++    }
++    while !p.shows_parked(24) {
++        assert_ne!(p.worker.shown_time(), Some(at));
++        assert!(!p.worker.saved_on_gpu_or_pending_display(at));
++        wait();
++    }
++    assert!(!p.worker.saved_on_gpu_or_pending_display(at));
++    assert!(!p.worker.saved_in_ram(at));
++    assert_eq!(fx.attempts.load(Ordering::SeqCst), 1);
++    while !p.shows_parked(12) {
++        wait();
++    }
++    assert!(fx.attempts.load(Ordering::SeqCst) >= 2);
++}
++
+ /// Moving the playhead during CPU evaluation must not starve the viewer.
+ /// Exercise both directions, including a change of mind before release.
+ #[test]

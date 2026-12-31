@@ -1,0 +1,75 @@
+diff --git a/crates/bae-aex-host/src/ui.rs b/crates/bae-aex-host/src/ui.rs
+index d65e1a5327f..ae8c349b9e7 100644
+--- a/crates/bae-aex-host/src/ui.rs
++++ b/crates/bae-aex-host/src/ui.rs
+@@ -167,6 +167,10 @@ pub struct Modifiers {
+ /// What a plug-in made of a [`UiEvent`], besides the parameters it changed.
+ #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+ pub struct UiAnswer {
++    /// Host-side guard against applying an edit twice if an effect
++    /// changed a parameter without setting HANDLED_EVENT.
++    #[serde(skip)]
++    pub changed: bool,
+     /// The control as it looks now.
+     pub drawing: Vec<DrawCmd>,
+     /// It looks as before: there is no `drawing`.
+diff --git a/crates/bae-ui-motion/src/effects/plugin_ui.rs b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+index 2d93f3d79f9..94387a9ac30 100644
+--- a/crates/bae-ui-motion/src/effects/plugin_ui.rs
++++ b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+@@ -80,6 +80,8 @@ pub(crate) struct Own {
+     info: Option<drawn::Info>,
+     /// The button is down on it.
+     held: bool,
++    /// A press the plug-in declined while it is still down.
++    pub(crate) returned: Option<Pos2>,
+     /// Where, when and how often it was clicked last.
+     clicked: Option<(Pos2, f64, u32)>,
+     step: Option<UndoGroup>,
+@@ -1269,6 +1271,46 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn only_a_declined_handle_press_goes_back_to_selection() {
++        let ctx = egui::Context::default();
++        let at = pos2(77.0, 33.0);
++        let _ = ctx.run_ui(Default::default(), |ui| {
++            for (handled, drag, changed, window, released) in [
++                (false, false, false, false, false),
++                (true, false, false, false, false),
++                (false, true, false, false, false),
++                (false, false, true, false, false),
++                (false, false, false, true, false),
++                (false, false, false, false, true),
++            ] {
++                let request = Request {
++                    effect: PrimPath::new("/Comp/Layer/Effect").unwrap(),
++                    time: Time::ZERO,
++                    step: Some(UndoGroup::new()),
++                    action: DialogAction::Event(UiEvent {
++                        param: drawn::HANDLES, panel: 1, over: None, kind: UiEventKind::Click,
++                        frame: [0; 4], scale: 1.0, interface: Interface::DARK, point: [77, 33],
++                        clicks: 1, modifiers: Modifiers::default(),
++                    }),
++                };
++                let mut own = Own {
++                    held: !released,
++                    step: request.step,
++                    clicked: Some((at, 0.0, 1)),
++                    asked: Some((Pass::now(ui.ctx()), request)),
++                    ..Default::default()
++                };
++                own.answered(ui, &std::sync::Arc::new(UiAnswer {
++                    handled, drag, changed, window, ..Default::default()
++                }));
++                let give_back = !(handled || drag || changed || window || released);
++                assert_eq!(own.returned, give_back.then_some(at));
++                assert_eq!(own.held, !released && !give_back);
++            }
++        });
++    }
++
+     /// A question asked in a pass egui throws away is asked in the next one.
+     #[test]
+     fn a_pass_that_is_thrown_away_is_known() {
