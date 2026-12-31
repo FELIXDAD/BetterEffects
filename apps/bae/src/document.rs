@@ -2974,7 +2974,7 @@ impl Document {
             // A live link can be repairing a replaced log normally. A failed
             // append leaves the same note but also takes the link down.
             let failed = !confirmed
-                && (sharing.folder_write_failed
+                && ((sharing.folder_write_failed && !connection.folder_writes_finished())
                     || (!was_clean
                         && connection.link_notes().not_written.iter().any(|(_, why)| {
                             !online || !matches!(why, bae_sync::NotWritten::Rewriting)
