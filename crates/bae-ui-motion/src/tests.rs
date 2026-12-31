@@ -3636,15 +3636,24 @@ fn playback_after_opening_a_project_uses_the_audio_clock() {
 
 // Mono PCM, one half-scale sample. Keep the source duration exact at either rate.
 fn mix_impulse(h: &mut Harness, dir: &std::path::Path, rate: u32) -> PrimPath {
+    impulse_with_tail(h, dir, rate, 1)
+}
+
+fn impulse_with_tail(h: &mut Harness, dir: &std::path::Path, rate: u32, samples: u32) -> PrimPath {
     h.run("project.set_settings", json!({"audio_sample_rate": 48_000}));
     let file = dir.join("sample.wav");
-    let mut wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + samples * 2).to_le_bytes());
+    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
     wav.extend(rate.to_le_bytes());
     wav.extend((rate * 2).to_le_bytes());
-    wav.extend(b"\x02\0\x10\0data\x02\0\0\0\0\x40");
+    wav.extend(b"\x02\0\x10\0data");
+    wav.extend((samples * 2).to_le_bytes());
+    wav.extend(0x4000_i16.to_le_bytes());
+    wav.resize(44 + samples as usize * 2, 0);
     std::fs::write(&file, wav).unwrap();
     h.run("item.import", json!({"files":[{"path":file,"name":"sample.wav",
-        "attrs":{"has_audio":{"type":"bool","value":true},"duration":{"type":"time","value":Time::FLICKS_PER_SECOND / i64::from(rate)}}}]}));
+        "attrs":{"has_audio":{"type":"bool","value":true},"duration":{"type":"time","value":Time::FLICKS_PER_SECOND * i64::from(samples) / i64::from(rate)}}}]}));
     h.stage
         .children(&PrimPath::new(query::ASSETS_FOLDER).unwrap())
         .into_iter()
@@ -3675,7 +3684,7 @@ fn idle_device_releases_and_reopens_without_losing_sample_zero() {
     let mut h = Harness::new();
     let (comp, _, _) = h.comp_with_layers();
     let dir = tempfile::tempdir().unwrap();
-    let asset = mix_impulse(&mut h, dir.path(), 48_000);
+    let asset = impulse_with_tail(&mut h, dir.path(), 48_000, 48_000);
     h.run(
         "layer.create",
         json!({"kind":"audio","comp":comp,"source":asset}),
@@ -3684,22 +3693,30 @@ fn idle_device_releases_and_reopens_without_losing_sample_zero() {
     session.lock().open_comp(&comp);
     let mut timeline = TimelinePanel::default();
     let info = query::comp_info(&h.stage, &comp).unwrap();
-    for pause in [0, 150, 3300] {
+    for pause in [0, 10_000, 30_500] {
         // No redraws between plays, as when minimized.
+        session.lock().set_window_seen(false);
         std::thread::sleep(Duration::from_millis(pause));
+        session.lock().set_window_seen(true);
         session.lock().set_time(&info, Time::ZERO);
         let warm = session.lock().audio_device().1;
         let start = Instant::now();
         h.action(&mut timeline, Invocation::new(crate::actions::ids::PLAY));
         let mut opened = warm.then_some(Duration::ZERO);
+        let mut first = None;
         loop {
             let mut s = session.lock();
             s.tick(Instant::now());
             if let Some(output) = &s.output {
                 opened.get_or_insert_with(|| start.elapsed());
                 if output.peaks()[0] > 0.1 {
+                    first.get_or_insert_with(|| start.elapsed());
+                }
+                if let Some(callback) = first
+                    && output.elapsed() > Time::ZERO
+                {
                     println!(
-                        "audio timing pause={pause}ms warm={warm} open={:?} first={:?}",
+                        "audio timing pause={pause}ms warm={warm} open={:?} first={callback:?} dac={:?}",
                         opened.unwrap(),
                         start.elapsed()
                     );
@@ -3710,12 +3727,15 @@ fn idle_device_releases_and_reopens_without_losing_sample_zero() {
             }
             assert!(
                 start.elapsed() < Duration::from_secs(5),
-                "missing initial impulse"
+                "missing initial impulse or DAC progress: opened={opened:?} first={first:?} clock={} audible={} output={:?}",
+                s.audio_clock(),
+                s.audio_audible(),
+                s.audio_output_info()
             );
             drop(s);
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert_eq!(warm, pause == 150);
+        assert_eq!(warm, pause == 10_000);
     }
 }
 

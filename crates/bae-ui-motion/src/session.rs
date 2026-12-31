@@ -1286,7 +1286,7 @@ impl SharedSession {
 
     /// Reuse the opening thread. A stopped or minimized window may never tick again.
     fn release_idle(session: &WeakSession) {
-        const GRACE: Duration = Duration::from_secs(3);
+        const GRACE: Duration = Duration::from_secs(30);
         let mut wait = GRACE;
         loop {
             std::thread::sleep(wait);
