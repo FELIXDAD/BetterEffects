@@ -69,12 +69,6 @@ replace(p,'let t = Instant::now();\n            d.poll_closing_links();','''let 
             d.poll_closing_links();''')
 replace(p,'self.peak = self.peak.max(dt);','''if dt.as_millis()>=1 {eprintln!("UI {} {} {} {:?} artist{} cpu_us={}",start,bae_model::measure_join::now(),dt.as_micros(),std::thread::current().id(),i,bae_model::measure_join::cpu().saturating_sub(cpu));}
             self.peak = self.peak.max(dt);''')
-replace(p,'r.stats("joined");','''r.stats("joined");
-    let late=r.peak>Duration::from_millis(100)||r.join_peak>Duration::from_millis(100);
-    eprintln!("GATE ui_max_us={} limit_us=100000 late={}",r.peak.max(r.join_peak).as_micros(),late);''')
-replace(p,'if full() && net::shaped() {','''assert!(!late,"UI_LIMIT_EXCEEDED");
-    if full() && net::shaped() {''')
-
 # Identify the holder and waiter by an opaque per-run lock ID. Log from
 # the debug guard after the underlying mutex has already been released.
 p=loro/'lock.rs'

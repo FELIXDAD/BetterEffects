@@ -205,6 +205,7 @@ struct Room {
     _tmp: tempfile::TempDir,
     peak: Duration,
     join_peak: Duration,
+    sender_peak: Duration,
     wall: Instant,
 }
 impl Room {
@@ -240,6 +241,7 @@ impl Room {
             _tmp: tmp,
             peak: Duration::ZERO,
             join_peak: Duration::ZERO,
+            sender_peak: Duration::ZERO,
             wall: Instant::now(),
         }
     }
@@ -268,6 +270,9 @@ impl Room {
         } else {
             d.share(client, Arc::new(|| {})).unwrap();
         }
+        if i == 0 {
+            self.sender_peak = t.elapsed();
+        }
         if i == 1 {
             self.join_peak = t.elapsed();
         }
@@ -285,6 +290,9 @@ impl Room {
             }
             let dt = t.elapsed();
             self.peak = self.peak.max(dt);
+            if i == 0 {
+                self.sender_peak = self.sender_peak.max(dt);
+            }
             if i == 1 {
                 self.join_peak = self.join_peak.max(dt);
             }
@@ -679,7 +687,11 @@ fn first_join() {
     let mut r = Room::new(2);
     let mib: usize = std::env::var("MIB").unwrap_or("2".into()).parse().unwrap();
     let target = mib * 1024 * 1024;
-    let comps: usize = 550;
+    let comps: usize = if std::env::var_os("MINI").is_some() {
+        48
+    } else {
+        550
+    };
     let d = &mut r.docs[0];
     let doc = DocKey::sublayer(&SublayerId::root());
     let mut bytes = 0usize;
@@ -716,12 +728,159 @@ fn first_join() {
     r.start(0);
     r.wall = Instant::now();
     r.start(1);
-    r.settle(full() && net::shaped());
+    let mut next_cut = 60;
+    let mut report = 10;
+    let mut first = None;
+    let mut requested = false;
+    let mut quiet = None;
+    let mut observed = 0;
+    let mut next_check = Duration::ZERO;
+    let mut probe_peak = Duration::ZERO;
+    let mut ack_peak = Duration::ZERO;
+    loop {
+        r.pump();
+        let elapsed = r.wall.elapsed();
+        if elapsed.as_secs() >= report {
+            r.stats("pending");
+            println!(
+                "PROGRESS replaced={} skipped={} requested={requested} first_ms={first:?}",
+                net::REPLACED.load(SeqCst),
+                net::SKIPPED.load(SeqCst)
+            );
+            report += 30;
+        }
+        // Five simulated minutes per minute of wall time for one hour.
+        // Leave the connection up afterwards, counting the drain separately.
+        if full() && net::shaped() && elapsed.as_secs() >= next_cut && next_cut <= 720 {
+            cut();
+            quiet = None;
+            requested = false;
+            next_cut += 60;
+            continue;
+        }
+        if elapsed.as_secs() >= if full() { 2100 } else { 150 } {
+            r.stats("timeout");
+            panic!(
+                "INCOMPLETE first_ms={first:?} replaced={} skipped={} requested={requested}",
+                net::REPLACED.load(SeqCst),
+                net::SKIPPED.load(SeqCst)
+            );
+        }
+        if elapsed < next_check {
+            continue;
+        }
+        next_check = elapsed + Duration::from_millis(125);
+        let probe = Instant::now();
+        let equal = r.equal();
+        probe_peak = probe_peak.max(probe.elapsed());
+        if !equal {
+            quiet = None;
+            continue;
+        }
+        if first.is_none() {
+            first = Some(r.wall.elapsed().as_millis());
+            r.stats("content_equal");
+        }
+        let count = net::REPLACED.load(SeqCst);
+        let skipped = net::SKIPPED.load(SeqCst);
+        if !hub() && count == 0 && !skipped {
+            continue;
+        }
+        if observed != count {
+            observed = count;
+            requested = false;
+            quiet = None;
+        }
+        if !requested {
+            if !r.docs.iter().all(|d| {
+                d.sharing
+                    .as_ref()
+                    .is_some_and(|s| s.online && s.others_here)
+            }) {
+                continue;
+            }
+            // Exercise the real departure receipt without tearing down the
+            // transports. Verify its contents on BOTH peers, not just enqueue.
+            for (i, d) in r.docs.iter_mut().enumerate() {
+                let t = Instant::now();
+                d.record_readers(true, true);
+                let dt = t.elapsed();
+                println!("RECEIPT artist{i} us={}", dt.as_micros());
+                ack_peak = ack_peak.max(dt);
+                let peak = if i == 0 {
+                    &mut r.sender_peak
+                } else {
+                    &mut r.join_peak
+                };
+                *peak = (*peak).max(dt);
+            }
+            requested = true;
+            continue;
+        }
+        let probe = Instant::now();
+        let head = ProjectVersion::current(r.docs[0].stage());
+        let complete = r.docs.iter().all(|d| {
+            if !d.nothing_unconfirmed()
+                || (!hub()
+                    && !d
+                        .sharing()
+                        .unwrap()
+                        .connection()
+                        .unwrap()
+                        .folder_writes_finished())
+            {
+                return false;
+            }
+            let readers = d.versions.lock().history.readers();
+            ["artist0", "artist1"].iter().all(|client| {
+                readers
+                    .iter()
+                    .any(|(id, _, at)| id.as_str() == *client && *at == head)
+            })
+        });
+        probe_peak = probe_peak.max(probe.elapsed());
+        if !complete {
+            quiet = None;
+            continue;
+        }
+        if quiet.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(3) {
+            break;
+        }
+    }
     r.stats("joined");
+    let late = r.sender_peak.max(r.join_peak) > Duration::from_millis(100);
+    let coverage = if hub() {
+        "hub"
+    } else if observed > 0 {
+        "replaced"
+    } else {
+        "NOT_COVERED"
+    };
+    println!(
+        "GATE first_ms={} settled_ms={} sender_us={} receiver_us={} receipt_us={} probe_us={} replaced={observed} coverage={coverage} receipts=both drain_ms={} late={late}",
+        first.unwrap(),
+        r.wall.elapsed().as_millis(),
+        r.sender_peak.as_micros(),
+        r.join_peak.as_micros(),
+        ack_peak.as_micros(),
+        probe_peak.as_micros(),
+        if net::shaped() {
+            r.wall.elapsed().as_millis().saturating_sub(720000)
+        } else {
+            0
+        }
+    );
     r.check();
     if full() && net::shaped() {
-        assert!(net::CLOSED.load(SeqCst) > 0);
+        assert!(net::CLOSED.load(SeqCst) > 0 && net::RETRIED.load(SeqCst) > 0);
     }
+    assert!(!late, "UI_LIMIT_EXCEEDED");
+    // A project over the record limit can exercise updates only. Require a
+    // separate actual compaction case in the suite, even on a large runner.
+    assert!(
+        hub() || observed > 0 || (mib == 1331 && net::SKIPPED.load(SeqCst)),
+        "COMPACTION_NOT_COVERED"
+    );
 }
 #[derive(Default)]
 struct Savings {

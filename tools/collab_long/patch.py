@@ -19,8 +19,26 @@ for old, new in [
     ("let r = inner.recv();", "let r = route.recv(&mut inner);"),
     ("let live = dir.start_live(wake.clone())?;", "let live = if crate::endurance_net::shaped() {None} else {Some(dir.start_live(wake.clone())?)};"),
     ("transport.live = Some(live);", "transport.live = live;"),
-    ("if inner.send_snapshot_of(&doc, &source)", "if !crate::endurance_net::shaped() && inner.send_snapshot_of(&doc, &source)"),
 ]:
     assert text.count(old) == 1, old
     text = text.replace(old, new)
 file.write_text(text)
+
+# Expose the real decoded per-client receipt, not a local dirty flag.
+def insert_once(path, old, new):
+    s = path.read_text()
+    assert s.count(old) == 1, (path, old)
+    path.write_text(s.replace(old, new))
+insert_once(sync / "history/retention.rs", "pub(super) fn readers(", "pub fn readers(")
+# Only record success after the compacted root has replaced the sender's log.
+file = sync / "dir.rs"
+insert_once(file, "if replaced {\n            self.stats.compactions += 1;", """if replaced {
+            self.stats.compactions += 1;
+            crate::endurance_net::root_outcome(self.client.as_str(), doc, "replaced", record.len());""")
+insert_once(file, "if self.unsplittable.insert(doc.clone()) {", """crate::endurance_net::root_outcome(self.client.as_str(), doc, "oversize", 0);
+                if self.unsplittable.insert(doc.clone()) {""")
+insert_once(file, "self.awaited.remove(doc);\n            return true;\n        }\n        // A repair replaces", """self.awaited.remove(doc);
+            crate::endurance_net::root_outcome(self.client.as_str(), doc, "capped", 0);
+            return true;
+        }
+        // A repair replaces""")

@@ -99,3 +99,20 @@ impl Link {
         r
     }
 }
+
+// An initial log write, queued snapshot or appended tuple is not a replacement.
+pub static REPLACED: AtomicU64 = AtomicU64::new(0);
+pub static SKIPPED: AtomicBool = AtomicBool::new(false);
+pub(crate) fn root_outcome(client: &str, doc: &crate::DocKey, result: &str, bytes: usize) {
+    if client == "artist0" && doc == &crate::DocKey::sublayer(&bae_model::SublayerId::root()) {
+        eprintln!(
+            "ROOT_LOG {result} bytes={bytes} worker={:?}",
+            std::thread::current().name()
+        );
+        if result == "replaced" {
+            REPLACED.fetch_add(1, SeqCst);
+        } else {
+            SKIPPED.store(true, SeqCst);
+        }
+    }
+}
