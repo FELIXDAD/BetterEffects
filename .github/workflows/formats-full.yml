@@ -47,6 +47,28 @@ jobs:
           name: old-seeds
           path: seeds
       - run: bash tools/collab_long/build-old.sh
+      - name: Time the detached cut and verify every checkpoint
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p evidence
+          (
+            export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_OPT_LEVEL=2
+            cargo build --locked --release -p bae-sync --example probe_cut
+            exe="$PWD/target/release/examples/probe_cut"
+            cd "$RUNNER_TEMP"
+            "$exe" make
+            cp Film.bae Original.bae
+            /usr/bin/time -v "$exe" cut
+            "$exe" again
+            mv Original.bae Film.bae
+            "$exe" full
+          ) 2>&1 |tee evidence/speed.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cut
+          path: 'evidence/speed.log'
       - run: |
           python3 tools/collab_long/patch.py
           FULL=1 bash tools/collab_long/run.sh
