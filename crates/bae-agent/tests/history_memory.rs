@@ -1,6 +1,6 @@
 //! An isolated process supplies the same failing memory check to all callers.
 use bae_agent::{BaeMcpServer, Content, McpOptions, Permission, Workspace};
-use bae_model::{AuthorId, PrimPath, Project};
+use bae_model::{AuthorId, Op, PrimPath, Project};
 use bae_sync::{DetachedMerge, Line, Prefer, ProjectVersion, SyncError, activity, history};
 use serde_json::json;
 
@@ -87,5 +87,19 @@ fn low_memory_prevents_replay_without_blocking_a_current_mirror() {
     guard(activity::undo_one(stage, &author, "undo", &latest));
     assert_eq!(history::replays_on_this_thread(), before);
     assert_eq!(ProjectVersion::current(stage), now);
-    assert!(stage.has_prim(&PrimPath::new("/comps/main").unwrap()));
+    // Ctrl+Z uses the author's undo stack even if every history read
+    // would be refused. Neither undo nor redo may rebuild a checkpoint.
+    let path = PrimPath::new("/comps/main").unwrap();
+    assert!(stage.has_prim(&path));
+    stage
+        .transact(&author, "remove", |tx| {
+            tx.apply(Op::DeletePrim { path: path.clone() })
+        })
+        .unwrap();
+    assert!(!stage.has_prim(&path));
+    stage.undo(&author).unwrap();
+    assert!(stage.has_prim(&path));
+    stage.redo(&author).unwrap();
+    assert!(!stage.has_prim(&path));
+    assert_eq!(history::replays_on_this_thread(), before);
 }
