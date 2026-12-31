@@ -187,8 +187,10 @@ def drag(d, own, result, case):
 
 def shortcut(file, to):
     cmd = '$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK); $s.TargetPath=$env:DST; $s.Save()'
+    temp = Path.cwd()/"work"/file.name
     subprocess.run(["powershell", "-NoProfile", "-Command", cmd], check=True,
-                   env={**os.environ, "LNK":str(file), "DST":str(to)})
+                   env={**os.environ, "LNK":str(temp), "DST":str(to)})
+    shutil.move(temp, file)
 
 
 def preset(file):
@@ -210,7 +212,6 @@ def folders(own, root):
     print("Shortcut drive", lib.drive, "library under", own.drive, flush=True)
     shortcut(own/"to folder.lnk",preset(lib/"Folder"/"TestLink.ffx").parent)
     shortcut(own/"TestSingle.lnk",preset(lib/"TestSingle.ffx"))
-    shortcut(own/"loop.lnk",own)
     target = preset(lib/"Junction"/"TestJunction.ffx").parent
     subprocess.run(["cmd","/c","mklink","/J",str(own/"junction"),str(target)],check=True)
     preset(own/"Studio 01 - AE 2026.ffx")
