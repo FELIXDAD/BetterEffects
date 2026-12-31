@@ -1,0 +1,234 @@
+diff --git a/crates/bae-aex-host/src/ui.rs b/crates/bae-aex-host/src/ui.rs
+index d65e1a5327f..ae8c349b9e7 100644
+--- a/crates/bae-aex-host/src/ui.rs
++++ b/crates/bae-aex-host/src/ui.rs
+@@ -167,6 +167,10 @@ pub struct Modifiers {
+ /// What a plug-in made of a [`UiEvent`], besides the parameters it changed.
+ #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+ pub struct UiAnswer {
++    /// Host-side guard against applying an edit twice if an effect
++    /// changed a parameter without setting HANDLED_EVENT.
++    #[serde(skip)]
++    pub changed: bool,
+     /// The control as it looks now.
+     pub drawing: Vec<DrawCmd>,
+     /// It looks as before: there is no `drawing`.
+diff --git a/crates/bae-aex/src/effect/dialog.rs b/crates/bae-aex/src/effect/dialog.rs
+index d5c3f508765..f5ec85239c8 100644
+--- a/crates/bae-aex/src/effect/dialog.rs
++++ b/crates/bae-aex/src/effect/dialog.rs
+@@ -67,7 +67,12 @@ pub struct Writeback {
+ impl Changes {
+     /// The effect, and what became of its own control ([`super::drawn`]).
+     pub fn take_ui(&mut self) -> Option<(PrimPath, u32, u64, UiAnswer)> {
+-        let ((param, panel), answer) = self.ui.take()?;
++        let ((param, panel), mut answer) = self.ui.take()?;
++        answer.changed = !self.parameters.is_empty()
++            || !self.controls.is_empty()
++            || !self.message.is_empty()
++            || self.asks_dialog
++            || self.refresh;
+         Some((self.effect.clone(), param, panel, answer))
+     }
+ 
+diff --git a/crates/bae-ui-motion/src/effects/plugin_ui.rs b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+index 2d93f3d79f9..11eaf464331 100644
+--- a/crates/bae-ui-motion/src/effects/plugin_ui.rs
++++ b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+@@ -80,6 +80,8 @@ pub(crate) struct Own {
+     info: Option<drawn::Info>,
+     /// The button is down on it.
+     held: bool,
++    /// A press the plug-in declined while it is still down.
++    pub(crate) returned: Option<Pos2>,
+     /// Where, when and how often it was clicked last.
+     clicked: Option<(Pos2, f64, u32)>,
+     step: Option<UndoGroup>,
+@@ -363,6 +365,7 @@ impl Own {
+     ) {
+         let panel = panel_id(cx);
+         let now = ui.input(|i| i.time);
++        self.returned = None;
+         match drawn::new_answer(asked.effect, asked.param, panel, &mut self.seen) {
+             Some(Ok(answer)) => {
+                 if let Some((key, _)) = self.key.take()
+@@ -527,6 +530,30 @@ impl Own {
+     fn answered(&mut self, ui: &Ui, answer: &std::sync::Arc<UiAnswer>) {
+         self.waiting = None;
+         let asked = self.asked.as_ref().map(|(_, request)| request.action);
++        if self.held
++            && !answer.handled
++            && !answer.drag
++            && !answer.holds_picture
++            && !answer.changed
++            && !answer.window
++            && matches!(
++                asked,
++                Some(DialogAction::Event(UiEvent {
++                    kind: UiEventKind::Click,
++                    param: drawn::HANDLES,
++                    ..
++                }))
++            )
++            && self
++                .asked
++                .as_ref()
++                .is_some_and(|(_, r)| r.step == self.step)
++        {
++            self.returned = self.clicked.take().map(|(pos, ..)| pos);
++            self.held = false;
++            self.follows = false;
++            self.keyed = false;
++        }
+         let elsewhere = matches!(
+             asked,
+             Some(DialogAction::Event(UiEvent {
+@@ -1269,6 +1296,60 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn only_a_declined_handle_press_goes_back_to_selection() {
++        let ctx = egui::Context::default();
++        let at = pos2(77.0, 33.0);
++        let _ = ctx.run_ui(Default::default(), |ui| {
++            for (handled, drag, changed, window, released) in [
++                (false, false, false, false, false),
++                (true, false, false, false, false),
++                (false, true, false, false, false),
++                (false, false, true, false, false),
++                (false, false, false, true, false),
++                (false, false, false, false, true),
++            ] {
++                let request = Request {
++                    effect: PrimPath::new("/Comp/Layer/Effect").unwrap(),
++                    time: Time::ZERO,
++                    step: Some(UndoGroup::new()),
++                    action: DialogAction::Event(UiEvent {
++                        param: drawn::HANDLES,
++                        panel: 1,
++                        over: None,
++                        kind: UiEventKind::Click,
++                        frame: [0; 4],
++                        scale: 1.0,
++                        interface: Interface::DARK,
++                        point: [77, 33],
++                        clicks: 1,
++                        modifiers: Modifiers::default(),
++                    }),
++                };
++                let mut own = Own {
++                    held: !released,
++                    step: request.step,
++                    clicked: Some((at, 0.0, 1)),
++                    asked: Some((Pass::now(ui.ctx()), request)),
++                    ..Default::default()
++                };
++                own.answered(
++                    ui,
++                    &std::sync::Arc::new(UiAnswer {
++                        handled,
++                        drag,
++                        changed,
++                        window,
++                        ..Default::default()
++                    }),
++                );
++                let give_back = !(handled || drag || changed || window || released);
++                assert_eq!(own.returned, give_back.then_some(at));
++                assert_eq!(own.held, !released && !give_back);
++            }
++        });
++    }
++
+     /// A question asked in a pass egui throws away is asked in the next one.
+     #[test]
+     fn a_pass_that_is_thrown_away_is_known() {
+diff --git a/crates/bae-ui-motion/src/viewer/layer_masks.rs b/crates/bae-ui-motion/src/viewer/layer_masks.rs
+index 0c166f50c69..54f9478538c 100644
+--- a/crates/bae-ui-motion/src/viewer/layer_masks.rs
++++ b/crates/bae-ui-motion/src/viewer/layer_masks.rs
+@@ -165,6 +165,7 @@ impl LayerMasks {
+             view,
+             tool,
+             &painter,
++            None,
+         );
+         if resp.hovered() {
+             let hover = cursor::Hover {
+diff --git a/crates/bae-ui-motion/src/viewer/mod.rs b/crates/bae-ui-motion/src/viewer/mod.rs
+index 10800c55d01..4e0b599acf1 100644
+--- a/crates/bae-ui-motion/src/viewer/mod.rs
++++ b/crates/bae-ui-motion/src/viewer/mod.rs
+@@ -3103,6 +3103,7 @@ impl Panel for CompositionViewer {
+                         &view,
+                         effective,
+                         &painter,
++                        self.plugin_handles.returned,
+                     )
+                 })
+         };
+diff --git a/crates/bae-ui-motion/src/viewer/plugin_handles.rs b/crates/bae-ui-motion/src/viewer/plugin_handles.rs
+index d0283a02fd7..9fb6564b3f8 100644
+--- a/crates/bae-ui-motion/src/viewer/plugin_handles.rs
++++ b/crates/bae-ui-motion/src/viewer/plugin_handles.rs
+@@ -24,6 +24,7 @@ use super::effect_points::{PointsFrame, Shown};
+ #[derive(Default)]
+ pub(crate) struct PluginHandles {
+     effects: HashMap<PrimPath, Own>,
++    pub(super) returned: Option<egui::Pos2>,
+ }
+ 
+ /// How the panel shows the input of `layer`'s effects
+@@ -159,6 +160,7 @@ pub(crate) fn frame(
+     now: Time,
+     taken: bool,
+ ) -> PointsFrame {
++    state.returned = None;
+     let mut out = PointsFrame {
+         owns: false,
+         cursor: None,
+@@ -230,6 +232,17 @@ pub(crate) fn frame(
+                 .hover_pos()
+                 .is_some_and(|p| own.is_near(p - area.min) && !taken && !out.owns);
+             own.step(ui, cx, asked, near);
++            if let Some(at) = own.returned
++                && !taken
++                && !out.owns
++                && cx.focused
++                && tool == Tool::Selection
++                && !ui.input(|i| i.pointer.primary_pressed())
++                && (ui.input(|i| i.pointer.primary_down()) || resp.clicked())
++                && (!resp.dragged() || resp.drag_started())
++            {
++                state.returned = Some(at);
++            }
+             own.inform(session);
+             if own.is_never() {
+                 continue;
+diff --git a/crates/bae-ui-motion/src/viewer/select_tool.rs b/crates/bae-ui-motion/src/viewer/select_tool.rs
+index 2a821d9cc74..5bf646314bc 100644
+--- a/crates/bae-ui-motion/src/viewer/select_tool.rs
++++ b/crates/bae-ui-motion/src/viewer/select_tool.rs
+@@ -696,6 +696,7 @@ pub(super) fn frame(
+     view: &View,
+     tool: Tool,
+     painter: &Painter,
++    returned: Option<Pos2>,
+ ) -> Option<Cursor> {
+     if !matches!(tool, Tool::Selection | Tool::Rotation | Tool::PanBehind) {
+         state.press = None;
+@@ -1039,9 +1040,10 @@ pub(super) fn frame(
+         }
+     };
+ 
+-    if pressed
+-        && resp.hovered()
+-        && let Some(pos) = hover
++    // Use the original press, never the current pointer, for a handle
++    // that the selected effect declined before the gesture ended.
++    if resp.hovered()
++        && let Some(pos) = returned.or_else(|| hover.filter(|_| pressed))
+     {
+         let on_box = match state.free.as_mut() {
+             Some(f) => f.press(view, pos),
