@@ -1,0 +1,4 @@
+# limit 2400
+m | -p bae-script --test scripts -- thousands_of_keyframes_are_set_in_one_go --exact --test-threads=1
+m | -p bae-plugin --test host -- official_examples_load_through_the_host --exact
+m | -p bae-plugin --test native

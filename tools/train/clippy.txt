@@ -1,0 +1,1 @@
+-p bae-aex-runner -p bae-plugin -p bae-script
