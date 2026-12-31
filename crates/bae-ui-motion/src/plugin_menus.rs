@@ -380,7 +380,7 @@ mod tests {
         let mut params = json!({"waits":true,"session":"menu","source":r#"
             var chosen = app.findMenuCommandId("Test Size");
             app.executeCommand(chosen);
-            [chosen,app.findMenuCommandId("Copy")]
+            [chosen,app.findMenuCommandId("Copy")].join(",")
         "#});
         let report = run(&mut stage, params.clone());
         let wait: bae_script::Waits = serde_json::from_value(report["waits"].clone()).unwrap();
@@ -396,7 +396,7 @@ mod tests {
         let copy = bae_catalog::script::menu_item(&|i| i.title == "Copy").unwrap();
         assert_eq!(
             run(&mut stage, params)["result"],
-            json!([id, bae_catalog::script::script_id(&copy)])
+            format!("{id},{}", bae_catalog::script::script_id(&copy))
         );
 
         enabled.store(false, Ordering::Relaxed);

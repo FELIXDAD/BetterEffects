@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
       - run: |
           mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
           rustup show
@@ -47,11 +47,15 @@ jobs:
               old = p.read_text()
               assert end in old
               p.write_text(old.replace(end,prep(part)+end,1))
-          insert('plugin_menus','    /// Real script session through','    /// The names in the menu at',
-              lambda s:s[:s.index('        let other = script_number')].replace('items(menus, &previous)','items(menus)')+'    }\n\n')
+          def effect_probe(s):
+              s=s[:s.index('        let id = wait.menu;')].replace('items(menus, &previous)','items(menus)')
+              s=s.replace('scripts_resolve_live_commands_and_never_redirect_an_old_number','effect_command_from_script_on_sdk')
+              s=s.replace('effect: None,','effect: Some(0),').replace('Test Size','Tools Window')
+              return s+'        assert_ne!(wait.menu, 0);\n    }\n\n'
+          insert('plugin_menus','    /// Real script session through','    /// The names in the menu at',effect_probe)
           PY
-          if cargo test --locked -p bae-ui-motion --lib scripts_resolve_live 2>&1 | tee "$RUNNER_TEMP/results/old.log" | tail -60; then exit 1; fi
-          grep -E "test .*::scripts_resolve_live.*FAILED" "$RUNNER_TEMP/results/old.log"
+          if cargo test --locked -p bae-ui-motion --lib effect_command_from_script_on_sdk 2>&1 | tee "$RUNNER_TEMP/results/old.log" | tail -60; then exit 1; fi
+          grep -E "test .*::effect_command_from_script_on_sdk.*FAILED" "$RUNNER_TEMP/results/old.log"
       - name: General and effect menu commands in a script session
         if: always()
         run: |
