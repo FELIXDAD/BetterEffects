@@ -61,6 +61,7 @@ def run(exe, hub, out, chinese):
         app.shot("list")
         assert box.press(label("Upload Current Project...", "把当前工程放上去..."))
         see("Footage stays", "素材还在")
+        see("History and branches", "版本和分支留在原工程")
         app.shot("upload")
         assert box.press(label("Cancel", "取消"))
         see("Trailer", "Trailer")

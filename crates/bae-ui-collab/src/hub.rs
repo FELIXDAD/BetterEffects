@@ -207,6 +207,7 @@ impl HubForm {
                         ui.label(tr(
                             "Only the project is uploaded. Footage stays on this computer.",
                         ));
+                        ui.label(tr("Only the current branch contents are copied. History and branches stay in the original project."));
                     }
                     (
                         if upload { "Upload" } else { "Create" },
@@ -414,6 +415,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "Only the project is uploaded. Footage stays on this computer.",
         "只上传工程，素材还在你这台电脑上。",
+    ),
+    (
+        "Only the current branch contents are copied. History and branches stay in the original project.",
+        "只上传当前分支的内容，版本和分支留在原工程。",
     ),
     ("Upload", "上传"),
     ("New Project...", "新建工程..."),
