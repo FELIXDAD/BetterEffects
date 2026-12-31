@@ -233,6 +233,116 @@ fn mode() -> Option<String> {
     .then(|| value.to_owned())
 }
 
+// The timing probe compares the live spec through each suite's own layout.
+// On AE it only reads. On BAE it also writes back the same values.
+unsafe fn revisions(data: Basic, spec: Out, mem: &Memory, path: &Path) -> Option<()> {
+    // SAFETY: each table is acquired at its declared revision. All writable
+    // arguments are callback-local and each path handle is released once.
+    unsafe {
+        let basic = &*(*data).pica_basicP;
+        let old = acquire::<ae::AEGP_IOOutSuite4>(basic, c"AEGP IO Out Suite", 7)?;
+        let mid = acquire::<ae::AEGP_IOOutSuite5>(basic, c"AEGP IO Out Suite", 8)?;
+        let new = acquire::<ae::AEGP_IOOutSuite6>(basic, c"AEGP IO Out Suite", 9)?;
+        macro_rules! read {
+            ($io:expr, $version:literal) => {{
+                let io = $io;
+                let (mut h, mut flag, mut options) = (null_mut(), 1, null_mut());
+                let (mut w, mut height, mut fps, mut depth, mut still, mut first) = (0,0,0,0,1,0);
+                let (mut label, mut duration) = (std::mem::zeroed(),std::mem::zeroed());
+                let (mut rate, mut count, mut kind, mut bytes) = (0.,0,0,0);
+                let codes = [
+                    io.AEGP_GetOutSpecOptionsHandle?(spec, &mut options),
+                    io.AEGP_GetOutSpecDimensions?(spec, &mut w, &mut height),
+                    io.AEGP_GetOutSpecFPS?(spec, &mut fps),
+                    io.AEGP_GetOutSpecDepth?(spec, &mut depth),
+                    io.AEGP_GetOutSpecAlphaLabel?(spec, &mut label),
+                    io.AEGP_GetOutSpecDuration?(spec, &mut duration),
+                    io.AEGP_GetOutSpecIsStill?(spec, &mut still),
+                    io.AEGP_GetOutSpecStartFrame?(spec, &mut first),
+                    io.AEGP_GetOutSpecSoundRate?(spec, &mut rate),
+                    io.AEGP_GetOutSpecSoundChannels?(spec, &mut count),
+                    io.AEGP_GetOutSpecSoundEncoding?(spec, &mut kind),
+                    io.AEGP_GetOutSpecSoundSampleSize?(spec, &mut bytes),
+                    io.AEGP_GetOutSpecFilePath?(spec, &mut h, &mut flag),
+                ];
+                let same = if h.is_null() { false } else {
+                    let p = filename(mem, h);
+                    mem.AEGP_FreeMemHandle?(h);
+                    p.as_deref() == Some(path)
+                };
+                let (n,d) = (duration.value, duration.scale);
+                let id = number(options as usize);
+                let picture = format!("path={same}/{flag} option={id} {w}x{height} fps={fps} depth={depth} label={label:?} duration={n}/{d} still={still} first={first} audio={rate}/{count}/{kind}/{bytes}");
+                event("OutRead", &format!("v{} {picture} errors={codes:?}", $version));
+                if !same || options.is_null() || codes != [0;13] {return None;}
+                if log::is_bae() {
+                    let mut old = null_mut();
+                    let changes = [
+                        io.AEGP_SetOutSpecOptionsHandle?(spec,options,&mut old),
+                        io.AEGP_SetOutSpecDepth?(spec,depth),
+                        io.AEGP_SetOutSpecAlphaLabel?(spec,&label),
+                        io.AEGP_SetOutSpecSoundRate?(spec,rate),
+                        io.AEGP_SetOutSpecSoundEncoding?(spec,kind),
+                        io.AEGP_SetOutSpecSoundSampleSize?(spec,bytes),
+                        io.AEGP_SetOutSpecSoundChannels?(spec,count),
+                    ];
+                    if changes != [0;7] || old != options { return None; }
+                }
+                picture
+            }};
+        }
+        let a = read!(old.table, 7);
+        let b = read!(mid.table, 8);
+        let c = read!(new.table, 9);
+        let mut start = std::mem::zeroed();
+        let mut step = std::mem::zeroed();
+        let times = [
+            mid.table.AEGP_GetOutSpecStartTime?(spec, &mut start),
+            mid.table.AEGP_GetOutSpecFrameTime?(spec, &mut step),
+        ];
+        let (x, y, z, t) = (start.value, start.scale, step.value, step.scale);
+        event(
+            "OutClock",
+            &format!("v8 start={x}/{y} step={z}/{t} errors={times:?}"),
+        );
+        (a == b && b == c && times == [0; 2]).then_some(())
+    }
+}
+
+unsafe fn inspect_duration(data: Basic, spec: Out, stage: &str) {
+    if mode().as_deref() != Some("timing") {
+        return;
+    }
+    // SAFETY: timing is only probed inside a live output callback. The BAE
+    // test changes the settings copy so the render copy has to inherit it.
+    unsafe {
+        output(data, |io, _| {
+            let mut length = ae::A_Time {
+                value: -1,
+                scale: 1,
+            };
+            let code = io.AEGP_GetOutSpecDuration.unwrap()(spec, &mut length);
+            let (n, d) = (length.value, length.scale);
+            log::note(
+                SUITE,
+                "AEGP_GetOutSpecDuration",
+                stage,
+                code,
+                &format!("{n}/{d}"),
+            );
+            if stage == "changed" && log::is_bae() {
+                let one = ae::A_Time {
+                    value: 1001,
+                    scale: 24000,
+                };
+                let code = io.AEGP_SetOutSpecDuration.unwrap()(spec, &one);
+                log::note(SUITE, "AEGP_SetOutSpecDuration", stage, code, "1001/24000");
+            }
+            0
+        });
+    }
+}
+
 unsafe fn inspect_sound(io: &Output, spec: Out, stage: &str) -> Option<(i16, i16)> {
     let mode = mode()?;
     let id = number(spec as usize);
@@ -319,6 +429,7 @@ unsafe extern "C" fn init(data: Basic, spec: Out, interacted: *mut u8) -> i32 {
             *flag = 0;
         }
         with_options(data, spec, "InitOutputSpec", |io, mem, h, bytes| {
+            inspect_duration(data, spec, "init");
             let _ = inspect_sound(io, spec, "init");
             if !h.is_null() {
                 return 0;
@@ -453,6 +564,7 @@ unsafe extern "C" fn changed(data: Basic, spec: Out) -> i32 {
             ask!(AEGP_GetOutSpecDuration, duration);
             ask!(AEGP_GetOutSpecDepth, depth);
             ask!(AEGP_GetOutSpecAlphaLabel, alpha);
+            inspect_duration(data, spec, "changed");
             let _ = inspect_sound(io, spec, "changed");
             0
         })
@@ -517,6 +629,7 @@ unsafe extern "C" fn start(data: Basic, spec: Out, flags: i32) -> i32 {
     unsafe {
         with_options(data, spec, "StartAdding", |io, mem, _, bytes| {
             if mode().is_some() {
+                inspect_duration(data, spec, "start");
                 let _ = inspect_sound(io, spec, "start");
                 let (mut bits, mut alpha) = (0, std::mem::zeroed());
                 let d = io.AEGP_GetOutSpecDepth.unwrap()(spec, &mut bits);
@@ -550,6 +663,10 @@ unsafe extern "C" fn start(data: Basic, spec: Out, flags: i32) -> i32 {
             let Some(path) = path else {
                 return BAD;
             };
+            if mode().as_deref() == Some("timing") {
+                let same = revisions(data, spec, mem, &path).is_some();
+                event("OutRevisions", if same { "match" } else { "different" });
+            }
             let mut active = WRITING
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -627,7 +744,7 @@ fn delay(stage: &str) {
 }
 
 unsafe extern "C" fn add(
-    _: Basic,
+    data: Basic,
     spec: Out,
     index: i32,
     frames: i32,
@@ -636,6 +753,10 @@ unsafe extern "C" fn add(
     compressed: u8,
     interrupt: *mut ae::AEIO_InterruptFuncs,
 ) -> i32 {
+    if index == 0 {
+        // SAFETY: the first frame borrows a live spec.
+        unsafe { inspect_duration(data, spec, "first") };
+    }
     if index == 0
         && *SEQUENCE
             .lock()
@@ -750,7 +871,9 @@ unsafe extern "C" fn add_sound(
     }
 }
 
-unsafe extern "C" fn end(_: Basic, spec: Out, flags: i32) -> i32 {
+unsafe extern "C" fn end(data: Basic, spec: Out, flags: i32) -> i32 {
+    // SAFETY: the spec remains live until disposal.
+    unsafe { inspect_duration(data, spec, "end") };
     event("EndAdding", &flags.to_string());
     delay("finish-ms");
     let mut active = WRITING
@@ -780,6 +903,7 @@ unsafe extern "C" fn flush(data: Basic, spec: Out) -> i32 {
     // SAFETY: inspect only whether the output still has a handle. Never
     // lock, free, change or clear it, even on the deliberate failure.
     let get = unsafe {
+        inspect_duration(data, spec, "flush");
         output(data, |io, _| {
             io.AEGP_GetOutSpecOptionsHandle.unwrap()(spec, &mut handle)
         })

@@ -352,6 +352,32 @@ fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
     assert!(log.contains("start=0/1 count=2002 "), "{log}");
     assert!(
         log.lines()
+            .any(|line| line.contains("\tOutRevisions\t") && line.ends_with("\tmatch")),
+        "{log}"
+    );
+    assert!(
+        log.contains("v8 start=37037/24000 step=1001/24000 errors=[0, 0]"),
+        "{log}"
+    );
+    assert!(
+        log.contains("AEGP_GetOutSpecDuration\tchanged\t0\t0/0"),
+        "{log}"
+    );
+    assert!(
+        log.contains("AEGP_SetOutSpecDuration\tchanged\t0\t1001/24000"),
+        "{log}"
+    );
+    for stage in ["start", "first", "end", "flush"] {
+        assert!(
+            log.contains(&format!("AEGP_GetOutSpecDuration\t{stage}\t0\t1001/24000")),
+            "{log}"
+        );
+    }
+    for v in [7, 8, 9] {
+        assert!(log.contains(&format!("v{v} path=true/0 option=")), "{log}");
+    }
+    assert!(
+        log.lines()
             .any(|line| line.contains("\tAddFrame\t") && line.contains("0/1 64x34")),
         "{log}"
     );

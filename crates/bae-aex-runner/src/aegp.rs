@@ -1161,7 +1161,7 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         }
         n if n == ae::kAEGPFIMSuite => register::import_suite(version)?,
         b"AEGP IO In Suite\0" => input::suite(version)?,
-        b"AEGP IO Out Suite\0" if version == 9 => output::suite(version)?,
+        b"AEGP IO Out Suite\0" => output::suite(version)?,
         n if n == ae::kAEGPCommandSuite && v(ae::kAEGPCommandSuiteVersion1) => {
             stub_pointer(&menus::SUITE1)
         }

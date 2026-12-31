@@ -1,4 +1,4 @@
-//! IO Out v9. Specs are opaque, process-local IDs, never plug-in pointers.
+//! IO Out v7–9. Specs are opaque, process-local IDs, never plug-in pointers.
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -26,7 +26,7 @@ type Err = ae::A_Err;
 type Options = *mut c_void;
 const NAME: &[u8] = b"AEGP IO Out Suite\0";
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 struct Sound {
     rate: f64,
     encoding: i16,
@@ -45,7 +45,9 @@ impl From<bae_aex_host::ipc::MovieSound> for Sound {
     }
 }
 
+#[derive(Clone)]
 struct State {
+    duration: ae::A_Time,
     depth: i16,
     label: ae::AEIO_AlphaLabel,
     sound: Sound,
@@ -71,22 +73,32 @@ impl Spec {
         timing: MovieTiming,
         options: Options,
     ) -> Self {
+        Self::insert(State {
+            // B3ow sees 0/0 until a duration has been supplied.
+            duration: ae::A_Time { value: 0, scale: 0 },
+            sound: Sound::default(),
+            depth: 24,
+            label: alpha_label(MovieAlpha::Rgb),
+            path: path.into(),
+            size,
+            fps,
+            timing,
+            options: options as usize,
+        })
+    }
+
+    fn insert(state: State) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        live().insert(
-            id,
-            State {
-                sound: Sound::default(),
-                depth: 24,
-                label: alpha_label(MovieAlpha::Rgb),
-                path: path.into(),
-                size,
-                fps,
-                timing,
-                options: options as usize,
-            },
-        );
+        live().insert(id, state);
         Self(id)
+    }
+
+    /// The second spec inherits negotiated fields but owns a new flat handle.
+    pub(crate) fn render_copy(&self, options: Options) -> Self {
+        let mut state = live()[&self.0].clone();
+        state.options = options as usize;
+        Self::insert(state)
     }
 
     pub(crate) fn set_sound(&self, s: bae_aex_host::ipc::MovieSound) {
@@ -298,7 +310,17 @@ unsafe extern "C" fn set_alpha(h: Handle, label: *const ae::AEIO_AlphaLabel) -> 
     }
     access(h, |s| s.label = v)
 }
-getter!(duration, ae::A_Time, |_s| ae::A_Time { value: 0, scale: 0 });
+getter!(duration, ae::A_Time, |s| s.duration);
+unsafe extern "C" fn set_duration(h: Handle, value: *const ae::A_Time) -> Err {
+    // SAFETY: copy the borrowed time, including the unset 0/0 sentinel.
+    let Some(&v) = (unsafe { value.as_ref() }) else {
+        return bad();
+    };
+    if v.value < 0 || (v.scale == 0 && v.value != 0) {
+        return bad();
+    }
+    access(h, |s| s.duration = v)
+}
 getter!(alpha, ae::AEIO_AlphaLabel, |s| s.label);
 
 pub(super) fn suite(version: i32) -> Option<*const c_void> {
@@ -327,6 +349,7 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_SetOutSpecAlphaLabel",set_alpha,*const ae::AEIO_AlphaLabel),
         f!("AEGP_GetOutSpecAlphaLabel", alpha, *mut ae::AEIO_AlphaLabel),
         f!("AEGP_GetOutSpecDuration", duration, *mut ae::A_Time),
+        f!("AEGP_SetOutSpecDuration", set_duration, *const ae::A_Time),
         f!("AEGP_GetOutSpecDimensions", dimensions, *mut i32, *mut i32),
         f!("AEGP_GetOutSpecIsStill", movie_is_still, *mut ae::A_Boolean),
         f!("AEGP_GetOutSpecStartFrame", movie_first, *mut i32),
@@ -390,6 +413,60 @@ mod tests {
             drop(movie);
             assert_ne!(step(id, &mut value), 0);
             assert_ne!(still(id, &mut flag), 0);
+        }
+    }
+
+    #[test]
+    fn output_revisions_share_only_the_same_live_spec() {
+        let open = || {
+            Spec::new(
+                "one.b3o",
+                [64, 34],
+                24 << 16,
+                MovieTiming {
+                    first: 37,
+                    rate: FrameRate::FPS_24,
+                },
+                null_mut(),
+            )
+        };
+        let one = open();
+        let other = open();
+        let h = one.handle();
+        // SAFETY: use each table's exact named fields. A stale ID is opaque.
+        unsafe {
+            let v7 = &*crate::aegp::suite(NAME, 7)
+                .unwrap()
+                .cast::<ae::AEGP_IOOutSuite4>();
+            let v8 = &*crate::aegp::suite(NAME, 8)
+                .unwrap()
+                .cast::<ae::AEGP_IOOutSuite5>();
+            let v9 = &*crate::aegp::suite(NAME, 9)
+                .unwrap()
+                .cast::<ae::AEGP_IOOutSuite6>();
+            let mut frame = 0;
+            assert_eq!(v7.AEGP_GetOutSpecStartFrame.unwrap()(h, &mut frame), 0);
+            assert_eq!(frame, 37);
+            assert_eq!(v8.AEGP_SetOutSpecSoundRate.unwrap()(h, 44100.), 0);
+            let mut hz = 0.;
+            assert_eq!(v7.AEGP_GetOutSpecSoundRate.unwrap()(h, &mut hz), 0);
+            assert_eq!(hz, 44100.);
+            let mut duration = ae::A_Time {
+                value: 3,
+                scale: 24,
+            };
+            assert_eq!(v7.AEGP_SetOutSpecDuration.unwrap()(h, &duration), 0);
+            assert_eq!(
+                v9.AEGP_GetOutSpecDuration.unwrap()(other.handle(), &mut duration),
+                0
+            );
+            assert_eq!((duration.value, duration.scale), (0, 0));
+            assert_ne!(v8.AEGP_SetOutSpecDuration.unwrap()(h, std::ptr::null()), 0);
+            assert_eq!(v8.AEGP_GetOutSpecDuration.unwrap()(h, &mut duration), 0);
+            assert_eq!((duration.value, duration.scale), (3, 24));
+            drop(one);
+            assert_ne!(v7.AEGP_GetOutSpecStartFrame.unwrap()(h, &mut frame), 0);
+            assert_eq!(frame, 0);
         }
     }
 
