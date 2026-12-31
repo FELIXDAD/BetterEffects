@@ -40,6 +40,7 @@ STEPS = [
     ("blend1080", 1, 3385, "1080 屏高混合模式的 38 项"),
     ("blend768", 1, 3385, "768 屏高混合模式分栏"),
 ]
+NEXT_RELEASE = {"position", "anchor"}
 MAC_GAPS = {
     "scroll": "原生菜单的滚动范围由桌面系统管理",
     "blend1080": "Win32 菜单分栏，Mac 使用系统排版",
@@ -154,7 +155,8 @@ def report(root, complete=False):
                     invalid.append(f"{system} {step} 收到 {len(matches)} 份结果")
                     continue
                 row = matches[0]
-                required = "不适用" if system == "mac" and step in MAC_GAPS else "通过"
+                required = "0.2.15" if step in NEXT_RELEASE else (
+                    "不适用" if system == "mac" and step in MAC_GAPS else "通过")
                 if row["state"] != required:
                     invalid.append(f"{system} {step} {row['state']}")
                 if required == "通过":
@@ -165,8 +167,14 @@ def report(root, complete=False):
                                 invalid.append(f"{system} {step} 缺 {prefix + file}")
         if part:
             counts = "，".join(f"{key} {sum(r['state'] == key for r in part)}"
-                               for key in ("通过", "失败", "待收", "不适用"))
+                               for key in ("通过", "失败", "待收", "0.2.15", "不适用"))
             lines.extend([f"- {system} {counts}"])
+    paths = [(n, pr) for n, (step, _, pr, _) in enumerate(STEPS, 1) if step in NEXT_RELEASE]
+    for n, pr in paths:
+        group = [r for r in rows if r["number"] == n]
+        if group:
+            lines.append(f"- 下版 #{pr} {group[0]['title']}　" +
+                         "，".join(sorted(f"{r['platform']} {r['state']}" for r in group)))
     if complete and len(versions) != 1:
         invalid.append("两个平台或分组的版本不一致")
     if invalid:
@@ -216,7 +224,9 @@ def main():
         folder.mkdir(parents=True, exist_ok=False)
         then = time.monotonic()
         try:
-            if PLATFORM == "mac" and step in MAC_GAPS:
+            if step in NEXT_RELEASE:
+                state, detail = "0.2.15", f"#{pr} 随下版走查"
+            elif PLATFORM == "mac" and step in MAC_GAPS:
                 state, detail = "不适用", MAC_GAPS[step]
             elif args.trial and not re.search(rf"\(#{pr}[:)]", history):
                 state, detail = "待收", f"#{pr}"

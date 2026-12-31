@@ -48,6 +48,7 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--group", type=int, choices=[1, 2, 3])
     parser.add_argument("--menus", choices=["bar", "popup"])
+    parser.add_argument("--dialogs", action="store_true")
     parser.add_argument("--trial", action="store_true")
     parser.add_argument("--signed-update", action="store_true",
                         help="After publication, exercise Check for Updates and Restart and Update")
@@ -66,9 +67,14 @@ def main():
         if MAC:
             helper = root / "seal-ax"
             subprocess.run(["swiftc", Path(__file__).with_name("seal_mac.swift"), "-o", helper], check=True)
-            subprocess.run([helper, "resolution"], check=True)
+            subprocess.run([helper, "resolution", "small" if args.dialogs else "normal"], check=True)
             os.environ["SEAL_AX"] = str(helper)
         exe = unpack(archive, root / "current")
+        if args.dialogs:
+            if args.group or args.menus or args.only or args.signed_update:
+                parser.error("--dialogs needs its own desktop")
+            return subprocess.call([sys.executable, "-u", Path(__file__).with_name("seal_dialogs.py"),
+                                    exe, args.out])
         if args.menus:
             if MAC or args.group or args.only or args.signed_update:
                 parser.error("--menus needs its own Windows desktop")

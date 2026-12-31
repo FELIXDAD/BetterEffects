@@ -9,6 +9,10 @@ from seal_queue import chunk, insert, rows, u32
 
 
 class TestSeal(unittest.TestCase):
+    def setUp(self):
+        # The platform is cached when seal_014 is imported, before the simulated run.
+        self.enterContext(mock.patch.object(walk, "PLATFORM", "win"))
+
     def test_one_failure_does_not_skip_the_next_case(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
@@ -34,6 +38,17 @@ class TestSeal(unittest.TestCase):
                 self.assertEqual(run.call_count, 1)
             self.assertEqual((folder / "result.md").read_text(encoding="utf-8").count("|待收|"), 9)
 
+    def test_0215_cases_start_no_window_on_either_platform(self):
+        for system in ("mac", "win"):
+            with tempfile.TemporaryDirectory() as work, mock.patch.object(walk, "PLATFORM", system), \
+                    mock.patch.object(walk.sys, "platform", "darwin" if system == "mac" else "win32"), \
+                    mock.patch.dict(walk.os.environ, GITHUB_ACTIONS="true"), \
+                    mock.patch.object(walk.sys, "argv", ["seal", __file__, work, "--only", "position", "anchor"]), \
+                    mock.patch.object(walk, "run_step") as run:
+                self.assertFalse(walk.main())
+                run.assert_not_called()
+                self.assertEqual((Path(work) / "result.md").read_text(encoding="utf-8").count("|0.2.15|"), 2)
+
     def test_synthetic_queue_must_reference_the_surviving_compositions(self):
         with tempfile.TemporaryDirectory() as work:
             file = Path(work) / "Queue.aep"
@@ -54,7 +69,8 @@ class TestSeal(unittest.TestCase):
                 for number, (case, _, _, title) in enumerate(walk.STEPS, 1):
                     path = folder / system / case
                     path.mkdir(parents=True)
-                    state = "不适用" if system == "mac" and case in walk.MAC_GAPS else "通过"
+                    state = "0.2.15" if case in ("position", "anchor") else (
+                        "不适用" if system == "mac" and case in walk.MAC_GAPS else "通过")
                     walk.record(path / "step.json", rev="fake", platform=system, number=number, title=title,
                                 state=state, seconds=3, detail="fixture")
                     for name in ("before.png", "after.png", "readback.json"):
@@ -62,6 +78,9 @@ class TestSeal(unittest.TestCase):
                         if system == "win" and case in walk.BILINGUAL:
                             (path / ("zh-" + name)).touch()
             self.assertEqual(walk.report(folder, True), 0)
+            table = (folder / "result.md").read_text(encoding="utf-8")
+            self.assertIn("#3397", table)
+            self.assertIn("#3399", table)
             (folder / "win" / "icons" / "before.png").unlink()
             (folder / "mac" / "expand" / "step.json").unlink()
             self.assertEqual(walk.report(folder, True), 2)
