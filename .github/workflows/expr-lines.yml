@@ -1,0 +1,41 @@
+name: Expression diagnostics
+on:
+  push:
+    branches: ['tmp/expr-lines-015']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 115
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 7
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: expr-lines
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Reproduce against the unchanged editor
+        shell: bash
+        run: |
+          cargo test --release --locked -p bae-ui-motion --lib expression_diagnostic -- --nocapture 2>&1 | tee red.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: expr-red
+          path: red.log
+          retention-days: 7
