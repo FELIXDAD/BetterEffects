@@ -60,7 +60,7 @@ impl Room {
                 return f64::from(most + 2) / side;
             }
             // (These make theirs as large as they like.)
-            NodeKind::ShadowMap(_) => return 0.0,
+            NodeKind::ShadowMap(_) | NodeKind::External(_) => return 0.0,
             _ => [node.rect.width(), node.rect.height()].map(f64::from),
         };
         (w.max(h) / side).max((w * h / self.texels.max(1) as f64).sqrt())

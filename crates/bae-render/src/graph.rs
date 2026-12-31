@@ -53,6 +53,7 @@
 //! of ARCHITECTURE §5. Identical subgraphs within a frame are shared.
 
 mod cover;
+pub mod external;
 pub use cover::{Layers, ShownSoon, Upcoming};
 pub mod layer_styles;
 mod model_samples;
@@ -248,6 +249,8 @@ pub enum NodeKind {
     Sky(Box<SkyNode>),
     /// A lit 3D layer's shadows in its own space.
     ShadowMap(ShadowMapNode),
+    /// A plug-in render of one 3D group.
+    External(Box<external::Draw>),
 }
 
 /// The 3D model layers of a 3D group (AE's Advanced 3D models,
@@ -445,6 +448,7 @@ impl NodeKind {
                 }
             }
             NodeKind::Sky(s) => f(s.environment.input),
+            NodeKind::External(draw) => draw.inputs.iter().copied().for_each(f),
             NodeKind::ShadowMap(m) => m.lighting.caster_images().for_each(f),
             NodeKind::Fill(_) | NodeKind::Source(_) | NodeKind::Mask(_) => {}
         }
@@ -463,6 +467,7 @@ impl NodeKind {
             NodeKind::Mesh(_) => "3d model",
             NodeKind::Sky(_) => "environment background",
             NodeKind::ShadowMap(_) => "shadow map",
+            NodeKind::External(_) => "external renderer",
         }
     }
 }
@@ -3002,10 +3007,32 @@ impl Builder<'_, '_> {
         if !region.is_empty() {
             // AE draws from the bottom of the stack (highest index) to the top;
             // contiguous 3D layers form groups drawn in depth order.
-            for segment in crate::three_d::segments(&comp.layers[first_layer..]) {
+            let mut segments = crate::three_d::segments(&comp.layers[first_layer..]);
+            if let Some(selected) = &comp.external_renderer {
+                self.external_groups(
+                    comp,
+                    selected,
+                    first_layer,
+                    &mut segments,
+                    region,
+                    scale,
+                    depth,
+                    &cover.hidden,
+                )?;
+            }
+            for segment in segments {
                 let (drawn, planned) = (ops.len(), self.nodes.len());
                 let (group, one);
                 let (grouped, indices): (bool, &[usize]) = match segment {
+                    Segment::Prepared(index, id) => {
+                        ops.push(LayerOp::canvas(
+                            comp.layers[index].path.clone(),
+                            id,
+                            region,
+                            scale,
+                        ));
+                        continue;
+                    }
                     Segment::Group(indices) => {
                         group = Vec::from_iter(indices.iter().map(|i| i + first_layer));
                         (true, &group)
@@ -8553,6 +8580,34 @@ mod tests {
 
     fn build_default(comp: &RenderComp, request: &RenderRequest) -> RenderGraph {
         build(comp, request, &mut NoSources, &EffectLibrary::new()).unwrap()
+    }
+
+    #[test]
+    fn external_selection_changes_the_cache_key_and_never_falls_back_on_export() {
+        let mut comp = RenderComp::new(p("/comps/main"), 64, 32);
+        let mut l = solid("cube", 64, 32, [1.; 4], (0., 0.));
+        l.matrix_3d = Some(DMat4::IDENTITY);
+        comp.layers.push(l);
+        let req = RenderRequest {
+            purpose: crate::RenderPurpose::Final,
+            ..Default::default()
+        };
+        let builtin = comp.content_hash();
+        let _ = build_default(&comp, &req);
+        comp.external_renderer = Some(Arc::new(bae_anim::ExternalRenderer {
+            name: "Missing Renderer".into(),
+            options: Default::default(),
+        }));
+        let selected = comp.content_hash();
+        assert_ne!(selected, builtin);
+        let result = build(&comp, &req, &mut NoSources, &EffectLibrary::new());
+        assert!(
+            matches!(result, Err(RenderError::MissingProvider(name)) if name == "Missing Renderer")
+        );
+        comp.time = Time::from_seconds(1.);
+        assert_ne!(comp.content_hash(), selected);
+        comp.external_renderer = None;
+        assert_eq!(comp.content_hash(), builtin);
     }
 
     #[test]

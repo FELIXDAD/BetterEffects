@@ -146,7 +146,7 @@ pub struct Plugin {
 }
 
 /// A runner's frame memory as a GPU buffer, and which memory it is.
-type MemoryBuffer = Option<(u64, FrameBuffers)>;
+pub(crate) type MemoryBuffer = Option<(u64, FrameBuffers)>;
 
 #[derive(Default)]
 struct State {
@@ -3906,7 +3906,7 @@ fn ms_between(a: Instant, b: Instant) -> String {
 
 /// Submits what `ctx` recorded so far and waits for the GPU to finish it
 /// (before the plug-in reads what the GPU wrote).
-fn flush(ctx: &mut EncodeContext<'_>) -> Result<(), String> {
+pub(crate) fn flush(ctx: &mut EncodeContext<'_>) -> Result<(), String> {
     let fresh = ctx
         .gpu
         .device()
@@ -3969,7 +3969,7 @@ fn too_large(len: usize, free: Option<u64>) -> Option<String> {
 /// The runner's frame memory, at least `len` bytes, and its buffers on the
 /// GPU (made again with the memory). Before the memory is made anew, the
 /// GPU finishes what reads the old one.
-fn memory_buffer(
+pub(crate) fn memory_buffer(
     ctx: &mut EncodeContext<'_>,
     runner: &mut Runner,
     cache: &mut MemoryBuffer,

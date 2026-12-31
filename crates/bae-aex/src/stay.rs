@@ -669,6 +669,7 @@ fn readers(runner_exe: &Path, order: &[PathBuf], known: &BTreeMap<PathBuf, Known
     let (found, renderers) = providers(order, known);
     if !renderers.0.is_empty() {
         let _ = RENDERERS.set(renderers);
+        bae_render::graph::external::install(crate::artisan::prepare);
     }
     crate::writer::publish(runner_exe, &found);
     crate::reader::publish(runner_exe, found);

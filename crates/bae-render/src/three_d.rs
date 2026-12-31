@@ -31,6 +31,9 @@ pub enum Segment {
     /// A 3D group: layer indices, bottom of the stack first, rendered together
     /// in depth order and composited onto the layers below.
     Group(Vec<usize>),
+    /// A group prepared by an external renderer. The original layer index
+    /// keeps the result in its stacking position.
+    Prepared(usize, crate::graph::NodeId),
 }
 
 /// The drawn layers of `layers` (top first, as in [`crate::RenderComp`]) from

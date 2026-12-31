@@ -11,7 +11,7 @@ pub fn scene(segments: &[Segment], first_layer: usize, current: usize) -> Option
         .iter()
         .map(|segment| {
             let layers = match segment {
-                Segment::Layer(index) => std::slice::from_ref(index),
+                Segment::Layer(index) | Segment::Prepared(index, _) => std::slice::from_ref(index),
                 Segment::Group(indices) => indices.as_slice(),
             };
             Bin {
@@ -135,4 +135,218 @@ pub fn set_layers(
             }
         })
         .collect();
+}
+
+use crate::effect::{MemoryBuffer, flush, memory_buffer};
+use crate::gpu_frame::FramePasses;
+use bae_aex_host::canvas::{Draw, Field, Picture};
+use bae_aex_host::ipc::{Depth, Patience, Runner, RunnerError};
+use bae_render::graph::external::{Group, Work};
+use bae_render::{EncodeContext, GpuImage, IRect, ImageAlpha, RenderError, RenderPurpose};
+use std::sync::Arc;
+
+#[derive(Clone, PartialEq)]
+struct Instance {
+    comp: bae_model::PrimPath,
+    renderer: Arc<bae_anim::ExternalRenderer>,
+    purpose: RenderPurpose,
+}
+
+struct Job {
+    instance: Instance,
+    scene: Scene,
+    sources: Vec<(usize, bool)>,
+    depth: Depth,
+}
+
+pub(crate) fn prepare(group: Group<'_>) -> Result<Box<dyn Work>, RenderError> {
+    let comp = group.comp;
+    let selected = comp.external_renderer.as_ref().expect("external group");
+    let wrong = || RenderError::Other(format!("{}: invalid render group", selected.name));
+    let mut scene = scene(group.segments, group.first, group.current).ok_or_else(wrong)?;
+    if let Some(facts) = group.frames.and_then(|f| f.comp_facts(&comp.path)) {
+        set_target(
+            &mut scene,
+            comp,
+            &facts,
+            group.region,
+            1. / group.scale,
+            Field::Frame,
+            true,
+        )
+        .ok_or_else(wrong)?;
+    } else {
+        scene.comp.id = crate::effect::layer_id(&comp.path);
+        scene.comp.frame_rate = crate::effect::ae_time_base(comp.frame_rate);
+        scene.comp.width = comp.width;
+        scene.comp.height = comp.height;
+        scene.comp.shutter = comp.shutter;
+        scene.comp.motion_blur = comp.motion_blur.is_some();
+        scene.comp.pixel_aspect = comp.pixel_aspect;
+        scene.comp.background = [0, 1, 2].map(|i| f64::from(comp.background[i]));
+        scene.comp.downsample = group.scale.round().max(1.) as u32;
+        scene.downsample = [scene.comp.downsample as i16; 2];
+        scene.time =
+            crate::effect::comp_ticks(comp.time, comp.frame_rate, scene.comp.frame_rate[1]);
+        scene.roi = bae_aex_host::ipc::Rect {
+            left: group.region.x0,
+            top: group.region.y0,
+            right: group.region.x1,
+            bottom: group.region.y1,
+        };
+        scene.blank = true;
+    }
+    set_layers(&mut scene, comp, group.frames);
+    let depth = match group.bits {
+        8 => Depth::Eight,
+        16 => Depth::Sixteen,
+        _ => Depth::Float,
+    };
+    Ok(Box::new(Job {
+        instance: Instance {
+            comp: comp.path.clone(),
+            renderer: selected.clone(),
+            purpose: group.purpose,
+        },
+        scene,
+        sources: group.sources,
+        depth,
+    }))
+}
+
+// Keep one composition per rendering thread. Returning an error evicts
+// the process, so a failed draw is never reused as an export frame.
+struct Live {
+    instance: Instance,
+    gpu: std::sync::Weak<bae_gpu::GpuContext>,
+    memory: MemoryBuffer,
+    runner: Runner,
+}
+
+thread_local! {
+    static LAST: std::cell::RefCell<Option<Live>> = const { std::cell::RefCell::new(None) };
+}
+
+impl Job {
+    fn open(&self, ctx: &EncodeContext<'_>) -> Result<Live, RunnerError> {
+        let selection = &self.instance.renderer;
+        let (plugin, renderer) = crate::stay::renderers()
+            .resolve(&selection.name, false)
+            .ok_or_else(|| RunnerError::Failed("renderer missing or ambiguous".into()))?;
+        let exe = crate::runner_exe().ok_or_else(|| RunnerError::Failed(crate::no_runner().why))?;
+        let mut runner = Runner::start_for(&exe, plugin)?;
+        runner.set_patience(Patience::FRAME);
+        runner.set_wanted(bae_render::effect::frame_wanted());
+        runner.open_artisan(plugin, renderer, selection.options.clone())?;
+        Ok(Live {
+            instance: self.instance.clone(),
+            gpu: Arc::downgrade(ctx.gpu),
+            memory: None,
+            runner,
+        })
+    }
+
+    fn draw(
+        &self,
+        ctx: &mut EncodeContext<'_>,
+        inputs: &[&GpuImage],
+        rect: IRect,
+        scale: f64,
+    ) -> Result<GpuImage, RunnerError> {
+        let mut live = match LAST
+            .take()
+            .filter(|l| l.instance == self.instance && l.gpu.as_ptr() == Arc::as_ptr(ctx.gpu))
+        {
+            Some(l) => l,
+            None => self.open(ctx)?,
+        };
+        let depth = self.depth;
+        let pos = |r: IRect, s: f64| [r.x0, r.y0].map(|v| (f64::from(v) / s).floor() as i32);
+        let mut image = ctx
+            .allocate(rect, scale)
+            .map_err(|e| RunnerError::Failed(e.to_string()))?;
+        let output = Picture {
+            index: 0,
+            whole: true,
+            size: image.texel_size(),
+            origin: pos(rect, scale),
+        };
+        let draw = Draw {
+            scene: self.scene.clone(),
+            depth,
+            output,
+            inputs: self
+                .sources
+                .iter()
+                .zip(inputs)
+                .map(|(&(index, whole), image)| Picture {
+                    index,
+                    whole,
+                    size: image.texel_size(),
+                    origin: pos(image.rect, image.pixel_scale),
+                })
+                .collect(),
+        };
+        let layout = draw
+            .layout()
+            .ok_or_else(|| RunnerError::Failed("invalid picture bounds".into()))?;
+        let (buffers, memory) = memory_buffer(ctx, &mut live.runner, &mut live.memory, layout.len)?;
+        let passes = FramePasses::get(ctx.gpu);
+        for ((input, p), range) in inputs.iter().zip(&draw.inputs).zip(&layout.others) {
+            passes.to_ae(
+                ctx.gpu,
+                ctx.encoder(),
+                &input.texture,
+                (input.origin.map(|v| v as i32), p.size),
+                p.size,
+                (input.alpha, false),
+                depth,
+                buffers.target(),
+                range.start as u64,
+            );
+            buffers.record_written(ctx.encoder(), range.clone());
+        }
+        flush(ctx).map_err(RunnerError::Failed)?;
+        buffers
+            .deliver(ctx.gpu, memory, layout.others.into_iter())
+            .map_err(RunnerError::Failed)?;
+        live.runner.set_wanted(bae_render::effect::frame_wanted());
+        live.runner.draw_artisan(draw, memory.id)?;
+        live.runner.set_wanted(None);
+        let at = layout.output.start as u64;
+        buffers
+            .fetch(ctx.gpu, ctx.encoder(), memory, layout.output)
+            .map_err(RunnerError::Failed)?;
+        passes.from_ae(
+            ctx.gpu,
+            ctx.encoder(),
+            buffers.target(),
+            at,
+            output.size,
+            depth,
+            &image.texture,
+            [0, 0],
+        );
+        image.alpha = ImageAlpha::Premultiplied;
+        // A subsequent group can select a different renderer and unmap this one.
+        flush(ctx).map_err(RunnerError::Failed)?;
+        LAST.set(Some(live));
+        Ok(image)
+    }
+}
+
+impl Work for Job {
+    fn render(
+        &self,
+        ctx: &mut EncodeContext<'_>,
+        inputs: &[&GpuImage],
+        rect: IRect,
+        scale: f64,
+    ) -> Result<GpuImage, RenderError> {
+        self.draw(ctx, inputs, rect, scale)
+            .map_err(|error| match error {
+                RunnerError::Superseded | RunnerError::Abandoned => RenderError::Canceled,
+                other => RenderError::Other(format!("{}: {other}", self.instance.renderer.name)),
+            })
+    }
 }

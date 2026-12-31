@@ -32,6 +32,15 @@ pub enum Pace {
     Unknown,
 }
 
+/// A project's external renderer choice. No plug-in or platform state.
+#[derive(Clone, Debug, PartialEq, Hash)]
+pub struct ExternalRenderer {
+    /// Stable registration name.
+    pub name: String,
+    /// Opaque flattened instance data.
+    pub options: bae_model::Bytes,
+}
+
 /// One comp evaluated at one time.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct EvaluatedComp {
@@ -52,6 +61,9 @@ pub struct EvaluatedComp {
     pub frame_blending: bool,
     /// The comp renders 3D with Advanced 3D (models, extrusion …).
     pub advanced_3d: bool,
+    /// A separately installed 3D renderer, if selected.
+    #[serde(skip)]
+    pub external_renderer: Option<Arc<ExternalRenderer>>,
     /// Layers in AE stacking order: `layers[0]` is the top layer (AE index 1). The
     /// renderer composites from the last to the first. Every layer is listed, including
     /// invisible ones (track mattes, parents, cameras), so indices are stable.
