@@ -1,0 +1,265 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: 'sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers >/dev/null'
+      - run: |
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+
+          opts='--features vulkan'
+          export BAE_GPU_ADAPTER=software BAE_REQUIRE_GPU=1
+          export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0
+          red=2305efa168215d3adcf2fbcdcd22f70e967ef794
+          for name in base fixed; do
+            if [[ "$name" == base ]]; then
+              git restore --source="$red" -- crates/bae-gpu/src crates/bae-media/src crates/bae-render/src
+            else
+              git restore --source=HEAD -- crates/bae-gpu/src crates/bae-media/src crates/bae-render/src
+            fi
+            rc=0
+            cargo test --locked --release -p bae-gpu $opts --test refused_upload -- --nocapture 2>&1 | tee results/$name-refused.txt || rc=$?
+            if [[ "$name" == base ]]; then
+              [[ $rc != 0 ]] && grep -q 'an invalid texture escaped the upload' results/$name-refused.txt || exit 1
+            else
+              test $rc = 0
+            fi
+          done
+          cargo test --locked --release -p bae-gpu --features vulkan --test headless -- large_uploads_arrive_whole upload_readback_round_trip --test-threads=1 2>&1 | tee results/upload.txt
+          sed -i '/^        cache.trim_unused();$/d' crates/bae-media/src/cache.rs
+          if cargo test --locked --release -p bae-media --features bae-gpu/vulkan --lib memory_retry_keeps_only_the_frames_still_in_use 2>&1 | tee results/before-trim.txt; then exit 1; fi
+          grep -q 'left: 24576' results/before-trim.txt
+          git restore --source=HEAD -- crates/bae-media/src/cache.rs
+          cargo test --locked --release -p bae-media --features bae-gpu/vulkan --lib -- memory_retry_keeps_only_the_frames_still_in_use downscaled_frames_average_their_pixels --test-threads=1 2>&1 | tee results/media.txt
+          cargo test --locked --release -p bae-render --features bae-gpu/vulkan --lib a_texture_there_was_no_memory_for_is_not_kept 2>&1 | tee results/pool.txt
+          cargo test --locked --release -p bae-render --features bae-gpu/vulkan --test export_without_memory -- --nocapture 2>&1 | tee results/export.txt
+          cargo clippy --locked --release -p bae-render -p bae-media -p bae-gpu --features bae-gpu/vulkan --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: oom-linux, path: results/*.txt, retention-days: 3}
+  upload:
+    needs: focused
+    runs-on: windows-latest
+    timeout-minutes: 155
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt-release, cache-on-failure: true }
+      - run: |
+          mkdir -p results
+          set -o pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          opts=''
+          pip install -q imageio-ffmpeg==0.6.0
+          python - <<'PYX'
+          import imageio_ffmpeg as ff, subprocess
+          subprocess.run([ff.get_ffmpeg_exe(),'-nostdin','-hide_banner','-v','error','-n','-f','lavfi','-i','testsrc2=size=3840x2160:rate=30:duration=2','-an','-c:v','libx264','-preset','ultrafast','-crf','30','-bf','2','-g','60','-pix_fmt','yuv420p','test.mp4'],check=True)
+          PYX
+          export BAE_FOOTAGE_MEMORY_FILES="$(cygpath -w "$PWD/test.mp4")"
+          sed -i 's/const STAGGER: i64 = 60;/const STAGGER: i64 = 5;/' crates/bae-render/tests/footage_memory.rs
+          cat >> crates/bae-render/tests/footage_memory.rs <<'RUST'
+          #[test]
+          fn pressure_sample() {
+             let gpu=bae_gpu::testing::shared_context().unwrap();
+             let movies=[PathBuf::from(std::env::var_os("BAE_FOOTAGE_MEMORY_FILES").unwrap())];
+             let mut r=Renderer::with_config(gpu.clone(), bae_render::RendererConfig{frame_cache_bytes:512<<20,pool_idle_bytes:128<<20,..Default::default()});
+             for n in 9..=16 {
+               let mut comp=comp_at(&movies,n);
+               comp.time=RATE.frame_to_time(n);
+               comp.layers[0].opacity=0.5;
+               for l in &mut comp.layers {l.time=comp.time;}
+               if n==15 {bae_render::testing::refuse_textures(1);}
+               let now=std::time::Instant::now();
+               let frame=r.render_frame(&comp,&RenderRequest::full()).unwrap();
+               gpu.wait_idle().unwrap();
+               assert!(frame.warnings.is_empty(),"{:?}",frame.warnings);
+               let elapsed=now.elapsed().as_secs_f64()*1000.;
+               let pool=r.pool_stats();
+               let d=r.media_library().cache().stats();
+               let alloc=gpu.device().generate_allocator_report().map(|a|a.total_allocated_bytes);
+               eprintln!("FOOT frame={n} ms={elapsed:.2} oom={} pool={} pool_live={} pool_peak={} cache={} layers={} decoded={} needed={} count={} alloc={alloc:?}",bae_gpu::out_of_memory_errors(),pool.bytes,pool.bytes_in_use,pool.most,r.frame_cache().stats().bytes,r.layer_cache().map_or(0,|l|l.stats().bytes),d.bytes,d.needed,d.frames);
+             }
+             assert!(bae_gpu::out_of_memory_errors()>0);
+          }
+          RUST
+          export BAE_GPU_ADAPTER=software BAE_REQUIRE_GPU=1
+          export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0
+          red=2305efa168215d3adcf2fbcdcd22f70e967ef794
+          for name in base fixed; do
+            if [[ "$name" == base ]]; then
+              git restore --source="$red" -- crates/bae-gpu/src crates/bae-media/src crates/bae-render/src
+            else
+              git restore --source=HEAD -- crates/bae-gpu/src crates/bae-media/src crates/bae-render/src
+            fi
+            rc=0
+            cargo test --locked --release -p bae-gpu $opts --test refused_upload -- --nocapture 2>&1 | tee results/$name-refused.txt || rc=$?
+            if [[ "$name" == base ]]; then
+              [[ $rc != 0 ]] && grep -q 'an invalid texture escaped the upload' results/$name-refused.txt || exit 1
+            else
+              test $rc = 0
+            fi
+            grep -q 'backend=Dx12 oom=1' results/$name-refused.txt
+            cargo test --locked --release -p bae-media --lib measure_ordinary_still_upload -- --ignored --nocapture 2>&1 | tee results/$name-normal.txt
+            cargo test --locked --release -p bae-render --test footage_memory pressure_sample -- --nocapture 2>&1 | tee results/$name-memory.txt
+          done
+          cargo test --locked --release -p bae-media --lib -- memory_retry_keeps_only_the_frames_still_in_use without_graphics_memory_one_picture_a_second_is_tried --test-threads=1 2>&1 | tee results/media.txt
+          cargo test --locked --release -p bae-render --test export_without_memory -- --nocapture 2>&1 | tee results/export.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: oom-win, path: results/*.txt, retention-days: 3}
+  primary_linux:
+    needs: upload
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: 'sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers >/dev/null'
+      - run: |
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+
+          git fetch --depth 2 origin 90ff6398c3fbde6a15b624031b693bf7f8a95a76
+          git restore --source=90ff6398c3fbde6a15b624031b693bf7f8a95a76 -- crates
+          git restore --source=6d76650f917 -- crates/bae-aex/src crates/bae-aex-host/src
+          if cargo test --locked -p bae-aex --lib current_and_neighbours_change_roles -- --nocapture 2>&1 | tee results/before.txt; then exit 1;fi
+          grep -q 'left: false' results/before.txt
+          git restore --source=90ff6398c3fbde6a15b624031b693bf7f8a95a76 -- crates/bae-aex/src crates/bae-aex-host/src
+          cargo test --locked -p bae-aex --lib -- input_reuse --nocapture --test-threads=1 2>&1 | tee results/after.txt
+          cargo clippy --locked -p bae-aex -p bae-aex-host --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: primary-linux, path: results/*.txt, retention-days: 3}
+  primary_win:
+    needs: primary_linux
+    if: ${{ !cancelled() && needs.primary_linux.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 155
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt-release, cache-on-failure: true }
+      - run: |
+          mkdir -p results
+          set -o pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          export BAE_AEX_STAGED=1 BAE_GPU_ADAPTER=software BAE_REQUIRE_GPU=1
+          export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0
+          git fetch --depth 2 origin 90ff6398c3fbde6a15b624031b693bf7f8a95a76
+          git restore --source=90ff6398c3fbde6a15b624031b693bf7f8a95a76 -- crates
+          cp checks/slow015/{instrument.py,perf.py} .
+          cp checks/slow015/probe.rs crates/bae-aex-runner/tests/focused_probe.rs
+          pip install -q psutil
+          for name in base fixed; do
+            if [[ "$name" == base ]]; then
+              git restore --source=6d76650f917 -- crates/bae-aex/src crates/bae-aex-host/src crates/bae-aex-runner/src crates/bae-aex-runner/examples/takes_memory.rs
+            else
+              git restore --source=90ff6398c3fbde6a15b624031b693bf7f8a95a76 -- crates/bae-aex/src crates/bae-aex-host/src crates/bae-aex-runner/src crates/bae-aex-runner/examples/takes_memory.rs
+            fi
+            python instrument.py
+            python perf.py "$name"
+          done
+          git restore --source=90ff6398c3fbde6a15b624031b693bf7f8a95a76 -- crates
+          rm crates/bae-aex-runner/tests/focused_probe.rs
+          cargo clippy --locked --release -p bae-aex-runner --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: primary-win, path: results/*.txt, retention-days: 3}
+  scene_linux:
+    needs: primary_win
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: 'sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers >/dev/null'
+      - run: |
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+
+          git fetch --depth 2 origin 9817e2e9ea4f93a37c2e8ded64aa5dc5f481316d
+          git restore --source=9817e2e9ea4f93a37c2e8ded64aa5dc5f481316d -- crates
+          cargo test --locked -p bae-aex-host --lib scene_and_pixels_reach_the_other_process_in_order -- --nocapture 2>&1 | tee results/unix.txt
+          grep -q '1 passed' results/unix.txt
+          cargo clippy --locked -p bae-aex-host -p bae-ipc -p bae-aex --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: scene-linux, path: results/*.txt, retention-days: 3}
+  editor:
+    needs: scene_linux
+    if: ${{ !cancelled() && needs.scene_linux.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 155
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt-release, cache-on-failure: true }
+      - run: |
+          mkdir -p results
+          set -o pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          git fetch --depth 2 origin 9817e2e9ea4f93a37c2e8ded64aa5dc5f481316d
+          git restore --source=9817e2e9ea4f93a37c2e8ded64aa5dc5f481316d -- crates
+          cp checks/large/cases.rs crates/bae-aex-runner/examples/asks_first.rs
+          cp checks/large/walk.py tools/windows/cases.py
+          python checks/large/instrument.py
+          pip install -q pillow comtypes
+          cargo build --release --locked -p bae-aex-runner --example asks_first 2>&1 | tee results/probe.txt
+          cargo build --release --locked -p bae -p bae-aex-runner --bins 2>&1 | tee results/build.txt
+          powershell -c "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true
+          gzip -dc crates/bae-interop-ae/tests/aep/eyes.aep.gz > eyes.aep
+          rc=0
+          for m in 40 5; do
+            timeout 480 python -u tools/windows/cases.py target/release/bae.exe eyes.aep target/release/examples/asks_first.dll "$m" 2>&1 | tee results/$m.txt || rc=1
+          done
+          exit "$rc"
+      - if: always()
+        run: |
+          set -o pipefail
+          git restore --source=9817e2e9ea4f93a37c2e8ded64aa5dc5f481316d -- crates apps
+          cargo test --locked -p bae-aex-runner --lib -- the_editor_finishes_before_its_sequence_is_packed what_a_plugin_keeps_comes_back_when_it_changes a_new_effect_gets_the_dialog_it_asks_for --test-threads=1 2>&1 | tee results/runner.txt
+          cargo clippy --locked -p bae-aex-runner -p bae-aex-host -p bae-aex -p bae-ipc --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: large
+          path: |
+            results/*.txt
+            results/*/probe.txt
+            results/*/segments.txt
+            results/*/*/bae.txt
+            results/*/*/*.png
+          retention-days: 2
