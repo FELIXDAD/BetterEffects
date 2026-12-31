@@ -35,6 +35,34 @@ impl AexEffect {
 /// panel it is in.
 type Control = (PrimPath, u32, u64);
 
+use bae_aex_host::windows::Editor;
+
+static EDITORS: Mutex<Vec<(Control, Editor)>> = Mutex::new(Vec::new());
+
+/// Only the initiating control can reactivate its pending editor.
+pub(super) struct Editing(Control);
+
+impl Editing {
+    pub(super) fn begin(effect: &PrimPath, param: u32, panel: u64, editor: Editor) -> Self {
+        let control = (effect.clone(), param, panel);
+        EDITORS.lock().push((control.clone(), editor));
+        Self(control)
+    }
+}
+
+impl Drop for Editing {
+    fn drop(&mut self) {
+        EDITORS.lock().retain(|(control, _)| *control != self.0);
+    }
+}
+
+/// The editor that opened in response to a press on this control.
+pub fn editor(effect: &PrimPath, param: u32, panel: u64) -> Option<Editor> {
+    EDITORS.lock().iter().find_map(|((path, id, at), editor)| {
+        (path == effect && *id == param && *at == panel && editor.is_open()).then(|| editor.clone())
+    })
+}
+
 /// What a plug-in answered last. An error: it did not draw it.
 pub type Answer = Result<Arc<UiAnswer>, String>;
 

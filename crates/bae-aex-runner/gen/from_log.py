@@ -25,6 +25,8 @@ NOT_YET = {
     "menu commands": "AEGP_InsertMenuCommand", "panels": "AEGP_RegisterCreatePanelHook", "3D renderers": "AEGP_RegisterArtisan", "kinds of files": "AEGP_RegisterIO",
     "trackers": "AEGP_RegisterTracker", "changed sound": "PF_Cmd_AUDIO_RENDER", "text in the Info panel": "PF_InfoDrawText", "steps in time": "PF_MoveTimeStep",
     "frames drawn again on request": "PF_ForceRerender",
+    "AEGP_RegisterIO in Register Suite v7/v8": "AEGP_RegisterIO",
+    "AEGP_RegisterImportFlavor": "AEGP_RegisterImportFlavor",
 }
 
 

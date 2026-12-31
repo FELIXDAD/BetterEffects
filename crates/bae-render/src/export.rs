@@ -48,7 +48,7 @@ use audio_blocks::ExportAudio;
 pub use replaced::existing_files;
 
 #[cfg(feature = "media")]
-fn export_wav(
+fn export_sound(
     evaluator: &dyn CompEvaluator,
     job: &ExportJob<'_>,
     cancel: Option<&AtomicBool>,
@@ -57,26 +57,27 @@ fn export_wav(
     let started = Instant::now();
     let mut report = ExportReport::default();
     let mut audio = ExportAudio::new(job, evaluator);
-    let io_error = |source: std::io::Error| RenderError::Write {
-        path: job.settings.path.clone(),
-        source,
-    };
     let format = job.settings.audio;
     let pcm = bae_media::pcm::Pcm::from_bits(format.bits).unwrap_or(bae_media::pcm::Pcm::Int16);
-    let mut wav = bae_media::wav::WavWriter::create_with(
+    let mut wav = bae_media::wav::SoundWriter::create(
         &job.settings.path,
+        job.settings.format.name(),
         format.rate,
         format.channels.clamp(1, 2),
         pcm,
+        job.settings
+            .compression
+            .as_deref()
+            .filter(|v| !matches!(*v, "none" | "default")),
     )
-    .map_err(io_error)?;
+    .map_err(media_error)?;
     for (index, &(frame, time)) in job.times.iter().enumerate() {
         if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
             report.stopped = true;
             return Ok(report);
         }
         audio.frame(index, |samples| {
-            wav.write_interleaved(samples).map_err(io_error)
+            wav.write_interleaved(samples).map_err(media_error)
         })?;
         let entry = ExportedFrame {
             index,
@@ -97,7 +98,7 @@ fn export_wav(
         report.stopped = true;
         return Ok(report);
     }
-    report.stats.bytes = wav.finish().map_err(io_error)?;
+    report.stats.bytes = wav.finish().map_err(media_error)?;
     report.stats.files = 1;
     report.stats.frames = report.frames.len();
     report.stats.wall = started.elapsed();
@@ -357,6 +358,8 @@ pub struct ExportReadback {
     target: Option<Target>,
     uniform: wgpu::Buffer,
     params: Option<[u8; OUTPUT_PARAMS_SIZE as usize]>,
+    grid: Option<crate::DisplayGrid>,
+    sampled: Option<(GpuImage, wgpu::Buffer)>,
     /// Output Module Resize and Crop ([`Self::set_geometry`]).
     resize: Option<ExportResize>,
     crop: [i32; 4],
@@ -458,6 +461,8 @@ impl ExportReadback {
             target: None,
             uniform,
             params: None,
+            sampled: None,
+            grid: None,
             resize: None,
             crop: [0; 4],
             resampler: None,
@@ -516,7 +521,9 @@ impl ExportReadback {
     ) -> Result<(), RenderError> {
         let device = self.gpu.device();
         let faults = bae_gpu::Faults::begin();
-        let rendered = frame.image.texel_size();
+        let rendered = self
+            .grid
+            .map_or_else(|| frame.image.texel_size(), |g| g.size());
         let resize = self
             .resize
             .filter(|r| r.size != rendered && r.size[0] > 0 && r.size[1] > 0);
@@ -584,16 +591,42 @@ impl ExportReadback {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("bae-render.export"),
         });
+        // Use the viewer's cell coverage, with no display transform, before
+        // Output Module Resize, Crop, colour conversion or quantization.
+        let source = if let Some(grid) = self.grid {
+            let format = frame.image.texture.format();
+            let (image, uniform) = self.sampled.get_or_insert_with(|| {
+                let target = crate::OutputTarget::with_format(device, rendered, format);
+                let image = GpuImage::from_texture(
+                    target.view().texture().clone(),
+                    crate::source::ImageAlpha::Premultiplied,
+                );
+                let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("bae-render.export.grid"),
+                    size: OUTPUT_PARAMS_SIZE,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                (image, uniform)
+            });
+            let mut params = crate::renderer::output_params(OutputAlpha::Premultiplied, true);
+            grid.apply(&frame.image, &mut params);
+            self.gpu.queue().write_buffer(uniform, 0, &params);
+            renderer.record_output(&mut encoder, &frame.image, &image.view, format, uniform);
+            &*image
+        } else {
+            &frame.image
+        };
         let image = match resize {
             Some(r) => {
-                let key = (frame.image.texture.format(), rendered, r);
+                let key = (source.texture.format(), rendered, r);
                 if self.resampler.as_ref().is_none_or(|s| s.key != key) {
                     self.resampler = Some(Resampler::new(&self.gpu, key));
                 }
                 let resampler = self.resampler.as_ref().expect("just made");
-                resampler.record(device, &mut encoder, &frame.image)
+                resampler.record(device, &mut encoder, source)
             }
-            None => frame.image.clone(),
+            None => source.clone(),
         };
         let image = match &mut self.color {
             Some(color) => color.convert(device, &mut encoder, &image, format.texture_format()),
@@ -918,10 +951,24 @@ pub enum ExportFormat {
     Jpeg,
     /// Targa sequence (8 bit; not compressed by default, as AE).
     Targa,
+    /// 10-bit DPX sequence.
+    Dpx,
+    /// 10-bit Cineon sequence.
+    Cineon,
+    /// Single-layer Photoshop sequence.
+    Psd,
+    /// Uncompressed AVI.
+    Avi,
     /// OpenEXR sequence (half or float, premultiplied).
     Exr,
     /// Stereo 48 kHz PCM WAV.
     Wav,
+    /// Uncompressed big-endian audio.
+    Aiff,
+    /// AAC-LC audio in an MPEG-4 container.
+    M4a,
+    /// MPEG audio layer III.
+    Mp3,
     /// H.264 movie.
     H264,
     /// HEVC movie.
@@ -955,7 +1002,11 @@ const JPEG_QUALITY: u8 = 90;
 
 impl ExportFormat {
     /// Names accepted by [`Self::parse`] (`bae render --format`).
-    pub const NAMES: [&'static str; 18] = [
+    pub const NAMES: [&'static str; 25] = [
+        "dpx",
+        "cin",
+        "psd",
+        "avi",
         "png",
         "tiff",
         "jpeg",
@@ -974,16 +1025,26 @@ impl ExportFormat {
         "mov-animation",
         "gif",
         "wav",
+        "aiff",
+        "m4a",
+        "mp3",
     ];
 
     /// From a name in [`Self::NAMES`] or a file extension.
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "wav" => Self::Wav,
+            "aif" | "aiff" => Self::Aiff,
+            "m4a" => Self::M4a,
+            "mp3" => Self::Mp3,
             "png" => Self::Png,
             "tiff" | "tif" => Self::Tiff,
             "jpeg" | "jpg" => Self::Jpeg,
             "tga" => Self::Targa,
+            "dpx" => Self::Dpx,
+            "cin" => Self::Cineon,
+            "psd" => Self::Psd,
+            "avi" => Self::Avi,
             "exr" => Self::Exr,
             "h264" | "mp4" => Self::H264,
             "hevc" => Self::Hevc,
@@ -1011,10 +1072,17 @@ impl ExportFormat {
     pub fn name(self) -> &'static str {
         match self {
             Self::Wav => "wav",
+            Self::Aiff => "aiff",
+            Self::M4a => "m4a",
+            Self::Mp3 => "mp3",
             Self::Png => "png",
             Self::Tiff => "tiff",
             Self::Jpeg => "jpeg",
             Self::Targa => "tga",
+            Self::Dpx => "dpx",
+            Self::Cineon => "cin",
+            Self::Psd => "psd",
+            Self::Avi => "avi",
             Self::Exr => "exr",
             Self::H264 => "h264",
             Self::Hevc => "hevc",
@@ -1034,11 +1102,15 @@ impl ExportFormat {
     /// File extension.
     pub fn extension(self) -> &'static str {
         match self {
-            Self::Wav => "wav",
+            Self::Wav | Self::Aiff | Self::M4a | Self::Mp3 => self.name(),
             Self::Png => "png",
             Self::Tiff => "tif",
             Self::Jpeg => "jpg",
             Self::Targa => "tga",
+            Self::Dpx => "dpx",
+            Self::Cineon => "cin",
+            Self::Psd => "psd",
+            Self::Avi => "avi",
             Self::Exr => "exr",
             Self::H264 | Self::Hevc => "mp4",
             Self::ProResProxy
@@ -1065,6 +1137,12 @@ impl ExportFormat {
             #[cfg(not(feature = "media"))]
             Self::QuickTimeHevc => false,
             Self::Wav
+            | Self::Avi
+            | Self::Dpx
+            | Self::Cineon
+            | Self::Aiff
+            | Self::M4a
+            | Self::Mp3
             | Self::Jpeg
             | Self::H264
             | Self::Hevc
@@ -1093,7 +1171,8 @@ impl ExportFormat {
     /// BAE writes these movies itself, not the system: their sound is always PCM. (macOS has a
     /// ProRes encoder.)
     pub fn only_pcm(self) -> bool {
-        self == Self::QuickTimeAnimation || self.is_prores() && !cfg!(target_os = "macos")
+        matches!(self, Self::QuickTimeAnimation | Self::Avi)
+            || self.is_prores() && !cfg!(target_os = "macos")
     }
 
     /// The output module writes a QuickTime container.
@@ -1107,12 +1186,108 @@ impl ExportFormat {
         matches!(mode, "plain" | "dither").then_some((mode == "dither", n.parse().ok()?))
     }
 
+    /// One sound file, no video frames.
+    pub fn is_audio(self) -> bool {
+        matches!(self, Self::Wav | Self::Aiff | Self::M4a | Self::Mp3)
+    }
+
     /// One file per frame.
     pub fn is_image(self) -> bool {
         matches!(
             self,
-            Self::Png | Self::Tiff | Self::Jpeg | Self::Targa | Self::Exr
+            Self::Png
+                | Self::Tiff
+                | Self::Jpeg
+                | Self::Targa
+                | Self::Exr
+                | Self::Dpx
+                | Self::Cineon
+                | Self::Psd
         )
+    }
+
+    /// H.273 primaries, transfer and matrix codes for the current encoder.
+    fn movie_codes(self, space: &bae_color::ColorSpace) -> Option<[u8; 3]> {
+        use bae_color::{Chromaticities as C, TransferFunction as Curve};
+        let system = matches!(
+            self,
+            Self::H264 | Self::Hevc | Self::QuickTimeH264 | Self::QuickTimeHevc
+        );
+        let rgb = self == Self::QuickTimeAnimation;
+        if !(rgb || self.is_prores() || system && cfg!(any(windows, target_vendor = "apple"))) {
+            return None;
+        }
+        let gamut = space.gamut()?;
+        let primaries = if gamut == C::REC709 {
+            1
+        } else if gamut == C::REC2020 {
+            9
+        } else if gamut == C::P3_D65 && !(cfg!(windows) && system) {
+            12
+        } else {
+            return None;
+        };
+        let transfer = match space.transfer()? {
+            Curve::Rec709 | Curve::Gamma(2.4) => 1,
+            Curve::Srgb => 13,
+            Curve::Linear => 8,
+            Curve::Pq => 16,
+            Curve::Hlg => 18,
+            _ => return None,
+        };
+        let matrix = if rgb {
+            0
+        } else if primaries == 9 {
+            9
+        } else {
+            1
+        };
+        Some([primaries, transfer, matrix])
+    }
+
+    /// The matrix RGB space describing the samples actually written.
+    pub fn embedded_space(
+        self,
+        working: &bae_color::WorkingSpace,
+        preserve: bool,
+        target: &str,
+        linear: Option<bool>,
+        bits: Option<u8>,
+    ) -> Option<bae_color::ColorSpace> {
+        use bae_color::TransferFunction as Curve;
+        if working.ocio.is_some() || !working.is_managed() {
+            return None;
+        }
+        let space = if preserve {
+            working.buffer_space()?
+        } else {
+            let space = if target.is_empty() {
+                working.space.clone()?
+            } else {
+                bae_color::ae_working_space(target)?
+            };
+            if self.float_output(bits) || linear == Some(true) {
+                space.linearized()?
+            } else {
+                space
+            }
+        };
+        if !matches!(self, Self::Png | Self::Jpeg | Self::Tiff | Self::Exr) {
+            self.movie_codes(&space)?;
+            return Some(space);
+        }
+        space.gamut()?;
+        match space.transfer()? {
+            Curve::Linear | Curve::Gamma(_) | Curve::Srgb | Curve::Rec709 | Curve::Romm => {
+                Some(space)
+            }
+            _ => None,
+        }
+    }
+
+    /// These formats lock Convert To Linear Light to On for 32 bpc.
+    pub fn float_output(self, bits: Option<u8>) -> bool {
+        self == Self::Exr || self == Self::Tiff && bits == Some(32)
     }
 
     /// The compression used when none is given.
@@ -1390,6 +1565,8 @@ impl ExportAlpha {
 /// What an export writes and how (AE's output module).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExportSettings {
+    /// Render Settings' rectangular sampling cells, before output geometry.
+    pub grid: Option<crate::DisplayGrid>,
     /// Format.
     pub format: ExportFormat,
     /// Output file; for sequences a pattern whose first run of `#` in the file
@@ -1410,6 +1587,14 @@ pub struct ExportSettings {
     pub start_number: Option<i64>,
     /// Output Color Space ([`output_color_in`]); empty: the working space.
     pub color_space: String,
+    /// Keep working buffer values in color-managed projects.
+    pub preserve_rgb: bool,
+    /// Embed the output RGB profile or the corresponding movie color tags.
+    pub embed_profile: bool,
+    /// RGB output profile outside OCIO. Empty means the working space.
+    pub output_profile: String,
+    /// Convert to linear light. None keeps the original floating-point output rule.
+    pub linear_light: Option<bool>,
     /// Encoder threads for image sequences; `None`: one per core.
     pub threads: Option<usize>,
     /// Maximum number of GPU frames awaiting readback.
@@ -1448,7 +1633,150 @@ pub struct ExportSettings {
     pub stop_at_unreadable: bool,
 }
 
+#[cfg(feature = "media")]
+fn rgb_profile(space: &bae_color::ColorSpace) -> Option<Vec<u8>> {
+    use bae_color::{Adaptation, math, primaries::white};
+    let gamut = space.gamut()?;
+    let adapted = Adaptation::Bradford.matrix(gamut.white, white::D50);
+    let xyz = math::mul(&adapted, &gamut.rgb_to_xyz());
+    let colorants = [0, 1, 2].map(|c| xyz.map(|row| row[c]));
+    let curve = space.transfer()?;
+    let points: Vec<u16> = if curve.is_linear() {
+        Vec::new()
+    } else {
+        (0..1024)
+            .map(|i| (curve.decode(f64::from(i) / 1023.0).clamp(0.0, 1.0) * 65535.0).round() as u16)
+            .collect()
+    };
+    Some(bae_model::icc::rgb_profile(&space.name, colorants, &points))
+}
+
 impl ExportSettings {
+    /// Build once per sequence, outside the per-frame encoder.
+    #[cfg(feature = "media")]
+    fn image_color(&self, stage: &Stage) -> Option<bae_media::ColorInfo> {
+        use bae_color::TransferFunction as Curve;
+        use bae_media::{Chromaticities, ColorInfo, ColorPrimaries, TransferFunction as Tag};
+        if !self.embed_profile || self.preserve_rgb || self.alpha == ExportAlpha::AlphaOnly {
+            return None;
+        }
+        let working = crate::input::project_working_space(stage);
+        let space = self.format.embedded_space(
+            &working,
+            self.preserve_rgb,
+            &self.output_profile,
+            self.linear_light,
+            self.bits,
+        )?;
+        let g = space.gamut()?;
+        let xy = |v: [f64; 2]| v.map(|c| c as f32);
+        let primaries = ColorPrimaries::from_chromaticities(Chromaticities {
+            red: xy(g.red),
+            green: xy(g.green),
+            blue: xy(g.blue),
+            white: xy(g.white),
+        });
+        let transfer = match space.transfer()? {
+            Curve::Linear => Tag::Linear,
+            Curve::Srgb => Tag::Srgb,
+            Curve::Rec709 | Curve::Gamma(2.4) => Tag::Bt709,
+            Curve::Gamma(g) => Tag::Gamma(g as f32),
+            _ => Tag::Unspecified,
+        };
+        Some(ColorInfo {
+            primaries,
+            transfer,
+            icc_profile: Some(rgb_profile(&space)?.into()),
+            ..ColorInfo::srgb()
+        })
+    }
+
+    /// Keep the encoder's original HD/SD defaults unless the module requests
+    /// embedded color. Use the same matrix for encoding and for the tags.
+    #[cfg(feature = "media")]
+    fn tag_movie(&self, stage: &Stage, encode: &mut bae_media::EncodeSettings) {
+        if !self.embed_profile || self.preserve_rgb || self.alpha == ExportAlpha::AlphaOnly {
+            return;
+        }
+        let working = crate::input::project_working_space(stage);
+        if let Some(space) = self.format.embedded_space(
+            &working,
+            self.preserve_rgb,
+            &self.output_profile,
+            self.linear_light,
+            self.bits,
+        ) && let Some([p, t, m]) = self.format.movie_codes(&space)
+        {
+            encode.color = bae_media::ColorInfo::from_cicp(p, t, m, m == 0);
+        }
+    }
+
+    /// Preflight without building display LUTs on the UI thread.
+    pub fn validate_output_target(&self, stage: &Stage) -> Result<(), &str> {
+        if self.preserve_rgb || (self.color_space.is_empty() && self.output_profile.is_empty()) {
+            return Ok(());
+        }
+        let working = crate::input::project_working_space(stage);
+        if let Some(name) = &working.ocio {
+            let chosen = self.color_space.as_str();
+            if !chosen.is_empty() {
+                let config = bae_color::ocio::config(name).map_err(|_| chosen)?;
+                let source = working.space.as_ref().ok_or(chosen)?;
+                if !config.can_output(&source.name, chosen) {
+                    return Err(chosen);
+                }
+            }
+        } else if !self.output_profile.is_empty() {
+            self.output_transform(stage)?;
+        }
+        Ok(())
+    }
+
+    /// Resolve explicit output targets before writing any file. The two
+    /// engines have separate namespaces, even for apparently identical names.
+    pub fn output_transform(
+        &self,
+        stage: &Stage,
+    ) -> Result<Option<bae_color::ColorTransform>, &str> {
+        let working = crate::input::project_working_space(stage);
+        let float = self.format.float_output(self.bits);
+        if self.preserve_rgb && working.is_managed() {
+            return Ok(None);
+        }
+        if let Some(name) = &working.ocio {
+            let chosen = self.color_space.as_str();
+            if chosen.is_empty() {
+                return Ok(None);
+            }
+            let config = bae_color::ocio::config(name).map_err(|_| chosen)?;
+            let source = working.space.as_ref().ok_or(chosen)?;
+            let transform = config.into_output(&source.name, chosen).ok_or(chosen)?;
+            return Ok((!transform.is_identity()).then_some(transform));
+        }
+        if !working.is_managed() || self.output_profile.is_empty() {
+            let linear = if working.is_managed() {
+                float || self.linear_light == Some(true)
+            } else {
+                float
+            };
+            return Ok(output_color_in(stage, linear, ""));
+        }
+        let name = self.output_profile.as_str();
+        if name.starts_with("ocio:") {
+            return Err(name);
+        }
+        let mut target = bae_color::ae_working_space(name)
+            .filter(|space| space.gamut().is_some())
+            .ok_or(name)?;
+        if float || self.linear_light == Some(true) {
+            target = target.linearized().ok_or(name)?;
+        }
+        let transform = bae_color::ColorContext::new(working)
+            .output_transform(&target)
+            .map_err(|_| name)?;
+        Ok((!transform.is_identity()).then_some(transform))
+    }
+
     /// Settings with defaults for `format` writing to `path`.
     pub fn new(format: ExportFormat, path: impl Into<PathBuf>) -> Self {
         Self {
@@ -1458,6 +1786,10 @@ impl ExportSettings {
             bits: None,
             start_number: None,
             color_space: String::new(),
+            preserve_rgb: false,
+            embed_profile: false,
+            output_profile: String::new(),
+            linear_light: None,
             threads: None,
             frames_in_flight: READBACK_DEPTH,
             alpha: ExportAlpha::default(),
@@ -1465,13 +1797,14 @@ impl ExportSettings {
             constant_bit_rate: false,
             pcm_audio: format.is_quicktime(),
             audio: ExportAudioFormat {
-                output: if format == ExportFormat::Wav {
+                output: if format.is_audio() {
                     AudioOutput::On
                 } else {
                     AudioOutput::Auto
                 },
                 ..ExportAudioFormat::default()
             },
+            grid: None,
             resize: None,
             crop: [0; 4],
             audio_block: Time::ONE_SECOND,
@@ -1481,11 +1814,16 @@ impl ExportSettings {
         }
     }
 
+    fn before_crop(&self, rendered: [u32; 2]) -> [u32; 2] {
+        let sampled = self.grid.map_or(rendered, crate::DisplayGrid::size);
+        self.resize.map_or(sampled, |r| r.size)
+    }
+
     /// The crop applied to frames rendered at `rendered` pixels: the output
     /// module's, and for H.264 and HEVC, which need even sizes, the last
     /// column or row of an odd one (AE writes 641 × 359 as 640 × 358).
     fn final_crop(&self, rendered: [u32; 2]) -> [i32; 4] {
-        let [w, h] = self.resize.map_or(rendered, |r| r.size);
+        let [w, h] = self.before_crop(rendered);
         let [top, left, mut bottom, mut right] = self.crop;
         if matches!(
             self.format,
@@ -1507,7 +1845,7 @@ impl ExportSettings {
     /// The size written for frames rendered at `rendered` pixels: resized,
     /// then cropped (AE's Final Size); `None` when the crop leaves nothing.
     pub fn final_size(&self, rendered: [u32; 2]) -> Option<[u32; 2]> {
-        let [w, h] = self.resize.map_or(rendered, |r| r.size);
+        let [w, h] = self.before_crop(rendered);
         let [top, left, bottom, right] = self.final_crop(rendered).map(i64::from);
         let w = i64::from(w) - left - right;
         let h = i64::from(h) - top - bottom;
@@ -1520,19 +1858,24 @@ impl ExportSettings {
         #[cfg(feature = "media")]
         {
             let pcm = |bits: u16| bae_media::pcm::Pcm::from_bits(bits).is_some();
-            if self.format == ExportFormat::Wav {
+            if self.format.is_audio() {
                 if self.bits.is_some_and(|b| !pcm(u16::from(b)))
                     || !pcm(self.audio.bits)
                     || !(1..=2).contains(&self.audio.channels)
                     || self.audio.rate == 0
-                    || self
-                        .compression
-                        .as_deref()
-                        .is_some_and(|c| !matches!(c, "none" | "default"))
+                    || self.format == ExportFormat::Aiff && self.audio.bits == 32
+                    || matches!(self.format, ExportFormat::M4a | ExportFormat::Mp3)
+                        && !matches!(self.audio.rate, 44100 | 48000)
+                    || self.compression.as_deref().is_some_and(|c| {
+                        !matches!(c, "none" | "default")
+                            && !bae_media::wav::bitrates(self.format.name(), self.audio.channels)
+                                .contains(&c)
+                    })
                 {
-                    return Err(RenderError::Other(
-                        "WAV is mono or stereo 8, 16, 24 or 32-bit uncompressed PCM".into(),
-                    ));
+                    return Err(RenderError::Other(format!(
+                        "invalid {} audio settings",
+                        self.format.name()
+                    )));
                 }
                 return Ok(());
             }
@@ -1674,8 +2017,15 @@ fn encode_settings(
     };
     let format = settings.format;
     let codec = match format {
-        ExportFormat::Wav => return Err(RenderError::Other("WAV uses the audio encoder".into())),
+        ExportFormat::Wav | ExportFormat::Aiff | ExportFormat::Mp3 | ExportFormat::M4a => {
+            return Err(RenderError::Other("audio only".into()));
+        }
         ExportFormat::Png => VideoCodec::Png,
+        ExportFormat::Avi => VideoCodec::Avi,
+        ExportFormat::Psd => VideoCodec::Psd,
+        ExportFormat::Dpx | ExportFormat::Cineon => VideoCodec::Film {
+            cineon: format == ExportFormat::Cineon,
+        },
         ExportFormat::Tiff => VideoCodec::Tiff(match level {
             None | Some("none") => TiffCompression::None,
             Some("lzw") => TiffCompression::Lzw,
@@ -1890,7 +2240,7 @@ impl Sink {
                 },
             };
             if settings.format.is_image() && !sequence {
-                let encode = encode_settings(
+                let mut encode = encode_settings(
                     settings,
                     float_project,
                     &settings.path,
@@ -1898,6 +2248,9 @@ impl Sink {
                     job.rate,
                     first,
                 )?;
+                if let Some(color) = settings.image_color(job.stage) {
+                    encode.color = color;
+                }
                 return Ok(Sink::Image {
                     format: readback(bae_media::export::sequence_input_format(&encode).0),
                     alpha: alpha_for(&encode),
@@ -1915,6 +2268,13 @@ impl Sink {
                 encode_settings(settings, float_project, &path, size, job.rate, first)?;
             if settings.format == ExportFormat::Gif {
                 encode.frames = Some(job.times.len() as u64);
+            }
+            if settings.format.is_image() {
+                if let Some(color) = settings.image_color(job.stage) {
+                    encode.color = color;
+                }
+            } else {
+                settings.tag_movie(job.stage, &mut encode);
             }
             if settings.format.is_quicktime() {
                 encode.start_timecode = start_timecode(job);
@@ -1935,7 +2295,9 @@ impl Sink {
                 let format = settings.audio;
                 let pcm = (settings.pcm_audio && settings.format.is_quicktime())
                     || settings.format.only_pcm();
-                let codec = if pcm {
+                let codec = if settings.format == ExportFormat::Avi {
+                    bae_media::pcm::Pcm::Int16.codec()
+                } else if pcm {
                     bae_media::pcm::Pcm::from_bits(format.bits)
                         .unwrap_or(bae_media::pcm::Pcm::Int16)
                         .codec()
@@ -2919,9 +3281,9 @@ fn export_continuous(
     let started = Instant::now();
     replaced::check_sources(&*evaluator, job)?;
     #[cfg(feature = "media")]
-    if job.settings.format == ExportFormat::Wav {
+    if job.settings.format.is_audio() {
         job.settings.validate(job.rate, job.request)?;
-        return export_wav(&*evaluator, job, cancel.map(|c| &**c), on_frame);
+        return export_sound(&*evaluator, job, cancel.map(|c| &**c), on_frame);
     }
     // More than one frame, or one comp frame whose image file name has a `#`
     // run (AE numbers it too, #207); otherwise a single still image.
@@ -2933,10 +3295,12 @@ fn export_continuous(
     let most = READBACK_DEPTH.min(bae_gpu::level::now().frames);
     let depth = job.settings.frames_in_flight.clamp(1, most);
     let mut readback = ExportReadback::new(renderer.gpu().clone(), depth);
-    let float_output = job.settings.format == ExportFormat::Exr
-        || (job.settings.format == ExportFormat::Tiff && job.settings.bits == Some(32));
-    let space = &job.settings.color_space;
-    readback.set_output_color(output_color_in(job.stage, float_output, space).as_ref());
+    readback.grid = job.settings.grid;
+    let transform = job
+        .settings
+        .output_transform(job.stage)
+        .map_err(|name| RenderError::Other(format!("Unavailable output color space: {name}")))?;
+    readback.set_output_color(transform.as_ref());
     let mut run = Run {
         start_number: job.settings.start_number,
         readback,
@@ -3306,6 +3670,322 @@ mod writer_tests {
 #[cfg(test)]
 mod ahead_tests {
     use super::*;
+
+    #[test]
+    fn unmanaged_half_gray_keeps_its_existing_float_output_gamma() {
+        let stage = Stage::new();
+        assert!(output_color(&stage, false).is_none());
+        let linear = output_color(&stage, true).unwrap().apply([0.5; 3]);
+        assert!((linear[0] - 0.18946457).abs() < 0.000001);
+    }
+
+    #[test]
+    fn output_module_preserves_managed_values_only_when_requested() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let mut settings = ExportSettings::new(ExportFormat::Tiff, "test.tif");
+        settings.bits = Some(32);
+        settings.preserve_rgb = true;
+        assert_eq!(
+            settings.output_transform(&stage).unwrap(),
+            output_color(&stage, true)
+        );
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        reg.execute(&mut stage,&author,"attr.set",json!({"path":"/project","attr":"working_space","value":Value::String("sRGB IEC61966-2.1".into())})).unwrap();
+        assert!(settings.output_transform(&stage).unwrap().is_none());
+        settings.preserve_rgb = false;
+        let default = settings.output_transform(&stage).unwrap();
+        assert_eq!(default, output_color(&stage, true));
+        let gray = default.unwrap().apply([0.5; 3]);
+        assert!((gray[0] - 0.21404114).abs() < 0.000001);
+    }
+
+    #[test]
+    fn linear_output_uses_the_file_depth_and_keeps_default_pixels() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let mut output = ExportSettings::new(ExportFormat::Tiff, "test.tif");
+        output.bits = Some(32);
+        output.linear_light = Some(false);
+        assert_eq!(
+            output.output_transform(&stage).unwrap(),
+            output_color(&stage, true)
+        );
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        reg.execute(&mut stage,&author,"attr.set",json!({"path":"/project","attr":"working_space","value":Value::String("sRGB IEC61966-2.1".into())})).unwrap();
+        for (format, bits, float) in [
+            (ExportFormat::Png, 8, false),
+            (ExportFormat::Tiff, 16, false),
+            (ExportFormat::Tiff, 32, true),
+            (ExportFormat::Exr, 16, true),
+        ] {
+            output.format = format;
+            output.bits = Some(bits);
+            output.linear_light = None;
+            assert_eq!(
+                output.output_transform(&stage).unwrap(),
+                output_color(&stage, float)
+            );
+            output.linear_light = Some(false);
+            assert_eq!(
+                output.output_transform(&stage).unwrap(),
+                output_color(&stage, float)
+            );
+            output.linear_light = Some(true);
+            assert_eq!(
+                output.output_transform(&stage).unwrap(),
+                output_color(&stage, true)
+            );
+            output.preserve_rgb = true;
+            assert!(output.output_transform(&stage).unwrap().is_none());
+            output.preserve_rgb = false;
+        }
+    }
+
+    /// Predicted file samples for a 0.5 gray patch in a linearized sRGB buffer.
+    #[test]
+    fn linearized_working_space_outputs_by_file_depth() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        for (attr, value) in [
+            ("working_space", Value::String("sRGB IEC61966-2.1".into())),
+            ("linearize", Value::Bool(true)),
+        ] {
+            reg.execute(
+                &mut stage,
+                &author,
+                "attr.set",
+                json!({"path":"/project","attr":attr,"value":value}),
+            )
+            .unwrap();
+        }
+        for (mode, png, tiff) in [
+            (Some(false), 188, 0.5),
+            (Some(true), 128, 0.5),
+            (None, 188, 0.5),
+        ] {
+            let gray = |format, bits| {
+                let mut output = ExportSettings::new(format, "image");
+                output.bits = Some(bits);
+                output.linear_light = mode;
+                output
+                    .output_transform(&stage)
+                    .unwrap()
+                    .map_or(0.5, |t| t.apply([0.5; 3])[0])
+            };
+            assert_eq!((gray(ExportFormat::Png, 8) * 255.).round() as u8, png);
+            assert!((gray(ExportFormat::Tiff, 32) - tiff).abs() < 0.00001);
+        }
+    }
+
+    #[test]
+    fn output_profile_resolves_before_render_and_keeps_old_pixels() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        reg.execute(&mut stage,&author,"attr.set",json!({"path":"/project","attr":"working_space","value":Value::String("sRGB IEC61966-2.1".into())})).unwrap();
+        let mut output = ExportSettings::new(ExportFormat::Png, "image.png");
+        output.color_space = "Unavailable OCIO view".into();
+        assert_eq!(
+            output.output_transform(&stage).unwrap(),
+            output_color(&stage, false)
+        );
+        output.output_profile = "image P3".into();
+        let transform = output.output_transform(&stage).unwrap().unwrap();
+        let red = transform.apply([1., 0., 0.]);
+        assert!((red[0] - 0.91749).abs() < 0.002 && red[1] > 0.19);
+        output.output_profile = "Removed".into();
+        assert_eq!(output.validate_output_target(&stage), Err("Removed"));
+        assert_eq!(output.output_transform(&stage), Err("Removed"));
+        output.preserve_rgb = true;
+        assert_eq!(output.output_transform(&stage), Ok(None));
+    }
+
+    #[cfg(feature = "media")]
+    #[test]
+    fn movie_tags_require_a_supported_space_and_output_format() {
+        let working = bae_color::WorkingSpace::managed(bae_color::builtin::SRGB);
+        let tags = |format: ExportFormat, name: &str| {
+            format.embedded_space(&working, false, name, None, None)
+        };
+        assert!(tags(ExportFormat::ProRes, "Rec.2100 PQ").is_some());
+        assert!(tags(ExportFormat::QuickTimeAnimation, "image P3").is_some());
+        assert!(tags(ExportFormat::ProRes, "Adobe RGB (1998)").is_none());
+        assert!(tags(ExportFormat::Wav, "Rec.709 Gamma 2.4").is_none());
+    }
+
+    #[cfg(feature = "media")]
+    #[test]
+    fn movie_embedding_keeps_legacy_sd_and_hd_pixels_and_tags_by_default() {
+        let mut scene = crate::fixture::SceneBuilder::new();
+        let project = scene.prim("/project", "Project").unwrap();
+        let space = bae_model::Value::String("Rec.2020 Gamma 2.4".into());
+        scene.set(&project, "working_space", space).unwrap();
+        let stage = scene.stage();
+        for height in [480, 1080] {
+            let mut output = ExportSettings::new(ExportFormat::ProRes, "file.mov");
+            let mut settings = encode_settings(
+                &output,
+                false,
+                &output.path,
+                [640, height],
+                FrameRate::FPS_24,
+                0,
+            )
+            .unwrap();
+            let legacy = settings.clone();
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(settings, legacy);
+            assert_eq!(
+                output.output_transform(stage).unwrap(),
+                output_color(stage, false)
+            );
+            output.embed_profile = true;
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(
+                settings.color,
+                bae_media::ColorInfo::from_cicp(9, 1, 9, false)
+            );
+            output.output_profile = "image P3".into();
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(
+                settings.color,
+                bae_media::ColorInfo::from_cicp(12, 13, 1, false)
+            );
+            output.linear_light = Some(true);
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(
+                settings.color,
+                bae_media::ColorInfo::from_cicp(12, 8, 1, false)
+            );
+            output.preserve_rgb = true;
+            settings = legacy.clone();
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(settings, legacy);
+        }
+    }
+
+    #[cfg(feature = "media")]
+    #[test]
+    fn embedded_profile_follows_output_gamma_and_preserved_samples() {
+        let mut scene = crate::fixture::SceneBuilder::new();
+        let project = scene.prim("/project", "Project").unwrap();
+        let srgb = bae_model::Value::String("sRGB IEC61966-2.1".into());
+        scene.set(&project, "working_space", srgb).unwrap();
+        let stage = scene.stage();
+        let mut output = ExportSettings::new(ExportFormat::Png, "image.png");
+        let profile =
+            |output: &ExportSettings| output.image_color(stage).and_then(|c| c.icc_profile);
+        assert!(profile(&output).is_none());
+        let original = output.output_transform(stage).unwrap();
+        output.embed_profile = true;
+        let srgb = profile(&output).unwrap();
+        assert_eq!(output.output_transform(stage).unwrap(), original);
+        let curve = |bytes: &[u8]| {
+            let tag = bytes[132..]
+                .as_chunks::<12>()
+                .0
+                .iter()
+                .find(|entry| &entry[..4] == b"rTRC")
+                .unwrap();
+            u32::from_be_bytes(tag[4..8].try_into().unwrap()) as usize
+        };
+        let mid = curve(&srgb) + 12 + 2 * 512;
+        let light = u16::from_be_bytes(srgb[mid..mid + 2].try_into().unwrap());
+        assert!((14000..14100).contains(&light));
+        output.output_profile = "image P3".into();
+        assert_ne!(profile(&output).unwrap(), srgb);
+        output.format = ExportFormat::Tiff;
+        output.bits = Some(32);
+        let linear = profile(&output).unwrap();
+        assert_eq!(&linear[curve(&linear) + 8..curve(&linear) + 12], &[0; 4]);
+        output.preserve_rgb = true;
+        assert!(profile(&output).is_none());
+        output.format = ExportFormat::Exr;
+        output.preserve_rgb = false;
+        assert_eq!(profile(&output).unwrap(), linear);
+        output.format = ExportFormat::Png;
+        output.bits = Some(8);
+        output.output_profile = "Rec.709 Gamma 2.4".into();
+        let color = output.image_color(stage).unwrap();
+        assert_eq!(
+            [color.primaries.to_cicp(), color.transfer.to_cicp()],
+            [1, 1]
+        );
+    }
+
+    #[test]
+    fn aces_empty_output_keeps_the_legacy_transform() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        for (attr, value) in [
+            ("working_space", "ACES/ACES - ACEScg"),
+            (
+                "ae:colorManagement",
+                r#"{"colorManagementSystem":1,"ocioConfigurationFile":"ACES 1.2"}"#,
+            ),
+        ] {
+            let params = json!({"path":"/project","attr":attr,"value":Value::String(value.into())});
+            reg.execute(&mut stage, &author, "attr.set", params)
+                .unwrap();
+        }
+        assert!(crate::input::project_working_space(&stage).ocio.is_some());
+        let mut output = ExportSettings::new(ExportFormat::Png, "image.png");
+        output.output_profile = "image P3".into();
+        assert_eq!(
+            output.output_transform(&stage).unwrap(),
+            output_color_in(&stage, false, "")
+        );
+        output.color_space = "Lost view".into();
+        assert_eq!(output.validate_output_target(&stage), Err("Lost view"));
+    }
 
     /// A frame that takes longer to draw than an export waits, and once lacks something, is
     /// drawn again and good; one that always lacks something fails.

@@ -84,6 +84,10 @@ impl Fx {
         query::static_value(&self.stage.prim(path).unwrap(), attr)
     }
 
+    fn put(&mut self, path: &PrimPath, attr: &str, value: Value) {
+        self.run("attr.set", json!({"path":path,"attr":attr,"value":value}));
+    }
+
     fn keys(&self, path: &PrimPath, attr: &str) -> Vec<i64> {
         query::attr_spec(&self.stage, path, attr)
             .map(|s| s.keyframes.keys().map(|t| t.0).collect())
@@ -5990,7 +5994,8 @@ fn unprecompose_only_replaces_the_selected_instance() {
     let inner = fx.layer(&source, "solid", json!({"name":"Blue"}));
     let other = fx.layer(&parent, "pre_comp", json!({"source":source}));
     let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
-    fx.run("layer.unprecompose", json!({"layers":[instance]}));
+    let params = json!({"layers":[instance],"cleanup":[source]});
+    fx.run("layer.unprecompose", params);
     let after = query::comp_layers(&fx.stage, &parent);
     assert_eq!(after.len(), 2);
     assert_eq!(after[1], other);
@@ -6161,7 +6166,6 @@ fn unprecompose_diagnoses_the_entire_selection_before_any_edit() {
         "Essential Properties",
         "Time remapping",
         "3D",
-        "Motion blur",
         "opacity",
         "track matte",
         "Blending",
@@ -6413,4 +6417,82 @@ fn expansion_lookup_other_index() {
 fn expansion_lookup_computed_index() {
     let p = expansion_lookup("thisComp.layer(1 + index).opacity");
     assert!(!p[0].blocking && p[0].reason.contains("number"));
+}
+
+fn simple_shot() -> (Fx, PrimPath, PrimPath, PrimPath, PrimPath) {
+    let mut f = Fx::new();
+    let (parent, source) = (f.comp(), f.comp());
+    let card = f.layer(&source, "shape", json!({}));
+    let shot = f.layer(&parent, "pre_comp", json!({"source":source,"name":"Shot"}));
+    (f, parent, source, card, shot)
+}
+
+#[test]
+fn unprecompose_inherits_switches_without_a_carrier() {
+    let (mut f, comp, _, _, shot) = simple_shot();
+    let flags = "solo motion_blur guide shy enabled audio_enabled".split_whitespace();
+    let expected = |attr: &str| Value::Bool(!attr.ends_with("enabled"));
+    for attr in flags.clone() {
+        f.put(&shot, attr, expected(attr));
+    }
+    f.run("layer.unprecompose", json!({"layers":[shot]}));
+    let layers = query::comp_layers(&f.stage, &comp);
+    assert_eq!(layers.len(), 1);
+    for attr in flags {
+        assert_eq!(f.value(&layers[0], attr), Some(expected(attr)));
+    }
+}
+
+#[test]
+fn unprecompose_green_carrier_holds_markers_and_orientation() {
+    let (mut f, comp, _, _, shot) = simple_shot();
+    let orient = Value::Enum("along_path".into());
+    f.run("marker.add", json!({"owner":shot,"time":SEC}));
+    f.put(&shot, "auto_orient", orient.clone());
+    f.run("layer.unprecompose", json!({"layers":[shot]}));
+    let null = &query::comp_layers(&f.stage, &comp)[0];
+    let name = query::display_name_of(&f.stage, null);
+    assert_eq!(name, "Shot · Pre-comp Transform");
+    assert_eq!(f.value(null, "label"), Some(Value::Int(9)));
+    assert_eq!(f.value(null, "auto_orient"), Some(orient));
+    let markers = bae_motion::markers::markers_of(&f.stage, null);
+    assert_eq!(markers[0].1, Time(SEC));
+}
+
+#[test]
+fn unprecompose_outside_layers_stay_locked_and_hidden() {
+    let (mut f, comp, _, card, shot) = simple_shot();
+    f.put(&shot, "in_point", Value::Time(Time(2 * SEC)));
+    f.put(&card, "out_point", Value::Time(Time(SEC)));
+    f.put(&card, "locked", Value::Bool(true));
+    let out = f.run("layer.unprecompose", json!({"layers":[shot]}));
+    let copy = &query::comp_layers(&f.stage, &comp)[0];
+    assert!(query::is_locked(&f.stage, copy));
+    assert_eq!(f.value(copy, "enabled"), Some(Value::Bool(false)));
+    assert_eq!(out["outside"], 1);
+}
+
+#[test]
+fn unprecompose_parent_and_child_carriers_follow_each_other() {
+    let (mut f, comp, source, _, shot) = simple_shot();
+    let child = f.layer(&comp, "pre_comp", json!({"source":source}));
+    f.put(&child, "parent", Value::PrimRef(shot.clone()));
+    f.run("layer.unprecompose", json!({"layers":[shot,child]}));
+    let stack = query::comp_layers(&f.stage, &comp);
+    let parent = Value::PrimRef(stack[2].clone());
+    assert_eq!(f.value(&stack[0], "parent"), Some(parent));
+}
+
+#[test]
+fn unprecompose_rechecks_source_references_before_cleanup() {
+    let (mut f, comp, source, _, shot) = simple_shot();
+    let request = json!({"layers":[shot],"cleanup":[source]});
+    let path = f.layer(&comp, "shape", json!({}));
+    let name = query::display_name_of(&f.stage, &source);
+    let expr = format!("comp({name:?}).width");
+    let prop = json!({"path":path,"attr":"transform:opacity","source":expr});
+    f.run("attr.set_expression", prop);
+    let out = f.run("layer.unprecompose", request);
+    assert!(f.stage.has_prim(&source));
+    assert_eq!(out["removed"], 0);
 }

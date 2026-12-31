@@ -162,6 +162,15 @@ fn parse(xml: &str, name: &str, skipped: &mut BTreeSet<String>) -> Result<Artboa
     if layer.items.is_empty() {
         return Err(BAD);
     }
+    // The importer rounds artboards up. A converted physical length can
+    // overshoot a whole pixel by an ulp (63.5 mm at 96 dpi is exactly 240 px).
+    let size = size.map(|v| {
+        if (v - v.round()).abs() < 1e-9 {
+            v.round()
+        } else {
+            v
+        }
+    });
     let mut board = Artboard::new(name, size);
     board.layers.push(layer);
     Ok(board)
@@ -336,6 +345,13 @@ fn svg_limits_and_references() {
     assert!(steps.iter().any(|c| c.params["prim_type"] == "Mask"));
     assert_eq!(plan.report.paths, 1);
     assert_eq!(plan.report.shape_layers, 1);
+}
+
+#[test]
+fn svg_physical_pixels() {
+    let xml = "<svg width='63.5mm' height='240.01px'><circle r='1'/></svg>";
+    let board = parse(xml, "physical", &mut BTreeSet::new()).unwrap();
+    assert_eq!(board.size, [240., 240.01]);
 }
 
 #[test]

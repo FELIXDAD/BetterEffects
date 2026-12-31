@@ -97,6 +97,7 @@ impl Command for ApplySceneEdits {
                 .run(
                     tx,
                     CreateFolderParams {
+                        items: Vec::new(),
                         name: Some(name),
                         parent: None,
                         label: None,

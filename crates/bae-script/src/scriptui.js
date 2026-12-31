@@ -344,44 +344,141 @@
   // A named child has a type before its braces: "go: Button {text:'Go'}".
   function resource(parent, source) {
     var at = 0;
-    function take(re) {
-      var m = re.exec(source.slice(at));
-      if (!m) return null;
-      at += m[0].length;
-      return m[1];
+    function scan(re) {
+      var match = re.exec(source.slice(at));
+      if (match) at += match[0].length;
+      return match && match[0];
     }
-    function need(re) {
-      var value = take(re);
-      if (value === null) throw new Error("invalid ScriptUI resource at " + at);
-      return value;
+    function space() {
+      scan(/^(?:\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)*/);
+    }
+    function take(c) {
+      space();
+      if (source[at] !== c) return false;
+      at++;
+      return true;
+    }
+    function fail() { throw new Error("invalid ScriptUI resource at " + at); }
+    function string() {
+      var end = source[at++], text = "";
+      while (at < source.length) {
+        var c = source[at++];
+        if (c === end) return text;
+        if (c !== "\\") { text += c; continue; }
+        c = source[at++];
+        if (c === "\n") continue;
+        if (c === "\r") { if (source[at] === "\n") at++; continue; }
+        if (c === "u" || c === "x") {
+          var n = c === "u" ? 4 : 2, hex = source.substr(at, n);
+          if (hex.length !== n || !/^[\da-f]+$/i.test(hex)) fail();
+          text += String.fromCharCode(parseInt(hex, 16));
+          at += n;
+        } else {
+          var k = "nrtbfv0".indexOf(c);
+          text += k < 0 ? c : "\n\r\t\b\f\v\0"[k];
+        }
+      }
+      fail();
+    }
+    function quoted() { return source[at] === "'" || source[at] === '"'; }
+    function word(asValue) {
+      var token = scan(asValue ? /^[$\w\u0080-\uffff][$.\w\u0080-\uffff-]*/ : /^[$\w\u0080-\uffff]+/);
+      if (!token) fail();
+      return token;
+    }
+    function key() {
+      space();
+      var k = quoted() ? string() : word();
+      if (!take(":")) fail();
+      return k;
+    }
+    function nextKey() {
+      var save = at;
+      try { key(); return true; }
+      catch (_) { return false; }
+      finally { at = save; }
+    }
+    function warn(name, start) {
+      __lib.host("log", {text: "ScriptUI: skipped field " + name + " at " + start});
+    }
+    // Leave the next property or closing brace to the object parser.
+    // Commas inside unsupported calls, arrays or strings are not separators.
+    function skipField(start) {
+      at = start;
+      var level = 0;
+      while (at < source.length) {
+        var before = at;
+        space();
+        var c = source[at];
+        if (!level && (c === "}" || c === "," || (at > before && nextKey()))) return;
+        if (quoted()) {
+          var quote = source[at++];
+          while (at < source.length) {
+            var ch = source[at++];
+            if (ch === quote) break;
+            if (ch === "\\") at++;
+          }
+          continue;
+        }
+        if (c === "(" || c === "[" || c === "{") level++;
+        if (c === ")" || c === "]" || c === "}") level = Math.max(0, level - 1);
+        at++;
+      }
+    }
+    function object(depth, kind) {
+      var fields = Object.create(null);
+      while (!take("}")) {
+        var name = key(), start = at;
+        try {
+          var v = value(depth + 1);
+          space();
+          if (source[at] !== "}" && source[at] !== "," && !nextKey()) fail();
+          fields[name] = v;
+        } catch (e) {
+          if (e instanceof RangeError) throw e;
+          warn(name, start);
+          skipField(start);
+        }
+        take(",");
+      }
+      if (!kind && typeof fields.type === "string" &&
+          (CONTROLS.test(fields.type.toLowerCase()) || (!depth && /^(dialog|palette|window)$/i.test(fields.type)))) {
+        kind = fields.type;
+        delete fields.type;
+      }
+      return kind ? {kind: kind, fields: fields} : fields;
     }
     function value(depth) {
-      if (depth > 64) throw new Error("ScriptUI resource nested too deeply");
-      var quoted = take(/^\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/);
-      if (quoted !== null) return quoted.slice(1, -1).replace(/\\(.)/g, function (_, c) {
-        return c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : c;
-      });
-      if (take(/^\s*(\[)/)) {
+      if (depth > 64) throw new RangeError("ScriptUI resource nested too deeply");
+      space();
+      if (quoted()) {
+        var text = string();
+        while (take("+")) {
+          space();
+          if (!quoted()) fail();
+          text += string();
+        }
+        return text;
+      }
+      if (take("[")) {
         var list = [];
-        while (!take(/^\s*(\])/)) {
+        while (!take("]")) {
           list.push(value(depth + 1));
-          take(/^\s*(,)/);
+          take(",");
         }
         return list;
       }
-      var token = take(/^\s*([$\w.-]+)/);
-      if (!take(/^\s*(\{)/)) {
-        if (token === null) throw new Error("expected a ScriptUI value at " + at);
-        if (token === "true" || token === "false") return token === "true";
-        return isNaN(Number(token)) ? token : Number(token);
+      if (take("{")) return object(depth, null);
+      var raw = scan(/^[+-]?(?:0[xX][\da-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/);
+      if (raw) {
+        return (raw[0] === "-" ? -1 : 1) * Number(raw.replace(/^[+-]/, ""));
       }
-      var fields = Object.create(null);
-      while (!take(/^\s*(\})/)) {
-        var key = need(/^\s*([$\w]+)\s*:/);
-        fields[key] = value(depth + 1);
-        take(/^\s*(,)/);
-      }
-      return token ? {kind: token, fields: fields} : fields;
+      var token = word(true);
+      if (take("{")) return object(depth, token);
+      if (token === "true" || token === "false") return token === "true";
+      if (token === "undefined") return undefined;
+      if (token === "null") return null;
+      return token;
     }
     function build(owner, spec) {
       var fields = spec.fields;
@@ -390,14 +487,20 @@
       Object.keys(fields).forEach(function (key) {
         var v = fields[key];
         if (key === "__proto__") return;
-        if (v && v.kind && v.fields) c[key] = build(c, v);
-        else if (key === "items" && Array.isArray(v)) v.forEach(function (text) { c.add("item", text); });
+        if (v && v.kind && v.fields) {
+          if (typeof v.kind !== "string" || !CONTROLS.test(v.kind.toLowerCase())) {
+            warn(key, at);
+            return;
+          }
+          c[key] = build(c, v);
+        } else if (key === "items" && Array.isArray(v)) v.forEach(function (text) { c.add("item", text); });
         else if (key !== "properties" && key !== "text" && key !== "bounds") c[key] = v;
       });
       return c;
     }
     var spec = value(0);
-    if (!spec || !spec.kind || /\S/.test(source.slice(at))) throw new Error("invalid ScriptUI resource");
+    space();
+    if (!spec || !spec.kind || at !== source.length) fail();
     return build(parent, spec);
   }
 

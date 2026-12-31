@@ -422,18 +422,40 @@ fn it_waits_and_bae_ends() {
         return;
     };
     windows::watch(|| {});
-    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
-    assert!(runner.is_unseen());
+    let visible = std::env::var_os("BAE_TEST_VISIBLE_PART").is_some();
+    let start = if visible {
+        Runner::start_for_user
+    } else {
+        Runner::start_for
+    };
+    let mut runner = start(Path::new(RUNNER), &plugin).unwrap();
+    assert_eq!(runner.is_unseen(), !visible);
     let pid = runner.pid();
     std::thread::spawn(move || runner.describe(&plugin));
-    wait("a question", || !windows::waiting().is_empty());
+    if visible {
+        wait("a visible question", || {
+            window_of(pid, false, &[]).is_some_and(|w| w.asks)
+        });
+    } else {
+        wait("a question", || !windows::waiting().is_empty());
+    }
     println!("\nwaits {pid}");
     std::process::exit(0);
 }
 
 #[test]
 fn a_plugin_that_waits_unseen_ends_with_bae() {
-    let folder = std::env::temp_dir().join(format!("bae-aex-ends-{}", std::process::id()));
+    waits_and_ends(false);
+}
+
+#[test]
+fn a_plugin_that_waits_in_its_own_window_ends_with_bae() {
+    waits_and_ends(true);
+}
+
+fn waits_and_ends(visible: bool) {
+    let folder =
+        std::env::temp_dir().join(format!("bae-aex-ends-{}-{visible}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     let (plugin, asks) = (folder.join("opens_windows.aex"), folder.join("asks"));
@@ -441,7 +463,11 @@ fn a_plugin_that_waits_unseen_ends_with_bae() {
     let library = Path::new(RUNNER).with_file_name("examples").join(library);
     std::fs::copy(library, &plugin).unwrap();
     std::fs::write(&asks, "box").unwrap();
-    let said = std::process::Command::new(std::env::current_exe().unwrap())
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    if visible {
+        child.env("BAE_TEST_VISIBLE_PART", "1");
+    }
+    let said = child
         .args(["--exact", "it_waits_and_bae_ends", "--nocapture"])
         .env(PART, &plugin)
         .env("BAE_OPENS_WINDOWS_ASKS", &asks)

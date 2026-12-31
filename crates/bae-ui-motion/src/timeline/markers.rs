@@ -103,6 +103,23 @@ fn marker_fill(label: usize) -> Color32 {
     }
 }
 
+/// Match the bar as displayed, including gray labels remapped by the theme.
+/// A spread over six levels keeps the two inks out of the gray ramp so that
+/// Light does not invert them a second time.
+fn marker_ink(bar: Color32) -> Color32 {
+    let back = match theme::active_skin() {
+        Some(skin) => skin.look.map(bar),
+        None => theme::adjust(bar, theme::appearance()),
+    };
+    const DARK: Color32 = Color32::from_rgb(0, 0, 8);
+    const LIGHT: Color32 = Color32::from_rgb(255, 255, 247);
+    if bae_ui::skin::contrast(back, DARK) > bae_ui::skin::contrast(back, LIGHT) {
+        DARK
+    } else {
+        LIGHT
+    }
+}
+
 impl TimelinePanel {
     /// From when to when a marker is, in comp time, while it is dragged where it would be.
     fn marker_preview(&self, m: &Shown) -> (Time, Time) {
@@ -127,19 +144,31 @@ impl TimelinePanel {
         axis: &TimeAxis,
         owner: &PrimPath,
         strip: Rect,
+        layer_selected: Option<bool>,
     ) {
         let stage = cx.stage;
+        let markers = shown(stage, owner);
+        if markers.is_empty() {
+            return;
+        }
+        let bar =
+            layer_selected.map(|selected| theme::layer_bar_color(label_of(stage, owner), selected));
+        let ink = bar.map_or(color::TEXT, marker_ink);
         let p = ui.painter().with_clip_rect(strip);
         let locked = query::locked_layer_of(stage, owner).is_some();
         // Lock Markers: still a menu (to unlock), no drag or dialog.
         let pinned = bae_motion::markers::markers_locked(stage, owner);
-        for m in shown(stage, owner) {
+        for m in markers {
             let (t, end) = self.marker_preview(&m);
             let (x, xe) = (axis.x(t), axis.x(end));
             if x.max(xe) < strip.left() - 200.0 || x > strip.right() + MARK_W {
                 continue;
             }
-            let fill = marker_fill(m.label);
+            let fill = if m.label == 0 {
+                ink
+            } else {
+                marker_fill(m.label)
+            };
             let long = m.end > m.time;
             if long {
                 p.rect_filled(
@@ -156,13 +185,18 @@ impl TimelinePanel {
                 paint_tail(&p, xe, strip.bottom(), fill);
             }
             if !m.comment.is_empty() {
-                p.text(
-                    pos2(x + MARK_W + 3.0, strip.bottom() - 6.0),
-                    Align2::LEFT_CENTER,
-                    &m.comment,
-                    theme::small(),
-                    color::TEXT,
-                );
+                let text = p.layout_no_wrap(m.comment.clone(), theme::small(), ink);
+                let mut left = x + MARK_W + 3.0;
+                // A short duration's tail must remain visible and draggable.
+                if bar.is_some() && long && xe < left + text.size().x + 2.0 {
+                    left = xe + MARK_W + 3.0;
+                }
+                let at = pos2(left, strip.bottom() - 6.0);
+                let rect = Align2::LEFT_CENTER.anchor_size(at, text.size());
+                if let Some(back) = bar {
+                    p.rect_filled(rect.expand2(vec2(1.0, 0.0)), 0.0, back);
+                }
+                p.galley(rect.min, text, ink);
             }
             let hit = Rect::from_center_size(
                 pos2(x, strip.bottom() - 5.0),
@@ -229,6 +263,15 @@ impl TimelinePanel {
                     });
                 }
             }
+            // Keep the layer selection intact. The marker is the target of
+            // the click, not a request to act on those layers.
+            if resp.clicked() && owner != &info.path {
+                let mut s = session.lock();
+                s.selected_groups = vec![format!("{}#marker", m.path)];
+                s.selected_props.clear();
+                s.selected_keys.clear();
+                s.selected_effects.clear();
+            }
             if bae_ui::clicks::double_clicked(&resp) && !pinned {
                 session.lock().key_dialog = MarkerDialog::edit(stage, info, &m.path)
                     .map(|d| KeyDialog::Marker(Box::new(d)));
@@ -259,7 +302,7 @@ impl TimelinePanel {
             self.last_marker_bin = Some(bin);
         }
         let marks = Rect::from_min_max(strip.min, pos2(bin.left() - 2.0, strip.bottom()));
-        self.markers_ui(ui, cx, session, info, axis, &info.path, marks);
+        self.markers_ui(ui, cx, session, info, axis, &info.path, marks, None);
         let p = ui.painter();
         p.rect_filled(bin, 2.0, color::PANEL);
         paint_marker(
@@ -310,6 +353,7 @@ impl TimelinePanel {
         axis: &TimeAxis,
         layer: &PrimPath,
         rect: Rect,
+        selected: bool,
     ) {
         let strip = Rect::from_min_max(pos2(axis.left, rect.top()), rect.max);
         self.markers_ui(
@@ -320,6 +364,7 @@ impl TimelinePanel {
             axis,
             layer,
             strip.shrink2(vec2(0.0, 1.0)),
+            Some(selected),
         );
     }
 

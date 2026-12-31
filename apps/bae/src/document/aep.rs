@@ -30,7 +30,7 @@ impl Document {
     /// it besides ([`Document::take_save_notes`]).
     pub(super) fn write_aep(&self, path: &Path) -> anyhow::Result<(AepSource, Vec<String>)> {
         let view = ViewState::saved_in(&self.project.manifest);
-        let (what, source) = (self.saving(view.as_ref()), self.aep.as_ref());
+        let (what, source) = (self.saving(view.as_ref()), self.aep.as_deref());
         bae_host::aep::write_aep(what, source, self.ae_without, path)
     }
 
@@ -42,7 +42,7 @@ impl Document {
         to: bae_interop_ae::aep::Older,
     ) -> anyhow::Result<Vec<String>> {
         let view = ViewState::saved_in(&self.project.manifest);
-        let (what, source) = (self.saving(view.as_ref()), self.aep.as_ref());
+        let (what, source) = (self.saving(view.as_ref()), self.aep.as_deref());
         bae_host::aep::write_older_copy(what, source, self.ae_without, path, to)
     }
 
@@ -63,6 +63,37 @@ mod tests {
     use bae_interop_ae::{aep, export};
     use bae_ui::Invocation;
     use serde_json::json;
+
+    #[test]
+    fn aep_saves_on_the_worker_and_later_edits_stay_dirty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Scene.aep");
+        let mut doc = Document::new(None);
+        bae_motion::register_commands(&mut doc.commands);
+        doc.save_on_worker(std::sync::Arc::new(|| {}));
+        let add = |doc: &mut Document, name: &str| {
+            let create = Invocation::with_params("comp.create", json!({"name": name}));
+            assert!(matches!(doc.run(&create), Outcome::Changed));
+        };
+        let count = || {
+            let mut opened = Document::new(None);
+            opened.open(&path).unwrap();
+            bae_motion::query::comps(opened.stage()).len()
+        };
+        add(&mut doc, "First");
+        doc.save_as(&path).unwrap();
+        assert!(doc.is_saving());
+        add(&mut doc, "Second");
+        doc.wait_save().unwrap().result.unwrap();
+        assert_eq!(doc.location(), Some(path.as_path()));
+        assert!(doc.is_dirty());
+        assert_eq!(count(), 1);
+        doc.save().unwrap();
+        assert!(doc.is_saving());
+        doc.wait_save().unwrap().result.unwrap();
+        assert!(!doc.is_dirty());
+        assert_eq!(count(), 2);
+    }
 
     #[test]
     fn new_solid_save_copy_and_format_switch() {

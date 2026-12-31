@@ -217,7 +217,7 @@ unsafe extern "C" fn import_flavor(
     // SAFETY: the plug-in's out value.
     match (name.is_null(), unsafe { fresh(out) }) {
         (false, Some(out)) => {
-            not_yet("kinds of files");
+            not_yet("AEGP_RegisterImportFlavor");
             *out = FLAVORS.fetch_add(1, Ordering::Relaxed) + 1;
             ok()
         }

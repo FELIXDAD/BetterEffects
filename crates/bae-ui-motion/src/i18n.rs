@@ -125,6 +125,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Change Layers", "更改图层"),
     // Composition viewer: an effect or the text renderer still warming up.
     ("Preparing…", "正在准备…"),
+    ("Updating {plugin}…", "正在更新 {plugin}…"),
     ("Time Stretch", "时间伸缩"),
     ("Layer In Time", "图层入点时间"),
     ("Layer Out Time", "图层出点时间"),

@@ -21,7 +21,13 @@ pub const MENU: &str = "Animation/Script Tools";
 pub trait ScriptBindings: std::fmt::Debug + Send + Sync {
     /// Publish entries after a successful load, and the project templates to begin from. A reload
     /// replaces this owner's entries.
-    fn update(&self, id: &str, entries: &[ScriptEntry], templates: &[TemplateEntry]);
+    fn update(
+        &self,
+        id: &str,
+        entries: &[ScriptEntry],
+        templates: &[TemplateEntry],
+        plugin: Option<&crate::LoadedPlugin>,
+    );
 
     /// All effects BAE switched off, in place of those it named before: their menu says why they
     /// cannot be used.
