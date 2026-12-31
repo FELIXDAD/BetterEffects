@@ -1,0 +1,164 @@
+name: Idle playback device
+on:
+  push:
+    branches: ['tmp/formats-audio-idle-*']
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libasound2-plugins pulseaudio pulseaudio-utils libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          echo "BAE_HOME=$RUNNER_TEMP/portable" >> "$GITHUB_ENV"
+          pulseaudio --start --exit-idle-time=-1
+          pactl unload-module module-suspend-on-idle || true
+          echo "HEADSET=$(pactl load-module module-null-sink sink_name=headset rate=48000)" >> "$GITHUB_ENV"
+          pactl load-module module-null-sink sink_name=speakers rate=48000
+          pactl set-default-sink headset
+          printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\n' > ~/.asoundrc
+          echo 'PULSE_LATENCY_MSEC=10' >> "$GITHUB_ENV"
+          cat >/tmp/instrument.py <<'PY'
+          from pathlib import Path
+          import os
+          p=Path('crates/bae-ui-motion/src/tests.rs')
+          s=p.read_text().replace('        let warm = session.lock().audio_device().1;', '''
+                  let sinks = std::process::Command::new("pactl").args(["list","short","sink-inputs"]).output().unwrap();
+                  println!("before {pause}ms inputs={}",String::from_utf8_lossy(&sinks.stdout));
+                  if pause==30500 && std::env::var_os("ORIGINAL").is_none() {
+                      assert!(sinks.stdout.is_empty());
+                      assert!(std::process::Command::new("pactl").args(["set-default-sink","speakers"]).status().unwrap().success());
+                      assert!(std::process::Command::new("pactl").args(["unload-module",&std::env::var("HEADSET").unwrap()]).status().unwrap().success());
+                  }
+                  let warm = session.lock().audio_device().1;''').replace('                    assert!(s.audio_clock());','''
+                              let sinks = std::process::Command::new("pactl").args(["list","short","sink-inputs"]).output().unwrap();
+                              println!("playing {pause}ms inputs={}",String::from_utf8_lossy(&sinks.stdout));
+                              assert!(!sinks.stdout.is_empty());
+                              assert!(s.audio_clock());''').replace('        assert_eq!(warm, pause == 10_000);','''        if pause == 10000 {
+                      let t = Instant::now();
+                      for _ in 0..100000 { session.keep_sound(); }
+                      println!("keep_sound 100k {:?}", t.elapsed());
+                  }
+                  if pause > 0 { assert_eq!(warm, pause == 10000); }''')
+          s=s.replace('        let mut first = None;\n        loop {\n            let mut s = session.lock();','''        let mut first = None;
+                  let mut observed = false;
+                  loop {
+                      let mut s = session.lock();
+                      if !observed && start.elapsed() > Duration::from_millis(170) {
+                          println!("clock={} playing={} info={:?} buf={:?} ready={:?} elapsed={:?} lost={:?} audio={}",s.audio_clock(),s.is_playing(),s.audio_output_info(),s.audio_buffer_ms(),s.output.as_ref().map(|o|o.ready()),s.output.as_ref().map(|o|o.elapsed()),s.output.as_ref().map(|o|o.device_lost()),s.audio_audible());
+                          observed=true;
+                      }''')
+          if os.getenv('ORIGINAL'):
+              s=s.replace('    for pause in [0, 10_000, 30_500] {','''    session.retry_audio();
+              while session.lock().audio_device().0 { std::thread::sleep(Duration::from_millis(5)); }
+              std::thread::sleep(Duration::from_millis(500));
+              for pause in [0, 10_000] {''')
+          p.write_text(s)
+          p=Path('crates/bae-media/src/playback/producer.rs')
+          s=p.read_text().replace('        play.next += block.len as i64;', '''        if play.blocks==0 { eprintln!("first block sample={} peak={} len={} at={}",block.samples[0][0],block.samples.iter().map(|v|v[0].abs()).fold(0.0,f32::max),block.len,play.next); }
+                  play.next += block.len as i64;''')
+          p.write_text(s)
+          PY
+      - name: Warmed original device
+        run: |
+          git restore --source=13583afe38f -- crates/bae-media/src crates/bae-ui-motion/src ':!crates/bae-ui-motion/src/tests.rs'
+          export ORIGINAL=1
+          python3 /tmp/instrument.py
+          pactl list short sinks
+          cargo test --locked -p bae-ui-motion --lib -- idle_device_releases --ignored --test-threads=1 --nocapture
+      - name: On demand start, fast restart, release without redraw and headset removal
+        if: always()
+        run: |
+          git restore -- crates/bae-media/src crates/bae-ui-motion/src
+          python3 /tmp/instrument.py
+          cargo test --locked -p bae-ui-motion --lib -- silent_preview_leaves idle_device_releases --include-ignored --test-threads=1 --nocapture
+      - name: Playback unit tests
+        if: always()
+        run: |
+          git restore -- crates/bae-ui-motion/src/tests.rs
+          cargo test --locked -p bae-ui-motion --lib -- playback_after_opening_a_project_uses_the_audio_clock audio_preview_plays_sound_only a_replaced_project_keeps_the_audio_device mix_resamples_8khz_audio mix_reads_enabled_layers session::sound::tests another_project_keeps_what_is_not_the_last_ones --test-threads=1
+          cargo test --locked -p bae-media --lib -- playback::tests:: --test-threads=1
+      - name: Virtual default change and unplug during playback
+        if: always()
+        run: |
+          git restore -- crates/bae-media/src crates/bae-ui-motion/src
+          pactl set-default-sink speakers
+          cat >> crates/bae-media/src/playback.rs <<'RS'
+          impl AudioOutput {
+              pub fn invalidate_for_test(&self) { self.monitor.failed.store(true, Ordering::Relaxed); }
+          }
+          RS
+          cat >> crates/bae-ui-motion/src/tests.rs <<'RS'
+          #[test]
+          fn active_virtual_device_switch_and_unplug() {
+              use std::{process::Command, time::{Duration,Instant}};
+              let mut h = Harness::new();
+              let (comp, _, _) = h.comp_with_layers();
+              let dir = tempfile::tempdir().unwrap();
+              let asset = impulse_with_tail(&mut h, dir.path(), 48_000, 48_000);
+              h.run("layer.create", json!({"kind":"audio","comp":comp,"source":asset}));
+              let session = h.session();
+              let mut timeline = TimelinePanel::default();
+              let info = query::comp_info(&h.stage, &comp).unwrap();
+              let pactl = |args: &[&str]|{
+                  let r = Command::new("pactl").args(args).output().unwrap();
+                  assert!(r.status.success(), "{args:?} {r:?}");
+                  String::from_utf8(r.stdout).unwrap().trim().to_owned()
+              };
+              let module = pactl(&["load-module", "module-null-sink", "sink_name=next_headset", "rate=48000"]);
+              session.refresh_output_devices();
+              let start = Instant::now();
+              while session.lock().audio_device_pending() {
+                  assert!(start.elapsed() < Duration::from_secs(5));
+                  std::thread::sleep(Duration::from_millis(5));
+              }
+              assert!(pactl(&["list","short","sink-inputs"]).is_empty());
+              let mut requests = PanelRequests::default();
+              let id = PanelId::new("timeline");
+              let cx = PanelContext::new(&id, "Timeline", &h.stage, &h.author, &h.resources, &mut requests);
+              for endpoint in ["speakers", "next_headset", "speakers"] {
+                  let start = Instant::now();
+                  if !session.lock().is_playing() {
+                      h.action(&mut timeline, Invocation::new(crate::actions::ids::PLAY));
+                  } else {
+                      if endpoint == "next_headset" { pactl(&["set-default-sink",endpoint]); }
+                      else { pactl(&["unload-module",&module]); }
+                      session.lock().output.as_ref().unwrap().invalidate_for_test();
+                  }
+                  loop {
+                      session.keep_sound();
+                      let mut s = session.lock();
+                      s.update_preview(&cx, &info);
+                      s.tick(Instant::now());
+                      if !s.audio_device().0 && s.audio_audible() && s.audio_clock() { break; }
+                      assert!(start.elapsed() < Duration::from_secs(5));
+                      drop(s);
+                      std::thread::sleep(Duration::from_millis(1));
+                  }
+                  let inputs = pactl(&["list","short","sink-inputs"]);
+                  let sinks = pactl(&["list","short","sinks"]);
+                  let expected = sinks.lines().find(|line|line.split_whitespace().nth(1)==Some(endpoint)).unwrap().split_whitespace().next().unwrap();
+                  println!("active switch {endpoint} -> {expected}, inputs={inputs}");
+                  assert!(inputs.lines().any(|line| line.split_whitespace().nth(1)==Some(expected)));
+              }
+              session.lock().stop();
+          }
+          RS
+          cargo test --locked -p bae-ui-motion --lib -- active_virtual_device_switch_and_unplug --test-threads=1 --nocapture
+      - name: Lint both changed crates
+        if: always()
+        run: |
+          git restore -- crates/bae-media/src crates/bae-ui-motion/src
+          cargo clippy --locked -p bae-media -p bae-ui-motion --all-targets -- -D warnings
