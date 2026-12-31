@@ -259,3 +259,73 @@ fn live_update_replaces_the_cached_picture_while_dragging_a_graph_handle() {
         }
     }
 }
+
+#[test]
+fn the_ruler_uses_the_playback_worker_without_replacing_the_ui_evaluation() {
+    let Some(gpu) = shared_context() else { return };
+    let mut h = H::new();
+    let registry = Arc::new(ViewportTextureRegistry::new());
+    h.resources.insert(gpu);
+    h.resources.insert(registry.clone());
+    h.resources
+        .insert(Arc::new(bae_prefs::PrefsStore::default()));
+    h.viewer = CompositionViewer::new(None);
+    let solid = h.layer("solid");
+    h.run(
+        "attr.set_expression",
+        json!({"path":solid,"attr":"transform:rotation","source":"time*60"}),
+    );
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    let start = Time::ZERO;
+    h.session().lock().set_time(&info, start);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let before = h
+        .viewer
+        .eval
+        .get(&h.stage)
+        .evaluate_comp_shared(&h.stage, &h.comp, start)
+        .unwrap();
+    let at = info.frame_rate.frame_to_time(8);
+    h.session().lock().set_time(&info, at);
+    h.session().lock().dragging_time = true;
+    let down = |pressed| Event::PointerButton {
+        pos: egui::pos2(-10., -10.),
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.frame(vec![down(true)], Modifiers::NONE);
+    let deadline = crate::tests::hang_deadline();
+    loop {
+        register(&registry);
+        h.frame(Vec::new(), Modifiers::NONE);
+        if h.viewer.gpu.as_ref().unwrap().playback.shown_time() == Some(at)
+            && shows_picture(&h, &registry)
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let old = h
+        .viewer
+        .eval
+        .get(&h.stage)
+        .evaluate_comp_shared(&h.stage, &h.comp, start)
+        .unwrap();
+    assert!(
+        Arc::ptr_eq(&old, &before),
+        "ruler drag evaluated on the UI thread"
+    );
+    h.frame(vec![down(false)], Modifiers::NONE);
+    let after = h
+        .viewer
+        .eval
+        .get(&h.stage)
+        .evaluate_comp_shared(&h.stage, &h.comp, start)
+        .unwrap();
+    assert!(
+        !Arc::ptr_eq(&old, &after),
+        "release must update the overlays"
+    );
+}
