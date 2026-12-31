@@ -551,3 +551,81 @@ fn interactive_save_avoids_small_cuts_and_ignores_close_throttle_on_exit() {
     );
     assert!(compact_file(&file, now + 1799).unwrap());
 }
+
+#[test]
+fn replacing_a_baseline_keeps_the_archive_drag_and_three_undos() {
+    use bae_model::{PREVIEW, Project, Value, loro::ExportMode};
+    use bae_sync::{DocKey, DocSet};
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("Saved.bae");
+    let a = AuthorId::system();
+    let cmd = CommandRegistry::with_builtins();
+    let mut p = Project::new();
+    let mut h = History::new();
+    cmd.execute(
+        &mut p.stage,
+        &a,
+        "prim.create",
+        json!({"path":"/One","prim_type":"Comp"}),
+    )
+    .unwrap();
+    let old = h
+        .create_checkpoint(&bae_sync::Line::Main, &p.stage, &a, "Before", "")
+        .unwrap();
+    let set = |s: &mut Stage, n: i64, preview: bool| {
+        cmd.execute(
+            s,
+            &a,
+            "attr.set",
+            json!({"path":"/One","attr":"width","value":Value::Int(n),PREVIEW:preview}),
+        )
+        .unwrap();
+    };
+    set(&mut p.stage, 10, false);
+    h.set_retention(&a, HistoryRetention::Hour).unwrap();
+    p.save_as(&path).unwrap();
+    h.save(&path).unwrap();
+    assert!(bae_sync::history::compact_file(&path, i64::MAX / 2).unwrap());
+    for drag in [false, true] {
+        let mut s = Project::open(&path).unwrap().stage;
+        let width = |s: &Stage| {
+            s.prim(&"/One".parse().unwrap())
+                .unwrap()
+                .value("width")
+                .cloned()
+        };
+        for n in 11..=13 {
+            set(&mut s, n, false);
+        }
+        let key = DocKey::parse("root").unwrap();
+        let other =
+            bae_model::loro::LoroDoc::from_snapshot(&s.export_snapshot(&key).unwrap()).unwrap();
+        for n in 1..=4 {
+            other.get_map("meta").insert("other", n).unwrap();
+            other.commit();
+        }
+        let base = other.export(ExportMode::state_only(None)).unwrap();
+        if drag {
+            set(&mut s, 14, true);
+        }
+        if drag {
+            s.import_batch(&key, &[(other.oplog_vv(), base)]).unwrap();
+        } else {
+            s.import(&key, &base).unwrap();
+        }
+        assert_eq!(s.document(&key).unwrap().oplog_vv(), other.oplog_vv());
+        if drag {
+            assert!(s.has_preview());
+            assert_eq!(width(&s), Some(Value::Int(14)));
+            set(&mut s, 15, true);
+            set(&mut s, 16, false);
+            assert_eq!(width(&s), Some(Value::Int(16)));
+            s.undo(&a).unwrap();
+        }
+        for n in (10..=12).rev() {
+            s.undo(&a).unwrap();
+            assert_eq!(width(&s), Some(Value::Int(n)));
+        }
+        assert_eq!(width(h.view(&s, &old.id).unwrap().stage()), None);
+    }
+}
