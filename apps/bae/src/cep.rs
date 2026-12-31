@@ -147,10 +147,57 @@ pub struct Placement {
 #[derive(Debug, Default)]
 pub struct Drawn {
     pub placements: Vec<Placement>,
+    pub refocus: Option<PanelId>,
+    warning: Option<PageWarning>,
     /// The panels whose ☰ menu is open.
     pub menus: Vec<PanelId>,
     /// Flyout items chosen: panel, `menuId`, `menuName`.
     pub chosen: Vec<(PanelId, String, String)>,
+}
+
+/// A script warning is drawn by the page which raised it. A page may
+/// disappear between the request and its next frame. In that case the
+/// workspace must still ask the question, e.g. about unsaved changes.
+#[derive(Debug)]
+struct PageWarning {
+    owner: Option<PanelId>,
+    alert: Option<bae_ui::dialog::Alert>,
+    shown: bool,
+    answer: Option<usize>,
+}
+
+impl Frame {
+    pub fn begin_warning(&self, owner: Option<&PanelId>, alert: &bae_ui::dialog::Alert) {
+        self.drawn.lock().unwrap().warning = Some(PageWarning {
+            owner: owner.cloned(),
+            alert: owner.map(|_| alert.clone()),
+            shown: false,
+            answer: None,
+        });
+    }
+
+    fn warning_over(&self, ctx: &egui::Context, panel: &PanelId) -> bool {
+        let mut drawn = self.drawn.lock().unwrap();
+        let Some(w) = drawn.warning.as_mut() else {
+            return false;
+        };
+        if w.owner.as_ref() == Some(panel)
+            && let Some(alert) = w.alert.take()
+        {
+            w.shown = true;
+            w.answer = bae_ui::dialog::alert(ctx, egui::Id::new("bae.alert"), &alert);
+        }
+        true
+    }
+
+    pub fn end_warning(&self) -> Option<(bool, Option<usize>)> {
+        let mut drawn = self.drawn.lock().unwrap();
+        let w = drawn.warning.take()?;
+        if w.answer.is_some() {
+            drawn.refocus = w.owner;
+        }
+        Some((w.shown, w.answer))
+    }
 }
 
 /// What a panel shows whose page is not opened any more.
@@ -566,6 +613,7 @@ impl bae_ui::DialogHost for Modals {
         }
         let title = self.frame.titles.lock().unwrap().get(&panel).cloned();
         let id = egui::Id::new(("cep.modal", panel.as_str()));
+        let inert = self.frame.warning_over(ctx, &panel);
         bae_ui::dialog::page_window(ctx, id, title.as_deref().unwrap_or(&info.title), |ui| {
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             match info.trust.get() {
@@ -588,7 +636,7 @@ impl bae_ui::DialogHost for Modals {
                 key: panel.as_str().to_owned(),
                 rect,
                 over: over(ctx, rect, ui.layer_id()),
-                inert: false,
+                inert,
                 viewport: ctx.viewport_id(),
             });
         });
@@ -679,12 +727,14 @@ impl Panel for CepPanel {
             cx.grow_window(size - rect.size());
         }
         ui.allocate_rect(rect, egui::Sense::hover());
+        let inert =
+            self.frame.warning_over(ui.ctx(), cx.panel) || bae_ui::panel::modal_open(ui.ctx());
         self.frame.drawn.lock().unwrap().placements.push(Placement {
             panel: cx.panel.clone(),
             key: self.key.clone(),
             rect,
             over: over(ui.ctx(), rect, ui.layer_id()),
-            inert: bae_ui::panel::modal_open(ui.ctx()),
+            inert,
             viewport: ui.ctx().viewport_id(),
         });
     }
@@ -1091,6 +1141,10 @@ fn file_url(file: &std::path::Path) -> String {
 /// answered with CEP's `{err, data}`. Programs' output goes to their page
 /// through the outbox, which the shell empties when woken.
 pub struct HostCalls {
+    #[cfg(any(target_os = "macos", windows))]
+    owners: Mutex<HashMap<PanelId, std::sync::Weak<winit::window::Window>>>,
+    #[cfg(any(target_os = "macos", windows))]
+    pub refocus: Mutex<Option<PanelId>>,
     processes: bae_cep::process::Processes,
     outbox: Arc<Mutex<Vec<(PanelId, String)>>>,
     pub wake: Arc<dyn Fn() + Send + Sync>,
@@ -1133,6 +1187,16 @@ impl PageCalls {
 }
 
 impl HostCalls {
+    #[cfg(any(target_os = "macos", windows))]
+    pub fn set_parent(&self, panel: &PanelId, parent: Option<&Arc<winit::window::Window>>) {
+        let mut owners = self.owners.lock().unwrap();
+        if let Some(window) = parent {
+            owners.insert(panel.clone(), Arc::downgrade(window));
+        } else {
+            owners.remove(panel);
+        }
+    }
+
     pub fn page(self: &Arc<Self>, panel: &PanelId, node: bool) -> Arc<PageCalls> {
         let network = node.then(|| {
             let (outbox, wake, panel) = (self.outbox.clone(), self.wake.clone(), panel.clone());
@@ -1152,6 +1216,10 @@ impl HostCalls {
 
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
         HostCalls {
+            #[cfg(any(target_os = "macos", windows))]
+            owners: Mutex::default(),
+            #[cfg(any(target_os = "macos", windows))]
+            refocus: Mutex::default(),
             processes: Default::default(),
             outbox: Default::default(),
             wake: Arc::new(wake),
@@ -1244,7 +1312,17 @@ impl HostCalls {
         }
         #[cfg(any(target_os = "macos", windows))]
         if let Some(kind) = path.strip_prefix("dialog/") {
-            let result = file_dialog(kind, &args);
+            // The picker runs a nested OS event loop. Keep the owner alive,
+            // but never hold a lock while waiting for the user.
+            let owner = self
+                .owners
+                .lock()
+                .unwrap()
+                .get(panel)
+                .and_then(std::sync::Weak::upgrade);
+            let result = file_dialog(kind, &args, owner.as_deref());
+            *self.refocus.lock().unwrap() = Some(panel.clone());
+            (self.wake)();
             if kind == "open" {
                 tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(),
                     count = result["data"].as_array().map(Vec::len), "CEP open response");
@@ -1304,10 +1382,17 @@ fn computer() -> serde_json::Value {
 /// `cep.fs.showOpenDialog(Ex)` / `showSaveDialogEx`: the system's file
 /// picker (modal; the page waits for it). `kind` is `open` or `save`.
 #[cfg(any(target_os = "macos", windows))]
-fn file_dialog(kind: &str, args: &serde_json::Value) -> serde_json::Value {
+fn file_dialog(
+    kind: &str,
+    args: &serde_json::Value,
+    owner: Option<&winit::window::Window>,
+) -> serde_json::Value {
     let text = |key: &str| args.get(key).and_then(|v| v.as_str()).unwrap_or("");
     let _away = crate::shell::in_a_window();
     let mut dialog = rfd::FileDialog::new();
+    if let Some(owner) = owner {
+        dialog = dialog.set_parent(owner);
+    }
     if !text("title").is_empty() {
         dialog = dialog.set_title(text("title"));
     }
