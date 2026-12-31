@@ -14,7 +14,7 @@ pub unsafe extern "C" fn AudioMain(
 ) -> i32 {
     event("AudioMain", "");
     // SAFETY: the suite remains live through registration.
-    unsafe { register(basic, id, true) }
+    unsafe { register(basic, id, Probe::Pulse) }
 }
 
 pub(super) fn describe(info: &mut ae::AEIO_ModuleInfo, calls: &mut ae::AEIO_FunctionBlock4) {
