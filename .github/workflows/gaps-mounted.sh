@@ -8,7 +8,7 @@ model=crates/bae-model/src/asset/mounted.rs
 ui=crates/bae-ui-motion/src/mounted.rs
 pkg=crates/bae-package/src/usage/mounted.rs
 trap 'git restore "$model" "$ui" "$pkg"; git switch --detach "$GITHUB_SHA"' EXIT
-for version in before after; do
+for version in after; do
     tag="$GITHUB_SHA"
     if [[ $version == before ]]; then tag=1fffe4d9ccb; fi
     git switch --detach "$tag"

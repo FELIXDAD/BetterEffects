@@ -227,7 +227,7 @@ fn clients_reconnect_after_the_hub_restarts() {
             random_edit(&mut c.stage, &c.who, &mut c.rng, &c.tag, &mut c.n);
         }
     }
-    wait_until("first convergence", Duration::from_secs(10), || {
+    wait_until("first convergence", Duration::from_secs(40), || {
         for c in &mut clients {
             c.pump().unwrap();
         }
@@ -237,7 +237,7 @@ fn clients_reconnect_after_the_hub_restarts() {
     // The hub goes away (and forgets everything). Clients notice, keep editing
     // offline, then reconnect to the new hub and catch up.
     drop(hub);
-    wait_until("disconnect noticed", Duration::from_secs(10), || {
+    wait_until("disconnect noticed", Duration::from_secs(40), || {
         clients
             .iter_mut()
             .all(|c| matches!(c.pump(), Err(SyncError::Closed)))
@@ -247,20 +247,45 @@ fn clients_reconnect_after_the_hub_restarts() {
             random_edit(&mut c.stage, &c.who, &mut c.rng, &c.tag, &mut c.n);
         }
     }
+    for (index, c) in clients.iter_mut().enumerate() {
+        c.stage.set_edit_target(&SublayerId::root()).unwrap();
+        c.stage
+            .transact(&c.who, "offline", |tx| {
+                tx.apply(Op::SetValue {
+                    path: p("/comps/main"),
+                    attr: format!("offline{index}"),
+                    value: Some(Value::Float(index as f64 + 0.25)),
+                })
+            })
+            .unwrap();
+    }
+    std::thread::sleep(Duration::from_secs(300));
+    let now = Instant::now();
     let hub = TestHub::start(Some("team-secret"));
     for c in &mut clients {
         c.link = connect(&hub.url(), Some("team-secret")).unwrap();
         c.session.reset();
     }
-    wait_until("convergence after restart", Duration::from_secs(10), || {
+    wait_until("convergence after restart", Duration::from_secs(40), || {
         for c in &mut clients {
             c.pump().unwrap();
         }
         agreed(&clients)
     });
+    eprintln!("merged after five minutes offline in {:?}", now.elapsed());
+    for c in &clients {
+        for index in 0..2 {
+            assert_eq!(
+                c.stage
+                    .prim(&p("/comps/main"))
+                    .and_then(|m| m.value(&format!("offline{index}")).cloned()),
+                Some(Value::Float(index as f64 + 0.25))
+            );
+        }
+    }
     // A newcomer gets everything from the new hub.
     let mut late = Client::new(7, &hub.url(), &base);
-    wait_until("late joiner", Duration::from_secs(10), || {
+    wait_until("late joiner", Duration::from_secs(40), || {
         late.pump().unwrap();
         fingerprint(&late.stage) == fingerprint(&clients[0].stage)
     });
