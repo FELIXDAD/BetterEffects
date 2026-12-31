@@ -1,0 +1,27 @@
+name: Check the hidden AE version preference
+'on':
+  push:
+    branches: [tmp/train-391-prefs]
+permissions:
+  contents: read
+jobs:
+  prefs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c31849dc147704e95d7eabc2edfb4209418b70a9
+          persist-credentials: false
+      - run: |
+          set -eo pipefail
+          test "$(git rev-parse HEAD)" = c31849dc147704e95d7eabc2edfb4209418b70a9
+          cargo test --locked -p bae-prefs --features file --lib -- tests::keys_unique_and_defaults_valid --exact 2>&1 | tee prefs.log
+          grep -Fx 'test tests::keys_unique_and_defaults_valid ... ok' prefs.log
+          grep -F '1 passed; 0 failed; 0 ignored' prefs.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: prefs-result
+          path: prefs.log
+          retention-days: 1
