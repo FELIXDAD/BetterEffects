@@ -186,7 +186,13 @@ fn one_huge_value_names_the_layer_and_attribute_and_does_not_send_the_suffix() {
         .unwrap()
         .ensure_mergeable_map("state")
         .unwrap();
-    let big: String = (0..4000).map(|i| format!("{i:04x}")).collect();
+    let mut seed = 42u64;
+    let big: String = (0..16000)
+        .map(|_| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            char::from(b'0' + (seed >> 58) as u8)
+        })
+        .collect();
     state.insert("value", big).unwrap();
     meta.insert("later", true).unwrap();
     let mut data = docs(&source);

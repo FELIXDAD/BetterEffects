@@ -2020,11 +2020,9 @@ impl DirTransport {
 
     /// An update of `doc` from our session is `size` bytes, larger than a
     /// log record: it is not written (readers would stop at it, and its
-    /// owner would cut it off as a torn tail). The session counts it as
-    /// written all the same, so the log now lacks those edits, and only a
-    /// snapshot could rewrite it. That snapshot holds the whole history,
-    /// this update's ops included, so it is no smaller and does not fit
-    /// either (spec 4.2). So none is asked for: `doc` is `too_large` at
+    /// owner would cut it off as a torn tail). After range splitting
+    /// even this single operation does not fit. Do not request the
+    /// entire history again: `doc` is `too_large` at
     /// once, as a repair's snapshot that did not fit would make it. Nothing
     /// more is written for it on this link and `close` fails; a snapshot
     /// that fits after all (one already on its way) still rewrites the log.
@@ -2049,7 +2047,7 @@ impl DirTransport {
     }
 
     /// A snapshot of `doc` from our session is `size` bytes, larger than a
-    /// log record, and this build cannot split it into several records. It
+    /// log record, and a segmented repair was inapplicable or impossible. It
     /// is not written, and this is no error either: an error ends a
     /// `ThreadedTransport`'s link, and the hub would reopen its project
     /// directory's link every 5 seconds, each time reading the whole
@@ -2330,16 +2328,22 @@ impl DirTransport {
         version: &VersionVector,
         record: &[u8],
     ) -> Result<(), SyncError> {
-        self.write_fresh_with(doc, version, |f, _, _| {
-            f.write_all(record)?;
-            Ok(record.len() as u64)
-        })
+        self.write_fresh_with(
+            doc,
+            version,
+            |_| Ok(()),
+            |f, _, _| {
+                f.write_all(record)?;
+                Ok(record.len() as u64)
+            },
+        )
     }
 
     fn write_fresh_with(
         &mut self,
         doc: &DocKey,
         version: &VersionVector,
+        check: impl Fn(&Path) -> io::Result<()>,
         body: impl FnOnce(&mut File, &Path, &[u8]) -> io::Result<u64>,
     ) -> Result<(), SyncError> {
         let path = self.log_path(doc);
@@ -2380,7 +2384,10 @@ impl DirTransport {
             let len = bytes.len() as u64 + body(&mut f, &tmp, &bytes)?;
             bae_model::durable::sync_file(&f)?;
             drop(f);
-            transient(&path, || fs::rename(&tmp, &path))?;
+            transient(&path, || {
+                check(&path)?;
+                fs::rename(&tmp, &path)
+            })?;
             Ok(len)
         };
         let len = write().map_err(|e| {
@@ -2435,15 +2442,45 @@ impl DirTransport {
         let limit = self.record_limit();
         let mut count = 0;
         let mut rejected = None;
-        let result = self.write_fresh_with(doc, version, |f, tmp, header| {
+        let covered = self
+            .own
+            .get(doc)
+            .map(|own| (own.generation.clone(), own.len));
+        let check = |path: &Path| {
+            // A missing or truncated copy of this generation can be repaired.
+            // Never replace another generation or a suffix we have not read.
+            let mut file = match File::open(path) {
+                Ok(f) => f,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(e),
+            };
+            let size = file.metadata()?.len();
+            if size == 0 {
+                return Ok(());
+            }
+            if let Some((generation, len)) = &covered
+                && size <= *len
+                && read_header(&mut file)?.is_some_and(|(h, _)| h.generation == *generation)
+            {
+                return Ok(());
+            }
+            Err(io::Error::other("log changed during repair"))
+        };
+        let result = self.write_fresh_with(doc, version, check, |f, tmp, header| {
             let mut expected = blake3::Hasher::new();
             expected.update(header);
             let mut size = 0;
             while parts.pending() {
-                let msg = parts.next(&source, doc, limit).map_err(|e| {
-                    rejected = Some(e);
-                    io::Error::other("cannot encode repair record")
-                })?;
+                let msg = parts
+                    .next(&source, doc, limit)
+                    .and_then(|msg| {
+                        crate::transport::check_size(&msg, Some(limit))?;
+                        Ok(msg)
+                    })
+                    .map_err(|e| {
+                        rejected = Some(e);
+                        io::Error::other("cannot encode repair record")
+                    })?;
                 let bytes = msg.encode();
                 drop(msg);
                 let record =
@@ -6460,6 +6497,27 @@ mod tests {
             record_limit: LIMIT,
             ..quick()
         }
+    }
+
+    #[test]
+    fn a_segmented_repair_does_not_replace_a_concurrent_generation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = blobs();
+        let mut dir = transport(tmp.path(), "a", limited());
+        drain(&mut dir);
+        dir.send(updates(&b.v1, &b.snap1)).unwrap();
+        let path = dir.log_path(&root());
+        let other = [header("root"), record(updates(&b.v1, &b.snap1))].concat();
+        let replacement = other.clone();
+        seam::set(move |point, p| {
+            if point == seam::Point::FreshWrite {
+                replace(p, &replacement);
+            }
+        });
+        let result = dir.repair_in_parts(&root(), &b.v2, &b.snap2);
+        seam::clear();
+        assert!(result.unwrap_err().to_string().contains("log changed"));
+        assert_eq!(fs::read(path).unwrap(), other);
     }
 
     /// A message whose payload is `size` bytes of filler: what the transport

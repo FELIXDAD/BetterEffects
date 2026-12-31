@@ -1622,13 +1622,12 @@ impl SyncSession {
                     let Err(too_big) = crate::transport::check_size(&msg, limit) else {
                         return Ok(msg);
                     };
-                    drop(msg);
                     let Some(source) = &source else {
                         return Err(too_big);
                     };
                     let batches = plan.insert(Batches::new(known, local));
                     if !batches.bisect(source)? {
-                        return Err(too_big);
+                        return Ok(msg);
                     }
                 }
                 plan.as_mut().expect("split update").next(
@@ -1637,8 +1636,26 @@ impl SyncSession {
                     limit.unwrap_or(usize::MAX),
                 )
             })();
+            let mut reported_by_folder = false;
             let result = match next {
-                Ok(msg) => self.send(transport, msg, out),
+                Ok(msg) => {
+                    // A blocked range did not advance. A folder still needs the
+                    // refused record for its link notes, including the Hub's store.
+                    if plan.is_some()
+                        && let Err(error) = crate::transport::check_size(&msg, limit)
+                    {
+                        if transport.max_message_size().is_none() {
+                            self.link_docs.insert(key.clone());
+                            if let Err(e) = transport.send(msg) {
+                                return Some(Err(e));
+                            }
+                            reported_by_folder = true;
+                        }
+                        Err(error)
+                    } else {
+                        self.send(transport, msg, out)
+                    }
+                }
                 Err(e @ SyncError::MessageTooLarge { .. }) => Err(e),
                 Err(e) => {
                     self.update_unexportable
@@ -1653,7 +1670,9 @@ impl SyncSession {
                     memo.edit = p.edit(source);
                 }
                 self.too_large.insert(key.clone(), (memo, max));
-                out.errors.push(e);
+                if !reported_by_folder {
+                    out.errors.push(e);
+                }
                 return None;
             }
             // The link may already have taken this part even on I/O error.

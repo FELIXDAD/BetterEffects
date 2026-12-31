@@ -35,9 +35,9 @@ pub trait DocSet {
     fn export_updates(&self, doc: &DocKey, since: &VersionVector) -> Result<Vec<u8>, SyncError>;
     /// Full snapshot of `doc`, history included.
     fn export_snapshot(&self, doc: &DocKey) -> Result<Vec<u8>, SyncError>;
-    /// The Loro document of `doc` (a handle to it), for a snapshot exported on
-    /// another thread while it is edited ([`crate::Transport::send_snapshot_of`]).
-    /// The default, `None`: only [`export_snapshot`](Self::export_snapshot).
+    /// A handle to the document for exporting bounded ranges, checking shallow
+    /// history and taking a snapshot on a worker ([`crate::Transport::send_snapshot_of`]).
+    /// The default, `None`, only supports whole exports.
     fn document(&self, doc: &DocKey) -> Option<LoroDoc> {
         let _ = doc;
         None

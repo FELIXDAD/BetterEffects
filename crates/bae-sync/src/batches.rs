@@ -68,13 +68,13 @@ impl Batches {
             }
             mid.insert(longest.peer, longest.counter.start + width(longest) / 2);
         } else {
-            // When every author has one operation left, take just the first.
+            // If every author has just one operation, bisect the authors.
             let pivot = if width(longest) == 1 {
-                let mut first = clock(longest, longest.counter.start)?;
-                for s in &spans {
-                    first = first.min(clock(s, s.counter.start)?);
-                }
-                first
+                let mut times = spans
+                    .iter()
+                    .map(|s| clock(s, s.counter.start))
+                    .collect::<Result<Vec<_>, _>>()?;
+                *times.select_nth_unstable(spans.len() / 2 - 1).1
             } else {
                 clock(longest, longest.counter.start + width(longest) / 2 - 1)?
             };
@@ -99,6 +99,8 @@ impl Batches {
 
     /// Encode exact ranges rather than exporting all edits since a version.
     /// Include the doc key and the *actual* version vector in the size check.
+    /// A single operation over the limit is returned without advancing.
+    /// The caller checks it before writing and reports the refused record.
     pub fn next(
         &mut self,
         source: &LoroDoc,
@@ -108,18 +110,30 @@ impl Batches {
         loop {
             let end = self.ends.last().expect("pending range");
             let spans = self.from.get_missing_span(end);
-            let data = source.export(ExportMode::updates_in_range(spans))?;
+            let data = source.export(ExportMode::updates_in_range(spans.as_slice()))?;
             let msg = Message::Updates {
                 doc: doc.clone(),
                 version: end.clone(),
                 data,
             };
-            if let Err(e) = crate::transport::check_size(&msg, Some(limit)) {
-                drop(msg);
+            if crate::transport::check_size(&msg, Some(limit)).is_err() {
                 if self.bisect(source)? {
                     continue;
                 }
-                return Err(e);
+                return Ok(msg);
+            }
+            // A failed range read in the change store can yield an empty
+            // stream. Never advance past operations the frame did not carry.
+            if let Message::Updates { data, .. } = &msg {
+                let meta = LoroDoc::decode_import_blob_meta(data, true)?;
+                if meta.partial_end_vv.len() != spans.len()
+                    || spans.iter().any(|s| {
+                        meta.partial_start_vv.get(&s.peer).copied().unwrap_or(0) != s.counter.start
+                            || meta.partial_end_vv.get(&s.peer) != Some(&s.counter.end)
+                    })
+                {
+                    return Err(SyncError::Crdt("incomplete range export".into()));
+                }
             }
             self.from = self.ends.pop().expect("pending range");
             return Ok(msg);
