@@ -173,6 +173,7 @@ impl Resident {
         }
     }
 
+    /// Ask whether the resident still has a window before retiring its menu process.
     pub fn check_menu_window(&self) {
         let _ = self.tell.send(Event::CheckMenuWindow);
     }
