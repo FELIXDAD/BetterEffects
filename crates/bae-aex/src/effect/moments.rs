@@ -24,12 +24,30 @@ struct Asked {
 #[derive(Debug, Default)]
 pub(super) struct Moments {
     asked: HashMap<PrimPath, Asked>,
-    /// Frames planned again, and how often.
-    again: HashMap<(PrimPath, i64), u32>,
+    /// Keep a frame's actual reads separate from the predictions for its neighbours.
+    again: HashMap<(PrimPath, i64), Retry>,
+}
+
+#[derive(Debug, Default)]
+struct Retry {
+    rounds: u32,
+    times: Vec<f64>,
+}
+
+fn frame(effect: &PrimPath, now: f64) -> (PrimPath, i64) {
+    (effect.clone(), (now * 1e6).round() as i64)
 }
 
 fn same(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-6
+}
+
+fn ordered(mut times: Vec<f64>, now: f64) -> Vec<f64> {
+    times.retain(|t| t.is_finite() && !same(*t, now));
+    times.sort_unstable_by(f64::total_cmp);
+    times.dedup_by(|a, b| same(*a, *b));
+    times.truncate(MOST_MOMENTS);
+    times
 }
 
 impl Asked {
@@ -67,13 +85,14 @@ impl Moments {
         let Some(asked) = self.asked.get(effect) else {
             return Vec::new();
         };
+        if !self.again.is_empty()
+            && let Some(retry) = self.again.get(&frame(effect, now))
+            && !retry.times.is_empty()
+        {
+            return retry.times.clone();
+        }
         let off = asked.off.iter().map(|o| now + o);
-        let mut all: Vec<f64> = off.chain(asked.at.iter().copied()).collect();
-        all.retain(|t| !same(*t, now));
-        all.sort_unstable_by(f64::total_cmp);
-        all.dedup_by(|a, b| same(*a, *b));
-        all.truncate(MOST_MOMENTS);
-        all
+        ordered(off.chain(asked.at.iter().copied()).collect(), now)
     }
 
     /// Whether `effect` asks about others at all.
@@ -81,7 +100,7 @@ impl Moments {
         self.asked.contains_key(effect)
     }
 
-    /// `effect` asked about `times` in its frame at `now`, and was not told of them.
+    /// `effect` asked about `times` in its frame at `now`, and missed at least one.
     pub(super) fn note(&mut self, effect: &PrimPath, now: f64, times: &[f64]) {
         let asked = self.asked.entry(effect.clone()).or_default();
         asked.note(now, times);
@@ -90,7 +109,7 @@ impl Moments {
     /// [`Self::note`]: whether the frame is to be planned again. `None`: it was, and asks
     /// elsewhere each time.
     pub(super) fn again(&mut self, effect: &PrimPath, now: f64, times: &[f64]) -> Option<bool> {
-        let frame = (effect.clone(), (now * 1e6).round() as i64);
+        let frame = frame(effect, now);
         if times.is_empty() {
             self.again.remove(&frame);
             return Some(false);
@@ -100,19 +119,52 @@ impl Moments {
         if self.again.len() > 1000 {
             self.again.clear();
         }
-        let rounds = self.again.entry(frame).or_default();
-        *rounds += 1;
-        if *rounds <= MOST_ROUNDS {
-            return Some(true);
+        let retry = self.again.entry(frame).or_default();
+        if retry.rounds == MOST_ROUNDS {
+            retry.times = Vec::new();
+            return None;
         }
-        *rounds = MOST_ROUNDS;
-        None
+        retry.rounds += 1;
+        retry.times = ordered(times.to_vec(), now);
+        Some(true)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_frame_can_ask_for_two_hundred_past_light_positions() {
+        let effect = PrimPath::new("/comps/main/layers/a/effects/b").unwrap();
+        let mut moments = Moments::default();
+        let expected: Vec<f64> = (0..200).map(|i| f64::from(i) / 25.0).collect();
+        let past: Vec<f64> = expected.iter().rev().copied().collect();
+        assert_eq!(moments.again(&effect, 8.0, &past), Some(true));
+        let next = moments.of(&effect, 8.0);
+        assert_eq!(next.len(), expected.len());
+        assert!(next.into_iter().zip(expected).all(|(a, b)| same(a, b)));
+        assert_eq!(moments.again(&effect, 8.0, &[]), Some(false));
+    }
+
+    #[test]
+    fn a_seek_cannot_crowd_out_the_times_the_lights_just_asked_for() {
+        let effect = PrimPath::new("/comps/main/layers/a/effects/b").unwrap();
+        let mut moments = Moments::default();
+        let old: Vec<f64> = (0..200).map(|i| f64::from(i) / 25.0).collect();
+        moments.note(&effect, 8.0, &old);
+        moments.note(&effect, 8.04, &old);
+        let past: Vec<f64> = (300..500).map(|i| f64::from(i) / 25.0).collect();
+        assert_eq!(moments.again(&effect, 20.0, &past), Some(true));
+        let next = moments.of(&effect, 20.0);
+        assert!(next.len() <= MOST_MOMENTS);
+        for t in past {
+            assert!(
+                next.iter().any(|a| same(*a, t)),
+                "missing requested time {t}"
+            );
+        }
+    }
 
     #[test]
     fn frames_come_with_what_the_ones_before_asked_about() {

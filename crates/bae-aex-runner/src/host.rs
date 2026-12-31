@@ -1440,8 +1440,8 @@ pub(crate) struct FrameCall {
     pub(crate) masks_move: bool,
     /// The comp at other times, as BAE sent it ([`Self::then_at`]).
     moments: Vec<Moment>,
-    /// The comp times asked about that BAE did not send.
-    moments_wanted: Vec<f64>,
+    /// The comp times read in this frame, including a reused pre-render.
+    moments_wanted: MomentRequests,
     /// Arbitrary data made for this frame: the parameter, its handle.
     arbitrary: Vec<(usize, ae::PF_ArbitraryH)>,
     /// The comp's layers, top first (none for an effect rendered on its
@@ -1496,6 +1496,24 @@ pub(crate) struct FrameCall {
 
 /// How many times a frame is told of the comp at.
 const MOST_MOMENTS: usize = bae_aex_host::ipc::MOST_MOMENTS;
+
+#[derive(Default)]
+struct MomentRequests {
+    times: Vec<f64>,
+    missing: bool,
+}
+
+impl MomentRequests {
+    /// A retry replaces the predictions, so it needs every time read so far.
+    /// Keep a successful pre-render's reads for its matching render.
+    fn take_if_missing(&mut self) -> Vec<f64> {
+        if self.missing {
+            std::mem::take(self).times
+        } else {
+            Vec::new()
+        }
+    }
+}
 
 /// The effect's comp at another time than the frame's.
 pub(crate) struct Moment {
@@ -1881,6 +1899,9 @@ impl FrameCall {
     /// and texts that move. `None`: it was not sent, and is with the frame once it is drawn
     /// again; `what`, which is layer `id`'s, is as in this one until then.
     pub(crate) fn then_at(&mut self, t: f64, what: &'static str, id: u32) -> Option<&Moment> {
+        if !t.is_finite() {
+            return None;
+        }
         // (Times go through BAE's own unit.)
         let near = |at: f64| (at - t).abs() <= 1e-6;
         if self.still.is_some() {
@@ -1890,16 +1911,25 @@ impl FrameCall {
             }
             return self.moments.iter().find(|m| its(m));
         }
-        let there = self.moments.iter().position(|m| near(m.time));
-        if there.is_none() && !self.moments_wanted.iter().any(|at| near(*at)) {
-            if self.moments_wanted.len() < MOST_MOMENTS {
-                self.moments_wanted.push(t);
-                crate::gaps::then(what);
-            } else {
+        // scene_times sends snapshots in order. Many layers can share each instant.
+        let at = self
+            .moments
+            .partition_point(|m| m.time < t && !near(m.time));
+        let there = self.moments.get(at).filter(|m| near(m.time));
+        let MomentRequests { times, missing } = &mut self.moments_wanted;
+        let i = times.partition_point(|a| *a < t && !near(*a));
+        if !times.get(i).is_some_and(|a| near(*a)) {
+            if times.len() < MOST_MOMENTS {
+                times.insert(i, t);
+                if there.is_none() {
+                    *missing = true;
+                    crate::gaps::then(what);
+                }
+            } else if there.is_none() {
                 crate::gaps::as_now(what);
             }
         }
-        Some(&self.moments[there?])
+        there
     }
 
     /// The plug-in asks about the comp's layers what BAE did not send.
@@ -6517,7 +6547,7 @@ impl Module {
                         masks: m.masks.clone(),
                     })
                     .collect(),
-                moments_wanted: Vec::new(),
+                moments_wanted: Default::default(),
                 arbitrary,
                 comp: comp.iter().map(|l| comp_slot(&when, l)).collect(),
                 default_camera: None,
@@ -6714,6 +6744,7 @@ impl Module {
                 // SAFETY: all-zero is a valid PF_PreRenderOutput, with nothing to delete.
                 output: unsafe { std::mem::zeroed() },
                 checkouts: None,
+                moments_read: Default::default(),
             });
             return Ok(rendered);
         }
@@ -6732,7 +6763,7 @@ impl Module {
         // SAFETY: as above.
         let deaf = unsafe { (*call).frame.as_ref() }.is_some_and(|f| !f.sounds_wanted.is_empty());
         // SAFETY: as above.
-        let (times, asked, renders, checkouts, values_at, moments_at) =
+        let (times, asked, renders, checkouts, values_at, mut moments_read) =
             unsafe { (*call).frame.as_mut() }
                 .map(|f| {
                     (
@@ -6745,6 +6776,7 @@ impl Module {
                     )
                 })
                 .unwrap_or_default();
+        let moments_at = moments_read.take_if_missing();
         let pre = self.end_frame(call, pre)?;
         let max = pre.max_result_rect;
         let r = if max.right > max.left && max.bottom > max.top {
@@ -6801,6 +6833,7 @@ impl Module {
             rendered: rendered.clone(),
             output: pre,
             checkouts: own.then_some(checkouts),
+            moments_read,
         });
         if deaf {
             // The frame's pre-render hears what BAE sends then.
@@ -6889,7 +6922,7 @@ impl Module {
         // SAFETY: `frame` is the live call's frame.
         let (read, late, sounds) = unsafe {
             instance.asked_values = (*frame).take_asked_values();
-            instance.asked_moments = std::mem::take(&mut (*frame).moments_wanted);
+            instance.asked_moments = (*frame).moments_wanted.take_if_missing();
             let sounds = std::mem::take(&mut (*frame).sounds_wanted);
             let sent = (*frame).sounds.iter().zip(&(*frame).heard);
             instance.unheard = sent.filter(|s| !s.1).map(|s| s.0.ask).collect();
@@ -7255,10 +7288,14 @@ impl Module {
             Some(LastPreRender {
                 output,
                 checkouts: Some(checkouts),
+                moments_read,
                 ..
             }) if gpu.is_none() => {
                 // SAFETY: `frame` is the live call's frame.
-                unsafe { (*frame).checkouts = checkouts };
+                unsafe {
+                    (*frame).checkouts = checkouts;
+                    (*frame).moments_wanted = moments_read;
+                }
                 output
             }
             kept => {
@@ -8016,6 +8053,8 @@ struct LastPreRender {
     /// layer or layer render, which a render has and a bounds call has
     /// not. Only then may a render use it.
     checkouts: Option<Vec<LayerCheckout>>,
+    /// Times already read when the render reuses the pre-render's output.
+    moments_read: MomentRequests,
 }
 
 /// Everything a SMART_PRE_RENDER is asked with.
@@ -8357,6 +8396,63 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn collect_a_whole_light_history_before_retrying() {
+        let empty: &[CompLayer] = &[];
+        let mut frame = FrameCall::bare(still_frame(), Vec::new(), empty);
+        for layer in [2, 3] {
+            for frame_no in (0..200).rev() {
+                let t = f64::from(frame_no) / 25.0;
+                assert!(frame.then_at(t, "a moving light", layer).is_none());
+            }
+        }
+        let asked = frame.moments_wanted.take_if_missing();
+        assert_eq!(asked.len(), 200);
+        assert_eq!(asked[0], 0.0);
+        assert_eq!(asked[199], 199.0 / 25.0);
+    }
+
+    #[test]
+    fn a_light_history_retry_includes_the_times_that_already_arrived() {
+        let empty: &[CompLayer] = &[];
+        let mut frame = FrameCall::bare(still_frame(), Vec::new(), empty);
+        frame.moments.push(Moment {
+            time: 1.0,
+            of: None,
+            comp: Vec::new(),
+            masks: Vec::new(),
+        });
+        assert!(frame.then_at(1.0, "a moving light", 2).is_some());
+        // A successful pre-render may be reused. It must not ask for a retry
+        // itself, or lose these reads when the render needs another instant.
+        assert!(frame.moments_wanted.take_if_missing().is_empty());
+        assert!(frame.then_at(1.0 + 1e-8, "a moving light", 3).is_some());
+        assert!(frame.then_at(2.0, "a moving light", 3).is_none());
+        let asked = frame.moments_wanted.take_if_missing();
+        assert_eq!(asked, [1.0, 2.0]);
+    }
+
+    #[test]
+    fn a_full_light_history_does_not_retry_for_the_overflow() {
+        let empty: &[CompLayer] = &[];
+        let mut frame = FrameCall::bare(still_frame(), Vec::new(), empty);
+        assert!(frame.then_at(f64::NAN, "a moving light", 2).is_none());
+        for i in 0..MOST_MOMENTS {
+            frame.moments.push(Moment {
+                time: i as f64,
+                of: None,
+                comp: Vec::new(),
+                masks: Vec::new(),
+            });
+        }
+        for i in (0..MOST_MOMENTS).rev() {
+            assert!(frame.then_at(i as f64, "a moving light", 2).is_some());
+        }
+        assert!(frame.then_at(-1.0, "a moving light", 2).is_none());
+        assert_eq!(frame.moments_wanted.times.len(), MOST_MOMENTS);
+        assert!(frame.moments_wanted.take_if_missing().is_empty());
+    }
 
     /// The second parameter of an id has 1000 more, as in AE's projects, and
     /// says which id BAE gave it before; ids that nobody repeats stay, and so

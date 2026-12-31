@@ -1270,8 +1270,8 @@ pub struct PreRendered {
     /// expression at, that BAE did not send ([`ParamKeys::samples`]).
     #[serde(default)]
     pub values_at: Vec<f64>,
-    /// The comp times (seconds) it asks what the comp is at, that BAE did not send
-    /// ([`FrameContext::moments`]).
+    /// All comp times (seconds) it asked about, if any were missing from
+    /// [`FrameContext::moments`]. A retry needs the hits as well as the misses.
     #[serde(default)]
     pub moments_at: Vec<f64>,
     /// Whether its picture goes by the time itself, as the parameters are now
@@ -1926,8 +1926,9 @@ impl std::fmt::Display for RunnerError {
 
 impl std::error::Error for RunnerError {}
 
-/// How many times a frame is told of its comp at ([`FrameContext::moments`]).
-pub const MOST_MOMENTS: usize = 64;
+/// Bound the scene snapshots per frame ([`FrameContext::moments`]) while allowing
+/// a moving emitter's history of eight seconds at 30 fps.
+pub const MOST_MOMENTS: usize = 256;
 
 /// Before the names of the suites a plug-in that did not start asked for and
 /// BAE does not have, in what the runner says of it.

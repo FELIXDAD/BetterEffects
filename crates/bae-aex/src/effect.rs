@@ -3102,7 +3102,8 @@ impl AexEffect {
                     Ok(pre)
                         if pre.times.is_empty()
                             && pre.renders.is_empty()
-                            && pre.values_at.is_empty() =>
+                            && pre.values_at.is_empty()
+                            && pre.moments_at.is_empty() =>
                     {
                         let b = pre.bounds;
                         let all = IRect::new(b.left, b.top, b.right, b.bottom);
