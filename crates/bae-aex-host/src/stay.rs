@@ -103,8 +103,8 @@ pub struct Tracker {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stays {
     /// Analysis has its own process and lifetime, independent of idle hooks.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub trackers: Vec<Tracker>,
+    #[serde(default)]
+    pub trackers: Option<Vec<Tracker>>,
     /// There is a queue listener, even if the plug-in has no idle hook.
     #[serde(default)]
     pub monitors: Option<bool>,

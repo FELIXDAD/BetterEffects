@@ -3371,6 +3371,7 @@ impl Runner {
         fill(&mut shm.map[..len], &ranges, self.mapped).map_err(RunnerError::Failed)?;
         let shm = (!self.mapped).then(|| shm.spec());
         let count = frame.points.len();
+        self.told_where = true;
         match self.exchange_frame(&Request::Track { frame, shm })? {
             Reply::Tracked(points)
                 if points.len() == count && points.iter().flatten().all(|x| x.is_finite()) =>
