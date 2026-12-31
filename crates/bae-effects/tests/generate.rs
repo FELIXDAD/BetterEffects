@@ -979,3 +979,33 @@ fn ae_generator_bucket_previews_disconnected_matches() {
     assert_eq!(fill.get(1, 4), [1., 0., 0., 1.]);
     assert_eq!(fill.get(12, 4), [0., 0., 0., 1.]);
 }
+
+#[test]
+fn fractal_respects_coverage_and_paints_only_the_set_in_solid_color() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(320, 160);
+    let input = Pixels::new(rect, |_, _| [0., 0., 0., 0.5]);
+    let draw = |palette| {
+        run(
+            &gpu,
+            F32,
+            builtin("ADBE Fractal"),
+            vec![(18, Value::Int(palette))],
+            &input,
+            rect,
+            1.,
+        )
+    };
+    let solid = draw(4);
+    // Hue conversion can leave a one-ulp residual in a zero channel on Metal.
+    let [r, g, b, a] = solid.get(160, 80);
+    assert_eq!(a, 0.5);
+    assert!((r - 0.5).abs() <= f32::EPSILON && g.abs() <= f32::EPSILON && b.abs() <= f32::EPSILON);
+    assert_eq!(solid.get(4, 4), [0.; 4]);
+    let first = draw(1).get(4, 4);
+    assert_eq!(first[3], 0.5);
+    assert!((first[0] * 510. - 34.).abs() < 0.51);
+    assert!((first[2] * 510. - 11.).abs() < 0.51);
+    assert_eq!(draw(3).get(4, 4), [0., 0., 0., 0.5]);
+    assert!((draw(6).get(4, 4)[0] - 1. / 29.).abs() < 1e-5);
+}
