@@ -4778,3 +4778,18 @@ fn lumetri_auto_waits_for_the_input_and_sets_six_sliders_together() {
     );
     assert!(commands(seen(&fx, &mut panel, Vec::new()).0).is_empty());
 }
+
+#[test]
+fn expression_diagnostic_names_the_effect_and_parameter() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let effect = fx.apply(&layer, "ADBE Slider Control");
+    let error = bae_anim::AttrError {
+        prim: effect,
+        attr: bae_model::effect::param_attr(1),
+        message: "Bad argument".into(),
+        line: Some(1),
+    };
+    let text = crate::viewer::errors::describe(&fx.stage, &error);
+    assert!(text.contains("Slider Control ▸ Slider"), "{text}");
+}
