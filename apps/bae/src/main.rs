@@ -28,6 +28,7 @@ mod files;
 mod folders;
 mod graphics_card;
 mod headless;
+mod hub_key;
 mod i18n;
 mod illustrator_link;
 mod last_line;
