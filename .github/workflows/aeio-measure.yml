@@ -1,0 +1,73 @@
+name: AEIO examiner, cached sources and two native inputs
+on: { push: { branches: ['tmp/aeio-open-015-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - name: Check packaging and build the reader alone
+        run: |
+          set -eu
+          rustup toolchain install || rustup show
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-runner/examples/aeio_reader.rs crates/bae-aex-runner/examples/examiner/reader_options.rs
+          src="$PWD/crates/bae-aex-runner/examples/aeio_reader.rs"
+          if [ "$RUNNER_OS" = "Windows" ]; then src=$(cygpath -m "$src"); fi
+          mkdir bare
+          printf '[package]\nname = "aeio_reader"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\npath = "%s"\n[dependencies]\nafter-effects-sys = "=0.4.0"\n[workspace]\n' "$src" > bare/Cargo.toml
+          filter=a_rejected_input_reports_one_diagnostic_and_returns_success
+          sed -i '/report(BAD, c"Invalid BAE Three header"/d' "$src"
+          if cargo test --manifest-path bare/Cargo.toml --lib "$filter" > "$RUNNER_TEMP/red.log" 2>&1; then
+            echo "baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -32 "$RUNNER_TEMP/red.log"
+          grep -q "$filter .*FAILED" "$RUNNER_TEMP/red.log"
+          git restore --worktree -- crates/bae-aex-runner/examples/aeio_reader.rs
+          cargo test --manifest-path bare/Cargo.toml --lib "$filter"
+          cargo clippy --manifest-path bare/Cargo.toml --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation
+      - name: A cached image retains its frame hash when a reader arrives
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          src=crates/bae-media/src/library.rs
+          cp crates/bae-media/tests/late_reader.rs crates/bae-media/tests/hash_after_publish.rs
+          dst=crates/bae-media/tests/hash_after_publish.rs
+          sed -i 's/import_and_preview_pick_up_the_scan_without_claiming_builtin_files/cached_image_has_the_same_frame_key/' "$dst"
+          sed -i '/let generation = library.generation();/a\    let bmp = dir.path().join("cached.bmp");\n    image::RgbImage::new(4,4).save(&bmp).unwrap();\n    let key = || library.source_info(&bmp, &Default::default()).unwrap().content_hash(&bae_media::FrameRequest::new(0),bae_media::Time::ZERO);\n    let before = key();' "$dst"
+          sed -i '/assert_eq!(library.generation(), generation);/a\    assert_eq!(before, key());\n    assert_eq!(library.open_count(), 1);' "$dst"
+          sed -i '/pub fn generation(\&self) -> u64 {/{n;s/self.generation.load(Ordering::Acquire)/self.generation.load(Ordering::Acquire) + u64::from(!self.formats.installed().is_empty())/;}' "$src"
+          if cargo test --locked -p bae-media --test hash_after_publish > "$RUNNER_TEMP/registry.log" 2>&1; then
+            echo "baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -32 "$RUNNER_TEMP/registry.log"
+          grep -q 'cached_image_has_the_same_frame_key .*FAILED' "$RUNNER_TEMP/registry.log"
+          git restore --worktree -- "$src"
+          cargo test --locked -p bae-media --test hash_after_publish
+          cargo clippy --locked -p bae-render --lib --no-deps -- -D warnings
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 58
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          ipc=crates/bae-aex-host/src/ipc.rs
+          sed -i '/let said = text.strip_prefix("bae-aex-runner: ")/a\        eprintln!("{said}");' "$ipc"
+          printf '%s\n' 'mod install;' 'use bae_aex_host::ipc::{Runner, FileTime};' 'use install::{RUNNER, install};' 'use std::path::Path;' '#[test]' 'fn rejects_then_draws_two_inputs_on_one_registered_reader() {' '    let dir = tempfile::tempdir().unwrap();' '    let plugin = install(dir.path(), "aeio_reader", true);' '    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();' '    let reader = runner.file_formats(&plugin).unwrap().remove(0);' '    let pid = runner.pid();' '    let path = dir.path().join("坏文件.b3f");' '    std::fs::write(&path, [0;16]).unwrap();' '    assert!(!runner.verify_file(&reader, &path).unwrap());' '    let mut inputs = vec![];' '    for n in [7u8, 41] {' '        let path = dir.path().join(format!("三帧{n}.b3f"));' '        let mut bytes = *b"BAE3............";' '        bytes[4..].copy_from_slice(&[n,0,1,128, n,1,2,64, n,2,3,192]);' '        std::fs::write(&path, bytes).unwrap();' '        assert!(runner.verify_file(&reader, &path).unwrap());' '        let (id, info) = runner.open_file(&reader, &path).unwrap();' '        inputs.push((id,info,n));' '    }' '    assert_ne!(inputs[0].0,inputs[1].0);' '    for (file,t) in [(0,2),(1,1),(0,0),(1,2)] {' '        let (id,info,n) = inputs[file];' '        let at = FileTime{start:(t,24), duration:(1024,24576)};' '        let frame = runner.read_file_frame(id,info,at).unwrap();' '        assert_eq!(&frame[56*4..57*4], &[[128,64,192][t as usize],n,t as u8,t as u8+1]);' '    }' '    for (id,_,_) in inputs {runner.close_file(id).unwrap();}' '    assert_eq!(pid, runner.pid());' '}' > crates/bae-aex-runner/tests/aeio_message_draw.rs
+          cargo build --locked -p bae-aex-runner --example aeio_reader --bin bae-aex-runner
+          cargo test --locked -p bae-aex-runner --test aeio_message_draw -- --nocapture 2>&1 | tee "$RUNNER_TEMP/report.log"
+          test "$(grep -c 'AEIO (.*): "Invalid BAE Three header"' "$RUNNER_TEMP/report.log")" = 1
+          git restore --worktree -- "$ipc"
+          rm crates/bae-aex-runner/tests/aeio_message_draw.rs
+          cargo clippy --locked -p bae-aex-host -p bae-aex-runner -p bae-aex -p bae-media --all-targets --no-deps -- -D warnings
