@@ -2288,3 +2288,44 @@ fn frames_that_show_the_same_picture_are_drawn_once() {
     assert!((13..18).all(|frame| picture(frame) == first));
     assert!(picture(18) != first && picture(11) != first);
 }
+
+#[test]
+fn scrubbing_past_a_shown_picture_keeps_its_pending_ram_copy() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 120);
+    let _colors = stay_as_in(&p.h.stage);
+    p.resolution = [2, 2];
+    p.h.session().lock().dragging_time = true;
+    let at = |f| FrameRate::FPS_60.frame_to_time(f);
+    let deadline = crate::tests::hang_deadline();
+    for (from, to, purge) in [(0, 12, false), (24, 36, true)] {
+        let gate = p.worker.readback_gate();
+        let hold = gate.lock().unwrap();
+        while !p.shows_parked(from) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!p.worker.saved_in_ram(at(from)));
+        if purge {
+            p.worker.purge();
+        }
+        p.shows_parked(to);
+        drop(hold);
+        p.settles(to, TimeRange::new(at(to), at(to + 1)));
+        // Each transfer goes through one of two workers. Wait for the
+        // earlier one too even if the second worker finished first.
+        while Arc::strong_count(&gate) != 1 {
+            assert!(Instant::now() < deadline, "shown frame lost on seek");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(
+            p.worker.saved_in_ram(at(from)),
+            !purge,
+            "RAM copy after seek"
+        );
+        assert!(p.worker.saved_in_ram(at(to)));
+        assert_eq!(p.worker.shown_time(), Some(at(to)));
+    }
+}
