@@ -57,6 +57,9 @@ impl EffectTarget for Fields<'_> {
     fn gpu(&self) -> &Arc<GpuContext> {
         self.target.gpu()
     }
+    fn late(&self) -> bool {
+        self.target.late()
+    }
     fn format(&self) -> wgpu::TextureFormat {
         self.target.format()
     }
