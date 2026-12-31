@@ -593,7 +593,48 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Lock", "锁定"),
     ("Shy", "消隐"),
     ("Collapse Transformations", "折叠变换"),
+    (
+        "Video – Hide this layer’s picture in the composition",
+        "视频 — 在合成中隐藏此图层的画面",
+    ),
+    ("Audio – Mute this layer", "音频 — 将此图层静音"),
+    (
+        "Solo – Hide layers that are not soloed",
+        "单独 — 隐藏未单独显示的图层",
+    ),
+    (
+        "Lock – Prevent edits to this layer",
+        "锁定 — 防止编辑此图层",
+    ),
+    (
+        "Shy – Hide this layer in the timeline",
+        "消隐 — 在时间轴中隐藏此图层",
+    ),
+    (
+        "Collapse Transformations for precomps or Continuously Rasterize vector layers",
+        "折叠预合成的变换或连续栅格化矢量图层",
+    ),
     ("Quality and Sampling", "质量和采样"),
+    (
+        "Effect – Turn off all effects on this layer",
+        "效果 — 关闭此图层的所有效果",
+    ),
+    (
+        "Frame Blending – Blend neighboring frames to create intermediate frames",
+        "帧混合 — 混合相邻帧以生成中间帧",
+    ),
+    (
+        "Motion Blur – Simulate the camera’s exposure time",
+        "运动模糊 — 模拟快门曝光时间",
+    ),
+    (
+        "Adjustment Layer – Apply effects to the layers below",
+        "调整图层 — 将效果应用到下方图层的合成结果",
+    ),
+    (
+        "3D Layer – Position and rotate this layer in three dimensions",
+        "3D 图层 — 在三维空间中移动和旋转此图层",
+    ),
     ("Motion Blur", "运动模糊"),
     ("3D Layer", "3D 图层"),
     ("Current Time", "当前时间"),
