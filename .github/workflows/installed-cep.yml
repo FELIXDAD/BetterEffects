@@ -1,0 +1,97 @@
+name: Upgrade existing CEP profiles
+on:
+  push:
+    branches: [tmp/feedback-b-3499-upgrade]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: '1'
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install -q pillow comtypes
+          rustup show
+          New-Item -ItemType Directory -Force results
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Seed portable profile with the original 0.2.14
+        run: |
+          curl.exe -fsSL "https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.14/BAE-0.2.14-x86_64-windows.zip" -o bae.zip
+          if ((Get-FileHash bae.zip).Hash -ne "0b80e81208970202f1cd7aa45c59801cb8a70368d430f01f0000a903d257f385") {throw 'Bad digest'}
+          Expand-Archive bae.zip -DestinationPath dist
+          $exe = (Get-ChildItem dist -Recurse -Filter bae.exe | Select-Object -First 1).FullName
+          if (-not $exe) {throw 'No release app'}
+          $env:HOME = Join-Path $PWD 'results\portable\home'
+          New-Item -ItemType Directory -Force $env:HOME
+          python -u tools/windows/installed_panel.py $exe results/portable --portable 2>&1 | Tee-Object -FilePath results/original-open.txt
+          if ($LASTEXITCODE) {throw 'No portable profile'}
+      - name: Compile the release and measure it
+        run: |
+          git switch --detach bba891dd3c5
+          if ($LASTEXITCODE) {throw 'Bad revision'}
+          cargo xtask size --no-breakdown --json results/fixed.json 2>&1 | Tee-Object -FilePath results/fixed-build.txt | Select-Object -Last 20
+          if (!(Test-Path results/fixed.json)) {throw 'Build failed'}
+      - name: Upgrade portable in place
+        run: |
+          $exe = (Get-ChildItem dist -Recurse -Filter bae.exe | Select-Object -First 1).FullName
+          Copy-Item target/release/bae.exe -Destination $exe -Force
+          $env:HOME = Join-Path $PWD 'results\portable\home'
+          python -u tools/windows/installed_panel.py $exe results/portable --portable 2>&1 | Tee-Object -FilePath results/upgrade-open.txt
+          if ($LASTEXITCODE) {throw 'Portable upgrade failed'}
+      - name: Program Files with non-writable old profile
+        if: always() && hashFiles('results/fixed.json') != ''
+        run: |
+          $install = Join-Path $env:ProgramFiles "BAE test $env:GITHUB_RUN_ID"
+          New-Item -ItemType Directory -Path $install -ErrorAction Stop
+          $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $exe = Join-Path $install 'bae.exe'
+          Copy-Item target/release/bae.exe -Destination $exe
+          $env:HOME = Join-Path $PWD 'results\blocked\home'
+          New-Item -ItemType Directory -Force $env:HOME
+          $old = "$exe.WebView2"
+          New-Item -ItemType Directory -Path $old
+          Set-Content -Path "$old\sentinel.txt" -Value keep
+          try {
+            foreach ($target in @($old, $install)) {
+              icacls $target /deny "*${sid}:(WD,AD)"
+              if ($LASTEXITCODE) {throw 'Cannot enforce read-only test'}
+            }
+            python -u tools/windows/installed_panel.py $exe results/blocked --blocked 2>&1 | Tee-Object -FilePath results/blocked-open.txt
+            if ($LASTEXITCODE) {throw 'Blocked profile failed'}
+            if ((Get-ChildItem -LiteralPath $old -Name -Force) -ne 'sentinel.txt' -or (Get-Content "$old\sentinel.txt") -ne 'keep') {throw 'Old profile changed'}
+          } finally {
+            icacls $install /remove:d "*${sid}"
+            icacls $old /remove:d "*${sid}"
+          }
+      - name: Lint the Windows code
+        run: cargo clippy --locked -p bae-shell --lib --no-deps -- -D warnings
+      - name: Measure the base for comparison
+        run: |
+          git switch --detach 6f35f6e9de6
+          if ($LASTEXITCODE) {throw 'Bad revision'}
+          cargo xtask size --no-breakdown --json results/base.json 2>&1 | Tee-Object -FilePath results/base-build.txt | Select-Object -Last 20
+          if (!(Test-Path results/base.json)) {throw 'Build failed'}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade
+          path: |
+            results/*/after-*/*.png
+            results/*/after-*/bae.txt
+            results/*.txt
+            results/*.json
+          retention-days: 2
