@@ -42,7 +42,7 @@ pub(crate) fn items(queue: &mut RenderQueue, stage: &Stage, library: Option<&Lib
 }
 
 fn needs_output(item: &QueueItem) -> bool {
-    item.outputs.iter().any(|o| o.output.trim().is_empty())
+    item.needs_output()
 }
 
 /// AE's `RQItemStatus`.
@@ -156,7 +156,7 @@ fn format_number(format: ExportFormat) -> i64 {
         ExportFormat::Targa => 13,
         ExportFormat::Aiff => 0,
         ExportFormat::Mp3 => 5,
-        ExportFormat::Gif | ExportFormat::M4a => -1,
+        ExportFormat::Gif | ExportFormat::M4a | ExportFormat::Installed(_) => -1,
         ExportFormat::Wav => 14,
         _ => 9,
     }
@@ -164,6 +164,9 @@ fn format_number(format: ExportFormat) -> i64 {
 
 /// `OutputModule.getSettings(GetSettingsFormat.NUMBER)`.
 fn output_settings(item: &QueueItem, o: &QueueOutput, comp: Option<&CompInfo>) -> Value {
+    if let Some(original) = &o.unavailable {
+        return json!({"Format": original.format_id()});
+    }
     let sound = o.format.is_audio();
     let depth = i64::from(o.bits)
         * match o.channels {
@@ -199,7 +202,7 @@ fn output_settings(item: &QueueItem, o: &QueueOutput, comp: Option<&CompInfo>) -
         "Include Source XMP Metadata": false,
         "Lock Aspect Ratio": o.geometry.lock_aspect,
         "Output Audio": match o.audio.output {
-            _ if o.format.is_image() || o.format==ExportFormat::Gif => 1,
+            _ if !o.format.carries_audio() => 1,
             OutputAudio::Off => 1,
             OutputAudio::On => 2,
             OutputAudio::Auto => 3,
@@ -267,7 +270,11 @@ pub(crate) fn set(
     values: &Map<String, Value>,
 ) -> Result<()> {
     queue.follow(stage);
-    let item = queue.item_mut(id).ok_or("invalid queue item")?;
+    let item = queue
+        .items
+        .iter_mut()
+        .find(|i| i.id == id)
+        .ok_or("invalid queue item")?;
     let comp = bae_motion::query::comp_info(stage, &item.comp).ok_or("the comp is gone")?;
     // Nothing of it when one is refused.
     let mut edited = item.clone();
@@ -283,7 +290,10 @@ pub(crate) fn set(
             }
         }
     }
-    *item = edited;
+    queue
+        .history
+        .edited(std::mem::replace(item, edited), item, module.is_some());
+    queue.changed();
     Ok(())
 }
 
@@ -538,7 +548,7 @@ fn write_to(output: &mut QueueOutput, path: &str) {
     let path = Path::new(path);
     let known = path
         .extension()
-        .is_none_or(|e| ExportFormat::parse(&e.to_string_lossy().to_ascii_lowercase()).is_some());
+        .is_none_or(|e| super::known_extension(e).is_some());
     let path = if let (true, Some(stem)) = (known, path.file_stem()) {
         let mut stem = stem.to_string_lossy().into_owned();
         if !output.format.is_image() {
@@ -594,8 +604,7 @@ pub(crate) fn duplicate(queue: &mut RenderQueue, id: u64) -> Result<u64> {
 pub(crate) fn add_output(queue: &mut RenderQueue, id: u64) -> Result<usize> {
     let item = queue.item_mut(id).ok_or("invalid queue item")?;
     let naming = filenames::Naming::default();
-    item.outputs
-        .push(QueueOutput::new(DEFAULT_FORMAT, String::new(), naming));
+    item.push_output(QueueOutput::new(DEFAULT_FORMAT, String::new(), naming));
     Ok(item.outputs.len())
 }
 

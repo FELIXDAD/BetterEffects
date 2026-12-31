@@ -9437,3 +9437,15 @@ fn gaps_effects_and_presets_have_accessible_row_icons() {
         assert!(labels.iter().any(|l| l == label), "{labels:?}");
     }
 }
+
+#[test]
+fn canceling_unlabeled_alpha_does_not_import_the_item() {
+    let h = Harness::new();
+    let file = serde_json::from_value(json!({"path":"edge.tga"})).unwrap();
+    h.dialogs().lock().unlabeled_queue.push_back(
+        crate::dialogs::unlabeled_alpha::UnlabeledAlpha::new(file, json!({})),
+    );
+    let out = h.answer_dialog(egui::Key::Escape);
+    assert!(out.invocations.is_empty());
+    assert!(!h.dialogs().is_open());
+}

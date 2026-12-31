@@ -19,7 +19,8 @@ pub struct ItemSound {
 }
 
 /// A file's sound as it is read.
-pub(crate) trait Samples {
+pub trait Samples {
+    /// Stream description, independent of the current read position.
     fn info(&self) -> &AudioInfo;
     /// `count` sample frames from `start` on, interleaved; fewer at the end.
     fn read_window(&mut self, start: u64, count: u64) -> Result<&[f32], MediaError>;

@@ -697,6 +697,7 @@ const AE_FORMATS: &[(&str, AeFormat)] = &[
 /// The Format menu entry of `format`.
 fn ae_format_label(format: ExportFormat) -> &'static str {
     match format {
+        ExportFormat::Installed(key) => key.writer().name(),
         ExportFormat::Png => "PNG Sequence",
         ExportFormat::Tiff => "TIFF Sequence",
         ExportFormat::Jpeg => "JPEG Sequence",
@@ -734,6 +735,7 @@ fn format_menu(current: ExportFormat) -> Vec<(&'static str, Option<ExportFormat>
         };
         out.push((label, target));
     }
+    out.extend(ExportFormat::writers().map(|format| (ae_format_label(format), Some(format))));
     out
 }
 
@@ -784,7 +786,7 @@ fn audio_only(format: ExportFormat) -> bool {
 
 /// Whether the output can carry sound.
 fn has_audio(format: ExportFormat) -> bool {
-    !format.is_image() && format != ExportFormat::Gif
+    format.carries_audio()
 }
 
 /// Which Format Options dialog a format has.
@@ -955,6 +957,7 @@ pub struct OutputModule {
 #[derive(Clone, Debug, PartialEq)]
 struct Opts {
     format: ExportFormat,
+    writer_options: Vec<u8>,
     bit_rate: f64,
     /// Bitrate Encoding: CBR instead of VBR, 1 pass.
     constant_bit_rate: bool,
@@ -971,6 +974,9 @@ impl Opts {
     /// A new format: its default depth and compression; a sound file always
     /// writes sound.
     fn set_format(&mut self, format: ExportFormat) {
+        if format != self.format {
+            self.writer_options.clear();
+        }
         if format.is_audio() {
             if format != ExportFormat::Wav {
                 self.audio.bits = 16;
@@ -1010,6 +1016,7 @@ impl OutputModule {
             first: it.start,
             o: Opts {
                 format: out.format,
+                writer_options: out.writer_options.clone(),
                 bit_rate: out.bit_rate_mbps,
                 constant_bit_rate: out.constant_bit_rate,
                 pcm_audio: out.pcm_audio,
@@ -1110,7 +1117,7 @@ impl OutputModule {
             Some(Outcome::Ok) => {
                 self.accepted = true;
                 let mut q = self.queue.lock();
-                if let Some(item) = q.item_mut(self.item) {
+                if let Some(item) = q.edit_item(self.item, "Set Output Module") {
                     item.post_render = post_action(self.post, || {
                         self.post_target
                             .clone()
@@ -1135,6 +1142,7 @@ impl OutputModule {
                             render_queue::default_bits(o.format)
                         };
                         it.compression = o.compression.clone();
+                        it.writer_options.clone_from(&o.writer_options);
                         it.straight = self.straight;
                         it.color_space.clone_from(&self.color_space);
                         it.preserve_rgb = self.preserve_rgb;
@@ -1200,7 +1208,11 @@ impl OutputModule {
                     .map(|&(label, target)| format_choice(label, target.is_some()))
                     .collect();
                 let current = ae_format_label(self.o.format);
-                let mut i = menu.iter().position(|(l, _)| *l == current).unwrap_or(0);
+                let mut i = menu
+                    .iter()
+                    .position(|(_, target)| *target == Some(self.o.format))
+                    .or_else(|| menu.iter().position(|(l, _)| *l == current))
+                    .unwrap_or(0);
                 if dialog::searchable_dropdown(ui, "om-format", &mut i, &choices, 200.0).changed()
                     && let Some(Some(format)) = menu.get(i).map(|e| e.1)
                 {
@@ -2698,6 +2710,7 @@ mod tests {
         let mut sub = SubDialog::H264 { tab: 0 };
         let mut opts = Opts {
             format: ExportFormat::H264,
+            writer_options: Vec::new(),
             bit_rate: 15.0,
             constant_bit_rate: false,
             pcm_audio: true,
@@ -2781,6 +2794,7 @@ mod tests {
         let mut sub = video_options(ExportFormat::Targa, Channels::RgbAlpha).unwrap();
         let mut opts = Opts {
             format: ExportFormat::Targa,
+            writer_options: Vec::new(),
             bit_rate: 15.0,
             constant_bit_rate: false,
             pcm_audio: true,

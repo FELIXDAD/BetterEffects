@@ -53,6 +53,7 @@ mod ae_suites;
 #[macro_use]
 mod padding;
 mod aegp;
+pub mod aeio;
 #[cfg(target_os = "macos")]
 mod bundle;
 mod color;

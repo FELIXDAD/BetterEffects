@@ -25,7 +25,7 @@ use crate::host::{Call, OtherEffect, When, call, running, unsupported};
 /// Suites AE always has whose functions the runner does not give yet:
 /// plug-ins get them, and every function says which one was called (its
 /// slot in the suite) and fails, so a log shows what to implement next.
-const STUBBED_SUITES: [&[u8]; 35] = [
+const STUBBED_SUITES: [&[u8]; 36] = [
     b"AEGP Stream Suite\0",
     b"AEGP Keyframe Suite\0",
     b"AEGP Dynamic Stream Suite\0",
@@ -61,13 +61,14 @@ const STUBBED_SUITES: [&[u8]; 35] = [
     b"AEGP Output Module Suite\0",
     b"AEGP File Import Manager Suite\0",
     b"AEGP Render Asyc Manager Suite\0",
+    b"AEGP IO In Suite\0",
 ];
 
 /// Function slots of a stubbed suite (more than any of them has).
 pub(crate) const STUB_SLOTS: usize = 64;
 /// Tables for suites AE has that the runner does not: a plug-in gets them as
 /// in AE, and is told when it calls one of their functions.
-const SPARE_TABLES: usize = 9;
+const SPARE_TABLES: usize = 8;
 
 /// A suite function slot. Stubs read the first eight integer arguments
 /// (registers or stack slots of the call; those a caller did not pass are
@@ -1051,6 +1052,7 @@ mod footage;
 mod hash;
 mod idle;
 mod idle_effects;
+pub(crate) mod input;
 mod item_sound;
 mod items;
 mod iterate;
@@ -1151,9 +1153,10 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         }
         n if n == ae::kAEGPUtilitySuite => utility_suite(version)?,
         n if n == ae::kAEGPRegisterSuite && (6..=8).contains(&version) => {
-            stub_pointer(&register::REGISTER_SUITE5)
+            register::suite(version).as_ptr().cast()
         }
         n if n == ae::kAEGPFIMSuite => register::import_suite(version)?,
+        b"AEGP IO In Suite\0" => input::suite(version)?,
         n if n == ae::kAEGPCommandSuite && v(ae::kAEGPCommandSuiteVersion1) => {
             stub_pointer(&menus::SUITE1)
         }
