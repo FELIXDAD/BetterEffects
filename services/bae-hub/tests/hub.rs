@@ -1087,3 +1087,23 @@ fn the_recent_projects_list_must_not_recreate_a_deleted_project() {
     ));
     assert!(!root.join(PROJECT).exists());
 }
+
+#[test]
+fn a_writer_reopening_a_server_copy_must_not_silently_become_an_anonymous_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = config(dir.path());
+    cfg.anonymous = Anonymous::Read;
+    let hub = start(cfg);
+    let addr = hub.local_addr();
+    let editor = connect(addr, PROJECT, Some(WRITE)).unwrap();
+    let endpoint = format!("{}?existing=1&write=1", url(addr, PROJECT));
+    let open = |token| bae_sync::HubTransport::connect(&endpoint, token, Duration::from_secs(10));
+    assert!(matches!(
+        open(None),
+        Err(bae_sync::SyncError::HubRefused { status: 401, .. })
+    ));
+    assert_eq!(open(Some(WRITE)).unwrap().access(), bae_sync::Access::Write);
+    assert_eq!(open(Some(READ)).unwrap().access(), bae_sync::Access::Read);
+    assert!(connect(addr, PROJECT, None).is_ok());
+    drop(editor);
+}
