@@ -285,6 +285,19 @@ fn the_ruler_uses_the_playback_worker_without_replacing_the_ui_evaluation() {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
+    // A cached picture needs no round-trip to the evaluator without handles.
+    h.select(&[]);
+    for target in [start, at] {
+        h.session().lock().set_time(&info, target);
+        register(&registry);
+        h.frame(Vec::new(), Modifiers::NONE);
+        let player = &h.viewer.gpu.as_ref().unwrap().playback;
+        assert_eq!(player.shown_time(), Some(target));
+        assert_eq!(
+            player.shown_viewport(),
+            Some(h.viewer.last_picture.as_ref().unwrap().1.viewport)
+        );
+    }
     let old = h
         .viewer
         .eval
