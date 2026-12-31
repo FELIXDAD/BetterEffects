@@ -1,0 +1,54 @@
+name: Release rehearsal
+on:
+  push:
+    branches: [tmp/train-394realb]
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52970902656
+          name: isolated-tools
+          path: rehearsal
+      - name: Exercise the window menu on a separate desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp tools/train/real/{overlap.py,desktop-lab.py,desk016.py} rehearsal/
+          python -m pip install -q pillow
+          cd rehearsal
+          python -X utf8 -B -u desktop-lab.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence
+          retention-days: 2
+          path: |
+            rehearsal/*/bae.log
+            rehearsal/*/evidence.json
+            rehearsal/lab.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: isolated-tools
+          retention-days: 2
+          path: |
+            rehearsal/*.py
+            rehearsal/release*.json
+            rehearsal/shipped_scenes.jsx
+            rehearsal/plugins
+            rehearsal/update-15.exe
+            !rehearsal/test.py
+            !rehearsal/desktop-lab.py
