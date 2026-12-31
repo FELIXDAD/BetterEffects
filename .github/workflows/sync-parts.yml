@@ -1,0 +1,69 @@
+name: Check range coverage, offline resumes, paste, released receivers and 400 MiB
+on:
+  push:
+    branches: [tmp/feedback-sync-parts-017b]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 9
+      - run: |
+          mkdir -p "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/sync-build" >> "$GITHUB_ENV"
+      - name: Confirm failures before splitting
+        run: |
+          trap 'git restore --source=HEAD -- crates/bae-sync/src crates/bae-sync/tests/segmented.rs' EXIT
+          git restore --source=6ee8496d78d -- crates/bae-sync/src crates/bae-sync/tests/segmented.rs
+          if cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-sync --test segmented > red.log 2>&1; then exit 1; fi
+          tail -45 red.log
+          grep -q 'each_wire_update_is_a_causal_prefix_even_on_a_slow_link ... FAILED' red.log
+          grep -q 'both_append_and_repair_fit_old_folder_records ... FAILED' red.log
+      - name: Segmentation, coverage, reconnects and interrupted paste
+        if: "!cancelled()"
+        run: |
+          function check_sync { cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-sync "$@"; }
+          check_sync --test segmented -- --nocapture
+          check_sync --lib -- only_a_gap_in_the_requested_ranges a_segmented_repair_does_not_replace too_large over_the_record_limit
+          check_sync --test branches -- a_branch_with_a_large_history a_deleted_branch_no_longer_fails
+      - name: Sync lint and hub record limit
+        if: "!cancelled()"
+        run: |
+          cargo --config 'profile.dev.package."*".opt-level=0' clippy --locked -p bae-sync --all-targets --features hub -- -D warnings
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-hub --lib -- a_change_over_the_store_record_limit a_layer_whose_snapshot_is_over_the_store_record_limit
+      - name: Release build for the current Hub and first pump measurement
+        if: "!cancelled()"
+        run: |
+          cargo build --release --locked -p bae-hub --example sync_probe --message-format=json > current.json || { tail -5 current.json; exit 1; }
+          cp "$(jq -r 'select(.executable != null and .target.name == "sync_probe") | .executable' current.json)" "$RUNNER_TEMP/current"
+          /usr/bin/time -v "$RUNNER_TEMP/current" bench
+      - name: Linux release clients from the two pinned tags
+        if: "!cancelled()"
+        run: |
+          cp services/bae-hub/examples/sync_probe.rs "$RUNNER_TEMP/probe.rs"
+          git fetch --no-tags --depth=1 origin refs/tags/v0.2.14:refs/tags/v0.2.14 refs/tags/v0.2.15:refs/tags/v0.2.15
+          for tag in v0.2.14 v0.2.15; do
+            git switch --detach "$tag"
+            git rev-parse HEAD
+            mkdir -p services/bae-hub/examples
+            cp "$RUNNER_TEMP/probe.rs" services/bae-hub/examples/sync_probe.rs
+            cargo build --release --locked -p bae-hub --example sync_probe --message-format=json > legacy.json || { tail -5 legacy.json; exit 1; }
+            cp "$(jq -r 'select(.executable != null and .target.name == "sync_probe") | .executable' legacy.json)" "$RUNNER_TEMP/$tag"
+          done
+          "$RUNNER_TEMP/current" serve "$RUNNER_TEMP/v0.2.14" "$RUNNER_TEMP/v0.2.15"
