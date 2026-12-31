@@ -304,8 +304,8 @@ impl AppModule for MotionUiModule {
         app.insert_resource::<std::sync::Arc<dyn bae_script::ScriptView>>(std::sync::Arc::new(
             session.downgrade(),
         ));
-        // Space should play sound as soon as the window is up, GPU or not.
-        session.start_audio();
+        // Populate preferences without claiming the audio device.
+        session.refresh_output_devices();
         let _ = app.register_arc::<dyn bae_gpu::WarmUp>(
             "bae.media/audio-output",
             std::sync::Arc::new(session.downgrade()),

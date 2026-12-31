@@ -4030,9 +4030,6 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         crate::audio_analysis::convert(cx, &info);
         return true;
     }
-    if id == ids::PLAY {
-        session.retry_audio_for(cx, &info);
-    }
     if id == ids::DELETE && crate::viewer::puppet_tool::delete_selected(cx, session) {
         return true;
     }

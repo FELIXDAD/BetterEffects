@@ -3653,6 +3653,73 @@ fn mix_impulse(h: &mut Harness, dir: &std::path::Path, rate: u32) -> PrimPath {
 }
 
 #[test]
+fn silent_preview_leaves_the_device_closed() {
+    let mut h = Harness::new();
+    let (comp, _, _) = h.comp_with_layers();
+    let session = h.session();
+    session.lock().open_comp(&comp);
+    h.action(
+        &mut TimelinePanel::default(),
+        Invocation::new(crate::actions::ids::PLAY),
+    );
+    session.keep_sound();
+    let s = session.lock();
+    assert!(s.is_playing());
+    assert_eq!(s.audio_device(), (false, false));
+}
+
+#[test]
+#[ignore = "requires an audio endpoint"]
+fn idle_device_releases_and_reopens_without_losing_sample_zero() {
+    use std::time::{Duration, Instant};
+    let mut h = Harness::new();
+    let (comp, _, _) = h.comp_with_layers();
+    let dir = tempfile::tempdir().unwrap();
+    let asset = mix_impulse(&mut h, dir.path(), 48_000);
+    h.run(
+        "layer.create",
+        json!({"kind":"audio","comp":comp,"source":asset}),
+    );
+    let session = h.session();
+    session.lock().open_comp(&comp);
+    let mut timeline = TimelinePanel::default();
+    let info = query::comp_info(&h.stage, &comp).unwrap();
+    for pause in [0, 150, 3300] {
+        // No redraws between plays, as when minimized.
+        std::thread::sleep(Duration::from_millis(pause));
+        session.lock().set_time(&info, Time::ZERO);
+        let warm = session.lock().audio_device().1;
+        let start = Instant::now();
+        h.action(&mut timeline, Invocation::new(crate::actions::ids::PLAY));
+        let mut opened = warm.then_some(Duration::ZERO);
+        loop {
+            let mut s = session.lock();
+            s.tick(Instant::now());
+            if let Some(output) = &s.output {
+                opened.get_or_insert_with(|| start.elapsed());
+                if output.peaks()[0] > 0.1 {
+                    println!(
+                        "audio timing pause={pause}ms warm={warm} open={:?} first={:?}",
+                        opened.unwrap(),
+                        start.elapsed()
+                    );
+                    assert!(s.audio_clock());
+                    s.stop();
+                    break;
+                }
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "missing initial impulse"
+            );
+            drop(s);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(warm, pause == 150);
+    }
+}
+
+#[test]
 fn mix_resamples_8khz_audio_to_the_48khz_project() {
     let mut h = Harness::new();
     let (comp, _, _) = h.comp_with_layers();

@@ -176,6 +176,8 @@ impl Sink {
 #[derive(Debug, Default)]
 pub struct OutputDevices {
     pub default_name: String,
+    /// Selected endpoint and its native format, without starting a stream.
+    pub selected: Option<(String, u16, u32)>,
     /// Stable backend ID and user-visible name.
     pub outputs: Arc<[(String, String)]>,
 }
@@ -183,9 +185,14 @@ pub struct OutputDevices {
 impl OutputDevices {
     /// Enumerate on the device worker. Some drivers block while enumerating.
     pub fn enumerate() -> Self {
+        Self::enumerate_for(&OutputConfig::default())
+    }
+
+    pub fn enumerate_for(request: &OutputConfig) -> Self {
         let host = cpal::default_host();
-        let default_name = host
-            .default_output_device()
+        let default = host.default_output_device();
+        let default_name = default
+            .as_ref()
             .and_then(|device| device.description().ok())
             .map(|description| description.name().to_owned())
             .unwrap_or_default();
@@ -200,7 +207,16 @@ impl OutputDevices {
                 ))
             })
             .collect();
+        let selected = request.device(&host).or(default).and_then(|device| {
+            let config = device.default_output_config().ok()?;
+            Some((
+                device.description().ok()?.name().to_owned(),
+                config.channels(),
+                config.sample_rate(),
+            ))
+        });
         Self {
+            selected,
             default_name,
             outputs,
         }
@@ -212,6 +228,15 @@ impl OutputDevices {
 pub struct OutputConfig {
     pub device_id: String,
     pub latency_ms: u32,
+}
+
+impl OutputConfig {
+    fn device(&self, host: &cpal::Host) -> Option<cpal::Device> {
+        (self.device_id != "system_default")
+            .then(|| self.device_id.parse().ok())
+            .flatten()
+            .and_then(|id| host.device_by_id(&id))
+    }
 }
 
 impl Default for OutputConfig {
@@ -240,6 +265,7 @@ pub struct AudioOutput {
     buffer_frames: Option<u32>,
     by_name: Option<cpal::DeviceId>,
     asked: Mutex<Asked>,
+    idle_since: Mutex<Option<Instant>>,
 }
 impl std::fmt::Debug for AudioOutput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -260,11 +286,7 @@ impl AudioOutput {
         let host = cpal::default_host();
         // A saved device that is gone (unplugged, renamed) plays on the
         // system's default output instead of going silent.
-        let chosen = (request.device_id != "system_default")
-            .then(|| request.device_id.parse().ok())
-            .flatten()
-            .and_then(|id| host.device_by_id(&id));
-        if let Some(device) = chosen {
+        if let Some(device) = request.device(&host) {
             return Self::open_device(&device, request.latency_ms);
         }
         let device = host
@@ -361,12 +383,17 @@ impl AudioOutput {
             channels,
             buffer_frames,
             by_name: None,
+            idle_since: Mutex::new(Some(Instant::now())),
             asked: Mutex::new(Asked(0, Instant::now())),
         })
     }
 
     /// Install a snapshot on the producer. Media probing happens there.
     pub fn prepare(&self, mix: AudioMix) {
+        self.idle_since
+            .lock()
+            .unwrap()
+            .get_or_insert_with(Instant::now);
         self.monitor.epoch.fetch_add(1, Ordering::AcqRel);
         let _ = self.commands.send(producer::Command::Prepare(mix));
     }
@@ -397,6 +424,7 @@ impl AudioOutput {
 
     fn start(&self, from: Time, range: TimeRange, repeat: bool) {
         self.hold_for_video(false);
+        *self.idle_since.lock().unwrap() = None;
         self.set_loop(repeat);
         let epoch = self.monitor.epoch.fetch_add(1, Ordering::AcqRel) + 1;
         let _ = self.commands.send(producer::Command::Seek {
@@ -496,8 +524,21 @@ impl AudioOutput {
         self.monitor.audible.load(Ordering::Relaxed)
     }
 
+    /// Control thread only. A scrub can finish without an explicit stop.
+    pub fn idle_for(&self) -> Duration {
+        let mut since = self.idle_since.lock().unwrap();
+        if since.is_none() && self.finished() {
+            *since = Some(Instant::now());
+        }
+        since.map_or(Duration::ZERO, |at| at.elapsed())
+    }
+
     /// Silence queued audio while retaining the device and the prepared sources.
     pub fn stop(&self) {
+        self.idle_since
+            .lock()
+            .unwrap()
+            .get_or_insert_with(Instant::now);
         self.hold(false);
         self.hold_for_video(false);
         self.monitor.epoch.fetch_add(1, Ordering::AcqRel);

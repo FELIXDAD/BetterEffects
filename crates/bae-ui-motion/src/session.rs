@@ -655,6 +655,19 @@ impl TextParts {
     }
 }
 
+// Keep only the latest request while the driver negotiates. None cues the
+// composition clock, Some plays a scrub or footage immediately.
+struct PendingAudio {
+    mix: bae_media::mix::AudioMix,
+    seek: Option<(Time, TimeRange, bool)>,
+}
+
+impl std::fmt::Debug for PendingAudio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("PendingAudio").field(&self.seek).finish()
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Session {
     /// Directory of the AEP opened as this untitled project.
@@ -785,6 +798,9 @@ pub struct Session {
     /// That no device is there was said to somebody who played sound.
     no_sound_said: bool,
     opening_audio: bool,
+    watching_audio: bool,
+    pending_audio: Option<Box<PendingAudio>>,
+    pub(crate) resume_footage: bool,
     audio_clock: bool,
     mute_slow_preview: bool,
     /// Nobody sees BAE's windows ([`Session::set_window_seen`]).
@@ -1007,6 +1023,7 @@ impl Session {
             master_db,
             retry_audio_after,
             opening_audio,
+            watching_audio,
             no_sound_said,
             mute_slow_preview,
             unwatched,
@@ -1085,6 +1102,8 @@ impl Session {
             audio_clock: _,
             last_scrub: _,
             mix_revision: _,
+            pending_audio: _,
+            resume_footage: _,
             mix_has_audio: _,
             footage_sound: _,
             next_options: _,
@@ -1153,6 +1172,7 @@ impl Session {
             master_db,
             retry_audio_after,
             opening_audio,
+            watching_audio,
             no_sound_said,
             mute_slow_preview,
             unwatched,
@@ -1206,11 +1226,9 @@ impl SharedSession {
     /// frees its session, and the device opened for it is closed.
     fn open_audio(session: &WeakSession) -> Result<(), String> {
         bae_gpu::warm_up::lower_priority();
-        let devices = bae_media::playback::OutputDevices::enumerate();
         let Some(shared) = session.upgrade() else {
             return Ok(());
         };
-        shared.lock().output_devices = Arc::new(devices);
         let mut config = shared.lock().output_config.clone();
         // One that does not follow the default device by itself, and is that still.
         let named = {
@@ -1241,27 +1259,55 @@ impl SharedSession {
                     output.set_channel_mapping(s.audio_mapping.0, s.audio_mapping.1);
                     output.set_gain(10.0_f32.powf(s.master_db / 20.0));
                     let previous = s.output.replace(output);
-                    s.mix_revision = None;
-                    if let Some(pb) = &mut s.playback {
-                        // (What it says of the sound is of the other device.)
-                        pb.sound = None;
-                    }
+                    s.output_ready();
+                    let watch = !std::mem::replace(&mut s.watching_audio, true);
                     s.retry_audio_after = None;
                     s.no_sound_said = false;
                     drop(s);
+                    drop(shared);
                     drop(previous);
+                    if watch {
+                        Self::release_idle(session);
+                    }
                     Ok(())
                 }
                 Err(error) => {
                     let previous = s.output.take();
                     s.audio_clock = false;
-                    s.mix_revision = None;
+                    s.pending_audio = None;
                     s.retry_audio_after = Some(Instant::now() + std::time::Duration::from_secs(2));
                     drop(s);
                     drop(previous);
                     Err(error)
                 }
             };
+        }
+    }
+
+    /// Reuse the opening thread. A stopped or minimized window may never tick again.
+    fn release_idle(session: &WeakSession) {
+        const GRACE: Duration = Duration::from_secs(3);
+        let mut wait = GRACE;
+        loop {
+            std::thread::sleep(wait);
+            let Some(shared) = session.upgrade() else {
+                return;
+            };
+            let mut s = shared.lock();
+            if let Some(output) = &s.output {
+                let idle = output.idle_for();
+                if idle < GRACE {
+                    wait = GRACE - idle;
+                    continue;
+                }
+            }
+            s.watching_audio = false;
+            s.mix_revision = None;
+            s.last_scrub = None;
+            let old = s.output.take();
+            drop(s);
+            drop(old);
+            return;
         }
     }
 
@@ -1275,18 +1321,18 @@ impl SharedSession {
             device_id: device_id.to_owned(),
             latency_ms,
         };
-        if s.opening_audio {
-            return;
+        s.retry_audio_after = None;
+        if !s.opening_audio && s.output.is_some() {
+            s.opening_audio = self.spawn_audio_worker(None);
         }
-        s.opening_audio = true;
         drop(s);
-        self.spawn_audio_worker(None);
+        self.refresh_output_devices();
     }
 
     /// Refresh the device picker when opened after a device was plugged in.
     pub fn refresh_output_devices(&self) {
         let mut s = self.lock();
-        if s.refreshing_devices || s.opening_audio {
+        if s.refreshing_devices {
             return;
         }
         s.refreshing_devices = true;
@@ -1297,11 +1343,20 @@ impl SharedSession {
             .name("bae-audio-endpoints".into())
             .spawn(move || {
                 bae_gpu::warm_up::lower_priority();
-                let devices = Arc::new(bae_media::playback::OutputDevices::enumerate());
-                if let Some(shared) = session.upgrade() {
+                while let Some(shared) = session.upgrade() {
+                    let config = shared.lock().output_config.clone();
+                    drop(shared);
+                    let devices = bae_media::playback::OutputDevices::enumerate_for(&config);
+                    let Some(shared) = session.upgrade() else {
+                        return;
+                    };
                     let mut s = shared.lock();
-                    s.output_devices = devices;
+                    if s.output_config != config {
+                        continue;
+                    }
+                    s.output_devices = Arc::new(devices);
                     s.refreshing_devices = false;
+                    break;
                 }
             })
             .is_err()
@@ -1310,27 +1365,7 @@ impl SharedSession {
         }
     }
 
-    /// Opens the output device on its own thread (OS negotiation may block). It
-    /// needs no GPU. Does nothing while a device is open or opening, unless the sound may
-    /// have to go to another one ([`plays_on`]).
-    pub(crate) fn start_audio(&self) {
-        self.start_audio_for(None);
-    }
-
-    /// [`Self::start_audio`] for somebody who plays sound: `heard` is told when there is no
-    /// device for it.
-    fn start_audio_for(&self, heard: Option<bae_ui::Actions>) {
-        {
-            let mut s = self.lock();
-            if s.opening_audio || s.output.as_ref().is_some_and(plays_on) {
-                return;
-            }
-            s.opening_audio = true;
-        }
-        self.spawn_audio_worker(heard);
-    }
-
-    fn spawn_audio_worker(&self, heard: Option<bae_ui::Actions>) {
+    fn spawn_audio_worker(&self, heard: Option<bae_ui::Actions>) -> bool {
         let session = self.downgrade();
         if let Err(error) = std::thread::Builder::new()
             .name("bae-audio-device".into())
@@ -1349,49 +1384,14 @@ impl SharedSession {
                 }
             })
         {
-            self.lock().opening_audio = false;
             tracing::warn!(%error, "Could not start the audio device worker");
+            return false;
         }
+        true
     }
 
-    /// [`Self::retry_audio`] as `info`'s preview begins: with sound in it, a device that is
-    /// not there is said, once while BAE runs.
-    pub(crate) fn retry_audio_for(&self, cx: &bae_ui::PanelContext<'_>, info: &CompInfo) {
-        let silent = {
-            let s = self.lock();
-            s.is_playing()
-                || s.no_sound_said
-                || s.output.as_ref().is_some_and(plays_on)
-                || !s.preview_options().audio
-        };
-        let heard = cx.resources.get::<bae_ui::Actions>().filter(|_| !silent);
-        let files = crate::footage_status::found(cx.resources);
-        let heard = heard.filter(|_| {
-            let mix = bae_media::mix::AudioMix::with_files(cx.stage, &info.path, &|asset| {
-                files.file(asset)
-            });
-            !mix.is_empty()
-        });
-        self.retry_audio_with(heard.cloned());
-    }
-
-    /// A user can connect a device after starting the application.
     pub(crate) fn retry_audio(&self) {
-        self.retry_audio_with(None);
-    }
-
-    fn retry_audio_with(&self, heard: Option<bae_ui::Actions>) {
-        let needed = {
-            let s = self.lock();
-            match s.retry_audio_after {
-                Some(at) => Instant::now() >= at,
-                // Never opened or lost: open it now rather than wait for a failure.
-                None => !s.output.as_ref().is_some_and(plays_on),
-            }
-        };
-        if needed {
-            self.start_audio_for(heard);
-        }
+        self.lock().request_output(self, None);
     }
 
     /// Every frame: the device of a preview that plays went away (a headset switched off or
@@ -1403,11 +1403,13 @@ impl SharedSession {
                 output.watch();
                 output.device_lost()
             };
-            // (Without any device there is nothing to try every two seconds.)
-            s.is_playing()
-                && s.output
-                    .as_ref()
-                    .map_or(!s.output_devices.outputs.is_empty(), lost)
+            let playing = s.footage_sound
+                || (s.mix_has_audio
+                    && s.preview_options().audio
+                    && s.playback.as_ref().is_some_and(|pb| {
+                        pb.caching.is_none() && (pb.fps - pb.rate.as_f64()).abs() < 1e-3
+                    }));
+            playing && s.output.as_ref().is_none_or(lost)
         };
         if gone {
             self.retry_audio();
@@ -1421,9 +1423,7 @@ fn plays_on(output: &bae_media::playback::AudioOutput) -> bool {
     !output.device_lost() && output.by_name().is_none()
 }
 
-/// Module setup already started the device. As the first warm-up task this
-/// only reopens a failed or lost one, on its own thread, so it never holds up
-/// the GPU tasks.
+/// Only refresh endpoint information. Playback opens the stream on demand.
 /// Weak: the warm-up thread keeps its tasks while it runs them all.
 impl bae_gpu::WarmUp for WeakSession {
     fn name(&self) -> &str {
@@ -1436,7 +1436,7 @@ impl bae_gpu::WarmUp for WeakSession {
 
     fn run(&self, _gpu: &Arc<bae_gpu::GpuContext>) -> Result<(), String> {
         if let Some(session) = self.upgrade() {
-            session.start_audio();
+            session.refresh_output_devices();
         }
         Ok(())
     }
@@ -1659,11 +1659,16 @@ impl Session {
         }
     }
 
-    /// The warmed device the preview is currently using.
+    /// The negotiated format while playing, otherwise the endpoint's native format.
     pub fn audio_output_info(&self) -> Option<(&str, u16, u32)> {
-        let output = self.output.as_ref().filter(|o| !o.device_lost())?;
-        let (name, channels) = output.device_info();
-        Some((name, channels, output.sample_rate()))
+        if let Some(output) = self.output.as_ref().filter(|o| !o.device_lost()) {
+            let (name, channels) = output.device_info();
+            return Some((name, channels, output.sample_rate()));
+        }
+        self.output_devices
+            .selected
+            .as_ref()
+            .map(|(name, channels, rate)| (name.as_str(), *channels, *rate))
     }
 
     pub(crate) fn text_range(&self, layer: Option<&PrimPath>) -> Option<std::ops::Range<usize>> {
@@ -2266,8 +2271,8 @@ impl Session {
             self.update_time(info, at);
             self.restart_clock(at);
             let use_audio = self.sound_clocks(info);
-            if !use_audio && let Some(output) = &self.output {
-                output.stop();
+            if !use_audio {
+                self.silence();
             }
             self.audio_clock = use_audio && self.cue_sound(Duration::ZERO);
         }
@@ -2409,12 +2414,69 @@ impl Session {
                 .is_none_or(|fps| (fps - info.frame_rate.as_f64()).abs() < 1e-3)
     }
 
+    fn request_output(&mut self, shared: &SharedSession, heard: Option<bae_ui::Actions>) {
+        if !self.opening_audio
+            && !self.output.as_ref().is_some_and(plays_on)
+            && self.retry_audio_after.is_none_or(|at| Instant::now() >= at)
+        {
+            self.opening_audio = shared.spawn_audio_worker(heard);
+        }
+    }
+
+    fn install_mix(&mut self, cx: &bae_ui::PanelContext<'_>, mix: bae_media::mix::AudioMix) {
+        self.pending_audio = None;
+        self.mix_has_audio = !mix.is_empty();
+        if !self.mix_has_audio {
+            self.silence();
+            return;
+        }
+        if let Some(shared) = cx.resources.get::<SharedSession>() {
+            self.request_output(shared, cx.resources.get::<bae_ui::Actions>().cloned());
+        }
+        if let Some(output) = self.output.as_ref().filter(|o| !o.device_lost()) {
+            output.prepare(mix);
+        } else if self.opening_audio {
+            self.pending_audio = Some(Box::new(PendingAudio { mix, seek: None }));
+        }
+    }
+
+    fn output_ready(&mut self) {
+        let Some(pending) = self.pending_audio.take() else {
+            // Another endpoint took over. Refresh the mix at the current playhead.
+            self.mix_revision = None;
+            self.resume_footage = self.footage_sound;
+            if let Some(pb) = &mut self.playback {
+                pb.sound = None;
+            }
+            return;
+        };
+        let output = self.output.as_ref().unwrap();
+        output.prepare(pending.mix);
+        if let Some((at, range, repeat)) = pending.seek {
+            output.seek(at, range, repeat);
+        } else if let Some(pb) = &mut self.playback {
+            let now = Instant::now();
+            if pb.ordinal == 0 && pb.requested.elapsed() < PREROLL_MAX {
+                pb.started = now;
+            }
+            let due = pb.clock(now);
+            self.audio_clock = self.cue_sound(due);
+        }
+    }
+
+    fn silence(&mut self) {
+        if self.pending_audio.take().is_some() {
+            self.mix_revision = None;
+        }
+        if let Some(output) = &self.output {
+            output.stop();
+            output.set_muted(false);
+        }
+    }
+
     /// Refresh the producer's snapshot once per composition edit. Timeline seeks
     /// reuse the same producer, snapshot and open decoders.
     fn prepare_mix(&mut self, cx: &bae_ui::PanelContext<'_>, info: &CompInfo) -> bool {
-        let Some(output) = &self.output else {
-            return false;
-        };
         let revision = cx.stage.revision();
         // The journal of edits starts with the first read.
         let _ = cx.stage.changes_since(revision);
@@ -2436,8 +2498,7 @@ impl Session {
                         .get::<Arc<bae_media::conform::ConformedAudio>>()
                         .cloned(),
                 );
-        self.mix_has_audio = !mix.is_empty();
-        output.prepare(mix);
+        self.install_mix(cx, mix);
         self.mix_revision = Some((info.path.clone(), revision, files.generation));
         true
     }
@@ -2464,7 +2525,11 @@ impl Session {
     /// Play the prepared mix from `at` at once (audio scrubbing); without
     /// sound in it, silence whatever the device still plays from an earlier
     /// seek.
-    fn sound(&self, at: Time, range: TimeRange, repeat: bool) -> bool {
+    fn sound(&mut self, at: Time, range: TimeRange, repeat: bool) -> bool {
+        if let Some(pending) = &mut self.pending_audio {
+            pending.seek = Some((at, range, repeat));
+            return true;
+        }
         let Some(output) = &self.output else {
             return false;
         };
@@ -2527,7 +2592,7 @@ impl Session {
         self.footage_sound = false;
         self.mute_slow_preview =
             crate::prefs::current(cx.resources).bool("previews.mute_audio_when_not_realtime");
-        self.prepare_mix(cx, info);
+        self.last_scrub = None;
         self.play(info);
         let options = self.preview_options().clone();
         if options.video
@@ -2536,10 +2601,20 @@ impl Session {
         {
             let pb = self.playback.as_mut().unwrap();
             pb.caching = Some(CachePass::new(pb, &options));
+            self.silence();
             self.audio_clock = false;
             return;
         }
-        self.audio_clock = self.sound_clocks(info) && self.cue_sound(Duration::ZERO);
+        if self.sound_clocks(info) {
+            self.prepare_mix(cx, info);
+            if let Some(pending) = &mut self.pending_audio {
+                pending.seek = None;
+            }
+            self.audio_clock = self.cue_sound(Duration::ZERO);
+        } else {
+            self.silence();
+            self.audio_clock = false;
+        }
     }
 
     pub(crate) fn scrub_to(
@@ -2566,10 +2641,9 @@ impl Session {
     /// Stop playing. The device goes silent from its next buffer, whatever
     /// started the sound (playback, a scrub, a reseek the flags missed).
     pub fn stop(&mut self) {
-        if let Some(output) = &self.output {
-            output.stop();
-            output.set_muted(false);
-        }
+        self.silence();
+        self.footage_sound = false;
+        self.resume_footage = false;
         self.playback = None;
         self.pace.end();
         self.last_scrub = None;
@@ -2586,9 +2660,6 @@ impl Session {
         range: TimeRange,
         repeat: bool,
     ) {
-        let Some(output) = &self.output else {
-            return;
-        };
         let files = crate::footage_status::found(cx.resources);
         let mix =
             bae_media::mix::AudioMix::from_footage(cx.stage, asset, &|asset| files.file(asset))
@@ -2598,22 +2669,17 @@ impl Session {
                         .cloned(),
                 );
         self.mix_revision = None;
-        if mix.is_empty() {
-            output.stop();
-            return;
-        }
-        output.set_muted(false);
-        output.prepare(mix);
-        output.seek(from, range, repeat);
-        self.footage_sound = true;
+        self.install_mix(cx, mix);
+        self.footage_sound = self.mix_has_audio;
+        self.resume_footage = false;
+        self.sound(from, range, repeat);
     }
 
     /// Silence the Footage panel's preview sound.
     pub(crate) fn stop_footage_sound(&mut self) {
-        if std::mem::take(&mut self.footage_sound)
-            && let Some(output) = &self.output
-        {
-            output.stop();
+        if std::mem::take(&mut self.footage_sound) {
+            self.resume_footage = false;
+            self.silence();
         }
     }
 
@@ -2639,10 +2705,13 @@ impl Session {
         {
             return;
         }
-        if self.playback.is_some()
+        if self
+            .playback
+            .as_ref()
+            .is_some_and(|pb| pb.caching.is_none())
+            && self.sound_clocks(info)
             && self.prepare_mix(cx, info)
             && let Some(pb) = &self.playback
-            && pb.caching.is_none()
         {
             let clock = pb.clock(Instant::now());
             let due = pb.sound.as_ref().map_or(clock, |s| s.next_due(clock));
@@ -2852,7 +2921,9 @@ impl Session {
             return;
         }
         self.playback_stats.drawn = None;
-        if pb.holding && pb.requested.elapsed() < PREROLL_MAX {
+        if (pb.holding || (pb.ordinal == 0 && self.pending_audio.is_some()))
+            && pb.requested.elapsed() < PREROLL_MAX
+        {
             pb.started = now;
             return;
         }
