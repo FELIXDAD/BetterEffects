@@ -73,9 +73,9 @@ out_flags2	PF_OutFlag2_PPRO_DO_NOT_CLONE_SEQUENCE_DATA_FOR_RENDER	nothing	停用
 arbitrary data function	PF_Arbitrary_COMPARE_FUNC	part	不问，按字节比
 arbitrary data function	PF_Arbitrary_COPY_FUNC	part	不问，按压平的字节复制
 arbitrary data function	PF_Arbitrary_NEW_FUNC	part	不问，按压平的字节复制
-arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC	none	不问：复制成文字时没有这个参数
-arbitrary data function	PF_Arbitrary_PRINT_FUNC	none	不问：复制成文字时没有这个参数
-arbitrary data function	PF_Arbitrary_SCAN_FUNC	none	不问：复制成文字时没有这个参数
+arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC	none	等复制关键帧成文字
+arbitrary data function	PF_Arbitrary_PRINT_FUNC	none	等复制关键帧成文字
+arbitrary data function	PF_Arbitrary_SCAN_FUNC	none	等复制关键帧成文字
 parameter flag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	pretends	读了没用上（Premiere 用）
 parameter flag	PF_ParamFlag_unused1	nothing	
 parameter type	PF_Param_CUSTOM	none	停用的
