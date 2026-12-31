@@ -1,6 +1,7 @@
 //! Disk preview cache. Reserve part of the frame interval for presentation
 //! and other work when deciding whether to save and reuse a render.
 //! Reads and writes run on separate workers.
+use crate::disk_marks::{Mark, Receipt};
 use bae_gpu::{GpuContext, WarmUp, transfer, wgpu};
 use bae_prefs::{Preferences, PrefsStore};
 use bae_render::{IRect, OutputTarget};
@@ -76,6 +77,7 @@ struct Entry {
 struct Index {
     limit: u64,
     files: HashMap<u64, Entry>,
+    marks: HashMap<u64, Vec<Receipt>>,
     order: BTreeSet<(SystemTime, u64)>,
     bytes: u64,
 }
@@ -88,15 +90,17 @@ impl Index {
     }
     fn remove(&mut self, key: u64) -> Option<Entry> {
         let entry = self.files.remove(&key)?;
+        self.marks.remove(&key);
         self.order.remove(&(entry.date, key));
         self.bytes -= entry.bytes;
         Some(entry)
     }
     /// A read: the frame is trimmed last (least recently used first).
     fn touch(&mut self, key: u64) {
-        if let Some(mut entry) = self.remove(key) {
+        if let Some(entry) = self.files.get_mut(&key) {
+            self.order.remove(&(entry.date, key));
             entry.date = SystemTime::now();
-            self.add(key, entry);
+            self.order.insert((entry.date, key));
         }
     }
     fn scan(dir: &Path) -> io::Result<Self> {
@@ -239,6 +243,7 @@ enum Task {
 
 /// A frame waiting to be written.
 struct PendingSave {
+    mark: Option<Mark>,
     epoch: u64,
     key: u64,
     image: SaveImage,
@@ -261,6 +266,7 @@ pub(crate) type TargetFn = Box<dyn FnOnce([u32; 2]) -> OutputTarget + Send>;
 pub(crate) type ReadDone = Box<dyn FnOnce(Option<(OutputTarget, IRect, Vec<u8>)>) + Send>;
 
 struct ReadTask {
+    mark: Mark,
     key: u64,
     target: TargetFn,
     done: ReadDone,
@@ -315,6 +321,11 @@ impl DiskFrames {
         let reindex = state.cfg.dir != cfg.dir
             || state.cfg.limit != cfg.limit
             || state.cfg.enabled != cfg.enabled;
+        if (reindex || !cfg.preview)
+            && let Some(index) = &mut state.index
+        {
+            index.marks.clear();
+        }
         state.cfg = cfg;
         if !reindex {
             return;
@@ -330,6 +341,9 @@ impl DiskFrames {
         let mut state = self.state.lock().unwrap();
         state.epoch += 1;
         state.ready = false;
+        if let Some(index) = &mut state.index {
+            index.marks.clear();
+        }
         let _ = self.tx.send(Task::Clear(dir));
     }
     /// The size of the frames stored in the cache folder (0 while it is being
@@ -358,8 +372,13 @@ impl DiskFrames {
                 .is_some_and(|e| s.speed.prefer_disk(e, frame, Instant::now()))
     }
     /// Reads `key` on the reader thread into `target(size)` and hands it to `done`.
-    pub(crate) fn read_async(&self, key: u64, target: TargetFn, done: ReadDone) {
-        if let Err(mpsc::SendError(task)) = self.reads.send(ReadTask { key, target, done }) {
+    pub(crate) fn read_async(&self, key: u64, mark: Mark, target: TargetFn, done: ReadDone) {
+        if let Err(mpsc::SendError(task)) = self.reads.send(ReadTask {
+            key,
+            mark,
+            target,
+            done,
+        }) {
             (task.done)(None);
         }
     }
@@ -371,6 +390,7 @@ impl DiskFrames {
         rect: IRect,
         cost: Duration,
         frame: Duration,
+        mark: Option<Mark>,
     ) -> bool {
         let mut state = self.state.lock().unwrap();
         let Some(index) = &state.index else {
@@ -391,6 +411,7 @@ impl DiskFrames {
             return false;
         }
         let save = PendingSave {
+            mark,
             epoch: state.epoch,
             key,
             image,
@@ -438,7 +459,14 @@ impl WarmUp for DiskFrames {
                     bae_gpu::warm_up::lower_priority();
                     let mut buf = Vec::new();
                     for task in reads {
-                        (task.done)(load(&state, &gpu, task.key, task.target, &mut buf));
+                        (task.done)(load(
+                            &state,
+                            &gpu,
+                            task.key,
+                            Some(task.mark),
+                            task.target,
+                            &mut buf,
+                        ));
                     }
                 })
                 .map_err(|e| e.to_string())?;
@@ -460,8 +488,9 @@ impl WarmUp for DiskFrames {
                         }
                         Task::Save => {
                             let Ok(p) = rx.saves.recv() else { return };
-                            save_frame(&state, &gpu, p.epoch, p.key, p.image, p.rect, p.cost_us);
-                            state.lock().unwrap().saving.remove(&(p.epoch, p.key));
+                            let id = (p.epoch, p.key);
+                            save_frame(&state, &gpu, p);
+                            state.lock().unwrap().saving.remove(&id);
                         }
                     }
                 }
@@ -477,6 +506,7 @@ fn load(
     state: &Mutex<State>,
     gpu: &GpuContext,
     key: u64,
+    mark: Option<Mark>,
     target: impl FnOnce([u32; 2]) -> OutputTarget,
     buf: &mut Vec<u8>,
 ) -> Option<(OutputTarget, IRect, Vec<u8>)> {
@@ -503,8 +533,17 @@ fn load(
             let seconds = start.elapsed().as_secs_f64();
             s.speed
                 .measured(header.pixel_bytes(), header.compressed, seconds);
-            if current && let Some(index) = s.index.as_mut() {
+            if current
+                && s.ready
+                && s.cfg.preview
+                && let Some(index) = s.index.as_mut()
+            {
                 index.touch(key);
+                if let Some(mark) = mark
+                    && index.files.contains_key(&key)
+                {
+                    mark.confirm(index.marks.entry(key).or_default());
+                }
             }
             Some((frame, header.rect, std::mem::take(buf)))
         }
@@ -572,15 +611,15 @@ fn trim_live(state: &Mutex<State>, epoch: u64, dir: &Path, limit: u64) {
     }
 }
 
-fn save_frame(
-    state: &Mutex<State>,
-    gpu: &GpuContext,
-    epoch: u64,
-    key: u64,
-    image: SaveImage,
-    rect: IRect,
-    cost_us: u32,
-) {
+fn save_frame(state: &Mutex<State>, gpu: &GpuContext, p: PendingSave) {
+    let PendingSave {
+        mark,
+        epoch,
+        key,
+        image,
+        rect,
+        cost_us,
+    } = p;
     let (cfg, limit) = {
         let s = state.lock().unwrap();
         if s.epoch != epoch {
@@ -637,6 +676,7 @@ fn save_frame(
     if s.epoch != epoch {
         return;
     }
+    let preview = s.cfg.preview;
     let Some(index) = s.index.as_mut() else {
         return;
     };
@@ -650,6 +690,11 @@ fn save_frame(
             cost_us,
         },
     );
+    if let Some(mark) = mark
+        && preview
+    {
+        mark.confirm(index.marks.entry(key).or_default());
+    }
     if index.bytes > limit {
         drop(s);
         trim_live(state, epoch, &cfg.dir, limit);
@@ -742,7 +787,8 @@ impl DiskFrames {
     /// Reads `key` on this thread.
     pub(crate) fn read(&self, key: u64, gpu: &GpuContext) -> Option<(OutputTarget, IRect)> {
         let target = |size| OutputTarget::new(gpu.device(), size);
-        load(&self.state, gpu, key, target, &mut Vec::new()).map(|(target, rect, _)| (target, rect))
+        load(&self.state, gpu, key, None, target, &mut Vec::new())
+            .map(|(target, rect, _)| (target, rect))
     }
     /// Every rendered frame counts as slower than it lasts, however fast this
     /// GPU drew it.
@@ -863,6 +909,7 @@ mod tests {
                 IRect::from_size(1, 1),
                 SLOW,
                 FRAME,
+                None,
             )
         };
         for key in 0..MAX_PENDING_SAVES as u64 {
@@ -916,6 +963,13 @@ mod tests {
         let rect = IRect::new(-3, 4, -1, 5);
         let rgba = [17, 42, 63, 73, 255, 29, 1, 255];
         let mut cache = setup();
+        let marks =
+            crate::disk_marks::Marks::new(bae_model::FrameRate::FPS_25, &egui::Context::default());
+        let shown = || {
+            let mut list = Vec::new();
+            marks.visit(|span| list.push(span.start));
+            list
+        };
         for (key, comp) in [(1, true), (2, false)] {
             let mut prefs = (*store.current()).clone();
             prefs.set("disk.enable_compressed_frames_lossless", comp);
@@ -939,10 +993,13 @@ mod tests {
                 },
                 rect,
                 SLOW,
-                FRAME
+                FRAME,
+                Some(marks.frame(bae_model::Time::ZERO))
             ));
             wait(|| cache.read(key, &gpu));
+            assert_eq!(shown(), [bae_model::Time::ZERO]);
             drop(cache);
+            wait(|| shown().is_empty().then_some(()));
             cache = setup();
             assert!(cache.worth_reading(key, FRAME));
             let (frame, r) = cache.read(key, &gpu).unwrap();
@@ -996,7 +1053,8 @@ mod tests {
             },
             rect,
             Duration::from_millis(24),
-            FRAME
+            FRAME,
+            None
         ));
         let (t, hold) = frame([2, 2]);
         cache.state.lock().unwrap().speed.measured(16, true, 0.700);
@@ -1008,7 +1066,8 @@ mod tests {
             },
             rect,
             Duration::from_millis(30),
-            FRAME
+            FRAME,
+            None
         ));
         wait(|| (cache.stored() == 1).then_some(()));
         assert!(cache.worth_reading(2, FRAME));

@@ -129,6 +129,7 @@ impl SceneKey {
 }
 
 struct Scene {
+    disk_marks: Arc<crate::disk_marks::Marks>,
     reads: std::sync::OnceLock<Arc<Reads>>,
     key: SceneKey,
     files: Arc<crate::footage_status::Snapshot>,
@@ -1306,7 +1307,13 @@ impl PlaybackPreview {
                 spans.push(TimeRange::new(time, end));
             }
         }
-        session.lock().cached_preview = Some((scene.path.clone(), scene.revision, spans));
+        let mut s = session.lock();
+        s.disk_marks = state
+            .demand
+            .as_ref()
+            .filter(|_| other.is_none())
+            .map(|d| d.scene.disk_marks.clone());
+        s.cached_preview = Some((scene.path.clone(), scene.revision, spans));
     }
 
     /// Changes the idle range and order, or pauses speculative rendering.
@@ -1901,6 +1908,7 @@ impl PlaybackPreview {
                 }
             }
             let scene = Arc::new(Scene {
+                disk_marks: crate::disk_marks::Marks::new(rate, repaint),
                 reads: Default::default(),
                 key,
                 files,
@@ -1931,6 +1939,7 @@ impl PlaybackPreview {
             state.demand = Some(Demand {
                 preview_fps,
                 scene: Arc::new(Scene {
+                    disk_marks: crate::disk_marks::Marks::new(rate, repaint),
                     reads: Default::default(),
                     key,
                     files,
@@ -2656,6 +2665,7 @@ fn render_worker(
             let errors = job.errors;
             d.read_async(
                 key,
+                scene.disk_marks.frame(time),
                 target,
                 Box::new(move |frame| {
                     let Some((target, rect, pixels)) = frame else {
@@ -3090,6 +3100,7 @@ fn cache_worker(
                 write.slot.rect,
                 *write.cost.get().expect("waited for"),
                 write.frame,
+                Some(write.scene.disk_marks.frame(write.slot.time)),
             );
         }
         deliver(
