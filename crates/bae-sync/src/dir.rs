@@ -3215,9 +3215,14 @@ impl Transport for DirTransport {
                 .folder
                 .get(doc)
                 .is_some_and(|v| v.includes_vv(&version));
-        // A folder replaces the complete log in one rename. Prefer one
-        // snapshot for fast loading whenever the history fits a record.
-        let budget = self.record_limit();
+        // A repair replaces the whole log atomically. Above 200 MiB bounded
+        // updates also load faster, without a single long import on the reader.
+        // Leave routine compaction of an up-to-date log on its own policy.
+        let budget = if needed {
+            self.record_limit().min(200 << 20)
+        } else {
+            self.record_limit()
+        };
         if !crate::batches::exceeds(
             source,
             &VersionVector::new().get_missing_span(&version),
