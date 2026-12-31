@@ -1,0 +1,43 @@
+name: Candidate 4 test-only WARP alias and unchanged style controls
+on:
+  push:
+    branches: [tmp/train-rc016-4-warp]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 2
+        persist-credentials: false
+    - run: rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: x86_64-pc-windows-msvc-build
+        save-if: false
+    - name: Check the updated guard only on the confirmed software adapter
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = e8e18fb9b84dc524b39a543c456db5ee3d60e95f
+        mkdir proof
+        cargo clippy --locked -p bae-effects --test layer_styles -- -D warnings 2>&1 |tee proof/clippy.log
+        cargo test --locked -p bae-effects --test layer_styles -- --exact styled_3d_layer_with_offset_track_matte outer_glow_at_a_partial_edge_is_concealed_only_once --test-threads=1 --nocapture 2>&1 |tee proof/controls.log
+        grep 'test result: ok. 2 passed' proof/controls.log
+        grep -c 'Skipping outer glow pixels' proof/controls.log || true
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: warp-controls
+        path: proof/
+        retention-days: 3
