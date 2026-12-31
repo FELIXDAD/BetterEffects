@@ -1,0 +1,10 @@
+COMMIT interop: take in 0.2.13, close Premiere's link as the other links are closed
+RESULT clippy ok 250 s
+RESULT the shell for Windows ok 393 s
+RESULT -p bae-interop-edit ok ok. 2 passed; 0 failed; 0 ignored; 0 measured; |ok. 18 passed; 0 failed; 0 ignored; 0 measured;|ok. 1 passed; 0 failed; 0 ignored; 0 measured; |ok. 3 passed; 0 failed; 0 ignored; 0 measured; |ok. 12 passed; 0 failed; 0 ignored; 0 measured;|
+RESULT -p bae-media --lib splice ok ok. 3 passed; 0 failed; 0 ignored; 0 measured; |
+RESULT -p bae-agent --test command_schemas ok ok. 1 passed; 0 failed; 0 ignored; 0 measured; |
+RESULT -p bae-ui-motion --lib menu ok ok. 83 passed; 0 failed; 0 ignored; 0 measured;|
+RESULT -p bae-catalog ok ok. 2 passed; 0 failed; 0 ignored; 0 measured; |
+RESULT -p bae-interop-ae --test import ok ok. 136 passed; 0 failed; 0 ignored; 0 measured|
+RESULT done in 1151 s
