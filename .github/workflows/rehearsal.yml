@@ -1,0 +1,75 @@
+name: Release rehearsal
+on:
+  push:
+    branches: [tmp/train-394real]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare disposable directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p rehearsal/plugins/market
+          cp -r plugins/market/duotone rehearsal/plugins/market
+          cp tools/windows/{bae_window.py,releases_page.py,shipped_scenes.jsx,shipped_shaders.py} rehearsal/
+          cp tools/train/real/{*.py,releases.json} rehearsal/
+          python -m pip install -q pillow
+      - uses: actions/checkout@v4
+        with:
+          ref: 6293902b54164057d024ef7569bd9843b9d41b78
+          path: v14
+          persist-credentials: false
+      - name: Prepare the update test with version 0.2.14
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd v14
+          test "$(git rev-parse HEAD)" = "6293902b54164057d024ef7569bd9843b9d41b78"
+          mkdir -p crates/bae-update/examples
+          cp ../tools/train/real/helper14.rs crates/bae-update/examples/trial.rs
+          cargo build --locked -p bae-update --example trial
+          cp target/debug/examples/trial.exe ../rehearsal/update-14.exe
+      - uses: actions/checkout@v4
+        with:
+          ref: 476c34c25f81a618b5366fd034d227c3fc5a1646
+          path: v15
+          persist-credentials: false
+      - name: Prepare the update test with version 0.2.15
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd v15
+          test "$(git rev-parse HEAD)" = "476c34c25f81a618b5366fd034d227c3fc5a1646"
+          mkdir -p crates/bae-update/examples
+          cp ../tools/train/real/helper15.rs crates/bae-update/examples/trial.rs
+          cargo build --locked -p bae-update --example trial
+          cp target/debug/examples/trial.exe ../rehearsal/update-15.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isolated-tools
+          retention-days: 3
+          path: rehearsal
+      - name: Run the release checks against two published builds
+        shell: pwsh
+        run: |
+          cd rehearsal
+          python -X utf8 -B -u test.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence
+          retention-days: 2
+          path: |
+            rehearsal/*/evidence.json
+            rehearsal/*/bae.log
+            rehearsal/*/log.txt

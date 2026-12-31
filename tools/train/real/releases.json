@@ -1,0 +1,17 @@
+{
+  "0.2.14": {
+    "commit": "6293902b54164057d024ef7569bd9843b9d41b78",
+    "files": {
+      "BAE-0.2.14-x86_64-windows.zip": "0b80e81208970202f1cd7aa45c59801cb8a70368d430f01f0000a903d257f385"
+    }
+  },
+  "0.2.15": {
+    "commit": "476c34c25f81a618b5366fd034d227c3fc5a1646",
+    "files": {
+      "BAE-0.2.15-x86_64-windows.zip": "aa0fb05327463a9da999d5c0ff12b813dabbc70ccab96f4fde5c4425c0bf656e",
+      "BAE-0.2.15-from-0.2.14-x86_64-windows.zip": "c01166ae3eeba4faff14c45c3f549bc38720ce0e446bbf9339c2af58f58356b0",
+      "BAE-0.2.15-x86_64-windows.zip.sig": "c925c55575854c0f04527b590128df4a5c38f987d0e85ad66bbb5b91653b3d5d",
+      "BAE-0.2.15-from-0.2.14-x86_64-windows.zip.sig": "10968268062cc3a82d629b42cbadac5bee1a52fcfb0978fc92e6f0f1c9cea523"
+    }
+  }
+}
