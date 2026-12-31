@@ -206,6 +206,36 @@ const ONCE_MORE: &str = "the plug-in renders the frame once more, with more memo
 /// The plug-ins of the registered effects (for idle time).
 static PLUGINS: Mutex<Vec<std::sync::Weak<AexEffect>>> = Mutex::new(Vec::new());
 
+/// Lifetime of one viewer worker. Unlike a seek, closing a viewer also
+/// retires its speculative frames. Other viewers and exports are independent.
+#[derive(Clone, Default)]
+pub struct PreviewWork(Arc<std::sync::atomic::AtomicBool>);
+
+thread_local! {
+    static PREVIEW: std::cell::OnceCell<PreviewWork> = const { std::cell::OnceCell::new() };
+}
+
+impl PreviewWork {
+    /// Called once at the start of a dedicated preview thread.
+    pub fn on_worker(&self) {
+        PREVIEW.with(|p| {
+            let _ = p.set(self.clone());
+        });
+    }
+
+    pub fn close(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    fn closed(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn stopped() -> bool {
+        PREVIEW.with(|p| p.get().is_some_and(Self::closed))
+    }
+}
+
 /// Frames of an MFR-safe plug-in rendered ahead of their time (export, RAM
 /// preview), each in a runner of its own while BAE goes on.
 #[derive(Default)]
@@ -235,6 +265,7 @@ struct Ahead {
 
 /// A frame rendered ahead: which, how, and its rendering.
 struct AheadFrame {
+    preview: Option<PreviewWork>,
     /// Cleared on a seek. Even if the user seeks back, the old output is stale.
     effect: Option<PrimPath>,
     /// Comp time.
@@ -1268,6 +1299,9 @@ impl Plugin {
         ) -> Result<T, RunnerError>,
     ) -> Result<T, String> {
         let mut state = self.state_for_a_frame()?;
+        if PreviewWork::stopped() {
+            return Err(RunnerError::Abandoned.to_string());
+        }
         if state.disabled {
             return Err("disabled".into());
         }
@@ -1640,7 +1674,9 @@ impl Plugin {
             let (stale, frames): (Vec<_>, Vec<_>) = std::mem::take(&mut ahead.frames)
                 .into_iter()
                 .partition(|f| {
-                    f.job.is_finished() && now.saturating_duration_since(f.started) >= ahead_idle
+                    f.job.is_finished()
+                        && (f.preview.as_ref().is_some_and(PreviewWork::closed)
+                            || now.saturating_duration_since(f.started) >= ahead_idle)
                 });
             ahead.frames = frames;
             for f in stale {
@@ -1859,7 +1895,9 @@ impl Plugin {
         let stale: Vec<_> = ahead
             .frames
             .extract_if(.., |f| {
-                if f.effect.as_ref() == Some(effect) && !wanted.contains(&f.time) {
+                if f.preview.as_ref().is_some_and(PreviewWork::closed)
+                    || (f.effect.as_ref() == Some(effect) && !wanted.contains(&f.time))
+                {
                     f.effect = None;
                 }
                 f.effect.is_none() && f.job.is_finished()
@@ -3211,7 +3249,12 @@ impl AexEffect {
             let job_values = values.clone();
             let (kept, masks) = (context.kept.id, context.masks.clone());
             let document = (!context.ahead).then_some(params.document);
+            let preview = PREVIEW.with(|p| p.get().cloned());
+            let owner = preview.clone();
             let job = std::thread::spawn(move || {
+                if owner.as_ref().is_some_and(PreviewWork::closed) {
+                    return (Some((runner, memory)), Ok(Default::default()), None);
+                }
                 let began = Instant::now();
                 let result = runner
                     .render_in_place(seed, at, &job_values, frame, &[], &comp, &context)
@@ -3222,6 +3265,7 @@ impl AexEffect {
                 (runner, result, Some(span))
             });
             self.plugin.ahead.lock().frames.push(AheadFrame {
+                preview,
                 effect: Some(params.effect.path.clone()),
                 time: t,
                 values,
@@ -3251,7 +3295,9 @@ impl AexEffect {
     ) -> Result<Option<GpuImage>, String> {
         let mut ahead = self.plugin.ahead.lock();
         let Some(i) = ahead.frames.iter().position(|f| {
-            f.effect.as_ref() == Some(&params.effect.path) && f.time == params.comp_time
+            !f.preview.as_ref().is_some_and(PreviewWork::closed)
+                && f.effect.as_ref() == Some(&params.effect.path)
+                && f.time == params.comp_time
         }) else {
             return Ok(None);
         };
@@ -4846,6 +4892,9 @@ impl Effect for AexEffect {
         input: &GpuImage,
         output_roi: IRect,
     ) -> Result<GpuImage, RenderError> {
+        if PreviewWork::stopped() {
+            return Err(RenderError::Canceled);
+        }
         // (A frame planned before the plug-in failed.)
         if let Some(own) = &self.own
             && self.gave_up.load(std::sync::atomic::Ordering::Relaxed)
@@ -5057,6 +5106,28 @@ mod tests {
     }
 
     #[test]
+    fn project_release_only_stops_the_outgoing_preview() {
+        let old = PreviewWork::default();
+        let next = PreviewWork::default();
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    old.on_worker();
+                    assert!(!PreviewWork::stopped());
+                    old.close();
+                    assert!(PreviewWork::stopped());
+                })
+                .join()
+                .unwrap();
+            scope.spawn(|| {
+                next.on_worker();
+                assert!(!PreviewWork::stopped());
+            });
+        });
+        assert!(!PreviewWork::stopped());
+    }
+
+    #[test]
     fn slow_plugin_can_finish_an_unwanted_frame_after_a_seek() {
         let plugin = unstartable("Seeking");
         let effect = PrimPath::new("/comp/layers/solid/effects/fx").unwrap();
@@ -5068,6 +5139,7 @@ mod tests {
         });
         plugin.ahead.lock().runners = 1;
         plugin.ahead.lock().frames.push(AheadFrame {
+            preview: None,
             effect: Some(effect.clone()),
             time: Time::ZERO,
             values: Vec::new(),
@@ -5456,6 +5528,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
             ahead.frames.push(AheadFrame {
+                preview: None,
                 effect: Some(PrimPath::new("/comp/layers/solid/effects/fx").unwrap()),
                 time: Time::ZERO,
                 values: Vec::new(),

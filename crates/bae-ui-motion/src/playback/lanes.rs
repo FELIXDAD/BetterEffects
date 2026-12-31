@@ -603,6 +603,7 @@ fn run_lane(
     load: &AtomicUsize,
     knows: &AtomicU64,
 ) {
+    shared.plugins.on_worker();
     let mut local: Option<Evaluate> = None;
     for task in work {
         let (version, epoch, time, stride, urgent, result) = match task {

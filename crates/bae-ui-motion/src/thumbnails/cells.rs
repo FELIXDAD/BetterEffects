@@ -94,7 +94,7 @@ enum What {
 }
 
 impl Cells {
-    fn forget(&self) {
+    pub(super) fn forget(&self) {
         self.wanted.lock().unwrap().clear();
         let mut made = self.made.lock().unwrap();
         self.turn.fetch_add(1, Ordering::AcqRel);

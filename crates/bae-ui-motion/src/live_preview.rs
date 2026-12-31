@@ -120,6 +120,7 @@ struct State {
 
 #[derive(Default)]
 struct Shared {
+    plugins: bae_aex::effect::PreviewWork,
     state: Mutex<State>,
     wake: Condvar,
     /// Project versions restored and updated (tests count them).
@@ -258,12 +259,14 @@ impl LivePreview {
 
 impl Drop for LivePreview {
     fn drop(&mut self) {
+        self.shared.plugins.close();
         self.shared.state.lock().unwrap().shutdown = true;
         self.shared.wake.notify_one();
     }
 }
 
 fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
+    shared.plugins.on_worker();
     let mut engine = RenderEngine::new(gpu, 0);
     // Its frames are the viewer's while a value is dragged.
     engine.extended = true;

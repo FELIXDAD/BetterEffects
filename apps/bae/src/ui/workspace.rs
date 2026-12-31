@@ -1717,7 +1717,6 @@ impl Workspace {
         self.workbench.set_standard_system_shortcuts(standard);
     }
 
-    #[cfg(test)]
     pub fn workbench(&mut self) -> &mut Workbench {
         &mut self.workbench
     }

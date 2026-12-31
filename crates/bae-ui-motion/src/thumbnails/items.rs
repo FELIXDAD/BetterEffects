@@ -66,6 +66,8 @@ impl<J, R> Latest<J, R> {
     /// Wants nothing any more.
     pub(super) fn forget(&self) -> u64 {
         *self.next.lock().unwrap() = None;
+        let mut made = self.made.lock().unwrap();
+        *made = None;
         self.newest.fetch_add(1, Ordering::AcqRel) + 1
     }
 
@@ -85,8 +87,9 @@ impl<J, R> Latest<J, R> {
             };
             let wanted = || self.newest.load(Ordering::Acquire) == number;
             let result = make(job, &wanted);
+            let mut made = self.made.lock().unwrap();
             if wanted() {
-                *self.made.lock().unwrap() = Some((number, result));
+                *made = Some((number, result));
             }
         }
     }

@@ -235,6 +235,37 @@ pub(crate) fn register_panel(app: &mut AppBuilder, id: &str, kind: PanelKind) {
     });
 }
 
+/// End all views of the outgoing project, even when no panel will paint
+/// again. Keeping the session itself preserves the audio device and scripts.
+pub fn release_project(resources: &bae_app::Resources, workbench: &mut bae_ui::Workbench) {
+    if let Some(session) = resources.get::<SharedSession>() {
+        session.lock().stop();
+    }
+    // Viewers own their playback and live workers, the timeline its curves
+    // and waveforms, the project panel its atlases. Other evaluated panels
+    // can also hold compiled layers while their tabs are hidden.
+    workbench.release_panels(|kind| {
+        matches!(
+            kind,
+            "composition"
+                | "layer"
+                | "footage"
+                | "timeline"
+                | "project"
+                | "effect_controls"
+                | "audio"
+                | "properties"
+                | "align"
+                | essential_graphics::ID
+                | "content_aware_fill"
+        )
+    });
+    common::action_eval(resources).clear();
+    if let Some(thumbnails) = resources.get::<std::sync::Arc<thumbnails::Thumbnails>>() {
+        thumbnails.forget_project();
+    }
+}
+
 /// App module: the motion commands ([`bae_motion::MotionModule`]) plus the panels,
 /// shortcuts and session of the Motion workspace.
 #[derive(Debug, Default)]

@@ -303,6 +303,7 @@ fn script_save(app: &App, inv: &Invocation) -> Option<bae_ui_motion::script_serv
 /// workspace come back, the render queue empties (it belongs to the
 /// project, AE #231), and motion tracking ends.
 pub fn project_opened(app: &mut App, doc: &Document, workspace: &mut crate::ui::Workspace) {
+    bae_ui_motion::release_project(app.resources(), workspace.workbench());
     workspace.dismiss_home();
     restore(app, doc);
     workspace.restore_project_workspace(doc);

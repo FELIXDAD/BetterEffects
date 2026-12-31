@@ -237,6 +237,10 @@ pub(crate) fn layers_at<'a>(
 pub(crate) struct ActionEval(Arc<std::sync::Mutex<EvalCache>>);
 
 impl ActionEval {
+    pub(super) fn clear(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = EvalCache::default();
+    }
+
     /// `comp` at comp time `time`.
     pub(crate) fn evaluate_comp(
         &self,

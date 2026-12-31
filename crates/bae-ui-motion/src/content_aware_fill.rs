@@ -102,6 +102,7 @@ impl Default for Strength {
 }
 #[derive(Default)]
 struct FillPanel {
+    gpu: Option<GpuPreview>,
     eval: common::EvalCache,
     method: usize,
     /// Lighting Correction, and its strength (Subtle, Moderate, Strong).
@@ -246,10 +247,18 @@ impl FillPanel {
         let Some(preview) = cx.resources.get::<Arc<TargetPreview>>() else {
             return;
         };
-        let Ok(mut lock) = preview.gpu.try_lock() else {
-            return;
-        };
-        let Some(gpu) = lock.as_mut() else { return };
+        // The warm-up supplies the first viewer. From then on the panel
+        // owns the target so no project outlives its panel in the registry.
+        if self.gpu.is_none() {
+            let Ok(mut warm) = preview.gpu.try_lock() else {
+                return;
+            };
+            self.gpu = warm
+                .take()
+                .or_else(|| GpuPreview::new(cx.resources, ui.ctx()));
+        }
+        let Some(gpu) = self.gpu.as_mut() else { return };
+        gpu.display.channel = 4;
         let eval = crate::viewer::live_evaluator(&mut self.eval, cx, &session);
         let Ok(evaluated) = eval.evaluate_comp(cx.stage, &comp.path, time) else {
             return;

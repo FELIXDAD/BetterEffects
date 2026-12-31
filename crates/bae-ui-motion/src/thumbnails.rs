@@ -34,6 +34,13 @@ pub(crate) struct Thumbnails {
 }
 
 impl Thumbnails {
+    pub(super) fn forget_project(&self) {
+        self.item.forget();
+        self.cells.under.forget();
+        self.cells.forget();
+        self.rows.forget();
+    }
+
     fn worker(&self) -> Option<&mpsc::SyncSender<Request>> {
         self.worker
             .get_or_init(|| {

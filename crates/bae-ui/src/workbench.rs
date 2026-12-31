@@ -569,6 +569,21 @@ impl Workbench {
         self.dock.set_layout(layout);
     }
 
+    /// Release project-bound instances, including hidden tabs and additional
+    /// views. Keep their place and preferences, just as on a layout change.
+    /// The host creates the next instance when the panel is shown again.
+    pub fn release_panels(&mut self, release: impl Fn(&str) -> bool) {
+        self.panels.retain(|id, panel| {
+            if !release(id.kind()) {
+                return true;
+            }
+            if let Some(state) = panel.save_state() {
+                self.state.panels.insert(id.0.clone(), state);
+            }
+            false
+        });
+    }
+
     /// Store the live layout and panel view state into `self.state`.
     fn capture(&mut self) {
         if !self.active.is_empty() {
@@ -2484,6 +2499,22 @@ mod tests {
             "{:?}",
             text.lock().unwrap()
         );
+    }
+
+    #[test]
+    fn project_release_includes_hidden_instances_and_keeps_settings() {
+        let (kinds, presets, keymaps, actions) = registries();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default());
+        frame(&mut wb, vec![]);
+        wb.panels.insert("a:hidden".into(), Box::new(Echo));
+        wb.release_panels(|kind| kind == "a");
+        assert!(!wb.has_instance(&"a".into()));
+        assert!(!wb.has_instance(&"a:hidden".into()));
+        assert!(wb.has_instance(&"b".into()));
+        assert_eq!(wb.state.panels["a:hidden"], "kept");
+        frame(&mut wb, vec![]);
+        assert!(wb.has_instance(&"a".into()));
     }
 
     #[test]

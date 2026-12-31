@@ -6609,9 +6609,10 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.save_window_state();
+        bae_ui_motion::release_project(self.app.resources(), self.workspace.workbench());
         #[cfg(any(target_os = "macos", windows))]
         bae_aex::effect::scripts::shutdown();
-        self.save_window_state();
         self.take_windows_away();
         leaving::begins(self.what_is_left());
         // What is still to send to the shared folder or hub goes out first

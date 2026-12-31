@@ -1213,6 +1213,7 @@ impl Mailbox {
 
 #[derive(Default)]
 struct Shared {
+    plugins: bae_aex::effect::PreviewWork,
     state: Mutex<Mailbox>,
     changed: Condvar,
     /// The later times looked at for the pictures they show ([`lanes`]).
@@ -2299,7 +2300,14 @@ impl PlaybackPreview {
 
 impl Drop for PlaybackPreview {
     fn drop(&mut self) {
-        self.shared.state.lock().unwrap().shutdown = true;
+        self.shared.plugins.close();
+        let mut state = self.shared.state.lock().unwrap();
+        state.shutdown = true;
+        // A job already on the render channel must fail the epoch check,
+        // even when the viewer will never poll another composition.
+        state.start_over();
+        state.demand = None;
+        drop(state);
         self.shared.changed.notify_all();
     }
 }
@@ -2528,6 +2536,7 @@ fn render_worker(
     // One renderer for the whole playback (its pipelines, texture pool and
     // remembered vector images survive edits); sources and effects are
     // registered again when their registries changed.
+    shared.plugins.on_worker();
     let mut engine = RenderEngine::new(gpu.clone(), 0);
     // A worker: its frames never hold the UI's frames back on the GPU.
     engine.renderer.yield_to_ui(true);
@@ -3853,6 +3862,21 @@ const RAM_FLOOR: u64 = 512 << 20;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn project_release_rejects_jobs_already_on_the_render_channel() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let viewer = super::PlaybackPreview::new(gpu, Default::default());
+        let shared = viewer.shared.clone();
+        let epoch = shared.state.lock().unwrap().epoch;
+        drop(viewer);
+        let state = shared.state.lock().unwrap();
+        assert!(state.shutdown);
+        assert_ne!(state.epoch, epoch);
+        assert!(!state.is_late(epoch));
+    }
+
     #[test]
     fn the_frames_playback_needs_last_go_first_either_way() {
         use super::{FrameRate, PlayOrder, TimeRange};

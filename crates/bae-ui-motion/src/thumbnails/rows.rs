@@ -35,6 +35,7 @@ const AT_ONCE: usize = 8;
 /// The rows that are to have a picture, the most wanted one last, and what came of them.
 #[derive(Default)]
 pub(super) struct Rows {
+    turn: std::sync::atomic::AtomicU64,
     wanted: Mutex<Vec<Job>>,
     made: Mutex<Vec<(PrimPath, u64, Option<Small>)>>,
 }
@@ -49,17 +50,32 @@ struct Job {
 }
 
 impl Rows {
+    pub(super) fn forget(&self) {
+        self.wanted.lock().unwrap().clear();
+        let mut made = self.made.lock().unwrap();
+        self.turn.fetch_add(1, std::sync::atomic::Ordering::Release);
+        made.clear();
+    }
+
     /// Makes the most wanted one; whether there was any.
     pub(super) fn work(&self) -> bool {
-        let Some(job) = self.wanted.lock().unwrap().pop() else {
+        let mut wanted = self.wanted.lock().unwrap();
+        let turn = self.turn.load(std::sync::atomic::Ordering::Acquire);
+        let Some(job) = wanted.pop() else {
             return false;
         };
+        drop(wanted);
         if super::is_away(&job.file) {
             // (It is not fetched for this. [`RowPictures::end`] asks again.)
             return true;
         }
         let small = make(&job);
-        self.made.lock().unwrap().push((job.item, job.key, small));
+        let mut made = self.made.lock().unwrap();
+        if self.turn.load(std::sync::atomic::Ordering::Acquire) != turn {
+            return true;
+        }
+        made.push((job.item, job.key, small));
+        drop(made);
         job.ctx.request_repaint();
         true
     }
