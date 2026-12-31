@@ -864,3 +864,20 @@ test("only diagnostic replies report their outcome, without content or swallowin
     { op: "callback", id: failed, found: true, threw: true },
   ]);
 });
+
+test("registered CEP letter stays with the extension", () => {
+  for (const [platform,keyCode] of [["darwin",0],["win32",65]]) {
+    const posted = [], handle = {};
+    const ctx = { BAE_CONSTANTS: { extensionId:"test", platform }, setTimeout,
+      document: { addEventListener() {} }, addEventListener(type, cb) { handle[type]=cb; }, XMLHttpRequest: transport(posted) };
+    ctx.window = ctx;
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/bridge.js"), "utf8"), ctx);
+    ctx.__adobe_cep__.registerKeyEventsInterest(JSON.stringify([{keyCode}]));
+    const stopped=[];
+    for (const code of ["KeyA","Escape"]) {
+      handle.keydown({type:"keydown",code,keyCode:code==="KeyA"?65:27,target:{tagName:"BUTTON"},preventDefault(){},stopImmediatePropagation(){stopped.push(code);}});
+    }
+    assert.deepEqual(stopped, ["Escape"]);
+    assert.deepEqual(posted.filter(x=>x.op==="key").map(x=>x.code), ["Escape"]);
+  }
+});

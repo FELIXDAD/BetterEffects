@@ -1,7 +1,7 @@
-name: Focused checks for tmp/feedback-b-tracker-red
+name: Focused checks for tmp/feedback-b-text-tracker-check
 on:
   push:
-    branches: [tmp/feedback-b-tracker-red]
+    branches: [tmp/feedback-b-text-tracker-check]
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: never
@@ -35,7 +35,8 @@ jobs:
         run: |
           set -eo pipefail
           failed=0
-          for job in "bae-ui-motion --lib tracker_panel_"; do
+          node --test --test-name-pattern='registered CEP letter' crates/bae-cep/tests/node.test.cjs 2>&1 |tee check-bridge.txt|tail -c 700 || failed=1
+          for job in "bae-ui-motion --lib text_stroke_in_properties_keeps_color_and_edits_width_and_order" "bae-ui-motion --lib a_text_box_has_its_settings_in_properties" "bae-ui-motion --lib tracker_panel_"; do
             log=check-${job##* }.txt
             echo "$job"
             cargo test --locked -q -p $job -- --test-threads=1 --nocapture 2>&1 | tee "$log" | tail -c 2500 || failed=1
