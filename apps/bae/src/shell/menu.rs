@@ -39,6 +39,7 @@ pub fn invocation(menu_id: &str) -> Invocation {
 const CONTRIBUTED: &str = "bae.menu:";
 /// Prefix of File ▸ Open Recent's items (then their index in the list).
 const RECENT: &str = "bae.recent:";
+const HISTORY: &str = "bae.history:";
 /// The File submenu that lists the recent projects.
 const OPEN_RECENT: &str = "Open Recent";
 const RECENT_FOOTAGE: &str = "bae.recent-footage:";
@@ -535,6 +536,7 @@ pub struct AppMenu {
     /// Window ▸ Workspace ▸ Reset "<workspace>" to Saved Layout: id and text.
     reset: Option<(String, String)>,
     assign: Option<Submenu>,
+    history: Option<HistoryMenu>,
     /// File ▸ Open Recent and the projects it lists.
     recent: Option<(Submenu, Vec<std::path::PathBuf>)>,
     /// File ▸ Import Recent Footage and the paths the user can choose.
@@ -593,6 +595,7 @@ impl AppMenu {
             redo: None,
             reset: None,
             assign: special.assign,
+            history: special.history.map(HistoryMenu::new),
             recent: special.recent.map(|sub| (sub, Vec::new())),
             footage: special.footage.map(|sub| (sub, Arc::default(), false)),
             recent_presets: special.recent_presets.map(|sub| (sub, None)),
@@ -686,6 +689,9 @@ impl AppMenu {
             append_entries(&sub, entries, &mut self.contributed, &mut special)?;
         }
         while self.menu.remove_at(count).is_some() {}
+        if !unchanged.contains("Edit") {
+            self.history = special.history.map(HistoryMenu::new);
+        }
         if !unchanged.contains("File") {
             // Reuse the paths already on screen. Looking them up again can
             // block the UI thread on an offline network share.
@@ -748,6 +754,9 @@ impl AppMenu {
     /// The invocation of a contributed item (`None` for ids this menu did not
     /// make, which [`invocation`] decodes).
     pub fn contributed_invocation(&self, menu_id: &str) -> Option<Invocation> {
+        if let Some(step) = menu_id.strip_prefix(HISTORY) {
+            return self.history.as_ref()?.invocation(step.parse().ok()?);
+        }
         if menu_id.starts_with(RECENT) {
             return recent_invocation(&self.recent.as_ref()?.1, menu_id);
         }
@@ -766,6 +775,12 @@ impl AppMenu {
         }
         let id = menu_id.strip_prefix(CONTRIBUTED)?;
         self.contributed.get(id).map(|c| c.spec.invocation())
+    }
+
+    pub fn sync_history(&mut self, doc: &crate::document::Document, typing: bool) {
+        if let Some(menu) = &mut self.history {
+            menu.sync(doc, typing);
+        }
     }
 
     /// File ▸ Open Recent lists `paths` (newest first), greyed when empty.
@@ -1179,10 +1194,137 @@ fn line_invocation(lines: &[MenuLine], menu_id: &str) -> Option<Invocation> {
     ))
 }
 
+struct HistoryMenu {
+    sub: Submenu,
+    revision: u64,
+    redo: usize,
+    rows: Vec<HistoryRow>,
+}
+
+struct HistoryRow {
+    id: usize,
+    action: &'static str,
+    label: String,
+}
+
+impl HistoryMenu {
+    fn new(sub: Submenu) -> Self {
+        Self {
+            sub,
+            revision: 0,
+            redo: 0,
+            rows: Vec::new(),
+        }
+    }
+
+    fn invocation(&self, id: usize) -> Option<Invocation> {
+        let i = self
+            .rows
+            .iter()
+            .position(|row| row.id == id && !row.action.is_empty())?;
+        // Native ids stay with their rows, even when a new step shifts them.
+        let (action, steps) = if i < self.redo {
+            (ids::REDO, self.redo - i)
+        } else {
+            (ids::UNDO, i + 1 - self.redo - usize::from(self.redo != 0))
+        };
+        Some(Invocation::with_params(
+            action,
+            serde_json::json!({"history_steps":steps,"history_revision":self.revision}),
+        ))
+    }
+
+    fn sync(&mut self, doc: &crate::document::Document, typing: bool) {
+        let stage = doc.stage();
+        if stage.has_preview() {
+            return;
+        }
+        self.revision = stage.revision();
+        let past = stage.history_labels(doc.author(), true);
+        let future = stage.history_labels(doc.author(), false);
+        let enabled = !typing && !doc.read_only() && past.len() + future.len() != 0;
+        if self.sub.is_enabled() != enabled {
+            self.sub.set_enabled(enabled);
+        }
+        if !enabled {
+            return;
+        }
+        let redo = future.len().min(99 - usize::from(past.len() != 0));
+        let divider = redo > 0 && past.len() > 0;
+        let entries = future
+            .take(redo)
+            .rev()
+            .map(|l| ("Redo", l))
+            .chain(divider.then_some(("", "")))
+            .chain(past.take(99 - redo).map(|l| ("Undo", l)));
+        // At most 99 steps and one separator. Compare borrowed labels without
+        // allocating, translating or querying native rows on unchanged frames.
+        let mut labels = [("", ""); 100];
+        let mut len = 0;
+        for entry in entries {
+            labels[len] = entry;
+            len += 1;
+        }
+        let next = &labels[..len];
+        let matches =
+            |(row, label): (&HistoryRow, &(&str, &str))| (row.action, row.label.as_str()) == *label;
+        if self.rows.len() == len && self.rows.iter().zip(next).all(matches) {
+            return;
+        }
+        self.redo = redo;
+        // A full list loses its oldest entry before a new one is prepended.
+        if redo == 0
+            && next.len() == self.rows.len()
+            && self.rows.iter().zip(&next[1..]).all(matches)
+        {
+            self.sub.remove_at(self.rows.len() - 1);
+            self.rows.pop();
+        }
+        let tail = self
+            .rows
+            .iter()
+            .rev()
+            .zip(next.iter().rev())
+            .take_while(|&pair| matches(pair))
+            .count();
+        let end = self.rows.len() - tail;
+        let head = self.rows[..end]
+            .iter()
+            .zip(&next[..next.len() - tail])
+            .take_while(|&pair| matches(pair))
+            .count();
+        for i in (head..end).rev() {
+            self.sub.remove_at(i);
+        }
+        self.rows.drain(head..end);
+        for (i, &(action, label)) in next.iter().enumerate().take(next.len() - tail).skip(head) {
+            static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            if action.is_empty() {
+                let _ = self.sub.insert(&PredefinedMenuItem::separator(), i);
+            } else {
+                let title = undo_redo_text(action, Some(&bae_ui_collab::shown_label(label)));
+                let item =
+                    MenuItem::with_id(format!("{HISTORY}{id}"), native_text(&title), true, None);
+                let _ = self.sub.insert(&item, i);
+            }
+            self.rows.insert(
+                i,
+                HistoryRow {
+                    id,
+                    action,
+                    label: label.to_owned(),
+                },
+            );
+        }
+    }
+}
+
 /// Submenus the menu bar fills itself.
 #[derive(Default)]
 struct Special {
     assign: Option<Submenu>,
+    history: Option<Submenu>,
     recent: Option<Submenu>,
     footage: Option<Submenu>,
     recent_presets: Option<Submenu>,
@@ -1277,7 +1419,7 @@ fn append_entries(
                 );
             }
             MenuEntry::Submenu { title, entries } => {
-                // AE shows a submenu with nothing in it (History) greyed.
+                // Dynamic submenus start disabled until their contents are known.
                 let sub = Submenu::new(
                     menu_text(tr(title), menu_mnemonic(title)),
                     !entries.is_empty(),
@@ -1285,7 +1427,9 @@ fn append_entries(
                 if title == "Assign Shortcut to Workspace" {
                     special.assign = Some(sub.clone());
                 }
-                if title == OPEN_RECENT {
+                if title == "History" && entries.is_empty() {
+                    special.history = Some(sub.clone());
+                } else if title == OPEN_RECENT {
                     // Its items are the recent projects (AppMenu::set_recent).
                     special.recent = Some(sub.clone());
                 } else if title == IMPORT_RECENT {
@@ -1513,6 +1657,137 @@ mod tests {
         for light in [false, true] {
             assert_eq!(popup_mode(native_themes(light).1, true), 0);
         }
+    }
+
+    #[cfg(windows)]
+    fn history_change(doc: &mut crate::document::Document, i: usize, preview: bool) {
+        let mut args = serde_json::json!({
+            "path":"/A","attr":"x","value":{"type":"float","value":i}
+        });
+        if preview {
+            args[bae_model::PREVIEW] = true.into();
+        } else {
+            args["undo_label"] = format!("Step {i}").into();
+        }
+        doc.run(&Invocation::with_params("attr.set", args));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn history_menu_keeps_native_rows_across_edits_and_previews() {
+        let mut bar = AppMenu::new(app_menu_tree(), HashSet::new()).unwrap();
+        let mut doc = crate::document::Document::new(None);
+        doc.run(&Invocation::with_params(
+            "prim.create",
+            serde_json::json!({"path":"/A","prim_type":"Comp"}),
+        ));
+        for i in 1..=99 {
+            history_change(&mut doc, i, false);
+        }
+        bar.sync_history(&doc, false);
+        let rows = |bar: &AppMenu| {
+            bar.history
+                .as_ref()
+                .unwrap()
+                .sub
+                .items()
+                .into_iter()
+                .map(|r| r.id().0.clone())
+                .collect::<Vec<_>>()
+        };
+        let before = rows(&bar);
+        assert_eq!(before.len(), 99);
+        history_change(&mut doc, 100, true);
+        assert!(doc.stage().has_preview());
+        bar.sync_history(&doc, false);
+        assert_eq!(rows(&bar), before);
+        history_change(&mut doc, 100, false);
+        bar.sync_history(&doc, false);
+        let after = rows(&bar);
+        assert_eq!(&after[1..], &before[..98]);
+        assert!(bar.contributed_invocation(&before[98]).is_none());
+        let next = bar.contributed_invocation(&before[0]).unwrap();
+        assert_eq!(next.params["history_steps"], 2);
+        assert_eq!(next.params["history_revision"], doc.stage().revision());
+        doc.run(&next);
+        assert_eq!(doc.stage().undo_label(doc.author()), Some("Step 98"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "times native menu calls during edits and a three-second numeric drag"]
+    fn history_menu_sync_cost() {
+        use std::time::{Duration, Instant};
+        let mut bar = AppMenu::new(app_menu_tree(), HashSet::new()).unwrap();
+        let mut doc = crate::document::Document::new(None);
+        doc.run(&Invocation::with_params(
+            "prim.create",
+            serde_json::json!({"path":"/A","prim_type":"Comp"}),
+        ));
+        bar.sync_history(&doc, false);
+        for preview in [false, true] {
+            let start = Instant::now();
+            let mut total = Duration::ZERO;
+            let mut max = Duration::ZERO;
+            let mut count = 0;
+            while if preview {
+                start.elapsed().as_secs_f64() < 3.
+            } else {
+                count < 200
+            } {
+                count += 1;
+                history_change(&mut doc, count, preview);
+                assert_eq!(doc.stage().has_preview(), preview);
+                let now = Instant::now();
+                bar.sync_history(&doc, false);
+                let elapsed = now.elapsed();
+                total += elapsed;
+                max = max.max(elapsed);
+                if preview {
+                    std::thread::sleep(Duration::from_secs_f64(1. / 60.));
+                }
+            }
+            eprintln!(
+                "history sync preview={preview} count={count} total={total:?} mean={:?} max={max:?}",
+                total / count as u32
+            );
+            assert_eq!(bar.history.as_ref().unwrap().sub.items().len(), 99);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn history_menu_lists_redo_above_undo_and_obeys_the_selected_distance() {
+        let mut bar = AppMenu::new(app_menu_tree(), HashSet::new()).unwrap();
+        let mut doc = crate::document::Document::new(None);
+        bar.sync_history(&doc, false);
+        assert!(!bar.history.as_ref().unwrap().sub.is_enabled());
+        for path in ["/A", "/B", "/C", "/D"] {
+            doc.run(&Invocation::with_params(
+                "prim.create",
+                serde_json::json!({"path":path,"prim_type":"Comp"}),
+            ));
+        }
+        for _ in 0..3 {
+            doc.run(&Invocation::new(ids::UNDO));
+        }
+        bar.sync_history(&doc, false);
+        let rows = bar.history.as_ref().unwrap().sub.items();
+        assert_eq!(rows.len(), 5);
+        for (row, n) in [(0, 3), (1, 2), (2, 1), (4, 1)] {
+            let cmd = bar.contributed_invocation(rows[row].id().as_ref()).unwrap();
+            assert_eq!(cmd.id, if row == 4 { ids::UNDO } else { ids::REDO });
+            assert_eq!(cmd.params["history_steps"], n);
+        }
+        doc.run(&bar.contributed_invocation(rows[0].id().as_ref()).unwrap());
+        bar.sync_history(&doc, false);
+        assert_eq!(bar.history.as_ref().unwrap().sub.items().len(), 4);
+        assert!(!doc.stage().can_redo(doc.author()));
+        bar.sync_history(&doc, true);
+        assert!(!bar.history.as_ref().unwrap().sub.is_enabled());
+        doc.clear_undo();
+        bar.sync_history(&doc, false);
+        assert!(!bar.history.as_ref().unwrap().sub.is_enabled());
     }
 
     #[cfg(windows)]
