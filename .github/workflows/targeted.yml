@@ -1,0 +1,54 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  handles:
+    runs-on: macos-15
+    timeout-minutes: 145
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: |
+
+          mkdir -p results
+          set -o pipefail
+          python3 -m pip install --break-system-packages --quiet imageio-ffmpeg==0.6.0
+          sed -i '' '/hflip/d' generate.py
+          python3 generate.py generate > results/streams.txt
+          git restore -- generate.py
+          export BAE_SEQUENCE_FPS=30 BAE_SEQUENCE_HZ=60 BAE_SEQUENCE_MODE=play BAE_SEQUENCE_LOG=1
+          export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0
+          git fetch --depth 1 origin 84ba2f8b431c850cfdb278078e084c85235d49d4
+          git fetch --depth 1 origin 6293902b54164057d024ef7569bd9843b9d41b78
+          rc=0
+          probe=crates/bae-ui-motion/src/tests/playback_sequence.rs
+          for name in base release fixed; do
+            git restore -- "$probe"
+            case $name in
+              base) git switch --detach 84ba2f8b431c850cfdb278078e084c85235d49d4 ;;
+              release) git switch --detach 6293902b54164057d024ef7569bd9843b9d41b78 ;;
+              fixed) git switch --detach "$GITHUB_SHA" ;;
+            esac
+            git show "$GITHUB_SHA:$probe" > "$probe"
+            git rev-parse HEAD >> results/versions.txt
+            cargo test --release --locked -p bae-ui-motion --lib --no-run --message-format=json-render-diagnostics > target-files.json 2>results/$name-build.txt || { tail -60 results/$name-build.txt; exit 1; }
+            binary=$(python3 -c 'import json;print(next(o["executable"] for o in map(json.loads,open("target-files.json")) if o.get("executable") and o["target"]["name"]=="bae_ui_motion"))')
+            for codec in h264 hevc; do
+              export BAE_SEQUENCE="$PWD/$codec-2160.mp4"
+              for PAIR in offset; do
+                export PAIR
+                "$binary" tests::playback_sequence::playback_sequence --exact --ignored --nocapture 2>&1 | tee results/$name-$codec-$PAIR.txt || rc=1
+              done
+            done
+          done
+          grep -H '^PLAY ' results/*.txt | tee summary.txt
+          test $(wc -l <summary.txt) -eq 6
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: play, path: results/*.txt, retention-days: 2}

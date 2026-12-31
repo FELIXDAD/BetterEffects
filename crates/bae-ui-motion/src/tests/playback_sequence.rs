@@ -95,6 +95,31 @@ fn playback_sequence() {
             "layer.create",
             json!({"comp": comp, "kind": "footage", "source": item}),
         );
+        let case = std::env::var("PAIR").unwrap();
+        if case != "one" {
+            let item2 = if case == "offset" {
+                item.clone()
+            } else {
+                let other = file.with_file_name(
+                    "other-".to_owned() + file.file_name().unwrap().to_str().unwrap(),
+                );
+                let probed =
+                    crate::import::probe(&[other], &crate::import::ImportDefaults::default());
+                path(&h.run("item.import", json!({"files": probed.files}))["items"][0])
+            };
+            let second = h.run(
+                "layer.create",
+                json!({"comp":comp,"kind":"footage","source":item2}),
+            );
+            h.run("attr.set", json!({"path":second["path"],"attr":"transform:opacity","value":Value::Float(50.0)}));
+            if case == "offset" {
+                h.run(
+                    "layer.shift_time",
+                    json!({"layers":[second["path"]],"delta":rate.frame_to_time(-5)}),
+                );
+            }
+        }
+        let timing = bae_media::timing::totals();
         if mode == Mode::Reverse {
             h.run("layer.time_reverse", json!({"layers": [layer["path"]]}));
         }
@@ -104,7 +129,7 @@ fn playback_sequence() {
         let work = TimeRange::new(Time::ZERO, rate.frame_to_time(frames));
         let length = f64::from(frames as u32) / f64::from(fps);
         let run = match mode {
-            Mode::Play | Mode::Reverse => length.min(8.0),
+            Mode::Play | Mode::Reverse => length.min(10.0),
             _ => 6.0,
         };
         let warm = 0.5_f64.min(run / 4.0);
@@ -229,6 +254,21 @@ fn playback_sequence() {
                 .collect();
             println!("{}", line.join(" "));
         }
+        let counters = bae_media::timing::totals().since(&timing);
+        let dropped: i64 = seen.windows(2).map(|p| (p[1].1 - p[0].1 - 1).max(0)).sum();
+        println!(
+            "PLAY {case} shown={} fps={:.1} dropped={dropped} short={} first_ms={:.1} max_poll_ms={:.3} seeks={} opened={} decode={} passed={}",
+            seen.len(),
+            seen.len() as f64 / run,
+            300_i64 - seen.len() as i64,
+            seen.first().map_or(-1., |x| x.0 * 1000.),
+            slowest_poll.as_secs_f64() * 1000.,
+            counters.seeks,
+            counters.opened,
+            counters.stages[0].count,
+            counters.passed
+        );
+        assert!(seen.len() > 2 && counters.opened > 0);
         worker.stop();
         drop(worker);
         // The next mode starts with cold caches of its own.
