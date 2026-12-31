@@ -1,0 +1,45 @@
+name: Verify Hub limits and reporting across connections
+on:
+  push:
+    branches: [tmp/feedback-sync-hub-cases-017]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 9
+      - run: |
+          mkdir -p "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/sync-build" >> "$GITHUB_ENV"
+      - name: Run existing and updated expectations on the same product code
+        run: |
+          tests=(--config 'profile.dev.package."*".opt-level=0' test --locked -p bae-hub --lib --test hub --no-fail-fast)
+          git switch --detach 74d90582428
+          if cargo "${tests[@]}" -- a_document_too_large_for_one_client the_hub_warns_only_about_layers_it_cannot_send > prev.log 2>&1; then exit 1; fi
+          tail -50 prev.log
+          grep -q 'the_hub_warns_only_about_layers_it_cannot_send.*FAILED' prev.log
+          grep -q 'a_document_too_large_for_one_client.*FAILED' prev.log
+      - name: Verify the two limits and warnings
+        if: "!cancelled()"
+        run: |
+          git switch --detach fc053d36a3a
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-hub --lib --test hub --no-fail-fast -- a_document_too_large_for_one_client the_hub_warns_only_about_layers_it_cannot_send a_change_over_the_store_record_limit_is_reported_not_saved the_too_large_warning_says_what_helps
+      - name: Check Hub code and tests
+        if: "!cancelled()"
+        run: cargo --config 'profile.dev.package."*".opt-level=0' clippy --locked -p bae-hub --all-targets -- -D warnings
