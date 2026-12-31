@@ -126,6 +126,7 @@ fn movie_output(
     .then_some(bae_aex_host::stay::MovieOutput {
         max_size: [info.max_width, info.max_height],
         dialog: calls.AEIO_UserOptionsDialog.is_some(),
+        audio: info.flags & AUDIO != 0 && calls.AEIO_AddSoundChunk.is_some(),
     })
 }
 
@@ -647,7 +648,8 @@ mod tests {
             movie_output(&info, &calls),
             Some(bae_aex_host::stay::MovieOutput {
                 max_size: [512, 128],
-                dialog: false
+                dialog: false,
+                audio: false
             }),
             "writer limits not recorded"
         );

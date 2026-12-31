@@ -3,9 +3,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bae_aex_host::ipc::{MovieEncoder, Runner, RunnerError};
+use bae_aex_host::ipc::{
+    FILE_SOUND_BLOCK, MovieEncoder, MovieSound, MovieSpec, Runner, RunnerError,
+};
 use bae_aex_host::stay::FileFormat;
 use bae_media::export::{MovieWriter, convert_frame_cow};
+use bae_media::pcm::Pcm;
 use bae_media::{
     AlphaMode, CpuFrame, EncodeOutput, EncodeSettings, Encoder, EncoderFormat, MediaEncoders,
     MediaError, PixelFormat, VideoCodec,
@@ -58,7 +61,26 @@ struct Writer {
     format: FileFormat,
 }
 
+impl Writer {
+    fn spec(&self, s: &EncodeSettings, fps: i32) -> MovieSpec {
+        MovieSpec {
+            format: self.format.clone(),
+            path: s.path.clone(),
+            size: [s.width, s.height],
+            fps,
+            sound: s.audio.as_ref().map(|a| MovieSound {
+                rate: a.sample_rate,
+                channels: a.channels,
+                bytes: Pcm::from_codec(&a.codec).unwrap().bytes(),
+            }),
+            options: s.writer.as_ref().unwrap().options.clone(),
+        }
+    }
+}
 impl MovieWriter for Writer {
+    fn carries_audio(&self) -> bool {
+        self.format.movie.is_some_and(|m| m.audio)
+    }
     fn has_options(&self) -> bool {
         self.format.movie.is_some_and(|m| m.dialog)
     }
@@ -71,13 +93,7 @@ impl MovieWriter for Writer {
         let edit = || {
             let mut runner = Runner::start_for_user(&self.exe, &self.plugin)?;
             runner.file_formats(&self.plugin)?;
-            runner.movie_options(bae_aex_host::ipc::MovieSpec {
-                format: self.format.clone(),
-                path: s.path.clone(),
-                size: [s.width, s.height],
-                fps: fps as i32,
-                options: s.writer.as_ref().unwrap().options.clone(),
-            })
+            runner.movie_options(self.spec(s, fps as i32))
         };
         edit().map_err(|e| failed(self.name(), e))
     }
@@ -115,7 +131,12 @@ impl EncoderFormat for Writer {
         s.codec == VideoCodec::Installed
             && s.bit_depth == 8
             && !s.has_alpha()
-            && s.audio.is_none()
+            && s.audio.as_ref().is_none_or(|a| {
+                self.carries_audio()
+                    && matches!(a.channels, 1 | 2)
+                    && (8000..=192000).contains(&a.sample_rate)
+                    && Pcm::from_codec(&a.codec).is_some_and(|p| p != Pcm::Int24)
+            })
             && s.writer.as_ref().is_some_and(|choice| choice.id == self.id)
             && self
                 .format
@@ -136,13 +157,7 @@ impl EncoderFormat for Writer {
             if modules.get(self.format.index) != Some(&self.format) {
                 return Err(RunnerError::Failed("AEIO registration changed".into()));
             }
-            runner.begin_movie(
-                &self.format,
-                &s.path,
-                [s.width, s.height],
-                fps as i32,
-                s.writer.as_ref().unwrap().options.clone(),
-            )
+            runner.begin_movie(self.spec(s, fps as i32))
         };
         let movie = start().map_err(|e| failed(self.name(), e))?;
         Ok(Box::new(Encoding {
@@ -206,6 +221,26 @@ impl Encoder for Encoding {
             &rows.data,
         )
     }
+    fn push_audio(&mut self, audio: &bae_media::AudioBuffer) -> Result<(), MediaError> {
+        let channels = usize::from(audio.channels);
+        let Some(a) = self.settings.audio.as_ref().filter(|a| {
+            a.sample_rate == audio.sample_rate
+                && a.channels == audio.channels
+                && audio.samples.len().is_multiple_of(channels)
+        }) else {
+            return Err(MediaError::Unsupported("AEIO audio layout changed".into()));
+        };
+        let pcm = Pcm::from_codec(&a.codec).unwrap();
+        for part in audio.samples.chunks(FILE_SOUND_BLOCK as usize * channels) {
+            self.movie
+                .sound((part.len() / channels) as u32, |dst| {
+                    pcm.write_into(part, dst)
+                })
+                .map_err(|e| failed(&self.name, e))?;
+        }
+        Ok(())
+    }
+
     fn finish(self: Box<Self>) -> Result<EncodeOutput, MediaError> {
         self.movie.finish().map_err(|e| failed(&self.name, e))?;
         Ok(EncodeOutput {

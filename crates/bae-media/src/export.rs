@@ -481,6 +481,18 @@ impl EncodeSettings {
             }
             return Ok(());
         }
+        if self.codec == VideoCodec::Installed {
+            if let Some(a) = &self.audio
+                && (!PCM_SAMPLE_RATES.contains(&a.sample_rate)
+                    || !matches!(a.channels, 1 | 2)
+                    || !matches!(a.codec.as_str(), "pcm_s8" | "pcm_s16le" | "pcm_f32le"))
+            {
+                return bad(
+                    "Installed movies require mono or stereo 8/16-bit PCM or 32-bit float".into(),
+                );
+            }
+            return Ok(());
+        }
         if self.codec == VideoCodec::Animation {
             if !mov {
                 return bad("Animation movies are QuickTime (.mov) files".into());
@@ -675,6 +687,10 @@ pub trait MovieWriter: EncoderFormat {
     /// Edit an independent copy. None preserves the current bytes on cancel.
     fn edit_options(&self, _settings: &EncodeSettings) -> Result<Option<Vec<u8>>, MediaError> {
         Ok(None)
+    }
+    /// True if this writer can receive uncompressed audio blocks.
+    fn carries_audio(&self) -> bool {
+        false
     }
     /// True when the module accepts 8-bit RGB with an alpha channel.
     fn carries_alpha(&self) -> bool {

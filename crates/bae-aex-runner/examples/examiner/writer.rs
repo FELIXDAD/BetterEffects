@@ -56,7 +56,10 @@ pub unsafe extern "C" fn WriterMain(
         let mut info: ae::AEIO_ModuleInfo = std::mem::zeroed();
         info.name[..9].copy_from_slice(&b"BAE Cells".map(|b| b as _));
         info.sig = SIG_OUT;
-        info.flags = (ae::AEIO_MFlag_OUTPUT | ae::AEIO_MFlag_FILE | ae::AEIO_MFlag_VIDEO) as _;
+        info.flags = (ae::AEIO_MFlag_OUTPUT
+            | ae::AEIO_MFlag_FILE
+            | ae::AEIO_MFlag_VIDEO
+            | ae::AEIO_MFlag_AUDIO) as _;
         info.max_width = 256;
         info.max_height = 256;
         info.create_kind = ae::PFILE_FileKind {
@@ -104,6 +107,7 @@ pub(super) fn callbacks() -> ae::AEIO_FunctionBlock4 {
     f.AEIO_GetSizes = Some(sizes);
     f.AEIO_StartAdding = Some(start);
     f.AEIO_AddFrame = Some(add);
+    f.AEIO_AddSoundChunk = Some(add_sound);
     f.AEIO_EndAdding = Some(end);
     f.AEIO_Flush = Some(flush);
     f
@@ -560,6 +564,45 @@ unsafe extern "C" fn add(
     };
     // SAFETY: the caller keeps the frame alive until this callback returns.
     unsafe { write_pixels(file, index, w) }.map_or(BAD, |_| 0)
+}
+
+unsafe extern "C" fn add_sound(
+    data: Basic,
+    spec: Out,
+    start: *const ae::A_Time,
+    count: u32,
+    pcm: *const std::ffi::c_void,
+) -> i32 {
+    event("AddSoundChunk", &count.to_string());
+    if start.is_null() || pcm.is_null() || !(1..=32768).contains(&count) {
+        return BAD;
+    }
+    // SAFETY: the suite, time and interleaved samples belong to this call only.
+    unsafe {
+        output(data, |io, _| {
+            let (mut rate, mut encoding, mut bytes, mut channels) = (0.0, 0, 0, 0);
+            if io.AEGP_GetOutSpecSoundRate.unwrap()(spec, &mut rate) != 0
+                || io.AEGP_GetOutSpecSoundEncoding.unwrap()(spec, &mut encoding) != 0
+                || io.AEGP_GetOutSpecSoundSampleSize.unwrap()(spec, &mut bytes) != 0
+                || io.AEGP_GetOutSpecSoundChannels.unwrap()(spec, &mut channels) != 0
+                || (rate, encoding, bytes, channels) != (48000.0, 2, 2, 2)
+                || (*start).scale != 48000
+            {
+                return BAD;
+            }
+            let mut active = WRITING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some((_, file)) = active.as_mut().filter(|(id, _)| *id == spec as usize) else {
+                return BAD;
+            };
+            let bytes = std::slice::from_raw_parts(pcm.cast::<u8>(), count as usize * 4);
+            file.write_all(&(*start).value.to_le_bytes())
+                .and_then(|_| file.write_all(&count.to_le_bytes()))
+                .and_then(|_| file.write_all(bytes))
+                .map_or(BAD, |_| 0)
+        })
+    }
 }
 
 unsafe extern "C" fn end(_: Basic, spec: Out, flags: i32) -> i32 {

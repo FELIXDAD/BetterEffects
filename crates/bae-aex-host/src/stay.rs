@@ -100,6 +100,9 @@ pub struct MovieOutput {
     pub max_size: [i32; 2],
     /// The module registered a format-options callback.
     pub dialog: bool,
+    /// The module advertises audio and accepts chunks of interleaved samples.
+    #[serde(default)]
+    pub audio: bool,
 }
 
 /// What a general plug-in asked for when it was started.
@@ -267,6 +270,7 @@ mod tests {
         let mut movie = MovieOutput {
             max_size: [256, 128],
             dialog: false,
+            audio: false,
         };
         for [w, h] in [[1, 1], [64, 34], [65, 33], [256, 128]] {
             assert_eq!(

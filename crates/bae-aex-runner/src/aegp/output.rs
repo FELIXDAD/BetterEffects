@@ -12,7 +12,31 @@ type Err = ae::A_Err;
 type Options = *mut c_void;
 const NAME: &[u8] = b"AEGP IO Out Suite\0";
 
+#[derive(Default, PartialEq)]
+struct Sound {
+    rate: f64,
+    encoding: i16,
+    bytes: i16,
+    channels: i16,
+}
+
+impl From<bae_aex_host::ipc::MovieSound> for Sound {
+    fn from(s: bae_aex_host::ipc::MovieSound) -> Self {
+        Self {
+            rate: s.rate.into(),
+            encoding: if s.bytes == 4 {
+                ae::AEIO_E_SIGNED_FLOAT as _
+            } else {
+                ae::AEIO_E_SIGNED_PCM as _
+            },
+            bytes: s.bytes as _,
+            channels: s.channels as _,
+        }
+    }
+}
+
 struct State {
+    sound: Sound,
     path: String,
     size: [i32; 2],
     fps: i32,
@@ -33,6 +57,7 @@ impl Spec {
         live().insert(
             id,
             State {
+                sound: Sound::default(),
                 path: path.into(),
                 size,
                 fps,
@@ -40,6 +65,14 @@ impl Spec {
             },
         );
         Self(id)
+    }
+
+    pub(crate) fn set_sound(&self, s: bae_aex_host::ipc::MovieSound) {
+        live().get_mut(&self.0).unwrap().sound = s.into();
+    }
+
+    pub(crate) fn accepts(&self, s: bae_aex_host::ipc::MovieSound) -> bool {
+        live()[&self.0].sound == s.into()
     }
 
     pub(crate) fn handle(&self) -> Handle {
@@ -138,6 +171,22 @@ macro_rules! getter {
     };
 }
 
+macro_rules! sound_access {
+    ($field:ident,$ty:ty,$setter:ident,$check:expr) => {
+        getter!($field, $ty, |s| s.sound.$field);
+        unsafe extern "C" fn $setter(h: Handle, v: $ty) -> Err {
+            if !($check)(v) {
+                return bad();
+            }
+            access(h, |s| s.sound.$field = v)
+        }
+    };
+}
+sound_access!(rate, f64, set_rate, |r| (1.0..=384000.0).contains(&r));
+sound_access!(encoding, i16, set_encoding, |e| (1..=3).contains(&e));
+sound_access!(bytes, i16, set_bytes, |b| matches!(b, 1 | 2 | 4));
+sound_access!(channels, i16, set_channels, |c| matches!(c, 1 | 2));
+
 getter!(fps, i32, |s| s.fps);
 // OutputInfoChanged for an RGB movie in AE 26.2.1, before the first frame.
 getter!(depth, i16, |_s| 24);
@@ -164,6 +213,14 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_SetOutSpecOptionsHandle", set, Options, *mut Options),
         f!("AEGP_GetOutSpecFilePath", path, *mut ae::AEGP_MemHandle, *mut u8),
         f!("AEGP_GetOutSpecFPS", fps, *mut i32),
+        f!("AEGP_GetOutSpecSoundRate", rate, *mut f64),
+        f!("AEGP_SetOutSpecSoundRate", set_rate, f64),
+        f!("AEGP_GetOutSpecSoundEncoding", encoding, *mut i16),
+        f!("AEGP_SetOutSpecSoundEncoding", set_encoding, i16),
+        f!("AEGP_GetOutSpecSoundSampleSize", bytes, *mut i16),
+        f!("AEGP_SetOutSpecSoundSampleSize", set_bytes, i16),
+        f!("AEGP_GetOutSpecSoundChannels", channels, *mut i16),
+        f!("AEGP_SetOutSpecSoundChannels", set_channels, i16),
         f!("AEGP_GetOutSpecDepth", depth, *mut i16),
         f!("AEGP_GetOutSpecAlphaLabel", alpha, *mut ae::AEIO_AlphaLabel),
         f!("AEGP_GetOutSpecDuration", duration, *mut ae::A_Time),
@@ -186,6 +243,18 @@ fn output_v9_keeps_options_and_filenames_with_their_own_spec() {
             .unwrap()
             .cast::<ae::AEGP_IOOutSuite6>();
         let (mut width, mut height, mut rate, mut bits) = (0, 0, 0, 0);
+        assert_eq!(io.AEGP_SetOutSpecSoundRate.unwrap()(h, 48000.0), 0);
+        assert_eq!(io.AEGP_SetOutSpecSoundEncoding.unwrap()(h, 2), 0);
+        assert_eq!(io.AEGP_SetOutSpecSoundSampleSize.unwrap()(h, 2), 0);
+        assert_eq!(io.AEGP_SetOutSpecSoundChannels.unwrap()(h, 2), 0);
+        assert_ne!(io.AEGP_SetOutSpecSoundRate.unwrap()(h, f64::NAN), 0);
+        let sound = bae_aex_host::ipc::MovieSound {
+            rate: 48000,
+            channels: 2,
+            bytes: 2,
+        };
+        assert!(spec.accepts(sound));
+        assert!(!second.accepts(sound));
         let mut time = ae::A_Time {
             value: 3,
             scale: 24,

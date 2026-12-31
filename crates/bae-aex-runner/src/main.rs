@@ -908,7 +908,7 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
-            Request::WriteMovieFrame { shm } => {
+            Request::WriteMovieFrame { shm, samples } => {
                 // Consume an accompanying Unix descriptor even for a stale movie.
                 if let Some(spec) = shm {
                     match spec.open() {
@@ -919,7 +919,11 @@ impl State {
                 let (Some(movie), Some(map)) = (&mut self.movie, &mut self.shm) else {
                     return Reply::Failed("no movie or output memory".into());
                 };
-                match movie.append(map) {
+                let written = match samples {
+                    Some(count) => movie.sound(count, map),
+                    None => movie.append(map),
+                };
+                match written {
                     Ok(()) => Reply::Rendered,
                     Err(e) => Reply::Failed(e),
                 }
