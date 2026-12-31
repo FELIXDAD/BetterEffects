@@ -408,7 +408,9 @@ fn video(input: FileInfo, name: &str, still: bool) -> Result<VideoInfo, String> 
     Ok(VideoInfo {
         width: input.size[0] as u32,
         height: input.size[1] as u32,
-        pixel_aspect: PixelAspect::SQUARE,
+        pixel_aspect: input
+            .aspect
+            .map_or(PixelAspect::SQUARE, |[x, y]| PixelAspect::new(x, y)),
         frame_rate,
         frame_count: Some(count),
         bit_depth: 8,
@@ -821,7 +823,7 @@ impl MediaSource for Movie<'_> {
             data: rgba(self.read(process, request.index)?, width, alpha, inverted),
             alpha,
             color: Default::default(),
-            pixel_aspect: PixelAspect::SQUARE,
+            pixel_aspect: self.info.video.as_ref().unwrap().pixel_aspect,
         })
     }
 
@@ -887,7 +889,7 @@ impl MediaSource for Movie<'_> {
             texture,
             alpha: output,
             color: Default::default(),
-            pixel_aspect: PixelAspect::SQUARE,
+            pixel_aspect: self.info.video.as_ref().unwrap().pixel_aspect,
             channels: None,
             part: None,
             ink: None,
@@ -913,6 +915,7 @@ mod tests {
                 color: [0; 3],
                 kind: 0,
             }),
+            ..Default::default()
         }
     }
 
