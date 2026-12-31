@@ -103,8 +103,12 @@ pub fn param_label_of(match_name: &str, id: u32) -> Option<String> {
 
 /// The menu and browser also have entries without a loaded definition.
 fn listed_name(match_name: &str, name: &str) -> String {
-    dictionary::lookup(match_name, DictionaryText::Name, name)
-        .unwrap_or_else(|| crate::catalog::ae_effect(match_name).filter(|_| chinese()).map_or(name, |e| e.name_zh).to_owned())
+    dictionary::lookup(match_name, DictionaryText::Name, name).unwrap_or_else(|| {
+        crate::catalog::ae_effect(match_name)
+            .filter(|_| chinese())
+            .map_or(name, |e| e.name_zh)
+            .to_owned()
+    })
 }
 
 /// Localized effect name of `match_name` (AE directory, then the definition).

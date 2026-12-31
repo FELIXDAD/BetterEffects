@@ -3822,6 +3822,46 @@ fn click(at: Pos2) -> [Vec<egui::Event>; 2] {
     [down, vec![press(false)]]
 }
 
+// Exercise the writers, script API and pick whip while the display text changes.
+fn external_names(fx: &Fx, layer: &PrimPath, effect: &PrimPath) -> Vec<String> {
+    use bae_interop_ae::{aep, export};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("names.bae");
+    let mut project = bae_model::Project::from_stage(fx.stage.snapshot_reader()().unwrap());
+    project.save_as_folder(&path).unwrap();
+    let mut stage = bae_model::Project::open(path).unwrap().stage;
+    let doc = export::export(&stage, &Default::default());
+    let defs = registries(&fx.resources).unwrap().defs;
+    let bytes = aep::encode(&doc, &|mn: &str| {
+        bae_script::find_effect(&defs, mn).as_deref().cloned()
+    })
+    .unwrap();
+    let ae = aep::read_aep(&bytes, "names.aep").unwrap();
+    let whip = crate::expr::reference(&stage, layer, effect, Some("param:0004")).unwrap();
+    let env = bae_script::ScriptEnv {
+        commands: &|id| fx.reg.get(id).cloned(),
+        effects: &|mn| bae_script::find_effect(&defs, mn),
+        active_comp: bae_motion::query::owning_comp(&stage, layer),
+        selected_layers: vec![layer.clone()],
+        time: bae_model::Time::ZERO,
+        view: None,
+        time_limit: None,
+    };
+    let report = bae_script::run(&mut stage, &fx.author, &env, "names.jsx",
+        "app.project.activeItem.layer(1).property('ADBE Effect Parade').property(1).property(4).name").unwrap().0;
+    let script = report.result.as_str().expect("script must read the name");
+    let names = |d: &bae_interop_ae::Interchange| {
+        let text = d.to_json(false);
+        assert!(text.contains("CC Light Sweep"));
+        assert!(!text.contains("个人宽度"));
+        text.split('"')
+            .filter(|s| s.contains("CC Light Sweep") || s.contains("Width"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    vec![names(&doc), names(&ae), whip, script.to_owned()]
+}
+
 /// Isolate process-wide language and dictionary preferences from other tests.
 #[test]
 fn effect_translation_switch_and_tooltip() {
@@ -3848,12 +3888,18 @@ fn effect_translation_switch_and_tooltip() {
     }
     let mut fx = Fx::new();
     let layer = fx.comp_with_layer();
-    fx.apply(&layer, "CC Light Sweep");
+    let effect = fx.apply(&layer, "CC Light Sweep");
+    let source = crate::expr::reference(&fx.stage, &layer, &effect, Some("param:0004")).unwrap();
+    fx.run(
+        "attr.set_expressions",
+        json!({"items":[{"path":layer,"attr":"transform:rotation","source":source}]}),
+    );
     let store = std::sync::Arc::new(bae_prefs::PrefsStore::default());
     fx.resources.insert(store.clone());
     let mut panel = crate::EffectControlsPanel::default();
     bae_ui::i18n::set_lang(bae_ui::Lang::Zh);
-    assert!(!dictionary::can_switch());
+    assert!(dictionary::can_switch());
+    let names = external_names(&fx, &layer, &effect);
     dictionary::set_enabled("cc", Category::ParameterName, true);
     let revision = fx.stage.revision();
     seen(&fx, &mut panel, Vec::new());
@@ -3937,7 +3983,9 @@ fn effect_translation_switch_and_tooltip() {
     else {
         panic!("editor did not open")
     };
-    editor.test_edit_and_restore(fx.resources.get::<bae_platform::AppDirs>().unwrap());
+    editor.test_edit_and_restore(fx.resources.get::<bae_platform::AppDirs>().unwrap(), || {
+        assert_eq!(names, external_names(&fx, &layer, &effect));
+    });
     assert_eq!(fx.stage.revision(), revision);
     bae_ui::i18n::set_lang(bae_ui::Lang::En);
     assert!(!dictionary::can_switch());

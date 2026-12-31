@@ -41,7 +41,10 @@ pub(super) fn vendor(def: &EffectDef) -> Option<&'static str> {
             vendor
         }
         Some(Dictionary::Legacy(_)) => "legacy",
-        _ => "aex",
+        _ => super::BUNDLED
+            .effects
+            .get(&def.match_name)
+            .map_or("aex", |(id, _)| id.as_str()),
     })
 }
 
@@ -267,10 +270,6 @@ pub(crate) fn install(dirs: &bae_platform::AppDirs) {
 
 fn path(dirs: &bae_platform::AppDirs) -> PathBuf {
     dirs.config_file("personal-effect-labels.json")
-}
-
-pub(super) fn active() -> bool {
-    CURRENT.get().is_some_and(|b| !b.read().0.is_empty())
 }
 
 pub(super) fn caption(name: &str, key: Text, source: &str) -> Option<super::Caption<'static>> {

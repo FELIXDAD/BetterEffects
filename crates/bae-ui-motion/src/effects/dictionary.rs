@@ -469,9 +469,53 @@ impl Dictionary {
     }
 }
 
-const CC_FILE: &[u8] = include_bytes!("../../../../dictionaries/locales/zh-CN/cc.json");
+static PACK: bae_gpu::Pack = bae_gpu::Pack::new(include_bytes!(concat!(
+    env!("OUT_DIR"),
+    "/dictionary.deflate"
+)));
 
-static BUILTIN: LazyLock<Option<Dictionary>> = LazyLock::new(|| Dictionary::parse(CC_FILE));
+struct Bundled {
+    effects: HashMap<String, (String, Effect)>,
+    common: HashMap<String, Label>,
+    keep: std::collections::HashSet<String>,
+}
+
+static BUNDLED: LazyLock<Bundled> = LazyLock::new(|| {
+    let mut effects = HashMap::new();
+    for file in ["cc", "boris-fx"] {
+        let Some(Dictionary::Scoped {
+            vendor,
+            effects: entries,
+        }) = Dictionary::parse(PACK.file(file))
+        else {
+            continue;
+        };
+        for (name, entry) in entries {
+            effects.insert(name, (vendor.clone(), entry));
+        }
+    }
+    let terms: HashMap<String, String> =
+        serde_json::from_slice(PACK.file("common")).unwrap_or_default();
+    let common = terms
+        .into_iter()
+        .map(|(source, value)| {
+            (
+                source.clone(),
+                Label {
+                    source,
+                    value,
+                    note: String::new(),
+                },
+            )
+        })
+        .collect();
+    let keep = serde_json::from_slice(PACK.file("keep")).unwrap_or_default();
+    Bundled {
+        effects,
+        common,
+        keep,
+    }
+});
 
 static LOCAL: LazyLock<Option<Dictionary>> = LazyLock::new(|| {
     let path = std::env::var_os("BAE_AEX_PARAMETER_DICTIONARY")?;
@@ -480,16 +524,50 @@ static LOCAL: LazyLock<Option<Dictionary>> = LazyLock::new(|| {
 
 pub(crate) fn can_switch() -> bool {
     super::chinese()
-        && (personal::active()
-            || LOCAL.is_some()
-            || [
-                Category::EffectName,
-                Category::ParameterName,
-                Category::PopupOption,
-                Category::ButtonAndLabel,
-            ]
-            .into_iter()
-            .any(|category| enabled(CC, category)))
+}
+
+// The editor needs the default even when translations are temporarily hidden.
+fn base(def: &EffectDef, key: Text, source: &str) -> Option<Caption<'static>> {
+    if BUNDLED.keep.contains(source) {
+        return None;
+    }
+    let local = LOCAL
+        .as_ref()
+        .and_then(|d| d.translate(def, key, source, |_, _| true));
+    let entry = BUNDLED.effects.get(&def.match_name);
+    let text = local.or_else(|| {
+        let (vendor, effect) = entry?;
+        let owner = def.plugin.as_ref().map(|p| p.id.as_str());
+        if (vendor == CC && owner.is_none())
+            || (vendor != CC && owner == Some(bae_aex::catalog::OWNER))
+        {
+            return effect.translate(def, key, source);
+        }
+        None
+    });
+    if let Some(text) = text {
+        return text
+            .term
+            .as_ref()
+            .is_none_or(|t| !BUNDLED.keep.contains(&t.source))
+            .then_some(text);
+    }
+    if def.plugin.is_some() && key != Text::Name {
+        return BUNDLED.common.get(source).map(Caption::translated);
+    }
+    None
+}
+
+// Personal entries have already been checked. A bare caption is never a key
+// into the UI dictionary, even with translations off or for an unknown vendor.
+fn plugin_text(def: &EffectDef, key: Text, source: &str) -> Caption<'static> {
+    let vendor = personal::vendor(def).unwrap_or("plugin");
+    if selected(vendor, key.category())
+        && let Some(text) = base(def, key, source)
+    {
+        return text;
+    }
+    Caption::original(source)
 }
 
 fn resolve(match_name: &str, key: Text, source: &str) -> Option<Caption<'static>> {
@@ -499,48 +577,20 @@ fn resolve(match_name: &str, key: Text, source: &str) -> Option<Caption<'static>
     if let Some(caption) = personal::caption(match_name, key, source) {
         return Some(caption);
     }
-
     if let Some(def) = CC_EFFECTS.get(match_name) {
-        // Keep CC's English even when general UI strings (e.g. "Color")
-        // have their own translations. A local CC file may supply newer terms.
-        if !selected(CC, key.category()) {
-            return Some(Caption::original(source));
-        }
         if super::definition(match_name)
             .is_some_and(|d| d.plugin.is_some() || d.match_name != match_name)
         {
             return None;
         }
-        let translated = LOCAL
-            .as_ref()
-            .and_then(|d| d.translate(def, key, source, selected))
-            .or_else(|| BUILTIN.as_ref()?.translate(def, key, source, selected));
-        return Some(translated.unwrap_or_else(|| Caption::original(source)));
+        return Some(plugin_text(def, key, source));
     }
-
-    let dictionary = LOCAL.as_ref()?;
-    if let Dictionary::Scoped { effects, .. } = dictionary
-        && !effects.contains_key(match_name)
-    {
+    if crate::catalog::ae_effect(match_name).is_some() {
         return None;
     }
     let def = super::definition(match_name)?;
-    if def.match_name != match_name {
-        return None;
-    }
-    let translated = dictionary.translate(&def, key, source, selected);
-    // An absent or rejected scoped term must not be replaced by an unrelated
-    // translation from the general UI table.
-    if let Dictionary::Scoped { vendor, .. } = dictionary
-        && vendor != CC
-        && def
-            .plugin
-            .as_ref()
-            .is_some_and(|p| p.id == bae_aex::catalog::OWNER)
-    {
-        return Some(translated.unwrap_or_else(|| Caption::original(source)));
-    }
-    translated
+    def.plugin.as_ref()?;
+    (def.match_name == match_name).then(|| plugin_text(&def, key, source))
 }
 
 pub(super) fn lookup(match_name: &str, key: Text, source: &str) -> Option<String> {
@@ -578,6 +628,35 @@ pub(super) fn hover(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn bundled_terms_only_translate_the_effects_own_words_or_common_controls() {
+        let mut def = glow();
+        let text = |def: &EffectDef, key, source| plugin_text(def, key, source).value;
+        assert_eq!(text(&def, Text::Parameter(50), "Brightness"), "亮度");
+        assert_eq!(text(&def, Text::Name, "S_Glow"), "S_Glow");
+        assert_eq!(text(&def, Text::Parameter(50), "Flow"), "Flow");
+        def.match_name = "Other".into();
+        for key in [
+            Text::Parameter(50),
+            Text::Option(50, 1),
+            Text::Caption(50),
+            Text::Checkbox(50),
+        ] {
+            assert_eq!(text(&def, key, "Opacity"), "不透明度");
+            assert_eq!(text(&def, key, "Render"), "Render");
+            assert_eq!(text(&def, key, "Motion"), "Motion");
+        }
+        assert_eq!(text(&def, Text::Name, "Opacity"), "Opacity");
+        assert!(BUNDLED.effects.contains_key("S_Glow"));
+        assert!(BUNDLED.keep.contains("Flow"));
+        assert!(
+            BUNDLED
+                .common
+                .keys()
+                .all(|word| !BUNDLED.keep.contains(word))
+        );
+    }
 
     #[test]
     fn hover_uses_the_matched_original_and_never_explains_an_unmatched_state() {
@@ -671,7 +750,7 @@ mod tests {
 
     #[test]
     fn cc_uses_registered_builtins_and_defaults_to_english() {
-        let d = Dictionary::parse(CC_FILE).unwrap();
+        let d = Dictionary::parse(PACK.file("cc")).unwrap();
         let world = bae_effects::get("CC Particle World")
             .unwrap()
             .registered_def();
@@ -725,7 +804,8 @@ mod tests {
 
     #[test]
     fn cc_sample_matches_registered_types_and_option_numbers() {
-        let Dictionary::Scoped { vendor, effects } = Dictionary::parse(CC_FILE).unwrap() else {
+        let Dictionary::Scoped { vendor, effects } = Dictionary::parse(PACK.file("cc")).unwrap()
+        else {
             panic!()
         };
         assert_eq!(vendor, CC);

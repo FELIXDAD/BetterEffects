@@ -474,12 +474,11 @@ fn row(
     };
     Row {
         match_name: match_name.to_owned(),
-        name: if i18n::lang() == i18n::Lang::Zh {
-            zh
+        name: if plugin {
+            super::listed_name(match_name, name)
         } else {
-            name
-        }
-        .to_owned(),
+            tr(name).to_owned()
+        },
         category: category.to_owned(),
         folder,
         capabilities,
@@ -574,7 +573,7 @@ pub(crate) fn listed(resources: &bae_app::Resources) -> Arc<[Row]> {
             .filter(|e| !manager.is_some_and(|m| m.disabled(e.match_name)))
             .map(|e| Row {
                 match_name: e.match_name.to_owned(),
-                name: tr(e.name).to_owned(),
+                name: super::listed_name(e.match_name, e.name),
                 category: e.category.to_owned(),
                 folder: "Built-in Effects".into(),
                 capabilities: e.capabilities,

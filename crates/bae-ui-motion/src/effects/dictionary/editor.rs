@@ -1,6 +1,6 @@
 //! Edit one parameter without changing the document or invoking the plug-in.
 use super::{
-    BUILTIN, Category, EffectDef, LOCAL, Text,
+    Category, EffectDef, Text,
     personal::{self, Book, Entry, Store},
 };
 use bae_model::effect::ParamKind;
@@ -79,13 +79,21 @@ pub(crate) fn open(cx: &PanelContext<'_>, name: &str, id: u32) {
 
 impl Editor {
     #[cfg(test)]
-    pub(crate) fn test_edit_and_restore(&mut self, dirs: &bae_platform::AppDirs) {
+    pub(crate) fn test_edit_and_restore(
+        &mut self,
+        dirs: &bae_platform::AppDirs,
+        check: impl FnOnce(),
+    ) {
         let name = "CC Light Sweep";
         let label = || crate::effects::param_label_of(name, 4).unwrap();
         self.draft.value = "个人宽度".into();
         self.draft.note = "测试说明".into();
         self.apply().unwrap();
         assert_eq!(label(), "个人宽度");
+        let path = dirs.config_file("personal-effect-labels.json");
+        let saved = std::fs::read(&path).unwrap();
+        check();
+        assert_eq!(saved, std::fs::read(&path).unwrap());
         assert_eq!(
             super::resolve(name, Text::Parameter(4), "Width")
                 .unwrap()
@@ -120,10 +128,7 @@ impl Editor {
                 _ => {}
             }
         }
-        let base = [&*LOCAL, &*BUILTIN]
-            .into_iter()
-            .flatten()
-            .find_map(|d| d.translate(def, Text::Parameter(id), &param.name, |_, _| true));
+        let base = super::base(def, Text::Parameter(id), &param.name);
         let default = base
             .as_ref()
             .map_or_else(|| param.name.clone(), |c| c.value.clone());
