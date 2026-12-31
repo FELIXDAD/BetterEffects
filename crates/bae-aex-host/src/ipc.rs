@@ -3036,10 +3036,11 @@ impl Runner {
         Ok(self.shm_id)
     }
 
-    /// Two readers are already using this runner's two output slots.
-    pub fn outputs_busy(&self) -> bool {
-        self.output.as_ref().is_some_and(|s| !s.available())
-            && self.spare.as_ref().is_some_and(|s| !s.available())
+    /// Reuse the current mapping before considering the spare. The caller
+    /// allows switching only after submitting its own pending reads.
+    pub fn can_write_output(&self, allow_switch: bool) -> bool {
+        self.output.as_ref().is_none_or(FrameHold::available)
+            || (allow_switch && self.spare.as_ref().is_none_or(FrameHold::available))
     }
 
     /// Lend the output before releasing the runner. Until the GPU lets go
