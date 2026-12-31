@@ -801,6 +801,39 @@ pub(super) fn check_cached_labels(dirs: &bae_platform::AppDirs) {
             def,
         )
         .unwrap();
+    for (name, group) in [
+        ("Aster", "Distort"),
+        ("Fern", "Blur & Sharpen"),
+        ("Juniper", ""),
+    ] {
+        let mut def = tests::glow();
+        def.name = name.into();
+        def.match_name = name.into();
+        def.category = group.into();
+        super::global()
+            .unwrap()
+            .defs
+            .register(
+                bae_app::Owner::plugin(bae_aex::catalog::OWNER),
+                bae_render::effect::registry_id(name),
+                def,
+            )
+            .unwrap();
+    }
+    let vendors = installed();
+    assert_eq!(vendors.last().unwrap().0, "other-plugins");
+    assert_eq!(
+        vendors
+            .iter()
+            .filter(|(id, _)| id == "other-plugins")
+            .count(),
+        1
+    );
+    assert!(
+        !vendors
+            .iter()
+            .any(|(id, _)| matches!(id.as_str(), "Aster" | "Fern" | "Juniper"))
+    );
     let get = || fixed_labels(&name).unwrap();
     let labels = get();
     assert_eq!(labels[&50], "Flow");
