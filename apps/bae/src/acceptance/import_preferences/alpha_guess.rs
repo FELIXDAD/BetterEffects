@@ -3,7 +3,7 @@
 //! window has no media library among its resources: these used to give up,
 //! so every file came in straight and the buttons did nothing.
 use super::*;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
 /// An 8×1 RGBA TIFF without `ExtraSamples` (its alpha is unlabeled) whose
 /// colour is never brighter than its alpha: premultiplied, by its pixels.
