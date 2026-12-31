@@ -70,7 +70,9 @@ BAE_ITEMS = {
         'Item::P(int("memory_cpu.plug_in_processes", "Plug-in Processes:", 8, 1, 8)'
         '.hint("Processes one plug-in may draw in at the same time")), '
         'Item::P(int("memory_cpu.movie_decoders", "Movie Decoders:", 6, 1, 6)'
-        '.hint("Places in one movie that are read at the same time"))])])',
+        '.hint("Places in one movie that are read at the same time")), '
+        'Item::P(b("memory_cpu.auto_tile_by_vram", "Auto-Tile Large Exports by GPU Memory", true)'
+        '.hint("Splits large frames into tiles during export when graphics memory is tight"))])])',
         {
             "Performance": "性能",
             "Performance Level:": "性能档位:",
@@ -102,6 +104,8 @@ BAE_ITEMS = {
             "Processes one plug-in may draw in at the same time": "一个插件最多开几个进程一起画",
             "Movie Decoders:": "影片解码器:",
             "Places in one movie that are read at the same time": "一个影片最多同时读几处",
+            "Auto-Tile Large Exports by GPU Memory": "导出超大画幅时按显存自动分块",
+            "Splits large frames into tiles during export when graphics memory is tight": "显存紧张时，导出自动将大画幅拆分为分块渲染并拼接，避免显存不足",
         },
     ),
 }

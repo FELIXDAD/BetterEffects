@@ -497,6 +497,8 @@ pub mod keys {
     /// BAE: the share of the system's GPU memory budget BAE may use (caches
     /// and decoders give memory back beyond it).
     pub const MAX_GPU_MEMORY_PERCENT: &str = "memory_cpu.max_gpu_memory_percent";
+    /// BAE: automatically split large export frames into tiles based on available GPU memory.
+    pub const AUTO_TILE_BY_VRAM: &str = "memory_cpu.auto_tile_by_vram";
     pub const DISK_LIMIT_GB: &str = "disk.max_disk_cache_size_gb";
     pub const RAM_RESERVED_GB: &str = "memory_cpu.ram_reserved_for_other_apps_gb";
     pub const LEVELS_OF_UNDO: &str = "general.levels_of_undo";

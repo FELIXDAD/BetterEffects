@@ -43,6 +43,7 @@ use crate::source::GpuImage;
 mod audio_blocks;
 mod prepare;
 mod replaced;
+mod tiling;
 #[cfg(feature = "media")]
 use audio_blocks::ExportAudio;
 pub use replaced::existing_files;
@@ -754,8 +755,14 @@ impl ExportReadback {
 /// while the GPU renders N+1, and image sequences dispatch to their writer
 /// threads from here.
 #[cfg(feature = "media")]
+enum EncodedInput {
+    Mapped(MappedFrame),
+    Frame(ReadFrame),
+}
+
+#[cfg(feature = "media")]
 pub(crate) struct EncoderThread {
-    sender: Option<std::sync::mpsc::SyncSender<MappedFrame>>,
+    sender: Option<std::sync::mpsc::SyncSender<EncodedInput>>,
     handle: Option<std::thread::JoinHandle<Result<EncoderOutput, RenderError>>>,
 }
 
@@ -847,13 +854,13 @@ impl EncoderThread {
         mut audio: Option<ExportAudio>,
         mut segments: Option<Segments>,
     ) -> Result<Self, RenderError> {
-        let (sender, receiver) = std::sync::mpsc::sync_channel::<MappedFrame>(Self::QUEUE);
+        let (sender, receiver) = std::sync::mpsc::sync_channel::<EncodedInput>(Self::QUEUE);
         let handle = std::thread::Builder::new()
             .name("bae-render.encode".into())
             .spawn(move || {
                 let mut copy = Duration::ZERO;
                 let mut written: Option<bae_media::EncodeOutput> = None;
-                for (index, mapped) in receiver.iter().enumerate() {
+                for (index, input) in receiver.iter().enumerate() {
                     // A full movie segment: the frame starts the next file.
                     if let Some(next) = segments.as_mut().and_then(|s| s.next_after(&*encoder)) {
                         let full = std::mem::replace(&mut encoder, next?);
@@ -865,7 +872,17 @@ impl EncoderThread {
                         Some(track) => track.push_ahead_of(index, &mut *encoder),
                         None => Ok(()),
                     }
-                    .and_then(|()| mapped.write_to(&mut *encoder))
+                    .and_then(|()| match input {
+                        EncodedInput::Mapped(mapped) => mapped.write_to(&mut *encoder),
+                        EncodedInput::Frame(frame) => {
+                            let elapsed = frame.copy;
+                            let frame = cpu_frame(frame, encoder.settings());
+                            encoder
+                                .push_frame_owned(frame)
+                                .map_err(media_error)
+                                .map(|()| elapsed)
+                        }
+                    })
                     .map(|elapsed| copy += elapsed);
                     if let Err(error) = pushed {
                         // Wait for the frames before this one; keep them.
@@ -886,8 +903,17 @@ impl EncoderThread {
     /// Queues a frame (blocks while the encoder is behind). After an encoder
     /// error, returns that error.
     pub(crate) fn push(&mut self, frame: MappedFrame) -> Result<(), RenderError> {
+        self.send_input(EncodedInput::Mapped(frame))
+    }
+
+    /// Queues an already read-back CPU frame (e.g. stitched from tiles).
+    pub(crate) fn push_frame(&mut self, frame: ReadFrame) -> Result<(), RenderError> {
+        self.send_input(EncodedInput::Frame(frame))
+    }
+
+    fn send_input(&mut self, input: EncodedInput) -> Result<(), RenderError> {
         let sender = self.sender.as_ref().expect("open until finish");
-        if sender.send(frame).is_ok() {
+        if sender.send(input).is_ok() {
             return Ok(());
         }
         // The thread stopped on an error: report it.
@@ -1626,6 +1652,10 @@ pub struct ExportSettings {
     /// written and [`ExportReport::failed_footage`] says so, as it always
     /// does for footage that is missing.
     pub stop_at_unreadable: bool,
+    /// Automatically split large frames into tiles based on available GPU
+    /// memory (Preferences ▸ Memory & CPU ▸ Auto-Tile Large Exports by GPU
+    /// Memory), stitching the tiles back into full frames before encoding.
+    pub auto_tile_by_vram: bool,
 }
 
 #[cfg(feature = "media")]
@@ -1806,6 +1836,7 @@ impl ExportSettings {
             hardware_prores: false,
             segment_bytes: None,
             stop_at_unreadable: false,
+            auto_tile_by_vram: false,
         }
     }
 
@@ -2458,6 +2489,64 @@ impl Sink {
         }
     }
 
+    /// Hands a read-back CPU frame (e.g. stitched from tiles) over to `file`.
+    fn push_frame(
+        &mut self,
+        frame: ReadFrame,
+        file: &Path,
+    ) -> Result<(Duration, Duration), RenderError> {
+        match self {
+            #[cfg(feature = "media")]
+            Sink::Encoder { thread, .. } => {
+                let _ = file;
+                let started = Instant::now();
+                thread.push_frame(frame)?;
+                Ok((started.elapsed(), Duration::ZERO))
+            }
+            #[cfg(feature = "media")]
+            Sink::Image {
+                settings, stats, ..
+            } => {
+                let copy = frame.copy;
+                *stats = bae_media::export::write_image_file(
+                    settings,
+                    file,
+                    &cpu_frame(frame, settings),
+                )
+                .map_err(media_error)?;
+                Ok((Duration::ZERO, copy))
+            }
+            #[cfg(not(feature = "media"))]
+            Sink::Png {
+                encode,
+                bytes,
+                files,
+                ..
+            } => {
+                let copy = frame.copy;
+                let started = Instant::now();
+                let image = bae_gpu::transfer::ImageData {
+                    width: frame.width,
+                    height: frame.height,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    bytes_per_row: frame.width * 4,
+                    data: frame.data,
+                };
+                files.push(file.to_owned());
+                crate::png_out::write_rgba8(file, &image).map_err(|e| match e {
+                    RenderError::Io(source) => RenderError::Write {
+                        path: file.to_owned(),
+                        source,
+                    },
+                    e => RenderError::Other(format!("{}: {e}", file.display())),
+                })?;
+                *encode += started.elapsed();
+                *bytes += std::fs::metadata(file).map_or(0, |m| m.len());
+                Ok((Duration::ZERO, copy))
+            }
+        }
+    }
+
     /// Waits for everything to be written.
     fn finish(self, frames: usize) -> Result<SinkReport, RenderError> {
         #[cfg(not(feature = "media"))]
@@ -2883,7 +2972,16 @@ impl Run<'_> {
         number: i64,
         settings: &ExportSettings,
     ) -> Result<(), RenderError> {
-        for f in &rendered.footage_failures {
+        self.note_footage_failures(&rendered.footage_failures, number, settings)
+    }
+
+    fn note_footage_failures(
+        &mut self,
+        failures: &[crate::footage::FootageFailure],
+        number: i64,
+        settings: &ExportSettings,
+    ) -> Result<(), RenderError> {
+        for f in failures {
             if settings.stop_at_unreadable && !f.missing {
                 return Err(RenderError::UnreadableFootage {
                     file: f.file.clone(),
@@ -3000,6 +3098,18 @@ fn render_frame(
     index: usize,
     cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<RenderedFrame, RenderError> {
+    render_frame_with_request(renderer, evaluator, job, job.request, comp, index, cancel)
+}
+
+fn render_frame_with_request(
+    renderer: &mut Renderer,
+    evaluator: &mut dyn CompEvaluator,
+    job: &ExportJob<'_>,
+    request: &RenderRequest,
+    comp: &RenderComp,
+    index: usize,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> Result<RenderedFrame, RenderError> {
     let mut frames = Ahead {
         inner: crate::eval::EvaluatorFrames {
             stage: job.stage,
@@ -3011,7 +3121,7 @@ fn render_frame(
             .map(|(_, t)| *t)
             .collect(),
     };
-    let mut draw = || renderer.render_frame_with(comp, job.request, Some(&mut frames));
+    let mut draw = || renderer.render_frame_with(comp, request, Some(&mut frames));
     let Some(cancel) = cancel.cloned() else {
         return complete_frame(draw);
     };
@@ -3023,6 +3133,157 @@ fn render_frame(
             let frame = draw()?;
             wanted().then_some(frame).ok_or(RenderError::Canceled)
         })
+    })
+}
+
+/// True when `settings` can use automatic VRAM-based tiled rendering.
+/// Custom display grids, output-module resize, and explicit crops stay on the
+/// whole-frame GPU output pass to avoid filter discontinuities at tile borders.
+fn can_auto_tile(settings: &ExportSettings) -> bool {
+    settings.auto_tile_by_vram
+        && settings.grid.is_none()
+        && settings.resize.is_none()
+        && settings.crop == [0; 4]
+}
+
+/// Output rectangle in scaled texels for `comp` under `request` (matching
+/// `graph::build`).
+fn output_rect(comp: &RenderComp, request: &RenderRequest) -> crate::geom::IRect {
+    let [w, h] = request.resolution.scaled_size(comp.width, comp.height);
+    let domain = crate::geom::IRect::from_size(w, h);
+    match request.roi {
+        Some(roi) => {
+            let scale = f64::from(request.resolution.factor());
+            crate::geom::IRect::new(
+                (f64::from(roi.x0) / scale).floor() as i32,
+                (f64::from(roi.y0) / scale).floor() as i32,
+                (f64::from(roi.x1) / scale).ceil() as i32,
+                (f64::from(roi.y1) / scale).ceil() as i32,
+            )
+            .intersect(&domain)
+        }
+        None => domain,
+    }
+}
+
+struct TiledFrame {
+    frame: ReadFrame,
+    draws: usize,
+    draw_calls: usize,
+    effect_failures: Vec<crate::effect::EffectFailure>,
+    effect_shortages: Vec<crate::effect::EffectShortage>,
+    undrawn_text: Vec<crate::UndrawnText>,
+    footage_failures: Vec<crate::footage::FootageFailure>,
+    warnings: Vec<String>,
+}
+
+/// Renders one frame in tiles (`grid`) with depth-1 synchronous readback and
+/// stitches the tiles into a single CPU [`ReadFrame`].
+#[allow(clippy::too_many_arguments)]
+fn render_frame_tiled(
+    renderer: &mut Renderer,
+    evaluator: &mut dyn CompEvaluator,
+    job: &ExportJob<'_>,
+    comp: &RenderComp,
+    index: usize,
+    grid: tiling::TileGrid,
+    out_rect: crate::geom::IRect,
+    final_size: [u32; 2],
+    format: ReadbackFormat,
+    alpha: OutputAlpha,
+    transform: Option<&bae_color::ColorTransform>,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> Result<TiledFrame, RenderError> {
+    let mut tile_readback = ExportReadback::new(renderer.gpu().clone(), 1);
+    tile_readback.set_output_color(transform);
+    let bpp = format.bytes_per_pixel() as usize;
+    let mut data = vec![0u8; final_size[0] as usize * final_size[1] as usize * bpp];
+    let tiles = grid.tiles(
+        out_rect,
+        [comp.width, comp.height],
+        job.request.resolution.factor(),
+    );
+
+    let mut draws = 0;
+    let mut draw_calls = 0;
+    let mut wait = Duration::ZERO;
+    let mut copy = Duration::ZERO;
+    let mut effect_failures = Vec::new();
+    let mut effect_shortages = Vec::new();
+    let mut undrawn_text = Vec::new();
+    let mut footage_failures = Vec::new();
+    let mut warnings = Vec::new();
+
+    for tile in tiles {
+        if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+            return Err(RenderError::Canceled);
+        }
+        let tile_request = RenderRequest {
+            roi: Some(tile.comp_roi),
+            ..*job.request
+        };
+        let rendered = render_frame_with_request(
+            renderer,
+            evaluator,
+            job,
+            &tile_request,
+            comp,
+            index,
+            cancel,
+        )?;
+        draws += rendered.stats.draws;
+        draw_calls += rendered.stats.draw_calls;
+        effect_failures.extend(rendered.effect_failures.iter().cloned());
+        effect_shortages.extend(rendered.effect_shortages.iter().cloned());
+        undrawn_text.extend(rendered.undrawn_text.iter().cloned());
+        footage_failures.extend(rendered.footage_failures.iter().cloned());
+        warnings.extend(rendered.warnings.iter().cloned());
+
+        let first = tile_readback.submit(renderer, &rendered, alpha, format, index as u64);
+        if let Err(RenderError::NoMemory(_)) = first {
+            renderer.make_room()?;
+            tile_readback.submit(renderer, &rendered, alpha, format, index as u64)?;
+        } else {
+            first?;
+        }
+        drop(rendered);
+
+        let mapped = tile_readback
+            .wait_next_mapped()
+            .ok_or_else(|| RenderError::Other("a tile was not read back".into()))??;
+        let tile_frame = mapped.into_frame()?;
+        wait += tile_frame.wait;
+        copy += tile_frame.copy;
+        let blit_started = Instant::now();
+        tiling::blit_tile(
+            &mut data,
+            final_size[0],
+            final_size[1],
+            &tile_frame,
+            tile.dst_x,
+            tile.dst_y,
+        );
+        copy += blit_started.elapsed();
+    }
+
+    Ok(TiledFrame {
+        frame: ReadFrame {
+            width: final_size[0],
+            height: final_size[1],
+            format,
+            alpha,
+            data,
+            tag: index as u64,
+            wait,
+            copy,
+        },
+        draws,
+        draw_calls,
+        effect_failures,
+        effect_shortages,
+        undrawn_text,
+        footage_failures,
+        warnings,
     })
 }
 
@@ -3327,6 +3588,7 @@ fn export_continuous(
         let prepared = prepare::workers(scope, evaluator, job, depth, coming)?;
         let mut preview_target = None;
         let mut previewed: Option<Instant> = None;
+        let mut tile_grid: Option<tiling::TileGrid> = None;
         for (index, (frame, time)) in job.times.iter().enumerate() {
             if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
                 stopped = true;
@@ -3398,15 +3660,213 @@ fn export_continuous(
             // staging ring already represents the requested in-flight limit.
             let left = left_under_way(depth, run.pending.len(), index);
             collect(&mut run, renderer, evaluator, job, left)?;
+
+            let auto_tile = can_auto_tile(job.settings);
+            let out_rect = auto_tile.then(|| output_rect(&rc, job.request));
+            let rendered_size = out_rect.map(|r| [r.width(), r.height()]).unwrap_or([0, 0]);
+            if auto_tile
+                && tile_grid.is_none()
+                && let Some(budget) = tiling::target_frame_vram_budget()
+            {
+                let work_bpp = if float_work { 16 } else { 8 };
+                let chosen =
+                    tiling::TileGrid::choose(rendered_size[0], rendered_size[1], work_bpp, budget);
+                if chosen.is_tiled() {
+                    tracing::info!(
+                        "auto-tiling {}×{} export into {}×{} tiles for available GPU memory",
+                        rendered_size[0],
+                        rendered_size[1],
+                        chosen.cols,
+                        chosen.rows,
+                    );
+                    tile_grid = Some(chosen);
+                }
+            }
+
             let t1 = Instant::now();
             let submissions = bae_gpu::stopped_submissions();
-            let rendered = match render_frame(renderer, evaluator, job, &rc, index, cancel) {
-                Err(RenderError::Canceled) => {
-                    stopped = true;
+            let mut rendered_opt: Option<RenderedFrame> = None;
+            if !tile_grid.is_some_and(tiling::TileGrid::is_tiled) {
+                match render_frame(renderer, evaluator, job, &rc, index, cancel) {
+                    Ok(rendered) => rendered_opt = Some(rendered),
+                    Err(RenderError::Canceled) => {
+                        stopped = true;
+                        break;
+                    }
+                    Err(RenderError::NoMemory(who)) if auto_tile => {
+                        if let Some(next) =
+                            tiling::TileGrid::SINGLE.subdivide(rendered_size[0], rendered_size[1])
+                        {
+                            tracing::warn!(
+                                "GPU memory ran out on frame {:?}; falling back to {}×{} tiled rendering",
+                                frame,
+                                next.cols,
+                                next.rows,
+                            );
+                            let _ = renderer.make_room();
+                            tile_grid = Some(next);
+                        } else {
+                            return Err(at(RenderError::NoMemory(who)));
+                        }
+                    }
+                    Err(err) => return Err(at(err)),
+                }
+            }
+
+            if let Some(mut grid) = tile_grid.filter(|g| g.is_tiled()) {
+                // Drain any untiled frames still in flight to free GPU memory.
+                collect(&mut run, renderer, evaluator, job, 0)?;
+                let out_rect = out_rect.expect("auto_tile enabled");
+                let final_size = job.settings.final_size(rendered_size).ok_or_else(|| {
+                    RenderError::Other("the output module's crop leaves no pixels".into())
+                })?;
+                if run.sink.is_none() {
+                    run.sink = Some(Sink::create(
+                        &*evaluator,
+                        job,
+                        sequence,
+                        final_size,
+                        job.settings
+                            .start_number
+                            .unwrap_or_else(|| frame.unwrap_or_default()),
+                        float_work,
+                    )?);
+                }
+                let (alpha, format) = {
+                    let sink = run.sink.as_ref().expect("created above");
+                    (sink.alpha().output(rc.background), sink.readback_format())
+                };
+                let tiled = loop {
+                    match render_frame_tiled(
+                        renderer,
+                        evaluator,
+                        job,
+                        &rc,
+                        index,
+                        grid,
+                        out_rect,
+                        final_size,
+                        format,
+                        alpha,
+                        transform.as_ref(),
+                        cancel,
+                    ) {
+                        Ok(tiled) => break tiled,
+                        Err(RenderError::Canceled) => {
+                            stopped = true;
+                            break TiledFrame {
+                                frame: ReadFrame {
+                                    width: 0,
+                                    height: 0,
+                                    format,
+                                    alpha,
+                                    data: Vec::new(),
+                                    tag: index as u64,
+                                    wait: Duration::ZERO,
+                                    copy: Duration::ZERO,
+                                },
+                                draws: 0,
+                                draw_calls: 0,
+                                effect_failures: Vec::new(),
+                                effect_shortages: Vec::new(),
+                                undrawn_text: Vec::new(),
+                                footage_failures: Vec::new(),
+                                warnings: Vec::new(),
+                            };
+                        }
+                        Err(RenderError::NoMemory(who)) => {
+                            let _ = renderer.make_room();
+                            if let Some(smaller) =
+                                grid.subdivide(rendered_size[0], rendered_size[1])
+                            {
+                                tracing::warn!(
+                                    "GPU memory ran out on tiled frame {:?}; subdividing to {}×{} tiles",
+                                    frame,
+                                    smaller.cols,
+                                    smaller.rows,
+                                );
+                                grid = smaller;
+                                tile_grid = Some(grid);
+                            } else {
+                                return Err(at(RenderError::NoMemory(who)));
+                            }
+                        }
+                        Err(err) => return Err(at(err)),
+                    }
+                };
+                if stopped {
                     break;
                 }
-                frame => frame.map_err(at)?,
-            };
+                let number = frame.unwrap_or(index as i64);
+                for f in &tiled.effect_failures {
+                    let entry = failures.entry(f.clone()).or_default();
+                    if entry.last() != Some(&number) {
+                        entry.push(number);
+                    }
+                }
+                for s in &tiled.effect_shortages {
+                    let same = |e: &&mut ShortEffect| {
+                        (&e.shortage.path, e.shortage.own_blur) == (&s.path, s.own_blur)
+                    };
+                    match short_effects.iter_mut().find(same) {
+                        Some(e) => {
+                            e.shortage.used = e.shortage.used.min(s.used);
+                            e.shortage.asked = e.shortage.asked.max(s.asked);
+                            if e.frames.last() != Some(&number) {
+                                e.frames.push(number);
+                            }
+                        }
+                        None => short_effects.push(ShortEffect {
+                            shortage: s.clone(),
+                            frames: vec![number],
+                        }),
+                    }
+                }
+                for text in &tiled.undrawn_text {
+                    crate::undrawn::add(&mut undrawn_text, text);
+                }
+                run.note_footage_failures(&tiled.footage_failures, number, job.settings)?;
+                for w in early_warnings
+                    .into_iter()
+                    .chain(evaluator.take_warnings())
+                    .chain(tiled.warnings)
+                {
+                    if !warnings.contains(&w) {
+                        warnings.push(w);
+                    }
+                }
+                let render = t1.elapsed();
+                run.stats.eval += eval;
+                run.stats.render += render;
+                run.stats.readback_wait += tiled.frame.wait;
+                let sink = run.sink.as_mut().expect("created above");
+                let out_number = match run.start_number {
+                    Some(start) => Some(start + index as i64),
+                    None => *frame,
+                };
+                let file = sink.file(out_number);
+                let (width, height) = (tiled.frame.width, tiled.frame.height);
+                let (stall, copy) = sink.push_frame(tiled.frame, &file)?;
+                run.stats.encoder_stall += stall;
+                run.stats.readback_copy += copy;
+                let exported = ExportedFrame {
+                    index,
+                    frame: *frame,
+                    time: *time,
+                    file,
+                    width,
+                    height,
+                    eval,
+                    render,
+                    draws: tiled.draws,
+                    draw_calls: tiled.draw_calls,
+                };
+                (run.on_frame)(&exported);
+                run.frames.push(exported);
+                continue;
+            }
+
+            let rendered = rendered_opt.expect("untiled path produced a frame");
             for f in &rendered.effect_failures {
                 failures
                     .entry(f.clone())
