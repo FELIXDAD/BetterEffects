@@ -3,7 +3,7 @@
 //! each time and goes to the shell through [`HubLogin`], never in an
 //! invocation's parameters (they are logged and replayed).
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use bae_ui::Accessible as _;
 use bae_ui::dialog::{self, Outcome};
@@ -23,16 +23,55 @@ pub struct HubChoice {
     pub upload: bool,
 }
 
+pub struct HubRow {
+    pub id: String,
+    pub name: String,
+    pub date: String,
+    pub peers: usize,
+}
+
+pub enum HubRequest {
+    Recent,
+    Forget(String),
+    Connect {
+        address: String,
+        password: String,
+        fingerprint: Option<String>,
+        create: Option<String>,
+    },
+}
+
+pub enum HubPage {
+    Recent(Vec<String>),
+    Forgotten(Vec<String>),
+    Confirm(String),
+    List {
+        recent: Vec<String>,
+        rows: Vec<HubRow>,
+        writable: bool,
+        saved: bool,
+    },
+    Created(String, String),
+}
+
+type Reply = Result<HubPage, &'static str>;
+type Service = fn(HubRequest) -> Reply;
+
 /// The token typed in the hub dialog, until the shell takes it, and the
 /// address and project last used (an app resource).
 #[derive(Default)]
 pub struct HubLogin {
     token: Mutex<Option<String>>,
     choice: Mutex<Option<HubChoice>>,
+    service: OnceLock<Service>,
     last: Mutex<(String, String)>,
 }
 
 impl HubLogin {
+    pub fn install(&self, service: Service) {
+        let _ = self.service.set(service);
+    }
+
     pub fn take_choice(&self) -> Option<HubChoice> {
         self.choice.lock().unwrap().take()
     }
