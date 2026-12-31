@@ -1,0 +1,38 @@
+name: Three starts with missing sample dependencies
+on:
+  push:
+    branches: ['tmp/icons-fail-old']
+permissions:
+  contents: read
+env:
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install release and make test files
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install pillow comtypes psutil --quiet
+          $zip = "$env:RUNNER_TEMP\published.zip"
+          Invoke-WebRequest -Uri https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.14/BAE-0.2.14-x86_64-windows.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '0b80e81208970202f1cd7aa45c59801cb8a70368d430f01f0000a903d257f385') { throw 'Checksum mismatch' }
+          Expand-Archive $zip official
+          rustc --edition 2024 plugins.rs -o fixtures.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./fixtures.exe
+      - run: python tools/windows/check_failures.py official/bae.exe old
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: starts
+          path: |
+            starts/*/*.png
+            starts/*/bae.txt
+            starts/*/summary.txt
+          retention-days: 5
