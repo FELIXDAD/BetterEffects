@@ -171,6 +171,56 @@ fn both_append_and_repair_fit_old_folder_records() {
 }
 
 #[test]
+fn one_huge_value_names_the_layer_and_attribute_and_does_not_send_the_suffix() {
+    let source = LoroDoc::new();
+    let tree = source.get_tree("prims");
+    let layer = tree.create(None).unwrap();
+    let meta = tree.get_meta(layer).unwrap();
+    meta.insert("type", "Layer").unwrap();
+    meta.insert("name", "Card").unwrap();
+    let child = tree.create(layer).unwrap();
+    let fx = tree.get_meta(child).unwrap();
+    fx.insert("name", "Tint").unwrap();
+    let state = fx
+        .ensure_mergeable_map("attrs")
+        .unwrap()
+        .ensure_mergeable_map("state")
+        .unwrap();
+    let big: String = (0..4000).map(|i| format!("{i:04x}")).collect();
+    state.insert("value", big).unwrap();
+    meta.insert("later", true).unwrap();
+    let mut data = docs(&source);
+    let mut sender = SyncSession::new(SessionConfig::new(client("sender")));
+    let (a, mut b) = MemoryTransport::pair();
+    let mut link = Link(a, 0);
+    SyncSession::new(SessionConfig::new(client("reader")))
+        .pump(&mut MemDocs::new(), &mut b)
+        .unwrap();
+    let out = sender.pump(&mut data, &mut link).unwrap();
+    assert!(matches!(
+        out.errors.as_slice(),
+        [SyncError::MessageTooLarge { .. }]
+    ));
+    assert_eq!(sender.oversized_edit(), Some("Card / Tint / state"));
+    assert_eq!(sender.unsynced(&data), [key()]);
+    let copy = LoroDoc::new();
+    while let Some(msg) = b.recv().unwrap() {
+        if let Message::Updates { version, data, .. } = msg {
+            copy.import(&data).unwrap();
+            assert_eq!(copy.oplog_vv(), version);
+        }
+    }
+    assert!(
+        copy.get_tree("prims")
+            .get_meta(layer)
+            .unwrap()
+            .get("later")
+            .is_none()
+    );
+    assert!(sender.pump(&mut data, &mut link).unwrap().errors.is_empty());
+}
+
+#[test]
 fn no_delta_claims_a_missing_shallow_base() {
     let full = edits();
     let shallow = full

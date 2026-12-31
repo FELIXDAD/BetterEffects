@@ -1950,6 +1950,7 @@ fn classify(e: &SyncError) -> Option<Failure> {
 struct Collect {
     msgs: Vec<Collected>,
     max_message: Option<usize>,
+    max_update: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -1964,6 +1965,7 @@ impl Collect {
         Collect {
             msgs: Vec::new(),
             max_message: link.max_message_size(),
+            max_update: link.max_update_size(),
         }
     }
 }
@@ -1990,6 +1992,10 @@ impl Transport for Collect {
 
     fn max_message_size(&self) -> Option<usize> {
         self.max_message
+    }
+
+    fn max_update_size(&self) -> Option<usize> {
+        self.max_update
     }
 }
 

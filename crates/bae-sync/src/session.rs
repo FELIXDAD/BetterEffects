@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use bae_model::loro::{Counter, PeerID, VersionVector};
 use bae_model::{StageEvent, UpdateParts};
 
+use crate::batches::Batches;
 use crate::client::ClientId;
 use crate::docs::{DocSet, Imported};
 use crate::error::SyncError;
@@ -167,6 +168,7 @@ impl InFlight {
 #[derive(Debug)]
 struct TooLarge {
     lacked: Vec<(PeerID, Counter)>,
+    edit: Option<String>,
     /// The local version whose update did not fit.
     local: VersionVector,
 }
@@ -182,6 +184,7 @@ impl TooLarge {
             .collect();
         TooLarge {
             lacked,
+            edit: None,
             local: local.clone(),
         }
     }
@@ -408,6 +411,8 @@ pub struct SyncSession {
     announced: BTreeSet<DocKey>,
     /// Flow control stopped before this document: the next send starts here.
     next_doc: Option<DocKey>,
+    /// Unsent ranges paused by flow control. No document or payload is retained.
+    batches: BTreeMap<DocKey, Batches>,
     /// Snapshot requests taken off the transport and not answered yet
     /// ([`SessionConfig::max_snapshots_per_pump`]), oldest first, each
     /// document once and only documents we have (so never more than we have
@@ -488,6 +493,7 @@ impl SyncSession {
             last_send: None,
             announced: BTreeSet::new(),
             next_doc: None,
+            batches: BTreeMap::new(),
             snapshot_requests: VecDeque::new(),
             too_large: BTreeMap::new(),
             snapshot_too_large: BTreeMap::new(),
@@ -645,6 +651,7 @@ impl SyncSession {
         self.last_hello = None;
         self.announced.clear();
         self.next_doc = None;
+        self.batches.clear();
         // The old link's requests: a new link asks for what it needs itself.
         self.snapshot_requests.clear();
         self.new_link = true;
@@ -860,6 +867,13 @@ impl SyncSession {
         keys
     }
 
+    /// Layer and attribute of a single operation too large even on its own.
+    pub fn oversized_edit(&self) -> Option<&str> {
+        self.too_large
+            .values()
+            .find_map(|(memo, _)| memo.edit.as_deref())
+    }
+
     /// Whether `doc`'s snapshot is taken not to fit in one message on this
     /// link: it did not, and the document is still the one it was then (it
     /// seldom gets smaller, see `snapshot_too_large`).
@@ -955,7 +969,7 @@ impl SyncSession {
         now: Instant,
         out: &mut PumpOutcome,
     ) -> Result<(), SyncError> {
-        self.forget_what_may_fit(transport.max_message_size());
+        self.forget_what_may_fit(transport.max_update_size());
         let hello = self.maybe_hello(docs, transport, now, out);
         let mut incoming = Incoming::default();
         let received = self.receive(docs, transport, &mut incoming, now, out);
@@ -1267,7 +1281,7 @@ impl SyncSession {
             let sent = if known.includes_vv(&version) || self.may_not_fit(&doc, &version, known) {
                 None
             } else {
-                self.send_updates(docs, transport, &doc, &version, known, out)
+                self.send_updates(docs, transport, &doc, (known, &version), None, out)
             };
             self.remote = Some(remote);
             if let Some(Err(e)) = sent {
@@ -1491,7 +1505,8 @@ impl SyncSession {
         };
         let max_backlog = self.config.max_backlog.filter(|_| flow);
         let mut keys = self.offered(docs);
-        if !self.too_large.is_empty()
+        if !self.batches.is_empty()
+            || !self.too_large.is_empty()
             || !self.snapshot_too_large.is_empty()
             || !self.update_unexportable.is_empty()
             || !self.snapshot_unexportable.is_empty()
@@ -1499,6 +1514,7 @@ impl SyncSession {
             // A set: searching `keys` for each memo would cost documents x
             // memos on every pump when many documents do not fit.
             let present: BTreeSet<&DocKey> = keys.iter().collect();
+            self.batches.retain(|k, _| present.contains(k));
             self.too_large.retain(|k, _| present.contains(k));
             self.snapshot_too_large.retain(|k, _| present.contains(k));
             self.update_unexportable.retain(|k, _| present.contains(k));
@@ -1530,6 +1546,7 @@ impl SyncSession {
             let known = remote.entry(key.clone()).or_default();
             if known.includes_vv(&local) {
                 self.too_large.remove(&key);
+                self.batches.remove(&key);
                 continue;
             }
             // Did not fit, or could not be exported, and cannot have become
@@ -1545,7 +1562,7 @@ impl SyncSession {
                 self.stats.held_back += 1;
                 break;
             }
-            match self.send_updates(docs, transport, &key, &local, known, out) {
+            match self.send_updates(docs, transport, &key, (known, &local), max_backlog, out) {
                 Some(r) => {
                     sent = true;
                     if let Err(e) = r {
@@ -1563,59 +1580,103 @@ impl SyncSession {
         }
     }
 
-    /// Send `key`'s ops from `known` (what the remote is known to have) to
-    /// `local` as one `Updates`, and count them in `known` as sent, also
-    /// when the send failed otherwise (the transport may have taken it;
-    /// the error is returned). `None`: nothing was sent, because the export
-    /// failed or the message does not fit in one message on the link (only
-    /// this document is stuck, spec 2.4: remembered in `too_large`). Both
-    /// are in `out.errors`.
+    /// Only advance the peer and its in-flight checkpoints through messages
+    /// actually handed to the link. Snapshot answers and flush drain all parts.
     fn send_updates(
         &mut self,
         docs: &dyn DocSet,
         transport: &mut dyn Transport,
         key: &DocKey,
-        local: &VersionVector,
-        known: &mut VersionVector,
+        (known, local): (&mut VersionVector, &VersionVector),
+        max_backlog: Option<usize>,
         out: &mut PumpOutcome,
     ) -> Option<Result<(), SyncError>> {
-        let data = match docs.export_updates(key, known) {
-            Ok(data) => {
-                self.update_unexportable.remove(key);
-                data
+        let source = docs.document(key);
+        let mut plan = self
+            .batches
+            .remove(key)
+            .filter(|p| source.is_some() && p.resumes(known, local));
+        let limit = transport.max_update_size();
+        let mut sent = false;
+        while !known.includes_vv(local) {
+            if sent && max_backlog.is_some_and(|max| transport.backlog() > max) {
+                if let Some(p) = plan {
+                    self.batches.insert(key.clone(), p);
+                }
+                self.stats.held_back += 1;
+                break;
             }
-            Err(e) => {
-                self.update_unexportable
-                    .insert(key.clone(), TooLarge::new(local, known));
+            let next = (|| {
+                if let Some(source) = &source
+                    && source.is_shallow()
+                    && !known.includes_vv(&source.shallow_since_vv().to_vv())
+                {
+                    return Err(SyncError::SnapshotRequired(key.clone()));
+                }
+                if plan.is_none() {
+                    let msg = Message::Updates {
+                        doc: key.clone(),
+                        version: local.clone(),
+                        data: docs.export_updates(key, known)?,
+                    };
+                    let Err(too_big) = crate::transport::check_size(&msg, limit) else {
+                        return Ok(msg);
+                    };
+                    drop(msg);
+                    let Some(source) = &source else {
+                        return Err(too_big);
+                    };
+                    let batches = plan.insert(Batches::new(known, local));
+                    if !batches.bisect(source)? {
+                        return Err(too_big);
+                    }
+                }
+                plan.as_mut().expect("split update").next(
+                    source.as_ref().expect("document for split update"),
+                    key,
+                    limit.unwrap_or(usize::MAX),
+                )
+            })();
+            let result = match next {
+                Ok(msg) => self.send(transport, msg, out),
+                Err(e @ SyncError::MessageTooLarge { .. }) => Err(e),
+                Err(e) => {
+                    self.update_unexportable
+                        .insert(key.clone(), TooLarge::new(local, known));
+                    out.errors.push(e);
+                    return None;
+                }
+            };
+            if let Err(e @ SyncError::MessageTooLarge { max, .. }) = result {
+                let mut memo = TooLarge::new(local, known);
+                if let (Some(p), Some(source)) = (&plan, &source) {
+                    memo.edit = p.edit(source);
+                }
+                self.too_large.insert(key.clone(), (memo, max));
                 out.errors.push(e);
                 return None;
             }
-        };
-        let msg = Message::Updates {
-            doc: key.clone(),
-            version: local.clone(),
-            data,
-        };
-        match self.send(transport, msg, out) {
-            Err(SyncError::MessageTooLarge { doc, size, max }) => {
-                self.too_large
-                    .insert(key.clone(), (TooLarge::new(local, known), max));
-                out.errors
-                    .push(SyncError::MessageTooLarge { doc, size, max });
-                None
+            // The link may already have taken this part even on I/O error.
+            // Never offer more until the transport failure is handled.
+            self.update_unexportable.remove(key);
+            self.too_large.remove(key);
+            if !self.link_docs.contains(key) {
+                self.link_docs.insert(key.clone());
             }
-            r => {
-                self.too_large.remove(key);
-                if !self.link_docs.contains(key) {
-                    self.link_docs.insert(key.clone());
-                }
-                known.merge(local);
-                if self.config.hello_interval.is_some() {
-                    self.in_flight.sent(key, self.hello_seq, local);
-                }
-                Some(r)
+            let reached = plan.as_ref().map_or(local, Batches::reached);
+            known.merge(reached);
+            if self.config.hello_interval.is_some() {
+                self.in_flight.sent(key, self.hello_seq, reached);
+            }
+            if result.is_err() {
+                return Some(result);
+            }
+            sent = true;
+            if plan.as_ref().is_some_and(|p| !p.pending()) {
+                plan = None;
             }
         }
+        Some(Ok(()))
     }
 
     /// Hand `msg` to the transport. Its data counts in

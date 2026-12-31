@@ -2330,6 +2330,18 @@ impl DirTransport {
         version: &VersionVector,
         record: &[u8],
     ) -> Result<(), SyncError> {
+        self.write_fresh_with(doc, version, |f, _, _| {
+            f.write_all(record)?;
+            Ok(record.len() as u64)
+        })
+    }
+
+    fn write_fresh_with(
+        &mut self,
+        doc: &DocKey,
+        version: &VersionVector,
+        body: impl FnOnce(&mut File, &Path, &[u8]) -> io::Result<u64>,
+    ) -> Result<(), SyncError> {
         let path = self.log_path(doc);
         #[cfg(test)]
         seam::hit(seam::Point::FreshWrite, &path);
@@ -2356,24 +2368,25 @@ impl DirTransport {
         };
         // Readers take headers up to `MAX_HEADER`; ours are a few hundred
         // bytes (document and client IDs are short).
-        let mut bytes = encode_record(
+        let bytes = encode_record(
             &serde_json::to_vec(&header).expect("header serializes"),
             MAX_HEADER,
         )
         .map_err(|e| SyncError::io(&path)(io::Error::other(format!("log header: {e}"))))?;
-        bytes.extend_from_slice(record);
         let tmp = dir.join(format!("{}.tmp-{generation}", self.client));
-        let write = || -> io::Result<()> {
+        let write = || -> io::Result<u64> {
             let mut f = File::create(&tmp)?;
             f.write_all(&bytes)?;
+            let len = bytes.len() as u64 + body(&mut f, &tmp, &bytes)?;
             bae_model::durable::sync_file(&f)?;
             drop(f);
-            transient(&path, || fs::rename(&tmp, &path))
+            transient(&path, || fs::rename(&tmp, &path))?;
+            Ok(len)
         };
-        if let Err(e) = write() {
+        let len = write().map_err(|e| {
             let _ = fs::remove_file(&tmp);
-            return Err(SyncError::io(&path)(e));
-        }
+            SyncError::io(&path)(e)
+        })?;
         let started = self
             .own
             .insert(
@@ -2381,8 +2394,8 @@ impl DirTransport {
                 OwnLog {
                     path,
                     generation,
-                    len: bytes.len() as u64,
-                    compacted_len: bytes.len() as u64,
+                    len,
+                    compacted_len: len,
                     snapshot_requested: None,
                     vmax: version.clone(),
                     foreign: false,
@@ -2393,6 +2406,73 @@ impl DirTransport {
             self.announce_logs();
         }
         Ok(())
+    }
+
+    /// A repair must work even when the complete snapshot is too large
+    /// for one record. Publish the entire sequence in one rename. Never
+    /// append a suffix to a broken log or replace an uncovered generation.
+    fn repair_in_parts(
+        &mut self,
+        doc: &DocKey,
+        version: &VersionVector,
+        data: &[u8],
+    ) -> Result<bool, SyncError> {
+        self.read_back_own(doc)?;
+        if self
+            .own
+            .get(doc)
+            .is_some_and(|own| own.foreign || !version.includes_vv(&own.vmax))
+        {
+            return Ok(false);
+        }
+        let Ok(source) = LoroDoc::from_snapshot(data) else {
+            return Ok(false);
+        };
+        if source.is_shallow() || source.oplog_vv() != *version || version.is_empty() {
+            return Ok(false);
+        }
+        let mut parts = crate::batches::Batches::new(&VersionVector::new(), version);
+        let limit = self.record_limit();
+        let mut count = 0;
+        let mut rejected = None;
+        let result = self.write_fresh_with(doc, version, |f, tmp, header| {
+            let mut expected = blake3::Hasher::new();
+            expected.update(header);
+            let mut size = 0;
+            while parts.pending() {
+                let msg = parts.next(&source, doc, limit).map_err(|e| {
+                    rejected = Some(e);
+                    io::Error::other("cannot encode repair record")
+                })?;
+                let bytes = msg.encode();
+                drop(msg);
+                let record =
+                    encode_record(&bytes, limit).map_err(|e| io::Error::other(e.to_string()))?;
+                drop(bytes);
+                f.write_all(&record)?;
+                expected.update(&record);
+                size += record.len() as u64;
+                count += 1;
+            }
+            f.flush()?;
+            let mut actual = blake3::Hasher::new();
+            io::copy(&mut File::open(tmp)?, &mut actual)?;
+            if actual.finalize() != expected.finalize() {
+                return Err(io::Error::other("incomplete repair log"));
+            }
+            Ok(size)
+        });
+        if let Some(e) = rejected {
+            return match e {
+                SyncError::MessageTooLarge { .. } => Ok(false),
+                _ => Err(e),
+            };
+        }
+        result?;
+        self.stats.records_written += count;
+        self.stats.compactions += 1;
+        self.folder.entry(doc.clone()).or_default().merge(version);
+        Ok(true)
     }
 
     /// Start our log of `doc` before there is anything to write: that takes
@@ -3078,6 +3158,10 @@ impl DirTransport {
 }
 
 impl Transport for DirTransport {
+    fn max_update_size(&self) -> Option<usize> {
+        Some(self.record_limit())
+    }
+
     fn notes(&self) -> LinkNotes {
         LinkNotes {
             last_error: self.last_error.clone(),
@@ -3216,20 +3300,35 @@ impl Transport for DirTransport {
                 }
                 r
             }
-            Message::Snapshot { doc, version, .. } => {
+            Message::Snapshot { doc, version, data } => {
                 let doc = doc.clone();
                 self.awaited.remove(&doc);
                 if self.refuse_newer(&doc)? || self.refuse_same_files(&doc) {
                     return Ok(());
                 }
-                let record = match self.record_of(&msg) {
-                    Ok(record) => record,
+                let r = match self.record_of(&msg) {
+                    Ok(record) => self.compact(&doc, version, &record),
                     Err(size) => {
-                        self.snapshot_too_large(&doc, version, size);
-                        return Ok(());
+                        let needed = self.behind.contains_key(&doc)
+                            || self.too_large.contains_key(&doc)
+                            || !self
+                                .folder
+                                .get(&doc)
+                                .is_some_and(|v| v.includes_vv(version));
+                        match if needed {
+                            self.repair_in_parts(&doc, version, data)
+                        } else {
+                            Ok(false)
+                        } {
+                            Ok(true) => Ok(()),
+                            Ok(false) => {
+                                self.snapshot_too_large(&doc, version, size);
+                                return Ok(());
+                            }
+                            Err(e) => Err(e),
+                        }
                     }
                 };
-                let r = self.compact(&doc, &version.clone(), &record);
                 if r.is_ok() {
                     self.settled(&doc);
                 } else if self.newer.contains_key(&doc) {

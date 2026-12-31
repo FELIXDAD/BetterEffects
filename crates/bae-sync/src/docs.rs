@@ -417,6 +417,10 @@ impl DocSet for MemDocs {
         Some(self.docs.get(doc)?.oplog_vv())
     }
 
+    fn document(&self, doc: &DocKey) -> Option<LoroDoc> {
+        self.get(doc).cloned()
+    }
+
     fn export_updates(&self, doc: &DocKey, since: &VersionVector) -> Result<Vec<u8>, SyncError> {
         let d = self
             .docs
