@@ -10,6 +10,7 @@ and says where their answers differ.
     run.py pack-reader <library> <new directory>   prepare the AEIO measurement kit, without starting AE
     run.py pack-pulse <library> <new directory>    prepare a separate stereo PCM kit
     run.py pack-alpha <library> <new directory>    prepare a separate unlabeled alpha kit
+    run.py pack-artisan <library> <new directory>  prepare the renderer probe without launching AE
     run.py pack-writer <library> <new directory>   prepare the output options probe
 
 `<library>`: the examiner as cargo built it. Answers go to $EXAMINER_WORK (target/examiner).
@@ -103,6 +104,18 @@ def pack_reader(library, destination, probe="reader"):
     sample = out / filename
     sample.write_bytes(b"BAE3" + bytes([255, 0, 0, 128, 0, 255, 0, 64, 0, 0, 255, 192]))
     shutil.copyfile(here / f"{probe}.jsx", out / f"{probe}.jsx")
+
+
+def pack_artisan(library, destination):
+    """Prepare both renderer registrations in one general plug-in."""
+    out = pathlib.Path(destination)
+    out.mkdir(parents=True, exist_ok=False)
+    name = "BAE Renderer Probe"
+    entry = pascal("GeneralMain")
+    data = resource([(b"kind", b"AEgx"), (b"name", pascal(name)), (b"catg", pascal("General Plugin")),
+                     (b"ma64", entry), (b"mi64", entry)])
+    make_bundle(library, out / "plug-ins", name, "AEgx", "org.bae.examiner.artisan", data)
+    shutil.copyfile(here / "artisan.jsx", out / "artisan.jsx")
 
 
 def pack_pulse(library, destination):
@@ -305,4 +318,4 @@ if __name__ == "__main__":
     work.mkdir(parents=True, exist_ok=True)
     {"ae": ae, "bae": bae, "used": used, "diff": diff, "keep": keep,
      "pack-reader": pack_reader, "pack-pulse": pack_pulse,
-     "pack-alpha": pack_alpha, "pack-writer": pack_writer}[sys.argv[1]](*sys.argv[2:])
+     "pack-alpha": pack_alpha, "pack-artisan": pack_artisan, "pack-writer": pack_writer}[sys.argv[1]](*sys.argv[2:])

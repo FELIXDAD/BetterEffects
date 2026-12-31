@@ -156,6 +156,10 @@ name = "scripts_at_start"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "artisan"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "aeio_reader"
 crate-type = ["cdylib"]
 

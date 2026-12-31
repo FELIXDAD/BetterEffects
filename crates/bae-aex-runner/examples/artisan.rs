@@ -1,0 +1,425 @@
+//! Dual renderer probe for AE and the isolated BAE runner. Events are
+//! observations, not a prescribed ordering of the host's calls.
+#![allow(clippy::unnecessary_cast)] // SDK integer constants vary by platform.
+
+use after_effects_sys as ae;
+use std::ptr::{null, null_mut};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[allow(dead_code)]
+#[path = "examiner/log.rs"]
+mod log;
+
+type In = *const ae::PR_InData;
+type Global = ae::PR_GlobalContextH;
+type Instance = ae::PR_InstanceContextH;
+type Render = ae::PR_RenderContextH;
+type Handle = ae::PR_Handle;
+const BAD: i32 = ae::A_Err_PARAMETER as i32;
+static SCENE: u8 = 0;
+static VIEW: u8 = 1;
+
+fn number<T>(handle: *mut T) -> usize {
+    if handle.is_null() {
+        return 0;
+    }
+    // Preserve equality within a run without writing process addresses.
+    static IDS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    let mut ids = IDS.lock().unwrap_or_else(|e| e.into_inner());
+    let value = handle as usize;
+    if let Some(i) = ids.iter().position(|v| *v == value) {
+        return i + 1;
+    }
+    ids.push(value);
+    ids.len()
+}
+
+fn event(mode: &str, action: &str, error: i32, value: impl std::fmt::Display) {
+    static SERIAL: AtomicUsize = AtomicUsize::new(0);
+    let at = SERIAL.fetch_add(1, Ordering::Relaxed);
+    log::note(mode, action, &at.to_string(), error, &value.to_string());
+}
+
+unsafe fn mode(input: In) -> &'static str {
+    // SAFETY: the host lends the input record for this callback.
+    let tag = unsafe { (*input).aegp_refconPV };
+    if tag == (&raw const VIEW).cast_mut().cast() {
+        "view"
+    } else if tag == (&raw const SCENE).cast_mut().cast() {
+        "scene"
+    } else {
+        "unknown"
+    }
+}
+
+macro_rules! slot {
+    ($entry:expr) => {{
+        let Some(method) = $entry else { return BAD };
+        method
+    }};
+}
+
+unsafe fn suite<T>(
+    basic: *const ae::SPBasicSuite,
+    name: &'static [u8],
+    version: i32,
+    visit: impl FnOnce(&T) -> i32,
+) -> i32 {
+    // SAFETY: the caller pairs T with this name and version. The suite
+    // stays acquired for the visit and is not retained across callbacks.
+    unsafe {
+        let Some(basic) = basic.as_ref() else {
+            return BAD;
+        };
+        let (Some(get), Some(release)) = (basic.AcquireSuite, basic.ReleaseSuite) else {
+            return BAD;
+        };
+        let mut table = null();
+        let err = get(name.as_ptr().cast(), version, &mut table);
+        if err != 0 {
+            return err as i32;
+        }
+        let result = table.cast::<T>().as_ref().map_or(BAD, visit);
+        release(name.as_ptr().cast(), version);
+        result
+    }
+}
+
+/// # Safety
+/// Called as a general plug-in with a live basic suite and plug-in ID.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn GeneralMain(
+    basic: *mut ae::SPBasicSuite,
+    _: i32,
+    _: i32,
+    id: i32,
+    _: *mut ae::AEGP_GlobalRefcon,
+) -> i32 {
+    // SAFETY: both registration entries take the same layout. The callback
+    // table is copied during registration. Keys and tags are static.
+    unsafe {
+        suite::<ae::AEGP_RegisterSuite5>(basic, ae::kAEGPRegisterSuite, 6, |io| {
+            let api = ae::A_Version {
+                majorS: ae::PR_ARTISAN_API_VERSION_MAJOR as i16,
+                minorS: ae::PR_ARTISAN_API_VERSION_MINOR as i16,
+            };
+            let own = ae::A_Version {
+                majorS: 1,
+                minorS: 3,
+            };
+            for (method, key, label, tag, role) in [
+                (
+                    io.AEGP_RegisterArtisan,
+                    c"BAE Test Scene",
+                    c"BAE Scene",
+                    &SCENE,
+                    "scene",
+                ),
+                (
+                    io.AEGP_RegisterInteractiveArtisan,
+                    c"BAE Test View",
+                    c"BAE View",
+                    &VIEW,
+                    "view",
+                ),
+            ] {
+                let Some(register) = method else {
+                    event(role, "Register", BAD, "missing");
+                    continue;
+                };
+                let mut calls: ae::PR_ArtisanEntryPoints = std::mem::zeroed();
+                calls.global_setup_func0 = Some(start);
+                calls.global_setdown_func0 = Some(stop);
+                calls.setup_instance_func0 = Some(open);
+                calls.setdown_instance_func0 = Some(close);
+                calls.flatten_instance_func0 = Some(flatten);
+                calls.frame_setup_func0 = Some(begin);
+                calls.frame_setdown_func0 = Some(end);
+                calls.render_func = Some(draw);
+                calls.query_func0 = Some(query);
+                log::at(role);
+                let error = register(
+                    api,
+                    own,
+                    id,
+                    std::ptr::from_ref(tag).cast_mut().cast(),
+                    key.as_ptr(),
+                    label.as_ptr(),
+                    &mut calls,
+                );
+                event(role, "Register", error, id);
+            }
+            // Keep the other entry observable even if one registration failed.
+            0
+        })
+    }
+}
+
+unsafe extern "C" fn start(p: In, g: Global, out: *mut Handle) -> i32 {
+    // SAFETY: the probe owns no private data. The host supplies the output.
+    unsafe {
+        let Some(out) = out.as_mut() else { return BAD };
+        *out = null_mut();
+        event(mode(p), "GlobalSetup", 0, number(g));
+    }
+    0
+}
+
+unsafe extern "C" fn stop(p: In, g: Global, _: Handle) -> i32 {
+    // SAFETY: host input is live throughout the callback.
+    event(unsafe { mode(p) }, "GlobalSetdown", 0, number(g));
+    0
+}
+
+unsafe extern "C" fn open(
+    p: In,
+    g: Global,
+    i: Instance,
+    _: Handle,
+    flags: ae::PR_InstanceFlags,
+    flat: Handle,
+    out: *mut Handle,
+) -> i32 {
+    // SAFETY: the host supplies a writable slot and a live input.
+    unsafe {
+        let Some(out) = out.as_mut() else { return BAD };
+        *out = null_mut();
+        event(
+            mode(p),
+            "InstanceSetup",
+            0,
+            format!("{} {} {flags} flat={}", number(g), number(i), number(flat)),
+        );
+    }
+    0
+}
+
+unsafe extern "C" fn close(p: In, _: Global, i: Instance, _: Handle, _: Handle) -> i32 {
+    // SAFETY: the input lives through this callback.
+    event(unsafe { mode(p) }, "InstanceSetdown", 0, number(i));
+    0
+}
+
+unsafe extern "C" fn flatten(
+    p: In,
+    _: Global,
+    i: Instance,
+    _: Handle,
+    _: Handle,
+    out: *mut Handle,
+) -> i32 {
+    // SAFETY: the host provides a slot. No private instance data to save.
+    unsafe {
+        let Some(out) = out.as_mut() else { return BAD };
+        *out = null_mut();
+        event(mode(p), "Flatten", 0, number(i));
+    }
+    0
+}
+
+unsafe extern "C" fn begin(
+    p: In,
+    _: Global,
+    i: Instance,
+    r: Render,
+    _: Handle,
+    _: Handle,
+    out: *mut Handle,
+) -> i32 {
+    // SAFETY: only the host's output slot is written.
+    unsafe {
+        let Some(out) = out.as_mut() else { return BAD };
+        *out = null_mut();
+        event(
+            mode(p),
+            "FrameSetup",
+            0,
+            format!("{} {}", number(i), number(r)),
+        );
+    }
+    0
+}
+
+unsafe extern "C" fn end(
+    p: In,
+    _: Global,
+    _: Instance,
+    r: Render,
+    _: Handle,
+    _: Handle,
+    _: Handle,
+) -> i32 {
+    // SAFETY: the host keeps p live until this function returns.
+    event(unsafe { mode(p) }, "FrameSetdown", 0, number(r));
+    0
+}
+
+unsafe extern "C" fn query(
+    p: In,
+    _: Global,
+    i: Instance,
+    q: ae::PR_QueryContextH,
+    kind: ae::PR_QueryType,
+    _: Handle,
+    _: Handle,
+) -> i32 {
+    // SAFETY: host input and query context live through this visit only.
+    unsafe {
+        let role = mode(p);
+        event(
+            role,
+            "Query",
+            0,
+            format!("{} {} {kind}", number(i), number(q)),
+        );
+        if kind != ae::PR_QueryType_TRANSFORM as ae::PR_QueryType {
+            return 0;
+        }
+        suite::<ae::AEGP_QueryXformSuite2>((*p).pica_basicP, ae::kAEGPQueryXformSuite, 4, |io| {
+            let (mut src, mut dst) = (0, 0);
+            let mut matrix = std::mem::zeroed();
+            let a = slot!(io.AEGP_QueryXformGetSrcType)(q, &mut src);
+            let b = slot!(io.AEGP_QueryXformGetDstType)(q, &mut dst);
+            let c = slot!(io.AEGP_QueryXformGetXform)(q, &mut matrix);
+            event(
+                role,
+                "Transform",
+                c,
+                format!("src={src} dst={dst} err={a},{b} {matrix:?}"),
+            );
+            if c != 0 {
+                return c;
+            }
+            let err = slot!(io.AEGP_QueryXformSetXform)(q, &mut matrix);
+            event(role, "ReturnTransform", err, number(q));
+            err
+        })
+    }
+}
+
+unsafe extern "C" fn draw(
+    p: In,
+    _: Global,
+    i: Instance,
+    r: Render,
+    _: Handle,
+    _: Handle,
+    _: Handle,
+) -> i32 {
+    // SAFETY: all suites and worlds are borrowed only during this render.
+    unsafe {
+        let role = mode(p);
+        let basic = (*p).pica_basicP;
+        event(role, "Render", 0, format!("{} {}", number(i), number(r)));
+        let result = suite::<ae::AEGP_CanvasSuite8>(basic, ae::kAEGPCanvasSuite, 14, |io| {
+            let (mut bins, mut count) = (0, 0);
+            let mut time = std::mem::zeroed();
+            let mut step = std::mem::zeroed();
+            let mut roi = std::mem::zeroed();
+            let b = slot!(io.AEGP_GetNumBinsToRender)(r, &mut bins);
+            let n = slot!(io.AEGP_GetNumLayersToRender)(r, &mut count);
+            let t = slot!(io.AEGP_GetCompRenderTime)(r, &mut time, &mut step);
+            let e = slot!(io.AEGP_GetROI)(r, &mut roi);
+            event(role, "Bins", b, bins);
+            event(role, "Layers", n, count);
+            event(role, "Time", t, format!("{time:?} {step:?}"));
+            event(role, "ROI", e, format!("{roi:?}"));
+            if n == 0 {
+                for index in 0..count {
+                    let mut layer = null_mut();
+                    let code = slot!(io.AEGP_GetNthLayerContextToRender)(r, index, &mut layer);
+                    event(role, "Layer", code, format!("{index} {}", number(layer)));
+                    if code == 0 && !layer.is_null() {
+                        let mut handle = null_mut();
+                        let result = slot!(io.AEGP_GetLayerFromLayerContext)(r, layer, &mut handle);
+                        event(role, "LayerHandle", result, number(handle));
+                        if result == 0 && !handle.is_null() {
+                            let mut id = 0;
+                            let err = suite::<ae::AEGP_LayerSuite9>(
+                                basic,
+                                ae::kAEGPLayerSuite,
+                                15,
+                                |layers| slot!(layers.AEGP_GetLayerID)(handle, &mut id),
+                            );
+                            event(role, "LayerID", err, id);
+                        }
+                    }
+                }
+            }
+            let mut world = null_mut();
+            let result = if role == "view" {
+                slot!(io.AEGP_GetInteractiveBuffer)(r, &mut world)
+            } else {
+                let mut comp = null_mut();
+                let code = slot!(io.AEGP_GetCompToRender)(r, &mut comp);
+                event(role, "Comp", code, number(comp));
+                if code != 0 {
+                    return code;
+                }
+                slot!(io.AEGP_GetCompDestinationBuffer)(r, comp, &mut world)
+            };
+            event(role, "Target", result, number(world));
+            if result != 0 {
+                return result;
+            }
+            if world.is_null() {
+                return BAD;
+            }
+            suite::<ae::AEGP_WorldSuite3>(basic, ae::kAEGPWorldSuite, 3, |w| paint(w, world, role))
+        });
+        event(role, "Rendered", result, number(r));
+        result
+    }
+}
+
+unsafe fn paint(w: &ae::AEGP_WorldSuite3, world: ae::AEGP_WorldH, role: &str) -> i32 {
+    let (mut width, mut height, mut row, mut kind) = (0, 0, 0, 0);
+    // SAFETY: all outputs are writable and the host lent this destination
+    // through the render call. Respect the byte stride and do not fill padding.
+    unsafe {
+        let dims = slot!(w.AEGP_GetSize)(world, &mut width, &mut height);
+        let stride = slot!(w.AEGP_GetRowBytes)(world, &mut row);
+        let depth = slot!(w.AEGP_GetType)(world, &mut kind);
+        event(
+            role,
+            "World",
+            dims,
+            format!("{width}x{height} stride={row} type={kind} err={stride},{depth}"),
+        );
+        if dims != 0 || stride != 0 || depth != 0 || width <= 0 || height <= 0 {
+            return BAD;
+        }
+        macro_rules! fill {
+            ($get:ident,$one:expr,$zero:expr) => {{
+                let mut addr = null_mut();
+                let err = slot!(w.$get)(world, &mut addr);
+                if err != 0 {
+                    return err;
+                }
+                let pixel = if role == "view" {
+                    [$one, $zero, $zero, $one]
+                } else {
+                    [$one, $zero, $one, $zero]
+                };
+                let size = std::mem::size_of_val(&pixel);
+                if addr.is_null() || width as usize > row as usize / size {
+                    return BAD;
+                }
+                for y in 0..height as usize {
+                    let start = addr.byte_add(y * row as usize);
+                    for x in 0..width as usize {
+                        std::ptr::write_unaligned(start.byte_add(x * size).cast(), pixel);
+                    }
+                }
+            }};
+        }
+        match kind as u32 {
+            1 => fill!(AEGP_GetBaseAddr8, 255u8, 0),
+            2 => fill!(AEGP_GetBaseAddr16, 32768u16, 0),
+            3 => fill!(AEGP_GetBaseAddr32, 1.0f32, 0.0),
+            _ => return BAD,
+        }
+    }
+    0
+}
