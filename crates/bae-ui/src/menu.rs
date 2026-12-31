@@ -488,6 +488,18 @@ enum Node {
     Sub(String, Level),
 }
 
+/// Effect menus group categories by what the localized menu actually shows.
+/// Keep the registry paths and effect IDs intact, including names with padding.
+pub fn effect_category_key(name: &str, localize: &dyn Fn(&str) -> String) -> String {
+    if cfg!(target_os = "macos") {
+        return name.to_owned();
+    }
+    localize(name)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 impl Level {
     fn insert(&mut self, depth: usize, index: usize, id: &str, spec: &Arc<MenuItemSpec>) {
         let pos = spec.pos(depth);
@@ -521,6 +533,23 @@ impl Level {
                     level.insert(depth + 1, index, id, spec);
                 }
             }
+        }
+    }
+
+    fn join_effect_categories(&mut self, localize: &dyn Fn(&str) -> String) {
+        let mut first = HashMap::<String, usize>::new();
+        for (pos, i, mut node) in std::mem::take(&mut self.entries) {
+            if let Node::Sub(title, more) = &mut node {
+                let key = effect_category_key(title, localize);
+                if let Some(&j) = first.get(&key)
+                    && let Node::Sub(_, level) = &mut self.entries[j].2
+                {
+                    level.entries.append(&mut more.entries);
+                    continue;
+                }
+                first.insert(key, self.entries.len());
+            }
+            self.entries.push((pos, i, node));
         }
     }
 
@@ -646,7 +675,12 @@ pub fn build_menus_localized(
     tops.cold_sort_by_key(|(t, _)| rank(t).unwrap_or(window - 1));
     tree.menus = tops
         .into_iter()
-        .map(|(title, level)| (title, level.finish(localize)))
+        .map(|(title, mut level)| {
+            if title == "Effect" && !cfg!(target_os = "macos") {
+                level.join_effect_categories(localize);
+            }
+            (title, level.finish(localize))
+        })
         .collect();
     tree
 }
