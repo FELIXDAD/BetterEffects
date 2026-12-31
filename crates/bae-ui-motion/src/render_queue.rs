@@ -3254,7 +3254,14 @@ pub(crate) fn run_worker(
                 ItemStatus::Done { .. } => End::Done,
                 ItemStatus::Stopped { .. } => End::Stopped,
                 ItemStatus::Failed(message) => End::Failed(message.clone()),
-                _ => unreachable!("a completed job has a final status"),
+                other => {
+                    tracing::warn!(
+                        item = job.id,
+                        ?other,
+                        "unexpected final queue status, reporting stopped"
+                    );
+                    End::Stopped
+                }
             };
             notify(QueueEvent::Finished {
                 item: job.id,

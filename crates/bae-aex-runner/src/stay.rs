@@ -78,7 +78,14 @@ static CHOSEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 static QUEUE: Mutex<Vec<Arc<QueueEvent>>> = Mutex::new(Vec::new());
 
 fn enqueue(queue: &mut Vec<Arc<QueueEvent>>, event: Arc<QueueEvent>) {
-    queue.push(event);
+    if let QueueEvent::Frame { item, .. } = &*event
+        && let Some(last) = queue.last_mut()
+        && matches!(&**last, QueueEvent::Frame {item: previous, ..} if previous == item)
+    {
+        *last = event;
+    } else {
+        queue.push(event);
+    }
 }
 
 #[test]
