@@ -1,0 +1,91 @@
+name: Isolate the candidate 3 plug-in runner and output tests
+on:
+  push:
+    branches: [tmp/train-rc016-4-isolate]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 2
+        persist-credentials: false
+    - run: rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: x86_64-pc-windows-msvc-build
+        save-if: false
+    - name: Trace the test state without changing the assertions
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = 0b98ddd3ae1f45dc3476f8c67e03ab4a9ce00760
+        mkdir proof
+        python - <<'PY'
+        from pathlib import Path
+        p=Path('crates/bae-aex/src/effect.rs')
+        s=p.read_text()
+        a='let (_, current) = memory_buffer(ctx, runner, memory, 4096).unwrap();'
+        assert s.count(a)==1
+        s=s.replace(a,a+'''
+                        eprintln!("TRACE frame={} old={:?} current={} total={} tid={:?}", self.2.load(std::sync::atomic::Ordering::Relaxed), previous, current.id, runner.frame_memory_len(), std::thread::current().id());''')
+        p.write_text(s)
+        p=Path('crates/bae-aex-runner/src/host/dialog.rs')
+        s=p.read_text()
+        a='let module = set_up("Presets", presets);'
+        pos=s.index(a,s.index('fn a_plugin_answers_a_changed_parameter()'))
+        s=s[:pos]+'''eprintln!("TRACE before={}", crate::host::AGAIN.load(std::sync::atomic::Ordering::Relaxed));
+                    '''+s[pos:]
+        s=s.replace('assert!(!wants_frames_again());','eprintln!("TRACE after one={}", crate::host::AGAIN.load(std::sync::atomic::Ordering::Relaxed)); assert!(!wants_frames_again());')
+        s=s.replace('assert!(wants_frames_again());','eprintln!("TRACE after two={}", crate::host::AGAIN.load(std::sync::atomic::Ordering::Relaxed)); assert!(wants_frames_again());')
+        p.write_text(s)
+        p=Path('crates/bae-aex-runner/src/host.rs')
+        s=p.read_text()
+        a='fn a_plugin_says_what_its_data_is_between_keyframes() {'
+        assert s.count(a)==1
+        s=s.replace(a,'''#[allow(dead_code)]
+            fn probe_leftover_rerender() {
+                eprintln!("TRACE before own_data={}", crate::host::AGAIN.load(std::sync::atomic::Ordering::Relaxed));
+                a_plugin_says_what_its_data_is_between_keyframes();
+                eprintln!("TRACE after own_data={}", crate::host::AGAIN.load(std::sync::atomic::Ordering::Relaxed));
+            }
+            #[test]
+            '''+a)
+        p.write_text(s)
+        PY
+        git diff --stat
+        git diff > proof/change.patch
+    - name: One runner test in a fresh process
+      run: |
+        set -euo pipefail
+        cargo test --locked -p bae-aex-runner --lib -- --exact host::dialog::tests::a_plugin_answers_a_changed_parameter --test-threads=1 --nocapture 2>&1 |tee proof/dialog.log
+        grep 'test result: ok. 1 passed' proof/dialog.log
+    - name: Observe the other test that asks for a rerender
+      if: always()
+      run: |
+        set -euo pipefail
+        cargo test --locked -p bae-aex-runner --lib -- probe_leftover_rerender --test-threads=1 --nocapture 2>&1 |tee proof/producer.log
+        grep 'test result: ok. 1 passed' proof/producer.log
+    - name: One renderer in a fresh process
+      if: always()
+      run: |
+        set -euo pipefail
+        cargo test --locked -p bae-aex --lib -- --exact effect::tests::slow_gpu_finishes_sixty_exports --test-threads=1 --nocapture 2>&1 |tee proof/slow.log
+        grep 'test result: ok. 1 passed' proof/slow.log
+        test "$(grep -c 'TRACE frame=' proof/slow.log)" -eq 60
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: isolated-aex
+        path: proof/
+        retention-days: 3
