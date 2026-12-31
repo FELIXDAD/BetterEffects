@@ -1,0 +1,83 @@
+name: Idle playback device
+on:
+  push:
+    branches: ['tmp/formats-audio-idle-*']
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libasound2-plugins pulseaudio pulseaudio-utils libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          echo "BAE_HOME=$RUNNER_TEMP/portable" >> "$GITHUB_ENV"
+          pulseaudio --start --exit-idle-time=-1
+          pactl unload-module module-suspend-on-idle || true
+          echo "HEADSET=$(pactl load-module module-null-sink sink_name=headset rate=48000)" >> "$GITHUB_ENV"
+          pactl load-module module-null-sink sink_name=speakers rate=48000
+          pactl set-default-sink headset
+          printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\n' > ~/.asoundrc
+          echo 'PULSE_LATENCY_MSEC=10' >> "$GITHUB_ENV"
+          cat >/tmp/instrument.py <<'PY'
+          from pathlib import Path
+          p=Path('crates/bae-ui-motion/src/tests.rs')
+          s=p.read_text().replace('        let warm = session.lock().audio_device().1;', '''
+                  let sinks = std::process::Command::new("pactl").args(["list","short","sink-inputs"]).output().unwrap();
+                  println!("before {pause}ms inputs={}",String::from_utf8_lossy(&sinks.stdout));
+                  if pause==3300 && std::env::var_os("ORIGINAL").is_none() {
+                      assert!(sinks.stdout.is_empty());
+                      assert!(std::process::Command::new("pactl").args(["set-default-sink","speakers"]).status().unwrap().success());
+                      assert!(std::process::Command::new("pactl").args(["unload-module",&std::env::var("HEADSET").unwrap()]).status().unwrap().success());
+                  }
+                  let warm = session.lock().audio_device().1;''').replace('                    assert!(s.audio_clock());','''
+                              let sinks = std::process::Command::new("pactl").args(["list","short","sink-inputs"]).output().unwrap();
+                              println!("playing {pause}ms inputs={}",String::from_utf8_lossy(&sinks.stdout));
+                              assert!(!sinks.stdout.is_empty());
+                              assert!(s.audio_clock());''').replace('        assert_eq!(warm, pause == 150);','''        if pause == 150 {
+                      let t = Instant::now();
+                      for _ in 0..100000 { session.keep_sound(); }
+                      println!("keep_sound 100k {:?}", t.elapsed());
+                  }
+                  if pause > 0 { assert_eq!(warm, pause == 150); }''')
+          if __import__('os').getenv('ORIGINAL'):
+              s=s.replace('    for pause in [0, 150, 3300] {','''    session.retry_audio();
+              while session.lock().audio_device().0 { std::thread::sleep(Duration::from_millis(5)); }
+              for pause in [0, 150, 3300] {''')
+          p.write_text(s)
+          PY
+      - name: Original session with sound warm-up
+        run: |
+          set -o pipefail
+          git restore --source=13583afe38f -- crates/bae-media/src crates/bae-ui-motion/src ':!crates/bae-ui-motion/src/tests.rs'
+          export ORIGINAL=1
+          python3 /tmp/instrument.py
+          pactl list short sinks
+          if cargo test --locked -p bae-ui-motion --lib -- silent_preview_leaves idle_device_releases --include-ignored --test-threads=1 --nocapture 2>&1 | tee /tmp/original.log; then exit 1; fi
+          grep -F 'silent_preview_leaves_the_device_closed' /tmp/original.log
+          grep -F 'audio timing pause=3300ms warm=true' /tmp/original.log
+      - name: On demand start, fast restart, release without redraw and headset removal
+        if: always()
+        run: |
+          git restore -- crates/bae-media/src crates/bae-ui-motion/src
+          python3 /tmp/instrument.py
+          cargo test --locked -p bae-ui-motion --lib -- silent_preview_leaves idle_device_releases --include-ignored --test-threads=1 --nocapture
+          git restore -- crates/bae-ui-motion/src/tests.rs
+          cargo test --locked -p bae-ui-motion --lib -- playback_after_opening_a_project_uses_the_audio_clock audio_preview_plays_sound_only a_replaced_project_keeps_the_audio_device session::sound::tests --test-threads=1
+          cargo test --locked -p bae-media --lib -- playback::tests:: --test-threads=1
+      - name: Lint both changed crates
+        if: always()
+        run: |
+          git restore -- crates/bae-media/src crates/bae-ui-motion/src
+          cargo clippy --locked -p bae-media -p bae-ui-motion --all-targets -- -D warnings
