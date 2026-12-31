@@ -1,0 +1,91 @@
+name: Live preview RGB
+on:
+  push:
+    branches: ['tmp/feedback-wrong*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      BAE_GPU_BACKEND: vulkan
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_VALIDATION: '0'
+      XDG_RUNTIME_DIR: /tmp/bae-green-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 18
+      - run: |
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers libxkbcommon-dev libfontconfig1-dev libudev-dev fonts-dejavu-core
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-green-ubuntu
+          cache-on-failure: true
+      - name: Verify fixed path and compare per-frame overhead
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/logs"
+          cp race.py race.rs wrong.rs measure.py "$RUNNER_TEMP/"
+          path=crates/bae-aex/src/effect.rs
+          status=0
+          test_suite() {
+            local log="$RUNNER_TEMP/logs/$1.txt"; shift
+            timeout 660 cargo test --locked "$@" > "$log" 2>&1 || status=1
+            tail -28 "$log"
+          }
+          export BAE_AEX_STAGED=1
+          python3 "$RUNNER_TEMP/race.py" "$RUNNER_TEMP/race.rs"
+          test_suite runner -p bae-aex --features bae-gpu/vulkan --lib -- wrong_preview_plugin --test-threads=1 --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quick
+          path: ${{ runner.temp }}/logs/runner.txt
+          retention-days: 2
+      - name: Check frame lifetimes
+        run: |
+          set -euxo pipefail
+          status=0
+          test_suite() {
+            local log="$RUNNER_TEMP/logs/$1.txt"; shift
+            timeout 660 cargo test --locked "$@" > "$log" 2>&1 || status=1
+            tail -28 "$log"
+          }
+          path=crates/bae-aex/src/effect.rs
+          grep -q 'correct_pixels=true cancellation_not_cached=true' "$RUNNER_TEMP/logs/runner.txt" || status=1
+          git restore -- "$path"
+          sed -i '/            from_reader.recv().unwrap();/i\            eprintln!("after overwrite {:?}",owner.pool_stats());' crates/bae-render/src/exec/backdrop_tests.rs
+          sed -i '/            ready.send(()).unwrap();/i\            eprintln!("before overwrite {:?}",owner.pool_stats());' crates/bae-render/src/exec/backdrop_tests.rs
+          test_suite aex -p bae-aex --features bae-gpu/vulkan --lib -- effect::tests --test-threads=1
+          test_suite lease -p bae-render --features bae-gpu/vulkan --lib -- shared_precomp_survives_eviction exec::submitter --test-threads=1 --nocapture
+          git restore -- crates/bae-render/src/exec/backdrop_tests.rs
+          test_suite failures -p bae-render --features bae-gpu/vulkan --test effect_failures -- --test-threads=1
+          cat "$RUNNER_TEMP/wrong.rs" >> crates/bae-ui-motion/src/tests/playback_worker.rs
+          test_suite rgb -p bae-ui-motion --features bae-gpu/vulkan --lib -- wrong_preview --test-threads=1 --nocapture
+          git restore -- crates/bae-ui-motion/src/tests/playback_worker.rs
+          cargo clippy --locked -p bae-aex -p bae-aex-host -p bae-render -p bae-ui-motion --features bae-gpu/vulkan --tests --no-deps -- -D warnings > "$RUNNER_TEMP/logs/lint.txt" 2>&1 || status=1
+          tail -32 "$RUNNER_TEMP/logs/lint.txt"
+          git switch --detach "$GITHUB_SHA"
+          for ver in "$GITHUB_SHA" 0d83a00f162; do
+            git switch --detach "$ver"
+            python3 "$RUNNER_TEMP/race.py" "$RUNNER_TEMP/race.rs"
+            python3 "$RUNNER_TEMP/measure.py"
+            BENCH_RACE=1 test_suite "timing-$ver" -p bae-aex --features bae-gpu/vulkan --lib -- wrong_preview_plugin --test-threads=1 --nocapture
+            git restore -- "$path"
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wrong
+          path: ${{ runner.temp }}/logs
+          retention-days: 2
