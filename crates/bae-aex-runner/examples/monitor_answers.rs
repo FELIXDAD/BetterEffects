@@ -255,8 +255,12 @@ unsafe extern "C" fn finish(p: Data, s: Id) -> E {
 }
 
 unsafe extern "C" fn report(p: Data, s: Id, i: Id, error: ae::A_Boolean, _: Mem) -> E {
-    // SAFETY: the host's data. Do not access or retain log contents.
-    unsafe { observe(p, "log", format!("{s} {i} {error}"), |_, _| {}) }
+    // Distinguish repeated callbacks without inspecting or storing the log text.
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let n = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+    // SAFETY: the host's data.
+    unsafe { observe(p, "log", format!("{s} {i} {error} {n}"), |_, _| {}) }
 }
 
 static EVENTS: ae::AEGP_RQM_FunctionBlock1 = ae::AEGP_RQM_FunctionBlock1 {
