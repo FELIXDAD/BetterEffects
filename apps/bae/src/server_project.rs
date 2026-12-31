@@ -77,7 +77,7 @@ pub fn prepare(
     }
     bae_platform::settings::write_atomic(&note, &serde_json::to_vec(&binding)?)?;
     if selected.upload {
-        doc.save_as_folder(&path)?;
+        doc.upload_copy(&path)?;
     } else if !path.try_exists()? {
         Document::new(None).save_as_folder(&path)?;
     }
@@ -181,6 +181,7 @@ mod tests {
     fn upload_keeps_relative_media_online_without_publishing_its_original_folder() {
         use bae_model::{AuthorId, CommandRegistry, Project};
         let root = tempfile::tempdir().unwrap();
+        bae_model::asset::keep_in(&root.path().join("footage-places"));
         let original = root.path().join("Source.bae");
         let mut source = Project::new();
         let mut commands = CommandRegistry::with_builtins();
@@ -221,6 +222,8 @@ mod tests {
             &mut doc,
         )
         .unwrap();
+        // Reopening the project after a restart must recover the local link.
+        bae_model::asset::keep_in(&root.path().join("footage-places"));
         let loaded = Document::load(&path).unwrap();
         let asset = loaded
             .project
@@ -241,6 +244,15 @@ mod tests {
             .unwrap();
         assert!(!recorded.contains("private-folder"));
         assert!(!recorded.contains("Source.bae"));
+        assert!(recorded.starts_with("local:"));
+        assert!(file.relative.is_none());
+        assert!(!file.on_uploader());
+        bae_model::asset::keep_in(&root.path().join("other-places"));
+        bae_model::asset::project_is_at(Some(bae_model::asset::Place::server()));
+        let other = bae_model::AssetFile::from_prim(&asset).unwrap();
+        assert!(other.on_uploader());
+        assert_eq!(bae_model::asset::shown(&other.original), "card.png");
+        bae_model::asset::project_is_at(None);
     }
 
     #[test]

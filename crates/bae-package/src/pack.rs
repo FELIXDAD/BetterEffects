@@ -1175,21 +1175,7 @@ impl Plan {
                 }
             }
         }
-        // A prim of the project (`/comps/main`) is no file.
-        let file_name = |text: &str| {
-            let prim = PrimPath::new(text).is_ok_and(|p| stage.has_prim(&p));
-            (!prim).then(|| file_name_of(text)).flatten()
-        };
-        let stage = stage.without_history(&author, &mut |tree| drop_paths(tree, &file_name))?;
-        let mut project = Project::from_stage(stage);
-        if let Some(m) = source.manifest {
-            project.manifest = m.clone();
-            // Where a team's footage is; in the package it is where it says.
-            project.manifest.path_mappings.clear();
-            for value in project.manifest.extra.values_mut() {
-                drop_json_paths(value, &file_name);
-            }
-        }
+        let mut project = clean_copy(&stage, &author, source.manifest, |_| {})?;
         let note = PackageNote {
             tool: format!("bae-package {}", env!("CARGO_PKG_VERSION")),
             fonts: self
@@ -1208,6 +1194,73 @@ impl Plan {
         );
         Ok(project)
     }
+}
+
+/// A new collaboration starts with the visible branch only. Rewriting
+/// references on the old documents would leave paths in their earlier ops.
+pub fn server_copy(
+    stage: &Stage,
+    assets: &AssetLocator,
+    manifest: &ProjectManifest,
+) -> Result<Project, PackageError> {
+    fn links(tree: &mut PrimTree, parent: &PrimPath, stage: &Stage, assets: &AssetLocator) {
+        use bae_model::asset::{Place, attrs};
+        let Ok(path) = parent.child(&tree.name) else {
+            return;
+        };
+        let mut external = false;
+        if let Some(original) = tree.spec.attrs.get_mut(attrs::ORIGINAL)
+            && let Some(Value::String(raw)) = &mut original.value
+        {
+            if let Some(mut file) = stage.prim(&path).and_then(|p| AssetFile::from_prim(&p)) {
+                if let AssetLocation::File { path, .. } = assets.locate_recorded(&file) {
+                    file.original = to_slash(&path);
+                    file.relative = None;
+                    external = true;
+                }
+                *raw = file.stored_at(&Place::server()).original;
+            }
+            if is_absolute(raw) {
+                *raw = name_of(raw).to_owned();
+            }
+        }
+        if external {
+            tree.spec.attrs.remove(attrs::RELATIVE);
+        }
+        for child in &mut tree.children {
+            links(child, &path, stage, assets);
+        }
+    }
+
+    clean_copy(stage, &AuthorId::system(), Some(manifest), |tree| {
+        links(tree, &PrimPath::root(), stage, assets);
+    })
+}
+
+fn clean_copy(
+    stage: &Stage,
+    author: &AuthorId,
+    manifest: Option<&ProjectManifest>,
+    mut prepare: impl FnMut(&mut PrimTree),
+) -> Result<Project, PackageError> {
+    // A prim of the project (`/comps/main`) is no file.
+    let short = |text: &str| {
+        let prim = PrimPath::new(text).is_ok_and(|p| stage.has_prim(&p));
+        (!prim).then(|| file_name_of(text)).flatten()
+    };
+    let copy = stage.without_history(author, &mut |tree| {
+        prepare(tree);
+        drop_paths(tree, &short);
+    })?;
+    let mut project = Project::from_stage(copy);
+    if let Some(m) = manifest {
+        project.manifest = m.clone();
+        project.manifest.path_mappings.clear();
+        for value in project.manifest.extra.values_mut() {
+            drop_json_paths(value, &short);
+        }
+    }
+    Ok(project)
 }
 
 /// Texts that are nothing but an absolute path (a file an effect or an import

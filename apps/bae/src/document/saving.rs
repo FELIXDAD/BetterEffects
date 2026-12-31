@@ -567,7 +567,12 @@ impl Document {
             self.saves.said = LeftOut::default();
             self.saves.left_out = None;
         }
-        bae_model::asset::project_is_at(place);
+        let server = self
+            .sharing
+            .as_ref()
+            .and_then(|s| s.mirror_dir.as_deref())
+            .is_some_and(|dir| self.location() == Some(dir));
+        bae_model::asset::project_is_at(if server { Some(Place::server()) } else { place });
     }
 
     /// Notes what a save left out, for [`Document::take_left_out`]. Saving in

@@ -2309,6 +2309,19 @@ impl Document {
         self.copy_job().write(target)
     }
 
+    /// Switch only after the clean, independent copy opens successfully.
+    /// An embedded asset may be extracted locally but never enters sync.
+    pub(crate) fn upload_copy(&mut self, dir: &Path) -> anyhow::Result<()> {
+        let project =
+            bae_package::pack::server_copy(self.stage(), &self.assets, &self.project.manifest)?;
+        let package = self.assets.package().map(|p| p.path().to_owned());
+        project
+            .contents()
+            .with_files_of(package)
+            .write_folder(dir)?;
+        self.open(dir)
+    }
+
     /// Adopt a local server cache, using the existing folder file format.
     pub fn save_as_folder(&mut self, dir: &Path) -> anyhow::Result<()> {
         let saved = self.contents().write_folder(dir)?;
@@ -2452,6 +2465,7 @@ impl Document {
         } else {
             Access::Read
         };
+        bae_model::asset::project_is_at(Some(Place::server()));
         link.layout.adopt = adopt;
         link.mirror_dir = Some(path);
         self.resume_mirror();
