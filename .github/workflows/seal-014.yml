@@ -1,0 +1,20 @@
+name: Check dialog bounds bookkeeping
+on:
+  push:
+    branches: [tmp/feedback-seal-014-linux-7]
+permissions: { contents: read }
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          export HOME="$RUNNER_TEMP/seal/home" BAE_HOME="$RUNNER_TEMP/seal/bae"
+          mkdir -p "$HOME" "$BAE_HOME"
+          python3 -m py_compile tools/windows/seal_dialogs.py tools/windows/seal_package.py
+          python3 tools/windows/test_seal_dialogs.py -v
+          cd tools/windows
+          python3 -c 'import sys,unittest; sys.platform="darwin"; unittest.main(module="test_seal_014",verbosity=2)'
