@@ -13,7 +13,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::comp::{CompSwitch, SetCompSwitch, SetCompSwitchParams};
-use crate::query::{self, SOLIDS_FOLDER};
+use crate::query;
 use crate::reparent::{ParentSpace, keep_in_place};
 use crate::util::{
     child, composed_tree, create, ensure_folder, ensure_unlocked, fail, insert, map_refs,
@@ -82,7 +82,7 @@ fn add_solid(
     color: [f64; 4],
     pixel_aspect: f64,
 ) -> Result<PrimPath, CommandError> {
-    let solids = PrimPath::new(SOLIDS_FOLDER).expect("valid");
+    let solids = crate::solid::destination(tx)?;
     if !tx.stage().has_prim(&solids) {
         ensure_folder(tx, &solids)?;
         if let Some(name) = folder_name.filter(|n| !n.trim().is_empty()) {
@@ -2169,6 +2169,16 @@ impl Command for DeleteItems {
         let all: Vec<_> = p.paths.iter().chain(&showing).cloned().collect();
         let comps = crate::essential::comps_around(tx.stage(), &all);
         tx.allow_locked(|tx| delete_prims(tx, &showing, Time::ZERO))?;
+        if let Some(folder) = crate::solid::chosen_folder(tx.stage())
+            && p.paths
+                .iter()
+                .any(|path| folder.reparent(path, path).is_some())
+        {
+            tx.clear_attr(
+                &PrimPath::new(crate::project_settings::PROJECT).expect("valid"),
+                "ae:solidsFolder",
+            )?;
+        }
         delete_prims(tx, &p.paths, Time::ZERO)?;
         crate::essential::forget_deleted(tx, &comps)
     }
