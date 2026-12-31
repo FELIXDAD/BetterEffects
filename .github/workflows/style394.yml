@@ -1,0 +1,35 @@
+name: Verify the two style tests with a shared WARP guard
+on: { push: { branches: ['tmp/effects-style394-serial*'] } }
+permissions: { contents: read }
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Same command and two test threads as before
+        run: |
+          set -eo pipefail
+          mkdir results
+          git rev-parse HEAD^ | tee results/head.log
+          powershell -NoProfile -Command '(Get-Item "$env:SystemRoot/System32/d3d10warp.dll").VersionInfo.FileVersion' | tee results/warp.log
+          cargo test --locked -p bae-effects --test layer_styles --no-run
+      - name: Read back both draws once
+        timeout-minutes: 10
+        run: |
+          set -eo pipefail
+          cargo test --locked -p bae-effects --test layer_styles -- styled_3d_layer_with_offset_track_matte outer_glow_at_a_partial_edge_is_concealed_only_once --test-threads=2 --nocapture 2>&1 | tee results/style.log
+          grep -q '^test result: ok. 2 passed' results/style.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: style-serial, path: results/, retention-days: 3}
