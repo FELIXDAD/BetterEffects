@@ -40,6 +40,11 @@ fn imported(pref: &str, dir: &std::path::Path) -> Ui {
     let path = dir.join("matte.tif");
     premultiplied_tiff(&path);
     let mut h = gui();
+    choose_file(&mut h, path, pref, true);
+    h
+}
+
+fn choose_file(h: &mut Ui, path: PathBuf, pref: &str, sequences: bool) {
     let mut prefs = (*h.state().prefs.current()).clone();
     prefs.set("import.interpret_unlabeled_alpha_as", pref);
     h.state().prefs.set(prefs).unwrap();
@@ -47,15 +52,18 @@ fn imported(pref: &str, dir: &std::path::Path) -> Ui {
         .app
         .insert_resource(SharedFilePicker::new(ImportPicker {
             first: path,
-            sequences: true,
+            sequences,
             alphabetical: false,
             photoshop_kind: Default::default(),
         }));
+    choose(h);
+}
+
+fn choose(h: &mut Ui) {
     h.state_mut().workspace.focus_panel("project");
     h.state_mut()
         .dispatch(Invocation::new("motion.file.import_file"));
-    settle(&mut h);
-    h
+    settle(h);
 }
 
 /// The imported item and its alpha interpretation.
@@ -74,6 +82,105 @@ fn item_alpha(h: &Ui) -> Option<(PrimPath, String)> {
         .value("alpha_mode")
         .and_then(|v| v.as_str().map(str::to_owned))?;
     Some((item, alpha))
+}
+
+// AE 26.2.1, measurement 58b: Ask User, Straight, Invert off and
+// Escape before creating the first asset. The preference is not an answer.
+fn cancel_alpha(h: &mut Ui) {
+    let count = |h: &Ui| {
+        h.state()
+            .stage()
+            .prims_of(&bae_model::PrimType::ASSET)
+            .len()
+    };
+    assert_eq!(count(h), 0);
+    for (name, on) in [
+        ("Straight - Unmatted", true),
+        ("Ignore", false),
+        ("Premultiplied - Matted With Color:", false),
+        ("Invert Alpha", false),
+    ] {
+        assert_eq!(
+            h.get_by_label(bae_ui::tr(name)).accesskit_node().toggled(),
+            Some(on.into()),
+            "{name}"
+        );
+    }
+    h.get_by_label(bae_ui::tr("Guess"));
+    key(h, Modifiers::NONE, Key::Escape);
+    assert!(
+        h.query_by_label(bae_ui::tr("Straight - Unmatted"))
+            .is_none()
+    );
+    assert_eq!(count(h), 0);
+    assert_eq!(
+        h.state()
+            .prefs
+            .current()
+            .str("import.interpret_unlabeled_alpha_as"),
+        "ask_user"
+    );
+}
+
+#[test]
+fn unlabeled_alpha_escape_keeps_the_ask_preference_and_no_assets() {
+    let dir = tempfile::tempdir().unwrap();
+    cancel_alpha(&mut imported("ask_user", dir.path()));
+}
+
+#[test]
+#[ignore = "requires only the AlphaMain example in BAE_AEX_PLUGIN_PATH and BAE_AEX_RUNNER"]
+fn aeio_untagged_argb_asks_in_the_window_but_not_for_the_script() {
+    assert_eq!(std::env::var(bae_aex::ONLY_PLUGIN_PATH_ENV).unwrap(), "1");
+    assert!(std::env::var_os(bae_aex::PLUGIN_PATH_ENV).is_some());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unlabeled.b3n");
+    let mut bytes = *b"BAE3............";
+    bytes[4..].copy_from_slice(&[255, 0, 0, 128, 0, 255, 0, 64, 0, 0, 255, 192]);
+    std::fs::write(&path, bytes).unwrap();
+
+    let mut gui = Gui::new();
+    gui.app
+        .insert_resource(bae_platform::AppDirs::resolve().unwrap());
+    bae_aex::load_installed(&mut gui.app, bae_aex::Reading::InBackground);
+    let formats = bae_media::MediaFormats::builtin();
+    let began = std::time::Instant::now();
+    while !formats
+        .iter()
+        .any(|f| f.extensions().iter().any(|e| e.eq_ignore_ascii_case("b3n")))
+    {
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(30),
+            "AlphaMain not registered"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let mut h = gui_with(gui);
+    let scripted = bae_ui_motion::import::read_footage(&path, false).unwrap();
+    assert_eq!(scripted["attrs"]["alpha_mode"]["value"], "straight");
+    choose_file(&mut h, path, "ask_user", false);
+    cancel_alpha(&mut h);
+    choose(&mut h);
+    h.get_by_label(bae_ui::tr("OK")).click();
+    settle(&mut h);
+    let (item, alpha) = item_alpha(&h).expect("one asset after OK");
+    assert_eq!(alpha, "straight");
+    assert_ne!(
+        h.state()
+            .stage()
+            .prim(&item)
+            .unwrap()
+            .value("invert_alpha")
+            .and_then(bae_model::Value::as_bool),
+        Some(true)
+    );
+    assert_eq!(
+        h.state()
+            .stage()
+            .prims_of(&bae_model::PrimType::ASSET)
+            .len(),
+        1
+    );
 }
 
 /// Guess, then frames until the worker thread answered, then OK.

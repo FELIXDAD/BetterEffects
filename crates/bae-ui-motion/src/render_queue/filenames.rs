@@ -69,7 +69,7 @@ pub(super) struct Context<'a> {
 
 #[derive(Debug, Default, Clone)]
 pub(super) struct Naming {
-    base: Option<PathBuf>,
+    pub(super) base: Option<PathBuf>,
     pub(super) pattern: Option<String>,
 }
 
@@ -200,7 +200,7 @@ impl Editor {
         queue: &SharedRenderQueue,
     ) -> bool {
         let mut q = queue.lock();
-        let Some(item) = q.item_mut(self.item) else {
+        let Some(item) = q.items.iter().find(|i| i.id == self.item) else {
             return true;
         };
         let Some(comp) = bae_motion::query::comp_info(cx.stage, &item.comp) else {
@@ -216,7 +216,7 @@ impl Editor {
             end: item.end,
             project: project.as_deref(),
         };
-        let Some(module) = item.outputs.get_mut(self.index) else {
+        let Some(module) = item.outputs.get(self.index) else {
             return true;
         };
         let (ctx, id) = (ui.ctx(), ui.id().with("filename_template"));
@@ -290,7 +290,10 @@ impl Editor {
         if save {
             match store.save(self.name.trim(), &Template::Filename(self.pattern.clone())) {
                 Ok(()) => {
-                    context.apply(module, &self.pattern);
+                    context.apply(
+                        &mut q.item_mut(self.item).unwrap().outputs[self.index],
+                        &self.pattern,
+                    );
                     return true;
                 }
                 Err(e) => self.error = Some(e),
@@ -298,7 +301,10 @@ impl Editor {
         }
         match shown {
             Some(Outcome::Ok) => {
-                context.apply(module, &self.pattern);
+                context.apply(
+                    &mut q.item_mut(self.item).unwrap().outputs[self.index],
+                    &self.pattern,
+                );
                 true
             }
             Some(Outcome::Cancel) => true,
@@ -332,7 +338,8 @@ pub(super) fn menu(
     context: &Context<'_>,
     library: Option<&Library>,
     open: &mut Option<(u64, QueueLink)>,
-) {
+) -> Option<QueueOutput> {
+    let mut before = None;
     // As AE lays it out: the current template first, a separator, the others
     // in AE's order (user templates after the built-ins), a separator and
     // Custom.... No check marks; all enabled, as in AE.
@@ -354,7 +361,11 @@ pub(super) fn menu(
         for (n, i) in order.enumerate() {
             let (name, pattern) = items[i];
             if ui.button(name).clicked() {
-                if context.apply(module, pattern) && ui.input(|i| i.modifiers.command) {
+                let old = module.clone();
+                if context.apply(module, pattern) {
+                    before = Some(old);
+                }
+                if before.is_some() && ui.input(|i| i.modifiers.command) {
                     *open = Some((id, QueueLink::DefaultNaming(pattern.to_owned())));
                 }
                 ui.close();
@@ -382,6 +393,7 @@ pub(super) fn menu(
             ui.close();
         }
     });
+    before
 }
 
 /// Composition > Add to Render Queue (`frame` None) or Save Frame As: the

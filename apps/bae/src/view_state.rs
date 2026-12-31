@@ -306,7 +306,9 @@ pub fn project_opened(app: &mut App, doc: &Document, workspace: &mut crate::ui::
     workspace.dismiss_home();
     restore(app, doc);
     workspace.restore_project_workspace(doc);
-    if let Some(queue) = app.resource::<bae_ui_motion::SharedRenderQueue>() {
+    if !doc.manages_queue()
+        && let Some(queue) = app.resource::<bae_ui_motion::SharedRenderQueue>()
+    {
         queue.lock().clear();
     }
     bae_ui_motion::end_tracking(app.resources());

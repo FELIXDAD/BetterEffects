@@ -641,6 +641,11 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             let _ = proxy.lock().unwrap().send_event(UserEvent::Sync);
         });
         document.set_restore_wake(wake.clone());
+        if let (Some(queue), Some(dirs)) =
+            (app.resource::<bae_ui_motion::SharedRenderQueue>(), &dirs)
+        {
+            document.bind_queue(queue.clone(), &dirs.state, wake.clone());
+        }
         // Saving goes on while the user does ([`Shell::poll_save`]).
         if global.smoke_test.is_none() {
             document.save_on_worker(wake.clone());
@@ -6436,7 +6441,11 @@ impl ApplicationHandler<UserEvent> for Shell {
             let at = turned.map_or(now, |t| t + Self::UNDRAWN);
             deadline = Some(deadline.map_or(at, |d| d.min(at)));
         }
-        for at in autosave_at.into_iter().chain(save_at) {
+        for at in autosave_at
+            .into_iter()
+            .chain(save_at)
+            .chain(self.document.queue_deadline())
+        {
             deadline = Some(deadline.map_or(at, |d| d.min(at)));
         }
         if let Some(at) = snapshot_at {

@@ -129,8 +129,21 @@ pub fn export_mapped(
         name: "bae".into(),
         version: env!("CARGO_PKG_VERSION").into(),
     });
-    if let Some(project) = ex.project.take() {
-        let converted = ex.prim(&project, "Project", "/project", &Ctx::default());
+    let project = ex.project.take().or_else(|| {
+        stage.ae_queue().map(|_| PrimTree {
+            name: "project".into(),
+            spec: PrimSpec::def(PrimType::PROJECT),
+            children: Vec::new(),
+        })
+    });
+    if let Some(project) = project {
+        let mut converted = ex.prim(&project, "Project", "/project", &Ctx::default());
+        if let Some(queue) = stage.ae_queue() {
+            converted.spec.attrs.insert(
+                crate::aep::RENDER_QUEUE.into(),
+                AttrSpec::with_value(Value::Bytes(queue.clone())),
+            );
+        }
         doc.prims.push(converted);
     }
     let items = std::mem::take(&mut ex.items);
