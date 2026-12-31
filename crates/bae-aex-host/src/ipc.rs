@@ -3209,7 +3209,12 @@ impl Runner {
             options,
         };
         match self.loads(&ask)? {
-            Reply::Done => Ok(MovieEncoder { runner: self, size }),
+            Reply::Done => Ok(MovieEncoder {
+                runner: self,
+                size,
+                path: path.into(),
+                cancel: None,
+            }),
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         }
     }
@@ -3607,9 +3612,100 @@ impl Runner {
 pub struct MovieEncoder {
     runner: Runner,
     size: [u32; 2],
+    path: PathBuf,
+    cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+}
+
+#[derive(Default)]
+struct MovieProgress {
+    cpu: Option<Duration>,
+    file: Option<(u64, Option<std::time::SystemTime>)>,
+    checked: Duration,
+    active: Duration,
+}
+
+impl MovieProgress {
+    // A muxer may run in another process, or replace a file header in
+    // place while the runner itself waits. Sample only on long calls.
+    fn stalled(
+        &mut self,
+        now: Duration,
+        cpu: Option<Duration>,
+        file: Option<(u64, Option<std::time::SystemTime>)>,
+        limit: Duration,
+    ) -> bool {
+        let working = self.cpu.zip(cpu).is_some_and(|(a, b)| {
+            b.saturating_sub(a).as_secs_f64()
+                >= Patience::FRAME.idle_cpu * now.saturating_sub(self.checked).as_secs_f64()
+        });
+        if working || self.file.zip(file).is_some_and(|(a, b)| a != b) {
+            self.active = now;
+        }
+        self.cpu = cpu;
+        if file.is_some() {
+            if self.file.is_none() && !self.checked.is_zero() {
+                self.active = now;
+            }
+            self.file = file;
+        }
+        self.checked = now;
+        now.saturating_sub(self.active) >= limit
+    }
 }
 
 impl MovieEncoder {
+    /// Share the render queue's stop flag, including while closing the file.
+    pub fn set_cancel(&mut self, cancel: Arc<std::sync::atomic::AtomicBool>) {
+        self.cancel = Some(cancel);
+    }
+
+    fn request(&mut self, request: &Request) -> Result<Reply, RunnerError> {
+        use std::sync::atomic::Ordering;
+        use std::time::Instant;
+        let limit = if matches!(request, Request::FinishMovie) {
+            600
+        } else {
+            300
+        };
+        let stopped = || {
+            self.cancel
+                .as_ref()
+                .is_some_and(|s| s.load(Ordering::Relaxed))
+        };
+        let r = &mut self.runner;
+        let mut watch = Watch::default();
+        let mut progress = MovieProgress::default();
+        let start = Instant::now();
+        if stopped() {
+            return Err(RunnerError::Cancelled);
+        }
+        r.send(request)?;
+        loop {
+            let until = Instant::now() + Duration::from_millis(100);
+            let reply = r.message(until, &mut watch)?;
+            if stopped() {
+                if reply.is_none() {
+                    r.stop("movie export cancelled".into());
+                }
+                return Err(RunnerError::Cancelled);
+            }
+            if let Some(message) = reply {
+                return r.reply(message);
+            }
+            let now = start.elapsed();
+            if now - progress.checked < Duration::from_secs(1) {
+                continue;
+            }
+            let cpu = r.cpu.and_then(|sample| sample(&r.child));
+            let file = std::fs::metadata(&self.path)
+                .ok()
+                .map(|m| (m.len(), m.modified().ok()));
+            if progress.stalled(now, cpu, file, Duration::from_secs(limit)) {
+                r.stop("movie writer made no progress".into());
+                return Err(RunnerError::Failed("AEIO movie stalled".into()));
+            }
+        }
+    }
     /// Swizzle the borrowed rows directly into the runner's shared frame.
     /// Wait for AddFrame to return before releasing the mapping for reuse.
     pub fn append(&mut self, stride: usize, rows: &[u8]) -> Result<(), RunnerError> {
@@ -3627,21 +3723,37 @@ impl MovieEncoder {
             shm: (!r.mapped).then(|| shm.spec()),
         };
         r.told_where = true;
-        match r.exchange_frame(&ask)? {
+        match self.request(&ask)? {
             Reply::Rendered => {
-                r.mapped = true;
+                self.runner.mapped = true;
                 Ok(())
             }
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         }
     }
 
-    /// Missing or failed finalization is an error even for a nonempty file.
+    /// Give an external muxer more time to write or move the file header.
     pub fn finish(mut self) -> Result<(), RunnerError> {
-        match self.runner.exchange_frame(&Request::FinishMovie)? {
+        match self.request(&Request::FinishMovie)? {
             Reply::Done => Ok(()),
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         }
+    }
+}
+
+#[test]
+fn writing_movies_counts_file_progress_even_with_no_runner_cpu() {
+    let second = Duration::from_secs;
+    let file = |size, stamp| Some((size, Some(std::time::UNIX_EPOCH + second(stamp))));
+    for limit in [second(300), second(600)] {
+        let mut p = MovieProgress::default();
+        assert!(!p.stalled(second(1), None, file(12, 1), limit));
+        assert!(!p.stalled(second(15), None, file(12, 1), limit));
+        assert!(!p.stalled(limit, None, file(16, 1), limit));
+        assert!(!p.stalled(limit * 2, Some(second(1)), file(16, 2), limit));
+        assert!(!p.stalled(limit * 3, Some(second(10)), file(16, 2), limit));
+        assert!(!p.stalled(limit * 4 - second(1), None, file(16, 2), limit));
+        assert!(p.stalled(limit * 4, None, file(16, 2), limit));
     }
 }
 

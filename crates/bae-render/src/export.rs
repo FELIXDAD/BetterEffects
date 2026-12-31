@@ -770,6 +770,7 @@ pub(crate) struct EncoderThread {
 /// next one's encoder.
 #[cfg(feature = "media")]
 struct Segments {
+    cancel: Option<Arc<AtomicBool>>,
     limit: u64,
     encoders: bae_media::MediaEncoders,
     /// The first file's settings.
@@ -809,7 +810,17 @@ impl Segments {
             path: first.with_file_name(name),
             ..self.settings.clone()
         };
-        Some(self.encoders.create(&settings).map_err(media_error))
+        Some(
+            self.encoders
+                .create(&settings)
+                .map(|mut encoder| {
+                    if let Some(flag) = &self.cancel {
+                        encoder.set_cancel(flag.clone());
+                    }
+                    encoder
+                })
+                .map_err(media_error),
+        )
     }
 }
 
@@ -2059,6 +2070,7 @@ pub type Encoders = ();
 #[cfg(feature = "media")]
 fn media_error(error: bae_media::MediaError) -> RenderError {
     match error {
+        bae_media::MediaError::Canceled => RenderError::Canceled,
         bae_media::MediaError::Write { path, source } => RenderError::Write { path, source },
         bae_media::MediaError::Unanswered { path } => RenderError::Unanswered { path },
         bae_media::MediaError::EncodeSize {
@@ -2297,6 +2309,7 @@ impl Sink {
         size: [u32; 2],
         first: i64,
         float_work: bool,
+        cancel: Option<&Arc<AtomicBool>>,
     ) -> Result<Sink, RenderError> {
         let settings = job.settings;
         #[cfg(feature = "media")]
@@ -2404,7 +2417,11 @@ impl Sink {
                     &builtin
                 }
             };
-            let encoder = encoders.create(&encode).map_err(media_error)?;
+            let mut encoder = encoders.create(&encode).map_err(media_error)?;
+            let stop = cancel.filter(|_| encode.codec == bae_media::VideoCodec::Installed);
+            if let Some(flag) = stop {
+                encoder.set_cancel(flag.clone());
+            }
             let no_constant_bit_rate =
                 encode.constant_bit_rate && !encoder.settings().constant_bit_rate;
             let format = encoder
@@ -2414,6 +2431,7 @@ impl Sink {
                 .segment_bytes
                 .filter(|_| !settings.format.is_image() && audio.is_none())
                 .map(|limit| Segments {
+                    cancel: stop.cloned(),
                     limit,
                     encoders: encoders.clone(),
                     settings: encode.clone(),
@@ -2433,7 +2451,7 @@ impl Sink {
         }
         #[cfg(not(feature = "media"))]
         {
-            let _ = (evaluator, size, first, float_work);
+            let _ = (evaluator, size, first, float_work, cancel);
             settings.validate(job.rate, job.request)?;
             Ok(Sink::Png {
                 pattern: settings.path.clone(),
@@ -3568,6 +3586,7 @@ fn export_continuous(
                         .start_number
                         .unwrap_or_else(|| frame.unwrap_or_default()),
                     float_work,
+                    cancel,
                 )?);
             }
             let pending = Pending {
@@ -3802,6 +3821,7 @@ mod writer_tests {
             options: vec![],
         }));
         let segments = Segments {
+            cancel: None,
             limit: 0,
             encoders: bae_media::MediaEncoders::from_formats([]),
             settings: settings.clone(),

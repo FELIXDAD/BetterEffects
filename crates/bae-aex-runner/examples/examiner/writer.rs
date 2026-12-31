@@ -474,6 +474,23 @@ unsafe fn write_pixels(
     Ok(())
 }
 
+// Only runner tests inject short periods of no CPU and no I/O. The
+// standalone AE probe never looks for these files.
+fn delay(stage: &str) {
+    if !log::is_bae() {
+        return;
+    }
+    let Some(folder) = log::folder() else { return };
+    let Ok(value) = std::fs::read_to_string(folder.join(stage)) else {
+        return;
+    };
+    let Ok(ms) = value.trim().parse::<u64>() else {
+        return;
+    };
+    event("Sleep", stage);
+    std::thread::sleep(std::time::Duration::from_millis(ms.min(2000)));
+}
+
 unsafe extern "C" fn add(
     _: Basic,
     spec: Out,
@@ -511,6 +528,7 @@ unsafe extern "C" fn add(
     if compressed != 0 {
         return BAD;
     }
+    delay("frame-ms");
     // SAFETY: the host lends the uncompressed frame and optional origin for this call.
     let Some(w) = (unsafe { world.as_ref() }) else {
         return BAD;
@@ -536,6 +554,7 @@ unsafe extern "C" fn add(
 
 unsafe extern "C" fn end(_: Basic, spec: Out, flags: i32) -> i32 {
     event("EndAdding", &flags.to_string());
+    delay("finish-ms");
     let mut active = WRITING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
