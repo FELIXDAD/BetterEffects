@@ -78,10 +78,26 @@ fn preferred_year(version: &str) -> Option<u32> {
     Some(year_of(major))
 }
 
+/// A removed installation can still have scripts and plug-ins on disk. Keep
+/// them as fallbacks, behind the remaining installation. Never hold the
+/// preferences lock during a disk lookup.
+fn available_year(apps: &[AfterEffects], version: &str) -> Option<u32> {
+    let selected = preferred_year(version)?;
+    let mut live = apps.iter().rev().filter(|a| a.is_there());
+    if let Some(newest) = live.next()
+        && newest.year != selected
+        && !live.any(|a| a.year == selected)
+    {
+        return Some(newest.year);
+    }
+    Some(selected)
+}
+
 /// Preserve the existing newest-first fallback order.
 fn preferred_first(apps: &mut [AfterEffects], version: &str) {
+    let year = available_year(apps, version);
     apps.reverse();
-    if let Some(year) = preferred_year(version) {
+    if let Some(year) = year {
         apps.cold_sort_by_key(|app| app.year != year);
     }
 }
@@ -99,7 +115,8 @@ pub fn ae_folders() -> Vec<PathBuf> {
         found.cold_sort();
         found.dedup();
     }
-    preferred_first(&mut found, &PREFERRED.lock().unwrap());
+    let version = PREFERRED.lock().unwrap().clone();
+    preferred_first(&mut found, &version);
     let own = found.into_iter().map(|ae| ae.plug_ins());
     own.filter(|f| f.is_dir()).chain(common_folders()).collect()
 }
@@ -148,7 +165,8 @@ pub fn ae_script_folders() -> Vec<PathBuf> {
 }
 
 fn script_paths(mut apps: Vec<AfterEffects>, own: Vec<PathBuf>, version: &str) -> Vec<PathBuf> {
-    let year = preferred_year(version);
+    let year = available_year(&apps, version);
+    let fallback = year != preferred_year(version);
     apps.reverse();
     let bundled = apps
         .into_iter()
@@ -157,7 +175,14 @@ fn script_paths(mut apps: Vec<AfterEffects>, own: Vec<PathBuf>, version: &str) -
         let selected = path
             .parent()
             .and_then(Path::file_name)
-            .is_some_and(|v| v == version);
+            .and_then(|v| v.to_str())
+            .is_some_and(|v| {
+                if fallback {
+                    preferred_year(v) == year
+                } else {
+                    v == version
+                }
+            });
         (!selected, path)
     });
     let mut paths: Vec<_> = bundled.chain(user).collect();
@@ -470,13 +495,16 @@ pub fn ae_preset_folders() -> Vec<PresetFolder> {
     let mut own: Vec<_> = own.flat_map(|d| user_presets_in(&d)).collect();
     own.cold_sort();
     let own = own.into_iter().rev().map(|(_, folder)| folder);
-    let mut folders: Vec<_> = own.chain(presets_of(installed_ae())).collect();
-    prefer_presets(&mut folders, &PREFERRED.lock().unwrap());
+    let apps = installed_ae();
+    let version = PREFERRED.lock().unwrap().clone();
+    let year = available_year(&apps, &version);
+    let mut folders: Vec<_> = own.chain(presets_of(apps)).collect();
+    prefer_presets(&mut folders, year);
     folders
 }
 
-fn prefer_presets(folders: &mut [PresetFolder], version: &str) {
-    if let Some(year) = preferred_year(version) {
+fn prefer_presets(folders: &mut [PresetFolder], year: Option<u32>) {
+    if let Some(year) = year {
         let release = year.to_string();
         folders.cold_sort_by_key(|f| (!f.own, !f.app.ends_with(&release)));
     }
@@ -1213,8 +1241,36 @@ mod folder_tests {
             path: PathBuf::new(),
             own: true,
         });
-        prefer_presets(&mut presets, "25.6");
+        prefer_presets(&mut presets, Some(2025));
         assert_eq!(presets[0].app, "After Effects 2025");
+    }
+
+    #[test]
+    fn choose_ae_version_falls_back_when_its_program_was_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let mut apps = [2025, 2026].map(|year| AfterEffects {
+            year,
+            app: root.path().join(format!("Adobe After Effects {year}")),
+        });
+        let programs = apps.each_ref().map(|app| {
+            let path = if cfg!(windows) {
+                app.program().join(PROGRAM)
+            } else {
+                app.app.join("Test.app")
+            };
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "").unwrap();
+            path
+        });
+        assert_eq!(available_year(&apps, "25.6"), Some(2025));
+        std::fs::remove_file(&programs[0]).unwrap();
+        assert_eq!(available_year(&apps, "25.6"), Some(2026));
+        let own = ["25.6/Scripts", "26.2/Scripts"].map(PathBuf::from);
+        let scripts = script_paths(apps.to_vec(), own.to_vec(), "25.6");
+        assert_eq!(scripts[0], apps[1].program().join("Scripts"));
+        assert_eq!(scripts[1], own[1]);
+        preferred_first(&mut apps, "25.6");
+        assert_eq!(apps[0].year, 2026);
     }
 
     #[test]
