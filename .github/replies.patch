@@ -1,0 +1,82 @@
+diff --git a/crates/bae-aex-runner/src/aegp/application.rs b/crates/bae-aex-runner/src/aegp/application.rs
+index f0bc95c4d96..ea9611f09dc 100644
+--- a/crates/bae-aex-runner/src/aegp/application.rs
++++ b/crates/bae-aex-runner/src/aegp/application.rs
+@@ -242,13 +242,15 @@ unsafe extern "C" fn write_log(
+     ok()
+ }
+ 
+-/// AEGP_ShowHideAllFloaters, AEGP_UpdateFontList: BAE's panels stay, and it sees new fonts
+-/// by itself.
++/// BAE has no group of floating palettes to show or hide.
+ unsafe extern "C" fn floaters(_: ae::A_Boolean) -> ae::A_Err {
+-    crate::gaps::not_yet("AEGP_ShowHideAllFloaters");
+-    ok()
++    crate::gaps::refused_for(
++        ae::PF_Err_INVALID_CALLBACK as ae::A_Err,
++        "AEGP_ShowHideAllFloaters: unsupported floating palettes",
++    )
+ }
+ 
++/// AEGP_UpdateFontList: BAE sees new fonts automatically.
+ unsafe extern "C" fn fonts() -> ae::A_Err {
+     ok()
+ }
+diff --git a/crates/bae-aex-runner/src/aegp/register.rs b/crates/bae-aex-runner/src/aegp/register.rs
+index b88faa6c612..0f6597482e3 100644
+--- a/crates/bae-aex-runner/src/aegp/register.rs
++++ b/crates/bae-aex-runner/src/aegp/register.rs
+@@ -1,7 +1,6 @@
+-//! What a plug-in sets up for later when it starts: its hooks (the Register suite), and what it
+-//! asks about itself then. AE takes all of it from general plug-ins and effects alike. BAE
+-//! does too, so that they start; of the hooks it runs the idle ones ([`super::script`]), those
+-//! for menus ([`super::menus`]) and, when the runner ends, those for the end.
++//! Registrations during plug-in setup. The runner runs idle hooks ([`super::script`]),
++//! menu hooks ([`super::menus`]) and end hooks. Some plug-ins also register a
++//! file format before making their own suites available to effects.
+ 
+ use std::ffi::{c_char, c_void};
+ use std::path::PathBuf;
+@@ -59,8 +58,8 @@ unsafe extern "C" fn about_hook(
+     if hook.is_null() { bad() } else { ok() }
+ }
+ 
+-/// A 3D renderer.
+-unsafe extern "C" fn artisan(
++/// Neither renderer can receive a frame. Keep the two diagnostics independent.
++unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
+     _: ae::A_Version,
+     _: ae::A_Version,
+     _: ae::AEGP_PluginID,
+@@ -72,8 +71,15 @@ unsafe extern "C" fn artisan(
+     if entries.is_null() {
+         return bad();
+     }
+-    not_yet("3D renderers");
+-    ok()
++    let code = ae::PF_Err_INVALID_CALLBACK as ae::A_Err;
++    if INTERACTIVE {
++        crate::gaps::refused_for(
++            code,
++            "AEGP_RegisterInteractiveArtisan: unsupported renderer",
++        )
++    } else {
++        crate::gaps::refused_for(code, "AEGP_RegisterArtisan: unsupported renderer")
++    }
+ }
+ 
+ /// A kind of file it reads or writes, or (Stardust) a way to be asked at the start. (AE 26.2.1
+@@ -175,11 +181,11 @@ pub(super) static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(
+             (3, slot!(about_hook, About)),
+             (4, slot!(about_hook, About)),
+             (5, slot!(about_hook, About)),
+-            (6, slot!(artisan, Artisan)),
++            (6, slot!(artisan::<false>, Artisan)),
+             (7, slot!(file_kind, FileKind)),
+             (8, slot!(register_idle_hook, Idle)),
+             (9, slot!(tracker, Tracker)),
+-            (10, slot!(artisan, Artisan)),
++            (10, slot!(artisan::<true>, Artisan)),
+             (11, slot!(preset_text, Text)),
+         ],
+     )
