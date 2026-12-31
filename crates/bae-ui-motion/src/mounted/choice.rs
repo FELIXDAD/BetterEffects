@@ -9,6 +9,8 @@ use std::thread;
 pub(super) struct Choice {
     pub role: Role,
     remember: bool,
+    pub showing: bool,
+    last_busy: Option<Instant>,
     pub paused: bool,
     pub working: bool,
     pub failed: bool,
@@ -18,6 +20,19 @@ pub(super) struct Choice {
 }
 
 impl State {
+    fn show_offer(&mut self, now: Instant, busy: bool) -> bool {
+        if !self.offer() {
+            self.choice.showing = false;
+        } else if !self.choice.showing {
+            let since = self.choice.last_busy.get_or_insert(now);
+            if busy {
+                *since = now;
+            } else {
+                self.choice.showing = now.duration_since(*since) >= Duration::from_secs(2);
+            }
+        }
+        self.choice.showing
+    }
     fn offer(&self) -> bool {
         self.policy.remote()
             && self.choice.role == Role::Ask
@@ -47,7 +62,7 @@ pub(super) fn estimate(ui: &mut egui::Ui, bytes: u64, speed: u64) {
 impl Mounted {
     pub(crate) fn asking(&self) -> bool {
         let state = self.0.state.lock();
-        state.output.is_some() || (!state.preparing && state.offer())
+        state.output.is_some() || (!state.preparing && state.choice.showing)
     }
 
     pub(crate) fn dialog(&self, ctx: &egui::Context, playing: bool) -> bool {
@@ -59,12 +74,27 @@ impl Mounted {
         if state.preparing {
             return false;
         }
-        if state.offer() {
+        if state.show_offer(
+            Instant::now(),
+            playing
+                || ctx.input(|i| {
+                    i.pointer.any_down()
+                        || i.events.iter().any(|e| {
+                            matches!(
+                                e,
+                                egui::Event::Key { .. }
+                                    | egui::Event::Text(_)
+                                    | egui::Event::MouseWheel { .. }
+                            )
+                        })
+                }),
+        ) {
             let id = egui::Id::new("remote-originals");
             let result = dialog::window(ctx, id, tr("Remote Footage"), |ui| {
                 ui.set_width((ctx.content_rect().width() - 60.).clamp(280., 430.));
                 ui.label(tr("Will you export this project on this computer?"));
                 estimate(ui, state.choice.size, state.policy.speed);
+                space::explain(ui, state.shortage);
                 if state.metered {
                     ui.label(tr("Metered connection. Copying uses data."));
                 }
@@ -74,11 +104,12 @@ impl Mounted {
                     ));
                 }
                 ui.checkbox(&mut state.choice.remember, tr("Remember on this network"));
-                dialog::buttons_labeled(ui, true, tr("Export Here"), tr("Edit Only"))
+                dialog::buttons_labeled(ui, state.shortage == 0, tr("Export Here"), tr("Edit Only"))
             });
             if matches!(result, Some(Outcome::Ok | Outcome::Cancel))
                 || dialog::closed_by_title_bar(ctx, id)
             {
+                state.choice.showing = false;
                 state.choice.role = if result == Some(Outcome::Ok) {
                     Role::Export
                 } else {
@@ -94,7 +125,11 @@ impl Mounted {
             }
             return true;
         }
+        if state.offer() {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
         if state.fetch()
+            && !state.clearing
             && !state.choice.started
             && !state.choice.working
             && let Some(plan) = state.plan.clone()
@@ -110,9 +145,10 @@ impl Mounted {
                 let mut s = core.state.lock();
                 s.choice.working = false;
                 s.choice.failed = result.is_err();
-                if matches!(result, Ok(false)) {
+                if matches!(result, Ok(false)) && !s.clearing {
                     s.choice.started = false;
                 }
+                drop(s);
                 ctx.request_repaint();
             });
         }
@@ -178,7 +214,8 @@ impl Mounted {
                     s.choice.size.saturating_sub(s.choice.done),
                     s.policy.speed,
                 );
-                if s.choice.failed || s.error {
+                space::explain(ui, s.shortage);
+                if s.choice.failed || s.error || s.shortage != 0 {
                     ui.label(tr("Check the shared folder and local disk space."));
                     if ui.button(tr("Retry")).clicked() {
                         s.choice.started = false;
@@ -211,6 +248,17 @@ impl Core {
         cancelled: &dyn Fn() -> bool,
     ) -> std::io::Result<bool> {
         let _guard = self.writer.lock();
+        let (count, bytes) = plan.pending(&self.cache);
+        if count == 0 {
+            return Ok(true);
+        }
+        let shortage = space::missing(&self.cache, bytes);
+        self.state.lock().shortage = shortage;
+        if shortage != 0 {
+            return Err(std::io::ErrorKind::StorageFull.into());
+        }
+        space::mark(&self.cache)?;
+        let _lease = space::lease(&self.cache)?;
         let mut done = 0;
         for file in plan.files.values() {
             let dir = FootagePlan::directory(&self.cache, &file.source);
@@ -218,25 +266,42 @@ impl Core {
                 if cancelled() {
                     return false;
                 }
+                let shortage = space::missing(&self.cache, (file.bytes - at).min(1 << 20));
+                if shortage != 0 {
+                    self.state.lock().shortage = shortage;
+                    return false;
+                }
                 let mut s = self.state.lock();
-                if (!output && s.preparing)
+                if s.clearing
+                    || (!output && s.preparing)
                     || self.closed.load(Ordering::Acquire)
                     || profile != s.profile
-                    || !s.fetch()
+                    || (!output && !s.fetch())
                 {
                     return false;
                 }
                 if !output {
                     s.choice.done = done + at;
                 }
-                if !s.choice.paused && !self.playing.load(Ordering::Relaxed) {
+                if output || (!s.choice.paused && !self.playing.load(Ordering::Relaxed)) {
                     return true;
                 }
                 drop(s);
                 thread::sleep(Duration::from_millis(100));
             };
-            if !step(0) || !file.fetch(&dir, step)? {
+            if file.ready(&dir) {
+                continue;
+            }
+            let finished = step(0) && file.fetch(&dir, step)?;
+            if self.state.lock().shortage != 0 {
+                return Err(std::io::ErrorKind::StorageFull.into());
+            }
+            if !finished {
                 return Ok(false);
+            }
+            if output {
+                let mut s = self.state.lock();
+                s.remaining = s.remaining.saturating_sub(1);
             }
             done += file.bytes;
         }
@@ -248,6 +313,11 @@ impl Core {
 }
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Could not check free disk space.", "无法检查磁盘剩余空间。"),
+    (
+        "Free another {gb} GB to copy the originals.",
+        "还需腾出 {gb} GB 才能拉原片。",
+    ),
     ("Remote Footage", "异地素材"),
     (
         "Will you export this project on this computer?",
@@ -304,4 +374,22 @@ fn edit_only_keeps_the_worker_idle_and_a_metered_profile_needs_consent() {
     assert!(s.fetch());
     s.policy.mode = Mode::Local;
     assert!(!s.fetch());
+}
+
+#[test]
+fn no_prompt_while_playing_or_dragging_and_clicking_does_not_close_it() {
+    let mut s = State::default();
+    s.policy.mode = Mode::Remote;
+    s.plan = Some(Arc::new(FootagePlan {
+        missing: [bae_model::PrimPath::new("/card").unwrap()]
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    }));
+    let now = Instant::now();
+    assert!(!s.show_offer(now, true));
+    assert!(!s.show_offer(now + Duration::from_secs(8), true));
+    assert!(!s.show_offer(now + Duration::from_millis(9999), false));
+    assert!(s.show_offer(now + Duration::from_secs(10), false));
+    assert!(s.show_offer(now + Duration::from_secs(11), true));
 }

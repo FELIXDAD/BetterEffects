@@ -37,6 +37,7 @@ pub struct GpuFrames {
     effects: Arc<Registry<dyn Effect>>,
     media: Option<Arc<bae_media::MediaLibrary>>,
     assets: Mutex<Option<bae_render::AssetFiles>>,
+    originals: Option<bae_render::PrepareOriginals>,
     /// The desktop app: where the open project is, whose footage may be found beside it
     /// or in it only.
     place: Option<bae_ui::files::ProjectFile>,
@@ -115,6 +116,7 @@ impl GpuFrames {
                 .unwrap_or_else(|| Arc::new(Registry::default())),
             media: app.resource::<Arc<bae_media::MediaLibrary>>().cloned(),
             assets: Mutex::default(),
+            originals: app.resource::<bae_render::PrepareOriginals>().cloned(),
             place: None,
             prefs,
             cached: Mutex::new(None),
@@ -155,6 +157,14 @@ impl GpuFrames {
                 Ok(own.clone())
             }
         }
+    }
+
+    fn frame_assets(&self, stage: &Stage, req: &FrameRequest) -> Option<bae_render::AssetFiles> {
+        let resolve = self.originals.as_ref()?;
+        let mut files = lock(&self.assets).clone()?;
+        let end = req.time.saturating_add(Time::from_flicks(1));
+        (resolve.0)(stage, (req.comp.clone(), req.time, end), &mut files);
+        files.has_originals().then_some(files)
     }
 
     fn evaluator(&self) -> AnimEvaluator {
@@ -238,6 +248,12 @@ impl GpuFrames {
             evaluator,
             ..
         } = self.cached(&mut slot, gpu, stage.revision());
+        // The resolver and its disk lease live only to the end of this frame.
+        // Ordinary contact sheets still reuse the cached evaluator.
+        let mut local = self
+            .frame_assets(stage, req)
+            .map(|files| AnimEvaluator::new(None).with_assets(files));
+        let evaluator = local.as_mut().unwrap_or(evaluator);
         renderer.sync_effects(&self.effects);
         // The smallest AE resolution at least as large as the asked size; the
         // rest is scaled on the CPU.
@@ -374,6 +390,35 @@ fn warm_scene() -> Result<(Stage, bae_model::PrimPath), bae_render::RenderError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_checks_every_requested_instant_without_holding_on_to_local_copies() {
+        let mut app = bae_app::AppBuilder::new().build();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let log = calls.clone();
+        app.insert_resource(bae_render::PrepareOriginals(Arc::new(move |_, span, _| {
+            lock(&log).push(span);
+        })));
+        let frames = GpuFrames::new(&app, Gpu::Headless(GpuContextDescriptor::default()), None);
+        *lock(&frames.assets) = Some(bae_render::AssetFiles::new(None));
+        let (stage, comp) = warm_scene().unwrap();
+        for frame in [0, 20] {
+            let time = FrameRate::FPS_30.frame_to_time(frame);
+            let req = FrameRequest {
+                comp: comp.clone(),
+                frame,
+                time,
+                width: 8,
+                height: 8,
+                frame_count: 30,
+            };
+            assert!(frames.frame_assets(&stage, &req).is_none());
+            assert_eq!(
+                lock(&calls).last(),
+                Some(&(comp.clone(), time, time + Time::from_flicks(1)))
+            );
+        }
+    }
 
     /// Without a window nobody makes a new device after a loss: the next frame does.
     /// (Not on Windows, where a second device beside the other tests' can crash.)

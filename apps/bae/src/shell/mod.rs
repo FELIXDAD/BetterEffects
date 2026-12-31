@@ -41,7 +41,7 @@ mod mac_panels;
 mod mac_quit;
 pub(crate) mod menu;
 mod native_menus;
-mod network;
+pub(crate) mod network;
 mod numpad;
 #[cfg(target_os = "macos")]
 mod open_documents;
@@ -2718,8 +2718,16 @@ impl Shell {
             && self.app.resource::<Mounted>().is_none()
             && let Some(dirs) = self.app.resource::<AppDirs>()
         {
-            self.app
-                .insert_resource(Mounted::new(path, dirs, network::current));
+            let mount = Mounted::with_cache(
+                path,
+                dirs,
+                network::current,
+                &self.prefs.current().preview_cache_dir(&dirs.cache),
+            );
+            if let Some(active) = self.app.resource::<bae_ui_motion::ActiveMount>() {
+                active.follow(&mount);
+            }
+            self.app.insert_resource(mount);
         }
         let read_only = self.document.read_only();
         if let Some(flag) = self.app.resource::<bae_ui::ProjectReadOnly>() {
@@ -2772,6 +2780,13 @@ impl Shell {
         }
         self.prefs_generation = generation;
         let prefs = self.prefs.current();
+        if let Some(m) = self.app.resource::<bae_ui_motion::Mounted>()
+            && let Some(dirs) = self.app.resource::<AppDirs>()
+            && !m.uses_cache(&prefs.preview_cache_dir(&dirs.cache))
+        {
+            self.app.remove_resource::<bae_ui_motion::Mounted>();
+            self.publish_sync();
+        }
         crate::i18n::apply_setting(prefs.str(bae_prefs::keys::LANGUAGE));
         bae_ui::settings::apply(&prefs);
         #[cfg(target_os = "macos")]

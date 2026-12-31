@@ -145,6 +145,11 @@ pub fn clear(
     cache_root: Option<&std::path::Path>,
 ) {
     if purge != Purge::ThreeD
+        && let Some(root) = cache_root
+    {
+        bae_ui_motion::Mounted::clear_cache(resources.get(), &prefs.preview_cache_dir(root));
+    }
+    if purge != Purge::ThreeD
         && let Some(cache) = resources.get::<Arc<bae_ui_motion::disk_frames::DiskFrames>>()
     {
         cache.clear_folder(prefs);
