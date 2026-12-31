@@ -2288,3 +2288,119 @@ fn frames_that_show_the_same_picture_are_drawn_once() {
     assert!((13..18).all(|frame| picture(frame) == first));
     assert!(picture(18) != first && picture(11) != first);
 }
+
+#[test]
+fn disk_first_lap_at_50_ms() {
+    use crate::disk_frames::DiskFrames;
+    use bae_gpu::WarmUp;
+    use bae_model::PrimPath;
+    use serde_json::json;
+
+    let gpu = bae_gpu::testing::shared_context().unwrap();
+    let mut h = super::Harness::new();
+    let _colors = stay_as_in(&h.stage);
+    let cost: u64 = 50;
+    let disk_on = true;
+    let count: i64 = 72;
+    let size: u32 = std::env::var("H").unwrap().parse().unwrap();
+    let rate = FrameRate::FPS_30;
+    let range = TimeRange::new(Time::ZERO, rate.frame_to_time(count));
+    let comp = PrimPath::new(
+        h.run(
+            "comp.create",
+            json!({"width":size*16/9,"height":size,"fps":30,"duration":range.end}),
+        )["path"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let solid = h.run(
+        "layer.create",
+        json!({"comp":comp,"kind":"solid","color":[1.,0.3,0.2,1.],"size":[320,320]}),
+    )["path"]
+        .clone();
+    h.run(
+        "attr.set_expression",
+        json!({"path":solid,"attr":"transform:rotation","source":"time*101.345"}),
+    );
+    let root = tempfile::tempdir().unwrap();
+    let mut prefs = bae_prefs::Preferences::default();
+    let total = 16_u64 << 30;
+    prefs.set_installed_ram(total);
+    prefs.set(bae_prefs::keys::DISK_LIMIT_GB, 1);
+    prefs.set("disk.enable_disk_cache", disk_on);
+    let store = Arc::new(bae_prefs::PrefsStore::new(prefs));
+    let disk = DiskFrames::new(root.path().to_owned(), &store);
+    h.resources.insert(store);
+    h.resources.insert(disk.clone());
+    disk.run(&gpu).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while disk_on && !disk.enabled() {
+        assert!(Instant::now() < deadline, "disk cache not ready");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let registry = Arc::new(ViewportTextureRegistry::new());
+    let mut worker = PlaybackPreview::new(gpu, registry.clone());
+    worker.simulate_memory(total, 10 << 30, false, Duration::ZERO);
+
+    let start = Instant::now();
+    for lap in 1..=1 {
+        let before = worker.frames_rendered();
+        let mut times = Vec::new();
+        for f in 0..count {
+            let tick = Instant::now();
+            let time = rate.frame_to_time(f);
+            let deadline = Instant::now() + Duration::from_secs(40);
+            loop {
+                for e in registry.snapshot() {
+                    if e.texture.is_some() && e.display_handle.is_none() {
+                        registry.set_display_handle(e.id, Some(e.id.raw()));
+                    }
+                }
+                let actual = worker.poll(
+                    &h.stage,
+                    &h.resources,
+                    &comp,
+                    time,
+                    rate,
+                    range,
+                    true,
+                    0,
+                    [1; 2],
+                    false,
+                    &h.ctx,
+                );
+                if actual.is_some_and(|(_, t, _)| t == time) {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "stalled at {f} {}",
+                    worker.debug_state()
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            times.push(tick.elapsed().as_secs_f64() * 1000.);
+        }
+        let elapsed = start.elapsed().as_secs_f64();
+        times.sort_by(f64::total_cmp);
+        eprintln!(
+            "RESULT lap={lap} height={size} cost={cost} count={count} mean={:.3} median={:.3} p95={:.3} ram={} drawn={} files={} available={:?}",
+            elapsed * 1000. / count as f64,
+            times[36],
+            times[68],
+            worker.cached_in_ram(),
+            worker.frames_rendered() - before,
+            disk.stored(),
+            bae_platform::disk::available_bytes(root.path())
+        );
+        assert!(worker.frames_rendered() - before >= count as u64 - 1);
+    }
+    worker.stop();
+    std::thread::sleep(Duration::from_millis(800));
+    eprintln!(
+        "DRAIN files={} bytes={}",
+        disk.stored(),
+        disk.stored_bytes()
+    );
+}

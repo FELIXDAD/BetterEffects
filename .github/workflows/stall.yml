@@ -1,0 +1,80 @@
+name: Disk stall red green and 50 ms first lap
+on:
+  push:
+    branches: ['tmp/feedback-disk-stall*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      BAE_GPU_BACKEND: vulkan
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_VALIDATION: '0'
+      XDG_RUNTIME_DIR: /tmp/bae-green-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 15
+      - run: |
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers libxkbcommon-dev libfontconfig1-dev libudev-dev fonts-dejavu-core
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-green-ubuntu
+          cache-on-failure: true
+
+      - name: Same machine, both implementations
+        run: |
+          set -euxo pipefail
+          mkdir report
+          for version in old new; do
+            git restore --source=HEAD -- crates/bae-ui-motion/src/{playback.rs,disk_frames.rs,playback/lanes.rs,viewer/tests/display.rs}
+            if [[ "$version" = old ]]; then
+              git restore --source=4bccfdbf8cf -- crates/bae-ui-motion/src/{playback.rs,disk_frames.rs,playback/lanes.rs,viewer/tests/display.rs}
+            fi
+            python3 - <<'PY'
+          from pathlib import Path
+          p=Path('crates/bae-ui-motion/src/playback.rs')
+          s=p.read_text()
+          a='        let drawing = crate::pace_log::Drawing::begin();'
+          b='                *write.cost.get().expect("waited for"),'
+          assert a in s and b in s
+          s=s.replace(a,'        if std::env::var_os("H").is_some() { std::thread::sleep(Duration::from_millis(50).saturating_sub(started.elapsed())); }\n'+a)
+          s=s.replace(b,'                if std::env::var_os("H").is_some() { Duration::from_millis(50) } else { *write.cost.get().expect("waited for") },')
+          p.write_text(s)
+          PY
+            run_test() {
+              cargo test --config 'profile.test.package.miniz_oxide.opt-level=3' --config 'profile.test.package.flate2.opt-level=3' --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- "$@" --nocapture --test-threads=1
+            }
+            if [[ "$version" = old ]]; then
+              status=0
+              run_test one_stalled_disk_read > report/old.txt 2>&1 || status=$?
+              tail -30 report/old.txt
+              test "$status" = 101
+              grep -q 'left: 440' report/old.txt
+            else
+              run_test disk_frames:: a_new_composition_viewer_can_present_previews_from_disk previews_reach_the_disk_cache_without_ram_to_spare |& tee report/new.txt
+            fi
+            for i in 1 2 3; do
+              for size in 1080 2160; do
+                H=$size run_test disk_first_lap_at_50_ms |& tee report/$version-$size-$i.txt
+              done
+            done
+          done
+          git restore -- crates/bae-ui-motion/src/playback.rs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: first-laps
+          path: report
+          retention-days: 2
+      - name: Lint
+        run: cargo clippy --locked -p bae-ui-motion --tests --lib --features bae-gpu/vulkan --no-deps -- -D warnings
