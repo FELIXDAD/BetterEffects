@@ -1,0 +1,28 @@
+name: Check all label colors when the menu is fully visible
+on:
+  push:
+    branches: ['tmp/icons-small-green3']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Check the label colors, spacing and group selection
+        run: cargo test --locked -p bae-ui-motion --lib label_swatch_opens_the_label_menu -- --test-threads=1
