@@ -1,0 +1,72 @@
+name: Inspect existing UI scale and native comp pixels
+on:
+  push:
+    branches: ['tmp/icons-names-size-probe']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - shell: bash
+        run: |
+          cat >> apps/bae/src/acceptance/layout.rs <<'RUST'
+          #[test]
+          fn size_probe_shortcuts_and_bounds() {
+              let mut h = gui_scaled(Gui::new(),vec2(1440.,900.),1.25);
+              let mods = Modifiers::CTRL | Modifiers::COMMAND;
+              for k in [Key::Plus,Key::Equals,Key::Minus,Key::Num0] {
+                  let z=h.ctx.zoom_factor();
+                  key(&mut h,mods,k);
+                  eprintln!("PROBE Ctrl+{k:?} before={z} after={} ppp={}",h.ctx.zoom_factor(),h.ctx.pixels_per_point());
+              }
+              for pp in [1.0,1.25,1.375,1.5,2.0] {
+                  let size=[2560./pp, 1380./pp];
+                  let issues=check_default_workspace_at("probe",size,pp);
+                  eprintln!("PROBE 2560 width pp={pp} size={size:?} issues={issues:?}");
+              }
+          }
+          RUST
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("crates/bae-ui-motion/src/viewer/tests/mod.rs")
+          s=p.read_text()
+          s=s.replace("let raw = RawInput {","let mut raw = RawInput {",1)
+          s=s.replace("let (stage, author, resources) =", "raw.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point = Some(1.25); let (stage, author, resources) =",1)
+          p.write_text(s)
+          PY
+          cat >> crates/bae-ui-motion/src/viewer/tests/navigation.rs <<'RUST'
+          #[test]
+          fn size_probe_comp() {
+              let mut h=H::new();
+              h.viewer.zoom=Some(1.);
+              for z in [1.,1.1,1.25,1.5,1.75,2.] {
+                  h.ctx.set_zoom_factor(z);
+                  for _ in 0..2 {h.frame(Vec::new(),Modifiers::NONE);}
+                  let v=h.viewer.last_view.unwrap();
+                  let pp=h.ctx.pixels_per_point();
+                  let p=v.origin*pp;
+                  eprintln!("PROBE native=1.25 zoom={z} pp={pp} mag={} origin={},{} remainder={},{}",v.scale*pp,p.x,p.y,p.x-p.x.round(),p.y-p.y.round());
+                  assert!((v.scale*pp-1.).abs()<1e-5);
+              }
+          }
+          RUST
+      - run: cargo test --locked -p bae-ui -p bae-ui-motion --lib -- size_probe_comp the_windows_zoom_is_the_brushs_alone dragging_on_a_screen_of_another_scale --nocapture --test-threads=1
+      - run: cargo test --locked -p bae-shell --lib size_probe_shortcuts_and_bounds -- --nocapture
+        if: '!cancelled()'
