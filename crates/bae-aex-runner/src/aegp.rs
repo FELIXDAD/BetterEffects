@@ -3772,6 +3772,33 @@ unsafe extern "C" fn app_language(tag: *mut std::ffi::c_char) -> ae::PF_Err {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screen_sample_needs_a_point_and_clears_an_unavailable_colour() {
+        let suite = app_suite(ae::kPFAppSuiteVersion6 as i32).unwrap();
+        let point = ae::PF_Point { h: -8, v: 19 };
+        let mut color = ae::PF_PixelFloat {
+            alpha: 1.0,
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+        };
+        // SAFETY: the matching suite and initialized arguments, no active editor.
+        unsafe {
+            let read = (*suite.cast::<ae::PFAppSuite6>())
+                .PF_GetColorAtGlobalPoint
+                .unwrap();
+            assert_eq!(
+                read(std::ptr::null(), 1, 0, &mut color),
+                ae::PF_Err_BAD_CALLBACK_PARAM as i32
+            );
+            assert_eq!(
+                read(&point, 1, 0, &mut color),
+                ae::PF_Err_INVALID_CALLBACK as i32
+            );
+            assert_eq!([color.red, color.green, color.blue, color.alpha], [0.0; 4]);
+        }
+    }
     use bae_aex_host::ipc::{FrameTime, IDENTITY, LayerInfo};
 
     /// A layer whose time 0 is at 1 s, shown from 2 s to 5 s, stretched
