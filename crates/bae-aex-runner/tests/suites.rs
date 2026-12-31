@@ -572,3 +572,93 @@ fn what_suites_nobody_has_cost() {
     );
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn examiner_reads_exr_channels() {
+    use bae_aex_host::ipc::{Footage, LayerFacts, SourceItem};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let generate =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/aex-examiner/auxiliary.py");
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    assert!(
+        std::process::Command::new(python)
+            .arg(generate)
+            .arg(dir)
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::fs::write(dir.join("examiner-folder.txt"), dir.to_str().unwrap()).unwrap();
+    std::fs::write(dir.join("focused"), []).unwrap();
+    let plugin = install(dir, "examiner", false);
+    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    runner.load(&plugin, 0).unwrap();
+    let layer = CompLayer {
+        id: 1,
+        start: 0.,
+        in_point: 0.,
+        out_point: 1.,
+        stretch: 1.,
+        adjustment: false,
+        three_d: false,
+        kind: LayerKind::Av,
+        to_world: None,
+        effects: vec!["BAE Examiner".into()],
+        streams: vec![],
+        tree: None,
+        definitions: vec![],
+        text_outlines: vec![],
+        nested: None,
+        keys: None,
+        facts: Some(LayerFacts {
+            source: Some(SourceItem {
+                kind: "footage".into(),
+                size: [16, 4],
+                footage: Some(Footage {
+                    file: dir.join("channels.exr").to_string_lossy().into_owned(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+    };
+    let values = [
+        ParamValue::Int(81),
+        ParamValue::Int(0),
+        ParamValue::None,
+        ParamValue::None,
+    ];
+    draw_in(
+        &mut runner,
+        &[0; 256],
+        &values,
+        &[layer],
+        &FrameContext::default(),
+    )
+    .unwrap();
+    let log = std::fs::read_to_string(dir.join("answers.tsv")).unwrap();
+    let got = |name: &str, value: &str| {
+        assert!(
+            log.contains(&format!("\t{name}\tSMART_RENDER 81 0.000\t0\t{value}\n")),
+            "{name}: {log}"
+        );
+    };
+    got("type DPTH", "1 1");
+    got("type NRML", "1 3");
+    got("type MTVR", "1 2");
+    got("type OBID", "1 1");
+    got("type BAE?", "0 0");
+    got("checkout Z", "16 4 1 64 true [1110048768]");
+    got("checkout ObjectID", "16 4 1 64 true [16777217]");
+    got(
+        "checkout Normal",
+        "16 4 3 192 true [1056964608, 3204448256, 0]",
+    );
+    got(
+        "checkout Motion",
+        "16 4 2 128 true [1073741824, 3212836864]",
+    );
+    got("checkin Z", "");
+}

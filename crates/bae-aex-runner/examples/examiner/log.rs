@@ -129,3 +129,13 @@ fn this_file() -> Option<PathBuf> {
         Some(String::from_utf16_lossy(&name[..len as usize]).into())
     }
 }
+
+/// Isolated scenes skip the general questions, including the idle hook.
+pub fn focused() -> bool {
+    static ONLY: OnceLock<bool> = OnceLock::new();
+    *ONLY.get_or_init(|| {
+        folder()
+            .as_ref()
+            .is_some_and(|p| p.join("focused").exists())
+    })
+}

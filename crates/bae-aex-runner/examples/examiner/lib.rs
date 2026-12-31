@@ -395,6 +395,9 @@ unsafe fn command(
             channels::ask(&a);
             return 0;
         }
+        if log::focused() {
+            return 0;
+        }
         if cmd == ae::PF_Cmd_GLOBAL_SETUP as u32 {
             register(&a);
         }
