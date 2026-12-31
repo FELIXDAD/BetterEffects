@@ -596,9 +596,25 @@ fn queued_range_only_requires_the_originals_sampled_in_that_interval() {
         );
     }
     let stage = &fx.project.stage;
-    let used: Vec<_> = bae_package::collect::collect(stage, &Default::default())
-        .used()
-        .map(|a| a.path.clone())
-        .collect();
+    let files = bae_package::AssetLocator::for_project(&fx.project).unwrap();
+    let plan = bae_package::FootagePlan::scan(
+        stage,
+        &files,
+        Some(&[(p("/comps/main"), Time::ZERO, Time(SEC))]),
+    );
+    let used: Vec<_> = plan.references.keys().cloned().collect();
     assert_eq!(used, [p("/assets/a")], "only the first second is queued");
+    assert_eq!(plan.bytes(), 3000);
+    assert_eq!(plan.peak_bytes_per_second, 1000);
+    let all = bae_package::FootagePlan::scan(stage, &files, None);
+    assert_eq!(all.peak_bytes_per_second, 2000);
+    assert_eq!(all.bytes(), 9000);
+    let dir = fx.root.join("cache");
+    assert!(all.available(&dir).is_none());
+    for file in plan.files.values() {
+        let folder = bae_package::FootagePlan::directory(&dir, &file.source);
+        file.fetch(&folder, |_| true).unwrap();
+    }
+    assert!(plan.available(&dir).unwrap()[&p("/assets/a")].is_file());
+    assert_eq!(all.pending(&dir), (2, 6000));
 }
