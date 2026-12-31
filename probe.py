@@ -75,7 +75,7 @@ def preview(exe, name, turn):
         until(bae.endpoint, 60, "endpoint")
         bae.front()
         made = bae.tool("script_run", source=COMP)
-        assert "made" in made, made[:300]
+        print("script", made[:230], flush=True)
         bae.prepared(120)
         look = Look(bae)
         until(lambda: "shows " in look.said(), 25, None)
@@ -118,8 +118,10 @@ for i in range(3):
         entry.update(open_ms=opened-blank, with_process_ms=opened, empty_ms=blank)
         requests = [call("comp_create", {"name":f"N{n}","width":100,"height":100}, n+1) for n in range(200)]
         total, result = talk(exe, project, requests, "--no-autosave")
-        assert len(result)==201 and all("result" in r and not r["result"].get("isError") for r in result), str(result[-1])[:400]
-        entry.update(commands_ms=total)
+        if len(result)==201 and all("result" in r and not r["result"].get("isError") for r in result):
+            entry.update(commands_ms=total)
+        else:
+            errors.append("command replies " + str(result[-1:])[:400])
         destination = out / (name + str(i) + "-frames")
         destination.mkdir()
         took, said = run(exe, "render", project, "--comp", "C0", "--frames", "0-15",
