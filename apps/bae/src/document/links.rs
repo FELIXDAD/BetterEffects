@@ -420,3 +420,37 @@ fn run(
         std::thread::sleep(LOOK_AGAIN);
     }
 }
+
+#[test]
+fn exit_leaves_only_the_optional_history_job_for_the_next_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let place = dir.path().join("Film.bae");
+    let note = Pending::in_file(dir.path().join("put-away.json"));
+    let mut links = ClosingLinks {
+        pending: note.clone(),
+        ..Default::default()
+    };
+    // Closing a link first waits for the log. Simulate a quit before
+    // starting the fold; the previous "give up" must never be replayed.
+    links.compact_after_close(place.clone());
+    links
+        .leaving
+        .push((place.clone(), HowToLeave::GiveUp(ClientId::random())));
+    links.take_put_away().wait();
+    let todo = note.read();
+    assert_eq!(todo.len(), 1);
+    assert_eq!(todo[0].place, place);
+    assert!(!matches!(todo[0].how, HowToLeave::GiveUp(_)));
+    let mut next = ClosingLinks {
+        pending: note.clone(),
+        ..Default::default()
+    };
+    next.put_away_pending();
+    let until = Instant::now() + Duration::from_secs(5);
+    while next.putting_away() {
+        next.take_put_away_results();
+        assert!(Instant::now() < until);
+        std::thread::yield_now();
+    }
+    assert!(note.read().is_empty());
+}
