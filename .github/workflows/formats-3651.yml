@@ -1,0 +1,41 @@
+name: Empty timeline drop 3651
+on:
+  push:
+    branches: ['tmp/formats-3651-*']
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          echo "BAE_HOME=$RUNNER_TEMP/portable" >> "$GITHUB_ENV"
+      - name: Reproduce with the original empty timeline
+        run: |
+          set -o pipefail
+          git restore --source=13583afe38f -- crates/bae-motion/src crates/bae-ui-motion/src ':!crates/bae-ui-motion/src/tests.rs'
+          if cargo test --locked -p bae-ui-motion --lib -- dropped_on_empty_timeline --test-threads=1 2>&1 | tee /tmp/original.log; then exit 1; fi
+          grep -F 'project_footage_dropped_on_empty_timeline ... FAILED' /tmp/original.log
+          grep -F 'external_png_dropped_on_empty_timeline ... FAILED' /tmp/original.log
+      - name: Panel drags and file drops after the change
+        if: always()
+        run: |
+          git restore -- crates/bae-motion/src crates/bae-ui-motion/src
+          cargo test --locked -p bae-ui-motion --lib -- dropped_on_empty_ dropped_numbered_pictures_are_stills dropped_aep_imports_into_the_project_panel_and_opens_elsewhere dropped_bae_project_opens_wherever_it_lands items_dropped_on_a_comp_become_its_layers items_dropped_on_new_composition_make_a_comp_from_them new_comp_from_selection --test-threads=1
+          cargo test --locked -p bae-motion --test commands -- import_into_a_comp_adds_layers_in_the_same_step
+      - name: Lint both changed crates
+        if: always()
+        run: cargo clippy --locked -p bae-motion -p bae-ui-motion --all-targets -- -D warnings
