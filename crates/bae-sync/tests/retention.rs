@@ -130,3 +130,67 @@ fn archived_state_opens_compares_and_restores_without_touching_live_undo() {
         assert_eq!(q.stage.prim(&path).unwrap().value("state"), Some(&old));
     }
 }
+
+#[test]
+fn an_excused_legacy_editor_can_recover_against_the_original_even_after_expiry() {
+    use bae_model::{Project, SublayerId, project::HistoryRewrite};
+    use bae_sync::{DocKey, DocSet, history::compact_file};
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("Cut.bae");
+    let mut p = Project::new();
+    let mut h = History::new();
+    let user = AuthorId::system();
+    let id = ClientId::new("Bob").unwrap();
+    let make = |s: &mut Stage, path: &str| {
+        CommandRegistry::with_builtins()
+            .execute(
+                s,
+                &user,
+                "prim.create",
+                json!({"path":path,"prim_type":"Comp"}),
+            )
+            .unwrap();
+    };
+    make(&mut p.stage, "/Base");
+    p.save_as(&file).unwrap();
+    let mut offline = Project::open(&file).unwrap();
+    make(&mut offline.stage, "/Offline");
+    make(&mut p.stage, "/Other");
+    make(&mut p.stage, "/More");
+    h.set_retention(&user, HistoryRetention::Day).unwrap();
+    h.note_reader(&user, &id, "Bob").unwrap();
+    assert!(h.legacy_editor(id.as_str()));
+    assert!(
+        h.stop_waiting(&user, id.as_str(), &ProjectVersion::current(&p.stage))
+            .unwrap()
+    );
+    p.save_as(&file).unwrap();
+    h.save(&file).unwrap();
+    assert!(compact_file(&file, i64::MAX / 2).unwrap());
+    let saved = History::load(&file).unwrap();
+    assert!(saved.released(id.as_str()));
+    let backup = HistoryRewrite::begin(&file).unwrap().backup();
+    std::fs::File::options()
+        .write(true)
+        .open(&backup)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(86400))
+        .unwrap();
+    h.observe_editor(&user, &id, "Bob", true).unwrap();
+    assert!(!h.legacy_editor(id.as_str()));
+    h.confirm_read(&user, &id, "Bob", &ProjectVersion::current(&p.stage))
+        .unwrap();
+    assert!(!h.released(id.as_str()));
+    h.save(&file).unwrap();
+    compact_file(&file, i64::MAX / 2).unwrap();
+    let mut original = Project::open(&backup).unwrap();
+    let key = DocKey::sublayer(&SublayerId::root());
+    let data = offline
+        .stage
+        .export_updates(&key, &original.stage.version(&key).unwrap())
+        .unwrap();
+    original.stage.import(&key, &data).unwrap();
+    for path in ["/Base", "/Offline", "/Other", "/More"] {
+        assert!(original.stage.prim(&path.parse().unwrap()).is_some());
+    }
+}
