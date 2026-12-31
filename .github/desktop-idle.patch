@@ -1,0 +1,289 @@
+diff --git a/crates/bae-aex-host/src/stay.rs b/crates/bae-aex-host/src/stay.rs
+index 92f73e59b05..b96fba33a2c 100644
+--- a/crates/bae-aex-host/src/stay.rs
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -173,7 +173,6 @@ impl Resident {
+         }
+     }
+ 
+-    /// Ask whether the resident still has a window before retiring its menu process.
+     pub fn check_menu_window(&self) {
+         let _ = self.tell.send(Event::CheckMenuWindow);
+     }
+diff --git a/crates/bae-aex-runner/examples/stays.rs b/crates/bae-aex-runner/examples/stays.rs
+index 8e411218030..a915361fdeb 100644
+--- a/crates/bae-aex-runner/examples/stays.rs
++++ b/crates/bae-aex-runner/examples/stays.rs
+@@ -211,6 +211,15 @@ unsafe extern "C" fn chosen(
+     handled: *mut ae::A_Boolean,
+ ) -> ae::A_Err {
+     assert_eq!(command as i32, COMMAND.load(Ordering::Relaxed));
++    if file().with_extension("defer").is_file() {
++        // SAFETY: the host's suite and out value.
++        unsafe {
++            *handled = 1;
++            let utility: &ae::AEGP_UtilitySuite6 = suite(c"AEGP Utility Suite", 13);
++            let request = utility.AEGP_CauseIdleRoutinesToBeCalled.expect("there");
++            return request() | request();
++        }
++    }
+     if only_a_command() {
+         say("command");
+         window::open();
+@@ -260,6 +269,12 @@ unsafe extern "C" fn idle(
+         return 0;
+     }
+     say("idle");
++    if file().with_extension("repeat").is_file() {
++        // SAFETY: the suite belongs to the running host.
++        let utility: &ae::AEGP_UtilitySuite6 = unsafe { suite(c"AEGP Utility Suite", 13) };
++        // SAFETY: the hook asks for another turn without arguments.
++        return unsafe { utility.AEGP_CauseIdleRoutinesToBeCalled.expect("there")() };
++    }
+     let down = window::keys_down();
+     if down && !DOWN.swap(true, Ordering::Relaxed) && window::ae_in_front() {
+         window::open();
+diff --git a/crates/bae-aex-runner/src/aegp.rs b/crates/bae-aex-runner/src/aegp.rs
+index 17f1d17b938..c68c27756c3 100644
+--- a/crates/bae-aex-runner/src/aegp.rs
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1039,6 +1039,7 @@ mod streams;
+ mod text;
+ mod times;
+ 
++pub(crate) use application::idle_pending;
+ pub use application::wants_idle_time;
+ pub(crate) use comp::step;
+ pub(crate) use idle_effects::answers_for_several;
+diff --git a/crates/bae-aex-runner/src/aegp/application.rs b/crates/bae-aex-runner/src/aegp/application.rs
+index 91a1d603d15..4c434e95314 100644
+--- a/crates/bae-aex-runner/src/aegp/application.rs
++++ b/crates/bae-aex-runner/src/aegp/application.rs
+@@ -217,13 +217,20 @@ unsafe extern "C" fn from_ratio(ratio: ae::A_Ratio, out: *mut ae::A_FpLong) -> a
+ /// The plug-in wants its idle hooks to run soon, whether something changed or not.
+ static IDLE_SOON: AtomicBool = AtomicBool::new(false);
+ 
++/// Check without consuming a request that the next timer tick must handle.
++pub(crate) fn idle_pending() -> bool {
++    IDLE_SOON.load(Ordering::Relaxed)
++}
++
+ /// Whether it did since the last time this was asked.
+ pub fn wants_idle_time() -> bool {
+     IDLE_SOON.swap(false, Ordering::Relaxed)
+ }
+ 
+ unsafe extern "C" fn cause_idle() -> ae::A_Err {
+-    IDLE_SOON.store(true, Ordering::Relaxed);
++    if !IDLE_SOON.swap(true, Ordering::Relaxed) && crate::general::stays() {
++        crate::stay::wake_for_idle();
++    }
+     ok()
+ }
+ 
+diff --git a/crates/bae-aex-runner/src/stay.rs b/crates/bae-aex-runner/src/stay.rs
+index 31e14429a12..17a26c5f336 100644
+--- a/crates/bae-aex-runner/src/stay.rs
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -30,7 +30,7 @@ mod keys;
+ pub(crate) mod program;
+ 
+ /// Between two calls of the idle hooks: AE's come 20 to 50 times a second.
+-const EVERY: Duration = Duration::from_millis(33);
++pub const EVERY: Duration = Duration::from_millis(33);
+ 
+ /// How long neither BAE nor the plug-in is in front before the hooks rest: the front changes
+ /// hands in between.
+@@ -96,6 +96,61 @@ fn bae_rests() -> bool {
+     now.as_ref().is_some_and(|now| now.rests)
+ }
+ 
++enum Idle {
++    First,
++    Running,
++    Started(Instant),
++}
++
++impl Idle {
++    fn due(&self, now: Instant) -> bool {
++        match self {
++            Self::First => true,
++            Self::Running => false,
++            Self::Started(at) => now.duration_since(*at) >= EVERY,
++        }
++    }
++}
++
++static IDLE: Mutex<Idle> = Mutex::new(Idle::First);
++
++/// A worker can wake a sleeping timer. A hook asking for its own next
++/// turn leaves the request pending for the normal timer instead.
++pub(crate) fn wake_for_idle() {
++    let due = IDLE
++        .lock()
++        .unwrap_or_else(PoisonError::into_inner)
++        .due(Instant::now());
++    if due {
++        app::wake();
++    }
++}
++
++/// Keep the timer alive for at least one interval after calling a hook.
++fn idle(front: bool) -> bool {
++    let requested = aegp::idle_pending();
++    if !front && !requested {
++        return false;
++    }
++    let mut last = IDLE.lock().unwrap_or_else(PoisonError::into_inner);
++    // Let ordinary foreground ticks keep their platform timer cadence.
++    if requested && !last.due(Instant::now()) {
++        return true;
++    }
++    // Consume a request in front too, so it cannot fire again on blur.
++    aegp::wants_idle_time();
++    // The effect's own runner already services its idle hooks.
++    if EFFECT.with(|module| module.borrow().is_some()) {
++        return false;
++    }
++    *last = Idle::Running;
++    drop(last);
++    let started = Instant::now();
++    aegp::hooks();
++    *IDLE.lock().unwrap_or_else(PoisonError::into_inner) = Idle::Started(started);
++    true
++}
++
+ thread_local! {
+     static EFFECT: std::cell::RefCell<Option<crate::host::Module>> = const { std::cell::RefCell::new(None) };
+ }
+@@ -251,8 +306,9 @@ fn tick() -> Next {
+     if FRONT.swap(front, Ordering::Relaxed) != front {
+         aegp::float(front);
+     }
++    let active = idle(front);
+     let mut quiet = QUIET.lock().unwrap_or_else(PoisonError::into_inner);
+-    let next = match (front, *quiet) {
++    let next = match (front || active, *quiet) {
+         (true, _) => {
+             *quiet = None;
+             Next::Again
+@@ -269,12 +325,18 @@ fn tick() -> Next {
+     };
+     drop(quiet);
+     if front {
+-        // The effect's own runner already services its idle hooks.
+-        if EFFECT.with(|module| module.borrow().is_none()) {
+-            aegp::hooks();
+-        }
+         app::hand_over();
+     }
+     RUNS.store(false, Ordering::Relaxed);
+     next
+ }
++
++#[test]
++fn repeated_idle_requests_wait_for_the_normal_timer() {
++    let at = Instant::now();
++    assert!(Idle::First.due(at));
++    assert!(!Idle::Running.due(at + EVERY));
++    let last = Idle::Started(at);
++    assert!(!last.due(at + EVERY - Duration::from_nanos(1)));
++    assert!(last.due(at + EVERY));
++}
+diff --git a/crates/bae-aex-runner/src/stay/mac.rs b/crates/bae-aex-runner/src/stay/mac.rs
+index 94ef10bb436..84a97933e91 100644
+--- a/crates/bae-aex-runner/src/stay/mac.rs
++++ b/crates/bae-aex-runner/src/stay/mac.rs
+@@ -361,7 +361,7 @@ extern "C" fn fires(timer: *mut c_void, _: *mut c_void) {
+         // SAFETY: the timer that fires.
+         unsafe { CFRunLoopTimerSetNextFireDate(timer, CFAbsoluteTimeGetCurrent() + NEVER) };
+         // (What BAE said since `tick` looked would wait else.)
+-        if super::NEW.load(std::sync::atomic::Ordering::Relaxed) {
++        if super::NEW.load(std::sync::atomic::Ordering::Relaxed) || crate::aegp::idle_pending() {
+             wake();
+         }
+     }
+diff --git a/crates/bae-aex-runner/src/stay/windows.rs b/crates/bae-aex-runner/src/stay/windows.rs
+index 720d756e4c8..e32efaf715e 100644
+--- a/crates/bae-aex-runner/src/stay/windows.rs
++++ b/crates/bae-aex-runner/src/stay/windows.rs
+@@ -311,7 +311,7 @@ unsafe extern "system" fn fires(_: HWND, _: u32, timer: usize, _: u32) {
+         unsafe { KillTimer(std::ptr::null_mut(), timer) };
+         TICKS.store(false, Ordering::Relaxed);
+         // (What BAE said since `tick` looked would wait else.)
+-        if NEW.load(Ordering::Relaxed) {
++        if NEW.load(Ordering::Relaxed) || crate::aegp::idle_pending() {
+             wake();
+         }
+     }
+diff --git a/crates/bae-aex-runner/tests/stays.rs b/crates/bae-aex-runner/tests/stays.rs
+index d339edee514..18769d2aa0e 100644
+--- a/crates/bae-aex-runner/tests/stays.rs
++++ b/crates/bae-aex-runner/tests/stays.rs
+@@ -316,6 +316,66 @@ fn its_windows_hear_while_a_script_waits() {
+     trial.waits_for(&format!("script 0 ran {SLOW}"));
+ }
+ 
++/// Explicit idle requests are coalesced, even when a different process has focus.
++#[test]
++fn a_command_can_request_idle_while_bae_is_in_background() {
++    let _alone = alone();
++    let trial = Trial::start(0);
++    trial.front(false);
++    std::fs::write(trial.log.with_extension("defer"), "").unwrap();
++    trial.does("script 1 + 1");
++    trial.resident.choose(trial.command.id);
++    trial.waits_for("script 0 ran 1 + 1");
++    std::thread::sleep(Duration::from_millis(200));
++    assert_eq!(trial.calls(), 1);
++}
++
++#[test]
++fn an_idle_hook_requesting_itself_stays_at_the_timer_rate() {
++    let _alone = alone();
++    let trial = Trial::start(0);
++    trial.front(false);
++    for mode in ["defer", "repeat"] {
++        std::fs::write(trial.log.with_extension(mode), "").unwrap();
++    }
++    trial.resident.choose(trial.command.id);
++    trial.waits_for("idle");
++    let window = Duration::from_secs(1);
++    #[cfg(windows)]
++    let cpu = process_time(trial.resident.process());
++    let before = trial.calls();
++    std::thread::sleep(window);
++    let count = trial.calls() - before;
++    #[cfg(windows)]
++    eprintln!(
++        "resident CPU time: {:?}",
++        process_time(trial.resident.process()) - cpu
++    );
++    let limit = window.as_nanos() / bae_aex_runner::stay::EVERY.as_nanos() + 1;
++    eprintln!("{count} idle callbacks in one second, limit {limit}");
++    assert!(count > 1 && count as u128 <= limit);
++}
++
++#[cfg(windows)]
++fn process_time(pid: u32) -> Duration {
++    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
++    use windows_sys::Win32::System::Threading::{
++        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
++    };
++    let zero = FILETIME::default();
++    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
++    // SAFETY: query this test's live resident. All outputs are writable.
++    unsafe {
++        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
++        assert!(!process.is_null());
++        let ok = GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user);
++        CloseHandle(process);
++        assert_ne!(ok, 0);
++    }
++    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
++    Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
++}
++
+ /// A command of its in the menus runs when the user chooses it, and shows its panel; BAE
+ /// hears that it is checked then. The same again hides it.
+ #[test]

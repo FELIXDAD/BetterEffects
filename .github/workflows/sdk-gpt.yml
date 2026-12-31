@@ -1,0 +1,40 @@
+name: Check light transform history and build the AE comparison effect
+on:
+  push:
+    branches: ['tmp/sdk-gpt-light-history-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: bash .github/history.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: light-probe
+          path: results/
+          retention-days: 4
+      - uses: Swatinem/rust-cache@v2.9.3
+        if: always()
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - if: always()
+        run: bash .github/red-history.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: light-history
+          path: results/*.txt
+          retention-days: 4
