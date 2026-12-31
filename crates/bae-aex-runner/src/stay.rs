@@ -11,11 +11,11 @@ use std::fs::File;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{Reply, Request};
-use bae_aex_host::stay::{Now, Stays};
+use bae_aex_host::stay::{Now, QueueEvent, Stays};
 use bae_ipc::read_message;
 
 use crate::{aegp, general};
@@ -75,7 +75,59 @@ const PANEL: [i32; 2] = [420, 520];
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
 /// The commands the user chose that did not run yet.
 static CHOSEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
-static QUEUE: Mutex<Vec<std::sync::Arc<bae_aex_host::stay::QueueEvent>>> = Mutex::new(Vec::new());
+static QUEUE: Mutex<Vec<Arc<QueueEvent>>> = Mutex::new(Vec::new());
+
+fn enqueue(queue: &mut Vec<Arc<QueueEvent>>, event: Arc<QueueEvent>) {
+    queue.push(event);
+}
+
+#[test]
+fn only_consecutive_updates_of_the_same_job_are_coalesced() {
+    let frame = |item, done| QueueEvent::Frame {
+        item,
+        done,
+        total: 10,
+    };
+    let mut pending = Vec::new();
+    for event in [
+        frame(2, 1),
+        frame(2, 3),
+        frame(3, 4),
+        QueueEvent::Started(3),
+        frame(3, 5),
+        frame(3, 7),
+        QueueEvent::End,
+    ] {
+        enqueue(&mut pending, Arc::new(event));
+    }
+    assert_eq!(pending.len(), 5);
+    assert!(matches!(
+        *pending[0],
+        QueueEvent::Frame {
+            item: 2,
+            done: 3,
+            ..
+        }
+    ));
+    assert!(matches!(
+        *pending[1],
+        QueueEvent::Frame {
+            item: 3,
+            done: 4,
+            ..
+        }
+    ));
+    assert!(matches!(*pending[2], QueueEvent::Started(3)));
+    assert!(matches!(
+        *pending[3],
+        QueueEvent::Frame {
+            item: 3,
+            done: 7,
+            ..
+        }
+    ));
+    assert!(matches!(*pending[4], QueueEvent::End));
+}
 /// BAE or the plug-in was in front at the last tick.
 static FRONT: AtomicBool = AtomicBool::new(true);
 /// BAE said something new.
@@ -135,10 +187,10 @@ pub fn stay(
                     app::wake();
                 }
                 Ok(Request::Queue(event)) => {
-                    QUEUE
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(event);
+                    enqueue(
+                        &mut QUEUE.lock().unwrap_or_else(PoisonError::into_inner),
+                        event,
+                    );
                     app::wake();
                 }
                 Ok(Request::Command(id)) => {
