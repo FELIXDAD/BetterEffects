@@ -240,6 +240,33 @@ mod tests {
     }
 
     #[test]
+    fn current_and_neighbours_change_roles_without_moving_pixels() {
+        let mut last = LastInput::default();
+        let slot = |i: usize, content| InputKey {
+            content,
+            at: (i * 512, i * 512 + 256),
+            ..key()
+        };
+        // Current, preceding and following picture. On each step only
+        // the one at the end of the window has not already been packed.
+        for (i, n) in [5, 4, 6].into_iter().enumerate() {
+            last.hold(slot(i, n), n);
+        }
+        for current in 6..14 {
+            let mut ids = [current, current - 1, current + 1];
+            let mut keys = std::array::from_fn::<_, 3, _>(|i| slot(i, ids[i]));
+            last.align(&mut keys, |a, b| ids.swap(a, b));
+            let mut next = LastInput::default();
+            for (i, k) in keys.into_iter().enumerate() {
+                assert_eq!(k, slot(i, ids[i]));
+                assert_eq!(last.holds(&k), k.content != current + 1);
+                next.hold(k, k.content);
+            }
+            last = next;
+        }
+    }
+
+    #[test]
     fn sliding_times_stay_in_place_and_are_checked_for_writes() {
         let mut last = LastInput::default();
         let mut keys = [0, 1, 2].map(|i| InputKey {
