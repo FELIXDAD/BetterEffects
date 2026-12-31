@@ -510,7 +510,8 @@ impl Session {
             }
             "advance" => {
                 d.project.stage.set_edit_target(&SublayerId::root())?;
-                make(d, "/Log", "Effect");
+                eprintln!("TRACE editing {k}");
+                make(d, &format!("/Log{k}"), "Effect");
             }
             "view" => {
                 let cp = d
