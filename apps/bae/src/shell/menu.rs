@@ -1585,6 +1585,102 @@ mod tests {
     }
 
     #[cfg(windows)]
+    fn history_change(doc: &mut crate::document::Document, i: usize, preview: bool) {
+        let mut args = serde_json::json!({
+            "path":"/A","attr":"x","value":{"type":"float","value":i}
+        });
+        if preview {
+            args[bae_model::PREVIEW] = true.into();
+        } else {
+            args["undo_label"] = format!("Step {i}").into();
+        }
+        doc.run(&Invocation::with_params("attr.set", args));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn history_menu_keeps_native_rows_across_edits_and_previews() {
+        let mut bar = AppMenu::new(app_menu_tree(), HashSet::new()).unwrap();
+        let mut doc = crate::document::Document::new(None);
+        doc.run(&Invocation::with_params(
+            "prim.create",
+            serde_json::json!({"path":"/A","prim_type":"Comp"}),
+        ));
+        for i in 1..=99 {
+            history_change(&mut doc, i, false);
+        }
+        bar.sync_history(&doc, false);
+        let rows = |bar: &AppMenu| {
+            bar.history
+                .as_ref()
+                .unwrap()
+                .sub
+                .items()
+                .into_iter()
+                .map(|r| r.id().0.clone())
+                .collect::<Vec<_>>()
+        };
+        let before = rows(&bar);
+        assert_eq!(before.len(), 99);
+        history_change(&mut doc, 100, true);
+        assert!(doc.stage().has_preview());
+        bar.sync_history(&doc, false);
+        assert_eq!(rows(&bar), before);
+        history_change(&mut doc, 100, false);
+        bar.sync_history(&doc, false);
+        let after = rows(&bar);
+        assert_eq!(&after[1..], &before[..98]);
+        assert!(bar.contributed_invocation(&before[98]).is_none());
+        let next = bar.contributed_invocation(&before[0]).unwrap();
+        assert_eq!(next.params["history_steps"], 2);
+        assert_eq!(next.params["history_revision"], doc.stage().revision());
+        doc.run(&next);
+        assert_eq!(doc.stage().undo_label(doc.author()), Some("Step 98"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "times native menu calls during edits and a three-second numeric drag"]
+    fn history_menu_sync_cost() {
+        use std::time::{Duration, Instant};
+        let mut bar = AppMenu::new(app_menu_tree(), HashSet::new()).unwrap();
+        let mut doc = crate::document::Document::new(None);
+        doc.run(&Invocation::with_params(
+            "prim.create",
+            serde_json::json!({"path":"/A","prim_type":"Comp"}),
+        ));
+        bar.sync_history(&doc, false);
+        for preview in [false, true] {
+            let start = Instant::now();
+            let mut total = Duration::ZERO;
+            let mut max = Duration::ZERO;
+            let mut count = 0;
+            while if preview {
+                start.elapsed().as_secs_f64() < 3.
+            } else {
+                count < 200
+            } {
+                count += 1;
+                history_change(&mut doc, count, preview);
+                assert_eq!(doc.stage().has_preview(), preview);
+                let now = Instant::now();
+                bar.sync_history(&doc, false);
+                let elapsed = now.elapsed();
+                total += elapsed;
+                max = max.max(elapsed);
+                if preview {
+                    std::thread::sleep(Duration::from_secs_f64(1. / 60.));
+                }
+            }
+            eprintln!(
+                "history sync preview={preview} count={count} total={total:?} mean={:?} max={max:?}",
+                total / count as u32
+            );
+            assert_eq!(bar.history.as_ref().unwrap().sub.items().len(), 99);
+        }
+    }
+
+    #[cfg(windows)]
     #[test]
     fn history_menu_lists_redo_above_undo_and_obeys_the_selected_distance() {
         let mut bar = AppMenu::new(app_menu_tree(), HashSet::new()).unwrap();
