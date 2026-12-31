@@ -76,7 +76,7 @@ test("a server is closed once the last who connected has gone, as in Node", asyn
 
 // A bundler's page calls its own things what it likes, `ipc`, `process`, `global`: a name of ours that it could not take
 // ended its script ("Cannot assign to read only property", "has already been declared").
-test("a page may take every name BAE puts into it, and BAE's own go on", () => {
+for (const kind of ["const", "let", "class"]) test("a page may take every name BAE puts into it with " + kind, () => {
   const files = { "/panel/a.txt": "text", "/panel/m.js": "module.exports = [typeof process, typeof Buffer, typeof require, require('path').sep, Buffer.from('ab').toString('hex')];" };
   class Request {
     open(method, url) { this.url = url; }
@@ -108,7 +108,9 @@ test("a page may take every name BAE puts into it, and BAE's own go on", () => {
   }
   const load = ctx.require, taken = ours.filter(name => !name.startsWith("__bae") && name !== "__adobe_cep__");
   vm.runInNewContext(`"use strict"; for (const name of ${JSON.stringify(taken)}) window[name] = "mine";`, ctx);
-  vm.runInNewContext(taken.map(name => `const ${name} = "the page's";`).join("\n"), ctx);
+  const names = [...ours, "gc"];
+  const declare = name => kind === "class" ? "class " + name + " {}" : kind + " " + name + " = 1;";
+  vm.runInNewContext(names.map(declare).join("\n"), ctx);
   assert.deepEqual([...load("/panel/m.js")], ["object", "function", "function", "/", "6162"]);
   assert.equal(load("fs").readFileSync("/panel/a.txt", "utf8"), "text");
   assert.equal(ctx.process, "mine");
@@ -725,7 +727,12 @@ test("what goes wrong in a page is told, each thing once", () => {
   send("unhandledrejection", { reason: { code: 7, inner: error, retry() {} } });
   send("unhandledrejection", { reason: error });
   send("error", { target: { tagName: "SCRIPT", src: "file:///x/js/vendor.js" } });
-  send("error", { message: "Uncaught SyntaxError: 'gc'", filename: "file:///x/js/panel.js", lineno: 1, target: ctx });
+  const filename = "file:///x/js/panel.js?private";
+  ctx.document.scripts = [{ src: filename }, { src: "file:///x/js/other.js" }, { src: filename }];
+  const duplicate = "Uncaught SyntaxError: Identifier 'gc' has already been declared";
+  send("error", { message: duplicate, filename, lineno: 1, target: ctx });
+  Object.defineProperty(ctx, "gc", { value: "private" });
+  send("error", { message: duplicate, filename, lineno: 1, target: ctx });
   ctx.console.error("cannot start:", error, { step: 2 });
   ctx.console.error("cannot start:", error, { step: 2 });
   const told = posted.filter(one => one.op === "pageError").map(one => one.message);
@@ -733,7 +740,8 @@ test("what goes wrong in a page is told, each thing once", () => {
     'unhandled rejection: {"code":7,"inner":"TypeError: no list","retry":"function"}',
     "unhandled rejection: TypeError: no list (app.js:12:7)",
     "<script> could not load js/vendor.js",
-    "Uncaught SyntaxError: 'gc' (panel.js:1)",
+    duplicate + " (panel.js:1) [script tags: 2, window property: absent]",
+    duplicate + " (panel.js:1) [script tags: 2, window property: fixed]",
     'console.error: cannot start: TypeError: no list (app.js:12:7) {"step":2}',
   ]);
   assert.equal(shown.length, 2);
