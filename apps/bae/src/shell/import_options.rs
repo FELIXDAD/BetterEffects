@@ -57,7 +57,8 @@ pub fn sequence_check(formats: &MediaFormats, selected: &[PathBuf]) -> SequenceC
 /// A layered Photoshop document (Import As applies to it).
 #[cfg(any(windows, test))]
 pub fn is_layered(path: &Path) -> bool {
-    extension(path).is_some_and(|e| e == "psd" || e == "psb")
+    extension(path)
+        .is_some_and(|e| e == "psd" || e == "psb" || bae_aex::composition_extensions().contains(&e))
 }
 
 /// Every extension BAE imports, for the "All Acceptable Files" filter.

@@ -79,6 +79,85 @@ struct Readers {
     sequence: Option<Mutex<Option<SequenceLane>>>,
 }
 
+static IMPORTERS: OnceLock<Arc<Importers>> = OnceLock::new();
+
+/// Formats with a separate Import As Composition callback.
+pub fn composition_extensions() -> Vec<String> {
+    IMPORTERS
+        .get()
+        .into_iter()
+        .flat_map(|i| i.modules)
+        .filter(|(_, f)| f.import_modes & 2 != 0)
+        .flat_map(|(_, f)| f.extensions.iter().map(|e| e.to_ascii_lowercase()))
+        .collect()
+}
+
+/// Only hand explicit imports of plug-in files to the project command. Media
+/// probes, reloads and thumbnails must never run project-editing callbacks.
+pub fn project_import_kind(path: &Path, composition: bool) -> Option<bool> {
+    let i = IMPORTERS.get()?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default();
+    let suffix = i.suffixes.iter().any(|e| e.eq_ignore_ascii_case(ext));
+    let modes = i
+        .modules
+        .iter()
+        .filter(|(_, m)| importer(m) && matched(m, path, ext, suffix))
+        .fold(0, |all, (_, m)| all | m.import_modes);
+    if modes == 0
+        || MediaFormats::builtin().iter().any(|f| {
+            f.id() != "aegp-import" && f.extensions().iter().any(|e| e.eq_ignore_ascii_case(ext))
+        })
+    {
+        return None;
+    }
+    Some(modes & 1 == 0 || composition && modes & 2 != 0)
+}
+
+/// The caller owns one transaction for the whole callback.
+pub fn import_project(
+    path: &Path,
+    sequence: Option<bool>,
+    comp: bool,
+    script: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> Result<u32, String> {
+    let i = IMPORTERS.get().ok_or("no file importers")?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default();
+    let suffix = i.suffixes.iter().any(|e| e.eq_ignore_ascii_case(ext));
+    let mut last = String::from("no matching importer");
+    for (plugin, flavor) in i.modules {
+        if flavor.import_modes & (1 << usize::from(comp)) == 0
+            || !matched(flavor, path, ext, suffix)
+        {
+            continue;
+        }
+        let mut runner = Runner::start_for(&i.runner, plugin).map_err(|e| e.to_string())?;
+        if runner
+            .file_formats(plugin)
+            .map_err(|e| e.to_string())?
+            .get(flavor.index)
+            != Some(flavor)
+        {
+            return Err("file registration changed".into());
+        }
+        let request = FileImport {
+            path: path.into(),
+            sequence,
+            range: None,
+        };
+        match runner.import_project(flavor, request, comp, &mut *script) {
+            Err(RunnerError::Failed(s)) if s.starts_with("file not accepted (") => last = s,
+            answer => return answer.map_err(|e| e.to_string()),
+        }
+    }
+    Err(last)
+}
+
 pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
     const INPUT: u32 = 1;
     const VIDEO: u32 = 16;
@@ -142,11 +221,14 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
     suffixes.sort_unstable();
     suffixes.dedup();
     if modules.iter().any(|(_, m)| importer(m)) {
-        readers.push(Arc::new(Importers {
-            runner: runner.into(),
-            modules,
-            suffixes,
-        }));
+        let imports = IMPORTERS.get_or_init(|| {
+            Arc::new(Importers {
+                runner: runner.into(),
+                modules,
+                suffixes,
+            })
+        });
+        readers.push(imports.clone());
     }
     MediaFormats::install_readers(readers);
     bae_gpu::warm_up::request_redraw();
@@ -208,7 +290,7 @@ impl MediaFormat for Importers {
         let by_suffix =
             !cfg!(target_os = "macos") || self.suffixes.iter().any(|e| e.eq_ignore_ascii_case(ext));
         for (plugin, flavor) in self.modules {
-            if !importer(flavor) || !matched(flavor, path, ext, by_suffix) {
+            if flavor.import_modes & 1 == 0 || !matched(flavor, path, ext, by_suffix) {
                 continue;
             }
             let resolve = || -> Result<PathBuf, RunnerError> {
@@ -1425,6 +1507,7 @@ mod tests {
         assert_eq!(modules.len(), 2);
         let link = modules.iter().find(|f| f.name == "BAE Link").unwrap();
         assert_eq!(link.extensions, ["b3i"]);
+        assert_eq!(link.import_modes, 3);
         assert_eq!(link.kinds.len(), 2);
         assert!(kind_match(
             &link.kinds,
@@ -1439,6 +1522,8 @@ mod tests {
         let formats = MediaFormats::builtin();
         let dir = tempfile::tempdir().unwrap();
         let link = dir.path().join("图01.b3i");
+        assert_eq!(project_import_kind(&link, true), Some(true));
+        assert_eq!(project_import_kind(&link, false), Some(false));
         for i in 1..=3 {
             let path = dir.path().join(format!("图{i:02}.b3s"));
             std::fs::write(path, b"BAE3............").unwrap();

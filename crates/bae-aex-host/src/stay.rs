@@ -86,6 +86,9 @@ pub struct FileFormat {
     /// Classic Mac file type / creator pairs, independent of suffixes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kinds: Vec<[i32; 2]>,
+    /// File Import Manager callbacks: bit 0 footage, bit 1 composition.
+    #[serde(default)]
+    pub import_modes: u8,
     /// Companion suffix, classic file type and creator registered by the module.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub auxiliary: Vec<(String, i32, i32)>,

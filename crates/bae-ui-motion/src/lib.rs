@@ -246,6 +246,7 @@ impl AppModule for MotionUiModule {
 
     fn build(&self, app: &mut AppBuilder) {
         app.add_module(bae_motion::MotionModule);
+        app.insert_resource(bae_script::ProjectFileImporter(bae_aex::import_project));
         app.add_module(bae_script::ScriptModule);
         bae_ui::i18n::register(scripts::ZH);
         bae_ui::i18n::register(scriptui::ZH);

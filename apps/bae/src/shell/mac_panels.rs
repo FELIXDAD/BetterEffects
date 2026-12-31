@@ -18,6 +18,7 @@ unsafe extern "C" {
         sequence_extensions: &NSArray<NSString>,
         sequence_formats: &NSArray<NSString>,
         auxiliary: &NSArray<NSString>,
+        compositions: &NSArray<NSString>,
         in_series: extern "C" fn(*const c_char) -> bool,
         sequences: &mut bool,
         alphabetical: &mut bool,
@@ -76,6 +77,7 @@ pub fn import(window: Option<&Window>, request: &OpenRequest) -> ImportSelection
             .unzip();
     let as_strs = |v: &[String]| self::labels(&v.iter().map(String::as_str).collect::<Vec<_>>());
     let (extensions, formats) = (as_strs(&extensions), as_strs(&formats));
+    let compositions = as_strs(&bae_aex::composition_extensions());
     let auxiliary = as_strs(bae_media::MediaFormats::builtin().auxiliary_extensions());
     let (mut sequences, mut alphabetical, mut create_comp) = (true, false, false);
     let mut kind = 0;
@@ -88,6 +90,7 @@ pub fn import(window: Option<&Window>, request: &OpenRequest) -> ImportSelection
             &extensions,
             &formats,
             &auxiliary,
+            &compositions,
             in_series,
             &mut sequences,
             &mut alphabetical,

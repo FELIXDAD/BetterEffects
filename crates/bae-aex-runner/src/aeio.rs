@@ -112,6 +112,7 @@ fn describe(info: &ae::AEIO_ModuleInfo) -> Option<FileFormat> {
         name: String::from_utf8_lossy(&name[..end]).into_owned(),
         extensions,
         kinds,
+        import_modes: 0,
         auxiliary: Vec::new(),
         creates: if info.flags & OUTPUT != 0 {
             extension(info.create_ext)
@@ -240,6 +241,23 @@ impl Formats {
             .ok_or("no such file importer")?;
         let (_, name) = file_name(&request.path)?;
         importer.resolve(request, &name)
+    }
+
+    /// Invoke a project-aware callback inside the caller's single transaction.
+    pub fn import_project(
+        &self,
+        index: usize,
+        signature: i32,
+        request: &bae_aex_host::ipc::FileImport,
+        comp: bool,
+    ) -> Result<u32, String> {
+        let importer = self
+            .importers
+            .iter()
+            .find(|f| f.format.index == index && f.format.signature == signature)
+            .ok_or("no such file importer")?;
+        let (_, name) = file_name(&request.path)?;
+        importer.project(request, &name, comp)
     }
 
     fn reader(&self, index: usize, signature: i32) -> Result<&Module, String> {

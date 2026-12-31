@@ -17,7 +17,7 @@ type Sequence = ae::AEGP_FileSequenceImportOptions;
 pub(crate) struct Flavor {
     pub format: FileFormat,
     guest: bool,
-    callbacks: Option<ae::AE_FIM_ImportCallbacks>,
+    callbacks: [Option<ae::AE_FIM_ImportCallbacks>; 2],
 }
 
 thread_local! {
@@ -29,7 +29,7 @@ pub(crate) fn registered(first: usize) -> Vec<Flavor> {
     let mut entries = STARTING.take();
     entries.retain(|f| {
         !f.guest
-            && f.callbacks.is_some()
+            && f.format.import_modes != 0
             && (!f.format.extensions.is_empty() || !f.format.kinds.is_empty())
     });
     for (i, entry) in entries.iter_mut().enumerate() {
@@ -54,13 +54,14 @@ pub(super) unsafe extern "C" fn import_flavor(name: *const c_char, out: *mut i32
                 name,
                 extensions: Vec::new(),
                 kinds: Vec::new(),
+                import_modes: 0,
                 auxiliary: Vec::new(),
                 creates: None,
                 movie: None,
                 flags: [0; 2],
             },
             guest: crate::general::starting_guest(),
-            callbacks: None,
+            callbacks: [None; 2],
         });
         ok()
     })
@@ -137,18 +138,15 @@ pub(super) unsafe extern "C" fn flavor_callbacks(
     if calls.import_cb.is_none() {
         return bad();
     }
-    // A comp needs a project transaction, not one source. Do not publish it
-    // or accidentally replace the footage callback for this flavor.
-    update(id, |f| match flag {
-        0 => {
-            f.callbacks = Some(*calls);
-            ok()
-        }
-        2 => crate::gaps::refused_for(
-            ae::PF_Err_INVALID_CALLBACK as ae::A_Err,
-            "AEGP_RegisterImportFlavorImportCallbacks: comp import unavailable",
-        ),
-        _ => bad(),
+    let slot = match flag {
+        0 => 0,
+        2 => 1,
+        _ => return bad(),
+    };
+    update(id, |f| {
+        f.callbacks[slot] = Some(*calls);
+        f.format.import_modes |= 1 << slot;
+        ok()
     })
 }
 
@@ -156,7 +154,8 @@ struct Import {
     token: usize,
     sequence: Sequence,
     staged: Option<PathBuf>,
-    selected: bool,
+    project: bool,
+    selected: Option<u32>,
 }
 
 impl Import {
@@ -190,10 +189,17 @@ pub(super) unsafe extern "C" fn sequence_options(
 
 pub(super) unsafe extern "C" fn set_imported_item(options: Options, item: Item) -> ae::A_Err {
     current(options, |import| {
+        if import.project {
+            let Some((id, _)) = super::script::item_of(item) else {
+                return bad();
+            };
+            import.selected = Some(id);
+            return ok();
+        }
         if import.staged.is_none() || item != import.item() {
             return bad();
         }
-        import.selected = true;
+        import.selected = Some(0);
         ok()
     })
 }
@@ -202,6 +208,9 @@ pub(super) unsafe extern "C" fn set_imported_item(options: Options, item: Item) 
 pub(super) fn accepts(options: Option<&Sequence>) -> bool {
     CURRENT.with_borrow(|active| {
         let Some(import) = active else { return true };
+        if import.project {
+            return true;
+        }
         let s = import.sequence;
         match options.filter(|o| o.all_in_folderB != 0) {
             None => s.all_in_folderB == 0,
@@ -218,7 +227,7 @@ pub(super) fn accepts(options: Option<&Sequence>) -> bool {
 // None outside an import leaves the existing project command path untouched.
 pub(super) fn stage(file: Option<&str>) -> Option<Result<Item, ae::A_Err>> {
     CURRENT.with_borrow_mut(|active| {
-        let import = active.as_mut()?;
+        let import = active.as_mut().filter(|v| !v.project)?;
         let Some(path) = file.filter(|_| import.staged.is_none()) else {
             return Some(Err(bad()));
         };
@@ -229,7 +238,25 @@ pub(super) fn stage(file: Option<&str>) -> Option<Result<Item, ae::A_Err>> {
 
 impl Flavor {
     pub fn resolve(&self, request: &FileImport, name: &[u16]) -> Result<PathBuf, String> {
-        let callbacks = self.callbacks.ok_or("no import callbacks")?;
+        self.invoke(request, name, None)?
+            .staged
+            .ok_or_else(|| "no file selected".into())
+    }
+
+    pub fn project(&self, request: &FileImport, name: &[u16], comp: bool) -> Result<u32, String> {
+        self.invoke(request, name, Some(comp))?
+            .selected
+            .ok_or_else(|| "no project item selected".into())
+    }
+
+    fn invoke(
+        &self,
+        request: &FileImport,
+        name: &[u16],
+        project: Option<bool>,
+    ) -> Result<Import, String> {
+        let callbacks =
+            self.callbacks[usize::from(project == Some(true))].ok_or("no import callbacks")?;
         let call = callbacks.import_cb.ok_or("no file import")?;
         if let Some(verify) = callbacks.verify_cb {
             let _doing = crate::crash::doing("FIM verify");
@@ -257,7 +284,8 @@ impl Flavor {
                 end_frameL: end,
             },
             staged: None,
-            selected: false,
+            project: project.is_some(),
+            selected: None,
         }));
         let _doing = crate::crash::doing("FIM import");
         // SAFETY: the same module owns the function and refcon. For an ordinary
@@ -273,9 +301,8 @@ impl Flavor {
         };
         CURRENT
             .take()
-            .filter(|v| error == 0 && v.selected)
-            .and_then(|v| v.staged)
-            .ok_or_else(|| format!("no imported footage selected ({error})"))
+            .filter(|v| error == 0 && v.selected.is_some())
+            .ok_or_else(|| format!("no imported item selected ({error})"))
     }
 }
 
@@ -285,7 +312,7 @@ mod tests {
     use std::ptr::{null, null_mut};
 
     #[test]
-    fn import_slots_reject_stale_options_and_keep_footage_after_refusing_comp() {
+    fn import_slots_reject_stale_options_and_keep_distinct_comp_callbacks() {
         let suite = super::super::register::import_suite(4)
             .unwrap()
             .cast::<ae::AEGP_FIMSuite4>();
@@ -308,7 +335,6 @@ mod tests {
             );
             assert_ne!(kinds(0, 0, null(), 1, &ext), 0);
             assert_ne!(kinds(id, 0, null(), 1, null()), 0);
-            let unsupported = ae::PF_Err_INVALID_CALLBACK as i32;
             let classic = ae::AEIO_FileKind {
                 mac: ae::PFILE_FileKind {
                     type_: 5,
@@ -325,8 +351,9 @@ mod tests {
             };
             assert_eq!(set(id, 0, &calls), 0);
             calls.refcon = std::ptr::dangling_mut();
-            assert_eq!(set(id, 2, &calls), unsupported);
+            assert_eq!(set(id, 2, &calls), 0);
             let flavors = registered(4);
+            assert_eq!(flavors[0].format.import_modes, 3);
             assert_eq!(flavors[0].format.index, 4);
             assert_eq!(flavors[0].format.kinds, [[5, 3]]);
             let request = FileImport {
@@ -339,6 +366,7 @@ mod tests {
                 PathBuf::from("still.png")
             );
             assert!(stage(Some("other")).is_none());
+            assert_eq!(flavors[0].project(&request, &[0], true).unwrap(), 25);
             let mut seq: Sequence = std::mem::zeroed();
             assert_ne!(
                 io.AEGP_FileSequenceImportOptionsFromFIMImportOptions
@@ -360,7 +388,13 @@ mod tests {
         _: Item,
         user: ae::AE_FIM_Refcon,
     ) -> i32 {
-        if !user.is_null() || !accepts(None) {
+        if !user.is_null() {
+            LAST.set(options);
+            let item = super::super::script::item_handle(25);
+            // SAFETY: this is a project item, not an ordinary staged source.
+            return unsafe { set_imported_item(options, item) };
+        }
+        if !accepts(None) {
             return bad();
         }
         LAST.set(options);
