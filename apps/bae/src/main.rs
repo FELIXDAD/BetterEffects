@@ -65,6 +65,10 @@ use bae_host::file_error;
 
 pub fn main() -> ExitCode {
     bae_ui_collab::install_history_budget();
+    if std::env::args_os().nth(1).as_deref()==Some(std::ffi::OsStr::new("--remote-test")) {
+        i18n::init_from_env();
+        return document::remote_test::serve();
+    }
     #[cfg(windows)]
     if let [flag, directory] = std::env::args_os().skip(1).collect::<Vec<_>>().as_slice()
         && flag == "--bake-fxc"
