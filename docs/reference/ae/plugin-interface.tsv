@@ -1537,7 +1537,7 @@
 结构字段	PF_EventExtra		u	做了			有	
 结构字段	PF_EventExtra		effect_win	做了			有	
 结构字段	PF_EventExtra		cbs	做了			有	
-结构字段	PF_EventExtra		evt_in_flags	没做	不填、不读			
+结构字段	PF_EventExtra		evt_in_flags	没做	目前传零，等待 AE 的禁止绘图标志实测			
 结构字段	PF_EventExtra		evt_out_flags	做了			有	
 结构字段	PF_DoClickEventInfo		when	做了			有	
 结构字段	PF_DoClickEventInfo		screen_point	做了			有	
@@ -1555,17 +1555,17 @@
 结构字段	PF_AdjustCursorEventInfo		screen_point	做了			有	
 结构字段	PF_AdjustCursorEventInfo		modifiers	做了			有	
 结构字段	PF_AdjustCursorEventInfo		set_cursor	做了				
-结构字段	PF_StylusEventInfo		stylus_tiltxF	没做	不填、不读			
-结构字段	PF_StylusEventInfo		stylus_tiltyF	没做	不填、不读			
-结构字段	PF_StylusEventInfo		stylus_pressureF	没做	不填、不读			
-结构字段	PF_StylusEventInfo		stylus_wheelF	没做	不填、不读			
-结构字段	PF_PointerEventInfo		when_secondsF	没做	不填、不读			
+结构字段	PF_StylusEventInfo		stylus_tiltxF	不用	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔			
+结构字段	PF_StylusEventInfo		stylus_tiltyF	不用	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔			
+结构字段	PF_StylusEventInfo		stylus_pressureF	不用	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔			
+结构字段	PF_StylusEventInfo		stylus_wheelF	不用	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔			
+结构字段	PF_PointerEventInfo		when_secondsF	不用	现有 Mac 和 Windows 的 PF_EventUnion 不含指针事件，点击拖动走 PF_DoClickEventInfo			
 结构字段	PF_PointerEventInfo		screen_point	做了			有	
-结构字段	PF_PointerEventInfo		num_clicksS	没做	不填、不读			
-结构字段	PF_PointerEventInfo		mod_keysL	没做	不填、不读			
-结构字段	PF_PointerEventInfo		stylus_tool	没做	不填、不读			
-结构字段	PF_PointerEventInfo		stylus_extra_dataB	没做	不填、不读			
-结构字段	PF_PointerEventInfo		stylus_extra_data	没做	不填、不读			
+结构字段	PF_PointerEventInfo		num_clicksS	不用	现有 Mac 和 Windows 的 PF_EventUnion 不含指针事件，点击拖动走 PF_DoClickEventInfo			
+结构字段	PF_PointerEventInfo		mod_keysL	不用	现有 Mac 和 Windows 的 PF_EventUnion 不含指针事件，点击拖动走 PF_DoClickEventInfo			
+结构字段	PF_PointerEventInfo		stylus_tool	不用	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔			
+结构字段	PF_PointerEventInfo		stylus_extra_dataB	不用	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔			
+结构字段	PF_PointerEventInfo		stylus_extra_data	不用	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔			
 结构字段	PF_Context		magic	做了				
 结构字段	PF_Context		w_type	做了			有	
 结构字段	PF_Context		plugin_state	做了			有	
@@ -1573,7 +1573,7 @@
 结构字段	PF_EffectWindowInfo		area	做了			有	
 结构字段	PF_EffectWindowInfo		current_frame	做了			有	
 结构字段	PF_EffectWindowInfo		param_title_frame	做了				
-结构字段	PF_EffectWindowInfo		horiz_offset	没做	不填、不读			
+结构字段	PF_EffectWindowInfo		horiz_offset	没做	目前传零，等待 AE 标题区坐标实测			
 结构字段	PF_ItemWindowInfo		port_rect	做了			有	
 结构字段	PF_UserChangedParamExtra		param_index	做了			有	
 结构字段	PF_ArbParamsExtra		which_function	做了			有	

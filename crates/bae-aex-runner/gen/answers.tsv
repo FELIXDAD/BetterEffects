@@ -154,3 +154,15 @@ field	value_str	none	改数值时保留插件登记的文字，控件尚未用�
 field	value_desc	none	改数值时保留插件登记的文字，控件尚未用它，等 AE 实测
 field	useExponent	none	改数值时保留插件登记的指数，控件尚未用它，等 AE 实测
 field	exponent	none	改数值时保留插件登记的指数，控件尚未用它，等 AE 实测
+field	evt_in_flags	none	目前传零，等待 AE 的禁止绘图标志实测
+field	stylus_tiltxF	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	stylus_tiltyF	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	stylus_pressureF	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	stylus_wheelF	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	when_secondsF	unused	现有 Mac 和 Windows 的 PF_EventUnion 不含指针事件，点击拖动走 PF_DoClickEventInfo
+field	num_clicksS	unused	现有 Mac 和 Windows 的 PF_EventUnion 不含指针事件，点击拖动走 PF_DoClickEventInfo
+field	mod_keysL	unused	现有 Mac 和 Windows 的 PF_EventUnion 不含指针事件，点击拖动走 PF_DoClickEventInfo
+field	stylus_tool	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	stylus_extra_dataB	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	stylus_extra_data	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	horiz_offset	none	目前传零，等待 AE 标题区坐标实测
