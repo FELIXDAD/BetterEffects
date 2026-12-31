@@ -218,6 +218,69 @@ unsafe fn with_options(
     }
 }
 
+// Only the explicitly armed second test kit can change negotiated audio.
+// The normal AE probe and the isolated BAE runner do not touch these setters.
+fn mode() -> Option<String> {
+    if log::is_bae() {
+        return None;
+    }
+    let path = log::folder().as_ref()?.join("mode.txt");
+    let value = std::fs::read_to_string(path).ok()?;
+    let value = value.trim();
+    matches!(value, "normal" | "init" | "changed").then(|| value.to_owned())
+}
+
+unsafe fn inspect_sound(io: &Output, spec: Out, stage: &str) -> Option<(i16, i16)> {
+    let mode = mode()?;
+    let id = number(spec as usize);
+    let read = |tag: &str| {
+        let (mut rate, mut channels, mut encoding, mut bytes) = (0.0, 0, 0, 0);
+        // SAFETY: the live spec is borrowed from the callback. These are
+        // four independent, correctly typed v9 scalar outputs.
+        let status = unsafe {
+            [
+                io.AEGP_GetOutSpecSoundRate?(spec, &mut rate),
+                io.AEGP_GetOutSpecSoundChannels?(spec, &mut channels),
+                io.AEGP_GetOutSpecSoundEncoding?(spec, &mut encoding),
+                io.AEGP_GetOutSpecSoundSampleSize?(spec, &mut bytes),
+            ]
+        };
+        event(
+            "SoundLayout",
+            &format!(
+                "spec={id} mode={mode} stage={stage} {tag} rate={rate} channels={channels} encoding={encoding} bytes={bytes} errors={status:?}"
+            ),
+        );
+        (status == [0; 4]).then_some((channels, bytes))
+    };
+    let before = read("before");
+    if mode != stage {
+        return before;
+    }
+    // Protect against setters that synchronously re-enter OutputInfoChanged.
+    static SETTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if SETTING.swap(true, Ordering::AcqRel) {
+        return before;
+    }
+    if let (Some(rate), Some(channels)) =
+        (io.AEGP_SetOutSpecSoundRate, io.AEGP_SetOutSpecSoundChannels)
+    {
+        log::at("SetOutSpecSoundRate");
+        // SAFETY: the experiment asks only for 44100 Hz and mono.
+        let r = unsafe { rate(spec, 44100.0) };
+        log::at("SetOutSpecSoundChannels");
+        // SAFETY: the same spec remains live through this call.
+        let c = unsafe { channels(spec, 1) };
+        event(
+            "ChangeSound",
+            &format!("spec={id} stage={stage} rate44100={r} mono={c}"),
+        );
+    }
+    let after = read("after");
+    SETTING.store(false, Ordering::Release);
+    after
+}
+
 unsafe extern "C" fn init(data: Basic, spec: Out, interacted: *mut u8) -> i32 {
     // SAFETY: the output owns the new block after a successful exchange.
     unsafe {
@@ -225,6 +288,7 @@ unsafe extern "C" fn init(data: Basic, spec: Out, interacted: *mut u8) -> i32 {
             *flag = 0;
         }
         with_options(data, spec, "InitOutputSpec", |io, mem, h, bytes| {
+            let _ = inspect_sound(io, spec, "init");
             if !h.is_null() {
                 return 0;
             }
@@ -358,6 +422,7 @@ unsafe extern "C" fn changed(data: Basic, spec: Out) -> i32 {
             ask!(AEGP_GetOutSpecDuration, duration);
             ask!(AEGP_GetOutSpecDepth, depth);
             ask!(AEGP_GetOutSpecAlphaLabel, alpha);
+            let _ = inspect_sound(io, spec, "changed");
             0
         })
     }
@@ -390,6 +455,11 @@ fn trial(folder: &Path, path: &Path) -> Option<Trial> {
         return None;
     }
     match path.file_name()?.to_str()? {
+        "stereo.b3o" | "mono.b3o" | "init.b3o" | "changed.b3o" | "straight.b3o" | "premul.b3o"
+            if mode().is_some() =>
+        {
+            Some(Trial::Normal)
+        }
         "cells.b3o" => Some(Trial::Normal),
         "failed.b3o" => Some(Trial::Failure),
         "cancel.b3o" => Some(Trial::Cancel),
@@ -415,6 +485,19 @@ unsafe extern "C" fn start(data: Basic, spec: Out, flags: i32) -> i32 {
     // SAFETY: the path handle is returned for this call and freed after decoding.
     unsafe {
         with_options(data, spec, "StartAdding", |io, mem, _, bytes| {
+            if mode().is_some() {
+                let _ = inspect_sound(io, spec, "start");
+                let (mut bits, mut alpha) = (0, std::mem::zeroed());
+                let d = io.AEGP_GetOutSpecDepth.unwrap()(spec, &mut bits);
+                let a = io.AEGP_GetOutSpecAlphaLabel.unwrap()(spec, &mut alpha);
+                event(
+                    "RenderLabel",
+                    &format!(
+                        "spec={} depth={bits} alpha={alpha:?} errors={d},{a}",
+                        number(spec as usize)
+                    ),
+                );
+            }
             let (mut h, mut reserved) = (null_mut(), 0);
             log::at("AEGP_GetOutSpecFilePath");
             let err = io.AEGP_GetOutSpecFilePath.unwrap()(spec, &mut h, &mut reserved);
@@ -581,6 +664,29 @@ unsafe extern "C" fn add_sound(
     pcm: *const std::ffi::c_void,
 ) -> i32 {
     event("AddSoundChunk", &count.to_string());
+    if mode().is_some() {
+        if start.is_null() || pcm.is_null() || !(1..=192000).contains(&count) {
+            return BAD;
+        }
+        // SAFETY: start and pcm are AE's borrowed inputs. Inspect only the
+        // first few bytes, without assuming that samples means stereo pairs.
+        return unsafe {
+            output(data, |io, _| {
+                let layout = inspect_sound(io, spec, "block");
+                let (time, scale) = ((*start).value, (*start).scale);
+                let n = (count as usize).min(16);
+                let prefix = std::slice::from_raw_parts(pcm.cast::<u8>(), n);
+                event(
+                    "Block",
+                    &format!(
+                        "spec={} start={time}/{scale} count={count} layout={layout:?} first={prefix:?}",
+                        number(spec as usize)
+                    ),
+                );
+                0
+            })
+        };
+    }
     if start.is_null() || pcm.is_null() || !(1..=32768).contains(&count) {
         return BAD;
     }
