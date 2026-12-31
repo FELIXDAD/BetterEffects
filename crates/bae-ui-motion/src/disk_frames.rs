@@ -1,7 +1,6 @@
-//! Persistent RGBA preview frames. Like AE's disk cache, only frames that take
-//! clearly longer to render than to read back are kept, and only those are read
-//! back. Reads run on their own low-priority thread, writes on the cache worker;
-//! only a single GPU readback can be pending.
+//! Disk preview cache. A frame that misses its playback deadline is always
+//! saved and read back if available. Only real-time frames compete with disk.
+//! Reads and writes run on separate workers.
 use bae_gpu::{GpuContext, WarmUp, transfer, wgpu};
 use bae_prefs::{Preferences, PrefsStore};
 use bae_render::{IRect, OutputTarget};
@@ -13,9 +12,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
-/// A frame is written only when rendering it took this many times longer than
-/// reading it back is expected to take (and longer than the frame lasts).
-const SAVE_MARGIN: f64 = 2.0;
 /// A stored frame is read instead of rendered when its render time exceeds the
 /// expected read time by this factor.
 const READ_MARGIN: f64 = 1.25;
@@ -155,28 +151,50 @@ fn file_path(dir: &Path, key: u64) -> PathBuf {
     dir.join(format!("{key:016x}.bpf"))
 }
 
-/// Measured seconds per pixel byte to read, inflate and upload a stored frame
-/// (uncompressed, compressed); the first reads replace the conservative prior.
+/// Seconds per pixel byte, tracked separately for compressed and raw files.
+#[derive(Default)]
 struct ReadSpeed {
-    per_byte: [f64; 2],
+    recent: [Recent; 2],
     samples: u32,
 }
-impl Default for ReadSpeed {
-    fn default() -> Self {
-        Self {
-            per_byte: [1.0e-9, 2.5e-9],
-            samples: 0,
-        }
-    }
+
+#[derive(Default)]
+struct Recent {
+    window: [f64; 5],
+    count: usize,
+    last: Option<Instant>,
 }
+
 impl ReadSpeed {
-    fn estimate(&self, pixel_bytes: u64, compressed: bool) -> f64 {
-        self.per_byte[usize::from(compressed)] * pixel_bytes as f64
+    fn prefer_disk(&mut self, entry: Entry, frame: Duration, now: Instant) -> bool {
+        let cost = Duration::from_micros(entry.cost_us.into());
+        if cost > frame {
+            return true;
+        }
+        let recent = &mut self.recent[usize::from(entry.compressed)];
+        let mut rates = recent.window;
+        let n = recent.count.min(rates.len());
+        rates[..n].sort_unstable_by(f64::total_cmp);
+        let median = rates[n / 2];
+        if cost.as_secs_f64() > READ_MARGIN * median * entry.pixel_bytes as f64 {
+            return true;
+        }
+        // Without a new read a bad estimate would exclude every future sample.
+        if recent
+            .last
+            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1))
+        {
+            recent.last = Some(now);
+            return true;
+        }
+        false
     }
+
     fn measured(&mut self, pixel_bytes: u64, compressed: bool, seconds: f64) {
-        let rate = &mut self.per_byte[usize::from(compressed)];
-        let weight = if self.samples == 0 { 1.0 } else { 0.25 };
-        *rate += weight * (seconds / pixel_bytes.max(1) as f64 - *rate);
+        let recent = &mut self.recent[usize::from(compressed)];
+        recent.window[recent.count % recent.window.len()] = seconds / pixel_bytes.max(1) as f64;
+        recent.count += 1;
+        recent.last = Some(Instant::now());
         self.samples = self.samples.saturating_add(1);
     }
 }
@@ -199,17 +217,6 @@ pub(crate) enum SaveImage {
         texture: wgpu::Texture,
         _hold: Arc<dyn Send + Sync>,
     },
-}
-
-impl SaveImage {
-    fn pixel_bytes(&self) -> u64 {
-        match self {
-            Self::Pixels(pixels) => pixels.data.len() as u64,
-            Self::Texture { texture, .. } => {
-                u64::from(texture.width()) * u64::from(texture.height()) * 4
-            }
-        }
-    }
 }
 
 enum Task {
@@ -338,18 +345,16 @@ impl DiskFrames {
         let state = self.state.lock().unwrap();
         state.ready && state.cfg.preview && state.index.as_ref().is_some_and(|i| i.limit > 0)
     }
-    /// Whether `key` is stored and reading it back should beat rendering it.
-    pub(crate) fn worth_reading(&self, key: u64) -> bool {
-        let s = self.state.lock().unwrap();
+    /// Decide once, while planning, so a probe also reaches the reader.
+    pub(crate) fn worth_reading(&self, key: u64, frame: Duration) -> bool {
+        let mut s = self.state.lock().unwrap();
         s.ready
             && s.cfg.preview
             && s.index
                 .as_ref()
                 .and_then(|i| i.files.get(&key))
-                .is_some_and(|e| {
-                    f64::from(e.cost_us) * 1e-6
-                        > READ_MARGIN * s.speed.estimate(e.pixel_bytes, e.compressed)
-                })
+                .copied()
+                .is_some_and(|e| s.speed.prefer_disk(e, frame, Instant::now()))
     }
     /// Reads `key` on the reader thread into `target(size)` and hands it to `done`.
     pub(crate) fn read_async(&self, key: u64, target: TargetFn, done: ReadDone) {
@@ -357,8 +362,7 @@ impl DiskFrames {
             (task.done)(None);
         }
     }
-    /// Stores a frame that took `cost` to render when that is clearly longer than
-    /// reading it back and than the frame lasts (`frame`). Returns whether it is queued.
+    /// Queue frames that cannot render in real time, even after a slow read.
     pub(crate) fn save(
         &self,
         key: u64,
@@ -371,8 +375,6 @@ impl DiskFrames {
         let Some(index) = &state.index else {
             return false;
         };
-        let pixel_bytes = image.pixel_bytes();
-        let read = state.speed.estimate(pixel_bytes, state.cfg.compressed);
         #[cfg(test)]
         let cost = if state.slow_renders {
             cost.max(frame * 2)
@@ -383,7 +385,6 @@ impl DiskFrames {
             || !state.cfg.preview
             || index.limit == 0
             || cost <= frame
-            || cost.as_secs_f64() <= SAVE_MARGIN * read
             || index.files.contains_key(&key)
         {
             return false;
@@ -393,7 +394,7 @@ impl DiskFrames {
             key,
             image,
             rect,
-            cost_us: u32::try_from(cost.as_micros()).unwrap_or(u32::MAX),
+            cost_us: u32::try_from(cost.as_nanos().div_ceil(1000)).unwrap_or(u32::MAX),
         };
         let queued = enqueue(&mut self.pending.lock().unwrap(), save, |p| p.key);
         queued && self.tx.send(Task::Save).is_ok()
@@ -474,7 +475,7 @@ fn load(
 ) -> Option<(OutputTarget, IRect, Vec<u8>)> {
     let (path, epoch) = {
         let s = state.lock().unwrap();
-        if !s.ready || !s.index.as_ref()?.files.contains_key(&key) {
+        if !s.ready || !s.cfg.preview || !s.index.as_ref()?.files.contains_key(&key) {
             return None;
         }
         (file_path(&s.cfg.dir, key), s.epoch)
@@ -723,10 +724,6 @@ impl DiskFrames {
         let target = |size| OutputTarget::new(gpu.device(), size);
         load(&self.state, gpu, key, target, &mut Vec::new()).map(|(target, rect, _)| (target, rect))
     }
-    /// Reads cost nothing, so every frame that renders slower than it lasts is stored.
-    pub(crate) fn assume_free_reads(&self) {
-        self.state.lock().unwrap().speed.per_byte = [0.0; 2];
-    }
     /// Every rendered frame counts as slower than it lasts, however fast this
     /// GPU drew it.
     pub(crate) fn assume_slow_renders(&self) {
@@ -789,13 +786,37 @@ mod tests {
         let mut redraws = 0;
         for key in 0..440 {
             // Only reads can supply the next timing sample.
-            if cache.worth_reading(key) {
+            if cache.worth_reading(key, FRAME) {
                 sample(0.005);
             } else {
                 redraws += 1;
             }
         }
         assert_eq!(redraws, 0);
+    }
+
+    #[test]
+    fn real_time_frames_ignore_one_outlier_and_probe_after_a_slow_spell() {
+        let mut speed = ReadSpeed::default();
+        let entry = Entry {
+            date: SystemTime::UNIX_EPOCH,
+            bytes: 16,
+            pixel_bytes: 16,
+            compressed: true,
+            cost_us: 20_000,
+        };
+        for ms in [5, 6, 5, 7, 700] {
+            speed.measured(16, true, ms as f64 / 1000.);
+        }
+        assert!(speed.prefer_disk(entry, FRAME, Instant::now()));
+        for _ in 0..3 {
+            speed.measured(16, true, 0.100);
+        }
+        let now = Instant::now();
+        assert!(!speed.prefer_disk(entry, FRAME, now));
+        let later = now + Duration::from_secs(1);
+        assert!(speed.prefer_disk(entry, FRAME, later));
+        assert!(!speed.prefer_disk(entry, FRAME, later));
     }
 
     /// A save that arrives while another is written waits instead of being
@@ -874,7 +895,7 @@ mod tests {
             wait(|| cache.read(key, &gpu));
             drop(cache);
             cache = setup();
-            assert!(cache.worth_reading(key));
+            assert!(cache.worth_reading(key, FRAME));
             let (frame, r) = cache.read(key, &gpu).unwrap();
             assert_eq!(r, rect);
             assert_eq!(
@@ -893,16 +914,14 @@ mod tests {
         let mut prefs = (*store.current()).clone();
         prefs.set("disk.enable_preview_from_disk_cache", false);
         store.set(prefs.clone()).unwrap();
-        assert!(!cache.worth_reading(1));
+        assert!(!cache.worth_reading(1, FRAME));
         cache.clear_folder(&prefs);
         wait(|| (!file_path(&tmp.path().join("BAE Preview Frames"), 1).exists()).then_some(()));
         assert_eq!(fs::read_to_string(keep).unwrap(), "keep");
     }
 
-    /// Frames that render in real time, or faster than they read back, are not
-    /// written; a stored frame is read only while that beats rendering it.
     #[test]
-    fn only_frames_slower_to_render_than_to_read_are_kept() {
+    fn slow_frames_are_kept_even_when_reads_are_slower() {
         let Some(gpu) = bae_gpu::testing::shared_context() else {
             return;
         };
@@ -917,9 +936,8 @@ mod tests {
             (target.view().texture().clone(), Arc::new(target))
         };
         let rect = IRect::new(0, 0, 1, 1);
-        // A 4K frame that renders within its frame time, then one that renders
-        // slower than its frame but faster than the prior read estimate.
-        let (t, hold) = frame([3840, 2160]);
+        // Simulate a disk slower than both renders.
+        let (t, hold) = frame([2, 2]);
         assert!(!cache.save(
             1,
             SaveImage::Texture {
@@ -930,8 +948,9 @@ mod tests {
             Duration::from_millis(30),
             FRAME
         ));
-        let (t, hold) = frame([3840, 2160]);
-        assert!(!cache.save(
+        let (t, hold) = frame([2, 2]);
+        cache.state.lock().unwrap().speed.measured(16, true, 0.700);
+        assert!(cache.save(
             2,
             SaveImage::Texture {
                 texture: t,
@@ -941,21 +960,9 @@ mod tests {
             Duration::from_millis(50),
             FRAME
         ));
-        let (t, hold) = frame([2, 2]);
-        assert!(cache.save(
-            3,
-            SaveImage::Texture {
-                texture: t,
-                _hold: hold
-            },
-            rect,
-            SLOW,
-            FRAME
-        ));
-        wait(|| cache.read(3, &gpu));
-        assert!(cache.worth_reading(3));
-        cache.state.lock().unwrap().speed.per_byte = [1.0; 2];
-        assert!(!cache.worth_reading(3), "reading got slower than rendering");
+        wait(|| (cache.stored() == 1).then_some(()));
+        assert!(cache.worth_reading(2, FRAME));
+        assert!(!cache.worth_reading(2, Duration::from_millis(100)));
     }
 
     #[test]
