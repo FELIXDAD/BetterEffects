@@ -84,6 +84,24 @@ impl TimelinePanel {
         }
     }
 
+    /// Per-layer trim result shared by the live override and release command.
+    fn trim_plan<'a>(
+        stage: &'a Stage,
+        info: &'a CompInfo,
+        layers: &'a [PrimPath],
+        end: bool,
+        delta: Time,
+    ) -> impl Iterator<Item = (&'a PrimPath, &'static str, Time)> {
+        let attr = if end { "out_point" } else { "in_point" };
+        layers.iter().filter_map(move |layer| {
+            let t = query::layer_timing(stage, layer);
+            let (a, b) = (t.in_point.min(t.out_point), t.in_point.max(t.out_point));
+            let from = if end { b } else { a };
+            let to = Self::trimmed(info, (a, b), Self::trim_bounds(stage, layer), end, delta);
+            (from != to).then_some((layer, attr, to))
+        })
+    }
+
     /// The bar drag's offset this frame (computed once, before the rows draw).
     pub(super) fn plan_bar_drag(
         &self,
@@ -152,6 +170,50 @@ impl TimelinePanel {
         Some(plan)
     }
 
+    /// The timing attributes a move or trim leaves when its command runs.
+    pub(super) fn preview_bar_drag(
+        stage: &Stage,
+        info: &CompInfo,
+        drag: &Drag,
+        plan: BarPlan,
+    ) -> Vec<bae_anim::AttrOverride> {
+        if plan.delta == Time::ZERO {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut add = |layer: &PrimPath, attr: &str, value: Time| {
+            out.push(bae_anim::AttrOverride {
+                prim: layer.clone(),
+                attr: attr.to_owned(),
+                spec: bae_model::AttrSpec::with_value(bae_model::Value::Time(value)),
+            });
+        };
+        match drag {
+            Drag::Move { layers, .. } => {
+                for layer in layers {
+                    // The command uses stored timing, including an out point
+                    // hidden by the composition's displayed end.
+                    let t = query::stored_timing(stage, layer);
+                    for (attr, value) in [
+                        ("start_time", t.start_time + plan.delta),
+                        ("in_point", t.in_point + plan.delta),
+                        ("out_point", t.out_point + plan.delta),
+                    ] {
+                        add(layer, attr, value);
+                    }
+                }
+            }
+            Drag::TrimIn { layers, .. } | Drag::TrimOut { layers, .. } => {
+                let end = matches!(drag, Drag::TrimOut { .. });
+                for (layer, attr, to) in Self::trim_plan(stage, info, layers, end, plan.delta) {
+                    add(layer, attr, to);
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
     /// Release of a bar drag: one `layer.shift_time`, `layer.trim` or `layer.slip`.
     pub(super) fn commit_bar_drag(
         &self,
@@ -172,23 +234,15 @@ impl TimelinePanel {
             }
             // Each by as much, as far as it goes (AE 26.2.1): one that is down to a frame
             // or at the end of its source stays there, the others go on.
-            Drag::TrimIn { layers, .. } | Drag::TrimOut { layers, .. } => cx.one_step(|cx| {
-                let edge = match drag {
-                    Drag::TrimIn { .. } => "in_point",
-                    _ => "out_point",
-                };
-                for layer in layers {
-                    let t = query::layer_timing(stage, layer);
-                    let (a, b) = (t.in_point.min(t.out_point), t.in_point.max(t.out_point));
-                    let bounds = Self::trim_bounds(stage, layer);
-                    let end = matches!(drag, Drag::TrimOut { .. });
-                    let from = if end { b } else { a };
-                    let to = Self::trimmed(info, (a, b), bounds, end, d);
-                    if from != to {
+            Drag::TrimIn { layers, .. } | Drag::TrimOut { layers, .. } => {
+                let end = matches!(drag, Drag::TrimOut { .. });
+                let plan = Self::trim_plan(stage, info, layers, end, d);
+                cx.one_step(|cx| {
+                    for (layer, edge, to) in plan {
                         cx.invoke_with("layer.trim", json!({"layers": [layer], edge: to}));
                     }
-                }
-            }),
+                });
+            }
             Drag::Slip { layers, .. } => {
                 // Selected keyframes move with the source (AE).
                 let keys: Vec<KeyRef> = session
@@ -206,6 +260,14 @@ impl TimelinePanel {
                 );
             }
             _ => {}
+        }
+        if let Some(preview) = session
+            .lock()
+            .key_preview
+            .as_mut()
+            .filter(|preview| preview.owner == "bars" && preview.committed.is_none())
+        {
+            preview.committed = Some((stage.revision(), std::time::Instant::now()));
         }
     }
 

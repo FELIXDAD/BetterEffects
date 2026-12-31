@@ -1854,9 +1854,13 @@ impl Panel for CompositionViewer {
                 Vec::new()
             };
         }
-        let scrub = session.lock().scrub.clone();
-        let editing = scrub.is_some()
-            || session.lock().remote_editing()
+        // A timeline drag changes the picture without changing the stage revision
+        // or playhead. The playback cache still holds the unedited frame.
+        let panel_edit = {
+            let s = session.lock();
+            s.scrub.is_some() || s.key_preview.is_some() || s.remote_editing()
+        };
+        let editing = panel_edit
             || self.nudge.is_some()
             || self.select.drag.is_some()
             || self.select.path_dragging()

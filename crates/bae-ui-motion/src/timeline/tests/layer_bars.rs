@@ -45,6 +45,138 @@ fn layer_bar_drags_move_snap_and_trim() {
 }
 
 #[test]
+fn moving_a_layer_bar_previews_visibility_and_source_time_until_release() {
+    let mut h = H::new();
+    let comp = h.comp.clone();
+    let inner = path(
+        &h.run(
+            "comp.create",
+            json!({"width": 64, "height": 64, "fps": 30, "duration": 6 * SEC}),
+        )["path"],
+    );
+    let layer = path(
+        &h.run(
+            "layer.create",
+            json!({"comp": comp, "kind": "pre_comp", "source": inner}),
+        )["path"],
+    );
+    h.run(
+        "layer.trim",
+        json!({"layers": [layer], "in_point": 0, "out_point": 2 * SEC}),
+    );
+    let info = query::comp_info(&h.stage, &comp).unwrap();
+    let playhead = Time(3 * SEC);
+    h.session().lock().set_time(&info, playhead);
+    let mut tl = TimelinePanel::default();
+    h.session().lock().selected_layers = vec![layer.clone()];
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let mut eval = bae_anim::Evaluator::new();
+    let initial = eval
+        .evaluate_comp_shared(&h.stage, &comp, playhead)
+        .unwrap();
+    assert!(!initial.layer(&layer).unwrap().visible);
+    let bar = bar_rect(&tl, &layer);
+    let from = bar.center();
+    let to = from + vec2(x_of(&tl, 3.0) - x_of(&tl, 1.0), 0.0);
+    let revision = h.stage.revision();
+
+    h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
+    let pressed = h.frame(
+        &mut tl,
+        vec![button(from, true, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    assert!(pressed.invocations.is_empty());
+    // Keep holding the pointer and cross the same playhead in both directions.
+    for delta in [0.5, 2.0, 2.5, 1.0, 2.0] {
+        let at = from + (to - from) * (delta / 2.0);
+        let moved = h.frame(&mut tl, vec![Event::PointerMoved(at)], Modifiers::NONE);
+        assert!(moved.invocations.is_empty());
+        eval.set_overrides(h.session().lock().live_overrides(&h.stage));
+        let preview = eval
+            .evaluate_comp_shared(&h.stage, &comp, playhead)
+            .unwrap();
+        let shown = preview.layer(&layer).unwrap();
+        assert_eq!(shown.visible, delta > 1.0, "offset {delta}");
+        if shown.visible {
+            let bae_anim::LayerSource::Comp { time, .. } = &shown.source else {
+                panic!("expected a pre-comp");
+            };
+            assert_eq!(*time, playhead - Time::from_seconds(f64::from(delta)));
+        }
+    }
+    assert_eq!(
+        h.stage.revision(),
+        revision,
+        "preview leaves the stage unchanged"
+    );
+    assert_eq!(query::layer_timing(&h.stage, &layer).start_time, Time::ZERO);
+
+    let released = h.frame(
+        &mut tl,
+        vec![button(to, false, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    assert_eq!(released.invocations.len(), 1, "one command on release");
+    assert_eq!(released.invocations[0].id, "layer.shift_time");
+    h.apply(&released);
+    assert_eq!(
+        query::layer_timing(&h.stage, &layer).start_time,
+        Time(2 * SEC)
+    );
+}
+
+#[test]
+fn trimming_a_layer_bar_previews_until_it_returns_to_its_start() {
+    for live_update in [true, false] {
+        let mut h = H::new();
+        let layer = h.layer.clone();
+        h.run(
+            "layer.trim",
+            json!({"layers": [layer], "out_point": 4 * SEC}),
+        );
+        let mut tl = h.bars();
+        tl.display.live = live_update;
+        let bar = bar_rect(&tl, &layer);
+        let from = pos2(bar.right() - 1.0, bar.center().y);
+        let to = from + vec2(x_of(&tl, 5.0) - x_of(&tl, 4.0), 0.0);
+        h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
+        h.frame(
+            &mut tl,
+            vec![button(from, true, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+        for i in 1..=6 {
+            let at = from + (to - from) * (i as f32 / 6.0);
+            assert!(
+                h.frame(&mut tl, vec![Event::PointerMoved(at)], Modifiers::NONE)
+                    .invocations
+                    .is_empty()
+            );
+        }
+        let overrides = h.session().lock().live_overrides(&h.stage);
+        let out = overrides
+            .iter()
+            .find(|o| o.prim == layer && o.attr == "out_point");
+        if live_update {
+            assert_eq!(
+                out.and_then(|o| o.spec.value.as_ref()),
+                Some(&Value::Time(Time(5 * SEC)))
+            );
+        } else {
+            assert!(out.is_none());
+        }
+        assert!(
+            h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE)
+                .invocations
+                .is_empty()
+        );
+        assert!(h.session().lock().live_overrides(&h.stage).is_empty());
+    }
+}
+
+#[test]
 fn dragging_the_pale_source_bar_slip_edits() {
     let mut h = H::new();
     let comp = h.comp.clone();

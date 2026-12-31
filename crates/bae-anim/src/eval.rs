@@ -494,7 +494,16 @@ fn setting_str(view: &PrimView<'_>, prim_type: &PrimType, attr: &str) -> Option<
 }
 
 fn setting_time(view: &PrimView<'_>, prim_type: &PrimType, attr: &str) -> Option<Time> {
-    match setting(view, prim_type, attr)? {
+    // Layer timing is compiled from static opinions, and must see a live drag's
+    // temporary AttrOverride. Keep other time settings on their existing path.
+    let value = if prim_type == &PrimType::LAYER {
+        spec_of(view, attr)
+            .and_then(|spec| spec.value.clone())
+            .or_else(|| setting(view, prim_type, attr))
+    } else {
+        setting(view, prim_type, attr)
+    }?;
+    match value {
         Value::Time(t) => Some(t),
         Value::Int(f) => Some(Time(f)),
         Value::Float(s) => Some(Time::from_seconds(s)),
@@ -5214,5 +5223,61 @@ mod sharing {
         };
         let event = set(&mut stage, "/c/layers/b", "transform:rotation", expression);
         assert!(!same(&compiled(&stage, Some(&event))));
+    }
+
+    #[test]
+    fn layer_timing_overrides_preview_a_shift_and_restore() {
+        let mut stage = Stage::new();
+        let author = AuthorId::new("user:test").unwrap();
+        stage
+            .transact(&author, "build", |tx| {
+                for (path, kind) in [
+                    ("/c", PrimType::COMP),
+                    ("/c/layers", PrimType::FOLDER),
+                    ("/c/layers/a", PrimType::LAYER),
+                ] {
+                    tx.apply(Op::CreatePrim {
+                        path: PrimPath::new(path)?,
+                        specifier: Default::default(),
+                        prim_type: Some(kind),
+                        index: None,
+                    })?;
+                }
+                Ok::<_, bae_model::ModelError>(())
+            })
+            .unwrap();
+        let time = |seconds| AttrSpec::with_value(Value::Time(Time::from_seconds(seconds)));
+        set(&mut stage, "/c/layers/a", l::START_TIME, time(0.0));
+        set(&mut stage, "/c/layers/a", l::IN_POINT, time(0.0));
+        set(&mut stage, "/c/layers/a", l::OUT_POINT, time(1.0));
+
+        let path = PrimPath::new("/c/layers/a").unwrap();
+        let view = stage.prim(&path).unwrap();
+        let comp_duration = Time::from_seconds(4.0);
+        let before = layer_timing(&view, comp_duration);
+        let playhead = Time::from_seconds(1.5);
+        assert!(!before.is_active(playhead));
+
+        let moved = Time::from_seconds(1.0);
+        let overrides: Arc<[AttrOverride]> = vec![
+            (l::START_TIME, moved),
+            (l::IN_POINT, moved),
+            (l::OUT_POINT, moved + Time::from_seconds(1.0)),
+        ]
+        .into_iter()
+        .map(|(attr, value)| AttrOverride {
+            prim: path.clone(),
+            attr: attr.into(),
+            spec: AttrSpec::with_value(Value::Time(value)),
+        })
+        .collect::<Vec<_>>()
+        .into();
+        let during = with_overrides(&overrides, || layer_timing(&view, comp_duration));
+        assert!(during.is_active(playhead));
+        assert_eq!(during.layer_time(playhead), Time::from_seconds(0.5));
+        assert_eq!(during.start_time, moved);
+        assert_eq!(during.out_point, moved + Time::from_seconds(1.0));
+
+        assert_eq!(layer_timing(&view, comp_duration), before);
     }
 }

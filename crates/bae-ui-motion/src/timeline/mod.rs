@@ -2084,13 +2084,15 @@ impl TimelinePanel {
                 shift,
             )
             .filter(|_| ui.rect_contains_pointer(ui.clip_rect()));
-        // The comp follows a keyframe drag (#593).
+        // Keyframe and layer-bar drags share one uncommitted preview.
         {
-            let preview = self
-                .key_plan
-                .as_ref()
-                .map(|p| p.preview(stage))
-                .unwrap_or_default();
+            let preview = match (&self.key_plan, &self.drag, self.bar_plan) {
+                (Some(plan), _, _) => plan.preview(stage),
+                (_, Some(drag), Some(plan)) if self.display.live => {
+                    Self::preview_bar_drag(stage, &info, drag, plan)
+                }
+                _ => Vec::new(),
+            };
             let mut s = session.lock();
             let mine = |s: &crate::session::Session| {
                 s.key_preview

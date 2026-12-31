@@ -69,6 +69,66 @@ fn playback_cost_is_shared_at_actual_resolution_and_consumed_once() {
 }
 
 #[test]
+fn timeline_layer_timing_preview_renders_at_the_same_playhead() {
+    let Some(gpu) = shared_context() else { return };
+    let mut h = H::new();
+    let registry = Arc::new(ViewportTextureRegistry::new());
+    h.resources.insert(gpu);
+    h.resources.insert(registry.clone());
+    h.resources
+        .insert(Arc::new(bae_prefs::PrefsStore::default()));
+    h.viewer = CompositionViewer::new(None);
+    let comp = path(
+        &h.run(
+            "comp.create",
+            json!({"width": 320, "height": 180, "duration": Time::from_seconds(2.0)}),
+        )["path"],
+    );
+    h.comp = comp.clone();
+    h.session().lock().open_comp(&comp);
+    let layer = h.layer("solid");
+    let info = query::comp_info(&h.stage, &comp).unwrap();
+    let playhead = Time::from_seconds(0.5);
+    h.session().lock().set_time(&info, playhead);
+    let deadline = crate::tests::hang_deadline();
+    loop {
+        register(&registry);
+        h.frame(Vec::new(), Modifiers::NONE);
+        if shows_picture(&h, &registry) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no initial picture");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let revision = h.stage.revision();
+    let before = h.viewer.gpu.as_ref().unwrap().live_frames();
+    h.session().lock().key_preview = Some(crate::session::KeyPreview {
+        owner: "bars",
+        specs: vec![bae_anim::AttrOverride {
+            prim: layer,
+            attr: "out_point".into(),
+            spec: bae_model::AttrSpec::with_value(bae_model::Value::Time(Time::from_seconds(0.25))),
+        }],
+        committed: None,
+    });
+    loop {
+        register(&registry);
+        h.frame(Vec::new(), Modifiers::NONE);
+        if h.viewer.gpu.as_ref().unwrap().live_frames() > before && shows_picture(&h, &registry) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "layer timing preview never rendered"
+        );
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    assert!(shows_picture(&h, &registry));
+    assert_eq!(h.stage.revision(), revision);
+    assert_eq!(h.session().lock().time(&comp), playhead);
+}
+
+#[test]
 fn the_viewer_keeps_its_picture_while_the_next_frame_renders() {
     let Some(gpu) = shared_context() else {
         return;
