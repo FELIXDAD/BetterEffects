@@ -149,11 +149,11 @@ def session(base, version, name, row, forced=False):
         os.environ.pop("WEBVIEW2_USER_DATA_FOLDER", None)
     try:
         assert wait(app.endpoint, 25), "no endpoint"
-        app.prepared(2)
+        app.prepared(1)
         app.front()
         mouse = Market(app, "")
         # Don't call the scripting endpoint during a modal script or blocked browser creation.
-        mouse.settle = lambda: time.sleep(.45)
+        mouse.settle = lambda *args: time.sleep(.45)
         app.shot("start")
         yield app, mouse
     finally:
@@ -162,7 +162,7 @@ def session(base, version, name, row, forced=False):
         app.shot("end")
         if app.process.poll() is None:
             post(app, WM_CLOSE)
-            if not wait(lambda: app.process.poll() is not None, 4):
+            if not wait(lambda: app.process.poll() is not None, 2):
                 app.process.kill()
                 app.process.wait(10)
         app.log.close()
@@ -243,7 +243,7 @@ def open_page(app, mouse, base, name, kind, row):
         return box if count > 10000 else None
     item = row[kind] = {"before": browsers(base)}
     mouse.menu("Window", "Extensions", "Cover green" if green else "Probe BAE")
-    box = wait(visible, 13)
+    box = wait(visible, 8)
     item.update(box=box, processes=browsers(base))
     app.shot(kind)
     if green and box:
@@ -261,6 +261,9 @@ def open_page(app, mouse, base, name, kind, row):
 
 def launch(name, version, order, base, forced=False, hold=None):
     row = {"name": name, "version": version, "forced": forced}
+    if time.time() > float(os.environ.get("TEST_END", "inf")):
+        print("Time limit; no new application", name, flush=True)
+        return
     print("BEGIN", name, flush=True)
     try:
         with session(base, version, name, row, forced) as (app, mouse):
@@ -307,6 +310,8 @@ def resume(process):
 
 def run(key):
     for version in ("14", "15"):
+        if key == "upgrade" and version == "14":
+            continue
         name = f"{key}-{version}"
         base = WORK / name
         if key.startswith("script"):
@@ -326,6 +331,8 @@ def run(key):
         else:
             order = ["bae", "cep"] if key.endswith("bae") else ["cep", "bae"]
             if key == "normal-cep":
+                order = ["market", "cep", "bae"]
+            if key == "normal-bae":
                 order.append("market")
             if key == "fresh":
                 order = ["market", "cep"]

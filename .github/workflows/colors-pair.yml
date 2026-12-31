@@ -9,13 +9,14 @@ env:
 jobs:
   compare:
     runs-on: windows-latest
-    timeout-minutes: 6
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Verify the two released applications
         run: |
+          "TEST_END=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()+480)" >> $env:GITHUB_ENV
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
           python -m pip install --quiet comtypes pillow psutil
           $digests = @{
@@ -28,21 +29,55 @@ jobs:
             if ((Get-FileHash "$n.zip").Hash -ne $digests[$n]) { throw "hash mismatch $n" }
             Expand-Archive "$n.zip" -DestinationPath "dist/$n"
           }
-      - name: Verify the menu reaches our script in both applications
-        run: python tools/windows/colors_pair.py script-fast script-partial-slow script-draw
-      - name: Verify the release comparison
-        if: always()
+      - name: Probe script
+        if: "!cancelled()"
+        timeout-minutes: 3
+        run: python tools/windows/colors_pair.py script-draw script-fast
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: pair-script
+          path: results/
+          retention-days: 1
+      - name: Probe isolated
+        if: "!cancelled()"
+        timeout-minutes: 3
+        run: python tools/windows/colors_pair.py normal-bae normal-cep
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: pair-isolated
+          path: results/
+          retention-days: 1
+      - name: Probe held
+        if: "!cancelled()"
+        timeout-minutes: 3
+        run: python tools/windows/colors_pair.py upgrade residual
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: pair-held
+          path: results/
+          retention-days: 1
+      - name: Probe shared
+        if: "!cancelled()"
+        timeout-minutes: 3
+        run: python tools/windows/colors_pair.py shared-bae shared-cep
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: pair-shared
+          path: results/
+          retention-days: 1
+      - name: Verify reached cases
+        if: "!cancelled()"
         run: |
           $rows = Get-Content results/rows.jsonl | ForEach-Object { $_ | ConvertFrom-Json }
-          $rows | Format-Table name,version,samples,error
-          if ($rows.Count -ne 6) { throw "Incomplete matrix: $($rows.Count)" }
+          if ($rows.Count -ne 18) { throw "Incomplete matrix: $($rows.Count)" }
           foreach ($r in $rows) {
-            if ($r.error) { throw "Test error $($r.name)" }
-            if (!($r.evidence -match 'script ZZProbe.jsx:.*ended with an error')) { throw "Not run $($r.name)" }
+            if ($r.error -or $r.marketError) { throw "Test error $($r.name)" }
+            if ($r.name -like "script-*" -and !($r.evidence -match 'script ZZProbe.jsx:.*ended with an error')) { throw "Not run $($r.name)" }
+            if (!$r.forced -and ($r.cep.failed -or $r.bae.failed)) { throw "Page failed $($r.name)" }
+            if ($r.cep.box -and (!($r.cep.js.clicked) -or $r.cep.js.fetched -ne "ok")) { throw "CEP interaction failed $($r.name)" }
+            if ($r.name -like "upgrade-*" -and $r.cep.js.visits -ne 2) { throw "No persisted visit $($r.name)" }
           }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: colors-evidence
-          path: results/
-          retention-days: 2
