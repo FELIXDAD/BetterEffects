@@ -4402,6 +4402,18 @@ impl Evaluator {
         attr: &str,
         time: Time,
     ) -> Option<String> {
+        self.expression_diagnostic(stage, prim, attr, time)
+            .map(|e| e.message)
+    }
+
+    /// Like [`Self::expression_error`], retaining the location for editors.
+    pub fn expression_diagnostic(
+        &mut self,
+        stage: &Stage,
+        prim: &PrimPath,
+        attr: &str,
+        time: Time,
+    ) -> Option<crate::AttrError> {
         let view = stage.prim(prim)?;
         let spec = spec_of(&view, attr)?;
         spec.expression.as_ref().filter(|e| e.enabled)?;
@@ -4415,7 +4427,6 @@ impl Evaluator {
             .into_iter()
             .map(|(_, e)| e)
             .find(|e| e.prim == *prim && e.attr == attr)
-            .map(|e| e.message)
     }
 
     /// `evaluate_attribute` for an attribute with an expression: runs it in the scope of
