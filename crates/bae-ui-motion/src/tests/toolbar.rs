@@ -105,7 +105,7 @@ fn flyout_tracks_each_row_before_release() {
 }
 
 #[test]
-fn flyout_drag_out_cancels() {
+fn flyout_keeps_open_after_dragging_out_or_back() {
     for back_to_button in [false, true] {
         let (mut bar, start, rows) = Bar::hold(Group::Shape);
         bar.frame(rows[1], None);
@@ -116,8 +116,12 @@ fn flyout_drag_out_cancels() {
         };
         bar.frame(outside, None);
         bar.frame(outside, Some(false));
-        assert!(!egui::Popup::is_any_open(&bar.h.ctx), "release outside");
+        assert!(egui::Popup::is_any_open(&bar.h.ctx), "release outside");
         assert_eq!(bar.tools.current(), Tool::Selection);
+        let blank = pos2(970.0, 520.0);
+        bar.frame(blank, Some(true));
+        bar.frame(blank, Some(false));
+        assert!(!egui::Popup::is_any_open(&bar.h.ctx));
     }
 }
 
@@ -129,4 +133,41 @@ fn flyout_stationary_release_allows_a_later_click() {
     bar.frame(rows[2], Some(true));
     bar.frame(rows[2], Some(false));
     assert_eq!(bar.tools.current(), Tool::Ellipse);
+}
+
+#[test]
+fn flyout_width_fits_the_longest_name_and_shortcut() {
+    for group in Group::ALL.into_iter().filter(|g| g.members().len() > 1) {
+        let (mut bar, _, rows) = Bar::hold(group);
+        let frame = bar.frame(rows[0], None);
+        let row = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == color::ACCENT_DIM => Some(r.rect),
+                _ => None,
+            })
+            .unwrap();
+        let texts = project_columns::texts(&frame.shapes, "");
+        let mut widest = 0.0_f32;
+        for tool in group.members() {
+            let (_, name, clip) = texts.iter().find(|t| t.0 == tr(tool.name())).unwrap();
+            assert!(clip.contains_rect(*name));
+            let key = texts.iter().find(|(_, r, _)| {
+                (r.center().y - name.center().y).abs() < 1.0 && r.left() > name.left()
+            });
+            let key_width = key.map_or(0.0, |(_, r, clip)| {
+                assert!(clip.contains_rect(*r) && r.left() - name.right() >= 19.0);
+                r.width()
+            });
+            widest = widest.max(name.width() + key_width);
+        }
+        let expected = 220.0_f32.max((36.0 + widest + 20.0 + 8.0).ceil());
+        println!("{group:?} row={} expected={expected}", row.width());
+        assert!(
+            (row.width() - expected).abs() <= 1.0,
+            "oversized flyout: {group:?} {}",
+            row.width()
+        );
+    }
 }
