@@ -403,31 +403,28 @@ fn a_branch_is_made_merged_and_undone_through_the_ui() {
     assert_eq!(name_of(&h, &comp), "Main cut");
 }
 
-/// File ▸ Collaborate ▸ Share Project to Hub… asks for the hub's address,
-/// the project and a token; Escape closes it.
+/// The server menu doesn't ask for a project ID or expose an upload action
+/// before permissions have been established.
 #[test]
-fn the_hub_dialog_asks_for_address_project_and_token() {
+fn the_server_picker_starts_with_an_address_and_password() {
     let mut h = gui();
-    assert!({
-        // Not in the menus any more (a project folder is edited together
-        // by whoever opens it); the dialog stays for later.
-        h.state_mut().dispatch(bae_ui::Invocation::new(
-            bae_ui_collab::ids::SHARE_HUB_DIALOG,
-        ));
-        true
-    });
+    assert!(h.state_mut().menu("shell.file.open_server"));
     settle(&mut h);
-    for label in ["Share Project to Hub", "Address:", "Project:", "Token:"] {
+    for label in [
+        "Open Project on Server",
+        "Address:",
+        "Password:",
+        "Connect",
+        "studio.example:7341",
+    ] {
         assert!(find_text(&h, label).is_some(), "no {label}");
     }
-    // The hint is an address that works: the hub's port.
-    assert!(
-        find_text(&h, "192.168.1.20:7341").is_some(),
-        "no address hint with the hub's port"
-    );
+    for hidden in ["Project:", "Upload Current Project...", "New Project..."] {
+        assert!(find_text(&h, hidden).is_none());
+    }
     key(&mut h, Modifiers::NONE, Key::Escape);
     settle(&mut h);
-    assert!(find_text(&h, "Share Project to Hub").is_none());
+    assert!(find_text(&h, "Open Project on Server").is_none());
 }
 
 /// In the merge dialog one conflict can keep the other side: the preview
