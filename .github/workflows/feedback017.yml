@@ -1,0 +1,86 @@
+name: Frames, popup and font preview
+on:
+  push:
+    branches: ['tmp/feedback017']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 115
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 40
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: expr-lines
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Formatting and lint
+        run: |
+          cargo fmt -p bae-ui -p bae-ui-motion --check
+          cargo clippy --release --locked -p bae-ui -p bae-ui-motion --all-targets --no-deps -- -D warnings
+      - name: Test frame boundaries, ticks and labels
+        if: always()
+        shell: bash
+        run: |
+          cargo test --release --locked -p bae-ui -p bae-ui-motion --lib --no-fail-fast -- the_first_ruler_label_is_readable pressing_in_another_window hovering_a_style_in_a_floating_panel font_style_popup_fits font_picker_ clicks::tests:: --test-threads=1 --nocapture 2>&1 | tee tests.log
+      - name: Same machine before and after, 200 open transforms
+        shell: bash
+        run: |
+          git cat-file -e bbe03145fb7^{commit}
+          for code in after before; do
+            if [[ "$code" == before ]]; then git restore --source=bbe03145fb7 -- crates/bae-ui-motion/src crates/bae-ui/src; fi
+            cat >>crates/bae-ui-motion/src/timeline/tests/mod.rs <<'RUST'
+          #[test]
+          fn expanded_layers_cost() {
+              let mut h = H::new();
+              h.width = 1920.;
+              h.tessellate = true;
+              let mut tl = TimelinePanel::default();
+              let mut layers = vec![h.layer.clone()];
+              for _ in 1..200 {
+                  layers.push(path(&h.run("layer.create", json!({"comp":h.comp,"kind":"solid"}))["path"]));
+              }
+              for layer in &layers {
+                  tl.expanded.insert(layer.to_string());
+                  tl.expanded.insert(format!("{layer}#transform"));
+              }
+              for zoom in [0.,1.] {
+                  tl.zoom = zoom;
+                  for _ in 0..15 { h.frame(&mut tl,vec![],Modifiers::NONE); }
+                  assert!(tl.expanded.len()>=400);
+                  let t=std::time::Instant::now();
+                  for i in 0..300 {
+                      let at = pos2(1000.+(i%300) as f32,280.);
+                      h.frame(&mut tl,vec![Event::PointerMoved(at)],Modifiers::NONE);
+                  }
+                  eprintln!("PERF 200 expanded zoom {zoom}: {:.4} ms/frame", t.elapsed().as_secs_f64()*1000./300.);
+              }
+          }
+          RUST
+            cargo test --release --locked -p bae-ui-motion --lib --no-run --message-format=json > compile.json
+            cp "$(jq -r 'select(.reason=="compiler-artifact" and .target.name=="bae_ui_motion" and .executable!=null)|.executable' compile.json)" "$code"
+          done
+          for rev in before after after before; do
+            "./$rev" expanded_layers_cost --nocapture 2>&1 | tee -a "$rev.log"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: feedback017-linux
+          path: '*.log'
+          retention-days: 7
