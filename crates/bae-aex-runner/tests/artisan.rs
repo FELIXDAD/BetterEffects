@@ -14,7 +14,7 @@ fn discovery_reports_both_renderers_without_menu_or_idle_hooks() {
     assert!(found.commands.is_empty());
     assert!(!found.idle);
     // Inspect the public cache record: returning success alone is not discovery.
-    let saved = serde_json::to_value(found).unwrap();
+    let saved = serde_json::to_value(&found).unwrap();
     let renderers = saved["artisans"].as_array().expect("renderer descriptions");
     for (key, name, interactive) in [
         ("BAE Test Scene", "BAE Scene", false),
@@ -26,6 +26,19 @@ fn discovery_reports_both_renderers_without_menu_or_idle_hooks() {
         assert_eq!(r["api"], serde_json::json!([1, 0]));
         assert_eq!(r["version"], serde_json::json!([1, 3]));
         assert_eq!(r["query"], true);
+        let expected = found
+            .artisans
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|r| r.match_name == key)
+            .unwrap();
+        let mut selected = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+        selected.open_artisan(&plugin, expected).unwrap();
+        let mut wrong = expected.clone();
+        wrong.version[1] += 1;
+        let mut stale = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+        assert!(stale.open_artisan(&plugin, &wrong).is_err());
     }
 }
 

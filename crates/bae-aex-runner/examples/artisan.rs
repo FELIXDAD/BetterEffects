@@ -156,6 +156,43 @@ pub unsafe extern "C" fn GeneralMain(
     }
 }
 
+// Observe ancestry and private handles separately. Never make one suite
+// result a precondition for the renderer to continue.
+unsafe fn inspect(p: In, g: Global, i: Instance, r: Render, q: ae::PR_QueryContextH) {
+    // SAFETY: all supplied contexts are borrowed from the current callback.
+    unsafe {
+        let role = mode(p);
+        let code = suite::<ae::AEGP_ArtisanUtilSuite1>(
+            (*p).pica_basicP,
+            ae::kAEGPArtisanUtilSuite,
+            1,
+            |io| {
+                macro_rules! read {
+                    ($slot:ident, $key:expr) => {{
+                        let mut handle = null_mut();
+                        let code = slot!(io.$slot)($key, &mut handle);
+                        event(role, stringify!($slot), code, number(handle));
+                    }};
+                }
+                read!(AEGP_GetGlobalContextFromInstanceContext, i);
+                read!(AEGP_GetGlobalData, g);
+                read!(AEGP_GetInstanceData, i);
+                if !r.is_null() {
+                    read!(AEGP_GetInstanceContextFromRenderContext, r);
+                    read!(AEGP_GetRenderData, r);
+                }
+                if !q.is_null() {
+                    read!(AEGP_GetInstanceContextFromQueryContext, q);
+                }
+                0
+            },
+        );
+        if code != 0 {
+            event(role, "ArtisanUtil", code, number(i));
+        }
+    }
+}
+
 unsafe extern "C" fn start(p: In, g: Global, out: *mut Handle) -> i32 {
     // SAFETY: the probe owns no private data. The host supplies the output.
     unsafe {
@@ -185,6 +222,7 @@ unsafe extern "C" fn open(
     unsafe {
         let Some(out) = out.as_mut() else { return BAD };
         *out = null_mut();
+        inspect(p, g, i, null_mut(), null_mut());
         event(
             mode(p),
             "InstanceSetup",
@@ -257,7 +295,7 @@ unsafe extern "C" fn end(
 
 unsafe extern "C" fn query(
     p: In,
-    _: Global,
+    g: Global,
     i: Instance,
     q: ae::PR_QueryContextH,
     kind: ae::PR_QueryType,
@@ -273,6 +311,7 @@ unsafe extern "C" fn query(
             0,
             format!("{} {} {kind}", number(i), number(q)),
         );
+        inspect(p, g, i, null_mut(), q);
         if kind != ae::PR_QueryType_TRANSFORM as ae::PR_QueryType {
             return 0;
         }
@@ -300,7 +339,7 @@ unsafe extern "C" fn query(
 
 unsafe extern "C" fn draw(
     p: In,
-    _: Global,
+    g: Global,
     i: Instance,
     r: Render,
     _: Handle,
@@ -311,6 +350,7 @@ unsafe extern "C" fn draw(
     unsafe {
         let role = mode(p);
         let basic = (*p).pica_basicP;
+        inspect(p, g, i, r, null_mut());
         event(role, "Render", 0, format!("{} {}", number(i), number(r)));
         let result = suite::<ae::AEGP_CanvasSuite8>(basic, ae::kAEGPCanvasSuite, 14, |io| {
             let (mut bins, mut count) = (0, 0);

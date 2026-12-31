@@ -776,6 +776,7 @@ fn scan_cli() -> u8 {
 /// The loaded effect, its instances and the frame memory.
 #[derive(Default)]
 struct State {
+    artisan: Option<Box<bae_aex_runner::artisan::Session>>,
     movie: Option<bae_aex_runner::aeio::Movie>,
     files: Option<bae_aex_runner::aeio::Formats>,
     module: Option<Module>,
@@ -829,6 +830,18 @@ impl State {
 
     fn handle(&mut self, request: Request) -> Reply {
         match request {
+            Request::OpenArtisan(plugin, expected) => {
+                if self.artisan.is_some() || self.module.is_some() || self.files.is_some() {
+                    return Reply::Failed("renderer needs a dedicated runner".into());
+                }
+                match bae_aex_runner::artisan::Session::open(&plugin, &expected) {
+                    Ok(renderer) => {
+                        self.artisan = Some(Box::new(renderer));
+                        Reply::Done
+                    }
+                    Err(e) => Reply::Failed(e),
+                }
+            }
             Request::FileFormats(plugin) => {
                 if self.files.is_some() {
                     return Reply::Failed("file plug-in already started".into());

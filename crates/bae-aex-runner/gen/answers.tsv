@@ -4,6 +4,7 @@ AEGP Register Suite	AEGP_RegisterCommandHook	part	通用插件的会叫；效果
 AEGP Register Suite	AEGP_RegisterUpdateMenuHook	part	通用插件的会叫；效果自己登记的不叫（日志说一次）
 AEGP Register Suite	AEGP_RegisterArtisan	part	独立通用插件可登记普通三维渲染器，保存名称、版本和回调。尚不能选择和渲染。
 AEGP Register Suite	AEGP_RegisterInteractiveArtisan	part	独立通用插件可登记交互三维渲染器，保存名称、版本和回调。尚未接入查看器。
+AEGP Artisan Util Suite	*	part	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。
 AEGP Register Suite	AEGP_RegisterIO	part	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	part	保存格式名，分配编号。独立通用插件登记的普通素材可导入
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	part	按后缀选择导入插件，内置格式优先。没有可匹配的后缀时报不支持

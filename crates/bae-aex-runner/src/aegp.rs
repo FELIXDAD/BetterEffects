@@ -1044,6 +1044,7 @@ fn by_name(
 
 mod adv_app;
 mod application;
+pub mod artisan;
 mod camera;
 mod collections;
 mod comp;
@@ -1155,6 +1156,10 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         }
         n if n == ae::kAEGPPersistentDataSuite && v(ae::kAEGPPersistentDataSuiteVersion3) => {
             stub_pointer(&PERSISTENT_DATA_SUITE3)
+        }
+        // AE 26.2.1 exposes the six v1 functions in v2 as well.
+        n if n == ae::kAEGPArtisanUtilSuite && matches!(version, 1 | 2) => {
+            padded_suite!(name, artisan::UTIL)
         }
         n if n == ae::kAEGPUtilitySuite => utility_suite(version)?,
         n if n == ae::kAEGPRegisterSuite && (6..=8).contains(&version) => {

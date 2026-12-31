@@ -64,11 +64,11 @@ unsafe extern "C" fn about_hook(
 // Each renderer belongs to the thread that started its general plug-in.
 // Keep a copy of the entries (the caller may use a stack table), never
 // the caller's table pointer. The library stays loaded until process exit.
-struct Renderer {
-    description: Artisan,
-    _owner: ae::AEGP_PluginID,
-    _refcon: *mut c_void,
-    _calls: ae::PR_ArtisanEntryPoints,
+pub(super) struct Renderer {
+    pub(super) description: Artisan,
+    pub(super) owner: ae::AEGP_PluginID,
+    pub(super) refcon: *mut c_void,
+    pub(super) calls: ae::PR_ArtisanEntryPoints,
 }
 
 thread_local! {
@@ -78,6 +78,27 @@ thread_local! {
 /// Only descriptions can cross the process boundary.
 pub(crate) fn artisans() -> Vec<Artisan> {
     RENDERERS.with_borrow(|all| all.iter().map(|r| r.description.clone()).collect())
+}
+
+/// Revalidate the cached key and version in a fresh renderer process.
+pub(super) fn load_renderer(
+    path: &std::path::Path,
+    expected: &Artisan,
+) -> Result<Renderer, String> {
+    RENDERERS.with_borrow_mut(Vec::clear);
+    let result = general::started_as(path, false);
+    let registered = RENDERERS.with_borrow_mut(std::mem::take);
+    result?;
+    registered
+        .into_iter()
+        .find(|r| {
+            let d = &r.description;
+            d.match_name == expected.match_name
+                && d.interactive == expected.interactive
+                && d.api == expected.api
+                && d.version == expected.version
+        })
+        .ok_or_else(|| format!("renderer {} missing or changed", expected.match_name))
 }
 
 unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
@@ -142,9 +163,9 @@ unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
     RENDERERS.with_borrow_mut(|all| {
         all.push(Renderer {
             description,
-            _owner: id,
-            _refcon: refcon,
-            _calls: calls,
+            owner: id,
+            refcon,
+            calls,
         })
     });
     ok()
@@ -469,9 +490,9 @@ mod tests {
                         .iter()
                         .find(|r| r.description.interactive == interactive)
                         .unwrap();
-                    assert_eq!(r._owner, id);
-                    assert_eq!(r._refcon, refcon);
-                    let copied = r._calls.render_func;
+                    assert_eq!(r.owner, id);
+                    assert_eq!(r.refcon, refcon);
+                    let copied = r.calls.render_func;
                     assert!(copied.is_some());
                     assert!(!r.description.query);
                     assert_eq!(r.description.version, [2, 0]);

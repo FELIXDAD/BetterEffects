@@ -1,11 +1,11 @@
 类	属于	AE 26 给的版本	名字	BAE	怎么回应	在哪（crates/bae-aex-runner/src）	测试	和 AE 26.2.1 比过
 接口函数	AE Plugin Helper Suite	1	PF_GetCurrentTool	和 AE 不同	永远答“选取工具”	host/events.rs:83		
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalContextFromInstanceContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromRenderContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromQueryContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetRenderData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalContextFromInstanceContext	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:69	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromRenderContext	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:74	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromQueryContext	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:79	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalData	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:84	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceData	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:89	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetRenderData	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:94	有	
 接口函数	AEGP Camera Suite	1 2	AEGP_GetCamera	做了	不用做事：只有三维渲染器问得着，别人问 AE 也拒绝	aegp/camera.rs:338		
 接口函数	AEGP Camera Suite	1 2	AEGP_GetCameraType	做了		aegp/camera.rs:291		量过
 接口函数	AEGP Camera Suite	1 2	AEGP_GetDefaultCameraDistanceToImagePlane	做了		aegp/camera.rs:377		量过
@@ -560,11 +560,11 @@
 接口函数	AEGP Register Suite	6	AEGP_RegisterVersionHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
-接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	一半	独立通用插件可登记普通三维渲染器，保存名称、版本和回调。尚不能选择和渲染。	aegp/register.rs:83	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	一半	独立通用插件可登记普通三维渲染器，保存名称、版本和回调。尚不能选择和渲染。	aegp/register.rs:104	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterIO	一半	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。	aegp/register.rs:80	有	量过
 接口函数	AEGP Register Suite	6	AEGP_RegisterIdleHook	一半	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑	aegp/script.rs:191	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	假装成功	收下，跟踪器不出现（日志写一句）	aegp/register.rs:98		
-接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	一半	独立通用插件可登记交互三维渲染器，保存名称、版本和回调。尚未接入查看器。	aegp/register.rs:83	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	一半	独立通用插件可登记交互三维渲染器，保存名称、版本和回调。尚未接入查看器。	aegp/register.rs:104	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:114		
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/dynamic.rs:26		
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/render.rs:505	有	

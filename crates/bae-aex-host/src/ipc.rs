@@ -35,7 +35,7 @@ use crate::keys::{KeySet, KeysHeld};
 use crate::layers::{CompList, ListTold, ListsHeld};
 use crate::memory::{self, Watch};
 use crate::params::{ParamDescriptor, ParamValue};
-use crate::stay::{FileFormat, MenuCommand, Now, Stays};
+use crate::stay::{Artisan, FileFormat, MenuCommand, Now, Stays};
 use crate::turns::{Turn, Turns};
 use crate::ui::{Rgba, UiAnswer, UiEvent, UiEventKind};
 
@@ -1809,6 +1809,8 @@ pub struct FileImport {
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
+    /// Start one renderer in its own process after rechecking discovery.
+    OpenArtisan(PathBuf, Box<Artisan>),
     /// Start a general plug-in in a dedicated file I/O process.
     FileFormats(PathBuf),
     /// Ask one registered reader whether it can open this file.
@@ -3197,6 +3199,24 @@ impl Runner {
             "the plug-in did not answer within {} s and was stopped",
             timeout.as_secs()
         ))
+    }
+
+    /// Bind one renderer for this runner's lifetime. Use the frame watchdog
+    /// so a hang or cancellation during setup cannot block the viewer.
+    pub fn open_artisan(&mut self, plugin: &Path, renderer: &Artisan) -> Result<(), RunnerError> {
+        let request = Request::OpenArtisan(plugin.to_owned(), Box::new(renderer.clone()));
+        let reply = self.exchange_frame(&request).map_err(|e| match e {
+            RunnerError::Crashed(why) => {
+                RunnerError::Crashed(format!("{}: {why}", renderer.match_name))
+            }
+            other => other,
+        })?;
+        match reply {
+            Reply::Done => Ok(()),
+            other => Err(RunnerError::Failed(format!(
+                "unexpected renderer reply {other:?}"
+            ))),
+        }
     }
 
     /// Start just the file plug-in. Unlike a resident, it keeps serving
