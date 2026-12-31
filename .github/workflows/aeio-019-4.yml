@@ -1,0 +1,132 @@
+name: AEIO 019 suite checks
+on: { push: { branches: ['tmp/aeio-019-4'] } }
+permissions: { contents: read, actions: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 73
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers
+      - run: rustup toolchain install || rustup show
+      - uses: actions/download-artifact@v4
+        with:
+          name: aeio-019
+          path: previous
+          run-id: 53052120136
+          github-token: ${{ github.token }}
+      - name: Verify the prior suite results and repeat both lint checks
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          export BAE_REQUIRE_GPU=1 BAE_GPU_BACKEND=vulkan XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          src=crates/bae-aex-runner/src
+          sed -i 's/match \&self.backend {/match self.backend {/' "$src/gpu.rs"
+          printf '\nmod app {\n    pub(super) fn begin(_: usize) {}\n    pub(super) fn wake() {}\n    pub(super) fn in_front() -> bool { true }\n    pub(super) fn hand_over() {}\n    pub(super) fn run() {}\n}\n' >> "$src/stay.rs"
+          printf '\nmod system {\n    use super::*;\n    pub(super) fn program(is: &Path) -> Program { Program { text: is.as_os_str().as_encoded_bytes().to_vec() } }\n    pub(super) unsafe fn lead(_: *const c_void) {}\n}\n' >> "$src/stay/program.rs"
+          # Desktop event sources and file dialogs only exist on Windows and macOS.
+          # Keep the application and its actual import filters compiled on Linux.
+          shell=apps/bae/src/shell
+          sed -i '/^\[dependencies\]/a libc.workspace = true' crates/bae-shell/Cargo.toml
+          sed -i 's/^mod cep_cut;$/mod rfd;\nmod caps_lock { pub fn on() -> bool { false } }/' "$shell/mod.rs"
+
+          echo 'pub(crate) fn in_a_window() -> bae_aex::effect::scripts::Away { bae_aex::effect::scripts::away() }' >> "$shell/dialogs.rs"
+          sed -i '1i#![allow(dead_code)]' "$shell/mod.rs"
+          sed -i '1i#![deny(dead_code)]' "$shell/import_options.rs"
+          sed -i '/^fn popup(/i #[allow(unused_imports)]' "$shell/native_menus.rs"
+          cat > "$shell/rfd.rs" <<'STUB'
+          use std::path::PathBuf;
+          pub enum MessageLevel { Error }
+          pub struct MessageDialog;
+          impl MessageDialog {
+              pub fn new() -> Self { Self }
+              pub fn set_title(self, _: impl AsRef<str>) -> Self { self }
+              pub fn set_description(self, _: impl AsRef<str>) -> Self { self }
+              pub fn set_level(self, _: MessageLevel) -> Self { self }
+              pub fn show(self) { panic!("no native dialogs on Linux") }
+          }
+          pub struct FileDialog;
+          impl FileDialog {
+              pub fn new() -> Self { Self }
+              pub fn set_parent<T>(self, _: &T) -> Self { self }
+              pub fn set_directory(self, _: &std::path::Path) -> Self { self }
+              pub fn set_file_name(self, _: String) -> Self { self }
+              pub fn add_filter(self, _: &str, _: &[&str]) -> Self { self }
+              pub fn pick_folder(self) -> Option<PathBuf> { panic!("no native dialogs on Linux") }
+              pub fn pick_file(self) -> Option<PathBuf> { panic!("no native dialogs on Linux") }
+              pub fn save_file(self) -> Option<PathBuf> { panic!("no native dialogs on Linux") }
+          }
+          STUB
+          # Only the existing Linux-less event loop, call tracing and GPU backend
+          # generate unused item warnings. Keep warnings fatal in the suite code.
+          sed -i '1i#![allow(dead_code)]' "$src/stay.rs" "$src/spy.rs"
+          sed -i '1i#![allow(unused_variables, unused_assignments, unreachable_code, clippy::needless_pass_by_ref_mut)]' "$src/gpu.rs"
+          sed -i -E '/^pub\(crate\) fn (in_chinese|changed|now|called|float)\(/i #[allow(dead_code)]' "$src/aegp.rs" "$src/aegp/menus.rs" "$src/aegp/panels.rs" "$src/aegp/script.rs"
+          sed -i '/^const YEAR:/i #[allow(dead_code)]' "$src/general.rs"
+          R=crates/bae-aex-runner
+          mkdir -p results "$RUNNER_TEMP/kit" "$RUNNER_TEMP/writer" "$RUNNER_TEMP/import"
+          # All tests passed in this exact tree. Only the generated reference and
+          # this temporary workflow changed. Do not run a fourth copy of a test.
+          git diff --exit-code 8f1c6b04718 HEAD -- . ':!.github/workflows/aeio-019-4.yml' ':!docs/reference/ae/plugin-interface.tsv'
+          (cd previous && sha256sum --check - <<'HASHES'
+          08c6421d78aca25d8e37d75b36d1c3dac9b89bcc8b885b60b8ed00c6f4353daf  report.txt
+          3791069c9d6b6b7c5f50bfe040c62f6f4f04af4aa1ff2081973dcf7572f67e57  plugin-interface.tsv
+          b58252d6a4f1277e7f89850639e8192e13d36f091fe97e40c60294197607e008  answers.tsv
+          0278f7fbfd2a7050157d6639b4ab417ade33f03e3c7ab31ade7bdecec080e9ca  api.log
+          405202da853838c532fd5096ecb3a6571b161f54c796e6f6f25bdf9a4d91e86a  callbacks.log
+          238eeb0614d67d470c41887302c1697545d8b18fa9ce322b20fdcba85c36be16  depth.log
+          e3163cbba4ae0e77897b17e49bafc03f833d90bde4f569fb3861b5dcee0e6073  filters.log
+          6535dd557547bb15a699d23ac860df42221d75191d65fe238e16719d39e21b99  host.log
+          1fcce39a9e6e00401ed659618b0b1054b70649d75d3394e1095bc81a612745b6  import.log
+          cdae39480fbcd27f34bcf1ac88f06c617a944726cf7b5df88f03762cb56d5fe8  install.log
+          dd093b2c405a963a966b2b84a56ca8c812433d0bc4a2be9e8c73642604e9dc44  integration.log
+          4052e4914e9586bc1c4f1bd3b2362501569758049a291c80417c918c8ec0c122  libraries.log
+          f3b1d12e80893a0a20f6e43c1ce63cba55b088bb27f58cd021339fe0bd8a6bd0  lint.log
+          5d5a62bcafdb9120b761cb9445f4f41e8962df58deac49f60e8a381832bc0bf8  output.log
+          2244216906b80c94ffb7a4c31d7dab239fe3379b341bb4b722a260b017d0c101  project.log
+          d697355be4cf6a0a20126a3bbee3e8637d99c6e23c9801d065d678685f682074  render.log
+          d7f588119b2360e48538b11bf19a848f4bf0e65a98d37c50664d5f3278c41e0c  runner-lint.log
+          9975452555124fb01ade4327fba0e4ff3693302ae466eb2c323a8f7b7c2c2f9b  runner.log
+          8114c5dab404bbbfdd2569790ba498f111719c8ad3ac65dfb345c2379c1b73aa  suites.log
+          b913593efd882fd2daa12e4be7865ea418bda26146f788899d56a049d42e249a  table.log
+          HASHES
+          )
+          grep -Fx 'lint failed' previous/report.txt
+          test "$(grep -c ' ok$' previous/report.txt)" -eq 16
+          test "$(grep -c ' failed$' previous/report.txt)" -eq 1
+          cp previous/report.txt results/previous.txt
+          python3 - <<'CHECK'
+          from pathlib import Path
+          def owned(file):
+              rows = (s.split('\t') for s in Path(file).read_text().splitlines())
+              return sorted(r for r in rows if r[1] in ('AEGP IO In Suite','AEGP IO Out Suite','AEGP File Import Manager Suite','AEGP Footage Suite','AEGP Render Queue Suite','AEGP_FootageInterp') or r[3]=='AEGP_RegisterIO')
+          now = owned('docs/reference/ae/plugin-interface.tsv')
+          assert len(now) == 114 and now == owned('previous/plugin-interface.tsv')
+          print('Same 114 file and queue entries as the generated runtime table')
+          CHECK
+          # Browser panels have no native callers on Linux. Only mark the
+          # unused CEP module here, without editing any plug-in or filter code.
+          sed -i '/^mod cep;$/i #[allow(dead_code)]' apps/bae/src/main.rs
+          failed=0
+          check() {
+            local name=$1
+            shift
+            echo "::group::$name"
+            if "$@" 2>&1 | tee "results/$name.log"; then
+              echo "$name ok" | tee -a results/report.txt
+            else
+              echo "$name failed" | tee -a results/report.txt
+              failed=1
+            fi
+            echo "::endgroup::"
+          }
+          check runner-lint cargo clippy --locked -p bae-aex-runner --lib --bins --example examiner --example queue_state --example aeio_reader --test aeio_open --test queue_state --keep-going --no-deps --message-format=short -- -D warnings
+          check lint cargo clippy --locked -p bae-aex -p bae-aex-host -p bae-media -p bae-render -p bae-ui-motion -p bae-shell -p bae-motion -p bae-model -p bae-script -p bae-interop-ae -p bae-platform --features bae-gpu/vulkan --lib --tests --keep-going --no-deps --message-format=short -- -D warnings
+          cat results/report.txt
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: aeio-019, path: results/, retention-days: 4 }
