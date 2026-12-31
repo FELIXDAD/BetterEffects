@@ -1,0 +1,315 @@
+//! One history picker for Project Settings, File > Collaborate and the first invitation.
+//! The document owns policy, persistence and the list of outstanding receipts.
+use bae_ui::dialog::{self, Alert, AlertButton, AlertKind, Outcome};
+use bae_ui::{PanelContext, tr};
+use egui::{Id, Ui};
+
+use super::{Dialog, SharedDialogs, fields, shared};
+
+pub const OPEN: &str = "collab.retention";
+pub const APPLY: &str = "collab.apply_retention";
+pub const TITLE: &str = "Keep Edit History...";
+const LABEL: &str = "Keep Edit History";
+const FIRST: &str = "Editing Together";
+const OPTIONS: [&str; 4] = ["All", "7 Days", "1 Day", "1 Hour"];
+const NOTE: &str = "Keep each edit for this long, then keep only versions.";
+const ALL_NOTE: &str = "Keep every edit and every named version.";
+const TIP: &str = "BAE saves versions less often as they age, up to six months. Named versions are always kept. If individual edits exceed twice the current project size (at least 20 MB), the oldest synced edits become versions sooner.";
+const ALL_TIP: &str = "This choice applies to everyone in the project. Choosing a time limit keeps older versions and reduces file size.";
+const WAITING: &str = "Waiting for {name} to sync";
+const STOP: &str = "Stop Waiting";
+const RELEASE: &str = "Stop waiting for {name} when you click OK";
+const CONFIRM: &str = "Stop waiting for {name}? Older edits may be removed. When they reconnect, changes that cannot be merged will be saved in a separate project.";
+const READ_ONLY: &str = "You can only view this project’s history settings.";
+
+pub(super) const ZH: &[(&str, &str)] = &[
+    (TITLE, "保留编辑历史…"),
+    (LABEL, "保留编辑历史"),
+    (FIRST, "开始协作"),
+    ("Keep All", "全部保留"),
+    ("7 Days", "7 天"),
+    ("1 Day", "1 天"),
+    ("1 Hour", "1 小时"),
+    (NOTE, "这段时间内保留每一步，更早的只保留版本节点。"),
+    (ALL_NOTE, "保留每一步编辑和所有命名版本。"),
+    (
+        TIP,
+        "自动版本越早越稀疏，最多保留半年，命名版本永久保留。编辑明细超过当前项目大小的两倍（最低 20 MB）时，较早且已同步的明细会提前收成节点。",
+    ),
+    (
+        ALL_TIP,
+        "这项设置对项目里的所有人都生效。选择保留时长可以减小文件，较早的版本节点仍会保留。",
+    ),
+    (WAITING, "正在等 {name} 同步"),
+    (STOP, "不等他"),
+    (RELEASE, "点“确定”后将不再等 {name}"),
+    (
+        CONFIRM,
+        "不再等 {name} 同步？较早的编辑明细可能被清理。对方重新上线时，无法合并的修改会另存为独立项目。",
+    ),
+    (READ_ONLY, "此项目的历史设置只能查看。"),
+];
+
+/// The order in the dropdown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Period {
+    #[default]
+    All,
+    Week,
+    Day,
+    Hour,
+}
+const PERIODS: [Period; 4] = [Period::All, Period::Week, Period::Day, Period::Hour];
+
+#[derive(Clone, Debug, Default)]
+pub struct Status {
+    pub generation: u64,
+    pub current: Period,
+    pub writable: bool,
+    pub ask: bool,
+    /// Stable client ID and display name. Names need not be unique.
+    pub blockers: Vec<(String, String)>,
+}
+
+/// Consumed by the shell after the frame. An invocation alone cannot release a client.
+#[derive(Debug)]
+pub struct Change {
+    pub generation: u64,
+    pub previous: Period,
+    pub value: Period,
+    pub first: bool,
+    pub release: Vec<(String, String)>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct History {
+    pub status: Status,
+    asked: Option<u64>,
+    change: Option<Change>,
+}
+
+impl SharedDialogs {
+    /// Update on a document or presence change and on opening either editor.
+    pub fn publish_retention(&self, status: Status, open: bool) {
+        let mut d = self.lock();
+        let first = status.writable && status.ask && d.history.asked != Some(status.generation);
+        if first {
+            d.history.asked = Some(status.generation);
+        }
+        let editor = (first || open).then(|| Editor::new(&status, first));
+        d.history.status = status;
+        if let Some(editor) = editor {
+            let dialog = Dialog::Retention(Box::new(editor));
+            if d.open.is_none() {
+                d.open = Some(dialog);
+            } else if first {
+                d.waiting.push_back(dialog);
+            }
+        }
+    }
+
+    pub fn take_retention_change(&self) -> Option<Change> {
+        self.lock().history.change.take()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Editor {
+    generation: u64,
+    previous: Period,
+    chosen: Period,
+    first: bool,
+    confirm: Option<(String, String)>,
+    release: Vec<(String, String)>,
+}
+
+impl Editor {
+    pub(super) fn new(status: &Status, first: bool) -> Self {
+        Self {
+            generation: status.generation,
+            previous: status.current,
+            chosen: if first { Period::Day } else { status.current },
+            first,
+            confirm: None,
+            release: Vec::new(),
+        }
+    }
+
+    pub(super) fn ui(&mut self, ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
+        let id = Id::new("bae-ui-motion.retention");
+        let dialogs = shared(cx.resources);
+        let status = dialogs.lock().history.status.clone();
+        if self.generation != status.generation || self.first && (!status.ask || !status.writable) {
+            return false;
+        }
+        let confirming = self.confirmation(ctx, id);
+        let title = if self.first { FIRST } else { LABEL };
+        let shown = dialog::window(ctx, id, tr(title), |ui| {
+            fields::rows(ui);
+            ui.set_width(438.0);
+            self.fields(ui, &status);
+            if self.first {
+                dialog::button_row(ui, true, tr("OK"), tr("Keep All"))
+            } else {
+                fields::buttons(ui, status.writable)
+            }
+        });
+        if confirming {
+            return true;
+        }
+        match shown {
+            Some(Outcome::Ok) => {
+                self.submit(cx);
+            }
+            Some(Outcome::Cancel) | None
+                if shown.is_some() || dialog::closed_by_title_bar(ctx, id) =>
+            {
+                // Refusing a limit is an explicit choice too. Never discard edits on Esc.
+                if self.first {
+                    self.chosen = Period::All;
+                    self.submit(cx);
+                }
+            }
+            _ => return true,
+        }
+        false
+    }
+
+    pub(super) fn submit(&mut self, cx: &mut PanelContext<'_>) -> bool {
+        if self.chosen == Period::All {
+            self.release.clear();
+        }
+        if !self.first && self.chosen == self.previous && self.release.is_empty() {
+            return false;
+        }
+        let dialogs = shared(cx.resources);
+        dialogs.lock().history.change = Some(Change {
+            generation: self.generation,
+            previous: self.previous,
+            value: self.chosen,
+            first: self.first,
+            release: std::mem::take(&mut self.release),
+        });
+        cx.invoke(APPLY);
+        true
+    }
+
+    pub(super) fn confirmation(&mut self, ctx: &egui::Context, id: Id) -> bool {
+        let Some((_, name)) = &self.confirm else {
+            return false;
+        };
+        let question = Alert::new(
+            AlertKind::Warning,
+            tr(CONFIRM).replace("{name}", name),
+            vec![
+                AlertButton::new(tr(STOP)),
+                AlertButton::new(tr("Cancel")).cancel().default(),
+            ],
+        );
+        if let Some(button) = dialog::alert(ctx, id.with("stop_waiting"), &question) {
+            let client = self.confirm.take().expect("confirming a client");
+            if button == 0 {
+                self.release.push(client);
+            }
+        }
+        true
+    }
+
+    pub(super) fn fields(&mut self, ui: &mut Ui, status: &Status) {
+        let writable = self.generation == status.generation && status.writable;
+        ui.horizontal(|ui| {
+            let label = tr(LABEL);
+            ui.label(label);
+            let labels = OPTIONS.map(tr);
+            ui.add_enabled_ui(writable, |ui| {
+                let shown = labels[self.chosen as usize];
+                if let Some(i) = bae_ui::widgets::list_dropdown(
+                    ui,
+                    ui.id().with("history-period"),
+                    shown,
+                    Some(self.chosen as usize),
+                    &labels.map(Some),
+                    144.0,
+                    label,
+                ) {
+                    self.chosen = PERIODS[i];
+                }
+            });
+        })
+        .response
+        .on_hover_text(tr(if self.chosen == Period::All {
+            ALL_TIP
+        } else {
+            TIP
+        }));
+        let (note, tip) = if self.chosen == Period::All {
+            (ALL_NOTE, ALL_TIP)
+        } else {
+            (NOTE, TIP)
+        };
+        let text = egui::RichText::new(tr(if writable { note } else { READ_ONLY }))
+            .color(bae_ui::theme::color::TEXT_DIM);
+        ui.add(egui::Label::new(text).wrap()).on_hover_text(tr(tip));
+        if self.chosen == Period::All || status.blockers.is_empty() {
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .max_height(100.0)
+            .show(ui, |ui| {
+                for client in &status.blockers {
+                    let (id, name) = client;
+                    let pending = self.release.contains(client);
+                    let label = if pending { "Undo" } else { STOP };
+                    ui.push_id(id, |ui| {
+                        ui.horizontal(|ui| {
+                            let name = if name.is_empty() { id } else { name };
+                            let waiting =
+                                tr(if pending { RELEASE } else { WAITING }).replace("{name}", name);
+                            let width = ui.available_width()
+                                - dialog::widest(ui, &[tr(STOP), tr("Undo")])
+                                - 52.0;
+                            ui.add_sized(
+                                [width, dialog::CONTROL_H],
+                                egui::Label::new(waiting).truncate(),
+                            )
+                            .on_hover_text(format!("{name}\n{id}"));
+                            if dialog::pill(ui, tr(label), false, writable).clicked() {
+                                if pending {
+                                    self.release.retain(|pair| pair != client);
+                                } else {
+                                    self.confirm = Some(client.clone());
+                                }
+                            }
+                        });
+                    });
+                }
+            });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_first_writable_invitation_prompts_once_per_project() {
+        let dialogs = SharedDialogs::default();
+        let mut status = Status::default();
+        dialogs.publish_retention(status.clone(), false);
+        assert!(!dialogs.is_open());
+        status.ask = true;
+        dialogs.publish_retention(status.clone(), false);
+        assert!(!dialogs.is_open(), "not writable");
+        status.writable = true;
+        dialogs.publish_retention(status.clone(), false);
+        let Some(Dialog::Retention(editor)) = dialogs.lock().open.take() else {
+            panic!("missing prompt")
+        };
+        assert_eq!(editor.chosen, Period::Day);
+        dialogs.publish_retention(status.clone(), false);
+        assert!(!dialogs.is_open(), "same invitation twice");
+        status.generation += 1;
+        dialogs.publish_retention(status, false);
+        assert!(dialogs.is_open());
+    }
+}

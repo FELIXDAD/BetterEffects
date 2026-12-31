@@ -2182,6 +2182,16 @@ impl Shell {
     /// they are kept for the hub and for tests.
     fn run_collab(&mut self, inv: &Invocation) {
         match inv.id.as_str() {
+            bae_ui_motion::dialogs::retention::APPLY => {
+                if let Err(message) =
+                    crate::collab::apply_retention(&mut self.document, self.app.resources())
+                {
+                    self.workspace
+                        .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, message)));
+                }
+                crate::collab::publish_retention(&self.document, self.app.resources(), false);
+                self.request_redraw();
+            }
             crate::collab::ids::SHARE => {
                 // By name: no disk access on the UI thread (#1056).
                 if !self
@@ -2282,6 +2292,7 @@ impl Shell {
         }
         self.forget_presence();
         self.publish_collaborators();
+        crate::collab::publish_retention(&self.document, self.app.resources(), false);
         self.publish_sync();
         self.request_redraw();
     }
@@ -2329,6 +2340,7 @@ impl Shell {
             Ok(false) => {}
             Err(error) => tracing::warn!("editing together: {error:#}"),
         }
+        crate::collab::publish_retention(&self.document, self.app.resources(), false);
         self.publish_sync();
     }
 
@@ -2426,6 +2438,7 @@ impl Shell {
                 .peer_edits(self.document.stage(), &outcome.events, Instant::now());
         }
         if outcome.presence_changed || outcome.status_changed {
+            crate::collab::publish_retention(&self.document, self.app.resources(), false);
             self.publish_collaborators();
         }
         for error in &outcome.errors {

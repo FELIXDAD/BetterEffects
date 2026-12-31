@@ -56,7 +56,92 @@ pub fn is_command(id: &str) -> bool {
             | ids::OFFLINE
             | SHARE_HUB
             | JOIN_HUB
+            | bae_ui_motion::dialogs::retention::APPLY
     )
+}
+
+pub const RETENTION_CHANGED: &str =
+    "The project or its history settings changed. Open the settings again.";
+
+fn period(value: bae_sync::HistoryRetention) -> bae_ui_motion::dialogs::retention::Period {
+    use bae_sync::HistoryRetention as H;
+    use bae_ui_motion::dialogs::retention::Period as P;
+    match value {
+        H::All => P::All,
+        H::Week => P::Week,
+        H::Day => P::Day,
+        H::Hour => P::Hour,
+    }
+}
+
+/// Refresh at document, connection and dialog boundaries. Do not query receipts on playback.
+pub fn publish_retention(
+    doc: &crate::document::Document,
+    resources: &bae_app::Resources,
+    open: bool,
+) {
+    let Some(dialogs) = resources.get::<bae_ui_motion::SharedDialogs>() else {
+        return;
+    };
+    let crate::document::RetentionStatus {
+        current,
+        writable,
+        ask,
+        blockers,
+    } = doc.retention_status();
+    let native = doc.location().is_none_or(is_team_project);
+    dialogs.publish_retention(
+        bae_ui_motion::dialogs::retention::Status {
+            generation: doc.generation(),
+            current: period(current),
+            writable: writable && native,
+            ask: ask && native,
+            blockers,
+        },
+        open,
+    );
+}
+
+/// Only a confirmed choice for the same project and same waiting clients may be applied.
+pub fn apply_retention(
+    doc: &mut crate::document::Document,
+    resources: &bae_app::Resources,
+) -> Result<(), String> {
+    use bae_sync::HistoryRetention as H;
+    use bae_ui_motion::dialogs::retention::Period as P;
+    let Some(change) = resources
+        .get::<bae_ui_motion::SharedDialogs>()
+        .and_then(|d| d.take_retention_change())
+    else {
+        return Ok(());
+    };
+    let status = doc.retention_status();
+    if doc.generation() != change.generation
+        || !status.writable
+        || doc.location().is_some_and(|p| !is_team_project(p))
+        || change.previous != period(status.current)
+        || (change.first && !status.ask)
+        || change
+            .release
+            .iter()
+            .any(|client| !status.blockers.contains(client))
+    {
+        return Err(tr(RETENTION_CHANGED).to_owned());
+    }
+    let value = match change.value {
+        P::All => H::All,
+        P::Week => H::Week,
+        P::Day => H::Day,
+        P::Hour => H::Hour,
+    };
+    if change.first || status.current != value {
+        doc.set_retention(value)?;
+    }
+    for (id, _) in change.release {
+        doc.stop_waiting_for(&id)?;
+    }
+    doc.save_versions(true)
+        .map_err(|error| version_error(&error))
 }
 
 /// Whoever opens a BAE project edits it together with the others who have

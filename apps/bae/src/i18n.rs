@@ -553,6 +553,10 @@ const ZH: &[(&str, &str)] = &[
         crate::files::SAYS_FOLDERS,
         "以下内容仍提到了这台电脑上的文件夹：",
     ),
+    (
+        crate::collab::RETENTION_CHANGED,
+        "项目或历史设置已变化，请重新打开设置。",
+    ),
     (crate::files::WITHOUT_HISTORY, "不带编辑历史"),
     (
         crate::files::WITHOUT_HISTORY_TIP,
