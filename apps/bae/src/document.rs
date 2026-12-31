@@ -3091,7 +3091,8 @@ impl Document {
                     } else {
                         p.state.name.clone()
                     }
-                });
+                })
+                .or_else(|| docs.history.unmerged_writer(&docs, connection.link_notes()));
             outcome.status_changed |= upgrade != sharing.upgrade_history;
             sharing.upgrade_history = upgrade;
         }

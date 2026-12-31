@@ -148,6 +148,28 @@ impl History {
         }
         Ok(())
     }
+    /// Stale records from a writer who has left cannot be attributed by presence.
+    pub fn unmerged_writer(
+        &self,
+        docs: &dyn crate::DocSet,
+        notes: &crate::LinkNotes,
+    ) -> Option<String> {
+        notes.missing_logs.iter().find_map(|(key, client, logged)| {
+            let d = docs.document(key)?;
+            if !d.is_shallow()
+                || logged.includes_vv(&d.shallow_since_vv().to_vv())
+                || d.oplog_vv().includes_vv(logged)
+            {
+                return None;
+            }
+            Some(match self.doc().get_map(READERS).get(client.as_str()) {
+                Some(ValueOrContainer::Value(LoroValue::String(s))) if !s.is_empty() => {
+                    s.to_string()
+                }
+                _ => client.as_str().to_owned(),
+            })
+        })
+    }
     pub fn legacy_editor(&self, id: &str) -> bool {
         !matches!(
             self.doc().get_map(MODERN).get(id),

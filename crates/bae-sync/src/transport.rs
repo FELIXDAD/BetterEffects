@@ -91,6 +91,8 @@ pub enum NotWritten {
 /// ([`Transport::notes`], [`crate::Connection::link_notes`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LinkNotes {
+    /// Concurrent records still absent at the last Hello, by log owner.
+    pub missing_logs: Vec<(DocKey, crate::ClientId, bae_model::loro::VersionVector)>,
     /// The most recent problem the transport skipped and went on (an
     /// unreadable file, a network hiccup, a log it may not write). Kept until
     /// another one replaces it, so it may be about something that has passed:
@@ -152,7 +154,8 @@ pub struct FileNotes {
 
 impl LinkNotes {
     pub fn is_empty(&self) -> bool {
-        self.last_error.is_none()
+        self.missing_logs.is_empty()
+            && self.last_error.is_none()
             && self.not_written.is_empty()
             && self.not_compacted.is_empty()
             && self.unread.is_empty()

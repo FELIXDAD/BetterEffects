@@ -385,6 +385,7 @@ enum SourceKind {
 
 #[derive(Debug)]
 struct Source {
+    logged: VersionVector,
     doc: DocKey,
     kind: SourceKind,
     generation: Option<String>,
@@ -556,6 +557,7 @@ pub struct DirTransport {
     /// What the logs of the others claim to hold, by document: compared with
     /// what the project's file has.
     others: BTreeMap<DocKey, VersionVector>,
+    missing_logs: Vec<(DocKey, ClientId, VersionVector)>,
     client: ClientId,
     config: DirConfig,
     /// Held while attached (one session per client ID). `None`: read-only.
@@ -907,6 +909,7 @@ impl DirTransport {
             root,
             file: None,
             others: BTreeMap::new(),
+            missing_logs: Vec::new(),
             client,
             config,
             has_updates: lock.is_some(),
@@ -1295,6 +1298,7 @@ impl DirTransport {
                 continue;
             }
             self.sources.entry(path.clone()).or_insert_with(|| Source {
+                logged: VersionVector::new(),
                 doc,
                 kind: SourceKind::Log,
                 generation: None,
@@ -1331,6 +1335,7 @@ impl DirTransport {
             self.sources
                 .entry(history.clone())
                 .or_insert_with(|| Source {
+                    logged: VersionVector::new(),
                     doc: DocKey::History,
                     kind: SourceKind::Base,
                     generation: None,
@@ -1548,6 +1553,7 @@ impl DirTransport {
         self.sources.insert(
             path.clone(),
             Source {
+                logged: VersionVector::new(),
                 doc,
                 kind: SourceKind::Log,
                 generation: None,
@@ -1630,6 +1636,7 @@ impl DirTransport {
     /// Read a base snapshot of `doc` (a source from now on).
     fn read_base(&mut self, doc: DocKey, path: PathBuf, full: bool) {
         self.sources.entry(path.clone()).or_insert_with(|| Source {
+            logged: VersionVector::new(),
             doc,
             kind: SourceKind::Base,
             generation: None,
@@ -1687,6 +1694,7 @@ impl DirTransport {
                     }
                 }
                 if src.generation.as_deref() != Some(header.generation.as_str()) {
+                    src.logged = VersionVector::new();
                     src.generation = Some(header.generation);
                     src.offset = header_len;
                 }
@@ -1709,7 +1717,15 @@ impl DirTransport {
                 {
                     live.log(path, f, src.offset);
                 }
-                out.extend(payloads.into_iter().filter_map(|p| Message::decode(p).ok()));
+                for msg in payloads.into_iter().filter_map(|p| Message::decode(p).ok()) {
+                    if let Message::Updates { doc, version, .. }
+                    | Message::Snapshot { doc, version, .. } = &msg
+                        && *doc == src.doc
+                    {
+                        src.logged.merge(version);
+                    }
+                    out.push(msg);
+                }
             }
         }
         for msg in out {
@@ -1873,6 +1889,26 @@ impl DirTransport {
             .filter(|(doc, v)| !theirs.get(*doc).is_some_and(|t| t.includes_vv(v)))
             .map(|(doc, _)| doc.clone())
             .collect();
+        // A combined folder version loses the name of a departed writer.
+        // Keep only concurrent, still missing logs, once per Hello.
+        let mut gaps = Vec::new();
+        if !missing.is_empty() {
+            for (path, src) in &self.sources {
+                if src.kind == SourceKind::Log
+                    && let Some(local) = theirs.get(&src.doc)
+                    && !local.includes_vv(&src.logged)
+                    && !src.logged.includes_vv(local)
+                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                    && let Ok(owner) = ClientId::new(stem)
+                {
+                    gaps.push((src.doc.clone(), owner, src.logged.clone()));
+                }
+            }
+        }
+        if gaps != self.missing_logs {
+            self.missing_logs = gaps;
+            self.notes_changed();
+        }
         if let Some(file) = self.file.as_mut().filter(|_| !missing.is_empty()) {
             file.seen = None;
         }
@@ -3258,6 +3294,7 @@ impl Transport for DirTransport {
 
     fn notes(&self) -> LinkNotes {
         LinkNotes {
+            missing_logs: self.missing_logs.clone(),
             last_error: self.last_error.clone(),
             not_written: self.not_written(),
             updates_too_large: (self.large_updates.iter())

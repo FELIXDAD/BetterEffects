@@ -1083,6 +1083,13 @@ impl Connection {
     /// deleted branch listed either.
     fn show_notes(&mut self, held: &BTreeSet<DocKey>) {
         let shown = LinkNotes {
+            missing_logs: self
+                .raw_notes
+                .missing_logs
+                .iter()
+                .filter(|(doc, _, _)| held.contains(doc))
+                .cloned()
+                .collect(),
             last_error: self.raw_notes.last_error.clone(),
             not_written: (self.raw_notes.not_written.iter())
                 .filter(|(doc, _)| held.contains(doc))
