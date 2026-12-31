@@ -43,11 +43,17 @@ fn unprecompose_shortcut_is_for_precomp_instances() {
         &mut requests,
     );
     assert!(crate::path_menu::handle(crate::path_menu::UNGROUP, &mut cx));
+    let source = query::precomp_source(&h.stage, &instance).unwrap();
     h.apply(requests);
+    assert!(!h.stage.has_prim(&source));
+    h.session().lock().sync(&h.stage);
+    let layers = query::comp_layers(&h.stage, &parent);
+    assert_eq!(h.session().lock().selected_layers, layers);
     assert!(!h.stage.has_prim(&instance));
-    assert_eq!(query::comp_layers(&h.stage, &parent).len(), 3);
+    assert_eq!(layers.len(), 3);
     h.stage.undo(&h.author).unwrap();
     assert_eq!(query::comp_layers(&h.stage, &parent), [instance]);
+    assert!(h.stage.has_prim(&source));
 }
 
 fn render_film(
@@ -109,7 +115,7 @@ fn unprecompose_all_frames_match_and_export_as_ordinary_layers() {
 }
 
 #[test]
-fn unprecompose_lists_external_children_before_reparenting() {
+fn unprecompose_reparents_without_a_prompt() {
     let (mut h, parent, instance) = scene();
     let child = h.run(
         "layer.create",
@@ -131,15 +137,12 @@ fn unprecompose_lists_external_children_before_reparenting() {
         &mut requests,
     );
     crate::unprecompose::run(&mut cx, &h.session());
-    assert!(requests.invocations.is_empty());
-    let dialogs = crate::dialogs::shared(&h.resources);
-    let Some(crate::dialogs::Dialog::Unprecompose(confirmation)) = dialogs.lock().open.take()
-    else {
-        panic!("missing parent list");
-    };
-    assert_eq!(confirmation.layers, std::slice::from_ref(&instance));
-    assert!(confirmation.message.contains("Follower"));
-    assert!(h.stage.has_prim(&instance));
+    let cmd = requests.invocations.pop().unwrap();
+    let output = h.run(&cmd.id, cmd.params);
+    assert!(!h.stage.has_prim(&instance));
+    let text = crate::unprecompose_notice(&output);
+    assert!(text.contains("expanded: 1 · Layers restored: 2"));
+    assert!(text.contains("removed: 1"));
 }
 
 #[test]
@@ -227,4 +230,46 @@ fn expand_change_enter_and_escape_cancel_visual_changes() {
         assert!(!h.dialogs().is_open());
         assert!(h.stage.has_prim(&instance));
     }
+}
+
+#[test]
+fn unprecompose_shutter_follows_the_carrier_and_warns_only_for_new_motion() {
+    let (mut h, comp, instance) = scene();
+    let source = query::precomp_source(&h.stage, &instance).unwrap();
+    let cards = query::comp_layers(&h.stage, &source);
+    h.run("layer.delete", json!({"layers":[cards[0]]}));
+    let Some(mut render) = render_film(&comp) else {
+        return;
+    };
+    let sharp = render(&h);
+    for path in [&comp, &instance] {
+        h.run(
+            "attr.set",
+            json!({"path":path,"attr":"motion_blur","value":Value::Bool(true)}),
+        );
+    }
+    let before = render(&h);
+    assert!(
+        sharp[4].data != before[4].data,
+        "the shutter must actually blur"
+    );
+    h.run("layer.unprecompose", json!({"layers":[instance]}));
+    for (i, (a, b)) in before.iter().zip(render(&h)).enumerate() {
+        let changed = a.data.iter().zip(&b.data).filter(|(x, y)| x != y).count();
+        assert_eq!(changed, 0, "frame {i}");
+    }
+    h.stage.undo(&h.author).unwrap();
+    let path = &cards[1];
+    let attr = "transform:position";
+    h.run(
+        "attr.set_animated",
+        json!({"path":path,"attr":attr,"animated":true,"time":0}),
+    );
+    h.run("attr.set_at",json!({"path":path,"attr":attr,"time":Time::FLICKS_PER_SECOND/3,"value":Value::Vec3([70.,40.,0.])}));
+    let issues = bae_motion::unprecompose::problems(&h.stage, &[instance]);
+    assert!(
+        issues
+            .iter()
+            .any(|p| &p.layer == path && !p.blocking && p.reason.contains("motion blur"))
+    );
 }

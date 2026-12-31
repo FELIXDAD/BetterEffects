@@ -476,7 +476,7 @@
 接口函数	AEGP Memory Suite	1	AEGP_ResizeMemHandle	做了		aegp/script.rs:333		
 接口函数	AEGP Memory Suite	1	AEGP_SetMemReportingOn	做了	不用做事：不统计，数量答 0；只给调试用	aegp/script.rs:349		
 接口函数	AEGP Memory Suite	1	AEGP_GetMemStats	做了	不用做事：不统计，数量答 0；只给调试用	aegp/script.rs:354		
-接口函数	AEGP Output Module Suite	4	AEGP_GetOutputModuleByIndex	做了		aegp/queue.rs:322	有	
+接口函数	AEGP Output Module Suite	4	AEGP_GetOutputModuleByIndex	做了		aegp/queue.rs:354	有	
 接口函数	AEGP Output Module Suite	4	AEGP_GetEmbedOptions	做了		aegp/queue.rs		
 接口函数	AEGP Output Module Suite	4	AEGP_SetEmbedOptions	做了		aegp/queue.rs		
 接口函数	AEGP Output Module Suite	4	AEGP_GetPostRenderAction	做了		aegp/queue.rs	有	
@@ -485,16 +485,16 @@
 接口函数	AEGP Output Module Suite	4	AEGP_SetEnabledOutputs	做了		aegp/queue.rs		
 接口函数	AEGP Output Module Suite	4	AEGP_GetOutputChannels	做了		host.rs:3271	有	
 接口函数	AEGP Output Module Suite	4	AEGP_SetOutputChannels	做了		host.rs:3299	有	
-接口函数	AEGP Output Module Suite	4	AEGP_GetStretchInfo	做了		aegp/queue.rs:377	有	
-接口函数	AEGP Output Module Suite	4	AEGP_SetStretchInfo	做了		aegp/queue.rs:405		
-接口函数	AEGP Output Module Suite	4	AEGP_GetCropInfo	做了		aegp/queue.rs:419		
-接口函数	AEGP Output Module Suite	4	AEGP_SetCropInfo	做了		aegp/queue.rs:449		
-接口函数	AEGP Output Module Suite	4	AEGP_GetSoundFormatInfo	做了		aegp/queue.rs:462	有	
-接口函数	AEGP Output Module Suite	4	AEGP_SetSoundFormatInfo	做了		aegp/queue.rs:494		
-接口函数	AEGP Output Module Suite	4	AEGP_GetOutputFilePath	做了		aegp/queue.rs:511		
-接口函数	AEGP Output Module Suite	4	AEGP_SetOutputFilePath	做了		aegp/queue.rs:517		
-接口函数	AEGP Output Module Suite	4	AEGP_AddDefaultOutputModule	做了		aegp/queue.rs:526		
-接口函数	AEGP Output Module Suite	4	AEGP_GetExtraOutputModuleInfo	做了		aegp/queue.rs:540	有	
+接口函数	AEGP Output Module Suite	4	AEGP_GetStretchInfo	做了		aegp/queue.rs:409	有	
+接口函数	AEGP Output Module Suite	4	AEGP_SetStretchInfo	做了		aegp/queue.rs:437		
+接口函数	AEGP Output Module Suite	4	AEGP_GetCropInfo	做了		aegp/queue.rs:451		
+接口函数	AEGP Output Module Suite	4	AEGP_SetCropInfo	做了		aegp/queue.rs:481		
+接口函数	AEGP Output Module Suite	4	AEGP_GetSoundFormatInfo	做了		aegp/queue.rs:494	有	
+接口函数	AEGP Output Module Suite	4	AEGP_SetSoundFormatInfo	做了		aegp/queue.rs:526		
+接口函数	AEGP Output Module Suite	4	AEGP_GetOutputFilePath	做了		aegp/queue.rs:543		
+接口函数	AEGP Output Module Suite	4	AEGP_SetOutputFilePath	做了		aegp/queue.rs:549		
+接口函数	AEGP Output Module Suite	4	AEGP_AddDefaultOutputModule	做了		aegp/queue.rs:558		
+接口函数	AEGP Output Module Suite	4	AEGP_GetExtraOutputModuleInfo	做了		aegp/queue.rs:572	有	
 接口函数	AEGP PF Interface Suite	1	AEGP_GetEffectLayer	做了		aegp.rs:487	有	量过
 接口函数	AEGP PF Interface Suite	1	AEGP_GetNewEffectForEffect	做了		aegp.rs:1995		量过
 接口函数	AEGP PF Interface Suite	1	AEGP_ConvertEffectToCompTime	做了		aegp.rs:580	有	量过
@@ -561,7 +561,7 @@
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
-接口函数	AEGP Register Suite	6	AEGP_RegisterIO	一半	第 6 版按次序保留同签名格式和回调，独立进程可核验文件。AE 未调用只报扩展名的考官，BAE 仍收。第 7、8 版及无效计数只返回成功并记日志，不列为可用格式。尚未接通读写帧	aegp/register.rs:80	有	量过
+接口函数	AEGP Register Suite	6	AEGP_RegisterIO	一半	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。	aegp/register.rs:80	有	量过
 接口函数	AEGP Register Suite	6	AEGP_RegisterIdleHook	一半	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑	aegp/script.rs:191	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	假装成功	收下，跟踪器不出现（日志写一句）	aegp/register.rs:98		
 接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
@@ -591,24 +591,24 @@
 接口函数	AEGP Render Options Suite	3 4	AEGP_SetRenderGuideLayers	一半	记得住，画的时候不看	aegp/pictures.rs		
 接口函数	AEGP Render Options Suite	4	AEGP_GetRenderQuality	一半	记得住，画的时候不看	aegp/pictures.rs		
 接口函数	AEGP Render Options Suite	4	AEGP_SetRenderQuality	一半	记得住，画的时候不看	aegp/layers.rs:1028		
-接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetNumRQItems	做了		aegp/dynamic.rs:26		
-接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetRQItemByIndex	做了		aegp/render.rs:505	有	量过
-接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetNextRQItem	做了		aegp/render.rs:519	有	
-接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetNumOutputModulesForRQItem	做了		aegp/render.rs:583	有	
-接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetRenderState	做了		aegp/render.rs	有	
-接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_SetRenderState	做了		aegp/item_sound.rs:103		
-接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetStartedTime	做了		aegp/script.rs:562	有	
-接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetElapsedTime	做了		aegp/pictures.rs:385		
-接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetLogType	做了		aegp/pictures.rs:369		
-接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_SetLogType	做了		aegp/render.rs:903		
-接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_RemoveOutputModule	做了		aegp/queue.rs:254		
+接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetNumRQItems	做了		aegp/queue.rs:181		
+接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetRQItemByIndex	做了		aegp/queue.rs:195	有	量过
+接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetNextRQItem	做了		aegp/queue.rs:209		
+接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetNumOutputModulesForRQItem	做了		aegp/queue.rs:231		
+接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetRenderState	做了		aegp/queue.rs:237		
+接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_SetRenderState	做了		aegp/queue.rs:244		
+接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetStartedTime	做了		aegp/queue.rs:257	有	
+接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetElapsedTime	做了		aegp/queue.rs:266	有	
+接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetLogType	做了		aegp/queue.rs:272		
+接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_SetLogType	做了		aegp/queue.rs:278		
+接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_RemoveOutputModule	做了		aegp/queue.rs:286		
 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetComment	做了		aegp/preferences.rs:199		
 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_SetComment	做了		aegp/idle_effects.rs:482		
-接口函数	AEGP Render Queue Item Suite	3 4 5	AEGP_GetCompFromRQItem	做了		aegp/queue.rs:310	有	
-接口函数	AEGP Render Queue Item Suite	4 5	AEGP_DeleteRQItem	做了		aegp/queue.rs:316	有	
-接口函数	AEGP Render Queue Suite	1	AEGP_AddCompToRenderQueue	做了		aegp/dynamic.rs:26	有	量过
-接口函数	AEGP Render Queue Suite	1	AEGP_SetRenderQueueState	做了		aegp/render.rs:505	有	
-接口函数	AEGP Render Queue Suite	1	AEGP_GetRenderQueueState	做了		aegp/render.rs:519	有	量过
+接口函数	AEGP Render Queue Item Suite	3 4 5	AEGP_GetCompFromRQItem	做了		aegp/queue.rs:342	有	
+接口函数	AEGP Render Queue Item Suite	4 5	AEGP_DeleteRQItem	做了		aegp/queue.rs:348	有	
+接口函数	AEGP Render Queue Suite	1	AEGP_AddCompToRenderQueue	做了		aegp/queue.rs:107	有	量过
+接口函数	AEGP Render Queue Suite	1	AEGP_SetRenderQueueState	做了		aegp/queue.rs:123		
+接口函数	AEGP Render Queue Suite	1	AEGP_GetRenderQueueState	和 AE 不同	准备和绘制时读取本帧的队列状态。AE 26.2.1 在脚本取帧和队列输出时均返回错误 3，未写入状态	aegp/queue.rs:135	有	量过
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderAndCheckoutFrame	做了		aegp/dynamic.rs:26	有	量过
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_CheckinFrame	做了		aegp/render.rs:519	有	量过
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_GetReceiptWorld	做了		aegp/render.rs:583	有	

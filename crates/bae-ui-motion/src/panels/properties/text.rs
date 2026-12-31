@@ -800,7 +800,7 @@ fn choice_row<T: Copy + PartialEq>(
         let name = |c: &Choice<T>| if zh { c.2 } else { c.1 };
         let shown = all.iter().find(|c| c.0 == now).map_or("", name);
         let resp = character::combo(ui, shown, 120.0, tr(label));
-        egui::Popup::menu(&resp).id(id.with(label)).show(|ui| {
+        bae_ui::native_menu::show_popup(egui::Popup::menu(&resp).id(id.with(label)), &mut |ui| {
             for c in all {
                 if ui.selectable_label(c.0 == now, name(c)).clicked() {
                     set(c.0);

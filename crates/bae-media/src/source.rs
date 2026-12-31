@@ -58,6 +58,9 @@ pub enum MediaError {
     /// No registered format recognizes the file.
     #[error("unsupported media format: {0}")]
     UnsupportedFormat(String),
+    /// The external file reader supplied a localized recovery action.
+    #[error("{0}")]
+    Reader(String),
     /// The file is recognized but broken or uses an unsupported variant.
     #[error("cannot decode {path}: {message}")]
     Decode {
@@ -101,6 +104,9 @@ pub enum MediaError {
         "H.264 4:2:2 10-bit requires the optional decoder component on Windows. Download it or convert to ProRes or H.264 4:2:0."
     )]
     UnsupportedH264422TenBit,
+    /// A system photo codec could not open this still. The message names the relevant extensions.
+    #[error("{0}")]
+    Photo(&'static str),
     /// A camera raw format needs a dedicated reader.
     #[error("Unsupported camera codec: {0}")]
     UnsupportedRaw(&'static str),
@@ -183,6 +189,12 @@ impl MediaError {
 pub trait MediaSource: Send {
     /// Metadata, available immediately after opening.
     fn info(&self) -> &MediaInfo;
+
+    /// Opening for metadata alone already holds a live decoder. Include it
+    /// in the library's idle and memory limits before the first frame.
+    fn has_open_decoder(&self) -> bool {
+        false
+    }
 
     /// Signals an obsolete in-flight read without acquiring the decoder lock.
     fn interrupt_handle(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
@@ -346,6 +358,9 @@ pub trait MediaFormat: Send + Sync {
         true
     }
 
+    /// The user explicitly requested another attempt after a reader crash.
+    fn retry_after_crash(&self, _path: &Path) {}
+
     /// Opens `path` as a single file (the caller handles sequences).
     fn open(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError>;
 
@@ -447,13 +462,20 @@ impl MediaFormats {
         }
     }
 
+    /// Only Reload Footage releases a crashed reader's file. Changes on
+    /// disk, background probes and frame cache invalidation do not.
+    pub fn retry_readers(path: &Path) {
+        if let Some(readers) = INSTALLED.get() {
+            for reader in readers {
+                reader.retry_after_crash(path);
+            }
+        }
+    }
+
     pub(crate) fn installed(&self) -> &[Arc<dyn MediaFormat>] {
-        if self.installed
-            && let Some(readers) = INSTALLED.get()
-        {
-            readers
-        } else {
-            &[]
+        match (self.installed, INSTALLED.get()) {
+            (true, Some(readers)) => readers,
+            _ => &[],
         }
     }
 

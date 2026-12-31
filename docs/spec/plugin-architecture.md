@@ -1524,7 +1524,7 @@ semaphores. The host decides; plugins only honour non-zero fences.
 
 | Letter | Thread | Notes |
 |---|---|---|
-| UI | main/UI thread | plugins never run here, except script panels' render callbacks (§17.6) |
+| UI | main/UI thread | panel command batches enter here after permission checks (§17.6) |
 | M | model thread | owns the Stage, executes commands; may coincide with UI in early milestones but plugin code never blocks UI frames for long (§8.5 budgets) |
 | L | plugin thread | one host thread for load/unload, `bae_plugin_entry`, `global_setup`/`setdown`, `define_params`, `shutdown` |
 | R | render workers | pool sized to cores; GPU encoding and CPU nodes |
@@ -1798,7 +1798,7 @@ importFile), `CompItem`/`FootageItem`/`FolderItem`, `Layer` (name, index, inPoin
 startTime, enabled, solo, locked, parent, transform, effects, masks), `Property`/
 `PropertyGroup` (value, valueAtTime, setValue, setValueAtTime, keys, expression,
 addKey/removeKey). ExtendScript-only facilities are replaced: `File`/`Folder` → `bae.fs`
-(permissioned), `$.writeln` → `console.log`, ScriptUI → declarative panels (§17.6).
+(permissioned), `$.writeln` → `console.log`, ScriptUI → extension panels (§17.6).
 
 ### 17.3 Mutation, undo, commands
 
@@ -1833,12 +1833,16 @@ IO) during animation evaluation, where 03 caches results.
 
 ### 17.6 Panels
 
-A script panel returns a declarative widget tree (column, row, label, button, slider,
-number, text, checkbox, dropdown, list, image, separator) with callbacks; the host renders
-it with egui (11) and calls back on events; `panel.update(state)` re-renders (the host
-diffs). No HTML/DOM/WebView for BAE-native script panels (ARCHITECTURE §1); AE CEP extension panels are a separate compatibility host on the system WebView (ARCHITECTURE §11, 2026-12-02). Native panels are reserved
-(`BAE_KIND_PANEL`): egui types cannot cross a C ABI, so a native panel API would also be
-declarative; deferred until a concrete need.
+清单 API 1.1（原生 ABI 仍为 1.0）的 `[[panel]]` 声明 `id`、`name`、包内入口 `page`。
+安装或更新后从“窗口 > 扩展”打开。卸载或更新使旧网页及其排队请求失效。
+工程内附的包不登记面板。示例见 [Stagger](../../plugins/examples/stagger/)。
+
+系统 WebView 只运行包内脚本。联网默认关闭，可给 `permissions.network` 列出允许请求或加载图片的 HTTPS 来源。
+网页不接入 CEP 和文件接口。工程默认只读，`project = "none"` 也收不到通知。暂不提供取帧接口。
+
+- `await bae.query(name, params)` 支持 `selection.get`、`comp.list`、`comp.layers`（传 `comp`）和 `prim.get`。
+- `await bae.run([{id, params}, …])` 需要 `project = "write"`。宿主仅放行已审核的命令和属性，整批一起撤销，出错全撤回。
+- `bae.on("projectChanged", ({full}) => …)` 返回取消函数。隐藏时暂停通知。换工程或变更记录过期时 `full` 为真，应重新查询。
 
 ### 17.7 Agents
 

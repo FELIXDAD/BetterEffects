@@ -271,3 +271,7 @@ Windows 5090，DXVA，release，3840×2160、30 fps、210 帧、GOP 60。每轮�
 新增格式用另一个空目录生成，脚本加 `--additional`。需要带 AMR-NB、AMR-WB 编码的 FFmpeg。可用 `--hap-encoder` 指定支持 Hap 编码的 FFmpeg，`--ape-encoder` 指定 Monkey’s Audio 命令行编码器。将 `BAE_DECODER_SAMPLES` 切到新目录，运行 `cargo test -p bae-media --test decoder_component component_decodes_additional_formats -- --ignored --nocapture`。
 
 用同一脚本加 `--throughput` 生成 4K 29.97 帧样片。指定 `BAE_BENCH_VIDEO` 为视频路径，`BAE_BENCH_STREAMS` 为并发路数。`decoder_throughput` 中的 `multistream` 测预热后 20 秒的独立解码、颜色转换和提交等待，`random_access` 测顺序读取 80 帧及跳转 50 次。设置 `BAE_BENCH_SOFTWARE=1` 可单独检查软解跳转。
+
+### 混响和压缩器
+
+- 混响按交错输入滤波，三路早期反射后分别计算左右两段回声。压缩器分开跟踪左右声道的电平，按线性幅度计算拐点，平滑增益后软限幅。用合成脉冲、单音和斜坡核对，测试数据不依赖外部工程。

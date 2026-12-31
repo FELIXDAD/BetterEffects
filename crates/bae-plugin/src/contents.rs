@@ -13,6 +13,8 @@ const EXTENSIONS: &[&str] = &[
     "wgsl",
     "js",
     "mjs",
+    "html",
+    "css",
     "jsx", // what BAE reads
     "baepreset",
     "ffx",

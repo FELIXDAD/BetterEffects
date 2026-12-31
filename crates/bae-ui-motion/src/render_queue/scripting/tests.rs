@@ -170,7 +170,7 @@ fn render_settings_by_name() {
         &mut app,
         r#"function S(o) { return no(function () { q.setSettings(o); }); }
            [S({nosuch: 1}), S({Quality: "x"}), S({Quality: 9}), S({"Use comp's frame rate": 5}), S({Resolution: "Half", "Field Render": "Upper Field First"}),
-            S({Resolution: "2,3"}), q.getSettings().Resolution, no(function () { q.getSetting("nosuch"); })]"#,
+            S({Resolution: "0,3"}), q.getSettings().Resolution, no(function () { q.getSetting("nosuch"); })]"#,
     );
     check(
         &got,
@@ -180,7 +180,7 @@ fn render_settings_by_name() {
             "Invalid Value: <9> for key: <Quality>",
             "Invalid Value for key: <Use comp's frame rate>.  Property is read-only",
             "Setting “Field Render” to 1 is not supported by BAE scripting yet",
-            "Setting “Resolution” to {\"x\":2,\"y\":3} is not supported by BAE scripting yet",
+            "Setting “Resolution” to {\"x\":0,\"y\":3} is not supported by BAE scripting yet",
             "Full",
             "Invalid Key: <nosuch>"
         ]),
@@ -348,4 +348,55 @@ fn skipped_frames() {
     let (numbers, rate) = half_second(1);
     assert_eq!((numbers.len(), numbers[11], rate), (12, (23, 34), 12.0));
     assert_eq!(half_second(0).0.len(), 24);
+}
+
+#[test]
+fn queue_custom_steps_survive_template_and_duplicate() {
+    let mut app = queued();
+    check(
+        &run(
+            &mut app,
+            r#"
+        q.setSetting("Resolution", "2,3");
+        q.saveAsTemplate("Rectangular");
+        var copy = q.duplicate();
+        q.setSetting("Resolution", "Full");
+        var r = [copy.getSettings(GetSettingsFormat.NUMBER).Resolution, q.getSettings().Resolution];
+        q.applyTemplate("Rectangular");
+        r.push(q.getSettings(GetSettingsFormat.NUMBER).Resolution);
+        r"#,
+        ),
+        &json!([{"x":2,"y":3}, "Full", {"x":2,"y":3}]),
+    );
+}
+
+#[test]
+fn queue_depth_is_per_item_and_independent_of_output() {
+    let mut app = queued();
+    check(
+        &run(
+            &mut app,
+            r#"
+        var orig = app.project.bitsPerChannel, output = om.getSetting("Depth");
+        var r = [];
+        for (var i = 0; i < 3; ++i) {
+            q.setSetting("Color Depth", i);
+            r.push(q.getSettings()["Color Depth"]);
+        }
+        var copy = q.duplicate();
+        q.applyTemplate("Best Settings");
+        r.push(copy.getSettings(GetSettingsFormat.NUMBER)["Color Depth"], q.getSettings()["Color Depth"],
+               orig === app.project.bitsPerChannel, output === om.getSetting("Depth"));
+        r"#,
+        ),
+        &json!([
+            "8 bits per channel",
+            "16 bits per channel",
+            "32 bits per channel",
+            2,
+            "Current Settings",
+            true,
+            true
+        ]),
+    );
 }

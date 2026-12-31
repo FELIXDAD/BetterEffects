@@ -317,10 +317,20 @@ fn commands(menus: &Menus, cx: &PanelContext<'_>, front: Option<&str>) -> Vec<En
 }
 
 fn command(id: &str, spec: &bae_ui::MenuItemSpec, mcx: &bae_ui::MenuContext<'_>) -> Entry {
-    let title = spec
+    let mut title = spec
         .label(mcx)
         .unwrap_or_else(|| spec.display_title().to_owned());
-    let chinese = spec.title_zh.as_deref().unwrap_or_else(|| zh(&spec.title));
+    // Keep the file and its invocation on the same row as the shortcut name.
+    let (english, chinese) = if id.strip_suffix(".0") == Some(crate::scripts::REPEAT_SCRIPT) {
+        let name = crate::scripts::REPEAT_TITLE;
+        title = format!("{} — {title}", tr(name));
+        (name, zh(name))
+    } else {
+        (
+            spec.title.as_str(),
+            spec.title_zh.as_deref().unwrap_or_else(|| zh(&spec.title)),
+        )
+    };
     let path = |tr: &dyn Fn(&str) -> String| {
         let names = spec.path.iter().map(|p| match p.as_str() {
             "App" => bae_platform::APP_NAME.to_owned(),
@@ -333,7 +343,7 @@ fn command(id: &str, spec: &bae_ui::MenuItemSpec, mcx: &bae_ui::MenuContext<'_>)
     let mut names = [
         (title.as_str(), group.as_str()),
         (chinese, cn.as_str()),
-        (spec.title.as_str(), en.as_str()),
+        (english, en.as_str()),
     ];
     if i18n::lang() == Lang::En {
         names.swap(1, 2);

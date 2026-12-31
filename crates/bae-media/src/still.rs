@@ -1,7 +1,7 @@
 //! Still-image formats: PNG (`png`), JPEG (`zune-jpeg`), WebP (`image`'s
 //! `image-webp`), TIFF (`tiff`), Radiance HDR, DPX, BMP, Targa and OpenEXR (`exr`), all pure Rust.
 //!
-//! Opening reads only the header (size, bit depth, color tags, alpha,
+//! System photos probe one pixel. Other readers open only the header (size, bit depth, color tags, alpha,
 //! timecode); pixels are decoded on each [`MediaSource::decode_cpu`] call into
 //! RGBA ([`PixelFormat::Rgba8`] / [`PixelFormat::Rgba16`] for integer samples;
 //! [`PixelFormat::Rgba16Float`] for EXR). Callers cache decoded frames with
@@ -18,10 +18,12 @@ use half::f16;
 use parking_lot::Mutex;
 
 mod bmp;
-mod dpx;
+pub(crate) mod dpx;
 pub(crate) mod finite;
 mod hdr;
 mod openexr;
+mod photo;
+pub(crate) use photo::is_photo;
 pub mod tga;
 mod webp;
 
@@ -42,6 +44,8 @@ use crate::time::Timecode;
 /// Which decoder a [`StillSource`] uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StillCodec {
+    Photo(photo::Photo),
+    AvifComponent,
     Png,
     Jpeg,
     WebP,
@@ -94,6 +98,16 @@ impl MediaSource for StillSource {
         let path = &self.info.path;
         let video = self.video();
         let (width, height, format, data) = match self.codec {
+            StillCodec::Photo(photo) => {
+                let (picture, _) = crate::small::photo(path, false).ok_or_else(|| photo.error())?;
+                let [w, h] = picture.size;
+                (w, h, PixelFormat::Rgba8, picture.rgba)
+            }
+            StillCodec::AvifComponent => {
+                return crate::component::Movies
+                    .open(path)?
+                    .decode_cpu(&FrameRequest::new(0));
+            }
             StillCodec::Png => decode_png(path)?,
             StillCodec::Jpeg => return decode_jpeg(path),
             StillCodec::WebP => decode_webp(path, Input::open(path)?)?,
@@ -349,6 +363,7 @@ fn png_color(info: &png::Info<'_>) -> ColorInfo {
             cicp.is_video_full_range_image,
         );
         color.matrix = MatrixCoefficients::Identity;
+        color.icc_profile = info.icc_profile.as_deref().map(Arc::from);
         return color;
     }
     let mut color = ColorInfo {
@@ -1099,7 +1114,7 @@ impl MediaFormat for ExrFormat {
     }
 
     fn extensions(&self) -> &[&str] {
-        &["exr"]
+        &["exr", "mxr", "sxr"]
     }
 
     fn sniff(&self, header: &[u8]) -> bool {
@@ -1162,6 +1177,16 @@ fn exr_video<'a>(
         AlphaMode::Opaque
     };
     video.color = ColorInfo::linear_bt709();
+    let name = exr::meta::attribute::Text::from("iccProfile");
+    if let Some(exr::meta::attribute::AttributeValue::Custom { kind, bytes }) = header
+        .own_attributes
+        .other
+        .get(&name)
+        .or_else(|| attrs.other.get(&name))
+        && *kind == name
+    {
+        video.color.icc_profile = Some(Arc::from(bytes.as_slice()));
+    }
     if let Some(c) = attrs.chromaticities {
         let xy = |v: exr::math::Vec2<f32>| [v.0, v.1];
         video.color.primaries = ColorPrimaries::from_chromaticities(Chromaticities {
@@ -1215,8 +1240,11 @@ pub(crate) fn formats() -> Vec<Arc<dyn MediaFormat>> {
         Arc::new(PngFormat),
         Arc::new(JpegFormat),
         Arc::new(WebpFormat),
+        Arc::new(photo::Photo::Avif),
+        Arc::new(photo::Photo::Heif),
         Arc::new(TiffFormat),
         Arc::new(DpxFormat),
+        Arc::new(dpx::Cineon),
         Arc::new(ExrFormat),
         Arc::new(HdrFormat),
         Arc::new(TgaFormat),

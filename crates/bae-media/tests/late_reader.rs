@@ -50,7 +50,9 @@ fn import_and_preview_pick_up_the_scan_without_claiming_builtin_files() {
     assert!(Arc::ptr_eq(&builtin, &formats.find(&png).unwrap()));
     assert_eq!(formats.find(&input).unwrap().id(), "late");
     assert!(closed.find(&input).is_err());
-    assert!(library.generation() > generation);
+    assert_eq!(library.generation(), generation);
+    let matches = library.installed_readers().unwrap();
+    assert!(matches(&input) && !matches(&other));
     assert_eq!(library.unread(&input), None);
     assert_eq!(library.open_error(&input, None), None);
     assert!(library.open_error(&other, None).is_some());

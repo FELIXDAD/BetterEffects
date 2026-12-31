@@ -148,6 +148,58 @@ impl Compact {
     }
 }
 
+/// A native window of the picture, with its original layer coordinates.
+/// The decoded picture itself may already exclude transparent margins.
+pub(crate) fn window(
+    frame: &CpuFrame,
+    part: Option<Part>,
+    [x, y, right, bottom]: [u32; 4],
+) -> Option<(CpuFrame, Part)> {
+    let part = part.unwrap_or(Part {
+        origin: [0, 0],
+        picture: [frame.width, frame.height],
+    });
+    let [left, top] = part.origin;
+    let x = x.max(left);
+    let y = y.max(top);
+    let right = right.min(left.checked_add(frame.width)?);
+    let bottom = bottom.min(top.checked_add(frame.height)?);
+    if frame.data.len() != frame.expected_len() {
+        return None;
+    }
+    let empty = x >= right || y >= bottom;
+    let (width, height, origin) = if empty {
+        (1, 1, [0, 0])
+    } else {
+        (right - x, bottom - y, [x, y])
+    };
+    let bpp = frame.format.bytes_per_pixel() as usize;
+    let mut data = Vec::with_capacity(width as usize * height as usize * bpp);
+    if empty {
+        data.resize(bpp, 0);
+    } else {
+        for row in y - top..bottom - top {
+            let start = row as usize * frame.bytes_per_row() as usize + (x - left) as usize * bpp;
+            data.extend_from_slice(&frame.data[start..start + width as usize * bpp]);
+        }
+    }
+    Some((
+        CpuFrame {
+            width,
+            height,
+            data,
+            alpha: frame.alpha,
+            format: frame.format,
+            color: frame.color.clone(),
+            pixel_aspect: frame.pixel_aspect,
+        },
+        Part {
+            origin,
+            picture: part.picture,
+        },
+    ))
+}
+
 impl Part {
     /// The whole picture, of which `frame` is this part.
     fn filled(self, frame: CpuFrame) -> CpuFrame {

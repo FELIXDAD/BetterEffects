@@ -1329,6 +1329,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
             ),
             color("premultiply_color", BLACK).fixed(),
             boolean("invert_alpha", false).doc("Interpret Footage: Invert Alpha."),
+            boolean("preserve_rgb", false).doc("Interpret Footage: skip input color conversions."),
             choice("linear_light", "on_32bpc", &["on_32bpc", "off", "on"]).doc(
                 "Interpret Footage: Interpret As Linear Light. On for 32 bpc: files of float pixels (EXR, float TIFF).",
             ),

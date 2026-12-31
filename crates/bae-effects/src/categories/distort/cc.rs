@@ -9,7 +9,7 @@ use crate::{
 use crate::{EffectTarget, TargetEffect};
 use crate::{effects::image_grid, params::Params};
 use bae_gpu::wgpu;
-use bae_model::{EffectDef, ParamKind, Time, Value};
+use bae_model::{EffectDef, Time};
 use bae_render::{
     Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError, effect::LayerDependency,
 };
@@ -223,40 +223,7 @@ fn prewarm(rt: &gpu::Runtime, format: wgpu::TextureFormat) -> Result<(), RenderE
 }
 
 fn cc_bender() -> Builtin {
-    let mut b = DefBuilder::new("CC Bender", "CC Bender", "Distort");
-    b = b.slider(
-        1,
-        "Amount",
-        "Amount",
-        0.0,
-        [-250.0, 250.0],
-        [-250.0, 250.0],
-        2,
-        "pixels",
-    );
-    b = b.popup(
-        2,
-        "Style",
-        "Style",
-        1,
-        &["Bend", "Marilyn", "Sharp", "Boxer"],
-    );
-    b = b.checkbox(3, "Adjust To Distance", "Adjust To Distance", false);
-    b.push(
-        4,
-        "Top",
-        "Top",
-        ParamKind::Point,
-        Some(Value::Vec2([320.0, 90.0])),
-    );
-    b.push(
-        5,
-        "Base",
-        "Base",
-        ParamKind::Point,
-        Some(Value::Vec2([320.0, 270.0])),
-    );
-    let (def, labels) = b.reference_points().build();
+    let (def, labels) = DefBuilder::stored("CC Bender").build();
     rust_builtin(
         (
             Arc::new(Sampled {
@@ -277,141 +244,7 @@ fn cc_bender() -> Builtin {
 }
 
 fn cc_blobbylize() -> Builtin {
-    let mut b = DefBuilder::new("CC Blobbylize", "CC Blobbylize", "Distort");
-    b.push(1, "Blobbiness", "Blobbiness", ParamKind::GroupStart, None);
-    b = b.layer(2, "Blob Layer", "Blob Layer").layer_stage(2);
-    b = b.popup(
-        3,
-        "Property",
-        "Property",
-        6,
-        &["Red", "Green", "Blue", "Alpha", "Luminance", "Lightness"],
-    );
-    b = b.slider(
-        4,
-        "Softness",
-        "Softness",
-        20.0,
-        [0.0, 500.0],
-        [0.0, 500.0],
-        2,
-        "none",
-    );
-    b = b.slider(
-        5,
-        "Cut Away",
-        "Cut Away",
-        25.0,
-        [0.0, 100.0],
-        [0.0, 100.0],
-        2,
-        "none",
-    );
-    b.push(6, "", "", ParamKind::GroupEnd, None);
-    b.push(7, "Light", "Light", ParamKind::GroupStart, None);
-    b = b.popup(22, "Using", "Using", 1, &["Effect Light", "AE Lights"]);
-    b = b.slider(
-        8,
-        "Light Intensity",
-        "Light Intensity",
-        100.0,
-        [0.0, 1000.0],
-        [0.0, 1000.0],
-        2,
-        "none",
-    );
-    b.push(
-        9,
-        "Light Color",
-        "Light Color",
-        ParamKind::Color,
-        Some(Value::Color([1.0, 1.0, 1.0, 1.0])),
-    );
-    b = b.popup(
-        10,
-        "Light Type",
-        "Light Type",
-        1,
-        &["Distant Light", "Point Light"],
-    );
-    b = b.slider(
-        11,
-        "Light Height",
-        "Light Height",
-        65.0,
-        [-100.0, 100.0],
-        [-100.0, 100.0],
-        2,
-        "pixels",
-    );
-    b.push(
-        12,
-        "Light Position",
-        "Light Position",
-        ParamKind::Point,
-        Some(Value::Vec2([160.0, 90.0])),
-    );
-    b.push(
-        13,
-        "Light Direction",
-        "Light Direction",
-        ParamKind::Angle,
-        Some(Value::Float(-45.0)),
-    );
-    b.push(14, "", "", ParamKind::GroupEnd, None);
-    b.push(15, "Shading", "Shading", ParamKind::GroupStart, None);
-    b = b.slider(
-        16,
-        "Ambient",
-        "Ambient",
-        75.0,
-        [0.0, 200.0],
-        [0.0, 200.0],
-        2,
-        "none",
-    );
-    b = b.slider(
-        17,
-        "Diffuse",
-        "Diffuse",
-        25.0,
-        [0.0, 100.0],
-        [0.0, 100.0],
-        2,
-        "none",
-    );
-    b = b.slider(
-        18,
-        "Specular",
-        "Specular",
-        100.0,
-        [0.0, 100.0],
-        [0.0, 100.0],
-        2,
-        "none",
-    );
-    b = b.slider(
-        19,
-        "Roughness",
-        "Roughness",
-        0.024994,
-        [0.000992, 0.5],
-        [0.000992, 0.5],
-        4,
-        "none",
-    );
-    b = b.slider(
-        20,
-        "Metal",
-        "Metal",
-        100.0,
-        [0.0, 100.0],
-        [0.0, 100.0],
-        2,
-        "none",
-    );
-    b.push(21, "", "", ParamKind::GroupEnd, None);
-    let (def, labels) = b.reference_points().build();
+    let (def, labels) = DefBuilder::stored("CC Blobbylize").build();
     rust_builtin(
         (
             Arc::new(Bumped(
@@ -435,61 +268,7 @@ fn cc_blobbylize() -> Builtin {
 }
 
 fn cc_flo_motion() -> Builtin {
-    let mut b = DefBuilder::new("CC Flo Motion", "CC Flo Motion", "Distort");
-    b = b.checkbox(1, "Finer Controls", "Finer Controls", false);
-    b.push(
-        2,
-        "Knot 1",
-        "Knot 1",
-        ParamKind::Point,
-        Some(Value::Vec2([160.0, 90.0])),
-    );
-    b = b.slider(
-        3,
-        "Amount 1",
-        "Amount 1",
-        0.0,
-        [-1600.0, 1600.0],
-        [-1600.0, 1600.0],
-        2,
-        "none",
-    );
-    b.push(
-        4,
-        "Knot 2",
-        "Knot 2",
-        ParamKind::Point,
-        Some(Value::Vec2([480.0, 270.0])),
-    );
-    b = b.slider(
-        5,
-        "Amount 2",
-        "Amount 2",
-        0.0,
-        [-1600.0, 1600.0],
-        [-1600.0, 1600.0],
-        2,
-        "none",
-    );
-    b = b.checkbox(6, "Tile Edges", "Tile Edges", true);
-    b = b.popup(
-        7,
-        "Antialiasing",
-        "Antialiasing",
-        2,
-        &["Low", "Medium", "High"],
-    );
-    b = b.slider(
-        8,
-        "Falloff",
-        "Falloff",
-        1.0,
-        [0.0, 10.0],
-        [0.0, 10.0],
-        2,
-        "none",
-    );
-    let (def, labels) = b.reference_points().build();
+    let (def, labels) = DefBuilder::stored("CC Flo Motion").build();
     rust_builtin(
         (
             Arc::new(Sampled {
@@ -510,46 +289,7 @@ fn cc_flo_motion() -> Builtin {
 }
 
 fn cc_ripple_pulse() -> Builtin {
-    let mut b = DefBuilder::new("CC Ripple Pulse", "CC Ripple Pulse", "Distort");
-    b.push(
-        1,
-        "Center",
-        "Center",
-        ParamKind::Point,
-        Some(Value::Vec2([320.0, 180.0])),
-    );
-    b = b.slider(
-        2,
-        "Pulse Level (Animate)",
-        "Pulse Level (Animate)",
-        100.0,
-        [-10000.0, 10000.0],
-        [-10000.0, 10000.0],
-        2,
-        "none",
-    );
-    b = b.slider(
-        3,
-        "Time Span (sec)",
-        "Time Span (sec)",
-        1.0,
-        [0.0, 10.0],
-        [0.0, 10.0],
-        2,
-        "none",
-    );
-    b = b.slider(
-        4,
-        "Amplitude",
-        "Amplitude",
-        100.0,
-        [-10000.0, 10000.0],
-        [-10000.0, 10000.0],
-        2,
-        "none",
-    );
-    b = b.checkbox(5, "Render Bump Map (RGBA)", "Render Bump Map (RGBA)", false);
-    let (def, labels) = b.reference_points().build();
+    let (def, labels) = DefBuilder::stored("CC Ripple Pulse").build();
     rust_builtin(
         (
             Arc::new(RipplePulse(Sampled {
@@ -570,44 +310,7 @@ fn cc_ripple_pulse() -> Builtin {
 }
 
 fn cc_slant() -> Builtin {
-    let mut b = DefBuilder::new("CC Slant", "CC Slant", "Distort");
-    b = b.slider(
-        1,
-        "Slant",
-        "Slant",
-        0.0,
-        [-1000.0, 1000.0],
-        [-1000.0, 1000.0],
-        2,
-        "none",
-    );
-    b = b.checkbox(2, "Stretching", "Stretching", true);
-    b = b.slider(
-        3,
-        "Height",
-        "Height",
-        100.0,
-        [-1000.0, 1000.0],
-        [-1000.0, 1000.0],
-        2,
-        "none",
-    );
-    b.push(
-        4,
-        "Floor",
-        "Floor",
-        ParamKind::Point,
-        Some(Value::Vec2([320.0, 360.0])),
-    );
-    b = b.checkbox(5, "Set Color", "Set Color", false);
-    b.push(
-        6,
-        "Color",
-        "Color",
-        ParamKind::Color,
-        Some(Value::Color([0.0, 0.0, 0.0, 1.0])),
-    );
-    let (def, labels) = b.reference_points().build();
+    let (def, labels) = DefBuilder::stored("CC Slant").build();
     rust_builtin(
         (
             Arc::new(Sampled {
@@ -628,49 +331,7 @@ fn cc_slant() -> Builtin {
 }
 
 fn cc_smear() -> Builtin {
-    let mut b = DefBuilder::new("CC Smear", "CC Smear", "Distort");
-    b.push(
-        1,
-        "From",
-        "From",
-        ParamKind::Point,
-        Some(Value::Vec2([320.0, 180.0])),
-    );
-    b.push(
-        2,
-        "To",
-        "To",
-        ParamKind::Point,
-        Some(Value::Vec2([480.0, 90.0])),
-    );
-    b = b.slider(
-        3,
-        "Reach",
-        "Reach",
-        100.0,
-        [-1000.0, 1000.0],
-        [-1000.0, 1000.0],
-        2,
-        "none",
-    );
-    b = b.slider(
-        4,
-        "Radius",
-        "Radius",
-        80.0,
-        [0.0, 4000.0],
-        [0.0, 4000.0],
-        2,
-        "none",
-    );
-    b = b.popup(
-        5,
-        "Tip Type",
-        "Tip Type",
-        1,
-        &["Classic", "Round", "Bell", "Wizard"],
-    );
-    let (def, labels) = b.reference_points().build();
+    let (def, labels) = DefBuilder::stored("CC Smear").build();
     rust_builtin(
         (
             Arc::new(Sampled {
@@ -691,32 +352,7 @@ fn cc_smear() -> Builtin {
 }
 
 fn cc_split() -> Builtin {
-    let mut b = DefBuilder::new("CC Split", "CC Split", "Distort");
-    b.push(
-        1,
-        "Point A",
-        "Point A",
-        ParamKind::Point,
-        Some(Value::Vec2([160.0, 180.0])),
-    );
-    b.push(
-        2,
-        "Point B",
-        "Point B",
-        ParamKind::Point,
-        Some(Value::Vec2([480.0, 180.0])),
-    );
-    b = b.slider(
-        3,
-        "Split",
-        "Split",
-        0.0,
-        [0.0, 250.0],
-        [0.0, 250.0],
-        2,
-        "none",
-    );
-    let (def, labels) = b.reference_points().build();
+    let (def, labels) = DefBuilder::stored("CC Split").build();
     rust_builtin(
         (
             Arc::new(Sampled {
@@ -737,42 +373,7 @@ fn cc_split() -> Builtin {
 }
 
 fn cc_split_2() -> Builtin {
-    let mut b = DefBuilder::new("CC Split 2", "CC Split 2", "Distort");
-    b.push(
-        1,
-        "Point A",
-        "Point A",
-        ParamKind::Point,
-        Some(Value::Vec2([160.0, 180.0])),
-    );
-    b.push(
-        2,
-        "Point B",
-        "Point B",
-        ParamKind::Point,
-        Some(Value::Vec2([480.0, 180.0])),
-    );
-    b = b.slider(
-        3,
-        "Split 1",
-        "Split 1",
-        0.0,
-        [0.0, 250.0],
-        [0.0, 250.0],
-        2,
-        "none",
-    );
-    b = b.slider(
-        4,
-        "Split 2",
-        "Split 2",
-        0.0,
-        [0.0, 250.0],
-        [0.0, 250.0],
-        2,
-        "none",
-    );
-    let (def, labels) = b.reference_points().build();
+    let (def, labels) = DefBuilder::stored("CC Split 2").build();
     rust_builtin(
         (
             Arc::new(Sampled {

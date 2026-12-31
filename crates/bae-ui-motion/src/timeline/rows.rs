@@ -5,6 +5,20 @@ use super::*;
 use bae_anim::FrameBlending;
 use switches::{Swept, SwitchValue};
 
+/// Lay out the full text only for the row under the pointer.
+pub(super) fn full_name(ui: &Ui, resp: &egui::Response, text: &str, room: f32) {
+    if resp.hovered()
+        && ui
+            .painter()
+            .layout_no_wrap(text.to_owned(), theme::body(), color::TEXT)
+            .size()
+            .x
+            > room
+    {
+        resp.clone().on_hover_text(text);
+    }
+}
+
 /// Where names have to end: the values under them start with the switches.
 fn values_x(cols: &Cols) -> f32 {
     cols.x(Column::Switches) - 4.0
@@ -21,7 +35,7 @@ fn before_values(p: &egui::Painter, cols: &Cols, rect: Rect) -> egui::Painter {
 /// an ellipsis room before the values.
 fn indent(cols: &Cols, depth: usize) -> f32 {
     let name = cols.x(Column::Name);
-    let most = (values_x(cols) - 32.0).max(name);
+    let most = (values_x(cols) - 72.0).max(name);
     (name + depth as f32 * 14.0).min(most)
 }
 
@@ -226,7 +240,7 @@ impl TimelinePanel {
                 // AE: a click on the swatch, with either button, opens Edit ▸
                 // Label (Select Label Group, the colors) for the layer.
                 if cols.visible(Column::Label) {
-                    let mut swatch = ui
+                    let swatch = ui
                         .interact(
                             // (All of its column: beside it is an empty place.)
                             cols.cell(Column::Label, rect),
@@ -237,19 +251,11 @@ impl TimelinePanel {
                             egui::WidgetType::Button,
                             &bae_ui::a11y::context(&[&layer_ctx, tr("Label")]),
                         );
-                    if swatch.secondary_clicked() {
-                        swatch.flags |= egui::response::Flags::FAKE_PRIMARY_CLICKED;
-                    }
-                    if swatch.clicked() && !session.lock().selected_layers.contains(layer) {
-                        select_layer(session, stage, layer, egui::Modifiers::NONE);
-                    }
                     #[cfg(test)]
                     self.last_label.push((layer.clone(), swatch.rect));
-                    common::popup_menu(&swatch, &mut |ui| {
-                        if let Some(crate::catalog::Node::Submenu(sub)) =
-                            menus::catalog_entry("Edit", "Label")
-                        {
-                            menus::catalog_nodes(ui, cx, sub.children);
+                    menus::label_popup(swatch, cx, || {
+                        if !session.lock().selected_layers.contains(layer) {
+                            select_layer(session, stage, layer, egui::Modifiers::NONE);
                         }
                     });
                 }
@@ -365,15 +371,16 @@ impl TimelinePanel {
                     // Others changing its properties now: their marks at
                     // the end of the name.
                     let editors = crate::presence::changing_in(cx.resources, layer);
+                    let room = name_rect.width()
+                        - 3.0
+                        - editors.len() as f32 * crate::presence::EDITING_MARK_STEP;
                     widgets::clipped_text(
                         ui.painter(),
                         pos2(name_rect.left() + 5.0, cy),
                         &display_name,
                         theme::body(),
                         ink,
-                        name_rect.width()
-                            - 3.0
-                            - editors.len() as f32 * crate::presence::EDITING_MARK_STEP,
+                        room,
                     );
                     let resp = ui
                         // (With the type's icon, as in AE.)
@@ -388,6 +395,7 @@ impl TimelinePanel {
                             &layer_ctx,
                             layer_selected,
                         );
+                    full_name(ui, &resp, &display_name, room);
                     crate::presence::editing_marks(
                         ui,
                         pos2(name_rect.right() - 6.0, cy),
@@ -717,7 +725,16 @@ impl TimelinePanel {
                         rect,
                         layer_selected,
                     );
-                    self.layer_markers_ui(graph_ui, cx, session, info, axis, layer, rect);
+                    self.layer_markers_ui(
+                        graph_ui,
+                        cx,
+                        session,
+                        info,
+                        axis,
+                        layer,
+                        rect,
+                        layer_selected,
+                    );
                 }
             }
             RowKind::Waveform { line } => {
@@ -1044,6 +1061,7 @@ impl TimelinePanel {
                     let (font, ink) = (theme::body(), color::TEXT);
                     let p = before_values(ui.painter(), cols, rect);
                     widgets::clipped_name(&p, at, label, font, ink, room);
+                    full_name(ui, &name, label, room);
                 }
                 if id.strip_prefix(layer.as_str()) == Some("#transform") {
                     let b = Rect::from_min_size(
@@ -1306,7 +1324,7 @@ impl TimelinePanel {
         // them needs its room as well.
         let mut x = indent(cols, row.depth);
         if animated {
-            x = x.min((values_x(cols) - 46.0).max(cols.x(Column::Name)));
+            x = x.min((values_x(cols) - 86.0).max(cols.x(Column::Name)));
         }
         let x = l + x;
         let sw = Rect::from_center_size(pos2(x + 6.0, cy), vec2(16.0, 16.0));
@@ -1422,13 +1440,14 @@ impl TimelinePanel {
         let name_x = x + if animated { 32.0 } else { 18.0 };
         // The values keep their place, the name gives way to them (AE).
         let marks = crate::origin::Marks::of(cx, path, attr);
+        let room = l + values_x(cols) - name_x - marks.width();
         let name_text = widgets::clipped_name(
             &before_values(ui.painter(), cols, rect),
             pos2(name_x, cy),
             label,
             theme::body(),
             name_color,
-            l + values_x(cols) - name_x - marks.width(),
+            room,
         );
         // Clicking the name selects the property and its keyframes (AE); Shift or
         // Cmd/Ctrl adds it.
@@ -1443,6 +1462,7 @@ impl TimelinePanel {
         let nresp = ui
             .interact(name_rect, id.with("name"), Sense::click_and_drag())
             .labeled_toggle(egui::WidgetType::SelectableLabel, &prop_name, selected_prop);
+        full_name(ui, &nresp, label, room);
         let nresp = match attr.starts_with(bae_model::schema::TEXT_AXIS_PREFIX) {
             true => nresp.on_hover_text(tr(common::OFFSET_AXIS)),
             false => nresp,

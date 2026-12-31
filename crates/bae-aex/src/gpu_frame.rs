@@ -98,6 +98,43 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 "#;
 
+const ASSOCIATE: &str = r#"
+fn rgba(argb: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(argb.yzw * argb.x, argb.x);
+}
+"#;
+
+// AEIO readers can also supply opaque or already associated colours. Reuse
+// the three unused words in the import pass for the 16-bit matte and mode.
+const INTERPRET: &str = r#"
+fn rgba(argb: vec4<f32>) -> vec4<f32> {
+    if (p.alpha == 2u) { return vec4<f32>(argb.yzw, 1.0); }
+    let a = select(argb.x, 1.0 - argb.x, (p.alpha & 4u) != 0u);
+    if ((p.alpha & 1u) == 0u) { return vec4<f32>(argb.yzw * a, a); }
+    let matte = vec3<f32>(unpack2x16unorm(p.texels.x), f32(p.texels.y) / 65535.0);
+    return vec4<f32>(max(argb.yzw - matte * (1.0 - a), vec3<f32>(0.0)), a);
+}
+"#;
+
+pub(super) struct MovieAlpha {
+    pub mode: bae_media::AlphaMode,
+    pub inverted: bool,
+    pub matte: [u16; 3],
+}
+
+impl MovieAlpha {
+    fn params(&self) -> [u32; 3] {
+        use bae_media::AlphaMode;
+        let inverted = u32::from(self.inverted) << 2;
+        let [r, g, b] = self.matte.map(u32::from);
+        match self.mode {
+            AlphaMode::Opaque | AlphaMode::Ignore => [0, 0, 2],
+            AlphaMode::Straight => [0, 0, inverted],
+            AlphaMode::Premultiplied => [r | (g << 16), b, 1 | inverted],
+        }
+    }
+}
+
 const FROM_AE: &str = r#"
 @group(0) @binding(0) var<storage, read> src: array<Pixel>;
 @group(0) @binding(1) var dst: texture_storage_2d<FORMAT, write>;
@@ -108,9 +145,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let argb = unpack_pixel(src[id.y * p.row + id.x]);
-    // The plug-in's straight colour, premultiplied.
-    let rgba = vec4<f32>(argb.yzw * argb.x, argb.x);
-    textureStore(dst, vec2<i32>(p.origin + vec2<u32>(id.x, id.y + p.first_row)), rgba);
+    textureStore(dst, vec2<i32>(p.origin + vec2<u32>(id.x, id.y + p.first_row)), rgba(argb));
 }
 "#;
 
@@ -124,6 +159,7 @@ pub struct FramePasses {
     to_ae: [OnceLock<wgpu::ComputePipeline>; 3],
     /// By depth and output format: Rgba16Float, Rgba32Float.
     from_ae: [[OnceLock<wgpu::ComputePipeline>; 2]; 3],
+    from_movie: OnceLock<wgpu::ComputePipeline>,
     /// Largest range a pass binds of its buffer.
     max_binding: u64,
     /// Alignment of a bound range's start.
@@ -204,6 +240,7 @@ impl FramePasses {
         FramePasses {
             to_ae: Default::default(),
             from_ae: Default::default(),
+            from_movie: OnceLock::new(),
             max_binding: limits.max_storage_buffer_binding_size,
             binding_alignment: u64::from(limits.min_storage_buffer_offset_alignment),
         }
@@ -232,13 +269,20 @@ impl FramePasses {
         gpu: &GpuContext,
         depth: Depth,
         format: wgpu::TextureFormat,
+        movie: bool,
     ) -> &wgpu::ComputePipeline {
         let (index, pixel) = of_depth(depth);
         let (to, format, name) = match format {
             wgpu::TextureFormat::Rgba32Float => (1, format, "rgba32float"),
             _ => (0, wgpu::TextureFormat::Rgba16Float, "rgba16float"),
         };
-        self.from_ae[index][to].get_or_init(|| {
+        let (slot, convert) = if movie {
+            debug_assert_eq!((index, to), (0, 0));
+            (&self.from_movie, INTERPRET)
+        } else {
+            (&self.from_ae[index][to], ASSOCIATE)
+        };
+        slot.get_or_init(|| {
             let target = entry(
                 1,
                 wgpu::BindingType::StorageTexture {
@@ -247,7 +291,10 @@ impl FramePasses {
                     view_dimension: wgpu::TextureViewDimension::D2,
                 },
             );
-            let source = format!("{COMMON}{pixel}{}", FROM_AE.replace("FORMAT", name));
+            let source = format!(
+                "{COMMON}{pixel}{convert}{}",
+                FROM_AE.replace("FORMAT", name)
+            );
             compile(gpu, "bae.aex-from-ae", source, [storage(0, true), target])
         })
     }
@@ -255,7 +302,7 @@ impl FramePasses {
     /// Those of the depth most projects have, before they are needed.
     pub fn warm_up(&self, gpu: &GpuContext) {
         self.pipeline_to_ae(gpu, Depth::Eight);
-        self.pipeline_from_ae(gpu, Depth::Eight, wgpu::TextureFormat::Rgba16Float);
+        self.pipeline_from_ae(gpu, Depth::Eight, wgpu::TextureFormat::Rgba16Float, false);
     }
 
     /// The passes on `gpu`'s device.
@@ -403,7 +450,45 @@ impl FramePasses {
         dst: &wgpu::Texture,
         origin: [u32; 2],
     ) {
-        let pipeline = self.pipeline_from_ae(gpu, depth, dst.format());
+        self.import(gpu, encoder, src, offset, size, depth, dst, origin, [0; 3]);
+    }
+
+    pub(super) fn import_movie(
+        &self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        src: &wgpu::Buffer,
+        size: [u32; 2],
+        dst: &wgpu::Texture,
+        alpha: MovieAlpha,
+    ) {
+        self.import(
+            gpu,
+            encoder,
+            src,
+            0,
+            size,
+            Depth::Eight,
+            dst,
+            [0; 2],
+            alpha.params(),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn import(
+        &self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        src: &wgpu::Buffer,
+        offset: u64,
+        size: [u32; 2],
+        depth: Depth,
+        dst: &wgpu::Texture,
+        origin: [u32; 2],
+        alpha: [u32; 3],
+    ) {
+        let pipeline = self.pipeline_from_ae(gpu, depth, dst.format(), alpha[2] != 0);
         let view = dst.create_view(&wgpu::TextureViewDescriptor::default());
         let row_bytes = depth.row_bytes(size[0]) as u64;
         for (y0, n, at, len) in self.bands(offset, row_bytes, size[1]) {
@@ -412,9 +497,9 @@ impl FramePasses {
                 n,
                 origin[0],
                 origin[1],
-                0,
-                0,
-                0,
+                alpha[0],
+                alpha[1],
+                alpha[2],
                 y0,
                 (row_bytes / depth.pixel_bytes() as u64) as u32,
                 0,
@@ -517,28 +602,33 @@ impl FrameBuffers {
         }
     }
 
-    /// Once the GPU finished the recorded copy: `range` into the memory.
+    /// Deliver the recorded, ordered regions in one mapping. Untouched
+    /// pixels between them already live in the runner's frame memory.
     pub fn deliver(
         &self,
         gpu: &GpuContext,
         memory: FrameMemory,
-        range: Range<usize>,
+        ranges: impl DoubleEndedIterator<Item = Range<usize>> + Clone,
     ) -> Result<(), String> {
         let FrameBuffers::Staged { readback, .. } = self else {
             return Ok(());
         };
-        if range.is_empty() {
+        let Some(first) = ranges.clone().next() else {
             return Ok(());
-        }
-        let slice = readback.slice(range.start as u64..range.end as u64);
+        };
+        let end = ranges.clone().next_back().unwrap().end;
+        let slice = readback.slice(first.start as u64..end as u64);
         map(gpu, &slice, wgpu::MapMode::Read)?;
         {
             let bytes = slice
                 .get_mapped_range()
                 .map_err(|e| format!("reading the frame back: {e}"))?;
-            // SAFETY: `range` is inside the memory (as long as the buffers),
-            // which is BAE's until the next request.
-            unsafe { copy_parallel(memory.ptr.add(range.start), &bytes) };
+            for range in ranges {
+                let src = &bytes[range.start - first.start..range.end - first.start];
+                // SAFETY: each range is inside the memory (as long as the
+                // buffers), which is BAE's until the next request.
+                unsafe { copy_parallel(memory.ptr.add(range.start), src) };
+            }
         }
         readback.unmap();
         Ok(())

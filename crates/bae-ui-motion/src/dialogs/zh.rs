@@ -102,6 +102,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("Color management is on.", "色彩管理已打开。"),
     ("Working Color Space", "工作色彩空间"),
+    ("Embedded RGB profile", "嵌入的 RGB 配置"),
+    ("Cannot read the embedded profile", "嵌入的配置读不了"),
     ("Media Color Space:", "媒体色彩空间:"),
     ("Override Media Color Space:", "覆盖媒体色彩空间:"),
     ("Color management is off.", "色彩管理已关闭。"),
@@ -194,6 +196,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Include Source XMP Metadata", "包括源 XMP 元数据"),
     ("Import & Replace Usage", "导入和替换用法"),
     ("DPX/Cineon Sequence", "DPX/Cineon 序列"),
+    ("Cineon Sequence", "Cineon 序列"),
+    ("10 bpc", "每通道 10 位"),
     ("IFF Sequence", "IFF 序列"),
     ("JPEG Sequence", "JPEG 序列"),
     ("Photoshop Sequence", "Photoshop 序列"),
@@ -285,6 +289,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "此格式不支持嵌入式配置文件。",
     ),
     (
+        "The output color space will be embedded.",
+        "将嵌入输出色彩空间。",
+    ),
+    (
         "The output color space will not be embedded.",
         "不会嵌入输出色彩空间。",
     ),
@@ -304,6 +312,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Image Options", "图像选项"),
     ("LZW Compression", "LZW 压缩"),
     ("IBM PC Byte Order", "IBM 公司电脑字节顺序"),
+    ("No system encoder is available.", "系统没有可用的编码器。"),
+    (
+        "This format is not supported yet.",
+        "当前版本还不能导出这种格式。",
+    ),
     ("H.264 Options", "H.264 选项"),
     ("H.265 (HEVC) Options", "H.265 (HEVC) 选项"),
     (

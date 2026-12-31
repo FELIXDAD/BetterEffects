@@ -49,7 +49,10 @@ impl Span {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Render {
     pub span: Span,
+    #[serde(flatten, with = "resolution")]
     pub resolution: QueueResolution,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<u8>,
     /// Proxy Use; templates saved before it was stored use none.
     #[serde(default, with = "proxy_use")]
     pub proxy_use: ProxyUse,
@@ -69,6 +72,40 @@ pub(crate) struct Render {
     pub frame_rate: Option<FrameRate>,
     #[serde(default)]
     pub skip_existing: bool,
+}
+
+// Older releases deserialize the entire library at once. Keep their enum
+// intact and store the independent steps in an optional sibling field.
+mod resolution {
+    use super::QueueResolution;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Saved {
+        resolution: QueueResolution,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        custom_steps: Option<[u32; 2]>,
+    }
+
+    pub fn serialize<S: Serializer>(value: &QueueResolution, s: S) -> Result<S::Ok, S::Error> {
+        let (resolution, custom_steps) = match *value {
+            QueueResolution::Custom(steps) => (QueueResolution::Full, Some(steps)),
+            other => (other, None),
+        };
+        Saved {
+            resolution,
+            custom_steps,
+        }
+        .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<QueueResolution, D::Error> {
+        let saved = Saved::deserialize(d)?;
+        Ok(saved
+            .custom_steps
+            .and_then(QueueResolution::from_steps)
+            .unwrap_or(saved.resolution))
+    }
 }
 
 fn checked() -> SwitchUse {
@@ -183,6 +220,7 @@ impl Render {
         Self {
             span: item.time_span(),
             resolution: item.resolution,
+            depth: item.depth,
             proxy_use: item.proxy_use,
             motion_blur: item.motion_blur,
             frame_blending: item.frame_blending,
@@ -195,6 +233,7 @@ impl Render {
     pub fn apply(&self, item: &mut QueueItem, comp: &CompInfo) {
         item.set_time_span(self.span.clone(), comp);
         item.resolution = self.resolution;
+        item.depth = self.depth;
         item.proxy_use = self.proxy_use;
         item.motion_blur = self.motion_blur;
         item.frame_blending = self.frame_blending;
@@ -204,11 +243,56 @@ impl Render {
     }
 }
 
+// Both 0.2.13 and 0.2.14 preserve unknown format strings verbatim, but
+// discard unknown fields when saving. Keep the module state in that string,
+// including the profile settings that 0.2.13 predates. Decode once on load.
+const WRITER_PREFIX: &str = "aeio:1:";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WriterData {
+    id: String,
+    options: Vec<u8>,
+    preserve_rgb: bool,
+    embed_profile: bool,
+    output_profile: String,
+    linear_light: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(from = "String")]
+enum SavedFormat {
+    Named(String),
+    Installed(Box<WriterData>),
+}
+
+impl From<String> for SavedFormat {
+    fn from(name: String) -> Self {
+        match name
+            .strip_prefix(WRITER_PREFIX)
+            .and_then(|s| serde_json::from_str(s).ok())
+        {
+            Some(writer) => Self::Installed(writer),
+            None => Self::Named(name),
+        }
+    }
+}
+
+impl Serialize for SavedFormat {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Named(name) => serializer.serialize_str(name),
+            Self::Installed(writer) => {
+                let data = serde_json::to_string(writer).map_err(serde::ser::Error::custom)?;
+                serializer.collect_str(&format_args!("{WRITER_PREFIX}{data}"))
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Output {
-    format: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    writer_options: Vec<u8>,
+    format: SavedFormat,
     alpha: bool,
     mbps: f64,
     /// Templates saved before it was stored wrote PCM, like new modules.
@@ -227,6 +311,14 @@ pub(crate) struct Output {
     compression: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     color_space: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    preserve_rgb: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    embed_profile: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    output_profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    linear_light: Option<bool>,
     /// Resize and Crop.
     #[serde(default)]
     geometry: OutputGeometry,
@@ -245,8 +337,17 @@ fn pcm_by_default() -> bool {
 impl Output {
     pub fn capture(module: &QueueOutput) -> Self {
         Self {
-            format: module.format.name().into(),
-            writer_options: module.writer_options.clone(),
+            format: match module.format {
+                ExportFormat::Installed(_) => SavedFormat::Installed(Box::new(WriterData {
+                    id: module.format.name().into(),
+                    options: module.writer_options.clone(),
+                    preserve_rgb: module.preserve_rgb,
+                    embed_profile: module.embed_profile,
+                    output_profile: module.output_profile.clone(),
+                    linear_light: module.linear_light,
+                })),
+                _ => SavedFormat::Named(module.format.name().into()),
+            },
             alpha: module.channels != Channels::Rgb,
             mbps: module.bit_rate_mbps,
             pcm_audio: module.pcm_audio,
@@ -255,6 +356,10 @@ impl Output {
             straight: module.straight,
             compression: module.compression.clone(),
             color_space: module.color_space.clone(),
+            preserve_rgb: module.preserve_rgb,
+            embed_profile: module.embed_profile,
+            output_profile: module.output_profile.clone(),
+            linear_light: module.linear_light,
             geometry: module.geometry.clone(),
             audio: Some(module.audio),
             constant_bit_rate: module.constant_bit_rate,
@@ -270,8 +375,7 @@ impl Output {
         mbps: f64,
     ) -> Self {
         Self {
-            format: format.name().into(),
-            writer_options: Vec::new(),
+            format: SavedFormat::Named(format.name().into()),
             alpha: channels != 0,
             mbps,
             pcm_audio: true,
@@ -280,6 +384,10 @@ impl Output {
             straight: straight && channels != 0,
             compression: None,
             color_space: String::new(),
+            preserve_rgb: false,
+            embed_profile: false,
+            output_profile: String::new(),
+            linear_light: None,
             geometry: OutputGeometry::default(),
             audio: None,
             constant_bit_rate: false,
@@ -287,7 +395,12 @@ impl Output {
     }
 
     pub fn settings(&self) -> Option<OmSettings> {
-        let format = ExportFormat::parse(&self.format)?;
+        let format = match &self.format {
+            SavedFormat::Named(name) => ExportFormat::parse(name)?,
+            SavedFormat::Installed(writer) => {
+                ExportFormat::writers().find(|f| f.name() == writer.id)?
+            }
+        };
         let channels = match (self.alpha && supports_alpha(format), self.alpha_only) {
             (false, _) => Channels::Rgb,
             (true, true) => Channels::Alpha,
@@ -302,9 +415,6 @@ impl Output {
             return;
         };
         module.set_format(format);
-        if matches!(format, ExportFormat::Installed(_)) {
-            module.writer_options.clone_from(&self.writer_options);
-        }
         module.channels = channels;
         module.bit_rate_mbps = rate;
         module.constant_bit_rate = self.constant_bit_rate;
@@ -316,6 +426,17 @@ impl Output {
         module.straight = self.straight;
         module.compression = self.compression.clone();
         module.color_space.clone_from(&self.color_space);
+        module.preserve_rgb = self.preserve_rgb;
+        module.embed_profile = self.embed_profile;
+        module.output_profile.clone_from(&self.output_profile);
+        module.linear_light = self.linear_light;
+        if let SavedFormat::Installed(writer) = &self.format {
+            module.writer_options.clone_from(&writer.options);
+            module.preserve_rgb = writer.preserve_rgb;
+            module.embed_profile = writer.embed_profile;
+            module.output_profile.clone_from(&writer.output_profile);
+            module.linear_light = writer.linear_light;
+        }
         module.geometry = self.geometry.clone();
         module.audio = self
             .audio
@@ -341,6 +462,10 @@ impl Output {
             && copy.straight == module.straight
             && copy.compression == module.compression
             && copy.color_space == module.color_space
+            && copy.preserve_rgb == module.preserve_rgb
+            && copy.embed_profile == module.embed_profile
+            && copy.output_profile == module.output_profile
+            && copy.linear_light == module.linear_light
             && copy.geometry == module.geometry
             && (module.format.is_image() || copy.audio == module.audio)
     }
@@ -640,6 +765,7 @@ pub(super) fn render_name<'a>(
                     && settings.frame_rate.is_none()
                     && !settings.skip_existing
                     && *resolution == Some(settings.resolution)
+                    && settings.depth.is_none()
                     && *proxies == settings.proxy_use
                     && [settings.motion_blur, settings.frame_blending] == [*switches; 2]
                     && settings.layers == layers_of(*switches))
@@ -693,6 +819,7 @@ pub(crate) fn apply_render(
     Render {
         span: Span::WorkArea,
         resolution,
+        depth: None,
         proxy_use,
         motion_blur: switches,
         frame_blending: switches,
@@ -737,6 +864,10 @@ pub(crate) fn apply_output(
     module.straight = false;
     module.start_number = None;
     module.color_space.clear();
+    module.preserve_rgb = false;
+    module.embed_profile = false;
+    module.output_profile.clear();
+    module.linear_light = None;
     module.geometry = OutputGeometry::default();
     module.audio = QueueAudio::for_format(format);
     module.template = None;

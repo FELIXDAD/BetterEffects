@@ -468,7 +468,7 @@
     // The objects this one is in; those that are in themselves; the level written last.
     var seen = [], circles = new Map(), current = 0;
     function quoted(text) {
-      var mark = !text.includes("'") ? "'" : !text.includes('"') ? '"' : !/[`]|\$\{/.test(text) ? "`" : "'";
+      var mark = !text.includes("'") ? "'" : !text.includes('"') ? '"' : !/[\x60]|\$\{/.test(text) ? "\x60" : "'";
       return mark + text.replace(/[\x00-\x1f\x7f-\x9f\\]/g, function (c) {
         return { "\n": "\\n", "\t": "\\t", "\b": "\\b", "\f": "\\f", "\r": "\\r", "\\": "\\\\" }[c] || "\\x" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0");
       }).replace(mark === "'" ? /'/g : /(?!)/g, "\\'") + mark;
