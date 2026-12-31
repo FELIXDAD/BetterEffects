@@ -38,8 +38,10 @@ mod claims;
 mod filenames;
 mod item_menu;
 mod project;
+mod undo;
 pub(crate) use filenames::add as add_to_queue;
 pub use project::QueueSnapshot;
+pub use undo::{QueueEdits, QueueStep};
 pub mod ae_templates;
 pub(crate) mod scripting;
 pub(crate) mod templates;
@@ -1213,6 +1215,7 @@ impl QueueOutput {
 /// worker thread).
 #[derive(Debug, Default)]
 pub struct RenderQueue {
+    history: undo::History,
     items: Vec<QueueItem>,
     revision: Arc<AtomicU64>,
     snapshot: OnceLock<QueueSnapshot>,
@@ -1305,6 +1308,13 @@ impl RenderQueue {
 
     /// Mutable access to an item (output settings of queued items).
     pub fn item_mut(&mut self, id: u64) -> Option<&mut QueueItem> {
+        let index = self.items.iter().position(|i| i.id == id)?;
+        self.history.editing(&self.items[index]);
+        self.changed();
+        Some(&mut self.items[index])
+    }
+
+    fn worker_item(&mut self, id: u64) -> Option<&mut QueueItem> {
         let index = self.items.iter().position(|i| i.id == id)?;
         self.changed();
         Some(&mut self.items[index])
@@ -1403,6 +1413,7 @@ impl RenderQueue {
     fn add_with_format(&mut self, comp: &CompInfo, output_dir: &Path, format: ExportFormat) -> u64 {
         self.changed();
         let id = self.next_id;
+        self.history.added(id);
         self.next_id += 1;
         let name = sanitize(&comp.name);
         let output = output_dir
@@ -1585,20 +1596,23 @@ impl RenderQueue {
 
     /// Removes an item that is not rendering.
     pub fn remove(&mut self, id: u64) -> bool {
-        let before = self.items.len();
-        self.items
-            .retain(|i| i.id != id || matches!(i.status, ItemStatus::Rendering { .. }));
-        let removed = self.items.len() != before;
-        if removed {
-            self.changed();
-        }
-        removed
+        let Some(index) = self
+            .items
+            .iter()
+            .position(|i| i.id == id && !matches!(i.status, ItemStatus::Rendering { .. }))
+        else {
+            return false;
+        };
+        self.history.removed(index, self.items.remove(index));
+        self.changed();
+        true
     }
 
     /// Empties the queue for another project (AE: the render queue belongs to
     /// the project). A running render is stopped; the worker finishes the
     /// frame it is on and finds nothing left.
     pub fn clear(&mut self) {
+        self.history.reset();
         self.changed();
         self.started_since_autosave = false;
         for item in &self.items {
@@ -1636,6 +1650,7 @@ impl RenderQueue {
             }
         }
         self.changed();
+        self.history.added(copy.id);
         self.items.insert(index + 1, copy);
     }
 
@@ -1684,11 +1699,12 @@ impl RenderQueue {
 
     /// Puts a finished, failed or canceled item back in the queue.
     pub fn requeue(&mut self, id: u64) {
-        if let Some(item) = self.item_mut(id)
+        if let Some(item) = self.items.iter_mut().find(|i| i.id == id)
             && !matches!(item.status, ItemStatus::Rendering { .. })
         {
             item.status = ItemStatus::Queued;
             item.cancel = Arc::new(AtomicBool::new(false));
+            self.changed();
         }
     }
 
@@ -1903,7 +1919,9 @@ impl SharedRenderQueue {
 
     /// Locks the queue.
     pub fn lock(&self) -> MutexGuard<'_, RenderQueue> {
-        self.0.lock().unwrap()
+        let mut queue = self.0.lock().unwrap();
+        queue.history.begin();
+        queue
     }
 }
 
@@ -3154,7 +3172,7 @@ pub(crate) fn run_worker(
                             .filter_map(move |o| Written::of(o, &name, frames))
                     })
                     .collect();
-                if let Some(item) = queue.lock().item_mut(job.id) {
+                if let Some(item) = queue.lock().worker_item(job.id) {
                     item.written = writes.iter().map(|w| w.path.clone()).collect();
                 }
                 let taken = writes
@@ -3195,7 +3213,7 @@ pub(crate) fn run_worker(
         }
         let log_file = log.finish(&job, &status, cause.as_deref());
         let mut q = queue.lock();
-        if let Some(it) = q.item_mut(job.id) {
+        if let Some(it) = q.worker_item(job.id) {
             it.log_file = log_file;
         }
         if q.items()
@@ -3668,7 +3686,7 @@ impl RenderQueuePanel {
                 let mut select = None;
                 // No scroll area of its own: the dock scrolls a panel that does not fit
                 // (AE opens the Render Queue in the short Timeline frame).
-                let mut edited = false;
+                let mut edits = Vec::new();
                 for (i, item) in q.items.iter_mut().enumerate() {
                     let comp = bae_motion::query::comp_info(cx.stage, &item.comp);
                     if let Some(comp) = &comp {
@@ -3676,7 +3694,7 @@ impl RenderQueuePanel {
                     }
                     let view = self.views.entry(item.id).or_default();
                     ui.push_id(item.id, |ui| {
-                        edited |= item_ui(
+                        if let Some(before) = item_ui(
                             ui,
                             i + 1,
                             item,
@@ -3689,10 +3707,15 @@ impl RenderQueuePanel {
                             &mut command,
                             &mut open,
                             &mut select,
-                        );
+                        ) {
+                            edits.push(before);
+                        }
                     });
                 }
-                if edited {
+                if !edits.is_empty() {
+                    for before in edits {
+                        q.history.edited(before);
+                    }
                     q.changed();
                 }
                 if let Some((id, mods)) = select {
@@ -3942,8 +3965,8 @@ fn item_ui(
     command: &mut Option<(u64, ItemAction)>,
     open: &mut Option<(u64, QueueLink)>,
     select: &mut Option<(u64, egui::Modifiers)>,
-) -> bool {
-    let mut edited = false;
+) -> Option<QueueItem> {
+    let mut before = None;
     let rendering = matches!(item.status, ItemStatus::Rendering { .. });
     let editable = matches!(
         item.status,
@@ -4015,8 +4038,8 @@ fn item_ui(
                         .labeled_toggle(egui::WidgetType::Checkbox, &name("Render"), render)
                         .changed()
                     {
+                        before.get_or_insert_with(|| item.clone());
                         item.render = render;
-                        edited = true;
                     }
                 });
                 continue;
@@ -4035,10 +4058,13 @@ fn item_ui(
                 bae_ui::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
                     for i in 0..bae_ui::theme::LABELS.len() {
                         if ui
-                            .selectable_value(&mut item.label, i, bae_ui::theme::label_name(i))
+                            .selectable_label(item.label == i, bae_ui::theme::label_name(i))
                             .clicked()
                         {
-                            edited = true;
+                            if item.label != i {
+                                before.get_or_insert_with(|| item.clone());
+                                item.label = i;
+                            }
                             ui.close();
                         }
                     }
@@ -4094,18 +4120,27 @@ fn item_ui(
             },
             "Comment" => {
                 ui.add_space(4.0);
-                edited |= ui
+                let mut comment = std::borrow::Cow::Borrowed(item.comment.as_str());
+                if ui
                     .add(
-                        egui::TextEdit::singleline(&mut item.comment)
+                        egui::TextEdit::singleline(&mut comment)
                             .frame(egui::Frame::NONE)
                             .desired_width(col.width - 8.0),
                     )
-                    .changed();
+                    .changed()
+                {
+                    before.get_or_insert_with(|| item.clone());
+                    item.comment = comment.into_owned();
+                }
                 continue;
             }
             "Notify" => {
                 ui.add_space((col.width / 2.0 - 6.0).max(4.0));
-                edited |= bae_ui::widgets::checkbox(ui, &mut item.notify, "").changed();
+                let mut notify = item.notify;
+                if bae_ui::widgets::checkbox(ui, &mut notify, "").changed() {
+                    before.get_or_insert_with(|| item.clone());
+                    item.notify = notify;
+                }
                 continue;
             }
             "Comp Size" => comp
@@ -4160,7 +4195,7 @@ fn item_ui(
         }
     }
     if view.collapsed {
-        return edited;
+        return before;
     }
 
     // Render Settings: template arrow, link; Log.
@@ -4196,7 +4231,10 @@ fn item_ui(
             ) {
                 Some(TemplatePick::Name(n)) => {
                     if let Some(comp) = comp {
-                        edited |= templates::apply_render(item, comp, library, &n);
+                        let original = item.clone();
+                        if templates::apply_render(item, comp, library, &n) {
+                            before.get_or_insert(original);
+                        }
                     }
                 }
                 Some(TemplatePick::Custom) => *open = Some((item.id, QueueLink::RenderSettings)),
@@ -4218,8 +4256,11 @@ fn item_ui(
             let label = tr(LogMode::ALL.iter().find(|(m, _)| *m == item.log).unwrap().1);
             chrome::field_menu(ui, 114.0, label, &name("Log"), |ui| {
                 for (mode, title) in LogMode::ALL {
-                    if ui.radio_value(&mut item.log, mode, tr(title)).clicked() {
-                        edited = true;
+                    if ui.radio(item.log == mode, tr(title)).clicked() {
+                        if item.log != mode {
+                            before.get_or_insert_with(|| item.clone());
+                            item.log = mode;
+                        }
                         ui.close();
                     }
                 }
@@ -4263,6 +4304,7 @@ fn item_ui(
     let count = item.outputs.len();
     let comp_name = item.comp_name.clone();
     let mut remove_output = None;
+    let mut was_module = None;
     let state = std::mem::discriminant(&item.status);
     view.places.resize_with(item.outputs.len(), Place::default);
     let mut written = item.written.iter();
@@ -4368,7 +4410,10 @@ fn item_ui(
                             ))
                         }
                         Some(TemplatePick::Name(name)) => {
-                            edited |= templates::apply_output(module, library, &name);
+                            let original = module.clone();
+                            if templates::apply_output(module, library, &name) {
+                                was_module = Some((index, original));
+                            }
                         }
                         None => {}
                     }
@@ -4416,7 +4461,7 @@ fn item_ui(
                     if let Some(comp) = comp {
                         let button =
                             chrome::chevron_box(ui, &name("File Name and Location Templates"));
-                        filenames::menu(
+                        if let Some(old) = filenames::menu(
                             &button,
                             id,
                             index,
@@ -4429,7 +4474,9 @@ fn item_ui(
                             },
                             library,
                             open,
-                        );
+                        ) {
+                            was_module = Some((index, old));
+                        }
                     }
                     let target_of = Path::new(&module.output);
                     let target = target_of
@@ -4512,11 +4559,14 @@ fn item_ui(
         view.links_end = links_end;
         ui.ctx().request_repaint();
     }
-    if let Some(i) = remove_output {
-        item.outputs.remove(i);
-        edited = true;
+    if let Some((index, module)) = was_module {
+        before.get_or_insert_with(|| item.clone()).outputs[index] = module;
     }
-    edited
+    if let Some(i) = remove_output {
+        before.get_or_insert_with(|| item.clone());
+        item.outputs.remove(i);
+    }
+    before
 }
 
 /// The format's name in AE's output module (translated with `tr`).
@@ -4680,6 +4730,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     // Render Queue (AE 简体中文界面用词)
     ("Window", "窗口"),
     ("Render Queue", "渲染队列"),
+    ("Edit Render Queue", "编辑渲染队列"),
     ("Add to Render Queue", "添加到渲染队列"),
     ("Add Output Module", "添加输出模块"),
     ("Render", "渲染"),

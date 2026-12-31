@@ -60,6 +60,8 @@ type Subscriber = Box<dyn FnMut(&StageEvent) + Send + Sync>;
 #[derive(Debug)]
 struct UndoEntry {
     label: String,
+    /// Opaque, process-local state. Never converted to layer operations or events.
+    private: Option<Box<dyn Any + Send + Sync>>,
     /// Edits that revert the step, in the order they must be applied.
     edits: Vec<(SublayerId, Revert)>,
     /// The group of the transactions that made it ([`Transaction::join_undo_group`]).
@@ -838,6 +840,7 @@ impl Stage {
         let edits = edits.into_iter().map(|e| (e.sublayer, e.op.into()));
         stack.push(UndoEntry {
             label: label.to_owned(),
+            private: None,
             edits: edits.collect(),
             group: None,
             followed: Followed::new(),
@@ -847,6 +850,54 @@ impl Stage {
             stack.remove(0);
         }
         self.redo.remove(author);
+    }
+
+    /// Put an editor's local step in the same chronological order and bound
+    /// as the author's transactions, without writing into a sublayer.
+    pub fn push_private_undo<T: Any + Send + Sync>(
+        &mut self,
+        author: &AuthorId,
+        label: &str,
+        step: T,
+    ) {
+        let stack = self.undo.entry(author.clone()).or_default();
+        stack.push(UndoEntry {
+            label: label.to_owned(),
+            private: Some(Box::new(step)),
+            edits: Vec::new(),
+            followed: Followed::new(),
+            group: None,
+            renames: self.crossed.renames(),
+        });
+        if stack.len() > self.undo_limit {
+            stack.remove(0);
+        }
+        self.redo.remove(author);
+    }
+
+    /// None means the top step is an ordinary model transaction. A busy
+    /// editor can decline the swap without consuming the step.
+    pub fn replay_private<T: Any>(
+        &mut self,
+        author: &AuthorId,
+        undo: bool,
+        swap: impl FnOnce(&mut T) -> bool,
+    ) -> Option<bool> {
+        let (source, target) = if undo {
+            (&mut self.undo, &mut self.redo)
+        } else {
+            (&mut self.redo, &mut self.undo)
+        };
+        let stack = source.get_mut(author)?;
+        let step = stack.last_mut()?.private.as_mut()?;
+        if !step.downcast_mut::<T>().is_some_and(swap) {
+            return Some(false);
+        }
+        target
+            .entry(author.clone())
+            .or_default()
+            .push(stack.pop().unwrap());
+        Some(true)
     }
 
     /// `group`: the transaction's undo group and whether it named the step.
@@ -877,6 +928,7 @@ impl Stage {
             let followed = self.note_step(&inverse);
             let entry = UndoEntry {
                 label: label.to_owned(),
+                private: None,
                 edits: inverse.into_iter().rev().collect(),
                 group: group.map(|(g, _)| g),
                 followed,
@@ -1010,7 +1062,11 @@ impl Stage {
     fn replay(&mut self, author: &AuthorId, undo: bool) -> Option<StageEvent> {
         self.end_preview();
         let source = if undo { &mut self.undo } else { &mut self.redo };
-        let entry = source.get_mut(author)?.pop()?;
+        let stack = source.get_mut(author)?;
+        if stack.last()?.private.is_some() {
+            return None;
+        }
+        let entry = stack.pop()?;
         let names = self.names_given_back(&entry.edits);
         let mut inverse = Vec::new();
         let mut changes = Vec::new();

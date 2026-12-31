@@ -270,7 +270,11 @@ pub(crate) fn set(
     values: &Map<String, Value>,
 ) -> Result<()> {
     queue.follow(stage);
-    let item = queue.item_mut(id).ok_or("invalid queue item")?;
+    let item = queue
+        .items
+        .iter_mut()
+        .find(|i| i.id == id)
+        .ok_or("invalid queue item")?;
     let comp = bae_motion::query::comp_info(stage, &item.comp).ok_or("the comp is gone")?;
     // Nothing of it when one is refused.
     let mut edited = item.clone();
@@ -286,7 +290,8 @@ pub(crate) fn set(
             }
         }
     }
-    *item = edited;
+    queue.history.edited(std::mem::replace(item, edited));
+    queue.changed();
     Ok(())
 }
 

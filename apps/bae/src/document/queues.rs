@@ -1,7 +1,7 @@
 //! Only the solo queue travels in the file. Presence and edits carry no paths.
 use super::{Document, Path, PathBuf, Project};
 use bae_ui_motion::SharedRenderQueue;
-use bae_ui_motion::render_queue::{QueueSnapshot, RenderQueue};
+use bae_ui_motion::render_queue::{QueueEdits, QueueSnapshot, QueueStep, RenderQueue};
 use serde_json::Value;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -103,6 +103,7 @@ impl Local {
 
 pub(super) struct Queues {
     queue: SharedRenderQueue,
+    edits: QueueEdits,
     root: PathBuf,
     wake: Arc<dyn Fn() + Send + Sync>,
     saved: u64,
@@ -128,6 +129,7 @@ impl Document {
     ) {
         self.queues = Some(Queues {
             saved: queue.revision(),
+            edits: queue.record_edits(),
             since: Instant::now(),
             queue,
             root: state
@@ -148,7 +150,29 @@ impl Document {
         (q.waiting.is_some() && q.loading.is_none()).then(|| q.since + Duration::from_secs(3))
     }
 
+    pub(super) fn has_queue_edits(&self) -> bool {
+        self.queues.as_ref().is_some_and(|q| q.edits.pending())
+    }
+
+    pub(super) fn collect_queue_edits(&mut self) {
+        if let Some(q) = &self.queues {
+            for step in q.edits.take() {
+                self.project
+                    .stage
+                    .push_private_undo(&self.author, "Edit Render Queue", step);
+            }
+        }
+    }
+
+    pub(super) fn swap_queue_edit(&mut self, undo: bool) -> Option<bool> {
+        let queue = &self.queues.as_ref()?.queue;
+        self.project
+            .stage
+            .replay_private(&self.author, undo, |step: &mut QueueStep| step.swap(queue))
+    }
+
     pub(super) fn poll_queue(&mut self) {
+        self.collect_queue_edits();
         let Some(q) = &mut self.queues else { return };
         q.poll();
         if q.waiting.is_some()
@@ -578,6 +602,72 @@ mod tests {
         assert_eq!(saved.manifest.extra[FIELD], expected);
         assert!(saved.stage.has_prim(&"/StillSaved".parse().unwrap()));
         assert!(doc.is_dirty());
+    }
+
+    #[test]
+    fn queue_undo_interleaves_with_model_edits_and_never_appears_in_activity() {
+        use super::super::{HistoryLog, Invocation, Outcome, ids};
+        let dir = tempfile::tempdir().unwrap();
+        let log = Arc::new(HistoryLog::new());
+        let mut doc = Document::new(Some(log.clone()));
+        let queue = SharedRenderQueue::default();
+        doc.bind_queue(queue.clone(), dir.path(), Arc::new(|| {}));
+        let run = |doc: &mut Document, id: &str| {
+            assert!(matches!(doc.run(&Invocation::new(id)), Outcome::Changed))
+        };
+        create(&mut doc, "/Comp1");
+        let id = add(&doc, &queue, dir.path());
+        create(&mut doc, "/Comp2");
+        let model_steps = log.entries().len();
+        queue.lock().item_mut(id).unwrap().render = false;
+        assert!(queue.lock().remove(id));
+        run(&mut doc, ids::UNDO);
+        assert!(!queue.lock().items()[0].render);
+        run(&mut doc, ids::UNDO);
+        assert!(queue.lock().items()[0].render);
+        assert_eq!(log.entries().len(), model_steps);
+        run(&mut doc, ids::UNDO);
+        assert!(doc.stage().prim(&"/Comp2".parse().unwrap()).is_none());
+        run(&mut doc, ids::UNDO);
+        assert!(queue.lock().items().is_empty());
+        for _ in 0..4 {
+            run(&mut doc, ids::REDO);
+        }
+        assert!(queue.lock().items().is_empty());
+        assert!(doc.stage().prim(&"/Comp2".parse().unwrap()).is_some());
+        run(&mut doc, ids::UNDO);
+        assert!(doc.undo_state().1.is_some());
+        add(&doc, &queue, dir.path());
+        assert!(doc.undo_state().1.is_none());
+        doc.clear_undo();
+        assert_eq!(doc.undo_state(), (None, None));
+    }
+
+    #[test]
+    fn queue_undo_respects_author_limit_and_opening_a_new_project() {
+        use super::super::{Invocation, Outcome, ids};
+        let dir = tempfile::tempdir().unwrap();
+        let (mut doc, queue) = owner("user:first", dir.path());
+        create(&mut doc, "/Comp1");
+        doc.set_undo_limit(1);
+        let id = add(&doc, &queue, dir.path());
+        queue.lock().item_mut(id).unwrap().render = false;
+        doc.pump_sync();
+        let other = AuthorId::new("other").unwrap();
+        assert!(!doc.stage().can_undo(&other));
+        assert!(matches!(
+            doc.run(&Invocation::new(ids::UNDO)),
+            Outcome::Changed
+        ));
+        assert!(queue.lock().items()[0].render);
+        assert!(doc.undo_state().0.is_none());
+        let path = dir.path().join("solo.bae");
+        doc.save_as(&path).unwrap();
+        queue.lock().remove(id);
+        doc.open(&path).unwrap();
+        doc.pump_sync();
+        assert_eq!(doc.undo_state(), (None, None));
+        assert_eq!(queue.lock().items().len(), 1);
     }
 
     #[test]
