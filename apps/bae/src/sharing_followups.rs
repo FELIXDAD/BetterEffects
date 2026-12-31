@@ -175,6 +175,14 @@ fn the_toolbar_notes_follow_the_state() {
         presence_too_large: presence,
     };
     use crate::collab::{HISTORY_TOO_LARGE, TOO_LARGE};
+    let mut denied = view(false, false, false, false, None);
+    denied.read_only = true;
+    assert_eq!(sync_notes(&denied), [WRITE_WARNING]);
+    denied.place = crate::document::SharedPlace::Hub {
+        address: "localhost".into(),
+        project: "film".into(),
+    };
+    assert!(sync_notes(&denied).is_empty());
     assert!(sync_notes(&view(false, false, false, false, None)).is_empty());
     assert_eq!(
         sync_notes(&view(true, true, true, true, None)),
@@ -185,6 +193,45 @@ fn the_toolbar_notes_follow_the_state() {
         sync_notes(&view(false, true, false, false, None)),
         [HISTORY_TOO_LARGE]
     );
+}
+
+const WRITE_WARNING: &str =
+    "Your edits weren't written to the shared folder. Others can't see them.";
+
+#[test]
+fn the_folder_write_warning_lasts_until_the_edit_arrives() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Film.bae");
+    let log = path.join("updates/root/author.log");
+    let mut doc = Document::new(None);
+    doc.save_as_folder(&path).unwrap();
+    doc.share(ClientId::new("author").unwrap(), Arc::new(|| {}))
+        .unwrap();
+    let comp = |name| serde_json::json!({"path": name, "prim_type": "Comp"});
+    run(&mut doc, "prim.create", comp("/First"));
+    pump_until(&mut [&mut doc], |d| {
+        online(d[0]) && log.is_file() && d[0].nothing_unconfirmed()
+    });
+    let original = log.metadata().unwrap().permissions();
+    let mut denied = original.clone();
+    denied.set_readonly(true);
+    std::fs::set_permissions(&log, denied).unwrap();
+    if std::fs::OpenOptions::new().append(true).open(&log).is_ok() {
+        // A privileged account can still write this log.
+        std::fs::set_permissions(&log, original).unwrap();
+        stop(&mut doc);
+        return;
+    }
+    run(&mut doc, "prim.create", comp("/Next"));
+    pump_until(&mut [&mut doc], |d| !online(d[0]));
+    let notes = sync_notes(&sync_view(&doc).unwrap());
+    std::fs::set_permissions(&log, original).unwrap();
+    assert_eq!(notes, [WRITE_WARNING]);
+    pump_until(&mut [&mut doc], |d| {
+        online(d[0]) && d[0].nothing_unconfirmed()
+    });
+    assert!(sync_notes(&sync_view(&doc).unwrap()).is_empty());
+    stop(&mut doc);
 }
 
 /// #1056 (folder P2-2): sharing a folder that is no project folder any more
@@ -219,6 +266,7 @@ fn sharing_an_empty_mount_point_makes_nothing_there() {
     pump_until(&mut [&mut doc], refused);
     assert!(empty());
     assert!(doc.is_dirty(), "the edit is in no file");
+    assert!(sync_notes(&sync_view(&doc).unwrap()).is_empty());
 
     std::fs::remove_dir(&path).unwrap();
     std::fs::rename(&away, &path).unwrap();
