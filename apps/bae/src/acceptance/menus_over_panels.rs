@@ -153,6 +153,82 @@ fn the_menu_of_a_layer_is_the_timelines_over_the_project_panel_too() {
     assert_eq!(front(&h), "timeline");
 }
 
+/// #3517: the New menu of a right click has AE's letters, and they choose its lines. As long as
+/// it is open they are no shortcuts (N: the end of the work area, C: the camera tools).
+#[cfg(windows)]
+#[test]
+fn letters_choose_the_lines_of_new_in_a_right_click_menu() {
+    if !in_both_languages("letters_choose_the_lines_of_new_in_a_right_click_menu") {
+        return;
+    }
+    let (mut h, rows) = two_of_three_layers();
+    let open = |h: &mut Ui| {
+        right_click(h, rows[2] + egui::vec2(0.0, 90.0));
+        let new = line(h, "New");
+        click_at(h, new);
+    };
+    let is_open = |h: &Ui| egui::Popup::is_any_open(&h.ctx);
+    let behind = |h: &Ui| {
+        let comp = h.state().active_comp().unwrap();
+        let info = bae_motion::query::comp_info(h.state().stage(), &comp).unwrap();
+        let tools = h.state().app.resource::<bae_ui_motion::SharedTools>();
+        (info.work_area, tools.unwrap().lock().current())
+    };
+    let before = behind(&h);
+
+    open(&mut h);
+    let zh = bae_ui::i18n::lang() == bae_ui::Lang::Zh;
+    for (title, zh_title) in [
+        ("Text", "文本(T)"),
+        ("Solid...", "纯色(S)..."),
+        ("Light...", "灯光(L)…"),
+        ("Camera...", "摄像机(C)..."),
+        ("Null Object", "空对象(N)"),
+        ("Shape Layer", "形状图层"),
+        ("Adjustment Layer", "调整图层(A)"),
+    ] {
+        let title = if zh { zh_title } else { title };
+        let texts = painted_texts(&h);
+        assert!(texts.iter().any(|t| t == title), "{title}: {texts:?}");
+    }
+
+    // One line has the letter: it is done at once.
+    key(&mut h, Modifiers::NONE, Key::N);
+    assert!(!is_open(&h));
+    assert_eq!(h.state().layers().len(), 4);
+    open(&mut h);
+    key(&mut h, Modifiers::SHIFT, Key::A);
+    assert!(!is_open(&h));
+    assert_eq!(h.state().layers().len(), 5);
+    let adjusts = on(&h, "adjustment_layer");
+    assert_eq!(adjusts, [true, false, false, false, false]);
+    open(&mut h);
+    key(&mut h, Modifiers::NONE, Key::S);
+    assert!(!is_open(&h) && dialog_open(&h));
+    assert!(find_text(&h, tr("Solid Settings")).is_some());
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert!(!dialog_open(&h));
+
+    // Two have it, Camera and Cinema 4D File: Enter does the one it went to.
+    open(&mut h);
+    for _ in 0..2 {
+        key(&mut h, Modifiers::NONE, Key::C);
+        assert!(is_open(&h) && !dialog_open(&h));
+    }
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(!is_open(&h) && dialog_open(&h));
+    assert!(find_text(&h, tr("Camera Settings")).is_some());
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert_eq!(h.state().layers().len(), 5);
+    assert_eq!(behind(&h), before);
+
+    // The menu is gone, and N is a shortcut again.
+    bring(&mut h, "timeline");
+    key(&mut h, Modifiers::NONE, Key::N);
+    assert_ne!(behind(&h).0, before.0);
+    assert_eq!(h.state().layers().len(), 5);
+}
+
 /// AE 26.2.1: Layer ▸ Guide Layer works with the comp's panels in front, and is greyed with the
 /// Project panel in front, although the layers are still selected.
 #[test]

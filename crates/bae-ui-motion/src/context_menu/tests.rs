@@ -433,6 +433,34 @@ fn system_menu_lines_are_the_drawn_ones() {
     assert_eq!(enabled(&locked, "Rename"), Some(true));
 }
 
+/// #3517: the system menu has the letters of AE's New menu, on Windows.
+#[test]
+fn a_system_menu_has_the_letters_of_new() {
+    use bae_ui::native_menu::Item;
+    let mut app = bae_app::AppBuilder::new();
+    app.add_module(crate::MotionUiModule);
+    let app = app.build();
+    let stage = bae_model::Stage::new();
+    let author = bae_model::AuthorId::new("user:test").unwrap();
+    let id = bae_ui::PanelId::new("timeline");
+    let mut requests = bae_ui::PanelRequests::default();
+    let resources = app.resources();
+    let cx = PanelContext::new(&id, "Timeline", &stage, &author, resources, &mut requests);
+    for menu in [VIEWER_BLANK, TIMELINE_BLANK] {
+        let lines = native_items(&cx, menu, &[], &[], ANY, true);
+        let Item::Submenu { items, .. } = &lines[0] else {
+            panic!("{:?}", lines[0]);
+        };
+        let letters: String = (items.iter())
+            .filter_map(|i| match i {
+                Item::Action { letter, .. } => *letter,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(letters, if cfg!(windows) { "TSLCNAHC" } else { "" });
+    }
+}
+
 #[test]
 fn gaps_import_recent_footage_has_no_placeholder_when_empty() {
     use bae_ui::native_menu::Item;

@@ -523,7 +523,7 @@ pub(crate) fn catalog_nodes(ui: &mut Ui, cx: &mut PanelContext<'_>, nodes: &'sta
             }
             run.cold_sort_by(|a, b| tr(a.title).cmp(tr(b.title)));
             for it in run {
-                catalog_item(ui, cx, it);
+                catalog_item(ui, cx, it, None, false);
             }
             continue;
         }
@@ -532,11 +532,44 @@ pub(crate) fn catalog_nodes(ui: &mut Ui, cx: &mut PanelContext<'_>, nodes: &'sta
     }
 }
 
+/// The letter that chooses a catalog entry in an open menu on Windows (AE).
+pub(crate) fn letter(node: &Node) -> Option<char> {
+    let Node::Item(it) = node else { return None };
+    bae_ui::menu_letters::on_this_system(catalog::item_mnemonic(it.ae))
+}
+
+/// [`catalog_nodes`] with their letters. As in every menu on Windows, a letter one line has
+/// runs it; one that several lines have goes from one to the next, and Enter runs that.
+pub(crate) fn lettered_nodes(ui: &mut Ui, cx: &mut PanelContext<'_>, nodes: &'static [Node]) {
+    let letters: Vec<char> = nodes.iter().filter_map(letter).collect();
+    let pressed = bae_ui::menu_letters::pressed(ui, &letters);
+    room_for_marks(ui, cx, nodes);
+    let mut several = Vec::new();
+    for node in nodes {
+        let (Node::Item(it), Some(letter)) = (node, letter(node)) else {
+            catalog_node(ui, cx, node);
+            continue;
+        };
+        let hit = pressed.contains(&letter);
+        let alone = letters.iter().filter(|l| **l == letter).count() == 1;
+        let line = catalog_item(ui, cx, it, Some(letter), hit && alone);
+        if hit && !alone {
+            several.extend(line.filter(|line| line.enabled()));
+        }
+    }
+    let lit = several.iter().position(|line| line.has_focus());
+    if let Some(next) = several.get(lit.map_or(0, |i| (i + 1) % several.len())) {
+        next.request_focus();
+    }
+}
+
 /// One catalog entry: an item runs its action (greyed until its command works), a
 /// submenu opens.
 pub(crate) fn catalog_node(ui: &mut Ui, cx: &mut PanelContext<'_>, node: &'static Node) {
     match node {
-        Node::Item(it) => catalog_item(ui, cx, it),
+        Node::Item(it) => {
+            catalog_item(ui, cx, it, None, false);
+        }
         Node::Separator => {
             ui.separator();
         }
@@ -556,14 +589,22 @@ pub(crate) fn catalog_node(ui: &mut Ui, cx: &mut PanelContext<'_>, node: &'stati
     }
 }
 
-fn catalog_item(ui: &mut Ui, cx: &mut PanelContext<'_>, it: &'static catalog::Item) {
+/// Draws a catalog item, with its `letter`; `chosen`: by that letter.
+fn catalog_item(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    it: &'static catalog::Item,
+    letter: Option<char>,
+    chosen: bool,
+) -> Option<egui::Response> {
     // Run-time lists (recent files …) are filled elsewhere.
     if !it.platform.current() || it.status == catalog::Status::Dynamic {
-        return;
+        return None;
     }
     let enabled = crate::context_menu::runs(cx, it);
     let title = tr(menu_title(it.title));
-    let mut line = ui.add_enabled(enabled, egui::Button::new(title));
+    let text = bae_ui::menu_letters::line(ui, title, letter);
+    let mut line = ui.add_enabled(enabled, egui::Button::new(text));
     // A switch that is on has a mark, as in the menu bar (AE), in [`MARK_ROOM`].
     if let Some(on) = crate::menus::is_checked(cx.stage, cx.resources, it) {
         line = line.labeled_toggle(egui::WidgetType::Button, title, on);
@@ -574,7 +615,7 @@ fn catalog_item(ui: &mut Ui, cx: &mut PanelContext<'_>, it: &'static catalog::It
             bae_ui::widgets::paint_check(ui.painter(), mark, color);
         }
     }
-    if line.clicked() {
+    if line.clicked() || chosen && enabled {
         let params = if it.params.is_empty() {
             json!({})
         } else {
@@ -583,6 +624,7 @@ fn catalog_item(ui: &mut Ui, cx: &mut PanelContext<'_>, it: &'static catalog::It
         cx.invoke_with(it.action, params);
         ui.close();
     }
+    Some(line)
 }
 
 /// What the layer menu asks the Timeline to do itself.

@@ -25,6 +25,8 @@ use bae_ui::{Chord, Invocation, Keymap};
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 
+pub(crate) use bae_ui::menu_letters::{menu_text, native_text};
+
 use crate::i18n::tr;
 
 /// Turns a menu item id back into an invocation.
@@ -1097,47 +1099,9 @@ fn outer_height_with_menu(outer: u32, before: u32, after: u32) -> Option<i32> {
     i32::try_from(outer.checked_add(before - after)?).ok()
 }
 
-/// A title as the native menu needs it: muda reads a single `&` as a mnemonic
-/// marker and drops it (Windows and macOS), so "Effects & Presets" showed as
-/// "Effects  Presets" (#226); `&&` shows one `&`.
 /// AE's Windows mnemonic of a menu or submenu (Alt+letter).
 fn menu_mnemonic(title: &str) -> Option<char> {
     bae_ui_motion::catalog::menu_mnemonic(title)
-}
-
-/// A title as the native menu shows it, with AE's mnemonic on Windows
-/// (`文件(&F)`, `&File`); macOS menus have none.
-fn menu_text(text: &str, mnemonic: Option<char>) -> String {
-    let zh = bae_ui::i18n::lang() == bae_ui::Lang::Zh;
-    mnemonic_text(text, mnemonic.filter(|_| cfg!(windows)), zh)
-}
-
-/// `text` (escaped for the native menu) with `mnemonic`: AE's Chinese menus
-/// put `(&X)` after the title, before a trailing `...`; English ones mark the
-/// letter in the word (`Effec&t`), else add ` (&X)`.
-fn mnemonic_text(text: &str, mnemonic: Option<char>, zh: bool) -> String {
-    let escaped = native_text(text);
-    let Some(c) = mnemonic else {
-        return escaped;
-    };
-    if zh {
-        let (base, tail) = match escaped.strip_suffix("...") {
-            Some(base) => (base, "..."),
-            None => (escaped.as_str(), ""),
-        };
-        return format!("{base}(&{c}){tail}");
-    }
-    match escaped
-        .char_indices()
-        .find(|(_, ch)| ch.eq_ignore_ascii_case(&c))
-    {
-        Some((i, _)) => format!("{}&{}", &escaped[..i], &escaped[i..]),
-        None => format!("{escaped} (&{c})"),
-    }
-}
-
-pub(crate) fn native_text(text: &str) -> String {
-    text.replace('&', "&&")
 }
 
 /// The keyboard shortcut a popup's system menu shows next to a line running
@@ -1878,6 +1842,7 @@ mod tests {
     /// keep it in the native menu.
     #[test]
     fn windows_menus_get_ae_mnemonics() {
+        use bae_ui::menu_letters::mnemonic_text;
         assert_eq!(mnemonic_text("文件", Some('F'), true), "文件(&F)");
         assert_eq!(
             mnemonic_text("打开项目...", Some('O'), true),

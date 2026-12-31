@@ -31,6 +31,8 @@ pub enum Item {
         invocation: Option<Invocation>,
         /// What the popup's code knows the line by (a list index, a title).
         tag: Option<String>,
+        /// The letter that chooses it on Windows ([`crate::menu_letters`]).
+        letter: Option<char>,
     },
     Separator,
     Submenu {
@@ -49,6 +51,7 @@ impl Item {
             checked: None,
             invocation: Some(invocation),
             tag: None,
+            letter: None,
         }
     }
 
@@ -60,6 +63,7 @@ impl Item {
             checked: None,
             invocation: None,
             tag: Some(tag.into()),
+            letter: None,
         }
     }
 
@@ -71,6 +75,7 @@ impl Item {
             checked: None,
             invocation: None,
             tag: None,
+            letter: None,
         }
     }
 
@@ -78,6 +83,14 @@ impl Item {
     pub fn checked(mut self, on: bool) -> Self {
         if let Item::Action { checked, .. } = &mut self {
             *checked = Some(on);
+        }
+        self
+    }
+
+    /// The same line with the letter that chooses it.
+    pub fn letter(mut self, of_line: Option<char>) -> Self {
+        if let Item::Action { letter, .. } = &mut self {
+            *letter = of_line;
         }
         self
     }
@@ -879,6 +892,7 @@ mod tests {
                 checked: Some(true),
                 invocation: None,
                 tag: Some("2".into()),
+                letter: None,
             }
         );
         assert!(matches!(

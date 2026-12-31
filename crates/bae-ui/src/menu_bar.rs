@@ -17,9 +17,9 @@ use std::sync::Arc;
 use egui::containers::menu::menu_style;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Align, Color32, Context, Frame, Galley, Layout, Popup, PopupCloseBehavior, PopupKind, Rect,
-    RectAlign, Response, ScrollArea, Sense, Stroke, TextStyle, Ui, UiBuilder, Vec2, WidgetType,
-    pos2, vec2,
+    Align, Color32, Context, FontId, Frame, Galley, Layout, Popup, PopupCloseBehavior, PopupKind,
+    Rect, RectAlign, Response, ScrollArea, Sense, Stroke, TextStyle, Ui, UiBuilder, Vec2,
+    WidgetType, pos2, vec2,
 };
 
 use crate::a11y::Accessible as _;
@@ -170,7 +170,12 @@ impl Label {
     }
 
     fn galley(&self, ui: &Ui, ink: Color32, underlined: bool) -> Arc<Galley> {
-        let plain = TextFormat::simple(TextStyle::Button.resolve(ui.style()), ink);
+        let font = TextStyle::Button.resolve(ui.style());
+        ui.painter().layout_job(self.job(font, ink, underlined))
+    }
+
+    pub fn job(&self, font: FontId, ink: Color32, underlined: bool) -> LayoutJob {
+        let plain = TextFormat::simple(font, ink);
         let mut job = LayoutJob::default();
         let letter = self.letter.clone().filter(|_| underlined);
         let Range { start, end } = letter.unwrap_or(0..0);
@@ -181,7 +186,7 @@ impl Label {
         job.append(&self.text[..start], 0.0, plain.clone());
         job.append(&self.text[start..end], 0.0, marked);
         job.append(&self.text[end..], 0.0, plain);
-        ui.painter().layout_job(job)
+        job
     }
 }
 
