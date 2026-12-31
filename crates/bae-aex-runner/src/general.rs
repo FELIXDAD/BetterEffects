@@ -255,6 +255,7 @@ type Ref = *mut Suite;
 
 /// "SP Suites Suite" 2, as Adobe's plug-in architecture (PICA) documents it.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct SuitesSuite {
     allocate_list: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut List) -> ae::SPErr,
     free_list: unsafe extern "C" fn(List) -> ae::SPErr,

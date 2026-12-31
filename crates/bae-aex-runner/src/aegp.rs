@@ -85,6 +85,37 @@ type Stub =
 /// The integer arguments a stub saw.
 pub(crate) type Args = [usize; 8];
 
+// Only known slots can have output arguments. Keep the much more numerous
+// extensions as a jump with one index, even on the older untyped tables.
+const NAMED: [usize; STUBBED_SUITES.len()] = {
+    let mut counts = [0; STUBBED_SUITES.len()];
+    let mut n = 0;
+    while n < crate::suite_table::SUITES.len() {
+        let suite = &crate::suite_table::SUITES[n];
+        let mut i = 0;
+        while i < counts.len() {
+            let name = STUBBED_SUITES[i];
+            if name.len() == suite.name.len() && suite.fns.len() > counts[i] {
+                let mut j = 0;
+                while j < name.len() && name[j] == suite.name[j] {
+                    j += 1;
+                }
+                if j == name.len() {
+                    counts[i] = suite.fns.len();
+                }
+            }
+            i += 1;
+        }
+        n += 1;
+    }
+    counts
+};
+
+#[inline(never)]
+extern "C" fn extension(id: usize) -> ae::PF_Err {
+    stub_called(id / STUB_SLOTS, id % STUB_SLOTS, &[0; 8])
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn stub<const S: usize, const I: usize>(
     a0: usize,
@@ -96,6 +127,9 @@ unsafe extern "C" fn stub<const S: usize, const I: usize>(
     a6: usize,
     a7: usize,
 ) -> ae::PF_Err {
+    if S < NAMED.len() && I >= NAMED[S] {
+        return extension(S * STUB_SLOTS + I);
+    }
     stub_called(S, I, &[a0, a1, a2, a3, a4, a5, a6, a7])
 }
 
@@ -191,6 +225,7 @@ pub(crate) fn sdk_versions(name: &[u8], version: i32) -> String {
 }
 
 /// Whether `name` is a suite of [`STUB_SLOTS`] functions here.
+#[cfg(test)]
 pub(crate) fn is_stubbed(name: &[u8]) -> bool {
     STUBBED_SUITES.contains(&name)
 }
@@ -399,7 +434,7 @@ fn spare(name: &[u8]) -> Option<*const c_void> {
         }
         None => return None,
     };
-    Some((&raw const STUB_TABLES[STUBBED_SUITES.len() + i]).cast())
+    Some(stub_pointer(&STUB_TABLES[STUBBED_SUITES.len() + i]))
 }
 
 macro_rules! stub_table {
@@ -962,6 +997,22 @@ unsafe extern "C" fn layer_from_id(
 
 // ---------------------------------------------------------------- tables
 
+fn stub_pointer(table: &'static [Stub; STUB_SLOTS]) -> *const c_void {
+    let pointer = std::ptr::from_ref(table).cast();
+    #[cfg(test)]
+    {
+        static STUBS: std::sync::LazyLock<std::collections::HashSet<usize>> =
+            std::sync::LazyLock::new(stubs);
+        let tail = table
+            .iter()
+            .rev()
+            .take_while(|&&f| STUBS.contains(&(f as usize)))
+            .count();
+        crate::padding::record(pointer, table.len(), tail);
+    }
+    pointer
+}
+
 /// A stubbed suite's table with `slots` given real functions.
 fn table(stubs: usize, slots: &[(usize, Stub)]) -> [Stub; STUB_SLOTS] {
     let mut table = STUB_TABLES[stubs];
@@ -981,7 +1032,7 @@ fn by_name(
 ) -> Option<*const std::ffi::c_void> {
     let mut made = tables.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, t)) = made.iter().find(|(v, _)| *v == version) {
-        return Some((&raw const **t).cast());
+        return Some(stub_pointer(t));
     }
     let names = crate::suite_table::SUITES
         .iter()
@@ -995,7 +1046,7 @@ fn by_name(
     }
     let table: &'static [Stub; STUB_SLOTS] = Box::leak(Box::new(table));
     made.push((version, table));
-    Some((&raw const *table).cast())
+    Some(stub_pointer(table))
 }
 
 mod adv_app;
@@ -1054,7 +1105,7 @@ pub(crate) use script::{by_itself, called, hooks, now, with_idle};
 fn function(suite: &[u8], version: i32, name: &str) -> Stub {
     let table = self::suite(suite, version)
         .expect("a suite BAE gives")
-        .cast::<[Stub; STUB_SLOTS]>();
+        .cast::<Stub>();
     let names = crate::suite_table::SUITES
         .iter()
         .find(|s| s.name == suite && s.version == version)
@@ -1064,8 +1115,8 @@ fn function(suite: &[u8], version: i32, name: &str) -> Stub {
         .iter()
         .position(|&f| crate::suite_table::FUNS[usize::from(f)].name == name)
         .expect("a function of that version");
-    // SAFETY: `suite` gives a table of STUB_SLOTS stubs.
-    unsafe { (*table)[slot] }
+    // SAFETY: `slot` is in the known prefix of this version.
+    unsafe { *table.add(slot) }
 }
 
 fn stubs_of(name: &[u8]) -> usize {
@@ -1082,7 +1133,7 @@ pub(crate) fn suite(name: &[u8], version: i32) -> Option<*const c_void> {
     let found = own(name, version).or_else(|| {
         // AE has it: its functions say that they are missing, when called.
         let stubs = STUBBED_SUITES.iter().position(|s| *s == name);
-        stubs.map_or_else(|| spare(name), |i| Some((&raw const STUB_TABLES[i]).cast()))
+        stubs.map_or_else(|| spare(name), |i| Some(stub_pointer(&STUB_TABLES[i])))
     })?;
     let mut seen = ACQUIRED.lock().unwrap_or_else(|e| e.into_inner());
     if !seen.iter().any(|(n, v)| n == name && *v == version) {
@@ -1096,87 +1147,89 @@ pub(crate) fn suite(name: &[u8], version: i32) -> Option<*const c_void> {
 fn own(name: &[u8], version: i32) -> Option<*const c_void> {
     let v = |n: u32| version == n as i32;
     let found: *const c_void = match name {
-        n if n == ae::kAEGPPFInterfaceSuite => (&raw const *PF_INTERFACE_SUITE).cast(),
+        n if n == ae::kAEGPPFInterfaceSuite => padded_suite!(name, *PF_INTERFACE_SUITE),
         n if n == ae::kAEGPLayerSuite => layers::suite(version)?,
         n if n == ae::kAEGPCollectionSuite => collections::suite(version)?,
         n if n == ae::kAEGPColorSettingsSuite => color_settings_suite(version)?,
         n if n == ae::kPFAdvTimeSuite => times::suite(version)?,
         n if n == ae::kAEGPPersistentDataSuite && v(ae::kAEGPPersistentDataSuiteVersion4) => {
-            (&raw const *PERSISTENT_DATA_SUITE4).cast()
+            stub_pointer(&PERSISTENT_DATA_SUITE4)
         }
         n if n == ae::kAEGPPersistentDataSuite && v(ae::kAEGPPersistentDataSuiteVersion3) => {
-            (&raw const *PERSISTENT_DATA_SUITE3).cast()
+            stub_pointer(&PERSISTENT_DATA_SUITE3)
         }
         n if n == ae::kAEGPUtilitySuite => utility_suite(version)?,
         n if n == ae::kAEGPRegisterSuite && (6..=8).contains(&version) => {
-            (&raw const *register::REGISTER_SUITE5).cast()
+            stub_pointer(&register::REGISTER_SUITE5)
         }
         n if n == ae::kAEGPFIMSuite => register::import_suite(version)?,
         n if n == ae::kAEGPCommandSuite && v(ae::kAEGPCommandSuiteVersion1) => {
-            (&raw const *menus::SUITE1).cast()
+            stub_pointer(&menus::SUITE1)
         }
-        b"AEGP Workspace Panel Suite\0" if version == 1 => (&raw const panels::PANEL_SUITE1).cast(),
+        b"AEGP Workspace Panel Suite\0" if version == 1 => {
+            padded_suite!(name, panels::PANEL_SUITE1)
+        }
         n if n == ae::kPFAppSuite => app_suite(version)?,
         n if n == ae::kPFAdvAppSuite && v(ae::kPFAdvAppSuiteVersion1) => {
-            (&raw const adv_app::ADV_APP_SUITE1).cast()
+            padded_suite!(name, adv_app::ADV_APP_SUITE1)
         }
         n if n == ae::kPFAdvAppSuite && v(ae::kPFAdvAppSuiteVersion2) => {
-            (&raw const adv_app::ADV_APP_SUITE2).cast()
+            padded_suite!(name, adv_app::ADV_APP_SUITE2)
         }
         n if n == ae::kAEGPEffectSuite => effect_suite(version)?,
         n if n == ae::kAEGPStreamSuite => streams::suite(version)?,
         n if n == ae::kAEGPMaskSuite => masks::mask_suite(version)?,
         n if n == ae::kAEGPMaskOutlineSuite => masks::outline_suite(version)?,
         n if n == ae::kAEGPComputeCacheSuite && v(ae::kAEGPComputeCacheSuiteVersion1) => {
-            (&raw const COMPUTE_CACHE_SUITE).cast()
+            padded_suite!(name, COMPUTE_CACHE_SUITE)
         }
         n if n == ae::kAEGPHashSuite && v(ae::kAEGPHashSuiteVersion1) => {
-            (&raw const hash::HASH_SUITE1).cast()
+            padded_suite!(name, hash::HASH_SUITE1)
         }
-        n if n == ae::kAEGPIterateSuite && (v(1) || v(2)) => (&raw const iterate::SUITE).cast(),
-        n if n == ae::kAEGPMathSuite && v(1) => (&raw const math::SUITE).cast(),
+        n if n == ae::kAEGPIterateSuite && (v(1) || v(2)) => padded_suite!(name, iterate::SUITE),
+        n if n == ae::kAEGPMathSuite && v(1) => padded_suite!(name, math::SUITE),
         n if n == ae::kAEGPCompSuite => comp::suite(version)?,
         n if n == ae::kAEGPCompositeSuite => composite::suite(version)?,
         n if n == ae::kAEGPKeyframeSuite => keyframes::suite(version)?,
         n if n == ae::kAEGPLayerRenderOptionsSuite
             && v(ae::kAEGPLayerRenderOptionsSuiteVersion1) =>
         {
-            (&raw const *render::OPTIONS_SUITE1).cast()
+            stub_pointer(&render::OPTIONS_SUITE1)
         }
         n if n == ae::kAEGPLayerRenderOptionsSuite
             && v(ae::kAEGPLayerRenderOptionsSuiteVersion2) =>
         {
-            (&raw const *render::OPTIONS_SUITE2).cast()
+            stub_pointer(&render::OPTIONS_SUITE2)
         }
         n if n == ae::kAEGPRenderOptionsSuite => pictures::options_suite(version)?,
         n if n == ae::kAEGPItemViewSuite => pictures::view_suite(version)?,
         n if n == ae::kAEGPRenderAsyncManagerSuite => later::suite(version)?,
         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion1) => {
-            (&raw const *render::RENDER_SUITE1).cast()
+            stub_pointer(&render::RENDER_SUITE1)
         }
         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion2) => {
-            (&raw const *render::RENDER_SUITE2).cast()
+            stub_pointer(&render::RENDER_SUITE2)
         }
         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion3) => {
-            (&raw const *render::RENDER_SUITE3).cast()
+            stub_pointer(&render::RENDER_SUITE3)
         }
         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion4) => {
-            (&raw const *render::RENDER_SUITE4).cast()
+            stub_pointer(&render::RENDER_SUITE4)
         }
         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion5) => {
-            (&raw const *render::RENDER_SUITE5).cast()
+            stub_pointer(&render::RENDER_SUITE5)
         }
         n if n == ae::kAEGPWorldSuite && v(ae::kAEGPWorldSuiteVersion1) => {
-            (&raw const *render::WORLD_SUITE1).cast()
+            stub_pointer(&render::WORLD_SUITE1)
         }
         n if n == ae::kAEGPWorldSuite && v(ae::kAEGPWorldSuiteVersion2) => {
-            (&raw const *render::WORLD_SUITE2).cast()
+            stub_pointer(&render::WORLD_SUITE2)
         }
         n if n == ae::kAEGPWorldSuite && v(ae::kAEGPWorldSuiteVersion3) => {
-            (&raw const *render::WORLD_SUITE3).cast()
+            stub_pointer(&render::WORLD_SUITE3)
         }
         n if n == ae::kAEGPMemorySuite && v(ae::kAEGPMemorySuiteVersion1) => {
-            (&raw const *script::MEMORY_SUITE1).cast()
+            stub_pointer(&script::MEMORY_SUITE1)
         }
         n if n == ae::kAEGPItemSuite => items::suite(version)?,
         n if n == ae::kAEGPRenderQueueSuite => queue::queue_suite(version)?,
@@ -1185,16 +1238,16 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         n if n == ae::kAEGPFootageSuite => footage::suite(version)?,
         n if n == ae::kAEGPProjSuite => project::suite(version)?,
         n if n == ae::kAEGPTextLayerSuite && (v(1) || v(2)) => {
-            (&raw const text::TEXT_LAYER_SUITE1).cast()
+            padded_suite!(name, text::TEXT_LAYER_SUITE1)
         }
         n if n == ae::kAEGPTextDocumentSuite && v(ae::kAEGPTextDocumentSuiteVersion1) => {
-            (&raw const text::TEXT_DOCUMENT_SUITE1).cast()
+            padded_suite!(name, text::TEXT_DOCUMENT_SUITE1)
         }
         n if n == ae::kAEGPCameraSuite => camera::suite(version)?,
         n if n == ae::kAEGPLightSuite => lights::suite(version)?,
         n if n == ae::kAEGPMarkerSuite => markers::suite(version)?,
         n if n == ae::kAEGPSoundDataSuite && v(ae::kAEGPSoundDataVersion1) => {
-            (&raw const sounds::SUITE1).cast()
+            padded_suite!(name, sounds::SUITE1)
         }
         n if n == ae::kAEGPDynamicStreamSuite => dynamic::suite(version)?,
         _ => return None,

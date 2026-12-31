@@ -14,6 +14,7 @@ use crate::general;
 use crate::stay::Window;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(super) struct PanelSuite1 {
     register: unsafe extern "C" fn(
         ae::AEGP_PluginID,
