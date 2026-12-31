@@ -71,7 +71,7 @@ def area(walk, system=False):
 
 def buttons(walk, system=False):
     if MAC:
-        return {tuple(row) for row in ax(walk, "buttons")}
+        return {tuple(row) for row in ax(walk, "picker-buttons" if system else "buttons")}
     a = walk.d.panels
     handle = walk.app.dialog() if system else a.window
     if not handle:
@@ -141,11 +141,52 @@ def capture(path):
         ImageGrab.grab().save(path)
 
 
+def wheel(walk, work, down):
+    # Aim at the body, away from the dropdown and the fixed footer.
+    left, top, right, bottom = work
+    x, y = (left + right) // 2, (top + bottom) // 2
+    if MAC:
+        from seal_ui import apple
+        apple.ours()
+        apple.osa(apple.EVENTS + f"mouse(5,{x},{y});delay(.18);")
+        subprocess.run([os.environ["SEAL_AX"], "wheel", str(walk.app.process.pid),
+                        "-180" if down else "180"], check=True, timeout=5)
+    else:
+        walk.d.hand.wheel((x, y), -4 if down else 4)
+    time.sleep(.8)
+
+
+def reveal_formats(work, read, scroll, evidence):
+    """Require both rows in the scrollable body, above the fixed decision row."""
+    initial = None
+    for attempt in range(4):
+        found = sorted(read())
+        options = sorted((b for b in found if b[0].startswith("Format Options")), key=lambda b: b[2])
+        fixed = [b for b in found if b not in options]
+        verify(work, fixed, ("OK", "Cancel"))
+        footer = [b for b in fixed if b[0] in ("OK", "Cancel")]
+        if initial is None:
+            initial = footer
+        if initial != footer:
+            raise AssertionError(f"footer moved during scroll: {initial} -> {footer}")
+        # dialog::button_row reserves a 6-point gap before the 24-point buttons.
+        limit = min(b[2] - round((b[4] - b[2]) / 4) for b in footer)
+        if len(options) == 2 and options[0][4] <= options[1][2] and options[1][4] <= limit:
+            verify(work, found, ("OK", "Cancel"))
+            return found, options[1]
+        if not attempt:
+            evidence(found)
+        if attempt < 3:
+            scroll()
+    raise AssertionError(f"cannot reveal both Format Options above y={limit} in {work}: {found}")
+
+
 class Survey:
     def __init__(self, walk, rect):
         self.walk, self.work, self.seq = walk, rect, 0
+        self.scrolled = False
 
-    def check(self, title, action=None, prepare=None, required=()):
+    def check(self, title, action=None, prepare=None, required=(), *, audio=False):
         from seal_ui import wait
         self.seq += 1
         w = self.walk
@@ -154,15 +195,29 @@ class Survey:
         before = w.out / (prefix + "-before.png")
         after = w.out / (prefix + "-after.png")
         system = title in PICKERS
+
+        def reveal(read):
+            def evidence(found):
+                self.scrolled = True
+                line["before_scroll"] = found
+                capture(w.out / (prefix + "-unscrolled.png"))
+            return reveal_formats(self.work, read, lambda: wheel(w, self.work, True), evidence)
+
         try:
-            if prepare:
-                prepare()
+            previous = prepare() if prepare else None
             time.sleep(.45)
             if system:
                 line["work"] = area(w, True)[0]
+            if audio:
+                # Scroll before subtracting the parent dialog's controls. The
+                # video and audio actions have the same accessible name.
+                line["parent_buttons"], target = reveal(lambda: buttons(w) - previous)
             baseline = buttons(w, system)
             capture(before)
-            if action:
+            if audio:
+                _, x0, y0, x1, y1 = target
+                w.click(((x0 + x1) // 2, (y0 + y1) // 2))
+            elif action:
                 action()
             else:
                 click_menu(w, title)
@@ -176,12 +231,27 @@ class Survey:
             wait(read, title + " decision row", 6)
             time.sleep(.45)
             read()
+            if title in ("Output Module", "Output Module / GIF"):
+                line["buttons"], _ = reveal(lambda: buttons(w) - baseline)
             verify(line["work"], line["buttons"], required)
+            if MAC and title in ("Output Module", "Output Module / GIF"):
+                name = "OK" if title == "Output Module" else "Cancel"
+                _, x0, y0, x1, y1 = next(b for b in line["buttons"] if b[0] == name)
+                capture(w.out / (prefix + "-visible.png"))
+                w.click(((x0 + x1) // 2, (y0 + y1) // 2))
+                wait(lambda: not any(b[0] in ("OK", "Cancel") for b in buttons(w) - baseline),
+                     name + " closes Output Module", 6)
+                line["clicked"] = name
             line["ok"] = True
         except Exception as error:
             traceback.print_exc()
             line["error"] = f"{type(error).__name__} {error}"
-        for path in (before, after):
+        pictures = [before, after]
+        if "before_scroll" in line:
+            pictures.append(w.out / (prefix + "-unscrolled.png"))
+        if "clicked" in line:
+            pictures.append(w.out / (prefix + "-visible.png"))
+        for path in pictures:
             try:
                 if path == after:
                     capture(after)
@@ -193,6 +263,8 @@ class Survey:
         print(line, flush=True)
         with (w.out / "dialogs.jsonl").open("a", encoding="utf-8") as file:
             file.write(json.dumps(line, ensure_ascii=False)+"\n")
+        if "clicked" in line:
+            return
         try:
             for _ in range(3 if not line["ok"] or title.startswith("Format Options") else 1):
                 w.key("Esc")
@@ -255,32 +327,59 @@ class Survey:
         self.check("File/New Comp from Selection...", prepare=lambda: (footage(), w.key("Ctrl+A")))
         self.check("Animation/Keyframe Assistant/Sequence Layers...", prepare=lambda: (layer(), w.key("Ctrl+A")))
 
+        raised = False
         def queue():
+            nonlocal raised
             if not w.find(" · Output Module$"):
                 layer()
                 click_menu(w, "Composition/Add to Render Queue")
+            if MAC and not raised:
+                from seal_ui import mid
+                time.sleep(.8)
+                x, y = mid(w.box("Resize Panels · Project / Render Queue"))
+                w.drag((x, y), (x, y - 144))
+                raised = True
+                capture(w.out / "expanded-queue.png")
 
         self.check("Render Settings", lambda: w.tap(" · Render Settings$"), queue, pair)
         self.check("Output Module", lambda: w.tap(" · Output Module$"), queue, pair)
 
         def output(fmt):
-            import re
             queue()
+            previous = buttons(w) if fmt == "WAV" else None
             w.tap(" · Output Module$")
+            # A previously scrolled form may retain its offset when reopened.
+            if self.scrolled:
+                w.box("^OK$")
+                wheel(w, self.work, False)
+                self.scrolled = False
+            if fmt:
+                select(fmt)
+            return previous
+
+        def select(fmt):
+            import re
             if not w.find("^" + re.escape(fmt) + "$"):
                 w.tap(r"^(H\.264|PNG Sequence)$")
                 w.tap("^" + re.escape(fmt) + "$")
 
         self.check("Output Module / GIF", lambda: output("Animated GIF"), required=pair)
         for fmt in FORMATS:
-            self.check("Format Options / " + fmt,
-                       lambda: w.tap("^Format Options", -1 if fmt == "WAV" else 0),
-                       lambda: output(fmt), pair)
+            title = "Format Options / " + fmt
+            if fmt == "TIFF Sequence":
+                # Selecting TIFF immediately opens TIFF Options. Take the
+                # baseline while the parent is still on its original format.
+                self.check(title, lambda: select(fmt), lambda: output(None), pair)
+            elif fmt == "WAV":
+                self.check(title, prepare=lambda: output(fmt), required=pair, audio=True)
+            else:
+                self.check(title, lambda: w.tap("^Format Options"), lambda: output(fmt), pair)
 
         # Get a clean project before Open so that it cannot trigger Save Changes.
         for title, chord in PICKERS.items():
             prepare = (lambda: w.save_as(w.out / "Final.bae")) if title == "Open Project" else None
-            self.check(title, lambda: w.key(chord), prepare, ("Cancel",))
+            needed = ("Cancel", "Save" if title == "Save As" else "Open") if MAC else ("Cancel",)
+            self.check(title, lambda: w.key(chord), prepare, needed)
 
 
 def inventory():
@@ -331,8 +430,13 @@ def report(root):
             base = f"{folder.name}/{row['prefix']}"
             result = "通过" if row["ok"] else "失败 " + str(row.get("error", "")).replace("|", "/").replace("\n", " ")
             bad |= not row["ok"]
+            links = [f"[前]({base}-before.png)", f"[后]({base}-after.png)"]
+            if "before_scroll" in row:
+                links.insert(0 if "parent_buttons" in row else 1, f"[滚前]({base}-unscrolled.png)")
+            if "clicked" in row:
+                links.insert(-1, f"[实点 {row['clicked']}]({base}-visible.png)")
             lines.append(f"|{folder.name}|{row['name']}|{row['work']}|{len(row.get('buttons', []))}|"
-                         f"{result}|[前]({base}-before.png) [后]({base}-after.png)|")
+                         f"{result}|{' '.join(links)}|")
     lines.extend(["", "未覆盖的入口", "",
                   "- 依赖特定输入或错误的解码器、分层 Photoshop、未知透明通道、AE 导入报告、缺失字体、缺失样式与文件替换。",
                   "- 音频分析和选项、效果滑块、渐变、绘制、参考线、木偶录制、图层工具及第三方窗口。",

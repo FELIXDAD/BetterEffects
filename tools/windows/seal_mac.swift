@@ -19,7 +19,7 @@ func box(_ element: AXUIElement) -> CGRect? {
     return CGRect(origin: point, size: extent)
 }
 
-func rows(_ pid: pid_t, buttons: Bool = false) {
+func rows(_ pid: pid_t, buttons: Bool = false, picker: Bool = false) {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 4)
     var output: [[Any]] = []
@@ -27,8 +27,12 @@ func rows(_ pid: pid_t, buttons: Bool = false) {
     func walk(_ item: AXUIElement, _ depth: Int) {
         guard depth < 40, count < 3000 else { return }
         count += 1
+        let role = buttons ? (attr(item, "AXRole") as? String) : nil
+        // The column browser exposes its scroller parts as AXButton children,
+        // even in columns outside the viewport. Keep every other button.
+        if picker && role == "AXScrollBar" { return }
         let names = ["AXTitle", "AXDescription", "AXValue"].compactMap { attr(item, $0) as? String }
-        if buttons, (attr(item, "AXRole") as? String) == "AXButton", let rect = box(item) {
+        if role == "AXButton", let rect = box(item) {
             output.append([names.first(where: { !$0.isEmpty }) ?? "(button)", Int(rect.minX), Int(rect.minY),
                            Int(rect.maxX.rounded(.up)), Int(rect.maxY.rounded(.up))])
         } else if !buttons, !names.isEmpty, let rect = box(item), !rect.isEmpty {
@@ -80,6 +84,12 @@ let args = CommandLine.arguments
 switch args[1] {
 case "resolution": resolution(args.contains("small"))
 case "buttons": rows(pid_t(args[2])!, buttons: true)
+case "picker-buttons": rows(pid_t(args[2])!, buttons: true, picker: true)
+case "wheel":
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(args[2])!,
+          let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                              wheel1: Int32(args[3])!, wheel2: 0, wheel3: 0) else { exit(5) }
+    event.post(tap: .cghidEventTap)
 case "work", "screen": workArea(pid_t(args[2])!, system: args[1] == "screen")
 case "rows": rows(pid_t(args[2])!)
 default: exit(2)
