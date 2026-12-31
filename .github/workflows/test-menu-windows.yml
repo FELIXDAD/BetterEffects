@@ -1,0 +1,62 @@
+name: Effect menu at 125 and 150 percent
+on:
+  push:
+    branches: ['tmp/feedback-menu-dpi-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 15
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-menu-release
+          cache-on-failure: true
+      - name: Set up a disposable desktop
+        run: |
+          New-Item -ItemType Directory -Force results/size
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow
+      - name: Build and read the changed window
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cargo xtask size --no-breakdown --json results/size/changed.json |& tee results/size/changed.log | tail -25
+          python -u menu_window.py target/release/bae.exe results/checked |& tee results/check.txt
+      - name: Verify the changed menu paths
+        if: always() && !cancelled()
+        shell: bash
+        env:
+          CARGO_PROFILE_TEST_DEBUG: '0'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          set -euxo pipefail
+          cargo test --locked -p bae-shell --lib -- win_menu_colors:: --test-threads=1 |& tee results/keys.txt | tail -18
+          grep -q 'menu_key_skips_escaped_ampersands_and_finds_localized_mnemonics .* ok' results/keys.txt
+          cargo clippy --locked -p bae-shell --lib --no-deps -- -D warnings |& tee results/lint.txt | tail -30
+      - name: Measure the baseline on the same runner
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git restore --source=42b5d550f65 -- apps/bae/src/shell/{win_menu_colors,native_menus}.rs crates/bae-ui/src/{menu,menu_bar,native_menu}.rs crates/bae-ui-motion/src/effects/mod.rs
+          cargo xtask size --no-breakdown --json results/size/base.json |& tee results/size/base.log | tail -25
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: menu-window
+          path: |
+            results/size
+            results/*.txt
+            results/*/*/*.png
+            results/*/*/bae.txt
+          retention-days: 3
