@@ -248,6 +248,16 @@ pub fn extra_items() -> Vec<(&'static str, MenuItemSpec)> {
             .group(10)
             .order(2),
         ),
+        (
+            "shell.file.open_server",
+            MenuItemSpec::new(
+                &["File"],
+                "Open Project on Server...",
+                bae_ui_collab::ids::JOIN_HUB_DIALOG,
+            )
+            .group(0)
+            .order(4),
+        ),
         // File ▸ Collaborate: whoever opens a project folder edits it with
         // the others; what is left here is to look at who and what.
         (

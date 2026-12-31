@@ -43,14 +43,7 @@ fn pause(h: &mut Ui) {
 }
 
 fn hub_dialog(h: &mut Ui) {
-    assert!({
-        // Not in the menus any more (a project folder is edited together
-        // by whoever opens it); the dialog stays for later.
-        h.state_mut().dispatch(bae_ui::Invocation::new(
-            bae_ui_collab::ids::SHARE_HUB_DIALOG,
-        ));
-        true
-    });
+    assert!(h.state_mut().menu("shell.file.open_server"));
     settle(h);
     let modal = h.state().workspace.modal_open(h.state().app.resources());
     assert!(modal, "the hub dialog is not modal");
@@ -85,7 +78,7 @@ fn edit_menu_text_commands_reach_a_field_in_a_modal_dialog() {
     // Any other command still waits for the dialog; Quit does not.
     assert!(!native_menu(&mut h, "shell.file.save_version", ""));
     assert!(
-        find_text(&h, "Share Project to Hub").is_some(),
+        find_text(&h, "Open Project on Server").is_some(),
         "the dialog closed"
     );
     assert!(find_text(&h, "Save Version").is_none());
@@ -111,7 +104,7 @@ fn without_a_focused_field_the_edit_menu_waits_for_the_dialog() {
     assert!(h.state().menu_item(&select_all).enabled);
     hub_dialog(&mut h);
     // A click on the dialog's title: no text field has the keyboard.
-    let title = find_text(&h, "Share Project to Hub").expect("the dialog's title");
+    let title = find_text(&h, "Open Project on Server").expect("the dialog's title");
     click_at(&mut h, title.center());
     settle(&mut h);
     assert!(!h.ctx.text_edit_focused());
@@ -121,5 +114,5 @@ fn without_a_focused_field_the_edit_menu_waits_for_the_dialog() {
     assert_eq!(field(&h, "Address:"), "");
     assert!(h.state().selected_layers().is_empty(), "Select All ran");
     assert!(!native_menu(&mut h, "shell.file.save_version", ""));
-    assert!(find_text(&h, "Share Project to Hub").is_some());
+    assert!(find_text(&h, "Open Project on Server").is_some());
 }

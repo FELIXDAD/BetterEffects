@@ -464,3 +464,52 @@ fn one_conflict_keeps_the_other_side_in_the_merge_dialog() {
     settle(&mut h);
     assert_eq!(name_of(&h, &comp), "Main cut");
 }
+
+#[test]
+fn returning_to_a_read_only_server_lists_projects_without_upload_actions() {
+    use bae_ui_collab::{HubLogin, HubPage, HubRequest, HubRow};
+    let mut h = gui();
+    h.state()
+        .app
+        .resource::<std::sync::Arc<HubLogin>>()
+        .unwrap()
+        .install(|r| {
+            let recent = vec!["studio.example:7341".into()];
+            match r {
+                HubRequest::Recent => Ok(HubPage::Recent(recent)),
+                HubRequest::Connect {
+                    address,
+                    password,
+                    fingerprint,
+                    create,
+                } => {
+                    assert_eq!(address, recent[0]);
+                    assert!(password.is_empty() && fingerprint.is_none() && create.is_none());
+                    Ok(HubPage::List {
+                        recent,
+                        writable: false,
+                        saved: true,
+                        rows: vec![HubRow {
+                            id: "demo".into(),
+                            name: "Silent Cut".into(),
+                            date: "2026-03-04 12:34".into(),
+                            peers: 3,
+                        }],
+                    })
+                }
+                _ => panic!("unexpected server operation"),
+            }
+        });
+    assert!(h.state_mut().menu("shell.file.open_server"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while find_text(&h, "Silent Cut").is_none() {
+        assert!(std::time::Instant::now() < deadline);
+        frame(&mut h);
+    }
+    for shown in ["Read Only", "3", "2026-03-04 12:34"] {
+        assert!(find_text(&h, shown).is_some(), "{shown}");
+    }
+    for hidden in ["Password:", "Upload Current Project...", "New Project..."] {
+        assert!(find_text(&h, hidden).is_none());
+    }
+}

@@ -2284,10 +2284,7 @@ impl Shell {
     /// dialog left.
     fn start_hub(&mut self, address: &str, project: &str, join: bool) {
         let (client, wake) = self.link_parts();
-        let token = self
-            .app
-            .resource::<Arc<bae_ui_collab::HubLogin>>()
-            .and_then(|l| l.take_token());
+        let token = None;
         if join {
             self.document
                 .join_hub(address, project, token, client, wake);
