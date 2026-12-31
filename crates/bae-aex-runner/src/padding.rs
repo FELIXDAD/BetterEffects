@@ -7,8 +7,7 @@
 use after_effects_sys as ae;
 use std::sync::{Mutex, OnceLock};
 
-/// Guaranteed extension positions beyond each known prefix, including
-/// copies made for call tracing. Legacy tables keep their full 64 slots.
+/// Extra positions beyond the known prefix, including traced copies.
 pub(crate) const EXTRA: usize = 8;
 type Tail = unsafe extern "C" fn() -> ae::PF_Err;
 pub(crate) type Row = [Tail; EXTRA];
@@ -19,8 +18,7 @@ pub(crate) struct Padded<T> {
     tail: Row,
 }
 
-// One registration per distinct prefix. There is no context parameter in
-// the ABI, so the shared entry points pass just a compact slot number.
+// The ABI has no context parameter. Entry points pass just a slot number.
 type Origin = (Box<[u8]>, usize);
 static ORIGINS: Mutex<Vec<Origin>> = Mutex::new(Vec::new());
 
@@ -29,6 +27,9 @@ fn register(name: &[u8], first: usize) -> &'static Row {
     let mut list = ORIGINS.lock().unwrap_or_else(|e| e.into_inner());
     let index = list.iter().position(|(n, i)| &**n == name && *i == first);
     &ROWS[index.unwrap_or_else(|| {
+        if list.len() == ROWS.len() - 1 {
+            return list.len(); // Shared overflow row, never attributed to a real table.
+        }
         list.push((name.into(), first));
         list.len() - 1
     })]
@@ -70,7 +71,9 @@ impl<T> Padded<T> {
 extern "C" fn missing(id: usize) -> ae::PF_Err {
     let slot = {
         let list = ORIGINS.lock().unwrap_or_else(|e| e.into_inner());
-        let (name, first) = &list[id / EXTRA];
+        let (name, first) = list
+            .get(id / EXTRA)
+            .map_or(("其他".as_bytes(), 0), |(n, i)| (&**n, *i));
         let name = String::from_utf8_lossy(name.strip_suffix(b"\0").unwrap_or(name));
         format!("{name} #{}", first + id % EXTRA)
     };
@@ -88,11 +91,11 @@ macro_rules! rows {
     (row $r:literal; $($i:literal)*) => { [$(gap::<$r, $i>),*] };
     ($($r:literal)*) => { [$(rows!(row $r; 0 1 2 3 4 5 6 7)),*] };
 }
-static ROWS: [Row; 64] = rows!(
+static ROWS: [Row; 65] = rows!(
      0  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15
     16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
     32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47
-    48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
+    48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64
 );
 
 macro_rules! pad {
@@ -111,8 +114,7 @@ macro_rules! padded_suite {
     }};
 }
 
-// Record counts while the allocation's actual type is known. A test must
-// never look for a sentinel by reading past an unpadded table.
+// Record counts at allocation. Never scan past an unpadded table for a sentinel.
 #[cfg(test)]
 static TAILS: std::sync::Mutex<Vec<(usize, usize, usize)>> = std::sync::Mutex::new(Vec::new());
 
@@ -123,7 +125,6 @@ pub(crate) fn record(table: *const std::ffi::c_void, total: usize, tail: usize) 
 
 #[test]
 fn all_host_tables_have_extension_slots() {
-    // Keep at least eight extension slots even as the known suites grow.
     const { assert!(EXTRA >= 8) };
     crate::host::check_direct_callbacks();
     for &(name, versions) in crate::ae_suites::SUITES {
@@ -140,7 +141,6 @@ fn all_host_tables_have_extension_slots() {
                 .iter()
                 .find(|s| s.name == name && s.version == version)
                 .map_or(0, |s| s.fns.len());
-            // Stubs for known functions do not count as extensions.
             let extra = tail.min(total.saturating_sub(known));
             assert!(
                 extra >= EXTRA,
