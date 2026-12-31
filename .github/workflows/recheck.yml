@@ -1,4 +1,4 @@
-name: Measure a 335 MiB fresh baseline swap in separate receiver processes
+name: Measure a 335 MiB fresh baseline swap and a three-person folder after 12 interruptions
 on:
   push:
     branches: ['tmp/gaps-floor-017-*']
@@ -33,16 +33,30 @@ jobs:
           set -o pipefail
           python3 tools/collab_long/linux.py
           python3 tools/collab_long/patch.py
+          python3 tools/collab_long/profile.py
+          python3 tools/collab_long/trace-join.py
           mkdir -p evidence
           run(){
             cargo test --locked -p bae-shell --lib document::endurance::"$1" -- --exact --nocapture 2>&1 |tee "evidence/$2.log"
             grep -q '1 passed' "evidence/$2.log"
           }
           MIB=335 run make_floor seed
-          PREVIOUS=1 run swap_floor before
-          run swap_floor after
+          rc=0
+          PREVIOUS=1 run swap_floor before || rc=1
+          run swap_floor after || rc=1
+          exit "$rc"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: floor
           path: 'evidence'
+      - if: always() && !cancelled()
+        run: |
+          set -o pipefail
+          PACE=1 LONG=1 timeout 4500 cargo test --locked -p bae-shell --lib document::endurance::hour_and_return -- --exact --nocapture 2>&1 |tee hour.log
+          grep -q '1 passed' hour.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: folder
+          path: 'hour.log'

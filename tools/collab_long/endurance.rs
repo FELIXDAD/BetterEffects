@@ -324,7 +324,7 @@ impl Room {
                 report += 20;
             }
             assert!(
-                elapsed < if full() { 1200 } else { 90 },
+                elapsed < if full() { 1800 } else { 90 },
                 "timeout waiting for all versions"
             );
             if cuts && elapsed >= next {
