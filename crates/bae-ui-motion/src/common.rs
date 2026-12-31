@@ -14,8 +14,11 @@ use bae_ui::color_picker::{self, ColorEdit};
 use bae_ui::theme::{self, color};
 use bae_ui::widgets::{self, HotNumber};
 use bae_ui::{PanelContext, tr};
+
+mod time_style;
 use egui::{Color32, Id, Ui};
 use serde_json::json;
+pub(crate) use time_style::TimeStyle;
 
 use crate::session::{Pending, Scrub, SharedSession};
 

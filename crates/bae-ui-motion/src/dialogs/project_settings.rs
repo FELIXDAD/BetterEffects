@@ -45,8 +45,8 @@ const GAMMAS: [(f64, &str); 2] = [(2.2, "2.2 (sRGB)"), (2.4, "2.4 (Rec. 709)")];
 pub struct ProjectSettings {
     tab: usize,
     software: bool,
-    frames: bool,
     audio_rate: u32,
+    time: crate::common::TimeStyle,
     depth: String,
     space: String,
     linearize: bool,
@@ -143,7 +143,7 @@ impl ProjectSettings {
             tab: 0,
             audio_rate: bae_model::project::audio_rate(stage),
             software: bae_motion::project_settings::software_only(stage),
-            frames: text("time_display", "timecode") == "frames",
+            time: crate::common::TimeStyle::read(stage),
             depth: text("bit_depth", "16"),
             space: text("working_space", ""),
             linearize: flag("linearize"),
@@ -179,7 +179,12 @@ impl ProjectSettings {
             Outcome::Ok => {
                 let mut settings = json!({
                     "gpu_acceleration": !self.software,
-                    "time_display": if self.frames { "frames" } else { "timecode" },
+                    "time_display": if self.time.frames { "frames" } else { "timecode" },
+                    "footage_start": if self.time.zero_media { "start_0" } else { "use_source_media" },
+                    "default_base": self.time.base,
+                    "feet_frames": self.time.feet,
+                    "film_type": if self.time.mm16 { "mm16" } else { "mm35" },
+                    "frame_count": (["timecode_conversion", "start_0", "start_1"][self.time.count]),
                     "bit_depth": self.depth,
                     "color_engine": if self.colors.is_ocio() { "ocio" } else { "adobe" },
                     "working_space": self.space,
@@ -262,23 +267,66 @@ impl ProjectSettings {
     fn time_display(&mut self, ui: &mut Ui) {
         let labels = ["Footage Start Time:", "Default Base:", "Frame Count:"].map(tr);
         let column = 42.0 + dialog::widest(ui, &labels);
-        let mut choice = |ui: &mut Ui, frames: bool, label: &str| {
+        let t = &mut self.time;
+        let choice = |ui: &mut Ui, current: &mut bool, frames: bool, label: &str| {
             dialog::line(ui, dialog::CONTROL_H, |ui| {
                 dialog::at_x(ui, 20.0);
-                if bae_ui::widgets::radio(ui, self.frames == frames, tr(label)).clicked() {
-                    self.frames = frames;
+                if bae_ui::widgets::radio(ui, *current == frames, tr(label)).clicked() {
+                    *current = frames;
                 }
             });
         };
-        choice(ui, false, "Timecode");
-        fixed(ui, column, "Footage Start Time:", "Use Media Source");
-        fixed(ui, column, "Default Base:", "30");
-        choice(ui, true, "Frames");
-        dialog::line(ui, dialog::CONTROL_H, |ui| {
-            dialog::at_x(ui, 42.0);
-            dialog::fixed_check(ui, false, tr("Use Feet + Frames:"));
+        choice(ui, &mut t.frames, false, "Timecode");
+        if let Some(i) = choose(
+            ui,
+            column,
+            "Footage Start Time:",
+            Some(usize::from(t.zero_media)),
+            &[tr("Use Media Source"), "00:00:00:000"],
+        ) {
+            t.zero_media = i == 1;
+        }
+        dialog::row(ui, column, labels[1], |ui| {
+            let mut base = f64::from(t.base);
+            fields::value(
+                ui,
+                &mut base,
+                1.0..=999.0,
+                0,
+                "",
+                labels[1],
+                &mut false,
+                62.,
+            );
+            t.base = base.round() as u16;
         });
-        fixed(ui, column, "Frame Count:", "Timecode Conversion");
+        choice(ui, &mut t.frames, true, "Frames");
+        dialog::line(ui, dialog::CONTROL_H, |ui| {
+            dialog::at_x(ui, 42.);
+            if bae_ui::widgets::checkbox(ui, &mut t.feet, tr("Use Feet + Frames:")).clicked() {
+                t.frames = true;
+            }
+            let film = [tr("35 mm"), tr("16 mm")];
+            if let Some(i) = bae_ui::widgets::menu_dropdown(
+                ui,
+                ui.id().with("film"),
+                film[usize::from(t.mm16)],
+                &film.map(Some),
+                100.,
+                tr("Use Feet + Frames:"),
+            ) {
+                t.mm16 = i == 1;
+            }
+        });
+        if let Some(i) = choose(
+            ui,
+            column,
+            "Frame Count:",
+            Some(t.count),
+            &["Timecode Conversion", "Start at 0", "Start at 1"].map(tr),
+        ) {
+            t.count = i;
+        }
     }
 
     /// The configuration, where OCIO manages the colors and there is one.
@@ -653,6 +701,10 @@ pub(crate) const STRINGS: &[&str] = &[
     "Use Feet + Frames:",
     "Frame Count:",
     "Timecode Conversion",
+    "Start at 0",
+    "Start at 1",
+    "35 mm",
+    "16 mm",
     "Color Engine:",
     "Bit Depth:",
     "8 bits per channel",

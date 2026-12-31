@@ -104,6 +104,7 @@ impl LayerPanel {
         opts: &mut crate::viewer::guides::ViewOptions,
         mag: f32,
         roto: Option<&str>,
+        style: crate::common::TimeStyle,
     ) -> Drawn {
         ui.painter().rect_filled(bar, 0.0, color::PANEL);
         let rows = [0.0, ROW_H].map(|y| {
@@ -127,7 +128,7 @@ impl LayerPanel {
         let mut first = row(ui, rows[0]);
         let (edit, slots) = self.layer_row(&mut first, info, time, effects, in_out, roto);
         let mut second = row(ui, rows[1]);
-        let go_to_time = self.viewer_row(&mut second, info, time, opts, mag);
+        let go_to_time = self.viewer_row(&mut second, info, time, opts, mag, style);
         let transport = Rect::from_min_max(
             pos2(
                 (rows[1].right() - TRANSPORT_W).max(second.cursor().left()),
@@ -301,6 +302,7 @@ impl LayerPanel {
         time: Time,
         opts: &mut crate::viewer::guides::ViewOptions,
         mag: f32,
+        style: crate::common::TimeStyle,
     ) -> bool {
         ui.spacing_mut().item_spacing.x = 4.0;
         let chosen = viewer_bar::magnification(ui, self.zoom, None, mag, &mut self.zoom_edit);
@@ -321,7 +323,7 @@ impl LayerPanel {
         // Choose grid and guide options (as in the Composition viewer).
         crate::viewer::guides::options_button(ui, opts, None);
         viewer_bar::divider(ui);
-        viewer_bar::preview_time(ui, info, time)
+        viewer_bar::preview_time(ui, info, time, style)
     }
 }
 
