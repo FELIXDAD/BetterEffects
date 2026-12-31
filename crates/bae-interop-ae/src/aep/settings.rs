@@ -249,6 +249,10 @@ pub(super) fn interpret(t: &PrimTree, movie: bool, sspc: &mut [u8]) {
     {
         sspc[62..64].copy_from_slice(&depth.to_be_bytes());
     }
+    // Replacing an old record must clear a previous separation too.
+    sspc[83] = 0;
+    sspc[87] = 0;
+    sspc[159] &= !1;
     // (AE's scripts say "off" where an `.aep` says nothing.)
     if let Some(first) = string(t, FIELDS).filter(|first| *first != "off") {
         sspc[83] = 1;

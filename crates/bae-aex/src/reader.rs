@@ -566,6 +566,14 @@ fn video(input: FileInfo, name: &str, still: bool) -> Result<VideoInfo, String> 
         (Some(rate), count)
     };
     Ok(VideoInfo {
+        source_picture: Some(bae_model::asset::PictureInterpretation {
+            depth: input.depth,
+            lower_first: match input.fields {
+                Some([1, order @ (0 | 1)]) if !still => Some(order == 1),
+                _ => None,
+            },
+            high_quality: false,
+        }),
         width: input.size[0] as u32,
         height: input.size[1] as u32,
         pixel_aspect: input
