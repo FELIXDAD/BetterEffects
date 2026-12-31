@@ -1,5 +1,5 @@
-//! Separate output-options probe. Only cells.b3o inside a fresh measurement
-//! folder can be created. The original input format is not registered here.
+//! Output probe. Only explicit, fresh files in the measurement directory.
+//! The original input format is not registered here.
 use super::*;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -8,6 +8,30 @@ use std::sync::Mutex;
 type Out = ae::AEIO_OutSpecH;
 type Output = ae::AEGP_IOOutSuite6;
 type Stream = BufWriter<std::fs::File>;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Trial {
+    Normal,
+    Failure,
+    Cancel,
+    Default,
+}
+static SEQUENCE: Mutex<Option<(usize, Trial)>> = Mutex::new(None);
+
+// Correlate Flush with Dispose without logging any host addresses.
+fn number(value: usize) -> usize {
+    static IDS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    if value == 0 {
+        return 0;
+    }
+    let mut ids = IDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(i) = ids.iter().position(|&id| id == value) {
+        return i + 1;
+    }
+    ids.push(value);
+    ids.len()
+}
 static WRITING: Mutex<Option<(usize, Stream)>> = Mutex::new(None);
 const SIG_OUT: i32 = i32::from_be_bytes(*b"B3ow");
 const SUITE: &str = "AEGP IO Out Suite";
@@ -44,6 +68,13 @@ pub unsafe extern "C" fn WriterMain(
             extension: b"b3o".map(|b| b as _),
         };
         let mut f = callbacks();
+        if log::is_bae()
+            && log::folder()
+                .as_ref()
+                .is_some_and(|p| p.join("no-flush").is_file())
+        {
+            f.AEIO_Flush = None;
+        }
         log::at("AEGP_RegisterIO");
         let err = s.table.AEGP_RegisterIO.unwrap()(id, null_mut(), &mut info, &mut f);
         log::note(
@@ -162,7 +193,15 @@ unsafe fn with_options(
                     _ => return BAD,
                 }
             };
-            event(who, &format!("choice={}", bytes[8]));
+            event(
+                who,
+                &format!(
+                    "choice={} spec={} handle={}",
+                    bytes[8],
+                    number(spec as usize),
+                    number(h as usize)
+                ),
+            );
             f(io, mem, h, bytes)
         })
     }
@@ -223,7 +262,10 @@ unsafe extern "C" fn flatten_output(data: Basic, spec: Out, out: *mut ae::AEIO_H
 }
 
 unsafe extern "C" fn release(data: Basic, h: *mut c_void) -> i32 {
-    event("DisposeOutputOptions", "");
+    event(
+        "DisposeOutputOptions",
+        &format!("handle={}", number(h as usize)),
+    );
     if h.is_null() {
         return 0;
     }
@@ -322,12 +364,24 @@ unsafe fn filename(mem: &Memory, handle: ae::AEGP_MemHandle) -> Option<PathBuf> 
     }
 }
 
-fn create(folder: &Path, path: &Path, bytes: [u8; LENGTH]) -> std::io::Result<Stream> {
-    let wanted = folder.join("cells.b3o");
-    if path != wanted {
-        return Err(std::io::ErrorKind::InvalidInput.into());
+fn trial(folder: &Path, path: &Path) -> Option<Trial> {
+    if path.parent()? != folder {
+        return None;
     }
-    let mut file = BufWriter::new(std::fs::File::create_new(wanted)?);
+    match path.file_name()?.to_str()? {
+        "cells.b3o" => Some(Trial::Normal),
+        "failed.b3o" => Some(Trial::Failure),
+        "cancel.b3o" => Some(Trial::Cancel),
+        "cells (rendering).b3o" if log::is_bae() => Some(Trial::Normal),
+        "failed (rendering).b3o" if log::is_bae() => Some(Trial::Failure),
+        "default (rendering).b3o" if log::is_bae() => Some(Trial::Default),
+        _ => None,
+    }
+}
+
+fn create(folder: &Path, path: &Path, bytes: [u8; LENGTH]) -> std::io::Result<Stream> {
+    trial(folder, path).ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut file = BufWriter::new(std::fs::File::create_new(path)?);
     file.write_all(&bytes)?;
     Ok(file)
 }
@@ -370,6 +424,15 @@ unsafe extern "C" fn start(data: Basic, spec: Out, flags: i32) -> i32 {
             match create(folder, &path, bytes) {
                 Ok(file) => {
                     *active = Some((spec as usize, file));
+                    let case = trial(folder, &path);
+                    *SEQUENCE
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        case.map(|case| (spec as usize, case));
+                    event(
+                        "Sequence",
+                        &format!("spec={} case={case:?}", number(spec as usize)),
+                    );
                     0
                 }
                 Err(e) => {
@@ -421,6 +484,30 @@ unsafe extern "C" fn add(
     compressed: u8,
     interrupt: *mut ae::AEIO_InterruptFuncs,
 ) -> i32 {
+    if index == 0
+        && *SEQUENCE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            == Some((spec as usize, Trial::Cancel))
+    {
+        event("StopWindow", "10 seconds");
+        // SAFETY: the interrupt hooks are borrowed only during this callback.
+        if let Some(hooks) = unsafe { interrupt.as_ref() }
+            && let Some(stop) = hooks.abort0
+        {
+            for _ in 0..200 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                // SAFETY: the host supplied this hook and its matching refcon.
+                let result = unsafe { stop(hooks.refcon) };
+                if result != 0 {
+                    event("Interrupted", &result.to_string());
+                    return result;
+                }
+            }
+        }
+        event("CancelFallback", "AEIO_Err_USER_CANCEL");
+        return ae::AEIO_Err_USER_CANCEL as _;
+    }
     if compressed != 0 {
         return BAD;
     }
@@ -458,16 +545,36 @@ unsafe extern "C" fn end(_: Basic, spec: Out, flags: i32) -> i32 {
     file.flush().map_or(BAD, |_| 0)
 }
 
-unsafe extern "C" fn flush(_: Basic, spec: Out) -> i32 {
-    // EndAdding already flushed and closed the stream. Record even an
-    // extra flush, without creating or reopening an output.
-    let mut active = WRITING
+unsafe extern "C" fn flush(data: Basic, spec: Out) -> i32 {
+    if data.is_null() {
+        return BAD;
+    }
+    let sequence = SEQUENCE
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let stream = active.as_mut().filter(|(id, _)| *id == spec as usize);
-    let open = stream.is_some();
-    let result = stream.map_or(0, |(_, file)| file.flush().map_or(BAD, |_| 0));
-    event("Flush", &format!("open={open} result={result}"));
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take_if(|(id, _)| *id == spec as usize);
+    let case = sequence.map(|(_, case)| case);
+    let result = match case {
+        Some(Trial::Failure) => BAD,
+        Some(Trial::Default) => DEFAULT,
+        _ => 0,
+    };
+    let mut handle = null_mut();
+    // SAFETY: inspect only whether the output still has a handle. Never
+    // lock, free, change or clear it, even on the deliberate failure.
+    let get = unsafe {
+        output(data, |io, _| {
+            io.AEGP_GetOutSpecOptionsHandle.unwrap()(spec, &mut handle)
+        })
+    };
+    event(
+        "Flush",
+        &format!(
+            "spec={} case={case:?} get={get} handle={} result={result}",
+            number(spec as usize),
+            number(handle as usize)
+        ),
+    );
     result
 }
 
@@ -549,7 +656,7 @@ mod tests {
             assert_eq!(calls.AEIO_EndAdding.unwrap()(null_mut(), null_mut(), 0), 0);
             let flush = calls.AEIO_Flush.expect("missing AEIO_Flush");
             let closed = std::fs::read(&path).unwrap();
-            assert_eq!(flush(null_mut(), null_mut()), 0);
+            assert_eq!(flush(null_mut(), null_mut()), BAD);
             assert_eq!(std::fs::read(&path).unwrap(), closed);
             assert_ne!(
                 add(null_mut(), null_mut(), 2, 3, &world, null(), 0, null_mut()),
