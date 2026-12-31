@@ -305,6 +305,9 @@ impl Core {
             }
             done += file.bytes;
         }
+        if plan.missing.is_empty() && plan.record_copies(&self.cache).is_ok() {
+            let _ = space::mark(&self.cache);
+        }
         if !output {
             self.state.lock().choice.done = done;
         }

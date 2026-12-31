@@ -114,13 +114,9 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         desktop.use_preferences(&prefs);
     }
     bae_host::prefs::apply(&prefs);
-    if !is_subcommand {
-        let active = bae_ui_motion::ActiveMount::default();
-        app.insert_resource(active.clone());
-        app.insert_resource(bae_render::PrepareOriginals(std::sync::Arc::new(
-            move |stage, span, files| active.prepare(stage, span, files),
-        )));
-    } else {
+    {
+        let render = matches!(&invocation, Invocation::Subcommand {name,..} if name=="render");
+        let agent = std::sync::Mutex::new(bae_ui_motion::AgentCopies::default());
         fn progress(n: usize) {
             eprintln!(
                 "{}",
@@ -140,6 +136,15 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                 let Ok(path) = std::path::absolute(path) else {
                     return;
                 };
+                if !render {
+                    agent.lock().unwrap().prepare(
+                        stage,
+                        &path,
+                        &prefs.current().preview_cache_dir(&dirs.cache),
+                        files,
+                    );
+                    return;
+                }
                 bae_ui_motion::Mounted::with_cache(
                     &path,
                     &dirs,

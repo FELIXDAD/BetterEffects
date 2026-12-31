@@ -7,36 +7,6 @@ use std::sync::mpsc;
 
 pub(crate) struct Check(Arc<Core>, bool, Option<fn(usize)>);
 
-/// Windowed MCP follows this session's choice, including one-time consent.
-#[derive(Clone, Default)]
-pub struct ActiveMount(Arc<Mutex<std::sync::Weak<Core>>>);
-
-impl ActiveMount {
-    pub fn follow(&self, mounted: &Mounted) {
-        *self.0.lock() = Arc::downgrade(&mounted.0);
-    }
-
-    pub fn prepare(&self, stage: &Stage, range: RenderSpan, files: &mut AssetFiles) {
-        let Some(core) = self.0.lock().upgrade() else {
-            return;
-        };
-        if files.location() != Some(core.project.as_path()) || core.closed.load(Ordering::Acquire) {
-            return;
-        }
-        {
-            let state = core.state.lock();
-            if state.choice.role != Role::Export || !state.policy.remote() {
-                return;
-            }
-        }
-        let _ = Check(core, false, None).prepare(
-            Arc::new(PreviewSnapshot::take(stage)),
-            &[range],
-            files,
-            || false,
-        );
-    }
-}
 #[derive(Debug, PartialEq)]
 enum Answer {
     Copy,
@@ -486,22 +456,10 @@ fn check_original(case: &str) {
         };
         if case == "agent" {
             let item = stage.prim(&PrimPath::new("/Card").unwrap()).unwrap();
-            let span = (
-                PrimPath::new("/Film").unwrap(),
-                Time::ZERO,
-                Time::from_flicks(1),
-            );
-            let check = |mount: &Mounted, cached: bool| {
+            let mut agent = space::AgentCopies::default();
+            let check = |agent: &mut space::AgentCopies, cached: bool| {
                 let mut files = AssetFiles::new(None);
-                mount
-                    .check(false)
-                    .prepare(
-                        Arc::new(PreviewSnapshot::take(&stage)),
-                        std::slice::from_ref(&span),
-                        &mut files,
-                        || false,
-                    )
-                    .unwrap();
+                agent.resolve(&stage, &mount.0.cache, &mut files);
                 assert_eq!(
                     files
                         .file(&item)
@@ -511,18 +469,21 @@ fn check_original(case: &str) {
                     cached
                 );
             };
-            check(&mount, false);
+            check(&mut agent, false);
+            assert_eq!(agent.scans, 0);
             assert!(!mount.0.cache.exists());
             let frame = open().file(&item).unwrap().unwrap();
             let middle = frame.with_file_name("original005.png");
             let held = root.join("held");
             std::fs::rename(&middle, &held).unwrap();
-            check(&mount, false);
+            check(&mut agent, false);
             assert!(!middle.exists());
             std::fs::rename(&held, &middle).unwrap();
+            let mut agent = space::AgentCopies::default();
             for _ in 0..20 {
-                check(&mount, true);
+                check(&mut agent, true);
             }
+            assert_eq!(agent.scans, 1);
             return;
         }
         let first = open();

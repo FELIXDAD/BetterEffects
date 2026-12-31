@@ -2676,16 +2676,12 @@ impl Shell {
             && self.app.resource::<Mounted>().is_none()
             && let Some(dirs) = self.app.resource::<AppDirs>()
         {
-            let mount = Mounted::with_cache(
+            self.app.insert_resource(Mounted::with_cache(
                 path,
                 dirs,
                 network::current,
                 &self.prefs.current().preview_cache_dir(&dirs.cache),
-            );
-            if let Some(active) = self.app.resource::<bae_ui_motion::ActiveMount>() {
-                active.follow(&mount);
-            }
-            self.app.insert_resource(mount);
+            ));
         }
         let read_only = self.document.read_only();
         if let Some(flag) = self.app.resource::<bae_ui::ProjectReadOnly>() {

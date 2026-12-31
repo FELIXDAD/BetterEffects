@@ -82,6 +82,52 @@ pub(super) fn mark(dir: &Path) -> std::io::Result<()> {
         .set_modified(SystemTime::now())
 }
 
+/// A contact sheet shares the local lookup but never keeps the disk lease.
+#[derive(Default)]
+pub struct AgentCopies {
+    version: Option<(PathBuf, u64, SystemTime)>,
+    paths: Arc<std::collections::HashMap<bae_model::PrimPath, PathBuf>>,
+    #[cfg(test)]
+    pub(super) scans: usize,
+}
+
+impl AgentCopies {
+    pub fn prepare(
+        &mut self,
+        stage: &Stage,
+        project: &Path,
+        preview: &Path,
+        files: &mut bae_render::AssetFiles,
+    ) {
+        self.resolve(stage, &project_cache(preview, project), files);
+    }
+
+    pub(super) fn resolve(
+        &mut self,
+        stage: &Stage,
+        dir: &Path,
+        files: &mut bae_render::AssetFiles,
+    ) {
+        let Ok(guard) = lease(dir) else { return };
+        let Ok(stamp) = dir.join(MARK).metadata().and_then(|m| m.modified()) else {
+            return;
+        };
+        let version = (dir.to_owned(), stage.revision(), stamp);
+        if self.version.as_ref() != Some(&version) {
+            self.paths = Arc::new(FootagePlan::local_copies(stage, dir));
+            self.version = Some(version);
+            #[cfg(test)]
+            {
+                self.scans += 1;
+            }
+        }
+        if !self.paths.is_empty() {
+            files.hold_originals(guard);
+            files.use_shared_originals(self.paths.clone());
+        }
+    }
+}
+
 const CLEAR: &str = ".clear-after-render";
 
 #[derive(Debug)]
