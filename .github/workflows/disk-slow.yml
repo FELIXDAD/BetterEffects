@@ -74,6 +74,7 @@ jobs:
           path: report
           retention-days: 2
       - name: Five minute 30ms loop three times
+        if: always() && !cancelled()
         run: |
           set -euxo pipefail
           N=9000 HEIGHT=1080 COST_MS=30 DISK_ON=1 cargo test --config 'profile.test.package.miniz_oxide.opt-level=3' --config 'profile.test.package.flate2.opt-level=3' --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- slow_disk_rounds --test-threads=1 --nocapture |& tee report/long.txt |grep -v '^DRAW '

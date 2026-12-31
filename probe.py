@@ -1,6 +1,6 @@
 from pathlib import Path
 w=Path('playback.rs')
-s=w.read_text().replace('Ok(Some((slot, temporal))) => {','''Ok(Some((slot, temporal))) => {
+s=w.read_text().replace('Duration::from_millis(50)','Duration::from_millis(5_0)').replace('Ok(Some((slot, temporal))) => {','''Ok(Some((slot, temporal))) => {
     if same.is_none() {
         std::thread::sleep(Duration::from_millis(50).saturating_sub(started.elapsed()));
     }''')
