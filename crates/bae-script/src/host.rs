@@ -358,7 +358,7 @@ fn item(stage: &Stage, path: &PrimPath) -> R {
                 "preserveNestedResolution": on("preserve_resolution"),
                 "dropFrame": on("drop_frame"),
                 "preserveNestedFrameRate": on("preserve_frame_rate"),
-                "renderer": at("renderer").and_then(|r| r.as_str().map(str::to_owned)),
+                "renderer": query::renderer(&v),
                 "useProxy": bae_motion::proxy::proxy_enabled(stage, path),
                 "proxied": bae_model::asset::proxy_of(stage, path).is_some(),
             });
@@ -1705,7 +1705,21 @@ impl RunState<'_, '_, '_> {
             "preserveNestedResolution" => params["preserve_resolution"] = value.clone(),
             "dropFrame" => params["drop_frame"] = value.clone(),
             "preserveNestedFrameRate" => params["preserve_frame_rate"] = value.clone(),
-            "renderer" => params["renderer"] = value.clone(),
+            "renderer" => {
+                let key = value.as_str().unwrap_or_default();
+                params["renderer"] = match key {
+                    "ADBE Calder" => json!("advanced_3d"),
+                    "ADBE Ernst" => json!("cinema_4d"),
+                    key if self
+                        .installed
+                        .as_ref()
+                        .is_some_and(|all| all.renderers().iter().any(|name| name == key)) =>
+                    {
+                        json!(format!("{}{key}", query::EXTERNAL_RENDERER))
+                    }
+                    _ => json!("classic_3d"),
+                };
+            }
             "workAreaStart" | "workAreaDuration" => {
                 let info = query::comp_info(self.stage(), &comp).ok_or("expected composition")?;
                 let t = flicks(value.as_f64().ok_or("expected seconds")?);
@@ -2744,6 +2758,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             all.retain(|p| ae_item_name(stage, p).is_some());
             Ok(parts(args, &all, |p| p, |p| ae_item(stage, p)))
         }
+        "renderers" => Ok(json!(s.installed.as_ref().map(|all| all.renderers()).unwrap_or_default())),
         // `app.effects`: AE's list of installed effects.
         "effectList" => {
             let all = s.installed.as_ref().map(|all| all.all(crate::FOUND_WITHIN));

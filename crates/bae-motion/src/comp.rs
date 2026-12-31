@@ -91,6 +91,10 @@ pub struct CreateCompParams {
     pub preserve_resolution: Option<bool>,
     #[serde(default)]
     pub renderer: Option<String>,
+    /// Flattened settings for the selected external renderer.
+    #[serde(default)]
+    #[schemars(with = "Option<String>")]
+    pub renderer_options: Option<bae_model::Bytes>,
     /// Label color index (the UI passes the Preferences > Labels default).
     #[serde(default)]
     pub label: Option<i64>,
@@ -183,6 +187,7 @@ impl Command for CreateComp {
             preserve_frame_rate: p.preserve_frame_rate,
             preserve_resolution: p.preserve_resolution,
             renderer: p.renderer,
+            renderer_options: p.renderer_options,
         };
         SetCompSettings.run(tx, rest)?;
         Ok(CompOutput { path, layers })
@@ -296,9 +301,13 @@ pub struct CompSettingsParams {
     pub preserve_frame_rate: Option<bool>,
     #[serde(default)]
     pub preserve_resolution: Option<bool>,
-    /// classic_3d, cinema_4d or advanced_3d.
+    /// classic_3d, cinema_4d, advanced_3d or `artisan:<renderer match name>`.
     #[serde(default)]
     pub renderer: Option<String>,
+    /// Flattened settings for the selected external renderer.
+    #[serde(default)]
+    #[schemars(with = "Option<String>")]
+    pub renderer_options: Option<bae_model::Bytes>,
 }
 
 /// Offset the x / y of a position value.
@@ -418,6 +427,44 @@ fn keep_default_camera(
     Ok(())
 }
 
+/// Older readers keep using the built-in enum. A stronger layer must
+/// explicitly suppress a weaker layer's external choice when switching back.
+pub(crate) fn set_renderer(
+    tx: &mut Transaction<'_>,
+    comp: &PrimPath,
+    value: &str,
+) -> Result<(), CommandError> {
+    let name = value.strip_prefix(query::EXTERNAL_RENDERER);
+    if name.is_some_and(|s| s.is_empty() || s.contains('\0')) {
+        return Err(fail("expected a renderer match name"));
+    }
+    let current = tx.stage().prim(comp);
+    let previous = current
+        .as_ref()
+        .and_then(|v| v.value("renderer_match_name"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let clear = previous != name
+        && current
+            .as_ref()
+            .is_some_and(|v| v.value("renderer_options").is_some());
+    let had_renderer = previous.is_some();
+    let builtin = if name.is_some() { "classic_3d" } else { value };
+    set(tx, comp, "renderer", Value::Enum(builtin.to_owned()))?;
+    if clear {
+        set(
+            tx,
+            comp,
+            "renderer_options",
+            Value::Bytes(Default::default()),
+        )?;
+    }
+    if had_renderer || name.is_some() {
+        set(tx, comp, "renderer_match_name", name.unwrap_or_default())?;
+    }
+    Ok(())
+}
+
 impl Command for SetCompSettings {
     type Params = CompSettingsParams;
     type Output = ();
@@ -515,8 +562,19 @@ impl Command for SetCompSettings {
         if let Some(b) = p.preserve_resolution {
             set(tx, &p.comp, "preserve_resolution", Value::Bool(b))?;
         }
-        if let Some(r) = p.renderer {
-            set(tx, &p.comp, "renderer", Value::Enum(r))?;
+        if let Some(r) = &p.renderer {
+            set_renderer(tx, &p.comp, r)?;
+        }
+        if let Some(data) = p.renderer_options {
+            if !p
+                .renderer
+                .as_ref()
+                .is_some_and(|r| r.starts_with(query::EXTERNAL_RENDERER))
+                || data.len() > 16 * 1024 * 1024
+            {
+                return Err(fail("invalid external renderer settings"));
+            }
+            set(tx, &p.comp, "renderer_options", Value::Bytes(data))?;
         }
         Ok(())
     }

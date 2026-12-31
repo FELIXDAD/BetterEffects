@@ -566,9 +566,41 @@ static STARTS: OnceLock<Starts> = OnceLock::new();
 pub struct Renderers(Vec<(PathBuf, Artisan)>);
 
 impl Renderers {
+    /// Open a renderer-owned dialog in a fresh process, only on explicit
+    /// user action. The caller commits the returned bytes with the settings.
+    pub fn dialog(
+        &self,
+        key: &str,
+        about: bool,
+        flat: bae_model::Bytes,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let (plugin, renderer) = self.resolve(key, false).ok_or_else(|| key.to_owned())?;
+        let exe = crate::runner_exe().ok_or_else(|| crate::no_runner().why)?;
+        let edit = || {
+            let mut runner = Runner::start_for_user(&exe, plugin)?;
+            runner.open_artisan(plugin, renderer, flat)?;
+            runner.artisan_dialog(about)
+        };
+        edit().map_err(|why| format!("{} · {why}", renderer.name))
+    }
+
     /// Each description is tied to the file BAE scanned.
     pub fn all(&self) -> &[(PathBuf, Artisan)] {
         &self.0
+    }
+
+    /// Only unambiguous ordinary renderers are composition choices.
+    /// Built-in keys must never be shadowed by third-party registrations.
+    pub fn choices(&self) -> impl Iterator<Item = &Artisan> {
+        self.0.iter().filter_map(|(_, r)| {
+            (!r.interactive
+                && !matches!(
+                    r.match_name.as_str(),
+                    "ADBE Advanced 3d" | "ADBE Calder" | "ADBE Ernst"
+                )
+                && self.resolve(&r.match_name, false).is_some())
+            .then_some(r)
+        })
     }
 
     /// A saved renderer key is usable only with one unambiguous provider.
@@ -1033,6 +1065,8 @@ mod tests {
             api: [1, 0],
             version: [1, 3],
             query: false,
+            options: false,
+            about: false,
         };
         let provider = |entries, crashes| Known {
             stamp: (1, 1),
@@ -1083,6 +1117,13 @@ mod tests {
         let (_, found) = providers(&order, &files);
         assert!(found.resolve("a", false).is_none());
         assert!(found.resolve("a", true).is_some());
+        assert_eq!(
+            found
+                .choices()
+                .map(|r| r.match_name.as_str())
+                .collect::<Vec<_>>(),
+            ["b"]
+        );
         assert!(
             found
                 .all()

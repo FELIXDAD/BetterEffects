@@ -1810,7 +1810,9 @@ pub struct FileImport {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
     /// Start one renderer in its own process after rechecking discovery.
-    OpenArtisan(PathBuf, Box<Artisan>),
+    OpenArtisan(PathBuf, Box<Artisan>, bae_model::Bytes),
+    /// Show About (true) or Options (false) for the loaded renderer.
+    ArtisanDialog(bool),
     /// Start a general plug-in in a dedicated file I/O process.
     FileFormats(PathBuf),
     /// Ask one registered reader whether it can open this file.
@@ -1972,7 +1974,7 @@ pub enum Reply {
     /// Final audio parameters after the module initialized both specs.
     MovieStarted(Option<MovieSound>),
     /// A changed, flat copy of the settings. Done means no change.
-    MovieOptions(#[serde(with = "bae_model::base64_bytes")] Vec<u8>),
+    PluginOptions(#[serde(with = "bae_model::base64_bytes")] Vec<u8>),
     /// The result of file verification, distinct from a failed call.
     Verified(bool),
     /// The process-local input number and its description, never any pointers.
@@ -3203,8 +3205,13 @@ impl Runner {
 
     /// Bind one renderer for this runner's lifetime. Use the frame watchdog
     /// so a hang or cancellation during setup cannot block the viewer.
-    pub fn open_artisan(&mut self, plugin: &Path, renderer: &Artisan) -> Result<(), RunnerError> {
-        let request = Request::OpenArtisan(plugin.to_owned(), Box::new(renderer.clone()));
+    pub fn open_artisan(
+        &mut self,
+        plugin: &Path,
+        renderer: &Artisan,
+        flat: bae_model::Bytes,
+    ) -> Result<(), RunnerError> {
+        let request = Request::OpenArtisan(plugin.to_owned(), Box::new(renderer.clone()), flat);
         let reply = self.exchange_frame(&request).map_err(|e| match e {
             RunnerError::Crashed(why) => {
                 RunnerError::Crashed(format!("{}: {why}", renderer.match_name))
@@ -3312,13 +3319,22 @@ impl Runner {
     /// Called only from the user's Format Options action. No rendering,
     /// sequence start or file creation is needed for this process.
     pub fn movie_options(&mut self, spec: MovieSpec) -> Result<Option<Vec<u8>>, RunnerError> {
+        self.plugin_dialog(Request::MovieOptions(Box::new(spec)))
+    }
+
+    /// Only for the existing Options and About actions.
+    pub fn artisan_dialog(&mut self, about: bool) -> Result<Option<Vec<u8>>, RunnerError> {
+        self.plugin_dialog(Request::ArtisanDialog(about))
+    }
+
+    fn plugin_dialog(&mut self, request: Request) -> Result<Option<Vec<u8>>, RunnerError> {
         if !self.for_user {
             return Err(RunnerError::Failed(
-                "AEIO dialog requires a user action".into(),
+                "plug-in dialog requires a user action".into(),
             ));
         }
-        match self.loads(&Request::MovieOptions(Box::new(spec)))? {
-            Reply::MovieOptions(data) => Ok(Some(data)),
+        match self.loads(&request)? {
+            Reply::PluginOptions(data) => Ok(Some(data)),
             Reply::Done => Ok(None),
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         }

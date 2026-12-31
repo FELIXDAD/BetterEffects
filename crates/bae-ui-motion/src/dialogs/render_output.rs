@@ -908,20 +908,38 @@ fn post_action(index: usize, target: impl FnOnce() -> PrimPath) -> PostRender {
     }
 }
 
-type WriterReply = std::sync::Arc<std::sync::OnceLock<Result<Option<Vec<u8>>, String>>>;
+pub(super) type OptionsReply = std::sync::Arc<std::sync::OnceLock<Result<Option<Vec<u8>>, String>>>;
 
 struct ReplyGuard {
-    answer: WriterReply,
+    answer: OptionsReply,
     wake: egui::Context,
 }
 
 impl Drop for ReplyGuard {
     fn drop(&mut self) {
-        self.answer.get_or_init(|| {
-            Err(tr("The file plug-in stopped before returning its options.").into())
-        });
+        self.answer
+            .get_or_init(|| Err(tr("The plug-in stopped before returning its options.").into()));
         self.wake.request_repaint();
     }
+}
+
+/// Keep the parent dialog responsive while the plug-in owns a window.
+pub(super) fn plugin_options(
+    ctx: &egui::Context,
+    edit: impl FnOnce() -> Result<Option<Vec<u8>>, String> + Send + 'static,
+) -> std::io::Result<OptionsReply> {
+    let reply = OptionsReply::default();
+    let guard = ReplyGuard {
+        answer: reply.clone(),
+        wake: ctx.clone(),
+    };
+    std::thread::Builder::new()
+        .name("plug-in options".into())
+        .spawn(move || {
+            let _ = guard.answer.set(edit());
+            drop(guard);
+        })?;
+    Ok(reply)
 }
 
 /// The open Output Module Settings dialog.
@@ -962,7 +980,7 @@ pub struct OutputModule {
     /// The open Format Options dialog and what it edits, kept apart until
     /// its OK.
     sub: Option<(SubDialog, Opts)>,
-    writer_reply: Option<WriterReply>,
+    writer_reply: Option<OptionsReply>,
     writer_error: Option<String>,
     writer_rate: bae_model::FrameRate,
     /// The queue of the item, and for a template's the composition it is shown on.
@@ -1335,20 +1353,11 @@ impl OutputModule {
             id: writer.id().into(),
             options: self.o.writer_options.clone(),
         }));
-        let reply = WriterReply::default();
-        let guard = ReplyGuard {
-            answer: reply.clone(),
-            wake: ctx.clone(),
-        };
         self.writer_error = None;
-        match std::thread::Builder::new()
-            .name("file options".into())
-            .spawn(move || {
-                let result = writer.edit_options(&settings).map_err(|e| e.to_string());
-                let _ = guard.answer.set(result);
-                drop(guard);
-            }) {
-            Ok(_) => self.writer_reply = Some(reply),
+        match plugin_options(ctx, move || {
+            writer.edit_options(&settings).map_err(|e| e.to_string())
+        }) {
+            Ok(reply) => self.writer_reply = Some(reply),
             Err(error) => self.writer_error = Some(error.to_string()),
         }
     }

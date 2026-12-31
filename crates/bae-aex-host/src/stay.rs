@@ -124,6 +124,12 @@ pub struct Artisan {
     pub version: [i16; 2],
     /// The renderer supplies a query callback.
     pub query: bool,
+    /// A settings dialog and a way to save its result.
+    #[serde(default)]
+    pub options: bool,
+    /// The renderer supplies its own About dialog.
+    #[serde(default)]
+    pub about: bool,
 }
 
 /// What a general plug-in asked for when it was started.

@@ -34,11 +34,17 @@ fn discovery_reports_both_renderers_without_menu_or_idle_hooks() {
             .find(|r| r.match_name == key)
             .unwrap();
         let mut selected = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
-        selected.open_artisan(&plugin, expected).unwrap();
+        selected
+            .open_artisan(&plugin, expected, Default::default())
+            .unwrap();
         let mut wrong = expected.clone();
         wrong.version[1] += 1;
         let mut stale = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
-        assert!(stale.open_artisan(&plugin, &wrong).is_err());
+        assert!(
+            stale
+                .open_artisan(&plugin, &wrong, Default::default())
+                .is_err()
+        );
     }
 }
 

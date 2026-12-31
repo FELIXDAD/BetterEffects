@@ -152,6 +152,11 @@ unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
     if key.is_empty() || name.is_empty() || render.is_none() {
         return bad();
     }
+    let (dialog, flatten, about) = (
+        calls.do_instance_dialog_func0,
+        calls.flatten_instance_func0,
+        calls.global_do_about_func0,
+    );
     let description = Artisan {
         match_name: key.to_owned(),
         name: crate::host::text(name.to_bytes()),
@@ -159,6 +164,8 @@ unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
         api: [api.majorS, api.minorS],
         version: [version.majorS, version.minorS],
         query: query.is_some(),
+        options: dialog.is_some() && flatten.is_some(),
+        about: about.is_some(),
     };
     RENDERERS.with_borrow_mut(|all| {
         all.push(Renderer {

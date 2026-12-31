@@ -396,6 +396,14 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
         } else {
             stay::cached_readers(&done.general, &runner, &stays);
         }
+        if let Some(installed) = &again.installed {
+            installed.publish_renderers(
+                stay::renderers()
+                    .choices()
+                    .map(|r| r.match_name.clone())
+                    .collect(),
+            );
+        }
     };
     if in_window {
         bae_aex_host::windows::watch(bae_gpu::warm_up::request_redraw);

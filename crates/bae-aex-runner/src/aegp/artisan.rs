@@ -126,13 +126,13 @@ pub struct Session {
 
 impl Session {
     /// Start the selected renderer again and verify its current registration.
-    pub fn open(path: &Path, expected: &Artisan) -> Result<Self, String> {
+    pub fn open(path: &Path, expected: &Artisan, flat: Vec<u8>) -> Result<Self, String> {
         let renderer = load_renderer(path, expected)?;
-        Self::start(renderer)
+        Self::start(renderer, flat)
             .map_err(|code| format!("{} setup failed ({code})", expected.match_name))
     }
 
-    fn start(renderer: Renderer) -> Result<Self, i32> {
+    fn start(renderer: Renderer, flat: Vec<u8>) -> Result<Self, i32> {
         let _doing = crate::crash::doing("renderer setup");
         let input = ae::PR_InData {
             msg_func: Some(message),
@@ -157,8 +157,18 @@ impl Session {
             context: c,
         };
         c.i = token();
-        if let Some(setup) = session.renderer.calls.setup_instance_func0 {
-            // SAFETY: the global context is live. This is a new instance.
+        let setup = session.renderer.calls.setup_instance_func0;
+        if !flat.is_empty() && setup.is_none() {
+            return Err(bad());
+        }
+        if let Some(setup) = setup {
+            let saved = if flat.is_empty() {
+                null_mut()
+            } else {
+                super::script::new_block(flat)
+            };
+            // SAFETY: the global context is live. The flat block is borrowed
+            // during setup unless the renderer uses it as its instance.
             let code = c.enter(|| unsafe {
                 setup(
                     &session.input,
@@ -166,16 +176,71 @@ impl Session {
                     c.i,
                     c.global,
                     ae::PR_InstanceFlags_NONE as _,
-                    null_mut(),
+                    saved,
                     &mut c.instance,
                 )
             });
+            if !saved.is_null() && (saved != c.instance || code != 0) {
+                drop(super::script::take_flat(saved));
+            }
             if code != 0 {
                 return Err(code);
             }
         }
         session.context = c;
         Ok(session)
+    }
+
+    /// Show only the explicitly requested plug-in window. About and
+    /// cancelled edits never replace the composition's settings.
+    pub fn dialog(&mut self, about: bool) -> Result<Option<Vec<u8>>, String> {
+        let c = self.context;
+        let calls = self.renderer.calls;
+        let input = &self.input;
+        let check = |code| {
+            if code == 0 {
+                Ok(())
+            } else {
+                Err(format!("renderer dialog failed ({code})"))
+            }
+        };
+        // SAFETY: callbacks are registered by this instance's live renderer.
+        unsafe {
+            if about {
+                let show = calls
+                    .global_do_about_func0
+                    .ok_or("no renderer About dialog")?;
+                check(c.enter(|| show(input, c.g, c.global)))?;
+                return Ok(None);
+            }
+            let edit = calls
+                .do_instance_dialog_func0
+                .ok_or("no renderer options")?;
+            let flatten = calls
+                .flatten_instance_func0
+                .ok_or("cannot save renderer options")?;
+            let mut changed = ae::PR_DialogResult_NO_CHANGE as ae::PR_DialogResult;
+            check(c.enter(|| edit(input, c.g, c.i, c.global, c.instance, &mut changed)))?;
+            if changed == ae::PR_DialogResult_NO_CHANGE as ae::PR_DialogResult {
+                return Ok(None);
+            }
+            if changed != ae::PR_DialogResult_CHANGE_MADE as ae::PR_DialogResult {
+                return Err("invalid renderer dialog result".into());
+            }
+            let mut flat = null_mut();
+            let code = c.enter(|| flatten(input, c.g, c.i, c.global, c.instance, &mut flat));
+            let data = if flat.is_null() {
+                Some(Vec::new())
+            } else if flat == c.instance || flat == c.global {
+                super::script::bytes_of(flat)
+            } else {
+                super::script::take_flat(flat)
+            };
+            check(code)?;
+            data.filter(|data| data.len() <= 16 * 1024 * 1024)
+                .map(Some)
+                .ok_or_else(|| "invalid renderer options".into())
+        }
     }
 
     /// Issue only the query requested by the caller.
@@ -375,7 +440,7 @@ mod tests {
         let mut calls: ae::PR_ArtisanEntryPoints = unsafe { std::mem::zeroed() };
         calls.render_func = Some(fail);
         calls.frame_setdown_func0 = Some(finish);
-        let mut session = Session::start(Renderer {
+        let renderer = Renderer {
             description: Artisan {
                 name: "Test".into(),
                 match_name: "Test".into(),
@@ -383,12 +448,14 @@ mod tests {
                 api: [1, 0],
                 version: [1, 0],
                 query: false,
+                options: false,
+                about: false,
             },
             owner: 1,
             refcon: null_mut(),
             calls,
-        })
-        .unwrap();
+        };
+        let mut session = Session::start(renderer, Vec::new()).unwrap();
         assert_eq!(session.frame(|f| f.draw()), 42);
         let failed = ENDED.get();
         assert!(!failed.is_null());

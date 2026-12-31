@@ -830,11 +830,21 @@ impl State {
 
     fn handle(&mut self, request: Request) -> Reply {
         match request {
-            Request::OpenArtisan(plugin, expected) => {
+            Request::ArtisanDialog(about) => {
+                let Some(session) = &mut self.artisan else {
+                    return Reply::Failed("no renderer loaded".into());
+                };
+                match session.dialog(about) {
+                    Ok(Some(data)) => Reply::PluginOptions(data),
+                    Ok(None) => Reply::Done,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::OpenArtisan(plugin, expected, flat) => {
                 if self.artisan.is_some() || self.module.is_some() || self.files.is_some() {
                     return Reply::Failed("renderer needs a dedicated runner".into());
                 }
-                match bae_aex_runner::artisan::Session::open(&plugin, &expected) {
+                match bae_aex_runner::artisan::Session::open(&plugin, &expected, flat.into_vec()) {
                     Ok(renderer) => {
                         self.artisan = Some(Box::new(renderer));
                         Reply::Done
@@ -910,7 +920,7 @@ impl State {
                     return Reply::Failed("no file plug-in loaded".into());
                 };
                 match files.movie_options(*spec) {
-                    Ok(Some(data)) => Reply::MovieOptions(data),
+                    Ok(Some(data)) => Reply::PluginOptions(data),
                     Ok(None) => Reply::Done,
                     Err(e) => Reply::Failed(e),
                 }
