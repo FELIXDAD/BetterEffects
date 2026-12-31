@@ -9,11 +9,23 @@ env:
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
 jobs:
+  bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          rustfmt --edition 2024 --check --config skip_children=true apps/bae/src/shell/cep_views.rs
+          python3 -m py_compile tools/windows/installed_panel.py
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+          cargo test --locked -q -p bae-cep --lib messages_from_the_page
   windows:
+    needs: bridge
     runs-on: windows-latest
     env:
       PYTHONUTF8: '1'
-    timeout-minutes: 115
+    timeout-minutes: 155
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,6 +51,28 @@ jobs:
           New-Item -ItemType Directory -Force $env:HOME
           python -u tools/windows/installed_panel.py $exe results/portable --portable 2>&1 | Tee-Object -FilePath results/original-open.txt
           if ($LASTEXITCODE) {throw 'No portable profile'}
+      - name: Install patched 0.2.14 in read-only Program Files
+        run: |
+          git switch --detach 5e3e60f762b
+          if ($LASTEXITCODE) {throw 'Bad revision'}
+          cargo xtask size --no-breakdown --json results/tag.json 2>&1 | Tee-Object -FilePath results/tag-build.txt | Select-Object -Last 20
+          if (!(Test-Path results/tag.json)) {throw 'Build failed'}
+          $install = Join-Path $env:ProgramFiles "BAE test $env:GITHUB_RUN_ID"
+          New-Item -ItemType Directory -Path $install -ErrorAction Stop
+          $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $exe = Join-Path $install 'bae.exe'
+          Copy-Item target/release/bae.exe -Destination $exe
+          $env:HOME = Join-Path $PWD 'results\blocked\home'
+          New-Item -ItemType Directory -Force $env:HOME
+          try {
+            icacls $install /deny "*${sid}:(WD,AD)"
+            if ($LASTEXITCODE) {throw 'Cannot enforce read-only test'}
+            python -u tools/windows/installed_panel.py $exe results/blocked 2>&1 | Tee-Object -FilePath results/tag-open.txt
+            if ($LASTEXITCODE) {throw 'Read-only test failed'}
+            if (!(Get-ChildItem "$env:HOME/cache/cep" -Force)) {throw 'No user profile'}
+          } finally {
+            icacls $install /remove:d "*${sid}"
+          }
       - name: Compile the release and measure it
         run: |
           git switch --detach bba891dd3c5
@@ -56,12 +90,10 @@ jobs:
         if: always() && hashFiles('results/fixed.json') != ''
         run: |
           $install = Join-Path $env:ProgramFiles "BAE test $env:GITHUB_RUN_ID"
-          New-Item -ItemType Directory -Path $install -ErrorAction Stop
           $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
           $exe = Join-Path $install 'bae.exe'
-          Copy-Item target/release/bae.exe -Destination $exe
+          Copy-Item target/release/bae.exe -Destination $exe -Force
           $env:HOME = Join-Path $PWD 'results\blocked\home'
-          New-Item -ItemType Directory -Force $env:HOME
           $old = "$exe.WebView2"
           New-Item -ItemType Directory -Path $old
           Set-Content -Path "$old\sentinel.txt" -Value keep
@@ -79,6 +111,11 @@ jobs:
           }
       - name: Lint the Windows code
         run: cargo clippy --locked -p bae-shell --lib --no-deps -- -D warnings
+      - name: Focused shell checks on a supported desktop
+        run: |
+          cargo test --locked -q -p bae-shell --lib what_pages_kept_is_moved_once
+          if ($LASTEXITCODE) {throw 'Storage regression'}
+          cargo test --locked -q -p bae-shell --lib extensions_are_window_extensions_panels
       - name: Measure the base for comparison
         run: |
           git switch --detach 6f35f6e9de6
