@@ -3122,6 +3122,9 @@ fn go_to(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) {
 /// Handle a motion action. Returns `false` for ids it does not know.
 pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) -> bool {
     let id = inv.id.as_str();
+    if matches!(id, ids::DELETE | ids::SPLIT) && !session.lock().resolve_copies(cx.stage) {
+        return true;
+    }
     if id == ids::PASTE {
         if crate::artwork::paste(cx, session) {
             return true;

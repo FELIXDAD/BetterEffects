@@ -1876,6 +1876,22 @@ impl Session {
         self.pending.push((what, 0));
     }
 
+    /// Two shortcuts can arrive before a panel has drawn the new layer. Never
+    /// take the original for the copy if the split failed or is still queued.
+    pub(crate) fn resolve_copies(&mut self, stage: &Stage) -> bool {
+        let waiting = |s: &Self| {
+            s.pending.iter().rev().find_map(|(p, age)| match p {
+                Pending::Copies { comp, .. } if Some(comp) == s.active_comp.as_ref() => Some(*age),
+                _ => None,
+            })
+        };
+        let Some(age) = waiting(self) else {
+            return true;
+        };
+        self.sync(stage);
+        age != 0 || waiting(self) != Some(1)
+    }
+
     /// Keep `name` taken until the command creating `path` has run.
     pub fn reserve_name(&mut self, path: PrimPath, name: String) {
         self.reserved.push((path, name));
@@ -2047,6 +2063,10 @@ impl Session {
                     added.reverse();
                 }
                 if !added.is_empty() {
+                    if matches!(what, Pending::Copies { .. }) {
+                        // Rows on the original otherwise steal Clear from the copy.
+                        self.deselect_all();
+                    }
                     self.selected_layers = added;
                     self.selected_keys.clear();
                 } else if age < PENDING_FRAMES {

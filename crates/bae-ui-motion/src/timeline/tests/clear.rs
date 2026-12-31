@@ -731,3 +731,46 @@ fn copying_a_style_row_replaces_a_previous_layer_copy_without_adding_a_layer() {
         assert!(layer_styles::effective_styles(&h.stage, &target).is_none());
     }
 }
+
+#[test]
+fn split_delete_immediately_and_in_succession() {
+    for consecutive in [false, true] {
+        let mut h = H::new();
+        let mut tl = TimelinePanel::default();
+        let info = query::comp_info(&h.stage, &h.comp).unwrap();
+        let session = h.session();
+        for i in 0..50 {
+            let at = info.frame_rate.frame_to_time(200 - i);
+            {
+                let mut s = session.lock();
+                s.deselect_all();
+                s.selected_layers.push(h.layer.clone());
+                s.set_time(&info, at);
+                match i % 5 {
+                    1 => s.selected_props.push((h.layer.clone(), POS.into())),
+                    2 => s.selected_groups.push(format!("{}#transform", h.layer)),
+                    3 => s.selected_groups.push(format!("{}#effects", h.layer)),
+                    4 => s.selected_props.push((h.layer.clone(), ROT.into())),
+                    _ => {}
+                }
+            }
+            let split = h.action(&mut tl, Invocation::new(ids::SPLIT));
+            h.apply(&split);
+            if !consecutive {
+                session.lock().sync(&h.stage);
+            }
+            let delete = h.action(&mut tl, Invocation::new(ids::DELETE));
+            h.apply(&delete);
+            assert_eq!(
+                query::comp_layers(&h.stage, &h.comp).as_slice(),
+                std::slice::from_ref(&h.layer)
+            );
+            assert_eq!(query::layer_timing(&h.stage, &h.layer).out_point, at);
+            if !consecutive {
+                h.undo();
+                assert_eq!(query::comp_layers(&h.stage, &h.comp).len(), 2);
+                h.undo();
+            }
+        }
+    }
+}
