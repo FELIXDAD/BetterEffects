@@ -6496,3 +6496,67 @@ fn unprecompose_rechecks_source_references_before_cleanup() {
     assert!(f.stage.has_prim(&source));
     assert_eq!(out["removed"], 0);
 }
+
+#[test]
+fn solids_folder_takes_only_new_sources_and_survives_reopening() {
+    use bae_interop_ae as ae;
+    fn none(_: &str) -> Option<bae_model::EffectDef> {
+        None
+    }
+    let mut f = Fx::new();
+    let comp = f.comp();
+    let add = |f: &mut Fx, kind: &str| {
+        let layer = f.layer(&comp, kind, json!({}));
+        let Some(Value::PrimRef(src)) = f.value(&layer, "source") else {
+            panic!("missing source")
+        };
+        src
+    };
+    let old = add(&mut f, "solid");
+    let a = f.run("folder.create", json!({"name":"A"}))["path"].clone();
+    let out = f.run("folder.create", json!({"name":"Child","parent":a}));
+    let folder = p(out["path"].as_str().unwrap());
+    assert!(
+        f.try_run("project.solids_folder", json!({"folder":comp}))
+            .is_err()
+    );
+    let assign = |f: &mut Fx| {
+        f.run("project.solids_folder", json!({"folder":folder}));
+    };
+    assign(&mut f);
+    f.stage.undo(&f.author).unwrap();
+    assert_eq!(add(&mut f, "solid").parent(), old.parent());
+    assign(&mut f);
+    for kind in ["solid", "adjustment", "null"] {
+        assert_eq!(add(&mut f, kind).parent().as_ref(), Some(&folder));
+    }
+    assert!(f.stage.has_prim(&old));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("folders.aep");
+    let doc = ae::export::export(&f.stage, &Default::default());
+    std::fs::write(&file, ae::aep::encode(&doc, &none).unwrap()).unwrap();
+    let mut opened = Fx::new();
+    ae::open_project_into(&file, &mut opened.stage, &none).unwrap();
+    let new = opened.comp();
+    let solid = opened.layer(&new, "solid", json!({}));
+    let src = bae_motion::solid::layer_solid(&opened.stage, &solid).unwrap();
+    let parent = src.parent().unwrap();
+    assert_eq!(query::display_name_of(&opened.stage, &parent), "Child");
+    assert_eq!(
+        query::display_name_of(&opened.stage, &parent.parent().unwrap()),
+        "A"
+    );
+    f.run("project.solids_folder", json!({}));
+    assert_eq!(add(&mut f, "solid").parent(), old.parent());
+    assign(&mut f);
+    f.run(
+        "attr.set",
+        json!({"path":folder,"attr":"name","value":Value::String("Renamed".into())}),
+    );
+    assert_eq!(add(&mut f, "solid").parent().as_ref(), Some(&folder));
+    f.run("item.delete", json!({"paths":[folder]}));
+    let rebuilt = add(&mut f, "solid").parent().unwrap();
+    assert_eq!(rebuilt.parent(), Some(PrimPath::root()));
+    assert_eq!(query::display_name_of(&f.stage, &rebuilt), "Child");
+    assert_eq!(add(&mut f, "null").parent(), Some(rebuilt));
+}

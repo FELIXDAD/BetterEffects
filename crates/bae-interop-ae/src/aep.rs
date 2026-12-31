@@ -1020,6 +1020,22 @@ fn read_as_named(bytes: &[u8], file_name: &str, keep_queue: bool) -> Result<Inte
     if keep_queue && let Some(raw) = queue::in_body(body) {
         set(&mut spec, queue::ATTR, Value::Bytes(raw.to_vec().into()));
     }
+    // AE stores the name at designation separately from the live item ID.
+    if let Some(group) = root.iter().find(|c| c.is_list(b"sfnm"))
+        && let Some(id) = group
+            .child(b"sfid")
+            .and_then(|c| <[u8; 4]>::try_from(c.data).ok())
+            .map(u32::from_le_bytes)
+        && let Some(item) = reader.item(id).filter(|it| it.kind == ItemKind::Folder)
+        && let Ok(path) = bae_model::PrimPath::new(&item.path)
+    {
+        set(&mut spec, "ae:solidsFolder", Value::PrimRef(path));
+        set(
+            &mut spec,
+            "ae:solidsFolderName",
+            Value::String(group.utf8().unwrap_or_else(|| item.name.clone())),
+        );
+    }
     for (name, kept) in pard::plug_ins(&root)
         .into_iter()
         .chain(color::profile(&root))

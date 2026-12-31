@@ -2340,14 +2340,24 @@ impl Panel for ProjectPanel {
                     false => m::PROJECT_ITEM,
                 };
                 let items = session.lock().selected_items.clone();
-                let replace = !bae_ui::read_only::ProjectReadOnly::of(cx.resources)
-                    && self.can_replace(cx.stage, &items);
-                let off: &[&str] = if replace {
-                    &[]
-                } else {
-                    &["Replace with Precomp"]
+                let writable = !bae_ui::read_only::ProjectReadOnly::of(cx.resources);
+                let replace = writable && self.can_replace(cx.stage, &items);
+                let single = kind == m::FOLDER && items.len() == 1;
+                let active = single
+                    && bae_motion::solid::chosen_folder(cx.stage).as_ref() == Some(&row.path);
+                let off: &[&str] = match (replace, single && writable) {
+                    (false, false) => &["Replace with Precomp", "Solids Folder"],
+                    (false, true) => &["Replace with Precomp"],
+                    (true, _) => &["Solids Folder"],
                 };
-                let chosen = m::show_item(ui, cx, entries, off, kind);
+                let marked: &[&str] = if active { &["Solids Folder"] } else { &[] };
+                let chosen = m::show_top(ui, cx, entries, off, marked, kind);
+                if writable && single && chosen == Some("Solids Folder") {
+                    cx.invoke_with(
+                        "project.solids_folder",
+                        json!({"folder": (!active).then_some(&row.path)}),
+                    );
+                }
                 if replace && chosen == Some("Replace with Precomp") {
                     cx.one_step(|cx| {
                         for item in &items {

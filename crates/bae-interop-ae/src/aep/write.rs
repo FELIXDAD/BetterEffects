@@ -2669,6 +2669,15 @@ fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
     let mut gpu = Chunks::default();
     gpu.text(settings::gpu(project));
     out.list(b"gpuG", gpu);
+    if let Some(project) = project
+        && let Some(folder) = value(project, "ae:solidsFolder").and_then(Value::as_prim_ref)
+        && let Some(id) = index.ids.get(folder.as_str())
+    {
+        let mut group = Chunks::default();
+        group.text(string(project, "ae:solidsFolderName").unwrap_or(folder.name()));
+        group.leaf(b"sfid", &id.to_le_bytes());
+        out.list(b"sfnm", group);
+    }
     out.number(b"mrid", 0);
     out.leaf(b"acer", &[u8::from(settings::scene_referred(project))]);
     out.list(b"CPPl", Chunks::default());
