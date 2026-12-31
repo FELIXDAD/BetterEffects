@@ -247,13 +247,18 @@ fn an_unattended_render_copies_without_waiting_for_a_dialog() {
     check_original("automatic");
 }
 
+#[test]
+fn clearing_from_another_window_keeps_every_frame_until_both_exports_finish() {
+    check_original("clear");
+}
+
 #[cfg(test)]
 fn check_original(case: &str) {
     use bae_model::{AssetFile, AuthorId, CommandRegistry, PrimPath, Time};
     use serde_json::json;
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let source = root.join("original.png");
+    let source = root.join("original000.png");
     std::fs::write(&source, b"picture").unwrap();
     let reference = AssetFile::from_path(&source, None, false).unwrap();
     let mut stage = Stage::new();
@@ -295,6 +300,58 @@ fn check_original(case: &str) {
         s.profile = root.join("profile");
         s.policy.mode = Mode::Remote;
         s.choice.role = Role::Edit;
+    }
+    if case == "clear" {
+        commands
+            .execute(
+                &mut stage,
+                &AuthorId::system(),
+                "attr.set",
+                json!({"path":"/Card","attr":"kind","value":{"type":"string","value":"sequence"}}),
+            )
+            .unwrap();
+        for n in 0..12u8 {
+            std::fs::write(root.join(format!("original{n:03}.png")), [n]).unwrap();
+        }
+        mount.0.state.lock().choice.role = Role::Export;
+        let open = || {
+            let mut files = AssetFiles::new(None);
+            let ranges = [(
+                PrimPath::new("/Film").unwrap(),
+                Time::ZERO,
+                Time::from_seconds(1.),
+            )];
+            mount
+                .check(false)
+                .prepare(
+                    Arc::new(PreviewSnapshot::take(&stage)),
+                    &ranges,
+                    &mut files,
+                    || false,
+                )
+                .unwrap();
+            files
+        };
+        let first = open();
+        let second = open();
+        let item = stage.prim(&PrimPath::new("/Card").unwrap()).unwrap();
+        let frame = second.file(&item).unwrap().unwrap();
+        assert!(frame.starts_with(&mount.0.cache));
+        let mut movie = Vec::new();
+        for n in 0..12 {
+            if n == 4 {
+                space::clean(mount.0.cache.parent().unwrap(), true);
+            }
+            movie.extend(
+                std::fs::read(frame.with_file_name(format!("original{n:03}.png"))).unwrap(),
+            );
+        }
+        assert_eq!(movie, (0..12).collect::<Vec<u8>>());
+        drop(first);
+        assert!(frame.exists());
+        drop(second);
+        assert!(!frame.exists());
+        return;
     }
     if matches!(
         case,

@@ -82,7 +82,7 @@ pub(super) fn mark(dir: &Path) -> std::io::Result<()> {
         .set_modified(SystemTime::now())
 }
 
-fn clean(root: &Path, all: bool) {
+pub(super) fn clean(root: &Path, all: bool) {
     if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return;
     }
