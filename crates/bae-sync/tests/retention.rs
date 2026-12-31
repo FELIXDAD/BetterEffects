@@ -56,3 +56,77 @@ fn missing_peer_limits_the_cut_until_explicitly_excused() {
     h.confirm_read(&user, &client, "Bob", &here).unwrap();
     assert_eq!(h.version(), unchanged);
 }
+
+#[test]
+fn archived_state_opens_compares_and_restores_without_touching_live_undo() {
+    use bae_model::{Project, SublayerId, Value};
+    use bae_sync::{Line, RevertScope, history::compact_file};
+    let temp = tempfile::tempdir().unwrap();
+    let user = AuthorId::system();
+    let cmd = CommandRegistry::with_builtins();
+    for ext in ["bae", "baez"] {
+        let file = temp.path().join(format!("Test.{ext}"));
+        let mut p = Project::new();
+        let mut h = History::new();
+        let path = "/Effect".parse().unwrap();
+        cmd.execute(
+            &mut p.stage,
+            &user,
+            "prim.create",
+            json!({"path":"/Effect","prim_type":"Effect"}),
+        )
+        .unwrap();
+        let old = Value::Bytes(vec![12; 65536].into());
+        let set = |s: &mut Stage, value: &Value| {
+            cmd.execute(
+                s,
+                &user,
+                "attr.set",
+                json!({"path":"/Effect","attr":"state","value":value}),
+            )
+            .unwrap();
+        };
+        set(&mut p.stage, &old);
+        let point = h
+            .create_checkpoint(&Line::Main, &p.stage, &user, "First", "")
+            .unwrap();
+        for n in 14..20 {
+            set(&mut p.stage, &Value::Bytes(vec![n; 65536].into()));
+        }
+        let current = ProjectVersion::current(&p.stage);
+        h.set_retention(&user, HistoryRetention::Hour).unwrap();
+        let client = ClientId::new("other").unwrap();
+        h.note_reader(&user, &client, "Bob").unwrap();
+        p.save_as(&file).unwrap();
+        h.save(&file).unwrap();
+        let far = i64::MAX / 2;
+        assert!(!compact_file(&file, far).unwrap());
+        h.confirm_read(&user, &client, "Bob", &current).unwrap();
+        h.save(&file).unwrap();
+        assert!(compact_file(&file, far).unwrap());
+        assert!(
+            !p.stage
+                .sublayer(&SublayerId::root())
+                .unwrap()
+                .doc()
+                .is_shallow()
+        );
+        let mut q = Project::open(&file).unwrap();
+        let saved = History::load(&file).unwrap();
+        assert_eq!(ProjectVersion::current(&q.stage), current);
+        assert!(
+            q.stage
+                .sublayer(&SublayerId::root())
+                .unwrap()
+                .doc()
+                .is_shallow()
+        );
+        let past = saved.view(&q.stage, &point.id).unwrap();
+        assert_eq!(past.stage().prim(&path).unwrap().value("state"), Some(&old));
+        assert!(!saved.diff(&q.stage, &point.id, None).unwrap().is_empty());
+        saved
+            .revert_to(&mut q.stage, &user, &point.id, &RevertScope::Project)
+            .unwrap();
+        assert_eq!(q.stage.prim(&path).unwrap().value("state"), Some(&old));
+    }
+}

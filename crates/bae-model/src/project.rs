@@ -731,7 +731,11 @@ fn open_inner(
         let bytes = blobs
             .get(id)
             .ok_or_else(|| ProjectError::MissingSublayer(id.clone()))?;
-        sublayers.push(Sublayer::from_snapshot(id.clone(), bytes)?);
+        let mut layer = Sublayer::from_snapshot(id.clone(), bytes)?;
+        if layer.doc().is_shallow() {
+            layer.use_checkpoint_archive(path);
+        }
+        sublayers.push(layer);
     }
     let mut project = Project {
         stage: Stage::from_sublayers(sublayers)?,

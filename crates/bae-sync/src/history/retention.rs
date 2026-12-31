@@ -102,7 +102,7 @@ impl History {
         Ok(())
     }
     /// A malformed or missing receipt is an empty version, never permission to prune.
-    pub fn blockers(&self, wanted: &ProjectVersion) -> Vec<(String, String)> {
+    pub(super) fn readers(&self) -> Vec<(String, String, ProjectVersion)> {
         let LoroValue::Map(readers) = self.doc().get_map(READERS).get_value() else {
             return Vec::new();
         };
@@ -116,19 +116,30 @@ impl History {
             ) {
                 continue;
             }
-            if let Some(ValueOrContainer::Value(LoroValue::String(s))) = ack.get(id)
-                && let Ok(v) = serde_json::from_str::<VersionJson>(&s)
-                && let Ok(v) = ProjectVersion::from_json(&v)
-                && v.includes(wanted)
-            {
-                continue;
-            }
+            let version = match ack.get(id) {
+                Some(ValueOrContainer::Value(LoroValue::String(s))) => {
+                    serde_json::from_str::<VersionJson>(&s)
+                        .ok()
+                        .and_then(|v| ProjectVersion::from_json(&v).ok())
+                        .unwrap_or_default()
+                }
+                _ => ProjectVersion::default(),
+            };
             let name = match display {
                 LoroValue::String(s) if !s.is_empty() => s.to_string(),
                 _ => id.to_string(),
             };
-            waiting.push((id.to_string(), name));
+            waiting.push((id.to_string(), name, version));
         }
+        waiting
+    }
+    pub fn blockers(&self, wanted: &ProjectVersion) -> Vec<(String, String)> {
+        let mut waiting: Vec<_> = self
+            .readers()
+            .into_iter()
+            .filter(|(_, _, known)| !known.includes(wanted))
+            .map(|(id, name, _)| (id, name))
+            .collect();
         waiting.cold_sort();
         waiting
     }
