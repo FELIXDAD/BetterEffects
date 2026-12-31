@@ -737,11 +737,11 @@
 接口函数	PF AE Adv App Suite	1 2	PF_ForceForeground	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:34		
 接口函数	PF AE Adv App Suite	1 2	PF_RestoreBackgroundState	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:34		
 接口函数	PF AE Adv App Suite	1 2	PF_RefreshAllWindows	做了	不用做事：BAE 自己知道工程变没变、窗口要不要重画	aegp/adv_app.rs:40		
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:47		
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawColor	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:51		
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:55		
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3Plus	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:65		
-接口函数	PF AE Adv App Suite	2	PF_AppendInfoText	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:86		
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText	一半	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示	aegp/adv_app.rs:47	有	
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawColor	一半	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示	aegp/adv_app.rs:51	有	
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3	一半	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示	aegp/adv_app.rs:55	有	
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3Plus	一半	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示	aegp/adv_app.rs:65	有	
+接口函数	PF AE Adv App Suite	2	PF_AppendInfoText	一半	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示	aegp/adv_app.rs:88	有	
 接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStep	做了		host.rs:683		
 接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStepActiveItem	做了		host.rs:693		
 接口函数	PF AE Adv Item Suite	1	PF_TouchActiveItem	做了		host.rs:714		
@@ -1358,8 +1358,8 @@
 回调	PF_EventExtra->cbs		get_layer2comp_xform	做了		host/events.rs:583	有	
 回调	PF_EventExtra->cbs		source_to_frame	做了		host/events.rs:540	有	
 回调	PF_EventExtra->cbs		frame_to_source	做了		host/events.rs:548	有	
-回调	PF_EventExtra->cbs		info_draw_color	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	host/events.rs:618		
-回调	PF_EventExtra->cbs		info_draw_text	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	host/events.rs:622		
+回调	PF_EventExtra->cbs		info_draw_color	一半	自绘控件事件期间写入信息面板，按本次交互返回，其他时段不提供事件回调	host/events.rs:662	有	
+回调	PF_EventExtra->cbs		info_draw_text	一半	自绘控件事件期间写入信息面板，按本次交互返回，其他时段不提供事件回调	host/events.rs:666	有	
 回调	AEGP Compute Cache		generate_key	做了			有	
 回调	AEGP Compute Cache		compute	做了			有	
 回调	AEGP Compute Cache		approx_size_value	做了			有	

@@ -27,11 +27,11 @@ AEGP Utility Suite	AEGP_ShowHideAllFloaters	pretends	面板不隐藏（日志说
 AEGP Utility Suite	AEGP_UpdateFontList	nothing	BAE 自己会看到新装的字体
 AEGP Memory Suite	AEGP_SetMemReportingOn	nothing	不统计，数量答 0；只给调试用
 AEGP Memory Suite	AEGP_GetMemStats	nothing	不统计，数量答 0；只给调试用
-PF AE Adv App Suite	PF_InfoDrawText	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
-PF AE Adv App Suite	PF_InfoDrawColor	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
-PF AE Adv App Suite	PF_InfoDrawText3	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
-PF AE Adv App Suite	PF_InfoDrawText3Plus	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
-PF AE Adv App Suite	PF_AppendInfoText	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
+PF AE Adv App Suite	PF_InfoDrawText	part	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示
+PF AE Adv App Suite	PF_InfoDrawColor	part	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示
+PF AE Adv App Suite	PF_InfoDrawText3	part	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示
+PF AE Adv App Suite	PF_InfoDrawText3Plus	part	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示
+PF AE Adv App Suite	PF_AppendInfoText	part	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示
 PF AE Adv App Suite	PF_SetProjectDirty	nothing	BAE 自己知道工程变没变、窗口要不要重画
 PF AE Adv App Suite	PF_RefreshAllWindows	nothing	BAE 自己知道工程变没变、窗口要不要重画
 PF AE Adv App Suite	PF_SaveBackgroundState	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
@@ -90,8 +90,8 @@ callback	abort	other	永远答“继续”：用户取消时插件不会停（BA
 callback	progress	nothing	BAE 没有单帧的进度条
 callback	app	none	报错并写日志
 callback	get_batch_func_is_deprecated	nothing	手册写明停用
-callback	info_draw_color	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
-callback	info_draw_text	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
+callback	info_draw_color	part	自绘控件事件期间写入信息面板，按本次交互返回，其他时段不提供事件回调
+callback	info_draw_text	part	自绘控件事件期间写入信息面板，按本次交互返回，其他时段不提供事件回调
 callback	begin_sampling	nothing	不用准备
 callback	end_sampling	nothing	不用准备
 callback	checkin_layer_pixels	nothing	

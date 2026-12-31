@@ -281,6 +281,7 @@ impl Shell {
             self.request_redraw();
             return;
         };
+        self.show_aex_info(answer.info);
         self.join_step(answer.edits, step);
         if !answer.message.is_empty() {
             self.workspace.alert(PendingAlert::new(Alert::ok(
@@ -290,6 +291,21 @@ impl Shell {
         }
         self.open_added();
         self.request_redraw();
+    }
+
+    /// Do not label another layer if the user moved on while a plug-in was busy.
+    fn show_aex_info(&self, info: Option<(PrimPath, drawn::Info)>) {
+        if let Some((layer, info)) = info
+            && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
+        {
+            let mut s = session.lock();
+            if s.selected_layers.contains(&layer) {
+                if let Some(color) = info.color {
+                    s.info.color = Some(color);
+                }
+                s.info.note = Some((s.selected_layers.clone(), info.lines.join("\n")));
+            }
+        }
     }
 
     /// Opens the dialog of the next effect that was added and needs it, unless one is open.
@@ -438,6 +454,7 @@ impl Shell {
                     self.request_redraw();
                     return;
                 };
+                self.show_aex_info(changes.info);
                 if let Some((_, step)) = added {
                     // (Part of adding it.)
                     self.join_step(changes.edits, step);

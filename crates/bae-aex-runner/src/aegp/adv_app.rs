@@ -69,25 +69,29 @@ unsafe extern "C" fn info_text3_plus(
     three_right: *const c_char,
     three_left: *const c_char,
 ) -> ae::PF_Err {
-    let line = |left, right| {
-        format!("{} {}", c_str(left), c_str(right))
-            .trim()
-            .to_owned()
-    };
-    let lines = vec![
-        c_str(one),
-        line(two_left, two_right),
-        line(three_left, three_right),
-    ];
-    tell(|info| info.lines = lines)
+    tell(|info| {
+        let line = |left, right| {
+            let mut text = format!("{} {}", c_str(left), c_str(right));
+            text.truncate(text.trim_end().len());
+            text.drain(..text.len() - text.trim_start().len());
+            text
+        };
+        info.lines = vec![
+            c_str(one),
+            line(two_left, two_right),
+            line(three_left, three_right),
+        ];
+    })
 }
 
 /// PF_AppendInfoText: after what is there.
 unsafe extern "C" fn append_info_text(more: *const c_char) -> ae::PF_Err {
-    let more = c_str(more);
-    tell(|info| match info.lines.last_mut() {
-        Some(last) => last.push_str(&more),
-        None => info.lines.push(more),
+    tell(|info| {
+        let more = c_str(more);
+        match info.lines.last_mut() {
+            Some(last) => last.push_str(&more),
+            None => info.lines.push(more),
+        }
     })
 }
 

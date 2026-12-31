@@ -1565,6 +1565,9 @@ pub struct DialogResult {
     pub is_error: bool,
     /// After a [`DialogAction::Event`].
     pub ui: Option<UiAnswer>,
+    /// What an effect wrote outside a custom control's event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info: Option<crate::ui::Info>,
     /// What the plug-in keeps besides its parameters, if that changed.
     #[serde(default)]
     pub kept: Option<KeptData>,
