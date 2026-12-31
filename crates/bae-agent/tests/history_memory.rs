@@ -90,10 +90,16 @@ fn low_memory_prevents_replay_without_blocking_a_current_mirror() {
     // Ctrl+Z uses the author's undo stack even if every history read
     // would be refused. Neither undo nor redo may rebuild a checkpoint.
     let path = PrimPath::new("/comps/main").unwrap();
-    assert!(stage.has_prim(&path));
+    // MCP authored the prim on its own sublayer, not the UI edit target.
+    let layer = stage
+        .sublayers()
+        .find(|l| l.spec(&path).is_some())
+        .unwrap()
+        .id()
+        .clone();
     stage
         .transact(&author, "remove", |tx| {
-            tx.apply(Op::DeletePrim { path: path.clone() })
+            tx.apply_to(&layer, Op::DeletePrim { path: path.clone() })
         })
         .unwrap();
     assert!(!stage.has_prim(&path));
