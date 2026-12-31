@@ -327,46 +327,54 @@ impl AudioOutput {
             .unwrap_or_default();
         let requested_frames =
             (u64::from(rate) * u64::from(latency_ms.clamp(1, 500))).div_ceil(1000) as u32;
-        let mut stream_config = config.config();
-        // Audio Hardware > Latency caps the device buffer (AE): the device's
-        // own buffer unless the setting asks for less, so the default never
-        // plays later than the device would by itself.
-        let device_frames = default_buffer_frames(device, &stream_config, config.sample_format());
-        let mut frames = device_frames.unwrap_or(requested_frames);
-        if let cpal::SupportedBufferSize::Range { min, max } = *config.buffer_size()
-            && device_frames.is_none_or(|d| requested_frames < d)
-        {
-            frames = requested_frames.clamp(min, max);
-            stream_config.buffer_size = cpal::BufferSize::Fixed(frames);
-        }
-        let (writer, reader) = RingBuffer::new(queued(frames, rate));
-        let monitor = Arc::new(Monitor {
-            gain: AtomicU32::new(1.0_f32.to_bits()),
-            ..Monitor::default()
-        });
-        let sink = Sink {
-            ring: reader,
-            monitor: monitor.clone(),
-            epoch: 0,
-            consumed: 0,
-            offset: 0,
-        };
-        macro_rules! build {
-            ($t:ty) => {
-                stream::<$t>(device, stream_config, sink)
+        // Try the native buffer first. Keep the stream when it meets the latency
+        // cap so starting a preview usually needs just one driver negotiation.
+        let build = |stream_config, frames| {
+            let (writer, reader) = RingBuffer::new(queued(frames, rate));
+            let monitor = Arc::new(Monitor {
+                gain: AtomicU32::new(1.0_f32.to_bits()),
+                ..Monitor::default()
+            });
+            let sink = Sink {
+                ring: reader,
+                monitor: monitor.clone(),
+                epoch: 0,
+                consumed: 0,
+                offset: 0,
             };
+            macro_rules! build {
+                ($t:ty) => {
+                    stream::<$t>(device, stream_config, sink)
+                };
+            }
+            let stream = match config.sample_format() {
+                SampleFormat::F32 => build!(f32),
+                SampleFormat::I16 => build!(i16),
+                SampleFormat::I24 => build!(cpal::I24),
+                SampleFormat::U16 => build!(u16),
+                SampleFormat::I32 => build!(i32),
+                SampleFormat::F64 => build!(f64),
+                format => return Err(format!("Unsupported output format: {format}")),
+            }
+            .map_err(|e| e.to_string())?;
+            let size = stream.buffer_size().ok().filter(|size| *size > 0);
+            Ok((stream, writer, monitor, size))
+        };
+        let mut opened = build(config.config(), requested_frames);
+        if let cpal::SupportedBufferSize::Range { min, max } = *config.buffer_size()
+            && opened
+                .as_ref()
+                .ok()
+                .and_then(|o| o.3)
+                .is_none_or(|d| requested_frames < d)
+        {
+            drop(opened);
+            let frames = requested_frames.clamp(min, max);
+            let mut fixed = config.config();
+            fixed.buffer_size = cpal::BufferSize::Fixed(frames);
+            opened = build(fixed, frames);
         }
-        let stream = match config.sample_format() {
-            SampleFormat::F32 => build!(f32),
-            SampleFormat::I16 => build!(i16),
-            SampleFormat::I24 => build!(cpal::I24),
-            SampleFormat::U16 => build!(u16),
-            SampleFormat::I32 => build!(i32),
-            SampleFormat::F64 => build!(f64),
-            format => return Err(format!("Unsupported output format: {format}")),
-        }
-        .map_err(|e| e.to_string())?;
-        let buffer_frames = stream.buffer_size().ok().filter(|size| *size > 0);
+        let (stream, writer, monitor, buffer_frames) = opened?;
         stream.play().map_err(|e| e.to_string())?;
         let (commands, messages) = mpsc::channel();
         let worker_monitor = monitor.clone();
@@ -555,18 +563,6 @@ fn queued(frames: u32, rate: u32) -> usize {
     let blocks = |frames: u64| frames.div_ceil(BLOCK_FRAMES as u64) as usize;
     let spare = u64::from(rate) * QUEUED_MS / 1000;
     (blocks(u64::from(frames)) * 2).max(blocks(spare))
-}
-
-/// The buffer the device picks on its own (a silent probe stream).
-fn default_buffer_frames(
-    device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    format: SampleFormat,
-) -> Option<u32> {
-    let probe = device
-        .build_output_stream_raw(*config, format, |_, _| {}, |_| {}, None)
-        .ok()?;
-    probe.buffer_size().ok().filter(|n| *n > 0)
 }
 
 fn stream<T: SizedSample + FromSample<f32>>(
