@@ -1,0 +1,53 @@
+name: Panel switch 3207 export stack comparison
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: panel-3653, cache-on-failure: true }
+      - run: 'sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers >/dev/null'
+      - run: |
+          set -eo pipefail
+          mkdir results
+          export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=0
+          export BAE_HOME="$RUNNER_TEMP/3653" XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          export BAE_REQUIRE_GPU=1
+          git apply checks/candidate.diff
+          rc=0
+          cargo fmt -p bae-render -p bae-aex -- --check 2>&1 | tee results/fmt.txt || rc=1
+          git restore --source=HEAD -- crates/bae-render/src/graph.rs
+          if cargo test --release --locked -p bae-render --features bae-gpu/vulkan --test effect_inputs the_first_effect_in_a_stack_can_start_the_following_frame 2>&1 | tee results/before.txt; then exit 1;fi
+          grep -q 'upstream frame can start' results/before.txt
+          git apply --include=crates/bae-render/src/graph.rs checks/candidate.diff
+          cargo test --release --locked -p bae-render --features bae-gpu/vulkan --test effect_inputs -- the_first_effect_in_a_stack_can_start_the_following_frame frames_started_ahead_are_not_part_of_the_picture what_the_next_frames_read_is_drawn_once what_is_kept_for_the_next_frames_is_what_they_would_draw --test-threads=1 2>&1 | tee results/after.txt
+          cargo test --release --locked -p bae-aex --features bae-gpu/vulkan --lib -- a_frame_rendered_ahead_gets_no_more_than_it_is_asked_for no_runner_starts_on_a_full_card a_card_nearly_full_gets_room --test-threads=1 2>&1 | tee results/aex.txt
+          cargo clippy --locked -p bae-aex -p bae-render --features bae-gpu/vulkan --no-deps --all-targets -- -D warnings 2>&1 | tee results/lint.txt || rc=1
+          python3 checks/linux.py
+          cp checks/stack.rs crates/bae-aex-runner/tests/stack_perf.rs
+          cargo build --release --locked -p bae-aex-runner --example takes_memory 2>&1 |tee results/probe.txt
+          for variant in base reuse ours; do
+            git restore --source=HEAD -- crates/bae-aex/src/effect.rs crates/bae-render/src/{effect,graph,export,export/prepare}.rs
+            if [[ "$variant" != base ]];then git apply checks/reuse.diff;fi
+            if [[ "$variant" == ours ]];then git apply --exclude=crates/bae-render/tests/effect_inputs.rs checks/candidate.diff;fi
+            python3 checks/patch.py
+            export BAE_CHECK_BUILD="$variant"
+            cargo test --release --locked -p bae-aex-runner --features bae-gpu/vulkan --test stack_perf --no-run --message-format=json-render-diagnostics > target-files.json 2>results/build-$variant.txt || { tail -60 results/build-$variant.txt; exit 1; }
+            binary=$(python3 -c 'import json;print(next(o["executable"] for o in map(json.loads,open("target-files.json")) if o.get("executable") and o["target"]["name"]=="stack_perf"))')
+            size "$binary" > results/size-$variant.txt
+            for profile in normal big integrated plain; do
+              export PROFILE_3207="$profile"
+              timeout 180 "$binary" --nocapture --test-threads=1 2>&1 |tee results/$profile-$variant.txt || rc=1
+            done
+          done
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: panel-stacklinux, path: results/*.txt, retention-days: 3}
