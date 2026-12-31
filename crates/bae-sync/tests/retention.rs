@@ -194,3 +194,87 @@ fn an_excused_legacy_editor_can_recover_against_the_original_even_after_expiry()
         assert!(original.stage.prim(&path.parse().unwrap()).is_some());
     }
 }
+
+#[test]
+fn shared_blocks_survive_a_second_cut_and_the_deleted_node_is_reclaimed() {
+    use bae_model::{Project, Value, project::ProjectDocs};
+    use bae_sync::{Line, history::compact_file};
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("Tracking.bae");
+    let mut p = Project::new();
+    let mut h = History::new();
+    let user = AuthorId::system();
+    let cmd = CommandRegistry::with_builtins();
+    h.set_retention(&user, HistoryRetention::Day).unwrap();
+    cmd.execute(
+        &mut p.stage,
+        &user,
+        "prim.create",
+        json!({"path":"/Tracks","prim_type":"Effect"}),
+    )
+    .unwrap();
+    let mut old = Vec::new();
+    for i in 1..=4 {
+        let binary = Value::Bytes(vec![i; 32768].into());
+        let points = Value::FloatList(vec![f64::from(i); 4096]);
+        for (attr, v) in [("tracker:solution", &binary), ("param:0000", &points)] {
+            cmd.execute(
+                &mut p.stage,
+                &user,
+                "attr.set",
+                json!({"path":"/Tracks","attr":attr,"value":v}),
+            )
+            .unwrap();
+        }
+        let node = h
+            .create_checkpoint(&Line::Main, &p.stage, &user, &format!("n{i}"), "")
+            .unwrap();
+        old.push((node, binary, points));
+    }
+    p.save_as(&file).unwrap();
+    h.save(&file).unwrap();
+    assert!(compact_file(&file, i64::MAX / 2).unwrap());
+    let mut q = Project::open(&file).unwrap();
+    let mut history = History::load(&file).unwrap();
+    let id = bae_model::SublayerId::root();
+    let key = |i: usize| {
+        let v = old[i].0.version.get(&id);
+        let peers: std::collections::BTreeMap<_, _> = v.iter().collect();
+        format!(
+            "checkpoints/nodes/{}",
+            blake3::hash(&serde_json::to_vec(&(&id, peers)).unwrap()).to_hex()
+        )
+    };
+    assert!(
+        ProjectDocs::open(&file)
+            .unwrap()
+            .read(&key(0))
+            .unwrap()
+            .is_some()
+    );
+    history.delete_checkpoint(&old[0].0.id, &user).unwrap();
+    cmd.execute(
+        &mut q.stage,
+        &user,
+        "prim.create",
+        json!({"path":"/Extra","prim_type":"Comp"}),
+    )
+    .unwrap();
+    q.save_as(&file).unwrap();
+    history.save(&file).unwrap();
+    assert!(compact_file(&file, i64::MAX / 2).unwrap());
+    assert!(
+        ProjectDocs::open(&file)
+            .unwrap()
+            .read(&key(0))
+            .unwrap()
+            .is_none()
+    );
+    let q = Project::open(&file).unwrap();
+    for (cp, bin, points) in &old[1..] {
+        let view = history.view(&q.stage, &cp.id).unwrap();
+        let prim = view.stage().prim(&"/Tracks".parse().unwrap()).unwrap();
+        assert_eq!(prim.value("tracker:solution"), Some(bin));
+        assert_eq!(prim.value("param:0000"), Some(points));
+    }
+}
