@@ -852,9 +852,9 @@ pub struct Session {
     /// File ▸ Interpret Footage ▸ Remember Interpretation: `footage.interpret`
     /// parameters (without `items`) for Apply Interpretation.
     pub(crate) remembered_interpretation: Option<serde_json::Value>,
-    /// Frames in the GPU preview cache (the timeline's green bar): comp,
-    /// stage revision, cached spans.
-    pub(crate) cached_preview: Option<(PrimPath, u64, Vec<TimeRange>)>,
+    /// Last published bar, retained while an edit is being checked. Reset
+    /// with the session on project replacement.
+    pub(crate) cached_preview: Option<(PrimPath, Arc<[TimeRange]>)>,
     pub reveal: HashMap<PrimPath, Reveal>,
     /// The properties whose expression text the Timeline shows (AE keeps it
     /// under an arrow of the property, closed until asked for).
@@ -1574,10 +1574,11 @@ impl Session {
             .collect();
     }
 
-    /// Cached preview spans displayed on the timeline for this composition revision.
-    pub fn cached_frames(&self, comp: &PrimPath, revision: u64) -> &[TimeRange] {
+    /// Keep the last publication until the viewer processes the edit, even
+    /// if the timeline happens to paint first in this UI pass.
+    pub fn cached_frames(&self, comp: &PrimPath) -> &[TimeRange] {
         match &self.cached_preview {
-            Some((path, rev, spans)) if path == comp && *rev == revision => spans,
+            Some((path, spans)) if path == comp => spans,
             _ => &[],
         }
     }

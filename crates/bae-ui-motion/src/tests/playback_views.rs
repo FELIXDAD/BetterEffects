@@ -514,7 +514,7 @@ fn a_preview_at_a_resolution_of_its_own_is_there_when_it_plays_again() {
     let bar = |v: &mut Viewer| -> i64 {
         v.worker.publish_ranges(&session, RATE);
         let s = session.lock();
-        let spans = s.cached_frames(&a, v.h.stage.revision());
+        let spans = s.cached_frames(&a);
         let frames = |t: &TimeRange| RATE.time_to_frame(t.end) - RATE.time_to_frame(t.start);
         spans.iter().map(frames).sum()
     };

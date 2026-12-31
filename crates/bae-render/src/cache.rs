@@ -736,6 +736,27 @@ impl<T> FrameCache<T> {
         Self::times(ready.map(|(k, _)| k), comp)
     }
 
+    /// Times for exactly one preview request. A pending frame retains an
+    /// existing mark until checked, but can never mark a new time.
+    pub fn preview_times(&self, view: &FrameKey, previous: &[TimeRange]) -> Vec<Time> {
+        let marked = |t| {
+            let i = previous.partition_point(|r| r.end <= t);
+            previous.get(i).is_some_and(|r| r.contains(t))
+        };
+        let mut times = Vec::with_capacity(self.entries.len());
+        for (k, entry) in &self.entries {
+            if k.request == view.request
+                && k.comp == view.comp
+                && (!entry.suspect || marked(k.time))
+            {
+                times.push(k.time);
+            }
+        }
+        // Each (comp, request, time) is unique.
+        times.sort_unstable();
+        times
+    }
+
     /// The times at which a frame from before an edit may be what shows
     /// ([`FrameCache::has_earlier`]), sorted.
     pub fn earlier_times(&self, comp: &PrimPath) -> Vec<Time> {

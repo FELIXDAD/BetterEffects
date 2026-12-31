@@ -637,7 +637,7 @@ fn cache_before_playback_renders_the_skipped_range_from_current_time() {
     worker.publish_ranges(&h.session(), rate);
     let session = h.session();
     let s = session.lock();
-    let (_, _, ranges) = s.cached_preview.as_ref().unwrap();
+    let (_, ranges) = s.cached_preview.as_ref().unwrap();
     for frame in 0..8 {
         assert_eq!(
             ranges

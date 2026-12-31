@@ -116,6 +116,7 @@ impl SceneKey {
         self.path == other.path
             && self.files == other.files
             && self.resolution == other.resolution
+            && self.float == other.float
             && self.display == other.display
             && self.scope_source == other.scope_source
             && self.sources == other.sources
@@ -1291,7 +1292,8 @@ pub(super) struct PlaybackPreview {
     registry: Arc<ViewportTextureRegistry>,
     running: bool,
     /// The cache's revision the green bar was drawn from, and Preview ▸ Resolution then.
-    ranges_of: (u64, Option<u32>),
+    ranges_of: Option<(u64, [u32; 2], FrameRate, bool)>,
+    published: Option<(SceneKey, Arc<[TimeRange]>)>,
     /// Nothing was shown on the last poll (logged once per gap).
     missing: bool,
     effects_in_use: crate::effects_in_use::EffectsInUse,
@@ -1311,7 +1313,8 @@ impl PlaybackPreview {
             gpu,
             registry,
             running: false,
-            ranges_of: (0, None),
+            ranges_of: None,
+            published: None,
             missing: false,
             effects_in_use: Default::default(),
         }
@@ -1324,32 +1327,55 @@ impl PlaybackPreview {
         self.effects_in_use.version(stage, &effects.0)
     }
 
+    #[cfg(test)]
     pub(super) fn publish_ranges(
         &mut self,
         session: &crate::session::SharedSession,
         rate: FrameRate,
     ) {
-        // Preview ▸ Resolution: what is there to play is there at that one.
-        let plays_at = {
-            let session = session.lock();
-            let own = session.preview_options().resolution;
-            own.filter(|_| !session.is_playing())
-        };
+        let own = session.lock().preview_options().resolution;
+        self.publish_at(session, rate, own.map(|r| [r; 2]));
+    }
+
+    pub(super) fn publish_at(
+        &mut self,
+        session: &crate::session::SharedSession,
+        rate: FrameRate,
+        target: Option<[u32; 2]>,
+    ) {
         let state = self.shared.state.lock().unwrap();
-        if self.ranges_of == (state.cache.revision, plays_at) {
+        let cache = &state.cache;
+        let Some(scene) = &cache.scene else { return };
+        let resolution = target.unwrap_or(scene.resolution);
+        let parked = state.demand.as_ref().is_some_and(Demand::stands_still);
+        let stamp = (cache.revision, resolution, rate, parked);
+        if self.ranges_of == Some(stamp) {
             return;
         }
-        self.ranges_of = (state.cache.revision, plays_at);
-        let Some(scene) = &state.cache.scene else {
-            return;
+        let view = SceneKey {
+            resolution,
+            ..scene.clone()
         };
-        let other = plays_at.map(|r| [r; 2]).filter(|r| *r != scene.resolution);
-        let times = other
-            .and_then(|r| state.cache.kept.times(scene, r))
-            .unwrap_or_else(|| state.cache.ram.ready_times(&scene.path));
+        let times = if resolution == scene.resolution {
+            // A pending check can preserve a mark, never create one. Playback
+            // itself must see only immediately usable frames.
+            let previous = self
+                .published
+                .as_ref()
+                .filter(|(old, _)| parked && old.same_view(scene))
+                .map_or(&[][..], |(_, spans)| spans.as_ref());
+            cache.ram.preview_times(&view.frame(Time::ZERO), previous)
+        } else {
+            cache.kept.times(&view)
+        };
+        drop(state);
         let mut spans: Vec<TimeRange> = Vec::new();
+        let step = rate.is_exact().then(|| rate.frame_duration());
         for time in times {
-            let end = rate.frame_to_time(rate.time_to_frame(time) + 1);
+            let end = match step {
+                Some(step) => time + step,
+                None => rate.frame_to_time(rate.time_to_frame(time) + 1),
+            };
             if let Some(last) = spans.last_mut()
                 && last.end == time
             {
@@ -1358,7 +1384,10 @@ impl PlaybackPreview {
                 spans.push(TimeRange::new(time, end));
             }
         }
-        session.lock().cached_preview = Some((scene.path.clone(), scene.revision, spans));
+        let spans: Arc<[TimeRange]> = spans.into();
+        session.lock().cached_preview = Some((view.path.clone(), spans.clone()));
+        self.published = Some((view, spans));
+        self.ranges_of = Some(stamp);
     }
 
     /// Changes the idle range and order, or pauses speculative rendering.
@@ -2393,6 +2422,11 @@ fn failed(shared: &Shared, epoch: u64, scene: &Scene, time: Time, error: &str) {
         // As it was before an edit: tried again as it is now.
         if state.is_current(scene) {
             state.failed.push(time);
+            let key = scene.key.frame(time);
+            if state.cache.ram.suspect(&key).is_some() {
+                state.cache.ram.set_aside(&key);
+                state.cache.revision += 1;
+            }
         }
         state.queued.retain(|t| *t != time);
         let repaint = state.demand.as_ref().map(|d| d.repaint.clone());
@@ -2693,15 +2727,15 @@ fn render_worker(
                     cache.frames.remove(&frame_key);
                 }
                 cache.revision += 1;
+                if let Some(d) = &state.demand {
+                    d.repaint.request_repaint();
+                }
                 if same {
                     shared
                         .kept
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let time = job.time;
                     state.queued.retain(|t| *t != time);
-                    if let Some(demand) = &state.demand {
-                        demand.repaint.request_repaint();
-                    }
                     drop(state);
                     shared.changed.notify_all();
                     continue;

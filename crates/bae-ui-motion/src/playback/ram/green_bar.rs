@@ -61,7 +61,7 @@ fn parked(capacity: u64, frames: impl IntoIterator<Item = i64>) -> Option<Playba
 fn bar(p: &mut PlaybackPreview, session: &SharedSession) -> Vec<i64> {
     p.publish_ranges(session, RATE);
     let s = session.lock();
-    let (_, _, spans) = s.cached_preview.as_ref().unwrap();
+    let (_, spans) = s.cached_preview.as_ref().unwrap();
     spans
         .iter()
         .flat_map(|r| RATE.time_to_frame(r.start)..RATE.time_to_frame(r.end))
@@ -73,6 +73,8 @@ fn no_green_from_another_resolution() {
     let Some(mut p) = parked(3, [10]) else { return };
     let session = SharedSession::default();
     assert_eq!(bar(&mut p, &session), [10]);
+    p.publish_at(&session, RATE, Some([2; 2]));
+    assert!(session.lock().cached_preview.as_ref().unwrap().1.is_empty());
     session.lock().preview.profiles[0].resolution = Some(4);
     assert!(bar(&mut p, &session).is_empty());
     session.lock().preview.profiles[0].resolution = None;
@@ -85,7 +87,7 @@ fn pending_frames_only_keep_their_previous_marks() {
     let session = SharedSession::default();
     assert_eq!(bar(&mut p, &session), [10]);
     let shared = p.shared.clone();
-    let change = |f: fn(&mut FrameCache<Arc<RamFrame>>, &SceneKey)| {
+    let change = |f: fn(&mut kept::RamFrames, &SceneKey)| {
         let mut state = shared.state.lock().unwrap();
         let cache = &mut state.cache;
         f(&mut cache.ram, cache.scene.as_ref().unwrap());
@@ -190,8 +192,8 @@ fn parked_bar_cost() {
                 let now = Instant::now();
                 p.publish_ranges(&session, RATE);
                 let s = session.lock();
-                let (path, rev, _) = s.cached_preview.as_ref().unwrap();
-                for r in s.cached_frames(path, *rev) {
+                let (path, _) = s.cached_preview.as_ref().unwrap();
+                for r in s.cached_frames(path) {
                     ui.painter().hline(
                         axis.x(r.start)..=axis.x(r.end),
                         10.,
