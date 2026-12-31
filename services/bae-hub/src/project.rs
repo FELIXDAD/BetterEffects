@@ -1232,7 +1232,9 @@ mod tests {
         };
         // A small log can still ask. By the time the worker answers the
         // live document may have grown well past the compaction budget.
-        store.send(update(2 << 20, Default::default())).unwrap();
+        // The first record sets the baseline. Only an append can request compaction.
+        store.send(update(50, Default::default())).unwrap();
+        store.send(update(2 << 20, d.oplog_vv())).unwrap();
         assert!(matches!(
             store.recv().unwrap(),
             Some(Message::SnapshotRequest { .. })
@@ -1242,7 +1244,7 @@ mod tests {
         assert!(store.send_snapshot_of(&key, d));
         store.send(large).unwrap();
         assert!(store.recv().unwrap().is_none());
-        assert_eq!(store.stats().records_written, 2);
+        assert_eq!(store.stats().records_written, 3);
         fs::remove_file(store.log_path(&key)).unwrap();
         store.send(update(100, d.oplog_vv())).unwrap();
         assert!(matches!(
