@@ -9146,6 +9146,11 @@ fn footage_keeps_the_pixel_depth_recorded_in_the_project() {
             .find(|p| p.name() == "movie_highQualityFieldSeparation")
             .unwrap();
         let item = stage.prim(&path).unwrap();
+        let picture = bae_model::asset::PictureInterpretation::from_prim(&item);
+        assert_eq!(
+            (picture.depth, picture.lower_first, picture.high_quality),
+            (24, Some(true), true)
+        );
         assert_eq!(item.value("file:pixel_depth"), Some(&Value::Int(24)));
         assert_eq!(
             item.value("ae:highQualityFieldSeparation"),

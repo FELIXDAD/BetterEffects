@@ -97,9 +97,10 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
     let source = format!(
         "(function () {{ {} var i = app.project.itemByID({id}); if (!(i instanceof FootageItem)) return ''; \
          var s = {}; if (!s) return ''; var solid = s instanceof SolidSource, f = s.file, still = !!s.isStill; \
+         var p = s._item._i().picture || [0, null, false]; \
          return j([f ? String(f.fsName) : '', solid ? s.color : [], still || !i.hasVideo ? 0 : s.nativeFrameRate, \
          still ? 0 : s.conformFrameRate, s.hasAlpha ? s.alphaMode : 0, !!s.invertAlpha, s.premulColor || [0, 0, 0], \
-         s.loop || 1, i.width, i.height, i.duration, !!i.hasAudio, !!i.footageMissing]); }})()",
+         s.loop || 1, i.width, i.height, i.duration, !!i.hasAudio, !!i.footageMissing, p[0], p[1], p[2]]); }})()",
         idle::TO_JSON,
         if proxy {
             "i.proxySource"
@@ -137,6 +138,11 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
             inverted: on(5),
             matte: (color(6).unwrap_or_default()).map(|v| (v * 255.0).round() as u8),
             loops: number(7) as i32,
+            picture: bae_model::asset::PictureInterpretation {
+                depth: number(13) as i16,
+                lower_first: f.get(14).and_then(Json::as_bool),
+                high_quality: on(15),
+            },
         },
         seconds: number(10),
         has_audio: on(11),
@@ -364,6 +370,17 @@ unsafe extern "C" fn interpretation(
         ];
         let flags = flags.iter().filter(|(on, _)| *on).map(|(_, flag)| flag);
         i.al.flags = flags.sum::<u32>() as _;
+        i.depthL = i32::from(how.picture.depth);
+        if let Some(lower) = how.picture.lower_first {
+            i.il.version = ae::FIEL_Label_VERSION as _;
+            i.il.type_ = ae::FIEL_Type_INTERLACED as _;
+            i.il.order = if lower {
+                ae::FIEL_Order_LOWER_FIRST
+            } else {
+                ae::FIEL_Order_UPPER_FIRST
+            } as _;
+            i.motion_dB = u8::from(how.picture.high_quality);
+        }
         if premultiplied {
             [i.al.redCu, i.al.greenCu, i.al.blueCu] = how.matte;
         }
