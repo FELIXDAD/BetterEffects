@@ -253,7 +253,7 @@ impl TimelinePanel {
                         );
                     #[cfg(test)]
                     self.last_label.push((layer.clone(), swatch.rect));
-                    menus::label_popup(swatch, cx, || {
+                    menus::label_popup(swatch, label_of(stage, layer), cx, || {
                         if !session.lock().selected_layers.contains(layer) {
                             select_layer(session, stage, layer, egui::Modifiers::NONE);
                         }

@@ -1329,8 +1329,8 @@ fn label_swatch_opens_the_label_menu_with_select_label_group() {
         assert!(
             h.painted_fills.iter().any(|(r, color)| {
                 *color == bae_ui::theme::label_color(index)
-                    && r.right() <= text.left()
-                    && text.left() - r.right() < 10.
+                    && r.size() == vec2(14., 14.)
+                    && (text.left() - r.right() - 7.).abs() <= 1.
                     && (r.center().y - text.center().y).abs() <= 2.
             }),
             "no swatch before {name}"
