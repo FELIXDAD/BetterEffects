@@ -152,6 +152,12 @@ pub enum VideoCodec {
     Jpeg(u8),
     /// Targa image sequence (24 bits, or 32 with alpha), run-length coded or not.
     Targa { rle: bool },
+    /// Packed 10-bit RGB sequence (DPX or Cineon).
+    Film { cineon: bool },
+    /// Single-layer Photoshop sequence.
+    Psd,
+    /// Uncompressed BGR24 in OpenDML AVI.
+    Avi,
 }
 
 impl VideoCodec {
@@ -159,7 +165,13 @@ impl VideoCodec {
     pub fn is_image_sequence(self) -> bool {
         matches!(
             self,
-            Self::Png | Self::Exr(_) | Self::Tiff(_) | Self::Jpeg(_) | Self::Targa { .. }
+            Self::Png
+                | Self::Exr(_)
+                | Self::Tiff(_)
+                | Self::Jpeg(_)
+                | Self::Targa { .. }
+                | Self::Film { .. }
+                | Self::Psd
         )
     }
 
@@ -172,7 +184,8 @@ impl VideoCodec {
     /// Whether the codec can carry alpha.
     pub fn supports_alpha(self) -> bool {
         match self {
-            Self::H264 | Self::Jpeg(_) => false,
+            Self::H264 | Self::Jpeg(_) | Self::Film { .. } | Self::Avi => false,
+            Self::Psd => true,
             Self::Hevc => cfg!(target_vendor = "apple"),
             Self::Png
             | Self::Animation
@@ -332,7 +345,10 @@ impl EncodeSettings {
     ) -> Self {
         let color = match codec {
             VideoCodec::Exr(_) => ColorInfo::linear_bt709(),
-            VideoCodec::Png
+            VideoCodec::Film { .. }
+            | VideoCodec::Avi
+            | VideoCodec::Psd
+            | VideoCodec::Png
             | VideoCodec::Animation
             | VideoCodec::Gif { .. }
             | VideoCodec::Tiff(_)
@@ -361,10 +377,10 @@ impl EncodeSettings {
             pixel_aspect: PixelAspect::SQUARE,
             frame_rate,
             alpha: AlphaMode::Opaque,
-            bit_depth: if matches!(codec, VideoCodec::Exr(_)) {
-                16
-            } else {
-                8
+            bit_depth: match codec {
+                VideoCodec::Exr(_) => 16,
+                VideoCodec::Film { .. } => 10,
+                _ => 8,
             },
             color,
             quality: None,
@@ -417,7 +433,8 @@ impl EncodeSettings {
             VideoCodec::Exr(_) => matches!(self.bit_depth, 16 | 32),
             VideoCodec::Hevc => matches!(self.bit_depth, 8 | 10),
             // The H.264 encoders write 8 bits whatever is asked.
-            VideoCodec::H264 => self.bit_depth == 8,
+            VideoCodec::Film { .. } => self.bit_depth == 10,
+            VideoCodec::Avi | VideoCodec::Psd | VideoCodec::H264 => self.bit_depth == 8,
             VideoCodec::ProRes(_) => true,
         };
         if !depth_ok {
@@ -427,6 +444,22 @@ impl EncodeSettings {
             .path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("mov"));
+        if self.codec == VideoCodec::Avi
+            && (self.width.max(self.height) > 32767
+                || u64::from(self.width) * u64::from(self.height) > 300_000_000)
+        {
+            return bad("AVI frame too large".into());
+        }
+        if self.codec == VideoCodec::Avi {
+            if let Some(a) = &self.audio
+                && (a.codec != "pcm_s16le"
+                    || !(1..=2).contains(&a.channels)
+                    || !PCM_SAMPLE_RATES.contains(&a.sample_rate))
+            {
+                return bad("AVI requires 16-bit mono or stereo PCM".into());
+            }
+            return Ok(());
+        }
         if self.codec == VideoCodec::Animation {
             if !mov {
                 return bad("Animation movies are QuickTime (.mov) files".into());
@@ -901,7 +934,10 @@ pub(crate) fn sequence_threads(requested: Option<usize>, frame_bytes: u64) -> us
 /// [`write_image_file`]) takes without converting: read back in this layout.
 pub fn sequence_input_format(s: &EncodeSettings) -> (PixelFormat, AlphaMode) {
     let format = match (s.codec, s.bit_depth) {
-        (VideoCodec::Png | VideoCodec::Tiff(_), 16) => PixelFormat::Rgba16,
+        (VideoCodec::Psd, _) => PixelFormat::Rgba8,
+        (VideoCodec::Film { .. }, _) | (VideoCodec::Png | VideoCodec::Tiff(_), 16) => {
+            PixelFormat::Rgba16
+        }
         (VideoCodec::Tiff(_), 32) => PixelFormat::Rgba32Float,
         (
             VideoCodec::Png | VideoCodec::Tiff(_) | VideoCodec::Jpeg(_) | VideoCodec::Targa { .. },
@@ -1067,6 +1103,30 @@ impl SequenceWriter {
     fn write(&self, path: &Path, frame: &CpuFrame, index: u64) -> Result<EncodeStats, MediaError> {
         let started = Instant::now();
         let bytes = match self.settings.codec {
+            VideoCodec::Film { cineon } => crate::still::dpx::encode(frame, cineon)?,
+            VideoCodec::Psd => {
+                use bae_interop_psd::export::{Depth, Format, Node, Pixels, Raster, write_layered};
+                let (w, h) = (frame.width, frame.height);
+                let alpha = if self.settings.has_alpha() {
+                    AlphaMode::Straight
+                } else {
+                    AlphaMode::Opaque
+                };
+                let f = convert_frame_cow(frame, PixelFormat::Rgba8, alpha);
+                let format = Format {
+                    depth: Depth::Bits8,
+                    linear: false,
+                };
+                let pixels = Pixels::Rgba8(&f.data);
+                let layer = Node::Layer {
+                    name: "RGB".into(),
+                    raster: Raster::crop(pixels, w, h, format).map_err(MediaError::Unsupported)?,
+                    opacity: 1.0,
+                    blend: "normal".into(),
+                    visible: true,
+                };
+                write_layered(w, h, format, &[layer], pixels).map_err(MediaError::Unsupported)?
+            }
             VideoCodec::Png => self.encode_png(path, frame)?,
             VideoCodec::Exr(compression) => self.encode_exr(path, frame, compression, index)?,
             VideoCodec::Tiff(compression) => self.encode_tiff(path, frame, compression)?,
@@ -1097,7 +1157,15 @@ impl SequenceWriter {
         let frame = convert_frame_cow(frame, PixelFormat::Rgba8, AlphaMode::Opaque);
         let rgb = drop_alpha(&frame.data);
         let mut out = Vec::with_capacity(rgb.len() / 8);
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100))
+        use image::ImageEncoder as _;
+        let mut encoder =
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100));
+        if let Some(profile) = &self.settings.color.icc_profile {
+            encoder
+                .set_icc_profile(profile.to_vec())
+                .map_err(|e| MediaError::decode(path, e))?;
+        }
+        encoder
             .encode(
                 &rgb,
                 frame.width,
@@ -1160,7 +1228,14 @@ impl SequenceWriter {
         } else {
             data.len() / 4
         });
-        let mut encoder = png::Encoder::new(&mut out, s.width, s.height);
+        let mut info = png::Info::with_size(s.width, s.height);
+        info.icc_profile = s
+            .color
+            .icc_profile
+            .as_deref()
+            .map(std::borrow::Cow::Borrowed);
+        let mut encoder =
+            png::Encoder::with_info(&mut out, info).map_err(|e| MediaError::decode(path, e))?;
         encoder.set_color(if s.has_alpha() {
             png::ColorType::Rgba
         } else {
@@ -1185,6 +1260,7 @@ impl SequenceWriter {
             }
         }
         match s.color.transfer {
+            _ if s.color.icc_profile.is_some() => {}
             TransferFunction::Srgb if matches!(s.color.primaries, ColorPrimaries::Bt709) => {
                 encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
             }
@@ -1205,6 +1281,15 @@ impl SequenceWriter {
         let mut writer = encoder
             .write_header()
             .map_err(|e| MediaError::decode(path, e))?;
+        if s.color.icc_profile.is_some() {
+            let p = s.color.primaries.to_cicp();
+            let t = s.color.transfer.to_cicp();
+            if p != 2 && t != 2 {
+                writer
+                    .write_chunk(png::chunk::cICP, &[p, t, 0, 1])
+                    .map_err(|e| MediaError::decode(path, e))?;
+            }
+        }
         writer
             .write_image_data(&data)
             .map_err(|e| MediaError::decode(path, e))?;
@@ -1252,23 +1337,45 @@ impl SequenceWriter {
         } else {
             2
         };
+        // TIFF 34675 stores an UNDEFINED byte string, including the ICC header.
+        struct Profile<'a>(&'a [u8]);
+        impl tiff::encoder::TiffValue for Profile<'_> {
+            const BYTE_LEN: u8 = 1;
+            const FIELD_TYPE: tiff::tags::Type = tiff::tags::Type::UNDEFINED;
+            fn count(&self) -> usize {
+                self.0.len()
+            }
+            fn data(&self) -> std::borrow::Cow<'_, [u8]> {
+                std::borrow::Cow::Borrowed(self.0)
+            }
+        }
+        macro_rules! write {
+            ($kind:ty, $samples:expr) => {{
+                let mut image = tiff.new_image::<$kind>(w, h).map_err(err)?;
+                if s.has_alpha() {
+                    image
+                        .encoder()
+                        .write_tag(Tag::ExtraSamples, extra)
+                        .map_err(err)?;
+                }
+                if let Some(profile) = &s.color.icc_profile {
+                    image
+                        .encoder()
+                        .write_tag(Tag::IccProfile, Profile(profile))
+                        .map_err(err)?;
+                }
+                image.write_data($samples).map_err(err)?;
+            }};
+        }
         if float {
             let samples: std::borrow::Cow<'_, [f32]> = match bytemuck::try_cast_slice(&frame.data) {
                 Ok(slice) => std::borrow::Cow::Borrowed(slice),
                 Err(_) => std::borrow::Cow::Owned(bytemuck::pod_collect_to_vec(&frame.data)),
             };
             if s.has_alpha() {
-                let mut image = tiff
-                    .new_image::<colortype::RGBA32Float>(w, h)
-                    .map_err(err)?;
-                image
-                    .encoder()
-                    .write_tag(Tag::ExtraSamples, extra)
-                    .map_err(err)?;
-                image.write_data(&samples).map_err(err)?;
+                write!(colortype::RGBA32Float, &samples);
             } else {
-                tiff.write_image::<colortype::RGB32Float>(w, h, &drop_alpha(&samples))
-                    .map_err(err)?;
+                write!(colortype::RGB32Float, &drop_alpha(&samples));
             }
         } else if sixteen {
             // Native-endian samples; the encoder writes the matching byte order.
@@ -1277,26 +1384,14 @@ impl SequenceWriter {
                 Err(_) => std::borrow::Cow::Owned(bytemuck::pod_collect_to_vec(&frame.data)),
             };
             if s.has_alpha() {
-                let mut image = tiff.new_image::<colortype::RGBA16>(w, h).map_err(err)?;
-                image
-                    .encoder()
-                    .write_tag(Tag::ExtraSamples, extra)
-                    .map_err(err)?;
-                image.write_data(&samples).map_err(err)?;
+                write!(colortype::RGBA16, &samples);
             } else {
-                tiff.write_image::<colortype::RGB16>(w, h, &drop_alpha(&samples))
-                    .map_err(err)?;
+                write!(colortype::RGB16, &drop_alpha(&samples));
             }
         } else if s.has_alpha() {
-            let mut image = tiff.new_image::<colortype::RGBA8>(w, h).map_err(err)?;
-            image
-                .encoder()
-                .write_tag(Tag::ExtraSamples, extra)
-                .map_err(err)?;
-            image.write_data(&frame.data).map_err(err)?;
+            write!(colortype::RGBA8, &frame.data);
         } else {
-            tiff.write_image::<colortype::RGB8>(w, h, &drop_alpha(&frame.data))
-                .map_err(err)?;
+            write!(colortype::RGB8, &drop_alpha(&frame.data));
         }
         Ok(out.into_inner())
     }
@@ -1370,6 +1465,16 @@ impl SequenceWriter {
         let mut attributes = exr::meta::header::ImageAttributes::with_size(size);
         attributes.pixel_aspect = s.pixel_aspect.as_f64() as f32;
         attributes.chromaticities = exr_chromaticities(s.color.primaries);
+        if let Some(profile) = &s.color.icc_profile {
+            use exr::meta::attribute::AttributeValue;
+            attributes.other.insert(
+                "iccProfile".into(),
+                AttributeValue::Custom {
+                    kind: "iccProfile".into(),
+                    bytes: profile.iter().copied().collect(),
+                },
+            );
+        }
         if let Some(tc) = s.start_timecode {
             let frame_number = tc.to_frame_number(s.frame_rate) + index;
             let tc = Timecode::from_frame_number(frame_number, s.frame_rate, tc.drop_frame);

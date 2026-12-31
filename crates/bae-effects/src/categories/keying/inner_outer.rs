@@ -5,7 +5,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Weak};
 
 use bae_gpu::{GpuContext, wgpu};
-use bae_model::{EffectDef, ParamKind, Value};
+use bae_model::{EffectDef, Value};
 use bae_render::{
     Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError, RenderMask,
     effect::MaskSelect,
@@ -28,132 +28,8 @@ const MORE: u32 = 9;
 /// Clean-up strokes of each side.
 const CLEANUPS: u32 = 8;
 
-fn path(mut b: DefBuilder, id: u32, name: &str, zh: &str) -> DefBuilder {
-    b.push(id, name, zh, ParamKind::Path, None);
-    b.static_param()
-}
-
-fn paths(
-    b: DefBuilder,
-    first: u32,
-    names: [&str; 2],
-    group: [&str; 2],
-    more: [&str; 2],
-) -> DefBuilder {
-    let mut b = path(b, first, names[0], names[1]);
-    b.push(first + 1, group[0], group[1], ParamKind::GroupStart, None);
-    for i in 0..MORE {
-        let [name, zh] = more.map(|n| format!("{n} {}", i + 2));
-        b = path(b, first + 2 + i, &name, &zh);
-    }
-    b.push(first + 2 + MORE, "", "", ParamKind::GroupEnd, None);
-    b
-}
-
-fn cleanups(mut b: DefBuilder, first: u32, group: [&str; 2]) -> DefBuilder {
-    b.push(first, group[0], group[1], ParamKind::GroupStart, None);
-    for i in 0..CLEANUPS {
-        let id = first + 1 + 5 * i;
-        let [name, zh] = ["Cleanup", "清理"].map(|n| format!("{n} {}", i + 1));
-        b.push(id, &name, &zh, ParamKind::GroupStart, None);
-        b = path(b, id + 1, "Path", "路径")
-            .slider(
-                id + 2,
-                "Brush Radius",
-                "画笔半径",
-                5.0,
-                [1.0, 1000.0],
-                [1.0, 50.0],
-                1,
-                "none",
-            )
-            .slider(
-                id + 3,
-                "Brush Pressure",
-                "画笔压力",
-                0.5,
-                [0.0, 1.0],
-                [0.0, 1.0],
-                1,
-                "fraction",
-            );
-        b.push(id + 4, "", "", ParamKind::GroupEnd, None);
-    }
-    b.push(first + 1 + 5 * CLEANUPS, "", "", ParamKind::GroupEnd, None);
-    b
-}
-
 pub(super) fn builtin() -> Builtin {
-    let b = DefBuilder::new("ADBE ATG Extract", "Inner/Outer Key", "Keying");
-    let b = paths(
-        b,
-        1,
-        ["Foreground (Inside)", "前景（内部）"],
-        ["Additional Foreground", "其他前景"],
-        ["Foreground", "前景"],
-    );
-    let b = paths(
-        b,
-        13,
-        ["Background (Outside)", "背景（外部）"],
-        ["Additional Background", "其他背景"],
-        ["Background", "背景"],
-    );
-    let b = b.slider(
-        25,
-        "Single Mask Highlight Radius",
-        "单个蒙版高光半径",
-        5.0,
-        [1.0, 1000.0],
-        [1.0, 25.0],
-        0,
-        "none",
-    );
-    let b = cleanups(b, 26, ["Cleanup Foreground", "清理前景"]);
-    let b = cleanups(b, 68, ["Cleanup Background", "清理背景"]);
-    let (def, names) = b
-        .slider(
-            110,
-            "Edge Thin",
-            "薄化边缘",
-            0.0,
-            [-100.0, 100.0],
-            [0.0, 5.0],
-            1,
-            "none",
-        )
-        .slider(
-            111,
-            "Edge Feather",
-            "羽化边缘",
-            0.0,
-            [0.0, 100.0],
-            [0.0, 10.0],
-            1,
-            "none",
-        )
-        .slider(
-            112,
-            "Edge Threshold",
-            "边缘阈值",
-            0.0,
-            [0.0, 1.0],
-            [0.0, 1.0],
-            1,
-            "pixels",
-        )
-        .checkbox(113, "Invert Extraction", "反转提取", false)
-        .slider(
-            114,
-            "Blend with Original",
-            "与原始图像混合",
-            0.0,
-            [0.0, 1.0],
-            [0.0, 1.0],
-            1,
-            "fraction",
-        )
-        .build();
+    let (def, names) = DefBuilder::stored("ADBE ATG Extract").build();
     rust_builtin(
         (Arc::new(InnerOuter::new(def)), names),
         "inner-outer-key",

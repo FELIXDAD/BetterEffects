@@ -101,6 +101,9 @@ pub enum MediaError {
         "H.264 4:2:2 10-bit requires the optional decoder component on Windows. Download it or convert to ProRes or H.264 4:2:0."
     )]
     UnsupportedH264422TenBit,
+    /// A system photo codec could not open this still. The message names the relevant extensions.
+    #[error("{0}")]
+    Photo(&'static str),
     /// A camera raw format needs a dedicated reader.
     #[error("Unsupported camera codec: {0}")]
     UnsupportedRaw(&'static str),

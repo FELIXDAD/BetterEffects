@@ -20,6 +20,7 @@
 ExtendScript 是 ECMAScript 3（ECMA-262 第 3 版）加 Adobe 的扩展。和今天浏览器里的 JavaScript 的主要差别：
 
 - 没有 ES5 的库函数：`Array.prototype.indexOf/forEach/map/filter/reduce`、`Object.keys/create/defineProperty`、`Function.prototype.bind`、`String.prototype.trim`、`JSON` 都不存在（`Date.now` 例外，实测见 2.3）。很多脚本自己带 polyfill（`json2.js`、`Array.prototype.indexOf = …`），所以“不存在”也要对齐：polyfill 依赖 `typeof X === "undefined"` 判断。例外是 `JSON`：引擎里没有，AE 自带的“库”“学习”面板会给所有脚本装上一份 json2.js，所以 BAE 的脚本也有一份（`globals.js`），可以整个换掉。
+- AE 26.2.1 面板加载后另测，脚本能用 `Array.isArray` 和 `JSON`，裸引擎仍按下表。直接用 `Object.defineProperty` 定义 getter 会报 ReferenceError。面板可以自己补这些方法，BAE 的宿主代码读取原生构造函数的内部方法时优先用内建实现。
 - 没有 ES5 strict mode 语义，`"use strict"` 只是一个字符串表达式。
 - 没有 `let`、箭头函数、模板字符串、class、解构、`for…of`、生成器、Promise、Map/Set、Proxy、Symbol。
 - 函数声明可以出现在块里（按函数提升处理）。
@@ -112,7 +113,7 @@ ExtendScript 是 ECMAScript 3（ECMA-262 第 3 版）加 Adobe 的扩展。和�
 - UnitValue：未知单位、两个 UnitValue 相乘、`==` 是否精确比较、`toSource` 的写法、`px`/`%` 和 `baseUnit` 的换算。
 - 运算符重载：左边是字符串等原始值时是否调用右边对象的方法（`'s' + v`），一元 `-` 调用时有没有参数。
 - `Error.prototype` 的 `source`、`start`、`end`、`description` 还没做。
-- AE 枚举的值取自社区的 Types-for-Adobe（AfterEffects/23.0）：要在 AE 里核对，尤其是 `PropertyType.NAMED_GROUP` 6213、`INDEXED_GROUP` 6214（原来宿主里写反了）。`BlendingMode` 现在仍是宿主的字符串值，AE 是数字（`NORMAL` 5212 …）。
+- AE 枚举的值取自社区的 Types-for-Adobe（AfterEffects/23.0）：要在 AE 里核对，尤其是 `PropertyType.NAMED_GROUP` 6213、`INDEXED_GROUP` 6214（原来宿主里写反了）。`BlendingMode` 和图层的 `blendingMode` 使用数字（`NORMAL` 5212、`MULTIPLY` 5216 等）。AE 实测的 38 个值与该表一致。AE 写入数字 5216 成功，写入小写名报错。BAE 为兼容已有脚本仍接受小写名。工程仍按名称存储。
 
 ## 3. JSXBIN 1.0/2.0 节点集与 AST 的对应
 

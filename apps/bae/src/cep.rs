@@ -160,6 +160,7 @@ pub const ENDED: &str = "The page of this panel ended by itself several times an
 /// drew in the frame, and the flyout menus their pages set.
 #[derive(Debug, Default)]
 pub struct Frame {
+    pub pages: Mutex<HashMap<String, Arc<WebPage>>>,
     drawn: Mutex<Drawn>,
     flyouts: Mutex<HashMap<PanelId, Vec<MenuItem>>>,
     /// `setWindowTitle`: the tab's title.
@@ -173,7 +174,77 @@ pub struct Frame {
     ended: Mutex<HashSet<PanelId>>,
 }
 
+/// Registration identity changes even when reinstalling the same version.
+#[derive(Debug)]
+pub struct WebPage {
+    pub revoked: std::sync::atomic::AtomicBool,
+    pub key: String,
+    pub title: String,
+    pub root: PathBuf,
+    pub entry: String,
+    pub permissions: bae_plugin::manifest::Permissions,
+}
+
 impl Frame {
+    pub fn update_pages(
+        self: &Arc<Self>,
+        id: &str,
+        plugin: Option<&bae_plugin::LoadedPlugin>,
+        panels: &bae_app::Registry<PanelKind>,
+    ) -> Vec<(String, String)> {
+        let owner = bae_app::Owner::plugin(id);
+        let prefix = format!("extension.{}.", key_of(id));
+        let mut pages = self.pages.lock().unwrap();
+        pages.retain(|key, page| {
+            if !key.starts_with(&prefix) {
+                return true;
+            }
+            page.revoked
+                .store(true, std::sync::atomic::Ordering::Release);
+            false
+        });
+        let mut menu = Vec::new();
+        panels.batch(|tx| {
+            tx.unregister_owner(&owner);
+            let Some(plugin) = plugin else { return };
+            let Some(root) = &plugin.package.root else {
+                return;
+            };
+            for panel in plugin.panels() {
+                let key = format!("{prefix}{}", panel.id);
+                let (frame, panel_key) = (self.clone(), key.clone());
+                let kind = PanelKind::new(panel.name.clone(), move |_| {
+                    let trust = Trust::default();
+                    let _ = trust.set(Ok(()));
+                    Box::new(CepPanel {
+                        key: panel_key.clone(),
+                        frame: frame.clone(),
+                        trust,
+                        min_size: None,
+                        max_size: None,
+                    })
+                });
+                if let Err(e) = tx.register(owner.clone(), key.clone(), kind) {
+                    tracing::warn!("{e}");
+                    continue;
+                }
+                pages.insert(
+                    key.clone(),
+                    Arc::new(WebPage {
+                        revoked: false.into(),
+                        key: key.clone(),
+                        title: panel.name.clone(),
+                        root: root.clone(),
+                        entry: panel.page.clone(),
+                        permissions: plugin.package.manifest.permissions.clone(),
+                    }),
+                );
+                menu.push((key, panel.name.clone()));
+            }
+        });
+        menu
+    }
+
     /// The pages of `panels` ended again and again: these say so until they are closed (are
     /// not among the `open` ones).
     #[cfg(windows)]
@@ -294,7 +365,7 @@ pub fn install(app: &mut AppBuilder) {
     let owner = app.current_owner();
     let panels = app.registry::<PanelKind>();
     let menu = app.registry::<bae_ui::MenuItemSpec>();
-    let frame = Arc::new(Frame::default());
+    let frame = app.resource::<Arc<Frame>>().cloned().unwrap_or_default();
     let bundles: Vec<(Arc<Bundle>, Trust)> = found
         .bundles
         .into_iter()
@@ -991,7 +1062,7 @@ pub fn page_url(folder: &std::path::Path, file: &std::path::Path) -> String {
 }
 
 /// `path` with `/` between its parts, percent-encoded for a URL.
-fn encoded(path: &str) -> String {
+pub fn encoded(path: &str) -> String {
     let mut out = String::new();
     for b in path.replace('\\', "/").bytes() {
         if b.is_ascii_alphanumeric() || b"-._~/:".contains(&b) {
@@ -1022,7 +1093,7 @@ fn file_url(file: &std::path::Path) -> String {
 pub struct HostCalls {
     processes: bae_cep::process::Processes,
     outbox: Arc<Mutex<Vec<(PanelId, String)>>>,
-    wake: Arc<dyn Fn() + Send + Sync>,
+    pub wake: Arc<dyn Fn() + Send + Sync>,
     /// What pages posted, in order.
     posted: Mutex<Vec<(PanelId, String)>>,
     /// What pages kept up to 0.2.4 ([`Self::keep_stored`]).
@@ -1357,7 +1428,7 @@ pub fn local_file(encoded: &str) -> Option<(Vec<u8>, &'static str)> {
     Some((std::fs::read(&file).ok()?, content_type(&file)))
 }
 
-fn content_type(file: &std::path::Path) -> &'static str {
+pub fn content_type(file: &std::path::Path) -> &'static str {
     let ext = file
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -1383,7 +1454,7 @@ fn content_type(file: &std::path::Path) -> &'static str {
     }
 }
 
-fn percent_decode(text: &str) -> String {
+pub fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

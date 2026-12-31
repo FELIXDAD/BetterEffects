@@ -20,78 +20,7 @@ fn rain(target: &Builtin) -> Builtin {
         "CC Rain (obsolete)",
         "CC Rain (obsolete)",
     );
-    let mut b = DefBuilder::new("CC Rain", "CC Rain (obsolete)", "Obsolete");
-    b = b.slider(
-        1,
-        "Amount",
-        "Amount",
-        300.,
-        [0., 10000.],
-        [0., 10000.],
-        2,
-        "none",
-    );
-    b = b.slider(
-        2,
-        "Speed",
-        "Speed",
-        1.,
-        [0.099991, 10.],
-        [0.099991, 10.],
-        2,
-        "none",
-    );
-    b = b.slider(
-        3,
-        "Angle",
-        "Angle",
-        10.,
-        [-60., 60.],
-        [-60., 60.],
-        2,
-        "pixels",
-    );
-    b = b.slider(
-        4,
-        "Angle Variation",
-        "Angle Variation",
-        10.,
-        [0., 60.],
-        [0., 60.],
-        2,
-        "none",
-    );
-    b = b.slider(
-        5,
-        "Drop Size",
-        "Drop Size",
-        2.,
-        [0., 30.],
-        [0., 30.],
-        2,
-        "none",
-    );
-    b = b.slider(
-        6,
-        "Opacity",
-        "Opacity",
-        0.199997,
-        [0., 1.],
-        [0., 1.],
-        2,
-        "percent",
-    );
-    b = b.slider(
-        7,
-        "Source Depth",
-        "Source Depth",
-        1.,
-        [0., 1.],
-        [0., 1.],
-        3,
-        "none",
-    );
-    (alias.def, alias.info.param_names_zh) = b.build();
+    (alias.def, alias.info.param_names_zh) = DefBuilder::stored("CC Rain").build();
     alias.info.param_options_zh.clear();
     alias.finish(target, Some(map_rain))
 }
@@ -104,69 +33,7 @@ fn snow(target: &Builtin) -> Builtin {
         "CC Snow (obsolete)",
         "CC Snow (obsolete)",
     );
-    let mut b = DefBuilder::new("CC Snow", "CC Snow (obsolete)", "Obsolete");
-    b = b.slider(
-        1,
-        "Amount",
-        "Amount",
-        1000.,
-        [0., 32000.],
-        [0., 32000.],
-        2,
-        "none",
-    );
-    b = b.slider(2, "Speed", "Speed", 1., [-30., 30.], [-30., 30.], 2, "none");
-    b = b.slider(
-        3,
-        "Amplitude",
-        "Amplitude",
-        2.,
-        [0., 50.],
-        [0., 50.],
-        2,
-        "none",
-    );
-    b = b.slider(
-        4,
-        "Frequency",
-        "Frequency",
-        1.,
-        [0., 10.],
-        [0., 10.],
-        2,
-        "none",
-    );
-    b = b.slider(
-        5,
-        "Flake Size",
-        "Flake Size",
-        2.,
-        [0., 50.],
-        [0., 50.],
-        2,
-        "none",
-    );
-    b = b.slider(
-        6,
-        "Source Depth",
-        "Source Depth",
-        1.,
-        [0., 1.],
-        [0., 1.],
-        3,
-        "none",
-    );
-    b = b.slider(
-        7,
-        "Opacity",
-        "Opacity",
-        0.5,
-        [0., 1.],
-        [0., 1.],
-        2,
-        "percent",
-    );
-    (alias.def, alias.info.param_names_zh) = b.build();
+    (alias.def, alias.info.param_names_zh) = DefBuilder::stored("CC Snow").build();
     alias.info.param_options_zh.clear();
     alias.finish(target, Some(map_snow))
 }
@@ -179,22 +46,8 @@ fn flicker(target: &Builtin) -> Builtin {
         "Reduce Interlace Flicker",
         "减少交错闪烁",
     );
-    let mut b = DefBuilder::new(
-        "ADBE Reduce Interlace Flicker",
-        "Reduce Interlace Flicker",
-        "Obsolete",
-    );
-    b = b.slider(
-        1,
-        "Softness",
-        "柔和度",
-        0.,
-        [0., 1000.],
-        [0., 1000.],
-        2,
-        "none",
-    );
-    (alias.def, alias.info.param_names_zh) = b.build();
+    (alias.def, alias.info.param_names_zh) =
+        DefBuilder::stored("ADBE Reduce Interlace Flicker").build();
     alias.info.param_options_zh.clear();
     alias.finish(target, Some(map_flicker))
 }

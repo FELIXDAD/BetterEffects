@@ -446,7 +446,7 @@ pub(super) fn paint(painter: &Painter, view: &View, paths: &[EditablePath], sel:
         for i in 0..p.path.vertices.len() {
             let vs = p.screen(view, i);
             if sel.has(&p.prim, i) {
-                painter.rect_filled(square(vs, view.point + 4.0), 0.0, p.color);
+                overlay::handle_square(painter, square(vs, view.point + 4.0), p.color);
                 let v = p.path.vertices[i];
                 for t in [p.path.in_tangents[i], p.path.out_tangents[i]] {
                     if t[0].hypot(t[1]) < 1e-9 {
@@ -454,11 +454,13 @@ pub(super) fn paint(painter: &Painter, view: &View, paths: &[EditablePath], sel:
                     }
                     let h = overlay::to_screen(view, &p.to_comp, [v[0] + t[0], v[1] + t[1]]);
                     painter.line_segment([vs, h], Stroke::new(1.0, p.color));
-                    painter.circle_filled(h, view.point / 2.0 + 0.5, p.color);
+                    overlay::handle_dot(painter, h, view.point / 2.0 + 0.5, p.color);
                 }
             } else {
+                let rect = square(vs, view.point + 2.0);
+                overlay::handle_square(painter, rect, egui::Color32::TRANSPARENT);
                 painter.rect_stroke(
-                    square(vs, view.point + 2.0),
+                    rect,
                     0.0,
                     Stroke::new(1.0, p.color),
                     egui::StrokeKind::Inside,

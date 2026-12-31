@@ -93,6 +93,7 @@ pub use quick_apply::{
     QuickApply, close_quick_apply_console, quick_apply_asks_for_a_key, quick_apply_console_is_open,
     register_quick_apply,
 };
+pub use unprecompose::notice as unprecompose_notice;
 pub use vision_bake::last_failure as generation_failure;
 pub mod plugin_menus;
 pub mod presence;
@@ -400,6 +401,10 @@ impl AppModule for MotionUiModule {
         frames::register(app);
         let menu = app.registry::<MenuItemSpec>();
         scripts::register_menu(&menu, &owner, &folders);
+        let _ = app.register(
+            scripts::REPEAT_SCRIPT,
+            ActionInfo::new(scripts::REPEAT_TITLE),
+        );
         let _ = app.register("script_editor", scripts::editor_panel());
         let editor = MenuItemSpec::new(
             &["File", "Scripts"],

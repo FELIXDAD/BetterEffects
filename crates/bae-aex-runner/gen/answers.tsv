@@ -13,6 +13,7 @@ AEGP Register Suite	AEGP_RegisterVersionHook	nothing	收下不用；只影响“
 AEGP Register Suite	AEGP_RegisterAboutStringHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterAboutHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterPresetLocalizationString	nothing	收下不用；只影响“关于”里的文字和预设的译名
+AEGP Render Queue Suite	AEGP_GetRenderQueueState	other	准备和绘制时读取本帧的队列状态。AE 26.2.1 在脚本取帧和队列输出时均返回错误 3，未写入状态
 AEGP Register Suite	AEGP_RegisterIdleHook	part	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑
 AEGP Command Suite	AEGP_InsertMenuCommand	part	通用插件的命令在 BAE 同一个菜单里；效果自己加的不显示（日志说一次）
 AEGP Workspace Panel Suite	AEGP_RegisterCreatePanelHook	part	通用插件的面板是浮在 BAE 上面的窗口，不能停靠；效果自己登记的不显示（日志说一次）

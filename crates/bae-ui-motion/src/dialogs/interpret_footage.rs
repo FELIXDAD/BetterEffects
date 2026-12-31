@@ -2,7 +2,7 @@
 //! the Project panel's Interpret Footage button) for the selected footage.
 //! Main Options: Alpha, Frame Rate, Start Timecode, Fields and Pulldown, Other
 //! Options; Color. Alpha (Invert Alpha, Guess), frame rate, pixel aspect
-//! ratio, loop, Interpret As Linear Light and, with OCIO, the color space of the
+//! ratio, loop, Preserve RGB, Interpret As Linear Light and, with OCIO, the color space of the
 //! file are editable and go to
 //! `footage.interpret` (one undo step); AE's other settings are shown at
 //! their defaults, greyed.
@@ -27,6 +27,14 @@ const ALPHA: [(&str, &str); 3] = [
 const LINEAR_LIGHT: [(&str, &str); 3] =
     [("off", "Off"), ("on", "On"), ("on_32bpc", "On for 32 bpc")];
 
+fn profile_label(bytes: Option<&std::sync::Arc<[u8]>>) -> &'static str {
+    match bytes {
+        None => "None",
+        Some(data) if bae_color::icc::read(data).is_some() => "Embedded RGB profile",
+        Some(_) => "Cannot read the embedded profile",
+    }
+}
+
 /// The open Interpret Footage dialog.
 #[derive(Clone, Debug)]
 pub struct InterpretFootage {
@@ -36,6 +44,7 @@ pub struct InterpretFootage {
     alpha: String,
     matte: [f64; 4],
     invert: bool,
+    preserve_rgb: bool,
     /// Interpret As Linear Light ([`LINEAR_LIGHT`]).
     linear: String,
     /// In a project OCIO manages the colors of.
@@ -51,6 +60,7 @@ pub struct InterpretFootage {
     /// Guess: the first frame's answer, read off the UI thread (`Some(None)`:
     /// the pixels did not tell).
     guess: Option<Guess>,
+    profile: Option<std::sync::Arc<std::sync::OnceLock<&'static str>>>,
 }
 
 /// The color space of a file in a project OCIO manages the colors of.
@@ -130,6 +140,7 @@ impl InterpretFootage {
                 _ => [0.0, 0.0, 0.0, 1.0],
             },
             invert: get("invert_alpha").and_then(|v| v.as_bool()) == Some(true),
+            preserve_rgb: get("preserve_rgb").and_then(|v| v.as_bool()) == Some(true),
             linear: match get("linear_light") {
                 Some(Value::Enum(l) | Value::String(l)) => l,
                 _ => "on_32bpc".into(),
@@ -142,6 +153,7 @@ impl InterpretFootage {
             loops: get("loop").and_then(|v| v.as_f64()).unwrap_or(1.0),
             can_loop: bae_model::asset::can_loop(&view),
             guess: None,
+            profile: None,
         })
     }
 
@@ -152,6 +164,7 @@ impl InterpretFootage {
             "alpha_mode": self.alpha,
             "premultiply_color": self.matte,
             "invert_alpha": self.invert && self.alpha != "ignore",
+            "preserve_rgb": self.preserve_rgb,
             "linear_light": self.linear,
             "pixel_aspect": self.pixel_aspect,
             "loop_count": self.loops.round().max(1.0) as i64,
@@ -176,8 +189,11 @@ impl InterpretFootage {
     pub(crate) fn ui(&mut self, ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
         let id = Id::new("bae-ui-motion.interpret-footage");
         self.take_guess();
+        if self.tab == 1 && self.ocio.is_none() && self.profile.is_none() {
+            self.start_read(ctx, cx, false);
+        }
         if ctx.data_mut(|d| d.remove_temp::<()>(id.with("guess")).is_some()) {
-            self.start_guess(ctx, cx);
+            self.start_read(ctx, cx, true);
         }
         let title = format!("{}: {}", tr("Interpret Footage"), self.name);
         let shown = dialog::window(ctx, id, &title, |ui| self.body(ui, id));
@@ -198,9 +214,9 @@ impl InterpretFootage {
         }
     }
 
-    /// Guess: decodes the first item's first frame as stored (straight, as
-    /// the file holds it) on a worker thread and asks its pixels.
-    fn start_guess(&mut self, ctx: &egui::Context, cx: &PanelContext<'_>) {
+    /// Read only the header on the Color tab. Guess also decodes the first
+    /// item's first frame as stored and asks its pixels.
+    fn start_read(&mut self, ctx: &egui::Context, cx: &PanelContext<'_>, guess_alpha: bool) {
         let Some(file) = cx
             .stage
             .prim(&self.items[0])
@@ -214,21 +230,30 @@ impl InterpretFootage {
             .get::<bae_ui::files::ProjectFile>()
             .and_then(|p| p.get());
         let guess: Guess = Default::default();
-        self.guess = Some(guess.clone());
+        let profile = std::sync::Arc::new(std::sync::OnceLock::new());
+        if guess_alpha {
+            self.guess = Some(guess.clone());
+        } else {
+            self.profile = Some(profile.clone());
+        }
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
-            .name("bae-alpha-guess".into())
+            .name("bae-interpret-footage".into())
             .spawn(move || {
                 let assets = bae_render::AssetFiles::open(project.as_deref());
-                let answer = assets
-                    .resolve_file(&file)
-                    .ok()
-                    .flatten()
-                    .and_then(|path| crate::import::guess_alpha(&library, &path));
-                *guess.lock().unwrap() = Some(answer);
+                let path = assets.resolve_file(&file).ok().flatten();
+                if guess_alpha {
+                    let answer = path.and_then(|path| crate::import::guess_alpha(&library, &path));
+                    *guess.lock().unwrap() = Some(answer);
+                } else {
+                    let bytes = path
+                        .and_then(|p| library.info(&p, &Default::default()).ok())
+                        .and_then(|info| info.video?.color.icc_profile);
+                    let _ = profile.set(profile_label(bytes.as_ref()));
+                }
                 ctx.request_repaint();
             });
-        if spawned.is_err() {
+        if guess_alpha && spawned.is_err() {
             self.guess = None;
         }
     }
@@ -255,18 +280,18 @@ impl InterpretFootage {
         if self.tab == 0 {
             self.main_options(ui, id);
         } else {
-            dialog::fixed_check(
+            bae_ui::widgets::checkbox(
                 ui,
-                false,
+                &mut self.preserve_rgb,
                 tr("Preserve RGB (Disable Color Management Conversions for This Item)"),
             );
             let label = tr("Interpret As Linear Light:");
             let spaces = ["Media Color Space:", "Override Media Color Space:"];
             let column = dialog::widest(ui, &[label, tr(spaces[0]), tr(spaces[1])]);
-            self.space(ui, column, spaces);
+            dialog::enabled_ui(ui, !self.preserve_rgb, |ui| self.space(ui, column, spaces));
             // (OCIO goes by the file's space alone.)
             let adobe = self.ocio.is_none();
-            dialog::enabled_ui(ui, adobe, |ui| {
+            dialog::enabled_ui(ui, adobe && !self.preserve_rgb, |ui| {
                 dialog::row(ui, column, label, |ui| {
                     let items = LINEAR_LIGHT.map(|(_, name)| Some(tr(name)));
                     let current = LINEAR_LIGHT.iter().position(|(l, _)| *l == self.linear);
@@ -284,7 +309,13 @@ impl InterpretFootage {
     /// The file's color space and the one it is taken for.
     fn space(&mut self, ui: &mut Ui, column: f32, [own, chosen]: [&str; 2]) {
         let Some(ocio) = &mut self.ocio else {
-            dialog::row(ui, column, tr(own), |ui| ui.label(tr("None")));
+            let label = self
+                .profile
+                .as_ref()
+                .and_then(|v| v.get())
+                .copied()
+                .unwrap_or("None");
+            dialog::row(ui, column, tr(own), |ui| ui.label(tr(label)));
             dialog::row(ui, column, tr(chosen), |ui| {
                 let working = tr("Working Color Space");
                 dialog::fixed_dropdown(ui, chosen, working, 260.0);
@@ -444,6 +475,8 @@ pub(crate) const STRINGS: &[&str] = &[
     "Loop",
     "Preserve RGB (Disable Color Management Conversions for This Item)",
     "Interpret As Linear Light:",
+    "Embedded RGB profile",
+    "Cannot read the embedded profile",
     "Media Color Space:",
     "Override Media Color Space:",
     "Working Color Space",
@@ -457,6 +490,38 @@ pub(crate) const STRINGS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_profile_status_reuses_identical_data_and_prefers_matrices() {
+        use std::sync::Arc;
+        let mut bytes = bae_model::icc::rgb_profile("sample", bae_color::math::IDENTITY, &[563]);
+        let first: Arc<[u8]> = bytes.clone().into();
+        let other: Arc<[u8]> = bytes.clone().into();
+        assert_eq!(profile_label(None), "None");
+        assert_eq!(profile_label(Some(&first)), "Embedded RGB profile");
+        assert!(Arc::ptr_eq(
+            &bae_color::icc::read(&first).unwrap(),
+            &bae_color::icc::read(&other).unwrap()
+        ));
+        for signature in [b"CMYK", b"GRAY"] {
+            let mut bad = bytes.clone();
+            bad[16..20].copy_from_slice(signature);
+            assert_eq!(
+                profile_label(Some(&bad.into())),
+                "Cannot read the embedded profile"
+            );
+        }
+        bytes[132..136].copy_from_slice(b"A2B0");
+        assert_eq!(
+            profile_label(Some(&bytes.clone().into())),
+            "Embedded RGB profile"
+        );
+        bytes[168..172].copy_from_slice(b"B2A0");
+        assert_eq!(
+            profile_label(Some(&bytes.into())),
+            "Cannot read the embedded profile"
+        );
+    }
 
     /// A two-pixel PNG with straight alpha imported into a new project: the
     /// stage, the commands, the author and the footage item.
@@ -513,6 +578,39 @@ mod tests {
         assert_eq!(dialog.settings()["invert_alpha"], json!(false));
     }
 
+    #[test]
+    fn preserve_rgb_overrides_linear_light_until_undone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut stage, reg, author, item) = imported(dir.path());
+        let of = |stage: &Stage| bae_render::input::FootageColor::of(stage, &item);
+        let dialog =
+            |stage: &Stage| InterpretFootage::new(stage, std::slice::from_ref(&item)).unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "footage.interpret",
+            json!({"items":[item],"linear_light":"on"}),
+        )
+        .unwrap();
+        assert!(!of(&stage).interpretation.preserve_rgb);
+        reg.execute(
+            &mut stage,
+            &author,
+            "footage.interpret",
+            json!({"items":[item],"preserve_rgb":true}),
+        )
+        .unwrap();
+        let settings = dialog(&stage).settings();
+        assert_eq!(settings["preserve_rgb"], true);
+        assert_eq!(settings["linear_light"], "on");
+        assert!(of(&stage).interpretation.preserve_rgb);
+        assert!(of(&stage).of_drawing().is_none());
+        stage.undo(&author).unwrap();
+        assert_eq!(dialog(&stage).settings()["preserve_rgb"], false);
+        assert_eq!(dialog(&stage).linear, "on");
+        assert!(!of(&stage).interpretation.preserve_rgb);
+    }
+
     /// Interpret As Linear Light: "On for 32 bpc" unless the item says so.
     #[test]
     fn linear_light_round_trips() {
@@ -550,7 +648,7 @@ mod tests {
         let mut requests = bae_ui::PanelRequests::default();
         let id = bae_ui::PanelId::new("project");
         let cx = PanelContext::new(&id, "Project", &stage, &author, &resources, &mut requests);
-        dialog.start_guess(&egui::Context::default(), &cx);
+        dialog.start_read(&egui::Context::default(), &cx, true);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while dialog.guess.is_some() {
             assert!(std::time::Instant::now() < deadline, "no answer");

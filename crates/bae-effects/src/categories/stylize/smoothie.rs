@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use bae_gpu::wgpu;
-use bae_model::{EffectDef, ParamKind, Value};
+use bae_model::EffectDef;
 use bae_render::effect::LayerDependency;
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
 
@@ -136,63 +136,7 @@ impl TargetEffect for Smoothie {
 }
 
 pub(super) fn cc_mr_smoothie() -> Builtin {
-    let mut b = DefBuilder::new("CC Mr. Smoothie", "CC Mr. Smoothie", "Stylize");
-    b = b.layer(1, "Flow Layer", "Flow Layer").layer_stage(1);
-    b = b.popup(
-        2,
-        "Property",
-        "Property",
-        5,
-        &[
-            "Red",
-            "Green",
-            "Blue",
-            "Alpha",
-            "Luminance",
-            "Lightness",
-            "Hue",
-            "Saturation",
-        ],
-    );
-    b = b.slider(
-        3,
-        "Smoothness",
-        "Smoothness",
-        4.0,
-        [0.0, 511.0],
-        [0.0, 511.0],
-        2,
-        "none",
-    );
-    b.push(
-        4,
-        "Sample A",
-        "Sample A",
-        ParamKind::Point,
-        Some(Value::Vec2([160.0, 90.0])),
-    );
-    b.push(
-        5,
-        "Sample B",
-        "Sample B",
-        ParamKind::Point,
-        Some(Value::Vec2([480.0, 270.0])),
-    );
-    b.push(
-        6,
-        "Phase",
-        "Phase",
-        ParamKind::Angle,
-        Some(Value::Float(0.0)),
-    );
-    b = b.popup(
-        7,
-        "Color Loop",
-        "Color Loop",
-        1,
-        &["AB", "BA", "ABA", "BAB"],
-    );
-    let (def, labels) = b.reference_points().build();
+    let (def, labels) = DefBuilder::stored("CC Mr. Smoothie").build();
     rust_builtin(
         (Arc::new(Smoothie(def)), labels),
         "cc-mr-smoothie",
