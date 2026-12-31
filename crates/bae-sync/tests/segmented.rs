@@ -248,6 +248,13 @@ fn the_first_update_is_bounded_even_on_an_unlimited_link() {
     }
     assert!(count >= 4);
     assert_eq!(copy.get_deep_value(), source.get_deep_value());
+
+    // Repair is one atomic file replacement, so a snapshot that fits
+    // remains preferable even though the wire update needed several parts.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut folder =
+        DirTransport::open(tmp.path(), client("writer"), DirConfig::default()).unwrap();
+    assert!(!folder.send_snapshot_of(&key(), &source));
 }
 
 #[test]

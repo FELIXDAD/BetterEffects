@@ -3215,14 +3215,9 @@ impl Transport for DirTransport {
                 .folder
                 .get(doc)
                 .is_some_and(|v| v.includes_vv(&version));
-        // Normal compaction still needs a real snapshot to cover departed
-        // writers. Avoid materializing one when even history exceeds a record.
-        let limit = self.record_limit();
-        let budget = if needed {
-            limit.min(crate::batches::TARGET)
-        } else {
-            limit
-        };
+        // A folder replaces the complete log in one rename. Prefer one
+        // snapshot for fast loading whenever the history fits a record.
+        let budget = self.record_limit();
         if !crate::batches::exceeds(
             source,
             &VersionVector::new().get_missing_span(&version),
