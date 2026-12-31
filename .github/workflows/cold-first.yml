@@ -1,0 +1,58 @@
+name: Isolate first concurrent import from file IO
+on:
+  push:
+    branches: ['tmp/gaps-concurrent-cold-*']
+permissions: { contents: read, actions: read }
+env:
+  CARGO_PROFILE_DEV_OPT_LEVEL: '2'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_STRIP: none
+  CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: 'false'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  concurrent:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [patched, v0.2.15]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: matrix.version == 'v0.2.15'
+        run: |
+          git fetch --depth=1 origin tag v0.2.15
+          git switch --detach v0.2.15
+          git restore --source "$GITHUB_SHA" -- tools/cold_trace.py crates/bae-sync/tests/cold_first.rs
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-concurrent
+          cache-on-failure: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: remote-seeds
+          path: seeds
+          run-id: 53020164490
+          github-token: ${{ github.token }}
+      - shell: bash
+        run: |
+          set -euo pipefail
+          export SEED="$PWD/seeds/seed-335.bae"
+          echo "$(jq -r .sha256 "$SEED.json")  $SEED" |sha256sum -c -
+          python3 tools/cold_trace.py
+          cargo test --locked -p bae-sync --test cold_first -- --nocapture >cold.log 2>&1 || { tail -35 cold.log; exit 1; }
+          grep -E '^TRACE|^RESULT' cold.log |tail -18
+      - if: matrix.version == 'patched' && !cancelled()
+        run: |
+          git restore crates/bae-model/src/sublayer.rs vendor/loro-internal/src
+          rm crates/bae-sync/tests/cold_first.rs
+          cargo test --locked -p bae-sync --lib tip_tests >> cold.log 2>&1 || { tail -32 cold.log; exit 1; }
+          cargo clippy --locked -p bae-sync --all-targets -- -D warnings >> cold.log 2>&1 || { tail -32 cold.log; exit 1; }
+          tail -3 cold.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cold-${{ matrix.version }}
+          path: cold.log
