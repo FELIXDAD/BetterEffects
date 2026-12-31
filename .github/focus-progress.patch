@@ -1,0 +1,860 @@
+diff --git a/apps/bae/src/plugin_waits.rs b/apps/bae/src/plugin_waits.rs
+index 7180103a384..e2cf9d978f3 100644
+--- a/apps/bae/src/plugin_waits.rs
++++ b/apps/bae/src/plugin_waits.rs
+@@ -12,6 +12,8 @@ use crate::ui::NoticeAction;
+ 
+ /// The link of the notice.
+ pub const SHOW: &str = "plugins.show_window";
++/// Stop the task represented by this progress notice only.
++pub const CANCEL: &str = "plugins.cancel_work";
+ /// Dismisses the notice for this waiting plug-in window in the current session.
+ pub const DISMISS: &str = "plugins.dismiss_waiting";
+ 
+@@ -24,6 +26,35 @@ pub const CLOSE: &str = "Close";
+ /// The line has so many characters of what is in the window.
+ const LONGEST: usize = 80;
+ 
++/// Reuse the status notice and its action, including on the home page.
++pub fn progress(status: &mut crate::ui::StatusInfo, task: bae_aex::windows::Work) {
++    let title: String = task.title.chars().take(LONGEST).collect();
++    let title = if title.is_empty() {
++        tr("Plug-ins")
++    } else {
++        &title
++    };
++    let text = match task.percent {
++        _ if task.cancelled => format!("{title} · {}…", tr("Cancel")),
++        Some(percent) => format!("{title}  {percent}%"),
++        None => format!("{title}…"),
++    };
++    if !status.notice_stays || status.notice != text {
++        status.say(text);
++        status.notice_stays = true;
++    }
++    // Two jobs may have the same title and progress, but never the same id.
++    status.notice_dismiss = None;
++    status.notice_action = (!task.cancelled).then(|| NoticeAction {
++        label: if task.cancel.is_empty() {
++            tr("Cancel").to_owned()
++        } else {
++            task.cancel
++        },
++        invocation: Invocation::with_params(CANCEL, serde_json::json!({ "task": task.id })),
++    });
++}
++
+ /// The notices the user has closed: they do not come again for as long as their
+ /// window waits (#2836). The next time the plug-in waits it is said again.
+ #[derive(Default)]
+diff --git a/apps/bae/src/shell/mod.rs b/apps/bae/src/shell/mod.rs
+index 7f95301138e..e506fcbe48b 100644
+--- a/apps/bae/src/shell/mod.rs
++++ b/apps/bae/src/shell/mod.rs
+@@ -1654,6 +1654,11 @@ impl Shell {
+                     self.workspace.alert(PendingAlert::new(alert));
+                 }
+             }
++            crate::plugin_waits::CANCEL => {
++                if let Some(id) = inv.params.get("task").and_then(|p| p.as_u64()) {
++                    bae_aex::windows::cancel(id);
++                }
++            }
+             crate::plugin_waits::SHOW => {
+                 if let Some(plugin) = inv.params.get("plugin").and_then(|p| p.as_str()) {
+                     bae_aex::windows::show(std::path::Path::new(plugin));
+@@ -3404,7 +3409,16 @@ impl Shell {
+             .dismissed_plugin_waits
+             .first(&waiting)
+             .map(crate::plugin_waits::notice_with_dismiss);
+-        if view.status.say_waiting(waits) {
++        if waits.is_none()
++            && let Some(task) = bae_aex::windows::work()
++        {
++            if view.status.is_free() {
++                crate::plugin_waits::progress(&mut view.status, task);
++            } else {
++                view.egui_ctx
++                    .request_repaint_after(Duration::from_millis(250));
++            }
++        } else if view.status.say_waiting(waits) {
+             // (When the other notice goes nothing else may have BAE draw again.)
+             (view.egui_ctx).request_repaint_after(Duration::from_millis(250));
+         }
+diff --git a/crates/bae-aex-host/src/general.rs b/crates/bae-aex-host/src/general.rs
+index cf4133e5f3c..34973aaec7f 100644
+--- a/crates/bae-aex-host/src/general.rs
++++ b/crates/bae-aex-host/src/general.rs
+@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
+ /// What a runner asks while its plug-in waits for it.
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub enum Question {
++    /// Progress of a long command in the runner.
++    Progress(crate::windows::Progress),
+     /// The next general plug-in that may offer `suite`. It is started then, and the runner
+     /// asks again if it does not offer it, or says [`Question::Offered`].
+     WhoOffers {
+@@ -42,6 +44,7 @@ impl Question {
+     /// The answer where nothing is known of other plug-ins.
+     pub fn unknown(&self) -> Answer {
+         match self {
++            Question::Progress(_) => Answer::Noted,
+             Question::WhoOffers { .. } => Answer::Plugin(None),
+             Question::Offered => Answer::Noted,
+             Question::Effects { .. } => Answer::Effects(Vec::new()),
+@@ -52,6 +55,8 @@ impl Question {
+ /// The answer to a [`Question`].
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub enum Answer {
++    /// The user asked this particular operation to stop.
++    Cancelled,
+     /// To [`Question::WhoOffers`]; none has it.
+     Plugin(Option<PathBuf>),
+     /// To [`Question::Offered`].
+@@ -138,6 +143,7 @@ impl General {
+     /// Answers `question`.
+     pub fn answer(&self, question: &Question) -> Answer {
+         match question {
++            Question::Progress(_) => Answer::Noted,
+             Question::WhoOffers { from, suite, not } => {
+                 Answer::Plugin(self.who_offers(from, suite, not.as_deref()))
+             }
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index f32f195c2d7..5419c536fd7 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -2174,6 +2174,8 @@ pub struct Runner {
+     /// Tells whether it works on a frame ([`Runner::watch_cpu`]).
+     cpu: Option<CpuTime>,
+     patience: Patience,
++    /// Last progress update acknowledged without cancellation.
++    progress_at: Option<std::time::Instant>,
+     /// How long a question no window belongs to may take, its plug-in's start
+     /// included.
+     answer_within: Duration,
+@@ -2255,7 +2257,7 @@ impl Runner {
+         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
+         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
+         drop(without);
+-        let mut set: Vec<(&str, &str)> = Vec::new();
++        let mut set = vec![("BAE_AEX_PROGRESS", "1")];
+         if plugin.is_some() && cuda.is_none() {
+             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
+         }
+@@ -2338,6 +2340,7 @@ impl Runner {
+             alive: true,
+             cpu: None,
+             patience: Patience::FRAME,
++            progress_at: None,
+             answer_within: Duration::from_secs(60),
+             wanted: None,
+             asked: Vec::new(),
+@@ -2666,6 +2669,7 @@ impl Runner {
+ 
+     fn stop(&mut self, why: String) -> RunnerError {
+         self.alive = false;
++        crate::windows::finished(self.pid());
+         self.windows = Default::default();
+         let _ = self.child.kill();
+         let _ = self.child.wait();
+@@ -2741,9 +2745,11 @@ impl Runner {
+     ) -> Result<Reply, RunnerError> {
+         let mut watch = Watch::default();
+         loop {
+-            let until = std::time::Instant::now() + timeout;
++            let began = std::time::Instant::now();
++            let until = began + timeout;
+             match self.message(until, &mut watch)? {
+                 Some(message) => return self.reply(message),
++                None if self.progress_at.is_some_and(|at| at >= began) => {}
+                 None if waits(&self.windows) => {}
+                 None => return Err(self.not_answering(timeout)),
+             }
+@@ -2757,10 +2763,13 @@ impl Runner {
+         until: std::time::Instant,
+         watch: &mut Watch,
+     ) -> Result<Option<io::Result<Vec<u8>>>, RunnerError> {
++        let mut check = std::time::Instant::now() + memory::EVERY;
+         loop {
+             let left = until.saturating_duration_since(std::time::Instant::now());
+             match self.replies.recv_timeout(left.min(memory::EVERY)) {
+                 Ok(message) => match self.answered(message)? {
++                    // Continuous updates must not starve the memory and preview checks.
++                    None if std::time::Instant::now() >= check.min(until) => {}
+                     None => continue,
+                     message => return Ok(message),
+                 },
+@@ -2780,7 +2789,9 @@ impl Runner {
+                 self.stop("it opened a window".into());
+                 return Err(RunnerError::Unseen);
+             }
+-            if left <= memory::EVERY {
++            let now = std::time::Instant::now();
++            check = now + memory::EVERY;
++            if now >= until {
+                 return Ok(None);
+             }
+         }
+@@ -2803,6 +2814,15 @@ impl Runner {
+         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
+             return Ok(Some(message));
+         };
++        if let Asked::Progress(progress) = question {
++            let tick = matches!(progress, crate::windows::Progress::Tick(..));
++            let reply = crate::windows::update(self.pid(), progress);
++            if tick && reply != Answer::Cancelled {
++                self.progress_at = Some(std::time::Instant::now());
++            }
++            self.send(&Request::Answer(reply))?;
++            return Ok(None);
++        }
+         self.starting = None;
+         let answer = match General::installed() {
+             Some(general) => general.answer(&question),
+@@ -2862,7 +2882,8 @@ impl Runner {
+                 _ => None,
+             };
+             last = (now, cpu);
+-            if let Some(why) = p.give_up(now - asked, quiet) {
++            let since = now - self.progress_at.unwrap_or(asked).max(asked);
++            if let Some(why) = p.give_up(since, quiet.map(|q| q.min(since))) {
+                 return Err(self.stop(why));
+             }
+             if now - asked >= p.min && self.wanted.as_ref().is_some_and(|w| !w()) {
+@@ -2928,6 +2949,9 @@ impl Runner {
+                 return self.reply(message);
+             }
+             let waits = self.windows.any();
++            if let Some(at) = self.progress_at {
++                until = until.max(at + timeout);
++            }
+             if std::time::Instant::now() >= until {
+                 if !waits {
+                     return Err(self.not_answering(timeout));
+@@ -3335,6 +3359,7 @@ const SETDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+ 
+ impl Drop for Runner {
+     fn drop(&mut self) {
++        crate::windows::finished(self.pid());
+         // The end of its input: the runner sets the plug-in down and exits.
+         drop(self.stdin.take());
+         if self.alive {
+diff --git a/crates/bae-aex-host/src/windows.rs b/crates/bae-aex-host/src/windows.rs
+index fc155c75b23..9df023bdea8 100644
+--- a/crates/bae-aex-host/src/windows.rs
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -228,9 +228,134 @@ impl Drop for Waits {
+     }
+ }
+ 
+-#[cfg(windows)]
+ fn changed() {
+     if let Some(changed) = CHANGED.get() {
+         changed();
+     }
+ }
++
++/// One progress dialog. Only its owner may update or dispose it.
++#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
++pub enum Progress {
++    /// Begin a command with the plug-in's title and optional cancel label.
++    Begin(u64, String, String, bool),
++    /// Percentage, or no fixed total.
++    Tick(u64, Option<u8>),
++    /// The plug-in has finished.
++    End(u64),
++}
++
++/// The most recently opened progress dialog still alive.
++#[derive(Clone, Debug)]
++pub struct Work {
++    /// Unique in the host, including across runner restarts.
++    pub id: u64,
++    /// Text provided by the plug-in.
++    pub title: String,
++    /// The plug-in may supply a localized button label.
++    pub cancel: String,
++    /// None while there is no fixed total.
++    pub percent: Option<u8>,
++    /// The user cancelled, but the plug-in is still cleaning up.
++    pub cancelled: bool,
++    owner: (u32, u64),
++}
++
++static WORK: Mutex<Vec<Work>> = Mutex::new(Vec::new());
++
++/// The dialog on top.
++pub fn work() -> Option<Work> {
++    lock(&WORK).last().cloned()
++}
++
++/// A stale click must never cancel the next job.
++pub fn cancel(id: u64) {
++    let mut list = lock(&WORK);
++    let Some(top) = list.last_mut().filter(|w| w.id == id && !w.cancelled) else {
++        return;
++    };
++    top.cancelled = true;
++    drop(list);
++    changed();
++}
++
++pub(crate) fn finished(pid: u32) {
++    let mut list = lock(&WORK);
++    let n = list.len();
++    list.retain(|w| w.owner.0 != pid);
++    if n != list.len() {
++        drop(list);
++        changed();
++    }
++}
++
++pub(crate) fn update(pid: u32, op: Progress) -> crate::general::Answer {
++    use crate::general::Answer;
++    use std::sync::atomic::{AtomicU64, Ordering};
++    static NEXT: AtomicU64 = AtomicU64::new(1);
++    let mut list = lock(&WORK);
++    match op {
++        Progress::Begin(key, title, cancel, endless) => list.push(Work {
++            id: NEXT.fetch_add(1, Ordering::Relaxed),
++            title,
++            cancel,
++            percent: (!endless).then_some(0),
++            cancelled: false,
++            owner: (pid, key),
++        }),
++        Progress::Tick(key, percent) => {
++            let Some(work) = list.iter_mut().find(|w| w.owner == (pid, key)) else {
++                return Answer::Noted;
++            };
++            if work.cancelled {
++                return Answer::Cancelled;
++            }
++            if percent == work.percent {
++                return Answer::Noted;
++            }
++            work.percent = percent;
++        }
++        Progress::End(key) => list.retain(|w| w.owner != (pid, key)),
++    }
++    drop(list);
++    changed();
++    Answer::Noted
++}
++
++#[test]
++fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
++    use crate::general::Answer;
++    let begin = |pid| {
++        update(
++            pid,
++            Progress::Begin(1, "Analysis".into(), String::new(), false),
++        )
++    };
++    let tick = |pid| update(pid, Progress::Tick(1, Some(50)));
++    assert_eq!(begin(41), Answer::Noted);
++    assert_eq!(tick(41), Answer::Noted);
++    let first = work().unwrap();
++    assert_eq!(first.percent, Some(50));
++    assert_eq!(begin(42), Answer::Noted);
++    let top = work().unwrap();
++    cancel(first.id);
++    assert_eq!(tick(42), Answer::Noted);
++    cancel(top.id);
++    assert_eq!(tick(42), Answer::Cancelled);
++    assert_eq!(update(42, Progress::End(1)), Answer::Noted);
++    assert_eq!(work().unwrap().id, first.id);
++    assert_eq!(tick(41), Answer::Noted);
++    assert_eq!(begin(42), Answer::Noted);
++    cancel(top.id);
++    assert_eq!(tick(42), Answer::Noted);
++    finished(42);
++    assert_eq!(work().unwrap().id, first.id);
++    update(41, Progress::Begin(2, "Scan".into(), "Stop".into(), true));
++    assert_eq!(update(41, Progress::Tick(2, None)), Answer::Noted);
++    assert_eq!(work().unwrap().percent, None);
++    assert_eq!(work().unwrap().cancel, "Stop");
++    update(41, Progress::End(2));
++    assert_eq!(work().unwrap().id, first.id);
++    update(41, Progress::End(1));
++    assert!(work().is_none());
++}
+diff --git a/crates/bae-aex-runner/Cargo.toml b/crates/bae-aex-runner/Cargo.toml
+index e12c785f8bf..7465a7ef1e7 100644
+--- a/crates/bae-aex-runner/Cargo.toml
++++ b/crates/bae-aex-runner/Cargo.toml
+@@ -121,6 +121,10 @@ crate-type = ["cdylib"]
+ name = "opens_windows"
+ crate-type = ["cdylib"]
+ 
++[[example]]
++name = "window_answers"
++crate-type = ["cdylib"]
++
+ [[example]]
+ name = "offers_suite"
+ crate-type = ["cdylib"]
+diff --git a/crates/bae-aex-runner/examples/window_answers.rs b/crates/bae-aex-runner/examples/window_answers.rs
+new file mode 100644
+index 00000000000..75c56003c14
+--- /dev/null
++++ b/crates/bae-aex-runner/examples/window_answers.rs
+@@ -0,0 +1,151 @@
++//! A BAE test effect. Ask for window operations through the host's public suites,
++//! report every answer, then keep working after cleanup.
++
++use std::ffi::c_void;
++use std::ptr;
++
++use after_effects_sys as ae;
++
++/// # Safety
++/// The host's basic suite, and the struct of this version.
++unsafe fn with<T>(basic: &ae::SPBasicSuite, name: &[u8], version: i32, ask: impl FnOnce(&T)) {
++    let name = name.as_ptr().cast();
++    let mut table = ptr::null();
++    // SAFETY: the host supplies the table until released.
++    unsafe {
++        if basic.AcquireSuite.unwrap()(name, version, &mut table) == 0 {
++            ask(&*table.cast());
++            basic.ReleaseSuite.unwrap()(name, version);
++        }
++    }
++}
++
++macro_rules! ask {
++    ($s:ident, $f:ident($($arg:expr),*)) => {
++        eprintln!("answer {} {}", stringify!($f), $s.$f.unwrap()($($arg),*))
++    };
++}
++
++unsafe fn windows(basic: &ae::SPBasicSuite) {
++    // SAFETY: each table at its published version. All out values are locals.
++    unsafe {
++        with(
++            basic,
++            ae::kAEGPUtilitySuite,
++            13,
++            |s: &ae::AEGP_UtilitySuite6| {
++                ask!(s, AEGP_ShowHideAllFloaters(0));
++                ask!(s, AEGP_ShowHideAllFloaters(0));
++            },
++        );
++        macro_rules! background {
++            ($s:ident) => {{
++                ask!($s, PF_SaveBackgroundState());
++                ask!($s, PF_ForceForeground());
++                ask!($s, PF_RestoreBackgroundState());
++            }};
++        }
++        with(basic, ae::kPFAdvAppSuite, 1, |s: &ae::PF_AdvAppSuite1| {
++            background!(s)
++        });
++        with(basic, ae::kPFAdvAppSuite, 2, |s: &ae::PF_AdvAppSuite2| {
++            background!(s)
++        });
++        with(basic, ae::kPFAppSuite, 1, |s: &ae::PFAppSuite6| {
++            let title = [87u16, 0];
++            let (name, button) = (title.as_ptr(), ptr::null());
++            for endless in [0, 1] {
++                let mut dialog = ptr::dangling_mut();
++                ask!(
++                    s,
++                    PF_CreateNewAppProgressDialog(name, button, endless, &mut dialog)
++                );
++                eprintln!("empty handle {}", dialog.is_null());
++                ask!(s, PF_AppProgressDialogUpdate(dialog, 1, 2));
++                ask!(s, PF_DisposeAppProgressDialog(dialog));
++            }
++        });
++    }
++}
++
++// The integration test draws 16 x 4. In the interactive check the window
++// stays up for a real click. A second dialog must not inherit cancellation.
++unsafe fn analysis(i: &ae::PF_InData) -> ae::PF_Err {
++    use std::sync::atomic::{AtomicBool, Ordering};
++    use std::time::{Duration, Instant};
++    static FIRST: AtomicBool = AtomicBool::new(true);
++    if !FIRST.swap(false, Ordering::Relaxed) {
++        return 0;
++    }
++    let mut result = 1;
++    // SAFETY: the UTF-16 title and local handle stay live for every call.
++    unsafe {
++        with(
++            &*i.pica_basicP,
++            ae::kPFAppSuite,
++            1,
++            |s: &ae::PFAppSuite6| {
++                let title: Vec<u16> = "Analysis".encode_utf16().chain([0]).collect();
++                let mut handle = ptr::null_mut();
++                let create = s.PF_CreateNewAppProgressDialog.unwrap();
++                for expected in [ae::PF_Interrupt_CANCEL as ae::PF_Err, 0] {
++                    if create(title.as_ptr(), ptr::null(), 0, &mut handle) != 0 {
++                        return;
++                    }
++                    let start = Instant::now();
++                    let answer = loop {
++                        let code = s.PF_AppProgressDialogUpdate.unwrap()(handle, 1, 2);
++                        if expected == 0 || code != 0 || start.elapsed() > Duration::from_secs(12) {
++                            break code;
++                        }
++                        std::thread::sleep(Duration::from_millis(5));
++                    };
++                    if s.PF_DisposeAppProgressDialog.unwrap()(handle) != 0 || answer != expected {
++                        return;
++                    }
++                }
++                eprintln!("analysis cancelled, disposed, restarted");
++                result = 0;
++            },
++        );
++    }
++    result
++}
++
++/// # Safety
++/// The host's pointers for the duration of their command.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn EffectMain(
++    cmd: ae::PF_Cmd,
++    input: *mut ae::PF_InData,
++    out: *mut ae::PF_OutData,
++    params: ae::PF_ParamList,
++    output: *mut ae::PF_LayerDef,
++    _: *mut c_void,
++) -> ae::PF_Err {
++    // SAFETY: the host's suites and two worlds for this command.
++    unsafe {
++        if cmd as i64 == ae::PF_Cmd_GLOBAL_SETUP as i64 {
++            (*out).my_version = 1 << 19;
++            windows(&*(*input).pica_basicP);
++        } else if cmd as i64 == ae::PF_Cmd_PARAMS_SETUP as i64 {
++            (*out).num_params = 1;
++        } else if cmd as i64 == ae::PF_Cmd_RENDER as i64 {
++            let i = &*input;
++            if ((i.width, i.height) == (16, 4) || std::env::var_os("BAE_TEST_PROGRESS").is_some())
++                && analysis(i) != 0
++            {
++                return 1;
++            }
++            let none = ptr::null_mut();
++            return (*i.utils).copy.unwrap()(
++                i.effect_ref,
++                &mut (**params).u.ld,
++                output,
++                none,
++                none,
++            );
++        }
++    }
++    0
++}
+diff --git a/crates/bae-aex-runner/src/aegp/adv_app.rs b/crates/bae-aex-runner/src/aegp/adv_app.rs
+index 1fa1b05a004..899993925c3 100644
+--- a/crates/bae-aex-runner/src/aegp/adv_app.rs
++++ b/crates/bae-aex-runner/src/aegp/adv_app.rs
+@@ -31,8 +31,18 @@ unsafe extern "C" fn save_project() -> ae::PF_Err {
+ /// PF_SaveBackgroundState, PF_ForceForeground, PF_RestoreBackgroundState:
+ /// for a plug-in about to show a window while AE is in the background. The
+ /// runner does not bring its windows to the front yet.
++unsafe extern "C" fn save_background() -> ae::PF_Err {
++    crate::gaps::not_yet("PF_SaveBackgroundState");
++    none()
++}
++
+ unsafe extern "C" fn foreground() -> ae::PF_Err {
+-    crate::gaps::not_yet("windows brought to the front");
++    crate::gaps::not_yet("PF_ForceForeground");
++    none()
++}
++
++unsafe extern "C" fn restore_background() -> ae::PF_Err {
++    crate::gaps::not_yet("PF_RestoreBackgroundState");
+     none()
+ }
+ 
+@@ -94,9 +104,9 @@ unsafe extern "C" fn append_info_text(more: *const c_char) -> ae::PF_Err {
+ pub(super) static ADV_APP_SUITE1: ae::PF_AdvAppSuite1 = ae::PF_AdvAppSuite1 {
+     PF_SetProjectDirty: Some(set_project_dirty),
+     PF_SaveProject: Some(save_project),
+-    PF_SaveBackgroundState: Some(foreground),
++    PF_SaveBackgroundState: Some(save_background),
+     PF_ForceForeground: Some(foreground),
+-    PF_RestoreBackgroundState: Some(foreground),
++    PF_RestoreBackgroundState: Some(restore_background),
+     PF_RefreshAllWindows: Some(refresh_all_windows),
+     PF_InfoDrawText: Some(info_text),
+     PF_InfoDrawColor: Some(info_color),
+@@ -107,9 +117,9 @@ pub(super) static ADV_APP_SUITE1: ae::PF_AdvAppSuite1 = ae::PF_AdvAppSuite1 {
+ pub(super) static ADV_APP_SUITE2: ae::PF_AdvAppSuite2 = ae::PF_AdvAppSuite2 {
+     PF_SetProjectDirty: Some(set_project_dirty),
+     PF_SaveProject: Some(save_project),
+-    PF_SaveBackgroundState: Some(foreground),
++    PF_SaveBackgroundState: Some(save_background),
+     PF_ForceForeground: Some(foreground),
+-    PF_RestoreBackgroundState: Some(foreground),
++    PF_RestoreBackgroundState: Some(restore_background),
+     PF_RefreshAllWindows: Some(refresh_all_windows),
+     PF_InfoDrawText: Some(info_text),
+     PF_InfoDrawColor: Some(info_color),
+diff --git a/crates/bae-aex-runner/src/aegp/application.rs b/crates/bae-aex-runner/src/aegp/application.rs
+index 91a1d603d15..f0bc95c4d96 100644
+--- a/crates/bae-aex-runner/src/aegp/application.rs
++++ b/crates/bae-aex-runner/src/aegp/application.rs
+@@ -245,7 +245,7 @@ unsafe extern "C" fn write_log(
+ /// AEGP_ShowHideAllFloaters, AEGP_UpdateFontList: BAE's panels stay, and it sees new fonts
+ /// by itself.
+ unsafe extern "C" fn floaters(_: ae::A_Boolean) -> ae::A_Err {
+-    crate::gaps::not_yet("hidden panels");
++    crate::gaps::not_yet("AEGP_ShowHideAllFloaters");
+     ok()
+ }
+ 
+diff --git a/crates/bae-aex-runner/src/aegp/dialogs.rs b/crates/bae-aex-runner/src/aegp/dialogs.rs
+index 73db745dd62..6c82cc0649e 100644
+--- a/crates/bae-aex-runner/src/aegp/dialogs.rs
++++ b/crates/bae-aex-runner/src/aegp/dialogs.rs
+@@ -4,10 +4,12 @@
+ // SDK constants are u32 on macOS and i32 on Windows: casts are uniform.
+ #![allow(clippy::unnecessary_cast)]
+ 
+-use std::collections::HashSet;
+-use std::sync::{Mutex, PoisonError};
++use std::collections::HashMap;
++use std::sync::{LazyLock, Mutex, PoisonError};
++use std::time::{Duration, Instant};
+ 
+ use after_effects_sys as ae;
++use bae_aex_host::windows::Progress;
+ 
+ use super::{bad, fresh, ok};
+ 
+@@ -53,20 +55,20 @@ pub(super) unsafe extern "C" fn font(
+     ok()
+ }
+ 
+-/// The windows with a bar that are open: BAE shows none yet, and says so once.
+-static OPEN: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
+-
+-fn known(dialog: ae::PF_AppProgressDialogP) -> bool {
+-    let open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+-    open.as_ref()
+-        .is_some_and(|o| o.contains(&(dialog as usize)))
++struct Dialog {
++    key: u64,
++    endless: bool,
++    sent: Option<(Instant, Option<u8>)>,
++    cancelled: bool,
+ }
+ 
++static OPEN: LazyLock<Mutex<HashMap<usize, Dialog>>> = LazyLock::new(Default::default);
++
+ /// PF_CreateNewAppProgressDialog.
+ pub(super) unsafe extern "C" fn new_progress(
+     title: *const ae::A_UTF16Char,
+-    _cancel: *const ae::A_UTF16Char,
+-    _endless: ae::PF_Boolean,
++    cancel: *const ae::A_UTF16Char,
++    endless: ae::PF_Boolean,
+     out: *mut ae::PF_AppProgressDialogP,
+ ) -> ae::PF_Err {
+     // SAFETY: the plug-in's out value.
+@@ -75,30 +77,74 @@ pub(super) unsafe extern "C" fn new_progress(
+     };
+     // SAFETY: the plug-in's NUL-terminated text, or null.
+     let title = unsafe { super::idle::name(title.cast(), true) }.unwrap_or_default();
+-    crate::gaps::not_yet("progress windows");
+-    eprintln!("bae-aex-runner: the plug-in works on: {title}");
++    // SAFETY: as for the title.
++    let cancel = unsafe { super::idle::name(cancel.cast(), true) }.unwrap_or_default();
++    use std::sync::atomic::{AtomicU64, Ordering};
++    static NEXT: AtomicU64 = AtomicU64::new(1);
++    let key = NEXT.fetch_add(1, Ordering::Relaxed);
+     let made = Box::into_raw(Box::new(0u8));
+-    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+-    open.get_or_insert_default().insert(made as usize);
++    let endless = endless != 0;
++    let state = Dialog {
++        key,
++        endless,
++        sent: None,
++        cancelled: false,
++    };
++    OPEN.lock()
++        .unwrap_or_else(PoisonError::into_inner)
++        .insert(made as usize, state);
++    crate::general::progress(Progress::Begin(key, title, cancel, endless));
+     *out = made.cast();
+     ok()
+ }
+ 
+-/// PF_AppProgressDialogUpdate: nobody cancels.
++/// PF_AppProgressDialogUpdate: only an explicit cancellation interrupts the work.
+ pub(super) unsafe extern "C" fn update_progress(
+     dialog: ae::PF_AppProgressDialogP,
+-    _: ae::A_long,
+-    _: ae::A_long,
++    done: ae::A_long,
++    total: ae::A_long,
+ ) -> ae::PF_Err {
+-    if known(dialog) { ok() } else { bad() }
++    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
++    let Some(state) = open.get_mut(&(dialog as usize)) else {
++        return bad();
++    };
++    if state.cancelled {
++        return ae::PF_Interrupt_CANCEL as _;
++    }
++    let percent = (!state.endless && total > 0)
++        .then(|| (i64::from(done.clamp(0, total)) * 100 / i64::from(total)) as u8);
++    let now = Instant::now();
++    if let Some((at, previous)) = state.sent {
++        let interval = if previous == percent {
++            Duration::from_millis(50)
++        } else {
++            Duration::from_nanos(33_333_334)
++        };
++        if now.duration_since(at) < interval {
++            return ok();
++        }
++    }
++    let key = state.key;
++    state.sent = Some((now, percent));
++    drop(open);
++    if crate::general::progress(Progress::Tick(key, percent)) {
++        let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
++        if let Some(current) = open.get_mut(&(dialog as usize)).filter(|d| d.key == key) {
++            current.cancelled = true;
++        }
++        return ae::PF_Interrupt_CANCEL as _;
++    }
++    ok()
+ }
+ 
+ /// PF_DisposeAppProgressDialog.
+ pub(super) unsafe extern "C" fn end_progress(dialog: ae::PF_AppProgressDialogP) -> ae::PF_Err {
+     let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+-    if !(open.as_mut()).is_some_and(|o| o.remove(&(dialog as usize))) {
++    let Some(state) = open.remove(&(dialog as usize)) else {
+         return bad();
+-    }
++    };
++    drop(open);
++    crate::general::progress(Progress::End(state.key));
+     // SAFETY: made by `new_progress`, and no longer known.
+     drop(unsafe { Box::from_raw(dialog.cast::<u8>()) });
+     ok()
+diff --git a/crates/bae-aex-runner/src/general.rs b/crates/bae-aex-runner/src/general.rs
+index 42d4f023d23..bcb901d093f 100644
+--- a/crates/bae-aex-runner/src/general.rs
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -139,6 +139,16 @@ fn ask(question: Question) -> Option<Answer> {
+     }
+ }
+ 
++/// Only a host that advertises progress understands this question.
++pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
++    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_PROGRESS").is_some()) {
++        crate::gaps::not_yet("progress windows");
++        return false;
++    }
++    matches!(ask(Question::Progress(op)), Some(Answer::Cancelled))
++}
++
+ /// Every effect BAE has: match name, name and category, and whether it is its own.
+ pub(crate) fn effects() -> Vec<([String; 3], bool)> {
+     let chinese = crate::aegp::is_chinese();
+diff --git a/crates/bae-aex-runner/tests/suites.rs b/crates/bae-aex-runner/tests/suites.rs
+index 54bb7c474f1..5726027eb18 100644
+--- a/crates/bae-aex-runner/tests/suites.rs
++++ b/crates/bae-aex-runner/tests/suites.rs
+@@ -43,6 +43,86 @@ fn draw(runner: &mut Runner, input: &[u8]) -> Result<Vec<u8>, RunnerError> {
+     draw_in(runner, input, &values, &[], &FrameContext::default())
+ }
+ 
++fn window_plugin(folder: &Path) -> PathBuf {
++    install::install_as(folder, "window_answers", "Windows", "BAE Window Answers");
++    folder.join(if cfg!(windows) {
++        "Windows.aex"
++    } else {
++        "Windows.plugin"
++    })
++}
++
++#[test]
++fn optional_windows_keep_working_without_a_desktop_host() {
++    let folder = tempfile::tempdir().unwrap();
++    let plugin = window_plugin(folder.path());
++    let output = std::process::Command::new(install::RUNNER)
++        .arg("try")
++        .arg(plugin)
++        .output()
++        .unwrap();
++    let log = String::from_utf8_lossy(&output.stderr);
++    let frames = String::from_utf8_lossy(&output.stdout);
++    assert!(output.status.success(), "{frames}\n{log}");
++    for name in [
++        "AEGP_ShowHideAllFloaters",
++        "PF_SaveBackgroundState",
++        "PF_ForceForeground",
++        "PF_RestoreBackgroundState",
++        "PF_CreateNewAppProgressDialog",
++        "PF_AppProgressDialogUpdate",
++        "PF_DisposeAppProgressDialog",
++    ] {
++        let reply = format!("answer {name} 0");
++        assert_eq!(log.matches(&reply).count(), 2, "{name}\n{log}");
++        if !name.contains("ProgressDialog") {
++            let warning = format!("BAE has no {name} of plug-ins yet");
++            assert_eq!(log.matches(&warning).count(), 1, "{name}\n{log}");
++        }
++    }
++    assert_eq!(log.matches("empty handle false").count(), 2, "{log}");
++}
++
++#[test]
++fn cancelling_an_analysis_leaves_no_window_and_the_next_frame_works() {
++    use bae_aex_host::windows;
++    use std::time::{Duration, Instant};
++    let folder = tempfile::tempdir().unwrap();
++    let plugin = window_plugin(folder.path());
++    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
++    runner.load(&plugin, 0).unwrap();
++    let pid = runner.pid();
++    let input: Vec<u8> = (0..=255).collect();
++    let draw = |runner: &mut Runner| draw_in(runner, &input, &[], &[], &FrameContext::default());
++    // Updates at the same percentage keep a long-running analysis alive.
++    runner.set_patience(bae_aex_host::ipc::Patience {
++        min: Duration::from_millis(50),
++        every: Duration::from_millis(50),
++        limit: Duration::from_secs(1),
++        ..bae_aex_host::ipc::Patience::FRAME
++    });
++    let click = std::thread::spawn(|| {
++        let start = Instant::now();
++        loop {
++            if let Some(task) = windows::work()
++                && task.title == "Analysis"
++                && task.percent == Some(50)
++            {
++                std::thread::sleep(Duration::from_millis(1250));
++                windows::cancel(task.id);
++                return;
++            }
++            assert!(start.elapsed() < Duration::from_secs(10));
++            std::thread::sleep(Duration::from_millis(5));
++        }
++    });
++    assert_eq!(draw(&mut runner).unwrap(), input);
++    click.join().unwrap();
++    assert!(windows::work().is_none());
++    assert_eq!(draw(&mut runner).unwrap(), input);
++    assert_eq!(runner.pid(), pid);
++}
++
+ /// [`draw`] with `values`, in a comp of `layers`.
+ fn draw_in(
+     runner: &mut Runner,

@@ -1,0 +1,120 @@
+name: Check SDK stack 2, menus and preview cancellation
+on:
+  push:
+    branches: ['tmp/sdk-gpt-focus-*']
+permissions:
+  contents: read
+env:
+  DRAFTS: 'padding early startup js idle group menus cancel handled keys progress layer-source gpu-flags arbitrary refresh info'
+  RELEASES: 'before stack'
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 165
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: bash .github/stack-two.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-two-linux
+          path: results/*.txt
+          retention-days: 5
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 270
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: bash .github/stack-two.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-two-win-tests
+          path: results/*.txt
+          retention-days: 5
+      - run: bash .github/ci-release.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-two-release
+          path: |
+            results/*.txt
+            results/*.json
+            results/**/*playback.png
+          retention-days: 5
+      - if: always() && hashFiles('measured/stack/bae.exe') != ''
+        run: bash .github/ci-interaction.sh group
+      - if: always() && hashFiles('measured/stack/bae.exe') != ''
+        run: bash .github/ci-interaction.sh menus
+      - if: always() && hashFiles('measured/stack/bae.exe') != ''
+        run: bash .github/ci-interaction.sh handled
+      - if: always() && hashFiles('measured/stack/bae.exe') != ''
+        run: bash .github/ci-interaction.sh keys
+      - if: always() && hashFiles('measured/stack/bae.exe') != ''
+        run: bash .github/ci-interaction.sh progress
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-two-windows
+          path: |
+            results/ui*.txt
+            results/scripts/answers.tsv
+            results/preset*.txt
+            results/own-menu.txt
+            results/own-menu/**/*.png
+            results/ui-*/**/*.png
+          retention-days: 5
+      - name: Package the exact tested executables for the Windows comparison
+        run: |
+          set -euo pipefail
+          git diff --exit-code HEAD -- apps crates
+          cmp target/release/bae.exe measured/stack/bae.exe
+          cmp target/release/bae-aex-runner.exe measured/stack/bae-aex-runner.exe
+          cargo xtask dist --no-build
+          for file in bae.exe bae-aex-runner.exe; do
+            unzip -p target/dist/BAE-*-x86_64-windows.zip "$file" | cmp - "measured/stack/$file"
+          done
+          cp .github/stack.txt target/dist/sdk-commits.txt
+          echo "Workflow $GITHUB_SHA" >> target/dist/sdk-commits.txt
+          cd target/dist
+          sha256sum BAE-*-x86_64-windows.zip | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-two-package
+          path: |
+            target/dist/BAE-*-x86_64-windows.zip
+            target/dist/sdk-commits.txt
+            target/dist/SHA256SUMS
+          compression-level: 0
+          retention-days: 7
+      - name: Separate follow-up experiments after closing the archive
+        run: bash .github/outside.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-outside
+          path: results/outside/*.txt
+          retention-days: 5
