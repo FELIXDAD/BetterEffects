@@ -3675,11 +3675,7 @@ impl CopyJob {
         let mut contents;
         let data = if let Some(queue) = &self.1 {
             contents = self.0.clone();
-            queue.apply(
-                &mut contents,
-                target.parent().unwrap_or(Path::new("")),
-                target,
-            );
+            queue.apply(&mut contents, target.parent().unwrap_or(Path::new("")));
             &contents
         } else {
             &self.0

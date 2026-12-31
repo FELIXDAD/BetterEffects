@@ -51,7 +51,6 @@ impl Prepared {
 #[derive(Clone, Debug)]
 struct Local {
     id: u64,
-    visitor: bool,
     path: PathBuf,
     written: Arc<Mutex<Option<u64>>>,
 }
@@ -59,7 +58,7 @@ struct Local {
 impl Local {
     // Never overwrite an unreadable personal file. Keep the same sibling
     // across sessions, including after a later upgrade of that sibling.
-    fn read(mut self) -> (Self, RenderQueue) {
+    fn read(mut self) -> (Self, Option<RenderQueue>) {
         let mut queue = RenderQueue::default();
         loop {
             let next = self.path.with_added_extension("v1");
@@ -74,14 +73,14 @@ impl Local {
                         if serde_json::from_slice(&bytes)
                             .is_ok_and(|value| queue.restore_record(&value, Path::new(""))) =>
                     {
-                        break;
+                        return (self, Some(queue));
                     }
                     _ => {}
                 }
             }
             self.path = next;
         }
-        (self, queue)
+        (self, None)
     }
 
     fn write(&self, snapshot: &QueueSnapshot, revision: u64) -> anyhow::Result<()> {
@@ -105,7 +104,7 @@ pub(super) struct Queues {
     field: String,
     personal: Option<Local>,
     waiting: Option<Box<RenderQueue>>,
-    loading: Option<mpsc::Receiver<(Local, RenderQueue)>>,
+    loading: Option<mpsc::Receiver<(Local, Option<RenderQueue>)>>,
     changed_scope: bool,
     has_record: bool,
 }
@@ -140,7 +139,7 @@ impl Document {
 
     pub(crate) fn queue_deadline(&self) -> Option<Instant> {
         let q = self.queues.as_ref()?;
-        q.waiting.as_ref().map(|_| q.since + Duration::from_secs(3))
+        (q.waiting.is_some() && q.loading.is_none()).then(|| q.since + Duration::from_secs(3))
     }
 
     pub(super) fn poll_queue(&mut self) {
@@ -186,7 +185,6 @@ impl Queues {
         self.has_record = prepared.contents.is_some();
         self.waiting = prepared.contents;
         if let Some(id) = project.manifest.extra.get(PERSONAL).and_then(Value::as_u64) {
-            self.waiting = None;
             self.join(id, true);
         } else if project.location().is_none() {
             self.online(project, false);
@@ -196,10 +194,10 @@ impl Queues {
     // The folder transport polls existing presence files before its first
     // Hello. An offline link and an unconfirmed author are not evidence.
     pub(super) fn online(&mut self, project: &Project, other: bool) {
-        if self.personal.is_some() {
+        if self.loading.is_some() {
             return;
         }
-        if other {
+        if other && self.personal.is_none() {
             let path = project
                 .location()
                 .unwrap_or(Path::new(""))
@@ -208,7 +206,9 @@ impl Queues {
             let newcomer = self.waiting.take().is_some();
             self.changed_scope = self.has_record && !newcomer;
             self.join(id, newcomer);
-        } else if let Some(queue) = self.waiting.take() {
+        } else if let Some(queue) = self.waiting.take()
+            && !other
+        {
             self.receive(*queue);
         }
     }
@@ -216,7 +216,6 @@ impl Queues {
     fn join(&mut self, id: u64, read: bool) {
         let local = Local {
             id,
-            visitor: read && self.has_record,
             path: self.root.join(format!("{id:016x}.json")),
             written: Arc::default(),
         };
@@ -250,7 +249,10 @@ impl Queues {
             if self.personal.is_some() {
                 self.personal = Some(local);
             }
-            self.receive(queue);
+            if let Some(queue) = queue {
+                self.waiting = None;
+                self.receive(queue);
+            }
         }
     }
 
@@ -274,7 +276,13 @@ impl Queues {
         })
     }
 
-    pub(super) fn saved(&mut self, copy: Option<&Copy>, independent: bool) {
+    pub(super) fn saved(
+        &mut self,
+        copy: Option<Copy>,
+        independent: bool,
+        project: &mut Project,
+        record: Option<Value>,
+    ) {
         if independent {
             self.personal = None;
         }
@@ -282,6 +290,13 @@ impl Queues {
             self.changed_scope |= self.loading.is_some() || self.waiting.is_some();
             return;
         };
+        let fields = &mut project.manifest.extra;
+        if let Some(local) = &copy.personal {
+            fields.insert(PERSONAL.into(), local.id.into());
+        } else if let Some(record) = record {
+            fields.remove(PERSONAL);
+            fields.insert(copy.field, record);
+        }
         if copy.personal.is_some() != self.personal.is_some() {
             return;
         }
@@ -293,40 +308,18 @@ impl Queues {
 
 #[derive(Clone, Debug)]
 pub(super) struct Copy {
-    field: String,
+    pub(super) field: String,
     revision: u64,
     personal: Option<Local>,
     snapshot: QueueSnapshot,
 }
 
 impl Copy {
-    pub(super) fn apply(
-        &self,
-        contents: &mut bae_model::ProjectContents,
-        base: &Path,
-        target: &Path,
-    ) -> bool {
+    pub(super) fn apply(&self, contents: &mut bae_model::ProjectContents, base: &Path) -> bool {
         let fields = &mut contents.manifest_mut().extra;
         let result = if let Some(local) = &self.personal {
             let result = local.write(&self.snapshot, self.revision);
-            if result.is_err() || local.visitor {
-                // A newcomer may save before the owner can put the queue
-                // away, or after they did. Never erase or revive that field.
-                if let Ok(Some(bytes)) = bae_model::project::ProjectDocs::open(target)
-                    .and_then(|mut d| d.read("project.json"))
-                    && let Ok(mut old) = bae_model::project::parse_manifest(&bytes)
-                {
-                    fields.remove(&self.field);
-                    if let Some(v) = old.extra.remove(&self.field) {
-                        fields.insert(self.field.clone(), v);
-                    }
-                    if let Some(id) = old.extra.remove(PERSONAL) {
-                        fields.insert(PERSONAL.into(), id);
-                    }
-                }
-            } else {
-                fields.remove(&self.field);
-            }
+            // The portable record is frozen once another client joins.
             if result.is_ok() {
                 fields.insert(PERSONAL.into(), local.id.into());
             }
