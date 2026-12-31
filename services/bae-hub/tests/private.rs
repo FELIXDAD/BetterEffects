@@ -46,3 +46,66 @@ fn the_hub_protects_its_identity_and_never_prints_the_token() {
         }
     }
 }
+
+#[test]
+fn encrypted_routing_checks_access_and_replays_the_upgrade() {
+    use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, StreamOwned};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpStream;
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut config, report) = bae_hub::config::load(dir.path(), None, |_| None).unwrap();
+    config.listen = "127.0.0.1:0".parse().unwrap();
+    let token = report.generated_token.unwrap();
+    let pair = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let cert = pair.cert.der().clone();
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(pair.signing_key.serialize_der());
+    let mut roots = RootCertStore::empty();
+    roots.add(cert.clone()).unwrap();
+    let tls = ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key.into())
+        .unwrap();
+    let server = bae_hub::start_with_tls(config, Some(Arc::new(tls))).unwrap();
+    let addr = server.local_addr();
+    let timeout = Duration::from_secs(5);
+    assert_eq!(
+        bae_hub::probe::get(addr, "/healthz", None, timeout)
+            .unwrap()
+            .status,
+        200
+    );
+    assert!(bae_hub::probe::get(addr, "/v1/info", None, timeout).is_err());
+    let client = Arc::new(
+        ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    );
+    let status = |path: &str, headers: &str| {
+        let session =
+            ClientConnection::new(client.clone(), "localhost".try_into().unwrap()).unwrap();
+        let tcp = TcpStream::connect_timeout(&addr, timeout).unwrap();
+        tcp.set_read_timeout(Some(timeout)).unwrap();
+        let mut wire = StreamOwned::new(session, tcp);
+        write!(
+            wire,
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\n{headers}\r\n"
+        )
+        .unwrap();
+        wire.flush().unwrap();
+        let mut line = String::new();
+        BufReader::new(wire).read_line(&mut line).unwrap();
+        line.split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u16>()
+            .unwrap()
+    };
+    let auth = format!("Authorization: Bearer {token}\r\n");
+    assert_eq!(status("/v1/projects", ""), 401);
+    assert_eq!(status("/v1/projects", &auth), 200);
+    let upgrade = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n";
+    assert_eq!(status("/projects/film", upgrade), 401);
+    assert_eq!(status("/projects/film", &(auth + upgrade)), 101);
+}

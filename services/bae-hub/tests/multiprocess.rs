@@ -235,7 +235,13 @@ fn hub_guard() {
         .arg("serve")
         .arg("--data")
         .arg(env("BAE_MP_DATA"))
-        .args(["--listen", &env("BAE_MP_LISTEN"), "--log", "info"])
+        .args([
+            "--no-tls",
+            "--listen",
+            &env("BAE_MP_LISTEN"),
+            "--log",
+            "info",
+        ])
         .env("BAE_HUB_TOKEN", WRITE)
         .env_remove("BAE_HUB_CONFIG")
         .env_remove("BAE_HUB_READ_TOKEN")
