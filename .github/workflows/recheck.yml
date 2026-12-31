@@ -1,0 +1,75 @@
+name: Collaboration candidate workspace and recovery checks
+on:
+  push:
+    branches: ['tmp/gaps-recheck-c4-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+defaults:
+  run:
+    shell: bash
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install || rustup show
+          rustup target add x86_64-pc-windows-gnu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-history
+          cache-on-failure: true
+      - run: |
+          set -o pipefail
+          rm crates/bae-sync/examples/probe_cut.rs crates/bae-sync/tests/shallow_probe.rs services/bae-hub/examples/history_probe.rs
+          export CARGO_BUILD_TARGET=x86_64-pc-windows-gnu
+          cargo check --workspace --all-targets --locked 2>&1 | tee check.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checked
+          path: check.log
+
+  focused:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 70
+      - run: |
+          rustup toolchain install || rustup show
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          echo "BAE_HOME=$RUNNER_TEMP/portable" >> "$GITHUB_ENV"
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: formats-size
+          cache-on-failure: true
+      - run: bash tools/collab_long/check.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recovery
+          path: 'evidence'
+      - if: always()
+        run: |
+          python3 tools/collab_long/patch.py
+          python3 tools/collab_long/locks.py
+          bash tools/collab_long/join.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: folder
+          path: 'evidence/folder*'

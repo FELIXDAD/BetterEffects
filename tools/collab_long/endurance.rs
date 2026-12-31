@@ -842,7 +842,14 @@ fn first_join() {
                 );
             }
             complete &= acks == [true, true];
-            durable &= clean && idle;
+            // The folder does not refresh Hello periodically. A stale
+            // clean point alone does not mean work is outstanding. Check the
+            // actual worker queue, unsynced flag, writer notes and receipts.
+            durable &= if hub() {
+                clean && !c.status().unsynced
+            } else {
+                idle && !d.edits_to_pump() && c.link_notes().not_written.is_empty()
+            };
         }
         if elapsed.as_secs() >= detail {
             detail = elapsed.as_secs() + 5;

@@ -44,7 +44,8 @@ replace(p, '                    last,\n                },','''                  
 replace(p, '        *cur.lock() = self.last;', '''        *cur.lock() = self.last;
         let done=crate::measure_join::now();
         let (wait,got)=self.join_timing;
-        if done.saturating_sub(wait)>3000 {
+        let loc=self.this.caller_location.unwrap();
+        if done.saturating_sub(wait)>3000 || (loc.file().ends_with("loro.rs") && (3950..4003).contains(&loc.line()) && done.saturating_sub(got)>100) {
             use std::hash::{Hash as _,Hasher as _};
             let mut opaque=std::collections::hash_map::DefaultHasher::new();
             std::ptr::from_ref(self.inner).hash(&mut opaque);
