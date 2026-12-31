@@ -1240,6 +1240,18 @@ impl bae_script::ScriptApplication for Desktop {
             "setting" | "saveSetting" => self.setting(op, args),
             "projectFile" => Ok(json!(self.0.project.get())),
             "projectDirty" => Ok(json!(self.0.project.dirty())),
+            "systemInfo" => match args["name"].as_str() {
+                Some("machineName") => Ok(json!(bae_platform::system::system().hostname)),
+                Some("userName") => {
+                    let key = if cfg!(windows) { "USERNAME" } else { "USER" };
+                    Ok(json!(std::env::var(key).unwrap_or_default()))
+                }
+                Some("osVersion") => {
+                    let os = bae_platform::system::name();
+                    Ok(json!(os.split_whitespace().next_back().unwrap_or_default()))
+                }
+                _ => Err("unknown system property".into()),
+            },
             "memoryInUse" => Ok(json!(bae_platform::memory::resident_bytes().unwrap_or(0))),
             "saveFrameToPng" => self.save_frame(stage, args),
             "framePixels" => self.frame_pixels(stage, args),
@@ -1578,6 +1590,21 @@ mod file_tests {
         let report = out.unwrap().output;
         assert_eq!(report["error"], Value::Null, "{report}");
         report["result"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn scripts_can_read_system_strings_without_command_access() {
+        let (d, _prefs) = desktop(false);
+        let source = r#"
+          var fields = ["machineName", "userName", "osVersion"], ok = [];
+          for (var i = 0; i < fields.length; i++) {
+              var value = system[fields[i]];
+              ok.push(typeof value === "string" && value.length > 0);
+          }
+          ok.push(typeof system.osName === "string", typeof system.callSystem === "function");
+          ok.join(",");
+        "#;
+        assert_eq!(says(d, source), "true,true,true,true,true");
     }
 
     /// `File` and `Folder` as AE 26.2.1 has them: what is there, what goes

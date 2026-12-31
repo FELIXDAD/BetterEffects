@@ -482,6 +482,9 @@
   g.system = g.system || {};
   // AE leaves system.osName blank on modern Windows, while $.os names the OS.
   Object.defineProperty(g.system, "osName", {get:function () {return File.fs === "Windows" ? "" : g.$.os;}});
+  ["machineName", "userName", "osVersion"].forEach(function (name) {
+    Object.defineProperty(g.system, name, {get:function () {return host("systemInfo", {name:name});}});
+  });
   g.system.callSystem = function (command) {return host("callSystem",{command:String(command)});};
   // A script imports a file as footage; other settings than these are refused.
   function ImportOptions(file) {this.file = file || null; this.sequence = false; this.forceAlphabetical = false;}
