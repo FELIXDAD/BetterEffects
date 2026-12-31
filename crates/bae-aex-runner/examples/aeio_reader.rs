@@ -311,6 +311,63 @@ unsafe extern "C" fn open_unlabeled(data: Basic, path: *const u16, spec: Spec) -
     unsafe { open_movie(data, path, spec, false) }
 }
 
+unsafe fn source_color(data: Basic, io: &Input, spec: Spec, tag: &[u8]) -> Option<i32> {
+    // SAFETY: the profile is made and disposed by the same host. The
+    // description and the ICC bytes live through the corresponding calls.
+    unsafe {
+        let err = match tag {
+            b"cic1" => io.AEGP_SetInSpecColorSpaceFromCICP?(spec, 1, 13, 0, 1, 8, 1),
+            b"cic2" => io.AEGP_SetInSpecColorSpaceFromCICP2?(spec, 9, 16, 9, 0, 10, 0, 0),
+            b"icc!" | b"non!" => {
+                let colors = acquire::<ae::AEGP_ColorSettingsSuite6>(
+                    &*(*data).pica_basicP,
+                    c"PF Color Settings Suite",
+                    7,
+                )?;
+                let set = io.AEGP_SetInSpecEmbeddedColorProfile?;
+                let assign = io.AEGP_SetInSpecAssignedColorProfile?;
+                let free = colors.table.AEGP_DisposeColorProfile?;
+                let bytes = bae_model::icc::rgb_profile(
+                    "Source",
+                    [[0.4, 0.2, 0.1], [0.3, 0.7, 0.1], [0.2, 0.1, 0.7]],
+                    &[],
+                );
+                let mut profile = null_mut();
+                let made = colors.table.AEGP_GetNewColorProfileFromICCProfile?(
+                    (*data).aegp_plug_id,
+                    bytes.len() as i32,
+                    bytes.as_ptr().cast(),
+                    &mut profile,
+                );
+                if made != 0 || profile.is_null() {
+                    return Some(BAD);
+                }
+                let changed = if tag == b"icc!" {
+                    set(spec, profile, null())
+                } else {
+                    let desc = [67, 77, 89, 75, 0];
+                    let first = set(spec, null(), desc.as_ptr());
+                    if first == 0 {
+                        assign(spec, profile)
+                    } else {
+                        first
+                    }
+                };
+                if free(profile) != 0 {
+                    return Some(BAD);
+                }
+                changed
+            }
+            _ => return Some(0),
+        };
+        event(
+            "SourceColor",
+            &format!("tag={} err={err}", String::from_utf8_lossy(tag)),
+        );
+        Some(err)
+    }
+}
+
 unsafe fn open_movie(data: Basic, path: *const u16, spec: Spec, labeled: bool) -> i32 {
     event("InitInSpecFromFile", "");
     // SAFETY: the host owns spec and path. Only our own locked handle
@@ -342,6 +399,9 @@ unsafe fn open_movie(data: Basic, path: *const u16, spec: Spec, labeled: bool) -
                 set!(AEGP_SetInSpecAlphaLabel, &alpha);
             } else {
                 event("NoAlphaLabel", "depth=32");
+            }
+            if source_color(data, io, spec, &bytes[4..8]) != Some(0) {
+                return BAD;
             }
             // Only the readback fixture asks for these callbacks. Older
             // measurements and ordinary three-frame movies stay unchanged.

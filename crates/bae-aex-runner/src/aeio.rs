@@ -257,7 +257,7 @@ impl Formats {
         index: usize,
         signature: i32,
         path: &Path,
-    ) -> Result<(usize, FileInfo), String> {
+    ) -> Result<(usize, FileInfo, bae_aex_host::ipc::FileColor), String> {
         let module = self.reader(index, signature)?;
         let open = module
             .calls
@@ -276,8 +276,9 @@ impl Formats {
         let mut info = spec.info();
         info.stereo_pcm &=
             module.format.flags[0] & AUDIO != 0 && module.calls.AEIO_GetSound.is_some();
+        let color = spec.take_color();
         self.inputs.insert(id, (index, spec));
-        Ok((id, info))
+        Ok((id, info, color))
     }
 
     /// Read a whole 8-bit frame straight into the caller's mapping.

@@ -865,7 +865,7 @@ impl State {
                     return Reply::Failed("no file plug-in loaded".into());
                 };
                 match files.open(index, signature, &path) {
-                    Ok((id, info)) => Reply::OpenedFile(id, info),
+                    Ok((id, info, color)) => Reply::OpenedFile(id, Box::new((info, color))),
                     Err(e) => Reply::Failed(e),
                 }
             }

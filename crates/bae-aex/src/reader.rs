@@ -533,6 +533,8 @@ impl Drop for Process {
     }
 }
 
+type OpenedMovie = (usize, FileInfo, VideoInfo, Option<String>);
+
 impl Process {
     fn start(location: &Arc<Location>) -> Result<Self, RunnerError> {
         let mut runner = Runner::start_for(&location.exe, &location.plugin)?;
@@ -558,25 +560,27 @@ impl Process {
         Ok(())
     }
 
-    fn open(
-        &mut self,
-        reader: &FileFormat,
-        path: &Path,
-    ) -> Result<(usize, FileInfo, VideoInfo), MediaError> {
+    fn open(&mut self, reader: &FileFormat, path: &Path) -> Result<OpenedMovie, MediaError> {
         if self.modules.get(reader.index) != Some(reader) {
             return Err(MediaError::decode(path, "AEIO registration changed"));
         }
-        let (id, input) = self
+        let (id, input, color) = self
             .runner
-            .open_file(reader, path)
+            .open_file_with_color(reader, path)
             .map_err(|e| self.location.failed(path, e))?;
         let still = reader.flags[0] & STILL != 0;
-        let video = video(input, &reader.name, still).map_err(|why| {
+        let mut video = video(input, &reader.name, still).map_err(|why| {
             let _ = self.runner.close_file(id);
             MediaError::decode(path, why)
         })?;
+        if let Some([p, t, m, r]) = color.codes {
+            video.color = bae_media::ColorInfo::from_cicp(p, t, m, r != 0);
+        }
+        if !color.icc.is_empty() {
+            video.color.icc_profile = Some(color.icc.into());
+        }
         self.inputs += 1;
-        Ok((id, input, video))
+        Ok((id, input, video, color.description))
     }
 }
 
@@ -586,6 +590,7 @@ struct Movie<'a> {
     epoch: Cell<u64>,
     id: Cell<usize>,
     input: FileInfo,
+    source_color: Option<String>,
     info: MediaInfo,
 }
 
@@ -634,7 +639,7 @@ impl Pools {
         path: &Path,
     ) -> Result<Movie<'a>, MediaError> {
         let mut slot = lane.lock();
-        let (id, input, video) = slot.open(reader, path)?;
+        let (id, input, video, source_color) = slot.open(reader, path)?;
         let epoch = slot.epoch;
         drop(slot);
         Ok(Movie {
@@ -643,6 +648,7 @@ impl Pools {
             epoch: Cell::new(epoch),
             id: Cell::new(id),
             input,
+            source_color,
             info: MediaInfo {
                 path: path.into(),
                 kind: if reader.flags[0] & STILL != 0 {
@@ -670,11 +676,7 @@ impl Pools {
 }
 
 impl Slot {
-    fn open(
-        &mut self,
-        reader: &FileFormat,
-        path: &Path,
-    ) -> Result<(usize, FileInfo, VideoInfo), MediaError> {
+    fn open(&mut self, reader: &FileFormat, path: &Path) -> Result<OpenedMovie, MediaError> {
         self.location.check(path)?;
         if self.current.as_ref().is_none_or(|p| !p.runner.alive()) {
             self.current = None;
@@ -710,8 +712,11 @@ impl Movie<'_> {
         let path = &self.info.path;
         if slot.epoch != self.epoch.get() || slot.current.as_ref().is_none_or(|p| !p.runner.alive())
         {
-            let (id, input, _) = slot.open(self.reader, path)?;
-            if input != self.input {
+            let (id, input, video, source_color) = slot.open(self.reader, path)?;
+            if input != self.input
+                || video.color != self.info.video.as_ref().unwrap().color
+                || source_color != self.source_color
+            {
                 slot.close(id, path);
                 return Err(reload(path, CHANGED));
             }
@@ -818,6 +823,10 @@ fn rgba(pixels: &[u8], width: u32, mode: AlphaMode, inverted: bool) -> Vec<u8> {
 }
 
 impl MediaSource for Movie<'_> {
+    fn source_color_description(&self) -> Option<&str> {
+        self.source_color.as_deref()
+    }
+
     fn native_sequence_rate(&self) -> Option<FrameRate> {
         (self.info.kind == MediaKind::Still && self.input.sequence_fps > 0)
             .then(|| FrameRate::from_fps(f64::from(self.input.sequence_fps) / 65536.0))
@@ -843,7 +852,7 @@ impl MediaSource for Movie<'_> {
             format: PixelFormat::Rgba8,
             data: rgba(self.read(process, request.index)?, width, alpha, inverted),
             alpha,
-            color: Default::default(),
+            color: self.info.video.as_ref().unwrap().color.clone(),
             pixel_aspect: self.info.video.as_ref().unwrap().pixel_aspect,
         })
     }
@@ -909,7 +918,7 @@ impl MediaSource for Movie<'_> {
         Ok(GpuFrame {
             texture,
             alpha: output,
-            color: Default::default(),
+            color: self.info.video.as_ref().unwrap().color.clone(),
             pixel_aspect: self.info.video.as_ref().unwrap().pixel_aspect,
             channels: None,
             part: None,
