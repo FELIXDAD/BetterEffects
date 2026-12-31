@@ -1,0 +1,50 @@
+name: Cross-check packaged ruler drags
+on:
+  push:
+    branches: ['tmp/feedback-scrub-cross*']
+permissions:
+  contents: read
+  actions: read
+env:
+  BAE_GPU_VALIDATION: '0'
+  BAE_BUILD_SHA: 6293902b54164057d024ef7569bd9843b9d41b78
+  PYTHONUTF8: '1'
+jobs:
+  mouse:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [left,right]
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          name: bae-x86_64-pc-windows-msvc
+          run-id: 52895069116
+          path: package
+      - shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install -q comtypes pillow mss==10.1.0 numpy imageio-ffmpeg
+      - shell: bash
+        run: |
+          set -euxo pipefail
+          echo '0b80e81208970202f1cd7aa45c59801cb8a70368d430f01f0000a903d257f385  package/target/dist/BAE-0.2.14-x86_64-windows.zip' | sha256sum --check -
+          python -u tools/windows/scrub_cross.py ${{ matrix.lane }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scrub-${{ matrix.lane }}
+          path: |
+            log/*/*.txt
+            log/*/*.png
+            log/*/*.jsonl
+          retention-days: 2
