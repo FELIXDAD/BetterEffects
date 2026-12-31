@@ -388,10 +388,17 @@ impl Effect for Distortion {
         }
     }
     fn shown_input(&self, params: &EffectParams<'_>, output: IRect) -> Option<IRect> {
-        if self.kind != Kind::Transform || output.is_empty() {
+        if output.is_empty() {
             return None;
         }
         let p = Params::new(&self.def, params);
+        if self.kind == Kind::TurbulentDisplace {
+            let around = reach::turbulence(p) + 2.;
+            return Some(crate::ink::Area::of(output).grown(around).pixels());
+        }
+        if self.kind != Kind::Transform {
+            return None;
+        }
         let (origin, size) = layer(p, output);
         let blur = self.blur(p, origin, size);
         let matrices = match blur.is_empty() {

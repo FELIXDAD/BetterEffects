@@ -1,0 +1,41 @@
+name: Check adjustment backdrops on Metal
+on: { push: { branches: ['tmp/effects-3155-linux-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  probes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          set -eo pipefail
+          source .github/cross.sh
+          mkdir -p output "$RUNNER_TEMP/bin"
+          opts=(--target aarch64-apple-darwin --release --no-run --message-format=json-render-diagnostics)
+          for mode in before after;do
+            ref=HEAD
+            selected=(--test edge_speed)
+            if [ "$mode" = before ];then ref=HEAD^;else selected+=(--test adjustment_edges --test adjustment_modes --test distort);fi
+            git restore --source "$ref" --worktree -- crates/bae-effects/src/ crates/bae-render/src/ crates/bae-aex/src/
+            cargo-zigbuild test "${opts[@]}" -p bae-effects "${selected[@]}" | jq -r 'select(.reason=="compiler-artifact" and .executable!=null and .profile.test==true) | [.target.name,.executable] | @tsv' > "$RUNNER_TEMP/paths"
+            while read -r name path;do cp "$path" "$RUNNER_TEMP/bin/$name";done < "$RUNNER_TEMP/paths"
+            test -x "$RUNNER_TEMP/bin/edge_speed"
+            wc -c "$RUNNER_TEMP/bin/"*
+            tar -C "$RUNNER_TEMP/bin" -czf output/$mode.tgz .
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edge-pair
+          path: output/
+          retention-days: 1
+      - run: |
+          set -eo pipefail
+          cargo test --locked -p bae-render --lib adjustment_backdrop_expands_for_smart_checkout_and_clamps_full_sentinel
+          cargo clippy --locked -p bae-render -p bae-effects -p bae-aex --lib --test adjustment_edges --test adjustment_modes --test distort --features bae-render/media -- -D warnings
