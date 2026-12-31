@@ -1,0 +1,40 @@
+set -euo pipefail
+export BAE_GPU_BACKEND=vulkan BAE_REQUIRE_GPU=1 XDG_RUNTIME_DIR="$RUNNER_TEMP"
+{
+ uname -a; nproc; free -m; cat /sys/fs/cgroup/memory.max || true; df -h .; du -sh target
+} | tee results/machine.txt
+one() {
+    local file="$RUNNER_TEMP/fixture-$1"
+    mkdir -p "$file"
+    export MIB="$1" FIXTURE="$file/mask.$2" BAE_HOME="$file/home"
+    mkdir -p "$BAE_HOME"
+    local status=0
+    for CASE in generate measure; do
+      export CASE
+      timeout 1800 /usr/bin/time -v target/release/bae 2>&1 |tee "results/$1-$CASE.txt" || { status=1;break; }
+    done
+    if [[ -f "$FIXTURE" && "$2" = bae ]];then
+      python3 - "$FIXTURE" <<'PY2' |tee "results/$1-zip.txt"
+import sys,zipfile,os,time
+p=sys.argv[1]
+with zipfile.ZipFile(p) as z:
+ for e in z.infolist():print(e.filename,e.file_size,e.compress_size,e.compress_type)
+a=time.perf_counter()
+with open(p,'rb') as f,open(p+'.copy','xb') as g:
+ while block:=f.read(4<<20):g.write(block)
+ g.flush();os.fsync(g.fileno())
+print('warm read plus copy fsync ms',(time.perf_counter()-a)*1000)
+PY2
+    fi
+    du -ah "$file"|tail -20
+    rm -rf "$file"
+    return "$status"
+}
+unset LONG
+one 2 bae
+export LONG=1
+rc=0
+one 335 bae || rc=1
+one 1331 bae || rc=1
+one aep aep || rc=1
+exit "$rc"
