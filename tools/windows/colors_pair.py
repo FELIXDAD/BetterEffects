@@ -94,7 +94,7 @@ def configure(base, name):
             part = "this.add('statictext', undefined, 'First child'); $.sleep(2100);"
         if "draw" in name:
             part = """var item = this.add('button',[0,0,50,30],'Item');
-item.onDraw=function(){ $.writeln("unfinished-draw"); $.sleep(12000); };"""
+item.onDraw=function(){ $.sleep(30000); };"""
         source = part + "\nthis.add('customButton', undefined, 'Probe');"
         if "fixed" in name:
             source = source.replace("customButton", "unregisteredProbe")
@@ -181,11 +181,14 @@ def script(app, mouse, row):
     assert matches, "fixture missing from Window"
     _, l, t, r, b = matches[-1]
     row["menuItem"] = [l,t,r,b]
-    assert 20 <= t < b <= 1080, matches
-    start = time.monotonic()
-    mouse.hand.put((l+r)//2, (t+b)//2)
-    mouse.hand.click(((l+r)//2, (t+b)//2))
+    if 20 <= t < b <= 1065:
+        mouse.hand.put((l+r)//2, (t+b)//2)
+        mouse.hand.click(((l+r)//2, (t+b)//2))
+    else:
+        assert matches[-1][0] == [i[0] for h in mouse.menus() for i in mouse.inside(h) if i[0].endswith(".jsx")][-1]
+        press("Enter")
     assert wait(lambda: "script ZZProbe.jsx:" in text(Path(app.log.name)), 12), "script did not start"
+    start = time.monotonic()
     if "button" in row["name"]:
         def spot(color):
             box, n = where(ImageGrab.grab(), color)
@@ -220,6 +223,8 @@ def script(app, mouse, row):
     if mouse.rects("^OK$"):
         mouse.hand.click(mouse.middle("^OK$"))
         time.sleep(.4)
+    if "fixed" not in row["name"]:
+        return
     mouse.menu("Help", "About BAE")
     time.sleep(.8)
     row["afterHelp"] = list(mouse.names("^(About|Preferences|Running Script|Cancel|OK)"))

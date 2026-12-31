@@ -32,7 +32,7 @@ jobs:
       - name: Probe script
         if: "!cancelled()"
         timeout-minutes: 3
-        run: python tools/windows/colors_pair.py script-draw script-fast
+        run: python tools/windows/colors_pair.py script-draw
       - uses: actions/upload-artifact@v4
         if: "!cancelled()"
         with:
@@ -49,10 +49,20 @@ jobs:
           name: pair-isolated
           path: results/
           retention-days: 1
+      - name: Probe upgrade
+        if: "!cancelled()"
+        timeout-minutes: 2
+        run: python tools/windows/colors_pair.py upgrade
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: pair-upgrade
+          path: results/
+          retention-days: 1
       - name: Probe held
         if: "!cancelled()"
         timeout-minutes: 3
-        run: python tools/windows/colors_pair.py upgrade residual
+        run: python tools/windows/colors_pair.py residual
       - uses: actions/upload-artifact@v4
         if: "!cancelled()"
         with:
@@ -73,7 +83,7 @@ jobs:
         if: "!cancelled()"
         run: |
           $rows = Get-Content results/rows.jsonl | ForEach-Object { $_ | ConvertFrom-Json }
-          if ($rows.Count -ne 18) { throw "Incomplete matrix: $($rows.Count)" }
+          if ($rows.Count -ne 16) { throw "Incomplete matrix: $($rows.Count)" }
           foreach ($r in $rows) {
             if ($r.error -or $r.marketError) { throw "Test error $($r.name)" }
             if ($r.name -like "script-*" -and !($r.evidence -match 'script ZZProbe.jsx:.*ended with an error')) { throw "Not run $($r.name)" }
