@@ -1,0 +1,22 @@
+name: Check dialog bounds against recorded 384h coordinates
+on:
+  push:
+    branches: [tmp/feedback-seal-014-linux-8]
+permissions: { contents: read }
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - run: |
+          export HOME="$RUNNER_TEMP/seal/home" BAE_HOME="$RUNNER_TEMP/seal/bae"
+          mkdir -p "$HOME" "$BAE_HOME" "$RUNNER_TEMP/old"
+          git show HEAD^^:tools/windows/seal_dialogs.py > "$RUNNER_TEMP/old/seal_dialogs.py"
+          cp tools/windows/test_seal_dialogs.py "$RUNNER_TEMP/old/"
+          if python3 "$RUNNER_TEMP/old/test_seal_dialogs.py" TestBounds.test_tiff_selection_itself_is_the_action; then exit 1; fi
+          python3 -m py_compile tools/windows/seal_dialogs.py
+          python3 tools/windows/test_seal_dialogs.py -v
