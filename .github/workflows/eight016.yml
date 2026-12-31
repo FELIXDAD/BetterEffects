@@ -1,0 +1,73 @@
+name: Eight panel and preset checks on Windows
+on:
+  push:
+    branches: [tmp/feedback-eight-016-win1]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  PYTHONUTF8: '1'
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 310
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - name: Prepare desktop
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet comtypes pillow
+          New-Item -Type Directory -Force work/home, work/bae, results/sizes
+          "HOME=$pwd\work\home" >> $env:GITHUB_ENV
+          "BAE_HOME=$pwd\work\bae" >> $env:GITHUB_ENV
+          "CARGO_HOME=$env:USERPROFILE\.cargo" >> $env:GITHUB_ENV
+          "RUSTUP_HOME=$env:USERPROFILE\.rustup" >> $env:GITHUB_ENV
+          python -m py_compile tools/windows/eight016.py tools/windows/eight016_cep.py tools/windows/eight016_report.py
+      - name: Baseline release size and rejected title drops
+        shell: bash
+        run: bash tools/windows/eight016_checks.sh before
+      - name: Combined release size, native mouse, XYZ and ScriptUI
+        shell: bash
+        if: always()
+        run: bash tools/windows/eight016_checks.sh after
+      - name: Preserve the combined executable for a desktop replay
+        if: always() && hashFiles('results/sizes/after.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: eight016-release
+          path: target/release/bae.exe
+          retention-days: 1
+      - name: Expected failures on previous implementations
+        shell: bash
+        if: always()
+        run: bash tools/windows/eight016_checks.sh red
+      - name: Run the selected regressions on the complete patch
+        shell: bash
+        if: always()
+        run: bash tools/windows/eight016_checks.sh green
+      - name: Focused Clippy checks
+        if: always()
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo --config 'profile.dev.package."*".opt-level=0' clippy --locked -p bae-ui -p bae-extendscript -p bae-ui-motion -p bae-script -p bae-motion -p bae-interop-ae --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee results/clippy.log | tail -65
+      - name: Summarize sizes and desktop results
+        if: always()
+        run: python tools/windows/eight016_report.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eight016-evidence
+          path: |
+            results/*.log
+            results/*.md
+            results/sizes/*.json
+            results/*/report.json
+            results/*/*.png
+            results/*/*.ffx
+          retention-days: 4
