@@ -5,7 +5,7 @@ fn interrupted_writers() {
         let map=doc.get_map("diagnostics");
         let mut x=0x791234569u64;
         for i in 0..count {
-            let mut chunk=vec![0u8;1_015_000];
+            let mut chunk=vec![0u8;1_025_000];
             for v in chunk.chunks_exact_mut(8) {
                 x^=x<<13; x^=x>>7; x^=x<<17;
                 v.copy_from_slice(&x.to_le_bytes());
@@ -21,7 +21,7 @@ fn interrupted_writers() {
     let hub=start(cfg);
     let base=base_snapshots();
     let mut b=App::join(hub.local_addr(),WRITE,"bob",&base);
-    append(&mut b,if std::env::var_os("LIGHT").is_some(){1}else{26});
+    append(&mut b,if std::env::var_os("LIGHT").is_some(){1}else{38});
     let key=DocKey::sublayer(&SublayerId::root());
     wait("publish", LONG, || {b.pump(); b.conn.is_online() && !b.conn.status().unsynced});
     let mut cfg=conn_config("alice");

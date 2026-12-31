@@ -35,3 +35,18 @@ after(service/'project.rs','            self.log_skipped(out.errors, &peers);\n 
 for name in ['relay.rs','session.rs']:
  p=src/name
  p.write_text(p.read_text().replace('hello_interval: Some(Duration::from_secs(5))','hello_interval: Some(Duration::from_millis(250))'))
+after(src/'threaded.rs','        outgoing.extend(out_rx.try_iter());','if shape {eprintln!("BATCH {:?} n={}",std::time::Instant::now(),outgoing.len());}')
+after(src/'threaded.rs','            let r = inner.recv();','''
+            if let Ok(Some(ref m))=r {
+                // Both directions use the same I/O thread. Pace before delivery too.
+                if shape && m.encoded_len()>10000 {
+                    std::thread::sleep(Duration::from_secs_f64(m.encoded_len() as f64/6_000_000.));
+                } else if matches!(m,Message::Hello {..}) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }''')
+before(src/'threaded.rs','        outgoing.extend(out_rx.try_iter());','''if let Some(Out::Msg(Message::Hello{client,..},_))=outgoing.first() && client.as_str()=="alice" && !shape {
+            // Queue the three initial parts before draining (gap on resume).
+            std::thread::sleep(Duration::from_millis(155));
+        }''')
+after(src/'hub.rs','        let written = self.ws.get_ref().written;', '''if self.unsent>500000 && written!=self.written{ eprintln!("WRITE {:?} new={} remaining={} drained={}", std::time::Instant::now(), written-self.written,self.unsent,drained); }''')
