@@ -1024,3 +1024,105 @@ fn what_keeps_blending_modes_in_a_collapsed_pre_comp() {
         }
     }
 }
+
+// AE 26.2.1, Advanced 3D. Two pre-comps share the same plane. Collapsing
+// brings their children into one depth sort, including the cuts where the
+// tilted red layer crosses six parallel blue layers.
+#[test]
+fn advanced_collapsed_cards_sort_across_precomps() {
+    let Some(mut r) = renderer() else { return };
+    let mut draw = |red_top: bool, collapse: bool, cross: bool| {
+        let mut b = SceneBuilder::new();
+        let mut comp = |name| {
+            let path = b
+                .comp(name, 640, 360, FrameRate::FPS_25, Time::ONE_SECOND)
+                .unwrap();
+            b.set(&path, "renderer", Value::Enum("advanced_3d".into()))
+                .unwrap();
+            path
+        };
+        let (main, red, blue) = (comp("main"), comp("red"), comp("blue"));
+        let mut s = Scene {
+            b,
+            main: main.clone(),
+        };
+        s.solid(
+            &red,
+            "card",
+            [1., 0., 0., 1.],
+            [240, 180],
+            if cross {
+                [320., 180., 0.]
+            } else {
+                [270., 180., -120.]
+            },
+            &[
+                THREE_D,
+                (
+                    "transform:rotation_y",
+                    Value::Float(if cross { 45. } else { 0. }),
+                ),
+            ],
+        );
+        let depths: &[f64] = if cross {
+            &[-50., -30., -10., 10., 30., 50.]
+        } else {
+            &[120.]
+        };
+        for (i, &z) in depths.iter().enumerate() {
+            s.solid(
+                &blue,
+                &format!("card{i}"),
+                [0., 0., 1., 1.],
+                [240, 180],
+                [if cross { 320. } else { 370. }, 180., z],
+                &[THREE_D],
+            );
+        }
+        let order = if red_top { [red, blue] } else { [blue, red] };
+        for inner in order {
+            let pre =
+                s.b.layer(&main, inner.name(), "pre_comp", Some(&inner))
+                    .unwrap();
+            s.set(
+                &pre,
+                &[
+                    THREE_D,
+                    ("collapse_transformation", Value::Bool(collapse)),
+                    ("transform:anchor_point", v3(320., 180., 0.)),
+                    ("transform:position", v3(320., 180., 0.)),
+                ],
+            );
+        }
+        s.draw(&mut r)
+    };
+    let red = draw(true, false, false);
+    let blue = draw(false, false, false);
+    assert_eq!(red.px(320, 180), [255, 0, 0]);
+    assert_eq!(blue.px(320, 180), [0, 0, 255]);
+    for cross in [false, true] {
+        let a = draw(true, true, cross);
+        let b = draw(false, true, cross);
+        let changed = a
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(b.data.as_chunks::<4>().0)
+            .filter(|(p, q)| p != q)
+            .count();
+        eprintln!(
+            "cross={cross}: {changed} pixels changed, x385: {:?} / {:?}",
+            a.px(385, 180),
+            b.px(385, 180)
+        );
+        for img in [&a, &b] {
+            assert_eq!(
+                img.px(320, 180),
+                if cross { [0, 0, 255] } else { [255, 0, 0] }
+            );
+            assert!(img.px(385, 180)[0] > 150);
+        }
+        assert_eq!(changed, 0);
+    }
+}

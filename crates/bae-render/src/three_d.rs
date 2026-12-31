@@ -713,7 +713,7 @@ fn divide(
                     continue;
                 }
                 *budget -= 1;
-                let (f, b) = split(poly, &d, normal, offset, plates, towards_eye);
+                let (f, b) = split(poly, &d, normal, offset, plates, towards_eye, view.advanced);
                 front.extend(f);
                 back.extend(b);
             }
@@ -733,6 +733,7 @@ fn split(
     offset: f64,
     plates: &[Plate],
     towards_eye: f64,
+    view_advanced: bool,
 ) -> (Option<Poly>, Option<Poly>) {
     let m = plates[poly.item].matrix;
     // The plane's trace on the layer: n · (M · (x, y, 0, 1)) + offset.
@@ -774,11 +775,16 @@ fn split(
         (points.len() >= 3).then(|| {
             let mut clips = poly.clips.clone();
             let first = sign * towards_eye < 0.0;
-            clips.push(
-                (line * sign)
-                    .extend(if first { 1.0 } else { 0.0 })
-                    .to_array(),
-            );
+            let cut = (line * sign)
+                .extend(if first { 1.0 } else { 0.0 })
+                .to_array();
+            // Repeated cuts by parallel planes leave only one edge on each
+            // side of a strip. Keeping the looser edges exhausts MAX_CLIPS
+            // and lets stack order decide which layer covers the rest.
+            if view_advanced {
+                clips.retain(|c| c[..2] != cut[..2] || c[2] <= cut[2] || c[3] < cut[3]);
+            }
+            clips.push(cut);
             Poly {
                 item: poly.item,
                 points,
