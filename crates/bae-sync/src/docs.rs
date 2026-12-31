@@ -439,7 +439,9 @@ impl DocSet for MemDocs {
 
     fn import(&mut self, doc: &DocKey, data: &[u8]) -> Result<Imported, SyncError> {
         if !self.retired(doc) {
+            let t=std::time::Instant::now();
             self.entry(doc.clone()).import(data)?;
+            crate::measure("import",data.len(),t.elapsed());
         }
         Ok(Imported::Done(None))
     }

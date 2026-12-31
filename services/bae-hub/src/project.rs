@@ -305,6 +305,7 @@ fn hub_client() -> ClientId {
 fn store_dir_config() -> DirConfig {
     DirConfig {
         poll_interval: STORE_POLL,
+        compact_min_bytes: if std::env::var_os("SKIP_COMPACT").is_some(){u64::MAX}else{DirConfig::default().compact_min_bytes},
         watch: false,
         // The cleanup of departed clients (spec 4.7) is off by default. A
         // project directory of the hub normally holds only the hub's own logs,

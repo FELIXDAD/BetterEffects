@@ -203,6 +203,7 @@ impl Batches {
         doc: &DocKey,
         limit: usize,
     ) -> Result<Message, SyncError> {
+        let t=std::time::Instant::now();
         let target = TARGET.min(limit);
         if let Some(mid) = prefix(
             source,
@@ -240,6 +241,7 @@ impl Batches {
                     return Err(SyncError::Crdt("incomplete range export".into()));
                 }
             }
+            crate::measure("range",msg.encoded_len(),t.elapsed());
             self.from = self.ends.pop().expect("pending range");
             return Ok(msg);
         }

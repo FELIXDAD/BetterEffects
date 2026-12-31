@@ -986,7 +986,10 @@ impl SyncSession {
         self.forget_what_may_fit(transport.max_update_size());
         let hello = self.maybe_hello(docs, transport, now, out);
         let mut incoming = Incoming::default();
+        let before = self.stats.bytes_received;
+        let t=Instant::now();
         let received = self.receive(docs, transport, &mut incoming, now, out);
+        if self.stats.bytes_received>before+65536{crate::measure("queued",(self.stats.bytes_received-before) as usize,t.elapsed());}
         // Import what arrived even when the link failed part-way (a periodic
         // `Hello` that could not be sent included): the remote counts it as
         // delivered (a client that sends its last edits and closes at once must
