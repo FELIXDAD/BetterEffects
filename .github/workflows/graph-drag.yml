@@ -1,0 +1,36 @@
+name: Speed graph mouse drag
+on:
+  push:
+    branches: ['tmp/feedback-drag-graph*']
+permissions:
+  contents: read
+jobs:
+  packages:
+    runs-on: windows-latest
+    timeout-minutes: 135
+    env:
+      PYTHONUTF8: '1'
+      BAE_AEX_ONLY_PLUGIN_PATH: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install -q pillow comtypes mss==10.1.0 numpy
+          "PHYSICAL=$((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory)" >> $env:GITHUB_ENV
+          Get-CimInstance Win32_SoundDevice | Select-Object Name,Status
+      - run: python -u tools/windows/graph_drag.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graph-drag
+          path: |
+            results/*/*.txt
+            results/*/*.csv
+            results/*/*.png
+          retention-days: 2
