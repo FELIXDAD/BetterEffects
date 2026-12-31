@@ -1714,7 +1714,13 @@ pub struct EffectFailure {
 const MAX_FAILURES: usize = 64;
 
 thread_local! {
+    static RETRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static FAILURES: std::cell::RefCell<Vec<EffectFailure>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Only transient failures prevent reuse. A disabled effect stays disabled until reload.
+pub(crate) fn frame_failed() -> bool {
+    RETRY.get()
 }
 
 /// Effect `effect` could not render the frame this thread renders and
@@ -1722,6 +1728,13 @@ thread_local! {
 /// frame ([`crate::RenderedFrame::effect_failures`]), so an export says
 /// which frames miss the effect instead of passing them as rendered.
 pub fn effect_failed(effect: &str, message: &str) {
+    RETRY.set(true);
+    effect_unavailable(effect, message);
+}
+
+/// Stable failure for this registration and these settings. Report it as
+/// usual, but another pass with the same cache key would do no better.
+pub fn effect_unavailable(effect: &str, message: &str) {
     FAILURES.with(|f| {
         let mut f = f.borrow_mut();
         let failure = EffectFailure {
@@ -1750,7 +1763,7 @@ pub(crate) fn no_pipeline(effect: &PrimPath, name: &str, why: &str) {
     }
     ANY_WITHOUT.store(true, std::sync::atomic::Ordering::Release);
     drop(without);
-    effect_failed(name, why);
+    effect_unavailable(name, why);
 }
 
 /// `effect` was drawn: with other settings its shader is another one.
@@ -1780,6 +1793,7 @@ pub fn without_pipeline(effect: &PrimPath) -> bool {
 
 /// The failures [`effect_failed`] noted on this thread since the last call.
 pub fn take_effect_failures() -> Vec<EffectFailure> {
+    RETRY.set(false);
     FAILURES.with(|f| std::mem::take(&mut *f.borrow_mut()))
 }
 

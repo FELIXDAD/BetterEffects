@@ -2251,6 +2251,27 @@ pub fn keep_preferences_in(file: &Path) {
     *PREFERENCES.lock().unwrap_or_else(PoisonError::into_inner) = Some(file);
 }
 
+/// The mapping of an output the GPU may still read. A clone can outlive
+/// the runner. Only the sole owner can take the mapping back for writing.
+#[derive(Clone)]
+pub struct FrameHold {
+    memory: Arc<Mutex<Shm>>,
+    len: usize,
+}
+
+impl FrameHold {
+    fn available(&self) -> bool {
+        Arc::strong_count(&self.memory) == 1
+    }
+
+    fn reclaim(self) -> Shm {
+        Arc::into_inner(self.memory)
+            .expect("no reader left")
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// A running `bae-aex-runner`.
 pub struct Runner {
     child: Helper,
@@ -2258,6 +2279,9 @@ pub struct Runner {
     stdin: Option<RunnerInput>,
     replies: Receiver<io::Result<Vec<u8>>>,
     shm: Option<Shm>,
+    /// Current mapping while an output borrows it, and at most one spare.
+    output: Option<FrameHold>,
+    spare: Option<FrameHold>,
     /// Counts the frame memories made.
     shm_id: u64,
     /// The runner mapped the current `shm`.
@@ -2428,6 +2452,8 @@ impl Runner {
             stdin: Some(stdin),
             replies,
             shm: None,
+            output: None,
+            spare: None,
             shm_id: 0,
             mapped: false,
             told_where: false,
@@ -3232,11 +3258,28 @@ impl Runner {
     /// pixels into it as [`FrameLayout`] places them, then
     /// [`Self::render_in_place`].
     pub fn frame_memory(&mut self, len: usize) -> Result<FrameMemory, RunnerError> {
+        if let Some(output) = self.output.take() {
+            if output.available() {
+                self.shm = Some(output.reclaim());
+            } else {
+                // Leave this mapping with the reader even if the runner has
+                // to remap, crashes or exits before the commands are submitted.
+                let spare = self.spare.take();
+                self.unmap()?;
+                self.spare = Some(output);
+                if let Some(spare) = spare.filter(|s| s.available() && Self::fits(s.len, len)) {
+                    self.shm = Some(spare.reclaim());
+                    self.shm_id += 1;
+                }
+            }
+        }
         let fits = self.frame_memory_fits(len);
         let len = len.next_multiple_of(REGION_ALIGN).max(REGION_ALIGN);
         if !fits {
             // (Or there would be both until the runner maps the new one.)
-            self.unmap()?;
+            if self.shm.is_some() {
+                self.unmap()?;
+            }
             let shm = Shm::create(len)
                 .map_err(|e| RunnerError::Failed(format!("cannot make frame memory: {e}")))?;
             self.shm = Some(shm);
@@ -3255,9 +3298,34 @@ impl Runner {
         Ok(self.shm_id)
     }
 
+    /// Two readers are already using this runner's two output slots.
+    pub fn outputs_busy(&self) -> bool {
+        self.output.as_ref().is_some_and(|s| !s.available())
+            && self.spare.as_ref().is_some_and(|s| !s.available())
+    }
+
+    /// Lend the output before releasing the runner. Until the GPU lets go
+    /// of the hold another render must use another mapping and buffer id.
+    pub fn hold_frame(&mut self) -> FrameHold {
+        let shm = self.shm.take().expect("a rendered frame");
+        let hold = FrameHold {
+            len: shm.map.len(),
+            memory: Arc::new(Mutex::new(shm)),
+        };
+        self.output = Some(hold.clone());
+        hold
+    }
+
+    fn current_len(&self) -> usize {
+        self.output.as_ref().map_or_else(
+            || self.shm.as_ref().map_or(0, |shm| shm.map.len()),
+            |h| h.len,
+        )
+    }
+
     /// Bytes of frame memory there are.
     pub fn frame_memory_len(&self) -> usize {
-        self.shm.as_ref().map_or(0, |shm| shm.map.len())
+        self.current_len() + self.spare.as_ref().map_or(0, |s| s.len)
     }
 
     /// The frame memory goes, for BAE and for the runner. (What BAE has of it on the GPU
@@ -3267,6 +3335,8 @@ impl Runner {
     }
 
     fn unmap(&mut self) -> Result<(), RunnerError> {
+        self.output = None;
+        self.spare = None;
         (self.shm, self.mapped) = (None, false);
         if std::mem::take(&mut self.told_where) {
             self.exchange(&Request::Unmap, LOAD_TIMEOUT)?;
@@ -3278,10 +3348,12 @@ impl Runner {
     /// any): it is large enough, and not many times that, left from a frame
     /// with many layers.
     pub fn frame_memory_fits(&self, len: usize) -> bool {
-        self.shm.as_ref().is_some_and(|s| {
-            let there = s.map.len();
-            len == 0 || (there >= len && (there <= KEPT_FRAME_MEMORY || there / 4 <= len))
-        })
+        Self::fits(self.current_len(), len)
+    }
+
+    fn fits(there: usize, len: usize) -> bool {
+        there > 0
+            && (len == 0 || (there >= len && (there <= KEPT_FRAME_MEMORY || there / 4 <= len)))
     }
 
     /// Renders the frame in the frame memory ([`Self::frame_memory`], laid
