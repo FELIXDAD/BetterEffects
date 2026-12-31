@@ -87,9 +87,11 @@ impl LastInput {
         if self.times.is_empty() || keys.len() < 2 || keys.iter().any(|k| k.size != keys[0].size) {
             return;
         }
-        let mut slots: std::collections::HashMap<_, _> = self
-            .times
-            .iter()
+        // An uncropped main input may participate, too. Its physical
+        // region is the only one starting at zero.
+        let first = self.held.iter().filter(|_| keys[0].at.0 == 0);
+        let mut slots: std::collections::HashMap<_, _> = first
+            .chain(&self.times)
             .zip(keys.iter())
             .enumerate()
             .filter_map(|(i, ((old, _), new))| (old.at == new.at).then_some((old.content, i)))

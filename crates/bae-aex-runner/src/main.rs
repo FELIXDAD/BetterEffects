@@ -874,7 +874,16 @@ impl State {
                 let reply = if shm.len() < layout.len {
                     Reply::Failed("the frame does not fit the frame memory".into())
                 } else {
-                    let mut regions = regions(&mut shm, &layout).into_iter();
+                    let mut slices = regions(&mut shm, &layout);
+                    if let Some(slot) = context.input_slot {
+                        if !(1..=others.len()).contains(&slot)
+                            || slices[slot].len() != slices[0].len()
+                        {
+                            return Reply::Failed("invalid input region".into());
+                        }
+                        slices.swap(0, slot);
+                    }
+                    let mut regions = slices.into_iter();
                     let input = regions.next().unwrap();
                     let mut input = World {
                         width: frame.width,
