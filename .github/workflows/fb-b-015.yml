@@ -57,7 +57,7 @@ jobs:
       matrix:
         system: [windows-latest]
     runs-on: ${{ matrix.system }}
-    timeout-minutes: 80
+    timeout-minutes: 105
     steps:
       - uses: actions/checkout@v4
         with:
@@ -87,6 +87,7 @@ jobs:
           fi
           test -f "$exe"
           fail=0
+          python -u tools/windows/float_probe.py "$exe" results/floats 2>&1 |tee results/floats.txt || fail=1
           python -u tools/windows/cep_probe.py "$exe" results 2>&1 |tee results/trace.txt || fail=1
           python -u tools/windows/swatch_probe.py "$exe" results/colors 2>&1 |tee results/colors.txt || fail=1
           exit "$fail"
@@ -95,6 +96,7 @@ jobs:
         with:
           name: desktop-${{ runner.os }}
           path: |
+            results/floats.txt
             results/trace.txt
             results/colors.txt
             results/*/*.txt
