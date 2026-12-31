@@ -679,7 +679,7 @@ fn first_join() {
     let mut r = Room::new(2);
     let mib: usize = std::env::var("MIB").unwrap_or("2".into()).parse().unwrap();
     let target = mib * 1024 * 1024;
-    let comps: usize = if full() { 550 } else { 5 };
+    let comps: usize = 550;
     let d = &mut r.docs[0];
     let doc = DocKey::sublayer(&SublayerId::root());
     let mut bytes = 0usize;

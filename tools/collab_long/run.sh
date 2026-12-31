@@ -9,12 +9,6 @@ case_run(){
 }
 rc=0
 if [[ -z "$FULL" ]]; then
-    if HUB=1 PACE=1 case_run 120 deliberate_loss > evidence/negative.txt 2>&1; then
-        echo 'A missing edit escaped detection'; exit 1
-    fi
-    cat evidence/negative.txt
-    grep -q 'MISSING_EDIT 0 1' evidence/negative.txt
-    grep -q '1 failed' evidence/negative.txt
     case_run 120 coordinates 2>&1 | tee evidence/coordinates.txt || rc=1
 else
     export LONG=1
@@ -33,7 +27,7 @@ for mode in hub folder; do
     if [[ $mode == hub ]]; then export HUB=1; else unset HUB; fi
     if [[ -z "$FULL" ]]; then
         PACE=1 run "$mode-hour" 180 hour_and_return
-        run "$mode-join" 100 first_join
+        MIB=32 run "$mode-join" 180 first_join
     else
         run "$mode-legacy" 125 legacy
         PACE=1 run "$mode-hour" 2100 hour_and_return

@@ -30,6 +30,17 @@ jobs:
       - run: |
           python3 tools/collab_long/patch.py
           FULL='' bash tools/collab_long/run.sh
+      - name: Exercise tag clients with synthetic input only
+        run: |
+          bash tools/collab_long/build-old.sh
+          mkdir -p seeds
+          for n in 14 15; do ./old$n "$n" hub loopback synthetic "seeds/$n.bae"; done
+          exe=$(jq -r 'select(.target.name=="bae_shell" and .executable!=null)|.executable' "$RUNNER_TEMP/shell.jsonl" | tail -1)
+          for mode in hub folder; do
+            if [[ $mode == hub ]]; then export HUB=1; else unset HUB; fi
+            timeout 125 "$exe" document::endurance::legacy --exact --nocapture --test-threads=1 2>&1 | tee "evidence/$mode-legacy.txt"
+            grep -q '1 passed' "evidence/$mode-legacy.txt"
+          done
       - if: always()
         uses: actions/upload-artifact@v4
         with:
