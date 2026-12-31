@@ -1,0 +1,187 @@
+---
+name: 0.2.15 macOS 26 update on candidate 1
+'on':
+  push:
+    branches:
+    - tmp/train-391-mac26
+env:
+  BAE_BUILD_SHA: 476c34c25f81a618b5366fd034d227c3fc5a1646
+  PYTHONUTF8: '1'
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  update:
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 58
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - lane: mac
+          os: macos-26
+          target: aarch64-apple-darwin
+          args: ''
+          old: 0.2.14
+          source: 6293902b54164057d024ef7569bd9843b9d41b78
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: package
+        run-id: 52943880321
+        github-token: "${{ github.token }}"
+      if: runner.os == 'macOS'
+    - if: runner.os == 'Windows'
+      uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        run-id: 52930631957
+        github-token: "${{ github.token }}"
+        path: package
+    - name: Match the actual local packages
+      run: |-
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        if [ "$RUNNER_OS" = macOS ]; then
+          echo 'b1777c5ce2f04b0b2f061aaa40f243b6372b5a6679e3302fb5dc0147a7f34c70  package/BAE-0.2.15-aarch64-macos.dmg' | shasum -a 256 --check -
+        else
+          test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA"
+          echo 'aa0fb05327463a9da999d5c0ff12b813dabbc70ccab96f4fde5c4425c0bf656e  package/target/dist/BAE-0.2.15-x86_64-windows.zip' | sha256sum --check -
+        fi
+      id: packages
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: actions/download-artifact@v4
+      with:
+        name: signed-assets
+        path: signed
+        run-id: 52943880321
+        github-token: "${{ github.token }}"
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ matrix.source }}"
+        path: previous-source
+        persist-credentials: false
+    - name: Run the original updater on the signed packages
+      run: |
+        set -euo pipefail
+        test "$(git -C previous-source rev-parse HEAD)" = "${{ matrix.source }}"
+        unset BAE_UPDATE_KEY BAE_UPDATE_RELEASES CARGO_TARGET_DIR
+        ext=
+        if [ "$RUNNER_OS" = macOS ]; then
+          cp "package/BAE-0.2.15-aarch64-macos.dmg" signed/
+        else
+          cp "package/target/dist/BAE-0.2.15-x86_64-windows.zip" signed/
+          ext=.exe
+        fi
+        mkdir -p previous-source/crates/bae-update/examples
+        cp tools/windows/rc_approved.rs previous-source/crates/bae-update/examples/
+        (cd previous-source && cargo build --locked -p bae-update --example rc_approved)
+        python -u tools/windows/rc_update.py "previous-source/target/debug/examples/rc_approved$ext" "${{ matrix.old }}" 2>&1 | tee update.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: signed-update-${{ matrix.lane }}
+        path: |
+          update.log
+          update-report.json
+        if-no-files-found: error
+        retention-days: 1
+    - name: Set the Windows test desktop
+      if: matrix.lane == 'win1'
+      shell: pwsh
+      run: |-
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        python -m pip install -q comtypes
+    - name: Prepare Mac accessibility
+      if: matrix.lane == 'mac'
+      run: |
+        swiftc tools/windows/seal_mac.swift -o "$RUNNER_TEMP/ax"
+        echo "SEAL_AX=$RUNNER_TEMP/ax" >> "$GITHUB_ENV"
+        "$RUNNER_TEMP/ax" resolution normal
+    - name: Drag for three seconds and play on the same package
+      if: matrix.lane != 'win13'
+      timeout-minutes: 9
+      env:
+        BAE_GPU_VALIDATION: "${{ runner.os == 'Windows' && '0' || '' }}"
+      run: |-
+        set -euo pipefail
+        python -m pip install -q pillow mss==10.1.0 numpy
+        probe=rc_mouse; if [ "$RUNNER_OS" = macOS ]; then probe=rc_drag_mac; fi
+        python -u tools/windows/$probe.py 2>&1 | tee scrub.log
+    - uses: actions/upload-artifact@v4
+      if: always() && matrix.lane != 'win13'
+      with:
+        name: playhead-${{ matrix.lane }}
+        path: |
+          scrub.log
+          results/*.jsonl
+          results/*.txt
+          results/*.png
+        retention-days: 1
+        if-no-files-found: error
+    - uses: actions/checkout@v4
+      if: "!cancelled() && matrix.lane == 'mac' && steps.packages.outcome == 'success'"
+      with:
+        ref: 84ba2f8b431c850cfdb278078e084c85235d49d4
+        path: old-13
+        persist-credentials: false
+    - name: Full signed update from macOS 0.2.13
+      if: "!cancelled() && matrix.lane == 'mac' && steps.packages.outcome == 'success'"
+      run: |
+        set -euo pipefail
+        test "$(git -C old-13 rev-parse HEAD)" = "84ba2f8b431c850cfdb278078e084c85235d49d4"
+        unset BAE_UPDATE_KEY BAE_UPDATE_RELEASES CARGO_TARGET_DIR CARGO_BUILD_BUILD_DIR
+        cp "package/BAE-0.2.15-aarch64-macos.dmg" signed/
+        mkdir -p old-13/crates/bae-update/examples mac13
+        cp tools/windows/rc_approved.rs old-13/crates/bae-update/examples/
+        (cd old-13 && cargo build --locked -p bae-update --example rc_approved)
+        if [ -f update-report.json ]; then mv update-report.json previous-13.json; fi
+        finish() { if [ -f update-report.json ]; then mv update-report.json mac13/; fi; }
+        trap finish EXIT
+        python -u tools/windows/rc_update.py old-13/target/debug/examples/rc_approved 0.2.13 2>&1 | tee mac13/update.log
+    - uses: actions/upload-artifact@v4
+      if: always() && matrix.lane == 'mac'
+      with:
+        name: signed-update-mac13
+        path: mac13/
+        if-no-files-found: error
+        retention-days: 1
+    - uses: actions/checkout@v4
+      if: "!cancelled() && matrix.lane == 'mac' && steps.packages.outcome == 'success'"
+      with:
+        ref: cb5ce61477607495d0d343464214cf97e6571f65
+        path: old-12
+        persist-credentials: false
+    - name: Full signed update from macOS 0.2.12
+      if: "!cancelled() && matrix.lane == 'mac' && steps.packages.outcome == 'success'"
+      run: |
+        set -euo pipefail
+        test "$(git -C old-12 rev-parse HEAD)" = "cb5ce61477607495d0d343464214cf97e6571f65"
+        unset BAE_UPDATE_KEY BAE_UPDATE_RELEASES CARGO_TARGET_DIR CARGO_BUILD_BUILD_DIR
+        cp "package/BAE-0.2.15-aarch64-macos.dmg" signed/
+        mkdir -p old-12/crates/bae-update/examples mac12
+        cp tools/windows/rc_approved.rs old-12/crates/bae-update/examples/
+        (cd old-12 && cargo build --locked -p bae-update --example rc_approved)
+        if [ -f update-report.json ]; then mv update-report.json previous-12.json; fi
+        finish() { if [ -f update-report.json ]; then mv update-report.json mac12/; fi; }
+        trap finish EXIT
+        python -u tools/windows/rc_update.py old-12/target/debug/examples/rc_approved 0.2.12 2>&1 | tee mac12/update.log
+    - uses: actions/upload-artifact@v4
+      if: always() && matrix.lane == 'mac'
+      with:
+        name: signed-update-mac12
+        path: mac12/
+        if-no-files-found: error
+        retention-days: 1

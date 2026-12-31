@@ -1,0 +1,107 @@
+---
+name: 0.2.15 macOS 26 walk on candidate 1
+'on':
+  push:
+    branches:
+    - tmp/train-391-mac26
+env:
+  BAE_BUILD_SHA: 476c34c25f81a618b5366fd034d227c3fc5a1646
+  PYTHONUTF8: '1'
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  walk:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - lane: mac
+          os: macos-26
+          target: aarch64-apple-darwin
+          args: ''
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: package
+        run-id: 52943880321
+        github-token: "${{ github.token }}"
+      if: runner.os == 'macOS'
+    - if: runner.os == 'Windows'
+      uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        run-id: 52930631957
+        github-token: "${{ github.token }}"
+        path: package
+    - name: Match the actual local packages
+      run: |-
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        if [ "$RUNNER_OS" = macOS ]; then
+          echo 'b1777c5ce2f04b0b2f061aaa40f243b6372b5a6679e3302fb5dc0147a7f34c70  package/BAE-0.2.15-aarch64-macos.dmg' | shasum -a 256 --check -
+        else
+          test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA"
+          echo 'aa0fb05327463a9da999d5c0ff12b813dabbc70ccab96f4fde5c4425c0bf656e  package/target/dist/BAE-0.2.15-x86_64-windows.zip' | sha256sum --check -
+        fi
+      id: packages
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        python -m pip install --quiet comtypes
+    - name: Alternate both releases ten times to the first presented frame
+      if: matrix.lane == 'win1' || matrix.lane == 'mac'
+      timeout-minutes: 12
+      shell: bash
+      env:
+        BAE_GPU_VALIDATION: "${{ runner.os == 'Windows' && '0' || '' }}"
+      run: python -u tools/windows/first_frame.py package first-frame
+    - if: always() && (matrix.lane == 'win1' || matrix.lane == 'mac')
+      uses: actions/upload-artifact@v4
+      with:
+        name: first-frame-${{ matrix.lane }}
+        path: first-frame/
+        if-no-files-found: error
+        retention-days: 1
+    - name: Walk
+      env:
+        BAE_GPU_VALIDATION: "${{ runner.os == 'Windows' && '0' || '' }}"
+      timeout-minutes: 37
+      run: |
+        python -m pip install --quiet pillow
+        export SEAL_REV="${BAE_BUILD_SHA:-$(git rev-parse HEAD^)}"
+        python -u tools/windows/seal_package.py package results/${{ matrix.lane }} ${{ matrix.args }}
+      if: "!cancelled() && steps.packages.outcome == 'success'"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: evidence-${{ matrix.lane }}
+        path: |
+          results/${{ matrix.lane }}/result.md
+          results/${{ matrix.lane }}/*/*.png
+          results/${{ matrix.lane }}/*/step.json
+          results/${{ matrix.lane }}/*/*readback.json
+          results/${{ matrix.lane }}/*/walk.log
+          results/${{ matrix.lane }}/menus.md
+          results/${{ matrix.lane }}/*/menus.jsonl
+          results/${{ matrix.lane }}/*/lines.md
+          results/${{ matrix.lane }}/dialogs.md
+          results/${{ matrix.lane }}/*/dialogs.jsonl
+        if-no-files-found: error
+        retention-days: 1
+    permissions:
+      contents: read
+      actions: read
