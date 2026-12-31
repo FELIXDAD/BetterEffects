@@ -433,7 +433,7 @@ opt-level = "s"
 [profile.release.package.bae-interop-ae]
 opt-level = "s"
 [profile.release.package.bae-interop-edit]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.bae-package]
 opt-level = "z"
 [profile.release.package.bae-sync]

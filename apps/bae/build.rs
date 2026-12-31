@@ -38,6 +38,7 @@ fn main() {
         append_version(&mut resources, major, minor, patch);
         fs::write(&output, resources).expect("write application resources");
         println!("cargo:rustc-link-arg-bins={}", output.display());
+        println!("cargo:rustc-link-arg-bins=/MAP:D:\\a\\bae.map");
     }
 }
 

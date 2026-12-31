@@ -1,0 +1,25 @@
+name: tmp bpr size
+on: { push: { branches: ['tmp/bpr-size'] } }
+permissions: { contents: write }
+concurrency: { group: 'bpr-size', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+jobs:
+  win:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'x86_64-pc-windows-msvc-build', save-if: 'false' }
+      - run: cargo xtask size --json size-report.json || test -s size-report.json
+      - run: cat size-report.json; cargo xtask dist --no-build || true; ls -l target/dist /d/a/bae.map
+      - uses: actions/upload-artifact@v4
+        with: { name: package, path: 'target/dist/BAE-*.zip', retention-days: 5 }
+      - uses: actions/upload-artifact@v4
+        with: { name: map, path: 'D:\a\bae.map', retention-days: 3 }
+      - if: always()
+        run: |
+          O=$RUNNER_TEMP/out; mkdir -p $O; cp size-report.json $O/ || true; { echo "RESULT size $(grep '"bytes"' size-report.json)"; ls -l target/dist; } > $O/out.txt 2>&1 || true
+          cd $O && git init -q -b out && git add -A . && git -c user.name=ci -c user.email=ci@localhost commit -q -m out && git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' '${{ github.token }}' | base64 -w0)" push -q -f "https://github.com/$GITHUB_REPOSITORY" out:refs/heads/tmp/bpr-size-out
