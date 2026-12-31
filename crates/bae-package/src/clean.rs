@@ -70,10 +70,15 @@ pub(crate) fn look(
             })?;
         Ok::<_, ProjectError>(bytes)
     };
-    let mut manifest = parse_manifest(&read(MANIFEST)?)?;
-    if manifest != expected.manifest {
+    // Opening migrates version 1 to 2 in memory, even when no side documents were
+    // written. Compare the actual on-disk manifest before applying that migration.
+    let bytes = read(MANIFEST)?;
+    let wanted = serde_json::to_vec_pretty(&expected.manifest)
+        .map_err(|e| ProjectError::Manifest(e.to_string()))?;
+    if bytes != wanted {
         return wrong(MANIFEST);
     }
+    let mut manifest = parse_manifest(&bytes)?;
     if stays {
         manifest.path_mappings.clear();
     }
