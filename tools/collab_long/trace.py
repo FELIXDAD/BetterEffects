@@ -75,3 +75,30 @@ replace(p,'r.stats("joined");','''r.stats("joined");
 replace(p,'if full() && net::shaped() {','''assert!(!late,"UI_LIMIT_EXCEEDED");
     if full() && net::shaped() {''')
 
+# Identify the holder and waiter by an opaque per-run lock ID. Log from
+# the debug guard after the underlying mutex has already been released.
+p=loro/'lock.rs'
+replace(p, '    last: LockInfo,','''    last: LockInfo,
+    #[cfg(debug_assertions)]
+    join_timing:(u128,u128),''')
+replace(p, '            let guard = self.acquire();\n            self.mark_holder();\n            *v.lock() = this;', '''            let _waiting = crate::measure_join::now();
+            let guard = self.acquire();
+            let _acquired = crate::measure_join::now();
+            self.mark_holder();
+            *v.lock() = this;''')
+replace(p, '                    last,\n                },','''                    last,
+                    join_timing:(_waiting,_acquired),
+                },''')
+replace(p, '        *cur.lock() = self.last;', '''        *cur.lock() = self.last;
+        let done=crate::measure_join::now();
+        let (wait,got)=self.join_timing;
+        if done.saturating_sub(wait)>3000 {
+            use std::hash::{Hash as _,Hasher as _};
+            let mut opaque=std::collections::hash_map::DefaultHasher::new();
+            std::ptr::from_ref(self.inner).hash(&mut opaque);
+            let id=opaque.finish();
+            let call=self.this.caller_location.unwrap();
+            let thread=std::thread::current();
+            let site=call.file().rsplit('/').next().unwrap();
+            eprintln!("MUTEX {} {} {} {:?} {} {} {} {}:{}",wait,got,done,thread.id(),thread.name().unwrap_or("-"),self.inner.kind,id,site,call.line());
+        }''')

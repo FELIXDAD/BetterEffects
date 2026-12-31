@@ -1,7 +1,7 @@
-name: Profile the folder join on the UI and I/O threads
+name: Attribute folder join stalls to the holder of the document lock
 on:
   push:
-    branches: ['tmp/formats-join-trace-*']
+    branches: ['tmp/formats-join-owner-*']
 permissions: { contents: read }
 env:
   CARGO_PROFILE_DEV_DEBUG: '0'
