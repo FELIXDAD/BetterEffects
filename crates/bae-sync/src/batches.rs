@@ -9,6 +9,120 @@ use crate::{
     ops::{Target, Walker},
 };
 
+pub(crate) const TARGET: usize = 8 << 20;
+type Clock = (u64, u64);
+
+fn clock(source: &LoroDoc, s: &IdSpan, at: Counter) -> Result<Clock, SyncError> {
+    let change = source
+        .try_get_change(ID::new(s.peer, at))?
+        .ok_or_else(|| SyncError::Crdt("missing operation while splitting an update".into()))?;
+    Ok((
+        u64::from(change.lamport) + (at - change.id.counter) as u64,
+        s.peer,
+    ))
+}
+
+/// The total order (Lamport, peer) extends the causal order. A block can
+/// contain operations on both sides of a dependency on another peer.
+fn truncate_at(
+    source: &LoroDoc,
+    from: &VersionVector,
+    end: &mut VersionVector,
+    keep: impl Fn(Clock) -> bool,
+) -> Result<(), SyncError> {
+    for s in from.get_missing_span(end) {
+        let (mut l, mut r) = (s.counter.start, s.counter.end);
+        while l < r {
+            let at = l + (r - l) / 2;
+            if keep(clock(source, &s, at)?) {
+                l = at + 1;
+            } else {
+                r = at;
+            }
+        }
+        if l > 0 {
+            end.insert(s.peer, l);
+        } else {
+            end.remove(&s.peer);
+        }
+    }
+    Ok(())
+}
+
+/// Consider one block per author at a time. Stop before encoding the first
+/// block that would overflow the budget. No encoding or whole-history scan.
+fn prefix(
+    source: &LoroDoc,
+    from: &VersionVector,
+    end: &VersionVector,
+    budget: usize,
+) -> Result<Option<VersionVector>, SyncError> {
+    use std::{cmp::Reverse, collections::BinaryHeap};
+    let mut spans = from.get_missing_span(end);
+    let multiple = spans.len() > 1;
+    let first = |s: &IdSpan| {
+        if multiple {
+            clock(source, s, s.counter.start)
+        } else {
+            Ok((0, s.peer))
+        }
+    };
+    let mut queue = BinaryHeap::new();
+    for (i, s) in spans.iter().enumerate() {
+        queue.push(Reverse((first(s)?, i)));
+    }
+    let store = source.inner().oplog().lock().change_store().clone();
+    let mut selected = from.clone();
+    let mut left = budget;
+    while let Some(Reverse((at, i))) = queue.pop() {
+        let s = &mut spans[i];
+        let (next, bytes) = store
+            .update_block_hint(ID::new(s.peer, s.counter.start), s.counter.end, left, true)
+            .ok_or_else(|| {
+                SyncError::Crdt("missing operation block while splitting an update".into())
+            })?;
+        if bytes > left && left < budget {
+            // Accepted blocks may straddle the earliest excluded operation.
+            if multiple {
+                truncate_at(source, from, &mut selected, |t| t < at)?;
+            }
+            return Ok(Some(selected));
+        }
+        // Always try at least one block. An indivisible operation can be
+        // larger than the target but still fit the transport.
+        left = left.saturating_sub(bytes);
+        s.counter.start = next.min(s.counter.end);
+        selected.insert(s.peer, s.counter.start);
+        if s.counter.start < s.counter.end {
+            queue.push(Reverse((first(s)?, i)));
+        }
+    }
+    Ok(None)
+}
+
+/// The folder can rebuild missing records straight from the live store.
+/// Include in-memory map values. A shallow base still needs a snapshot.
+pub(crate) fn exceeds(source: &LoroDoc, spans: &[IdSpan], budget: usize) -> bool {
+    let store = source.inner().oplog().lock().change_store().clone();
+    let mut left = budget;
+    for s in spans {
+        let mut at = s.counter.start;
+        while at < s.counter.end {
+            let Some((next, size)) =
+                store.update_block_hint(ID::new(s.peer, at), s.counter.end, left, false)
+            else {
+                return true;
+            };
+            let Some(rest) = left.checked_sub(size) else {
+                return true;
+            };
+            left = rest;
+            at = next;
+        }
+    }
+    false
+}
+
 /// Only remember split points across backpressure, not the encoded document.
 /// Each pending interval is (from, last end], followed by the other ends in
 /// reverse order. A changed peer version invalidates the plan.
@@ -40,11 +154,11 @@ impl Batches {
         !self.ends.is_empty()
     }
 
-    /// The original export was too big. Cut the longest counter range in
+    /// The estimate was too low. Cut the longest counter range in
     /// half. The total order (Lamport, peer) extends the causal order, so
     /// each author's lower bound at this cut yields a closed version, even
     /// when a change depends on an operation inside another author's change.
-    pub fn bisect(&mut self, source: &LoroDoc) -> Result<bool, SyncError> {
+    fn bisect(&mut self, source: &LoroDoc) -> Result<bool, SyncError> {
         let end = self.ends.last().expect("pending range");
         let spans = self.from.get_missing_span(end);
         let width = |s: &IdSpan| s.counter.end - s.counter.start;
@@ -52,15 +166,6 @@ impl Batches {
             return Ok(false);
         };
         let mut mid = self.from.clone();
-        let clock = |s: &IdSpan, at: Counter| {
-            let change = source.try_get_change(ID::new(s.peer, at))?.ok_or_else(|| {
-                SyncError::Crdt("missing operation while splitting an update".into())
-            })?;
-            Ok::<_, SyncError>((
-                u64::from(change.lamport) + (at - change.id.counter) as u64,
-                s.peer,
-            ))
-        };
         if spans.len() == 1 {
             if width(longest) == 1 {
                 return Ok(false);
@@ -71,26 +176,18 @@ impl Batches {
             let pivot = if width(longest) == 1 {
                 let mut times = spans
                     .iter()
-                    .map(|s| clock(s, s.counter.start))
+                    .map(|s| clock(source, s, s.counter.start))
                     .collect::<Result<Vec<_>, _>>()?;
                 *times.select_nth_unstable(spans.len() / 2 - 1).1
             } else {
-                clock(longest, longest.counter.start + width(longest) / 2 - 1)?
+                clock(
+                    source,
+                    longest,
+                    longest.counter.start + width(longest) / 2 - 1,
+                )?
             };
-            for s in &spans {
-                let (mut l, mut r) = (s.counter.start, s.counter.end);
-                while l < r {
-                    let at = l + (r - l) / 2;
-                    if clock(s, at)? <= pivot {
-                        l = at + 1;
-                    } else {
-                        r = at;
-                    }
-                }
-                if l > s.counter.start {
-                    mid.insert(s.peer, l);
-                }
-            }
+            mid = end.clone();
+            truncate_at(source, &self.from, &mut mid, |time| time <= pivot)?;
         }
         self.ends.push(mid);
         Ok(true)
@@ -106,6 +203,15 @@ impl Batches {
         doc: &DocKey,
         limit: usize,
     ) -> Result<Message, SyncError> {
+        let target = TARGET.min(limit);
+        if let Some(mid) = prefix(
+            source,
+            &self.from,
+            self.ends.last().expect("pending range"),
+            target.max(4096),
+        )? {
+            self.ends.push(mid);
+        }
         loop {
             let end = self.ends.last().expect("pending range");
             let spans = self.from.get_missing_span(end);
@@ -118,11 +224,13 @@ impl Batches {
                 version: end.clone(),
                 data,
             };
-            if crate::transport::check_size(&msg, Some(limit)).is_err() {
+            if msg.encoded_len() > target {
                 if self.bisect(source)? {
                     continue;
                 }
-                return Ok(msg);
+                if msg.encoded_len() > limit {
+                    return Ok(msg);
+                }
             }
             // A failed range read in the change store can yield an empty
             // stream. Never advance past operations the frame did not carry.

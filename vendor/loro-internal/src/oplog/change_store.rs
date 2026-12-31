@@ -420,6 +420,77 @@ impl ChangeStore {
         new_store.encode_from(start_vv, start_frontiers, latest_vv, latest_frontiers)
     }
 
+    /// BAE patch: estimate a prefix of one block without encoding it.
+    /// Loro's normal block heuristic counts a map set as three bytes even
+    /// when the value is a large path or binary. Count those values here.
+    /// A caller only deciding whether to defer can skip large cold blocks.
+    pub fn update_block_hint(
+        &self,
+        id: ID,
+        end: Counter,
+        budget: usize,
+        decode_large: bool,
+    ) -> Option<(Counter, usize)> {
+        use crate::{container::list::list_op::InnerListOp, op::InnerContent};
+        let block = self.get_block_that_contains(id)?;
+        let end = end.min(block.counter_range.1);
+        if let ChangesBlockContent::Bytes(bytes) = &block.content {
+            if bytes.bytes.len() <= budget || !decode_large {
+                return Some((end, bytes.bytes.len().max(1)));
+            }
+        }
+        drop(block);
+        let first = self.get_change(id)?;
+        let changes = first.block.content.try_changes()?;
+        let mut next = id.counter;
+        let mut size = 0usize;
+        for change in &changes[first.change_index..] {
+            for op in change.ops.iter() {
+                let after = op.counter + op.atom_len() as Counter;
+                if after <= next {
+                    continue;
+                }
+                let value = match &op.content {
+                    InnerContent::Map(m) => {
+                        m.key.len()
+                            + m.value
+                                .as_ref()
+                                .map_or(0, EstimatedSize::estimate_storage_size)
+                    }
+                    InnerContent::List(InnerListOp::Set { value, .. }) => {
+                        value.estimate_storage_size()
+                    }
+                    InnerContent::List(InnerListOp::Insert { slice, .. }) => {
+                        let skip = (next - op.counter) as usize;
+                        for item in &slice.as_slice()[skip..] {
+                            let bytes = item.estimate_storage_size().saturating_add(4);
+                            if size > 0 && bytes > budget.saturating_sub(size) {
+                                return Some((next, size));
+                            }
+                            size = size.saturating_add(bytes);
+                            next += 1;
+                            if next >= end || size >= budget {
+                                return Some((next, size));
+                            }
+                        }
+                        continue;
+                    }
+                    _ => op.estimate_storage_size(),
+                };
+                let bytes = value.saturating_add(12);
+                if size > 0 && bytes > budget.saturating_sub(size) {
+                    return Some((next, size));
+                }
+                size = size.saturating_add(bytes);
+                next = end.min(after);
+                if next >= end || size >= budget {
+                    return Some((next, size));
+                }
+            }
+        }
+        (next > id.counter).then_some((next, size))
+    }
+
     /// BAE patch: encode fixed, already committed ranges on a cloned store
     /// handle, without the document's transaction barrier or its oplog lock.
     pub fn export_ranges_aside(&self, spans: &[IdSpan]) -> Result<Vec<u8>, crate::LoroEncodeError> {

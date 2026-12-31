@@ -1696,25 +1696,19 @@ impl SyncSession {
                 {
                     return Err(SyncError::SnapshotRequired(key.clone()));
                 }
-                if plan.is_none() {
+                let Some(source) = &source else {
+                    // External DocSets without a range handle can only
+                    // supply a whole update. All built-in sets have one.
                     let msg = Message::Updates {
                         doc: key.clone(),
                         version: local.clone(),
                         data: docs.export_updates(key, known)?,
                     };
-                    let Err(too_big) = crate::transport::check_size(&msg, limit) else {
-                        return Ok(msg);
-                    };
-                    let Some(source) = &source else {
-                        return Err(too_big);
-                    };
-                    let batches = plan.insert(Batches::new(known, local));
-                    if !batches.bisect(source)? {
-                        return Ok(msg);
-                    }
-                }
-                plan.as_mut().expect("split update").next(
-                    source.as_ref().expect("document for split update"),
+                    crate::transport::check_size(&msg, limit)?;
+                    return Ok(msg);
+                };
+                plan.get_or_insert_with(|| Batches::new(known, local)).next(
+                    source,
                     key,
                     limit.unwrap_or(usize::MAX),
                 )

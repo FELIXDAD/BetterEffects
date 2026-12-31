@@ -1,7 +1,7 @@
 //! At most one encoded frame in preparation per interactive session.
 //! The worker has no transport and never advances the remote version.
 use crate::{DocKey, Message, SyncError, batches::Batches};
-use bae_model::loro::{JsonMapOp, JsonOpContent, LoroDoc, LoroValue, VersionVector};
+use bae_model::loro::{LoroDoc, VersionVector};
 use std::{
     sync::{Arc, mpsc},
     task::Poll,
@@ -112,7 +112,7 @@ impl Exporter {
 }
 
 // Most drags touch just one small scalar. Bound the work on the caller even
-// for a large paste. Loro shares strings and binary values on clone.
+// for a large paste. Do not decode large cold blocks.
 fn large(doc: &LoroDoc, known: &VersionVector, local: &VersionVector) -> bool {
     let spans = known.get_missing_span(local);
     if spans
@@ -123,22 +123,5 @@ fn large(doc: &LoroDoc, known: &VersionVector, local: &VersionVector) -> bool {
     {
         return true;
     }
-    let mut bytes = 0usize;
-    for span in spans {
-        for change in doc.export_json_in_id_span(span) {
-            for op in change.ops {
-                if let JsonOpContent::Map(JsonMapOp::Insert { value, .. }) = op.content {
-                    bytes += match value {
-                        LoroValue::String(s) => s.len(),
-                        LoroValue::Binary(b) => b.len(),
-                        _ => 0,
-                    };
-                    if bytes >= 4 << 20 {
-                        return true;
-                    }
-                }
-            }
-        }
-    }
-    false
+    crate::batches::exceeds(doc, &spans, (4 << 20) - 1)
 }

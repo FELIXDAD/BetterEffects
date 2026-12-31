@@ -367,6 +367,7 @@ fn run<T: Transport>(
             }
             let r = match m {
                 Out::Msg(m, _) => inner.send(m),
+                Out::Snapshot(doc, source) if inner.send_snapshot_of(&doc, &source) => Ok(()),
                 Out::Snapshot(doc, source) => match bae_model::export_in_steps(&source) {
                     Ok((data, version)) => inner.send(Message::Snapshot { doc, version, data }),
                     Err(e) => {

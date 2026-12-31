@@ -37,7 +37,7 @@
 
 10. 从头到尾读一遍存着的 map（`src/stored.rs`，以及 `src/loro.rs` 的 `LoroDoc::stored_containers`、`src/state/value_decode.rs` 的 `visit_map`、`src/utils/kv_wrapper.rs` 的 `scan_in_steps`、`size`、两层 store 里的 `all_stored`，只加了函数）。`stored_containers` 给出 kv 存储这一刻的一份（共用字节，不复制内容），前提是所有容器都已经编码在里面：刚从快照读入的文档就是这样；有还没编码的改动、有未提交的操作、或者是裁过历史的文档，返回 `None`。`stored::read_map` 直接在字节上读一个 map：它在谁里面（名字里的各级键）、每个键的文字、哪些子 map 还在。里面有列表、别的容器，或者字节读不懂，就报错，由调用的人改用原来的办法。不改文档，也不在文档里留下解码后的东西。
 
-11. `ChangeStore::export_ranges_aside`（`src/oplog/change_store.rs`）在已有的变更存储句柄上导出固定范围，复用原有的编码函数。后台只读已提交的操作，不触发文档提交，编码时也不占着文档的操作日志锁。调用方复核每位作者的覆盖范围。
+11. `ChangeStore::update_block_hint` 统计一段操作里的实际文本、二进制和列表值，避免把一笔很大的写入算成几个字节。`ChangeStore::export_ranges_aside`（`src/oplog/change_store.rs`）在已有的变更存储句柄上导出固定范围，复用原有的编码函数。后台只读已提交的操作，不触发文档提交，编码时也不占着文档的操作日志锁。调用方复核每位作者的覆盖范围。
 
 ## 为什么
 
