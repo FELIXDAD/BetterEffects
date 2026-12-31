@@ -22,6 +22,12 @@ const UNPACKED_KEPT: Duration = Duration::from_secs(14 * 24 * 3600);
 /// Written in a package's folder each time something is taken out of it.
 const OPENED: &str = ".opened";
 
+/// Used by an agent only after the normal locator returned Missing.
+pub trait OfflineCopy: std::fmt::Debug + Send + Sync {
+    fn find(&self, asset: &PrimView<'_>) -> Option<PathBuf>;
+    fn used(&self) -> bool;
+}
+
 /// Resolves `Asset` prims to files the decoders can open.
 #[derive(Clone, Debug)]
 pub struct AssetFiles {
@@ -31,6 +37,7 @@ pub struct AssetFiles {
     cache_dir: PathBuf,
     preview: Option<Arc<HashMap<PrimPath, PathBuf>>>,
     partial: bool,
+    offline: Option<Arc<dyn OfflineCopy>>,
     originals_lease: Option<Arc<dyn std::fmt::Debug + Send + Sync>>,
 }
 
@@ -88,6 +95,7 @@ impl AssetFiles {
             preview: None,
             partial: false,
             originals_lease: None,
+            offline: None,
         }
     }
 
@@ -112,12 +120,17 @@ impl AssetFiles {
         let Some(reference) = AssetFile::from_prim(asset) else {
             return Ok(None);
         };
-        self.resolve_file(&reference)
+        let found = self.resolve_file(&reference)?;
+        Ok(found.or_else(|| self.offline.as_ref()?.find(asset)))
     }
 
-    /// Whether this render is reading from the local originals cache.
-    pub fn has_originals(&self) -> bool {
-        self.originals_lease.is_some()
+    /// No access to the cache until a file is actually missing.
+    pub fn when_offline(&mut self, fallback: impl OfflineCopy + 'static) {
+        self.offline = Some(Arc::new(fallback));
+    }
+
+    pub(crate) fn used_offline_copy(&self) -> bool {
+        self.offline.as_ref().is_some_and(|f| f.used())
     }
 
     /// Keep a shared disk lease through every clone of this render's resolver.
@@ -128,12 +141,7 @@ impl AssetFiles {
     /// Only the queued original sources. Other inputs (e.g. package
     /// entries and effects) keep the ordinary resolver.
     pub fn use_originals(&mut self, files: HashMap<PrimPath, PathBuf>) {
-        self.use_shared_originals(Arc::new(files));
-    }
-
-    /// Share a completed lookup between samples of a contact sheet.
-    pub fn use_shared_originals(&mut self, files: Arc<HashMap<PrimPath, PathBuf>>) {
-        self.preview = Some(files);
+        self.preview = Some(Arc::new(files));
         self.partial = true;
     }
 

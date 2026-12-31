@@ -82,18 +82,61 @@ pub(super) fn mark(dir: &Path) -> std::io::Result<()> {
         .set_modified(SystemTime::now())
 }
 
-/// A contact sheet shares the local lookup but never keeps the disk lease.
-#[derive(Default)]
-pub struct AgentCopies {
+/// A contact sheet shares local lookups, never the disk lease.
+#[derive(Clone, Debug, Default)]
+pub struct AgentCopies(Arc<Mutex<Index>>);
+
+#[derive(Debug, Default)]
+struct Index {
     version: Option<(PathBuf, u64, SystemTime)>,
-    paths: Arc<std::collections::HashMap<bae_model::PrimPath, PathBuf>>,
+    paths: std::collections::HashMap<bae_model::PrimPath, Option<PathBuf>>,
     #[cfg(test)]
-    pub(super) scans: usize,
+    scans: usize,
+}
+
+#[derive(Debug)]
+struct Offline {
+    agent: AgentCopies,
+    dir: PathBuf,
+    revision: u64,
+    guard: std::sync::OnceLock<Option<Lease>>,
+}
+
+impl bae_render::OfflineCopy for Offline {
+    fn find(&self, asset: &bae_model::PrimView<'_>) -> Option<PathBuf> {
+        self.guard.get_or_init(|| lease(&self.dir).ok()).as_ref()?;
+        let stamp = self
+            .dir
+            .join(MARK)
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()?;
+        let version = (self.dir.clone(), self.revision, stamp);
+        let mut index = self.agent.0.lock();
+        if index.version.as_ref() != Some(&version) {
+            index.paths.clear();
+            index.version = Some(version);
+        }
+        if let Some(found) = index.paths.get(asset.path()) {
+            return found.clone();
+        }
+        #[cfg(test)]
+        {
+            index.scans += 1;
+        }
+        let path = FootagePlan::local_copy(asset, &self.dir);
+        index.paths.insert(asset.path().clone(), path.clone());
+        path
+    }
+
+    fn used(&self) -> bool {
+        self.guard.get().is_some()
+    }
 }
 
 impl AgentCopies {
     pub fn prepare(
-        &mut self,
+        &self,
         stage: &Stage,
         project: &Path,
         preview: &Path,
@@ -102,29 +145,13 @@ impl AgentCopies {
         self.resolve(stage, &project_cache(preview, project), files);
     }
 
-    pub(super) fn resolve(
-        &mut self,
-        stage: &Stage,
-        dir: &Path,
-        files: &mut bae_render::AssetFiles,
-    ) {
-        let Ok(guard) = lease(dir) else { return };
-        let Ok(stamp) = dir.join(MARK).metadata().and_then(|m| m.modified()) else {
-            return;
-        };
-        let version = (dir.to_owned(), stage.revision(), stamp);
-        if self.version.as_ref() != Some(&version) {
-            self.paths = Arc::new(FootagePlan::local_copies(stage, dir));
-            self.version = Some(version);
-            #[cfg(test)]
-            {
-                self.scans += 1;
-            }
-        }
-        if !self.paths.is_empty() {
-            files.hold_originals(guard);
-            files.use_shared_originals(self.paths.clone());
-        }
+    pub(super) fn resolve(&self, stage: &Stage, dir: &Path, files: &mut bae_render::AssetFiles) {
+        files.when_offline(Offline {
+            agent: self.clone(),
+            dir: dir.to_owned(),
+            revision: stage.revision(),
+            guard: Default::default(),
+        });
     }
 }
 

@@ -82,7 +82,7 @@ pub mod three_d;
 mod undrawn;
 
 pub use anim::{AnimEvaluator, LayerSwitchUse, ProxyUse, SwitchUse};
-pub use assets::AssetFiles;
+pub use assets::{AssetFiles, OfflineCopy};
 pub use bars::{
     ColorBars, Label, LabelMetrics, PLACEHOLDER_PROVIDER, PLACEHOLDER_SIZE, PlaceholderRef,
 };

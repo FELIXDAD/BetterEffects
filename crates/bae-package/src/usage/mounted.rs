@@ -54,48 +54,41 @@ impl FootagePlan {
     }
 
     /// Check only local files, even if the source share is offline.
-    pub fn local_copies(stage: &Stage, root: &Path) -> HashMap<PrimPath, PathBuf> {
-        stage
-            .prims_of(&PrimType::ASSET)
-            .iter()
-            .filter_map(|path| {
-                let asset = AssetEntry::from_prim(&stage.prim(path)?);
-                let data = std::fs::read(root.join(receipt(&asset)?)).ok()?;
-                let (dir, name, expected): (String, String, String) =
-                    serde_json::from_slice(&data).ok()?;
-                if dir.len() != 64
-                    || !dir.bytes().all(|b| b.is_ascii_hexdigit())
-                    || Path::new(&name).file_name()? != std::ffi::OsStr::new(&name)
-                {
-                    return None;
-                }
-                let folder = root.join(dir);
-                let files = folder.join("files");
-                let local = files.join(name);
-                if !folder.symlink_metadata().ok()?.is_dir()
-                    || !files.symlink_metadata().ok()?.is_dir()
-                    || !local.symlink_metadata().ok()?.is_file()
-                {
-                    return None;
-                }
-                let paths = match asset.sequence {
-                    Some(seq) => sequence::members_on_disk(&local, seq.pattern.as_deref()).ok()?,
-                    None => vec![local.clone()],
-                };
-                let mut bytes = Vec::new();
-                for frame in paths {
-                    let meta = frame.symlink_metadata().ok()?;
-                    if !meta.is_file() {
-                        return None;
-                    }
-                    member(&mut bytes, &frame, meta.len());
-                }
-                if key(&bytes) != expected {
-                    return None;
-                }
-                Some((path.clone(), local))
-            })
-            .collect()
+    pub fn local_copy(view: &PrimView<'_>, root: &Path) -> Option<PathBuf> {
+        let asset = AssetEntry::from_prim(view);
+        let data = std::fs::read(root.join(receipt(&asset)?)).ok()?;
+        let (dir, name, expected): (String, String, String) = serde_json::from_slice(&data).ok()?;
+        if dir.len() != 64
+            || !dir.bytes().all(|b| b.is_ascii_hexdigit())
+            || Path::new(&name).file_name()? != std::ffi::OsStr::new(&name)
+        {
+            return None;
+        }
+        let folder = root.join(dir);
+        let files = folder.join("files");
+        let local = files.join(name);
+        if !folder.symlink_metadata().ok()?.is_dir()
+            || !files.symlink_metadata().ok()?.is_dir()
+            || !local.symlink_metadata().ok()?.is_file()
+        {
+            return None;
+        }
+        let paths = match asset.sequence {
+            Some(seq) => sequence::members_on_disk(&local, seq.pattern.as_deref()).ok()?,
+            None => vec![local.clone()],
+        };
+        let mut bytes = Vec::new();
+        for frame in paths {
+            let meta = frame.symlink_metadata().ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            member(&mut bytes, &frame, meta.len());
+        }
+        if key(&bytes) != expected {
+            return None;
+        }
+        Some(local)
     }
 
     /// None for editing the project, a batch of intervals for rendering.

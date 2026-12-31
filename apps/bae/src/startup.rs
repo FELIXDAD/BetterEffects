@@ -116,7 +116,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     bae_host::prefs::apply(&prefs);
     {
         let render = matches!(&invocation, Invocation::Subcommand {name,..} if name=="render");
-        let agent = std::sync::Mutex::new(bae_ui_motion::AgentCopies::default());
+        let agent = bae_ui_motion::AgentCopies::default();
         fn progress(n: usize) {
             eprintln!(
                 "{}",
@@ -137,7 +137,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                     return;
                 };
                 if !render {
-                    agent.lock().unwrap().prepare(
+                    agent.prepare(
                         stage,
                         &path,
                         &prefs.current().preview_cache_dir(&dirs.cache),
