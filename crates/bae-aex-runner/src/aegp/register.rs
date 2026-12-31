@@ -108,6 +108,27 @@ unsafe extern "C" fn tracker(
     ok()
 }
 
+#[test]
+fn an_absent_tracker_table_is_a_parameter_error() {
+    let v = ae::A_Version {
+        majorS: 1,
+        minorS: 0,
+    };
+    // SAFETY: the tracker entry point must reject a null table without reading it.
+    let err = unsafe {
+        tracker(
+            v,
+            v,
+            1,
+            std::ptr::null(),
+            c"test".as_ptr(),
+            c"Test".as_ptr(),
+            std::ptr::null(),
+        )
+    };
+    assert_eq!(err, ae::A_Err_PARAMETER as ae::A_Err);
+}
+
 unsafe extern "C" fn preset_text(english: *const c_char, own: *const c_char) -> ae::A_Err {
     if english.is_null() || own.is_null() {
         bad()
