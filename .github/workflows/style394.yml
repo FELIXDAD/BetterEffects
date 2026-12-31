@@ -1,0 +1,58 @@
+name: Package release layer style assertions for NVIDIA
+on: { push: { branches: ['tmp/effects-style394-nvidia*'] } }
+permissions: { contents: read }
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 65
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Require an NVIDIA device before either pixel test
+        shell: python
+        run: |
+          from pathlib import Path
+          p=Path('crates/bae-effects/tests/layer_styles.rs')
+          src=p.read_text()
+          for name in ['outer_glow_at_a_partial_edge_is_concealed_only_once','styled_3d_layer_with_offset_track_matte']:
+              old='let Some(gpu) = context() else { return };'
+              start=src.index(old,src.index('fn '+name+'()'))
+              src=src[:start]+'''let gpu = context().expect("NOT TESTED: missing GPU");
+              let adapter = gpu.adapter_info();
+              eprintln!("STYLE_GPU name={} vendor={:#06x} backend={:?} type={:?}", adapter.name, adapter.vendor, adapter.backend, adapter.device_type);
+              assert!(adapter.vendor == 0x10de && !gpu.is_software(), "NOT TESTED: requires NVIDIA hardware");'''+src[start+len(old):]
+          p.write_text(src)
+      - name: Compile only
+        run: |
+          set -eo pipefail
+          mkdir results
+          git rev-parse HEAD^ | tee results/baseline.txt
+          git diff -- crates/bae-effects/tests/layer_styles.rs > results/gpu-only.diff
+          cargo test --release --locked -p bae-effects --test layer_styles --no-run --message-format=json > compile.json || { tail -10 compile.json; exit 1; }
+          python - <<'PY'
+          import json, shutil
+          exes = [m['executable'] for m in map(json.loads,open('compile.json',encoding='utf8')) if m.get('executable') and m['target']['name']=='layer_styles']
+          assert len(exes)==1,exes
+          shutil.copyfile(exes[0],'results/layer_styles.exe')
+          PY
+          cd results
+          sha256sum layer_styles.exe | tee checksums.txt
+          ./layer_styles.exe --list --exact outer_glow_at_a_partial_edge_is_concealed_only_once styled_3d_layer_with_offset_track_matte | tee tests.txt
+          grep -q '^2 tests' tests.txt
+          cat > run.cmd <<'CMD'
+          @echo off
+          setlocal
+          set BAE_REQUIRE_GPU=1
+          set BAE_GPU_VALIDATION=0
+          "%~dp0layer_styles.exe" --exact outer_glow_at_a_partial_edge_is_concealed_only_once styled_3d_layer_with_offset_track_matte --test-threads=1 --nocapture
+          exit /b %errorlevel%
+          CMD
+      - uses: actions/upload-artifact@v4
+        with: {name: layer-styles-nvidia-release, path: results/, retention-days: 5}
