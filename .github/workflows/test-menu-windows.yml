@@ -1,0 +1,49 @@
+name: Effect menu at 125 and 150 percent
+on:
+  push:
+    branches: ['tmp/feedback-menu-dpi-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 15
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-menu-release
+          cache-on-failure: true
+      - name: Set up a disposable desktop
+        run: |
+          New-Item -ItemType Directory -Force results/size
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow
+      - name: Build and read the changed window
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cargo xtask size --no-breakdown --json results/size/changed.json |& tee results/size/changed.log | tail -25
+          python -u menu_window.py target/release/bae.exe results/checked |& tee results/check.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: menu-window
+          path: |
+            results/size
+            results/*.txt
+            results/*/*/*.png
+            results/*/*/bae.txt
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: menu-retry-exe
+          path: target/release/bae.exe
+          retention-days: 1
