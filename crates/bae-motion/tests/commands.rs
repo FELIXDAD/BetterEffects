@@ -3945,6 +3945,55 @@ fn replaced_media_counts_as_used_footage() {
 /// the layer split there (each piece marked at its start), the pieces
 /// pre-composed into a "Scene Edit Detection" folder; one undo step.
 #[test]
+fn scene_edits_number_shots_and_remove_old_markers_only_on_split() {
+    for precomps in [false, true] {
+        let mut fx = Fx::new();
+        let comp = fx.comp();
+        let layer = fx.layer(&comp, "solid", json!({"name":"ShotName"}));
+        let times = [2 * SEC, 4 * SEC, 6 * SEC];
+        fx.run(
+            "layer.apply_scene_edits",
+            json!({"layer":layer, "times":times, "markers":true}),
+        );
+        let markers = bae_motion::markers::markers_of(&fx.stage, &layer);
+        assert_eq!(markers.len(), 3);
+        for (i, (path, _)) in markers.iter().enumerate() {
+            assert_eq!(
+                fx.value(path, "comment"),
+                Some(Value::String((i + 1).to_string()))
+            );
+            assert_eq!(fx.value(path, "segment"), Some(Value::Bool(false)));
+            assert_eq!(fx.value(path, "protected_region"), Some(Value::Bool(false)));
+            assert_eq!(fx.value(path, "duration"), Some(Value::Time(Time(0))));
+        }
+        fx.run(
+            "layer.apply_scene_edits",
+            json!({"layer":layer, "times":times, "split":true, "precomps":precomps}),
+        );
+        let layers = query::comp_layers(&fx.stage, &comp);
+        assert_eq!(layers.len(), 4);
+        for (path, number) in layers.iter().zip((1..=4).rev()) {
+            assert_eq!(
+                query::display_name_of(&fx.stage, path),
+                format!("ShotName {number}")
+            );
+            assert!(bae_motion::markers::markers_of(&fx.stage, path).is_empty());
+            if precomps {
+                let source = query::precomp_source(&fx.stage, path).unwrap();
+                assert_eq!(
+                    query::display_name_of(&fx.stage, &source),
+                    format!("ShotName Comp {number}")
+                );
+                let inner = query::comp_layers(&fx.stage, &source);
+                assert!(bae_motion::markers::markers_of(&fx.stage, &inner[0]).is_empty());
+            }
+        }
+        fx.stage.undo(&fx.author).unwrap();
+        assert_eq!(bae_motion::markers::markers_of(&fx.stage, &layer), markers);
+    }
+}
+
+#[test]
 fn scene_edits_mark_split_and_precompose() {
     let mut fx = Fx::new();
     let comp = fx.comp();
