@@ -2438,6 +2438,8 @@ const STYLES_LACK: &str =
     "No graphics card: some styles of layer “{layer}” are missing in frames {frames}";
 const COARSER: &str = "Layer “{layer}” is less sharp in frames {frames}: it needs a larger picture than the graphics card has room for";
 const WITHOUT_OWN_BLUR: &str = "Effect “{effect}” was drawn without the motion blur it makes itself (frames {frames}): the plug-in stopped when it drew it. How the layer moves is blurred as before";
+const APPROXIMATE_SCENE: &str =
+    "Effect “{effect}” used approximate scene values at {count} times per frame (frames {frames})";
 
 /// The warning for an effect left out of frames.
 fn failed_effect(stage: &Stage, failed: &bae_render::FailedEffect) -> String {
@@ -2475,6 +2477,15 @@ fn failed_effect(stage: &Stage, failed: &bae_render::FailedEffect) -> String {
 /// settings ask for.
 fn short_effect(stage: &Stage, short: &bae_render::ShortEffect) -> String {
     let shortage = &short.shortage;
+    if shortage.approximate != 0 {
+        return tr(APPROXIMATE_SCENE)
+            .replace(
+                "{effect}",
+                &crate::effects::instance_name(stage, &shortage.path),
+            )
+            .replace("{count}", &shortage.approximate.to_string())
+            .replace("{frames}", &bae_render::frame_spans(&short.frames));
+    }
     if shortage.own_blur {
         return tr(WITHOUT_OWN_BLUR)
             .replace(
@@ -4529,6 +4540,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Queued", "已加入队列"),
     ("Done", "完成"),
     ("Done (with Warnings)", "完成（有警告）"),
+    (
+        APPROXIMATE_SCENE,
+        "效果“{effect}”在第 {frames} 帧使用了近似的合成信息，每帧有 {count} 个时刻是近似值",
+    ),
     (
         WITHOUT_OWN_BLUR,
         "效果“{effect}”没有画它自己的运动模糊（第 {frames} 帧）：插件画那层模糊时出错停了。图层移动的模糊照旧",

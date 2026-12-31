@@ -2,9 +2,14 @@
 //! answer is planned again with it, and the next ones come with it.
 
 use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 use bae_aex_host::ipc::MOST_MOMENTS;
-use bae_model::PrimPath;
+use bae_model::{PrimPath, Time};
+use bae_render::effect::{LayerDetail, Moment, ReadMoment};
+use bae_render::{Effect, EffectParams, RenderError};
+
+use super::AexEffect;
 
 /// How often a frame is planned again for that: one that asks elsewhere every time stays
 /// without.
@@ -26,6 +31,114 @@ pub(super) struct Moments {
     asked: HashMap<PrimPath, Asked>,
     /// Keep a frame's actual reads separate from the predictions for its neighbours.
     again: HashMap<(PrimPath, i64), Retry>,
+    /// Just the most recent window. Never hold the planning lock across evaluation.
+    history: Option<Arc<Window>>,
+}
+
+#[derive(Debug, PartialEq)]
+struct Scope {
+    document: u64,
+    effect: PrimPath,
+    scale: u64,
+    detail: LayerDetail,
+}
+
+#[derive(Debug)]
+struct Sample {
+    scene: Moment,
+    packed: OnceLock<Arc<bae_aex_host::ipc::Moment>>,
+}
+
+#[derive(Debug)]
+struct Window {
+    scope: Scope,
+    samples: Vec<Arc<Sample>>,
+}
+
+impl Window {
+    fn at(&self, time: Time) -> Option<&Arc<Sample>> {
+        let i = self
+            .samples
+            .binary_search_by_key(&time, |s| s.scene.time)
+            .ok()?;
+        self.samples.get(i)
+    }
+
+    fn next(
+        scope: Scope,
+        previous: Option<&Self>,
+        times: Vec<Time>,
+        read: &mut ReadMoment<'_>,
+    ) -> Result<Self, RenderError> {
+        let previous = previous.filter(|old| scope.document != 0 && old.scope == scope);
+        let mut samples = Vec::with_capacity(times.len());
+        for time in times {
+            if let Some(known) = previous.and_then(|w| w.at(time)) {
+                samples.push(known.clone());
+            } else if let Some(scene) = read(time)? {
+                samples.push(Arc::new(Sample {
+                    scene,
+                    packed: OnceLock::new(),
+                }));
+            }
+        }
+        Ok(Self { scope, samples })
+    }
+}
+
+impl AexEffect {
+    pub(super) fn scenes(
+        &self,
+        p: &EffectParams<'_>,
+        read: &mut ReadMoment<'_>,
+    ) -> Result<Vec<Moment>, RenderError> {
+        let times = self.scene_times(p);
+        if times.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Audio sources can change independently of the stage revision.
+        let scope = Scope {
+            document: if self.listens() { 0 } else { p.document },
+            effect: p.effect.path.clone(),
+            scale: p.scale.to_bits(),
+            detail: self.layer_detail(),
+        };
+        let previous = self.moments.lock().history.clone();
+        let window = Window::next(scope, previous.as_deref(), times, read)?;
+        let scenes = window.samples.iter().map(|s| s.scene.clone()).collect();
+        self.moments.lock().history = Some(Arc::new(window));
+        Ok(scenes)
+    }
+
+    pub(super) fn packed_moments(
+        &self,
+        p: &EffectParams<'_>,
+    ) -> Vec<Arc<bae_aex_host::ipc::Moment>> {
+        if p.moments.is_empty() {
+            return Vec::new();
+        }
+        let window = self.moments.lock().history.clone();
+        p.moments
+            .iter()
+            .map(|m| {
+                // A different frame may have been planned since this one. Only
+                // share the encoding of the exact snapshots this graph retained.
+                let sample = window
+                    .as_ref()
+                    .filter(|w| w.scope.scale == p.scale.to_bits())
+                    .and_then(|w| w.at(m.time))
+                    .filter(|s| {
+                        Arc::ptr_eq(&s.scene.layers, &m.layers)
+                            && Arc::ptr_eq(&s.scene.masks, &m.masks)
+                    });
+                let encode = || Arc::new(self.moment(p, m));
+                match sample {
+                    Some(s) => s.packed.get_or_init(encode).clone(),
+                    None => encode(),
+                }
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -133,6 +246,55 @@ impl Moments {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adjacent_frames_evaluate_one_new_scene_until_an_edit() {
+        let scope = |document, detail| Scope {
+            document,
+            effect: PrimPath::new("/comps/main/layers/a/effects/b").unwrap(),
+            scale: 1.0_f64.to_bits(),
+            detail,
+        };
+        let calls = std::cell::Cell::new(0);
+        let mut read = |time| {
+            calls.set(calls.get() + 1);
+            Ok(Some(Moment {
+                time,
+                layers: Arc::default(),
+                masks: Arc::default(),
+            }))
+        };
+        let times = |n| {
+            (n..n + 200)
+                .map(|i| Time::from_seconds(f64::from(i) / 25.0))
+                .collect()
+        };
+        let mut window = None;
+        for i in 0..60 {
+            window = Some(
+                Window::next(
+                    scope(1, LayerDetail::Keys),
+                    window.as_ref(),
+                    times(i),
+                    &mut read,
+                )
+                .unwrap(),
+            );
+            assert_eq!(calls.get(), 200 + i);
+        }
+        for (i, key) in [
+            scope(2, LayerDetail::Keys),
+            scope(2, LayerDetail::Trees),
+            scope(0, LayerDetail::Trees),
+            scope(0, LayerDetail::Trees),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            window = Some(Window::next(key, window.as_ref(), times(59), &mut read).unwrap());
+            assert_eq!(calls.get(), 259 + 200 * (i as i32 + 1));
+        }
+    }
 
     #[test]
     fn one_frame_can_ask_for_two_hundred_past_light_positions() {

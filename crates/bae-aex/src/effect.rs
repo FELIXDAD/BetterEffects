@@ -2192,11 +2192,8 @@ impl AexEffect {
             beside: Self::beside(params),
             ocio: params.ocio.map(ocio_names),
             masks_move: params.masks_move,
-            moments: params
-                .moments
-                .iter()
-                .map(|m| self.moment(params, m))
-                .collect(),
+            moments: self.packed_moments(params),
+            moment_order: Vec::new(),
             // Of what an effect before drew around the layer AE 26.2.1 names all, whatever
             // part shows; of a layer with a mask only what that leaves, which is what it gets.
             all: (params.input_all)
@@ -2223,24 +2220,14 @@ impl AexEffect {
         bae_aex_host::ipc::Moment {
             time: m.time.as_seconds(),
             layers,
-            masks: (1..).zip(&m.masks).map(mask_path).collect(),
+            masks: (1..).zip(m.masks.iter()).map(mask_path).collect(),
         }
     }
 
-    /// Whether the frame is to be planned again: its plug-in asked what the comp is at
-    /// `times`, and was told of the frame's. After some tries the frame stays, and says so.
+    /// Once the retry budget runs out keep the draw with its nearest samples.
     fn again_with_moments(&self, params: &EffectParams<'_>, times: &[f64]) -> bool {
         let now = params.comp_time.as_seconds();
-        let mut moments = self.moments.lock();
-        moments
-            .again(&params.effect.path, now, times)
-            .unwrap_or_else(|| {
-                let why = "it asked what the comp is at other times in every try: \
-                           some of it is as in the frame";
-                tracing::warn!("{}: {why}", self.def.name);
-                bae_render::effect::effect_failed(&self.def.name, why);
-                false
-            })
+        self.moments.lock().again(&params.effect.path, now, times) == Some(true)
     }
 
     /// The effect's layer in its comp, and which of the layer's effects it is.
@@ -3797,17 +3784,28 @@ impl AexEffect {
             }
             self.plugin.weigh(runner, layout.len);
             steps[2] = Instant::now();
-            Ok((frames, frame_memory, (asked, runner.take_moments())))
+            Ok((
+                frames,
+                frame_memory,
+                (asked, runner.take_moments(), runner.approximate_moments()),
+            ))
         })?;
         self.note_own(ctx.gpu, params, (steps[1], steps[2]));
         if self.plugin.own_blur.drew() {
             let detail = "it is not told of the composition's motion blur";
             self.plugin.notice(NoticeKind::NoOwnBlur, detail.into());
         }
-        let (asked, moments) = asked;
+        let (asked, moments, approximate) = asked;
         let again = self.again_with_values(params, &asked);
         if self.again_with_moments(params, &moments) || again {
             return Err(MORE_VALUES.into());
+        }
+        if approximate != 0 {
+            tracing::warn!(
+                "{}: approximate scene values at {approximate} times",
+                self.def.name
+            );
+            bae_render::effect::effect_approximate(params, &self.def.name, approximate);
         }
         let image = self.read_output(
             ctx,
@@ -4813,6 +4811,14 @@ impl Effect for AexEffect {
         let moments = self.moments.lock();
         let times = moments.of(&params.effect.path, params.comp_time.as_seconds());
         times.into_iter().map(Time::from_seconds).collect()
+    }
+
+    fn scene_moments(
+        &self,
+        params: &EffectParams<'_>,
+        read: &mut bae_render::effect::ReadMoment<'_>,
+    ) -> Result<Vec<bae_render::effect::Moment>, RenderError> {
+        self.scenes(params, read)
     }
 
     /// What of its input a SmartFX plug-in checks out for `output`

@@ -1439,7 +1439,7 @@ pub(crate) struct FrameCall {
     /// Some of `masks` may be otherwise at other times.
     pub(crate) masks_move: bool,
     /// The comp at other times, as BAE sent it ([`Self::then_at`]).
-    moments: Vec<Moment>,
+    moments: Vec<Arc<Moment>>,
     /// The comp times read in this frame, including a reused pre-render.
     moments_wanted: MomentRequests,
     /// Arbitrary data made for this frame: the parameter, its handle.
@@ -1500,14 +1500,16 @@ const MOST_MOMENTS: usize = bae_aex_host::ipc::MOST_MOMENTS;
 #[derive(Default)]
 struct MomentRequests {
     times: Vec<f64>,
-    missing: bool,
+    missing: usize,
+    /// Count a time once even when many lights and streams need it.
+    overflow: std::collections::BTreeSet<i64>,
 }
 
 impl MomentRequests {
     /// A retry replaces the predictions, so it needs every time read so far.
     /// Keep a successful pre-render's reads for its matching render.
     fn take_if_missing(&mut self) -> Vec<f64> {
-        if self.missing {
+        if self.missing != 0 {
             std::mem::take(self).times
         } else {
             Vec::new()
@@ -1906,30 +1908,37 @@ impl FrameCall {
         let near = |at: f64| (at - t).abs() <= 1e-6;
         if self.still.is_some() {
             let its = |m: &Moment| near(m.time) && m.of == Some(id);
-            if !self.moments.iter().any(its) {
+            if !self.moments.iter().any(|m| its(m)) {
                 self.moment_of_still(t, id)?;
             }
-            return self.moments.iter().find(|m| its(m));
+            return self.moments.iter().find(|m| its(m)).map(Arc::as_ref);
         }
-        // scene_times sends snapshots in order. Many layers can share each instant.
-        let at = self
-            .moments
-            .partition_point(|m| m.time < t && !near(m.time));
-        let there = self.moments.get(at).filter(|m| near(m.time));
-        let MomentRequests { times, missing } = &mut self.moments_wanted;
+        // A provisional frame can be the final one when the history or
+        // retry budget runs out. Use the closest sample even in the gap.
+        let at = self.moments.partition_point(|m| m.time < t);
+        let closest = match (self.moments[..at].last(), self.moments.get(at)) {
+            (Some(a), Some(b)) if t - a.time <= b.time - t => Some(a),
+            (a, b) => b.or(a),
+        };
+        let hit = closest.is_some_and(|m| near(m.time));
+        let MomentRequests {
+            times,
+            missing,
+            overflow,
+        } = &mut self.moments_wanted;
         let i = times.partition_point(|a| *a < t && !near(*a));
         if !times.get(i).is_some_and(|a| near(*a)) {
             if times.len() < MOST_MOMENTS {
                 times.insert(i, t);
-                if there.is_none() {
-                    *missing = true;
+                if !hit {
+                    *missing += 1;
                     crate::gaps::then(what);
                 }
-            } else if there.is_none() {
-                crate::gaps::as_now(what);
+            } else if !hit {
+                overflow.insert((t * 1e6).round() as i64);
             }
         }
-        there
+        closest.map(Arc::as_ref)
     }
 
     /// The plug-in asks about the comp's layers what BAE did not send.
@@ -6537,16 +6546,7 @@ impl Module {
                 all: context.all,
                 asked_values: std::sync::Mutex::default(),
                 masks_move: context.masks_move,
-                moments: (context.moments.iter())
-                    .map(|m| Moment {
-                        time: m.time,
-                        of: None,
-                        comp: (m.layers.iter())
-                            .map(|l| comp_slot_at(&when, m.time, l))
-                            .collect(),
-                        masks: m.masks.clone(),
-                    })
-                    .collect(),
+                moments: lists::history(&when, context),
                 moments_wanted: Default::default(),
                 arbitrary,
                 comp: comp.iter().map(|l| comp_slot(&when, l)).collect(),
@@ -6922,6 +6922,8 @@ impl Module {
         // SAFETY: `frame` is the live call's frame.
         let (read, late, sounds) = unsafe {
             instance.asked_values = (*frame).take_asked_values();
+            let reads = &(*frame).moments_wanted;
+            instance.approximate = reads.missing + reads.overflow.len();
             instance.asked_moments = (*frame).moments_wanted.take_if_missing();
             let sounds = std::mem::take(&mut (*frame).sounds_wanted);
             let sent = (*frame).sounds.iter().zip(&(*frame).heard);
@@ -7980,6 +7982,8 @@ pub struct Instance {
     asked_values: Vec<f64>,
     /// [`Self::take_moments`].
     asked_moments: Vec<f64>,
+    /// Distinct times answered approximately in this draw, including overflow.
+    approximate: usize,
     /// [`Self::take_unheard`].
     unheard: Vec<SoundAsk>,
     /// Sounds the last frame did not give back.
@@ -8005,8 +8009,11 @@ impl Instance {
     }
 
     /// [`PreRendered::moments_at`] of the last frame rendered.
-    pub fn take_moments(&mut self) -> Vec<f64> {
-        std::mem::take(&mut self.asked_moments)
+    pub fn take_moments(&mut self) -> (Vec<f64>, usize) {
+        (
+            std::mem::take(&mut self.asked_moments),
+            std::mem::take(&mut self.approximate),
+        )
     }
 
     /// The sounds of the last frame rendered that it did not ask for.
@@ -8398,6 +8405,33 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
+    fn a_sliding_light_history_reuses_only_unchanged_slots() {
+        let mut context = FrameContext::default();
+        context.animation.document = 1;
+        let sample = |time| {
+            Arc::new(bae_aex_host::ipc::Moment {
+                time,
+                layers: Vec::new(),
+                masks: Vec::new(),
+            })
+        };
+        context.moments = vec![sample(0.), sample(1.)];
+        let mut when = still_frame();
+        let first = lists::history(&when, &context);
+        context.moments.remove(0);
+        context.moments.push(sample(2.));
+        when.at.time += when.at.step;
+        let next = lists::history(&when, &context);
+        assert!(Arc::ptr_eq(&first[1], &next[0]));
+        when.at.scale += 1;
+        let scaled = lists::history(&when, &context);
+        assert!(!Arc::ptr_eq(&next[0], &scaled[0]));
+        context.animation.document += 1;
+        let edited = lists::history(&when, &context);
+        assert!(!Arc::ptr_eq(&scaled[0], &edited[0]));
+    }
+
+    #[test]
     fn collect_a_whole_light_history_before_retrying() {
         let empty: &[CompLayer] = &[];
         let mut frame = FrameCall::bare(still_frame(), Vec::new(), empty);
@@ -8417,18 +8451,19 @@ pub(crate) mod tests {
     fn a_light_history_retry_includes_the_times_that_already_arrived() {
         let empty: &[CompLayer] = &[];
         let mut frame = FrameCall::bare(still_frame(), Vec::new(), empty);
-        frame.moments.push(Moment {
+        frame.moments.push(Arc::new(Moment {
             time: 1.0,
             of: None,
             comp: Vec::new(),
             masks: Vec::new(),
-        });
+        }));
         assert!(frame.then_at(1.0, "a moving light", 2).is_some());
         // A successful pre-render may be reused. It must not ask for a retry
         // itself, or lose these reads when the render needs another instant.
         assert!(frame.moments_wanted.take_if_missing().is_empty());
         assert!(frame.then_at(1.0 + 1e-8, "a moving light", 3).is_some());
-        assert!(frame.then_at(2.0, "a moving light", 3).is_none());
+        assert_eq!(frame.then_at(2.0, "a moving light", 3).unwrap().time, 1.0);
+        assert_eq!(frame.moments_wanted.missing, 1);
         let asked = frame.moments_wanted.take_if_missing();
         assert_eq!(asked, [1.0, 2.0]);
     }
@@ -8439,17 +8474,25 @@ pub(crate) mod tests {
         let mut frame = FrameCall::bare(still_frame(), Vec::new(), empty);
         assert!(frame.then_at(f64::NAN, "a moving light", 2).is_none());
         for i in 0..MOST_MOMENTS {
-            frame.moments.push(Moment {
+            frame.moments.push(Arc::new(Moment {
                 time: i as f64,
                 of: None,
                 comp: Vec::new(),
                 masks: Vec::new(),
-            });
+            }));
         }
         for i in (0..MOST_MOMENTS).rev() {
             assert!(frame.then_at(i as f64, "a moving light", 2).is_some());
         }
-        assert!(frame.then_at(-1.0, "a moving light", 2).is_none());
+        for id in [2, 3] {
+            for (t, nearest) in [(-1.0, 0.0), (3.4, 3.0), (3.6, 4.0), (300.0, 255.0)] {
+                assert_eq!(
+                    frame.then_at(t, "a moving light", id).unwrap().time,
+                    nearest
+                );
+            }
+        }
+        assert_eq!(frame.moments_wanted.overflow.len(), 4);
         assert_eq!(frame.moments_wanted.times.len(), MOST_MOMENTS);
         assert!(frame.moments_wanted.take_if_missing().is_empty());
     }

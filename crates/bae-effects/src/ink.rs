@@ -840,6 +840,14 @@ impl Effect for Told {
         self.effect.scene_times(p)
     }
 
+    fn scene_moments(
+        &self,
+        p: &EffectParams<'_>,
+        read: &mut bae_render::effect::ReadMoment<'_>,
+    ) -> Result<Vec<bae_render::effect::Moment>, RenderError> {
+        self.effect.scene_moments(p, read)
+    }
+
     fn def(&self) -> &EffectDef {
         self.effect.def()
     }

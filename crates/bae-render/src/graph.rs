@@ -7791,29 +7791,29 @@ impl Builder<'_, '_> {
         params: &EffectParams<'_>,
         h: &mut FxHasher,
     ) -> Result<Vec<crate::effect::Moment>, RenderError> {
-        if !effect.uses_comp_layers() {
+        if !effect.uses_comp_layers() || self.frames.is_none() {
             return Ok(Vec::new());
         }
-        let mut moments = Vec::new();
-        for time in effect.scene_times(params) {
-            let Some(frames) = self.frames.as_mut() else {
-                break;
-            };
+        let moments = effect.scene_moments(params, &mut |time| {
             self.time_dependent = true;
-            let Some(then) = frames.comp_at(&comp.path, time)? else {
-                continue;
+            let Some(then) = self.frames.as_mut().unwrap().comp_at(&comp.path, time)? else {
+                return Ok(None);
             };
             let own = then.layers.iter().find(|l| l.path == layer.path);
             let masks = own.map_or(Vec::new(), |l| effect_paths(effect, params, &then, l));
             let layers = self.scene_for(&then, effect);
-            time.hash(h);
-            hash_scene_layers(&layers, h);
-            masks.iter().for_each(|m| m.hash_into(h));
-            moments.push(crate::effect::Moment {
+            Ok(Some(crate::effect::Moment {
                 time,
                 layers,
-                masks,
-            });
+                masks: masks.into(),
+            }))
+        })?;
+        // A cache hit depends on the very same scene data as a fresh evaluation.
+        self.time_dependent |= !moments.is_empty();
+        for m in &moments {
+            m.time.hash(h);
+            hash_scene_layers(&m.layers, h);
+            m.masks.iter().for_each(|mask| mask.hash_into(h));
         }
         Ok(moments)
     }

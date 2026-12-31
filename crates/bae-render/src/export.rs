@@ -2758,6 +2758,14 @@ impl ShortEffect {
     /// pictures its settings ask for on frames 0–2: GPU memory has no room
     /// for more`; or that its own motion blur is missing.
     pub fn warning(&self) -> String {
+        if self.shortage.approximate != 0 {
+            return format!(
+                "effect “{}” used approximate scene values at {} times per frame on {}",
+                self.shortage.name,
+                self.shortage.approximate,
+                frames_text(&self.frames)
+            );
+        }
         if self.shortage.own_blur {
             return format!(
                 "effect “{}” was drawn without the motion blur it makes itself on {}: the \
@@ -3416,7 +3424,11 @@ fn export_continuous(
             let number = frame.unwrap_or(index as i64);
             for s in &rendered.effect_shortages {
                 let same = |e: &&mut ShortEffect| {
-                    (&e.shortage.path, e.shortage.own_blur) == (&s.path, s.own_blur)
+                    (
+                        &e.shortage.path,
+                        e.shortage.own_blur,
+                        e.shortage.approximate,
+                    ) == (&s.path, s.own_blur, s.approximate)
                 };
                 let known = short_effects.iter_mut().find(same);
                 match known {
@@ -3563,6 +3575,27 @@ fn export_continuous(
 #[cfg(test)]
 mod ahead_tests {
     use super::*;
+
+    #[test]
+    fn approximate_scene_values_are_a_warning_for_a_drawn_effect() {
+        use crate::effect::{effect_approximate, take_effect_failures, take_effect_shortages};
+        let example = crate::RenderEffect {
+            path: bae_model::PrimPath::new("/comps/main/layers/a/effects/b").unwrap(),
+            effect: "Lights".into(),
+            enabled: true,
+            params: Vec::new(),
+        };
+        effect_approximate(&crate::EffectParams::new(&example), "Lights", 3);
+        assert!(take_effect_failures().is_empty());
+        let short = ShortEffect {
+            shortage: take_effect_shortages().pop().unwrap(),
+            frames: vec![31],
+        };
+        assert_eq!(
+            short.warning(),
+            "effect “Lights” used approximate scene values at 3 times per frame on frame 31"
+        );
+    }
 
     #[test]
     fn unmanaged_half_gray_keeps_its_existing_float_output_gamma() {

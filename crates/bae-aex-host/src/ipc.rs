@@ -479,7 +479,11 @@ pub struct FrameContext {
     pub masks_move: bool,
     /// The comp at other times the plug-in asked about before ([`PreRendered::moments_at`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub moments: Vec<Moment>,
+    pub moments: Vec<Arc<Moment>>,
+    /// Only on the wire. Zero consumes a new snapshot, otherwise a one-based
+    /// index in the preceding window of snapshots held by this runner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moment_order: Vec<u16>,
     /// All that there is of the input (left, top, right, bottom, in its pixels), where the
     /// frame has only the part of it that is needed. `None`: the frame has all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -589,6 +593,7 @@ impl FrameContext {
             ocio: self.ocio.clone(),
             masks_move: self.masks_move,
             moments: self.moments.clone(),
+            moment_order: self.moment_order.clone(),
             all: self.all,
         }
     }
@@ -1766,8 +1771,9 @@ pub enum Reply {
     /// [`Self::Rendered`], but the plug-in asked for values BAE did not send, and got the
     /// nearest ones: all times it asked at ([`PreRendered::values_at`]). Or it did not
     /// ask for these of the sounds it was sent ([`FrameContext::sounds`]). Or it asked what
-    /// the comp is at these times ([`PreRendered::moments_at`]), and was told of the frame's.
-    RenderedAsking(Vec<f64>, Vec<SoundAsk>, Vec<f64>),
+    /// the comp is at these times ([`PreRendered::moments_at`]). The last number counts
+    /// approximate answers even when no further samples can be requested.
+    RenderedAsking(Vec<f64>, Vec<SoundAsk>, Vec<f64>, usize),
     /// [`Request::Bounds`].
     Bounds(PreRendered),
     /// Done.
@@ -2164,6 +2170,8 @@ pub struct Runner {
     asked: Vec<f64>,
     /// [`Runner::take_moments`].
     moments: Vec<f64>,
+    approximate: usize,
+    history: crate::history::History,
     /// [`Runner::take_unheard`].
     unheard: Vec<SoundAsk>,
     /// How long a plug-in may take to load.
@@ -2322,6 +2330,8 @@ impl Runner {
             wanted: None,
             asked: Vec::new(),
             moments: Vec::new(),
+            approximate: 0,
+            history: Default::default(),
             unheard: Vec::new(),
             load_timeout: LOAD_TIMEOUT,
             alone: None,
@@ -2356,6 +2366,12 @@ impl Runner {
             self.restores = Some(id).filter(|id| *id != 0);
         }
         context
+    }
+
+    fn frame_told(&mut self, instance: u64, context: &FrameContext) -> FrameContext {
+        let mut frame = self.told(instance, context);
+        self.history.pack(&mut frame);
+        frame
     }
 
     fn leaves_out(&self, kept: &Kept) -> bool {
@@ -2457,6 +2473,7 @@ impl Runner {
     fn tell_all_again(&mut self) {
         tracing::debug!("{}: the list of layers is sent again", self.serves);
         self.lists.clear();
+        self.history = Default::default();
         self.keys = KeysHeld::default();
         self.kept.clear();
     }
@@ -2948,7 +2965,7 @@ impl Runner {
                 values: values.to_vec(),
                 frame,
                 comp: self.list_told(comp),
-                context: self.told(instance, context),
+                context: self.frame_told(instance, context),
             };
             return match self.exchange_frame(&request)? {
                 Reply::Bounds(said) => {
@@ -3039,7 +3056,7 @@ impl Runner {
     ) -> Result<(), RunnerError> {
         let mut again = false;
         loop {
-            let context = self.told(instance, context);
+            let context = self.frame_told(instance, context);
             let comp = self.list_told(comp);
             let shm = self
                 .shm
@@ -3068,8 +3085,12 @@ impl Runner {
                     | Reply::NeedsList
             );
             return match reply {
-                Reply::Rendered => Ok(()),
-                Reply::RenderedAsking(times, unheard, moments) => {
+                Reply::Rendered => {
+                    self.approximate = 0;
+                    Ok(())
+                }
+                Reply::RenderedAsking(times, unheard, moments, approximate) => {
+                    self.approximate = approximate;
                     (self.asked, self.unheard, self.moments) = (times, unheard, moments);
                     Ok(())
                 }
@@ -3096,6 +3117,11 @@ impl Runner {
     /// ([`Reply::RenderedAsking`]).
     pub fn take_moments(&mut self) -> Vec<f64> {
         std::mem::take(&mut self.moments)
+    }
+
+    /// How many distinct comp times used an approximate answer in the last draw.
+    pub fn approximate_moments(&self) -> usize {
+        self.approximate
     }
 
     /// The sounds the last frame was sent and did not ask for

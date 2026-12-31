@@ -230,12 +230,12 @@ impl FrameCall {
         if self.moments.len() == MOST {
             self.moments.remove(0);
         }
-        self.moments.push(Moment {
+        self.moments.push(Arc::new(Moment {
             time: t,
             of: Some(layer),
             comp,
             masks: Vec::new(),
-        });
+        }));
         Some(())
     }
 }

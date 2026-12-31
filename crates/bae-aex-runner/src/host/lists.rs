@@ -8,6 +8,73 @@ use bae_aex_host::layers::{ListTold, ListsHeld};
 
 use super::{keys, tree};
 
+struct Window {
+    document: u64,
+    when: super::When,
+    samples: Vec<(Arc<bae_aex_host::ipc::Moment>, Arc<super::Moment>)>,
+}
+
+/// Keep the converted layer slots of the last window as well as the raw IPC
+/// data. Only the fields of When inherited by comp_slot_at affect these slots.
+pub(super) fn history(
+    when: &super::When,
+    context: &bae_aex_host::ipc::FrameContext,
+) -> Vec<Arc<super::Moment>> {
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<Window>> = const { std::cell::RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| {
+        let document = context.animation.document;
+        if last
+            .as_ref()
+            .is_some_and(|w| w.document != document || document == 0)
+        {
+            *last = None;
+        }
+        if context.moments.is_empty() {
+            return Vec::new();
+        }
+        let previous = last.as_ref().filter(|w| {
+            let old = &w.when;
+            old.at.step == when.at.step
+                && old.at.scale == when.at.scale
+                && old.layer.comp_background == when.layer.comp_background
+                && old.scale == when.scale
+                && old.linear == when.linear
+                && old.asked == when.asked
+        });
+        let mut samples = Vec::with_capacity(context.moments.len());
+        let mut slots = Vec::with_capacity(context.moments.len());
+        for m in &context.moments {
+            let known = previous.and_then(|w| {
+                let i = w.samples.partition_point(|(old, _)| old.time < m.time);
+                let (old, value) = w.samples.get(i)?;
+                Arc::ptr_eq(old, m).then(|| value.clone())
+            });
+            let slot = known.unwrap_or_else(|| {
+                Arc::new(super::Moment {
+                    time: m.time,
+                    of: None,
+                    comp: m
+                        .layers
+                        .iter()
+                        .map(|l| super::comp_slot_at(when, m.time, l))
+                        .collect(),
+                    masks: m.masks.clone(),
+                })
+            });
+            samples.push((m.clone(), slot.clone()));
+            slots.push(slot);
+        }
+        *last = Some(Window {
+            document,
+            when: *when,
+            samples,
+        });
+        slots
+    })
+}
+
 #[derive(Default)]
 struct Store {
     held: ListsHeld,

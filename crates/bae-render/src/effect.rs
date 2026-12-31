@@ -909,8 +909,11 @@ pub struct Moment {
     /// [`EffectParams::comp_layers`] then.
     pub layers: Arc<[SceneLayer]>,
     /// [`EffectParams::mask_paths`] then.
-    pub masks: Vec<RenderMask>,
+    pub masks: Arc<[RenderMask]>,
 }
+
+/// Evaluate one additional composition time for an effect.
+pub type ReadMoment<'a> = dyn FnMut(Time) -> Result<Option<Moment>, RenderError> + 'a;
 
 /// One of the parts an effect draws in ([`Effect::layers_at_once`]).
 #[derive(Clone, Copy, Debug)]
@@ -1316,6 +1319,19 @@ pub trait Effect: Send + Sync {
     /// ([`EffectParams::moments`]). Only with [`Effect::uses_comp_layers`].
     fn scene_times(&self, _params: &EffectParams<'_>) -> Vec<Time> {
         Vec::new()
+    }
+
+    /// Resolve the requested samples. Effects reading long histories can reuse
+    /// samples from the same document without evaluating the composition again.
+    fn scene_moments(
+        &self,
+        params: &EffectParams<'_>,
+        read: &mut ReadMoment<'_>,
+    ) -> Result<Vec<Moment>, RenderError> {
+        self.scene_times(params)
+            .into_iter()
+            .filter_map(|t| read(t).transpose())
+            .collect()
     }
 
     /// Reads what layers sound like ([`SceneLayer::comp_sound`]).
@@ -1795,6 +1811,8 @@ pub struct EffectShortage {
     pub asked: usize,
     /// It is the motion blur the effect makes itself that is missing, and no pictures.
     pub own_blur: bool,
+    /// Distinct scene times answered with a nearby sample. Zero for other shortages.
+    pub approximate: usize,
 }
 
 thread_local! {
@@ -1823,6 +1841,7 @@ pub fn effect_short(p: &EffectParams<'_>, name: &str, used: usize, asked: usize)
             used,
             asked,
             own_blur: false,
+            approximate: 0,
         });
     });
 }
@@ -1837,11 +1856,26 @@ pub fn effect_without_own_blur(p: &EffectParams<'_>, name: &str) {
             used: 0,
             asked: 0,
             own_blur: true,
+            approximate: 0,
         });
     });
 }
 
-/// The shortages [`effect_short`] and [`effect_without_own_blur`] noted on this thread since the last call.
+/// The frame was drawn, but some scene queries used the nearest available time.
+pub fn effect_approximate(p: &EffectParams<'_>, name: &str, approximate: usize) {
+    SHORTAGES.with(|s| {
+        s.borrow_mut().push(EffectShortage {
+            path: p.effect.path.clone(),
+            name: name.to_owned(),
+            used: 0,
+            asked: 0,
+            own_blur: false,
+            approximate,
+        });
+    });
+}
+
+/// Shortages noted on this thread since the last call.
 pub fn take_effect_shortages() -> Vec<EffectShortage> {
     SHORTAGES.with(|s| std::mem::take(&mut *s.borrow_mut()))
 }
