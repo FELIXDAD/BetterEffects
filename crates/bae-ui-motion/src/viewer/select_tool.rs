@@ -941,6 +941,12 @@ pub(super) fn frame(
     };
     // What is under the pointer.
     let style = gizmo_style(tool, options.gizmo);
+    // AE draws a single gizmo at the first selected 3D layer. Use that
+    // same instance for picking, hover and drawing (selection order matters).
+    let gizmo = style.and_then(|style| {
+        crate::common::layers_at(comp, &selected)
+            .find_map(|l| Gizmo::of(l, view, gizmo_axes(style, options.axis_mode)).map(|g| (l, g)))
+    });
     let target = |pos: Pos2, state: &SelectState| -> Press {
         // AE: Alt-clicking a path's segment, vertex or handle selects the
         // whole path (Alt+Shift: adds masks).
@@ -999,13 +1005,12 @@ pub(super) fn frame(
         {
             return Press::Target(l);
         }
+        if let (Some(style), Some((l, g))) = (style, &gizmo)
+            && let Some(part) = g.hit(view, pos, style)
+        {
+            return Press::Gizmo(l.path.clone(), part);
+        }
         for l in crate::common::layers_in(comp, &selected) {
-            if let Some(style) = style
-                && let Some(g) = Gizmo::of(l, view, gizmo_axes(style, options.axis_mode))
-                && let Some(part) = g.hit(view, pos, style)
-            {
-                return Press::Gizmo(l.path.clone(), part);
-            }
             if tool == Tool::PanBehind
                 && transform::anchor_screen(l, view).distance(pos) <= transform::ANCHOR_PICK
             {
@@ -1327,11 +1332,10 @@ pub(super) fn frame(
                         size,
                         depth: camera.view().transform_point3(g.origin).z,
                     };
-                    let mut drag = TransformDrag::new(
-                        stage,
-                        comp,
-                        std::slice::from_ref(&layer),
-                        Kind::Move { start: at },
+                    let layers = gizmo_layers(comp, &selected, &layer);
+                    let mut drag = primary_first(
+                        TransformDrag::new(stage, comp, &layers, Kind::Move { start: at }),
+                        &layer,
                     )
                     .with_plane(Some(plane));
                     drag.knob = true;
@@ -1345,13 +1349,7 @@ pub(super) fn frame(
                     && let Some(kind) =
                         gizmo_drag(&g, l, view, part, at, options.rotation_sets_orientation)
                 {
-                    let mut layers = vec![layer.clone()];
-                    layers.extend(
-                        selected
-                            .iter()
-                            .filter(|p| **p != layer && comp.layer(p).is_some_and(render::is_3d))
-                            .cloned(),
-                    );
+                    let layers = gizmo_layers(comp, &selected, &layer);
                     state.drag = Some(primary_first(
                         TransformDrag::new(stage, comp, &layers, kind),
                         &layer,
@@ -1507,6 +1505,9 @@ pub(super) fn frame(
     if let Some(d) = state.drag.as_mut()
         && let Some(pos) = pointer
     {
+        // Only pressing Shift during a gizmo move accelerates it.
+        let shift =
+            shift && !(state.shift_at_press && (d.knob || matches!(d.kind, Kind::Axis { .. })));
         d.update(view.to_comp(pos), shift, snap);
         // What others on a shared project see this user editing.
         let props = d.props(stage);
@@ -1771,22 +1772,22 @@ pub(super) fn frame(
     if let Some(d) = &state.drag {
         d.paint_guides(painter, view, info);
     }
-    // The 3D gizmo of the selected 3D layers (rings for the Rotation tool).
+    let hovered = hover
+        .filter(|_| !state.busy())
+        .map(|pos| target(pos, state));
+    // The 3D gizmo of the selection.
     if style.is_some() {
         super::target_drag::paint(painter, comp, view, &selected, |l| {
             prefs.handle_color(label_color(stage, l))
         });
     }
-    if let Some(style) = style {
-        let active = match (&state.drag, hover) {
+    if let (Some(style), Some((l, g))) = (style, gizmo) {
+        let active = match (&state.drag, &hovered) {
             (Some(d), _) => d
                 .part()
                 .zip(d.edits.first())
                 .map(|(a, e)| (e.path.clone(), a)),
-            (None, Some(pos)) => match target(pos, state) {
-                Press::Gizmo(l, a) => Some((l, a)),
-                _ => None,
-            },
+            (None, Some(Press::Gizmo(l, a))) => Some((l.clone(), *a)),
             _ => None,
         };
         // Turning a ring shows only that ring, on the layer grabbed (AE).
@@ -1800,39 +1801,30 @@ pub(super) fn frame(
             .as_ref()
             .and_then(|d| d.edits.first().map(|e| (&e.path, d)));
         let pointer = hover.unwrap_or_default();
-        for l in crate::common::layers_in(comp, &selected) {
-            let Some(g) = Gizmo::of(l, view, gizmo_axes(style, options.axis_mode)) else {
-                continue;
-            };
-            if let Some((p, d)) = grabbed
-                && let Some((part, start, now, position)) = d.moved()
+        if let Some((p, d)) = grabbed
+            && let Some((part, start, now, position)) = d.moved()
+        {
+            if *p == l.path
+                && let Some(from) = view.project(start, true)
             {
-                if *p == l.path
-                    && let Some(from) = view.project(start, true)
-                {
-                    let distance = (now - start).length();
-                    gizmo3d::paint_move(painter, &g, view, part, from, pointer, distance, position);
-                }
-                continue;
+                let distance = (now - start).length();
+                gizmo3d::paint_move(painter, &g, view, part, from, distance, position);
             }
-            if let Some((p, d)) = grabbed
-                && let Some((world, position)) = d.knob_moved()
+        } else if let Some((p, d)) = grabbed
+            && let Some((world, position)) = d.knob_moved()
+        {
+            if *p == l.path
+                && let Some(from) = view.project(g.origin - world, true)
             {
-                if *p == l.path
-                    && let Some(from) = view.project(g.origin - world, true)
-                {
-                    gizmo3d::paint_knob_move(painter, &g, view, from, position);
-                }
-                continue;
+                gizmo3d::paint_knob_move(painter, &g, view, from, position);
             }
-            if let Some((p, d)) = grabbed
-                && let Some((part, factor, scale)) = d.scaled()
-            {
-                if *p == l.path {
-                    gizmo3d::paint_scale(painter, &g, view, style, part, pointer, factor, scale);
-                }
-                continue;
+        } else if let Some((p, d)) = grabbed
+            && let Some((part, factor, scale)) = d.scaled()
+        {
+            if *p == l.path {
+                gizmo3d::paint_scale(painter, &g, view, style, part, pointer, factor, scale);
             }
+        } else {
             match turn {
                 Some((p, (axis, pointer, turned))) => {
                     if *p == l.path {
@@ -1856,10 +1848,8 @@ pub(super) fn frame(
     {
         return Some(c);
     }
-    if !state.busy()
-        && let Some(pos) = hover
-    {
-        match target(pos, state) {
+    if let Some(hovered) = hovered {
+        match hovered {
             Press::Handle(_, h) => cursor = Some(Cursor::System(handle_cursor(h))),
             // AE: Alt over a selected group's box shows the duplicate pointer.
             Press::Group(_) | Press::GroupHandle(..) if alt => {
@@ -1906,6 +1896,14 @@ fn gizmo_axes(style: Style, mode: crate::tools::AxisMode) -> crate::tools::AxisM
     }
 }
 
+fn gizmo_layers(comp: &EvaluatedComp, selected: &[PrimPath], primary: &PrimPath) -> Vec<PrimPath> {
+    selected
+        .iter()
+        .filter(|p| *p == primary || comp.layer(p).is_some_and(render::is_3d))
+        .cloned()
+        .collect()
+}
+
 /// The drag a press on gizmo `part` of `l` at comp pixel `at` starts;
 /// `orientation`: rings set Orientation (not X / Y / Z Rotation).
 fn gizmo_drag(
@@ -1919,14 +1917,12 @@ fn gizmo_drag(
     let (camera, size) = view.camera?;
     // Scaling is along the layer's own axes, whatever the gizmo shows.
     let scale = |axes: [bool; 3], dir: DVec3| {
+        let line = gizmo3d::ScaleAxis::of(g, view, dir)?;
         Some(Kind::AxisScale {
             part,
             scale: axes,
-            origin: g.origin,
-            dir,
-            camera: Box::new(camera),
-            size,
-            start: gizmo3d::along(&camera, size, at, g.origin, dir)?,
+            start: line.at(at)?,
+            line,
         })
     };
     let own = || Gizmo::of(l, view, crate::tools::AxisMode::Local).map(|g| g.axes);
@@ -1934,6 +1930,8 @@ fn gizmo_drag(
         Part::Ring(axis) => Some(Kind::Spin {
             axis,
             turn: gizmo3d::Turn::of(g, view, axis)?,
+            world_axis: g.axes[axis],
+            turned: 0.0,
             start: at,
             now: at,
             last: 0.0,
@@ -1945,7 +1943,11 @@ fn gizmo_drag(
             dir: g.axes[axis],
             camera: Box::new(camera),
             size,
-            start: gizmo3d::along(&camera, size, at, g.origin, g.axes[axis]).unwrap_or(0.0),
+            start: if g.end_on(axis) {
+                None
+            } else {
+                Some(gizmo3d::along(&camera, size, at, g.origin, g.axes[axis])?)
+            },
             press: at,
         }),
         Part::Plane(axis) => Some(Kind::PlaneMove {

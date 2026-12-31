@@ -885,6 +885,12 @@ fn three_d_gizmo_knob_moves_and_shift_press_draws_a_marquee() {
     );
     h.select(&[&l]);
     h.frame(Vec::new(), Modifiers::NONE);
+    // The Z tip covers the centre on a face-on layer.
+    h.run(
+        "attr.set",
+        json!({"path":l, "attr":"transform:rotation_y", "value":Value::Float(30.0)}),
+    );
+    h.frame(Vec::new(), Modifiers::NONE);
     let done = h.drag((320.0, 180.0), (330.0, 185.0), Modifiers::NONE);
     h.apply(&done);
     let p = h.v3(&l, "transform:position");
@@ -898,6 +904,10 @@ fn three_d_gizmo_knob_moves_and_shift_press_draws_a_marquee() {
     let p = h.v3(&l, "transform:position");
     assert!((p[0] - 430.0).abs() < 0.5, "{p:?}");
     // Shift down before the press on the X square.
+    h.run(
+        "attr.set",
+        json!({"path":l, "attr":"transform:rotation_y", "value":Value::Float(0.0)}),
+    );
     h.frame(Vec::new(), Modifiers::NONE);
     let r = gizmo_length(&h);
     let (a, b) = (
@@ -998,4 +1008,197 @@ fn three_d_edge_on_arc_turns_with_both_tools() {
         h.stage.undo(&h.author).unwrap();
         assert_eq!(h.v3(&l, "transform:orientation"), [0.0; 3]);
     }
+}
+
+/// AE 26.2.1, 800 × 600, 100%, no camera layer, centred 360 × 240 card.
+fn measured_card(angles: [f64; 3]) -> (H, PrimPath) {
+    let mut h = H::new();
+    h.comp = path(&h.run("comp.create", json!({"width":800,"height":600}))["path"]);
+    h.session().lock().open_comp(&h.comp);
+    let l = h.solid([360.0, 240.0], [400.0, 300.0]);
+    h.run(
+        "attr.set",
+        json!({"path":l,"attr":"three_d","value":Value::Bool(true)}),
+    );
+    for (attr, value) in [
+        "transform:rotation_x",
+        "transform:rotation_y",
+        "transform:rotation",
+    ]
+    .into_iter()
+    .zip(angles)
+    {
+        h.run(
+            "attr.set",
+            json!({"path":l,"attr":attr,"value":Value::Float(value)}),
+        );
+    }
+    h.select(&[&l]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.viewer.zoom = Some(1.0);
+    h.frame(Vec::new(), Modifiers::NONE);
+    (h, l)
+}
+
+#[test]
+fn three_d_tilted_arcs_compose_orientation_and_leave_rotations() {
+    let (mut h, l) = measured_card([20., 30., 15.]);
+    for (from, to, expected) in [
+        ((385., 268.), (403., 248.), [339.95701, 348.54433, 7.11511]),
+        ((419., 340.), (438., 337.), [2.95146, 344.52345, 352.36445]),
+        ((459., 275.), (468., 298.), [9.58736, 355.89620, 15.01780]),
+    ] {
+        let done = h.drag(from, to, Modifiers::NONE);
+        assert_eq!(done.invocations.len(), 1);
+        h.apply(&done);
+        let got = h.v3(&l, "transform:orientation");
+        assert!(close3(got, expected), "{from:?}: {got:?}");
+        for (attr, v) in [
+            ("transform:rotation_x", 20.),
+            ("transform:rotation_y", 30.),
+            ("transform:rotation", 15.),
+        ] {
+            assert_eq!(h.value(&l, attr), Some(Value::Float(v)));
+        }
+        h.stage.undo(&h.author).unwrap();
+        h.frame(Vec::new(), Modifiers::NONE);
+    }
+}
+
+#[test]
+fn three_d_tilted_scale_signed_ratios() {
+    let (mut h, l) = measured_card([20., 30., 15.]);
+    for (axis, from, dx, dy, expected) in [
+        (0, (465., 331.), 45., 22., [166.68308, 30.97559, -114.60838]),
+        (
+            1,
+            (418., 233.),
+            12.,
+            -49.,
+            [168.94565, 27.90965, -126.60688],
+        ),
+        (
+            2,
+            (360., 323.),
+            -43.,
+            26.,
+            [197.11201, -9.47557, -276.33936],
+        ),
+    ] {
+        for (n, value) in [1., -1., -3.].into_iter().zip(expected) {
+            let done = h.drag(from, (from.0 + dx * n, from.1 + dy * n), Modifiers::NONE);
+            h.apply(&done);
+            let got = h.v3(&l, "transform:scale");
+            let mut want = [100.; 3];
+            want[axis] = value;
+            assert!(close3(got, want), "{from:?} {n}: {got:?}");
+            h.stage.undo(&h.author).unwrap();
+            h.frame(Vec::new(), Modifiers::NONE);
+        }
+    }
+}
+
+#[test]
+fn three_d_end_on_tip_controls_depth() {
+    let (mut h, l) = measured_card([0.; 3]);
+    let done = h.drag((400., 300.), (460., 335.), Modifiers::NONE);
+    h.apply(&done);
+    assert!(close3(h.v3(&l, "transform:position"), [400., 300., 60.]));
+    h.stage.undo(&h.author).unwrap();
+    h.frame(Vec::new(), Modifiers::NONE);
+    let done = h.drag((476., 300.), (526., 300.), Modifiers::NONE);
+    h.apply(&done);
+    assert!(close3(h.v3(&l, "transform:orientation"), [0., 300., 0.]));
+}
+
+#[test]
+fn three_d_first_gizmo_moves_both_layers_with_shift_at_press() {
+    let (mut h, l) = measured_card([0.; 3]);
+    let other = h.solid([160., 80.], [270., 270.]);
+    h.run(
+        "attr.set",
+        json!({"path":other,"attr":"three_d","value":Value::Bool(true)}),
+    );
+    h.select(&[&l, &other]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let tips = h
+        .shapes
+        .iter()
+        .filter(|s| {
+            matches!(&s.shape,egui::Shape::Circle(c)
+        if c.fill==egui::Color32::from_rgb(0x7e,0x7e,0xfc) && (c.radius-6.).abs()<0.1)
+        })
+        .count();
+    assert_eq!(tips, 1);
+    let a = h.screen(500., 300.);
+    let b = h.screen(550., 300.);
+    h.move_to(a, Modifiers::SHIFT, Vec::new());
+    h.pointer_button(a, true, Modifiers::SHIFT);
+    h.move_to(b, Modifiers::SHIFT, Vec::new());
+    let done = h.pointer_button(b, false, Modifiers::SHIFT);
+    assert_eq!(done.invocations.len(), 1);
+    h.apply(&done);
+    assert!(close3(h.v3(&l, "transform:position"), [450., 300., 0.]));
+    assert!(close3(h.v3(&other, "transform:position"), [320., 270., 0.]));
+}
+
+#[test]
+fn three_d_edge_midpoints_project_from_the_card() {
+    let (h, l) = measured_card([0., 30., 0.]);
+    let scene = h.viewer.last_comp.as_ref().unwrap();
+    let handles =
+        crate::viewer::transform::handles(scene.layer(&l).unwrap(), &h.viewer.last_view.unwrap())
+            .unwrap();
+    assert!(handles[1].distance(h.screen(400., 180.)) < 0.1);
+    assert!(handles[5].distance(h.screen(400., 420.)) < 0.1);
+}
+
+/// A reflection reverses rotation handedness. Check the motion on screen,
+/// both in a ring's plane (Z) and along its edge-on projection (Y).
+#[test]
+fn three_d_mirrored_parent_follows_z_and_y_drags() {
+    use bae_anim::glam::DVec3;
+
+    let (mut h, child) = measured_card([0.; 3]);
+    let parent = h.solid([100., 100.], [400., 300.]);
+    h.run(
+        "attr.set",
+        json!({"path":parent,"attr":"three_d","value":Value::Bool(true)}),
+    );
+    h.run(
+        "layer.set_parent",
+        json!({"layers":[child],"parent":parent}),
+    );
+    h.run(
+        "attr.set",
+        json!({"path":parent,"attr":"transform:scale","value":Value::Vec3([-100.,100.,100.])}),
+    );
+    h.select(&[&child]);
+    h.frame(Vec::new(), Modifiers::NONE);
+
+    // From the top-left dot clockwise towards the top.
+    let done = h.drag((347., 247.), (381., 228.), Modifiers::NONE);
+    h.apply(&done);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let world = |h: &H| {
+        h.viewer
+            .last_comp
+            .as_ref()
+            .unwrap()
+            .layer(&child)
+            .unwrap()
+            .world_matrix
+    };
+    let dot = world(&h).transform_vector3(DVec3::new(53., -53., 0.));
+    assert!(dot.x > -53. && dot.y < -53., "{dot:?}");
+    h.stage.undo(&h.author).unwrap();
+    h.frame(Vec::new(), Modifiers::NONE);
+
+    // Dragging the green arc towards the right should move the front
+    // of the layer to the right too.
+    let done = h.drag((344., 300.), (374., 300.), Modifiers::NONE);
+    h.apply(&done);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let front = world(&h).transform_vector3(DVec3::NEG_Z);
+    assert!(front.x > 0., "{front:?}");
 }
