@@ -204,17 +204,44 @@ pub fn compact_for_limit(
     now_seconds: i64,
     max: usize,
 ) -> Result<CompactResult, SyncError> {
+    run(path, now_seconds, max, false)
+}
+
+/// While the project is still open, rewriting it has to pay for itself.
+/// Closing bypasses both throttles and always checks the final saved state.
+pub fn compact_on_save(
+    path: &Path,
+    now_seconds: i64,
+    max: usize,
+) -> Result<CompactResult, SyncError> {
+    run(path, now_seconds, max, true)
+}
+
+const LAST_CUT: &str = "checkpoints/last-cut";
+fn run(
+    path: &Path,
+    now_seconds: i64,
+    max: usize,
+    interactive: bool,
+) -> Result<CompactResult, SyncError> {
     let mut result = CompactResult::default();
     let file_error = |e| crate::dir::file_error(path, e);
     let Some(rewrite) = HistoryRewrite::begin(path) else {
         return Ok(result);
     };
+    let mut docs = ProjectDocs::open(path).map_err(file_error)?;
+    if interactive
+        && let Some(bytes) = docs.read(LAST_CUT).map_err(file_error)?
+        && let Ok(raw) = <[u8; 8]>::try_from(bytes)
+        && (0..1800).contains(&now_seconds.saturating_sub(i64::from_le_bytes(raw)))
+    {
+        return Ok(result);
+    }
     let history = History::load(path)?;
     let Some(seconds) = history.retention().and_then(|r| r.seconds()) else {
         return Ok(result);
     };
     let readers = history.readers();
-    let mut docs = ProjectDocs::open(path).map_err(file_error)?;
     if !history.keep_original() {
         rewrite.expire_backup(&mut docs);
     }
@@ -255,13 +282,23 @@ pub fn compact_for_limit(
                 result.too_large = true;
                 continue;
             }
+            let slim = lean.export(ExportMode::Snapshot)?;
+            if interactive {
+                let savings = bytes.len().saturating_sub(slim.len());
+                if savings < 4 << 20
+                    && savings.saturating_mul(10) < doc.export(ExportMode::state_only(None))?.len()
+                {
+                    continue;
+                }
+            }
             pack(&doc, &lean, &id, &history, &mut edits)?;
-            edits.insert(name, lean.export(ExportMode::Snapshot)?);
+            edits.insert(name, slim);
         }
     }
     if edits.is_empty() {
         return Ok(result);
     }
+    edits.insert(LAST_CUT.into(), now_seconds.to_le_bytes().to_vec());
     let live = archive::live_entries(&history, &mut docs, &edits)?;
     drop(docs);
     result.written = rewrite

@@ -6619,7 +6619,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         // out). Links quitting waited for are not waited for again.
         leaving::writes("the project's edits");
         self.autosave.settle(&self.document);
-        self.document.stop_sharing();
+        self.document.close_project_links();
         let deadline = Instant::now() + files::LINK_WAIT;
         self.document.wait_own_link(deadline);
         self.document.wait_other_links(deadline);
