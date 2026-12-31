@@ -439,7 +439,7 @@ pub struct Points {
 }
 impl Points {
     fn read(solution: &[u8], measured: Option<Arc<Samples>>, removed: &[Removed]) -> Option<Self> {
-        let mut solved: Solved = serde_json::from_slice(solution).ok()?;
+        let mut solved: Solved = bae_model::read_json(solution).ok()?;
         let samples = measured.unwrap_or_else(|| {
             let frames = solved.frames.iter().map(|f| f.samples.as_slice());
             Arc::new(Samples::new(frames))
