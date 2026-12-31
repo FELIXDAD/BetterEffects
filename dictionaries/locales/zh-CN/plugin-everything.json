@@ -1,0 +1,789 @@
+{
+  "$schema": "../../schema/dictionary.v1.schema.json",
+  "schemaVersion": 1,
+  "locale": "zh-CN",
+  "revision": 1,
+  "vendor": {
+    "id": "plugin-everything",
+    "name": "Plugin Everything"
+  },
+  "effects": {
+    "PEDG2": {
+      "version": "unverified",
+      "paramCount": 159,
+      "params": {
+        "17": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Radius",
+            "value": "半径",
+            "note": "控制辉光从亮部向外扩散的距离。"
+          }
+        },
+        "18": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Exposure",
+            "value": "曝光度",
+            "note": "调整辉光的亮度。"
+          }
+        },
+        "19": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Input",
+            "value": "输入",
+            "note": "选出参与辉光计算的像素。"
+          }
+        },
+        "20": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Threshold",
+            "value": "辉光阈值",
+            "note": "提高后，较暗区域不再产生辉光。"
+          }
+        },
+        "21": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Threshold Smooth",
+            "value": "阈值平滑度",
+            "note": "柔化阈值附近的过渡，减少亮度波动带来的闪烁。"
+          }
+        },
+        "23": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Style",
+            "value": "样式",
+            "note": "调整辉光的形状、颜色和明暗。"
+          }
+        },
+        "24": {
+          "type": "Popup",
+          "label": {
+            "source": "Blend Mode",
+            "value": "混合模式",
+            "note": "选择辉光与原图的合成方式。"
+          },
+          "options": {
+            "1": {
+              "source": "Screen",
+              "value": "屏幕",
+              "note": "将辉光与原图按屏幕模式混合。"
+            },
+            "2": {
+              "source": "Add",
+              "value": "相加",
+              "note": "把辉光和原图的颜色值直接相加。"
+            }
+          }
+        },
+        "25": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Gamma Correction",
+            "value": "伽玛校正",
+            "note": "控制辉光计算时使用的亮度转换。"
+          }
+        },
+        "26": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Auto Detect Gamma",
+            "value": "自动检测伽玛",
+            "note": "根据项目是否使用线性工作空间选取伽玛值。"
+          }
+        },
+        "30": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Aspect Ratio",
+            "value": "宽高比",
+            "note": "调整辉光的长宽比例和方向。"
+          }
+        },
+        "31": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Aspect Ratio",
+            "value": "宽高比",
+            "note": "改变辉光横向和纵向的相对扩散范围。"
+          }
+        },
+        "32": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Enable Angle",
+            "value": "启用角度",
+            "note": "允许旋转拉长后的辉光。"
+          }
+        },
+        "33": {
+          "type": "Angle",
+          "label": {
+            "source": "Aspect Angle",
+            "value": "拉伸角度",
+            "note": "控制辉光拉伸的方向。"
+          }
+        },
+        "35": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Chromatic Aberration",
+            "value": "色差",
+            "note": "用通道位移或半径差在辉光边缘产生颜色分离。"
+          }
+        },
+        "36": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Enable Pixel Aberration",
+            "value": "启用像素色差",
+            "note": "将选定的两个颜色通道向相反方向移动。"
+          }
+        },
+        "37": {
+          "type": "Popup",
+          "label": {
+            "source": "Aberration Channels",
+            "value": "色差通道",
+            "note": "选择产生相对位移的两个通道。"
+          },
+          "options": {
+            "1": {
+              "source": "Red & Green",
+              "value": "红和绿",
+              "note": "红、绿通道向相反方向移动。"
+            },
+            "2": {
+              "source": "Red & Blue",
+              "value": "红和蓝",
+              "note": "红、蓝通道向相反方向移动。"
+            },
+            "3": {
+              "source": "Green & Blue",
+              "value": "绿和蓝",
+              "note": "绿、蓝通道向相反方向移动。"
+            }
+          }
+        },
+        "38": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Pixel Offset",
+            "value": "像素偏移",
+            "note": "用像素指定通道的移动距离。"
+          }
+        },
+        "40": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Tint",
+            "value": "着色",
+            "note": "为辉光指定一种颜色或内外两种颜色。"
+          }
+        },
+        "42": {
+          "type": "Color",
+          "label": {
+            "source": "Color",
+            "value": "颜色",
+            "note": "单色时用于整个辉光，双色时用于内侧。"
+          }
+        },
+        "43": {
+          "type": "Popup",
+          "label": {
+            "source": "Tint Mode",
+            "value": "着色模式",
+            "note": "选择是否着色，以及辉光内外是否分色。"
+          },
+          "options": {
+            "1": {
+              "source": "Off",
+              "value": "关闭",
+              "note": "保留辉光原有的颜色。"
+            },
+            "3": {
+              "source": "Monocolor",
+              "value": "单色",
+              "note": "使用一种颜色为辉光着色。"
+            },
+            "4": {
+              "source": "Duocolor",
+              "value": "双色",
+              "note": "分别为辉光内侧和外侧着色。"
+            }
+          }
+        },
+        "44": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Tint Strength",
+            "value": "着色强度",
+            "note": "调整指定颜色对辉光的影响程度。"
+          }
+        },
+        "47": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Quality",
+            "value": "品质",
+            "note": "选择渲染品质或手动调整计算精度。"
+          }
+        },
+        "48": {
+          "type": "Popup",
+          "label": {
+            "source": "Quality Preset",
+            "value": "品质预设",
+            "note": "选择预设档位，或切换到自定义设置。"
+          },
+          "options": {
+            "1": {
+              "source": "Draft",
+              "value": "草稿",
+              "note": "使用该品质档位。"
+            },
+            "2": {
+              "source": "Low",
+              "value": "低",
+              "note": "使用该品质档位。"
+            },
+            "3": {
+              "source": "Medium",
+              "value": "中",
+              "note": "使用该品质档位。"
+            },
+            "4": {
+              "source": "Standard",
+              "value": "标准",
+              "note": "使用该品质档位。"
+            },
+            "5": {
+              "source": "High",
+              "value": "高",
+              "note": "使用该品质档位。"
+            },
+            "6": {
+              "source": "Extreme",
+              "value": "极高",
+              "note": "使用该品质档位。"
+            },
+            "8": {
+              "source": "Custom",
+              "value": "自定义",
+              "note": "手动设置计算精度。"
+            }
+          }
+        },
+        "49": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Resolution",
+            "value": "分辨率",
+            "note": "调整计算辉光时使用的图像分辨率。"
+          }
+        },
+        "50": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Steps Multiplier",
+            "value": "步数倍率",
+            "note": "按比例调整计算辉光时使用的步数。"
+          }
+        },
+        "51": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Glow Iterations",
+            "value": "辉光迭代次数",
+            "note": "设置计算辉光时重复处理的次数。"
+          }
+        },
+        "53": {
+          "type": "Popup",
+          "label": {
+            "source": "View",
+            "value": "查看",
+            "note": "选择查看合成结果、辉光来源、光圈或污渍处理的中间画面。"
+          },
+          "options": {
+            "1": {
+              "source": "Final Result",
+              "value": "最终结果",
+              "note": "查看合成后的画面。"
+            },
+            "2": {
+              "source": "Glow Input",
+              "value": "辉光输入",
+              "note": "查看通过阈值筛选、将要产生辉光的像素。"
+            },
+            "4": {
+              "source": "View Iris",
+              "value": "查看光圈",
+              "note": "查看作为光圈形状的图像。"
+            },
+            "6": {
+              "source": "Lens Dirt Input",
+              "value": "镜头污渍输入",
+              "note": "查看输入的污渍纹理。"
+            },
+            "7": {
+              "source": "Lens Dirt Matte",
+              "value": "镜头污渍遮罩",
+              "note": "查看控制污渍可见区域的遮罩。"
+            },
+            "8": {
+              "source": "Lens Dirt Matted",
+              "value": "遮罩后的镜头污渍",
+              "note": "查看应用遮罩后的污渍纹理。"
+            }
+          }
+        },
+        "54": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Source Opacity",
+            "value": "源不透明度",
+            "note": "只调整合成时原始图像的可见程度。"
+          }
+        },
+        "55": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Unmult",
+            "value": "去黑底",
+            "note": "把黑底变成透明，输出 Alpha 时需要。"
+          },
+          "checkbox": {
+            "source": "(Required for Alpha)",
+            "value": "（输出 Alpha 时需要）",
+            "note": "把黑底变成透明，输出 Alpha 时需要。"
+          }
+        },
+        "64": {
+          "type": "Popup",
+          "label": {
+            "source": "Buffer Expansion Mode",
+            "value": "缓冲区扩展方式",
+            "note": "让插件自动确定范围，或按合成尺寸扩展缓冲区。"
+          },
+          "options": {
+            "1": {
+              "source": "Auto",
+              "value": "自动",
+              "note": "由程序确定缓冲区扩展范围。"
+            },
+            "2": {
+              "source": "Comp Size",
+              "value": "合成大小",
+              "note": "用合成的尺寸确定范围。"
+            }
+          }
+        },
+        "66": {
+          "type": "Color",
+          "label": {
+            "source": "Color Outer",
+            "value": "外侧颜色",
+            "note": "在双色模式下设置辉光外缘的颜色。"
+          }
+        },
+        "67": {
+          "type": "Popup",
+          "label": {
+            "source": "Tint Blend Mode",
+            "value": "着色混合模式",
+            "note": "指定着色与辉光本身的颜色如何混合。"
+          },
+          "options": {
+            "1": {
+              "source": "Multiply",
+              "value": "相乘",
+              "note": "将着色与辉光对应的颜色通道相乘。"
+            },
+            "2": {
+              "source": "Overlay",
+              "value": "叠加",
+              "note": "按明暗使用不同的混合计算，增强对比度。"
+            },
+            "3": {
+              "source": "Soft Light",
+              "value": "柔光",
+              "note": "柔和地提亮或压暗辉光。"
+            }
+          }
+        },
+        "81": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Tone Mapping",
+            "value": "色调映射",
+            "note": "把过亮的辉光映射到显示范围内。"
+          }
+        },
+        "82": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Mix",
+            "value": "混合量",
+            "note": "调整色调映射结果与原始辉光的混合比例。"
+          }
+        },
+        "85": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Lens Dirt Texture",
+            "value": "镜头污渍纹理",
+            "note": "给辉光的亮部叠加镜头表面的污渍纹理。"
+          }
+        },
+        "86": {
+          "type": "Layer",
+          "label": {
+            "source": "Texture",
+            "value": "纹理图层",
+            "note": "选择提供镜头污渍纹理的图层。"
+          }
+        },
+        "88": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度",
+            "note": "控制镜头污渍的可见程度。"
+          }
+        },
+        "89": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Matte Exposure",
+            "value": "遮罩曝光度",
+            "note": "调整用于显现污渍纹理的遮罩亮度。"
+          }
+        },
+        "90": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Matte Gamma",
+            "value": "遮罩伽玛",
+            "note": "调节污渍遮罩的中间调。"
+          }
+        },
+        "93": {
+          "type": "Popup",
+          "label": {
+            "source": "Operation",
+            "value": "映射方式",
+            "note": "选择色调映射算法。"
+          },
+          "options": {
+            "1": {
+              "source": "None",
+              "value": "无",
+              "note": "不应用色调映射。"
+            }
+          }
+        },
+        "94": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Half Float",
+            "value": "半精度浮点",
+            "note": "使用较短的浮点格式，减少缓冲区的内存占用。"
+          },
+          "checkbox": {
+            "source": "(Reduces Mem Usage)",
+            "value": "（降低内存占用）",
+            "note": "使用较短的浮点格式，减少缓冲区的内存占用。"
+          }
+        },
+        "95": {
+          "type": "Popup",
+          "label": {
+            "source": "Threshold Mode",
+            "value": "阈值模式",
+            "note": "选择分别判断颜色通道，还是按整体亮度筛选。"
+          },
+          "options": {
+            "1": {
+              "source": "Chrominance",
+              "value": "按颜色通道",
+              "note": "分别对红、绿、蓝三个通道应用阈值。"
+            },
+            "2": {
+              "source": "Luminance",
+              "value": "亮度",
+              "note": "用 RGB 合成的亮度值判断。"
+            }
+          }
+        },
+        "96": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Saturation Bias",
+            "value": "饱和度偏向",
+            "note": "让高饱和度的像素更容易参与辉光计算。"
+          }
+        },
+        "97": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Multiply Red",
+            "value": "红通道半径倍率",
+            "note": "按比例调整红通道的辉光半径。"
+          }
+        },
+        "98": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Multiply Green",
+            "value": "绿通道半径倍率",
+            "note": "按比例调整绿通道的辉光半径。"
+          }
+        },
+        "99": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Multiply Blue",
+            "value": "蓝通道半径倍率",
+            "note": "按比例调整蓝通道的辉光半径。"
+          }
+        },
+        "103": {
+          "type": "Popup",
+          "label": {
+            "source": "Glow Mode",
+            "value": "辉光模式",
+            "note": "选择按距离衰减，或用指定图像的形状生成辉光。"
+          },
+          "options": {
+            "1": {
+              "source": "Exponential",
+              "value": "指数",
+              "note": "使用原版的亮度衰减方式。"
+            },
+            "2": {
+              "source": "Lens Iris",
+              "value": "镜头光圈",
+              "note": "用光圈图像决定亮点扩散的形状。"
+            }
+          }
+        },
+        "104": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Iris",
+            "value": "光圈",
+            "note": "用图像定义亮点扩散后的形状。"
+          }
+        },
+        "105": {
+          "type": "Layer",
+          "label": {
+            "source": "Iris Layer",
+            "value": "光圈图层",
+            "note": "选择用作光圈形状的图层。"
+          }
+        },
+        "107": {
+          "type": "Popup",
+          "label": {
+            "source": "Iris Sampling Quality",
+            "value": "光圈采样品质",
+            "note": "调节光圈图像的采样精细程度。"
+          },
+          "options": {
+            "1": {
+              "source": "Lowest",
+              "value": "最低",
+              "note": "使用该品质档位。"
+            },
+            "2": {
+              "source": "Modest",
+              "value": "较低",
+              "note": "使用该品质档位。"
+            },
+            "3": {
+              "source": "Standard",
+              "value": "标准",
+              "note": "使用该品质档位。"
+            },
+            "4": {
+              "source": "Fine",
+              "value": "精细",
+              "note": "使用该品质档位。"
+            },
+            "5": {
+              "source": "Extreme",
+              "value": "极高",
+              "note": "使用该品质档位。"
+            }
+          }
+        },
+        "118": {
+          "type": "IntSlider",
+          "label": {
+            "source": "Iris Iterations",
+            "value": "光圈迭代次数",
+            "note": "设置计算光圈效果时重复处理的次数。"
+          }
+        },
+        "128": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Main",
+            "value": "主要设置",
+            "note": "选择辉光的生成方式、混合模式和范围。"
+          }
+        },
+        "135": {
+          "type": "Popup",
+          "label": {
+            "source": "View",
+            "value": "查看",
+            "note": "选择查看合成结果、辉光来源或污渍处理的中间画面。"
+          },
+          "options": {
+            "1": {
+              "source": "Final Result",
+              "value": "最终结果",
+              "note": "查看合成后的画面。"
+            },
+            "2": {
+              "source": "Glow Input",
+              "value": "辉光输入",
+              "note": "查看通过阈值筛选、将要产生辉光的像素。"
+            },
+            "4": {
+              "source": "Lens Dirt Input",
+              "value": "镜头污渍输入",
+              "note": "查看输入的污渍纹理。"
+            },
+            "5": {
+              "source": "Lens Dirt Matte",
+              "value": "镜头污渍遮罩",
+              "note": "查看控制污渍可见区域的遮罩。"
+            },
+            "6": {
+              "source": "Lens Dirt Matted",
+              "value": "遮罩后的镜头污渍",
+              "note": "查看应用遮罩后的污渍纹理。"
+            }
+          }
+        },
+        "148": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Inherit Glow Color",
+            "value": "继承辉光颜色",
+            "note": "控制纹理跟随辉光颜色的程度。"
+          }
+        },
+        "149": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Input Masking",
+            "value": "输入蒙版",
+            "note": "限制源图像中哪些区域产生辉光。"
+          }
+        },
+        "150": {
+          "type": "Layer",
+          "label": {
+            "source": "Mask Layer",
+            "value": "蒙版图层",
+            "note": "用指定图层限制辉光的来源。"
+          }
+        },
+        "151": {
+          "type": "Popup",
+          "label": {
+            "source": "Mask Mode",
+            "value": "蒙版通道",
+            "note": "指定从蒙版图层的 Alpha 或亮度取值。"
+          },
+          "options": {
+            "1": {
+              "source": "Alpha",
+              "value": "Alpha",
+              "note": "使用图层的 Alpha 通道。"
+            },
+            "2": {
+              "source": "Luminance",
+              "value": "亮度",
+              "note": "用 RGB 合成的亮度值判断。"
+            }
+          }
+        },
+        "152": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Mask Invert",
+            "value": "反转蒙版",
+            "note": "对调参与辉光和被排除的区域。"
+          }
+        },
+        "154": {
+          "type": "FloatSlider",
+          "label": {
+            "source": "Gamma Correction",
+            "value": "伽玛校正强度",
+            "note": "关闭自动检测后，调节手动校正的程度。"
+          }
+        },
+        "1036": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Enable Glow Aberration",
+            "value": "启用辉光色差",
+            "note": "在指数模式下分别控制红、绿、蓝通道的辉光半径。"
+          }
+        },
+        "1048": {
+          "type": "Popup",
+          "label": {
+            "source": "Quality Preset Iris",
+            "value": "光圈品质预设",
+            "note": "选择光圈模式的计算品质。"
+          },
+          "options": {
+            "1": {
+              "source": "Draft",
+              "value": "草稿",
+              "note": "使用该品质档位。"
+            },
+            "2": {
+              "source": "Low",
+              "value": "低",
+              "note": "使用该品质档位。"
+            },
+            "3": {
+              "source": "Medium",
+              "value": "中",
+              "note": "使用该品质档位。"
+            },
+            "4": {
+              "source": "Standard",
+              "value": "标准",
+              "note": "使用该品质档位。"
+            },
+            "5": {
+              "source": "High",
+              "value": "高",
+              "note": "使用该品质档位。"
+            },
+            "6": {
+              "source": "Extreme",
+              "value": "极高",
+              "note": "使用该品质档位。"
+            }
+          }
+        }
+      }
+    }
+  }
+}

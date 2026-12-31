@@ -90,8 +90,8 @@ fn family(def: &EffectDef) -> &str {
         || def.category.contains("Trapcode")
     {
         "Maxon · Trapcode"
-    } else if name.starts_with("Deep Glow") {
-        "Plugin Everything"
+    } else if name.starts_with("Deep Glow") || name == "PEDG2" {
+        "plugin-everything"
     } else if name.starts_with("Twixtor") {
         "RE:Vision Effects"
     } else if name == "Optical Flares" {
@@ -124,10 +124,10 @@ pub fn installed() -> Vec<(String, String)> {
                 other = Some((id.to_owned(), bae_ui::tr("Other Plug-ins").to_owned()));
                 continue;
             }
-            let label = if id == "boris-fx" {
-                "Boris FX · Sapphire"
-            } else {
-                id
+            let label = match id {
+                "boris-fx" => "Boris FX · Sapphire",
+                "plugin-everything" => "Plugin Everything",
+                _ => id,
             };
             families.insert(label.to_owned(), id.to_owned());
         }
@@ -570,7 +570,7 @@ struct Bundled {
 
 static BUNDLED: LazyLock<Bundled> = LazyLock::new(|| {
     let mut effects = HashMap::new();
-    for file in ["cc", "boris-fx"] {
+    for file in ["cc", "boris-fx", "plugin-everything"] {
         let Some(Dictionary::Scoped {
             vendor,
             effects: entries,
@@ -920,6 +920,51 @@ mod tests {
                 .keys()
                 .all(|word| !BUNDLED.keep.contains(word))
         );
+    }
+
+    #[test]
+    fn sapphire_labels_are_specific_to_the_control_and_its_context() {
+        let mut def = glow();
+        def.match_name = "S_Shake".into();
+        let effect = &BUNDLED.effects.get("S_Shake").expect("bundled Shake").1;
+        let key = Text::Parameter(50);
+        assert_eq!(
+            effect.translate(&def, key, "Amplitude").unwrap().value,
+            "振幅"
+        );
+        assert!(effect.translate(&def, key, "Brightness").is_none());
+        assert!(
+            effect
+                .translate(&def, Text::Parameter(51), "Amplitude")
+                .is_none()
+        );
+        def.params[0].flags.ae_type = Some(10);
+        assert!(effect.translate(&def, key, "Amplitude").is_none());
+        assert_eq!(effect.terms[&Text::Option(1, 1)].value, "普通");
+        assert_eq!(effect.terms[&Text::Option(79, 2)].value, "正常");
+        assert!(!effect.terms.contains_key(&Text::Parameter(108)));
+        assert_eq!(
+            BUNDLED.effects["S_Hotspots"].1.terms[&Text::Parameter(51)].value,
+            "高光阈值"
+        );
+        assert_eq!(
+            BUNDLED.effects["S_Glow"].1.terms[&Text::Parameter(52)].value,
+            "发光阈值"
+        );
+    }
+
+    #[test]
+    fn deep_glow_keeps_the_brand_and_the_two_view_menus_distinct() {
+        let mut def = glow();
+        def.match_name = "PEDG2".into();
+        let (vendor, effect) = BUNDLED.effects.get(&def.match_name).expect("bundled PEDG2");
+        assert_eq!(vendor, "plugin-everything");
+        assert!(!effect.terms.contains_key(&Text::Name));
+        assert_eq!(effect.terms[&Text::Parameter(55)].value, "去黑底");
+        assert_eq!(effect.terms[&Text::Option(53, 4)].value, "查看光圈");
+        assert_eq!(effect.terms[&Text::Option(135, 4)].value, "镜头污渍输入");
+        assert!(!effect.terms.contains_key(&Text::Parameter(119)));
+        assert_eq!(personal::vendor(&def), Some(vendor.as_str()));
     }
 
     #[test]
