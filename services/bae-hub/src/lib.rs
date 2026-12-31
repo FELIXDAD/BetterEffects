@@ -200,3 +200,6 @@ fn lock_data_dir(config: &HubConfig) -> Result<File, HubError> {
         }
     }
 }
+
+#[cfg(test)]
+mod wire_tests;
