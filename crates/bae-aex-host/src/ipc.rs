@@ -1755,7 +1755,7 @@ impl MovieSound {
 /// The RGB representation already produced by the queue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MovieAlpha {
-    /// 24-bit RGB in an opaque 8bpc world.
+    /// 24-bit RGB output. The 8bpc world keeps premultiplied color and coverage.
     Rgb,
     /// 32-bit ARGB with unassociated color.
     Straight,
