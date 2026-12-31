@@ -326,8 +326,7 @@ fn aep_solid_fill_covers_the_document_with_or_without_a_vector_mask() {
     assert_eq!(decode(&file, raster).unwrap().rgba, fallback.rgba);
 }
 
-#[test]
-fn aep_linear_gradient_ignores_saved_pixels_and_keeps_its_alignment() {
+fn gradient_with_preview() -> PsdFile {
     use bae_interop_psd::format::{
         Compression, Descriptor, LayerRecord, PsdBuilder, TaggedBlock, VersionedDescriptor,
         descriptor::Value as D,
@@ -368,7 +367,16 @@ fn aep_linear_gradient_ignores_saved_pixels_and_keeps_its_alignment() {
         )],
         ..Default::default()
     });
-    use bae_interop_psd::format::path::{PathData, PsdKnot, PsdSubpath, VectorMaskBlock};
+    file
+}
+
+#[test]
+fn aep_linear_gradient_ignores_saved_pixels_and_keeps_its_alignment() {
+    use bae_interop_psd::format::{
+        TaggedBlock,
+        path::{PathData, PsdKnot, PsdSubpath, VectorMaskBlock},
+    };
+    let mut file = gradient_with_preview();
     let rect = PsdSubpath {
         closed: true,
         operation: 1,
@@ -430,6 +438,61 @@ fn aep_linear_gradient_ignores_saved_pixels_and_keeps_its_alignment() {
                 assert_eq!(colors, 128);
                 assert_eq!(row(127), [11, 21, 90, 255]);
             }
+        }
+    }
+}
+
+#[test]
+fn aep_gradient_uses_curve_extrema_including_the_closing_segment() {
+    use bae_interop_psd::format::{
+        TaggedBlock,
+        path::{PathData, PsdKnot, PsdSubpath, VectorMaskBlock},
+    };
+    let mut file = gradient_with_preview();
+    // AE 26.2.1: anchors span rows 40..88, handles 8..104, saved pixels
+    // 48..80. Both curve extrema are at t=0.5. Close on the upper arc.
+    let point = |x: f64, y: f64| (x / 256., y / 128.);
+    let knot = |pre, anchor, post| PsdKnot {
+        linked: false,
+        pre,
+        anchor,
+        post,
+    };
+    let path = PsdSubpath {
+        closed: true,
+        operation: 1,
+        knots: vec![
+            knot(point(152., 8.), point(184., 40.), point(184., 40.)),
+            knot(point(184., 88.), point(184., 88.), point(152., 104.)),
+            knot(point(104., 104.), point(72., 88.), point(72., 88.)),
+            knot(point(72., 40.), point(72., 40.), point(104., 8.)),
+        ],
+    };
+    let mask = VectorMaskBlock {
+        version: 3,
+        flags: 0,
+        path: PathData::from_subpaths(&[path], false),
+    }
+    .to_bytes();
+    for tag in [*b"vmsk", *b"vsms"] {
+        let blocks = &mut file.layers_mut()[0].blocks;
+        blocks.truncate(1);
+        blocks.push(TaggedBlock::new(tag, mask.clone()));
+        for canvas in [false, true] {
+            let layer = LayerImage {
+                key: LayerKey::Index(0),
+                mask: PixelMask::AfterEffects,
+                canvas,
+            };
+            let pixels = decode(&file, Some(layer)).unwrap();
+            assert_eq!((pixels.width, pixels.height), (256, 128));
+            let row = |y: usize| pixels.rgba[y * 256 + 128].map(|v| (v * 255.).round() as u8);
+            assert_eq!(row(16), [255, 210, 90, 255]);
+            assert_eq!(row(17), [253, 209, 90, 255]);
+            assert_eq!(row(64), [111, 98, 90, 255]);
+            assert_eq!(row(100), [10, 20, 90, 255]);
+            let colors = 1 + (1..128).filter(|&y| row(y) != row(y - 1)).count();
+            assert_eq!(colors, 85);
         }
     }
 }

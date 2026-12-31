@@ -953,6 +953,7 @@ version = "0.2.15"
 dependencies = [
  "bae-model",
  "effectcraft-psd",
+ "kurbo",
  "rust-motion-psd",
  "schemars",
  "serde",

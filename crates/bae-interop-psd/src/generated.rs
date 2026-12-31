@@ -113,25 +113,29 @@ impl Generated {
 
 fn vector_bounds(layer: &LayerRecord, width: f64, height: f64) -> Option<[f64; 4]> {
     use crate::format::path::VectorMaskBlock;
+    use kurbo::{CubicBez, Rect, Shape};
     let block = layer.block(b"vmsk").or_else(|| layer.block(b"vsms"))?;
     let mask = VectorMaskBlock::from_bytes(&block.data).ok()?;
-    let mut left = f64::INFINITY;
-    let mut top = f64::INFINITY;
-    let mut right = f64::NEG_INFINITY;
-    let mut bottom = f64::NEG_INFINITY;
+    let mut bounds: Option<Rect> = None;
     for path in mask.path.subpaths() {
-        for knot in path.knots {
-            let (x, y) = knot.anchor;
-            left = left.min(x);
-            top = top.min(y);
-            right = right.max(x);
-            bottom = bottom.max(y);
+        let knots = &path.knots;
+        if knots.len() < 2 {
+            continue;
+        }
+        // The aligned fill spans the extrema of each cubic, including the
+        // last-to-first segment. Anchors and control points can both miss it.
+        let close = knots.first().filter(|_| path.closed);
+        for (start, end) in knots.iter().zip(knots[1..].iter().chain(close)) {
+            let curve = CubicBez::new(start.anchor, start.post, end.pre, end.anchor);
+            let segment = curve.bounding_box();
+            bounds = Some(bounds.map_or(segment, |b| b.union(segment)));
         }
     }
-    (right > left && bottom > top).then_some([
-        left * width,
-        top * height,
-        (right - left) * width,
-        (bottom - top) * height,
+    let b = bounds?;
+    (b.width() > 0. && b.height() > 0.).then_some([
+        b.x0 * width,
+        b.y0 * height,
+        b.width() * width,
+        b.height() * height,
     ])
 }
