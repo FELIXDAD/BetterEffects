@@ -21,6 +21,10 @@ const VIDEO: u32 = ae::AEIO_MFlag_VIDEO as _;
 const FILE: u32 = ae::AEIO_MFlag_FILE as _;
 const STILL: u32 = ae::AEIO_MFlag_STILL as _;
 
+mod writer;
+pub use writer::Movie;
+
+#[derive(Clone)]
 struct Module {
     id: ae::AEGP_PluginID,
     refcon: usize,
