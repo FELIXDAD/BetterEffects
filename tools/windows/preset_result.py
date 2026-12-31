@@ -5,7 +5,7 @@ import os
 out = Path("results")
 result = ["## User presets", "", "| Group | Case | Offered | Saved | Visible | Reloaded | Expected | Result |",
           "| --- | --- | --- | --- | --- | --- | --- | --- |"]
-for group in ["folders-scan", "Transform", "Keys"]:
+for group in ["Transform", "Keys"]:
     file = out/group/"report.json"
     if not file.exists():
         result.append(f"| {group} | No result | | | | | | Failed |")

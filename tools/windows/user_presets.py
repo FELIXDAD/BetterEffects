@@ -127,9 +127,12 @@ def drag(d, own, result, case):
     d.find_effect("")
     press("Backspace")
     d.settle()
-    header = d.rect("^Effects & Presets$", RIGHT)
-    target = header[0]+80, header[3]+110*bae.scale()
     start = show(d, key, name, label)
+    # Selecting the layer enlarges Properties above this panel.
+    header = d.rect("^Effects & Presets$", RIGHT)
+    target = d.middle("^Blur & Sharpen$", RIGHT)
+    print("header", header, "start", start, "target", target, flush=True)
+    assert target[1] > header[3] + 35
     result["selected"] = str(ask(d, FIND.split("\n")[0]+'c.layer("Source").property("Transform").property("Position").selectedKeys.join(",");'))
     bae.shot(label+" before")
     release = d.hand.release

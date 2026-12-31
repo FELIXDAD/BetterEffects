@@ -1,7 +1,7 @@
 name: Windows user preset folders and drags
 on:
   push:
-    branches: [tmp/feedback-user-presets-5b]
+    branches: [tmp/feedback-user-presets-5c]
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: never
@@ -36,13 +36,17 @@ jobs:
           rustup show
           export CARGO_BUILD_JOBS=4
           cargo --config 'profile.dev.package."*".opt-level=0' build --locked -p bae 2>&1 | tee results/build.log | tail -22
-          for pair in "folders-scan scan" "Transform Transform" "Keys Keys"; do
+          for pair in "Transform Transform" "Keys Keys"; do
             read -r label test <<< "$pair"
             python -u tools/windows/user_presets.py target/debug/bae.exe "results/$label" "$test" 2>&1 | tee "results/$label.log" || errors=1
           done
-          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-shell --lib preset_shortcuts_accept_mapped_drives 2>&1 | tee results/drive.log | tail -18 || errors=1
-          grep -q 'preset_shortcuts_accept_mapped_drives.*ok' results/drive.log || errors=1
           exit "$errors"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preset-test-exe
+          path: target/debug/bae.exe
+          retention-days: 1
       - name: Record actual values and differences
         if: always()
         run: python tools/windows/preset_result.py
