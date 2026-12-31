@@ -1402,6 +1402,7 @@ impl Panel for CompositionViewer {
             let mut s = session.lock();
             if !ui.input(|i| i.pointer.primary_down()) {
                 s.held_viewer_time = None;
+                s.dragging_time = false;
             }
             s.held_viewer_time
                 .as_ref()
@@ -1657,7 +1658,10 @@ impl Panel for CompositionViewer {
             reduced = Some((smaller, "While Playing"));
         }
         // Fast Previews while something is dragged.
-        let interacting = resp.dragged() || self.select.busy() || session.lock().scrub.is_some();
+        let interacting = resp.dragged() || self.select.busy() || {
+            let s = session.lock();
+            s.dragging_time | s.scrub.is_some()
+        };
         self.observe_render_cost(&info.path, &session);
         // Adaptive Resolution: the finest factor that keeps up while the
         // pointer moves; the viewer's own once it rests.

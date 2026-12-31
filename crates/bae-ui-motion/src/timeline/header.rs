@@ -771,18 +771,19 @@ impl TimelinePanel {
                 }
             }
             let mut s = session.lock();
-            if !self.display.live
-                && ruler_resp.dragged_by(egui::PointerButton::Primary)
-                && s.held_viewer_time.is_none()
-            {
+            let dragging = ruler_resp.dragged_by(egui::PointerButton::Primary);
+            s.dragging_time = self.display.live && dragging;
+            if !self.display.live && dragging && s.held_viewer_time.is_none() {
                 s.held_viewer_time = Some((info.path.clone(), s.time(&info.path)));
             }
             s.scrub_to(cx, info, t, sound);
             self.drag = Some(Drag::Cti);
         }
         if ruler_resp.drag_stopped_by(egui::PointerButton::Primary) {
-            session.lock().held_viewer_time = None;
-            session.lock().stop();
+            let mut s = session.lock();
+            s.dragging_time = false;
+            s.held_viewer_time = None;
+            s.stop();
             self.drag = None;
         }
     }
