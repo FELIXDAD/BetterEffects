@@ -1,0 +1,105 @@
+name: AE gizmo comparison and real pointer
+on:
+  push:
+    branches: [tmp/gizmo-1231-checks-*]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev fonts-liberation
+          rustup show
+          cargo fmt -p bae-ui-motion --check
+          sed -i '/^\[profile.dev.package."\*"\]/,+1 s/opt-level = 2/opt-level = 0/' Cargo.toml
+          printf '\n[profile.test.package.bae-ui-motion]\nopt-level = 1\n' >>Cargo.toml
+      - name: First patch and failing tilt / overlap cases
+        run: |
+          set -euxo pipefail
+          v=crates/bae-ui-motion/src/viewer
+          git restore --source=52c7908ff55328575398e746824a3131b89fb907 -- "$v"
+          cargo test --locked -p bae-ui-motion --lib -- three_d_universal_gizmo_moves_scales_and_turns --test-threads=1 --nocapture 2>&1 |tee first.txt
+          git restore --source=HEAD -- "$v/tests/view3d.rs"
+          if cargo test --locked -p bae-ui-motion --lib -- three_d_tilted_arcs three_d_end_on_tip three_d_first_gizmo three_d_edge_midpoints --nocapture 2>&1 |tee old.txt; then exit 1; fi
+          grep 'test result: FAILED' old.txt
+      - name: Combined regressions and frame cost
+        if: always()
+        run: |
+          set -euxo pipefail
+          git restore --source=HEAD -- crates/bae-ui-motion/src/viewer
+          cat bench.rs >>crates/bae-ui-motion/src/viewer/tests/view3d.rs
+          cargo test --locked -p bae-ui-motion --lib -- viewer::gizmo3d:: viewer::tests::view3d::three_d_ camera_gizmo_moves gizmo_paint_cost a_2d_layer_under_a_tilted_null nulls_and_layer_parts_on_the_pasteboard --test-threads=1 --nocapture 2>&1 |tee after.txt
+      - name: Clippy
+        if: always()
+        run: |
+          git restore --source=HEAD -- crates/bae-ui-motion/src/viewer
+          cargo clippy -p bae-ui-motion --all-targets --locked -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results
+          path: |
+            first.txt
+            old.txt
+            after.txt
+          retention-days: 3
+  desktop:
+    needs: focused
+    runs-on: windows-latest
+    timeout-minutes: 175
+    env:
+      PYTHONUTF8: '1'
+      BAE_GPU_VALIDATION: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - run: |
+          rustup show
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Compare release sizes, real drags and 1:1 viewer captures
+        shell: bash
+        run: |
+          set -euxo pipefail
+          failed=0
+          for rev in before first second; do
+            case "$rev" in
+              before) src=6f35f6e9de6d9cfe3157f92f1d7ed1ebe577011a; flags=--baseline ;;
+              first) src=52c7908ff55328575398e746824a3131b89fb907; flags= ;;
+              second) src=HEAD; flags=--turns ;;
+            esac
+            git restore --source="$src" -- crates/bae-ui-motion/src/viewer
+            cargo xtask size --no-breakdown --json "$rev.json"
+            python -u tools/windows/gizmo_3d.py target/release/bae.exe "shots/$rev" $flags 2>&1 |tee "$rev.txt" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gizmo-viewer
+          path: |
+            before.json
+            first.json
+            second.json
+            before.txt
+            first.txt
+            second.txt
+            shots/*/*.png
+          retention-days: 3
