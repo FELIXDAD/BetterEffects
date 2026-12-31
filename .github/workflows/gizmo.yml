@@ -1,0 +1,58 @@
+name: Gizmo interaction and frame cost
+on:
+  push:
+    branches: [tmp/gizmo-1231-linux-*]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev fonts-liberation
+          rustup show
+          cargo fmt -p bae-ui-motion --check
+          sed -i '/^\[profile.dev.package."\*"\]/,+1 s/opt-level = 2/opt-level = 0/' Cargo.toml
+          printf '\n[profile.test.package.bae-ui-motion]\nopt-level = 1\n' >>Cargo.toml
+      - name: Baseline interactions and paint
+        run: |
+          set -euxo pipefail
+          v=crates/bae-ui-motion/src/viewer
+          git restore --source=6f35f6e9de6d9cfe3157f92f1d7ed1ebe577011a -- "$v/gizmo3d.rs" "$v/select_tool.rs" "$v/transform.rs"
+          printf '\n#[cfg(test)] mod tests;\n' >>"$v/gizmo3d.rs"
+          sed -i '1i use bae_anim::glam::DMat4;' "$v/gizmo3d/tests.rs"
+          sed -i '/^fn a_turn_is_as_far_as_in_after_effects/,/^}/d; /^#\[test\]/d; /^fn a_press\|^fn the_gizmo/i #[test]' "$v/gizmo3d/tests.rs"
+          cat bench.rs >> "$v/tests/view3d.rs"
+          cargo test --locked -p bae-ui-motion --lib -- gizmo_paint_cost --nocapture |tee before.txt
+          if cargo test --locked -p bae-ui-motion --lib -- viewer::gizmo3d:: three_d_edge_on_arc --nocapture 2>&1 |tee old.txt; then exit 1; fi
+          grep 'test result: FAILED' old.txt
+      - name: Measured presses, drags and paint
+        run: |
+          set -euxo pipefail
+          git restore --source=HEAD -- crates/bae-ui-motion/src/viewer
+          cat bench.rs >>crates/bae-ui-motion/src/viewer/tests/view3d.rs
+          cargo test --locked -p bae-ui-motion --lib -- viewer::gizmo3d:: viewer::tests::view3d::three_d_ camera_gizmo_moves gizmo_paint_cost --test-threads=1 --nocapture 2>&1 |tee after.txt
+      - name: Clippy
+        if: always()
+        run: |
+          git restore --source=HEAD -- crates/bae-ui-motion/src/viewer
+          cargo clippy -p bae-ui-motion --all-targets --locked -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results
+          path: |
+            old.txt
+            before.txt
+            after.txt
+          retention-days: 3
