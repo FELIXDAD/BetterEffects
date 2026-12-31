@@ -41,6 +41,8 @@ impl Location {
 #[derive(Serialize, Deserialize)]
 struct Record {
     version: u8,
+    #[serde(default)]
+    ae_unreadable: bool,
     items: Vec<Item>,
 }
 
@@ -54,6 +56,8 @@ struct Item {
     frames: (i64, i64),
     skip: u32,
     template: Option<String>,
+    #[serde(default)]
+    ae_preset: bool,
     settings: templates::Render,
     outputs: Vec<Module>,
     log: LogMode,
@@ -73,6 +77,8 @@ struct Item {
 struct Module {
     id: u64,
     template: Option<String>,
+    #[serde(default)]
+    ae_preset: bool,
     settings: templates::Output,
     file: Location,
     pattern: Option<String>,
@@ -85,6 +91,10 @@ impl Module {
         Self {
             id: output.id,
             template: output.template.clone(),
+            ae_preset: output
+                .ae_preset
+                .as_ref()
+                .is_some_and(|s| s.same_ae_settings(output)),
             settings: templates::Output::capture(output),
             file: Location::save(Path::new(&output.output), base),
             pattern: output.naming.pattern.clone(),
@@ -105,6 +115,7 @@ impl Module {
         let mut output = QueueOutput::new(format.unwrap_or(DEFAULT_FORMAT), String::new(), naming);
         if format.is_some() {
             self.settings.apply(&mut output);
+            output.ae_preset = self.ae_preset.then(|| Arc::new(self.settings));
         } else {
             // An unrecognized module stays in its slot. Only available
             // modules can participate in file checks or reach a worker.
@@ -147,6 +158,7 @@ impl Item {
     fn save(item: &QueueItem, base: &Path) -> Self {
         let mut state = terminal(item.status.clone());
         let first = first_file(&mut state).map(|p| Location::save(&std::mem::take(p), base));
+        let settings = templates::Render::capture(item);
         Self {
             id: item.id,
             comp: item.comp.clone(),
@@ -156,7 +168,8 @@ impl Item {
             frames: (item.start, item.end),
             skip: item.skip,
             template: item.render_template.clone(),
-            settings: templates::Render::capture(item),
+            ae_preset: item.ae_preset.as_deref() == Some(&settings),
+            settings,
             outputs: item.outputs.iter().map(|o| Module::save(o, base)).collect(),
             log: item.log,
             post_render: item.post_render.clone(),
@@ -218,6 +231,7 @@ impl Item {
                 None => None,
             },
             render_template: self.template,
+            ae_preset: self.ae_preset.then(|| Arc::new(s.clone())),
             start: self.frames.0,
             end: self.frames.1,
             span: (s.span, self.frames),
@@ -252,12 +266,13 @@ impl Item {
 
 /// A point-in-time copy for the writer, reusable by crash recovery.
 #[derive(Clone, Debug)]
-pub struct QueueSnapshot(Arc<[QueueItem]>);
+pub struct QueueSnapshot(Arc<[QueueItem]>, bool);
 
 impl QueueSnapshot {
     pub fn record(&self, base: &Path) -> serde_json::Result<serde_json::Value> {
         serde_json::to_value(Record {
             version: 1,
+            ae_unreadable: self.1,
             items: self.0.iter().map(|i| Item::save(i, base)).collect(),
         })
     }
@@ -271,7 +286,7 @@ impl RenderQueue {
 
     pub fn snapshot(&self) -> QueueSnapshot {
         self.snapshot
-            .get_or_init(|| QueueSnapshot(Arc::from(self.items.as_slice())))
+            .get_or_init(|| QueueSnapshot(Arc::from(self.items.as_slice()), self.ae_unreadable))
             .clone()
     }
 
@@ -294,6 +309,7 @@ impl RenderQueue {
             saved.items.append(&mut self.items);
         }
         self.items = saved.items;
+        self.ae_unreadable = saved.ae_unreadable;
         if let Some(ctx) = &self.repaint {
             ctx.request_repaint();
         }
@@ -330,6 +346,7 @@ impl RenderQueue {
         };
         self.clear();
         self.items = items;
+        self.ae_unreadable = record.ae_unreadable;
         self.next_id = next;
         true
     }

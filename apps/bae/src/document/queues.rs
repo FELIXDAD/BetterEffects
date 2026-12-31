@@ -28,7 +28,13 @@ impl Prepared {
         while fields.contains_key(&format!("{field}-v1")) {
             field.push_str("-v1");
         }
-        let contents = fields.get(&field).and_then(|value| {
+        let Some(value) = fields.get(&field) else {
+            return Self {
+                field,
+                contents: RenderQueue::from_ae(&project.stage).map(Box::new),
+            };
+        };
+        let contents = {
             let path = project.location().unwrap_or(Path::new(""));
             let base = if folder {
                 path
@@ -43,7 +49,7 @@ impl Prepared {
                 field.push_str("-v1");
                 None
             }
-        });
+        };
         Self { field, contents }
     }
 }
@@ -370,6 +376,119 @@ mod tests {
         doc.save_as(&path).unwrap();
         doc.open(&path).unwrap();
         (doc, queue, path)
+    }
+
+    // A single measured layout with entirely synthetic settings, including
+    // an odd-sized, opaque options field with a nonzero pad byte.
+    fn queued_aep(path: &Path, comp: u32) -> Vec<u8> {
+        fn chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
+            let mut out = tag.to_vec();
+            out.extend((data.len() as u32).to_be_bytes());
+            out.extend(data);
+            if !data.len().is_multiple_of(2) {
+                out.push(0x9b);
+            }
+            out
+        }
+        fn list(kind: &[u8; 4], data: Vec<u8>) -> Vec<u8> {
+            let mut bytes = kind.to_vec();
+            bytes.extend(data);
+            chunk(b"LIST", &bytes)
+        }
+        fn record(data: &[u8]) -> Vec<u8> {
+            let mut header = [0; 52];
+            header[11] = 1;
+            header[16..20].copy_from_slice(&(data.len() as u32).to_be_bytes());
+            let mut bytes = chunk(b"lhd3", &header);
+            bytes.extend(chunk(b"ldat", data));
+            list(b"list", bytes)
+        }
+        let mut row = [0; 2246];
+        row[7] = 1;
+        row[8..12].copy_from_slice(&comp.to_be_bytes());
+        row[15] = 6;
+        row[59] = 1;
+        row[61] = 1;
+        let mut queue = chunk(b"Rhed", &[0; 20]);
+        let mut routes = [0; 24];
+        routes[3] = 5;
+        queue.extend(chunk(b"Rout", &routes));
+        queue.extend(record(&row));
+        let mut modules = record(&[0; 128]);
+        let mut info = [0; 154];
+        info[26..30].copy_from_slice(b"H264");
+        info[71] = 24;
+        let mut options = chunk(b"Roou", &info);
+        options.extend(chunk(b"Ropt", b"\xff\x01\x00"));
+        options.extend(chunk(b"Utf8", b"Film"));
+        options.extend(chunk(b"Utf8", b"first.mp4"));
+        modules.extend(list(b"LOm ", options));
+        queue.extend(list(b"LItm", modules));
+        let queue = list(b"LRdr", queue);
+        let mut file = std::fs::read(path).unwrap();
+        let at = file.windows(4).position(|w| w == b"LRdr").unwrap() - 8;
+        let len = u32::from_be_bytes(file[at + 4..at + 8].try_into().unwrap()) as usize;
+        file.splice(at..at + 8 + len, queue.iter().copied());
+        let size = (file.len() - 8) as u32;
+        file[4..8].copy_from_slice(&size.to_be_bytes());
+        std::fs::write(path, file).unwrap();
+        queue
+    }
+
+    #[test]
+    fn ae_queue_open_is_clean_and_saves_keep_the_source_block_byte_for_byte() {
+        use bae_ui_motion::render_queue::ItemStatus;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("two.aep");
+        let (mut doc, queue) = owner("user:first", dir.path());
+        bae_motion::register_commands(&mut doc.commands);
+        for name in ["First", "Second"] {
+            let command =
+                bae_ui::Invocation::with_params("comp.create", serde_json::json!({"name":name}));
+            assert!(matches!(
+                doc.run(&command),
+                crate::document::Outcome::Changed
+            ));
+        }
+        doc.save_as(&path).unwrap();
+        doc.open(&path).unwrap();
+        let comp = bae_motion::query::comps(doc.stage())
+            .into_iter()
+            .find(|p| bae_motion::query::display_name_of(doc.stage(), p) == "Second")
+            .unwrap();
+        let prim = doc.stage().prim(&comp).unwrap();
+        let Some(bae_model::Value::Int(id)) = prim.value(bae_model::AE_ID) else {
+            panic!()
+        };
+        let raw = queued_aep(&path, *id as u32);
+        doc.open(&path).unwrap();
+        let check = || {
+            let live = queue.lock();
+            let [item] = live.items() else { panic!() };
+            assert_eq!(item.comp_name, "Second");
+            assert!(item.render && matches!(item.status, ItemStatus::Done { .. }));
+            assert_eq!(item.outputs.len(), 1);
+        };
+        check();
+        assert!(!doc.is_dirty());
+        doc.save().unwrap();
+        assert!(!doc.is_dirty());
+        let bae = dir.path().join("native.bae");
+        doc.save_as(&bae).unwrap();
+        doc.open(&bae).unwrap();
+        doc.pump_sync();
+        check();
+        assert!(!doc.is_dirty());
+        let copy = dir.path().join("back.aep");
+        doc.save_as(&copy).unwrap();
+        for file in [path, copy] {
+            assert!(
+                std::fs::read(file)
+                    .unwrap()
+                    .windows(raw.len())
+                    .any(|bytes| bytes == raw)
+            );
+        }
     }
 
     #[test]
