@@ -1,0 +1,55 @@
+name: AEIO unlabelled ARGB script pixels and import preferences
+on: { push: { branches: ['tmp/aeio-untagged-015-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation
+      - run: rustup toolchain install || rustup show
+      - name: Reproduce loss of untagged alpha then check import preferences
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          src=crates/bae-aex/src/reader.rs
+          rustfmt --edition 2024 --check --config skip_children=true "$src"
+          git show HEAD^1^1:"$src" | sed '/^#\[cfg(test)\]/,$d' > "$RUNNER_TEMP/old.rs"
+          sed -n '/^#\[cfg(test)\]/,$p' "$src" >> "$RUNNER_TEMP/old.rs"
+          cp "$RUNNER_TEMP/old.rs" "$src"
+          if cargo test --locked -p bae-aex --lib only_untagged_argb_keeps_straight_alpha > "$RUNNER_TEMP/old.log" 2>&1; then
+            echo "baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -32 "$RUNNER_TEMP/old.log"
+          grep -q 'left: Opaque' "$RUNNER_TEMP/old.log"
+          grep -q 'right: Straight' "$RUNNER_TEMP/old.log"
+          git restore --worktree -- "$src"
+          cargo test --locked -p bae-aex --lib -- only_untagged_argb_keeps_straight_alpha only_a_described_movie_can_be_imported rgb_and_labeled_argb_describe_eight_bit_worlds
+          cargo test --locked -p bae-import --lib unlabeled_alpha_follows_the_preference
+          cargo clippy --locked -p bae-aex --all-targets --no-deps -- -D warnings
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    env: { WGPU_BACKEND: dx12, WGPU_DX12_COMPILER: fxc }
+    timeout-minutes: 60
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 6, persist-credentials: false }
+      - name: Read the AlphaMain fixture and compare every pixel through FXC
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          cargo build --locked -p bae-aex-runner --example aeio_reader --bin bae-aex-runner
+          export BAE_AEX_RUNNER="$(cygpath -aw target/debug/bae-aex-runner.exe)"
+          export BAE_AEX_TEST_UNLABELED="$(cygpath -aw "$RUNNER_TEMP/alpha/aeio_reader.aex")"
+          printf '%s\n' 'mod install;' '#[test]' 'fn install_alpha_reader() {' '    let path = std::path::PathBuf::from(std::env::var_os("BAE_AEX_TEST_UNLABELED").unwrap());' '    assert_eq!(install::install_entry(path.parent().unwrap(),"aeio_reader",Some("AlphaMain")),path);' '}' > crates/bae-aex-runner/tests/aeio_alpha_fixture.rs
+          cargo test --locked -p bae-aex-runner --test aeio_alpha_fixture
+          cargo test --locked -p bae-aex --lib untagged_argb_matches_the_script_import_and_respects_ignore -- --ignored --nocapture 2>&1 | tee "$RUNNER_TEMP/alpha.log"
+          grep -q 'untagged_argb_matches_the_script_import_and_respects_ignore ... ok' "$RUNNER_TEMP/alpha.log"
+          grep -q '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/alpha.log"
