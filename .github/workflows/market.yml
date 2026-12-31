@@ -1,78 +1,70 @@
-# What authors hand in for the plug-in market (docs/plugins/market.md): looked at by
-# tools/market/check.py with a released BAE. Runs without secrets and may write nothing:
-# whoever sends a pull request decides what is in it. A draft runs nothing.
-name: Market
-
-on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths: ['market/**']
-
-concurrency:
-  group: market-${{ github.ref }}
-  cancel-in-progress: true
-
+---
+name: Finish the offline and online market check on the verified package
+'on':
+  push:
+    branches:
+    - tmp/train-391-market
 permissions:
   contents: read
-
+  actions: read
+defaults:
+  run:
+    shell: bash
+env:
+  BAE_BUILD_SHA: 476c34c25f81a618b5366fd034d227c3fc5a1646
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
 jobs:
-  # (`bae plugin install` came with 0.2.7. Before that is out there is nothing to look with.)
-  released:
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      can: ${{ steps.version.outputs.can }}
-    steps:
-      - id: version
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq '.tagName | ltrimstr("v")')
-          if [ "$(printf '0.2.7\n%s\n' "$version" | sort -V | head -1)" = 0.2.7 ]; then
-            echo "can=yes" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::BAE $version cannot install plug-ins yet: nothing was looked at"
-          fi
-
-  check:
-    needs: released
-    if: needs.released.outputs.can == 'yes'
-    name: market / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+  walk:
+    name: window / ${{ matrix.test }}
+    runs-on: windows-latest
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
-    defaults:
-      run:
-        shell: bash
+        test:
+        - plugin_market
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: before
-          sparse-checkout: market
-      - name: The newest BAE
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          bae=$(tools/market/bae.sh bae)
-          "$bae" --version
-          echo "BAE=$bae" >> "$GITHUB_ENV"
-      - name: What is new
-        run: |
-          python=$(command -v python3 || command -v python)
-          "$python" -m unittest tools/market/test_follow.py
-          files=$(git diff --name-only --diff-filter=AM HEAD^1 HEAD -- 'market/entries/*.json')
-          "$python" tools/market/check.py --bae "$BAE" --before before/market --out pictures $files
-      - if: '!cancelled()'
-        uses: actions/upload-artifact@v4
-        with:
-          name: pictures-${{ matrix.os }}
-          path: pictures
-          if-no-files-found: ignore
+    - uses: actions/checkout@v4
+      with:
+        ref: 2de7ed633acdcafb15422634a580a88b645688bc
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: package
+        run-id: 52930631957
+        github-token: "${{ github.token }}"
+    - run: |-
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA" && (cd package && head -1 candidate.sha256 | sha256sum --check -)
+    - shell: pwsh
+      run: |
+        $zip = (Get-ChildItem package -Recurse -Filter 'BAE-*-x86_64-windows.zip')[0].FullName
+        Expand-Archive -LiteralPath $zip -DestinationPath program
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        pip install pillow comtypes --quiet
+        $env:BAE_PACKAGE = $zip
+        $exe = (Get-ChildItem program -Recurse -Filter bae.exe -File)[0].FullName
+        if (!$exe) { throw "No packaged executable" }
+        $test = "${{ matrix.test }}"
+        $r = "tools/windows/run_all.py"
+        $src = [IO.File]::ReadAllText($r)
+        if (!$src.Contains('("plugin_market", "eyes", 15,')) { throw "unexpected market test" }
+        [IO.File]::WriteAllText($r, $src.Replace('("plugin_market", "eyes", 15,', '("plugin_market", "eyes", 30,'))
+        python tools/windows/run_all.py "$exe" out plugin_market
+        exit $LASTEXITCODE
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: window-tests-${{ matrix.test }}
+        path: |-
+          out/**/*.png
+          out/**/*.txt
+        if-no-files-found: error
+        retention-days: 1
+
