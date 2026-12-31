@@ -6464,6 +6464,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             self.document.note_activity();
         }
         bae_gpu::warm_up::set_playing(playing);
+        bae_model::project::set_preview_playing(playing);
         let busy = self.busy().is_some();
         if let Some(updates) = &self.workspace.updates {
             updates.hold(playing || busy);

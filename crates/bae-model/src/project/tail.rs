@@ -929,7 +929,7 @@ impl<'a> AtEnd<'a> {
         self,
         id: &str,
         goes: &dyn Fn(&[u8]) -> bool,
-        put: impl FnOnce(&mut zip::ZipWriter<Out<'_>>) -> Result<(), ProjectError>,
+        put: impl FnOnce(&mut zip::ZipWriter<Out<'_>>) -> Result<container::Headers, ProjectError>,
     ) -> Result<Option<Stamp>, ProjectError> {
         let written = self.write_rest(id, goes, put);
         // (Whoever went on in our place cut off what we left.)
@@ -1001,7 +1001,7 @@ impl<'a> AtEnd<'a> {
         &self,
         id: &str,
         goes: &dyn Fn(&[u8]) -> bool,
-        put: impl FnOnce(&mut zip::ZipWriter<Out<'_>>) -> Result<(), ProjectError>,
+        put: impl FnOnce(&mut zip::ZipWriter<Out<'_>>) -> Result<container::Headers, ProjectError>,
     ) -> Result<Option<(u64, Vec<u8>)>, ProjectError> {
         let there = end_record(&self.file, self.before)
             .map_err(ZipError::Io)?
@@ -1022,23 +1022,36 @@ impl<'a> AtEnd<'a> {
         // The entries, as an archive of their own that starts at the end of
         // the file; its directory is only kept in memory.
         let file = self.file.try_clone().map_err(ZipError::Io)?;
-        let tail = Tail::new(file, self.before, self.lock);
+        let mut tail = Tail::new(file, self.before, self.lock);
         let mut zip = zip::ZipWriter::new(Out::End(tail.clone()));
-        let written = put(&mut zip).and_then(|()| {
+        let written = put(&mut zip).and_then(|headers| {
             // An entry is finished when the next one begins.
             let plain = zip::write::SimpleFileOptions::default();
             zip.start_file("end", plain)?;
-            Ok(zip.abort_file()?)
+            zip.abort_file()?;
+            Ok(headers)
         });
         if !tail.goes_on() {
             return Ok(None);
         }
-        written?;
+        let mut headers = written?;
         tail.hold();
-        zip.finish()?;
+        let archive = zip.finish_into_readable()?;
         let (entries, own) = tail.held();
-        for record in Records(&own) {
-            records.push(moved(record, self.before));
+        for (index, record) in Records(&own).enumerate() {
+            let mut updated = moved(record, self.before);
+            if let Some(header) = headers.remove(name_of(record)) {
+                let entry = archive.by_index_data(index)?;
+                let fields = &mut updated[6..28];
+                header.apply(fields);
+                tail.seek(SeekFrom::Start(entry.header_start() + 4))
+                    .map_err(ZipError::Io)?;
+                tail.write_all(fields).map_err(ZipError::Io)?;
+            }
+            records.push(updated);
+        }
+        if !headers.is_empty() {
+            return Err(ProjectError::Zip("missing compressed entry".into()));
         }
 
         let end = self.before + entries;
@@ -1524,6 +1537,39 @@ pub(super) mod tests {
 
     /// The save is added to what is there: no byte of it changes, any program
     /// reads the result, and nothing is left next to it.
+    #[test]
+    fn large_layer_appended_to_a_package_has_matching_headers() {
+        let desk = Desk::new();
+        let id = container::file_id(&desk.path).unwrap();
+        let lock = SavingLock::take(&desk.path, None).unwrap();
+        let Begun::Here(at) =
+            AtEnd::begin(&desk.path, &id, container::stamp(&desk.path), false, &lock).unwrap()
+        else {
+            panic!("expected an append")
+        };
+        let name = "sublayers/new.loro";
+        let bytes = vec![42; (64 << 20) + 1];
+        let entries = container::Entries {
+            source: None,
+            drop: &|_| false,
+            assets: &[],
+            id: &id,
+            progress: None,
+            cancel: None,
+        };
+        let saved = container::write_at_end(at, entries, |put| put(name, &bytes)).unwrap();
+        assert!(saved.is_some());
+        assert!(plain_contents(&desk.path)[name] == bytes);
+        let mut zip = ZipArchive::new(fs::File::open(&desk.path).unwrap()).unwrap();
+        let entry = zip.by_name(name).unwrap();
+        assert_eq!(entry.compression(), zip::CompressionMethod::Deflated);
+        let file = fs::File::open(&desk.path).unwrap();
+        assert_eq!(
+            read_at(&file, entry.header_start() + 4, 22).unwrap(),
+            read_at(&file, entry.central_header_start() + 6, 22).unwrap()
+        );
+    }
+
     #[test]
     fn a_save_is_added_at_the_end() {
         let mut desk = Desk::new();

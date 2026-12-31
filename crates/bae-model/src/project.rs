@@ -52,7 +52,9 @@ pub fn audio_rate(stage: &Stage) -> u32 {
 
 mod compact;
 mod container;
+mod deflate;
 pub use compact::HistoryRewrite;
+pub use deflate::set_preview_playing;
 mod contents;
 mod tail;
 
