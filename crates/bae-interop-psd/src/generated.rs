@@ -16,20 +16,22 @@ pub(super) enum Generated {
 }
 
 impl Generated {
-    // A shape's saved pixels include its vector mask. In a layered AEP
-    // the mask is editable on the layer, so its input is the unmasked
-    // solid fill. Keep the saved raster if the fill cannot be decoded.
-    fn vector_fill(layer: &LayerRecord, mask: PixelMask) -> Option<Self> {
+    // AE-PRJ-343: both layered AEP import modes use the full solid fill,
+    // with or without a vector mask. The saved raster can be only a small
+    // preview. Fall back to it if the fill descriptor cannot be read.
+    fn solid(layer: &LayerRecord, mask: PixelMask) -> Option<Self> {
         if mask != PixelMask::AfterEffects {
             return None;
         }
-        layer.block(b"vmsk").or_else(|| layer.block(b"vsms"))?;
-        Self::solid(layer)
+        let block = layer.block(b"SoCo")?;
+        let (fill, _) = VersionedDescriptor::parse_prefix(&block.data).ok()?;
+        let color = rgb(obj(fill.descriptor.get("Clr ")?)?)?;
+        Some(Self::Flat(color.map(|v| v as f32)))
     }
 
     pub(super) fn covers(layer: &LayerRecord, mask: PixelMask) -> bool {
         if !layer.rect.is_empty() {
-            return Self::vector_fill(layer, mask).is_some();
+            return Self::solid(layer, mask).is_some();
         }
         // An ordinary empty layer and a folder have no adjustment coverage.
         const TAGS: &[[u8; 4]] = &[
@@ -40,27 +42,17 @@ impl Generated {
         mask == PixelMask::AfterEffects && layer.blocks.iter().any(|b| TAGS.contains(&b.key))
     }
 
-    fn solid(layer: &LayerRecord) -> Option<Self> {
-        let block = layer.block(b"SoCo")?;
-        let (fill, _) = VersionedDescriptor::parse_prefix(&block.data).ok()?;
-        let color = rgb(obj(fill.descriptor.get("Clr ")?)?)?;
-        Some(Self::Flat(color.map(|v| v as f32)))
-    }
-
     pub(super) fn read(
         layer: &LayerRecord,
         mask: PixelMask,
         width: u32,
         height: u32,
     ) -> Option<Self> {
-        if !layer.rect.is_empty() {
-            return Self::vector_fill(layer, mask);
+        if !layer.rect.is_empty() || layer.block(b"SoCo").is_some() {
+            return Self::solid(layer, mask);
         }
         if !Self::covers(layer, mask) {
             return None;
-        }
-        if layer.block(b"SoCo").is_some() {
-            return Self::solid(layer);
         }
         let Some(block) = layer.block(b"GdFl") else {
             // With both switches off (adjustment and effects), AE shows a
