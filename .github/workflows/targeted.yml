@@ -1,0 +1,79 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: 'sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers >/dev/null'
+      - run: |
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+
+          cargo fmt -p bae-media -- --check 2>&1 | tee results/fmt.txt
+          cargo test --locked -p bae-media --features bae-gpu/vulkan --lib -- decoder_budget_protects_visible_movies_and_reclaims_inactive_ones frames_decoded_ahead_stay_until_they_are_shown playback_queue_continues_after_a_truncated_frame --test-threads=1 2>&1 | tee results/tests.txt
+          cargo clippy --locked -p bae-media --features bae-gpu/vulkan --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: heads-linux, path: results/*.txt, retention-days: 3}
+  handles:
+    needs: focused
+    runs-on: macos-15
+    timeout-minutes: 145
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: |
+
+          mkdir -p results
+          set -o pipefail
+          python3 -m pip install --break-system-packages --quiet imageio-ffmpeg==0.6.0
+          sed -i '' '/hflip/d' generate.py
+          python3 generate.py generate > results/streams.txt
+          git restore -- generate.py
+          export BAE_SEQUENCE_FPS=30 BAE_SEQUENCE_HZ=60 BAE_SEQUENCE_MODE=play BAE_SEQUENCE_LOG=1
+          export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0
+          export BAE_REQUIRE_GPU=1 PAIR=offset
+          red=3b860a8a4d92e296749b8a406e8ac306c464f112
+          for name in base fixed; do
+            if [[ "$name" == base ]];then
+              git restore --source="$red" -- crates/bae-media/src/library.rs
+              if cargo test --release --locked -p bae-media --lib simultaneous_movie_positions_do_not_share_a_cursor_by_arrival_order -- --nocapture 2>&1 | tee results/before.txt; then exit 1;fi
+              grep -q 'left: true' results/before.txt
+              rounds=1
+            else
+              git restore --source=HEAD -- crates/bae-media/src/library.rs
+              cargo test --release --locked -p bae-media --lib -- simultaneous_movie_positions_do_not_share_a_cursor_by_arrival_order a_size_asked_for_by_turns_is_waited_for_however_slow_the_frames_are reading_ahead_starts_with_the_first_frame_that_plays decoder_budget_protects_visible_movies_and_reclaims_inactive_ones --nocapture --test-threads=1 2>&1 | tee results/after.txt
+              cargo test --release --locked -p bae-media --test library -- staggered_playheads_get_their_own_decoders movie_decoders_stay_within_their_budget_and_close_when_idle --test-threads=1 2>&1 | tee results/library.txt
+              rounds=3
+            fi
+            git hash-object crates/bae-media/src/library.rs >>results/versions.txt
+            cargo test --release --locked -p bae-ui-motion --lib --no-run --message-format=json-render-diagnostics > target-files.json 2>results/$name-build.txt || { tail -60 results/$name-build.txt; exit 1; }
+            binary=$(python3 -c 'import json;print(next(o["executable"] for o in map(json.loads,open("target-files.json")) if o.get("executable") and o["target"]["name"]=="bae_ui_motion"))')
+            for ((i=1;i<=rounds;i++)); do
+              for codec in h264 hevc; do
+                export BAE_SEQUENCE="$PWD/$codec-2160.mp4"
+                "$binary" tests::playback_sequence::playback_sequence --exact --ignored --nocapture 2>&1 | tee results/$name-$codec-$i.txt
+              done
+            done
+          done
+          grep -H '^PLAY ' results/*.txt | tee summary.txt
+          test $(wc -l <summary.txt) -eq 8
+          test $(grep -c 'fixed-.* opened=2 ' summary.txt) -eq 6
+          cargo clippy --release --locked -p bae-media --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: heads-mac, path: results/*.txt, retention-days: 3}
