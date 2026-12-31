@@ -1315,6 +1315,8 @@ fn label_swatch_opens_the_label_menu_with_select_label_group() {
         .center();
     h.click(&mut tl, swatch, Modifiers::NONE);
     assert_eq!(h.session().lock().selected_layers, std::slice::from_ref(&a));
+    // Compare the actual label colors once the popup has finished fading in.
+    h.time += f64::from(h.ctx.global_style().animation_time);
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     for index in 1..bae_ui::theme::LABELS.len() {
         let name = bae_ui::theme::label_name(index);
