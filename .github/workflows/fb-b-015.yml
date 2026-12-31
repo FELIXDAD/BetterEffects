@@ -35,7 +35,7 @@ jobs:
         run: |
           set -eo pipefail
           failed=0
-          for job in "bae-package --test pack renamed_psd_relinks_only_its_missing_layers_in_one_step" "bae-ui --lib a_native_split_window_paints_the_gap_between_its_panels" "bae-ui-motion --lib swatch_colors_survive_the_light_theme" "bae-ui-motion --lib switch_tips_wait_for_the_pointer_on_the_header_only" "bae-ui-motion --lib matte_cells_are_blank_until_a_source_is_assigned" "bae-ui-motion --lib sweep_effect_switches_in_" "bae-ui-motion --lib the_fx_switch_of_an_effects_row_switches_all_selected_ones" "bae-ui-motion --lib twirl_and_fx_switch_apply_to_every_selected_effect" "bae-ui-motion --lib replacing_one_missing_layer_finds_the_renamed_psd_for_both_canvas_sizes"; do
+          for job in "bae-package --test pack renamed_psd_relinks_only_its_missing_layers_in_one_step" "bae-ui --lib a_native_split_window_paints_the_gap_between_its_panels" "bae-ui-motion --lib swatch_colors_survive_the_light_theme" "bae-ui-motion --lib switch_tips_wait_for_the_pointer_on_the_header_only" "bae-ui-motion --lib matte_cells_are_blank_until_a_source_is_assigned" "bae-ui-motion --lib sweep_effect_switches_in_" "bae-ui-motion --lib the_fx_switch_of_an_effects_row_switches_all_selected_ones" "bae-ui-motion --lib twirl_and_fx_switch_apply_to_every_selected_effect" "bae-ui-motion --lib replacing_one_missing_layer_finds_the_renamed_psd_for_both_canvas_sizes" "bae-ui-motion --lib selected_layers_share_each_switch_in_one_undo"; do
             log=check-${job##* }.txt
             echo "$job"
             cargo test --locked -q -p $job -- --test-threads=1 --nocapture 2>&1 | tee "$log" | tail -c 2500 || failed=1
