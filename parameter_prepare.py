@@ -6,11 +6,11 @@ import sys
 model = Path("crates/bae-model/src")
 motion = Path("crates/bae-motion/src")
 checking = sys.argv[1] == "check"
-(model / "parameter_reader.rs").write_text(Path("parameter_reader.rs").read_text())
-with (model / "lib.rs").open("a") as out:
+(model / "parameter_reader.rs").write_text(Path("parameter_reader.rs").read_text(encoding="utf-8"), encoding="utf-8")
+with (model / "lib.rs").open("a", encoding="utf-8") as out:
     out.write("\n#[doc(hidden)]\npub mod parameter_reader;\n")
 path = model / "command.rs"
-source = path.read_text()
+source = path.read_text(encoding="utf-8")
 needle = "    type Params: DeserializeOwned + JsonSchema;"
 assert source.count(needle) == source.count("serde_json::from_value(params).map_err") == 1
 source = source.replace(needle, needle + """
@@ -18,10 +18,10 @@ source = source.replace(needle, needle + """
         serde_json::from_value(input)
     }
 """)
-path.write_text(source.replace("serde_json::from_value(params).map_err", "C::read_params(params).map_err"))
+path.write_text(source.replace("serde_json::from_value(params).map_err", "C::read_params(params).map_err"), encoding="utf-8")
 calls = []
 for path, root in [(model / "commands.rs", "crate"), (motion / "comp.rs", "bae_model")]:
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     for m in list(re.finditer(r"impl Command for (\w+) \{\s*type Params = (\w+);", text)):
         cmd, param = m.groups()
         if root == "bae_model" and cmd not in {"SetCompSettings", "SetWorkArea", "CreateFolder"}:
@@ -61,10 +61,10 @@ for path, root in [(model / "commands.rs", "crate"), (motion / "comp.rs", "bae_m
        ", ".join(slots), param, ", ".join(outputs))
         text = text.replace(m[0], m[0] + method)
         module = "bae_model::commands" if root == "crate" else "bae_motion::comp"
-        calls.append('check::<'+module+'::'+cmd+'>(&['+', '.join('"'+n+'"' for n in names)+']);')
-    path.write_text(text)
+        calls.append('failures += check::<'+module+'::'+cmd+'>(&['+', '.join('"'+n+'"' for n in names)+']);')
+    path.write_text(text, encoding="utf-8")
 assert len(calls) == 20
 if checking:
     dest = motion.parent / "examples/parameter_compare.rs"
     dest.parent.mkdir(exist_ok=True)
-    dest.write_text(Path("parameter_compare.rs").read_text().replace("// COMMANDS", "\n".join(calls)))
+    dest.write_text(Path("parameter_compare.rs").read_text(encoding="utf-8").replace("// COMMANDS", "\n".join(calls)), encoding="utf-8")

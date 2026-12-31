@@ -1,7 +1,8 @@
 name: Compare three release profiles with the same project and sync stream
-on: { push: { branches: ['tmp/size-0215-profiles-1'] } }
+on: { push: { branches: ['tmp/size-0216-profiles-2'] } }
 permissions: { contents: read }
 env:
+  PYTHONUTF8: '1'
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
   BAE_BUILD_SHA: 7b36bedc31f567397983e8a236bcf110feda6351
@@ -16,6 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - name: Check the fixtures and all three manifests
+        id: levels
         run: |
           echo '[profile.dev.package."*"]' > "$RUNNER_TEMP/fast.toml"
           echo 'opt-level = 0' >> "$RUNNER_TEMP/fast.toml"
@@ -31,17 +33,19 @@ jobs:
           cargo --config "$RUNNER_TEMP/fast.toml" run --locked -p bae-host --features bae-gpu/vulkan --example profile_probe -- smoke
       - name: Compare 20 commands with serde including errors and defaults
         id: params
-        continue-on-error: true
         run: |
           python3 parameter_prepare.py check
           cargo --config "$RUNNER_TEMP/fast.toml" run --locked -p bae-motion --example parameter_compare 2>&1 | tee "$RUNNER_TEMP/command-comparison.log"
+          test "$(grep -c ' cases=' "$RUNNER_TEMP/command-comparison.log")" -eq 20
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: parameter-comparison, path: '${{ runner.temp }}/command-comparison.log', retention-days: 7 }
     outputs:
+      levels: ${{ steps.levels.outcome }}
       params: ${{ steps.params.outcome }}
   windows:
     needs: smoke
+    if: ${{ !cancelled() && needs.smoke.outputs.levels == 'success' }}
     runs-on: windows-latest
     timeout-minutes: 345
     defaults: { run: { shell: bash } }

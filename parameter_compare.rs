@@ -20,7 +20,7 @@ fn sample(name: &str, id: &str) -> Value {
     }
 }
 
-fn check<C: Command>(names: &[&str])
+fn check<C: Command>(names: &[&str]) -> usize
 where
     C::Params: std::fmt::Debug,
 {
@@ -76,6 +76,7 @@ where
         }
     }
     let mut accepted = 0;
+    let mut failures = 0;
     for input in &inputs {
         let old = serde_json::from_value::<C::Params>(input.clone());
         let new = C::read_params(input.clone());
@@ -83,12 +84,23 @@ where
         let show = |r: Result<C::Params, serde_json::Error>| {
             r.map(|p| format!("{p:?}")).map_err(|e| e.to_string())
         };
-        assert_eq!(show(old), show(new), "{}: {}", C::ID, input);
+        let (old, new) = (show(old), show(new));
+        if old != new {
+            if failures < 5 {
+                eprintln!("{}: {input}: {old:?} vs {new:?}", C::ID);
+            }
+            failures += 1;
+        }
     }
     println!("{} cases={} accepted={}", C::ID, inputs.len(), accepted);
-    assert!(accepted > 0, "{} has no valid sample", C::ID);
+    if accepted == 0 || failures > 0 {
+        eprintln!("{} invalid test or mismatch count={failures}", C::ID);
+    }
+    failures + usize::from(accepted == 0)
 }
 
 fn main() {
+    let mut failures = 0;
     // COMMANDS
+    assert_eq!(failures, 0);
 }

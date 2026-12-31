@@ -33,6 +33,16 @@ impl Visitor<'_> for Expected {
     }
 }
 
+// A short positional input has a more specific diagnostic than an invalid scalar.
+struct Positional(&'static str, usize);
+
+impl serde::de::Expected for Positional {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let suffix = if self.1 == 1 { "" } else { "s" };
+        write!(out, "struct {} with {} element{suffix}", self.0, self.1)
+    }
+}
+
 #[inline(never)]
 pub fn read(name: &'static str, input: Value, fields: &mut [Slot<'_>]) -> Result<(), Error> {
     match input {
@@ -53,12 +63,13 @@ pub fn read(name: &'static str, input: Value, fields: &mut [Slot<'_>]) -> Result
         }
         Value::Array(values) => {
             let len = values.len();
+            let expected = Positional(name, fields.len());
             let mut values = values.into_iter();
             for (i, field) in fields.iter_mut().enumerate() {
                 if let Some(value) = values.next() {
                     field.2.assign(value)?;
                 } else if !matches!(field.1, Missing::Default) {
-                    return Err(Error::invalid_length(i, &Expected(name)));
+                    return Err(Error::invalid_length(i, &expected));
                 }
             }
             if len > fields.len() {
