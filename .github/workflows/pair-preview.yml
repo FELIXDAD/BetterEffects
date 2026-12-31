@@ -1,0 +1,36 @@
+name: Measure the live picture and its handles
+on:
+  push:
+    branches: ['tmp/feedback-live-pair-*']
+permissions: {contents: read}
+env:
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: {shared-key: aex-gpt-release, save-if: false}
+      - name: Record display and request IDs on the same thread
+        run: |
+          set -euxo pipefail
+          mkdir kit
+          sed -i '/state.asked += 1;/a\        tracing::debug!(target: "bae_ui_motion::viewer", "bar controls {}", state.asked);' crates/bae-ui-motion/src/live_preview.rs
+          sed -i '/self.live_generation = self.live_generation.wrapping_add(1);/a\                tracing::debug!(target: "bae_ui_motion::viewer", "bar picture {}", frame.asked);' crates/bae-ui-motion/src/gpu_preview.rs
+          git diff
+          cargo build --release --locked -p bae --bin bae
+          cp target/release/bae.exe kit/
+          sha256sum kit/*
+      - uses: actions/upload-artifact@v4
+        with: {name: pair, path: kit, retention-days: 2}
