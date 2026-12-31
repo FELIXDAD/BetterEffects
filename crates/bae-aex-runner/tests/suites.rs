@@ -53,7 +53,7 @@ fn window_plugin(folder: &Path) -> PathBuf {
 }
 
 #[test]
-fn optional_windows_keep_working_without_a_desktop_host() {
+fn unsupported_renderers_and_floaters_do_not_block_progress_or_rendering() {
     let folder = tempfile::tempdir().unwrap();
     let plugin = window_plugin(folder.path());
     let output = std::process::Command::new(install::RUNNER)
@@ -65,7 +65,20 @@ fn optional_windows_keep_working_without_a_desktop_host() {
     let frames = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{frames}\n{log}");
     for name in [
+        "AEGP_RegisterArtisan",
+        "AEGP_RegisterInteractiveArtisan",
         "AEGP_ShowHideAllFloaters",
+    ] {
+        let error = format!("answer {name} 515");
+        assert_eq!(log.matches(&error).count(), 2, "{name}\n{log}");
+        let warning = format!("error 515: {name}");
+        assert_eq!(log.matches(&warning).count(), 1, "{name}\n{log}");
+        if name.starts_with("AEGP_Register") {
+            let invalid = format!("answer {name} 3");
+            assert_eq!(log.matches(&invalid).count(), 1, "{name}\n{log}");
+        }
+    }
+    for name in [
         "PF_SaveBackgroundState",
         "PF_ForceForeground",
         "PF_RestoreBackgroundState",
@@ -76,11 +89,7 @@ fn optional_windows_keep_working_without_a_desktop_host() {
         let reply = format!("answer {name} 0");
         assert_eq!(log.matches(&reply).count(), 2, "{name}\n{log}");
         if !name.contains("ProgressDialog") {
-            let warning = if name == "AEGP_ShowHideAllFloaters" {
-                format!("BAE has no {name} of plug-ins yet")
-            } else {
-                format!("{name}: no visible host")
-            };
+            let warning = format!("{name}: no visible host");
             assert_eq!(log.matches(&warning).count(), 1, "{name}\n{log}");
         }
     }

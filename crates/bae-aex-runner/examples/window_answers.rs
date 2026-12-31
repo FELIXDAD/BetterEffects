@@ -1,5 +1,5 @@
-//! A BAE test effect. Ask for window operations through the host's public suites,
-//! report every answer, then keep working after cleanup.
+//! A BAE test effect. During setup, try optional renderer and window operations
+//! through the host's public suites. Keep working if a feature is unavailable.
 
 use std::ffi::c_void;
 use std::ptr;
@@ -26,16 +26,52 @@ macro_rules! ask {
     };
 }
 
+unsafe extern "C" fn unused_render(
+    _: *const ae::PR_InData,
+    _: ae::PR_GlobalContextH,
+    _: ae::PR_InstanceContextH,
+    _: ae::PR_RenderContextH,
+    _: ae::PR_GlobalDataH,
+    _: ae::PR_InstanceDataH,
+    _: ae::PR_RenderDataH,
+) -> ae::A_Err {
+    1
+}
+
 unsafe fn windows(basic: &ae::SPBasicSuite) {
     // SAFETY: each table at its published version. All out values are locals.
     unsafe {
+        with(
+            basic,
+            ae::kAEGPRegisterSuite,
+            ae::kAEGPRegisterSuiteVersion5 as i32,
+            |s: &ae::AEGP_RegisterSuite5| {
+                let v = ae::A_Version {
+                    majorS: 1,
+                    minorS: 0,
+                };
+                let name = c"BAE Optional Renderer".as_ptr();
+                // Zero denotes None for each optional function pointer.
+                let mut table: ae::PR_ArtisanEntryPoints = std::mem::zeroed();
+                table.render_func = Some(unused_render);
+                let entries = ptr::from_mut(&mut table);
+                for p in [ptr::null_mut(), entries, entries] {
+                    let ctx = ptr::null_mut();
+                    ask!(s, AEGP_RegisterArtisan(v, v, 1, ctx, name, name, p));
+                    ask!(
+                        s,
+                        AEGP_RegisterInteractiveArtisan(v, v, 1, ctx, name, name, p)
+                    );
+                }
+            },
+        );
         with(
             basic,
             ae::kAEGPUtilitySuite,
             13,
             |s: &ae::AEGP_UtilitySuite6| {
                 ask!(s, AEGP_ShowHideAllFloaters(0));
-                ask!(s, AEGP_ShowHideAllFloaters(0));
+                ask!(s, AEGP_ShowHideAllFloaters(1));
             },
         );
         macro_rules! background {
