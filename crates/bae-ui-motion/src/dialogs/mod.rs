@@ -855,6 +855,9 @@ impl bae_ui::DialogHost for MotionDialogs {
     }
 
     fn ui(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) {
+        if let Some(mount) = cx.resources.get::<crate::Mounted>() {
+            mount.tick(ctx, cx.stage);
+        }
         if ae_import::poll(ctx, cx) || crate::import::locate::poll(ctx, cx) {
             return;
         }

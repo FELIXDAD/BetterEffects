@@ -41,6 +41,7 @@ mod mac_panels;
 mod mac_quit;
 pub(crate) mod menu;
 mod native_menus;
+mod network;
 mod numpad;
 #[cfg(target_os = "macos")]
 mod open_documents;
@@ -2660,7 +2661,24 @@ impl Shell {
 
     /// What the toolbar shows of the shared project, or of a single-file
     /// project edited alone.
-    fn publish_sync(&self) {
+    fn publish_sync(&mut self) {
+        use bae_ui_motion::Mounted;
+        let path = self.document.location();
+        if self
+            .app
+            .resource::<Mounted>()
+            .is_some_and(|m| Some(m.project()) != path)
+        {
+            self.app.remove_resource::<Mounted>();
+        }
+        if self.document.collaborating()
+            && let Some(path) = path
+            && self.app.resource::<Mounted>().is_none()
+            && let Some(dirs) = self.app.resource::<AppDirs>()
+        {
+            self.app
+                .insert_resource(Mounted::new(path, dirs, network::current));
+        }
         let read_only = self.document.read_only();
         if let Some(flag) = self.app.resource::<bae_ui::ProjectReadOnly>() {
             flag.set(read_only);

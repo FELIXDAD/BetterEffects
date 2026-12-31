@@ -95,8 +95,10 @@ pub use quick_apply::{
 };
 pub use unprecompose::notice as unprecompose_notice;
 pub use vision_bake::last_failure as generation_failure;
+mod mounted;
 pub mod plugin_menus;
 pub mod presence;
+pub use mounted::Mounted;
 mod preview_snapshot;
 pub mod progress_metadata;
 mod project;
