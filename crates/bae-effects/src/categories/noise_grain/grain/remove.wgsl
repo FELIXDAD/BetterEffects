@@ -86,7 +86,7 @@ fn process(p:vec2f,c:vec4f,sigma:vec3f)->vec3f {
     let step_size=nlm_step();
     let halfwidth=nlm_halfwidth();
     let count=select(1,2,nlm_temporal());
-    let h=max(vec3f(1e-5),strength*select(1.,1.5,enabled(63)));
+    let h=max(vec3f(1e-5),strength*(1.+0.5*clamp(value(63),0.,1.)));
     let inv_h2=1./(h*h);
     let bias=2.*noise*noise;
     let single=value(59)==1.;

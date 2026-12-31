@@ -2248,7 +2248,7 @@
 64	Chroma Suppression	色度抑制	slider 0.0 10.0 0.0 10.0 2 false none	float 1.0	+	-
 62	Texture	纹理	slider 0.0 1.0 0.0 1.0 2 false none	float 0.099991	+	-
 60	Noise Size Bias	杂点大小偏差	slider -1.0 1.0 -1.0 1.0 2 false none	float 0.0	+	-
-63	Clean Solid Areas	清理固态区域	checkbox	bool false	+	-
+63	Clean Solid Areas	清理固态区域	slider 0.0 1.0 0.0 1.0 3 false none	float 0.0	+	{"ae_type":2}
 119			group_end	-	+	-
 114	Temporal Filtering	临时过滤	group_start	-	+	-
 22	Enable	启用	checkbox	bool false	+	-
