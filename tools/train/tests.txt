@@ -1,0 +1,46 @@
+# limit 2400
+l a n | -p bae-model
+l a n | -p bae-anim
+l a n | -p bae-motion
+l a n | -p bae-script
+l a n | -p bae-extendscript
+l a n | -p bae-interop-ae
+l a n | -p bae-cep
+l a n | -p bae-catalog
+l a n | -p bae-update -p bae-delta
+l a n | -p bae-host
+l a n | -p bae-agent
+l a n | -p bae-package
+l a n | -p bae-prefs -p bae-i18n -p bae-actions -p bae-app
+a n | -p bae-platform
+a n | -p bae-text
+l a n | -p bae-plugin
+a n | -p xtask
+b m | -p bae-ui --lib
+b m | -p bae-ui-motion --lib
+b m | -p bae-shell --lib
+a m | -p bae-gpu
+a m | -p bae-render --lib
+a m | -p bae-render --test render --test effect_inputs --test effect_failures --test masks --test ae_golden --test three_d --test small_card
+a m | -p bae-render --test unseen --test motion_blur --test eval --test collapse --test layer_cache --test pictures --test layer_quality
+a m | -p bae-effects --test blur_sharpen --test blur --test distort --test perspective --test spatial --test deep_glow
+a m | -p bae-effects --test effect_names --test registries --test pseudo_names --test adjustment_edges --test adjustment_modes --test grown_pictures --test too_large --test endless_values --test huge_controls
+a m | -p bae-effects --test generate --test matte --test cc --test cc_exact --test stylize --test text
+a m | -p bae-effects --test whole_layers
+b n | build -p bae-aex-runner --examples
+b n | -p bae-aex-runner --lib
+b n | -p bae-aex-runner --test asleep --test hears --test sees_layer --test stays --test memory --test idle --test suites --test extension_slots
+b n | -p bae-aex
+b n | -p bae-aex-host
+b n | -p bae-media --lib
+a m | -p bae-effects --test ae_golden
+l | -p bae-aex-host --lib -- preset_roots_in_redirected_documents_are_identified_by_files
+l | -p bae-ui-motion --lib -- preset_names_do_not_hide_distinct_files_or_repeat_symlink_loops copied_user_presets_keep_the_newest_and_compare_only_when_files_change preset_libraries_survive_restart_and_refresh_without_installing_code
+l | -p bae-ui-motion --lib -- pending_pixels_share_at_most_an_eighth_of_preview_ram a_full_write_queue_skips_new_textures_without_blocking_delivery one_stalled_disk_read_does_not_force_the_rest_of_the_loop_to_render real_time_frames_ignore_one_outlier_and_probe_after_a_slow_spell
+l | -p bae-ui-motion --lib -- large_automatic_cache_shrinks_gradually_on_writes only_confirmed_disk_frames_join_the_bar_and_evictions_split_it
+l | -p bae-ui-motion --lib -- disk_hits_are_in_ram_half_a_second_ahead_without_redrawing --test-threads=1
+l | -p bae-ui-motion --lib -- linked_value_handles_track_the_measured_3d_scale_drag coincident_keys_and_handles_follow_the_live_chain linked_3d_graph_preserves_offsets_and_the_other_side marquee_and_transform_box_respect_the_chain nested_properties_use_their_own_chain scale_numbers_use_the_same_default_and_explicit_chain scale_corner_uses_the_same_default_and_explicit_chain --test-threads=1
+l | -p bae-ui-motion --lib -- preset_drag_of_keys_leaves_the_original_times_alone preset_drag_from_the_transform_heading_has_a_named_group
+l | -p bae-ui-motion --lib -- flyout_width_fits_the_longest_name_and_shortcut flyout_keeps_open_after_dragging_out_or_back
+l | -p bae-aex-host --lib -- choose_ae_version_prioritizes_its_own_folders_without_losing_fallbacks choose_ae_version_falls_back_when_its_program_was_removed
+l | -p bae-ui-motion --lib -- toolbar_color_drag_previews_both_shapes_before_ok
