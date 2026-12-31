@@ -1,0 +1,12 @@
+crates/bae-aex-host/src/ipc.rs
+crates/bae-aex/src/effect.rs
+crates/bae-render/src/effect.rs
+crates/bae-render/src/exec.rs
+crates/bae-render/src/exec/backdrop_tests.rs
+crates/bae-render/src/exec/submitter.rs
+crates/bae-render/src/pool.rs
+crates/bae-render/src/renderer.rs
+crates/bae-render/src/source.rs
+crates/bae-render/tests/effect_failures.rs
+crates/bae-ui-motion/src/gpu_preview.rs
+crates/bae-ui-motion/src/playback.rs
