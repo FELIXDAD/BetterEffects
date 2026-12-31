@@ -22,6 +22,52 @@ use serde_json::{Value, json};
 type Result<T> = std::result::Result<T, String>;
 type Settings = BTreeMap<String, BTreeMap<String, String>>;
 
+/// AE keeps label names and colors in its machine-independent general file.
+/// Only the scripting API sees these aliases. Never read an Adobe prefs file.
+fn label_preference(desktop: &Desktop, section: &str, key: &str, args: &Value) -> Option<Value> {
+    let color = match section.strip_prefix("Preferences/")? {
+        "Label Preference Color Section 5" => true,
+        "Label Preference Text Section 5" | "Label Preference Text Section 7" => false,
+        _ => return None,
+    };
+    let prefix = if color {
+        "Label Color ID 2 # "
+    } else {
+        "Label Text ID 2 # "
+    };
+    let suffix = key.strip_prefix(prefix)?;
+    let index = suffix.parse::<usize>().ok()?;
+    if !(1..=16).contains(&index) || suffix != index.to_string() {
+        return None;
+    }
+    // Omitted, or PREF_Type_MACHINE_INDEPENDENT.
+    if !args["file"].is_null() && args["file"] != 1 {
+        return Some(Value::Null);
+    }
+    let store = desktop.0.prefs.lock().unwrap().upgrade()?;
+    Some(label_value(
+        &store.current(),
+        index,
+        color,
+        args["asLong"] == true,
+    ))
+}
+
+/// Provisional until the ExtendScript readback measurement. The on-disk color
+/// is four bytes (opaque ARGB), not the hex text used by the preferences UI.
+fn label_value(prefs: &bae_prefs::Preferences, index: usize, color: bool, as_long: bool) -> Value {
+    if !color {
+        return Value::String(bae_ui::settings::label_name(prefs, index));
+    }
+    let [r, g, b] = prefs.label_color(index);
+    let bytes = [0xff, r, g, b];
+    if as_long {
+        Value::from(i32::from_be_bytes(bytes))
+    } else {
+        Value::String(bytes.into_iter().map(char::from).collect())
+    }
+}
+
 /// `app.settings` limits: one value, and all sections, keys and values
 /// together. Each save rewrites the whole file on the thread that runs the
 /// script, so its size bounds that cost.
@@ -227,6 +273,7 @@ struct State {
     /// the session, and a strong reference here kept both alive after the app
     /// was dropped.
     prefs: Mutex<Weak<bae_prefs::PrefsStore>>,
+    menu_items: Mutex<Weak<bae_app::Registry<bae_ui::MenuItemSpec>>>,
     /// `Folder.current`, once a script sets it.
     current: Mutex<Option<PathBuf>>,
     sockets: sockets::Clients,
@@ -335,6 +382,7 @@ impl Desktop {
         let settings = load_settings(file.as_deref());
         Self(Arc::new(State {
             prefs: Mutex::default(),
+            menu_items: Mutex::default(),
             current: Mutex::default(),
             sockets: Default::default(),
             events: Mutex::default(),
@@ -790,6 +838,17 @@ impl Desktop {
             .is_some_and(|p| p.current().bool(WRITE_FILES_PREF))
     }
 
+    fn menu_items(&self) -> Option<bae_app::RegistrySnapshot<bae_ui::MenuItemSpec>> {
+        Some(self.0.menu_items.lock().unwrap().upgrade()?.snapshot())
+    }
+
+    fn has_plugin_command(&self, id: u64) -> bool {
+        id > u64::from(u32::MAX)
+            && self
+                .menu_items()
+                .is_some_and(|items| crate::plugin_menus::script_item(&items, id).is_some())
+    }
+
     fn check_write(&self) -> Result<()> {
         if self.may_write() {
             Ok(())
@@ -1124,6 +1183,12 @@ impl Desktop {
             .as_str()
             .ok_or("expected settings section")?;
         let key = args["key"].as_str().ok_or("expected setting name")?;
+        if op == "setting"
+            && args["preference"] == true
+            && let Some(value) = label_preference(self, section, key, args)
+        {
+            return Ok(value);
+        }
         let mut settings = self.0.settings.lock().unwrap();
         if op == "setting" {
             return Ok(json!(settings.get(section).and_then(|s| s.get(key))));
@@ -1254,6 +1319,9 @@ impl bae_script::ScriptApplication for Desktop {
             )),
             "menuItem" => {
                 let id = args["id"].as_u64().ok_or("expected a menu command id")?;
+                if self.has_plugin_command(id) {
+                    return Ok(json!({"action":crate::plugin_menus::CHOOSE}));
+                }
                 Ok(menu_command(id).map_or(
                     Value::Null,
                     |i| json!({"action": i.action, "params": i.params}),
@@ -1266,6 +1334,15 @@ impl bae_script::ScriptApplication for Desktop {
                     let id = args["args"]["id"]
                         .as_u64()
                         .ok_or("expected a menu command id")?;
+                    if id > u64::from(u32::MAX) {
+                        if self.has_plugin_command(id) {
+                            self.post(bae_ui::Invocation::with_params(
+                                crate::plugin_menus::CHOOSE,
+                                json!({"script_menu":id}),
+                            ))?;
+                        }
+                        return Ok(Value::Null);
+                    }
                     let item = menu_command(id).ok_or("unknown menu command")?;
                     let params = if item.params.is_empty() {
                         Value::Null
@@ -1335,10 +1412,10 @@ impl bae_script::ScriptApplication for Desktop {
             }
             "menuId" => {
                 let name = args["name"].as_str().ok_or("expected menu title")?;
-                Ok(json!(
-                    menu_item(&|i| i.title == name || bae_ui::tr(i.title) == name)
-                        .map_or(0, |i| script_id(&i))
-                ))
+                let id = menu_item(&|i| i.title == name || bae_ui::tr(i.title) == name)
+                    .map(|i| u64::from(script_id(&i)))
+                    .or_else(|| crate::plugin_menus::script_number(&self.menu_items()?, name));
+                Ok(json!(id.unwrap_or(0)))
             }
             op if op.starts_with("queue") => self.queue(stage, op, args),
             "assetFile" => {
@@ -1516,6 +1593,41 @@ mod file_tests {
         prefs.set(p).unwrap();
         d.use_preferences(&prefs);
         (d, prefs)
+    }
+
+    #[test]
+    fn script_labels_follow_live_preferences_but_not_private_settings() {
+        let (d, store) = desktop(false);
+        let source = r#"
+            var p = app.preferences, s = "Label Preference Color Section 5", k = "Label Color ID 2 # ";
+            var t = "Label Preference Text Section ", n = "Label Text ID 2 # 16";
+            var file = PREFType.PREF_Type_MACHINE_INDEPENDENT;
+            var c = p.getPrefAsString(s, k + 1, file), bytes = [];
+            for (var i = 0; i < c.length; i++) bytes.push(c.charCodeAt(i));
+            [bytes.join(","), p.getPrefAsLong(s,k+1) >>> 0,
+             p.getPrefAsString(t+7,n,file), p.getPrefAsString(t+5,n),
+             p.havePref(s,k+16), p.havePref(s,k+0), p.havePref(s,k+17),
+             p.havePref(s,k+"01"), p.havePref(s,k+1,PREFType.PREF_Type_MACHINE_SPECIFIC),
+             app.settings.haveSetting("Preferences/"+s,k+1)].join("|")
+        "#;
+        let prefs = store.current();
+        let name = bae_ui::settings::label_name(&prefs, 16);
+        let flags = "true|false|false|false|false|false";
+        assert_eq!(
+            says(d.clone(), source),
+            format!("255,181,56,56|{}|{name}|{name}|{flags}", 0xffb53838_u32)
+        );
+        let mut changed = (*prefs).clone();
+        changed.set("labels.label_color_1", "#0080ff");
+        changed.set("labels.label_name_16", "Custom 16");
+        store.set(changed).unwrap();
+        assert_eq!(
+            says(d, source),
+            format!(
+                "255,0,128,255|{}|Custom 16|Custom 16|{flags}",
+                0xff0080ff_u32
+            )
+        );
     }
 
     #[test]

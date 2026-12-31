@@ -1112,7 +1112,12 @@ impl RunState<'_, '_, '_> {
         let selected = self
             .selected_props
             .iter()
-            .any(|(p, a)| p == path && a == attr);
+            .any(|(p, a)| p == path && a == attr)
+            || self.selected_keys.iter().any(|k| {
+                k.path == *path
+                    && k.attr == attr
+                    && spec.is_some_and(|s| s.keyframes.contains_key(&k.time))
+            });
         // (A place is one without a keyframe, too.)
         let place = bae_anim::schema::is_place(attr) && spec.is_none_or(|s| !s.is_animated());
         let spatial = place
@@ -1635,6 +1640,36 @@ impl RunState<'_, '_, '_> {
             })
             .cloned()
             .collect()
+    }
+
+    /// The timeline and graph keep explicit rows and selected keys separately.
+    /// Only join them for a read: writing this union back after e.g. a project
+    /// item selection would leave rows selected after the last key is toggled off.
+    fn context_selection(&self) -> crate::ScriptSelection {
+        let mut rows = crate::ScriptSelection {
+            layers: self.selection(None),
+            props: self.selected_props.clone(),
+            ..Default::default()
+        };
+        let mut seen = std::collections::HashSet::new();
+        for key in &self.selected_keys {
+            let prop = (&key.path, &key.attr);
+            if !seen.contains(&prop)
+                && query::attr_spec(self.stage(), &key.path, &key.attr)
+                    .is_some_and(|s| s.keyframes.contains_key(&key.time))
+                && let Some(layer) = query::owning_layer(self.stage(), &key.path)
+            {
+                seen.insert(prop);
+                let row = (key.path.clone(), key.attr.clone());
+                if !rows.props.contains(&row) {
+                    rows.props.push(row);
+                }
+                if !rows.layers.contains(&layer) {
+                    rows.layers.push(layer);
+                }
+            }
+        }
+        rows
     }
 
     /// The comp `app.project.activeItem` returns.
@@ -2164,17 +2199,20 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             os => os,
         })),
         "locale" => Ok(json!(s.application.map_or("en_US", |app| app.locale()))),
-        "context" => Ok(json!({
-            "activeComp": s.active_comp().map(PrimPath::as_str),
-            "selected": s.selection(None).iter().map(PrimPath::as_str).collect::<Vec<_>>(),
-            "selectedProps": s.selected_props.iter().map(|(p, a)| json!([p, a])).collect::<Vec<_>>(),
-            "selectedGroups": s.selected_groups.iter().map(PrimPath::as_str).collect::<Vec<_>>(),
-            "selectedItems": s.selected_items.iter().filter(|i| s.stage().has_prim(i)).map(PrimPath::as_str).collect::<Vec<_>>(),
-            "version": env!("CARGO_PKG_VERSION"),
-            "file": s.file,
-            "changed": !s.tx.changes().is_empty(),
-            "revision": s.stage().revision() + s.tx.changes().len() as u64,
-        })),
+        "context" => {
+            let rows = s.context_selection();
+            Ok(json!({
+                "activeComp": s.active_comp().map(PrimPath::as_str),
+                "selected": rows.layers,
+                "selectedProps": rows.props,
+                "selectedGroups": s.selected_groups.iter().map(PrimPath::as_str).collect::<Vec<_>>(),
+                "selectedItems": s.selected_items.iter().filter(|i| s.stage().has_prim(i)).map(PrimPath::as_str).collect::<Vec<_>>(),
+                "version": env!("CARGO_PKG_VERSION"),
+                "file": s.file,
+                "changed": !s.tx.changes().is_empty(),
+                "revision": s.stage().revision() + s.tx.changes().len() as u64,
+            }))
+        }
         // `$.evalFile` / `#include`: a script file's text as JavaScript
         // (JSXBIN decoded in memory).
         "scriptText" => Ok(json!(crate::engine::script_text(&string(args, "source")?)?)),

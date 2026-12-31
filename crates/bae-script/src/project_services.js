@@ -735,9 +735,10 @@
   // a script cannot change it. Other preferences a script saves are kept with
   // app.settings.
   var SECURITY = "Pref_SCRIPTING_FILE_NETWORK_SECURITY";
-  function pref(s,k) {
+  function pref(s,k,file,asLong) {
     if (String(k) === SECURITY) return host("mayWrite") ? "1" : "0";
-    var v=host("setting",{section:"Preferences/"+String(s),key:String(k)});
+    var v=host("setting",{section:"Preferences/"+String(s),key:String(k),
+      preference:true,file:file,asLong:!!asLong});
     if (v === null) throw Error("After Effects error: preference " + s + "/" + k + " is not set");
     return v;
   }
@@ -749,11 +750,11 @@
     PREF_Type_MACHINE_INDEPENDENT_RENDER:2,PREF_Type_MACHINE_INDEPENDENT_OUTPUT:3,
     PREF_Type_MACHINE_INDEPENDENT_COMPOSITION:4,PREF_Type_MACHINE_SPECIFIC_TEXT:5,PREF_Type_MACHINE_SPECIFIC_PAINT:6});
   g.app.preferences = {
-    havePref:function(s,k) {try {pref(s,k);return true;} catch (e) {return false;}},
-    getPrefAsLong:function(s,k) {return parseInt(pref(s,k),10);},
-    getPrefAsFloat:function(s,k) {return parseFloat(pref(s,k));},
-    getPrefAsBool:function(s,k) {var v=pref(s,k);return v === "true" || v === "1";},
-    getPrefAsString:function(s,k) {return String(pref(s,k));},
+    havePref:function(s,k,file) {try {pref(s,k,file);return true;} catch (e) {return false;}},
+    getPrefAsLong:function(s,k,file) {return parseInt(pref(s,k,file,true),10);},
+    getPrefAsFloat:function(s,k,file) {return parseFloat(pref(s,k,file));},
+    getPrefAsBool:function(s,k,file) {var v=pref(s,k,file);return v === "true" || v === "1";},
+    getPrefAsString:function(s,k,file) {return String(pref(s,k,file));},
     savePrefAsLong:function(s,k,v) {savePref(s,k,Math.round(v));},
     savePrefAsFloat:function(s,k,v) {savePref(s,k,Number(v));},
     savePrefAsBool:function(s,k,v) {savePref(s,k,v ? "true" : "false");},

@@ -130,6 +130,7 @@ pub(crate) fn install(app: &mut bae_app::AppBuilder, desktop: Desktop) {
     let reqs = Requests::default();
     app.insert_resource(reqs.clone());
     let menus = Menus::of(app);
+    *desktop.0.menu_items.lock().unwrap() = Arc::downgrade(&menus.items);
     app.insert_resource(menus);
     let actions: Arc<dyn ActionHandler> = Arc::new(Actions { desktop, reqs });
     let _ = app.register_arc("bae.script.application", actions);
@@ -183,6 +184,18 @@ impl Menus {
         Some(look(&self.items.snapshot(), &mcx))
     }
 
+    pub(crate) fn plugin_command(
+        &self,
+        stage: &bae_model::Stage,
+        resources: &bae_app::Resources,
+        id: u64,
+    ) -> Option<Invocation> {
+        self.look(stage, resources, None, |items, cx| {
+            let spec = crate::plugin_menus::script_item(items, id)?;
+            spec.is_enabled(cx).then(|| spec.invocation())
+        })?
+    }
+
     /// What a script's menu command of number `id` does now, as part of the undo `step`. As in
     /// AE, one that is greyed or that there is not does nothing.
     pub fn chosen(
@@ -192,6 +205,11 @@ impl Menus {
         id: u64,
         step: bae_model::UndoGroup,
     ) -> Option<Invocation> {
+        if id > u64::from(u32::MAX) {
+            return self
+                .plugin_command(stage, resources, id)
+                .map(|inv| bae_ui::action::part_of(inv, step));
+        }
         let item = super::menu_command(id)?;
         let params = match item.params {
             "" => Value::Null,

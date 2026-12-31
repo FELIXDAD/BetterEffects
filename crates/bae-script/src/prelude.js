@@ -1303,8 +1303,10 @@
     },
     keySelected: function (i) { return keyData(this, i).selected; },
     setSelectedAtKey: function (i, on) {
+      // AE keeps a script-selected row after the script deselects its last key.
+      var selectRow = on && !this.selected;
       H("selectKey", { path: this._p, attr: this._a, index: i, value: !!on });
-      if (on && !this.selected) H("selectProp", { path: this._p, attr: this._a, value: true });
+      if (selectRow) H("selectProp", { path: this._p, attr: this._a, value: true });
     },
     get expression() { return propInfo(this).expression; },
     set expression(src) {
