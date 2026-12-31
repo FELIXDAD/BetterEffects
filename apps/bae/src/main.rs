@@ -64,6 +64,12 @@ use bae_app::AppBuilder;
 use bae_host::file_error;
 
 pub fn main() -> ExitCode {
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--remote-test")])
+    {
+        return document::remote_test::serve();
+    }
     #[cfg(windows)]
     if let [flag, directory] = std::env::args_os().skip(1).collect::<Vec<_>>().as_slice()
         && flag == "--bake-fxc"
