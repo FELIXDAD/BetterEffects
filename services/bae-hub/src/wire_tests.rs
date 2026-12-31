@@ -123,7 +123,7 @@ pub fn desktop_peer() -> (std::net::SocketAddr, String, std::thread::JoinHandle<
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let task = std::thread::spawn(move || {
-        for socket in listener.incoming().take(5) {
+        for socket in listener.incoming().take(6) {
             let mut wire = Wire::new(socket.unwrap(), Some(tls.clone())).unwrap();
             wire.deadline = Some(Instant::now() + Duration::from_secs(8));
             if wire.read_exact(&mut [0]).is_err() {
