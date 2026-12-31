@@ -59,6 +59,8 @@ pub(super) fn start(
     if !same && !crate::footage_status::found(cx.resources).is_missing(item) {
         return false;
     }
+    let renamed_layer =
+        !same && !sequence && bae_package::resolve::photoshop_layer_file(&view, chosen);
     let session = crate::common::session(cx.resources);
     let project_dir = session.lock().footage_project_dir.clone();
     let saved = project(cx);
@@ -101,7 +103,7 @@ pub(super) fn start(
         let project_dir = project_dir.as_deref();
         let cancelled = || cancel.load(Ordering::Relaxed);
         use bae_package::resolve::{plan_others, plan_relink_nearby};
-        let plan = if same {
+        let plan = if same || renamed_layer {
             plan_relink_nearby(
                 &stage,
                 &locator,
@@ -115,6 +117,26 @@ pub(super) fn start(
             plan_others(&stage, &locator, &item, &chosen, project_dir, cancelled)
         };
         let mut plan = plan.map_err(|e| e.to_string())?;
+        if renamed_layer && !plan.replaced {
+            // A different PSD may have unrelated layers. Leave it to the
+            // ordinary replacement picker if the old layer keys do not fit.
+            let (_, document) = super::auto_reload::read_photoshop(&chosen)?;
+            let paths: Vec<_> = plan
+                .relinks
+                .iter()
+                .filter(|r| r.file.original == plan.relinks[0].file.original)
+                .map(|r| r.path.clone())
+                .collect();
+            let in_place = bae_motion::photoshop::in_place(&document, &stage, &paths);
+            for path in paths {
+                if let Some(view) = stage.prim(&path)
+                    && let Some(layer) = bae_model::psd::LayerImage::from_asset(&view)
+                    && bae_motion::photoshop::shown(&document, &view, in_place) != Some(Some(layer))
+                {
+                    return Ok(None);
+                }
+            }
+        }
         // Another file is read as one: its size, its length, its rate.
         plan.replaced &= !(same && sequence);
         if plan.replaced {
