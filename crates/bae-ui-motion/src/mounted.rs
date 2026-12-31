@@ -229,3 +229,34 @@ mod tests {
         assert!(p.remote());
     }
 }
+
+#[test]
+fn layer_edits_do_not_restart_the_inventory_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let mount = Mounted::new(
+        &dir.path().join("Film.bae"),
+        &bae_platform::AppDirs::under_root(dir.path()),
+        || ("local".into(), false),
+    );
+    let ctx = egui::Context::default();
+    let mut stage = Stage::new();
+    mount.tick(&ctx, &stage);
+    let start = Instant::now();
+    while mount.0.state.lock().scanning {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let old = mount.0.state.lock().plan.clone().unwrap();
+    bae_model::CommandRegistry::with_builtins()
+        .execute(
+            &mut stage,
+            &bae_model::AuthorId::system(),
+            "prim.create",
+            serde_json::json!({"path":"/New","prim_type":"Layer"}),
+        )
+        .unwrap();
+    mount.0.state.lock().checked = Some(Instant::now() - Duration::from_secs(8));
+    mount.tick(&ctx, &stage);
+    let state = mount.0.state.lock();
+    assert!(!state.scanning && Arc::ptr_eq(&old, state.plan.as_ref().unwrap()));
+}
