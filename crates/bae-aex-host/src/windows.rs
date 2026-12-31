@@ -22,6 +22,14 @@ pub struct Waiting {
     pub asks: bool,
 }
 
+static ASKED: Mutex<std::collections::BTreeSet<PathBuf>> =
+    Mutex::new(std::collections::BTreeSet::new());
+
+/// A question may already have gone by the time the whole scan finishes.
+pub fn asked(plugin: &Path) -> bool {
+    lock(&ASKED).contains(plugin)
+}
+
 static WAITING: Mutex<Vec<(u64, Waiting)>> = Mutex::new(Vec::new());
 /// The plug-ins whose next process is to be where the user is.
 static SHOWN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -214,6 +222,7 @@ impl Waits {
             says,
             asks,
         };
+        lock(&ASKED).insert(plugin.to_owned());
         lock(&WAITING).push((number, waiting));
         changed();
         Waits(number)
@@ -228,9 +237,146 @@ impl Drop for Waits {
     }
 }
 
-#[cfg(windows)]
 fn changed() {
     if let Some(changed) = CHANGED.get() {
         changed();
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn startup_remembers_the_question_after_the_window_is_gone() {
+    let path = Path::new("startup/Question.aex");
+    let question = Waits::begin(path, "Missing component".to_owned(), true);
+    assert!(waiting().iter().any(|w| w.plugin == path));
+    drop(question);
+    assert!(!waiting().iter().any(|w| w.plugin == path));
+    assert!(asked(path));
+    assert!(!asked(Path::new("other/Question.aex")));
+}
+
+/// One progress dialog. Only its owner may update or dispose it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Progress {
+    /// Begin a command with the plug-in's title and optional cancel label.
+    Begin(u64, String, String, bool),
+    /// Percentage, or no fixed total.
+    Tick(u64, Option<u8>),
+    /// The plug-in has finished.
+    End(u64),
+}
+
+/// The most recently opened progress dialog still alive.
+#[derive(Clone, Debug)]
+pub struct Work {
+    /// Unique in the host, including across runner restarts.
+    pub id: u64,
+    /// Text provided by the plug-in.
+    pub title: String,
+    /// The plug-in may supply a localized button label.
+    pub cancel: String,
+    /// None while there is no fixed total.
+    pub percent: Option<u8>,
+    /// The user cancelled, but the plug-in is still cleaning up.
+    pub cancelled: bool,
+    owner: (u32, u64),
+}
+
+static WORK: Mutex<Vec<Work>> = Mutex::new(Vec::new());
+
+/// The dialog on top.
+pub fn work() -> Option<Work> {
+    lock(&WORK).last().cloned()
+}
+
+/// A stale click must never cancel the next job.
+pub fn cancel(id: u64) {
+    let mut list = lock(&WORK);
+    let Some(top) = list.last_mut().filter(|w| w.id == id && !w.cancelled) else {
+        return;
+    };
+    top.cancelled = true;
+    drop(list);
+    changed();
+}
+
+pub(crate) fn finished(pid: u32) {
+    let mut list = lock(&WORK);
+    let n = list.len();
+    list.retain(|w| w.owner.0 != pid);
+    if n != list.len() {
+        drop(list);
+        changed();
+    }
+}
+
+pub(crate) fn update(pid: u32, op: Progress) -> crate::general::Answer {
+    use crate::general::Answer;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let mut list = lock(&WORK);
+    match op {
+        Progress::Begin(key, title, cancel, endless) => list.push(Work {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            title,
+            cancel,
+            percent: (!endless).then_some(0),
+            cancelled: false,
+            owner: (pid, key),
+        }),
+        Progress::Tick(key, percent) => {
+            let Some(work) = list.iter_mut().find(|w| w.owner == (pid, key)) else {
+                return Answer::Noted;
+            };
+            if work.cancelled {
+                return Answer::Cancelled;
+            }
+            if percent == work.percent {
+                return Answer::Noted;
+            }
+            work.percent = percent;
+        }
+        Progress::End(key) => list.retain(|w| w.owner != (pid, key)),
+    }
+    drop(list);
+    changed();
+    Answer::Noted
+}
+
+#[test]
+fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
+    use crate::general::Answer;
+    let begin = |pid| {
+        update(
+            pid,
+            Progress::Begin(1, "Analysis".into(), String::new(), false),
+        )
+    };
+    let tick = |pid| update(pid, Progress::Tick(1, Some(50)));
+    assert_eq!(begin(41), Answer::Noted);
+    assert_eq!(tick(41), Answer::Noted);
+    let first = work().unwrap();
+    assert_eq!(first.percent, Some(50));
+    assert_eq!(begin(42), Answer::Noted);
+    let top = work().unwrap();
+    cancel(first.id);
+    assert_eq!(tick(42), Answer::Noted);
+    cancel(top.id);
+    assert_eq!(tick(42), Answer::Cancelled);
+    assert_eq!(update(42, Progress::End(1)), Answer::Noted);
+    assert_eq!(work().unwrap().id, first.id);
+    assert_eq!(tick(41), Answer::Noted);
+    assert_eq!(begin(42), Answer::Noted);
+    cancel(top.id);
+    assert_eq!(tick(42), Answer::Noted);
+    finished(42);
+    assert_eq!(work().unwrap().id, first.id);
+    update(41, Progress::Begin(2, "Scan".into(), "Stop".into(), true));
+    assert_eq!(update(41, Progress::Tick(2, None)), Answer::Noted);
+    assert_eq!(work().unwrap().percent, None);
+    assert_eq!(work().unwrap().cancel, "Stop");
+    update(41, Progress::End(2));
+    assert_eq!(work().unwrap().id, first.id);
+    update(41, Progress::End(1));
+    assert!(work().is_none());
 }

@@ -37,6 +37,14 @@ pub trait Source: Send + Sync {
     fn sequence(&self) -> Option<u64>;
     /// That, and whether there is artwork; never waits for another program.
     fn glance(&self) -> (Option<u64>, bool);
+    /// A private format shared by BAE windows, independent of Illustrator.
+    fn has_styles(&self) -> bool {
+        false
+    }
+    fn read_styles(&self) -> Option<Vec<u8>> {
+        None
+    }
+    fn write_styles(&self, _data: Vec<u8>) {}
     /// Illustrator's own data.
     fn native(&self) -> Option<Vec<u8>>;
     fn pdf(&self) -> Option<Vec<u8>>;
@@ -66,6 +74,15 @@ pub trait Source: Send + Sync {
 pub struct System;
 
 impl Source for System {
+    fn has_styles(&self) -> bool {
+        bae_platform::clipboard::has_layer_styles()
+    }
+    fn read_styles(&self) -> Option<Vec<u8>> {
+        bae_platform::clipboard::layer_styles()
+    }
+    fn write_styles(&self, data: Vec<u8>) {
+        bae_platform::clipboard::copy_layer_styles(data);
+    }
     fn sequence(&self) -> Option<u64> {
         bae_platform::clipboard::sequence()
     }
@@ -97,7 +114,7 @@ impl Source for System {
     }
 }
 
-/// Which copy is the last one: BAE's own are not on the system clipboard.
+/// Track which copy is the last one, including copies local to this session.
 #[derive(Default)]
 pub struct Clipboard {
     /// Only in the app's window: `None` without one (exports, scripts, tests).
@@ -201,6 +218,12 @@ impl Clipboard {
     /// Whether a frame was shown since this was last asked: once for each turn of a paste.
     pub fn frame_since_turn(&mut self) -> bool {
         std::mem::take(&mut self.drawn)
+    }
+
+    pub(crate) fn other_styles(&self) -> Option<&dyn Source> {
+        let source = self.source.as_deref()?;
+        let now = source.glance().0?;
+        (self.ahead.own() != Some(now) && source.has_styles()).then_some(source)
     }
 
     /// Whether Paste pastes another program's artwork.

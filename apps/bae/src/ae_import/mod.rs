@@ -253,7 +253,7 @@ fn take_workspaces(
         let layout = workspace.layout(&known, &mut left_out, size.map(Into::into));
         let taken = |title: &str| {
             let mut there = workbench.workspaces();
-            there.any(|(_, w)| w.title == title || tr(&w.title) == title)
+            there.any(|(id, w)| w.title == title || w.display_title(id) == title)
         };
         let mut title = workspace.name.clone();
         if taken(&title) {

@@ -866,6 +866,11 @@ pub fn is_adobes(path: &Path) -> bool {
 
 /// The effects in `folders`, without running any.
 pub fn scan(folders: &[PathBuf]) -> Found {
+    scan_if(folders, |_| true)
+}
+
+/// Exclude disabled files before resolving duplicate effects and discovering general plug-ins.
+pub fn scan_if(folders: &[PathBuf], mut enabled: impl FnMut(&Path) -> bool) -> Found {
     let installed = installed_ae();
     let Walked { files, shut, .. } = files_in(folders, &installed);
     // (One that was copied here has its plug-ins in a folder like the installed ones.)
@@ -884,7 +889,7 @@ pub fn scan(folders: &[PathBuf]) -> Found {
     let (mut skipped, mut unread, mut general) = (shut, Vec::new(), Vec::new());
     let mut fx_console = None;
     let mut by_name: BTreeMap<String, Vec<Installed>> = BTreeMap::new();
-    for path in files {
+    for path in files.into_iter().filter(|path| enabled(path)) {
         if is_cineware(&path) {
             tracing::debug!("{}: BAE does not support Cineware", path.display());
             continue;
@@ -923,6 +928,15 @@ pub fn scan(folders: &[PathBuf]) -> Found {
             let name = d.match_name.as_str().to_owned();
             if is_fx_console(&d) {
                 fx_console = Some(path.clone());
+                continue;
+            }
+            if d.kind == PluginKind::Aeio {
+                let why = "FXIF file plug-ins are not supported yet";
+                tracing::warn!("{}: {why}", path.display());
+                skipped.push(Skipped {
+                    path: path.clone(),
+                    why: why.into(),
+                });
                 continue;
             }
             if d.kind == PluginKind::Aegp
@@ -1595,6 +1609,13 @@ mod tests {
             &root.join("Vendor/Cineware Look.plugin"),
             &effect("Vendor Look", 1),
         );
+        bundle(
+            &root.join("Vendor/Standalone.plugin"),
+            &pipl_props(&[
+                (b"kind", b"FXIF".to_vec()),
+                (b"name", b"\x05Files".to_vec()),
+            ]),
+        );
         let Found {
             effects: found,
             others,
@@ -1624,7 +1645,8 @@ mod tests {
                 ("Vendor Look", "Cineware Look.plugin")
             ]
         );
-        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(skipped.len(), 1, "{skipped:?}");
+        assert!(skipped[0].why.contains("FXIF"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

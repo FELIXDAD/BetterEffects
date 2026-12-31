@@ -302,6 +302,14 @@ pub fn param_label(match_name: &str, param: &EffectParamDef) -> String {
     {
         return zh.clone();
     }
+    // Callers outside the panel (e.g. project import warnings) have no
+    // effect dictionary. An unrelated UI label is not a plug-in translation.
+    if chinese()
+        && bae_catalog::ae_effect(match_name).is_none()
+        && definition(match_name).is_some_and(|d| d.plugin.is_some())
+    {
+        return param.name.clone();
+    }
     bae_i18n::tr(&param.name).to_owned()
 }
 

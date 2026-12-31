@@ -43,6 +43,86 @@ fn draw(runner: &mut Runner, input: &[u8]) -> Result<Vec<u8>, RunnerError> {
     draw_in(runner, input, &values, &[], &FrameContext::default())
 }
 
+fn window_plugin(folder: &Path) -> PathBuf {
+    install::install_as(folder, "window_answers", "Windows", "BAE Window Answers");
+    folder.join(if cfg!(windows) {
+        "Windows.aex"
+    } else {
+        "Windows.plugin"
+    })
+}
+
+#[test]
+fn optional_windows_keep_working_without_a_desktop_host() {
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = window_plugin(folder.path());
+    let output = std::process::Command::new(install::RUNNER)
+        .arg("try")
+        .arg(plugin)
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&output.stderr);
+    let frames = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{frames}\n{log}");
+    for name in [
+        "AEGP_ShowHideAllFloaters",
+        "PF_SaveBackgroundState",
+        "PF_ForceForeground",
+        "PF_RestoreBackgroundState",
+        "PF_CreateNewAppProgressDialog",
+        "PF_AppProgressDialogUpdate",
+        "PF_DisposeAppProgressDialog",
+    ] {
+        let reply = format!("answer {name} 0");
+        assert_eq!(log.matches(&reply).count(), 2, "{name}\n{log}");
+        if !name.contains("ProgressDialog") {
+            let warning = format!("BAE has no {name} of plug-ins yet");
+            assert_eq!(log.matches(&warning).count(), 1, "{name}\n{log}");
+        }
+    }
+    assert_eq!(log.matches("empty handle false").count(), 2, "{log}");
+}
+
+#[test]
+fn cancelling_an_analysis_leaves_no_window_and_the_next_frame_works() {
+    use bae_aex_host::windows;
+    use std::time::{Duration, Instant};
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = window_plugin(folder.path());
+    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    runner.load(&plugin, 0).unwrap();
+    let pid = runner.pid();
+    let input: Vec<u8> = (0..=255).collect();
+    let draw = |runner: &mut Runner| draw_in(runner, &input, &[], &[], &FrameContext::default());
+    // Updates at the same percentage keep a long-running analysis alive.
+    runner.set_patience(bae_aex_host::ipc::Patience {
+        min: Duration::from_millis(50),
+        every: Duration::from_millis(50),
+        limit: Duration::from_secs(1),
+        ..bae_aex_host::ipc::Patience::FRAME
+    });
+    let click = std::thread::spawn(|| {
+        let start = Instant::now();
+        loop {
+            if let Some(task) = windows::work()
+                && task.title == "Analysis"
+                && task.percent == Some(50)
+            {
+                std::thread::sleep(Duration::from_millis(1250));
+                windows::cancel(task.id);
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+    assert_eq!(draw(&mut runner).unwrap(), input);
+    click.join().unwrap();
+    assert!(windows::work().is_none());
+    assert_eq!(draw(&mut runner).unwrap(), input);
+    assert_eq!(runner.pid(), pid);
+}
+
 /// [`draw`] with `values`, in a comp of `layers`.
 fn draw_in(
     runner: &mut Runner,
@@ -98,6 +178,37 @@ fn draw_list(
     };
     let drawn = runner.render(1, at, values, frame, input, &[], layers, context)?;
     Ok(drawn.to_vec())
+}
+
+/// A plug-in polling abort can stop a stale preview without losing its process.
+/// The next frame reuses the same mapping with a fresh cancellation state.
+#[test]
+fn a_cancelled_effect_can_release_its_handle_and_draw_the_next_frame() {
+    let folder = tempfile::tempdir().unwrap();
+    install::install_as(folder.path(), "polls_abort", "Poll", "BAE Poll");
+    let file = if cfg!(windows) {
+        "Poll.aex"
+    } else {
+        "Poll.plugin"
+    };
+    let plugin = folder.path().join(file);
+    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    runner.load(&plugin, 0).unwrap();
+    let pid = runner.pid();
+    let input: Vec<u8> = (0..=255).collect();
+    let draw = |runner: &mut Runner| draw_in(runner, &input, &[], &[], &FrameContext::default());
+    runner.set_wanted(Some(Arc::new(|| false)));
+    let cancelled = draw(&mut runner);
+    assert_eq!(
+        cancelled.unwrap_err().to_string(),
+        "the preview has moved on"
+    );
+    assert!(runner.alive());
+    runner.set_wanted(Some(Arc::new(|| true)));
+    assert_eq!(draw(&mut runner).unwrap(), input);
+    runner.set_wanted(None);
+    assert_eq!(draw(&mut runner).unwrap(), input);
+    assert_eq!(runner.pid(), pid);
 }
 
 /// An effect that needs the suite of a general plug-in starts once that is installed, with

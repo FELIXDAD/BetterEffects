@@ -848,6 +848,10 @@ fn read_file(path: &Path, max_dimension: u32, data: &mut Vec<u8>) -> io::Result<
 
 #[cfg(test)]
 impl DiskFrames {
+    pub(crate) fn set_test_binary_stamp(&self, stamp: u64) {
+        self.binary_stamp.set(stamp).unwrap();
+    }
+
     /// Reads `key` on this thread.
     pub(crate) fn read(&self, key: u64, gpu: &GpuContext) -> Option<(OutputTarget, IRect)> {
         let target = |size| OutputTarget::new(gpu.device(), size);
@@ -1169,6 +1173,24 @@ mod tests {
         assert_eq!(index.after_write(8 << 20), (130 << 30) - (16 << 20));
         index.bytes = index.limit + (4 << 20);
         assert_eq!(index.after_write(8 << 20), index.limit);
+    }
+
+    #[test]
+    fn old_keys_still_count_towards_the_limit_after_reindexing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file_path(dir.path(), 0xabcd);
+        let header = Header {
+            w: 1,
+            h: 1,
+            rect: IRect::new(0, 0, 1, 1),
+            compressed: false,
+            cost_us: 0,
+        };
+        write_file(&mut File::create(&path).unwrap(), &header, &[0; 4]).unwrap();
+        let mut index = Index::scan(dir.path()).unwrap();
+        assert_eq!(index.bytes, fs::metadata(&path).unwrap().len());
+        index.trim(dir.path(), 0);
+        assert!(!path.exists());
     }
 
     #[test]

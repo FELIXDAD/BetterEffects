@@ -9,6 +9,7 @@ use super::*;
 /// Leave dragging to the row underneath the swatch.
 pub(crate) fn label_popup(
     mut swatch: egui::Response,
+    current: usize,
     cx: &mut PanelContext<'_>,
     select: impl FnOnce(),
 ) {
@@ -20,7 +21,12 @@ pub(crate) fn label_popup(
     }
     common::popup_menu(&swatch, &mut |ui| {
         if let Some(Node::Submenu(sub)) = catalog_entry("Edit", "Label") {
-            catalog_nodes(ui, cx, sub.children);
+            for node in sub.children {
+                match node {
+                    Node::Item(it) => catalog_item(ui, cx, it, Some(current)),
+                    _ => catalog_node(ui, cx, node),
+                }
+            }
         }
     });
 }
@@ -190,7 +196,13 @@ pub(crate) fn property_menu(
     use bae_ui::native_menu::{Item, Outcome, instead_of_popup};
     let stage = cx.stage;
     let key_now = query::to_key_time(stage, path, now);
-    let entries = property_menu_entries(stage, path, attr, key_now, place);
+    use crate::effects::dictionary::editor;
+    let mut entries = property_menu_entries(stage, path, attr, key_now, place);
+    if let Some((name, param)) = crate::effects::param_of(stage, path, attr)
+        && editor::available(&name, param.id)
+    {
+        entries.insert(1, (Some(editor::EDIT_ACTION), true));
+    }
     // A small floating panel window it does not fit in: a system menu.
     let at = ui
         .ctx()
@@ -272,6 +284,11 @@ fn run_property_entry(
         .cloned()
         .unwrap_or_default();
     match title {
+        crate::effects::dictionary::editor::EDIT_ACTION => {
+            if let Some((name, param)) = crate::effects::param_of(stage, path, attr) {
+                crate::effects::dictionary::editor::open(cx, &name, param.id);
+            }
+        }
         "Edit Value..." if crate::effects::param_of(stage, path, attr).is_some() => {
             if let Some((match_name, param)) = crate::effects::param_of(stage, path, attr) {
                 let title = crate::effects::param_label(&match_name, &param);
@@ -523,7 +540,7 @@ pub(crate) fn catalog_nodes(ui: &mut Ui, cx: &mut PanelContext<'_>, nodes: &'sta
             }
             run.cold_sort_by(|a, b| tr(a.title).cmp(tr(b.title)));
             for it in run {
-                catalog_item(ui, cx, it);
+                catalog_item(ui, cx, it, None);
             }
             continue;
         }
@@ -536,7 +553,7 @@ pub(crate) fn catalog_nodes(ui: &mut Ui, cx: &mut PanelContext<'_>, nodes: &'sta
 /// submenu opens.
 pub(crate) fn catalog_node(ui: &mut Ui, cx: &mut PanelContext<'_>, node: &'static Node) {
     match node {
-        Node::Item(it) => catalog_item(ui, cx, it),
+        Node::Item(it) => catalog_item(ui, cx, it, None),
         Node::Separator => {
             ui.separator();
         }
@@ -556,14 +573,28 @@ pub(crate) fn catalog_node(ui: &mut Ui, cx: &mut PanelContext<'_>, node: &'stati
     }
 }
 
-fn catalog_item(ui: &mut Ui, cx: &mut PanelContext<'_>, it: &'static catalog::Item) {
+fn catalog_item(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    it: &'static catalog::Item,
+    current: Option<usize>,
+) {
     // Run-time lists (recent files …) are filled elsewhere.
     if !it.platform.current() || it.status == catalog::Status::Dynamic {
         return;
     }
     let enabled = crate::context_menu::runs(cx, it);
     let title = tr(menu_title(it.title));
-    let mut line = ui.add_enabled(enabled, egui::Button::new(title));
+    let mut line = if it.action == ids::LABEL
+        && let Some(index) = theme::LABELS.iter().position(|(name, _)| *name == it.title)
+    {
+        ui.add_enabled_ui(enabled, |ui| {
+            widgets::label_choice(ui, index, current, &theme::label_name(index))
+        })
+        .inner
+    } else {
+        ui.add_enabled(enabled, egui::Button::new(title))
+    };
     // A switch that is on has a mark, as in the menu bar (AE), in [`MARK_ROOM`].
     if let Some(on) = crate::menus::is_checked(cx.stage, cx.resources, it) {
         line = line.labeled_toggle(egui::WidgetType::Button, title, on);
@@ -912,8 +943,10 @@ pub(crate) fn label_lines(current: usize) -> Vec<bae_ui::native_menu::Item> {
         Item::tagged(tr("Select Label Group"), true, "label_group"),
         Item::Separator,
     ];
-    for (i, (name, _)) in theme::LABELS.iter().enumerate() {
-        label.push(Item::tagged(tr(name), true, format!("label:{i}")).checked(i == current));
+    for i in 0..theme::LABELS.len() {
+        label.push(
+            Item::tagged(theme::label_name(i), true, format!("label:{i}")).checked(i == current),
+        );
     }
     label.push(Item::Separator);
     label.push(Item::tagged(
@@ -931,9 +964,8 @@ pub(crate) fn label_menu(ui: &mut Ui, current: usize, chosen: &mut Option<String
         *chosen = Some("label_group".into());
     }
     ui.separator();
-    for (i, (name, _)) in theme::LABELS.iter().enumerate() {
-        let mut on = i == current;
-        if widgets::checkbox(ui, &mut on, tr(name)).clicked() {
+    for i in 0..theme::LABELS.len() {
+        if widgets::label_choice(ui, i, Some(current), &theme::label_name(i)).clicked() {
             *chosen = Some(format!("label:{i}"));
         }
     }

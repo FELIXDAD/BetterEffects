@@ -49,6 +49,7 @@ pub struct Changes {
     /// The control `DialogAction::Event` was about: its parameter's disk id and
     /// its panel.
     ui: Option<((u32, u64), UiAnswer)>,
+    info: Option<drawn::Info>,
     asks_dialog: bool,
     refused: bool,
     refresh: bool,
@@ -57,6 +58,7 @@ pub struct Changes {
 }
 
 pub struct Writeback {
+    pub info: Option<(PrimPath, drawn::Info)>,
     pub edits: Vec<serde_json::Value>,
     pub conflict: Option<String>,
     pub message: String,
@@ -90,6 +92,7 @@ impl Changes {
     /// None means the effect or its layer disappeared while the editor was open.
     pub fn prepare(self, stage: &Stage) -> Option<Writeback> {
         let mut write = Writeback {
+            info: self.info.map(|info| (self.layer.clone(), info)),
             edits: Vec::new(),
             conflict: None,
             message: self.message,
@@ -670,6 +673,7 @@ impl AexEffect {
             is_error: result.is_error,
             quiet,
             ui: None,
+            info: result.info,
             asks_dialog: result.asks_dialog,
             refused: result.refused,
             refresh: result.refresh,
@@ -1125,6 +1129,7 @@ mod tests {
             is_error: false,
             quiet: false,
             ui: None,
+            info: None,
             asks_dialog: false,
             refused: false,
             refresh: false,

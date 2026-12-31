@@ -1360,6 +1360,7 @@ impl Panel for CompositionViewer {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
         common::sync_session(cx, &session);
+        self.select.check_capture(ui, &session);
         if let Some((safe, grid)) = self.restore.take() {
             let mut s = session.lock();
             s.view_options.safe = safe;
@@ -1854,9 +1855,17 @@ impl Panel for CompositionViewer {
                 Vec::new()
             };
         }
-        let scrub = session.lock().scrub.clone();
-        let editing = scrub.is_some()
-            || session.lock().remote_editing()
+        // The overlay and the rendered image must use the same uncommitted
+        // values, even if the current time already has a cached frame.
+        let (scrub, editing) = {
+            let s = session.lock();
+            (
+                s.scrub.clone(),
+                s.key_preview.is_some() || s.remote_editing(),
+            )
+        };
+        let editing = editing
+            || scrub.is_some()
             || self.nudge.is_some()
             || self.select.drag.is_some()
             || self.select.path_dragging()
@@ -2672,26 +2681,27 @@ impl Panel for CompositionViewer {
                 .groups
                 .iter()
                 .any(|g| g.as_str().starts_with(&format!("{}/", l.path)));
-            // AE 26: no box line, eight solid 8 pt handles with a 1 pt
-            // shadow to the lower right; none while points are edited.
-            if let Some(q) = render::bounds_quad(l, &view, &outer)
+            // Eight solid handles and a 1 pt shadow. Only 3D cards have
+            // dotted edges inside the comp. Nulls already have an outline.
+            if controls.handles
                 && !points_edited
                 && !group_shown
+                && let Some(handles) = transform::handles(l, &view)
             {
-                for i in (0..4).filter(|_| controls.handles) {
-                    let mid = q[i] + (q[(i + 1) % 4] - q[i]) / 2.0;
-                    for p in [q[i], mid] {
-                        let r = Rect::from_center_size(
-                            egui::pos2(p.x.round(), p.y.round()),
-                            vec2(view.point + 3.0, view.point + 3.0),
-                        );
-                        painter.rect_filled(
-                            r.translate(vec2(1.0, 1.0)),
-                            0.0,
-                            egui::Color32::from_black_alpha(128),
-                        );
-                        painter.rect_filled(r, 0.0, c);
-                    }
+                if render::is_3d(l) && l.kind != bae_model::LayerKind::Null {
+                    outlines::paint_card(&painter, &handles, c);
+                }
+                for p in handles {
+                    let r = Rect::from_center_size(
+                        egui::pos2(p.x.round(), p.y.round()),
+                        vec2(view.point + 3.0, view.point + 3.0),
+                    );
+                    painter.rect_filled(
+                        r.translate(vec2(1.0, 1.0)),
+                        0.0,
+                        egui::Color32::from_black_alpha(128),
+                    );
+                    painter.rect_filled(r, 0.0, c);
                 }
             }
             // A camera's or light's anchor point is its point of interest,

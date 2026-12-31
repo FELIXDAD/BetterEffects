@@ -508,6 +508,39 @@ impl<T> FrameCache<T> {
             .map(|e| e.content_hash)
     }
 
+    /// Admit a late copy only if it fits or one less useful entry of the
+    /// same view makes room. Repeated pictures can be charged zero bytes.
+    pub fn make_room_near(
+        &mut self,
+        key: &FrameKey,
+        bytes: u64,
+        rank: impl Fn(Time) -> (u64, bool),
+    ) -> bool {
+        let needed = self
+            .stats
+            .bytes
+            .saturating_add(bytes)
+            .saturating_sub(self.capacity());
+        if needed == 0 {
+            return true;
+        }
+        let victim = self
+            .entries
+            .iter()
+            .filter(|(k, e)| k.comp == key.comp && k.request == key.request && e.bytes >= needed)
+            .map(|(k, _)| (rank(k.time), k))
+            .max_by_key(|(distance, _)| *distance);
+        let Some((_, victim)) = victim.filter(|(distance, _)| *distance > rank(key.time)) else {
+            return false;
+        };
+        let victim = victim.clone();
+        let entry = self.entries.remove(&victim).unwrap();
+        self.stats.bytes -= entry.bytes;
+        self.stats.evicted += 1;
+        self.account();
+        true
+    }
+
     /// Drops the frame stored under `key`.
     pub fn remove(&mut self, key: &FrameKey) {
         if let Some(entry) = self.entries.remove(key) {

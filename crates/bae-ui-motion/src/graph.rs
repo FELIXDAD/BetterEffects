@@ -1750,8 +1750,18 @@ impl GraphEditor {
         axis: &TimeAxis,
         rect: Rect,
         now: Time,
+        live: bool,
         waveform: &mut dyn FnMut(&Ui, &PrimPath, Rect),
     ) -> GraphOut {
+        if self.drag.is_some()
+            && bae_ui::dock::gesture::interrupted(ui.ctx())
+            && let Some(GDrag::Marquee {
+                base, base_dims, ..
+            }) = self.drag.take()
+        {
+            session.lock().selected_keys = base;
+            self.sel_dims = base_dims;
+        }
         let mut out = GraphOut::default();
         let stage = cx.stage;
         let bar = Rect::from_min_max(pos2(rect.left(), rect.bottom() - BAR_H), rect.max);
@@ -1763,6 +1773,7 @@ impl GraphEditor {
             area.max.y = self.expression_editor(ui, cx, session, &props, area);
         }
         ui.painter().rect_filled(area, 0.0, color::TIMELINE_BG);
+        axis.graph_rules(ui.painter(), info, area);
         let selected = session.lock().selected_keys.clone();
         self.sel_dims.retain(|(k, _)| selected.contains(k));
         if self
@@ -1778,7 +1789,7 @@ impl GraphEditor {
             .labeled(egui::WidgetType::Other, tr("Graph Editor"));
         let pointer = ui.input(|i| i.pointer.interact_pos());
         let mods = ui.input(|i| i.modifiers);
-        let released = ui.input(|i| i.pointer.any_released());
+        let released = ui.input(|i| i.pointer.primary_released());
 
         // Snap targets (comp times): CTI, comp start / end, work area, In / Out points,
         // other keyframes.
@@ -1847,19 +1858,23 @@ impl GraphEditor {
                         .collect();
                     if !mine.is_empty() {
                         p.spec = bae_motion::apply_key_edits(&p.attr, &p.spec, &mine).0;
-                        specs.push(bae_anim::AttrOverride {
-                            prim: p.path.clone(),
-                            attr: p.attr.clone(),
-                            spec: p.spec.clone(),
-                        });
+                        if live {
+                            specs.push(bae_anim::AttrOverride {
+                                prim: p.path.clone(),
+                                attr: p.attr.clone(),
+                                spec: p.spec.clone(),
+                            });
+                        }
                     }
                 }
                 // The comp follows the drag (#593).
-                session.lock().key_preview = Some(crate::session::KeyPreview {
-                    owner: "graph",
-                    specs,
-                    committed: None,
-                });
+                if live {
+                    session.lock().key_preview = Some(crate::session::KeyPreview {
+                        owner: "graph",
+                        specs,
+                        committed: None,
+                    });
+                }
                 let moved: Vec<KeyRef> = selected
                     .iter()
                     .map(|k| {
@@ -2212,6 +2227,9 @@ impl GraphEditor {
             session.lock().selected_keys = selected;
             self.sel_dims = dims;
         }
+        if !released && self.drag.is_some() {
+            bae_ui::dock::gesture::watch(ui.ctx());
+        }
         // Release: one key.edit for the whole drag.
         if released
             && let Some(drag) = self.drag.take()
@@ -2249,7 +2267,7 @@ impl GraphEditor {
         }
 
         // A drag that ended without an edit (or was cancelled) shows nothing.
-        if self.drag.is_none() {
+        if self.drag.is_none() || !live || edits.is_empty() {
             let mut s = session.lock();
             if s.key_preview
                 .as_ref()
@@ -3312,11 +3330,19 @@ impl GraphEditor {
         let error = expr
             .enabled
             .then(|| {
-                crate::expr_menu::inline_error(ui, cx.resources, &path, &attr, &buf, &expr.source)
+                crate::expr_menu::inline_error(
+                    ui,
+                    cx.resources,
+                    stage,
+                    &path,
+                    &attr,
+                    &buf,
+                    &expr.source,
+                )
             })
             .flatten();
         let field = if let Some(error) = error {
-            crate::expr_menu::error_line(ui, strip, &error);
+            crate::expr_menu::error_line(ui, strip, &error.label());
             let editor = strip.translate(vec2(0.0, -strip.height()));
             ui.painter().rect_filled(editor, 0.0, color::PANEL);
             editor
@@ -3330,6 +3356,7 @@ impl GraphEditor {
             field.shrink2(vec2(4.0, 1.0)),
             field_id,
             &mut buf,
+            None,
             None,
         );
         let r = shown

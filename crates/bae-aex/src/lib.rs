@@ -12,8 +12,10 @@ pub mod effect;
 pub mod gpu_frame;
 mod input_reuse;
 pub mod learned;
+mod reader;
 mod several;
 mod sound;
+pub mod startup;
 pub mod stay;
 mod tree;
 
@@ -289,6 +291,9 @@ impl Again {
             &self.known,
             self.installed.as_ref(),
         );
+        if let Some(startup) = &self.known.startup {
+            startup.finish();
+        }
         catalog::Changes {
             found: found + changes.found,
             gone: gone + changes.gone,
@@ -347,17 +352,22 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
     let cache = Arc::new(catalog::CacheFile::new(dirs.cache.join("aex-plugins.json")));
     let stays = dirs.cache.join("aex-stays.json");
     let dirs = dirs.clone();
+    let startup = Arc::new(startup::Startup::new(
+        dirs.config_file("plug-in-startup.json"),
+    ));
+    let known = catalog::Known::with_startup(startup.clone());
     let again = Again {
         packages: runtime.clone(),
         registries: registries.clone(),
         notices: notices.clone(),
         runner: runner.clone(),
         dirs: dirs.clone(),
-        known: catalog::Known::default(),
+        known,
         installed: app.resource::<bae_app::InstalledEffects>().cloned(),
         turn: Arc::default(),
     };
     let installed = again.installed.clone();
+    app.insert_resource(startup.clone());
     app.insert_resource(again.clone());
     app.insert_resource(catalog::SaveOnExit(cache.clone()));
     let in_window = reading == Reading::InBackground;
@@ -390,7 +400,10 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
             );
         }
         if in_window {
-            stay::start(done.general, &runner, &stays, &notices);
+            stay::start(done.general, &runner, &stays, &notices, &startup);
+            startup.finish();
+        } else {
+            stay::cached_readers(&done.general, &runner, &stays);
         }
     };
     if in_window {
