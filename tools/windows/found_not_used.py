@@ -85,7 +85,7 @@ def try_it(results, program, out):
     bae.shot("the line")
     results.add(bool(link), "a line says that a plug-in could not be loaded")
     if link:
-        why = lambda: names(me, r"^needs\.aex$", f"missing: {MISSING}", "^Disable All$")  # noqa: E731
+        why = lambda: names(me, r"^needs\.aex$", f"Missing files: {MISSING}", "^Disable All$")  # noqa: E731
         said = None
         # (A click can be lost while it still prepares things.)
         for _ in range(3):
@@ -109,7 +109,7 @@ def try_it(results, program, out):
     results.add(seen == ["BAE On Disk"], f"Effect > {CATEGORY} has the plug-in of an After Effects nobody wrote down: {seen}")
 
     mouse.menu("Edit", "Preferences", PAGE)
-    listed = until(lambda: names(me, "^Found, but not used:$", "^needs\\.aex$", f"missing: {MISSING}"), 30, None)
+    listed = until(lambda: names(me, "^Found, but not used:$", "^needs\\.aex$", f"Missing files: {MISSING}"), 30, None)
     mouse.settle()
     bae.shot("the page")
     results.add(bool(listed), "Preferences has it too, with the reason")
