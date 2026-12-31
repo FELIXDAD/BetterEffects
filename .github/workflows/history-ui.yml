@@ -1,0 +1,42 @@
+name: Project history checks
+on:
+  push:
+    branches: ['tmp/history-ui-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  CARGO_BUILD_JOBS: '4'
+  BAE_HOME: ${{ github.workspace }}/.bae-test
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libfontconfig1-dev libudev-dev pkg-config fonts-noto-cjk mesa-vulkan-drivers
+          mkdir -p "$BAE_HOME" "$RUNNER_TEMP/desktop"
+          chmod 700 "$RUNNER_TEMP/desktop"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/desktop" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: shell-linux
+          save-if: false
+      - name: Current export keeps hidden opinions
+        run: |
+          if cargo test --locked -p bae-model --test without_history it_has_what_is_seen_and_nothing_else 2>&1 | tee export.log; then exit 1; fi
+          grep -F 'it_has_what_is_seen_and_nothing_else ... FAILED' export.log
+        shell: bash
+      - name: Current menus and settings lack retention
+        if: always()
+        run: |
+          if cargo test --locked -p bae-shell --lib -- history_retention_ 2>&1 | tee menus.log; then exit 1; fi
+          grep -F 'history_retention_menu ... FAILED' menus.log
+          grep -F 'history_retention_in_settings ... FAILED' menus.log
+        shell: bash

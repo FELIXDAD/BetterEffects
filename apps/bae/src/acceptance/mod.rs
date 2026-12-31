@@ -1344,3 +1344,16 @@ pub(crate) fn tricky_dir(root: &Path) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
+
+#[test]
+fn history_retention_menu() {
+    let h = gui();
+    h.state().menu_item("shell.file.collaborate.retention");
+}
+
+#[test]
+fn history_retention_in_settings() {
+    let mut h = gui();
+    key(&mut h, Modifiers::COMMAND | Modifiers::ALT | Modifiers::SHIFT, Key::K);
+    assert!(find_text(&h, "Keep Edit History").is_some());
+}
