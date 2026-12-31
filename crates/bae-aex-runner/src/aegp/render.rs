@@ -18,7 +18,7 @@ use crate::host::{
 
 /// What a layer render options handle holds.
 #[derive(Clone, Copy)]
-struct Options {
+pub(super) struct Options {
     upstream: bool,
     /// Asked for while no frame is drawn: BAE draws the layer when it is wanted, with all its
     /// effects if `effects` is [`ALL`].
@@ -30,6 +30,22 @@ struct Options {
     world: ae::AEGP_WorldType,
     downsample: [ae::A_short; 2],
     matte: ae::AEGP_MatteMode,
+}
+
+impl PartialEq for Options {
+    fn eq(&self, other: &Self) -> bool {
+        self.upstream == other.upstream
+            && self.alone == other.alone
+            && self.layer == other.layer
+            && self.effects == other.effects
+            && self.time == other.time.value
+            && self.time == other.time.scale
+            && self.step == other.step.value
+            && self.step == other.step.scale
+            && self.world == other.world
+            && self.downsample == other.downsample
+            && self.matte == other.matte
+    }
 }
 
 const ALL: u32 = u32::MAX;
@@ -502,7 +518,7 @@ pub(super) unsafe extern "C" fn render_layer(
 }
 
 /// AEGP_CheckinFrame.
-unsafe extern "C" fn checkin(receipt: ae::AEGP_FrameReceiptH) -> ae::A_Err {
+pub(super) unsafe extern "C" fn checkin(receipt: ae::AEGP_FrameReceiptH) -> ae::A_Err {
     if receipt.is_null() {
         return bad();
     }
@@ -1237,6 +1253,71 @@ mod tests {
                 assert!((pixel[0] - 85.0 / 255.0).abs() < 1e-5);
                 assert!((pixel[1] - 42.0 / 255.0).abs() < 1e-5);
                 assert_eq!(checkin(receipt), ok());
+            }
+        });
+    }
+
+    #[test]
+    fn deferred_item_requests_keep_their_time_and_purpose() {
+        use super::super::{later, pictures, script};
+        use crate::host::dialog::{Asks, Session};
+        use std::ptr::null_mut;
+        let mut input = World {
+            width: 1,
+            height: 1,
+            depth: Depth::Eight,
+            origin: [0; 2],
+            pixels: &mut [],
+        };
+        Call::running_frame(WHEN, &mut input, &mut [], &[], false, |call| {
+            call.frame.as_mut().unwrap().comp_info = Some(bae_aex_host::ipc::CompInfo {
+                id: 731,
+                ..Default::default()
+            });
+            call.dialog = Some(Box::new(Session::new(Asks {
+                frames: Box::new(|at, _| Some(([1, 1], vec![255, at.time as u8, 0, 0]))),
+                ..Asks::none()
+            })));
+            let ro = pictures::options_suite(ae::kAEGPRenderOptionsSuiteVersion4 as i32).unwrap();
+            let am = later::suite(1).unwrap();
+            let mut context: *mut ae::PF_Context = null_mut();
+            let handle = &raw mut context;
+            let draw = later::draw::Draw::begin(handle);
+            // SAFETY: the manager uses only the identity of this context.
+            // Options and receipts are distinct and released once per call.
+            unsafe {
+                let ro = &*ro.cast::<ae::AEGP_RenderOptionsSuite4>();
+                let am = &*am.cast::<ae::AEGP_RenderAsyncManagerSuite1>();
+                let get = am.AEGP_CheckoutOrRender_ItemFrame_AsyncManager.unwrap();
+                let ask = |purpose, value| {
+                    let mut opts = null_mut();
+                    let mut receipt = null_mut();
+                    let mut world = null_mut();
+                    assert_eq!(
+                        ro.AEGP_NewFromItem.unwrap()(0, script::item_handle(731), &mut opts),
+                        ok()
+                    );
+                    assert_eq!(
+                        ro.AEGP_SetTime.unwrap()(opts, ae::A_Time { value, scale: 30 }),
+                        ok()
+                    );
+                    assert_eq!(get(handle.cast(), purpose, opts, &mut receipt), ok());
+                    assert_eq!(ro.AEGP_Dispose.unwrap()(opts), ok());
+                    assert_eq!(receipt_world(receipt, &mut world), ok());
+                    let pixel =
+                        world_ref(world).map(|w| (load_pixel(w, 0, 0)[1] * 255.).round() as u8);
+                    assert_eq!(checkin(receipt), ok());
+                    pixel
+                };
+                assert_eq!(ask(1, 9), None);
+                assert_eq!(ask(1, 13), None);
+                assert_eq!(ask(2, 8), None);
+                assert!(!draw.redraw());
+                later::draw::finish(handle);
+                assert!(draw.redraw());
+                assert_eq!(ask(1, 13), Some(13));
+                assert_eq!(ask(1, 9), Some(9));
+                // No second request for purpose 2: the host must release it.
             }
         });
     }
