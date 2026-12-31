@@ -113,8 +113,6 @@ const BAE_ONLY: &[&str] = &[
     "shell.window.agent_activity",
     "shell.window.agent_proposals",
     "shell.window.workspace.agent",
-    // Help ▸ Report a Problem...
-    "shell.help.report_a_problem",
     // File ▸ Scripts ▸ Open Script Editor... (#763).
     "motion.file.script_editor",
     // File ▸ Collaborate: who and what (a project folder is edited together
