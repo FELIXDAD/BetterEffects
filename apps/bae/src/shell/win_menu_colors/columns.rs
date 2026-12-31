@@ -20,6 +20,7 @@ struct Popup {
     rows: Vec<Row>,
     height: i32,
     light: bool,
+    arrows: RefCell<Vec<(RECT, COLORREF, COLORREF)>>,
 }
 
 // dwItemData points to the MSAA prefix. Neither allocation moves while published.
@@ -31,6 +32,7 @@ struct Row {
     width: i32,
     height: i32,
     key: Option<u16>,
+    submenu: bool,
 }
 
 impl Row {
@@ -105,6 +107,7 @@ pub(super) fn open(
         let light = theme::is_light();
         let mut popup = Popup {
             owner: hwnd,
+            arrows: RefCell::default(),
             menu,
             previous,
             light,
@@ -129,11 +132,29 @@ pub(super) fn open(
                 let n = GetMenuStringW(menu, i as u32, None, MF_BYPOSITION);
                 let mut text = vec![0; n as usize + 1];
                 let len = GetMenuStringW(menu, i as u32, Some(&mut text), MF_BYPOSITION) as usize;
-                let mut size = SIZE::default();
-                if len > 0 {
-                    let _ = GetTextExtentPoint32W(dc, &text[..len], &mut size);
+                // Measuring a missing CJK glyph makes GDI build its entire
+                // font fallback chain on first open. Full-width glyphs take
+                // one em, so ask GDI only for the intervening Latin runs.
+                let em = metrics.lfMenuFont.lfHeight.abs();
+                let mut w = 2 * height + height / 3;
+                let mut start = 0;
+                for stop in 0..=len {
+                    if stop < len
+                        && text[stop] != 9
+                        && !matches!(text[stop],0x3000..=0x9fff|0xac00..=0xd7af|0xff01..=0xff60)
+                    {
+                        continue;
+                    }
+                    if start < stop {
+                        let mut size = SIZE::default();
+                        let _ = GetTextExtentPoint32W(dc, &text[start..stop], &mut size);
+                        w += size.cx;
+                    }
+                    if stop < len {
+                        w += if text[stop] == 9 { height } else { em };
+                    }
+                    start = stop + 1;
                 }
-                let w = size.cx + 2 * height + if text.contains(&9) { height } else { 0 };
                 widest = widest.max(w);
                 let key = letter(&text[..len]);
                 popup.rows.push(Row {
@@ -143,6 +164,7 @@ pub(super) fn open(
                         pszWText: windows::core::PWSTR(text.as_mut_ptr()),
                     },
                     text,
+                    submenu: !GetSubMenu(menu, i as i32).is_invalid(),
                     kind,
                     width: w,
                     height: if kind.contains(MFT_SEPARATOR) {
@@ -295,14 +317,17 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT) -> bool {
                 SelectObject(dc, p.font.into());
                 SetBkMode(dc, TRANSPARENT);
                 let stock = HBRUSH(GetStockObject(DC_BRUSH).0);
-                SetDCBrushColor(
-                    dc,
-                    if hot {
-                        tone(0x41, 0xe6)
-                    } else {
-                        tone(0x2b, 0xf9)
-                    },
-                );
+                let bg = if hot {
+                    tone(0x41, 0xe6)
+                } else {
+                    tone(0x2b, 0xf9)
+                };
+                let fg = if disabled {
+                    tone(0x70, 0xa0)
+                } else {
+                    tone(0xff, 0x10)
+                };
+                SetDCBrushColor(dc, bg);
                 FillRect(dc, &r, stock);
                 if row.kind.contains(MFT_SEPARATOR) {
                     r.top = (r.top + r.bottom) / 2;
@@ -312,14 +337,19 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT) -> bool {
                     SetDCBrushColor(dc, tone(0x40, 0xda));
                     FillRect(dc, &r, stock);
                 } else {
-                    SetTextColor(
-                        dc,
-                        if disabled {
-                            tone(0x70, 0xa0)
-                        } else {
-                            tone(0xff, 0x10)
-                        },
-                    );
+                    SetTextColor(dc, fg);
+                    if row.submenu {
+                        let mut pending = p.arrows.borrow_mut();
+                        if pending.is_empty() {
+                            let _ = PostMessageW(
+                                Some(p.owner),
+                                ARROWS,
+                                WPARAM(p.menu.0 as usize),
+                                LPARAM(0),
+                            );
+                        }
+                        pending.push((r, bg, fg));
+                    }
                     let flags = DT_SINGLELINE | DT_VCENTER;
                     if state.0 & ODS_CHECKED.0 != 0 {
                         let mut check = RECT {
@@ -328,7 +358,7 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT) -> bool {
                         };
                         DrawTextW(dc, &mut [0x2713], &mut check, flags | DT_CENTER);
                     }
-                    r.left += h;
+                    r.left += h + h / 3;
                     r.right -= h / 2;
                     let mut text = row.text.clone();
                     let mut parts = text[..row.access.cchWText as usize].split_mut(|c| *c == 9);
@@ -348,6 +378,67 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT) -> bool {
             }
             true
         })
+}
+
+// USER32 stamps a black triangle *after* WM_DRAWITEM even for dark menus.
+// Paint the visible rows together once it has finished. No timer or hook.
+pub(super) const ARROWS: u32 = WM_APP + 0x3c5;
+pub(super) fn arrows(owner: HWND, menu: HMENU) {
+    OPEN.with(|all| {
+        let all = all.borrow();
+        let Some(p) = all.iter().find(|p| p.owner == owner && p.menu == menu) else {
+            return;
+        };
+        let pending = p.arrows.take();
+        // SAFETY: resolve the currently open popup again. Never draw on a
+        // different window, including a submenu that now overlaps this one.
+        unsafe {
+            let mut r = RECT::default();
+            if GetMenuItemRect(None, menu, 0, &mut r).is_err() {
+                return;
+            }
+            let win = WindowFromPoint(POINT {
+                x: r.left + 1,
+                y: r.top + 1,
+            });
+            if win.is_invalid()
+                || GetWindowThreadProcessId(win, None) != GetWindowThreadProcessId(owner, None)
+            {
+                return;
+            }
+            let mut bar = MENUBARINFO {
+                cbSize: size_of::<MENUBARINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMenuBarInfo(win, OBJID_CLIENT, 0, &mut bar).is_err() || bar.hMenu != menu {
+                return;
+            }
+            let dc = GetDC(Some(win));
+            if dc.is_invalid() {
+                return;
+            }
+            let saved = SaveDC(dc);
+            if saved != 0 {
+                SelectObject(dc, GetStockObject(DC_PEN));
+                let stock = HBRUSH(GetStockObject(DC_BRUSH).0);
+                for (mut r, bg, fg) in pending {
+                    let h = p.height;
+                    r.left = r.right - h * 3 / 4;
+                    SetDCBrushColor(dc, bg);
+                    FillRect(dc, &r, stock);
+                    SetDCPenColor(dc, fg);
+                    let x = (r.left + r.right) / 2;
+                    let y = (r.top + r.bottom) / 2;
+                    let d = h / 7;
+                    let _ = MoveToEx(dc, x - d / 2, y - d, None);
+                    let _ = LineTo(dc, x - d / 2 + d, y);
+                    let _ = LineTo(dc, x - d / 2 - 1, y + d + 1);
+                }
+                let _ = RestoreDC(dc, saved);
+            }
+            ReleaseDC(Some(win), dc);
+        }
+    })
 }
 
 #[test]

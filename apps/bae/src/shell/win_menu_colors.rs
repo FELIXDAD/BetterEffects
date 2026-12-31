@@ -58,8 +58,21 @@ fn fit_menu(hwnd: HWND, menu: HMENU) {
         let count = GetMenuItemCount(Some(menu));
         let dpi = GetDpiForWindow(hwnd);
         let edge = 2 * (GetSystemMetricsForDpi(SM_CYEDGE, dpi) + 3);
-        let room = monitor.rcWork.bottom - monitor.rcWork.top - edge;
-        let row = GetSystemMetricsForDpi(SM_CYMENU, dpi) + 2;
+        // A popup from the bar starts below the title and menu, unlike a cascade.
+        let bar = GetMenu(hwnd);
+        let top = if (0..GetMenuItemCount(Some(bar))).any(|i| GetSubMenu(bar, i) == menu) {
+            menu_bar(hwnd)
+                .map(|(r, p)| r.bottom + p.y)
+                .filter(|y| {
+                    *y >= monitor.rcWork.top
+                        && *y < monitor.rcWork.top + 3 * GetSystemMetricsForDpi(SM_CYMENU, dpi)
+                })
+                .unwrap_or(monitor.rcWork.top)
+        } else {
+            monitor.rcWork.top
+        };
+        let room = monitor.rcWork.bottom - top - edge;
+        let row = GetSystemMetricsForDpi(SM_CYMENU, dpi) + 1;
         if count <= 0 || row <= 0 || room <= 0 {
             return;
         }
@@ -172,6 +185,10 @@ unsafe extern "system" fn paint_menu(
                 let result = DefSubclassProc(hwnd, message, w, l);
                 fit_menu(hwnd, HMENU(w.0 as _));
                 return result;
+            }
+            columns::ARROWS => {
+                columns::arrows(hwnd, HMENU(w.0 as _));
+                return LRESULT(0);
             }
             WM_UNINITMENUPOPUP => columns::close(hwnd, Some(HMENU(w.0 as _))),
             WM_MEASUREITEM if w.0 == 0 && l.0 != 0 => {
