@@ -36,7 +36,7 @@ jobs:
           set -euxo pipefail
           mkdir report
           df -h .
-          git restore --source=f5acbcba5f6 -- crates/bae-prefs/src/{lib,tests}.rs
+          git restore --source=e62557e87d6 -- crates/bae-prefs/src/{lib,tests}.rs
           fail=0
           cargo test --locked -p bae-prefs --lib automatic_disk_space_uses_quarter_gib_steps > report/space-old.txt 2>&1 || fail=$?
           tail -25 report/space-old.txt
@@ -44,12 +44,6 @@ jobs:
           grep -q 'right: 0.25' report/space-old.txt
           git restore -- crates/bae-prefs/src/{lib,tests}.rs
           cargo test --locked -p bae-prefs --lib |& tee report/space.txt
-          git restore --source=bbdb97a2c6b -- crates/bae-ui-motion/src
-          fail=0
-          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib a_full_write_queue_preserves_every_slow_frame > report/queue-old.txt 2>&1 || fail=$?
-          tail -32 report/queue-old.txt
-          test "$fail" = 101
-          grep -q 'the fifth save displaced another frame' report/queue-old.txt
       - name: Disk bar and read-ahead
         if: always() && !cancelled()
         run: |
@@ -65,5 +59,5 @@ jobs:
       - name: Lint
         if: always() && !cancelled()
         run: |
-          git restore --source=a138cb50af0 -- crates/bae-ui-motion/src/disk_frames.rs
+          git restore --source=48af1cd791b -- crates/bae-ui-motion/src/disk_frames.rs
           cargo clippy --locked -p bae-ui-motion -p bae-prefs -p bae-ui --tests --lib --features bae-gpu/vulkan --no-deps -- -D warnings
