@@ -4038,15 +4038,9 @@ fn scene_edits_mark_split_and_precompose() {
             (Time(5 * SEC), Time(10 * SEC)),
         ]
     );
-    assert!(bae_motion::markers::markers_of(&fx.stage, &pieces[0]).is_empty());
-    for (i, piece) in pieces.iter().skip(1).enumerate() {
-        let marks = bae_motion::markers::markers_of(&fx.stage, piece);
-        assert_eq!(marks.len(), 1);
-        assert_eq!(fx.value(&marks[0].0, "segment"), Some(Value::Bool(true)));
-        assert_eq!(
-            fx.value(&marks[0].0, "comment"),
-            Some(Value::String((i + 1).to_string()))
-        );
+    // Even callers passing both flags get the split, without a second set of markers.
+    for piece in &pieces {
+        assert!(bae_motion::markers::markers_of(&fx.stage, piece).is_empty());
     }
     fx.stage.undo(&fx.author).unwrap();
     assert_eq!(query::comp_layers(&fx.stage, &comp), vec![solid.clone()]);
@@ -4084,10 +4078,7 @@ fn scene_edits_preserve_annotations_and_number_unique_cuts_in_time_order() {
             fx.value(path, "comment"),
             Some(Value::String(comment.into()))
         );
-        assert_eq!(
-            fx.value(path, "segment"),
-            Some(Value::Bool(comment != "keep"))
-        );
+        assert_eq!(fx.value(path, "segment"), Some(Value::Bool(false)));
     }
 }
 

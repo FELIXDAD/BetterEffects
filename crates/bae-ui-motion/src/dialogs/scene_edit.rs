@@ -98,7 +98,6 @@ impl Drop for Job {
 pub struct SceneEditDialog {
     clips: Vec<Clip>,
     comp_rate: FrameRate,
-    markers: bool,
     split: bool,
     precomps: bool,
     job: Option<Arc<Mutex<Job>>>,
@@ -115,8 +114,18 @@ impl SceneEditDialog {
             ui.set_min_width(280.0);
             ui.label(tr("At each detected cut point:"));
             ui.indent(id.with("options"), |ui| {
-                bae_ui::widgets::checkbox(ui, &mut self.markers, tr("Create Layer Markers"));
-                bae_ui::widgets::checkbox(ui, &mut self.split, tr("Split Layer at Scene Edit"));
+                bae_ui::widgets::radio_value(
+                    ui,
+                    &mut self.split,
+                    false,
+                    tr("Create Layer Markers"),
+                );
+                bae_ui::widgets::radio_value(
+                    ui,
+                    &mut self.split,
+                    true,
+                    tr("Split Layer at Scene Edit"),
+                );
                 ui.indent(id.with("split"), |ui| {
                     ui.add_enabled_ui(self.split, |ui| {
                         bae_ui::widgets::checkbox(ui, &mut self.precomps, tr("Create Precomps"));
@@ -124,7 +133,7 @@ impl SceneEditDialog {
                 });
             });
             ui.add_space(6.0);
-            dialog::buttons(ui, self.markers || self.split)
+            dialog::buttons(ui, true)
         });
         match shown {
             Some(Outcome::Ok) => {
@@ -153,7 +162,7 @@ impl SceneEditDialog {
                     json!({
                         "layer": layer,
                         "times": times,
-                        "markers": self.markers,
+                        "markers": !self.split,
                         "split": self.split,
                         "precomps": self.split && self.precomps,
                         "folder_name": tr("Scene Edit Detection"),
@@ -264,7 +273,6 @@ pub(crate) fn open(cx: &PanelContext<'_>) {
         d.open = Some(super::Dialog::SceneEdit(Box::new(SceneEditDialog {
             clips,
             comp_rate: info.frame_rate,
-            markers: true,
             split: false,
             precomps: false,
             job: None,
