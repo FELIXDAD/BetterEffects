@@ -10,7 +10,6 @@
 //! same document, thinned out by a [`Retention`] policy.
 
 use bae_model::ColdSort as _;
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -1251,21 +1250,23 @@ fn past_layer(
     vv: &VersionVector,
     archive: Option<&std::path::Path>,
 ) -> Result<Sublayer, SyncError> {
-    if doc.is_shallow()
-        && (!vv.includes_vv(&doc.shallow_since_vv().to_vv())
-            || vv == &doc.shallow_since_vv().to_vv())
-    {
-        return archive::read(
-            archive.ok_or_else(|| SyncError::VersionNotAvailable(id.clone()))?,
-            id,
-            vv,
-        );
+    if doc.is_shallow() {
+        let root = doc
+            .try_frontiers_to_vv(&doc.shallow_since_frontiers())?
+            .ok_or_else(|| SyncError::VersionNotAvailable(id.clone()))?;
+        if !vv.includes_vv(&root) {
+            return archive::read(
+                archive.ok_or_else(|| SyncError::VersionNotAvailable(id.clone()))?,
+                id,
+                vv,
+            );
+        }
     }
-    let frontiers = doc.vv_to_frontiers(vv);
-    let bytes = doc.export(ExportMode::SnapshotAt {
-        version: Cow::Owned(frontiers),
-    })?;
-    Ok(Sublayer::from_snapshot(id.clone(), &bytes)?)
+    let at = doc.try_vv_to_frontiers(vv)?;
+    if doc.try_frontiers_to_vv(&at)?.as_ref() != Some(vv) {
+        return Err(SyncError::VersionNotAvailable(id.clone()));
+    }
+    Ok(Sublayer::read_at(id.clone(), doc, at)?)
 }
 
 // ---- past layers made ahead ----
