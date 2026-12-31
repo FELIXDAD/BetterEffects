@@ -3,6 +3,7 @@
 arbitrary data function	PF_Arbitrary	PF_Arbitrary_INTERP_FUNC	bae-anim curve.rs: AE's answers
 callback	PF_PreRenderExtra->cb	checkout_layer	20-aex-compat: the part asked for; a layer parameter at none
 callback	PF_SmartRenderExtra->cb	checkout_layer_pixels	20-aex-compat: the part asked for; a layer parameter at none
+callback	in_data->inter	abort	aex-compat 3.16: normal SMART_RENDER, no cancellation
 callback	in_data->inter	checkin_layer_audio	20-aex-compat: what a layer sounds like
 callback	in_data->inter	checkout_layer_audio	20-aex-compat: what a layer sounds like
 callback	in_data->inter	get_audio_data	20-aex-compat: what a layer sounds like
@@ -74,6 +75,7 @@ field	PF_PreRenderInput	device_index	20-aex-compat: params and output in SMART_R
 field	PF_PreRenderInput	output_request	20-aex-compat: how much is asked for (not in 3D, not with motion blur)
 field	PF_SmartRenderInput	device_index	20-aex-compat: params and output in SMART_RENDER
 in_flags	PF_InFlag	PF_InFlag_PROJECT_IS_RENDER_ONLY	20-aex-compat: sequence data for rendering
+parameter flag	PF_ParamFlag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	aex-compat 3.16: two parameters set to the same solid
 suite	AEGP Camera Suite	AEGP_GetCameraFilmSize	20-aex-compat: which streams a layer has
 suite	AEGP Camera Suite	AEGP_GetCameraType	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Camera Suite	AEGP_GetDefaultCameraDistanceToImagePlane	20-aex-compat: what the comp, its layers and saved values answer

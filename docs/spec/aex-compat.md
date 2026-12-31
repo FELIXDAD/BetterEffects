@@ -518,6 +518,12 @@ AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面�
 
 [`plugin-interface.tsv`](../reference/ae/plugin-interface.tsv) 是总表：接口里的每一样（suite 的每个函数、回调、命令、参数类型和标志、`out_flags`、事件、传来传去的结构里的每个字段）一行，写明 BAE 怎么回应（做了、一半、和 AE 不同、假装成功、没做、AE 自己也不给）、代码在哪、有没有测试、和 AE 26.2.1 比过没有。[`aex-interface.tsv`](aex-interface.tsv) 只有 AE 的名字，分到每个版本，SDK 不换就不变。
 
+AE 26.2.1 未取消的 SMART_RENDER 中，`abort` 答 0。BAE 在预览过期后通知正在渲染的插件。主动停止的插件保留进程，下一帧重新开始。没有响应的仍按原来的超时规则停掉。导出不发预览取消信号。用户在 AE 里手动取消的返回值未测。
+
+AE 26.2.1 中，一个普通图层参数和一个带 `PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE` 的参数选择同一个 64 × 64 纯色层，`checkout_layer` 都返回 0，尺寸相同，`solid` 均为 1。BAE 读另一层的原始图像时，按该层的源回答是否纯色。其他素材、遮罩组合和 Premiere 未测。
+
+插件调用 `PF_CreateNewAppProgressDialog` 时，状态栏显示最后创建的进度。定长进度显示百分比，不定长进度显示标题和省略号。用户点取消后，只有对应进度的 `PF_AppProgressDialogUpdate` 返回取消，插件仍可关闭它。上一个进度随即恢复，辅助进程退出也会清除自己的进度。无界面时创建、更新和关闭仍然成功，不凭空取消。
+
 2026-12-30 的条数（1697 条，和 AE 26.2.1 比过的 489 条）：
 
 | 类 | 做了 | 一半 | 和 AE 不同 | 假装成功 | 没做 | AE 也不给 |

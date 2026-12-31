@@ -40,8 +40,8 @@ PF AE Adv App Suite	PF_RestoreBackgroundState	part	只在本次请求激活的�
 PF AE Adv App Suite	PF_SaveProject	part	报错；AE 存盘
 PF AE Adv Item Suite	PF_TouchActiveItem	nothing	
 PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	part	自绘事件按当前效果实例的开关回答。没有事件或上下文不符时沿用启用
-PF AE App Suite	PF_CreateNewAppProgressDialog	pretends	进度窗口不出现，插件照样往下做（日志说一次 BAE 还没有）
-PF AE App Suite	PF_AppProgressDialogUpdate	pretends	进度窗口不出现，永远答“没有取消”
+PF AE App Suite	PF_CreateNewAppProgressDialog	part	在状态栏显示最近创建的进度及取消按钮。单独运行辅助进程时仍能创建和释放句柄
+PF AE App Suite	PF_AppProgressDialogUpdate	part	状态栏显示百分比或不定长进度，用户取消后在更新时通知插件。无界面时不取消
 AE Plugin Helper Suite	PF_GetCurrentTool	other	永远答“选取工具”
 AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	other	永远答“选取工具”
 AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	pretends	工具不变（日志说一次 BAE 还没有）
@@ -77,7 +77,7 @@ arbitrary data function	PF_Arbitrary_NEW_FUNC	part	不问，按压平的字节�
 arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC	none	不问：复制成文字时没有这个参数
 arbitrary data function	PF_Arbitrary_PRINT_FUNC	none	不问：复制成文字时没有这个参数
 arbitrary data function	PF_Arbitrary_SCAN_FUNC	none	不问：复制成文字时没有这个参数
-parameter flag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	pretends	读了没用上（Premiere 用）
+parameter flag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	part	保留标志，指向同一纯色源的两种参数均按源返回 solid。含遮罩、效果和其他素材的组合未测
 parameter flag	PF_ParamFlag_unused1	nothing	
 parameter type	PF_Param_CUSTOM	none	停用的
 parameter UI flag	PF_PUI_RADIO_BUTTON	part	认，但画成下拉菜单
@@ -86,7 +86,7 @@ change flag	PF_ChangeFlag_SET_TO_CONSTANT	nothing	手册写明没做
 get_callback_addr	PF_Callback_OBSOLETE0	nothing	
 get_platform_data	PF_PlatData_RES_REFNUM	none	报“没有”；老 Mac 才用
 get_platform_data	PF_PlatData_SP_PLUG_REF	none	报“没有”；老 Mac 才用
-callback	abort	other	永远答“继续”：用户取消时插件不会停（BAE 直接不要这一帧）
+callback	abort	part	渲染时可收到宿主的取消信号，其他命令仍答继续
 callback	progress	nothing	BAE 没有单帧的进度条
 callback	app	none	报错并写日志
 callback	get_batch_func_is_deprecated	nothing	手册写明停用
