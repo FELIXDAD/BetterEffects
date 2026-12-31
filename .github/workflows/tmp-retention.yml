@@ -25,12 +25,16 @@ jobs:
           export HOME="$RUNNER_TEMP/gaps-work/home" BAE_HOME="$RUNNER_TEMP/gaps-work/bae"
           mkdir -p "$HOME" "$BAE_HOME"
           git fetch --depth 1 origin 13583afe38fb6029b93fa1404f3d2faf4cf46e3f
-          git restore --source FETCH_HEAD -- crates/bae-sync/src
+          git restore --source FETCH_HEAD -- crates/bae-sync/src crates/bae-model/src
           if cargo test --locked -p bae-sync --test retention >red.log 2>&1; then exit 1; fi
           grep -q HistoryRetention red.log
-          git restore --source HEAD -- crates/bae-sync/src
-          cargo test --locked -p bae-sync --test retention -- --nocapture 2>&1 | tee receipt.log
-          cargo test --locked -p bae-sync --features hub --test shared_bytes -- --nocapture 2>&1 | tee shared.log
+          git restore --source HEAD -- crates/bae-sync/src crates/bae-model/src
+          status=0
+          cargo test --locked -p bae-model --lib history_rewrite_never -- --nocapture 2>&1 | tee model.log || status=1
+          cargo test --locked -p bae-sync --lib small_edits_to_large_states -- --nocapture 2>&1 | tee archive.log || status=1
+          cargo test --locked -p bae-sync --test retention -- --nocapture 2>&1 | tee receipt.log || status=1
+          cargo test --locked -p bae-sync --features hub --test shared_bytes -- --nocapture 2>&1 | tee shared.log || status=1
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
