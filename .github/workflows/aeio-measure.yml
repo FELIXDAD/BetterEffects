@@ -1,0 +1,75 @@
+name: Native queue, personal undo, project load cost and the AEIO alpha dialog
+on: { push: { branches: ['tmp/aeio-queue-nine-2'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 5, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers libdbus-1-dev libgtk-3-dev
+      - run: rustup toolchain install || rustup show
+      - name: Check platform-independent queue crates
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          rustfmt --edition 2024 --check --config skip_children=true apps/bae/src/document.rs apps/bae/src/document/queues.rs apps/bae/src/document/saving.rs apps/bae/src/shell/mod.rs apps/bae/src/view_state.rs crates/bae-model/src/project.rs crates/bae-ui-motion/src/render_queue.rs apps/bae/src/acceptance/import_preferences/alpha_guess.rs
+          cargo clippy --locked -p bae-interop-ae -p bae-prefs -p bae-model -p bae-ui-motion --features bae-gpu/vulkan --all-targets --keep-going --no-deps -- -D warnings
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    env: { WGPU_BACKEND: dx12, WGPU_DX12_COMPILER: fxc }
+    timeout-minutes: 115
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 6, persist-credentials: false }
+      - name: Install AlphaMain and use File Import with an isolated plugin folder
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          cargo build --locked -p bae-aex-runner --example aeio_reader --bin bae-aex-runner
+          export BAE_AEX_RUNNER="$(cygpath -aw target/debug/bae-aex-runner.exe)"
+          export BAE_AEX_TEST_UNLABELED="$(cygpath -aw "$RUNNER_TEMP/alpha/aeio_reader.aex")"
+          printf '%s\n' 'mod install;' '#[test]' 'fn install_alpha_reader() {' '    let path = std::path::PathBuf::from(std::env::var_os("BAE_AEX_TEST_UNLABELED").unwrap());' '    assert_eq!(install::install_entry(path.parent().unwrap(),"aeio_reader",Some("AlphaMain")),path);' '}' > crates/bae-aex-runner/tests/aeio_alpha_fixture.rs
+          cargo test --locked -p bae-aex-runner --test aeio_alpha_fixture
+          export BAE_HOME="$(cygpath -aw "$RUNNER_TEMP/alpha-state")"
+          export BAE_AEX_ONLY_PLUGIN_PATH=1
+          export BAE_AEX_PLUGIN_PATH="$(cygpath -aw "$RUNNER_TEMP/alpha")"
+          cargo test --locked -p bae-shell --lib aeio_untagged_argb_asks_in_the_window_but_not_for_the_script -- --ignored --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/ask.log"
+          grep -q '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/ask.log"
+      - name: Check the project and imported queue on Windows
+        if: always()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-shell --lib -- document::queues::tests:: ae_queue_open_is_clean queue_undo_ dirty_follows_the_model_versions commands_and_undo_go_through_the_model clear_undo_forgets_the_steps_and_the_history unlabeled_alpha_escape_keeps_the_ask_preference_and_no_assets --nocapture --test-threads=1
+          cargo test --locked -p bae-ui-motion --lib -- ae_queue_ queue_undo_ --test-threads=1
+          cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings
+      - name: Time the native window and document before and after queue binding
+        if: always()
+        run: |
+          set -euo pipefail
+          git restore --source 4507b71911f --worktree -- apps/bae/src/{document.rs,document/saving.rs,shell/mod.rs,view_state.rs}
+          printf '%s\n' '' '' '#[cfg(test)]' 'mod queue_open_cost {' '    use super::*;' '    use serde_json::json;' '    use bae_model::PrimPath;' '    use bae_ui_motion::SharedRenderQueue;' '    fn run(d: &mut Document, id: &str, args: serde_json::Value) -> serde_json::Value {' '        let (out, value) = d.run_with_output(&Invocation::with_params(id, args));' '        assert!(matches!(out, Outcome::Changed | Outcome::Unchanged), "{id}: {out:?}");' '        value' '    }' '    fn dir() -> PathBuf { std::env::var_os("RUNNER_TEMP").unwrap().into() }' '    #[test]' '    fn synthetic_queue_large_source() {' '        let mut d=Document::new(None);' '        bae_motion::register_commands(&mut d.commands);' '        let comp = run(&mut d, "comp.create", json!({"name":"Film","width":1920,"height":1080,"fps":30}))["path"].clone();' '        let layers:Vec<_>=(0..1000).map(|i|json!({"name":format!("L{i}"),"comp":comp,"kind":"solid","size":[16,16]})).collect();' '        let paths: Vec<PrimPath> = serde_json::from_value(run(&mut d,"layer.create_many",json!({"layers":layers}))["paths"].clone()).unwrap();' '        assert_eq!(paths.len(),1000);' '        let rate=bae_model::FrameRate::FPS_30;' '        for path in &paths {' '            for i in 0..20 {' '                run(&mut d,"key.set",json!({"path":path,"attr":"transform:rotation","time":rate.frame_to_time(10+14*i),' '                    "keyframe":{"value":{"type":"float","value":(i * 3) as f64}}}));' '            }' '        }' '        let info=bae_motion::query::comp_info(d.stage(),&serde_json::from_value::<PrimPath>(comp).unwrap()).unwrap();' '        for n in [0,2,1000] {' '            if n>0 {' '                let mut queue=bae_ui_motion::render_queue::RenderQueue::default();' '                for _ in 0..n { queue.add(&info,&dir()); }' '                let field=queue.project_record(&dir()).unwrap();' '                d.project.manifest.extra.insert("render_queue".into(), field);' '            }' '            d.save_as(&dir().join(format!("large-{n}.bae"))).unwrap();' '        }' '    }' '' '    #[test]' '    fn synthetic_queue_open_measurement() {' '        let n=std::env::var("QUEUE_COUNT").unwrap().parse::<usize>().unwrap();' '        let path=dir().join(format!("large-{n}.bae"));' '        let mut d=Document::new(None);' '        let q=SharedRenderQueue::default();' '        // BIND_QUEUE' '        let now=Instant::now();' '        let read=ReadProject::from(Document::load(&path).unwrap());' '        let background=now.elapsed().as_micros();' '        let start=Instant::now();' '        d.replace(read);' '        let publish=start.elapsed().as_micros();' '        let start=Instant::now();' '        d.pump_sync();' '        let receive=start.elapsed().as_micros();' '        let count=q.lock().items().len();' '        let start=Instant::now();' '        let copy=d.copy_job();' '        let snapshot=start.elapsed().as_micros();' '        let start=Instant::now();' '        copy.write(&dir().join(format!("out-{n}.bae"))).unwrap();' '        let save=start.elapsed().as_micros();' '        let proc=std::process::Command::new("powershell.exe").args(["-NoProfile", "-Command", &format!("(Get-Process -Id {}).PeakWorkingSet64",std::process::id())]).output().unwrap();' '        assert!(proc.status.success());' '        let peak=format!("peak_bytes={}",String::from_utf8(proc.stdout).unwrap().trim());' '        println!("COST {} 1000x20 items={n} loaded={count} bytes={} read_us={background} publish_us={publish} receive_us={receive} copy_us={snapshot} save_us={save} {peak}",std::env::var("VARIANT").unwrap(),path.metadata().unwrap().len());' '        assert!(!d.is_dirty());' '        if std::env::var("VARIANT").unwrap() != "baseline" {' '            assert_eq!(count,n,"queue not connected");' '        }' '    }' '}' >> apps/bae/src/document.rs
+          cargo test --locked -p bae-shell --lib synthetic_queue_large_source -- --nocapture
+          for n in 0 2 1000; do
+            if [ "$n" = 2 ]; then
+              if VARIANT=red QUEUE_COUNT=2 cargo test --locked -p bae-shell --lib synthetic_queue_open_measurement -- --nocapture > "$RUNNER_TEMP/off.log" 2>&1; then
+                echo "Without queue binding this must fail"
+                exit 1
+              fi
+              tail -23 "$RUNNER_TEMP/off.log" | cut -c1-240
+              grep -q 'queue not connected' "$RUNNER_TEMP/off.log"
+            else
+              VARIANT=baseline QUEUE_COUNT=$n cargo test --locked -p bae-shell --lib synthetic_queue_open_measurement -- --nocapture
+            fi
+          done
+          git restore --worktree -- apps/bae/src/{document.rs,document/saving.rs,shell/mod.rs,view_state.rs}
+          test -f "$RUNNER_TEMP/large-1000.bae"
+          printf '%s\n' '' '' '#[cfg(test)]' 'mod queue_open_cost {' '    use super::*;' '    use serde_json::json;' '    use bae_model::PrimPath;' '    use bae_ui_motion::SharedRenderQueue;' '    fn run(d: &mut Document, id: &str, args: serde_json::Value) -> serde_json::Value {' '        let (out, value) = d.run_with_output(&Invocation::with_params(id, args));' '        assert!(matches!(out, Outcome::Changed | Outcome::Unchanged), "{id}: {out:?}");' '        value' '    }' '    fn dir() -> PathBuf { std::env::var_os("RUNNER_TEMP").unwrap().into() }' '    #[test]' '    fn synthetic_queue_large_source() {' '        let mut d=Document::new(None);' '        bae_motion::register_commands(&mut d.commands);' '        let comp = run(&mut d, "comp.create", json!({"name":"Film","width":1920,"height":1080,"fps":30}))["path"].clone();' '        let layers:Vec<_>=(0..1000).map(|i|json!({"name":format!("L{i}"),"comp":comp,"kind":"solid","size":[16,16]})).collect();' '        let paths: Vec<PrimPath> = serde_json::from_value(run(&mut d,"layer.create_many",json!({"layers":layers}))["paths"].clone()).unwrap();' '        assert_eq!(paths.len(),1000);' '        let rate=bae_model::FrameRate::FPS_30;' '        for path in &paths {' '            for i in 0..20 {' '                run(&mut d,"key.set",json!({"path":path,"attr":"transform:rotation","time":rate.frame_to_time(10+14*i),' '                    "keyframe":{"value":{"type":"float","value":(i * 3) as f64}}}));' '            }' '        }' '        let info=bae_motion::query::comp_info(d.stage(),&serde_json::from_value::<PrimPath>(comp).unwrap()).unwrap();' '        for n in [0,2,1000] {' '            if n>0 {' '                let mut queue=bae_ui_motion::render_queue::RenderQueue::default();' '                for _ in 0..n { queue.add(&info,&dir()); }' '                let field=queue.project_record(&dir()).unwrap();' '                d.project.manifest.extra.insert("render_queue".into(), field);' '            }' '            d.save_as(&dir().join(format!("large-{n}.bae"))).unwrap();' '        }' '    }' '' '    #[test]' '    fn synthetic_queue_open_measurement() {' '        let n=std::env::var("QUEUE_COUNT").unwrap().parse::<usize>().unwrap();' '        let path=dir().join(format!("large-{n}.bae"));' '        let mut d=Document::new(None);' '        let q=SharedRenderQueue::default();' '        d.bind_queue(q.clone(), &dir(), Arc::new(|| {}));' '        let now=Instant::now();' '        let read=ReadProject::from(Document::load(&path).unwrap());' '        let background=now.elapsed().as_micros();' '        let start=Instant::now();' '        d.replace(read);' '        let publish=start.elapsed().as_micros();' '        let start=Instant::now();' '        d.pump_sync();' '        let receive=start.elapsed().as_micros();' '        let count=q.lock().items().len();' '        let start=Instant::now();' '        let copy=d.copy_job();' '        let snapshot=start.elapsed().as_micros();' '        let start=Instant::now();' '        copy.write(&dir().join(format!("out-{n}.bae"))).unwrap();' '        let save=start.elapsed().as_micros();' '        let proc=std::process::Command::new("powershell.exe").args(["-NoProfile", "-Command", &format!("(Get-Process -Id {}).PeakWorkingSet64",std::process::id())]).output().unwrap();' '        assert!(proc.status.success());' '        let peak=format!("peak_bytes={}",String::from_utf8(proc.stdout).unwrap().trim());' '        println!("COST {} 1000x20 items={n} loaded={count} bytes={} read_us={background} publish_us={publish} receive_us={receive} copy_us={snapshot} save_us={save} {peak}",std::env::var("VARIANT").unwrap(),path.metadata().unwrap().len());' '        assert!(!d.is_dirty());' '        if std::env::var("VARIANT").unwrap() != "baseline" {' '            assert_eq!(count,n,"queue not connected");' '        }' '    }' '}' >> apps/bae/src/document.rs
+          for n in 0 2 1000; do
+            VARIANT=connected QUEUE_COUNT=$n cargo test --locked -p bae-shell --lib synthetic_queue_open_measurement -- --nocapture
+          done
