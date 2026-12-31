@@ -788,6 +788,30 @@ fn made(
                 .replace("{files}", &names.join(", ")),
         );
     }
+    if model.root("assets").is_some_and(|assets| {
+        assets.children.iter().any(|t| {
+            t.spec.attrs.contains_key("sequence:pattern")
+                && t.spec
+                    .attrs
+                    .contains_key(bae_model::asset::attrs::FRAME_RATE)
+        })
+    }) {
+        notes.push(tr("Saved. After Effects uses the interpreted frame rate as the frame rate of each image sequence.").to_owned());
+    }
+    if stage.prims_of(&bae_model::PrimType::ASSET).iter().any(|p| {
+        p.name() == bae_model::asset::PROXY_PRIM
+            && p.parent().is_some_and(|item| {
+                stage.prim(&item).is_some_and(|parent| {
+                    parent.is_a(&bae_model::PrimType::ASSET)
+                        || parent.is_a(&bae_model::PrimType::COMP)
+                })
+            })
+    }) {
+        notes.push(
+            tr("The AE file may not keep the proxies. Save a .bae project too to keep them.")
+                .to_owned(),
+        );
+    }
     let failed = effects.unanswered.lock().unwrap();
     if !failed.is_empty() {
         let names = failed.iter().cloned().collect::<Vec<_>>().join(", ");
