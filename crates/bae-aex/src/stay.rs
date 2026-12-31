@@ -654,7 +654,7 @@ pub(crate) fn retry(files: &[PathBuf], startup: &crate::startup::Startup) {
     let mut any = false;
     for path in startup.take_retries() {
         if files.contains(&path) {
-            starts.start(path, None);
+            starts.start(path, None, None);
             any = true;
         }
     }
