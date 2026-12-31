@@ -1,0 +1,58 @@
+name: Live preview RGB
+on:
+  push:
+    branches: ['tmp/feedback-wrong*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      BAE_GPU_BACKEND: vulkan
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_VALIDATION: '0'
+      XDG_RUNTIME_DIR: /tmp/bae-green-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 18
+      - run: |
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers libxkbcommon-dev libfontconfig1-dev libudev-dev fonts-dejavu-core
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-green-ubuntu
+          cache-on-failure: true
+      - name: Controlled concurrent use
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/logs"
+          cp race.py race.rs cross.rs wrong.rs "$RUNNER_TEMP/"
+          path=crates/bae-aex/src/effect.rs
+          cross=crates/bae-render/src/exec/backdrop_tests.rs
+          status=0
+          for sha in 476c34c25f8 6293902b541 0d83a00f162; do
+            git switch --detach "$sha"
+            python3 "$RUNNER_TEMP/race.py" "$RUNNER_TEMP/race.rs"
+            cat "$RUNNER_TEMP/cross.rs" >> "$cross"
+            for pair in bae-aex:wrong_preview_plugin bae-render:shared_precomp_survives_eviction; do
+              log="$RUNNER_TEMP/logs/$sha-${pair%:*}.txt"
+              BAE_AEX_STAGED=1 timeout 660 cargo test --locked -p "${pair%:*}" --features bae-gpu/vulkan --lib -- "${pair#*:}" --test-threads=1 --nocapture > "$log" 2>&1 || status=1
+              tail -30 "$log"
+            done
+            git restore -- "$path" "$cross"
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wrong
+          path: ${{ runner.temp }}/logs
+          retention-days: 2
