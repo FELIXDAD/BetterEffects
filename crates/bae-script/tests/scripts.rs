@@ -1074,6 +1074,136 @@ fn shape_contents_text_animators_and_object_identity() {
     );
 }
 
+/// Script API in AE 26.2.1, distinct from the expression coordinate transforms.
+#[test]
+fn layer_points_require_two_coordinates_even_on_a_3d_layer() {
+    let report = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25);
+        var l = c.layers.addSolid([1,0,0],"Test",60,40,1), out = [];
+        function check(name, pair) {
+            out.push(l[name](pair).join(","));
+            try { l[name](pair.concat([37])); out.push("accepted"); }
+            catch (e) { out.push(e.message.indexOf(name) >= 0 && e.message.indexOf("parameter 1") >= 0 &&
+                                  e.message.indexOf("2 elements") >= 0); }
+        }
+        for (var i = 0; i < 2; i++) {
+            l.threeDLayer = !!i;
+            check("sourcePointToComp", [30,20]);
+            check("compPointToSource", [160,90]);
+        }
+        out
+    "#);
+    assert_eq!(
+        report,
+        json!(["160,90", true, "30,20", true, "160,90", true, "30,20", true])
+    );
+}
+
+#[test]
+fn layer_position_and_anchor_normalize_depth_per_input() {
+    let report = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25);
+        function check(p, deep) {
+            function z(v, expected) {
+                if (v.length !== 3 || v[2] !== expected) throw Error(p.matchName + " " + v);
+            }
+            var two = [11,22], three = [11,22,37], depth = deep ? 37 : 0;
+            p.setValue(three); z(p.value, depth);
+            p.setValue(two); z(p.value, 0);
+            p.setValueAtTime(0,three); z(p.keyValue(1),depth);
+            p.setValueAtTime(0,two); z(p.keyValue(1),0);
+            p.setValuesAtTimes([0,1],[three,two]);
+            z(p.keyValue(1),depth); z(p.keyValue(2),0);
+            p.setValuesAtTimes([0,1],[two,three]);
+            z(p.keyValue(1),0); z(p.keyValue(2),depth);
+            p.setValueAtKey(2,two); z(p.keyValue(2),0);
+            p.setValueAtKey(1,three); z(p.keyValue(1),depth);
+        }
+        for (var i = 0; i < 2; i++) {
+            var l = c.layers.addSolid([1,0,0],"Test",60,40,1);
+            l.threeDLayer = !!i;
+            check(l.anchorPoint, i);
+            check(l.position, i);
+            l.threeDLayer = true;
+            if (l.position.keyValue(1)[2] !== i*37 || l.anchorPoint.keyValue(1)[2] !== i*37)
+                throw Error("hidden depth");
+        }
+        "ok"
+    "#);
+    assert_eq!(report, "ok");
+}
+
+#[test]
+fn scale_ease_has_three_components_on_flat_and_deep_layers() {
+    let report = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25), out = [];
+        function ease(n) {
+            var a = [];
+            for (var i = 0; i < n; i++) a.push(new KeyframeEase(-24*(i+1),31+i));
+            return a;
+        }
+        for (var i = 0; i < 2; i++) {
+            var l = c.layers.addSolid([1,0,0],"Test",60,40,1);
+            l.threeDLayer = !!i;
+            var p = l.scale;
+            p.setValuesAtTimes([0,1,2], i ? [[11,20,12],[70,55,16],[90,78,20]] : [[11,20],[70,55],[90,78]]);
+            out.push(p.keyInTemporalEase(2).length);
+            function bad(a, b, which) {
+                try { p.setTemporalEaseAtKey(2, a, b); return false; }
+                catch (e) { return e.message.indexOf("parameter "+which) >= 0 && e.message.indexOf("3 elements") >= 0; }
+            }
+            out.push(bad(ease(2),ease(3),2), bad(ease(3),ease(2),3));
+            p.setTemporalEaseAtKey(2,ease(3));
+            out.push(p.keyInTemporalEase(2).length, p.keyOutTemporalEase(2)[2].speed);
+        }
+        out.join()
+    "#);
+    assert_eq!(report, "3,true,true,3,-72,3,true,true,3,-72");
+}
+
+#[test]
+fn spatial_speed_and_temporal_flags_follow_explicit_ease() {
+    let report = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25), out = [];
+        var l = c.layers.addSolid([1,0,0],"Test",60,40,1), p = l.position;
+        var ease = [new KeyframeEase(-24,31)], k = KeyframeInterpolationType;
+        p.setValuesAtTimes([0,1,2], [[11,20],[70,55],[90,78]]);
+        p.setTemporalEaseAtKey(2,ease);
+        out.push(p.keyInTemporalEase(2)[0].speed);
+        p.dimensionsSeparated = true;
+        var x = p.getSeparationFollower(0);
+        x.setTemporalEaseAtKey(2,ease);
+        out.push(x.keyInTemporalEase(2)[0].speed);
+        var o = l.opacity;
+        o.setValuesAtTimes([0,1,2], [10,50,80]);
+        o.setInterpolationTypeAtKey(2,k.HOLD);
+        o.setTemporalEaseAtKey(2,ease);
+        out.push(o.keyInTemporalEase(2)[0].speed, o.keyOutTemporalEase(2)[0].speed,
+                 o.keyInInterpolationType(2) === k.BEZIER, o.keyOutInterpolationType(2) === k.BEZIER);
+        o.setTemporalContinuousAtKey(2,true);
+        o.setTemporalAutoBezierAtKey(2,true);
+        out.push(o.keyTemporalAutoBezier(2));
+        o.setTemporalEaseAtKey(2,ease);
+        out.push(o.keyTemporalAutoBezier(2),o.keyTemporalContinuous(2));
+        out.join()
+    "#);
+    assert_eq!(report, "0,-24,-24,-24,true,true,true,false,true");
+}
+
+#[test]
+fn property_type_is_read_only_on_host_properties_and_groups_only() {
+    let report = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25), l = c.layers.addNull();
+        function write(v) {
+            var was = v.propertyType;
+            try { v.propertyType = 1234; return v.propertyType; }
+            catch(e) { return e.message.indexOf("readOnly") >= 0 && was === v.propertyType ? was : -1; }
+        }
+        [write({}),write(l.opacity),write(l.transform)]
+    "#);
+    assert_eq!(report, norm(json!([1234, 6212, 6213])));
+}
+
 /// CompItem.duplicate, moving items with `parentFolder`, `layer.stretch`,
 /// sourcePointToComp / compPointToSource, `app.effects` and AE's text enums.
 #[test]
