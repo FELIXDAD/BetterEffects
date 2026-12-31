@@ -222,21 +222,26 @@ impl Core {
                 if (!output && s.preparing)
                     || self.closed.load(Ordering::Acquire)
                     || profile != s.profile
-                    || !s.fetch()
+                    || (!output && !s.fetch())
                 {
                     return false;
                 }
                 if !output {
                     s.choice.done = done + at;
                 }
-                if !s.choice.paused && !self.playing.load(Ordering::Relaxed) {
+                if (output || !s.choice.paused) && !self.playing.load(Ordering::Relaxed) {
                     return true;
                 }
                 drop(s);
                 thread::sleep(Duration::from_millis(100));
             };
+            let pending = output && !file.ready(&dir);
             if !step(0) || !file.fetch(&dir, step)? {
                 return Ok(false);
+            }
+            if pending {
+                let mut s = self.state.lock();
+                s.remaining = s.remaining.saturating_sub(1);
             }
             done += file.bytes;
         }

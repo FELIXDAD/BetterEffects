@@ -1,26 +1,30 @@
-//! An export checks its own snapshot and batch before opening an output.
-//! Waiting for consent never blocks the window or holds the queue lock.
+//! A missing or slow mount must never prevent an ordinary render.
 use super::*;
 use bae_package::RenderSpan;
 use bae_render::AssetFiles;
-use bae_ui::{
-    dialog::{self, Outcome},
-    tr,
-};
+use bae_ui::{dialog, tr};
 use std::sync::mpsc;
 
-pub(crate) struct Check(Arc<Core>);
+pub(crate) struct Check(Arc<Core>, bool);
+#[derive(Debug, PartialEq)]
+enum Answer {
+    Copy,
+    Direct,
+    Cancel,
+}
 
 pub(super) struct Question {
     count: usize,
     bytes: u64,
-    possible: bool,
-    answer: mpsc::Sender<bool>,
+    answer: mpsc::Sender<Answer>,
 }
 
 impl Mounted {
-    pub(crate) fn check(&self) -> Check {
-        Check(self.0.clone())
+    pub(crate) fn check(&self, interactive: bool) -> Check {
+        Check(self.0.clone(), interactive)
+    }
+    pub(crate) fn remaining(&self) -> usize {
+        self.0.state.lock().remaining
     }
 }
 
@@ -31,124 +35,177 @@ impl State {
         };
         let id = egui::Id::new("prepare-mounted-output");
         let answer = dialog::window(ctx, id, tr("Remote Footage"), |ui| {
-            ui.set_width((ctx.content_rect().width() - 60.).clamp(280., 430.));
+            ui.set_width((ctx.content_rect().width() - 60.).clamp(280., 450.));
             ui.label(tr("Original files still needed: {n}").replace("{n}", &q.count.to_string()));
-            if q.possible {
-                choice::estimate(ui, q.bytes, self.policy.speed);
-                if self.metered {
-                    ui.label(tr("Metered connection. Copying uses data."));
-                }
-            } else {
-                ui.label(tr(
-                    "Some originals are unavailable. Connect the shared folder or relink them.",
-                ));
+            choice::estimate(ui, q.bytes, self.policy.speed);
+            if self.metered {
+                ui.label(tr("Metered connection. Copying uses data."));
             }
-            dialog::buttons_labeled(ui, q.possible, tr("Copy Then Render"), tr("Cancel"))
+            ui.horizontal_wrapped(|ui| {
+                if dialog::button(ui, tr("Copy Then Render"), 0.).clicked() {
+                    Some(Answer::Copy)
+                } else if dialog::button(ui, tr("Render Directly"), 0.).clicked() {
+                    Some(Answer::Direct)
+                } else if dialog::button(ui, tr("Cancel"), 0.).clicked() {
+                    Some(Answer::Cancel)
+                } else {
+                    None
+                }
+            })
+            .inner
+        })
+        .flatten()
+        .or_else(|| {
+            (dialog::closed_by_title_bar(ctx, id)
+                || ctx.input(|i| i.key_pressed(egui::Key::Escape)))
+            .then_some(Answer::Cancel)
         });
-        if matches!(answer, Some(Outcome::Ok | Outcome::Cancel))
-            || dialog::closed_by_title_bar(ctx, id)
-        {
-            let yes = answer == Some(Outcome::Ok) && q.possible;
-            let _ = q.answer.send(yes);
+        if let Some(answer) = answer {
+            let _ = q.answer.send(answer);
             self.output = None;
         }
         true
     }
 }
 
-const CHECK_FAILED: &str = "Could not check the originals. Reconnect and try again.";
-const COPY_FAILED: &str =
-    "Could not copy the originals. Check the shared folder and local disk space.";
-
 impl Check {
     pub(crate) fn prepare(
         self,
-        snapshot: &PreviewSnapshot,
+        snapshot: Arc<PreviewSnapshot>,
         ranges: &[RenderSpan],
         files: &mut AssetFiles,
         stopped: impl Fn() -> bool,
-    ) -> Result<(), Option<&'static str>> {
+    ) -> Result<(), ()> {
         let core = self.0;
         let cancelled = || stopped() || core.closed.load(Ordering::Acquire);
-        // A render can begin before the first background scan finishes.
-        let start = Instant::now();
-        let (profile, ctx, remote) = loop {
-            if cancelled() {
-                return Err(None);
-            }
+        let (profile, ctx, automatic) = {
             let s = core.state.lock();
-            if !s.profile.as_os_str().is_empty() {
-                let check =
-                    s.policy.remote() || s.plan.as_ref().is_some_and(|p| !p.missing.is_empty());
-                if !check {
+            if s.profile.as_os_str().is_empty() || s.error {
+                tracing::warn!("Original file check unavailable; rendering directly");
+                return Ok(());
+            }
+            let automatic = s.choice.role == Role::Export;
+            if !s.policy.remote() || (!automatic && !self.1) {
+                return Ok(());
+            }
+            (s.profile.clone(), s.ctx.clone(), automatic)
+        };
+        // Isolate filesystem calls that could hang on an unmounted share.
+        let (tx, rx) = mpsc::channel();
+        let locator = files.locator().clone();
+        let ranges = ranges.to_vec();
+        let root = core.cache.clone();
+        let _ = std::thread::Builder::new().spawn(move || {
+            let Ok(stage) = snapshot.restore() else {
+                return;
+            };
+            let mut plan = FootagePlan::scan(&stage, &locator, Some(&ranges));
+            let mut offline = std::collections::HashMap::new();
+            plan.missing.retain(|path| {
+                let Some(item) = stage.prim(path) else {
+                    return true;
+                };
+                let asset = bae_package::AssetEntry::from_prim(&item);
+                let Some(file) = asset.file else { return true };
+                if asset.sequence.is_some() || file.mtime_ms.is_none() {
+                    return true;
+                }
+                let src = Path::new(&file.original);
+                let Some(name) = src.file_name() else {
+                    return true;
+                };
+                let cached = FootagePlan::directory(&root, src).join("files").join(name);
+                if bae_model::AssetFile::from_path(&cached, None, false).is_ok_and(|f| {
+                    f.size == file.size
+                        && f.mtime_ms
+                            .zip(file.mtime_ms)
+                            .is_some_and(|(a, b)| a.abs_diff(b) <= 2000)
+                }) {
+                    offline.insert(path.clone(), cached);
+                    return false;
+                }
+                true
+            });
+            let pending = plan.pending(&root);
+            let _ = tx.send((plan, offline, pending));
+        });
+        let start = Instant::now();
+        let (plan, offline, (count, bytes)) = loop {
+            if cancelled() {
+                return Err(());
+            }
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(found) => break found,
+                Err(mpsc::RecvTimeoutError::Timeout)
+                    if start.elapsed() < Duration::from_secs(30) =>
+                {
+                    continue;
+                }
+                _ => {
+                    tracing::warn!("Original file check failed or timed out; rendering directly");
                     return Ok(());
                 }
-                break (s.profile.clone(), s.ctx.clone(), s.policy.remote());
             }
-            if s.error || start.elapsed() > Duration::from_secs(30) {
-                return Err(Some(CHECK_FAILED));
-            }
-            drop(s);
-            std::thread::sleep(Duration::from_millis(100));
         };
-        let stage = snapshot.restore().map_err(|_| Some(CHECK_FAILED))?;
-        let plan = FootagePlan::scan(&stage, files.locator(), Some(ranges));
-        if !remote && plan.missing.is_empty() {
+        if !plan.missing.is_empty() {
             return Ok(());
         }
-        let (count, bytes) = plan.pending(&core.cache);
         if count > 0 {
-            let ctx = ctx.ok_or(Some(CHECK_FAILED))?;
-            let (answer, rx) = mpsc::channel();
-            let possible = plan.missing.is_empty();
-            {
-                let mut s = core.state.lock();
-                if s.profile != profile || s.output.is_some() {
-                    return Err(Some(CHECK_FAILED));
+            if !automatic {
+                let Some(ctx) = ctx else { return Ok(()) };
+                let (answer, rx) = mpsc::channel();
+                {
+                    let mut s = core.state.lock();
+                    if s.profile != profile || s.output.is_some() {
+                        return Ok(());
+                    }
+                    s.output = Some(Question {
+                        count,
+                        bytes,
+                        answer,
+                    });
                 }
-                s.output = Some(Question {
-                    count,
-                    bytes,
-                    possible,
-                    answer,
-                });
-            }
-            ctx.request_repaint();
-            loop {
-                if cancelled() {
-                    core.state.lock().output = None;
-                    ctx.request_repaint();
-                    return Err(None);
-                }
-                match rx.recv_timeout(Duration::from_millis(150)) {
-                    Ok(true) if possible => break,
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                    _ => return Err(None),
+                ctx.request_repaint();
+                loop {
+                    if cancelled() {
+                        core.state.lock().output = None;
+                        ctx.request_repaint();
+                        return Err(());
+                    }
+                    match rx.recv_timeout(Duration::from_millis(150)) {
+                        Ok(Answer::Copy) => break,
+                        Ok(Answer::Direct) => return Ok(()),
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        _ => return Err(()),
+                    }
                 }
             }
             {
                 let mut s = core.state.lock();
                 if s.profile != profile {
-                    return Err(Some(CHECK_FAILED));
+                    return Ok(());
                 }
-                s.choice.role = Role::Export;
-                s.choice.paused = false;
                 s.preparing = true;
+                s.remaining = count;
             }
             let result = core.copy(&plan, &profile, true, &cancelled);
-            core.state.lock().preparing = false;
-            ctx.request_repaint();
+            {
+                let mut s = core.state.lock();
+                s.preparing = false;
+                s.remaining = 0;
+            }
             if cancelled() {
-                return Err(None);
+                return Err(());
             }
             if !matches!(result, Ok(true)) {
-                return Err(Some(COPY_FAILED));
+                tracing::warn!("Original file copy interrupted; rendering directly");
+                return Ok(());
             }
         }
-        if cancelled() {
-            return Err(None);
+        if let Some(mut paths) = plan.available(&core.cache) {
+            paths.extend(offline);
+            files.use_originals(paths);
         }
-        files.use_originals(plan.available(&core.cache).ok_or(Some(COPY_FAILED))?);
         Ok(())
     }
 }
@@ -156,11 +213,8 @@ impl Check {
 pub(crate) const ZH: &[(&str, &str)] = &[
     ("Original files still needed: {n}", "还差 {n} 个原片"),
     ("Copy Then Render", "拉完自动导出"),
-    (CHECK_FAILED, "无法检查原片，请重新连接后再试。"),
-    (
-        COPY_FAILED,
-        "无法复制原片，请检查共享文件夹和本机剩余空间。",
-    ),
+    ("Render Directly", "直接导出"),
+    ("Copying originals, {n} left", "正在拉原片，还差 {n} 个"),
 ];
 
 #[test]
@@ -232,10 +286,23 @@ fn check_original(case: &str) {
         s.policy.mode = Mode::Remote;
         s.choice.role = Role::Edit;
     }
-    if matches!(case, "automatic" | "local") {
+    if matches!(
+        case,
+        "automatic" | "local" | "script" | "missing" | "failed"
+    ) {
         {
             let mut s = mount.0.state.lock();
-            s.choice.role = Role::Export;
+            s.choice.role = if case == "script" {
+                Role::Ask
+            } else {
+                Role::Export
+            };
+            if case == "failed" {
+                s.error = true;
+            }
+            if case == "missing" {
+                std::fs::remove_file(&source).unwrap();
+            }
             if case == "local" {
                 s.policy.mode = Mode::Local;
                 let mut missing = FootagePlan::default();
@@ -252,10 +319,13 @@ fn check_original(case: &str) {
             Time::from_seconds(1.),
         )];
         mount
-            .check()
-            .prepare(&PreviewSnapshot::take(&stage), &ranges, &mut files, || {
-                start.elapsed() > Duration::from_secs(2)
-            })
+            .check(case != "script")
+            .prepare(
+                Arc::new(PreviewSnapshot::take(&stage)),
+                &ranges,
+                &mut files,
+                || start.elapsed() > Duration::from_secs(2),
+            )
             .expect("render must continue without an answer");
         assert!(mount.0.state.lock().output.is_none());
         if case == "automatic" {
@@ -276,8 +346,10 @@ fn check_original(case: &str) {
         }
         return;
     }
-    for allow in [false, true] {
-        let check = mount.check();
+    for answer in [Answer::Cancel, Answer::Direct, Answer::Copy] {
+        let allow = answer == Answer::Copy;
+        let direct = answer == Answer::Direct;
+        let check = mount.check(true);
         let snapshot = PreviewSnapshot::take(&stage);
         let worker = std::thread::spawn(move || {
             let mut files = AssetFiles::new(None);
@@ -287,16 +359,15 @@ fn check_original(case: &str) {
                 Time::from_seconds(1.),
             )];
             check
-                .prepare(&snapshot, &ranges, &mut files, || false)
+                .prepare(Arc::new(snapshot), &ranges, &mut files, || false)
                 .map(|_| files)
         });
         let start = Instant::now();
         loop {
             if let Some(q) = mount.0.state.lock().output.take() {
-                assert!(q.possible);
                 assert_eq!((q.count, q.bytes), (1, 7));
                 assert!(!worker.is_finished());
-                q.answer.send(allow).unwrap();
+                q.answer.send(answer).unwrap();
                 break;
             }
             assert!(start.elapsed() < Duration::from_secs(5) && !worker.is_finished());
@@ -309,7 +380,7 @@ fn check_original(case: &str) {
             let mut files = result.unwrap();
             if case == "restart" {
                 files = AssetFiles::new(None);
-                let check = mount.check();
+                let check = mount.check(true);
                 let snapshot = PreviewSnapshot::take(&stage);
                 let start = Instant::now();
                 let ranges = [(
@@ -318,7 +389,7 @@ fn check_original(case: &str) {
                     Time::from_seconds(1.),
                 )];
                 check
-                    .prepare(&snapshot, &ranges, &mut files, || {
+                    .prepare(Arc::new(snapshot), &ranges, &mut files, || {
                         start.elapsed() > Duration::from_secs(2)
                     })
                     .expect("completed copy ignored after disconnect");
@@ -327,8 +398,15 @@ fn check_original(case: &str) {
             assert!(file.starts_with(&mount.0.cache));
             assert_eq!(std::fs::read(file).unwrap(), b"picture");
         } else {
-            assert!(matches!(result, Err(None)));
+            assert_eq!(result.is_ok(), direct);
             assert!(!mount.0.cache.exists());
         }
+    }
+}
+
+#[test]
+fn scripts_do_not_wait_for_consent_and_an_unavailable_mount_never_blocks_rendering() {
+    for case in ["script", "missing", "failed"] {
+        check_original(case);
     }
 }

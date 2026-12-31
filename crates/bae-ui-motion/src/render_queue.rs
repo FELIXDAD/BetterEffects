@@ -2817,7 +2817,7 @@ pub(crate) fn render_over(cx: &PanelContext<'_>) {
 /// Starts the queued items; the panel says when that fails.
 pub(crate) fn render_now(cx: &PanelContext<'_>) {
     let queue = shared(cx.resources);
-    let error = start(&queue, cx.stage, cx.resources).err();
+    let error = start_batch(&queue, cx.stage, cx.resources, true).err();
     queue.lock().error = error;
 }
 
@@ -2827,6 +2827,15 @@ pub fn start(
     queue: &SharedRenderQueue,
     stage: &Stage,
     resources: &Resources,
+) -> Result<(), String> {
+    start_batch(queue, stage, resources, false)
+}
+
+fn start_batch(
+    queue: &SharedRenderQueue,
+    stage: &Stage,
+    resources: &Resources,
+    interactive: bool,
 ) -> Result<(), String> {
     let gpu = resources
         .get::<Arc<GpuContext>>()
@@ -2882,7 +2891,7 @@ pub fn start(
                 });
         queue.preview_output = prefs.bool("export.preview_output_during_render_queue");
     }
-    let snapshot = crate::preview_snapshot::PreviewSnapshot::take(stage);
+    let snapshot = Arc::new(crate::preview_snapshot::PreviewSnapshot::take(stage));
     let feedback = resources.get::<RenderFeedback>().cloned();
     let project = crate::common::project_place(resources);
     let worker_queue = queue.clone();
@@ -2902,7 +2911,7 @@ pub fn start(
                 )
             })
             .collect::<Vec<_>>();
-        (mounted.check(), ranges)
+        (mounted.check(interactive), ranges)
     });
     let worker = std::thread::Builder::new()
         .name("bae-render-queue".into())
@@ -2911,14 +2920,16 @@ pub fn start(
             bae_text::read_font_names();
             let mut files = bae_render::AssetFiles::open(project.as_deref());
             if let Some((check, ranges)) = check
-                && let Err(reason) = check.prepare(&snapshot, &ranges, &mut files, || {
-                    worker_queue.lock().batch.is_empty()
-                })
+                && check
+                    .prepare(snapshot.clone(), &ranges, &mut files, || {
+                        worker_queue.lock().batch.is_empty()
+                    })
+                    .is_err()
             {
                 let mut q = worker_queue.lock();
                 q.running = false;
                 q.batch.clear();
-                q.error = reason.map(|message| tr(message).to_owned());
+                q.error = None;
                 if let Some(ctx) = &q.repaint {
                     ctx.request_repaint();
                 }
@@ -3651,9 +3662,21 @@ impl RenderQueuePanel {
         let started = current.as_ref().and_then(|c| c.1).map(crate::dates::moment);
         // (Nothing while nothing renders.)
         let ram = q.running.then(chrome::ram).flatten();
+        let remaining = cx
+            .resources
+            .get::<crate::Mounted>()
+            .map_or(0, crate::Mounted::remaining);
+        let copying;
         chrome::footer(
             ui,
-            if q.running { tr("Rendering") } else { "" },
+            if q.running && remaining != 0 {
+                copying = tr("Copying originals, {n} left").replace("{n}", &remaining.to_string());
+                &copying
+            } else if q.running {
+                tr("Rendering")
+            } else {
+                ""
+            },
             ram.as_deref(),
             started.as_deref(),
             current.as_ref().map(|c| c.2.2),

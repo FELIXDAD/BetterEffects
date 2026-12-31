@@ -56,6 +56,7 @@ struct State {
     ctx: Option<egui::Context>,
     output: Option<output::Question>,
     preparing: bool,
+    remaining: usize,
     choice: choice::Choice,
     profile: PathBuf,
     policy: Policy,
