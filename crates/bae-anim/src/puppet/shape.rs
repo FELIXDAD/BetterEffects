@@ -309,17 +309,16 @@ pub struct MeshSize {
 
 impl MeshSize {
     pub fn new(legacy: bool, density: f64, triangles: Option<f64>) -> Self {
-        if legacy {
-            return match triangles {
-                Some(n) => Self {
-                    target: n.clamp(2., 1500.),
-                    original: false,
-                },
-                None => Self::original(density),
-            };
-        }
-        if density > 12.0 {
+        // Pre-0.2.16 BAE projects have no independent triangle count.
+        // Their pin animation depends on the exact original tessellation.
+        let Some(count) = triangles else {
             return Self::original(density);
+        };
+        if legacy {
+            return Self {
+                target: count.clamp(2., 1500.),
+                original: false,
+            };
         }
         // AE 26.2.1, 200-by-200 opaque square, expansion 3. Interpolate
         // between measurements. The first three measured meshes are identical.
@@ -381,7 +380,13 @@ pub fn mesh_for(
         return grid_at(bounds[0] - grow, bounds[1] + grow, size);
     }
     // Each has its triangles, as in AE, as long as there are not too many.
-    size.target = size.target.min(MOST_TRIANGLES / parts.len() as f64);
+    let limit = if size.original {
+        // Preserve the order of the old density cap and multiplication.
+        BY_DENSITY * (MOST_TRIANGLES / BY_DENSITY / parts.len() as f64).max(0.1)
+    } else {
+        MOST_TRIANGLES / parts.len() as f64
+    };
+    size.target = size.target.min(limit);
     let mut out = Mesh::default();
     for part in &mut parts {
         let mesh = traced_at(size, &part.grown(grow));

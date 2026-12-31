@@ -41,6 +41,8 @@ fn an_old_puppet_keeps_every_triangle_until_density_is_edited() {
     let change = |h: &mut H, density| {
         h.run("attr.set_many",json!({"edits":[{"path":effect,"attr":"param:0005","time":0,"value":Value::Float(density)}]}));
     };
+    change(&mut h, 10.);
+    assert_eq!(h.value(&effect, "param:0008"), None);
     change(&mut h, 9.);
     assert_eq!(h.value(&effect, "param:0008"), Some(Value::Float(50.)));
     change(&mut h, 10.);
