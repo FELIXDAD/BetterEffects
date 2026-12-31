@@ -1,0 +1,58 @@
+name: Scrub release desktops
+on:
+  push:
+    branches: ['tmp/feedback-scrub-rc*']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mouse:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            run: 52885870127
+            target: x86_64-pc-windows-msvc
+          - os: macos-15
+            run: 52890227790
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          name: bae-${{ matrix.target }}
+          run-id: ${{ matrix.run }}
+          path: package
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Windows'
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install -q comtypes
+      - if: runner.os == 'macOS'
+        run: |
+          swiftc tools/windows/seal_mac.swift -o "$RUNNER_TEMP/ax"
+          echo "SEAL_AX=$RUNNER_TEMP/ax" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/ax" resolution normal
+      - shell: bash
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          python -m pip install -q pillow mss==10.1.0 numpy
+          python -u tools/windows/scrub_rc.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scrub-${{ runner.os }}
+          path: |
+            results/**/*.png
+            results/**/*.txt
+            results/**/*.jsonl
+          retention-days: 2
