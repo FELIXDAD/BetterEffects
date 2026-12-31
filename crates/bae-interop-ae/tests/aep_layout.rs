@@ -1122,6 +1122,22 @@ fn footage_with_the_colors_of_a_solid_is_mended() {
             })
         };
         assert!(mended(&marked(&ae)).unwrap() == new(&ae), "{name}");
+        if name == "t23" {
+            // With a modern source id it is an explicit choice on one file.
+            let mut first = true;
+            let chosen = changed(&written, &mut |kind, mut inside| {
+                if kind == b"CLRS" && first {
+                    let after = at(&inside, b"ipws", 1) + 2;
+                    inside.splice(after..after, leaf(b"prgb", &[1]));
+                    first = false;
+                }
+                inside
+            });
+            let count_flags = |bytes: &[u8]| bytes.windows(4).filter(|w| *w == b"prgb").count();
+            let original = count_flags(&written);
+            assert_eq!(count_flags(&written_by_bae(name, &chosen)), original + 1);
+            assert_eq!(count_flags(&written_by_bae(name, &before)), original);
+        }
     }
 }
 

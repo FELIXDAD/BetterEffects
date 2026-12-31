@@ -267,12 +267,22 @@ impl PhotoshopDialog {
         let prefs = crate::prefs::current(cx.resources);
         let keep = prefs.str("import.footage_interpretation_on_replace") == "remember";
         let folder_label = prefs.int("labels.label_default_folder");
+        // AE uses the last new composition for the document and all groups.
+        // The still preference applies only to their pixel layers.
+        let mut fps = self.defaults.sequence_fps;
+        let mut comp_duration = None;
+        if self.kind != ImportKind::Footage
+            && let Some(values) = &super::shared(cx.resources).lock().comp.values
+        {
+            fps = values.fps;
+            comp_duration = Some(values.duration);
+        }
         cx.invoke_with("item.import_photoshop", serde_json::json!({
             "folder_label": folder_label,
             "file": self.path, "document": doc, "kind": self.kind, "selection": selection,
             "parent": self.parent, "comp": self.comp, "folder": self.folder, "replace": replace, "keep_interpretation": keep,
             "editable": self.editable, "ignore_styles": self.kind == ImportKind::Footage && self.ignore,
-            "fps": self.defaults.sequence_fps, "duration": self.defaults.still_duration,
+            "fps": fps, "comp_duration": comp_duration, "duration": self.defaults.still_duration,
             "label": self.defaults.labels.map(|labels| labels[0])
         }));
     }

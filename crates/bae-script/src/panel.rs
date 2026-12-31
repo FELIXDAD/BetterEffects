@@ -210,6 +210,7 @@ pub fn classify(id: &str) -> Option<Result<(), &'static str>> {
         | "item.replace_usage"
         | "item.replace_with_precomp"
         | "layer.replace_source"
+        | "layer.unprecompose"
         | "prim.delete"
         | "prim.move"
         | "prim.rename" => Err("Project-wide cleanup or low-level model operations"),

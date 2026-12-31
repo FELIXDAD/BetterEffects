@@ -461,6 +461,9 @@ pub struct FrameContext {
     /// ([`Reply::NeedsTimes`]): it is rendered when its time comes.
     #[serde(default)]
     pub ahead: bool,
+    /// The render queue was active when the host requested this frame.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queue_rendering: bool,
     /// Which of its layer's effects it is, the first one 0.
     #[serde(default)]
     pub place: Option<u32>,
@@ -580,6 +583,7 @@ impl FrameContext {
             shutter: self.shutter,
             sounds: Vec::new(),
             ahead: self.ahead,
+            queue_rendering: self.queue_rendering,
             place: self.place,
             beside: self.beside.clone(),
             ocio: self.ocio.clone(),
@@ -1488,8 +1492,11 @@ impl DialogAction {
             | DialogAction::New
             | DialogAction::Files
             | DialogAction::Sound(_) => false,
+            // (Some controls open their editor when the button is let go.)
             DialogAction::Event(event) => {
                 matches!(event.kind, UiEventKind::Click | UiEventKind::Key(_))
+                    || event.over.is_none()
+                        && matches!(event.kind, UiEventKind::Drag { last: true })
             }
             // (It may say something about the value.)
             DialogAction::Changed(_) => true,
@@ -1752,6 +1759,8 @@ pub enum Reply {
     },
     /// The user closed the dialog.
     Dialog(DialogResult),
+    /// The save's private runner has loaded the effect for a new instance.
+    StateReady,
     /// The output is in the shared memory.
     Rendered,
     /// [`Self::Rendered`], but the plug-in asked for values BAE did not send, and got the
@@ -2095,7 +2104,7 @@ const LONGEST_TURN: Duration = Duration::from_secs(10);
 /// one does something else where nobody sees it ([`crate::windows`]).
 pub const SEEN_ENV: &str = "BAE_AEX_SEEN";
 
-/// Environment variable with the number of the process a runner nobody sees ends with
+/// Environment variable with the number of the process a runner ends with
 /// (Windows): one that waits for an answer does not read that its input has ended.
 pub const ENDS_WITH_ENV: &str = "BAE_AEX_ENDS_WITH";
 
@@ -2175,6 +2184,7 @@ pub struct Runner {
     /// The general plug-in it starts for its own ([`crate::general`]).
     starting: Option<PathBuf>,
     /// The plug-in file it was started for, if BAE looks for windows of its.
+    #[cfg_attr(not(windows), allow(dead_code))]
     plugin: Option<PathBuf>,
     /// Nobody sees its windows.
     unseen: bool,
@@ -2203,9 +2213,7 @@ impl Runner {
     /// user wants to ([`crate::windows`]).
     pub fn start_for(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
         let unseen = !crate::windows::take_shown(plugin) && std::env::var_os(SEEN_ENV).is_none();
-        let mut runner = Self::started(program, Some(plugin), unseen)?;
-        runner.plugin = Some(plugin.to_owned());
-        Ok(runner)
+        Self::started(program, Some(plugin), unseen)
     }
 
     /// [`Runner::start_for`] for something of the plug-in's that the user clicked on: its
@@ -2235,9 +2243,9 @@ impl Runner {
         if let Some(temp) = temp.as_deref().and_then(Path::to_str) {
             set.extend([("TEMP", temp), ("TMP", temp)]);
         }
-        // Where it asks something nobody sees, nobody would ever end it.
+        // A plug-in can be waiting in a window or callback when its host closes.
         let bae = std::process::id().to_string();
-        if cfg!(windows) && unseen {
+        if cfg!(windows) {
             set.push((ENDS_WITH_ENV, &bae));
         }
         #[cfg(unix)]
@@ -2319,7 +2327,7 @@ impl Runner {
             answers: Answers::default(),
             cuda_crashed: cuda.map(|plugin| (plugin.to_owned(), cuda_crashed)),
             starting: None,
-            plugin: None,
+            plugin: plugin.map(Path::to_owned),
             unseen,
             idle_again: false,
             for_user: false,
@@ -2497,6 +2505,11 @@ impl Runner {
         before: SoundBefore<'_>,
     ) -> Result<DialogResult, RunnerError> {
         let within = (!dialog.action.may_take_long()).then_some(self.answer_within);
+        // A new instance has its own runner. Allow a normal cold start,
+        // then time only its state request, even across intermediate replies.
+        let mut loading = dialog.action == DialogAction::New;
+        let mut state_timeout = self.load_timeout;
+        let mut state_deadline = loading.then(|| std::time::Instant::now() + state_timeout);
         let _turn = within.map(|_| self.turn());
         let instance = dialog.instance;
         self.serves = serves(&plugin, effect);
@@ -2509,9 +2522,16 @@ impl Runner {
             dialog: Box::new(dialog),
         })?;
         loop {
-            let reply = match within {
-                Some(within) => self.receive_while(within, crate::windows::Open::any)?,
-                None => {
+            let reply = match (state_deadline, within) {
+                (Some(deadline), _) => {
+                    let Some(left) = deadline.checked_duration_since(std::time::Instant::now())
+                    else {
+                        return Err(self.not_answering(state_timeout));
+                    };
+                    self.receive(left)?
+                }
+                (_, Some(within)) => self.receive_while(within, crate::windows::Open::any)?,
+                (_, None) => {
                     let mut watch = Watch::default();
                     loop {
                         let look = std::time::Instant::now() + memory::EVERY;
@@ -2522,6 +2542,11 @@ impl Runner {
                 }
             };
             match reply {
+                Reply::StateReady if loading => {
+                    loading = false;
+                    state_timeout = self.answer_within.min(Duration::from_secs(20));
+                    state_deadline = Some(std::time::Instant::now() + state_timeout);
+                }
                 Reply::Dialog(mut result) => {
                     if left_out {
                         // The project keeps what it has.
@@ -2567,6 +2592,11 @@ impl Runner {
     /// Process to grant foreground activation for a user-initiated dialog.
     pub fn pid(&self) -> u32 {
         self.child.id()
+    }
+
+    /// Watch the editor this runner opens while handling a click.
+    pub fn editor(&self) -> crate::windows::Editor {
+        self.windows.editor.clone()
     }
 
     /// Whether the runner is still serving (it is stopped after a crash or
@@ -3335,6 +3365,16 @@ pub(crate) fn layer_of(id: u32) -> CompLayer {
     }
 }
 
+#[cfg(all(test, windows))]
+#[test]
+fn user_runner_keeps_the_plugin_for_window_tracking() {
+    let program = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32/where.exe");
+    let plugin = Path::new("example.aex");
+    let runner = Runner::start_for_user(&program, plugin).unwrap();
+    assert!(runner.is_for_user() && !runner.is_unseen());
+    assert_eq!(runner.plugin.as_deref(), Some(plugin));
+}
+
 #[cfg(test)]
 mod idle_tests {
     use super::*;
@@ -3499,7 +3539,7 @@ mod tests {
     #[test]
     fn a_plugin_that_hangs_on_a_quiet_question_is_stopped() {
         use crate::ui::{Modifiers, UiEvent};
-        let ask = |action| {
+        let run = |action, name: &str, body: &str| {
             let at = FrameTime {
                 time: 0,
                 step: 1,
@@ -3516,8 +3556,9 @@ mod tests {
                 comp: Vec::new(),
                 context: FrameContext::default(),
             };
-            let mut slow = script("quiet-hang", "sleep 1; exit 3");
+            let mut slow = script(name, body);
             slow.answer_within = Duration::from_millis(200);
+            slow.load_timeout = Duration::from_millis(800);
             let done = slow.dialog(
                 "x.plugin".into(),
                 0,
@@ -3526,9 +3567,12 @@ mod tests {
                 &mut |_, _| None,
                 &mut |_| (Err("no scripts".into()), 0),
             );
-            assert!(!slow.alive());
+            if done.as_ref().is_err_and(|e| e.timed_out()) {
+                assert!(!slow.alive());
+            }
             done.unwrap_err()
         };
+        let ask = |action| run(action, "quiet-hang", "sleep 1; exit 3");
         let event = |kind| {
             DialogAction::Event(UiEvent {
                 param: 1,
@@ -3544,15 +3588,42 @@ mod tests {
             })
         };
         for action in [
+            DialogAction::New,
             DialogAction::Update,
             event(UiEventKind::Draw),
             event(UiEventKind::Hover),
+            event(UiEventKind::Drag { last: false }),
         ] {
             assert!(ask(action).timed_out(), "{action:?}");
         }
-        for action in [DialogAction::Options, event(UiEventKind::Click)] {
+        for action in [
+            DialogAction::Options,
+            event(UiEventKind::Click),
+            event(UiEventKind::Drag { last: true }),
+        ] {
             assert!(!ask(action).timed_out(), "{action:?}");
         }
+        let cold = run(
+            DialogAction::New,
+            "new-cold",
+            r#"sleep .35
+printf '\x0c\0\0\0"StateReady"'
+printf '\x11\0\0\0{"Failed":"fine"}'
+sleep 1"#,
+        );
+        assert!(
+            matches!(cold, RunnerError::Failed(ref why) if why == "fine"),
+            "{cold:?}"
+        );
+        let hung = run(
+            DialogAction::New,
+            "new-hung",
+            r#"printf '\x0c\0\0\0"StateReady"'
+sleep .45
+printf '\x11\0\0\0{"Failed":"late"}'
+sleep 1"#,
+        );
+        assert!(hung.timed_out(), "{hung:?}");
     }
 
     /// A plug-in that stops when it gets back what it keeps in the project does

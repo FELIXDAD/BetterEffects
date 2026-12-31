@@ -12,7 +12,7 @@ name = "Count"
 version = "1.0.0"
 license = "Apache-2.0"
 api = "1.1"
-host = ">=0.2.14"
+host = ">=0.2.15"
 [[panel]]
 id = "count"
 name = "Count"

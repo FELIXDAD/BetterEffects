@@ -568,9 +568,10 @@ fn sign_bundle_ad_hoc(app: &Path) -> Result<()> {
 
 /// Signs one executable or bundle as a package has it.
 pub(crate) fn sign_ad_hoc(code: &Path) -> Result<()> {
+    // Match the shipped arm64 bundle even on macOS 15, where codesign defaults to 4 KiB.
     util::run(
         Command::new("codesign")
-            .args(["--force", "--sign", "-"])
+            .args(["--force", "--sign", "-", "--pagesize", "16384"])
             .arg(code),
     )
 }

@@ -99,7 +99,9 @@ impl Command for AddPin {
             })
             .unwrap_or(1);
         let pin = child(&effect, &format!("{base}_{n}"))?;
-        create(tx, &pin, PrimType::PUPPET_PIN, None)?;
+        // AE 26.2.1 inserts a tool pin at the front. Script addProperty
+        // appends instead; imported and existing children keep their order.
+        create(tx, &pin, PrimType::PUPPET_PIN, Some(0))?;
         set(tx, &pin, "name", Value::String(format!("{title} {n}")))?;
         set(tx, &pin, "pin_type", Value::Enum(p.pin_type.clone()))?;
         set(tx, &pin, "rest", Value::Vec2(p.rest.unwrap_or(p.at)))?;

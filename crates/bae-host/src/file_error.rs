@@ -1,8 +1,8 @@
 //! Messages for projects that cannot be opened or saved: which file, and what
 //! is wrong in words a user understands ("does not exist", "no permission",
 //! "is damaged", "was saved by a newer version"), in the UI language — never the
-//! system's English text. The technical cause goes to the log only, at debug
-//! level (`--log debug` / `BAE_LOG=debug`).
+//! system's English text. AE projects also identify the unreadable part and
+//! the log file in the alert.
 //!
 //! Opening: File ▸ Open, `bae <project>`, `bae --headless <project>`,
 //! `bae export-json` ([`describe_open`]). Saving: Save / Save As
@@ -211,12 +211,39 @@ pub fn sentence(path: &Path, problem: &Problem) -> String {
     text.replace("{file}", &file)
 }
 
-/// The full message: the sentence, then the technical cause (left out for a
-/// missing file, where it would only say the same less clearly).
+/// The full message, including the location of a saved copy if available.
 pub fn describe_open(path: &Path, error: &anyhow::Error) -> String {
     let problem = classify(path, error);
-    tracing::debug!("cannot open {}: {error:#}", path.display());
     let mut text = sentence(path, &problem);
+    if crate::files::is_ae_project(path) {
+        let version = bae_platform::VERSION;
+        if problem == Problem::Other {
+            // The import command carries the same cause as text.
+            let cause = error.root_cause().to_string();
+            let reason = cause
+                .strip_prefix("not a BAE interchange file: .aep: ")
+                .unwrap_or(&cause);
+            let detail = reason
+                .strip_prefix("chunk ")
+                .and_then(|s| s.strip_suffix(" runs past its parent"));
+            let reason = match detail {
+                Some(id) => {
+                    tr("The {id} data extends beyond its containing block.").replace("{id}", id)
+                }
+                None => tr(reason).to_owned(),
+            };
+            text = tr("Could not read the AE project “{file}”.\n{reason}")
+                .replace("{file}", &path.display().to_string())
+                .replace("{reason}", &reason);
+        }
+        let log = bae_platform::logging::current_log_file()
+            .map(|p| tr("Log file: {path}").replace("{path}", &p.display().to_string()))
+            .unwrap_or_else(|| tr("No log file is available.").to_owned());
+        text.push_str(&format!("\n\nBAE {version}\n{log}"));
+        tracing::warn!("BAE {version} cannot read {}: {error:#}", path.display());
+    } else {
+        tracing::debug!("cannot open {}: {error:#}", path.display());
+    }
     if let Some(copy) = saved_copy(path, &problem) {
         text.push_str("\n\n");
         text.push_str(&tr(LAST_COPY).replace("{copy}", &copy.display().to_string()));
@@ -474,6 +501,25 @@ mod tests {
             let problem = classify(&path, &error);
             assert_eq!(problem, Problem::TemplateNotUnpacked(full));
             assert!(sentence(&path, &problem).contains("Title.mogrt"));
+        }
+    }
+
+    #[test]
+    fn unreadable_ae_projects_identify_the_block_and_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broken.aep");
+        for (bytes, part) in [
+            (&b"bad header"[..], "RIFX/Egg!"),
+            (&b"RIFX\0\0\0\x04Egg!"[..], "Fold"),
+            (&b"RIFX\0\0\0\x0cEgg!Utf8\0\0\0\x08"[..], "Utf8"),
+        ] {
+            fs::write(&path, bytes).unwrap();
+            let error = crate::aep::load_ae(&path, &|_| None).err().unwrap();
+            let message = crate::files::open_error(&path, &error);
+            assert!(message.to_lowercase().contains("log file"), "{message}");
+            for expected in [part, "broken.aep", bae_platform::VERSION] {
+                assert!(message.contains(expected), "{message}");
+            }
         }
     }
 

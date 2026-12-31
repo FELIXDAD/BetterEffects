@@ -230,23 +230,56 @@ fn official_examples_load_through_the_host() {
     let (loaded, problems) = host.load_dirs(&[PluginDir::new(examples, Scope::Bundled)], &mut regs);
     // The native Rust example is a source checkout: its library is built by
     // `tests/native.rs`, not here, and an unbuilt native plugin fails to load.
-    assert_eq!(problems.len(), 1, "{problems:#?}");
-    assert!(problems[0].0.ends_with("duotone-rs"), "{problems:#?}");
+    let diagnostic = |dir: &str| {
+        let (_, errors) = problems
+            .iter()
+            .find(|(path, _)| path.ends_with(dir))
+            .unwrap_or_else(|| panic!("missing diagnostic for {dir}: {problems:#?}"));
+        &errors[0].message
+    };
     assert!(
-        problems[0].1[0].message.contains("has not been built"),
+        diagnostic("duotone-rs").contains("has not been built"),
         "{problems:#?}"
     );
-    assert_eq!(
-        loaded,
-        [
-            "com.example.align-to-grid",
-            "com.example.box-blur",
-            "com.example.composition-report",
-            "com.example.fade-selected",
-            "com.example.posterize",
-            "com.example.vignette"
-        ]
-    );
+    let mut expected = vec![
+        "com.example.align-to-grid",
+        "com.example.box-blur",
+        "com.example.composition-report",
+        "com.example.fade-selected",
+        "com.example.posterize",
+    ];
+    // The release branch acquires the panel sample before the workspace version bump.
+    let version = semver::Version::parse(bae_platform::VERSION).unwrap();
+    let panels = semver::VersionReq::parse(">=0.2.14")
+        .unwrap()
+        .matches(&version);
+    let curves = semver::VersionReq::parse(">=0.2.15")
+        .unwrap()
+        .matches(&version);
+    let rejected = 1 + usize::from(!panels) + usize::from(!curves);
+    assert_eq!(problems.len(), rejected, "{problems:#?}");
+    if curves {
+        expected.insert(3, "com.example.ease-curve");
+        let curve = host.get("com.example.ease-curve").unwrap().panels();
+        assert_eq!(curve.len(), 1);
+        assert_eq!(curve[0].id, "curve");
+        assert_eq!(curve[0].page, "index.html");
+    } else {
+        assert_eq!(diagnostic("ease-curve"), "it needs BAE >=0.2.15");
+        assert!(host.get("com.example.ease-curve").is_none());
+    }
+    if panels {
+        expected.push("com.example.stagger");
+        let stagger = host.get("com.example.stagger").unwrap().panels();
+        assert_eq!(stagger.len(), 1);
+        assert_eq!(stagger[0].id, "stagger");
+        assert_eq!(stagger[0].page, "index.html");
+    } else {
+        assert_eq!(diagnostic("stagger"), "it needs BAE >=0.2.14");
+        assert!(host.get("com.example.stagger").is_none());
+    }
+    expected.push("com.example.vignette");
+    assert_eq!(loaded, expected);
     assert_eq!(regs.library.len(), 3);
     assert!(
         regs.definitions

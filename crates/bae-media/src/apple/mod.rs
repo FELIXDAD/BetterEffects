@@ -33,6 +33,7 @@ pub(crate) mod sound;
 mod timecode;
 mod trim;
 
+pub(crate) use encode::AudioFile;
 pub use encode::{AvWriterEncoder, AvWriterFormat, EncoderWarmUp, default_movie_path};
 pub use objc2::rc::autoreleasepool;
 pub use trim::AvTrimmer;
@@ -657,6 +658,10 @@ impl AvSource {
             if video.bit_depth > 10 {
                 return Err(MediaError::DecoderComponentRequired);
             }
+        }
+        if !video.alpha.has_alpha() && moov.as_deref().and_then(crate::mp4::raw_alpha) == Some(true)
+        {
+            video.alpha = AlphaMode::Straight;
         }
         if video.alpha.has_alpha()
             && let Some((alpha, matte)) = moov.as_deref().and_then(crate::mp4::adobe_alpha)

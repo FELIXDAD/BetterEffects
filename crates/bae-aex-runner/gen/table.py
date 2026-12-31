@@ -67,7 +67,8 @@ numbered = {}
 for file, text in code.items():
     for constant, slots in re.findall(r"table\(\s*stubs_of\(ae::k(\w+?)Suite\),\s*&\[(.*?)\n\s*\],?\s*\)", text, re.S):
         for (suite, _), functions in order.items():
-            if re.sub(r"\W", "", suite).startswith(constant):
+            # Render Queue and Render are separate suites.
+            if re.sub(r"\W", "", suite) == constant + "Suite":
                 for slot, function in re.findall(r"\(\s*(\d+),\s*(?:slot!\(\s*)?(?:\w+::)*(\w+)", slots):
                     if int(slot) < len(functions):
                         numbered[suite, functions[int(slot)]] = file, function

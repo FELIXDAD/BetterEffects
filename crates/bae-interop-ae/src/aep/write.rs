@@ -793,9 +793,17 @@ impl<'a> Index<'a> {
             item.leaf(b"idta", &header);
             // Footage named after its file has no name of its own in AE
             // (AE names a sequence after its frames: `frame_[0010-0019].png`).
-            let file_name = string(t, "file:original").map(|p| split_path(p).1);
+            let file = string(t, "file:original");
+            let file_name = file.map(|p| split_path(p).1);
+            let psd = file.and_then(|p| psd_layer(t, p));
             let frames = sequence_name(t);
-            let given = file_name == Some(name(t)) || frames.as_deref() == Some(name(t));
+            // Mirror footage_name: a layer rename must turn the old default into an explicit name.
+            let given = match psd.as_ref().map(|l| l.name.as_str()) {
+                Some(layer) if !layer.is_empty() && frames.is_none() => {
+                    layer.len() < 256 && name(t).rsplit_once('/') == Some(layer).zip(file_name)
+                }
+                _ => file_name == Some(name(t)) || frames.as_deref() == Some(name(t)),
+            };
             item.text(if ty == 7 && given { "" } else { name(t) });
             item.comment(t);
             match ty {
@@ -808,7 +816,7 @@ impl<'a> Index<'a> {
                 4 => self.comp(&p, t, &mut item)?,
                 _ => {
                     let one_frame = self.one_frame.contains(&id);
-                    asset(t, id, self.ocio.as_deref(), one_frame, &mut item)?;
+                    asset(t, id, self.ocio.as_deref(), one_frame, psd, &mut item)?;
                 }
             }
             // AE does not save a project whose footage items and comps
@@ -2070,6 +2078,9 @@ fn psd_layer(t: &PrimTree, path: &str) -> Option<PsdLayer> {
     let Some(Value::Int(key)) = value(t, bae_model::psd::LayerImage::KEY) else {
         return None;
     };
+    if Importer::of_asset(t, split_path(path).1).code != *b"8BPS" {
+        return None;
+    }
     let canvas = flag(t, bae_model::psd::LayerImage::CANVAS, false);
     let layers = psd_layers(path);
     let (index, id) = match u32::try_from(*key) {
@@ -2142,6 +2153,7 @@ fn asset(
     id: u32,
     ocio: Option<&bae_color::ocio::Config>,
     one_frame: bool,
+    psd: Option<PsdLayer>,
     out: &mut Chunks,
 ) -> Result<()> {
     // Sound and data files have none.
@@ -2175,6 +2187,10 @@ fn asset(
     if let Some(Value::Bytes(kept)) = value(t, super::KEPT_SOURCE)
         && let Some(source) = super::kept_source(kept, file)
     {
+        let source = value(t, "preserve_rgb")
+            .and_then(Value::as_bool)
+            .and_then(|keep| footage_colors::with_preserve(&source, keep))
+            .unwrap_or(source);
         out.list(b"Pin ", Chunks(source));
         after(out);
         return Ok(());
@@ -2183,7 +2199,6 @@ fn asset(
     let mut s = [0; 222];
     let mut opt;
     let mut alias = None;
-    let mut psd = None;
     let mut art = None;
     if let Some(Value::Color(c)) = value(t, "solid_color") {
         put(&mut s, 22, *b"Soli");
@@ -2304,13 +2319,12 @@ fn asset(
         // One layer of a PSD: its index in the importer's options (AE finds
         // the layer by it and fills in the rest: the bounds, the name), and
         // Photoshop's id, which BAE has, or the file while it is there.
-        if let Some(layer) = psd_layer(t, path).filter(|_| &codec == b"8BPS") {
+        if let Some(layer) = &psd {
             put(&mut opt, 14, (layer.index as i32).to_be_bytes());
             if let Some(id) = layer.id {
                 put(&mut opt, 340, id.to_le_bytes());
             }
             fixed(&mut opt[344..600], &layer.name);
-            psd = Some(layer);
         }
         // One of an Illustrator or PDF file, as `super::footage` reads it.
         let of_file = bae_model::art_layer::ArtLayer::read(|key| value(t, key));
@@ -2488,7 +2502,13 @@ fn asset(
     });
     pin.list(
         b"CLRS",
-        footage_colors::written(&code, linear, icc.as_deref(), ocio),
+        footage_colors::written(
+            &code,
+            linear,
+            icc.as_deref(),
+            ocio,
+            flag(t, "preserve_rgb", false),
+        ),
     );
     pin.text("");
     out.list(b"Pin ", pin);
@@ -2512,10 +2532,9 @@ pub fn encode(doc: &Interchange, defs: &dyn EffectDefs) -> Result<Vec<u8>> {
     let missing = missing_footage();
     let index = Index::new(doc, &defs, &missing, &HashMap::new(), 1);
     let effects = index.effect_definitions()?;
-    super::verify::sound(essential::define_effects(
-        encode_index(doc, index)?,
-        effects,
-    )?)
+    let mut bytes = essential::define_effects(encode_index(doc, index)?, effects)?;
+    super::queue::reconcile_render_queue(None, doc, &mut bytes)?;
+    super::verify::sound(bytes)
 }
 
 /// `original`, which was opened as `before`, with the changes since: `after`.
@@ -2575,15 +2594,32 @@ pub fn encode_edits(
         &encode_index(after, new)?,
         &fill,
     )?;
-    if edited.windows(MARK.len()).any(|w| w == MARK) {
+    if super::queue::outside(&edited)
+        .into_iter()
+        .any(|range| edited[range].windows(MARK.len()).any(|w| w == MARK))
+    {
         return Err(format_error("a changed part cannot be written"));
     }
-    let edited = essential::define_effects(edited, effects)?;
+    let mut edited = essential::define_effects(edited, effects)?;
+    super::queue::reconcile_render_queue(Some(original), after, &mut edited)?;
     // Not one made worse. (A file of an old AE may be without the records.)
     if super::verify::unsound(original)?.is_some() {
         return Ok(edited);
     }
     super::verify::sound(edited)
+}
+
+pub(super) fn empty_queue() -> Vec<u8> {
+    let mut out = Chunks::default();
+    let mut queue = Chunks::default();
+    let mut rh = [0; 20];
+    word(&mut rh, 0, 65538);
+    word(&mut rh, 16, 1);
+    queue.leaf(b"Rhed", &rh);
+    queue.number(b"Rout", 0);
+    queue.records(2246, 1, &[]);
+    out.list(b"LRdr", queue);
+    out.0
 }
 
 fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
@@ -2681,14 +2717,15 @@ fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
     out.text("Default");
     out.number(b"fcid", 0);
     out.leaf(b"oacc", &[0; 2]);
-    let mut queue = Chunks::default();
-    let mut rh = [0; 20];
-    word(&mut rh, 0, 65538);
-    word(&mut rh, 16, 1);
-    queue.leaf(b"Rhed", &rh);
-    queue.number(b"Rout", 0);
-    queue.records(2246, 1, &[]);
-    out.list(b"LRdr", queue);
+    // Both projections for patching omit the queue: it stays in the source.
+    // Do not copy all the plug-ins' output data into the two temporaries.
+    if !index.marks {
+        if let Some(original) = super::queue::saved(doc)? {
+            out.0.extend_from_slice(original);
+        } else {
+            out.0.extend(empty_queue());
+        }
+    }
     let len = u32::try_from(out.0.len() - 8).map_err(|_| format_error("RIFX exceeds 4 GiB"))?;
     word(&mut out.0, 4, len);
     Ok(out.0)

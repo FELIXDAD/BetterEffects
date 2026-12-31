@@ -591,6 +591,7 @@ impl Gui {
                     }
                     Outcome::ReadOnly => "read-only".to_owned(),
                     Outcome::Failed(error) => {
+                        self.workspace.import_failed(&inv, &error);
                         let failure = Some(crate::ui::failure_notice(&error));
                         let text = self.step_notice.after(&inv, failure);
                         self.status.notice = text.unwrap_or_default();

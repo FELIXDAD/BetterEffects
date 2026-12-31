@@ -336,7 +336,7 @@ pub(super) fn menu(
     // As AE lays it out: the current template first, a separator, the others
     // in AE's order (user templates after the built-ins), a separator and
     // Custom.... No check marks; all enabled, as in AE.
-    egui::Popup::menu(button).show(|ui| {
+    bae_ui::native_menu::show_popup(egui::Popup::menu(button), &mut |ui| {
         let items: Vec<_> = PRESETS
             .iter()
             .map(|(n, p)| (tr(n), *p))

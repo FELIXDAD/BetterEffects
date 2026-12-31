@@ -446,9 +446,13 @@ impl CepViews {
     /// the menu that click had opened.
     #[cfg(any(windows, target_os = "macos"))]
     pub fn give_back_keyboard(&self, viewport: egui::ViewportId) {
-        if let Some(view) = self.views.values().find(|v| v.parent == viewport)
-            && let Err(error) = view.webview.focus_parent()
-        {
+        let Some(view) = self.views.values().find(|v| v.parent == viewport) else {
+            return;
+        };
+        #[cfg(windows)]
+        cep_cut::focus_parent(&view.webview);
+        #[cfg(target_os = "macos")]
+        if let Err(error) = view.webview.focus_parent() {
             tracing::debug!("the keyboard stays with a CEP page: {error}");
         }
     }

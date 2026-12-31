@@ -75,6 +75,7 @@ mod pard;
 mod path_names;
 pub(crate) mod profiles;
 mod puppet;
+mod queue;
 pub mod roto;
 mod settings;
 mod shown;
@@ -99,7 +100,9 @@ pub use lumetri::place_luts;
 pub use open_comps::{OpenComps, comp_in_file, open_comps, with_open_comps};
 pub use packet::with_packet;
 pub use pard::is_pseudo;
-pub use update::{mended, patch, save_aep};
+pub(crate) use queue::ATTR as RENDER_QUEUE;
+pub use queue::{QueueChange, reconcile_render_queue, with_original_queue};
+pub use update::{back_up_aep, mended, patch, save_aep, save_aep_copy};
 pub use verify::{Missing, ReadBack, missing};
 pub use versions::{Newer, NotThere, Older, current, for_older, older};
 
@@ -270,7 +273,7 @@ fn parse_chunks(data: &[u8], depth: usize) -> Result<Vec<Chunk<'_>>, Error> {
         let body = &data[start..end];
         let chunk = if &id == b"LIST" && body.len() >= 4 {
             let ty: [u8; 4] = body[..4].try_into().expect("4 bytes");
-            let children = if &ty == b"btdk" {
+            let children = if &ty == b"btdk" || (depth == 0 && &ty == b"LRdr") {
                 Vec::new()
             } else {
                 parse_chunks(&body[4..], depth + 1)?
@@ -454,6 +457,7 @@ struct Footage {
     /// for ([`alpha_mode`]), whether it is inverted, and the times it loops.
     alpha: Option<(&'static str, [f64; 3])>,
     inverted: bool,
+    preserve_rgb: bool,
     /// Interpret As Linear Light, where it is not "On for 32 bpc", as AE
     /// gives every item.
     linear_light: Option<&'static str>,
@@ -634,6 +638,7 @@ fn footage(item: &Chunk<'_>) -> Option<Footage> {
             kept: None,
             alpha: None,
             inverted: false,
+            preserve_rgb: false,
             linear_light: None,
             ocio: None,
             loops: 1,
@@ -697,6 +702,7 @@ fn footage(item: &Chunk<'_>) -> Option<Footage> {
     Some(Footage {
         alpha,
         inverted: sspc.bit(69, 1),
+        preserve_rgb: footage_colors::preserves_rgb(pin),
         linear_light: match pin.list_child(b"CLRS").and_then(|c| c.child(b"linl")) {
             Some(l) if l.data.first() == Some(&0) => Some("off"),
             Some(l) if l.data.first() == Some(&1) => Some("on"),
@@ -956,14 +962,14 @@ pub fn effect_definitions(bytes: &[u8]) -> Result<HashMap<String, bae_model::Eff
 }
 
 pub fn read_aep(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
-    let mut doc = read_as_named(bytes, file_name)?;
+    let mut doc = read_as_named(bytes, file_name, true)?;
     path_names::restore(&mut doc, bytes);
     packet::restore(&mut doc, bytes);
     Ok(doc)
 }
 
 /// The project in `bytes` with its paths made from the names in it only.
-fn read_as_named(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
+fn read_as_named(bytes: &[u8], file_name: &str, keep_queue: bool) -> Result<Interchange, Error> {
     if !is_aep(bytes) {
         return Err(format_error(
             "not an After Effects project (no RIFX/Egg! header)",
@@ -1010,6 +1016,10 @@ fn read_as_named(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
         project_name: Some(file_name.to_owned()),
     });
     let mut spec = project_settings(&root);
+    // ReadBack checks the final bytes in place. Only opening needs a copy.
+    if keep_queue && let Some(raw) = queue::in_body(body) {
+        set(&mut spec, queue::ATTR, Value::Bytes(raw.to_vec().into()));
+    }
     for (name, kept) in pard::plug_ins(&root)
         .into_iter()
         .chain(color::profile(&root))
@@ -1179,6 +1189,11 @@ impl<'a> Reader<'a> {
                         }
                         // BAE's key of a layer by its index (`bae_model::psd`).
                         if let Some((index, name, canvas)) = &f.psd_layer {
+                            set(
+                                &mut t.spec,
+                                bae_model::psd::LayerImage::AE_SOURCE,
+                                Value::Bool(true),
+                            );
                             let key = bae_model::psd::LayerImage {
                                 key: bae_model::psd::LayerKey::Index(*index),
                                 canvas: *canvas,
@@ -1221,6 +1236,9 @@ impl<'a> Reader<'a> {
                         }
                         if f.inverted {
                             set(&mut t.spec, "ae:invertAlpha", Value::Bool(true));
+                        }
+                        if f.preserve_rgb {
+                            set(&mut t.spec, "preserve_rgb", Value::Bool(true));
                         }
                         if let Some(mode) = f.linear_light {
                             set(&mut t.spec, "linear_light", Value::Enum(mode.into()));
@@ -2958,11 +2976,33 @@ fn read_markers(
             set(s, "label", Value::Int(i64::from(label)));
         }
         let params = head.u32(4).unwrap_or(0) as usize;
-        for pair in strings.get(5..).unwrap_or(&[]).chunks(2).take(params) {
-            if let [key, value] = pair {
-                let attr = format!("ae:param:{}", names::encode_segment(key));
-                set(s, &attr, Value::String(value.clone()));
+        let (pairs, _) = strings.get(5..).unwrap_or(&[]).as_chunks::<2>();
+        if pairs.len() < params {
+            unsupported(report, path, Some("ADBE Marker"), NOT_READ_YET);
+        }
+        // A cue point can have an unnamed parameter. The first empty segment
+        // would end the attribute with ':'. Start at the first numbered
+        // occurrence instead: even older writers decode "-n2" as an empty
+        // name, distinct from a literal "-n2" (encoded as "--n2").
+        let mut unnamed = 1;
+        for [name, value] in pairs.iter().take(params) {
+            let key = if name.is_empty() {
+                unnamed += 1;
+                format!("-n{unnamed}")
+            } else {
+                names::encode_segment(name)
+            };
+            let attr = format!("ae:param:{key}");
+            if bae_model::validate_attr_name(&attr).is_err() {
+                unsupported(
+                    report,
+                    path,
+                    Some("ADBE Marker"),
+                    "Marker parameter name too long",
+                );
+                continue;
             }
+            set(s, &attr, Value::String(value.clone()));
         }
         out.push(PrimTree {
             name: format!("marker_{}", k + 1),

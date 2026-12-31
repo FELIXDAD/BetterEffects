@@ -4,6 +4,8 @@ use super::*;
 
 /// What this frame drew where, for drags that end over it.
 pub(super) struct Hits<'a> {
+    pub(super) axis: TimeAxis,
+    pub(super) rows: &'a [Row],
     /// Keyframes in the time graph.
     pub(super) keys: &'a [(Rect, KeyRef)],
     /// Layer duration bars.
@@ -24,6 +26,60 @@ fn edge_speed(inside: f32) -> f32 {
     55.0 * (1.0 - inside / (0.85 * ROW_H)).clamp(0.0, 1.0)
 }
 
+#[derive(Default)]
+struct MarqueeHits {
+    keys: Vec<(Rect, KeyRef)>,
+    bars: Vec<(Rect, PrimPath)>,
+}
+
+impl MarqueeHits {
+    fn in_box(
+        stage: &Stage,
+        rows: &[Row],
+        layers: &[PrimPath],
+        top: f32,
+        axis: TimeAxis,
+        hit: Rect,
+    ) -> Self {
+        let mut found = Self::default();
+        let first = ((hit.top() - top) / ROW_H).floor() as usize;
+        let last = ((hit.bottom() - top) / ROW_H).floor() as usize;
+        for (i, row) in rows.iter().enumerate().take(last + 1).skip(first) {
+            let y = top + i as f32 * ROW_H;
+            match &row.kind {
+                RowKind::Prop { path, attr, .. } => {
+                    let Some(spec) = query::attr_spec(stage, path, attr) else {
+                        continue;
+                    };
+                    let timing = query::key_timing(stage, path);
+                    for &t in spec.keyframes.keys() {
+                        let c = pos2(axis.x(timing.comp_time(t)), y + ROW_H * 0.5);
+                        let rect = Rect::from_center_size(c, vec2(11., 13.));
+                        if hit.intersects(rect) {
+                            found
+                                .keys
+                                .push((rect, KeyRef::new(path.clone(), attr.clone(), t)));
+                        }
+                    }
+                }
+                RowKind::Layer => {
+                    let layer = &layers[row.layer_index];
+                    let t = query::layer_timing(stage, layer);
+                    let rect = Rect::from_two_pos(
+                        pos2(axis.x(t.in_point), y),
+                        pos2(axis.x(t.out_point), y + ROW_H - 1.),
+                    );
+                    if hit.intersects(rect) && rect.width() > 0. {
+                        found.bars.push((rect, layer.clone()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+}
+
 impl TimelinePanel {
     /// A layer dragged to the first or last row in sight brings the rows beyond it.
     fn scroll_at_edge(&mut self, ui: &Ui, rows: Rect, y: f32) {
@@ -33,6 +89,35 @@ impl TimelinePanel {
         let by = (down - up) * ROW_H * dt;
         if by != 0.0 {
             self.pan_rows = Some((self.rows_offset + by).max(0.0));
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn scroll_marquee(
+        &mut self,
+        ui: &Ui,
+        body: Rect,
+        p: Pos2,
+        axis: TimeAxis,
+        duration: Time,
+        count: usize,
+    ) {
+        let dt = ui.input(|i| i.stable_dt).min(0.1);
+        // Keep accelerating a few rows past the edge. Bound the step even
+        // if the pointer leaves the window or the previous frame was slow.
+        let speed = |d: f32| edge_speed(d) * (1. + (-d / (3. * ROW_H)).clamp(0., 2.));
+        let dx = (speed(body.right() - p.x) - speed(p.x - body.left())) * ROW_H * dt;
+        let dy = (speed(body.bottom() - p.y) - speed(p.y - body.top())) * ROW_H * dt;
+        let end = (duration - axis.span).max(Time::ZERO);
+        let x = (axis.start + Time((f64::from(dx) * axis.per_point()).round() as i64))
+            .clamp(Time::ZERO, end);
+        if dx != 0. && x != axis.start {
+            self.scroll = x;
+            ui.ctx().request_repaint();
+        }
+        let y = (self.rows_offset + dy).clamp(0., (count as f32 * ROW_H - body.height()).max(0.));
+        if dy != 0. && y != self.rows_offset {
+            self.pan_rows = Some(y);
             ui.ctx().request_repaint();
         }
     }
@@ -49,6 +134,8 @@ impl TimelinePanel {
         comp_layers: &[PrimPath],
     ) {
         let Hits {
+            axis,
+            rows,
             keys: key_rects,
             bars,
             layer_rows,
@@ -107,10 +194,18 @@ impl TimelinePanel {
                     }
                 }
             }
-            Some(Drag::Marquee { origin, mode, base }) => {
+            Some(Drag::Marquee {
+                time,
+                row_y,
+                mode,
+                base,
+            }) => {
                 if let Some(p) = pointer {
+                    let top = graph_body.top() - self.rows_offset;
+                    let origin = pos2(axis.x(time), top + row_y);
                     let r = Rect::from_two_pos(origin, p);
                     if !released {
+                        self.scroll_marquee(ui, graph_body, p, axis, info.duration, rows.len());
                         let shown = r.intersect(rows_area);
                         paint_marquee(ui, shown);
                         #[cfg(test)]
@@ -119,7 +214,16 @@ impl TimelinePanel {
                         }
                     }
                     let stage = cx.stage;
-                    let hit = r.intersect(graph_body);
+                    // The initial corner stays at its original time and row. When it
+                    // leaves the viewport, include rows no longer drawn by show_rows.
+                    let hit = Rect::from_two_pos(origin, graph_body.clamp(p));
+                    let offscreen;
+                    let (key_rects, bars) = if graph_body.contains(origin) {
+                        (key_rects, bars)
+                    } else {
+                        offscreen = MarqueeHits::in_box(stage, rows, comp_layers, top, axis, hit);
+                        (offscreen.keys.as_slice(), offscreen.bars.as_slice())
+                    };
                     // Keyframes of a locked layer cannot be selected (AE).
                     let mut keys: Vec<KeyRef> = Vec::new();
                     let mut found: HashSet<&KeyRef> = HashSet::new();
