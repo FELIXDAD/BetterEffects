@@ -58,14 +58,14 @@ def test(root,exe,n):
         print(d.js(source.replace('COUNT',str(n))))
         time.sleep(1.3)
         d.tap('^Graph Editor$')
-        time.sleep(1.2)
+        time.sleep(4)
         box=d.box('^Time Ruler$')
         print(box)
         with mss.mss() as g:
             for i,chord in enumerate(['Ctrl+J','Ctrl+Shift+J','Ctrl+Shift+Alt+J']+(['Ctrl+Shift+J'] if n==0 else [])):
                 if i==3:toggle(d)
                 d.key(chord)
-                time.sleep(1.4)
+                time.sleep(5)
                 def save(name):
                     a=snap(g)
                     Image.fromarray(a).save(out/f'{i}-{name}.png')
@@ -83,19 +83,19 @@ def test(root,exe,n):
                 try:
                     while True:
                         t=time.perf_counter()-start
-                        if t>2.25:break
-                        q=min(1,t/.7)
+                        if t>9.2:break
+                        q=min(1,t/1.6)
                         u.SetCursorPos(x+round(105*q),y-round(124*q))
                         pixels=np.array(g.grab(cfg))[:,:,2::-1].copy()
                         frames.append((time.perf_counter()-start,pixels))
-                        if len(shots)<3 and t>=[.4,1,2.18][len(shots)]:shots.append(snap(g))
-                        time.sleep(.019)
+                        if len(shots)<3 and t>=[1.,4.,8.55][len(shots)]:shots.append(snap(g))
+                        time.sleep(.072)
                 finally:
                     u.mouse_event(4,0,0,0,0)
                 end=time.perf_counter()-start
-                for _ in range(28):
+                for _ in range(62):
                     frames.append((time.perf_counter()-start,np.array(g.grab(cfg))[:,:,2::-1].copy()))
-                    time.sleep(.028)
+                    time.sleep(.075)
                 for j,a in enumerate(shots):Image.fromarray(a).save(out/f'{i}-hold{j}.png')
                 save('released')
                 print('released',end,d.js('var c=app.project.activeItem;var p=c.layer(1).transform.position; [c.time,p.value,p.keyOutTemporalEase(1)[0].influence,p.keyOutTemporalEase(1)[0].speed].join();'))
@@ -112,7 +112,7 @@ def test(root,exe,n):
                         print(round(t,4),int(t>end),*data,file=f,sep=',')
                 print('hold strip saved',n,i,flush=True)
                 d.key('Ctrl+Z')
-                time.sleep(1)
+                time.sleep(5)
     except Exception:
         d.shot('error')
         print([r for r in d.rows() if 'raph' in r[0] or 'osition' in r[0]])
@@ -140,9 +140,9 @@ def bars(root,exe,slip=False):
             print(d.js('var inner=app.project.items.addComp("Sliding",640,360,1,6,25);var r=inner.layers.addSolid([1,0,0],"Source",360,260,1,6);r.outPoint=3.36;var c=app.project.items.addComp("Outside",640,360,1,6,25);var bg=c.layers.addSolid([0,0,0.8],"Sky",640,360,1,6);bg.selected=false;var l=c.layers.add(inner);l.inPoint=2;l.outPoint=4;c.openInViewer();c.time=3;l.selected=true;c.time;'))
         else:
             print(d.js('var c=app.project.items.addComp("Live",640,360,1,6,25);var bg=c.layers.addSolid([0,0,0.8],"Sky",640,360,1,6);bg.selected=false;var l=c.layers.addSolid([1,0,0],"Block",360,260,1,6);l.inPoint=2;l.outPoint=4;c.openInViewer();c.time=3;l.selected=true;c.time;'))
-        time.sleep(1)
+        time.sleep(5)
         d.key('Ctrl+J')
-        time.sleep(1)
+        time.sleep(5)
         print([r for r in d.rows() if 'Duration Bar' in r[0] or 'Panel Menu' in r[0]])
         with mss.mss() as g:
             for on in (True,False):
@@ -151,7 +151,7 @@ def bars(root,exe,slip=False):
                     if case=='key':
                         print(d.js('var c=app.project.activeItem;var l=c.layer(1);var p=l.transform.opacity;p.setValueAtTime(2.24,10);p.setValueAtTime(3.76,90);l.selected=true;p.value;'))
                         d.key('T')
-                        time.sleep(.8)
+                        time.sleep(6)
                     l,t,r,b=d.box('Sliding.*Duration Bar$' if slip else 'Block.*Duration Bar$')
                     x,y=l+(r-l)//4,(t+b)//2
                     dx=round((r-l-6)*.68)
@@ -178,15 +178,15 @@ def bars(root,exe,slip=False):
                         for i in range(1,21):
                             time.sleep(.025)
                             u.SetCursorPos(x+round(i*dx/20),y)
-                        time.sleep(.8)
+                        time.sleep(6)
                         capture('held')
                     finally:
                         u.mouse_event(4,0,0,0,0)
-                    time.sleep(1)
+                    time.sleep(5)
                     capture('released')
                     print(d.js('var c=app.project.activeItem;var l=c.layer(1); [c.time,l.inPoint,l.outPoint,l.startTime,l.transform.opacity.value].join();'))
                     d.key('Ctrl+Z')
-                    time.sleep(.75)
+                    time.sleep(5)
                     if case=='key':
                         d.key('T')
                         d.js('var p=app.project.activeItem.layer(1).transform.opacity;while(p.numKeys>0)p.removeKey(1);p.setValue(100);p.value;')

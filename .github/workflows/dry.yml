@@ -1,0 +1,80 @@
+name: Private desktop rehearsal and graph overlays
+on:
+  push:
+    branches: ['tmp/feedback-desktop-dry-*']
+permissions: {contents: read}
+env:
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: {shared-key: aex-gpt-release, save-if: false}
+      - name: Self-authored fixture without memory allocation
+        run: |
+          set -euxo pipefail
+          mkdir -p kit
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("crates/bae-aex-runner/examples/takes_memory.rs")
+          s=p.read_text().replace('const TAKES: i32 = 1000;', 'const TAKES: i32 = 0;')
+          a=s.index('    if megabytes >= WITHOUT_END')
+          b=s.index('    let (rows, row)',a)
+          s=s[:a]+'''    let _ = megabytes;
+              if let Ok(ms) = std::env::var("BAE_PROBE_MS") {
+                  std::thread::sleep(std::time::Duration::from_millis(ms.parse::<u64>().unwrap_or(0).min(40)));
+              }
+          '''+s[b:]
+          p.write_text(s)
+          PY
+          cargo build --locked --release -p bae-aex-runner --example takes_memory
+          cp target/release/examples/takes_memory.dll kit/fixture.aex
+          sha256sum kit/*
+      - name: Rehearse a private desktop with the released application
+        run: |
+          set -euxo pipefail
+          mkdir -p run/sample
+          cp kit/fixture.aex run/sample
+          curl -fsSL https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.15/BAE-0.2.15-x86_64-windows.zip -o old.zip
+          echo "aa0fb05327463a9da999d5c0ff12b813dabbc70ccab96f4fde5c4425c0bf656e  old.zip" | sha256sum --check -
+          unzip -q old.zip -d run/old
+          python -B -u tools/windows/rehearse.py test old smoke first |& tee dry.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal
+          path: |
+            dry.txt
+            run/old-smoke/*.log
+            run/old-smoke/*-axis.txt
+          retention-days: 2
+      - name: Graph holds after the desktop is ready
+        if: always() && !cancelled()
+        run: |
+          set -euxo pipefail
+          powershell -c "Set-DisplayResolution -Width 1920 -Height 1080 -Force"
+          python -m pip install -q pillow comtypes numpy mss==10.1.0
+          cargo build --locked --release -p bae
+          python -u tools/windows/graph_drag.py target/release/bae.exe |& tee check.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: graph-drag
+          path: |
+            results/*/*.png
+            results/*/bae.txt
+            results/*/*.csv
+            check.txt
+          retention-days: 2
