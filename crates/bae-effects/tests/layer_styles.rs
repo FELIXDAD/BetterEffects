@@ -717,6 +717,52 @@ fn an_overlay_leaves_no_rim_of_the_layers_own_colour() {
     }
 }
 
+#[test]
+fn outer_glow_at_a_partial_edge_is_concealed_only_once() {
+    use bae_model::Value;
+    use bae_render::BlendMode;
+
+    let Some(gpu) = context() else { return };
+    // AE 26.2.1: input alpha (8-bit) and premultiplied alpha (16-bit)
+    // at 100% and 50% fill. Sample far enough from any change in coverage
+    // to isolate compositing from the shape of the blur kernel.
+    for (alpha, full, half) in [
+        (0., 0., 0.),
+        (64., 37335., 29143.),
+        (128., 60671., 44287.),
+        (191., 63083., 38635.),
+        (255., 65535., 32895.),
+    ] {
+        for (fill, expected, group) in [(100., full, false), (50., half, false), (50., half, true)]
+        {
+            let style = [
+                (3, Value::Float(fill)),
+                (7, Value::Bool(group)),
+                (300, Value::Bool(true)),
+                (302, Value::Float(85.)),
+                (305, Value::Color([1.; 4])),
+                (310, Value::Float(5.)),
+                (311, Value::Float(50.)),
+            ];
+            let pixel = styled(
+                &gpu,
+                [1., 1., 1., alpha / 255.],
+                None,
+                &style,
+                BlendMode::Normal,
+                16,
+            );
+            for channel in pixel {
+                let error = (channel * 65535. - expected).abs() / 257.;
+                assert!(
+                    error < 1.5,
+                    "alpha {alpha}, fill {fill}, group {group}: {pixel:?} for {expected}"
+                );
+            }
+        }
+    }
+}
+
 /// The pixel at `x` in the middle row of a layer 32 pixels wide with styles, in
 /// a comp of 64 over `back`; its colour times its alpha.
 fn styled(
