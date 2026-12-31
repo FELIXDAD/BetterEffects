@@ -1002,31 +1002,32 @@ struct InMenu {
 }
 
 /// The categories of the Effect menu, sorted by their localized names as in the menu bar.
-fn menu_categories(plugins: &[std::sync::Arc<bae_model::EffectDef>]) -> Vec<String> {
-    let mut all: Vec<String> = crate::catalog::effect_categories()
-        .iter()
-        .map(|c| (*c).to_owned())
-        .collect();
-    let mut known: std::collections::HashSet<&str> = all.iter().map(String::as_str).collect();
-    let more: Vec<String> = plugins
-        .iter()
-        .map(|def| listed_category(&def.category))
-        .filter(|c| known.insert(c))
-        .map(str::to_owned)
-        .collect();
-    all.extend(more);
-    all.sort_by_cached_key(|c| category_title(c).to_owned());
-    all
+fn menu_categories(plugins: &[std::sync::Arc<bae_model::EffectDef>]) -> Vec<Vec<&str>> {
+    let mut groups = std::collections::BTreeMap::<String, Vec<&str>>::new();
+    let builtin = crate::catalog::effect_categories().iter().copied();
+    let extra = plugins.iter().map(|def| listed_category(&def.category));
+    let mut seen = std::collections::HashSet::new();
+    for category in builtin.chain(extra).filter(|c| seen.insert(*c)) {
+        let key = bae_ui::menu::effect_category_key(category_title(category));
+        groups.entry(key).or_default().push(category);
+    }
+    let mut categories: Vec<_> = groups.into_values().collect();
+    if cfg!(target_os = "macos") {
+        categories.sort_by_cached_key(|names| category_title(names[0]).to_owned());
+    }
+    categories
 }
 
 /// The effects of a category as in the menu bar: After Effects' own, then the plug-ins'.
 fn menu_effects(
-    category: &str,
+    category: &[&str],
     plugins: &[std::sync::Arc<bae_model::EffectDef>],
     defs: Option<&bae_app::Registry<bae_model::EffectDef>>,
 ) -> [Vec<InMenu>; 2] {
     let has = |name: &str| defs.is_some_and(|d| d.contains(&registry_id(name)));
-    let own = directory().iter().filter(|e| e.category == category);
+    let own = directory()
+        .iter()
+        .filter(|e| category.contains(&e.category));
     let own = own.map(|e| InMenu {
         title: listed_name(e.match_name, e.name),
         match_name: e.match_name.to_owned(),
@@ -1034,7 +1035,7 @@ fn menu_effects(
     });
     let more = plugins
         .iter()
-        .filter(|def| listed_category(&def.category) == category);
+        .filter(|def| category.contains(&listed_category(&def.category)));
     let more = more.map(|def| InMenu {
         title: listed_name(&def.match_name, &def.name),
         match_name: def.match_name.clone(),
@@ -1062,7 +1063,7 @@ fn choose_effect(ui: &mut egui::Ui, cx: &PanelContext<'_>) -> Option<String> {
     let plugins = defs.as_deref().map(of_plugins).unwrap_or_default();
     let may = !bae_ui::read_only::ProjectReadOnly::of(cx.resources);
     for category in menu_categories(&plugins) {
-        common::submenu(ui, category_title(&category), &mut |ui| {
+        common::submenu(ui, category_title(category[0]), &mut |ui| {
             let [own, more] = menu_effects(&category, &plugins, defs.as_deref());
             let line = !own.is_empty() && !more.is_empty();
             for (i, effect) in own.iter().chain(&more).enumerate() {
@@ -1103,7 +1104,7 @@ pub(crate) fn native_layer_menu(
             items.extend(line.then_some(Item::Separator));
             items.extend(more.into_iter().map(item));
             Item::Submenu {
-                label: category_title(category).to_owned(),
+                label: category_title(category[0]).to_owned(),
                 enabled: enabled && !items.is_empty(),
                 items,
             }
@@ -1237,6 +1238,27 @@ mod directory_tests {
         assert_eq!(ids, [id.clone(), twin]);
         let tree = bae_ui::menu::build_menus_localized(&menu.snapshot(), "motion", &str::to_owned);
         assert!(tree.conflicts.is_empty(), "{:?}", tree.conflicts);
+        if !cfg!(target_os = "macos") {
+            let other = "Vendor Shift";
+            defs.register(
+                owner.clone(),
+                registry_id(other).into_owned(),
+                def(other, "Vendor  ", true),
+            )
+            .unwrap();
+            publish_plugin_menu(&defs, &menu, &owner, "motion");
+            let localized =
+                bae_ui::menu::build_menus_localized(&menu.snapshot(), "motion", &|t| match t {
+                    "Vendor" => "厂商".to_owned(),
+                    _ => t.to_owned(),
+                });
+            assert_eq!(localized.menus[0].1.len(), 1);
+            let bae_ui::menu::MenuEntry::Submenu { entries, .. } = &localized.menus[0].1[0] else {
+                panic!()
+            };
+            assert_eq!(entries.len(), 3);
+            defs.unregister(&registry_id(other));
+        }
         let spec = menu.get(&id).unwrap();
         assert_eq!(spec.path.last().map(String::as_str), Some("Vendor"));
         assert_eq!(spec.title, "Vendor Glow");
