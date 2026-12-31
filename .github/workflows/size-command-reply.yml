@@ -1,0 +1,127 @@
+name: Compare typed commands and one-shot results on matching releases
+on: { push: { branches: ['tmp/size-command-reply-0215-1'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  BAE_BUILD_SHA: 6df58415b3bceee06ffe552ed92a7aff85efba25
+  OLD_VERSION: 6df58415b3bceee06ffe552ed92a7aff85efba25
+  COMMANDS: 166ae73e7fed8178b7d07410c06c89c34ce29c16
+  REPLIES: 45779429d7949c2ace33705e946e3ba1f2b6fad0
+  MERGED: e41853a61d710e815eb8574286932913c2a9bcfa
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          echo "BAE_HOME=$RUNNER_TEMP/bae" >> "$GITHUB_ENV"
+          echo "R=$RUNNER_TEMP/report" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/bae" "$RUNNER_TEMP/report"
+          cp hookcheck.rs cmdcases.rs replybench.rs decodeinject.py "$RUNNER_TEMP"
+          echo '[profile.dev.package."*"]' > "$RUNNER_TEMP/fast.toml"
+          echo 'opt-level = 0' >> "$RUNNER_TEMP/fast.toml"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev mesa-vulkan-drivers > /dev/null
+          rustup show
+      - name: Check the real argument readers on every registered command
+        run: |
+          function check_case() {
+            cargo --config "$RUNNER_TEMP/fast.toml" test --locked "$@" 2>&1 | tee -a "$R/checks.log"
+          }
+          for version in "$OLD_VERSION" "$COMMANDS"; do
+            git checkout --detach "$version"
+            cp "$RUNNER_TEMP/hookcheck.rs" crates/bae-model/tests/hookcheck.rs
+            check_case -p bae-model --test hookcheck
+            rm crates/bae-model/tests/hookcheck.rs
+            if [[ "$version" = "$COMMANDS" ]]; then
+              check_case -p bae-model --test stage -- registry_metadata_and_param_validation plugin_commands_can_be_unregistered_by_owner commands_of_one_undo_group_are_one_step
+              check_case -p bae-model --test schema commands_enforce_the_schema
+              check_case -p bae-agent --test command_schemas the_text_says_what_the_types_say
+            fi
+            python3 "$RUNNER_TEMP/decodeinject.py"
+            cat "$RUNNER_TEMP/cmdcases.rs" >> crates/bae-agent/tests/command_schemas.rs
+            export COMPARISON="$R/$version.jsonl"
+            check_case -p bae-agent --test command_schemas parameter_results -- --nocapture
+            unset COMPARISON
+            git restore --worktree -- crates/bae-model/src/command.rs crates/bae-agent/tests/command_schemas.rs
+          done
+          wc -l "$R/"*.jsonl
+          cmp "$R/$OLD_VERSION.jsonl" "$R/$COMMANDS.jsonl"
+      - name: Test completion, cancellation, save and file collection
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --worktree -- crates/bae-model/src/command.rs crates/bae-agent/tests/command_schemas.rs
+          git checkout --detach "$REPLIES"
+          function check_case() {
+            cargo --config "$RUNNER_TEMP/fast.toml" test --locked "$@" 2>&1 | tee -a "$R/checks.log"
+          }
+          check_case -p bae-app --lib reply::tests
+          check_case -p bae-shell -p bae-ui-motion --features bae-gpu/vulkan --lib -- editing_goes_on_while_the_project_is_saved a_save_of_a_project_closed_meanwhile_is_not_the_new_ones aep_saves_on_the_worker_and_later_edits_stay_dirty collects_the_project_and_writes_the_report a_due_auto_save_does_not_start_while_the_project_is_being_saved
+      - name: Isolate the cost of one posted result
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout --detach "$REPLIES"
+          mkdir -p crates/bae-app/examples
+          sed -e 's/MAKE_REPLY/std::sync::mpsc::channel()/' -e 's/DELIVER/send.send(message).unwrap(); drop(send)/' "$RUNNER_TEMP/replybench.rs" > crates/bae-app/examples/queue.rs
+          sed -e 's/MAKE_REPLY/bae_app::reply()/' -e 's/DELIVER/send(message)/' "$RUNNER_TEMP/replybench.rs" > crates/bae-app/examples/slot.rs
+          cargo build --locked --release -p bae-app --example queue --example slot 2>&1 | tee "$R/release.log"
+          for test in queue slot slot queue queue slot; do
+            echo "$test"; "./target/release/examples/$test"
+          done | tee "$R/send.log"
+          rm crates/bae-app/examples/{queue,slot}.rs
+      - name: Check lints
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout --detach "$MERGED"
+          cargo --config "$RUNNER_TEMP/fast.toml" clippy -p bae-app -p bae-model -p bae-ui-motion -p bae-shell --all-targets --locked -- -D warnings 2>&1 | tee "$R/lint.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: linux-command-reply, path: '${{ runner.temp }}/report', retention-days: 7 }
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 260
+    env:
+      BAE_GPU_VALIDATION: '0'
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          cp measure.sh probe.py "$RUNNER_TEMP"
+          echo "BAE_HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/home"
+          rustup show
+          python -m pip install --quiet pillow
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Release before
+        run: bash "$RUNNER_TEMP/measure.sh" old "$OLD_VERSION"
+      - name: Release with command factoring only
+        run: bash "$RUNNER_TEMP/measure.sh" commands "$COMMANDS"
+      - name: Release with one-shot replies only
+        run: bash "$RUNNER_TEMP/measure.sh" responses "$REPLIES"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-command-reply, path: '${{ runner.temp }}/report', retention-days: 7 }
+      - name: Three alternating rounds
+        run: |
+          mkdir -p "$RUNNER_TEMP/probe"
+          python -u "$RUNNER_TEMP/probe.py" old commands responses 2>&1 | tee "$RUNNER_TEMP/benchmark.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-performance
+          path: |
+            ${{ runner.temp }}/benchmark.log
+            ${{ runner.temp }}/probe/data.json
+            ${{ runner.temp }}/probe/*/bae.txt
+            ${{ runner.temp }}/probe/*/*_play.png
+          retention-days: 7
