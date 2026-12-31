@@ -540,6 +540,28 @@ unsafe extern "C" fn draw(
                         let result = slot!(io.AEGP_GetLayerFromLayerContext)(r, layer, &mut handle);
                         event(role, "LayerHandle", result, number(handle));
                         if result == 0 && !handle.is_null() {
+                            for whole in [false, true] {
+                                let mut image = null_mut();
+                                let code = if whole {
+                                    slot!(io.AEGP_RenderLayerPlus)(r, handle, layer, 0, &mut image)
+                                } else {
+                                    slot!(io.AEGP_RenderTexture)(
+                                        r,
+                                        layer,
+                                        0,
+                                        null_mut(),
+                                        null_mut(),
+                                        null_mut(),
+                                        &mut image,
+                                    )
+                                };
+                                let name = if whole { "Whole" } else { "Texture" };
+                                event(role, name, code, number(image));
+                                if code == 0 && !image.is_null() {
+                                    let release = slot!(io.AEGP_DisposeTexture)(r, layer, image);
+                                    event(role, "Release", release, name);
+                                }
+                            }
                             let mut id = 0;
                             let err = suite::<ae::AEGP_LayerSuite9>(
                                 basic,

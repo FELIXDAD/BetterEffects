@@ -13,10 +13,15 @@ use super::super::{STUB_SLOTS, Stub, by_name};
 use super::{ACTIVE, Render, bad, fresh, ok};
 
 mod layers;
+mod pictures;
 use layers::*;
+pub(super) use pictures::Pictures;
+pub(in crate::aegp) use pictures::borrowed;
+use pictures::*;
 
 struct Canvas {
     keys: Vec<ae::AEGP_RenderLayerContextH>,
+    pictures: Option<Pictures>,
     scene: Scene,
     progress: Progress,
     sent: Option<Instant>,
@@ -30,9 +35,10 @@ thread_local! {
 pub(super) struct Scope(Option<Canvas>);
 
 impl Scope {
-    pub(super) fn install(scene: Scene) -> Self {
+    pub(super) fn install(scene: Scene, pictures: Option<Pictures>) -> Self {
         Self(CURRENT.replace(Some(Canvas {
             keys: (0..scene.layers.len()).map(|_| super::token()).collect(),
+            pictures,
             scene,
             progress: Progress::default(),
             sent: None,
@@ -280,6 +286,24 @@ macro_rules! callback {
 
 pub(crate) fn suite(version: i32) -> Option<*const c_void> {
     let functions = [
+        callback!(
+            "AEGP_GetCompDestinationBuffer",
+            destination,
+            ae::AEGP_CompH,
+            *mut World
+        ),
+        callback!(
+            "AEGP_RenderTexture",
+            texture,
+            Key,
+            u32,
+            *mut ae::A_FloatPoint,
+            *mut ae::A_FloatRect,
+            *mut ae::A_Matrix3,
+            *mut World
+        ),
+        callback!("AEGP_DisposeTexture", dispose, Key, World),
+        callback!("AEGP_RenderLayerPlus", whole, Handle, Key, u32, *mut World),
         callback!("AEGP_GetNthLayerContextToRender", nth_layer, i32, *mut Key),
         callback!(
             "AEGP_GetLayerFromLayerContext",
@@ -399,12 +423,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn frame_keys_cover_hidden_mattes_and_expire_with_the_sample() {
+    fn layered() -> Scene {
         use bae_aex_host::canvas::Layer;
         use bae_aex_host::ipc::LayerInfo;
 
-        let _alone = crate::gaps::alone();
         let mut scene = sample();
         scene.comp.frame_rate = [24, 1];
         scene.comp.id = 48;
@@ -439,6 +461,13 @@ mod tests {
         scene.layers = vec![layer.clone(), layer];
         scene.layers[1].info.id = 55;
         scene.layers[1].active = false;
+        scene
+    }
+
+    #[test]
+    fn frame_keys_cover_hidden_mattes_and_expire_with_the_sample() {
+        let _alone = crate::gaps::alone();
+        let scene = layered();
         let r = token();
         let mut key = std::ptr::null_mut();
         let ctx = Context {
@@ -447,7 +476,7 @@ mod tests {
         };
         // SAFETY: local outputs and opaque keys acquired in this scope.
         ctx.enter(|| unsafe {
-            let _scope = Scope::install(scene.clone());
+            let _scope = Scope::install(scene.clone(), None);
             assert_eq!(nth_layer(r, 0, &mut key), 0);
             let mut hidden = std::ptr::null_mut();
             assert_eq!(matte(r, key, &mut hidden), 0);
@@ -484,8 +513,59 @@ mod tests {
             assert_eq!(mapped(r, key, &raw const at, &mut at), 0);
             assert_eq!(at.value, 36);
             assert_ne!(opacity(r, key, &at, &mut value), 0);
-            let _other = Scope::install(scene);
+            let _other = Scope::install(scene, None);
             assert_ne!(matte(r, key, &mut hidden), 0);
+            ok()
+        });
+    }
+
+    #[test]
+    fn texture_and_whole_layer_are_separate_and_only_the_owner_can_return_them() {
+        use bae_aex_host::canvas::{Draw, Picture};
+        use std::ptr::null_mut;
+        let _alone = crate::gaps::alone();
+        let pic = Picture {
+            index: 0,
+            whole: false,
+            size: [5, 3],
+            origin: [0; 2],
+        };
+        let draw = Draw {
+            scene: layered(),
+            inputs: vec![pic, Picture { whole: true, ..pic }],
+            output: pic,
+            depth: bae_aex_host::ipc::Depth::Eight,
+        };
+        let layout = draw.layout().unwrap();
+        let mut pixels = vec![0; layout.len];
+        pixels[layout.others[0].start] = 17;
+        pixels[layout.others[1].start] = 81;
+        let pictures = Pictures::new(&draw, layout, &mut pixels);
+        let _scope = Scope::install(draw.scene, Some(pictures));
+        let r = token();
+        let ctx = Context {
+            r,
+            ..Context::default()
+        };
+        // SAFETY: descriptors point into pixels until this scope ends.
+        ctx.enter(|| unsafe {
+            let (mut k, mut other, mut h) = (null_mut(), null_mut(), null_mut());
+            assert_eq!(nth_layer(r, 0, &mut k), 0);
+            assert_eq!(matte(r, k, &mut other), 0);
+            assert_eq!(layer_handle::<false>(r, k, &mut h), 0);
+            let mut raw = null_mut();
+            let mut placed = null_mut();
+            assert_eq!(
+                texture(r, k, 0, null_mut(), null_mut(), null_mut(), &mut raw),
+                0
+            );
+            assert_eq!(whole(r, h, k, 0, &mut placed), 0);
+            let first = |w: World| *(*w.cast::<ae::PF_EffectWorld>()).data.cast::<u8>();
+            assert_eq!((first(raw), first(placed)), (17, 81));
+            assert_ne!(dispose(r, other, raw), 0);
+            assert_eq!(dispose(r, k, raw), 0);
+            assert_ne!(dispose(r, k, raw), 0);
+            assert_eq!(dispose(r, k, placed), 0);
             ok()
         });
     }
@@ -512,7 +592,7 @@ mod tests {
             r,
             ..Context::default()
         };
-        let _scope = Scope::install(scene);
+        let _scope = Scope::install(scene, None);
         let mut handle = std::ptr::null_mut();
         // SAFETY: active fixture, local outputs and a handle obtained in this call.
         active.enter(|| unsafe {
@@ -563,7 +643,7 @@ mod tests {
         active.enter(|| unsafe {
             let mut d = ae::AEGP_DownsampleFactor { xS: 3, yS: 4 };
             {
-                let _scope = Scope::install(scene.clone());
+                let _scope = Scope::install(scene.clone(), None);
                 let mut roi = std::mem::zeroed();
                 assert_ne!(region(r, &mut roi), 0);
                 let mut t = ae::A_Time { value: 0, scale: 0 };
@@ -576,7 +656,7 @@ mod tests {
                 assert_eq!(reduction::<false>(r, &mut d), 0);
                 assert_eq!((d.xS, d.yS), (3, 4));
             }
-            let _scope = Scope::install(scene);
+            let _scope = Scope::install(scene, None);
             assert_eq!(reduction::<false>(r, &mut d), 0);
             assert_eq!((d.xS, d.yS), (2, 2));
             ok()
@@ -586,7 +666,7 @@ mod tests {
     #[test]
     fn current_table_exposes_bin_callbacks_in_the_sdk_layout() {
         let _alone = crate::gaps::alone();
-        let _scope = Scope::install(sample());
+        let _scope = Scope::install(sample(), None);
         let r = token();
         let active = Context {
             r,
@@ -628,7 +708,7 @@ mod tests {
         let mut result = -1;
         // SAFETY: the fixture supplies writable outputs and opaque keys.
         unsafe {
-            let _scope = Scope::install(sample());
+            let _scope = Scope::install(sample(), None);
             active.enter(|| {
                 assert_eq!(count(r, &mut result), 0);
                 assert_eq!(result, 2);
@@ -641,7 +721,7 @@ mod tests {
                 assert_eq!(kind(r, &mut result), 0);
                 assert_eq!(result, ae::AEGP_BinType_2D as i32);
                 {
-                    let _nested = Scope::install(sample());
+                    let _nested = Scope::install(sample(), None);
                     assert_eq!(kind(r, &mut result), 0);
                     assert_eq!(result, ae::AEGP_BinType_3D as i32);
                 }
@@ -658,7 +738,7 @@ mod tests {
     #[test]
     fn both_counters_honour_cancellation_even_when_throttled() {
         let _alone = crate::gaps::alone();
-        let _scope = Scope::install(sample());
+        let _scope = Scope::install(sample(), None);
         let r = token();
         let active = Context {
             r,

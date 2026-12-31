@@ -892,6 +892,24 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
+            Request::DrawArtisan { draw, shm } => {
+                if let Some(spec) = shm {
+                    match spec.open() {
+                        Ok(m) => self.shm = Some(m),
+                        Err(e) => return Reply::Failed(format!("cannot map renderer frame: {e}")),
+                    }
+                }
+                let (Some(session), Some(map)) = (&mut self.artisan, &mut self.shm) else {
+                    return Reply::Failed("no renderer or frame memory".into());
+                };
+                match session.draw(*draw, map) {
+                    Ok(()) => Reply::Rendered,
+                    Err(code) if code == after_effects_sys::PF_Interrupt_CANCEL as i32 => {
+                        Reply::Cancelled
+                    }
+                    Err(code) => Reply::Failed(format!("renderer draw failed ({code})")),
+                }
+            }
             Request::ReadFile { id, read, shm } => {
                 // Consume the accompanying descriptor even on a stale input.
                 if let Some(spec) = shm {

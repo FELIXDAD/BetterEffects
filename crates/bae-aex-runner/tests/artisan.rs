@@ -89,3 +89,56 @@ fn guest_can_offer_a_suite_after_registering_both_renderers() {
         ParamKind::IntSlider { default: 41, .. }
     ));
 }
+
+#[test]
+fn renderer_writes_the_shared_destination_in_each_depth() {
+    use bae_aex_host::canvas::{Bin, Draw, Picture, Scene};
+    use bae_aex_host::ipc::Depth;
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = install(dir.path(), "artisan", true);
+    let list = Runner::start(Path::new(RUNNER))
+        .unwrap()
+        .stay(&plugin, 0)
+        .unwrap();
+    let entries = list.artisans.unwrap();
+    let ordinary = entries.iter().find(|r| !r.interactive).unwrap();
+    let mut child = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    child
+        .open_artisan(&plugin, ordinary, Default::default())
+        .unwrap();
+    for depth in [Depth::Eight, Depth::Sixteen, Depth::Float] {
+        let mut scene = Scene::default();
+        scene.bins.push(Bin {
+            three_d: true,
+            layers: vec![],
+        });
+        scene.comp.id = 48;
+        scene.comp.frame_rate = [24000, 1001];
+        scene.downsample = [2, 2];
+        let draw = Draw {
+            scene,
+            depth,
+            inputs: vec![],
+            output: Picture {
+                index: 0,
+                whole: false,
+                size: [33, 17],
+                origin: [0; 2],
+            },
+        };
+        let layout = draw.layout().unwrap();
+        let memory = child.frame_memory(layout.len).unwrap();
+        child.draw_artisan(draw, memory.id).unwrap();
+        let offset = layout.output.start + depth.row_bytes(33) * 16 + depth.pixel_bytes() * 32;
+        // SAFETY: draw has completed and the child still owns this mapping.
+        let pixel =
+            unsafe { std::slice::from_raw_parts(memory.ptr.add(offset), depth.pixel_bytes()) };
+        let one = match depth {
+            Depth::Eight => vec![255],
+            Depth::Sixteen => 32768u16.to_ne_bytes().to_vec(),
+            Depth::Float => 1.0f32.to_ne_bytes().to_vec(),
+        };
+        let zero = vec![0; one.len()];
+        assert_eq!(pixel, [&one[..], &zero, &one, &zero].concat());
+    }
+}

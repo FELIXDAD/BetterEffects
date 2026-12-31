@@ -1366,15 +1366,23 @@ pub struct FrameLayout {
 impl FrameLayout {
     /// The layout of `frame` with `others`.
     pub fn new(frame: &Frame, others: &[OtherFrame]) -> FrameLayout {
+        Self::regions(
+            frame.input_len(),
+            others.iter().map(|o| o.len(frame.depth)),
+            frame.output_len(),
+        )
+    }
+
+    pub(crate) fn regions(first: usize, rest: impl Iterator<Item = usize>, last: usize) -> Self {
         let mut at = 0;
         let mut region = |len: usize| {
             let start = at;
             at = (start + len + WORLD_SLACK).next_multiple_of(REGION_ALIGN);
             start..start + len
         };
-        let input = region(frame.input_len());
-        let others = others.iter().map(|o| region(o.len(frame.depth))).collect();
-        let output = region(frame.output_len());
+        let input = region(first);
+        let others = rest.map(&mut region).collect();
+        let output = region(last);
         let len = (output.end + WORLD_SLACK + 1).next_multiple_of(REGION_ALIGN);
         FrameLayout {
             input,
@@ -1813,6 +1821,13 @@ pub enum Request {
     OpenArtisan(PathBuf, Box<Artisan>, bae_model::Bytes),
     /// Show About (true) or Options (false) for the loaded renderer.
     ArtisanDialog(bool),
+    /// Render into the same shared mapping used for effect checkouts.
+    DrawArtisan {
+        /// Scene and pixel locations for this operation.
+        draw: Box<crate::canvas::Draw>,
+        /// Supplied only when the mapping changes.
+        shm: Option<ShmSpec>,
+    },
     /// Start a general plug-in in a dedicated file I/O process.
     FileFormats(PathBuf),
     /// Ask one registered reader whether it can open this file.
@@ -2961,6 +2976,7 @@ impl Runner {
         if let (
             Request::Render { shm: Some(_), .. }
             | Request::DialogPixels { shm: Some(_), .. }
+            | Request::DrawArtisan { shm: Some(_), .. }
             | Request::ReadFile { shm: Some(_), .. }
             | Request::WriteMovieFrame { shm: Some(_), .. },
             Some(shm),
@@ -3169,14 +3185,17 @@ impl Runner {
     /// Sends a frame's request ([`Self::exchange`]) and waits for its reply
     /// with [`Patience`].
     fn exchange_frame(&mut self, request: &Request) -> Result<Reply, RunnerError> {
-        let renders = matches!(request, Request::Render { .. });
+        let renders = matches!(
+            request,
+            Request::Render { .. } | Request::DrawArtisan { .. }
+        );
         let _turn = renders.then(|| self.turn());
         let cancellable = matches!(
             request,
             Request::Render {
                 cancellable: true,
                 ..
-            }
+            } | Request::DrawArtisan { .. }
         );
         if cancellable {
             let last = self
@@ -3322,6 +3341,35 @@ impl Runner {
         }
         self.frame_memory((FILE_SOUND_BLOCK as usize + 1) * 4)?;
         self.read_file(id, FileRead::Sound(first, count), count as usize * 4)
+    }
+
+    /// Draw after the caller has filled the inputs of this exact mapping.
+    pub fn draw_artisan(
+        &mut self,
+        draw: crate::canvas::Draw,
+        memory: u64,
+    ) -> Result<(), RunnerError> {
+        let layout = draw
+            .layout()
+            .ok_or_else(|| RunnerError::Failed("invalid renderer dimensions".into()))?;
+        let shm = self
+            .shm
+            .as_mut()
+            .filter(|s| memory == self.shm_id && s.map.len() >= layout.len)
+            .ok_or_else(|| RunnerError::Failed("stale renderer mapping".into()))?;
+        shm.map[layout.output].fill(0);
+        let ask = Request::DrawArtisan {
+            draw: Box::new(draw),
+            shm: (!self.mapped).then(|| shm.spec()),
+        };
+        self.told_where = true;
+        match self.exchange_frame(&ask)? {
+            Reply::Rendered => {
+                self.mapped = true;
+                Ok(())
+            }
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
     }
 
     fn read_file(&mut self, id: usize, read: FileRead, len: usize) -> Result<&[u8], RunnerError> {

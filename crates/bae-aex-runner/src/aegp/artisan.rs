@@ -265,10 +265,34 @@ impl Session {
         scene: bae_aex_host::canvas::Scene,
         visit: impl FnOnce(&Frame<'_>) -> i32,
     ) -> i32 {
+        self.visit(scene, None, visit)
+    }
+
+    /// The mapping remains borrowed through frame teardown. No view of it
+    /// can escape the callback scope, including on early return.
+    pub fn draw(&mut self, draw: bae_aex_host::canvas::Draw, map: &mut [u8]) -> Result<(), i32> {
+        let layout = draw.layout().ok_or_else(bad)?;
+        if layout.len > map.len() {
+            return Err(bad());
+        }
+        let (signal, pixels) = map.split_last_mut().ok_or_else(bad)?;
+        let pictures = canvas::Pictures::new(&draw, layout, pixels);
+        let code = crate::interrupt::during(Some(signal), || {
+            self.visit(draw.scene, Some(pictures), |frame| frame.draw())
+        });
+        if code == 0 { Ok(()) } else { Err(code) }
+    }
+
+    fn visit(
+        &mut self,
+        scene: bae_aex_host::canvas::Scene,
+        pictures: Option<canvas::Pictures>,
+        visit: impl FnOnce(&Frame<'_>) -> i32,
+    ) -> i32 {
         if scene.bins.get(scene.current).is_none() {
             return bad();
         }
-        let _canvas = canvas::Scope::install(scene);
+        let _canvas = canvas::Scope::install(scene, pictures);
         let _doing = crate::crash::doing("renderer frame");
         let mut c = Context {
             r: token(),

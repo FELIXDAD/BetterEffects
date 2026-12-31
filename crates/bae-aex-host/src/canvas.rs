@@ -78,3 +78,51 @@ pub struct Layer {
     /// The compositor needs this layer flattened.
     pub flatten: bool,
 }
+
+/// A picture in the common aligned frame mapping.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Picture {
+    /// Index into Scene.layers. Ignored for the output.
+    pub index: usize,
+    /// Composited layer in comp space, or texture in source space.
+    pub whole: bool,
+    /// Width and height of this buffer, in pixels.
+    pub size: [u32; 2],
+    /// Position of its first pixel.
+    pub origin: [i32; 2],
+}
+
+/// One explicit draw request, with no inline image bytes.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Draw {
+    /// Properties and groups for this operation.
+    pub scene: Scene,
+    /// All worlds have the project's channel depth.
+    pub depth: crate::ipc::Depth,
+    /// Texture and whole-layer dependencies.
+    pub inputs: Vec<Picture>,
+    /// Destination buffer.
+    pub output: Picture,
+}
+
+impl Draw {
+    /// Validate the descriptors on both sides before mapping their pixels.
+    pub fn layout(&self) -> Option<crate::ipc::FrameLayout> {
+        let valid = |p: &Picture| p.size.iter().all(|n| (1..=32767).contains(n));
+        if !valid(&self.output)
+            || self.inputs.len() > 32767
+            || self
+                .inputs
+                .iter()
+                .any(|p| !valid(p) || p.index >= self.scene.layers.len())
+        {
+            return None;
+        }
+        let bytes = |p: &Picture| self.depth.world_bytes(p.size[0], p.size[1]);
+        Some(crate::ipc::FrameLayout::regions(
+            0,
+            self.inputs.iter().map(bytes),
+            bytes(&self.output),
+        ))
+    }
+}
