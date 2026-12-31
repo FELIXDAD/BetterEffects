@@ -764,3 +764,77 @@ fn styled(
     let px = bae_render::testing::read_pixels(renderer.gpu(), &frame.image).unwrap();
     px[16 * 64 + x]
 }
+
+#[test]
+fn styled_3d_layer_with_offset_track_matte() {
+    use bae_model::{PrimPath, Value, layer_styles::RENDER_ID};
+    use bae_render::{
+        LayerContent, OutputAlpha, RenderComp, RenderEffect, RenderLayer, RenderRequest, Renderer,
+        TrackMatte, TrackMatteMode,
+    };
+    use glam::{DAffine2, DMat4, DVec2};
+    let Some(gpu) = context() else { return };
+    let mut renderer = Renderer::new(gpu);
+    renderer
+        .effects_mut()
+        .register(get(RENDER_ID).unwrap().effect());
+    let path = PrimPath::new("/comps/C").unwrap();
+    let mut comp = RenderComp::new(path.clone(), 128, 64);
+    let solid = |name, x| {
+        let mut layer = RenderLayer::new(
+            path.child(name).unwrap(),
+            LayerContent::Solid {
+                color: [1.; 4],
+                width: 16,
+                height: 16,
+            },
+        );
+        layer.transform = DAffine2::from_translation(DVec2::new(x, 24.));
+        layer
+    };
+    let mut matte = solid("matte", 100.);
+    matte.visible = false;
+    let mut target = solid("target", 56.);
+    target.layer_styles = Some(RenderEffect {
+        path: target.path.child("layer_styles").unwrap(),
+        effect: RENDER_ID.into(),
+        enabled: true,
+        params: vec![(300, Value::Bool(true))],
+    });
+    comp.layers = vec![matte, target];
+    let mut draw = |three_d: bool, master: bool, glow: bool, mode: Option<TrackMatteMode>, x| {
+        comp.layers[0].transform.translation.x = x;
+        let layer = &mut comp.layers[1];
+        layer.matrix_3d =
+            three_d.then(|| DMat4::from_translation(layer.transform.translation.extend(0.)));
+        let styles = layer.layer_styles.as_mut().unwrap();
+        styles.enabled = master;
+        styles.params[0].1 = Value::Bool(glow);
+        layer.track_matte = mode.map(|mode| TrackMatte { layer: 0, mode });
+        let frame = renderer
+            .render_frame(&comp, &RenderRequest::full())
+            .unwrap();
+        renderer
+            .read_rgba8(&frame, OutputAlpha::Premultiplied)
+            .unwrap()
+            .data
+    };
+    use TrackMatteMode::{Alpha, AlphaInverted, Luma, LumaInverted};
+    for (three_d, master) in [(false, true), (true, false)] {
+        let hidden = draw(three_d, master, true, Some(Luma), 100.);
+        assert!(hidden.iter().all(|&v| v == 0));
+    }
+    for glow in [false, true] {
+        let original = draw(true, true, glow, None, 100.);
+        assert_eq!(original[4 * (128 * 32 + 64) + 3], 255);
+        for mode in [Alpha, Luma, AlphaInverted, LumaInverted] {
+            // Disjoint bounds and a matte covering half the source.
+            for x in [100., 48.] {
+                assert!(
+                    draw(true, true, glow, Some(mode), x) == original,
+                    "glow {glow}, {mode:?}, matte at {x}"
+                );
+            }
+        }
+    }
+}
