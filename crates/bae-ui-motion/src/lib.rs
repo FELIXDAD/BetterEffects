@@ -261,6 +261,9 @@ pub fn release_project(resources: &bae_app::Resources, workbench: &mut bae_ui::W
         )
     });
     common::action_eval(resources).clear();
+    if let Some(jobs) = resources.get::<vision_bake::Jobs>() {
+        jobs.forget_project();
+    }
     if let Some(thumbnails) = resources.get::<std::sync::Arc<thumbnails::Thumbnails>>() {
         thumbnails.forget_project();
     }

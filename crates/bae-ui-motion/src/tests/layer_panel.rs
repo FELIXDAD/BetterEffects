@@ -868,6 +868,22 @@ fn roto_span_handles_and_play_stop_follow_comp_frames() {
 }
 
 #[test]
+fn project_release_cancels_a_matte_waiting_for_import() {
+    let (mut h, _, fx, _) = roto_layer();
+    let jobs = crate::vision_bake::Jobs::default();
+    h.resources.insert(jobs.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_owned();
+    let stop = jobs.queued_freeze(fx.clone(), &h.stage, dir);
+    let mut app = bae_app::AppBuilder::new().build();
+    let mut wb = bae_ui::Workbench::new(&mut app, Default::default());
+    crate::release_project(&h.resources, &mut wb);
+    assert!(stop.load(std::sync::atomic::Ordering::Acquire));
+    assert!(!jobs.freezing(&fx));
+    assert!(!path.exists());
+}
+
+#[test]
 fn roto_cancel_on_last_frame_drops_output_and_unlocks_canvas() {
     use bae_ui::{DialogHost, PanelContext, PanelId, PanelRequests};
     let (mut h, _, fx, _) = roto_layer();

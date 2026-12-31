@@ -186,6 +186,13 @@ pub fn last_failure(resources: &bae_app::Resources) -> Option<String> {
 }
 
 impl Jobs {
+    /// The next document may contain the same layer path. Retire queued
+    /// results as well as running jobs before it can poll them.
+    pub(super) fn forget_project(&self) {
+        let old = std::mem::take(&mut *self.0.lock().unwrap());
+        drop(old);
+    }
+
     pub(super) fn freezing(&self, effect: &PrimPath) -> bool {
         self.0
             .lock()
