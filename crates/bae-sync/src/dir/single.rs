@@ -474,7 +474,11 @@ pub fn fold_with(file: &Path, job: WriteJob<'_>) -> Result<Folded, SyncError> {
     {
         // The entire log is safely in the file. Failure to compact never
         // changes that fact or requires restoring the journal.
-        let _ = crate::history::compact_file(file, now.as_secs() as i64);
+        let _ = crate::history::compact_for_limit(
+            file,
+            now.as_secs() as i64,
+            crate::history::folder_baseline(),
+        );
     }
     Ok(Folded::Done { written })
 }

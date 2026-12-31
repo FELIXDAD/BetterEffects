@@ -128,13 +128,34 @@ fn pack(
 
 /// On the saving thread. A refused cut leaves the successful full save intact.
 pub fn compact_file(path: &Path, now_seconds: i64) -> Result<bool, SyncError> {
+    Ok(compact_for_limit(path, now_seconds, HUB_BASELINE)?.written)
+}
+
+/// A snapshot is one indivisible record. Leave room for framing and metadata.
+pub const HUB_BASELINE: usize = 200 << 20;
+pub fn folder_baseline() -> usize {
+    crate::DirConfig::default().record_limit / 5 * 4
+}
+
+#[derive(Default)]
+pub struct CompactResult {
+    pub written: bool,
+    pub too_large: bool,
+}
+
+pub fn compact_for_limit(
+    path: &Path,
+    now_seconds: i64,
+    max: usize,
+) -> Result<CompactResult, SyncError> {
+    let mut result = CompactResult::default();
     let file_error = |e| crate::dir::file_error(path, e);
     let Some(rewrite) = HistoryRewrite::begin(path) else {
-        return Ok(false);
+        return Ok(result);
     };
     let history = History::load(path)?;
     let Some(seconds) = history.retention().and_then(|r| r.seconds()) else {
-        return Ok(false);
+        return Ok(result);
     };
     let readers = history.readers();
     let mut docs = ProjectDocs::open(path).map_err(file_error)?;
@@ -146,6 +167,10 @@ pub fn compact_file(path: &Path, now_seconds: i64) -> Result<bool, SyncError> {
         let Some(DocKey::Sublayer(id)) = crate::document_of(&name) else {
             continue;
         };
+        if docs.state_over_limit(&name, max).map_err(file_error)? {
+            result.too_large = true;
+            continue;
+        }
         let Some(bytes) = docs.read(&name).map_err(file_error)? else {
             continue;
         };
@@ -167,17 +192,24 @@ pub fn compact_file(path: &Path, now_seconds: i64) -> Result<bool, SyncError> {
             now_seconds.saturating_sub(seconds),
             bytes.len(),
         )? {
+            // Measure the exact message used for a first join. The root
+            // can be much larger than today's state after a large deletion.
+            let root = lean.shallow_since_frontiers();
+            if lean.export(ExportMode::state_only(Some(&root)))?.len() > max {
+                result.too_large = true;
+                continue;
+            }
             pack(&doc, &lean, &id, &history, &mut edits)?;
             edits.insert(name, lean.export(ExportMode::Snapshot)?);
         }
     }
     if edits.is_empty() {
-        return Ok(false);
+        return Ok(result);
     }
     let live = archive::live_entries(&history, &mut docs, &edits)?;
     drop(docs);
-    let done = rewrite
+    result.written = rewrite
         .publish(edits, &live, history.keep_original())
         .map_err(file_error)?;
-    Ok(done)
+    Ok(result)
 }

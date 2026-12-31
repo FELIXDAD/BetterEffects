@@ -69,7 +69,7 @@ enum Snapshot {
 
 /// A save, ready to run on any thread.
 pub(super) struct Job {
-    compact: bool,
+    compact: Option<usize>,
     contents: ProjectContents,
     target: PathBuf,
     /// The target is where the project is already.
@@ -194,6 +194,7 @@ impl std::error::Error for SaveCanceled {}
 
 /// What a [`Job`] wrote.
 pub(super) struct Written {
+    too_large: bool,
     saved: Saved,
     assets: AssetLocator,
     place: Place,
@@ -348,17 +349,22 @@ impl Job {
         // (Where it was renamed to while it was open.)
         let target = &saved.path.clone();
         let folder = target.is_dir();
-        if self.compact && !folder {
+        let mut too_large = false;
+        if let Some(limit) = self.compact
+            && !folder
+        {
             let time = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default();
-            match bae_sync::history::compact_file(target, time.as_secs() as i64) {
-                Ok(true) => {
-                    if let Some(rewrite) = bae_model::project::HistoryRewrite::begin(target) {
+            match bae_sync::history::compact_for_limit(target, time.as_secs() as i64, limit) {
+                Ok(outcome) => {
+                    too_large = outcome.too_large;
+                    if outcome.written
+                        && let Some(rewrite) = bae_model::project::HistoryRewrite::begin(target)
+                    {
                         tracing::info!("history backup: {}", rewrite.backup().display());
                     }
                 }
-                Ok(false) => {}
                 Err(e) => tracing::warn!("kept the full editing history: {e}"),
             }
         }
@@ -367,6 +373,7 @@ impl Job {
         }
         let mappings = self.contents.manifest_mut().path_mappings.clone();
         Ok(Box::new(Written {
+            too_large,
             saved,
             assets: AssetLocator::for_location(Some(target), mappings)?,
             place: Place::of(target),
@@ -485,6 +492,7 @@ pub struct SaveDone {
 /// The saves of a [`Document`].
 #[derive(Default)]
 pub(super) struct Saves {
+    pub(super) too_large: bool,
     seen: Option<SeenSaved>,
     confirmation: Option<Box<Confirmation>>,
     /// Saves run on another thread; called there when one ends.
@@ -592,6 +600,7 @@ impl Document {
     /// for the one being written are of what it is now. (Of its versions, an
     /// edited project's go with its save only.)
     pub(super) fn leave_saves(&mut self) {
+        self.saves.too_large = false;
         for (target, kind) in std::mem::take(&mut self.saves.waiting) {
             if !matches!(kind, Kind::Versions { .. }) {
                 let save = self.prepare_save(&target, kind);
@@ -1178,7 +1187,18 @@ impl Document {
                 .and_then(|r| r.seconds())
                 .is_some();
         let job = Job {
-            compact,
+            compact: compact.then(|| {
+                if in_place
+                    && self
+                        .sharing
+                        .as_ref()
+                        .is_some_and(|s| matches!(s.place, super::SharedPlace::Folder(_)))
+                {
+                    bae_sync::history::folder_baseline()
+                } else {
+                    bae_sync::history::HUB_BASELINE
+                }
+            }),
             contents: self.contents(),
             target: target.to_owned(),
             in_place,
@@ -1275,6 +1295,7 @@ impl Document {
             self.notices.push(SharingNotice::FootageLeftBehind);
         }
         self.recovered = None;
+        self.saves.too_large = written.too_large;
         self.folder = written.folder;
         self.assets = written.assets;
         self.note_footage(false, Some(written.place));

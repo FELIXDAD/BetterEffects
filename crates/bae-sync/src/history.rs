@@ -40,7 +40,7 @@ use crate::protocol::DocKey;
 mod archive;
 mod auto;
 mod compact;
-pub use compact::compact_file;
+pub use compact::{CompactResult, HUB_BASELINE, compact_file, compact_for_limit, folder_baseline};
 mod retention;
 pub use retention::HistoryRetention;
 

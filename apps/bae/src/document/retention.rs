@@ -58,7 +58,11 @@ impl Document {
         self.versions.lock().history.legacy_editor(id)
     }
 
-    pub(crate) fn stop_waiting_for(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn history_too_big(&self) -> bool {
+        self.saves.too_large
+    }
+
+    pub(crate) fn stop_waiting_for(&self, id: &str) -> Result<(), String> {
         let status = self.retention_status();
         if !status.writable {
             return Err(tr(READ_ONLY_SHARED).to_owned());
