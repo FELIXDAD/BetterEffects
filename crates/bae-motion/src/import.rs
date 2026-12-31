@@ -123,6 +123,7 @@ const ATTRS: &[&str] = &[
     "linear_light",
     "has_video",
     "has_audio",
+    bae_model::asset::attrs::PIXEL_DEPTH,
     "sequence:first_frame",
     "sequence:pattern",
     "sequence:part",
