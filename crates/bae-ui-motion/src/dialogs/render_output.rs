@@ -908,6 +908,8 @@ fn post_action(index: usize, target: impl FnOnce() -> PrimPath) -> PostRender {
     }
 }
 
+type WriterReply = std::sync::Arc<std::sync::OnceLock<Result<Option<Vec<u8>>, String>>>;
+
 /// The open Output Module Settings dialog.
 #[derive(Clone, Debug)]
 pub struct OutputModule {
@@ -946,6 +948,9 @@ pub struct OutputModule {
     /// The open Format Options dialog and what it edits, kept apart until
     /// its OK.
     sub: Option<(SubDialog, Opts)>,
+    writer_reply: Option<WriterReply>,
+    writer_error: Option<String>,
+    writer_rate: bae_model::FrameRate,
     /// The queue of the item, and for a template's the composition it is shown on.
     queue: SharedRenderQueue,
     template: Option<CompInfo>,
@@ -1043,6 +1048,9 @@ impl OutputModule {
             all_spaces: false,
             tab: 0,
             sub: None,
+            writer_reply: None,
+            writer_error: None,
+            writer_rate: it.frame_rate.unwrap_or(it.rate),
             queue: queue.clone(),
             template: None,
             accepted: false,
@@ -1082,7 +1090,16 @@ impl OutputModule {
         let fps = info.as_ref().map(|i| i.frame_rate.as_f64());
         // The Format Options dialog over this one is drawn first: it takes
         // Enter and Esc.
-        let sub_open = self.sub.is_some();
+        let waiting = self.writer_reply.is_some();
+        if let Some(result) = self.writer_reply.as_ref().and_then(|r| r.get()) {
+            match result {
+                Ok(Some(options)) => self.o.writer_options.clone_from(options),
+                Ok(None) => {}
+                Err(e) => self.writer_error = Some(e.clone()),
+            }
+            self.writer_reply = None;
+        }
+        let sub_open = self.sub.is_some() || waiting;
         if let Some((sub, opts)) = &mut self.sub {
             let done = sub_dialog(ctx, sub, opts, size, fps);
             let picked = opts.clone();
@@ -1108,6 +1125,12 @@ impl OutputModule {
             }
         }
         let shown = dialog::window(ctx, id, tr("Output Module Settings"), |ui| {
+            if waiting {
+                ui.disable();
+            }
+            if let Some(error) = &self.writer_error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
             self.body(ui, size, &working)
         });
         if sub_open {
@@ -1250,6 +1273,52 @@ impl OutputModule {
         self.audio_output(ui);
     }
 
+    fn edit_writer(&mut self, ctx: &egui::Context, size: [u32; 2]) {
+        let ExportFormat::Installed(key) = self.o.format else {
+            return;
+        };
+        let path = self
+            .queue
+            .lock()
+            .items()
+            .iter()
+            .find(|i| i.id == self.item)
+            .and_then(|i| i.outputs.get(self.module))
+            .map(|m| m.output.clone())
+            .unwrap_or_default();
+        let mut export = bae_render::export::ExportSettings::new(self.o.format, &path);
+        self.geo.apply_to(&mut export);
+        let Some([w, h]) = export.final_size(size) else {
+            return;
+        };
+        let writer = key.writer();
+        let mut settings = bae_media::EncodeSettings::new(
+            path,
+            bae_media::VideoCodec::Installed,
+            w,
+            h,
+            self.writer_rate,
+        );
+        settings.writer = Some(Box::new(bae_media::export::WriterSettings {
+            id: writer.id().into(),
+            options: self.o.writer_options.clone(),
+        }));
+        let reply = WriterReply::default();
+        let answer = reply.clone();
+        let wake = ctx.clone();
+        self.writer_error = None;
+        match std::thread::Builder::new()
+            .name("file options".into())
+            .spawn(move || {
+                let result = writer.edit_options(&settings).map_err(|e| e.to_string());
+                let _ = answer.set(result);
+                wake.request_repaint();
+            }) {
+            Ok(_) => self.writer_reply = Some(reply),
+            Err(error) => self.writer_error = Some(error.to_string()),
+        }
+    }
+
     fn video_output(&mut self, ui: &mut Ui, size: Option<[u32; 2]>) {
         let [w, h] = size.unwrap_or([0, 0]);
         let format = self.o.format;
@@ -1279,13 +1348,18 @@ impl OutputModule {
             }
             dialog::at_x(ui, 373.0);
             let options = video_options(format, self.channels);
-            if dialog::enabled_ui(ui, options.is_some(), |ui| {
+            let installed = matches!(format,ExportFormat::Installed(key) if key.writer().has_options())
+                && size.is_some();
+            if dialog::enabled_ui(ui, options.is_some() || installed, |ui| {
                 dialog::button(ui, tr("Format Options..."), 119.0)
             })
             .clicked()
-                && let Some(sub) = options
             {
-                self.sub = Some((sub, self.o.clone()));
+                if let Some(sub) = options {
+                    self.sub = Some((sub, self.o.clone()));
+                } else if let Some(size) = size {
+                    self.edit_writer(ui.ctx(), size);
+                }
             }
         });
         ui.add_space(5.0);

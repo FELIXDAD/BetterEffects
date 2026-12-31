@@ -263,15 +263,23 @@ pub(super) unsafe fn bytes_of(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
     unsafe { block(handle) }.map(|b| b.bytes.clone())
 }
 
+/// Transfer one of our blocks to the host without copying its bytes.
+pub(super) fn take_flat(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
+    if !blocks().remove(&(handle as usize)) {
+        return None;
+    }
+    // SAFETY: removing this live entry gives us exclusive ownership of
+    // the Box made by new_block. No plug-in code runs under the lock.
+    Some(unsafe { Box::from_raw(handle.cast::<Block>()) }.bytes)
+}
+
 /// The bytes of `handle`, which is freed.
 ///
 /// # Safety
 /// As [`block`].
 #[cfg(test)]
 pub(super) unsafe fn taken_block(handle: ae::AEGP_MemHandle) -> Vec<u8> {
-    assert!(blocks().remove(&(handle as usize)));
-    // SAFETY: a box `new_block` made, freed once.
-    unsafe { Box::from_raw(handle.cast::<Block>()) }.bytes
+    take_flat(handle).expect("live allocation")
 }
 
 /// AEGP_NewMemHandle: zeroed.

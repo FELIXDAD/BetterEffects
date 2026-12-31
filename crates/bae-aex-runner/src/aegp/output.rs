@@ -63,6 +63,15 @@ impl Drop for Spec {
     }
 }
 
+pub(crate) fn take_flat(handle: ae::AEIO_Handle) -> Result<Vec<u8>, String> {
+    if handle.is_null() {
+        return Ok(Vec::new());
+    }
+    script::take_flat(handle.cast())
+        .filter(|data| data.len() <= 16 * 1024 * 1024)
+        .ok_or_else(|| "invalid AEIO options block".into())
+}
+
 pub(crate) fn restore(bytes: Vec<u8>) -> Options {
     if bytes.is_empty() {
         std::ptr::null_mut()

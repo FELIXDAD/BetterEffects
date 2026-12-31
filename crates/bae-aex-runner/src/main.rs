@@ -883,20 +883,24 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
-            Request::BeginMovie {
-                format,
-                path,
-                size,
-                fps,
-                options,
-            } => {
+            Request::MovieOptions(spec) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.movie_options(*spec) {
+                    Ok(Some(data)) => Reply::MovieOptions(data),
+                    Ok(None) => Reply::Done,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::BeginMovie(spec) => {
                 let Some(files) = &self.files else {
                     return Reply::Failed("no file plug-in loaded".into());
                 };
                 if self.movie.is_some() {
                     return Reply::Failed("movie already open".into());
                 }
-                match files.begin_movie(&format, &path, size, fps, options) {
+                match files.begin_movie(*spec) {
                     Ok(movie) => {
                         self.movie = Some(movie);
                         Reply::Done

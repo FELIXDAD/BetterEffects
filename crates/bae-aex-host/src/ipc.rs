@@ -1715,6 +1715,22 @@ pub enum FileRead {
     Sound(u32, u32),
 }
 
+/// Plain settings shared by the separate editor and encoder processes.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MovieSpec {
+    /// Registration to recheck in the new runner.
+    pub format: FileFormat,
+    /// Proposed file in the editor or staging file for the encoder.
+    pub path: PathBuf,
+    /// Size after scaling and crop.
+    pub size: [u32; 2],
+    /// Signed 16.16 frame rate.
+    pub fps: i32,
+    /// Private flattened data.
+    #[serde(with = "bae_model::base64_bytes")]
+    pub options: Vec<u8>,
+}
+
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
@@ -1734,19 +1750,9 @@ pub enum Request {
         shm: Option<ShmSpec>,
     },
     /// One RGB file in a dedicated writer process.
-    BeginMovie {
-        /// Full description, to reject a different registration at the same slot.
-        format: Box<FileFormat>,
-        /// Staging path prepared by the movie file guard.
-        path: PathBuf,
-        /// Dimensions before row padding.
-        size: [u32; 2],
-        /// Frames per second in signed 16.16 fixed point.
-        fps: i32,
-        /// A copy of the saved options. No live handles cross this boundary.
-        #[serde(with = "bae_model::base64_bytes")]
-        options: Vec<u8>,
-    },
+    BeginMovie(Box<MovieSpec>),
+    /// Edit only an isolated copy of the output settings.
+    MovieOptions(Box<MovieSpec>),
     /// A single frame at the next index.
     WriteMovieFrame {
         /// The first frame supplies the mapping, subsequent frames reuse it.
@@ -1882,6 +1888,8 @@ pub enum Request {
 pub enum Reply {
     /// The formats in this process, in registration order.
     FileFormats(Vec<FileFormat>),
+    /// A changed, flat copy of the settings. Done means no change.
+    MovieOptions(#[serde(with = "bae_model::base64_bytes")] Vec<u8>),
     /// The result of file verification, distinct from a failed call.
     Verified(bool),
     /// The process-local input number and its description, never any pointers.
@@ -3185,6 +3193,21 @@ impl Runner {
         }
     }
 
+    /// Called only from the user's Format Options action. No rendering,
+    /// sequence start or file creation is needed for this process.
+    pub fn movie_options(&mut self, spec: MovieSpec) -> Result<Option<Vec<u8>>, RunnerError> {
+        if !self.for_user {
+            return Err(RunnerError::Failed(
+                "AEIO dialog requires a user action".into(),
+            ));
+        }
+        match self.loads(&Request::MovieOptions(Box::new(spec)))? {
+            Reply::MovieOptions(data) => Ok(Some(data)),
+            Reply::Done => Ok(None),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
     /// Reserve a single shared world for the whole export. Consuming this
     /// runner keeps any other requests from swapping out the frame memory.
     pub fn begin_movie(
@@ -3201,13 +3224,13 @@ impl Runner {
             .filter(|_| fps > 0)
             .ok_or_else(|| RunnerError::Failed("invalid AEIO movie dimensions or rate".into()))?;
         self.frame_memory(len + WORLD_SLACK)?;
-        let ask = Request::BeginMovie {
-            format: Box::new(format.clone()),
+        let ask = Request::BeginMovie(Box::new(MovieSpec {
+            format: format.clone(),
             path: path.into(),
             size,
             fps,
             options,
-        };
+        }));
         match self.loads(&ask)? {
             Reply::Done => Ok(MovieEncoder {
                 runner: self,

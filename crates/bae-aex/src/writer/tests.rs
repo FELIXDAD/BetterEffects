@@ -35,8 +35,19 @@ fn queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure() {
     );
     settings.writer = Some(Box::new(WriterSettings {
         id: key.writer().id().into(),
-        options: header.to_vec(),
+        options: Vec::new(),
     }));
+    assert!(key.writer().has_options());
+    let chosen = key.writer().edit_options(&settings).unwrap().unwrap();
+    assert_eq!(chosen, header);
+    settings.writer.as_mut().unwrap().options = chosen;
+    let again = key.writer().edit_options(&settings).unwrap().unwrap();
+    assert_eq!(again[8], 0);
+    assert_eq!(settings.writer.as_ref().unwrap().options[8], 1);
+    assert!(!settings.path.exists());
+    let before = fs::read_to_string(folder.join("answers.tsv")).unwrap();
+    assert!(before.contains("no sample"));
+    assert!(!before.contains("StartAdding"));
     let log = || fs::read_to_string(folder.join("answers.tsv")).unwrap();
     for case in ["cells", "failed", "default", "aborted", "omitted"] {
         let stem = match case {
