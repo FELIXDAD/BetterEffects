@@ -19,6 +19,19 @@ fn main() {
     } else {
         Target::Folder(where_.into())
     };
+    if project == "synthetic" {
+        let mut p = Project::new();
+        CommandRegistry::with_builtins()
+            .execute(
+                &mut p.stage,
+                &AuthorId::new(&format!("user:client{id}")).unwrap(),
+                "prim.create",
+                serde_json::json!({"path":format!("/From{id}"),"prim_type":"Effect"}),
+            )
+            .unwrap();
+        p.save_as(output).unwrap();
+        return;
+    }
     let mut stage = Project::open(project).unwrap().stage;
     let root = SublayerId::root();
     stage.set_edit_target(&root).unwrap();
