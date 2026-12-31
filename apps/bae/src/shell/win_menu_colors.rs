@@ -37,17 +37,11 @@ pub(super) fn mark_blending_menu(parent: &muda::Submenu) {
     }
 }
 
-fn fit_blending_menu(hwnd: HWND, menu: HMENU) {
-    // SAFETY: WM_INITMENUPOPUP supplies both handles on their owning thread.
+/// Recompute when a popup opens, including submenus and native context menus.
+/// Windows owns the columns, separators, keyboard navigation and hit testing.
+fn fit_menu(hwnd: HWND, menu: HMENU) {
+    // SAFETY: WM_INITMENUPOPUP supplies live handles on their owning thread.
     unsafe {
-        let mut info = MENUINFO {
-            cbSize: size_of::<MENUINFO>() as u32,
-            fMask: MIM_MENUDATA,
-            ..Default::default()
-        };
-        if GetMenuInfo(menu, &mut info).is_err() || info.dwMenuData != BLENDING {
-            return;
-        }
         let mut monitor = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -61,39 +55,133 @@ fn fit_blending_menu(hwnd: HWND, menu: HMENU) {
             return;
         }
         let count = GetMenuItemCount(Some(menu));
-        let row = GetSystemMetricsForDpi(SM_CYMENU, GetDpiForWindow(hwnd));
-        let mut split = None;
-        let mut height = row; // top and bottom padding
+        let dpi = GetDpiForWindow(hwnd);
+        let edge = 2 * (GetSystemMetricsForDpi(SM_CYEDGE, dpi) + 3);
+        let room = monitor.rcWork.bottom - monitor.rcWork.top - edge;
+        let row = GetSystemMetricsForDpi(SM_CYMENU, dpi);
+        if count <= 0 || row <= 0 || room <= 0 {
+            return;
+        }
         let mut item = MENUITEMINFOW {
             cbSize: size_of::<MENUITEMINFOW>() as u32,
             fMask: MIIM_FTYPE,
             ..Default::default()
         };
+        let mut kinds = Vec::with_capacity(count as usize);
         for i in 0..count {
             if GetMenuItemInfoW(menu, i as u32, true, &mut item).is_err() {
                 return;
             }
-            if item.fType.contains(MFT_SEPARATOR) {
-                height += row / 2;
-                if split.is_none_or(|at: i32| (i - count / 2).abs() < (at - count / 2).abs()) {
-                    split = Some(i);
-                }
+            kinds.push(item.fType);
+        }
+        let separator = |i: usize| kinds[i].contains(MFT_SEPARATOR);
+        let heights = (0..kinds.len()).map(|i| {
+            let line = separator(i);
+            let mut r = RECT::default();
+            // The very first opening may have no measured rows yet.
+            let known = GetMenuItemRect(None, menu, i as u32, &mut r).is_ok();
+            let h = if known && r.bottom > r.top {
+                r.bottom - r.top
+            } else if line {
+                row / 2
             } else {
-                height += row;
+                row + 2
+            };
+            (h as f32, line)
+        });
+        let mut starts = bae_ui::menu_bar::column_starts(heights, room as f32);
+        if starts.len() == 1 {
+            // Keep the earlier, balanced groups of the blending-mode menu.
+            let mut info = MENUINFO {
+                cbSize: size_of::<MENUINFO>() as u32,
+                fMask: MIM_MENUDATA,
+                ..Default::default()
+            };
+            if GetMenuInfo(menu, &mut info).is_ok()
+                && info.dwMenuData == BLENDING
+                && let Some(i) = (1..=starts[0])
+                    .filter(|i| separator(i - 1))
+                    .min_by_key(|i| i.abs_diff(kinds.len() / 2))
+                && (kinds.len() - i) as i32 * row <= room
+            {
+                starts[0] = i;
             }
         }
-        // Re-evaluate on opening: the window may have moved to a taller monitor.
-        if let Some(at) = split {
-            let index = (at + 1) as u32;
-            if GetMenuItemInfoW(menu, index, true, &mut item).is_ok() {
-                if height > monitor.rcWork.bottom - monitor.rcWork.top {
-                    item.fType |= MFT_MENUBARBREAK;
-                } else {
-                    item.fType &= !MFT_MENUBARBREAK;
+        if !starts.is_empty()
+            && !fits_width(
+                hwnd,
+                menu,
+                &starts,
+                count as usize,
+                monitor.rcWork.right - monitor.rcWork.left,
+            )
+        {
+            starts.clear(); // Let Windows scroll instead of clipping the rightmost columns.
+        }
+        for (i, was) in kinds.into_iter().enumerate() {
+            item.fType = was & !MFT_MENUBARBREAK;
+            if starts.binary_search(&i).is_ok() {
+                item.fType |= MFT_MENUBARBREAK;
+            }
+            if item.fType != was {
+                let _ = SetMenuItemInfoW(menu, i as u32, true, &item);
+            }
+        }
+    }
+}
+
+fn fits_width(hwnd: HWND, menu: HMENU, starts: &[usize], count: usize, room: i32) -> bool {
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::UI::HiDpi::SystemParametersInfoForDpi;
+    // SAFETY: measure only labels from this popup, restoring the DC before releasing it.
+    unsafe {
+        let dpi = GetDpiForWindow(hwnd);
+        let mut metrics = NONCLIENTMETRICSW {
+            cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
+            ..Default::default()
+        };
+        if SystemParametersInfoForDpi(
+            SPI_GETNONCLIENTMETRICS.0,
+            metrics.cbSize,
+            Some(std::ptr::from_mut(&mut metrics).cast()),
+            0,
+            dpi,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let dc = GetDC(Some(hwnd));
+        if dc.is_invalid() {
+            return false;
+        }
+        let font = CreateFontIndirectW(&metrics.lfMenuFont);
+        let old = SelectObject(dc, font.into());
+        let mut left = room;
+        let mut from = 0;
+        let mut text = Vec::new();
+        for end in starts.iter().copied().chain([count]) {
+            let mut widest = 0;
+            for i in from..end {
+                let n = GetMenuStringW(menu, i as u32, None, MF_BYPOSITION);
+                if n <= 0 {
+                    continue;
                 }
-                let _ = SetMenuItemInfoW(menu, index, true, &item);
+                text.resize(n as usize + 1, 0);
+                let used = GetMenuStringW(menu, i as u32, Some(&mut text), MF_BYPOSITION);
+                let mut size = SIZE::default();
+                if GetTextExtentPoint32W(dc, &text[..used as usize], &mut size).as_bool() {
+                    widest = widest.max(size.cx);
+                }
             }
+            // Check gutter, submenu arrow and borders.
+            left -= widest + 3 * metrics.iMenuHeight;
+            from = end;
         }
+        SelectObject(dc, old);
+        let _ = DeleteObject(font.into());
+        ReleaseDC(Some(hwnd), dc);
+        left >= 0
     }
 }
 
@@ -123,6 +211,14 @@ pub(super) fn attach(hwnd: HWND) {
     }
 }
 
+/// Floating panels have a popup owner but no attached bar.
+pub(super) fn popup_owner(hwnd: HWND) {
+    // SAFETY: same callback and id as attach. The subclass goes away on WM_NCDESTROY.
+    unsafe {
+        let _ = SetWindowSubclass(hwnd, Some(paint_menu), 1, 0);
+    }
+}
+
 pub(super) fn detach(hwnd: HWND) {
     // SAFETY: removal uses the same callback and ID as attachment.
     unsafe {
@@ -142,7 +238,11 @@ unsafe extern "system" fn paint_menu(
     // synchronous menu paint. The callback owns no GDI objects or Rust pointers.
     unsafe {
         match message {
-            WM_INITMENUPOPUP => fit_blending_menu(hwnd, HMENU(w.0 as _)),
+            WM_INITMENUPOPUP if l.0 >> 16 == 0 => {
+                let result = DefSubclassProc(hwnd, message, w, l);
+                fit_menu(hwnd, HMENU(w.0 as _));
+                return result;
+            }
             WM_NCPAINT | WM_NCACTIVATE => {
                 let result = DefSubclassProc(hwnd, message, w, l);
                 fill_below_menu(hwnd);
