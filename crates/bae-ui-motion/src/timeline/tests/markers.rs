@@ -385,3 +385,102 @@ fn layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar() {
         }
     }
 }
+
+/// AE 26.2.1: Option-drag extends a point marker. Only the duration changes.
+#[test]
+fn alt_drag_from_a_point_marker_sets_a_duration() {
+    let mut h = H::new();
+    let comp = h.comp.clone();
+    let layer = h.layer.clone();
+    h.run("layer.shift_time", json!({"layers": [layer], "delta": SEC}));
+    let cm = path(&h.run("marker.add", json!({"owner": comp, "time": SEC}))["path"]);
+    let lm = path(&h.run("marker.add", json!({"owner": layer, "comp_time": 2 * SEC}))["path"]);
+    let mut tl = h.bars();
+    for m in [&cm, &lm] {
+        let start = marker_pos(&tl, m);
+        let step = vec2(x_of(&tl, 1.) - x_of(&tl, 0.), 0.);
+        let left = h.drag(&mut tl, start, start - step * 0.5, Modifiers::ALT);
+        assert!(
+            left.invocations.is_empty(),
+            "a point cannot end before it starts"
+        );
+        let done = h.drag(&mut tl, start, start + step, Modifiers::ALT);
+        assert_eq!(done.invocations.len(), 1);
+        assert_eq!(done.invocations[0].id, "marker.edit");
+        h.apply(&done);
+        let value = |h: &H, attr| {
+            let item = h.stage.prim(m).unwrap();
+            query::static_value(&item, attr)
+                .and_then(|v| v.as_time())
+                .unwrap_or_default()
+        };
+        assert_eq!(value(&h, "time"), Time(SEC));
+        assert_eq!(value(&h, "duration"), Time(SEC));
+        h.undo();
+        assert_eq!(value(&h, "duration"), Time::ZERO);
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    }
+}
+
+#[test]
+fn comp_and_layer_marker_comments_have_an_opaque_caption() {
+    let mut h = H::new();
+    for (owner, name) in [
+        (h.comp.clone(), "Comp note"),
+        (h.layer.clone(), "Layer note"),
+    ] {
+        h.run(
+            "marker.add",
+            json!({"owner": owner, "time": 2 * SEC, "comment": name}),
+        );
+    }
+    let mut tl = h.bars();
+    let out = h.ctx.run_ui(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(h.width, 800.))),
+            ..Default::default()
+        },
+        |ui| {
+            let mut requests = PanelRequests::default();
+            let id = PanelId::new("timeline");
+            let mut cx = PanelContext::new(
+                &id,
+                "timeline",
+                &h.stage,
+                &h.author,
+                &h.resources,
+                &mut requests,
+            );
+            tl.ui(ui, &mut cx);
+        },
+    );
+    let mut fills = Vec::new();
+    for name in ["Comp note", "Layer note"] {
+        let (i, text) = out
+            .shapes
+            .iter()
+            .enumerate()
+            .find_map(|(i, s)| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => Some((i, t)),
+                _ => None,
+            })
+            .expect("marker comment");
+        let center = text.pos + 0.5 * text.galley.size();
+        let fill = out.shapes[..i]
+            .iter()
+            .rev()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r)
+                    if r.rect.contains(center)
+                        && r.fill.a() == 255
+                        && r.rect.width() <= text.galley.size().x + 20.0 =>
+                {
+                    Some(r.fill)
+                }
+                _ => None,
+            })
+            .expect("a caption behind just the comment");
+        fills.push(fill);
+    }
+    assert_eq!(fills[0], fills[1]);
+}
