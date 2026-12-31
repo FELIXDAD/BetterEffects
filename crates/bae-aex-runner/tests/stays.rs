@@ -150,6 +150,25 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[test]
+fn a_queue_listener_stays_without_an_idle_hook() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "monitor_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let stays = runner.stay(&plugin, 0).unwrap();
+    assert!(!stays.idle && stays.commands.is_empty());
+    let log = folder.path().join("answers.tsv");
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(text.matches("AEGP_RegisterListener\t").count(), 2);
+    assert!(text.contains("AEGP_DeregisterListener\tqueue\tstart\t0"));
+}
+
 /// An effect can offer the same sort of menu item as a general plug-in.
 #[test]
 fn an_effect_registers_its_own_window_command() {
