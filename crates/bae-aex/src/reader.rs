@@ -7,13 +7,16 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use bae_aex_host::ipc::{Depth, FileInfo, FileTime, Runner, RunnerError, WORLD_SLACK};
+use bae_aex_host::ipc::{
+    Depth, FILE_SOUND_BLOCK, FileInfo, FileTime, Runner, RunnerError, WORLD_SLACK,
+};
 use bae_aex_host::stay::FileFormat;
 use bae_gpu::{GpuContext, wgpu};
+use bae_media::audio::AudioReader;
 use bae_media::{
-    AlphaMode, AlphaOutput, CpuFrame, FrameRate, FrameRequest, GpuFrame, MediaError, MediaFormat,
-    MediaFormats, MediaGpu, MediaInfo, MediaKind, MediaSource, PixelAspect, PixelFormat,
-    SampleType, VideoInfo,
+    AlphaMode, AlphaOutput, AudioInfo, CpuFrame, FrameRate, FrameRequest, GpuFrame, MediaError,
+    MediaFormat, MediaFormats, MediaGpu, MediaInfo, MediaKind, MediaSource, PixelAspect,
+    PixelFormat, SampleType, VideoInfo,
 };
 use parking_lot::{Mutex, RwLock};
 
@@ -85,29 +88,121 @@ impl MediaFormat for Readers {
     }
 
     fn open(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError> {
+        self.movie(path, false)?
+            .map(|movie| Box::new(movie) as Box<dyn MediaSource>)
+            .ok_or_else(|| MediaError::UnsupportedFormat(path.display().to_string()))
+    }
+
+    fn open_audio(&self, path: &Path) -> Result<Option<AudioReader>, MediaError> {
+        Ok(self.movie(path, true)?.map(|movie| {
+            Box::new(Track {
+                movie,
+                start: 0,
+                samples: Vec::new(),
+            }) as AudioReader
+        }))
+    }
+
+    fn priority(&self) -> i32 {
+        i32::MIN
+    }
+}
+
+impl Readers {
+    fn movie(&self, path: &Path, sound: bool) -> Result<Option<Movie<'static>>, MediaError> {
+        const AUDIO: u32 = 32;
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or_default();
         let mut failure = None;
         for (plugin, reader) in self.modules {
+            if sound && reader.flags[0] & AUDIO == 0 {
+                continue;
+            }
             let accepts = |e: &String| e.eq_ignore_ascii_case(ext);
             if !reader.extensions.iter().any(accepts) {
                 continue;
             }
             match self.pools.open(&self.runner, plugin, reader, path) {
-                Ok(movie) => return Ok(Box::new(movie)),
+                Ok(movie) if sound && movie.info.audio.is_empty() => continue,
+                Ok(movie) => return Ok(Some(movie)),
                 Err(e) => {
                     tracing::warn!("AEIO reader {}: {e}", reader.name);
                     failure.get_or_insert(e);
                 }
             }
         }
-        Err(failure.unwrap_or_else(|| MediaError::UnsupportedFormat(path.display().to_string())))
+        failure.map_or(Ok(None), Err)
+    }
+}
+
+fn audio(input: FileInfo) -> Vec<AudioInfo> {
+    let (ticks, scale) = input.duration;
+    if !input.stereo_pcm || ticks <= 0 || scale == 0 {
+        return vec![];
+    }
+    let frames = (ticks as u64 * 48_000).div_ceil(u64::from(scale));
+    if frames > i32::MAX as u64 {
+        return vec![];
+    }
+    vec![AudioInfo {
+        sample_rate: 48_000,
+        channels: 2,
+        frame_count: Some(frames),
+        codec: "pcm_s16".into(),
+    }]
+}
+
+// The mixer has its own input ID. Only a cache miss needs the shared
+// mapping and waits for a preceding direct GPU read of that mapping.
+struct Track {
+    movie: Movie<'static>,
+    start: u64,
+    samples: Vec<f32>,
+}
+
+impl bae_media::AudioWindow for Track {
+    fn info(&self) -> &AudioInfo {
+        &self.movie.info.audio[0]
     }
 
-    fn priority(&self) -> i32 {
-        i32::MIN
+    fn read_window(&mut self, start: u64, count: u64) -> Result<&[f32], MediaError> {
+        let total = self.info().frame_count.unwrap();
+        let count = count.min(total.saturating_sub(start));
+        if count == 0 {
+            return Ok(&[]);
+        }
+        let end = start + count;
+        if start >= self.start && end - self.start <= (self.samples.len() / 2) as u64 {
+            return Ok(
+                &self.samples[(start - self.start) as usize * 2..(end - self.start) as usize * 2]
+            );
+        }
+        self.samples.clear();
+        self.start = start;
+        self.samples
+            .try_reserve(count as usize * 2)
+            .map_err(|e| MediaError::decode(&self.movie.info.path, e))?;
+        let mut first = start;
+        while first < end {
+            let n = (end - first).min(u64::from(FILE_SOUND_BLOCK)) as u32;
+            let mut slot = self.movie.lane.lock();
+            let process = self.movie.process(&mut slot)?;
+            process.prepare((FILE_SOUND_BLOCK as usize + 1) * 4)?;
+            let pcm = process
+                .runner
+                .read_file_sound(self.movie.id.get(), first as u32, n)
+                .map_err(|e| process.location.failed(&self.movie.info.path, e))?;
+            self.samples.extend(
+                pcm.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&pair| f32::from(i16::from_ne_bytes(pair)) * (1. / 32768.)),
+            );
+            first += u64::from(n);
+        }
+        Ok(&self.samples)
     }
 }
 
@@ -333,7 +428,7 @@ impl Pools {
                 kind: MediaKind::Movie,
                 format: "aeio".into(),
                 video: Some(video),
-                audio: vec![],
+                audio: audio(input),
                 timecode: None,
                 sequence: None,
             },
@@ -596,6 +691,7 @@ mod tests {
             depth: 32,
             fps: 24 << 16,
             duration: (3, 24),
+            stereo_pcm: false,
             alpha: Some(FileAlpha {
                 version: 0,
                 flags: 0,
@@ -645,6 +741,66 @@ mod tests {
             input.depth = depth;
             assert!(video(input, "Reader").unwrap_err().contains(why));
         }
+    }
+
+    #[test]
+    fn pulse_track_uses_the_clip_duration_not_the_last_guard_sample() {
+        let mut input = clip();
+        assert!(audio(input).is_empty());
+        input.stereo_pcm = true;
+        assert_eq!(audio(input)[0].frame_count, Some(6000));
+        input.duration = (1, 24);
+        assert_eq!(audio(input)[0].frame_count, Some(2000));
+        input.duration = (1, 0);
+        assert!(audio(input).is_empty());
+    }
+
+    #[test]
+    #[ignore = "needs BAE_AEX_RUNNER and the installed BAE_AEX_TEST_PULSE example"]
+    fn shared_picture_and_pulse_reader_delivers_the_measured_samples_to_the_mixer() {
+        use bae_media::{AudioSource, FileAudio};
+        let exe = PathBuf::from(std::env::var_os("BAE_AEX_RUNNER").unwrap());
+        let plugin = PathBuf::from(std::env::var_os("BAE_AEX_TEST_PULSE").unwrap());
+        let mut runner = Runner::start_for(&exe, &plugin).unwrap();
+        let module = runner.file_formats(&plugin).unwrap().remove(0);
+        drop(runner);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pulse.b3a");
+        std::fs::write(&path, b"BAE3............").unwrap();
+        publish(&exe, vec![(plugin, module)]);
+        let formats = MediaFormats::builtin();
+        let mut picture = formats.open(&path, &Default::default()).unwrap();
+        let _other_lane = formats.open(&path, &Default::default()).unwrap();
+        let mut source = FileAudio::open(&path).unwrap();
+        let gpu = MediaGpu::new(GpuContext::new_headless(Default::default()).unwrap());
+        let frame = picture.decode_gpu(&FrameRequest::new(0), &gpu).unwrap();
+        assert_eq!(source.info().frame_count, Some(6000));
+        let data = source.read(0, 6000).unwrap();
+        assert_eq!(
+            picture
+                .decode_cpu(&FrameRequest::new(1))
+                .unwrap()
+                .pixel(56, 16),
+            b"...."
+        );
+        let pixel = gpu.read_back(&frame).unwrap().pixel_f32(56, 16);
+        assert!((pixel[3] - 46. / 255.).abs() < 0.001);
+        assert_eq!((data.sample_rate, data.channels), (48000, 2));
+        assert_eq!(data.samples.len(), 12_000);
+        for (i, &pair) in data.samples.as_chunks::<2>().0.iter().enumerate() {
+            let a = (i / 2000 + 1) as f32 / 8.;
+            let expected = match i % 2000 {
+                0 => [a, 0.],
+                1 => [0., -a],
+                1998 => [-a, 0.],
+                1999 => [0., a],
+                _ => [0.; 2],
+            };
+            assert_eq!(pair, expected, "sample {i}");
+        }
+        assert_eq!(source.read(5999, 20).unwrap().samples, [0., 0.375]);
+        assert_eq!(source.read(1999, 2).unwrap().samples, [0., 0.125, 0.25, 0.]);
+        assert!(source.read(6000, 2).unwrap().samples.is_empty());
     }
 
     #[test]
