@@ -101,14 +101,21 @@ fn byte_of(v: &Value, names: Names) -> Option<u8> {
 pub(super) fn project(root: &[Chunk<'_>]) -> Vec<(&'static str, Value)> {
     let mut out = Vec::new();
     let leaf = |id: &[u8; 4]| root.iter().find(|c| c.is(id)).map(|c| Fields(c.data));
-    if let Some(base) = leaf(b"nnhd")
+    let modern = leaf(b"nnhd");
+    let legacy = leaf(b"nhed");
+    if let Some(base) = modern
+        .as_ref()
         .and_then(|h| h.u32(12))
+        .or_else(|| legacy.as_ref()?.u8(12).map(u32::from))
         .filter(|n| (1..=999).contains(n) && *n != 30)
     {
         out.push((TIME_BASE, Value::Int(i64::from(base))));
     }
-    for (attr, _, at, names, usual) in HEADERS {
-        let byte = leaf(b"nnhd").and_then(|h| h.u8(at));
+    for (attr, old_at, at, names, usual) in HEADERS {
+        let byte = modern
+            .as_ref()
+            .and_then(|h| h.u8(at))
+            .or_else(|| legacy.as_ref()?.u8(old_at));
         if let Some(v) = byte
             .filter(|b| *b != usual)
             .and_then(|b| read_byte(b, names))

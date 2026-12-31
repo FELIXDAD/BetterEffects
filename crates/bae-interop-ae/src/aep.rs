@@ -905,10 +905,9 @@ fn project_settings(root: &[Chunk<'_>]) -> PrimSpec {
         set(&mut spec, "bit_depth", Value::Enum((*depth).to_owned()));
     }
     // Frames, else timecode (`nnhd` byte 8).
-    if root
-        .iter()
-        .any(|c| c.is(b"nnhd") && c.data.get(8) == Some(&1))
-    {
+    // Earlier projects use the same byte of `nhed`.
+    let display = |id| root.iter().find(|c| c.is(id)).and_then(|c| c.data.get(8));
+    if display(b"nnhd").or_else(|| display(b"nhed")) == Some(&1) {
         set(&mut spec, "time_display", Value::Enum("frames".into()));
     }
     if let Some(name) = color::working_space(root) {
