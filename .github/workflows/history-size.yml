@@ -1,0 +1,94 @@
+name: Measure deduplicated collaboration code on macOS
+on:
+  push:
+    branches: ['tmp/history-lean-mac-1']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+  BAE_HOME: ${{ github.workspace }}/.history-home
+jobs:
+  measure:
+    runs-on: macos-26
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - run: |
+          rustup toolchain install || rustup show
+          mkdir -p "$BAE_HOME" proof
+          cp tools/collab-size/* "$RUNNER_TEMP/"
+          rustc --edition=2021 "$RUNNER_TEMP/collect_map.rs" -o "$RUNNER_TEMP/collect_map"
+      - name: Measure the release executable first
+        run: |
+          set -euo pipefail
+          export BAE_BUILD_SHA=5ced58923d5a9f9da2891c5cc1782e94a8d6543a
+          git switch --detach "$BAE_BUILD_SHA"
+          git rev-parse HEAD > proof/revision.txt
+          test "$(uname -m)" = arm64
+          export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/bae --remap-path-prefix=$HOME=/home"
+          export RUSTC_WRAPPER="$RUNNER_TEMP/collect_map"
+          cargo xtask size --no-breakdown --json proof/size.json || test -s proof/size.json
+          jq '{target, bytes, headroom_bytes, within_budget}' proof/size.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collab-mac-latest
+          path: |
+            proof/size.json
+            proof/revision.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Check the executable in the signed disk image
+        run: |
+          set -euo pipefail
+          export BAE_BUILD_SHA=5ced58923d5a9f9da2891c5cc1782e94a8d6543a
+          export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/bae --remap-path-prefix=$HOME=/home"
+          cargo xtask dist --no-build --official
+          mount="$RUNNER_TEMP/actual-app"
+          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" target/dist/*.dmg
+          app="$mount/BAE.app"
+          bin="$app/Contents/MacOS/bae"
+          test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+          codesign --verify --deep --strict "$app"
+          codesign --display --verbose=5 "$bin" > proof/signature.txt 2>&1
+          grep -q '^Page size=16384' proof/signature.txt
+          grep -aFq "$BAE_BUILD_SHA" "$bin"
+          wc -c < "$bin" | tr -d ' ' | tee proof/shipped.txt
+          shasum -a 256 "$bin" | cut -d ' ' -f1 > proof/shipped.sha256
+          hdiutil detach "$mount"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shipped-mac
+          path: |
+            proof/shipped.txt
+            proof/shipped.sha256
+            proof/signature.txt
+            proof/revision.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Keep the final map and source lines
+        if: always() && !cancelled()
+        run: |
+          bin=$(jq -r .binary proof/size.json)
+          otool -l "$bin" > proof/sections.txt
+          if [ -s bae.map ]; then mv bae.map proof/bae.map; fi
+          python3 "$RUNNER_TEMP/mac_byline.py" "$bin.dSYM" proof/byline.tsv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ranges-mac
+          path: |
+            proof/bae.map
+            proof/sections.txt
+            proof/byline.tsv
+          if-no-files-found: warn
+          retention-days: 7
