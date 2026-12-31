@@ -914,6 +914,15 @@ impl Mailbox {
         demand.is_some_and(|d| d.scene.key == scene.key)
     }
 
+    // A seek retires the display request, not the picture. The exact
+    // snapshot must still be in use: purge and reopen can reuse a scene key.
+    fn can_finish_copy(&self, scene: &Scene, bytes: u64) -> bool {
+        self.demand.as_ref().is_some_and(|d| {
+            std::ptr::eq(d.scene.as_ref(), scene)
+                && self.cache.ram.stats().bytes.saturating_add(bytes) <= self.cache.ram.capacity()
+        })
+    }
+
     /// The next picture the viewer asked for that is in RAM.
     fn next_upload(&mut self) -> Option<(Arc<Scene>, Time, Arc<RamFrame>)> {
         let d = self.demand.as_ref()?;
@@ -2991,7 +3000,12 @@ fn render_worker(
                 }
                 let capture = {
                     let state = shared.state.lock().unwrap();
-                    state.epoch == epoch && !state.shutdown && slot.bytes <= state.cache.room()
+                    !state.shutdown
+                        && if state.epoch == epoch {
+                            slot.bytes <= state.cache.room()
+                        } else {
+                            state.can_finish_copy(&scene, slot.bytes)
+                        }
                 };
                 let (copy, ram) = match same {
                     Some((_, ram)) => (Copy::Same, ram),
@@ -3093,7 +3107,8 @@ fn cache_worker(
             let state = shared.state.lock().unwrap();
             (
                 state.shutdown,
-                state.epoch != write.epoch,
+                state.epoch != write.epoch
+                    && !state.can_finish_copy(&write.scene, write.slot.bytes),
                 state.cache.ram_budget.budget(),
             )
         };
@@ -3170,10 +3185,32 @@ fn deliver(
     ram: Option<Arc<RamFrame>>,
 ) {
     let mut state = shared.state.lock().unwrap();
-    if state.epoch != epoch || state.shutdown {
+    if state.shutdown {
         return;
     }
     let time = slot.time;
+    if state.epoch != epoch {
+        // Never retire the new request (even for this same time), change
+        // the picture on screen or displace a cached frame for a late copy.
+        if let Some(frame) = ram
+            && state.can_finish_copy(scene, frame.bytes())
+        {
+            let key = scene.key.frame(time);
+            let cache = &mut state.cache;
+            if cache.ram.content_hash(&key).is_none() {
+                let bytes = frame.bytes();
+                cache
+                    .ram
+                    .insert(key.clone(), frame, bytes, deps, slot.content_key);
+                cache.ram.set_reads(&key, reads);
+                cache.revision += 1;
+                if let Some(d) = &state.demand {
+                    d.repaint.request_repaint();
+                }
+            }
+        }
+        return;
+    }
     state.one_done(time, Instant::now());
     if !state.is_current(scene) {
         // Drawn before an edit: shown in its turn, not kept.
