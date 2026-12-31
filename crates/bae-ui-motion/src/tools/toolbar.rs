@@ -433,7 +433,7 @@ impl AeToolbar {
                 let shape_target = selected.is_empty() || (one_shape_layer && !o.creates_mask);
                 ui.add_enabled_ui(shape_target, |ui| {
                     if paint.is_empty() {
-                        match paint_controls(ui, &mut o, Mixed::default()) {
+                        match paint_controls(ui, cx, &mut o, Mixed::default(), &paint) {
                             Some(Opens::Options(stroke)) => {
                                 let paint = o.paint_mut(stroke).clone();
                                 let d = PaintOptions::new(stroke, &[], &paint, Default::default());
@@ -911,9 +911,15 @@ enum Opens {
 }
 
 /// Fill: [swatch] Stroke: [swatch] [width] px.
-fn paint_controls(ui: &mut Ui, o: &mut ToolOptions, mixed: Mixed) -> Option<Opens> {
-    let fill = paint_control(ui, &mut o.fill, false, mixed.fill);
-    let stroke = paint_control(ui, &mut o.stroke, true, mixed.stroke);
+fn paint_controls(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    o: &mut ToolOptions,
+    mixed: Mixed,
+    targets: &SelectedPaint,
+) -> Option<Opens> {
+    let fill = paint_control(ui, cx, &mut o.fill, false, mixed.fill, &targets.fills);
+    let stroke = paint_control(ui, cx, &mut o.stroke, true, mixed.stroke, &targets.strokes);
     let mut w = egui::DragValue::new(&mut o.stroke_width)
         .range(0.0..=1000.0)
         .speed(0.25)
@@ -1090,7 +1096,7 @@ fn selection_paint_controls(
         stroke: stroke.is_none(),
         width: width.is_none(),
     };
-    let opens = paint_controls(ui, o, mixed);
+    let opens = paint_controls(ui, cx, o, mixed, paint);
     let time = common::session(cx.resources).lock().active_time();
     let items = |stroke: bool| if stroke { &paint.strokes } else { &paint.fills };
     match opens {
@@ -1127,8 +1133,6 @@ fn selection_paint_controls(
                 params["color"] = json!(is.color);
             }
             types.push(params);
-        } else if is.color != was.color {
-            edit(items, "color", Value::Color(is.color));
         }
     }
     if o.stroke_width != before.stroke_width {
@@ -1160,7 +1164,14 @@ fn auto_open(ui: &mut Ui, cx: &mut PanelContext<'_>, o: &mut ToolOptions) {
         .on_hover_text(tr("Automatically open the utility panel for this tool."));
 }
 
-fn paint_control(ui: &mut Ui, paint: &mut Paint, stroke: bool, mixed: bool) -> Option<Opens> {
+fn paint_control(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    paint: &mut Paint,
+    stroke: bool,
+    mixed: bool,
+    items: &[PrimPath],
+) -> Option<Opens> {
     let (id, label, options, color_name) = if stroke {
         ("stroke", "Stroke:", "Stroke Options", "Stroke Color")
     } else {
@@ -1177,8 +1188,28 @@ fn paint_control(ui: &mut Ui, paint: &mut Paint, stroke: bool, mixed: bool) -> O
         d.insert_temp(Id::new(("swatch", stroke)), rect);
         d.insert_temp(Id::new(("options", stroke)), link.rect);
     });
+    // A preview must not change the defaults for the next shape.
+    let session = common::session(cx.resources);
+    let preview = items.first().and_then(|first| {
+        if paint.kind.is_gradient() {
+            let g = dialogs::gradient_editor::preview(cx, first)?;
+            Some(Paint {
+                gradient: (&g).into(),
+                ..paint.clone()
+            })
+        } else if let Some(Value::Color(c)) = session.lock().preview_value(first, "color") {
+            Some(Paint {
+                color: *c,
+                ..paint.clone()
+            })
+        } else {
+            None
+        }
+    });
+    let shown = preview.as_ref().unwrap_or(paint);
+    let show_mixed = mixed && preview.is_none();
     let hex = {
-        let c = color32(paint.color);
+        let c = color32(shown.color);
         format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
     };
     // Several different values: AE shows "?".
@@ -1188,14 +1219,14 @@ fn paint_control(ui: &mut Ui, paint: &mut Paint, stroke: bool, mixed: bool) -> O
         _ => None,
     };
     let value = match gradient {
-        _ if mixed => "?",
+        _ if show_mixed => "?",
         Some(name) => tr(name),
         None => hex.as_str(),
     };
     let resp = resp
         .labeled_value(egui::WidgetType::ColorButton, tr(color_name), value)
         .on_hover_text(tr(color_name));
-    paint_swatch(ui, rect, paint, stroke, mixed, resp.hovered());
+    paint_swatch(ui, rect, shown, stroke, show_mixed, resp.hovered());
     let alt = ui.input(|i| i.modifiers.alt);
     if resp.clicked() && alt {
         paint.kind = paint.kind.next();
@@ -1214,7 +1245,20 @@ fn paint_control(ui: &mut Ui, paint: &mut Paint, stroke: bool, mixed: bool) -> O
         tr(color_name),
         &mut rgba,
     );
-    // Changed with OK only: one step to undo.
+    if edit != ColorEdit::None
+        && paint.kind == PaintKind::Solid
+        && let Some((first, rest)) = items.split_first()
+    {
+        let change = match edit {
+            ColorEdit::Live([r, g, b, _]) => common::Edit::Live(Value::Color([r, g, b, 1.0])),
+            ColorEdit::Commit([r, g, b, _]) if mixed || [r, g, b, 1.0] != paint.color => {
+                common::Edit::Commit(Value::Color([r, g, b, 1.0]))
+            }
+            _ => common::Edit::Cancel,
+        };
+        let time = session.lock().active_time();
+        common::apply_edit_with(cx, &session, first, "color", time, change, rest);
+    }
     if let ColorEdit::Commit([r, g, b, _]) = edit {
         paint.color = [r, g, b, 1.0];
         if paint.kind == PaintKind::None {
