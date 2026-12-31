@@ -2261,6 +2261,8 @@ pub struct Runner {
     /// Tells whether it works on a frame ([`Runner::watch_cpu`]).
     cpu: Option<CpuTime>,
     patience: Patience,
+    /// Last progress update acknowledged without cancellation.
+    progress_at: Option<std::time::Instant>,
     /// How long a question no window belongs to may take, its plug-in's start
     /// included.
     answer_within: Duration,
@@ -2342,7 +2344,7 @@ impl Runner {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
         drop(without);
-        let mut set: Vec<(&str, &str)> = Vec::new();
+        let mut set = vec![("BAE_AEX_PROGRESS", "1")];
         if plugin.is_some() && cuda.is_none() {
             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
         }
@@ -2425,6 +2427,7 @@ impl Runner {
             alive: true,
             cpu: None,
             patience: Patience::FRAME,
+            progress_at: None,
             answer_within: Duration::from_secs(60),
             wanted: None,
             asked: Vec::new(),
@@ -2753,6 +2756,7 @@ impl Runner {
 
     fn stop(&mut self, why: String) -> RunnerError {
         self.alive = false;
+        crate::windows::finished(self.pid());
         self.windows = Default::default();
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -2830,9 +2834,11 @@ impl Runner {
     ) -> Result<Reply, RunnerError> {
         let mut watch = Watch::default();
         loop {
-            let until = std::time::Instant::now() + timeout;
+            let began = std::time::Instant::now();
+            let until = began + timeout;
             match self.message(until, &mut watch)? {
                 Some(message) => return self.reply(message),
+                None if self.progress_at.is_some_and(|at| at >= began) => {}
                 None if waits(&self.windows) => {}
                 None => return Err(self.not_answering(timeout)),
             }
@@ -2846,10 +2852,13 @@ impl Runner {
         until: std::time::Instant,
         watch: &mut Watch,
     ) -> Result<Option<io::Result<Vec<u8>>>, RunnerError> {
+        let mut check = std::time::Instant::now() + memory::EVERY;
         loop {
             let left = until.saturating_duration_since(std::time::Instant::now());
             match self.replies.recv_timeout(left.min(memory::EVERY)) {
                 Ok(message) => match self.answered(message)? {
+                    // Continuous updates must not starve the memory and preview checks.
+                    None if std::time::Instant::now() >= check.min(until) => {}
                     None => continue,
                     message => return Ok(message),
                 },
@@ -2869,7 +2878,9 @@ impl Runner {
                 self.stop("it opened a window".into());
                 return Err(RunnerError::Unseen);
             }
-            if left <= memory::EVERY {
+            let now = std::time::Instant::now();
+            check = now + memory::EVERY;
+            if now >= until {
                 return Ok(None);
             }
         }
@@ -2892,6 +2903,15 @@ impl Runner {
         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
             return Ok(Some(message));
         };
+        if let Asked::Progress(progress) = question {
+            let tick = matches!(progress, crate::windows::Progress::Tick(..));
+            let reply = crate::windows::update(self.pid(), progress);
+            if tick && reply != Answer::Cancelled {
+                self.progress_at = Some(std::time::Instant::now());
+            }
+            self.send(&Request::Answer(reply))?;
+            return Ok(None);
+        }
         self.starting = None;
         let answer = match General::installed() {
             Some(general) => general.answer(&question),
@@ -2951,7 +2971,8 @@ impl Runner {
                 _ => None,
             };
             last = (now, cpu);
-            if let Some(why) = p.give_up(now - asked, quiet) {
+            let since = now - self.progress_at.unwrap_or(asked).max(asked);
+            if let Some(why) = p.give_up(since, quiet.map(|q| q.min(since))) {
                 return Err(self.stop(why));
             }
             if now - asked >= p.min && self.wanted.as_ref().is_some_and(|w| !w()) {
@@ -3017,6 +3038,9 @@ impl Runner {
                 return self.reply(message);
             }
             let waits = self.windows.any();
+            if let Some(at) = self.progress_at {
+                until = until.max(at + timeout);
+            }
             if std::time::Instant::now() >= until {
                 if !waits {
                     return Err(self.not_answering(timeout));
@@ -3509,6 +3533,7 @@ const SETDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl Drop for Runner {
     fn drop(&mut self) {
+        crate::windows::finished(self.pid());
         // The end of its input: the runner sets the plug-in down and exits.
         drop(self.stdin.take());
         if self.alive {

@@ -31,8 +31,18 @@ unsafe extern "C" fn save_project() -> ae::PF_Err {
 /// PF_SaveBackgroundState, PF_ForceForeground, PF_RestoreBackgroundState:
 /// for a plug-in about to show a window while AE is in the background. The
 /// runner does not bring its windows to the front yet.
+unsafe extern "C" fn save_background() -> ae::PF_Err {
+    crate::gaps::not_yet("PF_SaveBackgroundState");
+    none()
+}
+
 unsafe extern "C" fn foreground() -> ae::PF_Err {
-    crate::gaps::not_yet("windows brought to the front");
+    crate::gaps::not_yet("PF_ForceForeground");
+    none()
+}
+
+unsafe extern "C" fn restore_background() -> ae::PF_Err {
+    crate::gaps::not_yet("PF_RestoreBackgroundState");
     none()
 }
 
@@ -94,9 +104,9 @@ unsafe extern "C" fn append_info_text(more: *const c_char) -> ae::PF_Err {
 pub(super) static ADV_APP_SUITE1: ae::PF_AdvAppSuite1 = ae::PF_AdvAppSuite1 {
     PF_SetProjectDirty: Some(set_project_dirty),
     PF_SaveProject: Some(save_project),
-    PF_SaveBackgroundState: Some(foreground),
+    PF_SaveBackgroundState: Some(save_background),
     PF_ForceForeground: Some(foreground),
-    PF_RestoreBackgroundState: Some(foreground),
+    PF_RestoreBackgroundState: Some(restore_background),
     PF_RefreshAllWindows: Some(refresh_all_windows),
     PF_InfoDrawText: Some(info_text),
     PF_InfoDrawColor: Some(info_color),
@@ -107,9 +117,9 @@ pub(super) static ADV_APP_SUITE1: ae::PF_AdvAppSuite1 = ae::PF_AdvAppSuite1 {
 pub(super) static ADV_APP_SUITE2: ae::PF_AdvAppSuite2 = ae::PF_AdvAppSuite2 {
     PF_SetProjectDirty: Some(set_project_dirty),
     PF_SaveProject: Some(save_project),
-    PF_SaveBackgroundState: Some(foreground),
+    PF_SaveBackgroundState: Some(save_background),
     PF_ForceForeground: Some(foreground),
-    PF_RestoreBackgroundState: Some(foreground),
+    PF_RestoreBackgroundState: Some(restore_background),
     PF_RefreshAllWindows: Some(refresh_all_windows),
     PF_InfoDrawText: Some(info_text),
     PF_InfoDrawColor: Some(info_color),
