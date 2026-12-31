@@ -45,7 +45,7 @@ jobs:
         env:
           PYTHONUTF8: '1'
         run: |
-          python -m pip install -q pillow mss==10.1.0 numpy
+          python -m pip install -q imageio-ffmpeg pillow mss==10.1.0 numpy
           python -u tools/windows/scrub_rc.py
       - uses: actions/upload-artifact@v4
         if: always()

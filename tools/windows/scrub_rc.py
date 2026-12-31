@@ -5,6 +5,7 @@ from seal_ui import Desktop
 import numpy as np
 from PIL import Image
 import mss
+from scrub_inputs import scene,make,plugin
 
 sys.setswitchinterval(.001)
 assert os.environ.get("GITHUB_ACTIONS")=="true"
@@ -78,14 +79,14 @@ def drag(d,out,rect):
         with (out/"scan.jsonl").open('a') as f: print(json.dumps(data),file=f)
         print(data)
 
-def trial(exe,out):
+def trial(exe,out,kind,clip):
     d=Desktop(exe,out)
     try:
         d.open()
         d.key("Esc")
         if d.find("^New project$"): d.tap("^New project$")
-        print(d.js('var c=app.project.items.addComp("Scrub",640,360,1,12,30);var l=c.layers.addSolid([1,0,0],"Block",58,115,1,12);l.transform.position.setValueAtTime(0,[50,180]);l.transform.position.setValueAtTime(12,[590,180]);l.selected=false;c.openInViewer();"ok"'))
-        time.sleep(2)
+        print(kind,d.js(scene(kind,clip)))
+        time.sleep(4)
         d.shot('initial')
         print([row for row in d.rows() if 'Ruler' in row[0] or 'Bar' in row[0] or 'Composition' in row[0]][:20])
         rect=d.box('^Time Ruler$')
@@ -100,13 +101,25 @@ with tempfile.TemporaryDirectory() as tmp:
     sha=hashlib.sha256(cand.read_bytes()).hexdigest()
     assert sha==("903452d3f80fce93ff177efda17d147eac4c62bc1c0361baea6eb3daf54bd474" if MAC else "e49ea06c916163748007ca3770ce0e61cf6cd33abe9e18cc3349aef0183d8bcc"),sha
     failed=False
-    for v in ['14','13']:
-        out=Path('results',v).resolve()
-        os.environ['HOME']=str(root/v)
-        (root/v/'Documents').mkdir(parents=True)
-        try:
-            trial(unpack(cand.resolve(),root/'now') if v=='14' else earlier(root),out)
-        except Exception:
-            failed=True
-            traceback.print_exc()
+    clip=make(root)
+    exes={'14':unpack(cand.resolve(),root/'now'),'13':earlier(root)}
+    for kind in ['plugin','video','fx']:
+        if kind=='plugin':
+            plugin(root)
+        else:
+            os.environ.pop('BAE_AEX_PLUGIN_PATH',None)
+        for v,exe in exes.items():
+            out=Path('results',v+kind).resolve()
+            os.environ['HOME']=str(root/(v+kind))
+            (root/(v+kind)/'Documents').mkdir(parents=True)
+            count=lambda:(root/'count').stat().st_size if (root/'count').exists() else 0
+            before=count()
+            try:
+                trial(exe,out,kind,clip)
+                if kind=='plugin':
+                    (out/'summary.txt').write_text('plugin calls '+str(count()-before))
+                    assert count()>before
+            except Exception:
+                failed=True
+                traceback.print_exc()
     sys.exit(failed)
