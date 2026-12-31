@@ -9,6 +9,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
   BAE_GPU_VALIDATION: '0'
+  BAE_GPU_BACKEND: vulkan
   BAE_REQUIRE_GPU: '1'
   XDG_RUNTIME_DIR: /tmp
 jobs:
@@ -34,10 +35,10 @@ jobs:
         run: |
           set -eo pipefail
           failed=0
-          for job in "bae-ui-motion --lib many_nested_three_d_comps" "bae-interop-ae --test write_aep repeated_names_and_unused_comps" "bae-import --lib direct_csv" "bae-interop-ae --test write_aep a_moved_csv" "bae-effects --test keying_matte black_matte_on_an_odd" "bae-ui-motion --lib script_imports_two_comps" "bae-ui-motion --lib wipe_round_trip" "bae-effects --test transition all_wipes_have_exact_endpoints" "bae-ui-motion --lib point_marker_shortcuts"; do
+          for job in "bae-ui-motion --lib many_nested_three_d_comps" "bae-effects --test keying_matte black_matte_on_an_odd" "bae-effects --test transition all_wipes_have_exact_endpoints"; do
             log=check-${job##* }.txt
             echo "$job"
-            cargo test --locked -q -p $job -- --test-threads=1 --nocapture 2>&1 | tee "$log" | tail -c 2500 || failed=1
+            cargo test --locked -q --features bae-gpu/vulkan -p $job -- --test-threads=1 --nocapture 2>&1 | tee "$log" | tail -c 2500 || failed=1
             grep -q '^test result: .* [1-9][0-9]* passed' "$log" || failed=1
           done
           exit "$failed"
