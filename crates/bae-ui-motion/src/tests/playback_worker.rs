@@ -2077,6 +2077,108 @@ fn frames_passed_over_do_not_hold_up_the_lanes() {
     }
 }
 
+/// A late, complete picture can show during a scrub. A cancelled effect
+/// must not publish the unprocessed input as that picture.
+#[test]
+fn a_cancelled_scrub_frame_is_never_shown_or_cached_and_renders_again() {
+    use bae_app::{Owner, Registry};
+    use bae_model::EffectDef;
+    use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Paused {
+        def: EffectDef,
+        at: Time,
+        attempts: AtomicUsize,
+    }
+    impl Effect for Paused {
+        fn def(&self) -> &EffectDef {
+            &self.def
+        }
+        fn varies_with_time(&self, _: &EffectParams<'_>) -> bool {
+            true
+        }
+        fn render(
+            &self,
+            _: &mut EncodeContext<'_>,
+            params: &EffectParams<'_>,
+            input: &GpuImage,
+            _: IRect,
+        ) -> Result<GpuImage, RenderError> {
+            if params.comp_time == self.at && self.attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                let wanted = bae_render::effect::frame_wanted().unwrap();
+                let deadline = crate::tests::hang_deadline();
+                while wanted() {
+                    assert!(Instant::now() < deadline);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                return Err(RenderError::Unfinished("cancelled preview".into()));
+            }
+            Ok(input.clone())
+        }
+    }
+
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 120);
+    let _colors = stay_as_in(&p.h.stage);
+    let at = p.rate.frame_to_time(12);
+    let fx = Arc::new(Paused {
+        def: EffectDef {
+            match_name: "test.paused".into(),
+            name: "Paused".into(),
+            category: String::new(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: true,
+            gpu: true,
+        },
+        at,
+        attempts: AtomicUsize::new(0),
+    });
+    let id = bae_render::effect::registry_id(&fx.def.match_name);
+    let defs = Arc::new(Registry::<EffectDef>::default());
+    defs.replace(Owner::Core, id.as_ref(), Arc::new(fx.def.clone()))
+        .unwrap();
+    let effects = Arc::new(Registry::<dyn Effect>::default());
+    effects
+        .replace(Owner::Core, id.as_ref(), fx.clone())
+        .unwrap();
+    p.h.resources
+        .insert(crate::gpu_preview::PreviewEffects(effects));
+    bae_motion::effect::register_effect_commands(&mut p.h.reg, defs);
+    p.h.run(
+        "effect.apply",
+        serde_json::json!({"layers": [p.solid], "match_name": fx.def.match_name}),
+    );
+    p.h.session().lock().dragging_time = true;
+    let deadline = crate::tests::hang_deadline();
+    let wait = || {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    while !p.shows_parked(0) {
+        wait();
+    }
+    while fx.attempts.load(Ordering::SeqCst) == 0 {
+        assert!(!p.shows_parked(12));
+        wait();
+    }
+    while !p.shows_parked(24) {
+        assert_ne!(p.worker.shown_time(), Some(at));
+        assert!(!p.worker.saved_on_gpu_or_pending_display(at));
+        wait();
+    }
+    assert!(!p.worker.saved_on_gpu_or_pending_display(at));
+    assert!(!p.worker.saved_in_ram(at));
+    assert_eq!(fx.attempts.load(Ordering::SeqCst), 1);
+    while !p.shows_parked(12) {
+        wait();
+    }
+    assert!(fx.attempts.load(Ordering::SeqCst) >= 2);
+}
+
 /// Moving the playhead during CPU evaluation must not starve the viewer.
 /// Exercise both directions, including a change of mind before release.
 #[test]

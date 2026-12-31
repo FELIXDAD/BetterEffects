@@ -27,7 +27,7 @@ use vello_cpu::peniko::{Fill, ImageSampler};
 const LEFT: f32 = 47.0;
 
 /// What a drawing depends on.
-#[derive(Clone, PartialEq)]
+#[derive(PartialEq)]
 pub(crate) struct Look {
     /// Every value of the effect, and what the plug-in keeps besides them: it
     /// may draw any of them.
@@ -80,6 +80,8 @@ pub(crate) struct Own {
     info: Option<drawn::Info>,
     /// The button is down on it.
     held: bool,
+    /// A press the plug-in declined while it is still down.
+    pub(crate) returned: Option<Pos2>,
     /// Where, when and how often it was clicked last.
     clicked: Option<(Pos2, f64, u32)>,
     step: Option<UndoGroup>,
@@ -159,6 +161,8 @@ pub(crate) struct Asked<'a> {
     pub visible: bool,
     /// Its panel is the one in use.
     pub active: bool,
+    /// The only selected effect in a picture panel.
+    pub selected: bool,
     /// Where the pointer is over it, for a plug-in that wants to know.
     pub hover: Option<Pos2>,
     /// Where it is on the screen.
@@ -251,6 +255,7 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
         enabled: control.enabled,
         visible: ui.is_rect_visible(rect),
         active: cx.focused,
+        selected: false,
         hover: response
             .hover_pos()
             .filter(|_| control.enabled && !control.playing),
@@ -363,6 +368,7 @@ impl Own {
     ) {
         let panel = panel_id(cx);
         let now = ui.input(|i| i.time);
+        self.returned = None;
         match drawn::new_answer(asked.effect, asked.param, panel, &mut self.seen) {
             Some(Ok(answer)) => {
                 if let Some((key, _)) = self.key.take()
@@ -396,7 +402,7 @@ impl Own {
         if self.undrawn.is_some() {
             self.draw(ui);
         }
-        let look = asked.look.clone();
+        let look = &asked.look;
         let event = |kind, at: Pos2, clicks| UiEvent {
             param: asked.param,
             panel,
@@ -417,13 +423,20 @@ impl Own {
         if asked.enabled {
             self.pointer(ui, takes, event);
         }
-        self.keyed &= asked.active && asked.enabled && !asked.playing;
-        if self.keyed {
+        let listening = asked.active && asked.enabled && !asked.playing && !self.never;
+        self.keyed &= listening;
+        let selected = listening && asked.selected && self.look.is_some();
+        if self.keyed || selected {
             let who = egui::Id::new(("fx-own-keys", asked.effect.as_str(), asked.param, panel));
-            self.keys.extend(key_first::claim(ui.ctx(), who));
+            let keys = if self.keyed {
+                key_first::claim(ui.ctx(), who)
+            } else {
+                key_first::claim_unbound(ui.ctx(), who)
+            };
+            self.keys.extend(keys);
         }
         let busy = (self.waiting).is_some_and(|(since, _)| now - since > KEY_WAITS);
-        while (busy || !self.keyed)
+        while (busy || !(self.keyed || selected))
             && let Some(key) = self.keys.pop_front()
         {
             self.not_wanted(cx, key);
@@ -439,7 +452,7 @@ impl Own {
             // (What the user pressed comes before a drawing that is due.)
             let next = next.or_else(|| self.next_key(now, event));
             let next = next.or_else(|| {
-                let due = self.is_due(&look, asked.playing);
+                let due = self.is_due(look, asked.playing);
                 due.then(|| event(UiEventKind::Draw, asked.rect.min, 0))
             });
             let next = next.or_else(|| self.hover(ui, asked.hover, event));
@@ -448,7 +461,7 @@ impl Own {
                 self.is_told(event.kind);
                 self.waiting = Some((ui.input(|i| i.time), event.kind));
                 if !event.kind.is_quiet() {
-                    self.look = Some(look);
+                    self.look = Some(asked.look);
                 }
                 let request = Request {
                     effect: asked.effect.clone(),
@@ -527,6 +540,30 @@ impl Own {
     fn answered(&mut self, ui: &Ui, answer: &std::sync::Arc<UiAnswer>) {
         self.waiting = None;
         let asked = self.asked.as_ref().map(|(_, request)| request.action);
+        if self.held
+            && !answer.handled
+            && !answer.drag
+            && !answer.holds_picture
+            && !answer.changed
+            && !answer.window
+            && matches!(
+                asked,
+                Some(DialogAction::Event(UiEvent {
+                    kind: UiEventKind::Click,
+                    param: drawn::HANDLES,
+                    ..
+                }))
+            )
+            && self
+                .asked
+                .as_ref()
+                .is_some_and(|(_, r)| r.step == self.step)
+        {
+            self.returned = self.clicked.take().map(|(pos, ..)| pos);
+            self.held = false;
+            self.follows = false;
+            self.keyed = false;
+        }
         let elsewhere = matches!(
             asked,
             Some(DialogAction::Event(UiEvent {
@@ -545,6 +582,14 @@ impl Own {
         self.holds = answer.holds_picture && self.held;
         if answer.same {
             return;
+        }
+        // EVENT supplied a drawing after the request. Do not lose an
+        // intervening refresh from another panel while this one waited.
+        if let Some(serial) = answer.refreshed
+            && let Some(look) = &mut self.look
+            && serial == look.refreshed.wrapping_add(1)
+        {
+            look.refreshed = serial;
         }
         self.does_something();
         self.follows = answer.drag;
@@ -766,18 +811,17 @@ impl Own {
         if self.never {
             return false;
         }
-        let Some(before) = &self.look else {
+        let Some(before) = &mut self.look else {
             return true;
         };
-        if before == look || playing {
+        if playing {
             return false;
         }
-        let refreshed = Look {
-            refreshed: look.refreshed,
-            ..before.clone()
-        };
-        self.refreshing = refreshed == *look;
-        true
+        let old = std::mem::replace(&mut before.refreshed, look.refreshed);
+        let same = *before == *look;
+        before.refreshed = old;
+        self.refreshing = same && old != look.refreshed;
+        !same || self.refreshing
     }
 
     /// The plug-in is told of `kind` now.
@@ -1269,6 +1313,61 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_a_declined_handle_press_goes_back_to_selection() {
+        let ctx = egui::Context::default();
+        let at = pos2(77.0, 33.0);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            for (handled, drag, changed, window, released) in [
+                (false, false, false, false, false),
+                (true, false, false, false, false),
+                (false, true, false, false, false),
+                (false, false, true, false, false),
+                (false, false, false, true, false),
+                (false, false, false, false, true),
+            ] {
+                let request = Request {
+                    effect: PrimPath::new("/Comp/Layer/Effect").unwrap(),
+                    time: Time::ZERO,
+                    step: Some(UndoGroup::new()),
+                    action: DialogAction::Event(UiEvent {
+                        param: drawn::HANDLES,
+                        panel: 1,
+                        over: None,
+                        kind: UiEventKind::Click,
+                        frame: [0; 4],
+                        scale: 1.0,
+                        interface: Interface::DARK,
+                        point: [77, 33],
+                        clicks: 1,
+                        modifiers: Modifiers::default(),
+                    }),
+                };
+                let mut own = Own {
+                    held: !released,
+                    step: request.step,
+                    clicked: Some((at, 0.0, 1)),
+                    asked: Some((Pass::now(ui.ctx()), request)),
+                    ..Default::default()
+                };
+                own.answered(
+                    ui,
+                    &std::sync::Arc::new(UiAnswer {
+                        handled,
+                        drag,
+                        changed,
+                        window,
+                        ..Default::default()
+                    }),
+                );
+                let give_back = !(handled || drag || changed || window || released);
+                assert_eq!(own.returned, give_back.then_some(at));
+                assert_eq!(own.held, !released && !give_back);
+            }
+        });
+        out.textures_delta.clear();
+    }
+
     /// A question asked in a pass egui throws away is asked in the next one.
     #[test]
     fn a_pass_that_is_thrown_away_is_known() {
@@ -1419,6 +1518,42 @@ mod tests {
         assert_eq!(own.next_event().map(|e| e.point[0]), Some(3));
         own.follows = true;
         assert_eq!(own.next_event().map(|e| e.point[0]), Some(4));
+    }
+
+    #[test]
+    fn a_refresh_with_a_new_drawing_needs_no_second_draw() {
+        let look = |refreshed| Look {
+            values: Vec::new(),
+            frame: [0; 4],
+            scale: 1.0,
+            interface: Interface::DARK,
+            over: None,
+            refreshed,
+        };
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            for (same, serial, expected) in [(false, 8, false), (true, 8, true), (false, 9, true)] {
+                let mut own = Own {
+                    look: Some(look(7)),
+                    ..Default::default()
+                };
+                own.answered(
+                    ui,
+                    &std::sync::Arc::new(UiAnswer {
+                        same,
+                        refreshed: Some(serial),
+                        ..Default::default()
+                    }),
+                );
+                assert_eq!(
+                    own.is_due(&look(serial), false),
+                    expected,
+                    "{serial}, {same}"
+                );
+                assert!(own.is_due(&look(serial + 1), false));
+            }
+        });
+        out.textures_delta.clear();
     }
 
     /// A plug-in that wants everything drawn again in each idle event: that ends too.

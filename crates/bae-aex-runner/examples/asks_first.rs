@@ -15,6 +15,92 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use after_effects_sys as ae;
 
+mod preset {
+    use super::ae;
+    use std::ffi::CStr;
+    use std::ptr::{null, null_mut};
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    static ID: AtomicI32 = AtomicI32::new(0);
+
+    /// Ask for an ID at setup, then run scripts from the control's click.
+    /// A reported JS exception must leave the next script usable.
+    pub(super) unsafe fn ask(input: &ae::PF_InData, setup: bool) -> ae::PF_Err {
+        let Some(path) = std::env::var_os("BAE_TEST_PRESET_LOG") else {
+            return 0;
+        };
+        // SAFETY: the two suites live until release. Read the script replies
+        // only while locked, then release both of the host's handles.
+        unsafe {
+            let basic = &*input.pica_basicP;
+            let acquire = basic.AcquireSuite.unwrap();
+            let release = basic.ReleaseSuite.unwrap();
+            let utility = ae::kAEGPUtilitySuite.as_ptr().cast();
+            let memory = ae::kAEGPMemorySuite.as_ptr().cast();
+            let (mut u, mut m) = (null(), null());
+            if acquire(utility, 13, &mut u) != 0 {
+                return 1;
+            }
+            let table = &*u.cast::<ae::AEGP_UtilitySuite6>();
+            if setup {
+                let mut id = 0;
+                let code = table.AEGP_RegisterWithAEGP.unwrap()(
+                    null_mut(),
+                    c"Preset control".as_ptr(),
+                    &mut id,
+                );
+                ID.store(id, Ordering::Relaxed);
+                release(utility, 13);
+                return code;
+            }
+            if acquire(memory, 1, &mut m) != 0 {
+                release(utility, 13);
+                return 1;
+            }
+            let mem = &*m.cast::<ae::AEGP_MemorySuite1>();
+            let check = |handle: ae::AEGP_MemHandle, expected: &[u8]| {
+                if handle.is_null() {
+                    return false;
+                }
+                let mut ptr = null_mut();
+                let locked = mem.AEGP_LockMemHandle.unwrap()(handle, &mut ptr) == 0;
+                let valid =
+                    locked && !ptr.is_null() && CStr::from_ptr(ptr.cast()).to_bytes() == expected;
+                if locked {
+                    mem.AEGP_UnlockMemHandle.unwrap()(handle);
+                }
+                mem.AEGP_FreeMemHandle.unwrap()(handle);
+                valid
+            };
+            let mut rows = String::new();
+            for (name, source, answer, err) in [
+                (
+                    "throw",
+                    c"throw new Error('test 42')",
+                    "",
+                    "Uncaught JavaScript exception: test 42",
+                ),
+                ("next", c"'ok'", "ok", ""),
+            ] {
+                let (mut value, mut error) = (null_mut(), null_mut());
+                let code = table.AEGP_ExecuteScript.unwrap()(
+                    ID.load(Ordering::Relaxed),
+                    source.as_ptr(),
+                    0,
+                    &mut value,
+                    &mut error,
+                );
+                let good = check(value, answer.as_bytes());
+                let reported = check(error, err.as_bytes());
+                rows.push_str(&format!("{name} {code} {good} {reported}\n"));
+            }
+            release(memory, 1);
+            release(utility, 13);
+            i32::from(std::fs::write(path, rows).is_err())
+        }
+    }
+}
+
 /// # Safety
 /// Called by an AE host.
 #[unsafe(no_mangle)]
@@ -163,8 +249,21 @@ pub unsafe extern "C" fn EffectMain(
         match cmd as u32 {
             c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
                 o.my_version = 1 << 19;
+                let code = preset::ask(i, true);
+                if code != 0 {
+                    return code;
+                }
+                let grouped = std::env::var_os("BAE_TEST_GROUP_BAR").is_some();
+                if grouped {
+                    o.out_flags2 = ae::PF_OutFlag2_PARAM_GROUP_START_COLLAPSED_FLAG as _;
+                }
                 o.out_flags = (ae::PF_OutFlag_I_DO_DIALOG as u32
                     | ae::PF_OutFlag_CUSTOM_UI as u32
+                    | if grouped {
+                        ae::PF_OutFlag_SEND_UPDATE_PARAMS_UI as u32
+                    } else {
+                        0
+                    }
                     | ae::PF_OutFlag_AUDIO_EFFECT_TOO as u32
                     | ae::PF_OutFlag_I_SYNTHESIZE_AUDIO as u32) as _;
             }
@@ -174,8 +273,11 @@ pub unsafe extern "C" fn EffectMain(
                 for (to, from) in bar.name_do_not_use_directly.iter_mut().zip(b"Bar") {
                     *to = *from as c_char;
                 }
-                bar.ui_flags = ae::PF_PUI_CONTROL as _;
-                (bar.ui_width, bar.ui_height) = (160, 40);
+                let grouped = std::env::var_os("BAE_TEST_GROUP_BAR").is_some();
+                if !grouped {
+                    bar.ui_flags = ae::PF_PUI_CONTROL as _;
+                    (bar.ui_width, bar.ui_height) = (160, 40);
+                }
                 let values = &mut bar.u.fs_d;
                 (values.valid_max, values.slider_max) = (100.0, 100.0);
                 (values.value, values.dephault) = (10.0, 10.0);
@@ -184,6 +286,44 @@ pub unsafe extern "C" fn EffectMain(
                 ui.events = ae::PF_CustomEFlag_EFFECT as _;
                 i.inter.register_ui.expect("there")(i.effect_ref, &mut ui);
                 o.num_params = 2;
+                if grouped {
+                    // This group has no children. Its height arrives on the first update.
+                    let mut group: ae::PF_ParamDef = std::mem::zeroed();
+                    group.param_type = ae::PF_Param_GROUP_START;
+                    group.ui_flags = ae::PF_PUI_TOPIC as _;
+                    group.uu.id = 42;
+                    for (dst, src) in group
+                        .name_do_not_use_directly
+                        .iter_mut()
+                        .zip(b"Preset tools")
+                    {
+                        *dst = *src as c_char;
+                    }
+                    let add = i.inter.add_param.expect("there");
+                    add(i.effect_ref, -1, &mut group);
+                    let mut end: ae::PF_ParamDef = std::mem::zeroed();
+                    end.param_type = ae::PF_Param_GROUP_END;
+                    end.uu.id = 43;
+                    add(i.effect_ref, -1, &mut end);
+                    o.num_params = 4;
+                }
+            }
+            c if c == ae::PF_Cmd_UPDATE_PARAMS_UI as u32
+                && std::env::var_os("BAE_TEST_GROUP_BAR").is_some() =>
+            {
+                let mut group = **params.add(2);
+                (group.ui_width, group.ui_height) = (160, 40);
+                let basic = &*i.pica_basicP;
+                let name = ae::kPFParamUtilsSuite.as_ptr().cast();
+                let version = ae::kPFParamUtilsSuiteVersion3 as _;
+                let mut ptr = std::ptr::null();
+                if basic.AcquireSuite.unwrap()(name, version, &mut ptr) != 0 {
+                    return 1;
+                }
+                let suite = &*ptr.cast::<ae::PF_ParamUtilsSuite3>();
+                let result = suite.PF_UpdateParamUI.unwrap()(i.effect_ref, 2, &group);
+                basic.ReleaseSuite.unwrap()(name, version);
+                return result;
             }
             c if c == ae::PF_Cmd_SEQUENCE_SETUP as u32 => {
                 o.sequence_data = kept(i, 0);
@@ -203,6 +343,10 @@ pub unsafe extern "C" fn EffectMain(
                         draw(i, e, (**params.add(1)).u.fs_d.value as f32);
                     }
                     t if t == ae::PF_Event_DO_CLICK as ae::PF_EventType => {
+                        let code = preset::ask(i, false);
+                        if code != 0 {
+                            return code;
+                        }
                         PRESSED.store(true, Ordering::Relaxed);
                         say("press");
                         e.u.do_click.send_drag = 1;
