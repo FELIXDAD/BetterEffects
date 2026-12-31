@@ -229,6 +229,7 @@ struct State {
     prefs: Mutex<Weak<bae_prefs::PrefsStore>>,
     /// `Folder.current`, once a script sets it.
     current: Mutex<Option<PathBuf>>,
+    plugin_ids: Mutex<crate::plugin_menus::ScriptIds>,
     sockets: sockets::Clients,
     events: Mutex<Vec<(String, String)>>,
     settings: Mutex<Settings>,
@@ -336,6 +337,7 @@ impl Desktop {
         Self(Arc::new(State {
             prefs: Mutex::default(),
             current: Mutex::default(),
+            plugin_ids: Mutex::default(),
             sockets: Default::default(),
             events: Mutex::default(),
             settings: Mutex::new(settings),
@@ -1254,10 +1256,13 @@ impl bae_script::ScriptApplication for Desktop {
             )),
             "menuItem" => {
                 let id = args["id"].as_u64().ok_or("expected a menu command id")?;
-                Ok(menu_command(id).map_or(
-                    Value::Null,
-                    |i| json!({"action": i.action, "params": i.params}),
-                ))
+                if let Some(i) = menu_command(id) {
+                    return Ok(json!({"action": i.action, "params": i.params}));
+                }
+                if self.0.plugin_ids.lock().unwrap().get(id).is_some() {
+                    return Ok(json!({"action": crate::plugin_menus::CHOOSE, "params": ""}));
+                }
+                Ok(Value::Null)
             }
             // A script session's Save, Render or menu command (no window to
             // run it in now): the app runs it right after the run.
@@ -1266,13 +1271,19 @@ impl bae_script::ScriptApplication for Desktop {
                     let id = args["args"]["id"]
                         .as_u64()
                         .ok_or("expected a menu command id")?;
-                    let item = menu_command(id).ok_or("unknown menu command")?;
-                    let params = if item.params.is_empty() {
-                        Value::Null
+                    let menu = if let Some(item) = menu_command(id) {
+                        let params = if item.params.is_empty() {
+                            Value::Null
+                        } else {
+                            serde_json::from_str(item.params).map_err(|e| e.to_string())?
+                        };
+                        bae_ui::Invocation::with_params(item.action, params)
                     } else {
-                        serde_json::from_str(item.params).map_err(|e| e.to_string())?
+                        let Some(menu) = self.0.plugin_ids.lock().unwrap().chosen(id) else {
+                            return Ok(Value::Null);
+                        };
+                        menu
                     };
-                    let menu = bae_ui::Invocation::with_params(item.action, params);
                     let step = serde_json::from_value(args["step"].clone());
                     self.post(match step {
                         Ok(step) => bae_ui::action::part_of(menu, step),
@@ -1335,10 +1346,11 @@ impl bae_script::ScriptApplication for Desktop {
             }
             "menuId" => {
                 let name = args["name"].as_str().ok_or("expected menu title")?;
-                Ok(json!(
-                    menu_item(&|i| i.title == name || bae_ui::tr(i.title) == name)
-                        .map_or(0, |i| script_id(&i))
-                ))
+                if let Some(item) = menu_item(&|i| i.title == name || bae_ui::tr(i.title) == name) {
+                    return Ok(json!(script_id(&item)));
+                }
+                let (_, menus) = bae_aex::stay::menus();
+                Ok(json!(self.0.plugin_ids.lock().unwrap().find(&menus, name)))
             }
             op if op.starts_with("queue") => self.queue(stage, op, args),
             "assetFile" => {

@@ -3,7 +3,7 @@
 //! below one of AE's own commands. Chosen, a command runs in the plug-in's process
 //! ([`bae_aex::stay`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -13,9 +13,50 @@ use bae_ui::menu::{MenuItemSpec, MenuPos};
 use bae_ui::{ActionHandler, Invocation, PanelContext};
 use serde_json::json;
 
-const CHOOSE: &str = "motion.plugin.command";
+pub(crate) const CHOOSE: &str = "motion.plugin.command";
 /// How the ids of the menu items begin.
 const ITEM: &str = "motion.plugin.command.";
+
+/// Runners number commands independently. Keep the pair behind a script's
+/// number for the life of the desktop, even when another plug-in starts first
+/// in the menu order. Never reuse a slot for a different command.
+#[derive(Default)]
+pub(crate) struct ScriptIds(Vec<(PathBuf, i32)>);
+
+impl ScriptIds {
+    // Clear of the AE catalog numbers and the layer style commands.
+    const FIRST: u64 = 100_000;
+
+    pub(crate) fn find(&mut self, menus: &[bae_aex::stay::Menu], name: &str) -> u64 {
+        if name.is_empty() {
+            return 0;
+        }
+        for menu in menus {
+            if let Some(command) = menu.commands.iter().find(|c| c.name.trim() == name) {
+                let pair = (menu.plugin.clone(), command.id);
+                let index = self.0.iter().position(|p| *p == pair).unwrap_or_else(|| {
+                    self.0.push(pair);
+                    self.0.len() - 1
+                });
+                return Self::FIRST + index as u64;
+            }
+        }
+        0
+    }
+
+    pub(crate) fn get(&self, id: u64) -> Option<&(PathBuf, i32)> {
+        self.0
+            .get(usize::try_from(id.checked_sub(Self::FIRST)?).ok()?)
+    }
+
+    /// A plug-in might have disabled or removed the command since the lookup.
+    pub(crate) fn chosen(&self, id: u64) -> Option<Invocation> {
+        let (plugin, command) = self.get(id)?;
+        bae_aex::stay::state(plugin, *command)
+            .0
+            .then(|| Invocation::with_params(CHOOSE, json!({"plugin": plugin, "id": command})))
+    }
+}
 
 /// Where AE's menu `menu` (AEGP_MenuID) is.
 fn path_of(menu: i32) -> &'static [&'static str] {
@@ -198,9 +239,37 @@ impl ActionHandler for PluginCommands {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     use bae_aex::stay::MenuCommand;
+
+    #[test]
+    fn script_ids_distinguish_runners_and_survive_menu_changes() {
+        let plugin = |file: &str, title: &str| bae_aex::stay::Menu {
+            plugin: file.into(),
+            commands: vec![MenuCommand {
+                name: title.into(),
+                id: 5040,
+                ..Default::default()
+            }],
+        };
+        let mut ids = ScriptIds::default();
+        let mut menus = vec![plugin("B", "Second")];
+        assert_eq!(ids.find(&menus, "Missing"), 0);
+        let second = ids.find(&menus, "Second");
+        assert!(bae_catalog::script::menu_command(second).is_none());
+        menus.insert(0, plugin("A", "First"));
+        let first = ids.find(&menus, "First");
+        assert_ne!(first, second);
+        assert_eq!(ids.find(&menus, "Second"), second);
+        menus[1].commands[0].name = "Renamed".into();
+        assert_eq!(ids.find(&menus, "Second"), 0);
+        assert_eq!(ids.find(&menus, "Renamed"), second);
+        assert_eq!(ids.get(second), Some(&(PathBuf::from("B"), 5040)));
+        assert_eq!(ids.get(first), Some(&(PathBuf::from("A"), 5040)));
+        assert!(ids.chosen(first).is_none());
+        assert!(ids.get(5040).is_none());
+        assert!(ids.get(u64::MAX).is_none());
+    }
 
     /// A command is where AE puts it: in the menu and at the place the plug-in named.
     #[test]

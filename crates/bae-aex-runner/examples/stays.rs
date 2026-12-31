@@ -173,6 +173,15 @@ unsafe extern "C" fn chosen(
     handled: *mut ae::A_Boolean,
 ) -> ae::A_Err {
     assert_eq!(command as i32, COMMAND.load(Ordering::Relaxed));
+    if file().with_extension("defer").is_file() {
+        // SAFETY: the host's suite and out value.
+        unsafe {
+            *handled = 1;
+            let utility: &ae::AEGP_UtilitySuite6 = suite(c"AEGP Utility Suite", 13);
+            let request = utility.AEGP_CauseIdleRoutinesToBeCalled.expect("there");
+            return request() | request();
+        }
+    }
     if only_a_command() {
         say("command");
         window::open();

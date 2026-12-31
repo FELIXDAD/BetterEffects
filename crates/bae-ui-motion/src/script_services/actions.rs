@@ -192,7 +192,11 @@ impl Menus {
         id: u64,
         step: bae_model::UndoGroup,
     ) -> Option<Invocation> {
-        let item = super::menu_command(id)?;
+        let Some(item) = super::menu_command(id) else {
+            let desktop = resources.get::<Desktop>()?;
+            let menu = desktop.0.plugin_ids.lock().unwrap().chosen(id)?;
+            return Some(bae_ui::action::part_of(menu, step));
+        };
         let params = match item.params {
             "" => Value::Null,
             params => serde_json::from_str(params).expect("catalog params are JSON"),
