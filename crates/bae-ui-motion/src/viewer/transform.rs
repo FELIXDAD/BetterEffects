@@ -105,14 +105,16 @@ impl LayerEdit {
             ..Transform::default()
         };
         let basis = DMat3::from_mat4(self.parent * auto.camera_matrix());
-        if basis.determinant().abs() < 1e-12 {
+        let determinant = basis.determinant();
+        if determinant.abs() < 1e-12 {
             return start;
         }
         let Some(axis) = (basis.inverse() * world_axis).try_normalize() else {
             return start;
         };
         let [x, y, z] = start.to_array().map(f64::to_radians);
-        let m = DMat3::from_axis_angle(axis, degrees.to_radians())
+        // A mirrored parent reverses the sense of a world-space turn.
+        let m = DMat3::from_axis_angle(axis, degrees.to_radians() * determinant.signum())
             * DMat3::from_euler(EulerRot::XYZ, x, y, z);
         // Same XYZ convention as bae_anim's orientation interpolation:
         // at the Y pole put the remaining angle in Z.

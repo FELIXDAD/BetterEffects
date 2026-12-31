@@ -1152,3 +1152,53 @@ fn three_d_edge_midpoints_project_from_the_card() {
     assert!(handles[1].distance(h.screen(400., 180.)) < 0.1);
     assert!(handles[5].distance(h.screen(400., 420.)) < 0.1);
 }
+
+/// A reflection reverses rotation handedness. Check the motion on screen,
+/// both in a ring's plane (Z) and along its edge-on projection (Y).
+#[test]
+fn three_d_mirrored_parent_follows_z_and_y_drags() {
+    use bae_anim::glam::DVec3;
+
+    let (mut h, child) = measured_card([0.; 3]);
+    let parent = h.solid([100., 100.], [400., 300.]);
+    h.run(
+        "attr.set",
+        json!({"path":parent,"attr":"three_d","value":Value::Bool(true)}),
+    );
+    h.run(
+        "layer.set_parent",
+        json!({"layers":[child],"parent":parent}),
+    );
+    h.run(
+        "attr.set",
+        json!({"path":parent,"attr":"transform:scale","value":Value::Vec3([-100.,100.,100.])}),
+    );
+    h.select(&[&child]);
+    h.frame(Vec::new(), Modifiers::NONE);
+
+    // From the top-left dot clockwise towards the top.
+    let done = h.drag((347., 247.), (381., 228.), Modifiers::NONE);
+    h.apply(&done);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let world = |h: &H| {
+        h.viewer
+            .last_comp
+            .as_ref()
+            .unwrap()
+            .layer(&child)
+            .unwrap()
+            .world_matrix
+    };
+    let dot = world(&h).transform_vector3(DVec3::new(53., -53., 0.));
+    assert!(dot.x > -53. && dot.y < -53., "{dot:?}");
+    h.stage.undo(&h.author).unwrap();
+    h.frame(Vec::new(), Modifiers::NONE);
+
+    // Dragging the green arc towards the right should move the front
+    // of the layer to the right too.
+    let done = h.drag((344., 300.), (374., 300.), Modifiers::NONE);
+    h.apply(&done);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let front = world(&h).transform_vector3(DVec3::NEG_Z);
+    assert!(front.x > 0., "{front:?}");
+}

@@ -872,7 +872,12 @@ impl Turn {
                 DVec2::new(f64::from(d.x * view.aspect), f64::from(d.y)) * f64::from(degrees);
             return (along.is_finite() && along != DVec2::ZERO).then_some(Self::Line(along));
         }
-        let h = g.projection(view, g.axes[(axis + 1) % 3], g.axes[(axis + 2) % 3])?;
+        // As with the edge-on tangent, measure a right-handed world turn
+        // even when a reflected basis reverses the order of the two axes.
+        let u = g.axes[(axis + 1) % 3];
+        let v = g.axes[(axis + 2) % 3];
+        let sense = u.cross(v).dot(g.axes[axis]).signum();
+        let h = g.projection(view, u, v * sense)?;
         (h.determinant().abs() > 1e-12).then(|| Self::Plane(h.inverse()))
     }
 
