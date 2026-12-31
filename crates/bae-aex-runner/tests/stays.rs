@@ -219,6 +219,7 @@ fn a_queue_listener_stays_without_an_idle_hook() {
             "finish\tcallback\t0\t41"
         ]
     );
+    assert!(text.contains("AEGP_GetNumJobItemRenderSettings\tqueue\titem\t0\t"));
     assert!(
         text.contains("試験.bae") && text.contains("AEGP_GetJobItemID\tqueue\tstart\t0\t0 93"),
         "{text}"
