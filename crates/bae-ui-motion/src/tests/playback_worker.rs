@@ -2383,6 +2383,12 @@ fn disk_frames_follow_the_effects_in_each_picture_after_reopen() {
         "layer.trim",
         json!({"layers":[top],"in_point":Time::ZERO,"out_point":p.rate.frame_to_time(4)}),
     );
+    // Keep all four pictures distinct even without the plug-in. An opaque,
+    // static solid can otherwise stand in for all four after removal.
+    p.h.run(
+        "attr.set_expression",
+        json!({"path":top,"attr":"transform:opacity","source":"30 + time * 600"}),
+    );
     p.h.run("effect.apply", json!({"layers":[top],"match_name":name}));
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("test.bae");
