@@ -165,16 +165,26 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 
 #[test]
 fn the_queue_cannot_start_until_the_local_original_is_complete() {
-    check_original(false);
+    check_original("confirm");
 }
 
 #[test]
 fn a_new_render_after_disconnect_still_uses_the_completed_original() {
-    check_original(true);
+    check_original("restart");
+}
+
+#[test]
+fn a_local_render_with_missing_footage_keeps_the_usual_missing_item_handling() {
+    check_original("local");
+}
+
+#[test]
+fn an_unattended_render_copies_without_waiting_for_a_dialog() {
+    check_original("automatic");
 }
 
 #[cfg(test)]
-fn check_original(restart: bool) {
+fn check_original(case: &str) {
     use bae_model::{AssetFile, AuthorId, CommandRegistry, PrimPath, Time};
     use serde_json::json;
     let temp = tempfile::tempdir().unwrap();
@@ -222,6 +232,50 @@ fn check_original(restart: bool) {
         s.policy.mode = Mode::Remote;
         s.choice.role = Role::Edit;
     }
+    if matches!(case, "automatic" | "local") {
+        {
+            let mut s = mount.0.state.lock();
+            s.choice.role = Role::Export;
+            if case == "local" {
+                s.policy.mode = Mode::Local;
+                let mut missing = FootagePlan::default();
+                missing.missing.insert(PrimPath::new("/Card").unwrap());
+                s.plan = Some(Arc::new(missing));
+                std::fs::remove_file(&source).unwrap();
+            }
+        }
+        let mut files = AssetFiles::new(None);
+        let start = Instant::now();
+        let ranges = [(
+            PrimPath::new("/Film").unwrap(),
+            Time::ZERO,
+            Time::from_seconds(1.),
+        )];
+        mount
+            .check()
+            .prepare(&PreviewSnapshot::take(&stage), &ranges, &mut files, || {
+                start.elapsed() > Duration::from_secs(2)
+            })
+            .expect("render must continue without an answer");
+        assert!(mount.0.state.lock().output.is_none());
+        if case == "automatic" {
+            let item = stage.prim(&PrimPath::new("/Card").unwrap()).unwrap();
+            assert_eq!(
+                std::fs::read(files.file(&item).unwrap().unwrap()).unwrap(),
+                b"picture"
+            );
+            assert!(
+                files
+                    .file(&item)
+                    .unwrap()
+                    .unwrap()
+                    .starts_with(&mount.0.cache)
+            );
+        } else {
+            assert!(!mount.0.cache.exists());
+        }
+        return;
+    }
     for allow in [false, true] {
         let check = mount.check();
         let snapshot = PreviewSnapshot::take(&stage);
@@ -253,7 +307,7 @@ fn check_original(restart: bool) {
             std::fs::remove_file(&source).unwrap();
             let asset = stage.prim(&PrimPath::new("/Card").unwrap()).unwrap();
             let mut files = result.unwrap();
-            if restart {
+            if case == "restart" {
                 files = AssetFiles::new(None);
                 let check = mount.check();
                 let snapshot = PreviewSnapshot::take(&stage);
