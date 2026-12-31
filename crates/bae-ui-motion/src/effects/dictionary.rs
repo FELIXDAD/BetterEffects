@@ -923,6 +923,37 @@ mod tests {
     }
 
     #[test]
+    fn sapphire_labels_are_specific_to_the_control_and_its_context() {
+        let mut def = glow();
+        def.match_name = "S_Shake".into();
+        let effect = &BUNDLED.effects.get("S_Shake").expect("bundled Shake").1;
+        let key = Text::Parameter(50);
+        assert_eq!(
+            effect.translate(&def, key, "Amplitude").unwrap().value,
+            "振幅"
+        );
+        assert!(effect.translate(&def, key, "Brightness").is_none());
+        assert!(
+            effect
+                .translate(&def, Text::Parameter(51), "Amplitude")
+                .is_none()
+        );
+        def.params[0].flags.ae_type = Some(10);
+        assert!(effect.translate(&def, key, "Amplitude").is_none());
+        assert_eq!(effect.terms[&Text::Option(1, 1)].value, "普通");
+        assert_eq!(effect.terms[&Text::Option(79, 2)].value, "正常");
+        assert!(!effect.terms.contains_key(&Text::Parameter(108)));
+        assert_eq!(
+            BUNDLED.effects["S_Hotspots"].1.terms[&Text::Parameter(51)].value,
+            "高光阈值"
+        );
+        assert_eq!(
+            BUNDLED.effects["S_Glow"].1.terms[&Text::Parameter(52)].value,
+            "发光阈值"
+        );
+    }
+
+    #[test]
     fn hover_uses_the_matched_original_and_never_explains_an_unmatched_state() {
         let d = read(&sample());
         let mut def = glow();
