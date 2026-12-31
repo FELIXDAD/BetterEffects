@@ -310,6 +310,51 @@ fn measured_writer() -> (PathBuf, MediaEncoders, EncodeSettings) {
 
 #[test]
 #[ignore = "uses the isolated B3ow comparison kit"]
+fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
+    let (folder, set, mut s) = measured_writer();
+    fs::write(folder.join("audio-test-mode"), "timing").unwrap();
+    s.start_number = 37;
+    s.frame_rate = FrameRate::FPS_23_976;
+    s.frames = Some(1);
+    s.audio = Some(bae_media::export::AudioEncodeSettings {
+        sample_rate: 48000,
+        channels: 2,
+        codec: "pcm_s16le".into(),
+    });
+    let mut writer = set.create(&s).unwrap();
+    writer
+        .push_audio(&bae_media::AudioBuffer {
+            sample_rate: 48000,
+            channels: 2,
+            samples: vec![0.25; 2002 * 2],
+        })
+        .unwrap();
+    let (_, alpha) = writer.input_format().unwrap();
+    assert!(
+        writer
+            .push_mapped_rows(
+                PixelFormat::Rgba8,
+                alpha,
+                [64, 34],
+                256,
+                &[127, 0, 0, 255].repeat(64 * 34)
+            )
+            .unwrap()
+    );
+    writer.finish().unwrap();
+    let log = fs::read_to_string(folder.join("answers.tsv")).unwrap();
+    for stage in ["changed", "start"] {
+        let expected = format!(
+            "stage={stage} still=0 first=37 start=37037/24000 step=1001/24000 errors=[0, 0, 0, 0]"
+        );
+        assert!(log.contains(&expected), "{log}");
+    }
+    assert!(log.contains("start=0/1 count=2002 "), "{log}");
+    assert!(log.contains("\tAddFrame\t"), "{log}");
+}
+
+#[test]
+#[ignore = "uses the isolated B3ow comparison kit"]
 fn b3ow_measured_rgb_and_alpha_keep_the_same_coverage() {
     let (folder, set, mut s) = measured_writer();
     let marker = folder.join("audio-test-mode");

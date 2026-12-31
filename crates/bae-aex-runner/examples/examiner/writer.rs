@@ -228,7 +228,7 @@ fn mode() -> Option<String> {
     });
     let value = std::fs::read_to_string(path).ok()?;
     let value = value.trim();
-    (matches!(value, "normal" | "init" | "changed")
+    (matches!(value, "normal" | "init" | "changed" | "timing")
         || (log::is_bae() && matches!(value, "float" | "invalid")))
     .then(|| value.to_owned())
 }
@@ -236,6 +236,26 @@ fn mode() -> Option<String> {
 unsafe fn inspect_sound(io: &Output, spec: Out, stage: &str) -> Option<(i16, i16)> {
     let mode = mode()?;
     let id = number(spec as usize);
+    if mode == "timing" {
+        // SAFETY: all four outputs are local to this callback on the live spec.
+        unsafe {
+            let (mut still, mut first) = (1, 0);
+            let (mut start, mut step) = (std::mem::zeroed(), std::mem::zeroed());
+            let errors = [
+                io.AEGP_GetOutSpecIsStill?(spec, &mut still),
+                io.AEGP_GetOutSpecStartFrame?(spec, &mut first),
+                io.AEGP_GetOutSpecStartTime?(spec, &mut start),
+                io.AEGP_GetOutSpecFrameTime?(spec, &mut step),
+            ];
+            let (a, b, c, d) = (start.value, start.scale, step.value, step.scale);
+            event(
+                "Timing",
+                &format!(
+                    "spec={id} stage={stage} still={still} first={first} start={a}/{b} step={c}/{d} errors={errors:?}"
+                ),
+            );
+        }
+    }
     let read = |tag: &str| {
         let (mut rate, mut channels, mut encoding, mut bytes) = (0.0, 0, 0, 0);
         // SAFETY: the live spec is borrowed from the callback. These are
