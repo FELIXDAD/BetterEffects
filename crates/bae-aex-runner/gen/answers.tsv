@@ -55,7 +55,7 @@ PF GPU Device Suite	AcquireExclusiveDeviceAccess	nothing	没有要清、要锁�
 PF GPU Device Suite	ReleaseExclusiveDeviceAccess	nothing	没有要清、要锁的
 AEGP Layer Suite	AEGP_SetLayerFlag	part	22 个开关里能改 20 个；不能把图层变成空对象，“每个子图层分开渲染”BAE 没有
 PF Color Settings Suite	AEGP_GetNewWorkingSpaceColorProfile	part	OCIO 的工程一律答 Rec. 709（AE 也这样）
-command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	nothing	手册写明停用
+command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	unused	Premiere 源设置效果与导入器之间的命令，AE 效果宿主不发
 command	PF_Cmd_ARBITRARY_CALLBACK	part	六样里会问：释放、压平、还原、插值；不问：新建、复制、比较、转文字、读文字（BAE 直接复制字节）
 command	PF_Cmd_COMPLETELY_GENERAL	part	同一个图层上的 AE 插件之间能互相叫；别的图层、常驻插件不行
 command	PF_Cmd_SMART_RENDER_GPU	part	Metal、CUDA 有；DirectX 12、OpenCL 没有，那样的插件走处理器
@@ -79,16 +79,16 @@ arbitrary data function	PF_Arbitrary_PRINT_FUNC	none	不问：复制成文字时
 arbitrary data function	PF_Arbitrary_SCAN_FUNC	none	不问：复制成文字时没有这个参数
 parameter flag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	pretends	读了没用上（Premiere 用）
 parameter flag	PF_ParamFlag_unused1	nothing	
-parameter type	PF_Param_CUSTOM	none	停用的
+parameter type	PF_Param_CUSTOM	unused	已停用的类型，现有自绘和自定义数据不走此类型
 parameter UI flag	PF_PUI_RADIO_BUTTON	part	认，但画成下拉菜单
 change flag	PF_ChangeFlag_SET_TO_VARY	nothing	手册写明没做
 change flag	PF_ChangeFlag_SET_TO_CONSTANT	nothing	手册写明没做
 get_callback_addr	PF_Callback_OBSOLETE0	nothing	
-get_platform_data	PF_PlatData_RES_REFNUM	none	报“没有”；老 Mac 才用
-get_platform_data	PF_PlatData_SP_PLUG_REF	none	报“没有”；老 Mac 才用
+get_platform_data	PF_PlatData_RES_REFNUM	unused	Mac 上 AE 26.2.1 查询 3 返回 516，未给资源编号，BAE 同样拒绝
+get_platform_data	PF_PlatData_SP_PLUG_REF	unused	Mac 上 AE 26.2.1 查询 5 返回 516，未给插件引用，BAE 同样拒绝
 callback	abort	other	永远答“继续”：用户取消时插件不会停（BAE 直接不要这一帧）
 callback	progress	nothing	BAE 没有单帧的进度条
-callback	app	none	报错并写日志
+callback	app	none	旧可变参数回调，保留明确报错和日志，未核实签名和用途
 callback	get_batch_func_is_deprecated	nothing	手册写明停用
 callback	info_draw_color	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
 callback	info_draw_text	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
@@ -124,3 +124,20 @@ AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒
 AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	这一条命令完了就画，画好叫它；不是另外同时画
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	当场画好再给，不是先给旧的
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	当场画好再给，不是先给旧的
+PF AE App Suite	PF_GetColorAtGlobalPoint	part	自绘事件中取所在 BAE 窗口一个像素，窗口外、多点或无结果返回 515
+field	prefsPC	unused	只随 Premiere 源设置参数转换命令传递，AE 效果宿主不发
+field	prefs_sizeLu	unused	只随 Premiere 源设置参数转换命令传递，AE 效果宿主不发
+field	flat_sdata_size	unused	AE 用自身分配器记录的句柄大小，手册注明不使用该字段
+field	what_fpu	none	Windows 未定义，Mac 手册仍列旧硬件查询值，现代 Mac 缺实测
+field	offscreen_opengl_devicePV	none	现有 GPU 后端未提供离屏 OpenGL 对象，保持为空
+field	offscreen_opengl_contextPV	none	现有 GPU 后端未提供离屏 OpenGL 对象，保持为空
+field	platformPV	none	现有 Metal、CUDA 和 DirectX 设备未提供平台指针，保持为空
+field	preview_ui_width	none	未收到独立预览自绘事件，不把合成或图层区域当预览区域
+field	preview_ui_height	none	未收到独立预览自绘事件，不把合成或图层区域当预览区域
+field	mask0	none	现有采样直接计算，不生成旧取样表，缺 AE 返回值对照
+field	fcm_table	none	现有采样直接计算，不生成旧取样表，缺 AE 返回值对照
+field	fcd_table	none	现有采样直接计算，不生成旧取样表，缺 AE 返回值对照
+field	value_str	none	插件登记的文字会原样回传，AE 26.2.1 的更新、绘制回调也保留。面板显示未验证
+field	value_desc	none	插件登记的文字会原样回传，AE 26.2.1 的更新、绘制回调也保留。面板显示未验证
+field	useExponent	none	登记值会回传。Premiere 文档说明指数滑块，未确认 AE 是否按指数拖动
+field	exponent	none	登记值会回传。Premiere 文档说明指数滑块，未确认 AE 是否按指数拖动

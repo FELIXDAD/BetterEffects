@@ -31,6 +31,9 @@ pub struct UiEvent {
     pub interface: Interface,
     /// Where the pointer is, in the coordinates of `frame`.
     pub point: [i32; 2],
+    /// Local (0,0) in global logical points, when the window position is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_origin: Option<[i32; 2]>,
     /// Which click it is in a row (2: a double-click).
     pub clicks: u32,
     /// Keys held.

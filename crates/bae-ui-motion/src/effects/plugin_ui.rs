@@ -362,6 +362,9 @@ impl Own {
         takes: bool,
     ) {
         let panel = panel_id(cx);
+        if self.waiting.is_some() {
+            screen_sample(ui, panel);
+        }
         let now = ui.input(|i| i.time);
         match drawn::new_answer(asked.effect, asked.param, panel, &mut self.seen) {
             Some(Ok(answer)) => {
@@ -398,6 +401,12 @@ impl Own {
         }
         let look = asked.look.clone();
         let event = |kind, at: Pos2, clicks| UiEvent {
+            screen_origin: ui.input(|i| {
+                i.viewport().inner_rect.map(|r| {
+                    let origin = r.min + asked.rect.min.to_vec2();
+                    [origin.x, origin.y].map(|x| x.round() as i32)
+                })
+            }),
             param: asked.param,
             panel,
             over: look.over,
@@ -853,6 +862,76 @@ pub(crate) fn color_picker(ui: &Ui) {
     }
 }
 
+/// Tag the ordinary eyedropper readback with the requesting window geometry.
+struct ScreenPixel {
+    number: u64,
+    window: Rect,
+    scale: f32,
+}
+
+impl ScreenPixel {
+    fn at(&self, image: &ColorImage, point: [i32; 2]) -> Option<Rgba> {
+        let at = pos2(point[0] as f32, point[1] as f32);
+        if !self.window.contains(at) {
+            return None;
+        }
+        let local = at - self.window.min.to_vec2();
+        let [r, g, b] = bae_ui::color_picker::sample(image, local, self.scale)?;
+        Some([r as f32, g as f32, b as f32, 1.0])
+    }
+}
+
+/// Read only this BAE window on demand. The shell reports screenshots of
+/// floating windows in the root input as well.
+fn screen_sample(ui: &Ui, panel: u64) {
+    let Some((number, point, first)) = drawn::sampling(panel) else {
+        return;
+    };
+    let Some(window) = ui.input(|i| i.viewport().inner_rect) else {
+        drawn::sampled(number, None);
+        return;
+    };
+    let ctx = ui.ctx();
+    let scale = ctx.pixels_per_point();
+    if first {
+        if !window.contains(pos2(point[0] as f32, point[1] as f32)) {
+            drawn::sampled(number, None);
+            return;
+        }
+        let tag = ScreenPixel {
+            number,
+            window,
+            scale,
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(tag)));
+        ctx.request_repaint();
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
+        return;
+    }
+    let viewport = ctx.viewport_id();
+    let reply = ctx.input_for(egui::ViewportId::ROOT, |i| {
+        i.raw.events.iter().find_map(|e| {
+            let egui::Event::Screenshot {
+                viewport_id,
+                user_data,
+                image,
+            } = e
+            else {
+                return None;
+            };
+            let tag = user_data.data.as_ref()?.downcast_ref::<ScreenPixel>()?;
+            if number != tag.number {
+                return None;
+            }
+            let valid = *viewport_id == viewport && tag.window == window && tag.scale == scale;
+            Some(if valid { tag.at(image, point) } else { None })
+        })
+    });
+    if let Some(pixel) = reply {
+        drawn::sampled(number, pixel);
+    }
+}
+
 // ---- drawing ----
 
 fn paint(color: Rgba) -> vello_cpu::peniko::Color {
@@ -1145,6 +1224,20 @@ fn line(
 mod tests {
     use super::*;
 
+    #[test]
+    fn screen_sample_uses_the_window_origin_and_display_scale() {
+        let tag = ScreenPixel {
+            number: 1,
+            window: Rect::from_min_size(pos2(-700., 125.), vec2(3., 2.)),
+            scale: 2.,
+        };
+        let mut image = ColorImage::filled([6, 4], Color32::BLACK);
+        image[(4, 2)] = Color32::from_rgb(0, 255, 0);
+        assert_eq!(tag.at(&image, [-698, 126]), Some([0., 1., 0., 1.]));
+        assert_eq!(tag.at(&image, [-701, 126]), None);
+        assert_eq!(tag.at(&image, [-697, 126]), None);
+    }
+
     fn pixel(image: &ColorImage, x: usize, y: usize) -> [u8; 4] {
         image.pixels[y * image.width() + x].to_array()
     }
@@ -1362,6 +1455,7 @@ mod tests {
                 };
                 let mut output = ctx.run_ui(input, |ui| {
                     own.pointer(ui, true, |kind, at, clicks| UiEvent {
+                        screen_origin: None,
                         param: 1,
                         panel: 1,
                         over: None,
@@ -1396,6 +1490,7 @@ mod tests {
     #[test]
     fn drags_go_only_to_who_follows_them() {
         let event = |kind, x| UiEvent {
+            screen_origin: None,
             param: 1,
             panel: 1,
             over: None,
@@ -1468,6 +1563,7 @@ mod tests {
         assert_eq!((told.len(), told[0], told[13]), (14, 0.05, 0.5));
 
         let event = |kind, _, _| UiEvent {
+            screen_origin: None,
             param: 1,
             panel: 1,
             over: None,

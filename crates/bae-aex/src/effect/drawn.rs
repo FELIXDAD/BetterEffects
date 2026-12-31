@@ -102,6 +102,62 @@ pub fn refreshed() -> u64 {
     REFRESHED.load(Ordering::Relaxed)
 }
 
+/// A single pixel for the plug-in handling an event. A busy sampler declines
+/// another request. A late reply cannot reach the next request.
+struct Sampling {
+    number: u64,
+    panel: u64,
+    point: [i32; 2],
+    sent: bool,
+    answer: Sender<Option<Rgba>>,
+}
+
+static SAMPLE: Mutex<Option<Sampling>> = Mutex::new(None);
+
+/// Only the thread servicing the runner waits, never the panel.
+pub(super) fn sample(panel: u64, point: [i32; 2]) -> Option<Rgba> {
+    static NUMBER: AtomicU64 = AtomicU64::new(1);
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    let (answer, pixel) = channel();
+    {
+        let mut slot = SAMPLE.lock();
+        if slot.is_some() {
+            return None;
+        }
+        *slot = Some(Sampling {
+            number,
+            panel,
+            point,
+            sent: false,
+            answer,
+        });
+    }
+    let result = pixel
+        .recv_timeout(Duration::from_millis(200))
+        .ok()
+        .flatten();
+    SAMPLE.lock().take_if(|s| s.number == number);
+    result
+}
+
+/// A request for this panel, its global point and whether to issue a fresh readback.
+pub fn sampling(panel: u64) -> Option<(u64, [i32; 2], bool)> {
+    let mut slot = SAMPLE.lock();
+    let pending = slot.as_mut().filter(|s| s.panel == panel)?;
+    Some((
+        pending.number,
+        pending.point,
+        !std::mem::replace(&mut pending.sent, true),
+    ))
+}
+
+/// The panel has a pixel or could not read one.
+pub fn sampled(number: u64, value: Option<Rgba>) {
+    if let Some(pending) = SAMPLE.lock().take_if(|s| s.number == number) {
+        let _ = pending.answer.send(value);
+    }
+}
+
 /// A colour a plug-in waits for.
 struct Picking {
     title: String,
@@ -163,6 +219,26 @@ pub fn picked(color: Option<Rgba>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_asking_panel_can_supply_a_window_pixel() {
+        let (answer, reader) = channel();
+        *SAMPLE.lock() = Some(Sampling {
+            number: 44,
+            panel: 8,
+            point: [-18, 19],
+            sent: false,
+            answer,
+        });
+        assert!(sampling(9).is_none());
+        assert_eq!(sampling(8), Some((44, [-18, 19], true)));
+        assert_eq!(sampling(8), Some((44, [-18, 19], false)));
+        sampled(43, None);
+        let green = Some([0., 1., 0., 1.]);
+        sampled(44, green);
+        assert_eq!(reader.try_recv().unwrap(), green);
+        assert!(sampling(8).is_none());
+    }
 
     #[test]
     fn a_panel_gets_its_last_answer_once() {

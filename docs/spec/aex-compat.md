@@ -439,6 +439,15 @@ BAE 现在做了效果控件里的控件区、合成面板和图层面板里的�
 - 拖手柄时插件答 `PF_EO_NEVER_UPDATE`，画面等松开再画；`PF_OutFlag_REFRESH_UI` 把插件画的控件、手柄都重画一遍。
 - 控件要一帧画面：`PF_GetContextAsyncManager` 给，`AEGP_CheckoutOrRender_*` 当场画好再给，不是先给旧的。附录 §12。
 
+自绘控件在已有窗口事件里可通过 `PF_ConvertLocalToGlobal` 把局部点移到窗口所在屏幕位置，再用 `PF_GetColorAtGlobalPoint` 请求一个像素。使用和 BAE 吸管一样的窗口图像及缩放，返回归一化的显示 RGB，窗口不透明。只读发起事件的 BAE 窗口内容，不读取桌面或其他应用，也不把窗口图像交给插件。每次事件最多申请一次截图，只有服务该控件的工作线程等待，200 毫秒内没有结果、缺少位置、窗口移动、超出范围、多点采样或非窗口事件均返回 515。AE 26.2.1 只对照过成功码与不透明度，尚未对照颜色管理和采样边界。
+
+#### 旧接口和滑块的核对范围
+
+- `tests/examiner/ae-26.2.1.tsv` 的 `get_platform_data` 3 和 5 在 Mac 返回 516。零初始化的缓冲区前八字节仍为零，不能据此推断宿主主动清零。保留拒绝，Windows 的 DLL 句柄查询另走编号 4。
+- [PF_OutData](https://ae-plugins.docsforadobe.dev/effect-basics/PF_OutData/) 明确 `flat_sdata_size` 不使用。[Premiere 源设置](https://ppro-plugins.docsforadobe.dev/intro/whats-new/) 的 `TRANSLATE_PARAMS_TO_PREFS` 及两个偏好字段属于导入器与源设置效果的交互。`PF_Param_CUSTOM` 是已有类型表标出的停用类型，自绘控件和自定义数据各有现行入口。
+- [参数类型](https://ae-plugins.docsforadobe.dev/effect-basics/parameters/) 中旧整数、定点滑块已不建议使用，老插件仍可登记。AE 26.2.1 在更新、渲染、事件回调中保留文字和指数，不能由此推断面板显示或拖动方式。[指数滑块说明](https://ae-plugins.docsforadobe.dev/ppro/basic-host-differences/) 针对 Premiere，暂不改变 AE 效果的拖动曲线。
+- [PF_InData](https://ae-plugins.docsforadobe.dev/effect-basics/PF_InData/) 仍列 Mac 的旧浮点硬件字段，Windows 未定义。缺 Mac 实测。旧采样表、独立预览区域、旧应用回调和未接入的设备指针均未判停用。
+
 ### 3.13 常用 suite
 
 辅助进程给出的独立函数表保留原有字段和顺序。每张表在已知字段后至少再留 8 项，包括直接传给插件的基础套件、两种画质的工具函数和 SmartFX 回调。旧式表仍有 64 项。插件调用额外项会得到错误 515，日志按表名和从零开始的序号各记一次。嵌在其他结构里的字段不能加长。
