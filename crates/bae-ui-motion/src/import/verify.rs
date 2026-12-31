@@ -30,7 +30,11 @@ impl FrameChecks {
     pub(crate) fn next_notice(&mut self) -> Option<Dialog> {
         self.notices
             .pop_front()
-            .map(|(title, message)| Dialog::Alert { title, message })
+            .map(|(title, message)| Dialog::Alert {
+                title,
+                message,
+                diagnostics: true,
+            })
     }
 }
 

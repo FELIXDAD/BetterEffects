@@ -78,6 +78,7 @@ pub(super) fn warning(
         .collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     Some(Dialog::Alert {
+        diagnostics: true,
         title: tr("Open Project").to_owned(),
         message: format!("{}\n\n{}", tr(WARNINGS), text(&names)),
     })

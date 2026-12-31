@@ -1990,6 +1990,16 @@ fn alert_label(b: &AlertButton) -> String {
 /// Draws `alert` (modal, centred over the window); the index of the button
 /// chosen, by click or key, when one was.
 pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
+    alert_with_details(ctx, id, alert, |_| {})
+}
+
+/// As [`alert`], with extra controls that leave the alert and its answer buttons intact.
+pub fn alert_with_details(
+    ctx: &egui::Context,
+    id: Id,
+    alert: &Alert,
+    details: impl FnOnce(&mut Ui),
+) -> Option<usize> {
     block_background(ctx, id);
     let mut chosen = alert.pressed(ctx);
     let frame = egui::Frame::window(&ctx.global_style())
@@ -2072,7 +2082,7 @@ pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
             ui.painter().rect_filled(rule, 0.0, ALERT_RULE);
             ui.add_space(14.0);
             // Keep the title, rule and buttons outside long alert messages.
-            let height = (room.y - 26. - 10. - 1. - 14. - 34. - CONTROL_H).max(0.);
+            let height = (room.y - 26. - 10. - 1. - 14. - 22. - CONTROL_H).max(0.);
             egui::ScrollArea::vertical()
                 .min_scrolled_height(height)
                 .max_height(height)
@@ -2083,8 +2093,10 @@ pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
                         )
                         .wrap(),
                     );
+                    ui.add_space(12.0);
+                    details(ui);
                 });
-            ui.add_space(34.0);
+            ui.add_space(22.0);
             ui.allocate_ui_with_layout(
                 vec2(ui.available_width(), CONTROL_H),
                 Layout::right_to_left(Align::Center),
