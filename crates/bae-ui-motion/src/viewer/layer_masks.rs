@@ -165,6 +165,7 @@ impl LayerMasks {
             view,
             tool,
             &painter,
+            None,
         );
         if resp.hovered() {
             let hover = cursor::Hover {

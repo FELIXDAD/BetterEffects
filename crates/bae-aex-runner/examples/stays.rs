@@ -39,6 +39,44 @@ unsafe fn suite<T>(name: &std::ffi::CStr, version: i32) -> &'static T {
     }
 }
 
+/// The same test plug-in as an effect with its own menu.
+///
+/// # Safety
+/// The host's pointers for their respective commands.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn EffectMain(
+    cmd: ae::PF_Cmd,
+    input: *mut ae::PF_InData,
+    out: *mut ae::PF_OutData,
+    _: ae::PF_ParamList,
+    _: *mut ae::PF_LayerDef,
+    _: *mut c_void,
+) -> ae::PF_Err {
+    // SAFETY: the suite, its callbacks, and the out values are live through setup.
+    unsafe {
+        if cmd as u32 == ae::PF_Cmd_PARAMS_SETUP as u32 {
+            (*out).num_params = 1;
+        }
+        if cmd as u32 == ae::PF_Cmd_GLOBAL_SETUP as u32 {
+            BASIC.store((*input).pica_basicP, Ordering::Relaxed);
+            let util: &ae::AEGP_UtilitySuite6 = suite(c"AEGP Utility Suite", 13);
+            let mut id = 0;
+            let mut data = std::ptr::null_mut();
+            let err = util.AEGP_RegisterWithAEGP.unwrap()(
+                std::ptr::null_mut(),
+                c"Effect menu".as_ptr(),
+                &mut id,
+            );
+            if err != 0 {
+                return err;
+            }
+            (*out).my_version = 1 << 19;
+            return GeneralMain((*input).pica_basicP, 126, 2, id, &mut data);
+        }
+    }
+    0
+}
+
 /// # Safety
 /// Called by an AE host when it starts.
 #[unsafe(no_mangle)]
