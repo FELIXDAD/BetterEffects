@@ -112,7 +112,7 @@ impl Choices {
     }
 
     /// The close button, Escape and OK all remember the current checkmarks.
-    pub fn show(&mut self, ctx: &egui::Context) -> bool {
+    pub fn show(&mut self, ctx: &egui::Context) -> Option<bool> {
         use bae_ui::dialog;
         let id = egui::Id::new(MANAGE);
         let done = dialog::window(ctx, id, tr("Plug-in Startup"), |ui| {
@@ -151,17 +151,21 @@ impl Choices {
                 || dialog::keys(ctx, true) != dialog::Outcome::None
         });
         if !done.unwrap_or_else(|| dialog::closed_by_title_bar(ctx, id)) {
-            return false;
+            return None;
         }
-        if !self.rows.is_empty()
-            && let Err(e) = self.source.save(&self.rows)
-        {
-            self.error = Some(
-                tr("Could not save plug-in choices. {error}").replace("{error}", &e.to_string()),
-            );
-            return false;
+        if self.rows.is_empty() {
+            return Some(false);
         }
-        true
+        match self.source.save(&self.rows) {
+            Ok(changed) => Some(changed),
+            Err(e) => {
+                self.error = Some(
+                    tr("Could not save plug-in choices. {error}")
+                        .replace("{error}", &e.to_string()),
+                );
+                None
+            }
+        }
     }
 }
 
@@ -197,6 +201,9 @@ fn show_row(ui: &mut egui::Ui, row: &mut bae_aex::startup::Failure) {
 /// Why, in the user's language where BAE knows the cause; otherwise what the
 /// plug-in or its host reported.
 pub fn reason(detail: &str) -> String {
+    if detail == bae_aex::startup::DISABLED {
+        return tr(detail).to_owned();
+    }
     let says =
         |text: &str, says: &str| tr(text).replace("{says}", says.trim_end_matches(['.', '。']));
     match NotLoaded::of(detail) {

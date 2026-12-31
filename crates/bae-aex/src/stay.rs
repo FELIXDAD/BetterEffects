@@ -486,23 +486,43 @@ pub(crate) fn start(
     for path in files {
         starts.start(path, None);
     }
-    for (path, file) in &kept.lock().files {
-        if let Err(why) = &file.stays
-            && why != ADOBES
-        {
-            startup.failed(path, why);
+    starts.report(startup, |_| true, any);
+}
+
+/// Only retry re-enabled general plug-ins still present in this search.
+pub(crate) fn retry(files: &[PathBuf], startup: &crate::startup::Startup) {
+    let Some(starts) = STARTS.get() else { return };
+    let mut any = false;
+    for path in startup.take_retries() {
+        if files.contains(&path) {
+            starts.start(path, None);
+            any = true;
         }
     }
-    if !any {
-        return;
-    }
-    let nobody = BAE.lock().residents.is_empty();
-    if nobody {
-        WANTED.store(false, Ordering::Release);
-    }
+    starts.report(startup, |path| files.contains(path), any);
 }
 
 impl Starts {
+    /// Each synchronous start has already written its result to kept, including first failures.
+    fn report(
+        &self,
+        startup: &crate::startup::Startup,
+        included: impl Fn(&PathBuf) -> bool,
+        tried: bool,
+    ) {
+        for (path, file) in &self.kept.lock().files {
+            if let Err(why) = &file.stays
+                && why != ADOBES
+                && included(path)
+            {
+                startup.failed(path, why, &[]);
+            }
+        }
+        if tried && BAE.lock().residents.is_empty() {
+            WANTED.store(false, Ordering::Release);
+        }
+    }
+
     /// Starts the plug-in file `path`, for its `command` if there is one: it stays if it asks
     /// for idle time, or for its command.
     fn start(&self, path: PathBuf, command: Option<i32>) {

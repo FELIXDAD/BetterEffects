@@ -187,7 +187,11 @@ pub fn notes(unused: &[Unused]) -> Vec<Note> {
         if notes.iter().all(|n| n.path != path) {
             notes.push(Note {
                 name: unused.name(),
-                text: crate::plugin_failures::reason(&unused.why),
+                text: if unused.why == bae_aex::startup::DISABLED {
+                    tr("You disabled it.").into()
+                } else {
+                    crate::plugin_failures::reason(&unused.why)
+                },
                 path,
             });
         }

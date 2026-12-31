@@ -85,7 +85,7 @@ def try_it(results, program, out):
     bae.shot("the line")
     results.add(bool(link), "a line says that a plug-in could not be loaded")
     if link:
-        why = lambda: mouse.rects(f"needs\\.aex[\\s\\S]*missing: {MISSING}")  # noqa: E731
+        why = lambda: names(me, r"^needs\.aex$", f"missing: {MISSING}", "^Disable All$")  # noqa: E731
         said = None
         # (A click can be lost while it still prepares things.)
         for _ in range(3):

@@ -676,6 +676,7 @@ const ZH: &[(&str, &str)] = &[
     ),
     (crate::misplaced::OPEN, "打开文件夹"),
     // Plug-ins that could not be loaded: the line and the box behind it
+    ("You disabled it.", "你停用了"),
     ("Plug-in Startup", "插件启动"),
     ("Disable All", "全部禁用"),
     ("Enable All", "全部启用"),

@@ -3203,8 +3203,13 @@ impl Shell {
                 return true;
             }
             AGAIN => {
-                searcher.search(folders::added(draft));
-                self.folders_tried = true;
+                self.folders_tried = self.workspace.preferences_open();
+                let added = if self.folders_tried {
+                    folders::added(draft)
+                } else {
+                    folders::added(&self.prefs.current())
+                };
+                searcher.search(added);
                 return true;
             }
             OPEN => {
@@ -4329,7 +4334,7 @@ impl Shell {
                 {
                     let changed = report.changed_footage.clone();
                     bae_ui_motion::check_opened_footage(self.app.resources(), changed);
-                    shared.ae_project_opened(report);
+                    shared.ae_project_opened(report, self.app.resources());
                 }
             }
             Err(error) => {
