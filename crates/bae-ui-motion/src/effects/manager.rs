@@ -478,7 +478,7 @@ mod tests {
         let names = |m: &EffectManager| -> Vec<String> {
             m.shown(installed)
                 .iter()
-                .map(|r| super::effect_name(&r.def.match_name, Some(&r.def)))
+                .map(|r| crate::effects::effect_name(&r.def.match_name, Some(&r.def)))
                 .collect()
         };
         let all = names(&m);
