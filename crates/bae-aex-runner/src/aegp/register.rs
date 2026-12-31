@@ -342,5 +342,7 @@ mod tests {
         }
         // SAFETY: this startup acknowledgement reads no parameters.
         assert_eq!(unsafe { unsupported_io() }, ok());
+        assert!(take_classic_request());
+        assert!(!take_classic_request());
     }
 }
