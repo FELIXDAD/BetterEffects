@@ -79,7 +79,6 @@ impl FrameCall {
             sounds_wanted: Vec::new(),
             layers_wanted: None,
             ahead: false,
-            queue_rendering: false,
             told_old: false,
             rendering: false,
             read: Vec::new(),
