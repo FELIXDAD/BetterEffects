@@ -150,6 +150,32 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The entry point can read the application before registering its hooks. A
+/// script exception has its own handle, and does not break the next request.
+#[test]
+fn a_general_plugin_can_run_scripts_before_its_first_idle() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = install(folder.path(), "scripts_at_start", true);
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let mut asked = Vec::new();
+    let stays = runner
+        .stay_with_scripts(&path, 0, |script| {
+            asked.push(script.source.clone());
+            assert!(!script.can_wait);
+            let result = match script.source.as_str() {
+                "app.version" => Ok("26.2.1".into()),
+                "throw 'error'" => Err("error".into()),
+                "String(6 * 7)" => Ok("42".into()),
+                _ => panic!("unexpected script"),
+            };
+            (result, 8)
+        })
+        .unwrap();
+    assert_eq!(asked, ["app.version", "throw 'error'", "String(6 * 7)"]);
+    assert!(!stays.idle);
+    assert!(stays.commands.is_empty());
+}
+
 /// It is told that the program is AE. Called over and over while BAE is in front, and not else;
 /// its scripts run in BAE; it is told when BAE ends.
 #[test]

@@ -135,5 +135,9 @@ crate-type = ["cdylib"]
 name = "stays"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "scripts_at_start"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true
