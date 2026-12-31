@@ -1635,28 +1635,21 @@ impl Panel for CompositionViewer {
                 None => ui.ctx().request_repaint(),
             }
         }
-        let mut resolution = {
+        let (plays, own, viewer) = {
             let s = session.lock();
-            // Preview ▸ Resolution overrides the viewer's while playing.
-            match s.preview_options().resolution.filter(|_| s.is_playing()) {
+            let (plays, own) = (s.is_playing(), s.preview_options().resolution);
+            let viewer = match own.filter(|_| plays) {
                 Some(r) => [r; 2],
                 None if s.fixed_resolution => comp_steps(cx.stage, &info.path),
                 None => [render_factor_auto(mag); 2],
-            }
-        };
-        // The performance level plays a large comp smaller, unless Preview ▸ Resolution says
-        // how large it is.
-        let mut reduced = None;
-        let (plays, by_level) = {
-            let s = session.lock();
-            (s.is_playing(), s.preview_options().resolution.is_none())
+            };
+            (plays, own, viewer)
         };
         let smaller = bae_gpu::level::now().play_factor(info.width, info.height);
-        let plays_smaller = by_level && smaller > resolution[0].min(resolution[1]);
-        if plays && plays_smaller {
-            resolution = resolution.map(|r| r.max(smaller));
-            reduced = Some((smaller, "While Playing"));
-        }
+        let plays_smaller = own.is_none() && smaller > viewer[0].min(viewer[1]);
+        let play_at = own.map_or_else(|| viewer.map(|r| r.max(smaller)), |r| [r; 2]);
+        let mut resolution = if plays { play_at } else { viewer };
+        let mut reduced = (plays && plays_smaller).then_some((smaller, "While Playing"));
         // Fast Previews while something is dragged.
         let interacting = resp.dragged() || self.select.busy() || session.lock().scrub.is_some();
         self.observe_render_cost(&info.path, &session);
@@ -1984,7 +1977,7 @@ impl Panel for CompositionViewer {
                     .focused_panel
                     .is_some_and(|id| matches!(id.kind(), "footage" | "layer"));
                 // (Frames of the viewer's own size would not be played.)
-                if playback.is_none()
+                let plan = if playback.is_none()
                     && !plays_smaller
                     && !source_focused
                     && prefs.bool(bae_prefs::keys::CACHE_FRAMES_WHEN_IDLE)
@@ -2008,19 +2001,23 @@ impl Panel for CompositionViewer {
                         prefs.int("previews.idle_delay_before_caching") as u64,
                     );
                     let elapsed = now.duration_since(since);
-                    let plan = if !active && elapsed >= delay {
+                    if !active && elapsed >= delay {
                         crate::playback::idle::Plan::from_prefs(&prefs, &info, time)
                     } else {
                         ui.ctx()
                             .request_repaint_after(delay.saturating_sub(elapsed));
                         None
-                    };
-                    gpu.playback.prefetch(plan);
+                    }
                 } else {
                     self.idle = None;
-                    gpu.playback.prefetch(None);
-                }
-                gpu.playback.publish_ranges(&session, info.frame_rate);
+                    None
+                };
+                gpu.playback.publish_at(
+                    &session,
+                    info.frame_rate,
+                    (!plays).then_some(play_at),
+                    plan,
+                );
             }
         }
         if self.gpu.is_none() && playback.as_ref().is_some_and(|pb| pb.caching.is_some()) {
