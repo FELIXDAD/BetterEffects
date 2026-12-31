@@ -50,7 +50,9 @@ pub fn audio_rate(stage: &Stage) -> u32 {
         .map_or(48_000, |rate| rate.round() as u32)
 }
 
+mod compact;
 mod container;
+pub use compact::HistoryRewrite;
 mod contents;
 mod tail;
 
@@ -351,6 +353,10 @@ impl Project {
                 .map(|l| (l.id().clone(), l.doc().clone()))
                 .collect(),
             skipped: self.skipped.clone(),
+            archive_of: stage
+                .sublayers()
+                .find_map(Sublayer::checkpoint_archive)
+                .map(Path::to_owned),
             files_of: self.location().map(Path::to_owned),
             holds_files: self.origin.as_ref().is_some_and(|o| o.holds_files),
             origin: self.origin.clone(),
@@ -440,10 +446,20 @@ impl Project {
             origin.stamp = None;
         }
         self.origin = Some(origin);
+        self.follow_archive(&saved.path);
+    }
+
+    fn follow_archive(&mut self, path: &Path) {
+        for layer in self.stage.sublayers.values_mut() {
+            if layer.doc().is_shallow() {
+                layer.use_checkpoint_archive(path);
+            }
+        }
     }
 
     /// The project's file has another name or place now, and is the same one.
     pub fn moved_to(&mut self, path: &Path) {
+        self.follow_archive(path);
         if let Some(origin) = &mut self.origin {
             origin.path = path.to_owned();
         }
@@ -729,7 +745,11 @@ fn open_inner(
         let bytes = blobs
             .get(id)
             .ok_or_else(|| ProjectError::MissingSublayer(id.clone()))?;
-        sublayers.push(Sublayer::from_snapshot(id.clone(), bytes)?);
+        let mut layer = Sublayer::from_snapshot(id.clone(), bytes)?;
+        if layer.doc().is_shallow() {
+            layer.use_checkpoint_archive(path);
+        }
+        sublayers.push(layer);
     }
     let mut project = Project {
         stage: Stage::from_sublayers(sublayers)?,

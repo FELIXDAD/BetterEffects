@@ -46,7 +46,7 @@ pub struct RetentionTier {
 /// How long automatic snapshots are kept. Named versions are never pruned.
 ///
 /// Default: every snapshot of the last hour, then the newest of each hour for
-/// a day, then the newest of each day (UTC) for 30 days.
+/// a day, daily for 30 days and weekly for 180 days (UTC).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Retention {
     /// Youngest first, `until` increasing. Snapshots older than the last tier's
@@ -70,6 +70,10 @@ impl Default for Retention {
                 RetentionTier {
                     until: 30 * DAY,
                     every: Some(DAY),
+                },
+                RetentionTier {
+                    until: 180 * DAY,
+                    every: Some(7 * DAY),
                 },
             ],
         }

@@ -420,6 +420,87 @@ impl ChangeStore {
         new_store.encode_from(start_vv, start_frontiers, latest_vv, latest_frontiers)
     }
 
+    /// BAE patch: estimate a prefix of one block without encoding it.
+    /// Loro's normal block heuristic counts a map set as three bytes even
+    /// when the value is a large path or binary. Count those values here.
+    /// A caller only deciding whether to defer can skip large cold blocks.
+    pub fn update_block_hint(
+        &self,
+        id: ID,
+        end: Counter,
+        budget: usize,
+        decode_large: bool,
+    ) -> Option<(Counter, usize)> {
+        use crate::{container::list::list_op::InnerListOp, op::InnerContent};
+        let block = self.get_block_that_contains(id)?;
+        let end = end.min(block.counter_range.1);
+        if let ChangesBlockContent::Bytes(bytes) = &block.content {
+            if bytes.bytes.len() <= budget || !decode_large {
+                return Some((end, bytes.bytes.len().max(1)));
+            }
+        }
+        drop(block);
+        let first = self.get_change(id)?;
+        let changes = first.block.content.try_changes()?;
+        let mut next = id.counter;
+        let mut size = 0usize;
+        for change in &changes[first.change_index..] {
+            for op in change.ops.iter() {
+                let after = op.counter + op.atom_len() as Counter;
+                if after <= next {
+                    continue;
+                }
+                let value = match &op.content {
+                    InnerContent::Map(m) => {
+                        m.key.len()
+                            + m.value
+                                .as_ref()
+                                .map_or(0, EstimatedSize::estimate_storage_size)
+                    }
+                    InnerContent::List(InnerListOp::Set { value, .. }) => {
+                        value.estimate_storage_size()
+                    }
+                    InnerContent::List(InnerListOp::Insert { slice, .. }) => {
+                        let skip = (next - op.counter) as usize;
+                        for item in &slice.as_slice()[skip..] {
+                            let bytes = item.estimate_storage_size().saturating_add(4);
+                            if size > 0 && bytes > budget.saturating_sub(size) {
+                                return Some((next, size));
+                            }
+                            size = size.saturating_add(bytes);
+                            next += 1;
+                            if next >= end || size >= budget {
+                                return Some((next, size));
+                            }
+                        }
+                        continue;
+                    }
+                    _ => op.estimate_storage_size(),
+                };
+                let bytes = value.saturating_add(12);
+                if size > 0 && bytes > budget.saturating_sub(size) {
+                    return Some((next, size));
+                }
+                size = size.saturating_add(bytes);
+                next = end.min(after);
+                if next >= end || size >= budget {
+                    return Some((next, size));
+                }
+            }
+        }
+        (next > id.counter).then_some((next, size))
+    }
+
+    /// BAE patch: encode fixed, already committed ranges on a cloned store
+    /// handle, without the document's transaction barrier or its oplog lock.
+    pub fn export_ranges_aside(&self, spans: &[IdSpan]) -> Result<Vec<u8>, crate::LoroEncodeError> {
+        use crate::encoding::{encode_with, EncodeMode};
+        encode_with(EncodeMode::FastUpdates, &mut |out| {
+            self.export_blocks_in_range(spans, out);
+            Ok(())
+        })
+    }
+
     pub(super) fn export_blocks_in_range<W: std::io::Write>(&self, spans: &[IdSpan], w: &mut W) {
         // A change store needs each peer's counters to be contiguous, so merge the
         // ranges of each peer and put the k-th range of every peer into the k-th
@@ -880,16 +961,72 @@ impl ChangeStore {
         }
     }
 
+    /// BAE patch: after reopening a snapshot, decompress its index on
+    /// the merge worker without holding the document or its live KV lock.
+    /// Call on a cloned handle, before the first prepare_to_merge_step.
+    pub fn prefetch_merge_blocks(&self) {
+        let (table, version) = {
+            let kv = self.external_kv.lock();
+            let version = self.external_vv.lock().clone();
+            if self.cached_through(&version) {
+                return;
+            }
+            (kv.clone_store(), version)
+        };
+        // Headers alone: parsing operations would mutate the live arena.
+        let mut blocks = Vec::new();
+        for (key, bytes) in table.lock().scan(Bound::Unbounded, Bound::Unbounded) {
+            if key.len() != 12 {
+                continue;
+            }
+            let Ok(block) = ChangesBlock::from_bytes(bytes) else {
+                // Leave corrupt-block reporting to the regular read.
+                return;
+            };
+            blocks.push((ID::from_bytes(&key), Arc::new(block)));
+        }
+        // Never expose a partial peer prefix to a concurrent append. Keep
+        // locally extended blocks, and discard this read if a flush raced it.
+        let mut inner = self.inner.lock();
+        if inner.retired || *self.external_vv.lock() != version {
+            return;
+        }
+        for (id, block) in blocks {
+            inner.mem_parsed_kv.entry(id).or_insert(block);
+        }
+    }
+
+    // BAE patch: see BAE-PATCH.md (9). Only for full histories. After a
+    // save the writer normally still has every block. Check for holes too:
+    // a reopened document may have only the last block of each author.
+    fn cached_through(&self, vv: &VersionVector) -> bool {
+        let inner = self.inner.lock();
+        vv.iter().all(|(&peer, &end)| {
+            let mut next = 0;
+            for (id, block) in inner.mem_parsed_kv.range(ID::new(peer, 0)..) {
+                if id.peer != peer || id.counter != next {
+                    break;
+                }
+                next = block.counter_range.1;
+                if next >= end {
+                    break;
+                }
+            }
+            next >= end
+        })
+    }
+
     // BAE patch: see BAE-PATCH.md (9).
     /// [`Self::visit_all_changes`] for the next `limit` blocks, from the start or
     /// from where the last call says to go on.
     pub(crate) fn visit_some(
         &self,
+        vv: &VersionVector,
         from: Option<ID>,
         limit: usize,
         mut f: impl FnMut(&Change),
     ) -> Option<ID> {
-        if from.is_none() {
+        if from.is_none() && !self.cached_through(vv) {
             self.ensure_block_loaded_in_range(Bound::Unbounded, Bound::Unbounded);
         }
         let mut inner = self.inner.lock();
@@ -1554,46 +1691,58 @@ mod mut_external_kv {
             store.set(FRONTIERS_KEY, frontiers_bytes.into());
         }
 
-        /// BAE patch: the block part of [`Self::flush_and_compact`] for at most `limit`
-        /// blocks, from block `from` on. Returns the block to go on from, or `None` once
-        /// every block was looked at. The version and frontiers keys are still written by
-        /// `flush_and_compact` only; a block flushed here and extended later is unflushed
-        /// again and written again there, as between two exports.
-        pub(crate) fn flush_some(&self, from: Option<ID>, limit: usize) -> Option<ID> {
+        /// BAE: pin only one immutable block. A writer extending it uses
+        /// Arc::make_mut, so the pointer also identifies the exact revision.
+        pub(crate) fn pending_block(&self, from: Option<ID>) -> Option<(ID, Arc<ChangesBlock>)> {
+            let inner = self.inner.lock();
+            let start = from.map_or(Bound::Unbounded, Bound::Included);
+            inner.mem_parsed_kv.range((start, Bound::Unbounded))
+                .find(|(_, block)| !block.flushed)
+                .map(|(id, block)| (*id, block.clone()))
+        }
+
+        /// Encode without holding the transaction, op log or change store.
+        pub(crate) fn encode_pending(&self, block: &Arc<ChangesBlock>) -> ChangesBlockBytes {
+            block.clone().to_bytes(&self.arena)
+        }
+
+        /// Return the number of consecutive retries still outstanding.
+        /// Continuous input can keep replacing the tail; on the third
+        /// collision encode just that block under the normal write locks.
+        pub(crate) fn publish_pending(
+            &self,
+            id: ID,
+            original: &Arc<ChangesBlock>,
+            mut bytes: ChangesBlockBytes,
+            retries: u8,
+        ) -> u8 {
             let mut store = self.external_kv.lock();
             let mut inner = self.inner.lock();
-            let mut external_vv = self.external_vv.lock();
-            let mut flushed = 0;
-            let blocks = match from {
-                Some(from) => inner.mem_parsed_kv.range_mut(from..),
-                None => inner.mem_parsed_kv.range_mut(..),
+            let Some(block) = inner.mem_parsed_kv.get_mut(&id) else {
+                return 0;
             };
-            for (id, block) in blocks {
-                if block.flushed {
-                    continue;
-                }
-                if flushed == limit {
-                    return Some(*id);
-                }
-                let id_bytes = id.to_bytes();
-                let counter_start = external_vv.get(&id.peer).copied().unwrap_or(0);
-                assert!(
-                    counter_start < block.counter_range.1,
-                    "Peer={} Block Counter Range={:?}, counter_start={}",
-                    id.peer,
-                    &block.counter_range,
-                    counter_start
-                );
-                if counter_start > block.counter_range.0 {
-                    assert!(store.get(&id_bytes).is_some());
-                }
-                external_vv.insert(id.peer, block.counter_range.1);
-                let bytes = block.to_bytes(&self.arena);
-                store.set(&id_bytes, bytes.bytes);
-                Arc::make_mut(block).flushed = true;
-                flushed += 1;
+            if block.flushed {
+                return 0;
             }
-            None
+            if !Arc::ptr_eq(block, original) {
+                if retries < 2 {
+                    return retries + 1;
+                }
+                bytes = block.to_bytes(&self.arena);
+            }
+            let mut external_vv = self.external_vv.lock();
+            let counter_start = external_vv.get(&id.peer).copied().unwrap_or(0);
+            assert!(counter_start < block.counter_range.1);
+            let key = id.to_bytes();
+            if counter_start > block.counter_range.0 {
+                assert!(store.get(&key).is_some());
+            }
+            external_vv.insert(id.peer, block.counter_range.1);
+            store.set(&key, bytes.bytes.clone());
+            let block = Arc::make_mut(block);
+            block.content = ChangesBlockContent::Bytes(bytes);
+            block.flushed = true;
+            0
         }
     }
 }
@@ -2729,6 +2878,29 @@ mod test {
             changes.push(convert_change_to_remote(&oplog.arena, c));
         });
         assert_eq!(changes_parsed, changes);
+    }
+
+    #[test]
+    fn continuously_extended_tail_flushes_on_third_collision() {
+        let doc = LoroDoc::new_auto_commit();
+        let text = doc.get_text("t");
+        text.insert(0, "a", PosType::Unicode).unwrap();
+        doc.commit_then_renew();
+        let store = doc.oplog().lock().change_store().clone();
+        let mut retries = 0;
+        for expected in [1, 2, 0] {
+            let (id, pinned) = store.pending_block(None).unwrap();
+            let bytes = store.encode_pending(&pinned);
+            text.insert(text.len_unicode(), "b", PosType::Unicode).unwrap();
+            doc.commit_then_renew();
+            let _log = doc.oplog().lock();
+            retries = store.publish_pending(id, &pinned, bytes, retries);
+            assert_eq!(retries, expected);
+        }
+        assert!(store.pending_block(None).is_none());
+        let copy = LoroDoc::new_auto_commit();
+        copy.import(&doc.export(ExportMode::Snapshot).unwrap()).unwrap();
+        assert_eq!(copy.get_text("t").to_string(), "abbb");
     }
 
     #[test]

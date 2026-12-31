@@ -1093,6 +1093,13 @@ impl Stage {
         sublayer: &SublayerId,
         blobs: &[Vec<u8>],
     ) -> Result<StageEvent> {
+        if self.previewing
+            && let Some(layer) = self.sublayers.get_mut(sublayer)
+            && layer.preview_edition().is_some()
+            && let Some(changes) = layer.replace_baseline(blobs)?
+        {
+            return Ok(self.imported(sublayer, None, changes));
+        }
         self.end_preview();
         let before = self.before_import(sublayer);
         let layer = self
@@ -1124,6 +1131,13 @@ impl Stage {
     }
 
     pub fn import_updates(&mut self, sublayer: &SublayerId, bytes: &[u8]) -> Result<StageEvent> {
+        if self.previewing
+            && let Some(layer) = self.sublayers.get_mut(sublayer)
+            && layer.preview_edition().is_some()
+            && let Some(changes) = layer.replace_baseline(&[bytes])?
+        {
+            return Ok(self.imported(sublayer, None, changes));
+        }
         self.end_preview();
         let before = self.before_import(sublayer);
         let layer = self
