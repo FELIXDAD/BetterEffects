@@ -1190,9 +1190,15 @@ pub(crate) fn check_memory(bytes: u64) -> Result<(), SyncError> {
 
 pub(crate) fn history_bytes(doc: &LoroDoc) -> u64 {
     let store = doc.inner().oplog().lock().change_store().clone();
-    doc.inner()
-        .shallow_root_bytes()
-        .saturating_add(store.history_bytes()) as u64
+    let (stored, pending) = store.history_bytes();
+    let mut bytes = doc.inner().shallow_root_bytes().saturating_add(stored) as u64;
+    // 277 MB stored vs 351 MB unpacked on the 335 MiB mask project.
+    // Allow a third for compression without decoding cold blocks. Do not
+    // inflate small projects or unflushed edits already counted at full size.
+    if bytes > PREPARE_LIMIT {
+        bytes = bytes.saturating_add(bytes / 3);
+    }
+    bytes.saturating_add(pending as u64)
 }
 
 /// Pin only handles on the UI thread. Check memory on the worker, before

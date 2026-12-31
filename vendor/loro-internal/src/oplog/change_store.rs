@@ -424,8 +424,9 @@ impl ChangeStore {
     /// blocks to estimate a view would itself materialize the whole history.
     /// Include recent, unflushed edits (conservatively counting a replaced
     /// tail twice). Do not reenter either lock when estimating a block.
-    pub fn history_bytes(&self) -> usize {
-        let (mut bytes, pending) = {
+    /// Return the stored length and the unflushed estimate separately.
+    pub fn history_bytes(&self) -> (usize, usize) {
+        let (stored, pending) = {
             let kv = self.external_kv.lock();
             let inner = self.inner.lock();
             let pending = inner.mem_parsed_kv.iter()
@@ -434,12 +435,13 @@ impl ChangeStore {
                 .collect::<Vec<_>>();
             (kv.size(), pending)
         };
+        let mut bytes = 0usize;
         for (id, end) in pending {
             let size = self.update_block_hint(id, end, usize::MAX, false)
                 .map_or(usize::MAX, |(_, n)| n);
             bytes = bytes.saturating_add(size);
         }
-        bytes
+        (stored, bytes)
     }
 
     /// BAE patch: estimate a prefix of one block without encoding it.
