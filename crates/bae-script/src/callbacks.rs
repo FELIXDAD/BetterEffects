@@ -1002,3 +1002,36 @@ fn a_script_asks_for_a_color() {
         assert_eq!(report.alerts, [says]);
     }
 }
+
+#[test]
+fn panel_callback_locates_null_access_for_only_the_failed_click() {
+    let _turn = COLLECTING.write().unwrap_or_else(|e| e.into_inner());
+    let mut desk = Desk::new(false);
+    let source = r#"function readSetting(target, key) {
+    return target[key];
+}
+var w = new Window("palette", "Test");
+var b = w.add("button", undefined, "Go");
+var count = 0;
+b.onClick = function () {
+    if (++count === 1) readSetting(null, "private-value");
+    b.text = "Done";
+};
+w.show();"#;
+    let opened = desk.run(json!({"source": source, "interactive": true}));
+    assert_eq!(opened.error, None);
+    let id = desk.control("button")["id"].clone();
+    let window = desk.windows.windows().remove(0).id;
+    let click = json!({"window": window, "event": {"id": id, "kind": "onClick", "value": null}});
+    let first = desk.run(click.clone());
+    assert!(first.error.unwrap().contains("null is not an object"));
+    let at = first.error_at.expect("callback location");
+    for word in ["readSetting()", "line 2", "is null", "cannot read […]"] {
+        assert!(at.contains(word), "{at}");
+    }
+    assert!(!at.contains("private-value") && !at.contains("return "));
+    let next = desk.run(click);
+    assert_eq!(next.error, None);
+    assert_eq!(next.error_at, None);
+    assert_eq!(desk.control("button")["text"], "Done");
+}
