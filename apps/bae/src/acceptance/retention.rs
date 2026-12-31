@@ -122,3 +122,61 @@ fn history_retention_needs_confirmation_and_checks_for_a_late_sync() {
     key(&mut h, Modifiers::NONE, Key::Enter);
     assert_eq!(h.state().dialogs.errors, [crate::collab::RETENTION_CHANGED]);
 }
+
+#[test]
+fn history_pictures() {
+    crate::i18n::init_from_env();
+    let mut h = gui_sized(Gui::new(), egui::vec2(1110.0, 715.0));
+    let language = std::env::var("BAE_LANG").unwrap();
+    let capture = |h: &mut Ui, what: &str| {
+        settle(h);
+        h.run_steps(12);
+        let img = h.render().expect("offscreen renderer");
+        let out = std::env::var("RUNNER_TEMP").unwrap();
+        let file = std::fs::File::create(format!("{out}/shots/{language}-{what}.png")).unwrap();
+        let mut png = png::Encoder::new(file, img.width(), img.height());
+        png.set_color(png::ColorType::Rgba);
+        png.set_depth(png::BitDepth::Eight);
+        png.write_header()
+            .unwrap()
+            .write_image_data(img.as_raw())
+            .unwrap();
+    };
+
+    let label = bae_ui::tr(LABEL);
+    let stop = bae_ui::tr("Stop Waiting");
+    h.state_mut()
+        .doc
+        .set_retention(HistoryRetention::Day)
+        .unwrap();
+    show_settings(&mut h);
+    capture(&mut h, "settings");
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    blocker(&h.state().doc, "desk-1", "Sam");
+    blocker(&h.state().doc, "desk-2", "Alex");
+    open_menu(&mut h);
+    capture(&mut h, "collaboration");
+    h.get_by_role_and_label(Role::ComboBox, label).click();
+    capture(&mut h, "choices");
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    if dialog_open(&h) {
+        h.query_all_by_role_and_label(Role::Button, stop)
+            .next()
+            .unwrap()
+            .click();
+        capture(&mut h, "confirm");
+    }
+    let mut h = gui_sized(Gui::new(), egui::vec2(1110.0, 715.0));
+    let state = bae_ui_motion::dialogs::retention::Status {
+        generation: h.state().doc.generation(),
+        ask: true,
+        writable: true,
+        ..Default::default()
+    };
+    h.state()
+        .app
+        .resource::<bae_ui_motion::SharedDialogs>()
+        .unwrap()
+        .publish_retention(state, false);
+    capture(&mut h, "first");
+}

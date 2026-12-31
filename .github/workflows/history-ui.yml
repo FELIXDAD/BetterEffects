@@ -1,0 +1,72 @@
+name: Project history checks
+on:
+  push:
+    branches: ['tmp/history-ui-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  CARGO_BUILD_JOBS: '4'
+  BAE_HOME: ${{ github.workspace }}/.bae-test
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libfontconfig1-dev libudev-dev libxkbcommon-dev libwayland-dev pkg-config fonts-noto-cjk mesa-vulkan-drivers
+          mkdir -p "$BAE_HOME" "$RUNNER_TEMP/desktop"
+          chmod 700 "$RUNNER_TEMP/desktop"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/desktop" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: shell-linux
+          save-if: false
+      - name: Enable the existing desktop test harness renderer for this run
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          sed -i -e 's/^egui_kittest.workspace = true/egui_kittest = { workspace = true, features = ["wgpu"] }/' crates/bae-shell/Cargo.toml
+          sed -i -e '/^wgpu = /s/"metal", "dx12"/"metal", "dx12", "vulkan"/' Cargo.toml
+          sed -i '/^\[profile.dev.package."\*"\]$/,/^$/s/^opt-level = 2/opt-level = 0/' Cargo.toml
+          cargo metadata --format-version 1 > /dev/null
+      - name: Format
+        run: git diff --check
+      - name: Save As and project settings
+        shell: bash
+        run: |
+          cargo test --locked -p bae-shell --lib -- without_history history_retention_ save_as_25_keeps 2>&1 | tee "$RUNNER_TEMP/shots/shell.log"
+      - name: Real workbench in two languages
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          if grep -F 'could not compile' "$RUNNER_TEMP/shots/shell.log"; then exit 1; fi
+          for lang in en zh; do
+            BAE_LANG="$lang" cargo test --locked -p bae-shell --lib history_pictures -- --nocapture 2>&1 | tee "$RUNNER_TEMP/shots/$lang.log"
+          done
+      - name: Project contents and file checks
+        if: always()
+        shell: bash
+        run: |
+          cargo test --locked -p bae-model --lib a_project_for_others_names_its_footage
+          cargo test --locked -p bae-model --test without_history 2>&1 | tee "$RUNNER_TEMP/shots/model.log"
+          cargo test --locked -p bae-package --lib -- clean:: alone_at 2>&1 | tee "$RUNNER_TEMP/shots/package.log"
+          cargo test --locked -p bae-host --lib a_file_that_was_not_kept 2>&1 | tee "$RUNNER_TEMP/shots/host.log"
+          cargo test --locked -p bae-ui-motion --lib -- dialogs::retention 2>&1 | tee "$RUNNER_TEMP/shots/dialog.log"
+      - name: Lint touched crates
+        if: always()
+        shell: bash
+        run: |
+          cargo clippy --locked -p bae-model -p bae-package -p bae-host -p bae-ui-motion -p bae-shell --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee "$RUNNER_TEMP/shots/lint.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: history-checks
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
