@@ -1,0 +1,44 @@
+name: Numbers saved streams
+on: { push: { branches: ['tmp/effects-numbers-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  BAE_GPU_BACKEND: vulkan
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libvulkan1
+      - name: Compare original and corrected controls
+        run: |
+          set -eo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP" BAE_HOME="$RUNNER_TEMP/home"
+          mkdir output
+          git rev-parse HEAD^1 HEAD^2 | tee output/commits.txt
+          sed -i '/^\[profile.dev.package."\*"\]/,+1 s/opt-level = 2/opt-level = 0/' Cargo.toml
+          files=(crates/bae-model/src/project.rs crates/bae-effects/definitions.tsv crates/bae-effects/src/categories/text/glyphs/{definitions,mod}.rs)
+          check_numbers() {
+            cargo test --locked --no-fail-fast -p bae-effects --features bae-gpu/vulkan --test text --test stack --test inventory -- numbers relative_point_defaults_follow --nocapture --test-threads=1
+          }
+          git restore --source=HEAD^2 -- "${files[@]}"
+          check_numbers 2>&1 | tee output/before.log || grep -q 'numbers_keep_ae_stream_ids_independent_of_panel_order .*FAILED\|^    numbers_keep_ae_stream_ids_independent_of_panel_order' output/before.log
+          cp crates/bae-effects/catalog.json output/before.json
+          git restore --source=HEAD -- "${files[@]}"
+          check_numbers 2>&1 | tee output/after.log
+          cp crates/bae-effects/catalog.json output/after.json
+          cargo clippy --locked -p bae-effects -p bae-model --all-targets --features bae-gpu/vulkan -- -D warnings 2>&1 | tee output/clippy.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: numbers
+          path: output/
+          retention-days: 3
