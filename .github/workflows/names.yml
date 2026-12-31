@@ -1,0 +1,42 @@
+name: Interface size and native comp pixels on Mac
+on:
+  push:
+    branches: ['tmp/icons-names-size-mac']
+permissions:
+  contents: read
+env:
+  BAE_GPU_VALIDATION: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  window:
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pillow
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - run: cargo build --locked -p bae
+      - run: python tools/windows/check_titles.py target/debug/bae
+      - run: cargo clippy --locked -p bae-shell --lib --no-deps -- -D warnings
+        if: '!cancelled()'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop
+          path: |
+            result/*.png
+            result/*.txt
+            result/*.json
+          retention-days: 5
