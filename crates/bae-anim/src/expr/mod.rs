@@ -25,7 +25,7 @@ use bae_model::{PrimPath, Time, Value};
 use rquickjs::context::EvalOptions;
 use rquickjs::function::Args;
 use rquickjs::{
-    Array, CatchResultExt, CaughtError, Context, Ctx, Function, IntoJs, Object, Runtime,
+    Array, CatchResultExt, CaughtError, Context, Ctx, Function, IntoJs, Object, Runtime, TypedArray,
 };
 
 use crate::curve::Curve;
@@ -762,88 +762,300 @@ fn pop() {
     });
 }
 
-/// One text unit's value of an Expression Selector's Amount (AE-TXT-076): the
-/// expression run with `textIndex` (1-based), `textTotal` and `selectorValue`
-/// (0–100 per component), and `random()` seeded per unit. A number applies
-/// to every component. `None` (the error noted on the property) when it fails.
-pub(crate) fn evaluate_selector(
+/// All text units' values of an Expression Selector's Amount (AE-TXT-076),
+/// normalized to `[-1, 1]` (three per unit) and appended to `out`: the
+/// expression runs once per unit with `textIndex` (1-based), `textTotal`,
+/// `selectorValue` (0–100 per component; `[100, 100, 100]` when `inputs` is
+/// `None`), and `random()` seeded per unit. A single compile / scope check /
+/// pre-expression read is shared across all units of the layer.
+pub(crate) fn evaluate_selector_units(
     ctx: &Ctx<'_>,
     cx: &Cx<'_, '_>,
     e: &ExprProp,
-    index: usize,
-    total: usize,
-    selector_value: [f64; 3],
-) -> Option<[f64; 3]> {
-    if SCOPE.with(|s| s.borrow().is_none()) || is_given_up(cx, e) {
-        return None;
+    count: usize,
+    inputs: Option<&[[f64; 3]]>,
+    out: &mut Vec<f64>,
+) {
+    if count == 0 {
+        return;
     }
-    let running = limit::Running::start(&e.source);
+    let push_unit = |out: &mut Vec<f64>, v: [f64; 3]| {
+        out.extend(v.map(|x| (x / 100.0).clamp(-1.0, 1.0)));
+    };
+    let fill_default = |out: &mut Vec<f64>, n: usize| {
+        for _ in 0..n {
+            out.extend_from_slice(&[1.0, 1.0, 1.0]);
+        }
+    };
+    if SCOPE.with(|s| s.borrow().is_none()) || is_given_up(cx, e) {
+        fill_default(out, count);
+        return;
+    }
+    let sv_at = |i: usize| inputs.map_or([100.0; 3], |s| s[i]);
     let (source, fast) = e.read_by(on_older_engine());
     if let Some(f) = fast.filter(|_| fast_enabled())
-        && let Some(v) = eval_fast_selector(f, cx, e, index, total, selector_value)
+        && let Some(comp) = scope_comp(cx.comp)
+        && let Some(layer) = comp.layers.get(cx.layer)
     {
-        return Some(v);
-    }
-    let (func, reads_value) = match compile(ctx, source) {
-        Ok(f) => f,
-        Err(msg) => {
-            record_error(cx, e, msg);
-            return None;
+        let tick = comp.frame_rate.frame_duration().as_seconds() / 1024.0;
+        let mut js_batch: Option<Option<SelectorJs<'_>>> = None;
+        let mut running = Some(limit::Running::start(&e.source));
+        for i in 0..count {
+            let sv = sv_at(i);
+            if let Some(v) = eval_fast_selector_in(f, cx, e, (layer, tick), (i, count, sv)) {
+                push_unit(out, v);
+                continue;
+            }
+            let over = running.take().is_some_and(|r| r.is_over());
+            if over {
+                record_error(cx, e, limit::ENDLESS.to_owned());
+                fill_default(out, count - i);
+                return;
+            }
+            if is_given_up(cx, e) {
+                fill_default(out, count - i);
+                return;
+            }
+            let state = js_batch.get_or_insert_with(|| SelectorJs::prepare(ctx, cx, e, source));
+            let value = match state {
+                Some(js) => js.eval_one(ctx, cx, e, i, count, sv).unwrap_or([100.0; 3]),
+                None => [100.0; 3],
+            };
+            push_unit(out, value);
+            running = Some(limit::Running::start(&e.source));
         }
-    };
-    let globals = ctx.globals();
-    let names = ["textIndex", "textTotal", "selectorValue"];
-    let set = || -> rquickjs::Result<()> {
-        globals.set(names[0], (index + 1) as f64)?;
-        globals.set(names[1], total as f64)?;
-        globals.set(names[2], selector_value.to_vec())
-    };
-    if let Err(err) = set() {
-        record_error(cx, e, err.to_string());
-        return None;
+        return;
     }
-    let result = call(
-        ctx,
-        &func,
-        cx,
-        e,
-        fast::hash(e.seed, index as u32),
-        reads_value,
-    );
-    // The names exist only inside Expression Selectors (AE).
-    for name in names {
-        let _ = globals.remove(name);
-    }
-    match result.and_then(|js| to_value(js, &Value::FloatList(Vec::new()), None, 0.0)) {
-        Ok(Value::FloatList(c)) if !c.is_empty() => {
-            let at = |i: usize| c.get(i).copied().unwrap_or(c[c.len() - 1]);
-            Some([at(0), at(1), at(2)])
+
+    let Some(js) = SelectorJs::prepare(ctx, cx, e, source) else {
+        fill_default(out, count);
+        return;
+    };
+    let Ok(batch_fn) = ctx.globals().get::<_, Function<'_>>("__callSelector") else {
+        for i in 0..count {
+            let v = js
+                .eval_one(ctx, cx, e, i, count, sv_at(i))
+                .unwrap_or([100.0; 3]);
+            push_unit(out, v);
         }
-        Ok(_) => None,
-        Err(msg) => {
-            record_error(cx, e, over_or(&running, msg));
-            None
+        return;
+    };
+    let js_sv: rquickjs::Value<'_> = match inputs {
+        Some(slice) => {
+            let mut flat = Vec::with_capacity(count * 3);
+            for u in slice {
+                flat.extend_from_slice(u);
+            }
+            match TypedArray::new(ctx.clone(), flat) {
+                Ok(ta) => ta.into_value(),
+                Err(err) => {
+                    record_error(cx, e, err.to_string());
+                    fill_default(out, count);
+                    return;
+                }
+            }
+        }
+        None => rquickjs::Value::new_undefined(ctx.clone()),
+    };
+    let Ok(js_out) = Array::new(ctx.clone()) else {
+        fill_default(out, count);
+        return;
+    };
+
+    let mut from = 0usize;
+    while from < count {
+        if is_given_up(cx, e) {
+            fill_default(out, count - from);
+            return;
+        }
+        let running = limit::Running::start(&e.source);
+        let mut args = Args::new(ctx.clone(), 12);
+        let pushed = (|| {
+            args.push_arg(js.func.clone())?;
+            args.push_arg(cx.comp as i32)?;
+            args.push_arg(cx.layer as i32)?;
+            args.push_arg(e.prim.as_str())?;
+            args.push_arg(&*e.attr)?;
+            args.push_arg(cx.ct.as_seconds())?;
+            args.push_arg(e.seed)?;
+            args.push_arg(js.pre_val.clone())?;
+            args.push_arg(count as i32)?;
+            args.push_arg(js_sv.clone())?;
+            args.push_arg(from as i32)?;
+            args.push_arg(js_out.clone())
+        })();
+        if let Err(err) = pushed {
+            record_error(cx, e, err.to_string());
+            fill_default(out, count - from);
+            return;
+        }
+        match batch_fn.call_arg::<usize>(args).catch(ctx) {
+            Ok(done) => {
+                let done = done.min(count);
+                for i in from..done {
+                    let b = i * 3;
+                    let v = [
+                        js_out.get::<f64>(b).unwrap_or(100.0),
+                        js_out.get::<f64>(b + 1).unwrap_or(100.0),
+                        js_out.get::<f64>(b + 2).unwrap_or(100.0),
+                    ];
+                    push_unit(out, v);
+                }
+                drop(running);
+                if done < count {
+                    let v = js
+                        .eval_one(ctx, cx, e, done, count, sv_at(done))
+                        .unwrap_or([100.0; 3]);
+                    push_unit(out, v);
+                    from = done + 1;
+                } else {
+                    break;
+                }
+            }
+            Err(caught) => {
+                // Ensure selector globals are cleaned up if an uncatchable interrupt fired.
+                let globals = ctx.globals();
+                for name in ["textIndex", "textTotal", "selectorValue"] {
+                    let _ = globals.remove(name);
+                }
+                record_error(cx, e, over_or(&running, describe(caught)));
+                fill_default(out, count - from);
+                return;
+            }
         }
     }
 }
 
-/// [`evaluate_selector`] through the fast path: no stack entry, as the JS
+/// Prepared QuickJS state shared across all text units of one Expression Selector.
+struct SelectorJs<'js> {
+    func: Function<'js>,
+    call_fn: Function<'js>,
+    pre_val: rquickjs::Value<'js>,
+}
+
+impl<'js> SelectorJs<'js> {
+    fn prepare(ctx: &Ctx<'js>, cx: &Cx<'_, '_>, e: &ExprProp, source: &Arc<str>) -> Option<Self> {
+        let (func, reads_value) = match compile(ctx, source) {
+            Ok(f) => f,
+            Err(msg) => {
+                record_error(cx, e, msg);
+                return None;
+            }
+        };
+        let call_fn: Function<'js> = match ctx.globals().get("__call") {
+            Ok(f) => f,
+            Err(err) => {
+                record_error(cx, e, err.to_string());
+                return None;
+            }
+        };
+        if let Err(msg) = sync_js_scope(ctx) {
+            record_error(cx, e, msg);
+            return None;
+        }
+        let pre_val = match pre_expression_js(ctx, cx, e, reads_value) {
+            Ok(v) => v,
+            Err(msg) => {
+                record_error(cx, e, msg);
+                return None;
+            }
+        };
+        Some(Self {
+            func,
+            call_fn,
+            pre_val,
+        })
+    }
+
+    fn eval_one(
+        &self,
+        ctx: &Ctx<'js>,
+        cx: &Cx<'_, '_>,
+        e: &ExprProp,
+        index: usize,
+        total: usize,
+        selector_value: [f64; 3],
+    ) -> Option<[f64; 3]> {
+        if is_given_up(cx, e) {
+            return None;
+        }
+        let running = limit::Running::start(&e.source);
+        let globals = ctx.globals();
+        let names = ["textIndex", "textTotal", "selectorValue"];
+        let set = || -> rquickjs::Result<()> {
+            globals.set(names[0], (index + 1) as f64)?;
+            globals.set(names[1], total as f64)?;
+            globals.set(names[2], selector_value.to_vec())
+        };
+        if let Err(err) = set() {
+            record_error(cx, e, err.to_string());
+            return None;
+        }
+        let val = clone_js_array_if_needed(ctx, &self.pre_val);
+        let mut args = Args::new(ctx.clone(), 8);
+        let pushed = (|| {
+            args.push_arg(self.func.clone())?;
+            args.push_arg(cx.comp as i32)?;
+            args.push_arg(cx.layer as i32)?;
+            args.push_arg(e.prim.as_str())?;
+            args.push_arg(&*e.attr)?;
+            args.push_arg(cx.ct.as_seconds())?;
+            args.push_arg(fast::hash(e.seed, index as u32))?;
+            args.push_arg(val)
+        })();
+        let result = match pushed {
+            Ok(()) => self
+                .call_fn
+                .call_arg(args)
+                .catch(ctx)
+                .map_err(|e| describe(e)),
+            Err(err) => Err(err.to_string()),
+        };
+        for name in names {
+            let _ = globals.remove(name);
+        }
+        match result.and_then(|js| to_value(js, &Value::FloatList(Vec::new()), None, 0.0)) {
+            Ok(Value::FloatList(c)) if !c.is_empty() => {
+                let at = |i: usize| c.get(i).copied().unwrap_or(c[c.len() - 1]);
+                Some([at(0), at(1), at(2)])
+            }
+            Ok(_) => None,
+            Err(msg) => {
+                record_error(cx, e, over_or(&running, msg));
+                None
+            }
+        }
+    }
+}
+
+fn clone_js_array_if_needed<'js>(ctx: &Ctx<'js>, v: &rquickjs::Value<'js>) -> rquickjs::Value<'js> {
+    if let Some(arr) = v.as_array()
+        && let Ok(copy) = Array::new(ctx.clone())
+    {
+        for i in 0..arr.len() {
+            if let Ok(item) = arr.get::<rquickjs::Value<'js>>(i) {
+                let _ = copy.set(i, item);
+            }
+        }
+        return copy.into_value();
+    }
+    v.clone()
+}
+
+/// [`evaluate_selector_units`] through the fast path: no stack entry, as the JS
 /// path; `random` seeded per text unit.
-fn eval_fast_selector(
+fn eval_fast_selector_in(
     f: &fast::Fast,
     cx: &Cx<'_, '_>,
     e: &ExprProp,
-    index: usize,
-    total: usize,
-    selector_value: [f64; 3],
+    (layer, tick): (&crate::eval::CompiledLayer, f64),
+    (index, total, selector_value): (usize, usize, [f64; 3]),
 ) -> Option<[f64; 3]> {
-    let comp = scope_comp(cx.comp)?;
-    let layer = comp.layers.get(cx.layer)?;
     let env = FastEnv {
         cx,
         e,
         layer,
-        tick: comp.frame_rate.frame_duration().as_seconds() / 1024.0,
+        tick,
         flat: false,
         seed: e.seed,
         selector: Some(((index + 1) as f64, total as f64, selector_value)),
@@ -1797,22 +2009,21 @@ fn compile_new<'js>(ctx: &Ctx<'js>, source: &str) -> Result<(Function<'js>, bool
         .map_err(|e| describe(e))
 }
 
-/// Runs the expression's function, giving it `value` (the pre-expression
-/// value, as `thisProperty.__pre(time)` reads it) when it reads it.
-fn call<'js>(
-    ctx: &Ctx<'js>,
-    func: &Function<'js>,
-    cx: &Cx<'_, '_>,
-    e: &ExprProp,
-    seed: u32,
-    reads_value: bool,
-) -> Result<rquickjs::Value<'js>, String> {
-    let call: Function<'js> = ctx.globals().get("__call").map_err(|e| e.to_string())?;
+fn sync_js_scope(ctx: &Ctx<'_>) -> Result<(), String> {
     let generation = SCOPE.with(|s| s.borrow().as_ref().map_or(0, |s| s.generation));
     if SENT.with(|g| g.replace(generation)) != generation {
-        let scope: Function<'js> = ctx.globals().get("__newScope").map_err(|e| e.to_string())?;
+        let scope: Function<'_> = ctx.globals().get("__newScope").map_err(|e| e.to_string())?;
         scope.call::<_, ()>(()).map_err(|e| e.to_string())?;
     }
+    Ok(())
+}
+
+fn pre_expression_js<'js>(
+    ctx: &Ctx<'js>,
+    cx: &Cx<'_, '_>,
+    e: &ExprProp,
+    reads_value: bool,
+) -> Result<rquickjs::Value<'js>, String> {
     let comp = scope_comp(cx.comp).filter(|_| reads_value);
     let value = comp.as_ref().and_then(|comp| {
         let t = cx.ct.as_seconds();
@@ -1834,10 +2045,25 @@ fn call<'js>(
             &v,
         ))
     });
-    let value = match value {
-        Some(v) => v.map_err(|e| e.to_string())?,
-        None => rquickjs::Value::new_undefined(ctx.clone()),
-    };
+    match value {
+        Some(v) => v.map_err(|e| e.to_string()),
+        None => Ok(rquickjs::Value::new_undefined(ctx.clone())),
+    }
+}
+
+/// Runs the expression's function, giving it `value` (the pre-expression
+/// value, as `thisProperty.__pre(time)` reads it) when it reads it.
+fn call<'js>(
+    ctx: &Ctx<'js>,
+    func: &Function<'js>,
+    cx: &Cx<'_, '_>,
+    e: &ExprProp,
+    seed: u32,
+    reads_value: bool,
+) -> Result<rquickjs::Value<'js>, String> {
+    let call: Function<'js> = ctx.globals().get("__call").map_err(|e| e.to_string())?;
+    sync_js_scope(ctx)?;
+    let value = pre_expression_js(ctx, cx, e, reads_value)?;
     let mut args = Args::new(ctx.clone(), 8);
     let pushed = (|| {
         args.push_arg(func.clone())?;
@@ -3043,27 +3269,40 @@ impl ParamName {
 }
 
 impl ParamNames {
-    fn attr(
+    fn with_attr<R>(
         &self,
         which: fast::Which<'_>,
         find: impl FnOnce() -> Option<(String, bool)>,
-    ) -> Option<fast::Attr> {
-        let known = self.0.read().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, attr)) = known.iter().find(|(name, _)| name.is(which)) {
-            return Some(attr.clone());
+        use_attr: impl FnOnce(&fast::Attr) -> R,
+    ) -> Option<R> {
+        {
+            let known = self.0.read().unwrap_or_else(PoisonError::into_inner);
+            if let Some((_, attr)) = known.iter().find(|(name, _)| name.is(which)) {
+                return Some(use_attr(attr));
+            }
         }
-        drop(known);
         let (attr, sure) = find()?;
         let attr = fast::Attr::Shared(Arc::from(attr));
+        let out = use_attr(&attr);
         if sure {
             let name = match which {
                 fast::Which::Name(name) => ParamName::Name(name.into()),
                 fast::Which::Index(i) => ParamName::Index(i),
             };
             let mut known = self.0.write().unwrap_or_else(PoisonError::into_inner);
-            known.push((name, attr.clone()));
+            if !known.iter().any(|(n, _)| n.is(which)) {
+                known.push((name, attr));
+            }
         }
-        Some(attr)
+        Some(out)
+    }
+
+    fn attr(
+        &self,
+        which: fast::Which<'_>,
+        find: impl FnOnce() -> Option<(String, bool)>,
+    ) -> Option<fast::Attr> {
+        self.with_attr(which, find, Clone::clone)
     }
 }
 
@@ -4075,10 +4314,28 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                     return Ok::<_, rquickjs::Error>(None);
                 };
                 let mut name = String::new();
-                Ok::<_, rquickjs::Error>(match which_of(&which, &mut name) {
-                    Some(i) => param_attr(e, fast::Which::Index(i)).map(|(a, _)| a),
-                    None => param_attr(e, fast::Which::Name(&name)).map(|(a, _)| a),
-                })
+                let which = match which_of(&which, &mut name) {
+                    Some(i) => fast::Which::Index(i),
+                    None => fast::Which::Name(&name),
+                };
+                if let fast::Which::Name(s) = which
+                    && control_param_name(&e.match_name, s)
+                    && (e.layers.iter().any(|(i, _)| i == "0001")
+                        || e.params.iter().any(|(i, _)| i == "0001"))
+                {
+                    return Ok::<_, rquickjs::Error>(Some(rquickjs::String::from_str(
+                        ctx.clone(),
+                        "param:0001",
+                    )?));
+                }
+                match e.names.with_attr(
+                    which,
+                    || param_attr(e, which),
+                    |attr| rquickjs::String::from_str(ctx.clone(), attr.as_str()),
+                ) {
+                    Some(res) => Ok::<_, rquickjs::Error>(Some(res?)),
+                    None => Ok(None),
+                }
             },
         )?,
     )?;
