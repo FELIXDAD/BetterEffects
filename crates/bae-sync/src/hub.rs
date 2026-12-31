@@ -669,7 +669,9 @@ impl Transport for HubTransport {
         // tungstenite only checks the size of incoming messages; the peer would
         // drop the link over an oversized one, so fail here with a clear reason.
         check_size(&msg, self.max_message_size())?;
+        let before = self.ws.get_ref().written;
         let bytes = msg.encode();
+        let raw = bytes.len();
         // Frame header included (at most 14 bytes).
         let len = bytes.len() as u64 + 14;
         if self.unsent > 0 && self.unsent + len > self.limits.max_unsent as u64 {
@@ -688,6 +690,14 @@ impl Transport for HubTransport {
             Err(e) if would_block(&e) => false,
             Err(e) => return Err(link_err(e)),
         };
+        if let Message::Updates { doc, version, data } = &msg {
+            eprintln!(
+                "wire doc={doc} vv={} data={} packet={raw} ws={} drained={drained}",
+                version.encode().len(),
+                data.len(),
+                self.ws.get_ref().written - before
+            );
+        }
         self.track(drained)
     }
 

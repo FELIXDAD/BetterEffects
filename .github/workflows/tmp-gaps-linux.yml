@@ -1,0 +1,65 @@
+name: tmp gaps linux
+on:
+  push:
+    branches: ['tmp/gaps-linux-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 145
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 120
+          persist-credentials: false
+      - run: |
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/gaps-work/home" "$RUNNER_TEMP/gaps-work/bae"
+          rustup toolchain install || rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation fonts-liberation2 mesa-vulkan-drivers >/dev/null
+      - name: Check focused footage and menu regressions
+        run: |
+          set -o pipefail
+          out="$RUNNER_TEMP/results"
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
+          export HOME="$RUNNER_TEMP/gaps-work/home" BAE_HOME="$RUNNER_TEMP/gaps-work/bae"
+          failures=0
+          export XDG_RUNTIME_DIR="$HOME"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          check() {
+            local name="$1"
+            shift
+            cargo test --locked "$@" --test-threads=1 --nocapture 2>&1 |tee "$out/$name.log"|tail -24
+          }
+          old() {
+            local name="$1"
+            if check "$@"; then failures=1; fi
+            grep -q 'test result: FAILED' "$out/$name.log" || failures=1
+          }
+          cargo fmt --all -- --check 2>&1 |tee "$out/format.log"|tail -30 || failures=1
+          check folder -p bae-sync --features hub --test connection -- a_folder_we_cannot_write_is_joined_read_only a_lock_file_we_cannot_open_joins_read_only a_document_the_folder_does_not_write_is_reported || failures=1
+          check wire -p bae-sync --features hub --test hub -- one_parameter_across_loopback || failures=1
+          if sudo tc qdisc add dev lo root netem delay 100ms rate 10mbit loss 2%; then
+            trap 'sudo tc qdisc del dev lo root' EXIT
+            check slow -p bae-sync --features hub --test hub -- one_parameter_across_loopback || failures=1
+            sudo tc qdisc del dev lo root
+            trap - EXIT
+          else
+            echo 'netem unavailable' > "$out/slow.log"
+          fi
+          cargo build --locked --release -p bae-hub 2>&1 | tee "$out/base.log" | tail -10 || failures=1
+          stat -c '%s' target/release/bae-hub | tee -a "$out/base.log"
+          exit "$failures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps-compat
+          path: ${{ runner.temp }}/results
+          retention-days: 3

@@ -1115,3 +1115,55 @@ fn a_hub_going_away_reads_the_edits_of_a_client_until_it_answers() {
     assert!(read_until_closed(&mut hub) == [an_edit()]);
     assert!(answering.join().unwrap().is_empty(), "nothing after it");
 }
+
+#[test]
+fn one_parameter_across_loopback() {
+    let hub = TestHub::start(Some("team-secret"));
+    let base = base_snapshots();
+    let mut clients: Vec<Client> = (0..2).map(|i| Client::new(i, &hub.url(), &base)).collect();
+    wait_until("convergence", Duration::from_secs(10), || {
+        for c in &mut clients {
+            c.pump().unwrap();
+        }
+        agreed(&clients)
+            && clients
+                .iter()
+                .all(|c| c.session.unsynced(&c.stage).is_empty())
+    });
+    // Round trip of one edit from one client to another over loopback.
+    let mut samples = Vec::new();
+    for k in 0..3 {
+        eprintln!("edit {k}");
+        let sent = Instant::now();
+        let a = &mut clients[0];
+        a.stage.set_edit_target(&SublayerId::root()).unwrap();
+        a.stage
+            .transact(&a.who, "opacity", |tx| {
+                tx.apply(Op::SetValue {
+                    path: p("/comps/main"),
+                    attr: "opacity".into(),
+                    value: Some(Value::Float(0.55 + 0.1 * k as f64)),
+                })
+            })
+            .unwrap();
+        a.pump().unwrap();
+        wait_until("edit to arrive", Duration::from_secs(5), || {
+            clients[1].pump().unwrap();
+            clients[1]
+                .stage
+                .prim(&p("/comps/main"))
+                .and_then(|m| m.value("opacity").cloned())
+                == Some(Value::Float(0.55 + 0.1 * k as f64))
+        });
+        eprintln!("latency {:?}", sent.elapsed());
+        samples.push(sent.elapsed());
+        clients[0].pump().unwrap();
+    }
+    samples.sort();
+    let median = samples[samples.len() / 2];
+    eprintln!(
+        "edit latency client → hub → client over loopback: median {median:?}, max {:?}",
+        samples.last().unwrap()
+    );
+    assert!(median < Duration::from_millis(500), "{median:?}");
+}
