@@ -41,7 +41,7 @@ mod mac_panels;
 mod mac_quit;
 pub(crate) mod menu;
 mod native_menus;
-mod network;
+pub(crate) mod network;
 mod numpad;
 #[cfg(target_os = "macos")]
 mod open_documents;

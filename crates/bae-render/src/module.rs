@@ -139,6 +139,7 @@ impl AppModule for RenderModule {
                 open_error: ctx.app.resource::<cli::ProjectOpenError>().cloned(),
                 opener: ctx.app.resource::<ProjectOpener>().cloned(),
                 fonts: ctx.app.resource::<FontCheck>().cloned(),
+                originals: ctx.app.resource::<PrepareOriginals>().cloned(),
                 translate: ctx
                     .app
                     .resource::<cli::Translator>()
@@ -364,7 +365,22 @@ struct Wording {
     open_error: Option<cli::ProjectOpenError>,
     opener: Option<ProjectOpener>,
     fonts: Option<FontCheck>,
+    originals: Option<PrepareOriginals>,
     translate: cli::Translator,
+}
+
+/// The app supplies the user's original footage policy without a UI dependency.
+#[derive(Clone)]
+pub struct PrepareOriginals(pub OriginalResolver);
+
+/// Resolve a half-open range on the rendering thread.
+pub type OriginalResolver =
+    Arc<dyn Fn(&Stage, bae_package::RenderSpan, &mut AssetFiles) + Send + Sync>;
+
+impl std::fmt::Debug for PrepareOriginals {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PrepareOriginals")
+    }
 }
 
 /// Which fonts of a comp this computer does not have, installed by the app as a
@@ -753,7 +769,17 @@ fn run(
         renderer.providers_mut().register(provider.clone());
     }
     // Footage on disk or inside the .baez the project was opened from.
-    let assets = AssetFiles::for_project(&project)?;
+    let mut assets = AssetFiles::for_project(&project)?;
+    if let Some(resolve) = &wording.originals
+        && let (Some((_, start)), Some((_, last))) = (times.first(), times.last())
+    {
+        let span = (
+            comp.clone(),
+            *start,
+            last.saturating_add(rate.frame_to_time(1)),
+        );
+        (resolve.0)(stage, span, &mut assets);
+    }
     let mut evaluator = AnimEvaluator::new(None).with_assets(assets).only_seen();
     let motion_blur = match m.get_one::<String>("motion-blur").map(String::as_str) {
         Some("checked") => SwitchUse::Checked,

@@ -21,7 +21,33 @@ pub(super) struct Question {
 }
 
 impl Mounted {
-    pub fn prepare_saved(&self, _stage: &Stage, _range: RenderSpan, _files: &mut AssetFiles) {}
+    /// A windowless render can only use explicit, persisted consent on this network.
+    pub fn prepare_saved(&self, stage: &Stage, range: RenderSpan, files: &mut AssetFiles) {
+        if !self.0.settings.is_dir() {
+            return;
+        }
+        let (network, metered) = (self.0.network)();
+        let profile = self.0.settings.join(key(network.as_bytes()));
+        let Some(policy) = std::fs::read(&profile)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Policy>(&b).ok())
+            .filter(|p| !metered && p.remote() && p.role == Role::Export)
+        else {
+            return;
+        };
+        {
+            let mut s = self.0.state.lock();
+            s.profile = profile;
+            s.policy = policy;
+            s.choice.role = policy.role;
+        }
+        let _ = self.check(false).prepare(
+            Arc::new(PreviewSnapshot::take(stage)),
+            &[range],
+            files,
+            || false,
+        );
+    }
 
     pub(crate) fn check(&self, interactive: bool) -> Check {
         Check(self.0.clone(), interactive)

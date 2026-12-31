@@ -114,6 +114,25 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         desktop.use_preferences(&prefs);
     }
     bae_host::prefs::apply(&prefs);
+    {
+        let prefs = prefs.clone();
+        let dirs = dirs.clone();
+        app.insert_resource(bae_render::PrepareOriginals(std::sync::Arc::new(
+            move |stage, span, files| {
+                let Some(path) = files.location() else { return };
+                let Ok(path) = std::path::absolute(path) else {
+                    return;
+                };
+                bae_ui_motion::Mounted::with_cache(
+                    &path,
+                    &dirs,
+                    crate::shell::network::current,
+                    &prefs.current().preview_cache_dir(&dirs.cache),
+                )
+                .prepare_saved(stage, span, files);
+            },
+        )));
+    }
     if global.smoke_test.is_none() {
         crate::graphics_card::choose(&mut app, &dirs, &prefs, !is_subcommand);
     }
