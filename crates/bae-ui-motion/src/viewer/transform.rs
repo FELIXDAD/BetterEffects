@@ -260,15 +260,12 @@ pub(crate) enum Kind {
         start: DVec3,
     },
     /// A 3D layer's scale square or triangle edge (`part`): Scale the axes
-    /// in `scale` by how far along `dir` the pointer is from `origin`,
+    /// in `scale` by how far along the projected axis the pointer is,
     /// relative to where it started.
     AxisScale {
         part: Part,
         scale: [bool; 3],
-        origin: DVec3,
-        dir: DVec3,
-        camera: Box<Camera>,
-        size: DVec2,
+        line: super::gizmo3d::ScaleAxis,
         start: f64,
     },
     /// The Scale gizmo's centre knob: all three axes, twice as large for a
@@ -599,18 +596,12 @@ impl TransformDrag {
                 }
             }
             Kind::AxisScale {
-                scale,
-                origin,
-                dir,
-                camera,
-                size,
-                start,
-                ..
+                scale, line, start, ..
             } => {
-                let Some(t) = super::gizmo3d::along(camera, *size, p, *origin, *dir) else {
+                let Some(t) = line.at(p) else {
                     return;
                 };
-                if start.abs() < 1e-6 {
+                if start.abs() < 1e-12 {
                     return;
                 }
                 let ratio = t / *start;

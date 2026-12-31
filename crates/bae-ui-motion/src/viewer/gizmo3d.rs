@@ -840,6 +840,38 @@ pub(super) fn along(
     (den.abs() > 1e-9 * a * c).then(|| (b * r.dot(w) - c * dir.dot(w)) / den)
 }
 
+/// For a scale handle AE projects the pointer onto the axis in the image
+/// first. The closest point between two 3D rays drifts when a drag crosses
+/// the anchor and ends far off the projected line.
+pub(crate) struct ScaleAxis {
+    centre: DVec2,
+    along: DVec2,
+    depth: f64,
+}
+
+impl ScaleAxis {
+    pub(super) fn of(g: &Gizmo, view: &View, dir: DVec3) -> Option<Self> {
+        // Only the first coordinate of the plane is needed for a line.
+        let h = g.projection(view, dir, DVec3::ZERO)?;
+        let (a, d) = (h.z_axis, h.x_axis);
+        let centre = a.truncate() / a.z;
+        let axis = d.truncate() - centre * d.z;
+        (axis.length_squared() > 1e-12).then(|| Self {
+            centre,
+            along: axis / axis.length_squared(),
+            depth: d.z,
+        })
+    }
+
+    /// The signed line coordinate divided by the anchor depth. This
+    /// constant cancels in the ratio of the two pointer positions.
+    pub(super) fn at(&self, p: DVec2) -> Option<f64> {
+        let offset = (p - self.centre).dot(self.along);
+        let den = 1.0 - offset * self.depth;
+        (den.abs() > 1e-12).then(|| offset / den)
+    }
+}
+
 /// Where the pointer at comp pixel `p` meets the plane through `origin`
 /// across `normal` (`None` when the plane is edge-on).
 pub(super) fn on_plane(

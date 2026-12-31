@@ -1917,14 +1917,12 @@ fn gizmo_drag(
     let (camera, size) = view.camera?;
     // Scaling is along the layer's own axes, whatever the gizmo shows.
     let scale = |axes: [bool; 3], dir: DVec3| {
+        let line = gizmo3d::ScaleAxis::of(g, view, dir)?;
         Some(Kind::AxisScale {
             part,
             scale: axes,
-            origin: g.origin,
-            dir,
-            camera: Box::new(camera),
-            size,
-            start: gizmo3d::along(&camera, size, at, g.origin, dir)?,
+            start: line.at(at)?,
+            line,
         })
     };
     let own = || Gizmo::of(l, view, crate::tools::AxisMode::Local).map(|g| g.axes);
