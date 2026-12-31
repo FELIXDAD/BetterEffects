@@ -1,0 +1,46 @@
+name: Read the official Saber setup page without interaction
+on: { push: { branches: ['tmp/effects-half-scale-windows*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  BAE_GPU_BACKEND: dx12
+  WGPU_DX12_COMPILER: fxc
+  BAE_GPU_VALIDATION: '0'
+  BAE_AEX_RUNNERS: '1'
+  BAE_AEX_ONLY_PLUGIN_PATH: '1'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Download the free installer directly from Video Copilot
+        id: vendor
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path output
+          $p = "$env:RUNNER_TEMP/saber"
+          New-Item -ItemType Directory -Path "$p/plugin"
+          Invoke-WebRequest 'https://www.videocopilot.net/dl/zu2TeXAuyz/' -OutFile "$p/setup.zip"
+          if ((Get-FileHash "$p/setup.zip").Hash -ne '8d3dddc5c00d7639976efb345eb2cd8dc7e3434322dc0530fb19160653f503bf') {throw 'Installer changed'}
+          Expand-Archive "$p/setup.zip" "$p/installer"
+          $exe = "$p/installer/Saber_1.0.40_Installer_x64_2022.exe"
+          $sig = Get-AuthenticodeSignature $exe
+          "$($sig.Status) $($sig.SignerCertificate.Subject)" | Out-File output/signature.log
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Video Copilot|VideoCopilot') {throw 'Verify vendor signature'}
+          python -m pip install -q pywinauto==0.6.9 psutil rapidocr-onnxruntime==1.4.4
+          python -u .github/page.py "$exe" 2>&1 | Tee-Object output/page.log
+          if ($LASTEXITCODE -ne 0) {throw 'Cannot determine page'}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: half-scale
+          path: output/
+          retention-days: 3
