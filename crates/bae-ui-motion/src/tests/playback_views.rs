@@ -648,7 +648,7 @@ fn desktop_fullscreen_cache_probe() {
             if worker.cached_in_ram() >= 1 && elapsed >= Duration::from_millis(300) {
                 let marked = session
                     .lock()
-                    .cached_frames(&a)
+                    .preview_marks(&a)
                     .iter()
                     .map(|r| RATE.time_to_frame(r.end) - RATE.time_to_frame(r.start))
                     .sum::<i64>();

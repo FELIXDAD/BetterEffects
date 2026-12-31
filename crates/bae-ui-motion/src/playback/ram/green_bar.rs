@@ -184,6 +184,53 @@ fn idle_revisits_a_transient_miss_without_input() {
     assert!(m.demand.as_ref().unwrap().idle_pending.is_empty());
 }
 
+/// Measure unchanged UI passes separately from a full rebuild on the same
+/// 10,000 frames. Time only publishing and issuing the timeline paint commands.
+#[test]
+#[ignore = "same-machine preview comparison"]
+fn parked_bar_cost() {
+    let Some(mut p) = parked(10_000, 0..10_000) else {
+        return;
+    };
+    let session = SharedSession::default();
+    let ctx = egui::Context::default();
+    let axis = crate::timeline::TimeAxis {
+        left: 0.,
+        width: 1920.,
+        start: at(0),
+        span: at(10_000),
+    };
+    assert_eq!(bar(&mut p, &session).len(), 10_000);
+    for rebuild in [false, true] {
+        let mut samples = Vec::new();
+        for _ in 0..101 {
+            if rebuild {
+                p.shared.state.lock().unwrap().cache.revision += 1;
+            }
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                let now = Instant::now();
+                p.publish_at(&session, RATE, None);
+                let s = session.lock();
+                let (path, _, _) = s.cached_preview.as_ref().unwrap();
+                for r in s.preview_marks(path) {
+                    ui.painter().hline(
+                        axis.x(r.start)..=axis.x(r.end),
+                        10.,
+                        egui::Stroke::new(3., egui::Color32::GREEN),
+                    );
+                }
+                samples.push(now.elapsed());
+            });
+            out.textures_delta.clear();
+        }
+        samples.sort_unstable();
+        eprintln!(
+            "bar frames=10000 rebuild={rebuild} median={:?} p95={:?}",
+            samples[50], samples[95]
+        );
+    }
+}
+
 #[test]
 fn shrinking_while_parked_keeps_near_frames_and_breaks_ties() {
     let Some(mut p) = parked(5, [9, 10, 11, 0, 15]) else {

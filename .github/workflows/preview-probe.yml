@@ -1,4 +1,4 @@
-name: Fullscreen preview and sound clocks
+name: Green bars, full-screen playback and audio
 on:
   push:
     branches: ['tmp/feedback-preview-cases1']
@@ -28,12 +28,57 @@ jobs:
         with:
           shared-key: feedback-green-ubuntu
           cache-on-failure: true
-      - run: |
-          set -o pipefail
-          cargo test --release --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- --test-threads=1 --nocapture desktop_fullscreen_cache_probe late_window_drops_probe late_tick_audio_probe session::sound::tests:: presentation_counts_distinct_frames a_second_of_the_comp preview_recovers_from_a_slow a_preview_at_a_resolution_of_its_own |& tee checks.txt
+      - name: Four original failures, before applying changes
+        run: |
+          set -euxo pipefail
+          git fetch origin --depth=1 refs/heads/tmp/feedback-green-old1
+          git switch --detach FETCH_HEAD
+          cargo test --release --locked -p bae-ui-motion --features bae-gpu/vulkan --lib --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/old-build"
+          exe=$(jq -r 'select(.executable != null and .target.name == "bae_ui_motion") | .executable' "$RUNNER_TEMP/old-build")
+          cp "$exe" "$RUNNER_TEMP/old"
+          status=0
+          "$RUNNER_TEMP/old" playback::ram::green_bar:: --test-threads=1 --nocapture > "$RUNNER_TEMP/baseline.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/baseline.txt"
+          git switch --detach "$GITHUB_SHA"
+          test "$status" = 101
+          grep -q '4 failed' "$RUNNER_TEMP/baseline.txt"
+      - name: Corrected cases
+        if: always() && !cancelled()
+        run: |
+          git switch --detach "$GITHUB_SHA"
+          set -euxo pipefail
+          cargo test --release --locked -p bae-ui-motion --features bae-gpu/vulkan --lib --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/new-build"
+          exe=$(jq -r 'select(.executable != null and .target.name == "bae_ui_motion") | .executable' "$RUNNER_TEMP/new-build")
+          cp "$exe" "$RUNNER_TEMP/new"
+          "$RUNNER_TEMP/new" playback::ram::green_bar:: --test-threads=1 --nocapture |& tee "$RUNNER_TEMP/fixed.txt"
+      - name: Nearby scenarios
+        if: always() && !cancelled()
+        run: |
+          set -euxo pipefail
+          "$RUNNER_TEMP/new" --test-threads=1 --nocapture a_smaller_ram_budget_while_playing the_green_bar_has_what_is_still_so playback_undo_restores_the_picture a_preview_at_a_resolution_of_its_own playhead_has_priority_after_preview_stops dragging_time_finishes |& tee "$RUNNER_TEMP/nearby.txt"
+          cargo test --release --locked -p bae-render --features bae-gpu/vulkan --lib cache::tests:: -- --test-threads=1
+      - name: Clock and viewer probes
+        if: always() && !cancelled()
+        run: |
+          set -euxo pipefail
+          "$RUNNER_TEMP/new" --test-threads=1 --nocapture desktop_fullscreen_cache_probe late_window_drops_probe late_tick_audio_probe session::sound::tests:: presentation_counts_distinct_frames a_second_of_the_comp preview_recovers_from_a_slow |& tee "$RUNNER_TEMP/clocks.txt"
+      - name: Same runner baseline and timings
+        if: always() && !cancelled()
+        run: |
+          set -euxo pipefail
+          test -x "$RUNNER_TEMP/new"
+          for ver in old new new old old new; do
+            echo "$ver"
+            "$RUNNER_TEMP/$ver" --ignored --test-threads=1 --nocapture parked_bar_cost green_bar_playback_cost
+          done |& tee "$RUNNER_TEMP/timing.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: preview-checks
-          path: checks.txt
+          name: green-comparison
+          path: |
+            ${{ runner.temp }}/baseline.txt
+            ${{ runner.temp }}/clocks.txt
+            ${{ runner.temp }}/fixed.txt
+            ${{ runner.temp }}/nearby.txt
+            ${{ runner.temp }}/timing.txt
           retention-days: 2

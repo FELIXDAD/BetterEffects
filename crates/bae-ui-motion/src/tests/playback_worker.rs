@@ -1659,6 +1659,48 @@ impl Playing {
     }
 }
 
+/// A normal moving solid at 60 fps, then a second pass from RAM. Exclude
+/// pacing sleeps from the UI cost but report elapsed playback as well.
+#[test]
+#[ignore = "same-machine preview comparison"]
+fn green_bar_playback_cost() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 120);
+    let session = p.h.session();
+    for pass in 1..=2 {
+        let mut samples = Vec::new();
+        let start = Instant::now();
+        let before = p.worker.frames_rendered();
+        for i in 0..p.frames {
+            let frame = Instant::now();
+            let mut cost = Duration::ZERO;
+            loop {
+                let call = Instant::now();
+                let shown = p.shows(i);
+                p.worker.publish_at(&session, p.rate, None);
+                cost += call.elapsed();
+                if shown {
+                    break;
+                }
+                assert!(frame.elapsed() < Duration::from_secs(30));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            samples.push(cost);
+            std::thread::sleep(Duration::from_micros(16_667).saturating_sub(frame.elapsed()));
+        }
+        samples.sort_unstable();
+        let drawn = p.worker.frames_rendered() - before;
+        eprintln!(
+            "bar pass={pass} frames=120 drawn={drawn} elapsed={:?} median={:?} p95={:?}",
+            start.elapsed(),
+            samples[60],
+            samples[114]
+        );
+    }
+}
+
 /// A comp whose frames take longer to draw than to play: all of them are
 /// drawn, once, and the next time over they play from RAM.
 #[test]
