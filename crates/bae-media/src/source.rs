@@ -355,6 +355,9 @@ pub trait MediaFormat: Send + Sync {
         true
     }
 
+    /// The user explicitly requested another attempt after a reader crash.
+    fn retry_after_crash(&self, _path: &Path) {}
+
     /// Opens `path` as a single file (the caller handles sequences).
     fn open(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError>;
 
@@ -417,6 +420,16 @@ impl MediaFormats {
     pub fn install_readers(readers: Vec<Arc<dyn MediaFormat>>) {
         if !readers.is_empty() {
             let _ = INSTALLED.set(readers);
+        }
+    }
+
+    /// Only Reload Footage releases a crashed reader's file. Changes on
+    /// disk, background probes and frame cache invalidation do not.
+    pub fn retry_readers(path: &Path) {
+        if let Some(readers) = INSTALLED.get() {
+            for reader in readers {
+                reader.retry_after_crash(path);
+            }
         }
     }
 

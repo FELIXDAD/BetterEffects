@@ -2,7 +2,8 @@
 //! Inputs have distinct IDs. Up to two processes per plug-in each own one
 //! mapping and serialize writes until the last GPU read has finished.
 
-use std::collections::HashMap;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -14,7 +15,7 @@ use bae_media::{
     MediaFormats, MediaGpu, MediaInfo, MediaKind, MediaSource, PixelAspect, PixelFormat,
     SampleType, VideoInfo,
 };
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 
 use crate::gpu_frame::{FrameBuffers, FramePasses, MovieAlpha};
 
@@ -65,6 +66,12 @@ impl MediaFormat for Readers {
 
     fn is_image(&self) -> bool {
         false
+    }
+
+    fn retry_after_crash(&self, path: &Path) {
+        for pool in self.pools.0.lock().values() {
+            pool.location.stopped.write().remove(path);
+        }
     }
 
     fn open(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError> {
@@ -142,10 +149,48 @@ fn video(input: FileInfo, name: &str) -> Result<VideoInfo, String> {
 type Lane = Arc<Mutex<Slot>>;
 
 #[derive(Default)]
-struct Pools(Mutex<HashMap<PathBuf, [Lane; 2]>>);
+struct Pools(Mutex<HashMap<PathBuf, Pool>>);
 
-#[derive(Default)]
+struct Pool {
+    lanes: [Lane; 2],
+    location: Arc<Location>,
+}
+
+struct Location {
+    exe: PathBuf,
+    plugin: PathBuf,
+    stopped: RwLock<HashSet<PathBuf>>,
+}
+
+impl Location {
+    fn check(&self, path: &Path) -> Result<(), MediaError> {
+        if self.stopped.read().contains(path) {
+            return Err(MediaError::decode(
+                path,
+                "AEIO reader crashed. Use Reload Footage to try again.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn failed(&self, path: &Path, error: RunnerError) -> MediaError {
+        if matches!(
+            error,
+            RunnerError::Crashed(_) | RunnerError::TooMuchMemory(_)
+        ) {
+            self.stopped.write().insert(path.to_owned());
+            tracing::warn!("AEIO reader stopped on {}: {error}", path.display());
+            return MediaError::decode(
+                path,
+                format!("AEIO reader stopped: {error}. Use Reload Footage to try again."),
+            );
+        }
+        MediaError::decode(path, error)
+    }
+}
+
 struct Slot {
+    location: Arc<Location>,
     epoch: u64,
     current: Option<Process>,
 }
@@ -153,6 +198,7 @@ struct Slot {
 struct Process {
     buffers: Option<Buffers>,
     runner: Runner,
+    location: Arc<Location>,
     modules: Vec<FileFormat>,
     inputs: usize,
 }
@@ -166,13 +212,14 @@ impl Drop for Process {
 }
 
 impl Process {
-    fn start(exe: &Path, plugin: &Path) -> Result<Self, RunnerError> {
-        let mut runner = Runner::start_for(exe, plugin)?;
+    fn start(location: &Arc<Location>) -> Result<Self, RunnerError> {
+        let mut runner = Runner::start_for(&location.exe, &location.plugin)?;
         runner.watch_cpu(bae_platform::process::cpu_time);
-        let modules = runner.file_formats(plugin)?;
+        let modules = runner.file_formats(&location.plugin)?;
         Ok(Self {
             buffers: None,
             runner,
+            location: location.clone(),
             modules,
             inputs: 0,
         })
@@ -200,7 +247,7 @@ impl Process {
         let (id, input) = self
             .runner
             .open_file(reader, path)
-            .map_err(|e| MediaError::decode(path, e))?;
+            .map_err(|e| self.location.failed(path, e))?;
         let video = video(input, &reader.name).map_err(|why| {
             let _ = self.runner.close_file(id);
             MediaError::decode(path, why)
@@ -210,10 +257,11 @@ impl Process {
     }
 }
 
-struct Movie {
+struct Movie<'a> {
     lane: Lane,
-    epoch: u64,
-    id: usize,
+    reader: &'a FileFormat,
+    epoch: Cell<u64>,
+    id: Cell<usize>,
     input: FileInfo,
     info: MediaInfo,
 }
@@ -221,9 +269,24 @@ struct Movie {
 impl Pools {
     // Choose under the directory lock, release it before any IPC or GPU wait.
     // Each outstanding open and each Movie holds exactly one lane reference.
-    fn reserve(&self, plugin: &Path) -> Lane {
+    fn reserve(&self, exe: &Path, plugin: &Path) -> Lane {
         let mut pools = self.0.lock();
-        let [a, b] = pools.entry(plugin.to_owned()).or_default();
+        let pool = pools.entry(plugin.to_owned()).or_insert_with(|| {
+            let location = Arc::new(Location {
+                exe: exe.into(),
+                plugin: plugin.into(),
+                stopped: RwLock::default(),
+            });
+            let lanes = std::array::from_fn(|_| {
+                Arc::new(Mutex::new(Slot {
+                    location: location.clone(),
+                    epoch: 0,
+                    current: None,
+                }))
+            });
+            Pool { lanes, location }
+        });
+        let [a, b] = &pool.lanes;
         if Arc::strong_count(a) <= Arc::strong_count(b) {
             a.clone()
         } else {
@@ -231,37 +294,23 @@ impl Pools {
         }
     }
 
-    fn open(
+    fn open<'a>(
         &self,
         exe: &Path,
         plugin: &Path,
-        reader: &FileFormat,
+        reader: &'a FileFormat,
         path: &Path,
-    ) -> Result<Movie, MediaError> {
-        let lane = self.reserve(plugin);
+    ) -> Result<Movie<'a>, MediaError> {
+        let lane = self.reserve(exe, plugin);
         let mut slot = lane.lock();
-        if slot.current.as_ref().is_none_or(|p| !p.runner.alive()) {
-            slot.current = None;
-            slot.epoch += 1;
-            slot.current =
-                Some(Process::start(exe, plugin).map_err(|e| MediaError::decode(path, e))?);
-        }
-        let process = slot.current.as_mut().unwrap();
-        let (id, input, video) = match process.open(reader, path) {
-            Ok(opened) => opened,
-            Err(error) => {
-                if process.inputs == 0 {
-                    slot.current = None;
-                }
-                return Err(error);
-            }
-        };
+        let (id, input, video) = slot.open(reader, path)?;
         let epoch = slot.epoch;
         drop(slot);
         Ok(Movie {
             lane,
-            epoch,
-            id,
+            reader,
+            epoch: Cell::new(epoch),
+            id: Cell::new(id),
             input,
             info: MediaInfo {
                 path: path.into(),
@@ -276,12 +325,61 @@ impl Pools {
     }
 }
 
-impl Movie {
+impl Slot {
+    fn open(
+        &mut self,
+        reader: &FileFormat,
+        path: &Path,
+    ) -> Result<(usize, FileInfo, VideoInfo), MediaError> {
+        self.location.check(path)?;
+        if self.current.as_ref().is_none_or(|p| !p.runner.alive()) {
+            self.current = None;
+            self.epoch += 1;
+            self.current =
+                Some(Process::start(&self.location).map_err(|e| MediaError::decode(path, e))?);
+        }
+        let process = self.current.as_mut().unwrap();
+        let result = process.open(reader, path);
+        if process.inputs == 0 {
+            self.current = None;
+        }
+        result
+    }
+
+    fn close(&mut self, id: usize, path: &Path) {
+        if let Some(process) = self.current.as_mut() {
+            if process.runner.alive()
+                && let Err(error) = process.runner.close_file(id)
+            {
+                self.location.failed(path, error);
+            }
+            process.inputs -= 1;
+            if process.inputs == 0 {
+                self.current = None;
+            }
+        }
+    }
+}
+
+impl Movie<'_> {
     fn process<'a>(&self, slot: &'a mut Slot) -> Result<&'a mut Process, MediaError> {
-        slot.current
-            .as_mut()
-            .filter(|p| slot.epoch == self.epoch && p.runner.alive())
-            .ok_or_else(|| MediaError::decode(&self.info.path, "AEIO reader stopped"))
+        let path = &self.info.path;
+        if slot.epoch != self.epoch.get() || slot.current.as_ref().is_none_or(|p| !p.runner.alive())
+        {
+            let (id, input, _) = slot.open(self.reader, path)?;
+            if input != self.input {
+                slot.close(id, path);
+                return Err(MediaError::decode(
+                    path,
+                    "AEIO input changed. Use Reload Footage.",
+                ));
+            }
+            self.epoch.set(slot.epoch);
+            self.id.set(id);
+        } else {
+            slot.location.check(path)?;
+        }
+        Ok(slot.current.as_mut().unwrap())
     }
 
     fn read<'a>(&self, process: &'a mut Process, index: i64) -> Result<&'a [u8], MediaError> {
@@ -302,8 +400,8 @@ impl Movie {
         };
         process
             .runner
-            .read_file_frame(self.id, self.input, at)
-            .map_err(|e| MediaError::decode(&self.info.path, e))
+            .read_file_frame(self.id.get(), self.input, at)
+            .map_err(|e| process.location.failed(&self.info.path, e))
     }
 
     fn alpha(&self, request: &FrameRequest) -> MovieAlpha {
@@ -328,20 +426,12 @@ impl Movie {
     }
 }
 
-impl Drop for Movie {
+impl Drop for Movie<'_> {
     fn drop(&mut self) {
         let mut slot = self.lane.lock();
         // A replacement process may have issued the same ID.
-        if slot.epoch == self.epoch
-            && let Some(process) = slot.current.as_mut()
-        {
-            if process.runner.alive() {
-                let _ = process.runner.close_file(self.id);
-            }
-            process.inputs -= 1;
-            if process.inputs == 0 {
-                slot.current = None;
-            }
+        if slot.epoch == self.epoch.get() {
+            slot.close(self.id.get(), &self.info.path);
         }
     }
 }
@@ -386,7 +476,7 @@ fn rgba(pixels: &[u8], width: u32, mode: AlphaMode, inverted: bool) -> Vec<u8> {
     out.into_flattened()
 }
 
-impl MediaSource for Movie {
+impl MediaSource for Movie<'_> {
     fn info(&self) -> &MediaInfo {
         &self.info
     }
@@ -635,11 +725,11 @@ mod tests {
         let second = Path::new("two.aex");
         let lanes: Vec<_> = std::thread::scope(|scope| {
             let all: Vec<_> = (0..20)
-                .map(|_| scope.spawn(|| pools.reserve(first)))
+                .map(|_| scope.spawn(|| pools.reserve(first, first)))
                 .collect();
             all.into_iter().map(|t| t.join().unwrap()).collect()
         });
-        let other = pools.reserve(second);
+        let other = pools.reserve(first, second);
         assert!(lanes.iter().all(|l| !Arc::ptr_eq(l, &other)));
         let mut counts = std::collections::HashMap::new();
         for lane in &lanes {
@@ -648,7 +738,7 @@ mod tests {
         assert_eq!(counts.len(), 2);
         assert!(counts.values().all(|&n| n == 10));
         drop(lanes);
-        assert_eq!(Arc::strong_count(&pools.reserve(first)), 2);
+        assert_eq!(Arc::strong_count(&pools.reserve(first, first)), 2);
     }
 
     #[test]
@@ -693,6 +783,7 @@ mod tests {
         drop(movies);
         assert!(
             pools.0.lock()[&plugin]
+                .lanes
                 .iter()
                 .all(|lane| lane.lock().current.is_none())
         );
@@ -719,6 +810,55 @@ mod tests {
         }
         assert_eq!(library.decoder_count(&path, &options), 0);
         assert_eq!(library.open_count(), 1);
+    }
+
+    #[test]
+    #[ignore = "needs BAE_AEX_RUNNER, BAE_AEX_TEST_READER and BAE_AEX_TEST_CRASH_ON_FRAME"]
+    fn a_crash_blocks_only_the_responsible_file_until_reload() {
+        let exe = PathBuf::from(std::env::var_os("BAE_AEX_RUNNER").unwrap());
+        let plugin = PathBuf::from(std::env::var_os("BAE_AEX_TEST_READER").unwrap());
+        assert!(std::env::var_os("BAE_AEX_TEST_CRASH_ON_FRAME").is_some());
+        let mut runner = Runner::start_for(&exe, &plugin).unwrap();
+        let module = runner.file_formats(&plugin).unwrap().remove(0);
+        drop(runner);
+        publish(&exe, vec![(plugin, module)]);
+        let formats = MediaFormats::builtin();
+        let dir = tempfile::tempdir().unwrap();
+        let path = |n| dir.path().join(format!("shot-{n}.b3f"));
+        let open = |n| formats.open(&path(n), &Default::default());
+        let mut movies = Vec::new();
+        for n in 0..20u8 {
+            let mut bytes = *b"BAE3............";
+            if n == 0 {
+                bytes[4..8].copy_from_slice(b"STOP");
+            }
+            bytes[8..12].copy_from_slice(&[n, 2, 1, 128]);
+            std::fs::write(path(n), bytes).unwrap();
+            movies.push(open(n).unwrap());
+        }
+        let mut bad = movies.remove(0);
+        let request = FrameRequest::new(1);
+        let error = bad.decode_cpu(&FrameRequest::new(2)).unwrap_err();
+        assert!(error.to_string().contains("shot-0.b3f"), "{error}");
+        // Nine inputs on the dead process and ten on the other one.
+        let check = |movies: &mut Vec<Box<dyn MediaSource>>| {
+            for (i, movie) in movies.iter_mut().enumerate() {
+                let frame = movie.decode_cpu(&request).unwrap();
+                assert_eq!(frame.pixel(56, 16), &[(i + 1) as u8, 2, 1, 128]);
+            }
+        };
+        check(&mut movies);
+        assert!(bad.decode_cpu(&request).is_err());
+        drop(bad); // Its old input ID may now belong to a healthy clip.
+        check(&mut movies);
+        std::fs::write(path(0), b"BAE3............").unwrap();
+        assert!(open(0).is_err());
+        MediaFormats::retry_readers(&path(1));
+        assert!(open(0).is_err());
+        MediaFormats::retry_readers(&path(0));
+        let fixed = open(0).unwrap().decode_cpu(&request).unwrap();
+        assert_eq!(fixed.pixel(56, 16), b"....");
+        check(&mut movies);
     }
 
     #[test]
