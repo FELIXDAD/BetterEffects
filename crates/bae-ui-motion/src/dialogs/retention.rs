@@ -20,7 +20,7 @@ const ALL_TIP: &str = "This choice applies to everyone in the project. Choosing 
 const WAITING: &str = "Waiting for {name} to sync";
 const STOP: &str = "Stop Waiting";
 const RELEASE: &str = "Stop waiting for {name} when you click OK";
-const CONFIRM: &str = "Stop waiting for {name}? Older edits may be removed. When they reconnect, changes that cannot be merged will be saved in a separate project.";
+const CONFIRM: &str = "Stop waiting for {name} to sync? Older edits may be removed. Their offline edits will be saved in a separate project and will not be merged automatically.";
 const LEGACY: &str =
     "They are using an older version of BAE and will need to upgrade before rejoining.";
 const READ_ONLY: &str = "You can only view this project’s history settings.";
@@ -35,7 +35,7 @@ pub(super) const ZH: &[(&str, &str)] = &[
     ("1 Hour", "1 小时"),
     (NOTE, "这段时间内保留每一步，更早的只保留版本节点。"),
     (ALL_NOTE, "保留每一步编辑和所有命名版本。"),
-    (LARGE, "这个工程本身很大，历史先不删。"),
+    (LARGE, "这个项目本身很大，历史先不删。"),
     (
         TIP,
         "自动版本越早越稀疏，最多保留半年，命名版本永久保留。编辑明细超过当前项目大小的两倍（最低 20 MB）时，较早且已同步的明细会提前收成节点。",
@@ -45,13 +45,13 @@ pub(super) const ZH: &[(&str, &str)] = &[
         "这项设置对项目里的所有人都生效。选择保留时长可以减小文件，较早的版本节点仍会保留。",
     ),
     (WAITING, "正在等 {name} 同步"),
-    (STOP, "不等他"),
-    (RELEASE, "点“确定”后将不再等 {name}"),
+    (STOP, "不再等待"),
+    (RELEASE, "点“确定”后将不再等待 {name}"),
     (
         CONFIRM,
-        "不再等 {name} 同步？较早的编辑明细可能被清理。对方重新上线时，无法合并的修改会另存为独立项目。",
+        "不再等待 {name} 同步？较早的编辑明细可能被清理。对方离线时的修改以后会另存成一份，不会自动合进来。",
     ),
-    (LEGACY, "他用的是旧版，之后要升级才能回来。"),
+    (LEGACY, "对方用的是旧版 BAE，要升级后才能回来。"),
     (READ_ONLY, "此项目的历史设置只能查看。"),
 ];
 
@@ -352,6 +352,7 @@ mod tests {
         };
         let prompt = client.prompt();
         assert!(prompt.contains("Sam"));
+        assert!(prompt.contains("will not be merged automatically"));
         assert!(!prompt.contains(tr(LEGACY)));
         client.legacy = true;
         assert_eq!(client.prompt(), format!("{prompt}\n\n{}", tr(LEGACY)));
