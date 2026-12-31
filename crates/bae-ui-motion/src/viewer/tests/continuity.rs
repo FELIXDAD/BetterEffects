@@ -219,3 +219,60 @@ fn a_heavy_comp_does_not_hold_the_interface_up_in_another_3d_view() {
     }
     assert!(frames > 8);
 }
+
+#[test]
+fn a_full_ram_preview_loops_only_its_cached_frames() {
+    use crate::session::{CacheEnd, CachePass, PreviewShortcut};
+    let Some(gpu) = shared_context() else { return };
+    let mut h = H::new();
+    let _colors = crate::display_color::testing::stay_as_in(&h.stage);
+    let registry = Arc::new(ViewportTextureRegistry::new());
+    h.resources.insert(gpu.clone());
+    h.resources.insert(registry.clone());
+    let preview = GpuPreview::with(gpu, registry.clone());
+    preview.playback.set_ram_budget(640 * 360 * 4 * 4);
+    h.viewer.gpu = Some(preview);
+    let solid = h.layer("solid");
+    h.run(
+        "attr.set_expression",
+        json!({"path": solid, "attr": "transform:rotation", "source": "time*90"}),
+    );
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    let session = h.session();
+    let frames = info.frame_rate.time_to_frame(info.work_area.end);
+    let deadline = crate::tests::hang_deadline();
+    for repeat in [true, false] {
+        {
+            let mut s = session.lock();
+            s.stop();
+            s.preview.selected = PreviewShortcut::Numpad;
+            let opts = &mut s.preview.profiles[PreviewShortcut::Numpad as usize];
+            opts.resolution = Some(1);
+            opts.repeat = repeat;
+            s.play(&info);
+            s.keep_caching(CachePass {
+                first: 0,
+                next: 0,
+                base: 0,
+                step: 1,
+                frames,
+            });
+        }
+        loop {
+            register(&registry);
+            h.frame(Vec::new(), Modifiers::NONE);
+            let s = session.lock();
+            let pb = s.playback.as_ref().unwrap();
+            if let Some(report) = pb.cache_report {
+                assert_eq!(report.reason, CacheEnd::Capacity);
+                assert_eq!(report.retained, 4);
+                let end = info.frame_rate.time_to_frame(pb.range.end);
+                assert_eq!(end, if repeat { 4 } else { frames });
+                break;
+            }
+            drop(s);
+            assert!(Instant::now() < deadline, "cache never filled");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
