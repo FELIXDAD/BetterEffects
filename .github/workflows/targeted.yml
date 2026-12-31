@@ -1,0 +1,35 @@
+name: Check project release 3751
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_RELEASE_DEBUG: '0' }
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - run: |
+          mkdir -p results
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev mesa-vulkan-drivers fonts-liberation
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: huge-project, cache-on-failure: true }
+      - run: |
+          set -eo pipefail
+          python3 checks/linux.py
+          export BAE_HOME="$RUNNER_TEMP/test-home" XDG_RUNTIME_DIR="$RUNNER_TEMP" BAE_GPU_BACKEND=vulkan BAE_REQUIRE_GPU=1
+          export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_DEV_DEBUG=0
+          cargo test --release --locked -p bae-ui -p bae-ui-motion -p bae-aex --lib --features bae-gpu/vulkan project_release -- --nocapture >results/unit.txt 2>&1 || { tail -60 results/unit.txt;exit 1; }
+          grep 'project_release.*ok' results/unit.txt
+          test "$(grep -c 'project_release.*ok' results/unit.txt)" = 5
+      - if: always()
+        run: |
+          export CARGO_PROFILE_DEV_DEBUG=0
+          cargo clippy --locked -p bae-ui -p bae-ui-motion -p bae-aex --all-targets --no-deps --message-format=short -- -D warnings >results/lint.txt 2>&1 || { grep -E 'error(\[|:)' results/lint.txt | tail -25; exit 1; }
+          cargo clippy --locked -p bae-shell --all-targets --no-deps --message-format=short -- -D warnings -A dead-code -A unused-imports >results/shell.txt 2>&1 || { tail -30 results/shell.txt;exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: panel-release3751c, path: results/*.txt, retention-days: 3}
