@@ -159,6 +159,8 @@ pub struct Document {
     viewing: Option<Viewing>,
     /// The source and baseline used for the next AE project save.
     aep: Option<Arc<AepSource>>,
+    /// The AE baseline is a template, never the active project's file.
+    from_template: bool,
     /// See [`Document::recovered`].
     recovered: Option<Recovered>,
     /// AE projects are saved without what they cannot have
@@ -594,6 +596,7 @@ pub struct SyncPump {
 /// the file server the project is on.
 pub struct ReadProject {
     opened: OpenedProject,
+    ae_template: Option<Arc<AepSource>>,
     /// It is a `.bae` folder.
     folder: bool,
     /// The fonts packed with it.
@@ -620,6 +623,7 @@ impl From<OpenedProject> for ReadProject {
             _ => Ok(Lines::new()),
         };
         ReadProject {
+            ae_template: None,
             place: dir.as_deref().map(Place::of),
             folder: dir.is_some_and(|d| d.is_dir()),
             fonts: opened.font_data(),
@@ -711,6 +715,7 @@ impl Document {
             unread: stored::Unread::default(),
             viewing: None,
             aep: None,
+            from_template: false,
             recovered: None,
             ae_without: false,
             save_notes: Vec::new(),
@@ -824,7 +829,7 @@ impl Document {
     /// After Effects 26, the project is one of 26 from then on: it counts as
     /// changed, and is saved to another file (Save asks for one).
     pub fn converted(&self) -> Option<&str> {
-        self.aep.as_ref()?.converted()
+        self.active_aep()?.converted()
     }
 
     /// A top-level field of `project.json` that is not project data (e.g. the
@@ -1056,7 +1061,7 @@ impl Document {
     /// saved), or "Untitled Project". One of an older After Effects says that it
     /// is converted, as there.
     pub fn display_name(&self) -> String {
-        if let Some(source) = self.aep.as_ref().filter(|s| s.converted().is_some()) {
+        if let Some(source) = self.active_aep().filter(|s| s.converted().is_some()) {
             return source.converted_name();
         }
         if let Some(from) = &self.recovered {
@@ -1082,9 +1087,13 @@ impl Document {
         )
     }
 
+    fn active_aep(&self) -> Option<&AepSource> {
+        self.aep.as_deref().filter(|_| !self.from_template)
+    }
+
     /// The active AE project, if any.
     pub fn origin(&self) -> Option<&Path> {
-        self.aep.as_deref().map(AepSource::path)
+        self.active_aep().map(AepSource::path)
     }
 
     /// Window title: project name, with AE's `*` after it while there are unsaved
@@ -2010,6 +2019,7 @@ impl Document {
     /// it reads nothing from the project's disk.
     pub fn replace(&mut self, opened: impl Into<ReadProject>) {
         let ReadProject {
+            ae_template,
             opened,
             folder,
             fonts,
@@ -2021,7 +2031,8 @@ impl Document {
         self.stop_sharing();
         // A package's own fonts win over installed ones (workstream 21).
         bae_text::add_project_fonts(fonts);
-        self.aep = None;
+        self.from_template = ae_template.is_some();
+        self.aep = ae_template;
         self.generation += 1;
         self.renamed_to = None;
         self.project = opened.project;
@@ -2136,7 +2147,16 @@ impl Document {
     }
 
     /// Keep the template's stage, manifest and asset locator in an untitled document.
-    pub fn load_template(path: &Path) -> anyhow::Result<OpenedProject> {
+    pub fn load_template(path: &Path) -> anyhow::Result<ReadProject> {
+        if crate::files::is_ae_project(path) {
+            // The import is already untitled. Retain the original bytes for
+            // an AE Save As, without making the template a Save destination.
+            let (opened, (source, _)) =
+                Self::load_ae(path, &bae_ui_motion::ae_effect_lookup(&Default::default()))?;
+            let mut read = ReadProject::from(opened);
+            read.ae_template = Some(Arc::new(source));
+            return Ok(read);
+        }
         let opened = Self::load(path)?;
         let mut project = Project::from_stage(opened.project.stage);
         project.manifest = opened.project.manifest;
@@ -2178,7 +2198,8 @@ impl Document {
         Ok(OpenedProject {
             project,
             assets: opened.assets,
-        })
+        }
+        .into())
     }
 
     /// Replace the open project with a new untitled one.
@@ -2321,6 +2342,7 @@ impl Document {
         let unsent_offline = self.unsent_offline();
         let (saved, notes) = self.write_aep(target)?;
         self.aep = Some(saved.into());
+        self.from_template = false;
         self.recovered = None;
         self.save_notes.extend(notes);
         self.mark_saved();
