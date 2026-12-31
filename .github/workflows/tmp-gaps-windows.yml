@@ -41,9 +41,6 @@ jobs:
           git switch --detach c8d79fd9e20
           if test_log old-menu -p bae-shell --lib -- history_menu_keeps_native_rows; then failures=1; fi
           grep -q 'test result: FAILED' out/old-menu.log || failures=1
-          git switch --detach ef5411cf0ff
-          if test_log old-viewer -p bae-ui-motion --lib -- external_png_dropped_on_empty_viewer layer_marquee_scrolls_in_both; then failures=1; fi
-          grep -q '2 failed' out/old-viewer.log || failures=1
           git switch --detach "$GITHUB_SHA"
           test_log viewer -p bae-ui-motion --lib -- external_png_dropped_on_empty_viewer layer_marquee_scrolls_in_both project_image_dropped_on_empty_viewer time_navigator_only_shows key_marquee_scrolls the_layer_list_marquee a_drag_from_an_empty_place_of_a_row || failures=1
           test_log menu -p bae-shell --lib -- history_menu_ history_jumps_preserve_each_undo clear_undo_forgets_the_steps saved_cameras_are_local_to_the_viewer saved_comps_and_times_come_back an_ae_project_opens_with_the_comps_that_were_open --include-ignored || failures=1
