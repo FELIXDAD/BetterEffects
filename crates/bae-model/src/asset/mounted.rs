@@ -43,7 +43,7 @@ pub fn measure(path: &Path) -> io::Result<Sample> {
     latency.sort_unstable();
     let mut n = 0;
     let burst = Instant::now();
-    file.rewind()?;
+    file.seek(SeekFrom::Start(burst_start(len)))?;
     while n < budget && start.elapsed() < Duration::from_secs(1) {
         let take = buf.len().min(budget - n);
         let got = file.read(&mut buf[..take])?;
@@ -57,6 +57,10 @@ pub fn measure(path: &Path) -> io::Result<Sample> {
         latency: latency[1],
         bytes_per_second,
     })
+}
+
+fn burst_start(len: u64) -> u64 {
+    len / 2
 }
 
 /// Fingerprints only address a local cache. No paths enter settings or sync.
@@ -95,9 +99,14 @@ impl Original {
     }
 
     pub fn ready(&self, dir: &Path) -> bool {
-        self.destination(dir)
-            .metadata()
-            .is_ok_and(|m| self.unchanged(&m))
+        self.destination(dir).metadata().is_ok_and(|m| {
+            m.len() == self.bytes
+                && m.modified().is_ok_and(|t| {
+                    t.max(self.modified)
+                        .duration_since(t.min(self.modified))
+                        .is_ok_and(|d| d <= Duration::from_secs(2))
+                })
+        })
     }
 
     /// The caller groups a sequence under one cache directory. A transfer
@@ -233,6 +242,37 @@ mod tests {
         );
         assert_eq!(first, Some(last));
         assert_eq!(fs::read(&dst).unwrap(), data);
+    }
+
+    #[test]
+    fn throughput_skips_the_cached_header() {
+        assert_eq!(burst_start(64 << 20), 32 << 20);
+        assert_eq!(burst_start(1024), 512);
+    }
+
+    #[test]
+    fn cached_timestamps_can_be_rounded_by_another_filesystem() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("frame.png");
+        fs::write(&src, b"frame").unwrap();
+        let original = Original::read(&src).unwrap();
+        let cache = root.path().join("cache");
+        original.fetch(&cache, |_| true).unwrap();
+        let file = File::options()
+            .write(true)
+            .open(original.destination(&cache))
+            .unwrap();
+        let delta = Duration::from_secs(2);
+        for time in [original.modified - delta, original.modified + delta] {
+            file.set_modified(time).unwrap();
+            assert!(original.ready(&cache));
+        }
+        file.set_modified(original.modified + Duration::from_secs(3))
+            .unwrap();
+        assert!(!original.ready(&cache));
+        file.set_modified(original.modified).unwrap();
+        file.set_len(1).unwrap();
+        assert!(!original.ready(&cache));
     }
 
     #[test]
