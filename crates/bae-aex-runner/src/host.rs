@@ -7555,7 +7555,7 @@ pub(crate) fn c_text(chars: &[c_char]) -> String {
 
 /// A plug-in's text: UTF-8, or else (on Windows) the system's ANSI code
 /// page, which AE reads plug-ins' strings in (GBK on Chinese Windows).
-fn text(bytes: &[u8]) -> String {
+pub(crate) fn text(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_owned(),
         Err(_) => from_platform_text(bytes),

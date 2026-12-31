@@ -23,6 +23,29 @@ struct Module {
 /// All modules from one plug-in file, in registration order.
 pub struct Formats(Vec<Module>);
 
+impl Module {
+    fn basic(&self) -> ae::AEIO_BasicData {
+        ae::AEIO_BasicData {
+            msg_func: Some(message),
+            pica_basicP: crate::host::suites(),
+            aegp_plug_id: self.id,
+            aegp_refconPV: self.refcon as _,
+        }
+    }
+}
+
+// AEIO_MessageFunc returns void. Leave the file callback's result to the module.
+unsafe extern "C" fn message(error: ae::A_Err, text: *const ae::A_char) {
+    let bytes = if text.is_null() {
+        &[][..]
+    } else {
+        // SAFETY: the module supplies a terminated string for this call.
+        unsafe { std::ffi::CStr::from_ptr(text) }.to_bytes()
+    };
+    let text = crate::host::text(bytes);
+    eprintln!("bae-aex-runner: AEIO ({error}): {text:?}");
+}
+
 // Both the desktop discovery process and the dedicated I/O process
 // start one plug-in. Guest registrations never reach this list.
 static STARTING: Mutex<Vec<Module>> = Mutex::new(Vec::new());
@@ -153,12 +176,7 @@ impl Formats {
             .ok_or("invalid file name")?;
         let name: Vec<_> = path.encode_utf16().chain([0]).collect();
         let mut yes = 0;
-        let mut basic = ae::AEIO_BasicData {
-            msg_func: None,
-            pica_basicP: crate::host::suites(),
-            aegp_plug_id: module.id,
-            aegp_refconPV: module.refcon as _,
-        };
+        let mut basic = module.basic();
         let _doing = crate::crash::doing("AEIO_VerifyFileImportable");
         // SAFETY: registered by this runner's still-loaded plug-in. The
         // NUL-terminated name and output boolean live through the call.
@@ -174,6 +192,28 @@ impl Formats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_module_can_report_a_file_error() {
+        // SAFETY: empty description and optional callback slots.
+        let (info, calls): (ae::AEIO_ModuleInfo, ae::AEIO_FunctionBlock4) =
+            unsafe { std::mem::zeroed() };
+        let module = Module {
+            id: 1,
+            refcon: 0,
+            format: describe(&info).unwrap(),
+            calls,
+        };
+        let report = module
+            .basic()
+            .msg_func
+            .expect("missing AEIO message callback");
+        // SAFETY: the message lives through the call. A number alone is valid too.
+        unsafe {
+            report(27, c"Invalid movie header".as_ptr());
+            report(28, std::ptr::null());
+        }
+    }
 
     #[test]
     fn only_extensions_between_file_types_and_clips_are_read() {
