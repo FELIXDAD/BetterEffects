@@ -1225,6 +1225,8 @@ pub struct RenderQueue {
     /// Items of the running render (queued when Render was pressed; later ones
     /// wait for the next Render, the snapshot does not have their edits).
     batch: Vec<u64>,
+    /// Just the name of the file, as it was when Render was pressed.
+    monitor_project: String,
     sequence_files_per_folder: Option<usize>,
     audio_block: Option<[u32; 4]>,
     render_threads: Option<usize>,
@@ -3024,6 +3026,11 @@ pub fn start(
             let evaluator = AnimEvaluator::new(None)
                 .with_assets(bae_render::AssetFiles::open(project.as_deref()))
                 .only_seen();
+            worker_queue.lock().monitor_project = project
+                .as_deref()
+                .and_then(Path::file_name)
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
             run_worker(
                 &worker_queue,
                 &snapshot,
@@ -3086,6 +3093,23 @@ pub(crate) fn run_worker(
     let mut completed = 0usize;
     let mut succeeded = true;
     let count = queue.lock().batch.len().max(1);
+    use bae_aex::stay::{self, End, QueueEvent};
+    let listeners = stay::listeners();
+    let notify = |new: QueueEvent| {
+        let event = Arc::new(new);
+        for listener in &listeners {
+            listener.send(event.clone());
+        }
+    };
+    if !listeners.is_empty() {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let q = queue.lock();
+        notify(QueueEvent::Begin {
+            session: NEXT.fetch_add(1, Ordering::Relaxed),
+            project: q.monitor_project.clone(),
+            items: q.batch.clone(),
+        });
+    }
     report(RenderEvent::Progress(0));
     let stage = snapshot.restore();
     let mut renderer = Renderer::with_config(
@@ -3114,6 +3138,9 @@ pub(crate) fn run_worker(
         let Some(job) = queue.lock().take_next(&comp_frames) else {
             break;
         };
+        if !listeners.is_empty() {
+            notify(QueueEvent::Started(job.id));
+        }
         let mut log = RenderLog::new(&job);
         if let Some(error) = &log.failed {
             // (The panel shows it; it renders all the same.)
@@ -3132,6 +3159,13 @@ pub(crate) fn run_worker(
             }
             Ok(stage) => {
                 let mut progress = |done: usize, total: usize| {
+                    if done != 0 && !listeners.is_empty() {
+                        notify(QueueEvent::Frame {
+                            item: job.id,
+                            done,
+                            total,
+                        });
+                    }
                     let percent = ((100 * completed + done.saturating_mul(100) / total.max(1))
                         / count)
                         .min(100) as u8;
@@ -3215,6 +3249,18 @@ pub(crate) fn run_worker(
             tracing::warn!("rendering {} failed: {cause}", job.comp);
         }
         let log_file = log.finish(&job, &status, cause.as_deref());
+        if !listeners.is_empty() {
+            let status = match &status {
+                ItemStatus::Done { .. } => End::Done,
+                ItemStatus::Stopped { .. } => End::Stopped,
+                ItemStatus::Failed(message) => End::Failed(message.clone()),
+                _ => unreachable!("a completed job has a final status"),
+            };
+            notify(QueueEvent::Finished {
+                item: job.id,
+                status,
+            });
+        }
         let mut q = queue.lock();
         if let Some(it) = q.worker_item(job.id) {
             it.log_file = log_file;
@@ -3229,6 +3275,9 @@ pub(crate) fn run_worker(
             ));
         }
         q.set_status(job.id, status);
+    }
+    if !listeners.is_empty() {
+        notify(QueueEvent::End);
     }
     let mut q = queue.lock();
     let finished = succeeded && completed == count;

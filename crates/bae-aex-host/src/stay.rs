@@ -7,6 +7,7 @@
 //! nothing of BAE's ever waits for them. ([`crate::general`] has the other kind of them,
 //! those that are there for the suites they offer.)
 
+use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
@@ -92,6 +93,9 @@ pub struct FileFormat {
 /// What a general plug-in asked for when it was started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stays {
+    /// There is a queue listener, even if the plug-in has no idle hook.
+    #[serde(default)]
+    pub monitors: Option<bool>,
     /// Idle time.
     pub idle: bool,
     /// Its commands in the menus.
@@ -99,6 +103,69 @@ pub struct Stays {
     /// None in the cache from before runners reported file formats.
     #[serde(default)]
     pub formats: Option<Vec<FileFormat>>,
+}
+
+impl Stays {
+    /// An idle hook or a listener keeps the general plug-in alive.
+    pub fn resident(&self) -> bool {
+        self.idle || self.monitors == Some(true)
+    }
+}
+
+/// Queue progress in order, as seen by a resident plug-in. Never sends frame pixels.
+#[derive(Debug, Serialize, Deserialize)]
+pub enum QueueEvent {
+    /// The snapshot taken at the beginning of a batch.
+    Begin {
+        /// Unique within this application process.
+        session: u64,
+        /// Name of the project file when the user chose Render.
+        project: String,
+        /// Queued items in render order.
+        items: Vec<u64>,
+    },
+    /// A job in this batch began rendering.
+    Started(u64),
+    /// An update from the renderer. Progress updates can be coalesced.
+    Frame {
+        /// Queue item ID.
+        item: u64,
+        /// Number of completed frames.
+        done: usize,
+        /// Number of frames expected by the renderer.
+        total: usize,
+    },
+    /// This job has a final status.
+    Finished {
+        /// Queue item ID.
+        item: u64,
+        /// How it ended.
+        status: End,
+    },
+    /// No more events belong to this batch.
+    End,
+}
+
+/// Final state of one queue item.
+#[derive(Debug, Serialize, Deserialize)]
+pub enum End {
+    /// Rendered successfully.
+    Done,
+    /// The user stopped rendering.
+    Stopped,
+    /// The renderer reported this failure.
+    Failed(String),
+}
+
+/// The queue thread sends to the relay without waiting for a plug-in or the UI.
+#[derive(Clone)]
+pub struct Listener(Sender<Event>);
+
+impl Listener {
+    /// Relay one notification in order, unless this process has exited.
+    pub fn send(&self, event: Arc<QueueEvent>) {
+        let _ = self.0.send(Event::Queue(event));
+    }
 }
 
 /// What BAE does for one of them, on a thread of its own.
@@ -122,6 +189,7 @@ pub struct Resident {
 }
 
 enum Event {
+    Queue(Arc<QueueEvent>),
     Said(std::io::Result<Vec<u8>>),
     Now(Box<Now>),
     /// The user chose a command of its.
@@ -162,6 +230,7 @@ impl Resident {
                     let done = match events.recv_timeout(LOOKS) {
                         Ok(Event::Said(message)) => said_by(&mut runner, message, &mut serves),
                         Ok(Event::Now(now)) => runner.tell(&Request::Now(*now)),
+                        Ok(Event::Queue(event)) => runner.tell(&Request::Queue(event)),
                         Ok(Event::Command(id)) => runner.tell(&Request::Command(id)),
                         Ok(Event::CheckMenuWindow) => runner.tell(&Request::CheckMenuWindow),
                         Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => return,
@@ -197,6 +266,11 @@ impl Resident {
     /// Ask whether the resident still has a window before retiring its menu process.
     pub fn check_menu_window(&self) {
         let _ = self.tell.send(Event::CheckMenuWindow);
+    }
+
+    /// A relay for a plug-in that registered a queue listener.
+    pub fn listener(&self) -> Listener {
+        Listener(self.tell.clone())
     }
 
     /// Its process.

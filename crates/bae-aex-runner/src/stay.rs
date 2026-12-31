@@ -75,6 +75,7 @@ const PANEL: [i32; 2] = [420, 520];
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
 /// The commands the user chose that did not run yet.
 static CHOSEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+static QUEUE: Mutex<Vec<std::sync::Arc<bae_aex_host::stay::QueueEvent>>> = Mutex::new(Vec::new());
 /// BAE or the plug-in was in front at the last tick.
 static FRONT: AtomicBool = AtomicBool::new(true);
 /// BAE said something new.
@@ -133,6 +134,13 @@ pub fn stay(
                     CHECK_WINDOW.store(true, Ordering::Release);
                     app::wake();
                 }
+                Ok(Request::Queue(event)) => {
+                    QUEUE
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(event);
+                    app::wake();
+                }
                 Ok(Request::Command(id)) => {
                     let mut chosen = CHOSEN.lock().unwrap_or_else(PoisonError::into_inner);
                     chosen.push(id);
@@ -172,11 +180,12 @@ pub fn stay(
     // The entry point itself may run a script before registering any hooks.
     // It is not idle time: it needs the answer to finish starting.
     let started = aegp::with_scripts(&mut script, || match effect {
-        None => general::stay(plugin),
+        None => aegp::monitor::starting(|| general::stay(plugin)),
         Some(index) => general::stay_effect(plugin, index).map(|module| EFFECT.set(Some(module))),
     });
     let reply = match started {
         Ok(()) => Reply::Stays(Stays {
+            monitors: Some(aegp::monitor::listening()),
             idle: effect.is_none() && aegp::has_idle_hooks(),
             commands: aegp::commands(),
             formats: Some(crate::aeio::registered().descriptions()),
@@ -230,6 +239,10 @@ fn tick() -> Next {
             aegp::now(now.active_comp, now.stamp);
         }
         aegp::by_itself(aegp::asked);
+    }
+    let messages = std::mem::take(&mut *QUEUE.lock().unwrap_or_else(PoisonError::into_inner));
+    for event in messages {
+        aegp::monitor::notify(event);
     }
     let chosen = std::mem::take(&mut *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner));
     for command in chosen {
