@@ -1,0 +1,15 @@
+# Names two addresses of our own 0.2.14 bae.exe (#3653) with its symbol file.
+name: tmp outside symbols
+on: { push: { branches: ['tmp/outside-029'] } }
+permissions: { contents: read, actions: read }
+jobs:
+  names:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/18303749780/zip > s.zip; unzip -q s.zip -d s; ls -la s
+          S=$(ls /usr/bin/llvm-symbolizer* | sort -V | tail -1); [ -n "$S" ] || { sudo apt-get -q install -y llvm; S=llvm-symbolizer; }
+          E=$(find s -name 'bae*.exe' | grep -v runner | head -1); echo "$S $E"
+          for a in 0x2B50942 0xBFA304; do echo "== $a"; $S --obj="$E" --relative-address --functions=linkage --inlining --demangle $a; done
