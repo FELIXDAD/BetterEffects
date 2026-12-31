@@ -2307,9 +2307,10 @@ mod alert_tests {
                 ..Default::default()
             };
             let mut answer = None;
-            let _ = ctx.run_ui(input, |ui| {
+            let mut out = ctx.run_ui(input, |ui| {
                 answer = answer.or(super::alert(ui.ctx(), Id::new("save-test"), &a));
             });
+            out.textures_delta.clear();
             answer
         };
         let (next, back) = if cfg!(target_os = "macos") {
