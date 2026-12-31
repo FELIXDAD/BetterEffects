@@ -1,0 +1,39 @@
+name: Other plug-ins share one row in preferences
+on:
+  push:
+    branches: ['tmp/icons-names-page-other']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - shell: bash
+        run: |
+          file=crates/bae-ui-motion/src/effects/dictionary.rs
+          cp "$file" "$RUNNER_TEMP/new.rs"
+          git show HEAD~2:"$file" > "$file"
+          if cargo test --locked -p bae-ui-motion --lib effect_translation_switch_and_tooltip > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -32 "$RUNNER_TEMP/red"
+          grep 'right: "other-plugins"' "$RUNNER_TEMP/red"
+          cp "$RUNNER_TEMP/new.rs" "$file"
+          cargo test --locked -p bae-ui-motion --lib -- effect_translation_switch_and_tooltip every_effect_is_found_by_all_its_names --test-threads=1
+      - run: cargo clippy --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings
+        if: '!cancelled()'
