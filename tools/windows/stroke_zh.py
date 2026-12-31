@@ -28,11 +28,15 @@ def click(point):
 def state(name,expected):
     mouse.hand.go((230,260))
     time.sleep(2)
-    app.shot(name)
     result=mouse.script("""var d=app.project.activeItem.layer(1).property("Source Text").value;
     String([d.applyStroke,d.strokeWidth,d.strokeOverFill,d.lineJoinType,d.applyStroke?d.strokeColor.join("-"):"off"]);""")
     print(name,result[-250:],flush=True)
     assert expected in result,expected
+    for pos in ((455,60),(236,65),(215,305)):
+        mouse.hand.go(pos)
+        time.sleep(.65)
+    mouse.settle()
+    app.shot(name)
 def set_value(value):
     press('Ctrl+A')
     time.sleep(.5)

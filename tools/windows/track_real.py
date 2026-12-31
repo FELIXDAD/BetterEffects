@@ -23,10 +23,14 @@ try:
     def check(title,n):
         mouse.hand.go((210,305))
         mouse.settle()
-        app.shot(title)
         count=mouse.script("""var c=app.project.activeItem; "layers="+c.numLayers+";tracks="+c.layer(1).motionTracker.numProperties;""")
         print(title,count[-350:],flush=True)
         assert f"layers=1;tracks={n}" in count
+        for pos in ((455,60),(236,65),(215,305)):
+            mouse.hand.go(pos)
+            time.sleep(.65)
+        mouse.settle()
+        app.shot(title)
     print(mouse.script("""var c=app.project.items.addComp("Scene",600,360,1,1,25);
     var l=c.layers.addSolid([0.3,0.5,0.55],"Subject",600,360,1,1);c.openInViewer();l.selected=true;"ok";""")[-160:])
     mouse.settle()

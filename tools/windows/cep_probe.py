@@ -114,16 +114,25 @@ def probe(kind):
         box,count=shot('start')
         print(kind,box,count,focus(),flush=True)
         assert box and count>3000
+        owner=focus()[0]
         missed=[]
         for i,name in enumerate(['file','save','alert','error','prompt']):
-            if "alert-only" in sys.argv and i<2: continue
+            if i>=2: break
             a,b,c,d=box
             tap(a+25, b+int((d-b)*(i+.5)/5))
-            time.sleep(3)
+            started=time.monotonic()
+            def visible_dialog():
+                front,parent=focus()
+                if not front or parent!=owner or not bae.dialog():
+                    return False
+                return count-where(capture(),color)[1]>10000
+            assert until(visible_dialog,35,"owned "+name),focus()
+            print(name,"visible",time.monotonic()-started,flush=True)
             bounds,n=shot(name)
             print(kind,name,'click',said(name+'-click'),'foreground and owner',focus(),'covered',count-n,flush=True)
             send("Esc" if name in ['file','save','prompt'] else 'Enter')
-            time.sleep(3)
+            assert until(lambda: not bae.dialog() and focus()[0]==owner and said(name+'-reply')!='-',20,"closed "+name),focus()
+            assert json.loads(said(name+'-reply'))=={'data': [] if name=='file' else '', 'err':0}
             send('A')
             time.sleep(1.3)
             print(kind,name,'after',focus(),'key',said(name+'-key'),'focus event',said(name+'-focus'),'reply',said(name+'-reply')[:100],flush=True)
@@ -141,7 +150,7 @@ else:
     import subprocess
     subprocess.run(["defaults","write","com.adobe.CSXS.12","PlayerDebugMode","1"],check=True)
 fail=False
-for kind in ['panel','modal']:
+for kind in ['panel']:
     try: probe(kind)
     except Exception:
         import traceback

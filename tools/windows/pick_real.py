@@ -35,10 +35,14 @@ try:
         print(name,len(candidates),point)
         mouse.hand.click(point)
         mouse.settle()
-        app.shot(name)
         answer=mouse.script("""var a=app.project.activeItem.selectedLayers; a.length===1 ? a[0].name+"="+a[0].guideLayer : "count="+a.length;""")
         print(answer[-250:])
         assert name+"=true" in answer
+        for pos in ((455,60),(236,65),(215,305)):
+            mouse.hand.go(pos)
+            time.sleep(.65)
+        mouse.settle()
+        app.shot(name)
 except Exception:
     app.shot("problem")
     raise
