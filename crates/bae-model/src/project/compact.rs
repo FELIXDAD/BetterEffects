@@ -9,6 +9,7 @@ use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
@@ -90,16 +91,17 @@ impl HistoryRewrite {
 
     #[cfg(test)]
     fn replace(&self, edits: BTreeMap<String, Vec<u8>>) -> Result<bool, ProjectError> {
-        self.publish(edits, &Default::default(), false)
+        self.publish(edits, &Default::default(), false, &AtomicBool::new(false))
     }
     pub fn publish(
         &self,
         mut edits: BTreeMap<String, Vec<u8>>,
         live: &std::collections::BTreeSet<String>,
         preserve: bool,
+        stop: &AtomicBool,
     ) -> Result<bool, ProjectError> {
         let path = &self.path;
-        if edits.is_empty() || self.seen != container::stamp(path) {
+        if stop.load(Ordering::Acquire) || edits.is_empty() || self.seen != container::stamp(path) {
             return Ok(false);
         }
         let Some(package) = container::open_package(path)? else {
@@ -168,7 +170,7 @@ impl HistoryRewrite {
                 assets: &[],
                 id: &self.id,
                 progress: None,
-                cancel: None,
+                cancel: Some(stop),
             };
             container::write(&tmp, entries, |put| {
                 for (name, data) in &edits {
@@ -189,7 +191,11 @@ impl HistoryRewrite {
             let Some(lock) = SavingLock::take(path, None) else {
                 return Ok(false);
             };
-            let still = || container::stamp(path) == self.seen && lock.is_ours();
+            let still = || {
+                !stop.load(Ordering::Acquire)
+                    && container::stamp(path) == self.seen
+                    && lock.is_ours()
+            };
             if !still() {
                 return Ok(false);
             }

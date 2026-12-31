@@ -398,7 +398,7 @@ pub enum Kept {
 
 /// [`fold_with`], however long it takes.
 pub fn fold(file: &Path) -> Result<Folded, SyncError> {
-    fold_with(file, WriteJob::default())
+    fold_inner(file, WriteJob::default(), true)
 }
 
 /// Puts the edits in the team folder of the project file `file` into the
@@ -413,7 +413,13 @@ pub fn fold(file: &Path) -> Result<Folded, SyncError> {
 /// Safe against somebody opening the project meanwhile: they read the file
 /// (complete before the folder goes) and make the folder again; edits that
 /// still get into the folder while it is put away are read once more after.
+///
+/// The desktop schedules optional history work after this durable step.
 pub fn fold_with(file: &Path, job: WriteJob<'_>) -> Result<Folded, SyncError> {
+    fold_inner(file, job, false)
+}
+
+fn fold_inner(file: &Path, job: WriteJob<'_>, cut: bool) -> Result<Folded, SyncError> {
     let place = place(file);
     let (root, file) = match &place.file {
         Some(file) => (place.root, file.as_path()),
@@ -468,7 +474,8 @@ pub fn fold_with(file: &Path, job: WriteJob<'_>) -> Result<Folded, SyncError> {
         }
     }
     remove(&done);
-    if written
+    if cut
+        && written
         && compact
         && let Ok(now) = SystemTime::now().duration_since(std::time::UNIX_EPOCH)
     {

@@ -8,6 +8,54 @@ use bae_model::{
     project::{HistoryRewrite, ProjectDocs},
 };
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+
+/// Only optional maintenance jobs register here, never a save or a log fold.
+/// Register before handing the work to a thread so a fast reopen can cancel it.
+pub struct Cleanup {
+    path: std::path::PathBuf,
+    stop: Arc<AtomicBool>,
+}
+static TASKS: Mutex<Vec<(std::path::PathBuf, Weak<AtomicBool>)>> = Mutex::new(Vec::new());
+
+impl Cleanup {
+    pub fn new(path: &Path) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut tasks = TASKS.lock().unwrap();
+        tasks.retain(|(file, flag)| {
+            if file == path
+                && let Some(previous) = flag.upgrade()
+            {
+                previous.store(true, Ordering::Release);
+            }
+            file != path && flag.strong_count() > 0
+        });
+        tasks.push((path.to_owned(), Arc::downgrade(&stop)));
+        Self {
+            path: path.to_owned(),
+            stop,
+        }
+    }
+
+    pub fn cancel(path: &Path) {
+        for (file, flag) in TASKS.lock().unwrap().iter() {
+            if file == path
+                && let Some(active) = flag.upgrade()
+            {
+                active.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
+    pub fn finish(&self, now: i64, limit: usize) -> Result<CompactResult, SyncError> {
+        run(&self.path, now, limit, false, &self.stop)
+    }
+}
 
 fn boundary(doc: &LoroDoc, safe: &VersionVector, cutoff: i64) -> Result<VersionVector, SyncError> {
     let mut floor = doc.shallow_since_vv().to_vv();
@@ -168,12 +216,16 @@ fn pack(
     id: &SublayerId,
     history: &History,
     edits: &mut archive::Pack,
+    stop: &AtomicBool,
 ) -> Result<(), SyncError> {
     let root = lean
         .try_frontiers_to_vv(&lean.shallow_since_frontiers())?
         .ok_or_else(|| SyncError::VersionNotAvailable(id.clone()))?;
     let old = doc.shallow_since_vv().to_vv();
     for checkpoint in history.checkpoints(&Line::Main) {
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
         let at = checkpoint.version.get(id);
         if !at.includes_vv(&root) && at.includes_vv(&old) {
             archive::save(doc, id, &at, edits)?;
@@ -204,7 +256,7 @@ pub fn compact_for_limit(
     now_seconds: i64,
     max: usize,
 ) -> Result<CompactResult, SyncError> {
-    run(path, now_seconds, max, false)
+    run(path, now_seconds, max, false, &AtomicBool::new(false))
 }
 
 /// While the project is still open, rewriting it has to pay for itself.
@@ -214,39 +266,51 @@ pub fn compact_on_save(
     now_seconds: i64,
     max: usize,
 ) -> Result<CompactResult, SyncError> {
-    // A no-op scan leaves no timestamp in the package. Avoid loading it
-    // again just to find out, including for a baseline above the limit.
-    struct Check {
-        path: std::path::PathBuf,
-        max: usize,
-        at: i64,
-        too_large: bool,
-    }
-    static RECENT: std::sync::Mutex<Vec<Check>> = std::sync::Mutex::new(Vec::new());
-    {
-        let recent = RECENT.lock().unwrap();
-        if let Some(c) = recent.iter().find(|c| {
-            c.path == path && c.max == max && (0..1800).contains(&now_seconds.saturating_sub(c.at))
-        }) {
-            return Ok(CompactResult {
-                written: false,
-                too_large: c.too_large,
-            });
+    Cleanup::new(path).on_save(now_seconds, max)
+}
+
+impl Cleanup {
+    pub fn on_save(&self, now_seconds: i64, max: usize) -> Result<CompactResult, SyncError> {
+        let path = self.path.as_path();
+        // A no-op scan leaves no timestamp in the package. Avoid loading it
+        // again just to find out, including for a baseline above the limit.
+        struct Check {
+            path: std::path::PathBuf,
+            max: usize,
+            at: i64,
+            too_large: bool,
         }
+        static RECENT: std::sync::Mutex<Vec<Check>> = std::sync::Mutex::new(Vec::new());
+        {
+            let recent = RECENT.lock().unwrap();
+            if let Some(c) = recent.iter().find(|c| {
+                c.path == path
+                    && c.max == max
+                    && (0..1800).contains(&now_seconds.saturating_sub(c.at))
+            }) {
+                return Ok(CompactResult {
+                    written: false,
+                    too_large: c.too_large,
+                });
+            }
+        }
+        let result = run(path, now_seconds, max, true, &self.stop)?;
+        if self.cancelled() {
+            return Ok(result);
+        }
+        let mut recent = RECENT.lock().unwrap();
+        recent.retain(|c| c.path != path || c.max != max);
+        if recent.len() >= 64 {
+            recent.remove(0);
+        }
+        recent.push(Check {
+            path: path.to_owned(),
+            max,
+            at: now_seconds,
+            too_large: result.too_large,
+        });
+        Ok(result)
     }
-    let result = run(path, now_seconds, max, true)?;
-    let mut recent = RECENT.lock().unwrap();
-    recent.retain(|c| c.path != path || c.max != max);
-    if recent.len() >= 64 {
-        recent.remove(0);
-    }
-    recent.push(Check {
-        path: path.to_owned(),
-        max,
-        at: now_seconds,
-        too_large: result.too_large,
-    });
-    Ok(result)
 }
 
 const LAST_CUT: &str = "checkpoints/last-cut";
@@ -255,8 +319,12 @@ fn run(
     now_seconds: i64,
     max: usize,
     interactive: bool,
+    stop: &AtomicBool,
 ) -> Result<CompactResult, SyncError> {
     let mut result = CompactResult::default();
+    if stop.load(Ordering::Acquire) {
+        return Ok(result);
+    }
     let file_error = |e| crate::dir::file_error(path, e);
     let Some(rewrite) = HistoryRewrite::begin(path) else {
         return Ok(result);
@@ -279,6 +347,9 @@ fn run(
     }
     let mut edits = archive::Pack::new();
     for name in docs.names() {
+        if stop.load(Ordering::Acquire) {
+            return Ok(result);
+        }
         let Some(DocKey::Sublayer(id)) = crate::document_of(&name) else {
             continue;
         };
@@ -323,7 +394,10 @@ fn run(
                     continue;
                 }
             }
-            pack(&doc, &lean, &id, &history, &mut edits)?;
+            pack(&doc, &lean, &id, &history, &mut edits, stop)?;
+            if stop.load(Ordering::Acquire) {
+                return Ok(result);
+            }
             edits.insert(name, slim);
         }
     }
@@ -334,7 +408,7 @@ fn run(
     let live = archive::live_entries(&history, &mut docs, &edits)?;
     drop(docs);
     result.written = rewrite
-        .publish(edits, &live, history.keep_original())
+        .publish(edits, &live, history.keep_original(), stop)
         .map_err(file_error)?;
     Ok(result)
 }
