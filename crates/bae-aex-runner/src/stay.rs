@@ -94,6 +94,7 @@ fn only_consecutive_updates_of_the_same_job_are_coalesced() {
         item,
         done,
         total: 10,
+        thumbnail: None,
     };
     let mut pending = Vec::new();
     for event in [

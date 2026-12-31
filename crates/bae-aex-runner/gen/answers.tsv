@@ -168,7 +168,7 @@ AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemFrameProperties	part	进度通�
 AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameProperty	part	当前进度和总帧数来自输出队列，跳过已有输出时可跳号
 AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleProperties	part	指定模块的文件属性条数
 AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleProperty	part	本批次输出模板的完整路径和文件名
-AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameThumbnail	none	未证实 AE 返回的图像格式及实际插件需求，调用报错并清空输出
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameThumbnail	part	进度回调提供当前输出的 ARGB 缩略图或尺寸，无图返回错误。AE 缩放与字节顺序待核
 field	comp_ui_alignment	unused	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，保持合成视图原位
 field	layer_ui_alignment	unused	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，保持图层视图原位
 field	preview_ui_alignment	unused	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，不按对齐标志移动位置
