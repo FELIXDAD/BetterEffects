@@ -278,3 +278,46 @@ fn shared_blocks_survive_a_second_cut_and_the_deleted_node_is_reclaimed() {
         assert_eq!(prim.value("param:0000"), Some(points));
     }
 }
+
+#[test]
+fn over_limit_snapshot_keeps_full_history_and_the_selected_policy() {
+    use bae_model::{Project, SublayerId, project::HistoryRewrite};
+    use bae_sync::history::compact_for_limit;
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("Big.bae");
+    let mut p = Project::new();
+    let mut h = History::new();
+    let user = AuthorId::system();
+    CommandRegistry::with_builtins()
+        .execute(
+            &mut p.stage,
+            &user,
+            "prim.create",
+            json!({"path":"/Large","prim_type":"Comp"}),
+        )
+        .unwrap();
+    h.set_retention(&user, HistoryRetention::Day).unwrap();
+    p.save_as(&file).unwrap();
+    h.save(&file).unwrap();
+    let before = std::fs::read(&file).unwrap();
+    let far = i64::MAX / 2;
+    let outcome = compact_for_limit(&file, far, 64).unwrap();
+    assert!(outcome.too_large && !outcome.written);
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    assert!(!HistoryRewrite::begin(&file).unwrap().backup().exists());
+    assert_eq!(
+        History::load(&file).unwrap().retention(),
+        Some(HistoryRetention::Day)
+    );
+    assert!(
+        !Project::open(&file)
+            .unwrap()
+            .stage
+            .sublayer(&SublayerId::root())
+            .unwrap()
+            .doc()
+            .is_shallow()
+    );
+    let outcome = compact_for_limit(&file, far, 1 << 20).unwrap();
+    assert!(outcome.written && !outcome.too_large);
+}
