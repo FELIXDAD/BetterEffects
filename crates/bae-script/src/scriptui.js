@@ -4,7 +4,7 @@
   "use strict";
   // The palettes a script has shown, in that order, and the panel it is docked in.
   var next = 0, windows = [], palettes = [], docked = null;
-  var CONTROLS = /^(panel|tabbedpanel|tab|group|button|iconbutton|image|statictext|edittext|checkbox|radiobutton|dropdownlist|listbox|treeview|scrollbar|slider|progressbar)$/;
+  var CONTROLS = /^(panel|tabbedpanel|tab|group|button|iconbutton|custombutton|customboundedvalue|customview|image|statictext|edittext|checkbox|radiobutton|dropdownlist|listbox|treeview|scrollbar|slider|progressbar)$/;
 
   // ---- images ----------------------------------------------------------------
   // A source is PNG bytes in a string (as scripts embed their icons), a path or a
@@ -233,10 +233,10 @@
   });
   // As if the user did it: a click on a checkbox or radio button changes it first (AE 26.2.1).
   Control.prototype.notify = function (event) {
-    if (!event) event = /^(button|iconbutton|checkbox|radiobutton)$/.test(this.type) ? "onClick" : "onChange";
+    if (!event) event = /^(button|iconbutton|custombutton|checkbox|radiobutton)$/i.test(this.type) ? "onClick" : "onChange";
     if (event === "onClick" && this.type === "checkbox") this.value = !this.value;
     else if (event === "onClick" && this.type === "radiobutton") pick(this);
-    else if (event === "onChange" && /^(button|iconbutton|checkbox|radiobutton)$/.test(this.type)) return;
+    else if (event === "onChange" && /^(button|iconbutton|custombutton|checkbox|radiobutton)$/i.test(this.type)) return;
     if (typeof this[event] === "function") this[event]();
     if (event === "onClick") listen(this, "click", g.ScriptUI.environment.keyboardState);
   };
@@ -542,14 +542,17 @@
   };
   Control.prototype.add = function (type, bounds, text, options, maximum) {
     if (typeof type === "string" && type.indexOf("{") >= 0) return resource(this, type);
-    type = String(type).toLowerCase();
+    var spelling = String(type);
+    type = spelling.toLowerCase();
     if (type === "item" || type === "node" || type === "separator") return addItem(this, type, bounds, text);
     if (!CONTROLS.test(type)) throw new Error("unknown ScriptUI control " + type);
     var picture = type === "iconbutton" || type === "image";
     var child = Object.create(classes[type].prototype);
     Control.call(child, type, this, picture ? "" : text, options);
+    if (child instanceof Custom) child.type = spelling;
     if (picture) child.image = text;
     if (bounds) child.bounds = bounds;
+    if (type === "customboundedvalue") child.maxvalue = 1;
     if (type === "slider" || type === "scrollbar" || type === "progressbar") {
       child.value = Number(text) || 0;
       child.minvalue = Number(options) || 0;
@@ -605,9 +608,11 @@
     return more && c.text !== "" ? [size[0], size[1] + more] : size;
   }
   function usual(c, w) {
-    switch (c.type) {
+    switch (c.type.toLowerCase()) {
       case "button": return [Math.max(80, w + 28), 31];
       case "iconbutton": return [37, 37];
+      case "custombutton": return [10, 29];
+      case "customboundedvalue": case "customview": return [10, 10];
       case "image": return [0, 0];
       case "checkbox": case "radiobutton": return [w + 28, 23];
       case "edittext":
@@ -821,6 +826,7 @@
   function ListItem() {}
   function Tab() {}
   function Node() {}
+  function Custom() {}
   var classes = { group: Group, statictext: StaticText, edittext: EditText, button: Button, iconbutton: IconButton,
     image: Image, checkbox: Checkbox, radiobutton: RadioButton, slider: Slider, scrollbar: Scrollbar,
     progressbar: Progressbar, dropdownlist: DropDownList, listbox: ListBox, treeview: TreeView };
@@ -832,11 +838,15 @@
   });
   classes.panel = Panel;
   classes.tab = classes.tabbedpanel = Tab;
+  classes.custombutton = classes.customboundedvalue = classes.customview = Custom;
   Tab.prototype = Object.create(Panel.prototype);
+  Custom.prototype = Object.create(Control.prototype);
+  Custom.prototype.constructor = Custom;
   Node.prototype = Object.create(Control.prototype);
   Node.prototype.constructor = ListItem;
   __lib.named(Node.prototype, "ListItem");
   expose(ListItem, "ListItem");
+  expose(Custom, "Custom");
   expose(Panel, "Panel");
   expose(Window, "Window");
   expose(ScriptUIGraphics, "ScriptUIGraphics");
@@ -899,7 +909,7 @@
       titles: props.showHeaders ? [].concat(props.columnTitles || []).map(String) : null } : null;
     function asks(name) { return typeof node[name] === "function"; }
     function heard(type) { return !!(listeners[type] && listeners[type].length); }
-    return {id: node.id, type: node.type, text: String(node.text), enabled: !!node.enabled, draw: draw,
+    return {id: node.id, type: node.type.toLowerCase(), text: String(node.text), enabled: !!node.enabled, draw: draw,
       value: node.value, min: node.minvalue, max: node.maxvalue,
       items: items.map(function (i) {
         if (i.type === "separator") return null;
@@ -999,6 +1009,20 @@
         if (event.kind === "mouseover" || event.kind === "mouseout") c._over = event.kind === "mouseover";
         else if (event.kind !== "mousemove") c._pressed = event.kind === "mousedown";
         try { listen(c, event.kind, g.ScriptUI.environment.keyboardState, event.value); } catch (e) {
+          if (!open()) throw e;
+          error = describe(e);
+        }
+        continue;
+      }
+      // On a custom surface, click is a listener event before mouseup.
+      // Only a custom button invokes the onClick method.
+      if (event.kind === "onClick" && /^(customview|customboundedvalue)$/i.test(c.type)) {
+        var held = c._pressed;
+        c._pressed = false;
+        try {
+          listen(c, "click", g.ScriptUI.environment.keyboardState, event.value);
+          if (held) listen(c, "mouseup", g.ScriptUI.environment.keyboardState, event.value);
+        } catch (e) {
           if (!open()) throw e;
           error = describe(e);
         }
