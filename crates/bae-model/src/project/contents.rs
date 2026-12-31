@@ -816,8 +816,15 @@ struct Theirs {
     holds_files: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static REREADS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 impl Theirs {
     fn read(path: &Path, own: &Origin, ours: &ProjectContents) -> Result<Self, ProjectError> {
+        #[cfg(test)]
+        REREADS.with(|n| n.set(n.get() + 1));
         let mut file = container::ProjectDocs::open(path)?;
         let other = || Err(ProjectError::OtherProject(path.to_owned()));
         let same_id = match (&own.id, file.id()) {

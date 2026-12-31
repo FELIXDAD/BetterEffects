@@ -244,6 +244,61 @@ mod tests {
         BTreeMap::from([("checkpoints/one".into(), vec![7; 4096])])
     }
     #[test]
+    fn saving_after_our_cut_skips_the_reread_but_imports_another_writers_changes() {
+        use crate::project::{contents::REREADS, sublayer_file};
+        use crate::{AuthorId, CommandRegistry, loro::ExportMode};
+        let edit = |p: &mut Project, name: &str| {
+            CommandRegistry::with_builtins()
+                .execute(
+                    &mut p.stage,
+                    &AuthorId::system(),
+                    "prim.create",
+                    serde_json::json!({"path":name,"prim_type":"Layer"}),
+                )
+                .unwrap();
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Film.bae");
+        Project::new().save_as(&file).unwrap();
+        let mut first = Project::open(&file).unwrap();
+        edit(&mut first, "/Before");
+        edit(&mut first, "/Cut");
+        first.save().unwrap();
+        let mut second = Project::open(&file).unwrap();
+        let layer = first.stage.sublayers().next().unwrap();
+        let doc = layer.doc();
+        let slim = doc
+            .export(ExportMode::shallow_snapshot(&doc.oplog_frontiers()))
+            .unwrap();
+        let entries = BTreeMap::from([(sublayer_file(layer.id()), slim)]);
+        assert!(
+            HistoryRewrite::begin(&file)
+                .unwrap()
+                .replace(entries)
+                .unwrap()
+        );
+        assert_ne!(
+            first.origin.as_ref().unwrap().stamp,
+            container::stamp(&file)
+        );
+        REREADS.with(|n| n.set(0));
+        edit(&mut first, "/Local");
+        first.save().unwrap();
+        assert_eq!(REREADS.with(std::cell::Cell::get), 0);
+        edit(&mut second, "/Remote");
+        second.save().unwrap();
+        assert!(second.stage.has_prim(&"/Local".parse().unwrap()));
+        REREADS.with(|n| n.set(0));
+        edit(&mut first, "/Again");
+        first.save().unwrap();
+        assert_eq!(REREADS.with(std::cell::Cell::get), 1);
+        let reopened = Project::open(&file).unwrap();
+        for path in ["/Before", "/Cut", "/Local", "/Remote", "/Again"] {
+            assert!(reopened.stage.has_prim(&path.parse().unwrap()));
+        }
+    }
+
+    #[test]
     fn history_rewrite_retries_an_empty_reserved_backup() {
         let d = tempfile::tempdir().unwrap();
         let file = d.path().join("Film.bae");
