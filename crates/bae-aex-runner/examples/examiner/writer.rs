@@ -233,6 +233,65 @@ fn mode() -> Option<String> {
     .then(|| value.to_owned())
 }
 
+unsafe fn picture(io: &Output, spec: Out) -> Option<()> {
+    // SAFETY: all writable records live for the callback. Only our private
+    // test host is asked to change them, and we restore the initial values.
+    unsafe {
+        let (mut aspect, mut label, mut poster) =
+            (std::mem::zeroed(), std::mem::zeroed(), std::mem::zeroed());
+        let (mut drop, mut missing, mut pull, mut fps) = (0, 0, 0, 0);
+        let errors = [
+            io.AEGP_GetOutSpecHSF?(spec, &mut aspect),
+            io.AEGP_GetOutSpecInterlaceLabel?(spec, &mut label),
+            io.AEGP_GetOutSpecPosterTime?(spec, &mut poster),
+            io.AEGP_GetOutSpecIsDropFrame?(spec, &mut drop),
+            io.AEGP_GetOutSpecIsMissing?(spec, &mut missing),
+            io.AEGP_GetOutSpecPullDown?(spec, &mut pull),
+            io.AEGP_GetOutSpecFPS?(spec, &mut fps),
+        ];
+        let fields = (
+            label.signature,
+            label.version,
+            label.type_,
+            label.order,
+            label.reserved,
+        );
+        event(
+            "Picture",
+            &format!(
+                "aspect={}/{} drop={drop} missing={missing} pull={pull} poster={}/{} fields={fields:?} errors={errors:?}",
+                aspect.num, aspect.den, poster.value, poster.scale
+            ),
+        );
+        if errors != [0; 7] {
+            return None;
+        }
+        if log::is_bae() {
+            let other = ae::A_Ratio { num: 11, den: 10 };
+            let mut field = label;
+            field.type_ = ae::FIEL_Type_INTERLACED as _;
+            let (mut aspect2, mut field2, mut fps2) = (aspect, label, 0);
+            let results = [
+                io.AEGP_SetOutSpecHSF?(spec, &other),
+                io.AEGP_SetOutSpecInterlaceLabel?(spec, &field),
+                io.AEGP_SetOutSpecNativeFPS?(spec, 25 << 16),
+                io.AEGP_GetOutSpecHSF?(spec, &mut aspect2),
+                io.AEGP_GetOutSpecInterlaceLabel?(spec, &mut field2),
+                io.AEGP_GetOutSpecFPS?(spec, &mut fps2),
+                io.AEGP_SetOutSpecHSF?(spec, &aspect),
+                io.AEGP_SetOutSpecInterlaceLabel?(spec, &label),
+                io.AEGP_SetOutSpecNativeFPS?(spec, fps),
+            ];
+            if results != [0; 9]
+                || (aspect2.num, aspect2.den, field2.type_, fps2) != (11, 10, field.type_, 25 << 16)
+            {
+                return None;
+            }
+        }
+        Some(())
+    }
+}
+
 // The timing probe compares the live spec through each suite's own layout.
 // On AE it only reads. On BAE it also writes back the same values.
 unsafe fn revisions(data: Basic, spec: Out, mem: &Memory, path: &Path) -> Option<()> {
@@ -664,6 +723,14 @@ unsafe extern "C" fn start(data: Basic, spec: Out, flags: i32) -> i32 {
                 return BAD;
             };
             if mode().as_deref() == Some("timing") {
+                event(
+                    "PictureReadback",
+                    if picture(io, spec).is_some() {
+                        "match"
+                    } else {
+                        "different"
+                    },
+                );
                 let same = revisions(data, spec, mem, &path).is_some();
                 event("OutRevisions", if same { "match" } else { "different" });
             }

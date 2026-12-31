@@ -314,6 +314,7 @@ fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
     let (folder, set, mut s) = measured_writer();
     fs::write(folder.join("audio-test-mode"), "timing").unwrap();
     s.start_number = 37;
+    s.pixel_aspect = bae_media::PixelAspect { num: 4, den: 3 };
     s.frame_rate = FrameRate::FPS_23_976;
     s.frames = Some(1);
     s.audio = Some(bae_media::export::AudioEncodeSettings {
@@ -343,6 +344,15 @@ fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
     );
     writer.finish().unwrap();
     let log = fs::read_to_string(folder.join("answers.tsv")).unwrap();
+    assert!(
+        log.contains("aspect=4/3 drop=0 missing=0 pull=0 poster=0/"),
+        "{log}"
+    );
+    assert!(
+        log.lines()
+            .any(|l| l.contains("PictureReadback") && l.ends_with("\tmatch")),
+        "{log}"
+    );
     for stage in ["changed", "start"] {
         let expected = format!(
             "stage={stage} still=0 first=37 start=37037/24000 step=1001/24000 errors=[0, 0, 0, 0]"
