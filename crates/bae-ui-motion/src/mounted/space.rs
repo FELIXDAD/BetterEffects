@@ -135,6 +135,11 @@ impl bae_render::OfflineCopy for Offline {
 }
 
 impl AgentCopies {
+    #[cfg(test)]
+    pub(super) fn scans(&self) -> usize {
+        self.0.lock().scans
+    }
+
     pub fn prepare(
         &self,
         stage: &Stage,

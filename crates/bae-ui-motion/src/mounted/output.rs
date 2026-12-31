@@ -456,37 +456,34 @@ fn check_original(case: &str) {
         };
         if case == "agent" {
             let item = stage.prim(&PrimPath::new("/Card").unwrap()).unwrap();
-            let mut agent = space::AgentCopies::default();
-            let check = |agent: &mut space::AgentCopies| {
+            let agent = space::AgentCopies::default();
+            let check = |agent: &space::AgentCopies| {
                 let mut files = AssetFiles::new(None);
                 agent.resolve(&stage, &mount.0.cache, &mut files);
                 files.file(&item).unwrap()
             };
             assert_eq!(
-                check(&mut agent).as_deref(),
+                check(&agent).as_deref(),
                 Some(source.canonicalize().unwrap().as_path())
             );
-            assert_eq!(agent.0.lock().scans, 0);
+            assert_eq!(agent.scans(), 0);
             assert!(!mount.0.cache.exists());
             let frame = open().file(&item).unwrap().unwrap();
             std::fs::write(&source, b"new take").unwrap();
-            assert_eq!(
-                std::fs::read(check(&mut agent).unwrap()).unwrap(),
-                b"new take"
-            );
-            assert_eq!(agent.0.lock().scans, 0);
+            assert_eq!(std::fs::read(check(&agent).unwrap()).unwrap(), b"new take");
+            assert_eq!(agent.scans(), 0);
             std::fs::remove_file(&source).unwrap();
             let middle = frame.with_file_name("original005.png");
             let held = root.join("held");
             std::fs::rename(&middle, &held).unwrap();
-            assert!(check(&mut agent).is_none());
+            assert!(check(&agent).is_none());
             assert!(!middle.exists());
             std::fs::rename(&held, &middle).unwrap();
-            let mut agent = space::AgentCopies::default();
+            let agent = space::AgentCopies::default();
             for _ in 0..20 {
-                assert_eq!(check(&mut agent).as_deref(), Some(frame.as_path()));
+                assert_eq!(check(&agent).as_deref(), Some(frame.as_path()));
             }
-            assert_eq!(agent.0.lock().scans, 1);
+            assert_eq!(agent.scans(), 1);
             return;
         }
         let first = open();
