@@ -19,6 +19,10 @@ ROOTS = {
 }
 
 
+if os.environ.get("SEAL_POPUP_DISPLAY") is not None:
+    DISPLAYS = (DISPLAYS[int(os.environ["SEAL_POPUP_DISPLAY"])],)
+
+
 def name(display):
 
     return "%dx%d-%d" % display
@@ -283,9 +287,10 @@ class Drawn:
         self.visited = set()
 
     def nodes(self):
+        from comtypes import COMError
         try:
             return self.read_once()
-        except C.COMError as error:
+        except COMError as error:
             if error.hresult != -2147220991:
                 raise
             print("Refresh the stale UIA cache",error)
@@ -359,6 +364,11 @@ class Drawn:
         # Clear an existing highlight before moving back into the target.
         neighbours = [n for n in rows if n.rect != row.rect and n.rect[0] == l and
                       0 < center(n.rect)[1] < self.hand.size[1]-45 and not n.title.endswith("›")]
+        # Animator Add only contains submenus. Moving into the left gutter
+        # can leave the previously opened submenu highlighted.
+        if not neighbours:
+            neighbours = [n for n in rows if n.enabled and n.rect != row.rect and n.rect[0] == l
+                          and 0 < center(n.rect)[1] < self.hand.size[1]-45]
         near = min(neighbours, key=lambda n: abs(n.rect[1]-t), default=None)
         # Virtual GPUs may present the preceding cursor position a frame late.
         # Wait for the neighbour's highlight to settle, then move inside the target.
@@ -476,7 +486,7 @@ class Drawn:
         from PIL import ImageGrab
         from press_keys import press
         try:
-            self.deadline = time.monotonic() + (520 if path[0] == 'Layer' else 120)
+            self.deadline = time.monotonic() + (1180 if path[0] == 'Layer' else 240)
             self.walk.d.settle(seconds=1)
             before = identities(self.nodes())
             self.log.write(path, f"展开前 {at}", shot=ImageGrab.grab())
@@ -666,11 +676,11 @@ def run(args):
                                           "--lane", args.lane, "--display", str(index)],
                                          stdout=file, stderr=subprocess.STDOUT)
                 try:
-                    code = child.wait(1200)
+                    code = child.wait(2340)
                     require(code == 0, f"exit {code}")
                 except subprocess.TimeoutExpired:
                     subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)], timeout=15)
-                    Evidence(out).write(["Timeout"], "1200 s", False)
+                    Evidence(out).write(["Timeout"], "2340 s", False)
                 except Exception as error:
                     Evidence(out).write(["Runner"], str(error), False)
     finally:

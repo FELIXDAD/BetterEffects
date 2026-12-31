@@ -1,0 +1,62 @@
+name: Check signed candidate 4 Windows popup menus by display
+on:
+  push:
+    branches: [tmp/train-rc016-4-popup]
+permissions:
+  contents: read
+  actions: read
+env:
+  BAE_BUILD_SHA: 005f09183741dae5101b424ae3b878a91c495d67
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: '0'
+defaults:
+  run:
+    shell: bash
+jobs:
+  popup:
+    runs-on: windows-latest
+    env:
+      SLOT: ${{ matrix.slot }}
+    timeout-minutes: 47
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: bae-x86_64-pc-windows-msvc
+          run-id: 53019345107
+          github-token: ${{ github.token }}
+          path: package
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet comtypes pillow
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+          test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA"
+          echo '42cd8d6b54365643fd9c3b3532e6cef4396d990b363e8c9be1573c63ccf7b298  package/target/dist/BAE-0.2.16-x86_64-windows.zip' | sha256sum --check -
+          python -c "from comtypes import COMError"
+          python -B tools/windows/test_seal_menus.py
+          export SEAL_POPUP_DISPLAY="$SLOT" SEAL_REV="$BAE_BUILD_SHA"
+          python -u tools/windows/seal_package.py package results --menus popup
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: popup-${{ matrix.slot }}
+          path: |
+            results/menus.md
+            results/*/lines.md
+            results/*/menus.jsonl
+            results/*/walk.log
+            results/*/*.png
+          retention-days: 3
