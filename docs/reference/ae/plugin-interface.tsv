@@ -624,11 +624,11 @@
 接口函数	AEGP Render Suite	8	AEGP_RenderAndCheckoutLayerFrame_Async	一半	这一条命令完了就画，画好叫它；不是另外同时画	aegp/render.rs:519	有	
 接口函数	AEGP Render Suite	8	AEGP_CancelAsyncRequest	做了		aegp/render.rs:583	有	
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_RegisterListener	一半	常驻通用插件启动时登记。队列按批次发开始、任务、进度、完成和结束通知，未接日志	aegp/monitor.rs:41	有	
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_DeregisterListener	一半	按插件和用户数据撤销，不影响其他监听器	aegp/monitor.rs:62	有	
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetProjectName	一半	本批次启动时的工程文件名，未保存时是空串	aegp/monitor.rs:162	有	
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetAppVersion	一半	提供实际宿主版本	aegp/monitor.rs:165	有	
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItems	一半	本批次排队的任务数，后加入的留到下一批	aegp/monitor.rs:168		
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemID	一半	以本批次原始顺序查队列任务号	aegp/monitor.rs:171	有	
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_DeregisterListener	一半	按插件和用户数据撤销，不影响其他监听器	aegp/monitor.rs:67	有	
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetProjectName	一半	本批次启动时的工程文件名，未保存时是空串	aegp/monitor.rs:167	有	
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetAppVersion	一半	提供实际宿主版本	aegp/monitor.rs:170	有	
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItems	一半	本批次排队的任务数，后加入的留到下一批	aegp/monitor.rs:173		
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemID	一半	以本批次原始顺序查队列任务号	aegp/monitor.rs:176	有	
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemRenderSettings	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemRenderSetting	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModules	没做	接口给，调用时返回错误，指针清零，日志写函数名			
