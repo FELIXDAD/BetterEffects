@@ -1266,6 +1266,22 @@ fn paint_swatch(ui: &Ui, rect: Rect, paint: &Paint, stroke: bool, mixed: bool, h
     );
 }
 
+#[test]
+fn shape_swatch_colors_survive_the_light_theme() {
+    for (v, ink) in [(0.0, Color32::BLACK), (1.0, Color32::WHITE)] {
+        let paint = Paint {
+            color: [v, v, v, 1.0],
+            ..Default::default()
+        };
+        for stroke in [false, true] {
+            crate::tests::check_swatch_ink(ink, |ui| {
+                let r = Rect::from_min_size(pos2(32., 32.), vec2(32., 20.));
+                paint_swatch(ui, r, &paint, stroke, false, false);
+            });
+        }
+    }
+}
+
 /// A radial gradient's colors, from the middle of `r` to its sides.
 fn paint_radial(p: &egui::Painter, r: Rect, g: &bae_model::gradient::GradientColors) {
     const N: (u32, u32) = (16, 10);

@@ -2947,6 +2947,23 @@ impl Paints {
 
 const GREEN: [f64; 4] = [0.0, 1.0, 0.0, 1.0];
 
+/// Light mode remaps grays on the font atlas. Inspect the content texture
+/// directly so parallel tests can keep their own appearance.
+pub(crate) fn check_swatch_ink(ink: egui::Color32, paint: impl Fn(&egui::Ui)) {
+    let ctx = bae_ui::testing::ctx_with_fonts();
+    let out = ctx.run_ui(Default::default(), |ui| paint(ui));
+    let texture = bae_ui::theme::true_color_texture(&ctx);
+    let meshes = ctx.tessellate(out.shapes, out.pixels_per_point);
+    assert!(
+        meshes
+            .iter()
+            .any(|p| matches!(&p.primitive, egui::epaint::Primitive::Mesh(m)
+        if m.texture_id == texture && m.vertices.iter().any(|v| v.color == ink))),
+        "swatch would change from {ink:?} to {:?}",
+        bae_ui::theme::adjust(ink, bae_ui::theme::Appearance::Light)
+    );
+}
+
 /// Alt/Option on the fill's swatch goes through the types, for all that is selected and as one
 /// undo step each; solid again, the color is the one it was (AE 26.2.1).
 #[test]
