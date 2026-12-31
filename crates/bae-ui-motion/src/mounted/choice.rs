@@ -46,12 +46,19 @@ pub(super) fn estimate(ui: &mut egui::Ui, bytes: u64, speed: u64) {
 
 impl Mounted {
     pub(crate) fn asking(&self) -> bool {
-        self.0.state.lock().offer()
+        let state = self.0.state.lock();
+        state.output.is_some() || (!state.preparing && state.offer())
     }
 
     pub(crate) fn dialog(&self, ctx: &egui::Context, playing: bool) -> bool {
         self.0.playing.store(playing, Ordering::Relaxed);
         let mut state = self.0.state.lock();
+        if state.output_question(ctx) {
+            return true;
+        }
+        if state.preparing {
+            return false;
+        }
         if state.offer() {
             let id = egui::Id::new("remote-originals");
             let result = dialog::window(ctx, id, tr("Remote Footage"), |ui| {
@@ -99,7 +106,7 @@ impl Mounted {
             let profile = state.profile.clone();
             let ctx = ctx.clone();
             thread::spawn(move || {
-                let result = core.copy(&plan, &profile, false);
+                let result = core.copy(&plan, &profile, false, &|| false);
                 let mut s = core.state.lock();
                 s.choice.working = false;
                 s.choice.failed = result.is_err();
@@ -201,14 +208,22 @@ impl Core {
         plan: &FootagePlan,
         profile: &Path,
         output: bool,
+        cancelled: &dyn Fn() -> bool,
     ) -> std::io::Result<bool> {
         let _guard = self.writer.lock();
         let mut done = 0;
         for file in plan.files.values() {
             let dir = FootagePlan::directory(&self.cache, &file.source);
             let step = |at| loop {
+                if cancelled() {
+                    return false;
+                }
                 let mut s = self.state.lock();
-                if self.closed.load(Ordering::Acquire) || profile != s.profile || !s.fetch() {
+                if (!output && s.preparing)
+                    || self.closed.load(Ordering::Acquire)
+                    || profile != s.profile
+                    || !s.fetch()
+                {
                     return false;
                 }
                 if !output {

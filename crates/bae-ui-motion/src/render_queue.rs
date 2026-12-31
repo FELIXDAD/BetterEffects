@@ -2888,14 +2888,47 @@ pub fn start(
     let worker_queue = queue.clone();
     let actions = resources.get::<bae_ui::Actions>().cloned();
     let batch = queue.lock().batch.clone();
+    let check = resources.get::<crate::Mounted>().map(|mounted| {
+        let q = queue.lock();
+        let ranges = q
+            .items
+            .iter()
+            .filter(|item| batch.contains(&item.id))
+            .map(|item| {
+                (
+                    item.comp.clone(),
+                    item.rate.frame_to_time(item.start),
+                    item.rate.frame_to_time(item.end.saturating_add(1)),
+                )
+            })
+            .collect::<Vec<_>>();
+        (mounted.check(), ranges)
+    });
     let worker = std::thread::Builder::new()
         .name("bae-render-queue".into())
         .spawn(move || {
             // No text goes to a file in another font because the fonts are still looked for.
             bae_text::read_font_names();
-            let evaluator = AnimEvaluator::new(None)
-                .with_assets(bae_render::AssetFiles::open(project.as_deref()))
-                .only_seen();
+            let mut files = bae_render::AssetFiles::open(project.as_deref());
+            if let Some((check, ranges)) = check
+                && let Err(reason) = check.prepare(&snapshot, &ranges, &mut files, || {
+                    worker_queue.lock().batch.is_empty()
+                })
+            {
+                let mut q = worker_queue.lock();
+                q.running = false;
+                q.batch.clear();
+                q.error = reason.map(|message| tr(message).to_owned());
+                if let Some(ctx) = &q.repaint {
+                    ctx.request_repaint();
+                }
+                drop(q);
+                if let Some(feedback) = feedback {
+                    (feedback.0)(RenderEvent::Finished { succeeded: false });
+                }
+                return;
+            }
+            let evaluator = AnimEvaluator::new(None).with_assets(files).only_seen();
             run_worker(
                 &worker_queue,
                 &snapshot,

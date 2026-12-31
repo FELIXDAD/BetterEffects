@@ -1,6 +1,7 @@
 //! Installed only when another editor is present or the project lives on a hub.
 //! A worker owns every probe, filesystem check, and settings read.
 mod choice;
+mod output;
 use crate::preview_snapshot::PreviewSnapshot;
 use bae_model::{
     Stage,
@@ -8,6 +9,7 @@ use bae_model::{
 };
 use bae_package::FootagePlan;
 pub(crate) use choice::ZH;
+pub(crate) use output::ZH as OUTPUT_ZH;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -51,6 +53,9 @@ impl Policy {
 
 #[derive(Default)]
 struct State {
+    ctx: Option<egui::Context>,
+    output: Option<output::Question>,
+    preparing: bool,
     choice: choice::Choice,
     profile: PathBuf,
     policy: Policy,
@@ -118,6 +123,7 @@ impl Mounted {
 
     pub(super) fn tick(&self, ctx: &egui::Context, stage: &Stage) {
         let mut state = self.0.state.lock();
+        state.ctx.get_or_insert_with(|| ctx.clone());
         if state.scanning {
             return;
         }

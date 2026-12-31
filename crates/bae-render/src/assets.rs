@@ -30,6 +30,7 @@ pub struct AssetFiles {
     location: Option<PathBuf>,
     cache_dir: PathBuf,
     preview: Option<Arc<HashMap<PrimPath, PathBuf>>>,
+    partial: bool,
 }
 
 impl AssetFiles {
@@ -84,6 +85,7 @@ impl AssetFiles {
             location: location.map(Path::to_owned),
             cache_dir,
             preview: None,
+            partial: false,
         }
     }
 
@@ -100,7 +102,9 @@ impl AssetFiles {
     /// The file for an `Asset` prim: `Ok(None)` when it is missing, `Err` when a
     /// packaged entry could not be extracted.
     pub fn file(&self, asset: &PrimView<'_>) -> Result<Option<PathBuf>, String> {
-        if let Some(files) = &self.preview {
+        if let Some(files) = &self.preview
+            && (!self.partial || files.contains_key(asset.path()))
+        {
             return Ok(files.get(asset.path()).cloned());
         }
         let Some(reference) = AssetFile::from_prim(asset) else {
@@ -109,10 +113,18 @@ impl AssetFiles {
         self.resolve_file(&reference)
     }
 
+    /// Only the queued original sources. Other inputs (e.g. package
+    /// entries and effects) keep the ordinary resolver.
+    pub fn use_originals(&mut self, files: HashMap<PrimPath, PathBuf>) {
+        self.preview = Some(Arc::new(files));
+        self.partial = true;
+    }
+
     /// Install the complete set of paths resolved for a preview scene. A
     /// missing key means offline, including for proxies and effect inputs.
     pub(crate) fn set_preview_files(&mut self, files: Arc<HashMap<PrimPath, PathBuf>>) {
         self.preview = Some(files);
+        self.partial = false;
     }
 
     /// Resolve and, if packaged, extract a reference on a file worker.
@@ -564,7 +576,8 @@ mod tests {
             .unwrap();
         let cached = dir.path().join("local.mov");
         std::fs::rename(original, &cached).unwrap();
-        let files = AssetFiles::new(None);
+        let mut files = AssetFiles::new(None);
+        files.use_originals(HashMap::from([(item.clone(), cached.clone())]));
         let view = stage.prim(&item).unwrap();
         assert_eq!(files.file(&view).unwrap(), Some(cached));
     }
