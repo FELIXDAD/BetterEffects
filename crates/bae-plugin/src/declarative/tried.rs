@@ -397,12 +397,13 @@ fn work(@builtin(global_invocation_id) id: vec3<u32>) {
     program.most.set(23.0).unwrap();
     let program = Arc::new(program);
     let rect = IRect::new(0, 0, width, height);
-    let frame = FrameInfo::for_a_trial(rect);
+    let mut frame = FrameInfo::for_a_trial(rect);
     let input = speckled(&gpu, FORMAT).unwrap();
     let mut pool = bae_render::pool::TexturePool::new(256 << 20);
     let mut bad = Vec::new();
     let mut times = Vec::new();
     for n in 1..=frames {
+        frame.frame_index = n - 1;
         let mut values = effect.given(false, f64::from(width));
         values.slots[0][0] = f64::from(n * 8);
         // Seed the timing cache so the test does not depend on GPU load.
@@ -452,11 +453,13 @@ fn work(@builtin(global_invocation_id) id: vec3<u32>) {
         assert!(draws > 0);
         assert_ne!(reference.pixel(0, 8), &[0; 8]);
         if (0..height as u32).any(|y| actual.row(y)[..width as usize * 8] != *reference.row(y)) {
-            bad.push(n);
+            let blank = (0..height as u32)
+                .all(|y| actual.row(y)[..width as usize * 8].iter().all(|&b| b == 0));
+            bad.push((n - 1, blank));
         }
     }
     println!("{width}x{height}, {frames} frames, unsplit {times:?}");
-    assert!(bad.is_empty(), "bands lost pixels at {bad:?}");
+    assert!(bad.is_empty(), "bands lost pixels (frame, blank): {bad:?}");
 }
 
 #[test]
@@ -468,4 +471,38 @@ fn drawn_bands_preserve_the_layer() {
 #[ignore = "4K export comparison"]
 fn drawn_bands_4k() {
     compare_bands(3840, 2160, 24);
+}
+
+/// A rejected command must go through the renderer's effect failure report,
+/// even if the driver returned a command buffer.
+#[test]
+fn drawn_bands_report_rejected_commands() {
+    struct Rejected(wgpu::CommandEncoder);
+    impl Work for Rejected {
+        fn encoder(&mut self) -> &mut wgpu::CommandEncoder {
+            bae_gpu::simulate_error();
+            &mut self.0
+        }
+    }
+
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let effect = effect(&shader(COUNTS), None);
+    let program = effect.program(&gpu, None, FORMAT).unwrap();
+    let input = speckled(&gpu, FORMAT).unwrap();
+    let output = create_image(&gpu, input.rect, 1.0, FORMAT).unwrap();
+    let mut work = Rejected(gpu.device().create_command_encoder(&Default::default()));
+    let result = effect.encode(
+        &gpu,
+        &mut work,
+        &program,
+        &[true],
+        &effect.given(false, 256.0),
+        &FrameInfo::for_a_trial(input.rect),
+        &input,
+        &output,
+        &[],
+    );
+    assert!(matches!(result, Err(RenderError::Other(_))));
 }

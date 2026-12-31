@@ -613,6 +613,7 @@ impl DeclarativeEffect {
                 "no pass that writes `output` has a true `when`".into(),
             ));
         }
+        let faults = bae_gpu::Faults::begin();
         // Written with the frame's other parameters, right before the part they
         // are in is submitted.
         let uniforms = gpu.uniforms();
@@ -681,16 +682,26 @@ impl DeclarativeEffect {
                 PassTarget::Texture(k) => &textures[k],
             };
             let target_rect = render_rect(target.rect, frame.pixel_scale);
-            let Ok(pipeline) = &pass.pipeline else {
-                continue;
-            };
+            let pipeline = pass
+                .pipeline
+                .as_ref()
+                .map_err(|why| RenderError::Pipeline(why.clone()))?;
             if target_rect.is_empty() {
                 continue;
             }
             let usage = target.texture.usage();
-            let drawn = (pass.drawn.as_ref())
-                .filter(|_| !usage.contains(wgpu::TextureUsages::STORAGE_BINDING))
-                .and_then(|drawn| drawn.made.get());
+            let drawn = if usage.contains(wgpu::TextureUsages::STORAGE_BINDING) {
+                None
+            } else {
+                let pipeline = pass.drawn.as_ref().and_then(|d| d.made.get());
+                let Some(pipeline) = pipeline else {
+                    return Err(RenderError::Pipeline(format!(
+                        "pass {} has a draw-only target but no draw pipeline",
+                        index + 1
+                    )));
+                };
+                Some(pipeline)
+            };
             // Only the result is rounded, not a step on the way.
             let mut frame = *frame;
             if pass.target != PassTarget::Output {
@@ -751,7 +762,16 @@ impl DeclarativeEffect {
                 band.y1 = y.saturating_add(rows).min(target_rect.y1);
                 y = band.y1;
                 let first_row = band.y0 - target_rect.y0;
-                let bytes = frame.pack(&program.frame, band, first_row, values.scale, index as u32);
+                // A larger intermediate can trigger a new timing for the whole
+                // effect after a smaller target was allocated for drawing.
+                // Unlike a dispatch, a draw gets texture-relative coordinates
+                // from the viewport, so it needs the original target origin.
+                let (rect, offset) = if drawn.is_some() {
+                    (target_rect, 0)
+                } else {
+                    (band, first_row)
+                };
+                let bytes = frame.pack(&program.frame, rect, offset, values.scale, index as u32);
                 entries.truncate(frame_entry);
                 entries.push(wgpu::BindGroupEntry {
                     binding: wgsl::BINDING_FRAME,
@@ -767,7 +787,7 @@ impl DeclarativeEffect {
                     cpass = None;
                     let (label, view) = (&self.def.match_name, &target.view);
                     let encoder = work.encoder();
-                    draws::draw(
+                    draws::draw_rows(
                         encoder,
                         label,
                         &drawn.pipeline,
@@ -775,17 +795,18 @@ impl DeclarativeEffect {
                         &[],
                         view,
                         [w, h],
+                        first_row as u32,
                     );
-                    continue;
+                } else {
+                    let open = cpass.get_or_insert_with(|| work.begin(&self.def.match_name));
+                    open.set_pipeline(pipeline);
+                    open.set_bind_group(0, &bind_group, &[]);
+                    open.dispatch_workgroups(
+                        w.div_ceil(pass.workgroup[0]),
+                        h.div_ceil(pass.workgroup[1]),
+                        1,
+                    );
                 }
-                let open = cpass.get_or_insert_with(|| work.begin(&self.def.match_name));
-                open.set_pipeline(pipeline);
-                open.set_bind_group(0, &bind_group, &[]);
-                open.dispatch_workgroups(
-                    w.div_ceil(pass.workgroup[0]),
-                    h.div_ceil(pass.workgroup[1]),
-                    1,
-                );
                 if band != target_rect {
                     cpass = None;
                     work.flush_part(&pace)?;
@@ -794,6 +815,14 @@ impl DeclarativeEffect {
             if work.is_timed() {
                 cpass = None;
             }
+        }
+        drop(cpass);
+        // A rejected command can still yield a texture. Keep the input and
+        // report the failed effect rather than publishing an incomplete image.
+        if faults.count() != 0 {
+            return Err(RenderError::Other(
+                "the GPU rejected a WGSL effect command".into(),
+            ));
         }
         Ok(())
     }
