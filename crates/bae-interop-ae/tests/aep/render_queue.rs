@@ -70,6 +70,7 @@ fn fixture(ids: &[u32]) -> (Vec<u8>, Vec<u8>) {
         item.extend(chunk(b"LIST", &settings));
         let mut module = b"LOm ".to_vec();
         module.extend(chunk(b"xopt", b"\0\xffLRdr\0"));
+        module.extend(chunk(b"xopt", b"\0/private-output/sequence.mov\0"));
         // Even BAE's private error marker is just data in an output module.
         module.extend(chunk(b"xopt", b"!bae\0\0\0\x16cannot be written here"));
         module.extend(chunk(b"xopt", &id.to_be_bytes()));
@@ -122,6 +123,43 @@ fn unchanged_queue_survives_rewrite_patch_and_native_project() {
         let (older, _) = aep::for_older(&edited, aep::Older::V25).unwrap();
         assert_kept(&older, &queue);
         assert_kept(&aep::current(&older).unwrap(), &queue);
+    }
+}
+
+#[test]
+fn queue_paths_never_enter_a_snapshot_or_an_update() {
+    let (file, queue) = fixture(&[25, 13]);
+    let doc = aep::read_aep(&file, "queue.aep").unwrap();
+    let mut stage = Stage::new();
+    open_document_into(&doc, Path::new("queue.aep"), &mut stage, &NONE).unwrap();
+    let check_peer = |other: &Stage| {
+        let project = bae_model::PrimPath::new("/project").unwrap();
+        assert!(
+            other
+                .prim(&project)
+                .is_none_or(|p| p.value("ae:renderQueue").is_none()),
+            "queue bytes crossed the shared layer"
+        );
+        let visible = serde_json::to_string(&export::export(other, &Default::default())).unwrap();
+        assert!(!visible.contains("ae:renderQueue"));
+        assert!(!visible.contains("private-output"));
+    };
+    let layer = stage.sublayers().next().unwrap();
+    let snapshot = layer.export_snapshot().unwrap();
+    let copy = bae_model::Sublayer::from_snapshot(layer.id().clone(), &snapshot).unwrap();
+    check_peer(&Stage::from_sublayers(vec![copy]).unwrap());
+    let mut peer = Stage::new();
+    let updates = layer.export_updates(&Default::default()).unwrap();
+    peer.import_updates(layer.id(), &updates).unwrap();
+    check_peer(&peer);
+    // Saving on a background worker takes a local snapshot, not a peer's.
+    for local in [
+        stage.reading_copy(),
+        stage.snapshot_reader()().unwrap(),
+        stage.crash_reader()().unwrap(),
+    ] {
+        let restored = export::export(&local, &Default::default());
+        assert_kept(&aep::encode(&restored, &NONE).unwrap(), &queue);
     }
 }
 

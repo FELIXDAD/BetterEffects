@@ -137,6 +137,7 @@ impl Saved {
 #[derive(Clone, Debug)]
 pub struct ProjectContents {
     pub(super) manifest: ProjectManifest,
+    pub(super) ae_queue: Option<super::LocalQueue>,
     pub(super) layers: Vec<(SublayerId, LoroDoc)>,
     pub(super) skipped: Vec<SublayerId>,
     pub(super) origin: Option<Origin>,
@@ -427,6 +428,7 @@ impl ProjectContents {
         job: WriteJob<'_>,
     ) -> Result<WrittenContainer, ProjectError> {
         let mut manifest = self.manifest.clone();
+        super::private_queue::save(&mut manifest, self.ae_queue.as_ref())?;
         manifest.layer_stack = theirs.stack(&manifest.layer_stack);
         let written: Vec<&SublayerId> = self.layers.iter().map(|(id, _)| id).collect();
         // A skipped sublayer's snapshot is an entry of its own: kept as it is
@@ -567,7 +569,14 @@ impl ProjectContents {
             sync_dir(folder);
         }
         fault_point()?;
-        let json = serde_json::to_vec_pretty(&self.manifest).expect("manifest serializes");
+        let json = if self.ae_queue.is_some() {
+            let mut manifest = self.manifest.clone();
+            super::private_queue::save(&mut manifest, self.ae_queue.as_ref())?;
+            serde_json::to_vec_pretty(&manifest)
+        } else {
+            serde_json::to_vec_pretty(&self.manifest)
+        }
+        .expect("manifest serializes");
         write_atomic(&dir.join(MANIFEST), &json)?;
         if new_folder {
             sync_parent(dir);

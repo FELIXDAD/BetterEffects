@@ -33,6 +33,11 @@ const MOST: usize = 40_000;
 
 static PLACES: RwLock<Option<Places>> = RwLock::new(None);
 
+/// State beside the local footage index, never in the project's folder.
+pub(crate) fn state_dir() -> Option<PathBuf> {
+    Some(PLACES.read().unwrap().as_ref()?.list.parent()?.to_owned())
+}
+
 /// The list: a line for each file, `<key>\t<path>`. Every BAE of this user
 /// adds to the same one, so it is read again for a key it does not have.
 #[derive(Default)]

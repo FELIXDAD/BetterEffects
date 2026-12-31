@@ -27,6 +27,7 @@ use crate::value::Value;
 mod look;
 mod places;
 pub use look::FolderLook;
+pub(crate) use places::state_dir;
 pub use places::{Place, keep_in, known, named, project_is_at, shown};
 
 /// Attribute names on `Asset` prims.
