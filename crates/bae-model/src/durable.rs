@@ -403,3 +403,22 @@ fn exclusive_publish_needs_no_link_and_never_replaces_a_namesake() {
     assert_eq!(std::fs::read(&to).unwrap(), b"first");
     assert_eq!(std::fs::read(&from).unwrap(), b"second");
 }
+
+#[test]
+fn exclusive_publish_reserves_the_name_if_rename_and_links_are_unsupported() {
+    let dir = tempfile::tempdir().unwrap();
+    let from = dir.path().join("tmp");
+    let to = dir.path().join("result");
+    let unsupported = |_: &Path, _: &Path| Err(io::Error::from(io::ErrorKind::Unsupported));
+    std::fs::write(&from, b"backup").unwrap();
+    publish_with(&from, &to, unsupported, unsupported).unwrap();
+    assert_eq!(std::fs::read(&to).unwrap(), b"backup");
+    std::fs::write(&from, b"another").unwrap();
+    assert_eq!(
+        publish_with(&from, &to, unsupported, unsupported)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read(&to).unwrap(), b"backup");
+}

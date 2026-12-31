@@ -228,6 +228,17 @@ mod tests {
         BTreeMap::from([("checkpoints/one".into(), vec![7; 4096])])
     }
     #[test]
+    fn history_rewrite_retries_an_empty_reserved_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("Film.bae");
+        Project::new().save_as(&file).unwrap();
+        let old = fs::read(&file).unwrap();
+        let rewrite = HistoryRewrite::begin(&file).unwrap();
+        fs::File::create_new(rewrite.backup()).unwrap();
+        assert!(rewrite.replace(change()).unwrap());
+        assert_eq!(fs::read(rewrite.backup()).unwrap(), old);
+    }
+    #[test]
     fn history_rewrite_never_publishes_an_incomplete_package() {
         let d = tempfile::tempdir().unwrap();
         let file = d.path().join("A.bae");
