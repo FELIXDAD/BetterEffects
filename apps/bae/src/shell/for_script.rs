@@ -112,6 +112,11 @@ impl Shell {
                 panel.cloned(),
             );
         }
+        // A page can just call alert() while the window is idle. No document
+        // change (or input to the host) will ask for the frame that shows it.
+        if report.as_ref().is_ok_and(|r| !r.alerts.is_empty()) {
+            self.request_redraw();
+        }
         let changed = matches!(outcome, Outcome::Changed);
         (changed, report.map_err(|e| e.to_string()))
     }
