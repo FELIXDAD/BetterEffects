@@ -290,7 +290,9 @@ pub(crate) fn set(
             }
         }
     }
-    queue.history.edited(std::mem::replace(item, edited));
+    queue
+        .history
+        .edited(std::mem::replace(item, edited), item, module.is_some());
     queue.changed();
     Ok(())
 }

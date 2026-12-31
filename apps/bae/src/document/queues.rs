@@ -150,8 +150,8 @@ impl Document {
         (q.waiting.is_some() && q.loading.is_none()).then(|| q.since + Duration::from_secs(3))
     }
 
-    pub(super) fn has_queue_edits(&self) -> bool {
-        self.queues.as_ref().is_some_and(|q| q.edits.pending())
+    pub(super) fn queue_edit_label(&self) -> Option<&'static str> {
+        self.queues.as_ref()?.edits.label()
     }
 
     pub(super) fn collect_queue_edits(&mut self) {
@@ -159,7 +159,7 @@ impl Document {
             for step in q.edits.take() {
                 self.project
                     .stage
-                    .push_private_undo(&self.author, "Edit Render Queue", step);
+                    .push_private_undo(&self.author, step.label(), step);
             }
         }
     }
@@ -205,6 +205,7 @@ impl Queues {
     }
 
     pub(super) fn open(&mut self, project: &Project, prepared: Prepared) {
+        drop(self.edits.take());
         self.queue.lock().clear();
         self.saved = self.revision();
         self.since = Instant::now();
@@ -621,6 +622,7 @@ mod tests {
         let model_steps = log.entries().len();
         queue.lock().item_mut(id).unwrap().render = false;
         assert!(queue.lock().remove(id));
+        assert_eq!(doc.queue_edit_label(), Some("Delete Output Module"));
         run(&mut doc, ids::UNDO);
         assert!(!queue.lock().items()[0].render);
         run(&mut doc, ids::UNDO);

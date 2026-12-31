@@ -1130,7 +1130,7 @@ impl Document {
 
     /// The group of the user's last step ([`bae_model::Stage::undo_group`]).
     pub fn undo_group(&self) -> Option<bae_model::UndoGroup> {
-        if self.has_queue_edits() {
+        if self.queue_edit_label().is_some() {
             return None;
         }
         self.project.stage.undo_group(&self.author)
@@ -1147,8 +1147,8 @@ impl Document {
         if self.read_only() {
             return (None, None);
         }
-        if self.has_queue_edits() {
-            return (Some(shown_label("Edit Render Queue")), None);
+        if let Some(label) = self.queue_edit_label() {
+            return (Some(shown_label(label)), None);
         }
         let stage = &self.project.stage;
         let undo = stage

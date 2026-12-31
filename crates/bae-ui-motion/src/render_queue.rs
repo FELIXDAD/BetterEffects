@@ -1308,8 +1308,12 @@ impl RenderQueue {
 
     /// Mutable access to an item (output settings of queued items).
     pub fn item_mut(&mut self, id: u64) -> Option<&mut QueueItem> {
+        self.edit_item(id, "Edit Render Queue")
+    }
+
+    pub(crate) fn edit_item(&mut self, id: u64, label: &'static str) -> Option<&mut QueueItem> {
         let index = self.items.iter().position(|i| i.id == id)?;
-        self.history.editing(&self.items[index]);
+        self.history.editing(&self.items[index], label);
         self.changed();
         Some(&mut self.items[index])
     }
@@ -1612,7 +1616,6 @@ impl RenderQueue {
     /// the project). A running render is stopped; the worker finishes the
     /// frame it is on and finds nothing left.
     pub fn clear(&mut self) {
-        self.history.reset();
         self.changed();
         self.started_since_autosave = false;
         for item in &self.items {
@@ -1920,7 +1923,7 @@ impl SharedRenderQueue {
     /// Locks the queue.
     pub fn lock(&self) -> MutexGuard<'_, RenderQueue> {
         let mut queue = self.0.lock().unwrap();
-        queue.history.begin();
+        queue.history.grouped = false;
         queue
     }
 }
@@ -3686,16 +3689,16 @@ impl RenderQueuePanel {
                 let mut select = None;
                 // No scroll area of its own: the dock scrolls a panel that does not fit
                 // (AE opens the Render Queue in the short Timeline frame).
-                let mut edits = Vec::new();
-                let mut typed = false;
-                for (i, item) in q.items.iter_mut().enumerate() {
+                let mut edited = false;
+                let RenderQueue { history, items, .. } = &mut *q;
+                for (i, item) in items.iter_mut().enumerate() {
                     let comp = bae_motion::query::comp_info(cx.stage, &item.comp);
                     if let Some(comp) = &comp {
                         item.follow(comp);
                     }
                     let view = self.views.entry(item.id).or_default();
                     ui.push_id(item.id, |ui| {
-                        let (before, changed) = item_ui(
+                        let (before, typed, output) = item_ui(
                             ui,
                             i + 1,
                             item,
@@ -3709,16 +3712,13 @@ impl RenderQueuePanel {
                             &mut open,
                             &mut select,
                         );
-                        typed |= changed;
+                        edited |= typed || before.is_some();
                         if let Some(before) = before {
-                            edits.push(before);
+                            history.edited(before, item, output);
                         }
                     });
                 }
-                if typed || !edits.is_empty() {
-                    for before in edits {
-                        q.history.edited(before);
-                    }
+                if edited {
                     q.changed();
                 }
                 if let Some((id, mods)) = select {
@@ -3978,7 +3978,7 @@ fn item_ui(
     command: &mut Option<(u64, ItemAction)>,
     open: &mut Option<(u64, QueueLink)>,
     select: &mut Option<(u64, egui::Modifiers)>,
-) -> (Option<QueueItem>, bool) {
+) -> (Option<QueueItem>, bool, bool) {
     let mut before = None;
     let mut typed = false;
     let rendering = matches!(item.status, ItemStatus::Rendering { .. });
@@ -4214,7 +4214,7 @@ fn item_ui(
         }
     }
     if view.collapsed {
-        return (before, typed);
+        return (before, typed, false);
     }
 
     // Render Settings: template arrow, link; Log.
@@ -4578,6 +4578,7 @@ fn item_ui(
         view.links_end = links_end;
         ui.ctx().request_repaint();
     }
+    let output = was_module.is_some();
     if let Some((index, module)) = was_module {
         before.get_or_insert_with(|| item.clone()).outputs[index] = module;
     }
@@ -4585,7 +4586,7 @@ fn item_ui(
         before.get_or_insert_with(|| item.clone());
         item.outputs.remove(i);
     }
-    (before, typed)
+    (before, typed, output)
 }
 
 /// The format's name in AE's output module (translated with `tr`).
@@ -4750,6 +4751,9 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Window", "窗口"),
     ("Render Queue", "渲染队列"),
     ("Edit Render Queue", "编辑渲染队列"),
+    ("Set Output Module", "设置输出模块"),
+    ("Set Render Comment", "设置渲染注释"),
+    ("Delete Output Module", "删除输出模块"),
     ("Add to Render Queue", "添加到渲染队列"),
     ("Add Output Module", "添加输出模块"),
     ("Render", "渲染"),

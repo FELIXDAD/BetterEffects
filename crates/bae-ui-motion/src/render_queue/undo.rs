@@ -6,14 +6,14 @@ use super::*;
 enum Change {
     Added(u64),
     Removed(usize, Box<QueueItem>),
-    Edited(Box<QueueItem>),
+    Edited(Box<QueueItem>, &'static str),
 }
 
 impl Change {
     fn id(&self) -> u64 {
         match self {
             Self::Added(id) => *id,
-            Self::Removed(_, item) | Self::Edited(item) => item.id,
+            Self::Removed(_, item) | Self::Edited(item, _) => item.id,
         }
     }
 }
@@ -28,11 +28,14 @@ pub struct QueueStep(Vec<Change>);
 pub struct QueueEdits(Arc<Mutex<Vec<QueueStep>>>, Arc<AtomicBool>);
 
 impl QueueEdits {
-    pub fn pending(&self) -> bool {
-        self.1.load(Ordering::Acquire)
+    pub fn label(&self) -> Option<&'static str> {
+        self.1
+            .load(Ordering::Acquire)
+            .then(|| self.0.lock().unwrap().last().map(QueueStep::label))
+            .flatten()
     }
     pub fn take(&self) -> Vec<QueueStep> {
-        if !self.pending() {
+        if !self.1.load(Ordering::Acquire) {
             return Vec::new();
         }
         let mut pending = self.0.lock().unwrap();
@@ -44,16 +47,12 @@ impl QueueEdits {
 #[derive(Debug, Default)]
 pub(super) struct History {
     edits: Option<QueueEdits>,
-    grouped: bool,
+    pub(super) grouped: bool,
 }
 
 impl History {
     // All operations under the same queue guard (e.g. the new item,
     // its optional template and its automatically chosen file) are one step.
-    pub(super) fn begin(&mut self) {
-        self.grouped = false;
-    }
-
     fn record(&mut self, make: impl FnOnce() -> Change, editing: Option<u64>) {
         let Some(edits) = &self.edits else { return };
         let mut pending = edits.0.lock().unwrap();
@@ -76,18 +75,22 @@ impl History {
     pub(super) fn removed(&mut self, index: usize, item: QueueItem) {
         self.record(|| Change::Removed(index, Box::new(item)), None);
     }
-    pub(super) fn editing(&mut self, item: &QueueItem) {
-        self.record(|| Change::Edited(Box::new(item.clone())), Some(item.id));
-    }
-    pub(super) fn edited(&mut self, item: QueueItem) {
+    pub(super) fn editing(&mut self, item: &QueueItem, label: &'static str) {
         let id = item.id;
-        self.record(|| Change::Edited(Box::new(item)), Some(id));
+        self.record(|| Change::Edited(Box::new(item.clone()), label), Some(id));
     }
-    pub(super) fn reset(&mut self) {
-        if let Some(edits) = &self.edits {
-            drop(edits.take());
-        }
-        self.grouped = false;
+    pub(super) fn edited(&mut self, item: QueueItem, new: &QueueItem, output: bool) {
+        let id = item.id;
+        let label = if item.outputs.len() > new.outputs.len() {
+            "Delete Output Module"
+        } else if output {
+            "Set Output Module"
+        } else if item.comment != new.comment {
+            "Set Render Comment"
+        } else {
+            "Edit Render Queue"
+        };
+        self.record(|| Change::Edited(Box::new(item), label), Some(id));
     }
 }
 
@@ -101,17 +104,22 @@ impl SharedRenderQueue {
 }
 
 impl QueueStep {
+    pub fn label(&self) -> &'static str {
+        match self.0[0] {
+            Change::Added(_) => "Add to Render Queue",
+            Change::Removed(..) => "Delete Output Module",
+            Change::Edited(_, name) => name,
+        }
+    }
+
     /// The inverse of an add is removal of that stable ID. A settings
     /// change swaps the editable fields only. Rendering never creates a
     /// step, and undoing a prior edit cannot restart a completed job.
     pub fn swap(&mut self, shared: &SharedRenderQueue) -> bool {
         let mut queue = shared.lock();
+        let busy = |i: &QueueItem| matches!(i.status, ItemStatus::Rendering { .. });
         if self.0.iter().any(|op| {
-            queue.batch.contains(&op.id())
-                || queue
-                    .items
-                    .iter()
-                    .any(|it| it.id == op.id() && matches!(it.status, ItemStatus::Rendering { .. }))
+            queue.batch.contains(&op.id()) || queue.items.iter().any(|i| i.id == op.id() && busy(i))
         }) {
             return false;
         }
@@ -134,18 +142,15 @@ impl QueueStep {
                         queue.items.insert(i, *item);
                     }
                 }
-                Change::Edited(old) => {
+                Change::Edited(old, _) => {
                     if let Some(i) = at {
                         let item = &mut queue.items[i];
-                        clean(old);
                         std::mem::swap(&mut item.status, &mut old.status);
                         std::mem::swap(&mut item.started, &mut old.started);
                         std::mem::swap(&mut item.log_file, &mut old.log_file);
                         std::mem::swap(&mut item.written, &mut old.written);
                         std::mem::swap(&mut item.cancel, &mut old.cancel);
-                        if matches!(old.status, ItemStatus::Done { .. }) {
-                            old.post_render = PostRender::None;
-                        }
+                        clean(old);
                         std::mem::swap(item, old.as_mut());
                     }
                 }
@@ -176,12 +181,15 @@ mod tests {
         let edits = queue.record_edits();
         let id = queue.lock().add(&comp_info("/c", "C"), Path::new("out"));
         let [mut add]: [QueueStep; 1] = edits.take().try_into().unwrap();
+        assert_eq!(add.label(), "Add to Render Queue");
         {
             let mut q = queue.lock();
-            q.item_mut(id).unwrap().outputs[0].set_picked(Path::new("test.mov"));
+            q.edit_item(id, "Set Output Module").unwrap().outputs[0]
+                .set_picked(Path::new("test.mov"));
             q.item_mut(id).unwrap().render = true;
         }
         let [mut edit]: [QueueStep; 1] = edits.take().try_into().unwrap();
+        assert_eq!(edit.label(), "Set Output Module");
         {
             let mut q = queue.lock();
             assert!(q.begin());
@@ -197,18 +205,23 @@ mod tests {
         };
         queue.lock().worker_item(id).unwrap().written = vec!["test.mov".into()];
         queue.lock().set_status(id, done.clone());
-        assert!(!edits.pending());
+        assert!(edits.label().is_none());
         assert!(edit.swap(&queue));
         assert_eq!(queue.lock().items[0].status, done);
         assert!(add.swap(&queue));
         assert!(queue.lock().items.is_empty());
         assert!(add.swap(&queue));
         assert!(edit.swap(&queue));
-        let q = queue.lock();
+        let mut q = queue.lock();
         assert_eq!(q.items[0].status, done);
         assert_eq!(q.items[0].outputs[0].output, "test.mov");
         assert!(q.items[0].outputs[0].replace_agreed.is_none());
         assert_eq!(q.queued(), 0);
-        assert!(!edits.pending());
+        assert!(edits.label().is_none());
+        let mut old = q.items[0].clone();
+        old.comment = "abc".into();
+        let RenderQueue { history, items, .. } = &mut *q;
+        history.edited(old, &items[0], false);
+        assert_eq!(edits.label(), Some("Set Render Comment"));
     }
 }
