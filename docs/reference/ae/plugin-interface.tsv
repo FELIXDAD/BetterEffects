@@ -1141,7 +1141,7 @@
 输出标志	PF_OutFlag		PF_OutFlag_I_SHRINK_BUFFER	做了				
 输出标志	PF_OutFlag		PF_OutFlag_WORKS_IN_PLACE	做了	不看也对：BAE 总是按“要压平”处理			
 输出标志	PF_OutFlag		PF_OutFlag_CUSTOM_UI	做了			有	
-输出标志	PF_OutFlag		PF_OutFlag_REFRESH_UI	一半	点控件、改参数、弹窗口时看；画帧时不看		有	
+输出标志	PF_OutFlag		PF_OutFlag_REFRESH_UI	一半	点控件、按键、空闲、改参数和弹窗可请求重画。事件里已重画的控件直接用本次结果，其他控件仍刷新。画帧时不看		有	
 输出标志	PF_OutFlag		PF_OutFlag_NOP_RENDER	做了				
 输出标志	PF_OutFlag		PF_OutFlag_I_USE_SHUTTER_ANGLE	做了				
 输出标志	PF_OutFlag		PF_OutFlag_I_USE_AUDIO	做了				
