@@ -124,7 +124,8 @@ impl Formats {
                 )
             }
         };
-        if err == ae::AEIO_Err_USER_CANCEL as i32 || err == DEFAULT {
+        const CANCEL: i32 = ae::AEIO_Err_USER_CANCEL as _;
+        if err == CANCEL || err == DEFAULT {
             return Ok(None);
         }
         checked("AEIO_UserOptionsDialog", err)?;
