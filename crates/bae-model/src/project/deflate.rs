@@ -15,6 +15,10 @@ pub fn set_preview_playing(playing: bool) {
     PLAYING.store(playing, Ordering::Relaxed);
 }
 
+pub(super) fn spare_core() -> bool {
+    !PLAYING.load(Ordering::Relaxed) && thread::available_parallelism().is_ok_and(|n| n.get() >= 4)
+}
+
 fn encode(input: &[u8], last: bool) -> io::Result<Vec<u8>> {
     let mut encoder = Compress::new(Compression::new(2), false);
     let mut out = Vec::with_capacity(input.len() + input.len() / 4 + 4096);
@@ -40,7 +44,7 @@ fn encode(input: &[u8], last: bool) -> io::Result<Vec<u8>> {
 /// Only the last saved root's offsets and fingerprints, never its contents.
 /// An external edit, a different file or a read error simply costs compression.
 #[derive(Clone, Debug)]
-pub(super) struct Index(std::sync::Arc<Vec<Piece>>);
+pub(super) struct Index(std::sync::Arc<[Piece]>);
 
 #[derive(Debug)]
 struct Piece {
@@ -199,7 +203,7 @@ pub(super) fn write(
         })?;
     }
     if let Some((cache, _)) = cache {
-        cache.next = Some(Index(std::sync::Arc::new(blocks)));
+        cache.next = Some(Index(blocks.into()));
     }
     Ok(total.sum())
 }

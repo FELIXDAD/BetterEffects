@@ -508,7 +508,15 @@ impl ProjectContents {
                 for (name, doc) in self.docs() {
                     job.check()?;
                     let theirs = theirs.docs.get(&*name).map(Vec::as_slice);
-                    let (bytes, version) = export(doc, theirs)?;
+                    let (bytes, version) = if theirs.is_none()
+                        && name == "sublayers/root.loro"
+                        && self.origin.as_ref().is_some_and(|o| o.blocks.is_some())
+                        && super::deflate::spare_core()
+                    {
+                        crate::sublayer::export_for_save(doc, true)?
+                    } else {
+                        export(doc, theirs)?
+                    };
                     put(&name, &bytes)?;
                     versions.insert(name.into_owned(), version);
                 }

@@ -16,7 +16,7 @@
 
 4. `InnerStore::kv_written`（`src/state/container_store/inner_store.rs`）：kv 存储只有 `flush`、`flush_some`、`decode`、`decode_twice` 会往里写（它是私有字段，别处拿到的都是深拷贝，`decode` 给父容器解析器的共享引用只读）。在第一次写之前它是空的，内存里找不到的容器就是新容器，不必把容器 ID 编码成字节再去 kv 里找；读入工程时每个新容器要找两次（`insert_with_txn` 比较旧值、`get_or_create_mut` 建状态），每次都要分配、编码一个很长的 mergeable 名字。第一次写之后照旧去找。
 
-5. `LoroDoc::export_snapshot_aside()`（`src/loro.rs`）：给别的线程用的快照导出，返回和 `export` 相同的字节，以及它们的版本。持有文档的锁时只编码上次导出以后变了的块和容器（先分步编码过就几乎没有剩下的），记下两个 kv 存储当时的内容；建表、压缩、算校验和（占大部分时间）都在放开锁以后做。事务里有未提交的操作、分离或浅文档返回 `None`，调用者改用 `export`。
+5. `LoroDoc::export_snapshot_aside()`（`src/loro.rs`）：给别的线程用的快照导出，返回和 `export` 相同的字节，以及它们的版本。持有文档的锁时只编码上次导出以后变了的块和容器（先分步编码过就几乎没有剩下的），记下两个 kv 存储当时的内容；建表、压缩、算校验和（占大部分时间）都在放开锁以后做。事务里有未提交的操作、分离或浅文档返回 `None`，调用者改用 `export`。 重存大工程且有空闲核心时，调用方可用 `export_snapshot_tables(true)`，在同一次取出两个存储、放开锁后，分别在两个线程上写历史表和状态表。两表合并的顺序、快照校验和版本向量保持原样，原入口仍串行写表。
    - `src/utils/shared_kv.rs`：`SharedKvStore` 包着原来的 `MemKvStore`。导出借走里面的表（`Arc`）时，新写入的键放在旁边（`recent`），读取先看那里；导出把建好的表放回来（只换一个指针），下一次写入时把旁边的键并进去。没有导出时读写和原来一样，直接落到 `MemKvStore`。
    - 两个 kv 存储（`ChangeStore::external_kv`、`KvWrapper`）改用它；`KvStore` 多了 `share`、`put_exported` 两个有默认实现的方法；`share_all`、`share_change_store`、`ContainerStore::share`、`InnerStore::share` 是一路转过去的。
    - `InnerStore::flush` 对已经编码过的容器不再查它的 ID（没有已删除的根容器时）。
