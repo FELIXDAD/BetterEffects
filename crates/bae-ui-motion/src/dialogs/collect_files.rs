@@ -131,7 +131,7 @@ struct Source {
 type StageReader = Box<dyn FnOnce() -> bae_model::Result<Stage> + Send>;
 
 /// A worker's result.
-type Pending<T> = Arc<Mutex<Option<mpsc::Receiver<T>>>>;
+type Pending<T> = Arc<bae_app::Reply<T>>;
 
 /// A collection under way: files done, files in all, the file at hand; and
 /// Cancel.
@@ -310,11 +310,7 @@ impl CollectFilesDialog {
     /// Starts scanning for the chosen sources, unless done or under way.
     fn poll_scan(&mut self, ctx: &egui::Context, stage: &Stage) {
         if let Some((sources, rx)) = &self.scanning {
-            let got = rx
-                .lock()
-                .unwrap()
-                .as_ref()
-                .and_then(|rx| rx.try_recv().ok());
+            let got = rx.try_recv().ok();
             match got {
                 Some(Ok(summary)) => {
                     self.summary = Some((*sources, summary));
@@ -339,7 +335,7 @@ impl CollectFilesDialog {
             return;
         }
         let sources = self.sources;
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = bae_app::reply();
         let (source, options) = (self.source.clone(), self.options(sources));
         let read: StageReader = stage.snapshot_reader();
         let ui = ctx.clone();
@@ -366,11 +362,11 @@ impl CollectFilesDialog {
                     .map_err(|e| e.to_string())?;
                     Ok(summary(&report))
                 })();
-                let _ = tx.send(result);
+                tx(result);
                 ui.request_repaint();
             });
         if spawned.is_ok() {
-            self.scanning = Some((sources, Arc::new(Mutex::new(Some(rx)))));
+            self.scanning = Some((sources, Arc::new(rx)));
         }
     }
 
@@ -390,7 +386,7 @@ impl CollectFilesDialog {
         let Some(folder) = bae_ui::files::SharedFilePicker::save(cx.resources, &request) else {
             return;
         };
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = bae_app::reply();
         let progress = Arc::new(Progress::default());
         let job = Job {
             sources: self.sources,
@@ -409,11 +405,11 @@ impl CollectFilesDialog {
                 let result = read()
                     .map_err(|e| e.to_string())
                     .and_then(|stage| job.run(&stage, &source));
-                let _ = tx.send(result);
+                tx(result);
                 ui.request_repaint();
             });
         if spawned.is_ok() {
-            self.collecting = Some((progress, Arc::new(Mutex::new(Some(rx)))));
+            self.collecting = Some((progress, Arc::new(rx)));
         }
     }
 
@@ -421,9 +417,8 @@ impl CollectFilesDialog {
         let Some((progress, rx)) = &self.collecting else {
             return false;
         };
-        let got = rx.lock().unwrap().as_ref().map(|rx| rx.try_recv());
-        match got {
-            Some(Ok(Ok((written, warnings)))) => {
+        match rx.try_recv() {
+            Ok(Ok((written, warnings))) => {
                 if self.reveal {
                     bae_platform::reveal(&written);
                 }
@@ -438,13 +433,13 @@ impl CollectFilesDialog {
                 return false;
             }
             // Cancelled: the worker removed what it wrote.
-            Some(Ok(Err(_))) if progress.stop.load(Ordering::Acquire) => return false,
-            Some(Ok(Err(message))) => {
+            Ok(Err(_)) if progress.stop.load(Ordering::Acquire) => return false,
+            Ok(Err(message)) => {
                 super::alert(cx, tr(TITLE), format!("{}\n\n{message}", tr(FAILED)));
                 return false;
             }
-            Some(Err(mpsc::TryRecvError::Disconnected)) | None => return false,
-            Some(Err(mpsc::TryRecvError::Empty)) => {}
+            Err(mpsc::TryRecvError::Disconnected) => return false,
+            Err(mpsc::TryRecvError::Empty) => {}
         }
         let (done, total, file) = progress.at.lock().unwrap().clone();
         let id = Id::new("bae-ui-motion.collect-files.progress");

@@ -17,7 +17,7 @@ pub(super) const BROWSE: &str = "motion.effect.browse_lumetri_lut";
 pub(crate) struct Load {
     target: PrimPath,
     slot: LumetriLut,
-    result: mpsc::Receiver<Result<Vec<u8>, String>>,
+    result: bae_app::Reply<Result<Vec<u8>, String>>,
 }
 
 pub(super) fn commit(
@@ -72,11 +72,11 @@ pub(super) fn browse(inv: &Invocation, cx: &PanelContext<'_>) {
         return;
     };
     let gpu = cx.resources.get::<Arc<bae_gpu::GpuContext>>().cloned();
-    let (send, result) = mpsc::channel();
+    let (send, result) = bae_app::reply();
     match std::thread::Builder::new()
         .name("bae-lut-import".into())
         .spawn(move || {
-            let _ = send.send(bae_effects::prepare_lumetri_lut(&path, gpu.as_ref()));
+            send(bae_effects::prepare_lumetri_lut(&path, gpu.as_ref()));
         }) {
         Ok(_) => {
             crate::common::session(cx.resources).lock().loading_lut = Some(Load {

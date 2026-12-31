@@ -1091,7 +1091,7 @@ struct Shell {
     /// File ▸ Collaborate ▸ Join: share the project being read once it is open.
     join_read: bool,
     /// The offline merge being summarized on a worker.
-    merging: Option<std::sync::mpsc::Receiver<Result<bae_sync::MergeSummary, bae_sync::SyncError>>>,
+    merging: Option<bae_app::Reply<Result<bae_sync::MergeSummary, bae_sync::SyncError>>>,
     /// The merge dialog's preview being worked out.
     merge_preview: Option<crate::collab::MergeJob>,
     /// What File ▸ Branches ▸ Switch To lists: as of this history version
@@ -2450,10 +2450,10 @@ impl Shell {
     /// worker (it reads old versions of the project), then said in the
     /// status bar.
     fn summarize_merge(&mut self, merge: bae_sync::DetachedMerge) {
-        let (send, receive) = std::sync::mpsc::channel();
+        let (send, receive) = bae_app::reply();
         let proxy = std::sync::Mutex::new(self.proxy.clone());
         std::thread::spawn(move || {
-            let _ = send.send(merge.summarize());
+            send(merge.summarize());
             let _ = proxy.lock().unwrap().send_event(UserEvent::Sync);
         });
         self.merging = Some(receive);

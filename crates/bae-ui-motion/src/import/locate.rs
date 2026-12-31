@@ -11,7 +11,7 @@ use bae_ui::{PanelContext, files::ProjectFile, tr};
 
 #[derive(Debug)]
 pub(crate) struct Pending {
-    result: mpsc::Receiver<Result<Option<RelinkPlan>, String>>,
+    result: bae_app::Reply<Result<Option<RelinkPlan>, String>>,
     cancel: Arc<AtomicBool>,
     revision: u64,
     project: Option<PathBuf>,
@@ -63,7 +63,7 @@ pub(super) fn start(
     let project_dir = session.lock().footage_project_dir.clone();
     let saved = project(cx);
     let stage = cx.stage.snapshot_reader();
-    let (send, result) = mpsc::channel();
+    let (send, result) = bae_app::reply();
     let cancel = Arc::new(AtomicBool::new(false));
     let pending = Pending {
         result,
@@ -126,7 +126,7 @@ pub(super) fn start(
         .name("bae-locate-footage".into())
         .spawn(move || {
             bae_gpu::warm_up::lower_priority();
-            let _ = send.send(work());
+            send(work());
             bae_gpu::warm_up::request_redraw();
         }) {
         Ok(_) => session.lock().locating = Some(pending),

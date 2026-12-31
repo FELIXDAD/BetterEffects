@@ -81,7 +81,7 @@ const NO_ANSWER: Duration = Duration::from_secs(20);
 /// project is.
 struct Running {
     started: Instant,
-    rx: mpsc::Receiver<anyhow::Result<Written>>,
+    rx: bae_app::Reply<anyhow::Result<Written>>,
     of: Of,
 }
 
@@ -373,11 +373,11 @@ impl AutoSave {
         let Some(wake) = self.wake.clone() else {
             return Some(self.done(copy(), of));
         };
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = bae_app::reply();
         let spawned = std::thread::Builder::new()
             .name("bae-auto-save".into())
             .spawn(move || {
-                let _ = tx.send(copy());
+                tx(copy());
                 wake();
             });
         match spawned {

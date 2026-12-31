@@ -309,7 +309,7 @@ pub fn start_merge_preview(
             m.source_name.clone(),
         )
     };
-    let (send, receive) = std::sync::mpsc::channel();
+    let (send, receive) = bae_app::reply();
     let readers = doc.line_readers([&source, &target]);
     let author = doc.author().clone();
     let (s, t) = (source.clone(), choices.clone());
@@ -326,7 +326,7 @@ pub fn start_merge_preview(
                     bae_sync::prepare_merge(&theirs, &s, &ours, t, &author, &label)
                         .map_err(|e| e.to_string())
                 });
-        let _ = send.send(result);
+        send(result);
         wake();
     });
     Some(MergeJob {
@@ -342,7 +342,7 @@ pub struct MergeJob {
     source: bae_sync::Line,
     target: bae_sync::Line,
     choices: bae_sync::MergeChoices,
-    receive: std::sync::mpsc::Receiver<Result<bae_sync::PreparedMerge, String>>,
+    receive: bae_app::Reply<Result<bae_sync::PreparedMerge, String>>,
 }
 
 impl MergeJob {

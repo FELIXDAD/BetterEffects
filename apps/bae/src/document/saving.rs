@@ -374,7 +374,7 @@ pub(super) fn write_whole(
 
 /// The save being written on another thread.
 pub(super) struct Running {
-    rx: mpsc::Receiver<anyhow::Result<Step>>,
+    rx: bae_app::Reply<anyhow::Result<Step>>,
     begun: Begun,
     progress: Arc<Progress>,
 }
@@ -897,13 +897,13 @@ impl Document {
     fn on_save_thread(
         &self,
         run: impl FnOnce() -> anyhow::Result<Step> + Send + 'static,
-    ) -> anyhow::Result<mpsc::Receiver<anyhow::Result<Step>>> {
+    ) -> anyhow::Result<bae_app::Reply<anyhow::Result<Step>>> {
         let wake = self.saves.wake.clone();
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = bae_app::reply();
         std::thread::Builder::new()
             .name("bae-save".into())
             .spawn(move || {
-                let _ = tx.send(run());
+                tx(run());
                 if let Some(wake) = wake {
                     wake();
                 }

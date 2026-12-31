@@ -42,6 +42,7 @@ mod builder;
 mod installed;
 mod pending;
 mod registry;
+mod reply;
 mod resources;
 
 pub use builder::{App, AppBuilder, AppModule, ModuleInfo};
@@ -51,4 +52,5 @@ pub use registry::{
     AnyRegistry, Entry, Owner, Registry, RegistryChange, RegistryError, RegistryEvent,
     RegistrySnapshot, RegistryTransaction,
 };
+pub use reply::{Reply, reply};
 pub use resources::Resources;

@@ -85,7 +85,7 @@ fn project_dir(cx: &PanelContext<'_>) -> Option<PathBuf> {
 pub(crate) struct Batch {
     stage_id: u64,
     files: std::collections::VecDeque<PathBuf>,
-    reading: Option<mpsc::Receiver<Result<bae_interop_ae::PreparedImport, String>>>,
+    reading: Option<bae_app::Reply<Result<bae_interop_ae::PreparedImport, String>>>,
     submitted: Option<(u64, mpsc::Receiver<ImportReport>)>,
     done: usize,
 }
@@ -146,11 +146,11 @@ pub(super) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
         // Keep that work off the UI thread too.
         let describe = cx.resources.get::<super::AeImportError>().map(|f| f.0);
         let path = file.clone();
-        let (send, receive) = mpsc::channel();
+        let (send, receive) = bae_app::reply();
         let start = std::thread::Builder::new()
             .name("bae-ae-import".into())
             .spawn(move || {
-                let _ = send.send(work().map_err(|e| match describe {
+                send(work().map_err(|e| match describe {
                     Some(explain) => explain(&path, &e.to_string()),
                     None => e.to_string(),
                 }));
