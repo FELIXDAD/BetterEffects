@@ -1754,3 +1754,38 @@ fn refine_soft_matte_shapes_alpha_without_spatial_filtering() {
         );
     }
 }
+
+#[test]
+fn black_matte_on_an_odd_crop() {
+    let gpu = context().unwrap();
+    let r = IRect::new(-3, 7, 318, 186);
+    let image = Pixels::new(r, |x, y| {
+        let a = if y % 2 == 0 { 0.5 } else { 1. };
+        let signal = if x < 40 {
+            0.
+        } else {
+            ((x + 3) % 65) as f32 / 64.
+        };
+        [a * signal, a * signal * 0.5, 0., a]
+    });
+    let expected = image.map(|[r, g, b, _]| [r, g, b, r.max(g).max(b)]);
+    for name in ["ADBE Unmult", "Universe_Utilities_Unmult_Premi"] {
+        for fmt in [Rgba16Float, Rgba32Float] {
+            let out = run(&gpu, fmt, builtin(name), vec![], &image, r, 1.);
+            assert_close(&out, &expected, r, 0.002, name);
+            if name.starts_with("Universe") {
+                let out = run(
+                    &gpu,
+                    fmt,
+                    builtin(name),
+                    vec![(1, Value::Bool(false))],
+                    &image,
+                    r,
+                    1.,
+                );
+                assert_close(&out, &image, r, 0.002, name);
+            }
+            println!("{name} {fmt:?} passed");
+        }
+    }
+}

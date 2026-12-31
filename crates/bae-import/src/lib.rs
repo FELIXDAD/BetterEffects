@@ -899,3 +899,16 @@ mod tests {
         );
     }
 }
+
+#[test]
+fn direct_csv() {
+    let dir = std::env::temp_dir().join(format!("table-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("小 表.CSV");
+    std::fs::write(&file, "Name,Value\nAlpha,10\nBeta,25.5\n").unwrap();
+    let got = probe(&[file.clone()], &Default::default());
+    assert_eq!(got.files.len(), 1);
+    assert_eq!(got.files[0].attrs["kind"].as_str(), Some("data"));
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}

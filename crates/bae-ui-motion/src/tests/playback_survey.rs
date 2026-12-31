@@ -711,3 +711,195 @@ fn playback_survey() {
         }
     }
 }
+
+#[test]
+fn many_nested_three_d_comps() {
+    use bae_model::{FrameRate, Time, TimeRange};
+    use std::time::{Duration, Instant};
+    let mut s = Survey::new([640, 360]);
+    let comp = s.comp.clone();
+    for i in 0..16 {
+        let inner = path(
+            &s.run(
+                "comp.create",
+                json!({"name":format!("Shot {i}"),"width":160,"height":90,"fps":60}),
+            )["path"],
+        );
+        for k in 0..3 {
+            let layer=path(&s.run("layer.create", json!({"comp":inner,"kind":"solid","size":[40,60],"color":[0.9,0.2+0.2*k as f64,0.1,1.0]}))["path"]);
+            s.layer_attr(std::slice::from_ref(&layer), "three_d", Value::Bool(true));
+            s.set(
+                &layer,
+                "transform:position",
+                Value::Vec3([25. + 55. * k as f64, 45., k as f64 * 10.]),
+            );
+            s.expression(
+                &layer,
+                "transform:rotation_y",
+                &format!("time*200 + {}", 3 * i + k),
+            );
+            if k == 1 {
+                s.effect(&layer, "ADBE Gaussian Blur 2", &[(1, Value::Float(3.))]);
+            }
+        }
+        let at = s.cell(i, 16);
+        let layer = path(
+            &s.run(
+                "layer.create",
+                json!({"comp":comp,"kind":"pre_comp","source":inner,"position":at}),
+            )["path"],
+        );
+        s.layer_attr(std::slice::from_ref(&layer), "three_d", Value::Bool(true));
+    }
+    s.run(
+        "layer.create",
+        json!({"comp":comp,"kind":"camera","camera":{"zoom":550.0},"index":0}),
+    );
+    let h = &s.h;
+    let gpu = bae_gpu::testing::shared_context().unwrap();
+    let rate = FrameRate::FPS_60;
+    let bytes = 640 * 360 * 4;
+    for budget in [256 << 20, 3 * bytes] {
+        let registry = Arc::new(bae_gpu::viewport::ViewportTextureRegistry::new());
+        let mut worker = crate::playback::PlaybackPreview::new(gpu.clone(), registry.clone());
+        worker.set_ram_budget(budget);
+        let mut pass = crate::session::CachePass {
+            first: 0,
+            next: 0,
+            step: 1,
+            base: 0,
+            frames: 12,
+        };
+        let start = Instant::now();
+        loop {
+            let range = TimeRange::new(Time::ZERO, rate.frame_to_time(1));
+            worker.poll(
+                &h.stage,
+                &h.resources,
+                &comp,
+                Time::ZERO,
+                rate,
+                range,
+                false,
+                0,
+                [1; 2],
+                false,
+                &h.ctx,
+            );
+            if let Some(report) = worker.fill_cache(&mut pass, rate, bytes) {
+                println!("budget {budget} after {:?}: {report:?}", start.elapsed());
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(180),
+                "stalled caching {}",
+                pass.next
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut previous = None;
+        let mut changes = 0;
+        for frame in 0..12 {
+            let now = Instant::now();
+            let time = rate.frame_to_time(frame);
+            let range = TimeRange::new(Time::ZERO, rate.frame_to_time(12));
+            loop {
+                for e in registry.snapshot() {
+                    if e.texture.is_some() {
+                        registry.set_display_handle(e.id, Some(e.id.raw()));
+                    }
+                }
+                if let Some((_, at, _)) = worker.poll(
+                    &h.stage,
+                    &h.resources,
+                    &comp,
+                    time,
+                    rate,
+                    range,
+                    false,
+                    0,
+                    [1; 2],
+                    true,
+                    &h.ctx,
+                ) && at == time
+                {
+                    break;
+                }
+                assert!(
+                    now.elapsed() < Duration::from_secs(60),
+                    "stalled showing {frame}"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let data =
+                bae_gpu::transfer::read_texture(&gpu, &worker.shown_texture().unwrap().texture)
+                    .unwrap()
+                    .data;
+            if previous.as_ref().is_some_and(|p| p != &data) {
+                changes += 1;
+            }
+            previous = Some(data);
+            println!("shown {frame} {:?}, {changes} changes", now.elapsed());
+        }
+        assert!(changes > 8);
+    }
+}
+
+#[test]
+fn wipe_round_trip() {
+    use bae_model::Time;
+    use bae_motion::preset_save::{Selected, What, to_write};
+    let mut s = Survey::new([320, 180]);
+    let comp = s.comp.clone();
+    let mut solid = || {
+        path(
+            &s.run(
+                "layer.create",
+                json!({"comp":comp,"kind":"solid","size":[320,180],"color":[1.,0.,0.,1.]}),
+            )["path"],
+        )
+    };
+    let src = solid();
+    let target = solid();
+    let effect = path(
+        &s.run(
+            "effect.apply",
+            json!({"layers":[src],"match_name":"ADBE Linear Wipe"}),
+        )["effects"][0],
+    );
+    for (t, v) in [(0., 0.), (1., 100.)] {
+        s.run("attr.set_at",json!({"path":effect,"attr":"param:0001","time":Time::from_seconds(t),"value":Value::Float(v),"auto_key":true}));
+    }
+    let saved = to_write(
+        &s.h.stage,
+        &src,
+        &[Selected {
+            name: "Wipe".into(),
+            what: What::Item(effect),
+        }],
+    )
+    .unwrap();
+    let defs = |m: &str| bae_effects::get(m).map(|fx| fx.registered_def());
+    let bytes = bae_interop_ae::aep::write_ffx(
+        &saved.doc,
+        (&saved.comp, &saved.layer),
+        &saved.parts,
+        &defs,
+    )
+    .unwrap();
+    let preset = bae_motion::preset::read_preset(&bytes, &|m| defs(m).map(Arc::new)).unwrap();
+    assert!(preset.skipped.is_empty());
+    let mut params = serde_json::to_value(&preset).unwrap();
+    params["layers"] = json!([target]);
+    params["time"] = json!(Time::from_seconds(2.));
+    let out = s.run("effect.apply_preset", params);
+    let fx = path(&out["effects"][0]);
+    let keys = &bae_motion::query::attr_spec(&s.h.stage, &fx, "param:0001")
+        .unwrap()
+        .keyframes;
+    println!("{} bytes, keys {keys:?}", bytes.len());
+    assert_eq!(keys.len(), 2);
+    for (t, v) in [(2., 0.), (3., 100.)] {
+        assert_eq!(keys[&Time::from_seconds(t)].value, Value::Float(v));
+    }
+}

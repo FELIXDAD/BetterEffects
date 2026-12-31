@@ -1151,3 +1151,141 @@ fn points_set_in_aes_footage_panel_are_read() {
     }
     assert_eq!(found, [("Vid_mov".to_owned(), (35, 46))]);
 }
+
+#[test]
+fn repeated_names_and_unused_comps() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut doc = example();
+    doc.prims.push(group(
+        "folders",
+        node(
+            "F0",
+            PrimType::FOLDER,
+            vec![("name", Value::String("镜头".into()))],
+        ),
+    ));
+    let base = doc.prims[1].children.pop().unwrap();
+    let mut expected = Vec::new();
+    for i in 0..96 {
+        let mut comp = base.clone();
+        comp.name = format!("C{i}");
+        let name = format!("镜头 / {}", i % 8);
+        expected.push(name.clone());
+        comp.spec
+            .attrs
+            .insert("name".into(), AttrSpec::with_value(Value::String(name)));
+        if i % 3 != 0 {
+            comp.spec.attrs.insert(
+                "ae:parentFolder".into(),
+                AttrSpec::with_value(Value::PrimRef(PrimPath::new("/folders/F0").unwrap())),
+            );
+        }
+        if i % 2 == 0 {
+            let layer = &mut comp.children[0].children[0];
+            layer.spec.attrs.insert(
+                "kind".into(),
+                AttrSpec::with_value(Value::Enum("pre_comp".into())),
+            );
+            layer.spec.attrs.insert(
+                "source".into(),
+                AttrSpec::with_value(Value::PrimRef(
+                    PrimPath::new(&format!("/comps/C{}", i + 1)).unwrap(),
+                )),
+            );
+        }
+        doc.prims[1].children.push(comp);
+    }
+    expected.sort();
+    for n in 0..2 {
+        let mut stage = bae_model::Stage::new();
+        let file = dir.path().join(format!("many{n}.aep"));
+        std::fs::write(&file, aep::encode(&doc, &CONTROLS).unwrap()).unwrap();
+        let report = bae_interop_ae::open_project_into(&file, &mut stage, &CONTROLS).unwrap();
+        println!(
+            "pass {n}: {} comps, {} layers",
+            report.comps.len(),
+            report.counts.layers
+        );
+        assert_eq!(report.comps.len(), 96);
+        assert_eq!(stage.prims_of(&PrimType::COMP).len(), 96);
+        let mut got = report
+            .comps
+            .iter()
+            .map(|p| {
+                stage
+                    .prim(p)
+                    .unwrap()
+                    .value("name")
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect::<Vec<_>>();
+        got.sort();
+        assert_eq!(got, expected);
+        doc = bae_interop_ae::export::export(&stage, &Default::default());
+    }
+}
+
+/// An external table stays readable after moving the project and after saving again.
+#[test]
+fn a_moved_csv_is_data_and_a_missing_one_is_reported() {
+    use bae_model::data::{self, DataValue};
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("old");
+    std::fs::create_dir(&old).unwrap();
+    let name = "小 表.CSV";
+    let table = old.join(name);
+    std::fs::write(&table, "Name,Value\nAlpha,10\nBeta,25.5\n").unwrap();
+    let mut doc = example();
+    doc.prims[0].children[0] = node(
+        "Tile",
+        PrimType::ASSET,
+        vec![
+            ("name", Value::String(name.into())),
+            (
+                "file:original",
+                Value::String(table.to_string_lossy().replace('\\', "/")),
+            ),
+            ("kind", Value::Enum("footage".into())),
+            ("has_video", Value::Bool(false)),
+            ("has_audio", Value::Bool(false)),
+        ],
+    );
+    let layer = &mut doc.prims[1].children[0].children[0].children[0];
+    layer.spec.attrs.insert(
+        "kind".into(),
+        AttrSpec::with_value(Value::Enum("footage".into())),
+    );
+    std::fs::write(old.join("table.aep"), aep::encode(&doc, &CONTROLS).unwrap()).unwrap();
+    let moved = dir.path().join("new");
+    std::fs::rename(old, &moved).unwrap();
+    let project = moved.join("table.aep");
+    for expected in [25.5, 42.] {
+        let mut stage = bae_model::Stage::new();
+        let report = bae_interop_ae::open_project_into(&project, &mut stage, &CONTROLS).unwrap();
+        assert_eq!(report.counts.footage_found, 1);
+        let asset = stage.prim(&report.assets[0]).unwrap();
+        assert_eq!(asset.value("kind").and_then(Value::as_str), Some("data"));
+        let data = data::of_asset(&asset).unwrap();
+        assert_eq!(data.rows(), Some(2));
+        assert_eq!(data.value(&[1, 1], 0.), Some(DataValue::Number(expected)));
+        assert!(report.changed_footage.is_empty());
+        let saved = bae_interop_ae::export::export(&stage, &Default::default());
+        assert!(
+            !saved
+                .report
+                .unsupported
+                .iter()
+                .any(|e| matches!(e.attr.as_deref(), Some(data::FORMAT | data::SOURCE)))
+        );
+        std::fs::write(&project, aep::encode(&saved, &CONTROLS).unwrap()).unwrap();
+        std::fs::write(moved.join(name), "Name,Value\nAlpha,10\nBeta,42\n").unwrap();
+    }
+    std::fs::remove_file(moved.join(name)).unwrap();
+    let mut stage = bae_model::Stage::new();
+    let report = bae_interop_ae::open_project_into(&project, &mut stage, &CONTROLS).unwrap();
+    assert_eq!(report.counts.footage_missing, 1);
+    assert!(data::of_asset(&stage.prim(&report.assets[0]).unwrap()).is_none());
+}
