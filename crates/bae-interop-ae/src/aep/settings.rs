@@ -264,16 +264,24 @@ pub(super) fn interpret(t: &PrimTree, movie: bool, sspc: &mut [u8]) {
     word(152, (shown * 65536.).round() as u32);
 }
 
-/// The rate of footage item `t`'s file.
-pub(super) fn file_rate(t: &PrimTree) -> Option<FrameRate> {
-    let of = |attr| match value(t, attr) {
+fn rate_in(t: &PrimTree, attr: &str) -> Option<FrameRate> {
+    match value(t, attr) {
         Some(Value::FrameRate(rate)) => Some(*rate),
         _ => None,
-    };
+    }
+}
+
+/// The rate footage item `t` had before another was assumed.
+pub(super) fn own_rate(t: &PrimTree) -> Option<FrameRate> {
+    rate_in(t, FILE_RATE)
+}
+
+/// The rate of footage item `t`'s file, as AE has it.
+pub(super) fn file_rate(t: &PrimTree) -> Option<FrameRate> {
     // A sequence has none: what is assumed is its rate.
-    of(FILE_RATE)
+    own_rate(t)
         .filter(|_| string(t, "kind") != Some("sequence"))
-        .or_else(|| of("frame_rate"))
+        .or_else(|| rate_in(t, "frame_rate"))
 }
 
 // ------------------------------------------------------------ guides

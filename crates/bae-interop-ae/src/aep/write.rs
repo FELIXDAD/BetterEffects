@@ -264,8 +264,7 @@ pub fn only_first_frames(file: &[u8], doc: &Interchange) -> Vec<(String, bool)> 
 }
 /// How many frames the numbered sequence `t` has.
 fn sequence_length(t: &PrimTree) -> i64 {
-    let (_, rate) = timing_of(t);
-    (time(t, "duration", 0.) * rate.3).round() as i64
+    (time(t, "duration", 0.) * counted_at(t)).round() as i64
 }
 fn time(t: &PrimTree, k: &str, d: f64) -> f64 {
     value(t, k)
@@ -1976,13 +1975,23 @@ fn length_of(t: &PrimTree) -> f64 {
     }
 }
 
+/// A rate AE can have, 30 for one it cannot.
+fn usable(rate: Option<FrameRate>) -> FrameRate {
+    rate.filter(|r| (1.0..=65535.).contains(&r.as_f64()))
+        .unwrap_or(FrameRate::from_fps(30.))
+}
+
+/// The frames per second at which a footage item's `duration` counts its
+/// frames: the file's own rate, for a sequence too, whatever is assumed.
+fn counted_at(t: &PrimTree) -> f64 {
+    usable(settings::own_rate(t).or_else(|| settings::file_rate(t))).as_f64()
+}
+
 /// A footage item's timing as AE keeps it: its length in frames (times the
 /// rate's denominator) and its rate — numerator and denominator (29.97 is
 /// 2997/100), 16.16 fixed point, and frames per second.
 fn timing_of(t: &PrimTree) -> (u32, (u32, u32, u32, f64)) {
-    let rate = settings::file_rate(t)
-        .filter(|r| (1.0..=65535.).contains(&r.as_f64()))
-        .unwrap_or(FrameRate::from_fps(30.));
+    let rate = usable(settings::file_rate(t));
     let fps = rate.as_f64();
     let duration = length_of(t);
     // AE's decimal rates: 30000/1001 is 2997/100, 24000/1001 is 2997/125.
@@ -1998,7 +2007,7 @@ fn timing_of(t: &PrimTree) -> (u32, (u32, u32, u32, f64)) {
         }
         (n / a, 1000 / a)
     };
-    let frames = (duration * fps).round() as u32;
+    let frames = (duration * counted_at(t)).round() as u32;
     (
         frames.saturating_mul(den),
         (num, den, (fps * 65536.).round() as u32, fps),

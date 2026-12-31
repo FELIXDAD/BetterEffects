@@ -744,6 +744,77 @@ fn movie_uses_a_rational_duration_and_fixed_point_rate() {
     );
 }
 
+/// A sequence of which another frame rate is assumed has all of its frames, at that rate. (Its
+/// `duration` is that at the rate it was imported with, `file:frame_rate`, as Interpret
+/// Footage leaves it.)
+#[test]
+fn a_sequence_at_an_assumed_rate_keeps_its_frames() {
+    let sequence = |shown: f64, own: Option<f64>| {
+        let mut doc = example();
+        let asset = &mut doc.prims[0].children[0];
+        asset.spec.attrs.remove("solid_color");
+        let rate = |fps| Value::FrameRate(FrameRate::from_fps(fps));
+        let mut attrs = vec![
+            ("kind", Value::Enum("sequence".into())),
+            ("file:original", Value::String("/tmp/s_0000.png".into())),
+            ("sequence:pattern", Value::String("s_####.png".into())),
+            ("sequence:first_frame", Value::Int(0)),
+            ("frame_rate", rate(shown)),
+            // 48 frames.
+            (
+                "duration",
+                Value::Time(FrameRate::from_fps(own.unwrap_or(shown)).frame_to_time(48)),
+            ),
+        ];
+        attrs.extend(own.map(|own| ("file:frame_rate", rate(own))));
+        for (key, value) in attrs {
+            let spec = AttrSpec::with_value(value);
+            asset.spec.attrs.insert(key.into(), spec);
+        }
+        doc
+    };
+    let as_imported = sequence(30., None);
+    let file = aep::encode(&as_imported, &CONTROLS).unwrap();
+    for (shown, own) in [
+        (30., None),
+        (24., Some(30.)),
+        (12., Some(30.)),
+        (60., Some(30.)),
+        (23.976, Some(30.)),
+        (30., Some(29.97)),
+    ] {
+        let doc = sequence(shown, own);
+        let edited = aep::with_ids(doc.clone(), Some((&as_imported, &file)));
+        // A new file, and the one that was opened with what changed.
+        for bytes in [
+            aep::encode(&doc, &CONTROLS).unwrap(),
+            aep::encode_edits(&file, &as_imported, &edited, &CONTROLS).unwrap(),
+        ] {
+            let at = bytes.windows(4).position(|w| w == b"sspc").unwrap() + 8;
+            let word = |n: usize| {
+                let word = &bytes[at + n..at + n + 4];
+                u32::from_be_bytes(word.try_into().unwrap())
+            };
+            // The numbers of the first and the last frame.
+            assert_eq!((word(172), word(176)), (0, 47), "{shown} of {own:?}");
+            let back = aep::read_aep(&bytes, "sequence.aep").unwrap();
+            let attrs = &back.root("assets").unwrap().children[0].spec.attrs;
+            let Some(Value::FrameRate(rate)) = attrs["frame_rate"].value else {
+                panic!("no frame rate");
+            };
+            assert!((rate.as_f64() - shown).abs() < 1e-3, "{rate} for {shown}");
+            let Some(Value::Time(length)) = attrs["duration"].value else {
+                panic!("no duration");
+            };
+            let frames = length.as_seconds() * shown;
+            assert!(
+                (frames - 48.).abs() < 0.01,
+                "{frames} at {shown} of {own:?}"
+            );
+        }
+    }
+}
+
 /// Footage with alpha is said to have it, as in AE's own projects: with the record of a
 /// file without, AE 26.2.1 shows it opaque. (BAE knows by `alpha_mode`, which only a file
 /// with alpha has.)
