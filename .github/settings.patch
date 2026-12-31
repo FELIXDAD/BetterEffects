@@ -1,0 +1,664 @@
+diff --git a/crates/bae-aex-host/src/stay.rs b/crates/bae-aex-host/src/stay.rs
+index dc5d037c373..5c03c326cd5 100644
+--- a/crates/bae-aex-host/src/stay.rs
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -112,8 +112,30 @@ impl Stays {
+     }
+ }
+ 
++/// A batch snapshot. The listener must not see the next project's settings.
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
++pub struct QueueTask {
++    /// Queue item ID.
++    pub id: u64,
++    /// Render settings as displayed in the queue.
++    pub settings: Vec<(String, String)>,
++    /// Enabled output modules, in render order.
++    pub outputs: Vec<QueueModule>,
++}
++
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
++/// Settings and warnings for one destination of a queued render.
++pub struct QueueModule {
++    /// Output settings as displayed in the queue.
++    pub settings: Vec<(String, String)>,
++    /// Path and file name templates at batch start.
++    pub properties: Vec<(String, String)>,
++    /// Warnings recorded so far.
++    pub warnings: Vec<String>,
++}
++
+ /// Queue progress in order, as seen by a resident plug-in. Never sends frame pixels.
+-#[derive(Debug, Serialize, Deserialize)]
++#[derive(Clone, Debug, Serialize, Deserialize)]
+ pub enum QueueEvent {
+     /// The snapshot taken at the beginning of a batch.
+     Begin {
+@@ -122,10 +144,19 @@ pub enum QueueEvent {
+         /// Name of the project file when the user chose Render.
+         project: String,
+         /// Queued items in render order.
+-        items: Vec<u64>,
++        items: Vec<QueueTask>,
+     },
+     /// A job in this batch began rendering.
+     Started(u64),
++    /// A warning produced by one output module.
++    Warning {
++        /// Queue item ID.
++        item: u64,
++        /// Zero-based index among the job's enabled outputs.
++        module: usize,
++        /// Renderer message.
++        text: String,
++    },
+     /// An update from the renderer. Progress updates can be coalesced.
+     Frame {
+         /// Queue item ID.
+@@ -147,7 +178,7 @@ pub enum QueueEvent {
+ }
+ 
+ /// Final state of one queue item.
+-#[derive(Debug, Serialize, Deserialize)]
++#[derive(Clone, Debug, Serialize, Deserialize)]
+ pub enum End {
+     /// Rendered successfully.
+     Done,
+diff --git a/crates/bae-aex-runner/src/aegp/monitor.rs b/crates/bae-aex-runner/src/aegp/monitor.rs
+index 076959a58b3..772402ab09a 100644
+--- a/crates/bae-aex-runner/src/aegp/monitor.rs
++++ b/crates/bae-aex-runner/src/aegp/monitor.rs
+@@ -1,7 +1,7 @@
+ //! Ordered queue events on the resident plug-in's main thread. All reads
+ //! are from the batch announced to it, never from a later project.
+ use after_effects_sys as ae;
+-use bae_aex_host::stay::{End, QueueEvent};
++use bae_aex_host::stay::{End, QueueEvent, QueueModule, QueueTask};
+ use std::cell::RefCell;
+ use std::rc::Rc;
+ use std::sync::Arc;
+@@ -25,6 +25,7 @@ thread_local! {
+     static STARTING: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+     static ALL: RefCell<Rc<Vec<Listener>>> = RefCell::default();
+     static BATCH: RefCell<Option<Arc<QueueEvent>>> = const { RefCell::new(None) };
++    static FRAME: std::cell::Cell<Option<(Id,Id,usize)>> = const {std::cell::Cell::new(None)};
+ }
+ 
+ pub(crate) fn starting<T>(f: impl FnOnce() -> T) -> T {
+@@ -76,8 +77,30 @@ unsafe extern "C" fn remove(plugin: ae::AEGP_PluginID, data: Ref) -> E {
+ }
+ 
+ pub(crate) fn notify(event: Arc<QueueEvent>) {
+-    if matches!(*event, QueueEvent::Begin { .. }) {
+-        BATCH.set(Some(event.clone()));
++    match &*event {
++        QueueEvent::Begin { .. } => BATCH.set(Some(event.clone())),
++        QueueEvent::Warning { item, module, text } => {
++            let inserted = BATCH.with_borrow_mut(|b| {
++                let QueueEvent::Begin { items, .. } = Arc::make_mut(b.as_mut()?) else {
++                    return None;
++                };
++                let target = items
++                    .iter_mut()
++                    .find(|t| t.id == *item)?
++                    .outputs
++                    .get_mut(*module)?;
++                if target.warnings.contains(text) {
++                    return None;
++                }
++                target.warnings.push(text.clone());
++                Some(())
++            });
++            if inserted.is_none() {
++                return;
++            }
++        }
++        QueueEvent::Frame { item, done, total } => FRAME.set(Some((*item, *done as Id, *total))),
++        _ => {}
+     }
+     let Some(session) = batch(|s, _, _| s) else {
+         return;
+@@ -108,6 +131,14 @@ pub(crate) fn notify(event: Arc<QueueEvent>) {
+                 QueueEvent::Started(i) => h
+                     .AEGP_RQM_RenderJobItemStarted
+                     .map(|f| f(&mut data, session, *i)),
++                QueueEvent::Warning { item, text, .. } => {
++                    h.AEGP_RQM_RenderJobItemReportLog.map(|f| {
++                        let handle = utf16_handle(text);
++                        let result = f(&mut data, session, *item, 0, handle);
++                        super::script::free_mem(handle);
++                        result
++                    })
++                }
+                 QueueEvent::Frame { item, done, .. } => h
+                     .AEGP_RQM_RenderJobItemUpdated
+                     .map(|f| f(&mut data, session, *item, *done as Id)),
+@@ -129,12 +160,13 @@ pub(crate) fn notify(event: Arc<QueueEvent>) {
+             eprintln!("bae-aex-runner: queue listener failed ({e})");
+         }
+     }
++    FRAME.set(None);
+     if matches!(*event, QueueEvent::End) {
+         BATCH.set(None);
+     }
+ }
+ 
+-fn batch<T>(read: impl FnOnce(Id, &str, &[Id]) -> T) -> Option<T> {
++fn batch<T>(read: impl FnOnce(Id, &str, &[QueueTask]) -> T) -> Option<T> {
+     BATCH.with_borrow(|active| {
+         let QueueEvent::Begin {
+             session,
+@@ -148,7 +180,7 @@ fn batch<T>(read: impl FnOnce(Id, &str, &[Id]) -> T) -> Option<T> {
+     })
+ }
+ 
+-fn get<T>(s: Id, out: *mut T, read: impl FnOnce(&str, &[Id]) -> Option<T>) -> E {
++fn get<T>(s: Id, out: *mut T, read: impl FnOnce(&str, &[QueueTask]) -> Option<T>) -> E {
+     // SAFETY: the suite callers provide their out parameters or null.
+     let Some(out) = (unsafe { fresh(out) }) else {
+         return bad();
+@@ -172,7 +204,146 @@ unsafe extern "C" fn count(s: Id, out: *mut ae::A_long) -> E {
+     get(s, out, |_, items| items.len().try_into().ok())
+ }
+ unsafe extern "C" fn item(s: Id, index: ae::A_long, out: *mut Id) -> E {
+-    get(s, out, |_, items| items.get(index as usize).copied())
++    get(s, out, |_, items| items.get(index as usize).map(|t| t.id))
++}
++
++type N = ae::A_long;
++
++fn task(items: &[QueueTask], id: Id) -> Option<&QueueTask> {
++    items.iter().find(|t| t.id == id)
++}
++
++fn module(items: &[QueueTask], id: Id, m: N) -> Option<&QueueModule> {
++    task(items, id)?.outputs.get(m as usize)
++}
++
++// Each output is independently optional. Clear both on failure.
++fn pair(
++    s: Id,
++    key: *mut Mem,
++    value: *mut Mem,
++    read: impl FnOnce(&[QueueTask]) -> Option<(&str, &str)>,
++) -> E {
++    // SAFETY: the suite callers supply optional writable handles.
++    unsafe {
++        if !key.is_null() {
++            key.write(std::ptr::null_mut());
++        }
++        if !value.is_null() {
++            value.write(std::ptr::null_mut());
++        }
++    }
++    if key == value {
++        return bad();
++    }
++    batch(|session, _, items| {
++        if session != s {
++            return bad();
++        }
++        let Some((k, v)) = read(items) else {
++            return bad();
++        };
++        // SAFETY: distinct outputs, one owned handle per requested string.
++        unsafe {
++            if !key.is_null() {
++                key.write(utf16_handle(k));
++            }
++            if !value.is_null() {
++                value.write(utf16_handle(v));
++            }
++        }
++        ok()
++    })
++    .unwrap_or_else(bad)
++}
++
++fn entry(values: &[(String, String)], at: N) -> Option<(&str, &str)> {
++    values
++        .get(at as usize)
++        .map(|(k, v)| (k.as_str(), v.as_str()))
++}
++
++unsafe extern "C" fn setting_count(s: Id, i: Id, out: *mut N) -> E {
++    get(s, out, |_, all| {
++        task(all, i)?.settings.len().try_into().ok()
++    })
++}
++unsafe extern "C" fn setting(s: Id, i: Id, n: N, k: *mut Mem, v: *mut Mem) -> E {
++    pair(s, k, v, |all| entry(&task(all, i)?.settings, n))
++}
++unsafe extern "C" fn modules(s: Id, i: Id, out: *mut N) -> E {
++    get(s, out, |_, all| task(all, i)?.outputs.len().try_into().ok())
++}
++fn rows<const PROPERTIES: bool>(m: &QueueModule) -> &[(String, String)] {
++    if PROPERTIES {
++        &m.properties
++    } else {
++        &m.settings
++    }
++}
++unsafe extern "C" fn module_count<const PROPS: bool>(s: Id, i: Id, m: N, out: *mut N) -> E {
++    get(s, out, |_, all| {
++        rows::<PROPS>(module(all, i, m)?).len().try_into().ok()
++    })
++}
++unsafe extern "C" fn module_value<const PROPS: bool>(
++    s: Id,
++    i: Id,
++    m: N,
++    n: N,
++    k: *mut Mem,
++    v: *mut Mem,
++) -> E {
++    pair(s, k, v, |all| entry(rows::<PROPS>(module(all, i, m)?), n))
++}
++unsafe extern "C" fn warnings(s: Id, i: Id, m: N, out: *mut N) -> E {
++    get(s, out, |_, all| {
++        module(all, i, m)?.warnings.len().try_into().ok()
++    })
++}
++unsafe extern "C" fn warning(s: Id, i: Id, m: N, n: N, out: *mut Mem) -> E {
++    get(s, out, |_, all| {
++        Some(utf16_handle(module(all, i, m)?.warnings.get(n as usize)?))
++    })
++}
++fn frame(i: Id, f: Id) -> Option<usize> {
++    let (item, current, total) = FRAME.get()?;
++    (item == i && f == current).then_some(total)
++}
++unsafe extern "C" fn frame_count(s: Id, i: Id, f: Id, out: *mut N) -> E {
++    get(s, out, |_, _| frame(i, f).map(|_| 2))
++}
++unsafe extern "C" fn frame_value(s: Id, i: Id, f: Id, n: N, k: *mut Mem, v: *mut Mem) -> E {
++    // SAFETY: the two optional outputs are the plug-in's.
++    unsafe {
++        if !k.is_null() {
++            k.write(std::ptr::null_mut());
++        }
++        if !v.is_null() {
++            v.write(std::ptr::null_mut());
++        }
++    }
++    let Some(total) = frame(i, f) else {
++        return bad();
++    };
++    if k == v || batch(|id, _, _| id) != Some(s) {
++        return bad();
++    }
++    let (name, value) = match n {
++        0 => ("Frame", f),
++        1 => ("Total Frames", total as Id),
++        _ => return bad(),
++    };
++    // SAFETY: distinct outputs, checked above.
++    unsafe {
++        if !k.is_null() {
++            k.write(utf16_handle(name));
++        }
++        if !v.is_null() {
++            v.write(utf16_handle(&value.to_string()));
++        }
++    }
++    ok()
+ }
+ 
+ pub(super) static SUITE: ae::AEGP_RenderQueueMonitorSuite1 = ae::AEGP_RenderQueueMonitorSuite1 {
+@@ -182,39 +353,17 @@ pub(super) static SUITE: ae::AEGP_RenderQueueMonitorSuite1 = ae::AEGP_RenderQueu
+     AEGP_GetAppVersion: Some(version),
+     AEGP_GetNumJobItems: Some(count),
+     AEGP_GetJobItemID: Some(item),
+-    AEGP_GetNumJobItemRenderSettings: missing!(
+-        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemRenderSettings
+-    ),
+-    AEGP_GetJobItemRenderSetting: missing!(
+-        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemRenderSetting
+-    ),
+-    AEGP_GetNumJobItemOutputModules: missing!(
+-        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemOutputModules
+-    ),
+-    AEGP_GetNumJobItemOutputModuleSettings: missing!(
+-        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemOutputModuleSettings
+-    ),
+-    AEGP_GetJobItemOutputModuleSetting: missing!(
+-        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemOutputModuleSetting
+-    ),
+-    AEGP_GetNumJobItemOutputModuleWarnings: missing!(
+-        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemOutputModuleWarnings
+-    ),
+-    AEGP_GetJobItemOutputModuleWarning: missing!(
+-        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemOutputModuleWarning
+-    ),
+-    AEGP_GetNumJobItemFrameProperties: missing!(
+-        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemFrameProperties
+-    ),
+-    AEGP_GetJobItemFrameProperty: missing!(
+-        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemFrameProperty
+-    ),
+-    AEGP_GetNumJobItemOutputModuleProperties: missing!(
+-        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemOutputModuleProperties
+-    ),
+-    AEGP_GetJobItemOutputModuleProperty: missing!(
+-        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemOutputModuleProperty
+-    ),
++    AEGP_GetNumJobItemRenderSettings: Some(setting_count),
++    AEGP_GetJobItemRenderSetting: Some(setting),
++    AEGP_GetNumJobItemOutputModules: Some(modules),
++    AEGP_GetNumJobItemOutputModuleSettings: Some(module_count::<false>),
++    AEGP_GetJobItemOutputModuleSetting: Some(module_value::<false>),
++    AEGP_GetNumJobItemOutputModuleWarnings: Some(warnings),
++    AEGP_GetJobItemOutputModuleWarning: Some(warning),
++    AEGP_GetNumJobItemFrameProperties: Some(frame_count),
++    AEGP_GetJobItemFrameProperty: Some(frame_value),
++    AEGP_GetNumJobItemOutputModuleProperties: Some(module_count::<true>),
++    AEGP_GetJobItemOutputModuleProperty: Some(module_value::<true>),
+     AEGP_GetJobItemFrameThumbnail: missing!(
+         AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemFrameThumbnail
+     ),
+diff --git a/crates/bae-aex-runner/src/aegp/script.rs b/crates/bae-aex-runner/src/aegp/script.rs
+index 0274c1e1110..c519e05fb20 100644
+--- a/crates/bae-aex-runner/src/aegp/script.rs
++++ b/crates/bae-aex-runner/src/aegp/script.rs
+@@ -288,7 +288,7 @@ unsafe extern "C" fn new_mem(
+ }
+ 
+ /// AEGP_FreeMemHandle.
+-unsafe extern "C" fn free_mem(handle: ae::AEGP_MemHandle) -> ae::A_Err {
++pub(super) unsafe extern "C" fn free_mem(handle: ae::AEGP_MemHandle) -> ae::A_Err {
+     if !blocks().remove(&(handle as usize)) {
+         return bad();
+     }
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 3d4873827d5..e1bf5604ec6 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -8373,6 +8373,46 @@ mod arbitrary;
+ pub(crate) mod tests {
+     use super::*;
+ 
++    #[test]
++    fn changing_slider_values_preserves_the_registered_fields() {
++        // SAFETY: the definition starts zeroed and each read uses the active arm.
++        unsafe {
++            let mut d: ae::PF_ParamDef = std::mem::zeroed();
++            d.param_type = ae::PF_Param_SLIDER;
++            d.u.sd.value_str[0] = 65;
++            d.u.sd.value_desc[0] = 66;
++            let mut given = as_given(&d);
++            set_value(&mut given, &ParamValue::Int(12));
++            let x = given.u.sd;
++            assert_eq!((x.value, x.value_str[0], x.value_desc[0]), (12, 65, 66));
++
++            d = std::mem::zeroed();
++            d.param_type = ae::PF_Param_FIX_SLIDER;
++            d.u.fd.value_str[0] = 67;
++            d.u.fd.value_desc[0] = 68;
++            let mut given = as_given(&d);
++            set_value(&mut given, &ParamValue::Float(5.5));
++            let x = given.u.fd;
++            assert_eq!(
++                (x.value, x.value_str[0], x.value_desc[0]),
++                (fixed(5.5), 67, 68)
++            );
++
++            d = std::mem::zeroed();
++            d.param_type = ae::PF_Param_FLOAT_SLIDER;
++            d.u.fs_d.value_desc[0] = 69;
++            d.u.fs_d.useExponent = 1;
++            d.u.fs_d.exponent = 2.0;
++            let mut given = as_given(&d);
++            set_value(&mut given, &ParamValue::Float(25.0));
++            let x = given.u.fs_d;
++            assert_eq!(
++                (x.value, x.value_desc[0], x.useExponent, x.exponent),
++                (25.0, 69, 1, 2.0)
++            );
++        }
++    }
++
+     /// The second parameter of an id has 1000 more, as in AE's projects, and
+     /// says which id BAE gave it before; ids that nobody repeats stay, and so
+     /// does one a parameter has of its own.
+diff --git a/crates/bae-aex-runner/src/host/events.rs b/crates/bae-aex-runner/src/host/events.rs
+index 53c7b98bdf7..e3f0ce8e7af 100644
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -1067,6 +1067,10 @@ pub(super) mod tests {
+                 i.inter.add_param.unwrap()(i.effect_ref, -1, &mut value);
+                 let mut ui: ae::PF_CustomUIInfo = std::mem::zeroed();
+                 ui.events = (ae::PF_CustomEFlag_COMP | ae::PF_CustomEFlag_LAYER) as _;
++                // PF_REGISTER_UI ignores alignment. The port and hit test must agree.
++                ui.comp_ui_alignment = ae::PF_UIAlignment_RIGHT as _;
++                ui.layer_ui_alignment = ae::PF_UIAlignment_TOP as _;
++                ui.preview_ui_alignment = ae::PF_UIAlignment_LEFT as _;
+                 i.inter.register_ui.unwrap()(i.effect_ref, &mut ui);
+                 o.num_params = 2;
+             } else if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
+diff --git a/crates/bae-aex-runner/tests/stays.rs b/crates/bae-aex-runner/tests/stays.rs
+index 1db551f42d4..d41ec4d1faa 100644
+--- a/crates/bae-aex-runner/tests/stays.rs
++++ b/crates/bae-aex-runner/tests/stays.rs
+@@ -169,7 +169,7 @@ fn a_queue_listener_stays_without_an_idle_hook() {
+     let text = std::fs::read_to_string(&log).unwrap();
+     assert_eq!(text.matches("AEGP_RegisterListener\t").count(), 2);
+     assert!(text.contains("AEGP_DeregisterListener\tqueue\tstart\t0"));
+-    use bae_aex_host::stay::{End, QueueEvent};
++    use bae_aex_host::stay::{End, QueueEvent, QueueModule, QueueTask};
+     let (tell, _ended) = channel();
+     let (tx, _commands) = channel();
+     let resident = Resident::new(
+@@ -185,9 +185,35 @@ fn a_queue_listener_stays_without_an_idle_hook() {
+         QueueEvent::Begin {
+             session: 41,
+             project: "試験.bae".into(),
+-            items: vec![93],
++            items: vec![QueueTask {
++                id: 93,
++                settings: vec![("Quality".into(), "Best".into())],
++                outputs: vec![
++                    QueueModule {
++                        settings: vec![("Channels".into(), "RGBA".into())],
++                        properties: vec![("File Name".into(), "Movie".into())],
++                        warnings: vec!["Missing".into()],
++                    },
++                    QueueModule::default(),
++                ],
++            }],
+         },
+         QueueEvent::Started(93),
++        QueueEvent::Warning {
++            item: 93,
++            module: 0,
++            text: "Missing".into(),
++        },
++        QueueEvent::Warning {
++            item: 93,
++            module: 1,
++            text: "Missing".into(),
++        },
++        QueueEvent::Warning {
++            item: 93,
++            module: 1,
++            text: "Missing".into(),
++        },
+         QueueEvent::Frame {
+             item: 93,
+             done: 1,
+@@ -214,16 +240,34 @@ fn a_queue_listener_stays_without_an_idle_hook() {
+         [
+             "start\tcallback\t0\t41",
+             "item\tcallback\t0\t41 93",
++            "log\tcallback\t0\t41 93 0 1",
+             "frame\tcallback\t0\t41 93 1",
+             "done\tcallback\t0\t41 93 1",
+             "finish\tcallback\t0\t41"
+         ]
+     );
+-    assert!(text.contains("AEGP_GetNumJobItemRenderSettings\tqueue\titem\t0\t"));
+     assert!(
+         text.contains("試験.bae") && text.contains("AEGP_GetJobItemID\tqueue\tstart\t0\t0 93"),
+         "{text}"
+     );
++    for (name, value) in [
++        ("GetNumJobItemRenderSettings", "1"),
++        ("GetJobItemRenderSetting", "Best"),
++        ("GetNumJobItemOutputModules", "2"),
++        ("GetJobItemOutputModuleSetting", "RGBA"),
++        ("GetJobItemOutputModuleProperty", "Movie"),
++        ("GetNumJobItemOutputModuleWarnings", "1"),
++        ("GetJobItemOutputModuleWarning", "Missing"),
++        ("GetJobItemFrameProperty", "Frame"),
++    ] {
++        assert!(
++            text.lines()
++                .any(|line| line.starts_with(&format!("AEGP_{name}\t"))
++                    && line.contains("\t0\t")
++                    && line.contains(value)),
++            "{name}: {text}"
++        );
++    }
+ }
+ 
+ /// An effect can offer the same sort of menu item as a general plug-in.
+diff --git a/crates/bae-aex/src/stay.rs b/crates/bae-aex/src/stay.rs
+index 59e62634756..acdcd82fef3 100644
+--- a/crates/bae-aex/src/stay.rs
++++ b/crates/bae-aex/src/stay.rs
+@@ -19,7 +19,7 @@ use std::sync::{Arc, OnceLock};
+ use std::time::{Duration, Instant};
+ 
+ use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
+-pub use bae_aex_host::stay::{End, Listener, QueueEvent};
++pub use bae_aex_host::stay::{End, Listener, QueueEvent, QueueModule, QueueTask};
+ pub use bae_aex_host::stay::{Keys, MenuCommand};
+ use bae_aex_host::stay::{Now, Resident, Serves, Stays};
+ use bae_plugin::{Notice, NoticeKind, Notices};
+diff --git a/crates/bae-ui-motion/src/render_queue.rs b/crates/bae-ui-motion/src/render_queue.rs
+index 33e3809d21e..936f111f9b0 100644
+--- a/crates/bae-ui-motion/src/render_queue.rs
++++ b/crates/bae-ui-motion/src/render_queue.rs
+@@ -2272,6 +2272,7 @@ fn write_failure(
+     }
+ }
+ 
++#[cfg(test)]
+ pub(crate) fn render_job(
+     renderer: &mut Renderer,
+     evaluator: &mut AnimEvaluator,
+@@ -2279,6 +2280,26 @@ pub(crate) fn render_job(
+     job: &Job,
+     progress: &mut dyn FnMut(usize, usize),
+     preview: Option<&bae_render::export::ExportPreview<'_>>,
++) -> Result<ItemStatus, RenderError> {
++    render_watched(
++        renderer,
++        evaluator,
++        stage,
++        job,
++        progress,
++        preview,
++        &|_, _| {},
++    )
++}
++
++fn render_watched(
++    renderer: &mut Renderer,
++    evaluator: &mut AnimEvaluator,
++    stage: &Stage,
++    job: &Job,
++    progress: &mut dyn FnMut(usize, usize),
++    preview: Option<&bae_render::export::ExportPreview<'_>>,
++    warning: &dyn Fn(usize, &str),
+ ) -> Result<ItemStatus, RenderError> {
+     let started = Instant::now();
+     evaluator.set_proxy_use(job.proxy_use);
+@@ -2362,7 +2383,11 @@ pub(crate) fn render_job(
+     let gpu_failed = AtomicBool::new(false);
+     progress(0, total);
+     let per_output = times.len();
+-    for (path, mut settings) in destinations {
++    let common = warnings.len();
++    for (module, (path, mut settings)) in destinations.into_iter().enumerate() {
++        for text in &warnings[..common] {
++            warning(module, text);
++        }
+         // Preferences > Output: sequences split into folders of N files.
+         let segment = job
+             .sequence_files_per_folder
+@@ -2471,6 +2496,7 @@ pub(crate) fn render_job(
+                 done += report.frames.len();
+                 files += report.stats.files;
+                 for w in report_warnings(stage, &report) {
++                    warning(module, &w);
+                     if !warnings.contains(&w) {
+                         warnings.push(w);
+                     }
+@@ -3104,10 +3130,46 @@ pub(crate) fn run_worker(
+     if !listeners.is_empty() {
+         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+         let q = queue.lock();
++        let batch: std::collections::HashSet<_> = q.batch.iter().copied().collect();
+         notify(QueueEvent::Begin {
+             session: NEXT.fetch_add(1, Ordering::Relaxed),
+             project: q.monitor_project.clone(),
+-            items: q.batch.clone(),
++            items: q
++                .items
++                .iter()
++                .filter(|item| batch.contains(&item.id))
++                .map(|item| {
++                    let settings = |rows: Vec<(&str, String)>| {
++                        rows.into_iter()
++                            .map(|(key, value)| (key.trim_end_matches(':').to_owned(), value))
++                            .collect::<Vec<_>>()
++                    };
++                    stay::QueueTask {
++                        id: item.id,
++                        settings: settings(render_summary(item)),
++                        outputs: item
++                            .outputs
++                            .iter()
++                            .filter(|output| output.available())
++                            .map(|output| stay::QueueModule {
++                                settings: settings(output_summary(output)),
++                                properties: vec![
++                                    ("Full Flat Path".into(), output.output.clone()),
++                                    (
++                                        "File Name".into(),
++                                        Path::new(&output.output)
++                                            .file_name()
++                                            .unwrap_or_default()
++                                            .to_string_lossy()
++                                            .into_owned(),
++                                    ),
++                                ],
++                                warnings: Vec::new(),
++                            })
++                            .collect(),
++                    }
++                })
++                .collect(),
+         });
+     }
+     report(RenderEvent::Progress(0));
+@@ -3221,13 +3283,18 @@ pub(crate) fn run_worker(
+                         tr("Another item of this render just wrote “{file}”. Choose another file name.")
+                             .replace("{file}", &taken.path.display().to_string()),
+                     )),
+-                    None => render_job(
++                    None => render_watched(
+                         &mut renderer,
+                         &mut evaluator,
+                         stage,
+                         &job,
+                         &mut progress,
+                         preview,
++                        &|module, text| {
++                            if !listeners.is_empty() {
++                                notify(QueueEvent::Warning {item: job.id,module,text: text.to_owned()});
++                            }
++                        },
+                     ),
+                 };
+                 if result.is_ok() {
