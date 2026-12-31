@@ -238,16 +238,6 @@ pub fn extra_items() -> Vec<(&'static str, MenuItemSpec)> {
                 .group(10)
                 .order(1),
         ),
-        (
-            "shell.help.report_a_problem",
-            MenuItemSpec::new(
-                &["Help"],
-                "Report a Problem...",
-                bae_ui_motion::actions::ids::FEEDBACK,
-            )
-            .group(10)
-            .order(2),
-        ),
         // File ▸ Collaborate: whoever opens a project folder edits it with
         // the others; what is left here is to look at who and what.
         (

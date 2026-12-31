@@ -2511,7 +2511,7 @@ fn toggle_casts_shadows(cx: &mut PanelContext<'_>, session: &SharedSession) {
     cx.invoke_with("attr.set_many", json!({ "edits": edits }));
 }
 
-/// Help ▸ Report a Problem… and Provide Feedback…, and the button in Preferences ▸ About: a
+/// Help ▸ Provide Feedback…, and the button in Preferences ▸ About: a
 /// new issue on the web that begins with BAE's version, the system and the graphics card, and
 /// asks for the rest. Nothing else of the computer or the project is in it.
 pub fn problem_report(resources: &bae_app::Resources) -> String {
