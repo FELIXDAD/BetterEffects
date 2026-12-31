@@ -90,8 +90,8 @@ fn family(def: &EffectDef) -> &str {
         || def.category.contains("Trapcode")
     {
         "Maxon · Trapcode"
-    } else if name.starts_with("Deep Glow") {
-        "Plugin Everything"
+    } else if name.starts_with("Deep Glow") || name == "PEDG2" {
+        "plugin-everything"
     } else if name.starts_with("Twixtor") {
         "RE:Vision Effects"
     } else if name == "Optical Flares" {
@@ -124,10 +124,10 @@ pub fn installed() -> Vec<(String, String)> {
                 other = Some((id.to_owned(), bae_ui::tr("Other Plug-ins").to_owned()));
                 continue;
             }
-            let label = if id == "boris-fx" {
-                "Boris FX · Sapphire"
-            } else {
-                id
+            let label = match id {
+                "boris-fx" => "Boris FX · Sapphire",
+                "plugin-everything" => "Plugin Everything",
+                _ => id,
             };
             families.insert(label.to_owned(), id.to_owned());
         }
@@ -570,7 +570,7 @@ struct Bundled {
 
 static BUNDLED: LazyLock<Bundled> = LazyLock::new(|| {
     let mut effects = HashMap::new();
-    for file in ["cc", "boris-fx"] {
+    for file in ["cc", "boris-fx", "plugin-everything"] {
         let Some(Dictionary::Scoped {
             vendor,
             effects: entries,
