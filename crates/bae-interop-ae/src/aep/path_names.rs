@@ -42,11 +42,28 @@ pub(super) fn keep(doc: &Interchange, back: &Interchange, file: Vec<u8>) -> Vec<
     }
     // AE has just one rate for a sequence. Keep the import rate for BAE's
     // Interpret Footage, keyed by item and the range and rate AE received.
+    let mut original = HashMap::new();
     for t in children(&doc.prims, "assets") {
         if let Some(Value::FrameRate(rate)) = value(t, FILE_RATE)
-            && let Some((id, shown)) = sequence(t)
+            && string(t, "kind") == Some("sequence")
+            && let Some(id) = asset_id(t)
         {
-            list.push((id, shown, format!("{}_{}", rate.num, rate.den)));
+            original.insert(id, rate);
+        }
+    }
+    // Compare against the actual encoded range, pattern and rounded AE rate.
+    if !original.is_empty() {
+        for t in children(&back.prims, "assets") {
+            if let Some(id) = asset_id(t)
+                && let Some(rate) = original.get(&id)
+                && let Some(shown) = sequence(t)
+            {
+                list.push((
+                    format!("s{id}"),
+                    shown,
+                    format!("{}_{}", rate.num, rate.den),
+                ));
+            }
         }
     }
     if list.is_empty() {
@@ -56,9 +73,12 @@ pub(super) fn keep(doc: &Interchange, back: &Interchange, file: Vec<u8>) -> Vec<
     put(bare, &json)
 }
 
-fn sequence(t: &PrimTree) -> Option<(String, String)> {
+fn asset_id(t: &PrimTree) -> Option<u32> {
+    id_in(t, "ae:id").or_else(|| id_in(t, bae_model::AE_ID))
+}
+
+fn sequence(t: &PrimTree) -> Option<String> {
     let pattern = string(t, "sequence:pattern")?;
-    let id = id_in(t, "ae:id").or_else(|| id_in(t, bae_model::AE_ID))?;
     let Value::FrameRate(rate) = value(t, "frame_rate")? else {
         return None;
     };
@@ -66,9 +86,9 @@ fn sequence(t: &PrimTree) -> Option<(String, String)> {
         .and_then(Value::as_f64)
         .unwrap_or_default();
     let count = sequence_length(t);
-    Some((
-        format!("s{id}"),
-        format!("{}:{}:{first}:{count}:{pattern}", rate.num, rate.den),
+    Some(format!(
+        "{}:{}:{first}:{count}:{pattern}",
+        rate.num, rate.den
     ))
 }
 
@@ -136,9 +156,9 @@ pub(super) fn restore(doc: &mut Interchange, file: &[u8]) {
     };
     if let Some(assets) = doc.prims.iter_mut().find(|t| t.name == "assets") {
         for t in &mut assets.children {
-            if let Some((id, shown)) = sequence(t)
-                && let Some((saved, original)) = names.of.get(&id)
-                && shown == *saved
+            if let Some(id) = asset_id(t)
+                && let Some((saved, original)) = names.of.get(&format!("s{id}"))
+                && sequence(t).as_ref() == Some(saved)
                 && let Some((num, den)) = original.split_once('_')
                 && let (Ok(num), Ok(den)) = (num.parse(), den.parse())
                 && (1.0..=65535.).contains(&bae_model::FrameRate::new(num, den).as_f64())

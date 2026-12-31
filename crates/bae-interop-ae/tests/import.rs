@@ -2454,6 +2454,41 @@ fn what_ae_saves_of_new_aep_files_reads_back_the_same() {
 }
 
 #[test]
+fn a_movie_below_one_fps_keeps_its_duration() {
+    use bae_interop_ae::aep;
+    let mut doc = aep::read_aep(&fixture_bytes("t3"), "t3.aep").unwrap();
+    let assets = doc.prims.iter_mut().find(|t| t.name == "assets").unwrap();
+    let movie = assets
+        .children
+        .iter_mut()
+        .find(|t| t.spec.attrs.contains_key("frame_rate"))
+        .unwrap();
+    for (attr, value) in [
+        ("file:frame_rate", Value::FrameRate(FrameRate::new(1, 2))),
+        ("frame_rate", Value::FrameRate(FrameRate::FPS_25)),
+        ("duration", Value::Time(Time::from_seconds(4.))),
+    ] {
+        movie
+            .spec
+            .attrs
+            .insert(attr.into(), bae_model::AttrSpec::with_value(value));
+    }
+    let bytes = aep::encode(&doc, &ae_defs(&fixture_bytes("t3"))).unwrap();
+    let read = aep::read_aep(&bytes, "test.aep").unwrap();
+    let movie = read
+        .root("assets")
+        .unwrap()
+        .children
+        .iter()
+        .find(|t| t.spec.attrs.contains_key("frame_rate"))
+        .unwrap();
+    assert_eq!(
+        movie.spec.attrs["duration"].value,
+        Some(Value::Time(Time::from_seconds(4.)))
+    );
+}
+
+#[test]
 fn conformed_sequence_keeps_all_pictures() {
     use bae_interop_ae::{aep, export};
     let mut r = Run::new();
@@ -2515,8 +2550,9 @@ fn conformed_sequence_keeps_all_pictures() {
             .with_path_names(&doc, bytes);
         let ours = sequence(&aep::read_aep(&saved, "test.aep").unwrap());
         assert_eq!(
-            ours["file:frame_rate"].value,
-            Some(Value::FrameRate(FrameRate::FPS_30))
+            ours.get("file:frame_rate").and_then(|a| a.value.as_ref()),
+            Some(&Value::FrameRate(FrameRate::FPS_30)),
+            "{rate:?}"
         );
         assert_eq!(ours["duration"].value, Some(Value::Time(duration)));
     }

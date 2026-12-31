@@ -266,7 +266,11 @@ pub fn only_first_frames(file: &[u8], doc: &Interchange) -> Vec<(String, bool)> 
 /// even though AE records a sequence at its interpreted rate (t23).
 fn pictures(t: &PrimTree, seconds: f64, fps: f64) -> i64 {
     let rate = match value(t, settings::FILE_RATE) {
-        Some(Value::FrameRate(r)) if r.num > 0 && r.den > 0 => r.as_f64(),
+        Some(Value::FrameRate(r))
+            if string(t, "kind") == Some("sequence") && r.num > 0 && r.den > 0 =>
+        {
+            r.as_f64()
+        }
         _ => fps,
     };
     (seconds * rate).round() as i64
