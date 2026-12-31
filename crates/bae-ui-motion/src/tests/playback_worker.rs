@@ -1659,6 +1659,47 @@ impl Playing {
     }
 }
 
+#[test]
+fn disk_hits_are_in_ram_half_a_second_ahead_without_redrawing() {
+    use bae_gpu::WarmUp;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 96);
+    let _colors = stay_as_in(&p.h.stage);
+    p.resolution = [8; 2];
+    let dir = tempfile::tempdir().unwrap();
+    let mut prefs = bae_prefs::Preferences::default();
+    prefs.set(bae_prefs::keys::DISK_LIMIT_GB, 1);
+    let store = bae_prefs::PrefsStore::new(prefs);
+    let disk = crate::disk_frames::DiskFrames::new(dir.path().into(), &store);
+    disk.assume_slow_renders();
+    disk.run(&gpu).unwrap();
+    p.h.resources.insert(disk.clone());
+    let deadline = crate::tests::hang_deadline();
+    while !disk.enabled() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let range = TimeRange::new(Time::ZERO, p.rate.frame_to_time(p.frames));
+    p.settles(0, range);
+    while disk.stored() != 96 {
+        assert!(Instant::now() < deadline, "stored {}", disk.stored());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let drawn = p.worker.frames_rendered();
+    p.worker.set_pace(Duration::from_millis(1));
+    p.worker.set_ram_budget(p.worker.ram_bytes() / 96 * 64);
+    for f in 0..96 {
+        p.settles(f, range);
+        if f == 50 {
+            assert!(p.worker.ram_has(p.rate.frame_to_time(80)));
+        }
+    }
+    assert!(disk.reads() > 0);
+    assert_eq!(p.worker.frames_rendered(), drawn);
+}
+
 /// A comp whose frames take longer to draw than to play: all of them are
 /// drawn, once, and the next time over they play from RAM.
 #[test]

@@ -32,6 +32,22 @@ pub(super) fn ui(ui: &Ui, cx: &mut PanelContext<'_>, session: &SharedSession) {
     let full = ui.available_rect_before_wrap();
     let body = Rect::from_min_max(full.min, pos2(full.right(), full.bottom() - BAR));
     show(ui, body, cx, session);
+    if ui.rect_contains_pointer(body)
+        && let Some(drag) = egui::DragAndDrop::payload::<crate::project::ItemDrag>(ui.ctx())
+        && !crate::actions::comp_items(cx.stage, &drag.0).is_empty()
+    {
+        crate::drag_feedback::accept(ui.ctx());
+        ui.painter().rect_stroke(
+            body,
+            0.0,
+            Stroke::new(2., color::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+        if ui.input(|i| i.pointer.primary_released()) {
+            egui::DragAndDrop::clear_payload(ui.ctx());
+            crate::actions::new_comp_from_items(cx, session, &drag.0);
+        }
+    }
 }
 
 /// The buttons and the tip centred in `body`: AE 26 shows them in the empty

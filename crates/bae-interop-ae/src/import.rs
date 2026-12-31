@@ -1279,6 +1279,15 @@ impl Importer<'_> {
         let whole = self.doc.generator.name == crate::aep::GENERATOR;
         let ours = |attr: &str| target.settings.get(attr).cloned();
         if self.takes_settings {
+            if let Some(Value::PrimRef(folder)) = value("ae:solidsFolder")
+                && let Some(path) = self.remap(&folder)
+            {
+                self.settings
+                    .push(("ae:solidsFolder".into(), Value::PrimRef(path)));
+                if let Some(name) = value("ae:solidsFolderName") {
+                    self.settings.push(("ae:solidsFolderName".into(), name));
+                }
+            }
             for attr in COMPARED_SETTINGS {
                 let first = || ours(attr).filter(|_| whole).and_then(|_| usual(attr));
                 if let Some(theirs) = value(attr).or_else(first) {

@@ -1,6 +1,6 @@
 //! File ▸ Interpret Footage ▸ Main (AE: Cmd/Ctrl+Alt+G): how footage items are
 //! read — alpha (ignore / straight / premultiplied with a matte color), frame
-//! rate (the file's or an assumed one), pixel aspect ratio, loop count and
+//! rate (the file's or an assumed one), start timecode, pixel aspect ratio, loop count and
 //! whether the pixels are linear light.
 //! `footage.interpret` changes the selected items in one undo step.
 
@@ -13,6 +13,16 @@ use crate::util::{ensure_unlocked, fail, set};
 
 /// The file's own frame rate, kept while an assumed rate is in use.
 pub use bae_model::asset::attrs::FRAME_RATE as FILE_FRAME_RATE;
+
+/// A file imported by path alone has not been probed. Without a time base
+/// it cannot supply a start frame for the dialog or the command.
+pub fn can_set_start(item: &bae_model::PrimView<'_>) -> bool {
+    item.value("frame_rate").is_some()
+        || item.value(FILE_FRAME_RATE).is_some()
+        || item.value("kind").and_then(Value::as_str) == Some("sequence")
+        || item.value("timecode:start_frame").is_some()
+        || item.value("timecode:override").is_some()
+}
 
 /// Layers that were made while the item was longer end where the file does,
 /// where nothing of its interpretation says that they keep their times
@@ -70,6 +80,12 @@ pub struct InterpretFootageParams {
     /// name alone; empty: the one the configuration gives the file.
     #[serde(default)]
     pub color_space: Option<String>,
+    /// Override the first displayed frame without slipping the picture.
+    #[serde(default)]
+    pub start_frame: Option<u32>,
+    /// Restore the timecode read from the file.
+    #[serde(default)]
+    pub use_file_timecode: bool,
     /// Assume this frame rate (fps); see `use_file_frame_rate`.
     #[serde(default)]
     pub frame_rate: Option<f64>,
@@ -149,6 +165,15 @@ impl Command for InterpretFootage {
             }
             let current_rate = view.value("frame_rate").cloned();
             let file_rate = view.value(FILE_FRAME_RATE).cloned();
+            if can_set_start(&view) {
+                if p.use_file_timecode && view.value("timecode:override").is_some() {
+                    tx.clear_attr(item, "timecode:override")?;
+                } else if !p.use_file_timecode
+                    && let Some(n) = p.start_frame
+                {
+                    set(tx, item, "timecode:override", Value::Int(i64::from(n)))?;
+                }
+            }
             if let Some(a) = &p.alpha_mode {
                 set(tx, item, "alpha_mode", Value::Enum(a.clone()))?;
             }

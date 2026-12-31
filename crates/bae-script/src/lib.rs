@@ -399,7 +399,7 @@ fn new_state<'a, 'e, 't>(
         selected: env.selected_layers.clone(),
         selected_props: Vec::new(),
         selected_groups: Vec::new(),
-        selected_keys: Vec::new(),
+        selected_keys: Default::default(),
         selected_items: Vec::new(),
         selection_changed: false,
         installed: None,
@@ -588,6 +588,10 @@ pub struct RunScriptParams {
     /// "main"; see [`target_engine`].
     #[serde(default)]
     pub session: Option<String>,
+    /// An AE plug-in needs null and undefined as distinct script results.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub for_plugin: bool,
     /// Script name for messages, e.g. the file name.
     #[serde(default)]
     pub name: Option<String>,
@@ -798,7 +802,7 @@ impl bae_model::Command for RunScript {
         if same_comp {
             state.selected_props = selection.props;
             state.selected_groups = selection.groups;
-            state.selected_keys = selection.keys;
+            state.selected_keys = selection.keys.into();
         }
         state.selected_items = selection.items;
         state.application = self.application.as_deref();
@@ -813,7 +817,9 @@ impl bae_model::Command for RunScript {
         let result = if let Some(session) = &p.session {
             match p.goes_on {
                 true => self.sessions.go_on(&mut state, session),
-                false => self.sessions.run(&mut state, session, p.source),
+                false => self
+                    .sessions
+                    .run(&mut state, session, p.source, p.for_plugin),
             }
         } else if let Some(windows) = self
             .windows
@@ -856,7 +862,7 @@ impl bae_model::Command for RunScript {
                 comp: known.unwrap_or(comp),
                 props: state.selected_props,
                 groups: state.selected_groups,
-                keys: state.selected_keys,
+                keys: state.selected_keys.into_ordered(),
                 items: state.selected_items,
                 time: env.time,
             });
@@ -1469,6 +1475,35 @@ mod tests {
         assert_eq!(run(names).result, serde_json::json!(all));
     }
 
+    /// What an AE general plug-in got in its entry point in AE 26.2.1.
+    #[test]
+    fn plugin_scripts_distinguish_null_and_exceptions_in_a_shared_session() {
+        let defs = Arc::new(Registry::<EffectDef>::new());
+        let mut reg = standard_commands(defs.clone());
+        reg.register(RunScript::standalone(defs)).unwrap();
+        let mut stage = Stage::new();
+        let author = AuthorId::new("user:test").unwrap();
+        let mut run = |source: &str, for_plugin: bool| -> ScriptReport {
+            let params = serde_json::json!({
+                "source": source, "session": "main", "for_plugin": for_plugin
+            });
+            let out = reg
+                .execute(&mut stage, &author, RUN_SCRIPT, params)
+                .unwrap();
+            serde_json::from_value(out.output).unwrap()
+        };
+        assert_eq!(run("var a = null; a", true).result, "null");
+        assert_eq!(run("void 0", true).result, "undefined");
+        assert!(run("a", false).result.is_null());
+        let failed = run("throw new Error('test 42')", true);
+        assert_eq!(
+            failed.error.as_deref(),
+            Some("Uncaught JavaScript exception: test 42")
+        );
+        assert_eq!(run("'ok'", true).result, "ok");
+        assert_ne!(run("throw new Error('test 42')", false).error, failed.error);
+    }
+
     #[test]
     fn scriptui_callbacks_survive_errors_and_edits_commit_on_change() {
         let defs = Arc::new(Registry::<EffectDef>::new());
@@ -1619,5 +1654,126 @@ mod tests {
         stage.undo(&author).unwrap();
         stage.undo(&author).unwrap();
         assert!(comps(&stage).is_empty(), "{:?}", comps(&stage));
+    }
+
+    /// ScriptUI icons accept ExtendScript URI paths (`File.fullName`, e.g. `/d/...%20...`)
+    /// and read PNG bytes eagerly when assigned or wrapped in `ScriptUI.newImage`, so
+    /// scripts that delete a temporary icon file right after setting `.image` still show it.
+    #[test]
+    fn scriptui_images_decode_uri_paths_and_capture_temp_files() {
+        struct Files(Mutex<std::collections::HashMap<String, String>>);
+        impl ScriptApplication for Files {
+            fn locale(&self) -> &'static str {
+                "en_US"
+            }
+            fn render_samples(
+                &self,
+                _: &Stage,
+                _: RunChanges<'_>,
+                _: &PrimPath,
+                _: Time,
+                _: &Arc<bae_anim::ImageSamples>,
+            ) -> Result<(), String> {
+                Err("no pictures here".into())
+            }
+            fn call(
+                &self,
+                _: &RunScope,
+                _: &Stage,
+                op: &str,
+                args: &serde_json::Value,
+            ) -> Result<serde_json::Value, String> {
+                let path = args["path"].as_str().unwrap_or("");
+                match op {
+                    "open" if args["mode"] == "r" => Ok(self
+                        .0
+                        .lock()
+                        .unwrap()
+                        .get(path)
+                        .map(|s| serde_json::json!({"text": s, "encoding": "BINARY", "bom": 0}))
+                        .unwrap_or(serde_json::Value::Null)),
+                    "exists" => Ok(serde_json::json!(self.0.lock().unwrap().contains_key(path))),
+                    "remove" => Ok(serde_json::json!(
+                        self.0.lock().unwrap().remove(path).is_some()
+                    )),
+                    "fileEncoding" => Ok(serde_json::json!("UTF-8")),
+                    "knownFolder" => Ok(serde_json::Value::Null),
+                    _ => Err(format!("unexpected {op}")),
+                }
+            }
+        }
+
+        let png = "\u{0089}PNG\r\n\x1a\nfake";
+        let png2 = format!("{png}2");
+        let (uri_path, expected_fs, temp_a, temp_b) = if cfg!(windows) {
+            (
+                "/d/ScriptUI%20Panels/BK_icon/btn.png",
+                r"D:\ScriptUI Panels\BK_icon\btn.png",
+                r"D:\temp\icon_a.png",
+                r"D:\temp\icon_b.png",
+            )
+        } else {
+            (
+                "/tmp/ScriptUI%20Panels/BK_icon/btn.png",
+                "/tmp/ScriptUI Panels/BK_icon/btn.png",
+                "/tmp/icon_a.png",
+                "/tmp/icon_b.png",
+            )
+        };
+        let mut map = std::collections::HashMap::new();
+        map.insert(temp_a.into(), png.into());
+        map.insert(temp_b.into(), png2.clone());
+        let files = Arc::new(Files(Mutex::new(map)));
+
+        let defs = Arc::new(Registry::<EffectDef>::new());
+        let windows = ScriptWindows::default();
+        let mut reg = standard_commands(defs.clone());
+        reg.register(RunScript {
+            application: Some(files),
+            windows: Some(windows.clone()),
+            ..RunScript::standalone(defs)
+        })
+        .unwrap();
+        let mut stage = Stage::new();
+        let author = AuthorId::new("user:test").unwrap();
+        let source = format!(
+            r#"var w = new Window("palette", "Icons");
+            w.add("iconbutton", [0, 0, 27, 28], {uri});
+            var fa = new File({ta});
+            var ba = w.add("iconbutton", undefined, fa);
+            fa.remove();
+            var fb = new File({tb});
+            var img = ScriptUI.newImage(fb);
+            fb.remove();
+            w.add("iconbutton", undefined, img);
+            if (ba.image !== fa) throw new Error("image property mutated");
+            w.show();"#,
+            uri = serde_json::json!(uri_path),
+            ta = serde_json::json!(temp_a),
+            tb = serde_json::json!(temp_b),
+        );
+        let out = reg
+            .execute(
+                &mut stage,
+                &author,
+                RUN_SCRIPT,
+                serde_json::json!({"source": source, "interactive": true}),
+            )
+            .unwrap();
+        let report: ScriptReport = serde_json::from_value(out.output).unwrap();
+        assert_eq!(report.error, None);
+        let window = windows.windows().remove(0);
+        assert_eq!(
+            window.images.get(&0).and_then(|v| v["path"].as_str()),
+            Some(expected_fs)
+        );
+        assert_eq!(
+            window.images.get(&1).and_then(|v| v["data"].as_str()),
+            Some(png)
+        );
+        assert_eq!(
+            window.images.get(&2).and_then(|v| v["data"].as_str()),
+            Some(png2.as_str())
+        );
     }
 }
