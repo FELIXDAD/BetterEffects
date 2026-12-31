@@ -1207,7 +1207,24 @@ fn a_moved_csv_is_data_and_a_missing_one_is_reported() {
         std::fs::write(&project, aep::encode(&saved, &CONTROLS).unwrap()).unwrap();
         std::fs::write(moved.join(name), "Name,Value\nAlpha,10\nBeta,42\n").unwrap();
     }
+    // Saving the destination elsewhere forces a replan. It must still
+    // import what the background job read, even if the table is gone.
+    let mut stage = bae_model::Stage::new();
+    let command = bae_interop_ae::ImportAe::new(std::sync::Arc::new(controls));
+    let mut reg = bae_model::CommandRegistry::with_builtins();
+    reg.register(command.clone()).unwrap();
+    let prepare = command.prepare(&stage, project.to_string_lossy().into_owned(), None);
+    let prepared = std::thread::spawn(prepare).join().unwrap().unwrap();
     std::fs::remove_file(moved.join(name)).unwrap();
+    let (params, report) = command.queue_into(prepared, Some(moved.to_string_lossy().into_owned()));
+    let author = bae_model::AuthorId::new("user:test").unwrap();
+    reg.execute(&mut stage, &author, "ae.import", params)
+        .unwrap();
+    let imported = report.try_recv().unwrap();
+    let table = data::of_asset(&stage.prim(&imported.assets[0]).unwrap()).unwrap();
+    assert_eq!(table.value(&[1, 1], 0.), Some(DataValue::Number(42.)));
+    assert!(stage.undo(&author).is_some());
+    assert!(!stage.has_prim(&imported.folder));
     let mut stage = bae_model::Stage::new();
     let report = bae_interop_ae::open_project_into(&project, &mut stage, &CONTROLS).unwrap();
     assert_eq!(report.counts.footage_missing, 1);
