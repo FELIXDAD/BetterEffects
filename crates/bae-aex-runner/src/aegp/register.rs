@@ -104,29 +104,8 @@ unsafe extern "C" fn tracker(
     if entries.is_null() {
         return bad();
     }
-    not_yet("trackers");
-    ok()
-}
-
-#[test]
-fn an_absent_tracker_table_is_a_parameter_error() {
-    let v = ae::A_Version {
-        majorS: 1,
-        minorS: 0,
-    };
-    // SAFETY: the tracker entry point must reject a null table without reading it.
-    let err = unsafe {
-        tracker(
-            v,
-            v,
-            1,
-            std::ptr::null(),
-            c"test".as_ptr(),
-            c"Test".as_ptr(),
-            std::ptr::null(),
-        )
-    };
-    assert_eq!(err, ae::A_Err_PARAMETER as ae::A_Err);
+    let code = ae::PF_Err_INVALID_CALLBACK as ae::A_Err;
+    crate::gaps::refused_for(code, "AEGP_RegisterTracker: unsupported tracker")
 }
 
 unsafe extern "C" fn preset_text(english: *const c_char, own: *const c_char) -> ae::A_Err {
@@ -350,4 +329,25 @@ pub(super) unsafe extern "C" fn no_windows(out: *mut ae::A_Boolean) -> ae::A_Err
         }
         None => bad(),
     }
+}
+
+#[test]
+fn an_absent_tracker_table_is_a_parameter_error() {
+    let v = ae::A_Version {
+        majorS: 1,
+        minorS: 0,
+    };
+    // SAFETY: the tracker entry point must reject a null table without reading it.
+    let err = unsafe {
+        tracker(
+            v,
+            v,
+            1,
+            std::ptr::null(),
+            c"test".as_ptr(),
+            c"Test".as_ptr(),
+            std::ptr::null(),
+        )
+    };
+    assert_eq!(err, ae::A_Err_PARAMETER as ae::A_Err);
 }
