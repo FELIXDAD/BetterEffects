@@ -163,3 +163,16 @@ AEGP Canvas Suite	AEGP_GetRenderDownsampleFactor	part	按当前组和合成读�
 AEGP Canvas Suite	AEGP_IsBlankCanvas	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。
 AEGP Canvas Suite	AEGP_SetRenderDownsampleFactor	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。
 AEGP Canvas Suite	AEGP_GetCompShutterTime	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。
+AEGP Canvas Suite	AEGP_GetNthLayerContextToRender	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
+AEGP Canvas Suite	AEGP_GetLayerFromLayerContext	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
+AEGP Canvas Suite	AEGP_GetRenderLayerToWorldXform	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
+AEGP Canvas Suite	AEGP_GetRenderLayerBounds	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
+AEGP Canvas Suite	AEGP_GetRenderOpacity	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
+AEGP Canvas Suite	AEGP_IsRenderLayerActive	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
+AEGP Canvas Suite	AEGP_GetTopLayerFromLayerContext	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
+AEGP Canvas Suite	AEGP_GetTrackMatteContext	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
+AEGP Canvas Suite	AEGP_GetRenderLayerToWorldXform2D3D	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
+AEGP Canvas Suite	AEGP_ArtisanMustRenderAsLayer	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
+AEGP Canvas Suite	AEGP_GetNumberOfSoftwareEffects	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
+AEGP Canvas Suite	AEGP_GetLayerAndSubLayerFromLayerContext	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
+AEGP Canvas Suite	AEGP_MapCompToLayerTime	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。

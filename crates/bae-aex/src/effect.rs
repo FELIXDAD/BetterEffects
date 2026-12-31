@@ -3990,7 +3990,7 @@ fn memory_buffer(
     Ok((frames, memory))
 }
 
-fn kind_of(kind: bae_render::effect::LayerKind) -> LayerKind {
+pub(crate) fn kind_of(kind: bae_render::effect::LayerKind) -> LayerKind {
     match kind {
         bae_render::effect::LayerKind::Av => LayerKind::Av,
         bae_render::effect::LayerKind::Text => LayerKind::Text,
@@ -4518,7 +4518,7 @@ fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
 
 /// An AE layer id for `layer`: its path's hash, the same in every frame (0
 /// is no layer in AE).
-fn layer_id(layer: &PrimPath) -> u32 {
+pub(crate) fn layer_id(layer: &PrimPath) -> u32 {
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
     layer.hash(&mut h);

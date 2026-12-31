@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 pub struct Scene {
     /// The compositor's groups, in the order supplied by the caller.
     pub bins: Vec<Bin>,
+    /// All evaluated layers, including hidden track mattes.
+    pub layers: Vec<Layer>,
     /// Group whose output the caller wants.
     pub current: usize,
     /// Composition properties in the units used by the Comp suite.
@@ -52,4 +54,27 @@ pub struct Progress {
     pub work: [i32; 2],
     /// Current layer and total layers.
     pub layer: [i32; 2],
+}
+
+/// Data for a single render layer, evaluated at the frame's composition time.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Layer {
+    /// Shared with the Layer suite, including its world transform.
+    pub info: crate::ipc::LayerInfo,
+    /// Affine-only placement for a 3D layer.
+    pub flat: Option<[[f64; 4]; 4]>,
+    /// Top-level layer and sublayer index when rendering an expanded stack.
+    pub parent: Option<(usize, i32)>,
+    /// Index into the composition, not the current bin.
+    pub matte: Option<usize>,
+    /// Source time selected by the evaluator, including time remapping.
+    pub source_time: f64,
+    /// Normalized opacity.
+    pub opacity: f32,
+    /// Visible and in range at this sample.
+    pub active: bool,
+    /// Enabled software effects.
+    pub effects: i16,
+    /// The compositor needs this layer flattened.
+    pub flatten: bool,
 }

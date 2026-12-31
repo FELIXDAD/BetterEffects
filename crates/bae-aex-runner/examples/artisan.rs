@@ -485,6 +485,7 @@ unsafe extern "C" fn draw(
             event(role, "Field", f, field);
             let empty = slot!(io.AEGP_IsBlankCanvas)(r, &mut blank);
             event(role, "Blank", empty, blank);
+            let sample = time;
             let shutter = slot!(io.AEGP_GetCompShutterTime)(r, &mut time, &mut step);
             event(role, "Shutter", shutter, format!("{time:?} {step:?}"));
             let mut ds = std::mem::zeroed();
@@ -510,6 +511,31 @@ unsafe extern "C" fn draw(
                     let code = slot!(io.AEGP_GetNthLayerContextToRender)(r, index, &mut layer);
                     event(role, "Layer", code, format!("{index} {}", number(layer)));
                     if code == 0 && !layer.is_null() {
+                        macro_rules! read {
+                            ($f:ident $(, $arg:expr)*) => {{
+                                let mut value = std::mem::zeroed();
+                                let code = slot!(io.$f)(r, layer, $($arg,)* &mut value);
+                                event(role, stringify!($f), code, format!("{value:?}"));
+                            }};
+                        }
+                        read!(AEGP_GetTopLayerFromLayerContext);
+                        read!(AEGP_GetTrackMatteContext);
+                        read!(AEGP_ArtisanMustRenderAsLayer);
+                        read!(AEGP_GetNumberOfSoftwareEffects);
+                        let mut top = null_mut();
+                        let mut part = -1;
+                        let sub = slot!(io.AEGP_GetLayerAndSubLayerFromLayerContext)(
+                            r, layer, &mut top, &mut part,
+                        );
+                        event(role, "Sublayer", sub, format!("{} {part}", number(top)));
+                        if t == 0 {
+                            read!(AEGP_GetRenderLayerToWorldXform, &sample);
+                            read!(AEGP_GetRenderLayerToWorldXform2D3D, &sample, 1);
+                            read!(AEGP_GetRenderLayerBounds, &sample);
+                            read!(AEGP_GetRenderOpacity, &sample);
+                            read!(AEGP_IsRenderLayerActive, &sample);
+                            read!(AEGP_MapCompToLayerTime, &sample);
+                        }
                         let mut handle = null_mut();
                         let result = slot!(io.AEGP_GetLayerFromLayerContext)(r, layer, &mut handle);
                         event(role, "LayerHandle", result, number(handle));

@@ -12,7 +12,11 @@ use bae_aex_host::canvas::{Progress, Scene};
 use super::super::{STUB_SLOTS, Stub, by_name};
 use super::{ACTIVE, Render, bad, fresh, ok};
 
+mod layers;
+use layers::*;
+
 struct Canvas {
+    keys: Vec<ae::AEGP_RenderLayerContextH>,
     scene: Scene,
     progress: Progress,
     sent: Option<Instant>,
@@ -28,6 +32,7 @@ pub(super) struct Scope(Option<Canvas>);
 impl Scope {
     pub(super) fn install(scene: Scene) -> Self {
         Self(CURRENT.replace(Some(Canvas {
+            keys: (0..scene.layers.len()).map(|_| super::token()).collect(),
             scene,
             progress: Progress::default(),
             sent: None,
@@ -275,6 +280,66 @@ macro_rules! callback {
 
 pub(crate) fn suite(version: i32) -> Option<*const c_void> {
     let functions = [
+        callback!("AEGP_GetNthLayerContextToRender", nth_layer, i32, *mut Key),
+        callback!(
+            "AEGP_GetLayerFromLayerContext",
+            layer_handle::<false>,
+            Key,
+            *mut Handle
+        ),
+        callback!(
+            "AEGP_GetTopLayerFromLayerContext",
+            layer_handle::<true>,
+            Key,
+            *mut Handle
+        ),
+        callback!(
+            "AEGP_GetLayerAndSubLayerFromLayerContext",
+            sublayer,
+            Key,
+            *mut Handle,
+            *mut i32
+        ),
+        callback!("AEGP_GetTrackMatteContext", matte, Key, *mut Key),
+        callback!(
+            "AEGP_GetRenderLayerToWorldXform",
+            to_world,
+            Key,
+            *const Time,
+            *mut Matrix
+        ),
+        callback!(
+            "AEGP_GetRenderLayerToWorldXform2D3D",
+            placement,
+            Key,
+            *const Time,
+            u8,
+            *mut Matrix
+        ),
+        callback!(
+            "AEGP_GetRenderLayerBounds",
+            bounds,
+            Key,
+            *const Time,
+            *mut ae::A_LegacyRect
+        ),
+        callback!("AEGP_GetRenderOpacity", opacity, Key, *const Time, *mut f64),
+        callback!(
+            "AEGP_IsRenderLayerActive",
+            active,
+            Key,
+            *const Time,
+            *mut u8
+        ),
+        callback!("AEGP_GetNumberOfSoftwareEffects", effects, Key, *mut i16),
+        callback!("AEGP_ArtisanMustRenderAsLayer", flatten, Key, *mut u8),
+        callback!(
+            "AEGP_MapCompToLayerTime",
+            mapped,
+            Key,
+            *const Time,
+            *mut Time
+        ),
         callback!("AEGP_GetCompToRender", composition, *mut ae::AEGP_CompH),
         callback!("AEGP_GetNumLayersToRender", layer_count, *mut i32),
         callback!(
@@ -332,6 +397,97 @@ mod tests {
             current: 1,
             ..Scene::default()
         }
+    }
+
+    #[test]
+    fn frame_keys_cover_hidden_mattes_and_expire_with_the_sample() {
+        use bae_aex_host::canvas::Layer;
+        use bae_aex_host::ipc::LayerInfo;
+
+        let _alone = crate::gaps::alone();
+        let mut scene = sample();
+        scene.comp.frame_rate = [24, 1];
+        scene.comp.id = 48;
+        let info = LayerInfo {
+            start: 0.,
+            in_point: 0.,
+            out_point: 2.,
+            stretch: 1.,
+            draft: false,
+            pixel_aspect: 1.,
+            duration: 2.,
+            adjustment: false,
+            three_d: true,
+            solid: false,
+            bounds: [0., 0., 65., 33.],
+            comp_background: [0.; 3],
+            to_world: Some([[4.; 4]; 4]),
+            kind: Default::default(),
+            id: 33,
+        };
+        let layer = Layer {
+            info,
+            flat: Some([[2.; 4]; 4]),
+            parent: Some((1, 2)),
+            matte: Some(1),
+            source_time: 1.5,
+            opacity: 0.25,
+            active: true,
+            effects: 2,
+            flatten: true,
+        };
+        scene.layers = vec![layer.clone(), layer];
+        scene.layers[1].info.id = 55;
+        scene.layers[1].active = false;
+        let r = token();
+        let mut key = std::ptr::null_mut();
+        let ctx = Context {
+            r,
+            ..Context::default()
+        };
+        // SAFETY: local outputs and opaque keys acquired in this scope.
+        ctx.enter(|| unsafe {
+            let _scope = Scope::install(scene.clone());
+            assert_eq!(nth_layer(r, 0, &mut key), 0);
+            let mut hidden = std::ptr::null_mut();
+            assert_eq!(matte(r, key, &mut hidden), 0);
+            assert_ne!(hidden, key);
+            let mut top = std::ptr::null_mut();
+            let mut parent = top;
+            let mut sub = -1;
+            assert_eq!(sublayer(r, key, &mut top, &mut sub), 0);
+            assert_eq!(sub, 2);
+            assert_eq!(layer_handle::<true>(r, key, &mut parent), 0);
+            assert_eq!(top, parent);
+            let mut at = Time {
+                value: 0,
+                scale: 24,
+            };
+            let mut visible = 1;
+            assert_eq!(active(r, hidden, &at, &mut visible), 0);
+            assert_eq!(visible, 0);
+            let mut m = Matrix { mat: [[0.; 4]; 4] };
+            assert_eq!(to_world(r, key, &at, &mut m), 0);
+            assert_eq!(m.mat[0][0], 4.);
+            assert_eq!(placement(r, key, &at, 1, &mut m), 0);
+            assert_eq!(m.mat[0][0], 2.);
+            let mut rect = std::mem::zeroed();
+            assert_eq!(bounds(r, key, &at, &mut rect), 0);
+            assert_eq!((rect.right, rect.bottom), (65, 33));
+            let (mut value, mut count) = (0., 0);
+            assert_eq!(opacity(r, key, &at, &mut value), 0);
+            assert_eq!(value, 0.25);
+            assert_eq!(effects(r, key, &mut count), 0);
+            assert_eq!(count, 2);
+            assert_eq!(flatten(r, key, &mut visible), 0);
+            assert_eq!(visible, 1);
+            assert_eq!(mapped(r, key, &raw const at, &mut at), 0);
+            assert_eq!(at.value, 36);
+            assert_ne!(opacity(r, key, &at, &mut value), 0);
+            let _other = Scope::install(scene);
+            assert_ne!(matte(r, key, &mut hidden), 0);
+            ok()
+        });
     }
 
     #[test]

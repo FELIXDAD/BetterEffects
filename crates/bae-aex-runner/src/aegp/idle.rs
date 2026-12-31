@@ -290,8 +290,11 @@ fn idle_handle(comp: Option<u32>, layer: &str) -> Result<ae::AEGP_LayerH, ae::A_
         eprintln!("bae-aex-runner: BAE described a layer as {text:?}");
         crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err)
     })?;
-    let mut layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
-    Ok(layers.keep(fresh))
+    Ok(keep(fresh))
+}
+
+pub(super) fn keep(fresh: IdleLayer) -> ae::AEGP_LayerH {
+    LAYERS.lock().unwrap_or_else(|e| e.into_inner()).keep(fresh)
 }
 
 /// The layer at place `index` of comp `comp`, from 0; null where there is none. ([`layer_handle`]
