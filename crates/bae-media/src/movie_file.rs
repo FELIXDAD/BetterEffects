@@ -329,6 +329,7 @@ mod tests {
         settings.writer = Some(Box::new(WriterSettings {
             id: "test/second".into(),
             options: vec![255, 0, 1],
+            ..Default::default()
         }));
         assert!(set.create(&settings).is_err());
         MediaEncoders::install_writers(vec![

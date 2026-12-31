@@ -202,12 +202,18 @@ impl VideoCodec {
 }
 
 /// A persistent writer choice. A suffix can be shared by multiple modules.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WriterSettings {
     /// The full [`EncoderFormat::id`], independent of the order of discovery.
     pub id: String,
     /// Private, flattened options. Empty for the writer's defaults.
     pub options: Vec<u8>,
+    /// Composition poster time, in flicks.
+    #[serde(default)]
+    pub poster: bae_model::Time,
+    /// Composition time display mode.
+    #[serde(default)]
+    pub drop_frame: bool,
 }
 
 /// Audio output format negotiated by the native movie encoder.

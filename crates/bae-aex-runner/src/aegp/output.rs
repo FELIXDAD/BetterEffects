@@ -55,6 +55,10 @@ struct State {
     size: [i32; 2],
     fps: i32,
     timing: MovieTiming,
+    aspect: ae::A_Ratio,
+    field: ae::FIEL_Label,
+    poster: bae_model::Time,
+    drop_frame: bool,
     options: usize,
 }
 
@@ -83,6 +87,10 @@ impl Spec {
             size,
             fps,
             timing,
+            aspect: ae::A_Ratio { num: 1, den: 1 },
+            field: super::progressive(),
+            poster: bae_model::Time::ZERO,
+            drop_frame: false,
             options: options as usize,
         })
     }
@@ -119,6 +127,25 @@ impl Spec {
 
     pub(crate) fn accepts(&self, s: bae_aex_host::ipc::MovieSound) -> bool {
         live()[&self.0].sound == s.into()
+    }
+
+    pub(crate) fn set_picture(
+        &self,
+        picture: bae_aex_host::ipc::MoviePicture,
+    ) -> Result<(), String> {
+        let [num, den] = picture.aspect.unwrap_or([1, 1]);
+        if num == 0 || num > i32::MAX as u32 || den == 0 {
+            return Err("invalid AEIO pixel aspect ratio".into());
+        }
+        let mut specs = live();
+        let s = specs.get_mut(&self.0).unwrap();
+        s.aspect = ae::A_Ratio {
+            num: num as i32,
+            den,
+        };
+        s.poster = picture.poster;
+        s.drop_frame = picture.drop_frame;
+        Ok(())
     }
 
     pub(crate) fn set_alpha(&self, mode: MovieAlpha) {
@@ -262,6 +289,48 @@ sound_access!(bytes, i16, set_bytes, |b| matches!(b, 1 | 2 | 4));
 sound_access!(channels, i16, set_channels, |c| matches!(c, 1 | 2));
 
 getter!(fps, i32, |s| s.fps);
+unsafe extern "C" fn set_fps(h: Handle, fps: i32) -> Err {
+    if fps <= 0 {
+        return bad();
+    }
+    access(h, |s| s.fps = fps)
+}
+
+getter!(aspect, ae::A_Ratio, |s| s.aspect);
+unsafe extern "C" fn set_aspect(h: Handle, v: *const ae::A_Ratio) -> Err {
+    // SAFETY: copy the caller's ratio; no references survive the callback.
+    let Some(&v) = (unsafe { v.as_ref() }) else {
+        return bad();
+    };
+    if v.num <= 0 || v.den == 0 {
+        return bad();
+    }
+    access(h, |s| s.aspect = v)
+}
+getter!(field, ae::FIEL_Label, |s| s.field);
+unsafe extern "C" fn set_field(h: Handle, v: *const ae::FIEL_Label) -> Err {
+    // SAFETY: copy the entire label, including fields owned by the module.
+    let Some(&v) = (unsafe { v.as_ref() }) else {
+        return bad();
+    };
+    access(h, |s| s.field = v)
+}
+getter!(checked poster,ae::A_Time,|s|spec_time(i128::from(s.poster.0),bae_model::Time::FLICKS_PER_SECOND as u32));
+getter!(drop_frame, ae::A_Boolean, |s| s.drop_frame.into());
+// The queue currently exports progressive frames with pulldown disabled.
+getter!(pull, ae::AEIO_Pulldown, |_s| ae::AEIO_Phase_NO_PULLDOWN
+    as _);
+unsafe extern "C" fn missing(h: Handle, out: *mut ae::A_Boolean) -> Err {
+    // SAFETY: a null spec is explicitly allowed for this query only.
+    let Some(out) = (unsafe { fresh(out) }) else {
+        return bad();
+    };
+    if h.is_null() {
+        *out = 1;
+        return ok();
+    }
+    access(h, |_| *out = 0)
+}
 // Only movie writers receive an OutSpec, including for a one-frame movie.
 getter!(movie_is_still, ae::A_Boolean, |_s| 0);
 getter!(checked movie_first, i32, |s| i32::try_from(s.timing.first).ok());
@@ -273,8 +342,10 @@ fn movie_time(timing: MovieTiming, frame: i64) -> Option<ae::A_Time> {
     if rate.num == 0 || rate.den == 0 {
         return None;
     }
-    let mut ticks = i128::from(frame) * i128::from(rate.den);
-    let mut scale = rate.num;
+    spec_time(i128::from(frame) * i128::from(rate.den), rate.num)
+}
+
+fn spec_time(mut ticks: i128, mut scale: u32) -> Option<ae::A_Time> {
     // Keep the original time base whenever possible. Long NTSC exports
     // may still fit the ABI after cancelling a common factor.
     if i32::try_from(ticks).is_err() {
@@ -336,6 +407,15 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_SetOutSpecOptionsHandle", set, Options, *mut Options),
         f!("AEGP_GetOutSpecFilePath", path, *mut ae::AEGP_MemHandle, *mut u8),
         f!("AEGP_GetOutSpecFPS", fps, *mut i32),
+        f!("AEGP_SetOutSpecNativeFPS", set_fps, i32),
+        f!("AEGP_GetOutSpecHSF", aspect, *mut ae::A_Ratio),
+        f!("AEGP_SetOutSpecHSF", set_aspect, *const ae::A_Ratio),
+        f!("AEGP_GetOutSpecInterlaceLabel", field, *mut ae::FIEL_Label),
+        f!("AEGP_SetOutSpecInterlaceLabel", set_field, *const ae::FIEL_Label),
+        f!("AEGP_GetOutSpecPosterTime", poster, *mut ae::A_Time),
+        f!("AEGP_GetOutSpecIsDropFrame", drop_frame, *mut ae::A_Boolean),
+        f!("AEGP_GetOutSpecPullDown", pull, *mut ae::AEIO_Pulldown),
+        f!("AEGP_GetOutSpecIsMissing", missing, *mut ae::A_Boolean),
         f!("AEGP_GetOutSpecSoundRate", rate, *mut f64),
         f!("AEGP_SetOutSpecSoundRate", set_rate, f64),
         f!("AEGP_GetOutSpecSoundEncoding", encoding, *mut i16),
@@ -395,6 +475,33 @@ mod tests {
             assert_eq!((value.value, value.scale), (1001, 24_000));
             assert_eq!(still(id, &mut flag), 0);
             assert_eq!(flag, 0);
+            movie
+                .set_picture(bae_aex_host::ipc::MoviePicture {
+                    aspect: Some([4, 3]),
+                    poster: bae_model::Time(bae_model::Time::FLICKS_PER_SECOND * 15),
+                    drop_frame: true,
+                })
+                .unwrap();
+            let copy = movie.render_copy(null_mut());
+            assert_eq!(
+                io.AEGP_GetOutSpecPosterTime.unwrap()(copy.handle(), &mut value),
+                0
+            );
+            assert_eq!((value.value, value.scale), (15, 1));
+            assert_eq!(
+                io.AEGP_GetOutSpecIsDropFrame.unwrap()(copy.handle(), &mut flag),
+                0
+            );
+            assert_eq!(flag, 1);
+            let mut ratio = ae::A_Ratio { num: 1, den: 0 };
+            assert_ne!(io.AEGP_SetOutSpecHSF.unwrap()(id, &ratio), 0);
+            assert_eq!(io.AEGP_GetOutSpecHSF.unwrap()(id, &mut ratio), 0);
+            assert_eq!((ratio.num, ratio.den), (4, 3));
+            assert_eq!(
+                io.AEGP_GetOutSpecIsMissing.unwrap()(null_mut(), &mut flag),
+                0
+            );
+            assert_eq!(flag, 1);
             assert_ne!(first(id, null_mut()), 0);
             let long = open(MovieTiming {
                 first: 2_400_000,

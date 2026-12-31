@@ -83,6 +83,11 @@ impl Writer {
             path: s.path.clone(),
             size: [s.width, s.height],
             fps,
+            picture: bae_aex_host::ipc::MoviePicture {
+                aspect: Some([s.pixel_aspect.num, s.pixel_aspect.den]),
+                poster: s.writer.as_ref().map(|w| w.poster).unwrap_or_default(),
+                drop_frame: s.writer.as_ref().is_some_and(|w| w.drop_frame),
+            },
             timing: bae_aex_host::ipc::MovieTiming {
                 first: s.start_number,
                 rate: s.frame_rate,

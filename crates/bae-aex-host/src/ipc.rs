@@ -1773,6 +1773,17 @@ pub struct MovieTiming {
     pub rate: bae_model::FrameRate,
 }
 
+/// Composition picture metadata carried into each output spec.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct MoviePicture {
+    /// Horizontal scale as a ratio. An absent value means square pixels.
+    pub aspect: Option<[u32; 2]>,
+    /// Composition poster time.
+    pub poster: bae_model::Time,
+    /// Drop-frame numbering.
+    pub drop_frame: bool,
+}
+
 /// Plain settings shared by the separate editor and encoder processes.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MovieSpec {
@@ -1786,6 +1797,9 @@ pub struct MovieSpec {
     pub fps: i32,
     /// Time queries on both the settings and render copies.
     pub timing: MovieTiming,
+    /// Display metadata shared by both specs.
+    #[serde(default)]
+    pub picture: MoviePicture,
     /// Same association for the output label and the mapped pixels.
     pub alpha: MovieAlpha,
     /// None for a silent movie.

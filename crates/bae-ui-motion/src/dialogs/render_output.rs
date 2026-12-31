@@ -1145,7 +1145,7 @@ impl OutputModule {
             if let Some(error) = &self.writer_error {
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }
-            self.body(ui, size, &working)
+            self.body(ui, size, &working, cx.stage)
         });
         if sub_open {
             return true;
@@ -1210,6 +1210,7 @@ impl OutputModule {
         ui: &mut Ui,
         size: Option<[u32; 2]>,
         working: &bae_color::WorkingSpace,
+        stage: &Stage,
     ) -> Outcome {
         ui.set_width(585.0);
         dialog::tabs(ui, &mut self.tab, &[tr("Main Options"), tr("Color")]);
@@ -1225,7 +1226,7 @@ impl OutputModule {
                 ui.set_min_height(594.0);
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                 if self.tab == 0 {
-                    self.main_options(ui, size);
+                    self.main_options(ui, size, stage);
                 } else {
                     self.color_tab(ui, working);
                 }
@@ -1233,7 +1234,7 @@ impl OutputModule {
         dialog::buttons(ui, true)
     }
 
-    fn main_options(&mut self, ui: &mut Ui, size: Option<[u32; 2]>) {
+    fn main_options(&mut self, ui: &mut Ui, size: Option<[u32; 2]>, stage: &Stage) {
         let menu = format_menu(self.o.format);
         let movie = !self.o.format.is_image();
         dialog::group_box(ui, GroupTitle::None, |ui| {
@@ -1280,14 +1281,14 @@ impl OutputModule {
             ui,
             GroupTitle::FixedCheck(tr("Video Output"), video),
             |ui| {
-                self.video_output(ui, size);
+                self.video_output(ui, size, stage);
             },
         );
         ui.add_space(10.0);
         self.audio_output(ui);
     }
 
-    fn edit_writer(&mut self, ctx: &egui::Context, size: [u32; 2]) {
+    fn edit_writer(&mut self, ctx: &egui::Context, size: [u32; 2], stage: &Stage) {
         let ExportFormat::Installed(key) = self.o.format else {
             return;
         };
@@ -1334,7 +1335,9 @@ impl OutputModule {
         settings.writer = Some(Box::new(bae_media::export::WriterSettings {
             id: writer.id().into(),
             options: self.o.writer_options.clone(),
+            ..Default::default()
         }));
+        bae_render::export::writer_picture(stage, &self.comp, &mut settings);
         let reply = WriterReply::default();
         let guard = ReplyGuard {
             answer: reply.clone(),
@@ -1353,7 +1356,7 @@ impl OutputModule {
         }
     }
 
-    fn video_output(&mut self, ui: &mut Ui, size: Option<[u32; 2]>) {
+    fn video_output(&mut self, ui: &mut Ui, size: Option<[u32; 2]>, stage: &Stage) {
         let [w, h] = size.unwrap_or([0, 0]);
         let format = self.o.format;
         dialog::line(ui, 24.0, |ui| {
@@ -1392,7 +1395,7 @@ impl OutputModule {
                 if let Some(sub) = options {
                     self.sub = Some((sub, self.o.clone()));
                 } else if let Some(size) = size {
-                    self.edit_writer(ui.ctx(), size);
+                    self.edit_writer(ui.ctx(), size, stage);
                 }
             }
         });

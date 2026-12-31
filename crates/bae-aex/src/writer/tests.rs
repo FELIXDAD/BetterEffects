@@ -36,6 +36,7 @@ fn queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure() {
     settings.writer = Some(Box::new(WriterSettings {
         id: key.writer().id().into(),
         options: Vec::new(),
+        ..Default::default()
     }));
     assert!(key.writer().has_options());
     let chosen = key.writer().edit_options(&settings).unwrap().unwrap();
@@ -304,6 +305,7 @@ fn measured_writer() -> (PathBuf, MediaEncoders, EncodeSettings) {
     s.writer = Some(Box::new(WriterSettings {
         id: key.writer().id().into(),
         options: Vec::new(),
+        ..Default::default()
     }));
     (folder, set, s)
 }
