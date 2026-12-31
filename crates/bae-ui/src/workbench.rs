@@ -1111,8 +1111,8 @@ impl Workbench {
         };
         // A control of a plug-in's may want them first (not those with Ctrl or Cmd, nor when a
         // menu is open): what they do otherwise goes along.
-        let first =
-            only.is_none() && focus == KeyFocus::None && !busy && crate::key_first::is_claimed(ctx);
+        let first = (only.is_none() && focus == KeyFocus::None && !busy)
+            .then(|| crate::key_first::priority(ctx));
         let mut firsts = Vec::new();
         let mut hits = Vec::new();
         let mut captured_tab = false;
@@ -1162,7 +1162,10 @@ impl Workbench {
                     repeat,
                 } => {
                     let binding = lookup(*key, *physical_key, *modifiers);
-                    if first && !modifiers.command && crate::key_first::ae_code(*key).is_some() {
+                    if first.as_ref().is_some_and(|takes| takes(binding.is_some()))
+                        && !modifiers.command
+                        && crate::key_first::ae_code(*key).is_some()
+                    {
                         let steps = |b: &&crate::keymap::Binding| {
                             !*repeat || crate::keymap::steps(&b.action)
                         };

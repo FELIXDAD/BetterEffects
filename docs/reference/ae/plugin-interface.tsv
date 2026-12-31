@@ -1193,7 +1193,7 @@
 事件	PF_Event		PF_Event_IDLE	一半	一秒 20 次，连着 8 次没反应改成两次，再 6 次没反应就停，动一下它又开始；AE 一直一秒 30 次		有	
 事件	PF_Event		PF_Event_KEYDOWN_OBSOLETE	做了	手册写明停用			
 事件	PF_Event		PF_Event_ADJUST_CURSOR	做了				
-事件	PF_Event		PF_Event_KEYDOWN	一半	点过插件自己画的控件或手柄以后，按键先给它，它不要的才是 BAE 的快捷键；AE 只要选中效果就给		有	
+事件	PF_Event		PF_Event_KEYDOWN	一半	只选一个效果时，画面面板把未绑定的按键交给它。点过自绘控件或手柄后先给它，再执行未处理的快捷键。Ctrl、Cmd 由 BAE 处理		有	
 事件	PF_Event		PF_Event_MOUSE_EXITED	做了			有	
 事件	PF_EO		PF_EO_HANDLED_EVENT	一半	按键看；点画面里的手柄不看（离手柄近的都算插件的）		有	
 事件	PF_EO		PF_EO_ALWAYS_UPDATE	做了	拖的时候 BAE 每次都重画			

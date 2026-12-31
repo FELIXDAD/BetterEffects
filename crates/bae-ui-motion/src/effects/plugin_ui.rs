@@ -159,6 +159,8 @@ pub(crate) struct Asked<'a> {
     pub visible: bool,
     /// Its panel is the one in use.
     pub active: bool,
+    /// The only selected effect in a picture panel.
+    pub selected: bool,
     /// Where the pointer is over it, for a plug-in that wants to know.
     pub hover: Option<Pos2>,
     /// Where it is on the screen.
@@ -251,6 +253,7 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
         enabled: control.enabled,
         visible: ui.is_rect_visible(rect),
         active: cx.focused,
+        selected: false,
         hover: response
             .hover_pos()
             .filter(|_| control.enabled && !control.playing),
@@ -417,13 +420,20 @@ impl Own {
         if asked.enabled {
             self.pointer(ui, takes, event);
         }
-        self.keyed &= asked.active && asked.enabled && !asked.playing;
-        if self.keyed {
+        let listening = asked.active && asked.enabled && !asked.playing && !self.never;
+        self.keyed &= listening;
+        let selected = listening && asked.selected && self.look.is_some();
+        if self.keyed || selected {
             let who = egui::Id::new(("fx-own-keys", asked.effect.as_str(), asked.param, panel));
-            self.keys.extend(key_first::claim(ui.ctx(), who));
+            let keys = if self.keyed {
+                key_first::claim(ui.ctx(), who)
+            } else {
+                key_first::claim_unbound(ui.ctx(), who)
+            };
+            self.keys.extend(keys);
         }
         let busy = (self.waiting).is_some_and(|(since, _)| now - since > KEY_WAITS);
-        while (busy || !self.keyed)
+        while (busy || !(self.keyed || selected))
             && let Some(key) = self.keys.pop_front()
         {
             self.not_wanted(cx, key);

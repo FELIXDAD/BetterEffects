@@ -209,6 +209,7 @@ pub(crate) fn frame(
                 enabled: tool == Tool::Selection || own.is_held(),
                 visible: true,
                 active: cx.focused,
+                selected: effects.len() == 1,
                 hover: resp.hover_pos().filter(|_| tool == Tool::Selection),
                 rect: area,
                 look: Look {
