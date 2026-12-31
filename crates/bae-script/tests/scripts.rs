@@ -2911,6 +2911,31 @@ fn a_run_names_the_lines_read_from_left_to_right() {
     assert_eq!(same.warnings, [""; 0]);
 }
 
+#[test]
+fn key_selected_reports_the_actual_index_range() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 4, 25);
+        var p = c.layers.addNull().opacity;
+        function error(i) { try { p.keySelected(i); } catch (e) { return e.message; } }
+        var result = [error(0),error(1)];
+        p.setValuesAtTimes([0,1,2],[5,10,15]);
+        result.concat([error(0),error(4)])
+    "#);
+    let reason = |why: &str| {
+        format!("After Effects error: Unable to call “keySelected” because of parameter 1. {why}")
+    };
+    let empty = reason("The range has no values.");
+    assert_eq!(
+        out,
+        json!([
+            empty,
+            empty,
+            reason("Value 0 out of range 1 to 3."),
+            reason("Value 4 out of range 1 to 3.")
+        ])
+    );
+}
+
 /// What AE 26.2.1 has hidden refuses changes; keyframes, their property and new layers in the
 /// selection; markers in it; and what a comp's new length leaves as it is.
 #[test]

@@ -1715,9 +1715,29 @@ impl RunState<'_, '_, '_> {
             props: self.selected_props.clone(),
             ..Default::default()
         };
-        if self.selected_keys.ordered.is_empty() {
-            return rows;
+        if !self.selected_keys.ordered.is_empty() {
+            self.add_key_rows(&mut rows);
         }
+        // AE returns the owning effect before a selected parameter. Do not
+        // promote it to a target of Delete or Copy in the timeline.
+        rows.groups.clone_from(&self.selected_groups);
+        if !rows.props.is_empty() {
+            let mut seen: FxHashSet<_> = self.selected_groups.iter().collect();
+            for (path, _) in &rows.props {
+                if seen.insert(path)
+                    && self
+                        .stage()
+                        .prim(path)
+                        .is_some_and(|p| p.is_a(&PrimType::EFFECT))
+                {
+                    rows.groups.push(path.clone());
+                }
+            }
+        }
+        rows
+    }
+
+    fn add_key_rows(&self, rows: &mut crate::ScriptSelection) {
         let mut layers: FxHashSet<_> = rows.layers.iter().cloned().collect();
         let explicit: FxHashSet<_> = self.selected_props.iter().map(|(p, a)| (p, a)).collect();
         let mut seen = FxHashSet::default();
@@ -1737,7 +1757,6 @@ impl RunState<'_, '_, '_> {
                 }
             }
         }
-        rows
     }
 
     /// The comp `app.project.activeItem` returns.
@@ -2273,7 +2292,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
                 "activeComp": s.active_comp().map(PrimPath::as_str),
                 "selected": rows.layers,
                 "selectedProps": rows.props,
-                "selectedGroups": s.selected_groups.iter().map(PrimPath::as_str).collect::<Vec<_>>(),
+                "selectedGroups": rows.groups,
                 "selectedItems": s.selected_items.iter().filter(|i| s.stage().has_prim(i)).map(PrimPath::as_str).collect::<Vec<_>>(),
                 "version": env!("CARGO_PKG_VERSION"),
                 "file": s.file,
@@ -2640,7 +2659,6 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             }
             Ok(Json::Null)
         }
-        "groupSelected" => Ok(json!(s.selected_groups.contains(&path(args, "path")?))),
         "selectGroup" => {
             let p = path(args, "path")?;
             s.generation += 1;

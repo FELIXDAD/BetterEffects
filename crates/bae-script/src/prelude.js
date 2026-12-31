@@ -186,12 +186,12 @@
   function effectInfo(path) { return cachedRead("effectInfo", path, "effect", { path: path }); }
   function selection() {
     var cache = reads();
-    if (!cache.selected) cache.selected = new Set(H("context").selected);
+    if (!cache.selected) cache.selected = new Set(selectionRows().selected);
     return cache.selected;
   }
   function selectedItems() {
     var cache = reads();
-    if (!cache.selectedItems) cache.selectedItems = new Set(H("context").selectedItems);
+    if (!cache.selectedItems) cache.selectedItems = new Set(selectionRows().selectedItems);
     return cache.selectedItems;
   }
   function setComment(o, v) {
@@ -212,12 +212,13 @@
       },
     };
   }
-  // The properties selected in the Timeline, as [path, attr] pairs.
-  function selectedProps() {
+  function selectionRows() {
     var cache = reads();
-    if (!cache.selectedProps) cache.selectedProps = H("context").selectedProps;
-    return cache.selectedProps;
+    if (!cache.selection) cache.selection = H("context");
+    return cache.selection;
   }
+  // The properties selected in the Timeline, as [path, attr] pairs.
+  function selectedProps() { return selectionRows().selectedProps; }
   // The layer a property's prim belongs to (the layer itself, or one of its
   // effects, masks or contents).
   function layerOf(path) {
@@ -228,7 +229,7 @@
   // layer by layer as they were selected, in each as its property tree has them, a group before
   // its members (AE 26.2.1: whatever was selected first).
   function selectedProperties(keep) {
-    var context = H("context"), layers = new Map();
+    var context = selectionRows(), layers = new Map();
     function on(path) {
       var layer = layerOf(path);
       if (!layer || !keep(layer)) return null;
@@ -1301,7 +1302,7 @@
       members(keysOf(this)).forEach(function (k, i) { if (k.selected) out.push(i + 1); });
       return out;
     },
-    keySelected: function (i) { return keyData(this, i).selected; },
+    keySelected: function (i) { return keyData(this, i, "keySelected").selected; },
     setSelectedAtKey: function (i, on) {
       // AE keeps a script-selected row after the script deselects its last key.
       var selectRow = on && !this.selected;
@@ -1339,6 +1340,7 @@
 
   function keyData(p, i, name) {
     var k = member(keysOf(p), i - 1), count = k ? 0 : size(keysOf(p));
+    if (!k && !count && name === "keySelected") g.__refuse(name, 1, "The range has no values.");
     if (!k && name && count) g.__refuse(name, 1, "Value " + i + " out of range 1 to " + count + ".");
     if (!k) throw new RangeError("invalid keyframe index");
     return k;
@@ -1745,8 +1747,10 @@
     // Shape items, masks, effects, text animators and selectors (AE selects
     // them in the Timeline; Copy and Paste work on them).
     get selected() {
-      return this._path !== undefined ? H("groupSelected", { path: this._path })
-        : g.__kept.get(this, "PropertyGroup.selected", false);
+      if (this._path === undefined) return g.__kept.get(this, "PropertyGroup.selected", false);
+      var cache = reads();
+      if (!cache.groups) cache.groups = new Set(selectionRows().selectedGroups);
+      return cache.groups.has(this._path);
     },
     set selected(v) {
       if (this._path !== undefined) H("selectGroup", { path: this._path, value: !!v });

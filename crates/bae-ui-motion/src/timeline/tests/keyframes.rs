@@ -1032,10 +1032,13 @@ fn gaps_visible_label_groups_ignore_closed_rows() {
 }
 
 /// Ask the same command a panel calls, using this timeline as its live view.
-fn read_key_rows(h: &mut H) -> Json {
+fn read_key_script(h: &mut H, source: &str, effects: bool) -> Json {
     use std::sync::Arc;
     let mut builder = bae_app::AppBuilder::new();
     builder.insert_resource::<Arc<dyn bae_script::ScriptView>>(Arc::new(h.session()));
+    if effects {
+        builder.add_module(bae_effects::EffectsModule);
+    }
     builder.add_module(bae_script::ScriptModule);
     let mut app = builder.build();
     let mut commands = CommandRegistry::with_builtins();
@@ -1046,12 +1049,6 @@ fn read_key_rows(h: &mut H) -> Json {
                 .unwrap(),
         )
         .unwrap();
-    let source = r#"
-        var c = app.project.activeItem, l = c.layer(1), t = l.property("ADBE Transform Group");
-        var p = t.property("ADBE Rotate Z");
-        [c.selectedLayers.length, c.selectedProperties.length, l.selectedProperties.length,
-         l.selected, p.selected, p.selectedKeys.join(","), t.property("ADBE Position").selectedKeys.join(",")]
-    "#;
     let report = commands
         .execute(
             &mut h.stage,
@@ -1063,6 +1060,87 @@ fn read_key_rows(h: &mut H) -> Json {
         .output;
     assert!(report["error"].is_null(), "{report}");
     report["result"].clone()
+}
+
+fn read_key_rows(h: &mut H) -> Json {
+    let source = r#"
+        var c = app.project.activeItem, l = c.layer(1), t = l.property("ADBE Transform Group");
+        var p = t.property("ADBE Rotate Z");
+        [c.selectedLayers.length, c.selectedProperties.length, l.selectedProperties.length,
+         l.selected, p.selected, p.selectedKeys.join(","), t.property("ADBE Position").selectedKeys.join(",")]
+    "#;
+    read_key_script(h, source, false)
+}
+
+#[test]
+fn shift_deselecting_the_last_slider_key_keeps_its_row_and_effect() {
+    let mut h = H::new();
+    super::reveal::with_effects(&mut h);
+    let a = h.layer.clone();
+    let slider = h.effect(&a, "ADBE Slider Control");
+    let b = h.layer("solid");
+    let attrs = [
+        (&a, "transform:opacity"),
+        (&b, "transform:scale"),
+        (&slider, "param:0001"),
+    ];
+    for (path, attr) in attrs {
+        h.run(
+            "attr.set_animated",
+            json!({"path":path,"attr":attr,"animated":true,"time":Time::from_seconds(1.)}),
+        );
+    }
+    for layer in [&a, &b] {
+        h.session()
+            .lock()
+            .reveal
+            .insert(layer.clone(), crate::session::Reveal::Animated);
+    }
+    let mut tl = TimelinePanel::default();
+    for _ in 0..2 {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+    for (i, (path, attr)) in attrs.into_iter().chain([attrs[2]]).enumerate() {
+        let pos = bar_key(
+            &tl,
+            &KeyRef::new(path.clone(), attr, Time::from_seconds(1.)),
+        );
+        h.time += 0.6;
+        h.click(
+            &mut tl,
+            pos,
+            if i == 0 {
+                Modifiers::NONE
+            } else {
+                Modifiers::SHIFT
+            },
+        );
+        if i < 2 {
+            continue;
+        }
+        let result = read_key_script(
+            &mut h,
+            r#"
+            var c = app.project.activeItem, a = c.layer(2), g = a.property("ADBE Effect Parade").property(1);
+            var p = g.property(1), rows = c.selectedProperties, names=[];
+            for (var j=0; j<rows.length; j++) names.push(rows[j].matchName);
+            [c.selectedLayers[0].index,g.selected,p.selected,p.selectedKeys.join(),p.keySelected(1),names.join()]
+        "#,
+            true,
+        );
+        assert_eq!(
+            result,
+            json!([
+                2,
+                true,
+                true,
+                if i == 2 { "1" } else { "" },
+                i == 2,
+                "ADBE Opacity,ADBE Slider Control,ADBE Slider Control-0001,ADBE Scale"
+            ])
+        );
+        assert!(h.session().lock().selected_groups.is_empty());
+    }
 }
 
 #[test]
