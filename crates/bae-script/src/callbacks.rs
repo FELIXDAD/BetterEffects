@@ -580,6 +580,23 @@ this.add("noSuchControl");"#;
     assert_eq!(desk.run(json!({"source":"String(6 * 7)"})).result, "42");
 }
 
+#[test]
+fn an_already_shown_palette_can_close_before_its_first_draw_after_an_error() {
+    let source = r#"var w = new Window("palette", "Open");
+        var b = w.add("button", undefined, "Go");
+        b.onDraw = function () { confirm("Should not run"); };
+        w.show();
+        w.add("noSuchControl");"#;
+    let mut desk = Desk::new(false);
+    let begun = desk.run(json!({"source": source, "interactive": true}));
+    assert!(begun.error.unwrap().contains("nosuchcontrol"));
+    let window = desk.windows.windows().remove(0);
+    assert_eq!(window.tree["type"], "palette");
+    let end = desk.run(json!({"window":window.id, "event":{"close":true}}));
+    assert_eq!(end.error, None);
+    assert!(desk.windows.windows().is_empty());
+}
+
 /// An error ends a script, but not its tasks and its window (as measured in
 /// AE 26.2): it is told once.
 #[test]
