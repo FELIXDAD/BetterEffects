@@ -849,6 +849,24 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
+            Request::OpenFile(index, signature, path) => {
+                let Some(files) = &mut self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.open(index, signature, &path) {
+                    Ok((id, info)) => Reply::OpenedFile(id, info),
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::CloseFile(id) => {
+                let Some(files) = &mut self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.close(id) {
+                    Ok(()) => Reply::Done,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
             Request::Describe { plugin } => match describe(&plugin) {
                 Ok(e) => Reply::Described(e),
                 Err(e) => Reply::Failed(e),
