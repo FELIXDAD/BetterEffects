@@ -30,9 +30,17 @@ use serde_json::{Map, Value};
 
 pub use schema::{DefaultValue, Item, Kind, LABEL_NAMES, Opt, Os, PAGES, Page, Pref, Style, When};
 
-/// Ten percent of free space, expressed in the whole GiB the control accepts.
-pub fn automatic_disk_limit_gb(free: u64) -> u64 {
-    ((free / 10) >> 30).min(1024)
+/// Keep this much on the cache volume for the system and other programs.
+pub const DISK_RESERVE: u64 = 3 << 30;
+
+/// A quarter of the space including existing previews, in steps of 256 MiB.
+pub fn automatic_disk_limit_bytes(available: u64) -> u64 {
+    const STEP: u64 = 256 << 20;
+    (available / 4)
+        .min(available.saturating_sub(DISK_RESERVE))
+        .min(100 << 30)
+        / STEP
+        * STEP
 }
 
 /// File name in the config directory.
@@ -289,7 +297,12 @@ impl Preferences {
 
     /// An explicit cache budget takes priority over the measured default.
     pub fn set_cache_free_space(&mut self, free: u64) {
-        self.disk_default = Value::from(automatic_disk_limit_gb(free));
+        let bytes = automatic_disk_limit_bytes(free);
+        self.disk_default = if bytes.is_multiple_of(1 << 30) {
+            Value::from(bytes >> 30)
+        } else {
+            Value::from(bytes as f64 / (1_u64 << 30) as f64)
+        };
     }
 
     pub fn explicit_disk_limit_gb(&self) -> Option<u64> {

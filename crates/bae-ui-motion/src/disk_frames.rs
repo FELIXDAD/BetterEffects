@@ -160,6 +160,11 @@ impl Index {
             let _ = fs::remove_file(file_path(dir, key));
         }
     }
+    fn after_write(&self, bytes: u64) -> u64 {
+        // Pay down an older, larger automatic cache as new frames arrive.
+        self.limit
+            .max(self.bytes.saturating_sub(bytes.saturating_mul(2)))
+    }
 }
 fn file_path(dir: &Path, key: u64) -> PathBuf {
     dir.join(format!("{key:016x}.bpf"))
@@ -581,12 +586,15 @@ fn refresh(state: &Mutex<State>) {
     // The automatic limit counts the space the cache already takes as free.
     let Some(limit) = cfg.limit.or_else(|| {
         bae_platform::disk::available_bytes(&cfg.dir)
-            .map(|free| bae_prefs::automatic_disk_limit_gb(free + index.bytes) << 30)
+            .map(|free| bae_prefs::automatic_disk_limit_bytes(free.saturating_add(index.bytes)))
     }) else {
         return;
     };
     index.limit = limit;
-    index.trim(&cfg.dir, limit);
+    // Do not purge an older, larger automatic cache on upgrade.
+    if cfg.limit.is_some() {
+        index.trim(&cfg.dir, limit);
+    }
     let mut s = state.lock().unwrap();
     if s.epoch == epoch {
         s.ready = true;
@@ -620,13 +628,13 @@ fn save_frame(state: &Mutex<State>, gpu: &GpuContext, p: PendingSave) {
         rect,
         cost_us,
     } = p;
-    let (cfg, limit) = {
+    let (cfg, limit, used) = {
         let s = state.lock().unwrap();
         if s.epoch != epoch {
             return;
         }
         let Some(index) = &s.index else { return };
-        (s.cfg.clone(), index.limit)
+        (s.cfg.clone(), index.limit, index.bytes)
     };
     let image = match image {
         SaveImage::Pixels(pixels) => pixels,
@@ -641,6 +649,19 @@ fn save_frame(state: &Mutex<State>, gpu: &GpuContext, p: PendingSave) {
             Arc::new(pixels)
         }
     };
+    // Check on the writer thread, just before creating the temporary file.
+    // Deflate can expand incompressible data. Allow for blocks and metadata.
+    let raw = image.data.len() as u64;
+    let required = raw + raw / 16 + (64 << 10);
+    let Some(free) = bae_platform::disk::available_bytes(&cfg.dir) else {
+        return;
+    };
+    let deficit = (bae_prefs::DISK_RESERVE + required).saturating_sub(free);
+    if deficit > 0 {
+        // Skip this save. Recheck the volume before the next one.
+        trim_live(state, epoch, &cfg.dir, used.saturating_sub(deficit));
+        return;
+    }
     let Ok(mut tmp) = tempfile::NamedTempFile::new_in(&cfg.dir) else {
         return;
     };
@@ -659,6 +680,9 @@ fn save_frame(state: &Mutex<State>, gpu: &GpuContext, p: PendingSave) {
     };
     let bytes = meta.len();
     if bytes > limit {
+        return;
+    }
+    if bae_platform::disk::available_bytes(&cfg.dir).is_none_or(|n| n < bae_prefs::DISK_RESERVE) {
         return;
     }
     let path = file_path(&cfg.dir, key);
@@ -695,9 +719,10 @@ fn save_frame(state: &Mutex<State>, gpu: &GpuContext, p: PendingSave) {
     {
         mark.confirm(index.marks.entry(key).or_default());
     }
-    if index.bytes > limit {
+    let target = index.after_write(bytes);
+    if index.bytes > target {
         drop(s);
-        trim_live(state, epoch, &cfg.dir, limit);
+        trim_live(state, epoch, &cfg.dir, target);
     }
 }
 
@@ -1072,6 +1097,18 @@ mod tests {
         wait(|| (cache.stored() == 1).then_some(()));
         assert!(cache.worth_reading(2, FRAME));
         assert!(!cache.worth_reading(2, Duration::from_millis(100)));
+    }
+
+    #[test]
+    fn large_automatic_cache_shrinks_gradually_on_writes() {
+        let mut index = Index {
+            limit: 100 << 30,
+            bytes: 130 << 30,
+            ..Index::default()
+        };
+        assert_eq!(index.after_write(8 << 20), (130 << 30) - (16 << 20));
+        index.bytes = index.limit + (4 << 20);
+        assert_eq!(index.after_write(8 << 20), index.limit);
     }
 
     #[test]

@@ -327,7 +327,7 @@ fn measured_limits_follow_the_machine_until_the_user_sets_a_value() {
     p.set_installed_ram(128 << 30);
     p.set_cache_free_space(431 << 30);
     assert_eq!(p.int(keys::RAM_RESERVED_GB), 24);
-    assert_eq!(p.int(keys::DISK_LIMIT_GB), 43);
+    assert_eq!(p.int(keys::DISK_LIMIT_GB), 100);
     assert!(!p.to_json().contains_key(keys::DISK_LIMIT_GB));
     p.set(keys::RAM_RESERVED_GB, 500);
     p.set(keys::DISK_LIMIT_GB, 60);
@@ -341,7 +341,7 @@ fn measured_limits_follow_the_machine_until_the_user_sets_a_value() {
     assert_eq!(reopened.int(keys::DISK_LIMIT_GB), 60);
     let reset = reopened.factory_defaults();
     assert_eq!(reset.int(keys::RAM_RESERVED_GB), 3);
-    assert_eq!(reset.int(keys::DISK_LIMIT_GB), 30);
+    assert_eq!(reset.int(keys::DISK_LIMIT_GB), 75);
 }
 
 /// Memory & CPU ▸ Maximum GPU Memory Usage: 80 % by default, 20–95 %,
