@@ -36,6 +36,7 @@ mod chrome;
 mod claims;
 mod filenames;
 mod item_menu;
+mod project;
 pub(crate) use filenames::add as add_to_queue;
 pub mod ae_templates;
 pub(crate) mod scripting;
@@ -669,7 +670,7 @@ pub(crate) const RENDER_DEPTHS: [(Option<u8>, &str); 4] = [
 ];
 
 /// State of a queued item.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ItemStatus {
     /// Waiting for Render.
     Queued,
@@ -710,7 +711,7 @@ pub enum ItemStatus {
 /// AE's Post-Render Action: what happens to the rendered file once the
 /// item is Done. Nothing happens after a failed or stopped render (AE
 /// 26.2.1). It acts on the first output module's file.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum PostRender {
     #[default]
     None,
@@ -787,6 +788,25 @@ pub struct QueueItem {
 }
 
 impl QueueItem {
+    fn push_output(&mut self, mut output: QueueOutput) {
+        output.id = self.outputs.iter().map(|o| o.id).max().unwrap_or(0) + 1;
+        self.outputs.push(output);
+    }
+
+    fn waiting(&self) -> bool {
+        self.status == ItemStatus::Queued
+            && self.render
+            && self.outputs.iter().any(QueueOutput::available)
+    }
+
+    fn needs_output(&self) -> bool {
+        !self.outputs.iter().any(QueueOutput::available)
+            || self
+                .outputs
+                .iter()
+                .any(|o| o.available() && o.output.trim().is_empty())
+    }
+
     /// Render Settings ▸ Time Span. Frames set by themselves are a custom one.
     pub(crate) fn time_span(&self) -> Span {
         let (span, frames) = &self.span;
@@ -899,6 +919,11 @@ impl Frames {
 
 #[derive(Clone, Debug)]
 pub struct QueueOutput {
+    // Stable within an item, including after a module to its left is removed.
+    id: u64,
+    unavailable: Option<Box<templates::Output>>,
+    // A drive rooted on another OS must never be treated as relative.
+    foreign_path: Option<String>,
     naming: filenames::Naming,
     template: Option<String>,
     /// Output format.
@@ -1054,9 +1079,20 @@ impl Default for OutputGeometry {
 }
 
 impl QueueOutput {
+    fn available(&self) -> bool {
+        self.unavailable.is_none() && !self.needs_path()
+    }
+
+    fn needs_path(&self) -> bool {
+        self.foreign_path.as_ref() == Some(&self.output)
+    }
+
     /// A new output module of `format` writing `output`.
     fn new(format: ExportFormat, output: String, naming: filenames::Naming) -> Self {
         Self {
+            id: 0,
+            unavailable: None,
+            foreign_path: None,
             naming,
             template: None,
             format,
@@ -1084,6 +1120,7 @@ impl QueueOutput {
     /// Writes `path`, picked in the system's save dialog (it asks before a
     /// file is replaced).
     fn set_picked(&mut self, path: &Path) {
+        self.foreign_path = None;
         self.output = path.to_string_lossy().into_owned();
         self.replace_agreed = Some(self.output.clone());
     }
@@ -1120,6 +1157,7 @@ impl QueueOutput {
     /// with it (a movie is one file, a sequence numbers its files), and the
     /// channels to the format's default.
     pub fn set_format(&mut self, format: ExportFormat) {
+        self.unavailable = None;
         let from = self.format;
         if from != format {
             self.writer_options.clear();
@@ -1592,10 +1630,17 @@ impl RenderQueue {
         if let Some(it) = self.item_mut(id)
             && !matches!(it.status, ItemStatus::Rendering { .. })
         {
-            let mut module = it.outputs[0].clone();
+            let mut module = it
+                .outputs
+                .iter()
+                .find(|o| o.available())
+                .cloned()
+                .unwrap_or_else(|| {
+                    QueueOutput::new(DEFAULT_FORMAT, String::new(), Default::default())
+                });
             module.output = unique_name(&module.output, &used);
             module.naming.pattern = None;
-            it.outputs.push(module);
+            it.push_output(module);
         }
     }
 
@@ -1636,10 +1681,7 @@ impl RenderQueue {
 
     /// Items waiting for Render.
     pub fn queued(&self) -> usize {
-        self.items
-            .iter()
-            .filter(|i| i.status == ItemStatus::Queued && i.render)
-            .count()
+        self.items.iter().filter(|i| i.waiting()).count()
     }
 
     /// Starts a render of the items queued now. `false` when already
@@ -1652,7 +1694,7 @@ impl RenderQueue {
         self.batch = self
             .items
             .iter()
-            .filter(|i| i.status == ItemStatus::Queued && i.render)
+            .filter(|i| i.waiting())
             .map(|i| i.id)
             .collect();
         true
@@ -1672,11 +1714,17 @@ impl RenderQueue {
         let total = comp_frames(&item.comp)
             .and_then(|frames| limited_range(item.start, item.end, frames))
             .map_or(0, |range| item.frames(range).count as usize);
-        let total = total * item.outputs.len();
-        item.status = ItemStatus::Rendering { done: 0, total };
         for output in &mut item.outputs {
             output.replace_agreed = None;
         }
+        let outputs: Vec<_> = item
+            .outputs
+            .iter()
+            .filter(|o| o.available())
+            .cloned()
+            .collect();
+        let total = total * outputs.len();
+        item.status = ItemStatus::Rendering { done: 0, total };
         item.started = Some(std::time::SystemTime::now());
         item.written.clear();
         Some(Job {
@@ -1686,7 +1734,7 @@ impl RenderQueue {
             frame_rate: item.frame_rate,
             skip: item.skip,
             skip_existing: item.skip_existing,
-            outputs: item.outputs.clone(),
+            outputs,
             log: item.log,
             sequence_files_per_folder: self.sequence_files_per_folder,
             audio_block: self.audio_block.map(|[h, m, s, frames]| {
@@ -2770,7 +2818,7 @@ impl RenderQueue {
         let mut found = Vec::new();
         for item in &self.items {
             // Skip existing files writes over none.
-            if item.status != ItemStatus::Queued || !item.render || item.skip_existing {
+            if !item.waiting() || item.skip_existing {
                 continue;
             }
             let Some(info) = bae_motion::query::comp_info(stage, &item.comp) else {
@@ -2779,7 +2827,7 @@ impl RenderQueue {
             let Some(range) = limited_range(item.start, item.end, info.frame_count()) else {
                 continue;
             };
-            for output in &item.outputs {
+            for output in item.outputs.iter().filter(|o| o.available()) {
                 let Some(w) = Written::of(output, &info.name, item.frames(range)) else {
                     continue;
                 };
@@ -2804,7 +2852,7 @@ pub(crate) fn render(cx: &PanelContext<'_>) {
             return;
         }
         queue.follow(cx.stage);
-        let waiting = |i: &&QueueItem| i.status == ItemStatus::Queued && i.render;
+        let waiting = |i: &&QueueItem| i.waiting();
         let comps = queue.items.iter().filter(waiting).map(|i| &i.comp);
         let layers = comps.flat_map(|comp| crate::styles_lacking::layers(cx.stage, comp));
         layers.collect::<std::collections::HashSet<_>>().len()
@@ -2862,12 +2910,8 @@ pub fn start(
         let mut queue = queue.lock();
         queue.follow(stage);
         // Check the whole batch before the first item can replace a file.
-        for item in queue
-            .items
-            .iter()
-            .filter(|i| i.status == ItemStatus::Queued && i.render)
-        {
-            for module in &item.outputs {
+        for item in queue.items.iter().filter(|i| i.waiting()) {
+            for module in item.outputs.iter().filter(|o| o.available()) {
                 if module.format == ExportFormat::Wav {
                     continue;
                 }
@@ -3452,7 +3496,11 @@ impl RenderQueuePanel {
             .iter_mut()
             .filter_map(|i| match &i.status {
                 ItemStatus::Done { first, .. } if i.post_render != PostRender::None => {
-                    let straight = i.outputs.first().is_some_and(QueueOutput::is_straight);
+                    let straight = i
+                        .outputs
+                        .iter()
+                        .find(|o| o.available())
+                        .is_some_and(QueueOutput::is_straight);
                     let action = std::mem::take(&mut i.post_render);
                     let rate = i.frames((i.start, i.end)).rate;
                     Some((action, first.clone(), rate, straight))
@@ -3942,9 +3990,7 @@ fn item_ui(
             "#" => number.to_string(),
             "Comp Name" => item.comp_name.clone(),
             "Status" => match &item.status {
-                ItemStatus::Queued if item.outputs.iter().any(|o| o.output.trim().is_empty()) => {
-                    tr("Needs Output").to_owned()
-                }
+                ItemStatus::Queued if item.needs_output() => tr("Needs Output").to_owned(),
                 ItemStatus::Queued => {
                     tr(if item.render { "Queued" } else { "Unqueued" }).to_owned()
                 }
@@ -4158,15 +4204,41 @@ fn item_ui(
     let mut remove_output = None;
     let state = std::mem::discriminant(&item.status);
     view.places.resize_with(item.outputs.len(), Place::default);
+    let mut written = item.written.iter();
     for (index, module) in item.outputs.iter_mut().enumerate() {
+        if let Some(original) = &module.unavailable {
+            let label =
+                tr("Missing output module “{name}”").replace("{name}", original.format_id());
+            ui.horizontal(|ui| {
+                ui.add_space(indent);
+                ui.label(label);
+                ui.label(&module.output);
+                if editable
+                    && chrome::step_box(ui, true, index + 1 == count)
+                        .labeled(egui::WidgetType::Button, &name("Add Output Module"))
+                        .clicked()
+                {
+                    *command = Some((id, ItemAction::AddOutput));
+                }
+                if editable
+                    && chrome::step_box(ui, false, multiple)
+                        .labeled(egui::WidgetType::Button, &name("Remove Output Module"))
+                        .clicked()
+                {
+                    remove_output = Some(index);
+                }
+            });
+            continue;
+        }
         // What was rendered is where it was written; the others are where they will be.
         let place = match editable {
+            true if module.needs_path() => None,
             true => {
                 let place = &mut view.places[index];
                 place.follow(module, &comp_name, state, disk, ui.ctx());
                 place.path.clone()
             }
-            false => item.written.get(index).cloned(),
+            false => written.next().cloned(),
         };
         let place = place.as_deref();
         ui.push_id(("output_module", index), |ui| {
@@ -4354,7 +4426,9 @@ fn item_ui(
                 }
                 details(ui, indent, &text);
             }
-            if editable && let Some(path) = view.places[index].other_than(&module.output) {
+            if editable && module.needs_path() {
+                details(ui, indent, tr("Choose an output path on this computer."));
+            } else if editable && let Some(path) = view.places[index].other_than(&module.output) {
                 let text = tr("The file will be “{file}”.");
                 details(
                     ui,
@@ -4486,6 +4560,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Render Settings", "渲染设置"),
     ("Log", "日志"),
     ("Output Module", "输出模块"),
+    ("Missing output module “{name}”", "缺少输出模块“{name}”"),
+    (
+        "Choose an output path on this computer.",
+        "请在这台电脑上重新选择输出位置。",
+    ),
     ("Output Module {n}", "输出模块 {n}"),
     ("Output Module:", "输出模块:"),
     ("Render Settings:", "渲染设置:"),
@@ -4778,7 +4857,7 @@ mod tests {
         assert_eq!(failed_effect(&project.stage, &effect), effect.warning());
     }
 
-    fn comp_info(path: &str, name: &str) -> CompInfo {
+    pub(super) fn comp_info(path: &str, name: &str) -> CompInfo {
         CompInfo {
             path: PrimPath::new(path).unwrap(),
             name: name.into(),

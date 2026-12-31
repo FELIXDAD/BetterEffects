@@ -42,7 +42,7 @@ pub(crate) fn items(queue: &mut RenderQueue, stage: &Stage, library: Option<&Lib
 }
 
 fn needs_output(item: &QueueItem) -> bool {
-    item.outputs.iter().any(|o| o.output.trim().is_empty())
+    item.needs_output()
 }
 
 /// AE's `RQItemStatus`.
@@ -164,6 +164,9 @@ fn format_number(format: ExportFormat) -> i64 {
 
 /// `OutputModule.getSettings(GetSettingsFormat.NUMBER)`.
 fn output_settings(item: &QueueItem, o: &QueueOutput, comp: Option<&CompInfo>) -> Value {
+    if let Some(original) = &o.unavailable {
+        return json!({"Format": original.format_id()});
+    }
     let sound = o.format.is_audio();
     let depth = i64::from(o.bits)
         * match o.channels {
@@ -594,8 +597,7 @@ pub(crate) fn duplicate(queue: &mut RenderQueue, id: u64) -> Result<u64> {
 pub(crate) fn add_output(queue: &mut RenderQueue, id: u64) -> Result<usize> {
     let item = queue.item_mut(id).ok_or("invalid queue item")?;
     let naming = filenames::Naming::default();
-    item.outputs
-        .push(QueueOutput::new(DEFAULT_FORMAT, String::new(), naming));
+    item.push_output(QueueOutput::new(DEFAULT_FORMAT, String::new(), naming));
     Ok(item.outputs.len())
 }
 
