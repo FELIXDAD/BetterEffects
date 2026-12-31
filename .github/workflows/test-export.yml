@@ -1,0 +1,43 @@
+name: Windows export comparison on released builds
+on:
+  push:
+    branches: ['tmp/feedback-export-*']
+permissions: {contents: read}
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build only the slow copy effect
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p rehearsal/plugins
+          cp tools/windows/bae_window.py rehearsal/
+          cp tools/export-test/{menu_trigger.py,desk016.py,run.py,check.py} rehearsal/
+          python tools/export-test/patch_sample.py
+          cargo build --locked -p bae-aex-runner --example takes_memory
+          cp target/debug/examples/takes_memory.dll rehearsal/plugins/TakesMemory.aex
+          python -m pip install -q pillow
+      - name: Render synthetic comps and compare every RGBA pixel
+        shell: bash
+        run: |
+          cd rehearsal
+          python -X utf8 -B -u run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: export-evidence
+          retention-days: 2
+          path: |
+            rehearsal/*/*.log
+            rehearsal/*/*.calls
+            rehearsal/*/*.json
+            rehearsal/*/bad*.png
+            rehearsal/lab.txt
