@@ -1,0 +1,64 @@
+name: Candidate 4 isolated five layer test and Windows adapter identification
+on:
+  push:
+    branches: [tmp/train-rc016-4-five]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 2
+        persist-credentials: false
+    - run: rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: x86_64-pc-windows-msvc-build
+        save-if: false
+    - name: Record the system WARP version
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Path proof | Out-Null
+        $f=(Get-Item "$env:SystemRoot\System32\d3d10warp.dll").VersionInfo
+        "image=$env:ImageOS build=$env:ImageVersion file=$($f.FileMajorPart).$($f.FileMinorPart).$($f.FileBuildPart).$($f.FilePrivatePart) product=$($f.ProductVersion)" | Tee-Object proof/system.txt
+    - name: Use the exact release tree and original assertion in its own process
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = 005f09183741dae5101b424ae3b878a91c495d67
+        test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/five.yml
+        cargo test --locked -p bae-aex --lib -- --exact effect::tests::five_layers_share_one_runner --test-threads=1 --nocapture 2>&1 |tee proof/five.log
+        grep 'test result: ok. 1 passed' proof/five.log
+    - name: Record each input to the existing test guard without running any pixel tests
+      if: always()
+      run: |
+        set -euo pipefail
+        cat >> crates/bae-effects/tests/layer_styles.rs <<'RUST'
+
+        #[test]
+        fn candidate_adapter() {
+            let gpu = context().expect("adapter");
+            let info = gpu.adapter_info();
+            eprintln!("TRACE adapter={} backend={:?} vendor={:#06x} type={:?} software={} system={:?} check_glow={}",
+                      info.name, info.backend, info.vendor, info.device_type, gpu.is_software(),
+                      bae_gpu::software_card::system_version(), check_outer_glow(&gpu));
+        }
+        RUST
+        cargo test --locked -p bae-effects --test layer_styles -- --exact candidate_adapter --test-threads=1 --nocapture 2>&1 |tee proof/adapter.log
+        grep 'TRACE adapter=' proof/adapter.log
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: five-and-adapter
+        path: proof/
+        retention-days: 4
