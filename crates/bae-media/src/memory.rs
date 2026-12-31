@@ -686,6 +686,7 @@ const TICK: Duration = Duration::from_millis(500);
 /// give the memory back).
 const CUT_EVERY: Duration = Duration::from_secs(2);
 /// Minimum headroom and quiet time before doubling the scale.
+const RETRY_LIMIT: Duration = Duration::from_secs(60);
 const CARD_RECOVERY: (u64, Duration) = (5, Duration::from_secs(4));
 const SHARED_RECOVERY: (u64, Duration) = (15, Duration::from_secs(10));
 /// [`TIGHT`] from which on it is [`still_tight`]: a second after the first look.
@@ -1016,6 +1017,11 @@ struct Watcher {
     changed: Option<Instant>,
     /// Dedicated memory used and overrun when the last cut was made.
     last_cut: Option<(u64, u64)>,
+    /// When we grew and how much the card held just before.
+    grew: Option<(Instant, u64)>,
+    /// Cooldown and headroom needed after growth quickly had to be undone.
+    retry: Duration,
+    needed: u64,
     /// Since when the use has been well under the limit.
     calm: Option<Instant>,
     /// [`TIGHT`].
@@ -1045,8 +1051,14 @@ impl Watcher {
                 "memory is tight: exports have fewer frames under way"
             );
         }
-        let (headroom, wait) = if memory.beside.is_none() {
-            CARD_RECOVERY
+        let card = memory.beside.is_none();
+        let (headroom, wait) = if card {
+            if self.grew.is_some_and(|(at, _)| now - at >= RETRY_LIMIT) {
+                self.grew = None;
+                self.retry = Duration::ZERO;
+                self.needed = 0;
+            }
+            (CARD_RECOVERY.0, CARD_RECOVERY.1.max(self.retry))
         } else {
             SHARED_RECOVERY
         };
@@ -1065,6 +1077,13 @@ impl Watcher {
                 over || self.tight >= TIGHT_FOR_LONG
             };
             if give && since(self.changed) >= CUT_EVERY && cut() {
+                if card
+                    && let Some((at, before)) = self.grew.take()
+                    && now - at <= CARD_RECOVERY.1 * 2
+                {
+                    self.retry = (wait * 2).min(RETRY_LIMIT);
+                    self.needed = memory.used.saturating_sub(before);
+                }
                 self.changed = Some(now);
                 self.last_cut = Some((memory.used, excess));
                 // (That it is kept to is no news where somebody asked for it.)
@@ -1082,8 +1101,13 @@ impl Watcher {
             }
         } else if memory.used < limit / 100 * (100 - headroom) {
             let calm = *self.calm.get_or_insert(now);
-            if under_pressure() && now - calm >= wait && since(self.changed) >= wait {
+            // Don't repeat a known overshoot with unchanged headroom.
+            // Recheck after a minute even if nothing else changed.
+            let fits =
+                !card || limit - memory.used >= self.needed || since(self.changed) >= RETRY_LIMIT;
+            if under_pressure() && fits && now - calm >= wait && since(self.changed) >= wait {
                 grow();
+                self.grew = card.then_some((now, memory.used));
                 self.last_cut = None;
                 self.changed = Some(now);
                 self.calm = Some(now);
@@ -1383,6 +1407,38 @@ mod tests {
             grow();
         }
         assert!((1..=3).contains(&count), "repeated cuts at ticks {cuts:?}");
+    }
+
+    #[test]
+    fn growth_backoff_restarts_after_a_stable_minute() {
+        let _alone = limits();
+        let gib = 1u64 << 30;
+        set_max_percent(80);
+        let mut card = GpuMemory {
+            used: 0,
+            budget: 7 * gib,
+            total: 8 * gib,
+            beside: None,
+        };
+        let limit = card.limit();
+        let mut now = Instant::now();
+        let mut w = Watcher::default();
+        for (i, delay) in [4, 8, 16, 32, 60, 60].into_iter().enumerate() {
+            card.used = limit + (1 << 20);
+            w.look(card, false, now);
+            card.used = limit / 2 - ((i as u64) << 20);
+            now += TICK;
+            w.look(card, false, now);
+            now += Duration::from_secs(delay);
+            w.look(card, false, now - TICK);
+            assert_eq!(cache_scale(), 0.5);
+            w.look(card, false, now);
+            assert_eq!(cache_scale(), 1.);
+            now += CUT_EVERY;
+        }
+        w.look(card, false, now + RETRY_LIMIT);
+        assert!(w.retry.is_zero());
+        assert_eq!(w.needed, 0);
     }
 
     #[test]
