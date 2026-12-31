@@ -2833,6 +2833,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             });
             Ok(json!({
                 "legacy": bae_motion::puppet::is_legacy(stage, &effect),
+                "normalized": bae_motion::puppet::is_legacy(stage,&effect) && stage.prim(&effect).is_some_and(|v|v.value("param:0008").is_none()),
                 "pins": pins.collect::<Vec<_>>(),
             }))
         }

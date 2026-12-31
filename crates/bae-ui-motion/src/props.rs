@@ -1065,8 +1065,16 @@ fn puppet_mesh(
     let number = |id: u32| Node::Prop {
         path: effect.clone(),
         attr: bae_model::effect::param_attr(id),
-        label: crate::effects::param_label_of(bae_motion::puppet::PUPPET, id)
-            .unwrap_or_else(|| tr(["Expansion", "Density"][id as usize - 4]).to_owned()),
+        label: crate::effects::param_label_of(bae_motion::puppet::PUPPET, id).unwrap_or_else(
+            || {
+                tr(match id {
+                    4 => "Expansion",
+                    5 => "Density",
+                    _ => "Triangles",
+                })
+                .to_owned()
+            },
+        ),
     };
     let legacy = bae_motion::puppet::is_legacy(stage, effect);
     let kind = |p: &PrimPath| {
@@ -1112,7 +1120,7 @@ fn puppet_mesh(
         })
     };
     let shared = match index {
-        0 => vec![number(5), number(4)],
+        0 => vec![number(if legacy { 8 } else { 5 }), number(4)],
         _ => Vec::new(),
     };
     let children = shared.into_iter().chain(
