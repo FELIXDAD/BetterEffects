@@ -216,6 +216,8 @@ struct State {
     index: Option<Index>,
     speed: ReadSpeed,
     saving: HashSet<(u64, u64)>,
+    pending_bytes: u64,
+    pending_textures: usize,
     /// Tests: every rendered frame counts as slower than it lasts (a test
     /// frame renders faster than 1/999 s on a fast GPU).
     #[cfg(test)]
@@ -223,7 +225,7 @@ struct State {
 }
 
 pub(crate) enum SaveImage {
-    Pixels(Arc<transfer::ImageData>),
+    Pixels(Arc<transfer::ImageData>, u64),
     Texture {
         texture: wgpu::Texture,
         _hold: Arc<dyn Send + Sync>,
@@ -233,8 +235,7 @@ pub(crate) enum SaveImage {
 enum Task {
     Refresh,
     Clear(PathBuf),
-    /// Store the oldest pending save.
-    Save,
+    Save(PendingSave),
 }
 
 /// A frame waiting to be written.
@@ -243,16 +244,40 @@ struct PendingSave {
     key: u64,
     image: SaveImage,
     rect: IRect,
-    cost_us: u32,
+    cost: Arc<OnceLock<Duration>>,
+    frame: Duration,
+    stopped: u64,
 }
 
-/// Keep the pixels alive until persisted, without an unbounded allocation
-/// when the disk is slower than the renderer.
+// Pixel references share RAM with preview. A GPU-only frame pins its texture.
 const MAX_PENDING_SAVES: usize = 4;
+impl State {
+    fn reserve(&mut self, image: &SaveImage) -> Option<u64> {
+        match image {
+            SaveImage::Pixels(pixels, ram) => {
+                let bytes = pixels.data.len() as u64;
+                if bytes == 0 || bytes + self.pending_bytes > (ram / 8).min(512 << 20) {
+                    return None;
+                }
+                self.pending_bytes += bytes;
+                Some(bytes)
+            }
+            SaveImage::Texture { .. } if self.pending_textures < MAX_PENDING_SAVES => {
+                self.pending_textures += 1;
+                Some(0)
+            }
+            _ => None,
+        }
+    }
 
-struct Writer {
-    tasks: mpsc::Receiver<Task>,
-    saves: mpsc::Receiver<PendingSave>,
+    fn finish_save(&mut self, id: (u64, u64), bytes: u64) {
+        self.saving.remove(&id);
+        if bytes == 0 {
+            self.pending_textures -= 1;
+        } else {
+            self.pending_bytes -= bytes;
+        }
+    }
 }
 
 /// Makes the texture a stored frame of this size is uploaded into.
@@ -270,10 +295,8 @@ pub struct DiskFrames {
     base: PathBuf,
     state: Arc<Mutex<State>>,
     binary_stamp: OnceLock<u64>,
-    /// Frames waiting to be written, oldest first.
-    pending: mpsc::SyncSender<PendingSave>,
     tx: mpsc::Sender<Task>,
-    rx: Mutex<Option<Writer>>,
+    rx: Mutex<Option<mpsc::Receiver<Task>>>,
     reads: mpsc::Sender<ReadTask>,
     reads_rx: Mutex<Option<mpsc::Receiver<ReadTask>>>,
 }
@@ -281,7 +304,6 @@ impl DiskFrames {
     /// The configured cache is indexed by the app's background warm-up.
     pub fn new(base: PathBuf, prefs: &PrefsStore) -> Arc<Self> {
         let (tx, tasks) = mpsc::channel();
-        let (pending, saves) = mpsc::sync_channel(MAX_PENDING_SAVES);
         let (reads, reads_rx) = mpsc::channel();
         let cache = Arc::new(Self {
             base: base.clone(),
@@ -292,13 +314,14 @@ impl DiskFrames {
                 index: None,
                 speed: ReadSpeed::default(),
                 saving: HashSet::new(),
+                pending_bytes: 0,
+                pending_textures: 0,
                 #[cfg(test)]
                 slow_renders: false,
             })),
             binary_stamp: OnceLock::new(),
-            pending,
             tx,
-            rx: Mutex::new(Some(Writer { tasks, saves })),
+            rx: Mutex::new(Some(tasks)),
             reads,
             reads_rx: Mutex::new(Some(reads_rx)),
         });
@@ -369,7 +392,7 @@ impl DiskFrames {
         key: u64,
         image: SaveImage,
         rect: IRect,
-        cost: Duration,
+        cost: Arc<OnceLock<Duration>>,
         frame: Duration,
     ) -> bool {
         let mut state = self.state.lock().unwrap();
@@ -378,34 +401,37 @@ impl DiskFrames {
         };
         #[cfg(test)]
         let cost = if state.slow_renders {
-            cost.max(frame * 2)
+            Arc::new(OnceLock::from(frame * 2))
         } else {
             cost
         };
+        let id = (state.epoch, key);
         if !state.ready
             || !state.cfg.preview
             || index.limit == 0
-            || !needs_disk(cost, frame)
+            || cost.get().is_some_and(|&c| !needs_disk(c, frame))
             || index.files.contains_key(&key)
+            || state.saving.contains(&id)
         {
             return false;
         }
+        let Some(bytes) = state.reserve(&image) else {
+            return false;
+        };
+        state.saving.insert(id);
         let save = PendingSave {
             epoch: state.epoch,
             key,
             image,
             rect,
-            cost_us: u32::try_from(cost.as_nanos().div_ceil(1000)).unwrap_or(u32::MAX),
+            cost,
+            frame,
+            stopped: bae_gpu::stopped_submissions(),
         };
-        let id = (save.epoch, key);
-        if !state.saving.insert(id) {
-            return false;
-        }
-        // Only a background cache worker can wait for a free slot. Keep reads,
-        // preference changes and purges independent of that wait.
-        drop(state);
-        if self.pending.send(save).is_err() || self.tx.send(Task::Save).is_err() {
-            self.state.lock().unwrap().saving.remove(&id);
+        // Account before enqueueing. The writer never needs to catch up for
+        // another frame to reach the viewer.
+        if self.tx.send(Task::Save(save)).is_err() {
+            state.finish_save(id, bytes);
             return false;
         }
         true
@@ -449,7 +475,7 @@ impl WarmUp for DiskFrames {
             .spawn(move || {
                 bae_gpu::warm_up::lower_priority();
                 refresh(&state);
-                for task in rx.tasks {
+                for task in rx {
                     match task {
                         Task::Refresh => refresh(&state),
                         Task::Clear(dir) => {
@@ -458,10 +484,24 @@ impl WarmUp for DiskFrames {
                             }
                             refresh(&state);
                         }
-                        Task::Save => {
-                            let Ok(p) = rx.saves.recv() else { return };
-                            save_frame(&state, &gpu, p.epoch, p.key, p.image, p.rect, p.cost_us);
-                            state.lock().unwrap().saving.remove(&(p.epoch, p.key));
+                        Task::Save(p) => {
+                            let id = (p.epoch, p.key);
+                            let bytes = match &p.image {
+                                SaveImage::Pixels(image, _) => image.data.len() as u64,
+                                SaveImage::Texture { .. } => 0,
+                            };
+                            // Only the writer waits for an outstanding GPU timer.
+                            if (p.cost.get().is_some()
+                                || gpu.wait_until(|| p.cost.get().is_some()).is_ok())
+                                && p.stopped == bae_gpu::stopped_submissions()
+                                && let Some(&cost) = p.cost.get()
+                                && needs_disk(cost, p.frame)
+                            {
+                                let us = u32::try_from(cost.as_nanos().div_ceil(1000))
+                                    .unwrap_or(u32::MAX);
+                                save_frame(&state, &gpu, p.epoch, p.key, p.image, p.rect, us);
+                            }
+                            state.lock().unwrap().finish_save(id, bytes);
                         }
                     }
                 }
@@ -590,7 +630,7 @@ fn save_frame(
         (s.cfg.clone(), index.limit)
     };
     let image = match image {
-        SaveImage::Pixels(pixels) => pixels,
+        SaveImage::Pixels(pixels, _) => pixels,
         SaveImage::Texture { texture, _hold } => {
             let stopped = bae_gpu::stopped_submissions();
             let Ok(pixels) = transfer::read_texture(gpu, &texture) else {
@@ -840,6 +880,29 @@ mod tests {
     }
 
     #[test]
+    fn pending_pixels_share_at_most_an_eighth_of_preview_ram() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = DiskFrames::new(tmp.path().to_owned(), &PrefsStore::default());
+        let image = Arc::new(transfer::ImageData {
+            width: 1,
+            height: 1,
+            bytes_per_row: 4,
+            data: vec![1, 2, 3, 255],
+            format: wgpu::TextureFormat::Rgba8Unorm,
+        });
+        let mut s = cache.state.lock().unwrap();
+        let small = SaveImage::Pixels(image.clone(), 8 * 4 * 5);
+        for _ in 0..5 {
+            assert_eq!(s.reserve(&small), Some(4));
+        }
+        assert_eq!(s.reserve(&small), None);
+        s.finish_save((0, 0), 4);
+        assert_eq!(s.reserve(&small), Some(4));
+        s.pending_bytes = 512 << 20;
+        assert_eq!(s.reserve(&SaveImage::Pixels(image, 8 << 30)), None);
+    }
+
+    #[test]
     fn a_full_write_queue_skips_new_textures_without_blocking_delivery() {
         let Some(gpu) = bae_gpu::testing::shared_context() else {
             return;
@@ -858,7 +921,7 @@ mod tests {
                     _hold: Arc::new(target),
                 },
                 IRect::from_size(2, 2),
-                SLOW,
+                Arc::new(OnceLock::from(SLOW)),
                 FRAME,
             )
         };
@@ -936,7 +999,7 @@ mod tests {
                     _hold: Arc::new(target)
                 },
                 rect,
-                SLOW,
+                Arc::new(OnceLock::from(SLOW)),
                 FRAME
             ));
             wait(|| cache.read(key, &gpu));
@@ -993,7 +1056,7 @@ mod tests {
                 _hold: hold
             },
             rect,
-            Duration::from_millis(24),
+            Arc::new(OnceLock::from(Duration::from_millis(24))),
             FRAME
         ));
         let (t, hold) = frame([2, 2]);
@@ -1005,7 +1068,7 @@ mod tests {
                 _hold: hold
             },
             rect,
-            Duration::from_millis(30),
+            Arc::new(OnceLock::from(Duration::from_millis(30))),
             FRAME
         ));
         wait(|| (cache.stored() == 1).then_some(()));
