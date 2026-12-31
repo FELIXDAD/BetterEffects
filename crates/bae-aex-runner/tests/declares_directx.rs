@@ -3,6 +3,20 @@
 mod install;
 
 #[test]
+fn the_directx_framework_and_render_command_agree_on_cpu_fallback() {
+    let rows = include_str!("../../../docs/reference/ae/plugin-interface.tsv");
+    for name in ["DirectX 12", "PF_Cmd_SMART_RENDER_GPU"] {
+        let row = rows
+            .lines()
+            .find(|line| line.split('\t').nth(3) == Some(name))
+            .unwrap();
+        let state = row.split('\t').nth(4).unwrap();
+        assert!(matches!(state, "一半" | "做了"), "{row}");
+        assert!(row.contains("声明") && row.contains("处理器"), "{row}");
+    }
+}
+
+#[test]
 fn each_frame_chooses_between_smart_render_and_gpu() {
     let dir = tempfile::tempdir().unwrap();
     install::install_as(dir.path(), "declares_directx", "Smart", "BAE Smart");
