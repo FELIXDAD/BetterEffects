@@ -1,0 +1,58 @@
+name: C4d two 1331 MiB clients on CIFS with first edit, CPU and IO trace
+on:
+  push:
+    branches: ['tmp/gaps-view-folder-*']
+permissions: { contents: read, actions: read }
+env:
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  duo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -eo pipefail
+          python3 tools/collab_long/linux.py
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends samba cifs-utils libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+          df -h .
+          free -m
+      - run: bash tools/collab_long/samba.sh lan
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-duo
+          cache-on-failure: true
+      - run: |
+          set -eo pipefail
+          python3 tools/collab_long/step_trace.py
+          cargo build --locked --release -p bae 2>&1 |tee build.log
+          df -h .
+      - uses: actions/download-artifact@v4
+        with:
+          name: remote-seeds
+          path: seeds
+          run-id: 53020164490
+          github-token: ${{ github.token }}
+      - run: |
+          set -euo pipefail
+          seed=seeds/seed-1331.bae
+          echo "$(jq -r .sha256 "$seed.json")  $seed" |sha256sum -c -
+          df -h .
+          free -m
+          timeout 1500 python3 tools/collab_long/duo.py 2>&1 |tee duo.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checkpoint-folder
+          path: '*.log'
+      - if: always()
+        run: |
+          for i in 0 1; do sudo umount -l "$RUNNER_TEMP/mounts/$i" || true; done
