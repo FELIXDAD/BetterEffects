@@ -907,7 +907,7 @@ impl<'a> Index<'a> {
             true => Some("advanced_3d"),
             false => string(t, "renderer"),
         };
-        out.list(b"PRin", renderer(drawn_by));
+        out.list(b"PRin", renderer_record(t, drawn_by)?);
         for l in layers {
             let id = self.ids[&format!("{path}/layers/{}", l.name)];
             let zoom = super::default_zoom(w.into(), number(t, "pixel_aspect", 1.));
@@ -1686,6 +1686,44 @@ fn camera_defaults_left_out(t: &PrimTree, zoom: f64) -> PrimTree {
         }
     }
     t
+}
+
+/// An edited renderer must not inherit another one's private settings.
+/// The disk representation is a list of chunks, not a plug-in handle.
+fn renderer_record(t: &PrimTree, builtin: Option<&str>) -> Result<Chunks> {
+    let external = string(t, "renderer_match_name").filter(|key| !key.is_empty());
+    let edited =
+        matches!(value(t, "renderer_options"), Some(Value::Bytes(data)) if !data.is_empty());
+    if let Some(Value::Bytes(original)) = value(t, super::KEPT_RENDERER) {
+        let chunks = super::parse_chunks(original, 1)?;
+        let valid = chunks.iter().all(|c| c.list.is_none())
+            && chunks
+                .iter()
+                .map(|c| 8 + c.data.len().next_multiple_of(2))
+                .sum::<usize>()
+                == original.len();
+        if valid && let Some(header) = chunks.iter().find(|c| c.is(b"prin") && c.data.len() >= 104)
+        {
+            let name = super::Fields(header.data).cstr(4, 48);
+            let unchanged = match name.as_str() {
+                "ADBE Calder" => external.is_none() && builtin == Some("advanced_3d"),
+                "ADBE Ernst" => external.is_none() && builtin == Some("cinema_4d"),
+                "" | "ADBE Escher" | "ADBE Advanced 3d" => {
+                    external.is_none() && matches!(builtin, None | Some("classic_3d"))
+                }
+                _ => external == Some(name.as_str()) && !edited,
+            };
+            if unchanged {
+                return Ok(Chunks(original.to_vec()));
+            }
+        }
+    }
+    if let Some(key) = external {
+        return Err(format_error(format!(
+            "cannot encode new renderer settings for {key}"
+        )));
+    }
+    Ok(renderer(builtin))
 }
 
 /// A comp's 3D renderer (`PRin`): its match name, its name, and the

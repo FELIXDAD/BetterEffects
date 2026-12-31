@@ -37,6 +37,26 @@ fn discovery_reports_both_renderers_without_menu_or_idle_hooks() {
         selected
             .open_artisan(&plugin, expected, Default::default())
             .unwrap();
+        assert!(selected.artisan_dialog(false).is_err());
+        let mut user = Runner::start_for_user(Path::new(RUNNER), &plugin).unwrap();
+        user.open_artisan(&plugin, expected, Default::default())
+            .unwrap();
+        assert_eq!(user.artisan_dialog(true).unwrap(), None);
+        let options = user.artisan_dialog(false).unwrap();
+        if interactive {
+            assert_eq!(options, None);
+        } else {
+            let bytes = options.unwrap();
+            assert_eq!(bytes, b"BAE3DR01\x01");
+            let mut reopened = Runner::start_for_user(Path::new(RUNNER), &plugin).unwrap();
+            reopened
+                .open_artisan(&plugin, expected, bytes.into())
+                .unwrap();
+            assert_eq!(
+                reopened.artisan_dialog(false).unwrap().unwrap(),
+                b"BAE3DR01\x00"
+            );
+        }
         let mut wrong = expected.clone();
         wrong.version[1] += 1;
         let mut stale = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();

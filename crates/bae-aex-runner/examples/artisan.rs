@@ -134,6 +134,8 @@ pub unsafe extern "C" fn GeneralMain(
                 calls.setup_instance_func0 = Some(open);
                 calls.setdown_instance_func0 = Some(close);
                 calls.flatten_instance_func0 = Some(flatten);
+                calls.do_instance_dialog_func0 = Some(options);
+                calls.global_do_about_func0 = Some(about);
                 calls.frame_setup_func0 = Some(begin);
                 calls.frame_setdown_func0 = Some(end);
                 calls.render_func = Some(draw);
@@ -209,6 +211,107 @@ unsafe extern "C" fn stop(p: In, g: Global, _: Handle) -> i32 {
     0
 }
 
+// Odd length makes any outer size header and padding observable in an AEP.
+const INITIAL: [u8; 9] = *b"BAE3DR01\0";
+type Marker = [u8; INITIAL.len()];
+
+unsafe fn access(p: In, h: Handle, edit: impl FnOnce(&mut Marker)) -> i32 {
+    if h.is_null() {
+        return BAD;
+    }
+    // SAFETY: the owner provides a valid handle. Check the size and keep
+    // the pointer inside the lock. The marker has byte alignment.
+    unsafe {
+        suite::<ae::AEGP_MemorySuite1>((*p).pica_basicP, ae::kAEGPMemorySuite, 1, |mem| {
+            let mut size = 0;
+            let code = slot!(mem.AEGP_GetMemHandleSize)(h, &mut size);
+            event(mode(p), "BlockSize", code, size);
+            if code != 0 || size as usize != INITIAL.len() {
+                return BAD;
+            }
+            let mut addr = null_mut();
+            let unlock = slot!(mem.AEGP_UnlockMemHandle);
+            let code = slot!(mem.AEGP_LockMemHandle)(h, &mut addr);
+            if code != 0 {
+                return code;
+            }
+            if let Some(marker) = addr.cast::<Marker>().as_mut() {
+                edit(marker);
+                event(mode(p), "Marker", 0, format!("{marker:?}"));
+            }
+            let code = unlock(h);
+            if addr.is_null() { BAD } else { code }
+        })
+    }
+}
+
+unsafe fn copy(p: In, from: Handle, out: *mut Handle) -> i32 {
+    // SAFETY: the caller provides an output slot. Never return the input
+    // handle itself, which remains owned by the caller.
+    unsafe {
+        let Some(out) = out.as_mut() else { return BAD };
+        *out = null_mut();
+        let mut bytes = INITIAL;
+        if !from.is_null() {
+            let code = access(p, from, |b| bytes = *b);
+            if code != 0 {
+                return code;
+            }
+        }
+        suite::<ae::AEGP_MemorySuite1>((*p).pica_basicP, ae::kAEGPMemorySuite, 1, |mem| {
+            let mut h = null_mut();
+            let free = slot!(mem.AEGP_FreeMemHandle);
+            let code = slot!(mem.AEGP_NewMemHandle)(
+                (*p).aegp_plug_id,
+                c"BAE Renderer".as_ptr(),
+                INITIAL.len() as _,
+                0,
+                &mut h,
+            );
+            if code != 0 {
+                return code;
+            }
+            let code = access(p, h, |b| *b = bytes);
+            if code == 0 {
+                *out = h;
+            } else {
+                free(h);
+            }
+            code
+        })
+    }
+}
+
+unsafe extern "C" fn about(p: In, g: Global, _: Handle) -> i32 {
+    // SAFETY: borrowed host input.
+    event(unsafe { mode(p) }, "About", 0, number(g));
+    0
+}
+
+unsafe extern "C" fn options(
+    p: In,
+    _: Global,
+    i: Instance,
+    _: Handle,
+    data: Handle,
+    out: *mut ae::PR_DialogResult,
+) -> i32 {
+    // SAFETY: a private instance handle and the host's decision slot.
+    unsafe {
+        let Some(out) = out.as_mut() else { return BAD };
+        *out = ae::PR_DialogResult_NO_CHANGE as _;
+        if mode(p) == "view" {
+            return 0;
+        }
+        let code = access(p, data, |b| b[8] ^= 1);
+        if code == 0 {
+            *out = ae::PR_DialogResult_CHANGE_MADE as _;
+        }
+        event(mode(p), "Options", code, number(i));
+        code
+    }
+}
+
 unsafe extern "C" fn open(
     p: In,
     g: Global,
@@ -220,23 +323,28 @@ unsafe extern "C" fn open(
 ) -> i32 {
     // SAFETY: the host supplies a writable slot and a live input.
     unsafe {
-        let Some(out) = out.as_mut() else { return BAD };
-        *out = null_mut();
+        let code = copy(p, flat, out);
         inspect(p, g, i, null_mut(), null_mut());
         event(
             mode(p),
             "InstanceSetup",
-            0,
+            code,
             format!("{} {} {flags} flat={}", number(g), number(i), number(flat)),
         );
+        code
     }
-    0
 }
 
-unsafe extern "C" fn close(p: In, _: Global, i: Instance, _: Handle, _: Handle) -> i32 {
-    // SAFETY: the input lives through this callback.
-    event(unsafe { mode(p) }, "InstanceSetdown", 0, number(i));
-    0
+unsafe extern "C" fn close(p: In, _: Global, i: Instance, _: Handle, data: Handle) -> i32 {
+    // SAFETY: dispose only the instance copy, never the saved block.
+    unsafe {
+        let code =
+            suite::<ae::AEGP_MemorySuite1>((*p).pica_basicP, ae::kAEGPMemorySuite, 1, |mem| {
+                slot!(mem.AEGP_FreeMemHandle)(data)
+            });
+        event(mode(p), "InstanceSetdown", code, number(i));
+        code
+    }
 }
 
 unsafe extern "C" fn flatten(
@@ -244,16 +352,15 @@ unsafe extern "C" fn flatten(
     _: Global,
     i: Instance,
     _: Handle,
-    _: Handle,
+    data: Handle,
     out: *mut Handle,
 ) -> i32 {
-    // SAFETY: the host provides a slot. No private instance data to save.
+    // SAFETY: copy the state into a separate host-owned memory handle.
     unsafe {
-        let Some(out) = out.as_mut() else { return BAD };
-        *out = null_mut();
-        event(mode(p), "Flatten", 0, number(i));
+        let code = copy(p, data, out);
+        event(mode(p), "Flatten", code, number(i));
+        code
     }
-    0
 }
 
 unsafe extern "C" fn begin(

@@ -20,6 +20,31 @@ fn p(s: &str) -> PrimPath {
 const SEC: i64 = Time::FLICKS_PER_SECOND;
 
 #[test]
+fn renderer_settings_survive_a_bae_save_with_a_legacy_enum() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    fx.run(
+        "comp.set_settings",
+        json!({
+            "comp": comp, "renderer": "artisan:Offline", "renderer_options": "AGP/"
+        }),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("renderer.bae");
+    bae_model::Project::from_stage(fx.stage)
+        .save_as(&path)
+        .unwrap();
+    let file = bae_model::Project::open(&path).unwrap();
+    let v = file.stage.prim(&comp).unwrap();
+    assert_eq!(query::renderer(&v), "artisan:Offline");
+    assert_eq!(
+        v.value("renderer_options"),
+        Some(&Value::Bytes(vec![0, 99, 255].into()))
+    );
+    assert_eq!(v.value("renderer"), Some(&Value::Enum("classic_3d".into())));
+}
+
+#[test]
 fn renderer_and_private_data_change_and_undo_together() {
     let mut fx = Fx::new();
     let comp = fx.comp();

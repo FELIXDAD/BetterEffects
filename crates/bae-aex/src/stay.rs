@@ -596,7 +596,7 @@ impl Renderers {
             (!r.interactive
                 && !matches!(
                     r.match_name.as_str(),
-                    "ADBE Advanced 3d" | "ADBE Calder" | "ADBE Ernst"
+                    "ADBE Advanced 3d" | "ADBE Escher" | "ADBE Calder" | "ADBE Ernst"
                 )
                 && self.resolve(&r.match_name, false).is_some())
             .then_some(r)

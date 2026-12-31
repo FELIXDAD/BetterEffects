@@ -464,7 +464,12 @@ impl Command for Precompose {
             tx,
             &comp,
             &created.path,
-            &["renderer", "renderer_match_name", "renderer_options"],
+            &[
+                "renderer",
+                "renderer_match_name",
+                "renderer_options",
+                "ae:rendererRecord",
+            ],
         )?;
         // The view 3D layers are seen in without a camera, which the user may have turned:
         // they look the same in there, whether a camera is on in this comp or not (AE 26.2.1).

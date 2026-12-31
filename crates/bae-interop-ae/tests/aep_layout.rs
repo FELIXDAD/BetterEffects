@@ -1346,24 +1346,54 @@ fn cameras_and_lights_are_laid_out_as_ae() {
             .collect();
         assert!(differ.is_empty(), "{name}: {differ:?}");
     }
-    // Each comp's renderer.
-    let renderers = |nodes: &[Node<'_>]| -> Vec<String> {
-        fn walk(nodes: &[Node<'_>], out: &mut Vec<String>) {
-            for n in nodes {
-                if n.kind == Some(*b"PRin") {
-                    let prin = child(n, b"prin").unwrap().data;
-                    let prda = child(n, b"prda").unwrap().data;
-                    out.push(format!("{} {:?}", utf8(&prin[4..52]), prda));
-                }
-                walk(&n.children, out);
+    assert_eq!(renderer_records(&bae), renderer_records(&ae));
+}
+
+/// Preserve the entire list body, including name localization, private bytes
+/// and padding. LIST and its big-endian size are determined by this body.
+fn renderer_records(nodes: &[Node<'_>]) -> Vec<Vec<u8>> {
+    fn walk(nodes: &[Node<'_>], out: &mut Vec<Vec<u8>>) {
+        for n in nodes {
+            if n.kind == Some(*b"PRin") {
+                out.push(n.data.to_vec());
             }
+            walk(&n.children, out);
         }
-        let mut out = vec![];
-        walk(nodes, &mut out);
-        out.sort();
-        out
-    };
-    assert_eq!(renderers(&bae), renderers(&ae));
+    }
+    let mut out = Vec::new();
+    walk(nodes, &mut out);
+    out.sort();
+    out
+}
+
+#[test]
+fn renderer_records_round_trip_in_both_languages() {
+    for name in ["t14", "t22"] {
+        let input = fixture(name);
+        let before = renderer_records(&top(&input));
+        for key in ["ADBE Escher", "ADBE Calder", "ADBE Ernst"] {
+            assert!(
+                before.iter().any(|b| b[16..].starts_with(key.as_bytes())),
+                "{name} lacks {key}"
+            );
+        }
+        let after = written_by_bae(name, &input);
+        assert_eq!(renderer_records(&top(&after)), before, "{name}");
+    }
+}
+
+#[test]
+fn an_uninstalled_renderer_survives_without_interpreting_its_data() {
+    let mut input = fixture("t14");
+    let start = input.windows(8).position(|w| w == b"PRinprin").unwrap();
+    let mut field = [0; 48];
+    field[..13].copy_from_slice(b"Test Renderer");
+    input[start + 16..start + 64].copy_from_slice(&field);
+    let output = written_by_bae("t14", &input);
+    assert_eq!(
+        renderer_records(&top(&output)),
+        renderer_records(&top(&input))
+    );
 }
 
 /// A footage item's fields that say how AE reads its file, by the file
