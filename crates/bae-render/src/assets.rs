@@ -538,4 +538,34 @@ mod tests {
             mean(&all[1..])
         );
     }
+
+    #[test]
+    fn queued_originals_use_the_completed_local_copy_when_the_mount_is_gone() {
+        use bae_model::{AuthorId, Op, PrimType, Specifier};
+        let mut stage = Stage::new();
+        let item = PrimPath::new("/card").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("card.mov");
+        std::fs::write(&original, b"original").unwrap();
+        let reference = AssetFile::from_path(&original, None, false).unwrap();
+        stage
+            .transact(&AuthorId::system(), "add", |tx| {
+                tx.apply(Op::CreatePrim {
+                    path: item.clone(),
+                    prim_type: Some(PrimType::ASSET),
+                    specifier: Specifier::Def,
+                    index: None,
+                })?;
+                for op in reference.to_ops_as_is(&item) {
+                    tx.apply(op)?;
+                }
+                Ok::<_, bae_model::ModelError>(())
+            })
+            .unwrap();
+        let cached = dir.path().join("local.mov");
+        std::fs::rename(original, &cached).unwrap();
+        let files = AssetFiles::new(None);
+        let view = stage.prim(&item).unwrap();
+        assert_eq!(files.file(&view).unwrap(), Some(cached));
+    }
 }
