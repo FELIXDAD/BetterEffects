@@ -1,0 +1,58 @@
+name: Check SDK callback tables and runner sizes
+on:
+  push:
+    branches: ['tmp/sdk-slots-015-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+defaults:
+  run:
+    shell: bash
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: bash .github/slots-015.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: slots-linux
+          path: results/*.txt
+          retention-days: 5
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 140
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: bash .github/slots-015.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: slots-windows
+          path: |
+            results/*.txt
+            results/*.json
+            results/**/*playback.png
+          retention-days: 5
