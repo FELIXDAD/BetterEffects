@@ -2760,9 +2760,10 @@ mod tests {
                         events,
                         ..Default::default()
                     };
-                    let out = ctx.run_ui(raw, |ui| {
+                    let mut out = ctx.run_ui(raw, |ui| {
                         dialog.ui(ui.ctx(), &cx, &session);
                     });
+                    out.textures_delta.clear();
                     out.platform_output.accesskit_update.unwrap()
                 };
                 let open = |dialog: &mut OutputModule| {
