@@ -24,6 +24,8 @@ struct State {
     depth: Option<i16>,
     fps: Option<i32>,
     sequence_fps: i32,
+    aspect: Option<ae::A_Ratio>,
+    fields: Option<ae::FIEL_Label>,
     duration: Option<(i32, u32)>,
     alpha: Option<FileAlpha>,
     data_bytes: Option<ae::AEIO_FileSize>,
@@ -85,6 +87,8 @@ impl Spec {
             fps: state.fps.unwrap_or_default(),
             duration: state.duration.unwrap_or_default(),
             alpha: state.alpha,
+            aspect: state.aspect.map(|a| [a.num as u32, a.den]),
+            fields: state.fields.map(|f| [f.type_, f.order]),
             stereo_pcm: state.sound.stereo_pcm(),
         }
     }
@@ -141,6 +145,77 @@ macro_rules! getter {
             ok()
         }
     };
+}
+
+getter!(aspect, ae::A_Ratio, |s| Some(
+    s.aspect.unwrap_or(ae::A_Ratio { num: 1, den: 1 })
+));
+unsafe extern "C" fn set_aspect(h: Handle, ratio: *const ae::A_Ratio) -> Err {
+    // SAFETY: the suite borrows one ratio for the duration of this call.
+    let Some(&v) = (unsafe { ratio.as_ref() }) else {
+        return bad();
+    };
+    if v.num <= 0 || v.den == 0 {
+        return bad();
+    }
+    update(h, |s| s.aspect = Some(v))
+}
+getter!(fields, ae::FIEL_Label, |s| Some(
+    s.fields.unwrap_or_else(super::progressive)
+));
+unsafe extern "C" fn set_fields(h: Handle, label: *const ae::FIEL_Label) -> Err {
+    // SAFETY: copy the label, including its reserved fields.
+    let Some(&v) = (unsafe { label.as_ref() }) else {
+        return bad();
+    };
+    update(h, |s| s.fields = Some(v))
+}
+
+fn scaled(n: i32, r: ae::A_Ratio) -> Option<i32> {
+    if n <= 0 || r.num <= 0 || r.den == 0 {
+        return None;
+    }
+    (n as u64 * r.num as u64)
+        .div_ceil(u64::from(r.den))
+        .try_into()
+        .ok()
+}
+
+unsafe extern "C" fn rational(
+    h: Handle,
+    ratio: *const ae::AEIO_RationalScale,
+    width: *mut i32,
+    height: *mut i32,
+    bounds: *mut ae::A_Rect,
+) -> Err {
+    // SAFETY: null scale means native pixels. Each result slot is optional.
+    let (width, height, bounds, scale) =
+        unsafe { (fresh(width), fresh(height), fresh(bounds), ratio.as_ref()) };
+    if width.is_none() && height.is_none() && bounds.is_none() {
+        return bad();
+    }
+    let Some([w, h]) = live().get(&(h as usize)).and_then(|s| s.size) else {
+        return bad();
+    };
+    let (w, h) = if let Some(r) = scale {
+        let (Some(w), Some(h)) = (scaled(w, r.x), scaled(h, r.y)) else {
+            return bad();
+        };
+        (w, h)
+    } else {
+        (w, h)
+    };
+    if let Some(out) = width {
+        *out = w;
+    }
+    if let Some(out) = height {
+        *out = h;
+    }
+    if let Some(out) = bounds {
+        out.right = w;
+        out.bottom = h;
+    }
+    ok()
 }
 
 macro_rules! scalar {
@@ -245,6 +320,11 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_GetInSpecOptionsHandle", input_options, *mut Options),
         f!("AEGP_SetInSpecOptionsHandle", set, Options, *mut Options),
         f!("AEGP_GetInSpecFilePath", file, *mut ae::AEGP_MemHandle),
+        f!("AEGP_GetInSpecHSF",aspect,*mut ae::A_Ratio),
+        f!("AEGP_SetInSpecHSF",set_aspect,*const ae::A_Ratio),
+        f!("AEGP_GetInSpecInterlaceLabel",fields,*mut ae::FIEL_Label),
+        f!("AEGP_SetInSpecInterlaceLabel",set_fields,*const ae::FIEL_Label),
+        f!("AEGP_InSpecGetRationalDimensions",rational,*const ae::AEIO_RationalScale,*mut i32,*mut i32,*mut ae::A_Rect),
         f!("AEGP_GetInSpecNativeFPS", get_fps, *mut i32),
         f!("AEGP_SetInSpecNativeFPS", fps, i32),
         f!("AEGP_SetInSpecStillSequenceNativeFPS", still_rate, i32),
@@ -273,6 +353,32 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rational_bounds_allow_omitted_results_and_reject_bad_scales() {
+        use std::ptr::{null, null_mut};
+        let spec = Spec::new("one");
+        let h = spec.handle();
+        // SAFETY: typed arguments with one writable dimension or rectangle.
+        unsafe {
+            let io = &*suite(5).unwrap().cast::<ae::AEGP_IOInSuite4>();
+            let get = io.AEGP_InSpecGetRationalDimensions.unwrap();
+            let mut r = std::mem::zeroed();
+            assert_eq!(dimensions(h, 65, 33), 0);
+            assert_eq!(get(h, null(), null_mut(), null_mut(), &mut r), 0);
+            assert_eq!((r.left, r.top, r.right, r.bottom), (0, 0, 65, 33));
+            let (mut width, bad_scale) = (
+                99,
+                ae::AEIO_RationalScale {
+                    x: ae::A_Ratio { num: 1, den: 0 },
+                    y: ae::A_Ratio { num: 1, den: 1 },
+                },
+            );
+            assert_ne!(get(h, &bad_scale, &mut width, null_mut(), null_mut()), 0);
+            assert_eq!(width, 0);
+            assert!(scaled(i32::MAX, ae::A_Ratio { num: 2, den: 1 }).is_none());
+        }
+    }
 
     #[test]
     fn still_rate_is_separate_from_movie_time_and_dies_with_the_spec() {

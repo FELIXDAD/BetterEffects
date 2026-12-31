@@ -1659,6 +1659,12 @@ pub struct FileInfo {
     pub duration: (i32, u32),
     /// Absent until the reader supplies an alpha label.
     pub alpha: Option<FileAlpha>,
+    /// Horizontal pixel aspect, when explicitly supplied.
+    #[serde(default)]
+    pub aspect: Option<[u32; 2]>,
+    /// Field type and order declared by the reader.
+    #[serde(default)]
+    pub fields: Option<[u32; 2]>,
     /// A signed 16-bit, 48 kHz stereo track with a sound callback.
     pub stereo_pcm: bool,
 }

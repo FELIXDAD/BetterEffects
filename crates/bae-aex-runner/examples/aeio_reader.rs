@@ -356,6 +356,41 @@ unsafe fn open_movie(data: Basic, path: *const u16, spec: Spec, labeled: bool) -
                 set!(AEGP_GetInSpecAlphaLabel, &mut label);
                 set!(AEGP_SetInSpecSize, bytes.len() as ae::AEIO_FileSize);
                 set!(AEGP_GetInSpecSize, &mut size);
+                let mut field: ae::FIEL_Label = std::mem::zeroed();
+                field.version = ae::FIEL_Label_VERSION as _;
+                field.type_ = ae::FIEL_Type_INTERLACED as _;
+                field.order = ae::FIEL_Order_UPPER_FIRST as _;
+                let mut fields: ae::FIEL_Label = std::mem::zeroed();
+                let mut ratio = ae::A_Ratio { num: 0, den: 0 };
+                let scale = ae::AEIO_RationalScale {
+                    x: ae::A_Ratio { num: 1, den: 2 },
+                    y: ae::A_Ratio { num: 1, den: 3 },
+                };
+                let (mut w, mut h, mut r) = (0, 0, std::mem::zeroed());
+                set!(AEGP_SetInSpecHSF, &ae::A_Ratio { num: 4, den: 3 });
+                set!(AEGP_GetInSpecHSF, &mut ratio);
+                set!(AEGP_SetInSpecInterlaceLabel, &field);
+                set!(AEGP_GetInSpecInterlaceLabel, &mut fields);
+                set!(
+                    AEGP_InSpecGetRationalDimensions,
+                    &scale,
+                    &mut w,
+                    &mut h,
+                    &mut r
+                );
+                let rect = (r.left, r.top, r.right, r.bottom);
+                let values = (ratio.num, ratio.den, fields.type_, fields.order);
+                event(
+                    "SourcePicture",
+                    &format!("aspect_fields={values:?} size={w}/{h} rect={rect:?}"),
+                );
+                if log::is_bae()
+                    && (values != (4, 3, field.type_, field.order)
+                        || (w, h) != (33, 11)
+                        || rect != (0, 0, w, h))
+                {
+                    return BAD;
+                }
                 if (width, height, bits, fps) != (65, 33, 32, (RATE << 16) as i32)
                     || (duration.value, duration.scale) != (3, RATE)
                     || label.alpha != ae::AEIO_Alpha_STRAIGHT as u8
