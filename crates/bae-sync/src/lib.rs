@@ -36,6 +36,7 @@ mod connection;
 mod dir;
 mod docs;
 mod error;
+mod exporter;
 pub mod history;
 #[cfg(feature = "hub")]
 mod hub;

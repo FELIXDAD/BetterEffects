@@ -414,6 +414,7 @@ pub struct SyncSession {
     next_doc: Option<DocKey>,
     /// Unsent ranges paused by flow control. No document or payload is retained.
     batches: BTreeMap<DocKey, Batches>,
+    exporter: crate::exporter::Exporter,
     /// Snapshot requests taken off the transport and not answered yet
     /// ([`SessionConfig::max_snapshots_per_pump`]), oldest first, each
     /// document once and only documents we have (so never more than we have
@@ -496,6 +497,7 @@ impl SyncSession {
             announced: BTreeSet::new(),
             next_doc: None,
             batches: BTreeMap::new(),
+            exporter: crate::exporter::Exporter::default(),
             snapshot_requests: VecDeque::new(),
             too_large: BTreeMap::new(),
             snapshot_too_large: BTreeMap::new(),
@@ -513,6 +515,12 @@ impl SyncSession {
             link_docs: BTreeSet::new(),
             forgotten: BTreeSet::new(),
         }
+    }
+
+    /// Offload large updates during regular pumps. Wake the stage after
+    /// preparing each frame. Direct sessions without a waker run inline.
+    pub fn export_in_background(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        self.exporter.enable(wake);
     }
 
     pub fn config(&self) -> &SessionConfig {
@@ -661,6 +669,7 @@ impl SyncSession {
         self.announced.clear();
         self.next_doc = None;
         self.batches.clear();
+        self.exporter.clear();
         // The old link's requests: a new link asks for what it needs itself.
         self.snapshot_requests.clear();
         self.new_link = true;
@@ -769,6 +778,11 @@ impl SyncSession {
     /// is not zero.
     pub fn pending_snapshot_requests(&self) -> usize {
         self.snapshot_requests.len()
+    }
+
+    /// A deferred snapshot receives its own wake when the worker finishes.
+    pub(crate) fn snapshot_needs_pump(&self) -> bool {
+        !self.snapshot_requests.is_empty() && self.exporter.key().is_none()
     }
 
     /// Whether some of what was received is not imported yet
@@ -1029,11 +1043,13 @@ impl SyncSession {
             true => self.config.max_snapshots_per_pump.max(1),
             false => 0,
         };
-        for _ in 0..answers {
+        // A request waiting for an export is requeued. Only consider
+        // requests present at the start of this pass, each at most once.
+        for _ in 0..answers.min(self.snapshot_requests.len()) {
             let Some(doc) = self.snapshot_requests.pop_front() else {
                 break;
             };
-            let r = self.send_snapshot(docs, transport, doc, out);
+            let r = self.send_snapshot(docs, transport, doc, true, out);
             answered = answered.and(r);
         }
         hello?;
@@ -1093,7 +1109,7 @@ impl SyncSession {
         while self.arrived.is_empty()
             && let Some(doc) = self.snapshot_requests.pop_front()
         {
-            let r = self.send_snapshot(docs, transport, doc, &mut out);
+            let r = self.send_snapshot(docs, transport, doc, false, &mut out);
             answered = answered.and(r);
         }
         answered?;
@@ -1302,6 +1318,7 @@ impl SyncSession {
         docs: &dyn DocSet,
         transport: &mut dyn Transport,
         doc: DocKey,
+        flow: bool,
         out: &mut PumpOutcome,
     ) -> Result<(), SyncError> {
         if !self.config.send_data || self.snapshot_too_large(docs, &doc) {
@@ -1320,13 +1337,25 @@ impl SyncSession {
             let sent = if known.includes_vv(&version) || self.may_not_fit(&doc, &version, known) {
                 None
             } else {
-                self.send_updates(docs, transport, &doc, (known, &version), None, out)
+                // As before, snapshot answers bypass the backlog limit.
+                // Keep the request queued while a large update encodes.
+                let budget = (flow && self.exporter.enabled()).then_some(usize::MAX);
+                self.send_updates(docs, transport, &doc, (known, &version), budget, out)
             };
+            let deferred = flow
+                && self.exporter.enabled()
+                && !known.includes_vv(&version)
+                && !self.may_not_fit(&doc, &version, known);
             self.remote = Some(remote);
             if let Some(Err(e)) = sent {
                 return Err(e);
             }
             if needs_base {
+                return Ok(());
+            }
+            if deferred {
+                // A folder must see its missing updates before the snapshot.
+                self.snapshot_requests.push_back(doc);
                 return Ok(());
             }
         }
@@ -1545,7 +1574,11 @@ impl SyncSession {
         let Some(mut remote) = self.remote.take() else {
             return Ok(false);
         };
-        let max_backlog = self.config.max_backlog.filter(|_| flow);
+        let max_backlog = self
+            .config
+            .max_backlog
+            .or_else(|| self.exporter.enabled().then_some(usize::MAX))
+            .filter(|_| flow);
         let mut keys = self.offered(docs);
         if !self.batches.is_empty()
             || !self.too_large.is_empty()
@@ -1563,7 +1596,21 @@ impl SyncSession {
             self.snapshot_unexportable
                 .retain(|k, _| present.contains(k));
         }
-        if let Some(next) = self.next_doc.take()
+        // Drain the worker slot before scheduling another document. A
+        // final flush must drain inline.
+        if self
+            .exporter
+            .key()
+            .is_some_and(|k| !flow || !keys.contains(k))
+        {
+            self.exporter.clear();
+        }
+        let next = self
+            .exporter
+            .key()
+            .cloned()
+            .or_else(|| self.next_doc.take());
+        if let Some(next) = next
             && let Some(i) = keys.iter().position(|k| *k == next)
         {
             keys.rotate_left(i);
@@ -1589,12 +1636,18 @@ impl SyncSession {
             if known.includes_vv(&local) {
                 self.too_large.remove(&key);
                 self.batches.remove(&key);
+                if self.exporter.key() == Some(&key) {
+                    self.exporter.clear();
+                }
                 continue;
             }
             // Did not fit, or could not be exported, and cannot have become
             // smaller since: skipped before flow control, so it never holds
             // up the others.
             if self.may_not_fit(&key, &local, known) {
+                if self.exporter.key() == Some(&key) {
+                    self.exporter.clear();
+                }
                 continue;
             }
             if let Some(max) = max_backlog
@@ -1623,7 +1676,7 @@ impl SyncSession {
     }
 
     /// Only advance the peer and its in-flight checkpoints through messages
-    /// actually handed to the link. Snapshot answers and flush drain all parts.
+    /// actually handed to the link. Only a final flush must drain all parts inline.
     fn send_updates(
         &mut self,
         docs: &dyn DocSet,
@@ -1649,7 +1702,37 @@ impl SyncSession {
                 break;
             }
             let mut baseline = None;
+            let prepared = if max_backlog.is_some()
+                && self.exporter.enabled()
+                && let Some(source) = &source
+                && (!source.is_shallow() || known.includes_vv(&source.shallow_since_vv().to_vv()))
+            {
+                match self.exporter.poll(
+                    source,
+                    key,
+                    (known, local),
+                    plan.as_ref(),
+                    limit.unwrap_or(usize::MAX),
+                ) {
+                    std::task::Poll::Ready(part) => part,
+                    std::task::Poll::Pending => {
+                        if let Some(p) = plan {
+                            self.batches.insert(key.clone(), p);
+                        }
+                        return sent.then_some(Ok(()));
+                    }
+                }
+            } else {
+                if self.exporter.key() == Some(key) {
+                    self.exporter.clear();
+                }
+                None
+            };
             let next = (|| {
+                if let Some((batch, msg)) = prepared {
+                    plan = Some(batch);
+                    return msg;
+                }
                 if let Some(source) = &source
                     && source.is_shallow()
                     && !known.includes_vv(&source.shallow_since_vv().to_vv())
@@ -1684,25 +1767,19 @@ impl SyncSession {
                         data,
                     });
                 }
-                if plan.is_none() {
+                let Some(source) = &source else {
+                    // External DocSets without a range handle can only
+                    // supply a whole update. All built-in sets have one.
                     let msg = Message::Updates {
                         doc: key.clone(),
                         version: local.clone(),
                         data: docs.export_updates(key, known)?,
                     };
-                    let Err(too_big) = crate::transport::check_size(&msg, limit) else {
-                        return Ok(msg);
-                    };
-                    let Some(source) = &source else {
-                        return Err(too_big);
-                    };
-                    let batches = plan.insert(Batches::new(known, local));
-                    if !batches.bisect(source)? {
-                        return Ok(msg);
-                    }
-                }
-                plan.as_mut().expect("split update").next(
-                    source.as_ref().expect("document for split update"),
+                    crate::transport::check_size(&msg, limit)?;
+                    return Ok(msg);
+                };
+                plan.get_or_insert_with(|| Batches::new(known, local)).next(
+                    source,
                     key,
                     limit.unwrap_or(usize::MAX),
                 )

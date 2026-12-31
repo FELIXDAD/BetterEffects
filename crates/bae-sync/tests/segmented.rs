@@ -84,6 +84,199 @@ impl Transport for Link {
 }
 
 #[test]
+fn background_export_keeps_the_frontier_and_does_not_commit_new_edits() {
+    let source = edits();
+    for i in 0..100 {
+        source.get_map("m").insert(&format!("small{i}"), i).unwrap();
+    }
+    source.commit();
+    let mut data = docs(&source);
+    let doc = data.document(&key()).unwrap();
+    let mut config = SessionConfig::new(client("sender"));
+    config.min_send_interval = Duration::ZERO;
+    config.max_backlog = Some(1);
+    let mut sender = SyncSession::new(config);
+    let (wake, ready) = std::sync::mpsc::channel();
+    sender.export_in_background(std::sync::Arc::new(move || {
+        let _ = wake.send(());
+    }));
+    let (a, mut b) = MemoryTransport::pair();
+    let mut link = Link(a, 0);
+    b.send(Message::hello(client("reader"), vec![])).unwrap();
+    let copy = LoroDoc::new();
+    let mut frames = 0;
+    for pump in 0..100 {
+        link.1 = 0;
+        let outcome = sender.pump(&mut data, &mut link).unwrap();
+        assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+        if pump == 0 {
+            assert_eq!(link.1, 0);
+            assert!(!sender.unsynced(&data).is_empty());
+            doc.get_map("m").insert("during", 5).unwrap();
+            ready.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert_eq!(doc.get_pending_txn_len(), 1);
+            doc.commit();
+            continue;
+        }
+        if link.1 == 0 {
+            ready.recv_timeout(Duration::from_secs(10)).unwrap();
+            continue;
+        }
+        while let Some(msg) = b.recv().unwrap() {
+            if let Message::Updates { version, data, .. } = msg {
+                copy.import(&data).unwrap();
+                assert_eq!(copy.oplog_vv(), version);
+                frames += 1;
+            }
+        }
+        if sender.unsynced(&data).is_empty() {
+            break;
+        }
+    }
+    assert!(frames > 2);
+    assert_eq!(doc.oplog_vv(), copy.oplog_vv());
+    assert_eq!(doc.get_deep_value(), copy.get_deep_value());
+}
+
+#[test]
+fn background_export_discards_a_frame_after_reset_and_sends_a_small_edit_inline() {
+    let source = LoroDoc::new();
+    for i in 0..80 {
+        source.get_map("m").insert(&format!("v{i}"), i).unwrap();
+    }
+    let mut data = docs(&source);
+    let mut sender = SyncSession::new(SessionConfig::new(client("sender")));
+    let (wake, ready) = std::sync::mpsc::channel();
+    sender.export_in_background(std::sync::Arc::new(move || {
+        let _ = wake.send(());
+    }));
+    let (mut a, mut b) = MemoryTransport::pair();
+    b.send(Message::hello(client("old"), vec![])).unwrap();
+    sender.pump(&mut data, &mut a).unwrap();
+    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    sender.reset();
+    let small = LoroDoc::new();
+    small.get_map("m").insert("new", 1).unwrap();
+    let mut replacement = docs(&small);
+    let (mut a, mut b) = MemoryTransport::pair();
+    b.send(Message::hello(client("new"), vec![])).unwrap();
+    sender.pump(&mut replacement, &mut a).unwrap();
+    let copy = LoroDoc::new();
+    while let Some(msg) = b.recv().unwrap() {
+        if let Message::Updates { data, .. } = msg {
+            copy.import(&data).unwrap();
+        }
+    }
+    assert_eq!(copy.oplog_vv(), small.oplog_vv());
+    assert_eq!(copy.get_deep_value(), small.get_deep_value());
+}
+
+#[test]
+fn background_export_sends_a_single_large_edit_before_the_requested_snapshot() {
+    let source = LoroDoc::new();
+    source
+        .get_map("m")
+        .insert("large", "a".repeat(4 << 20))
+        .unwrap();
+    let mut data = docs(&source);
+    let mut sender = SyncSession::new(SessionConfig::new(client("sender")));
+    let (wake, ready) = std::sync::mpsc::channel();
+    sender.export_in_background(std::sync::Arc::new(move || {
+        let _ = wake.send(());
+    }));
+    let (mut a, mut b) = MemoryTransport::pair();
+    b.send(Message::hello(client("folder"), vec![])).unwrap();
+    b.send(Message::SnapshotRequest { doc: key() }).unwrap();
+    sender.pump(&mut data, &mut a).unwrap();
+    assert_eq!(sender.pending_snapshot_requests(), 1);
+    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    sender.pump(&mut data, &mut a).unwrap();
+    assert_eq!(sender.pending_snapshot_requests(), 0);
+    let mut order = vec![];
+    while let Some(msg) = b.recv().unwrap() {
+        match msg {
+            Message::Updates { .. } => order.push("update"),
+            Message::Snapshot { .. } => order.push("snapshot"),
+            _ => {}
+        }
+    }
+    assert_eq!(order, ["update", "snapshot"]);
+}
+
+// The link accepts the entire document. The sender must still aim at 8 MiB.
+#[test]
+fn the_first_update_is_bounded_even_on_an_unlimited_link() {
+    use bae_model::loro::LoroValue;
+    let mut data = docs(&LoroDoc::new());
+    let source = data.document(&key()).unwrap();
+    let mut rng = common::Rng::new(72);
+    for i in 0..19 {
+        let n = if i == 18 { 9 << 20 } else { 1 << 20 };
+        let mut bytes = vec![0u8; n];
+        for chunk in bytes.as_chunks_mut::<8>().0 {
+            *chunk = rng.next().to_le_bytes();
+        }
+        source
+            .get_map("m")
+            .insert(&format!("v{i}"), LoroValue::Binary(bytes.into()))
+            .unwrap();
+    }
+    source.commit();
+    let (mut a, mut b) = MemoryTransport::pair();
+    let mut sender = SyncSession::new(SessionConfig::new(client("sender")));
+    b.send(Message::hello(client("reader"), vec![])).unwrap();
+    let out = sender.pump(&mut data, &mut a).unwrap();
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    let mut count = 0;
+    let copy = LoroDoc::new();
+    while let Some(msg) = b.recv().unwrap() {
+        let size = msg.encoded_len();
+        if let Message::Updates { data, version, .. } = msg {
+            let single = copy.oplog_vv().get_missing_span(&version);
+            if size > 8 << 20 {
+                assert_eq!(single.len(), 1);
+                assert_eq!(single[0].counter.end - single[0].counter.start, 1);
+                assert_eq!(single[0].counter.start, 18);
+            }
+            if count == 0 {
+                assert!((6 << 20..=8 << 20).contains(&size), "{size}");
+            }
+            copy.import(&data).unwrap();
+            assert_eq!(copy.oplog_vv(), version);
+            count += 1;
+        }
+    }
+    assert!(count >= 4);
+    assert_eq!(copy.get_deep_value(), source.get_deep_value());
+}
+
+#[test]
+fn a_folder_repairs_from_ranges_without_a_whole_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = DirConfig {
+        poll_interval: Duration::ZERO,
+        watch: false,
+        record_limit: LIMIT,
+        ..DirConfig::default()
+    };
+    let mut dir = DirTransport::open(tmp.path(), client("writer"), config.clone()).unwrap();
+    let source = edits();
+    assert!(dir.send_snapshot_of(&key(), &source));
+    assert!(dir.stats().records_written > 1);
+    assert!(dir.notes().not_written.is_empty());
+    dir.close().unwrap();
+    let mut reader = SyncSession::new(SessionConfig::new(client("reader")));
+    let mut other = DirTransport::open(tmp.path(), client("reader"), config).unwrap();
+    let mut copy = MemDocs::new();
+    for _ in 0..6 {
+        reader.pump(&mut copy, &mut other).unwrap();
+    }
+    let copy = copy.get(&key()).unwrap();
+    assert_eq!(copy.oplog_vv(), source.oplog_vv());
+    assert_eq!(copy.get_deep_value(), source.get_deep_value());
+}
+
+#[test]
 fn each_wire_update_is_a_causal_prefix_even_on_a_slow_link() {
     let original = edits();
     let mut data = docs(&original);
