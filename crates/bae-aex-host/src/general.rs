@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 /// What a runner asks while its plug-in waits for it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Question {
-    /// Layer id, composition seconds, scale and optionally channel index + requested sample type.
-    Channels(u32, f64, f64, Option<(usize, i32)>),
+    /// Layer id, current-time flag, scale and optionally channel index + requested sample type.
+    Channels(u32, bool, f64, Option<(usize, i32)>),
     /// Progress of a long command in the runner.
     Progress(crate::windows::Progress),
     /// The next general plug-in that may offer `suite`. It is started then, and the runner

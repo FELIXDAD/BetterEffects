@@ -35,18 +35,11 @@ fn list(frame: &mut FrameCall, param: i32) -> Option<(u32, &[Channel])> {
         frame.want_layers(LayerDetail::Facts);
         return None;
     };
-    let file = &facts.source.as_ref()?.footage.as_ref()?.file;
-    if !std::path::Path::new(file)
-        .extension()?
-        .eq_ignore_ascii_case("exr")
-    {
-        return None;
-    }
-    let t = frame.when.comp_seconds();
+    facts.source.as_ref()?.footage.as_ref()?.exr.as_ref()?;
     let scale = frame.when.scale;
     let lists = &mut frame.channels.lists;
     let place = lists.iter().position(|p| p.0 == id).unwrap_or_else(|| {
-        let q = Question::Channels(id, t, scale, None);
+        let q = Question::Channels(id, true, scale, None);
         let desc = crate::general::channels(q).map(|p| p.0).unwrap_or_default();
         lists.push((id, desc));
         lists.len() - 1
@@ -136,7 +129,7 @@ unsafe extern "C" fn checkout(
             return BAD;
         };
         let (id, index) = (h.opaque[0] as u32, h.opaque[1] as usize);
-        let t = frame.when.layer.to_comp(f64::from(time) / f64::from(scale));
+        let t = frame.is_now(time, scale);
         let q = Question::Channels(id, t, frame.when.scale, Some((index, ty)));
         let Some((list, Some(map))) = crate::general::channels(q) else {
             return crate::gaps::refused(UNSUPPORTED);

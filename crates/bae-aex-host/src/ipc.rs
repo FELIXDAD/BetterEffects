@@ -1174,10 +1174,26 @@ pub struct SourceItem {
     pub footage: Option<Footage>,
 }
 
+/// An EXR source at the current composition time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExrFrame {
+    /// Resolved path including any proxy substitution.
+    pub file: PathBuf,
+    /// Zero-based frame after time remapping, trimming and loops. None for stills.
+    pub frame: Option<i64>,
+    /// Imported sequence range.
+    pub range: Option<(i64, i64)>,
+    /// Sequence sorted by file name.
+    pub alphabetical: bool,
+}
+
 /// What footage is made of, and how it is read (AE's Footage suite).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Footage {
+    /// Resolved source selected by the render graph.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exr: Option<Box<ExrFrame>>,
     /// Its file; empty: a solid or a placeholder.
     pub file: String,
     /// A solid's colour.
@@ -2243,7 +2259,7 @@ fn serves(plugin: &Path, effect: u32) -> String {
 /// List a source's channels, or decode the requested one at composition time and render scale.
 pub type ChannelReader = dyn FnMut(
         &CompLayer,
-        f64,
+        bool,
         f64,
         Option<(usize, i32)>,
     ) -> Option<(Vec<crate::general::Channel>, Option<Shm>)>
@@ -2862,6 +2878,8 @@ impl Runner {
                 }
             }
             self.send(&Request::Answer(answer))?;
+            // The runner spent this interval waiting for our file I/O and decompression.
+            self.progress_at = Some(std::time::Instant::now());
             return Ok(None);
         }
         if let Asked::Progress(progress) = question {
@@ -2991,7 +3009,9 @@ impl Runner {
         }
         self.send(request)?;
         let reply = self.receive_frame(cancellable, layers);
-        self.channels = None;
+        if let Some((_, memory)) = &mut self.channels {
+            *memory = None;
+        }
         reply
     }
 

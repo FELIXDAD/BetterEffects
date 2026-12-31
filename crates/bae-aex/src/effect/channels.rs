@@ -79,13 +79,46 @@ fn passes(info: &ChannelInfo, size: [u32; 2]) -> Vec<(Channel, Vec<usize>)> {
     list
 }
 
+static RETAINED: super::Slots = super::Slots(std::sync::atomic::AtomicU64::new(0));
+const LIMIT: u64 = 256 << 20;
+
 struct Cached {
+    stamp: (u64, std::time::SystemTime),
+    charged: u64,
     file: PathBuf,
     reader: Option<ExrChannels>,
     info: Vec<ChannelKind>,
     original: [u32; 2],
     list: Vec<(Channel, Vec<usize>)>,
     planes: Vec<Option<Vec<u8>>>,
+}
+
+impl Drop for Cached {
+    fn drop(&mut self) {
+        if self.charged != 0 {
+            RETAINED.give(self.charged);
+            super::AHEAD_SLOTS.give(self.charged);
+        }
+    }
+}
+
+fn resolved(source: &bae_aex_host::ipc::ExrFrame, now: bool) -> Option<PathBuf> {
+    let Some(index) = source.frame else {
+        return Some(source.file.clone());
+    };
+    if !now {
+        return None;
+    }
+    let mut seq = if source.alphabetical {
+        bae_media::sequence::alphabetical_sequence(&source.file).ok()?
+    } else {
+        bae_media::detect_sequence(&source.file).ok()??
+    };
+    if let Some((first, last)) = source.range {
+        seq = seq.within(first, last);
+    }
+    let number = seq.first() + index.clamp(0, seq.len() as i64 - 1);
+    seq.contains(number).then(|| seq.path_for(number))
 }
 
 pub(super) fn read() -> Box<bae_aex_host::ipc::ChannelReader> {
@@ -96,39 +129,39 @@ pub(super) fn read() -> Box<bae_aex_host::ipc::ChannelReader> {
 fn samples(
     last: &mut Option<Cached>,
     layer: &CompLayer,
-    at: f64,
+    now: bool,
     scale: f64,
     plane: Option<(usize, i32)>,
 ) -> Option<(Vec<Channel>, Option<Shm>)> {
-    let source = layer.facts.as_ref()?.source.as_ref()?;
-    let f = source.footage.as_ref()?;
-    let mut file = PathBuf::from(&f.file);
+    let source = layer
+        .facts
+        .as_ref()?
+        .source
+        .as_ref()?
+        .footage
+        .as_ref()?
+        .exr
+        .as_ref()?;
+    let file = resolved(source, now)?;
     if !file.extension()?.eq_ignore_ascii_case("exr")
-        || !at.is_finite()
         || !(0.0..=1.0).contains(&scale)
         || scale == 0.
     {
         return None;
     }
-    if source.duration > 0. {
-        let rate = if f.rates[1] > 0. {
-            f.rates[1]
-        } else {
-            f.rates[0]
-        };
-        let offset = ((at - layer.start) / layer.stretch * rate + 1e-7).floor() as i64;
-        if offset != 0 {
-            let n = bae_media::sequence::parse_numbered_name(file.file_name()?.to_str()?)?;
-            let number = n.number.checked_add(offset)?;
-            let width = if n.is_padded() { n.digits } else { 0 };
-            file.set_file_name(format!("{}{number:0width$}{}", n.prefix, n.suffix));
-        }
-    }
-    if last.as_ref().is_none_or(|c| c.file != file) {
+    let metadata = file.metadata().ok()?;
+    let stamp = (metadata.len(), metadata.modified().ok()?);
+    if last
+        .as_ref()
+        .is_none_or(|c| c.file != file || c.stamp != stamp)
+    {
+        *last = None;
         let exr = ExrChannels::open(&file).ok()?;
         let original = exr.info.size;
         let size = original.map(|v| (f64::from(v) * scale).ceil() as u32);
         *last = Some(Cached {
+            stamp,
+            charged: 0,
             file,
             info: exr.info.channels.iter().map(|c| c.kind).collect(),
             original,
@@ -139,11 +172,14 @@ fn samples(
     }
     let cached = last.as_mut()?;
     let original = cached.original;
+    let size = original.map(|v| (f64::from(v) * scale).ceil() as u32);
+    for (desc, _) in &mut cached.list {
+        desc.4 = size;
+    }
     let Some((index, ty)) = plane else {
         return Some((cached.list.iter().map(|p| p.0.clone()).collect(), None));
     };
     let (mut desc, ids) = cached.list.get(index)?.clone();
-    let size = desc.4;
     if ty != FLOAT && ty != LONG {
         return None;
     }
@@ -155,6 +191,7 @@ fn samples(
     }
     let mut memory = Shm::create(bytes).ok()?;
     let kinds: Vec<_> = ids.iter().map(|&id| cached.info[id]).collect();
+    let mut transient = Vec::new();
     if ids.iter().any(|&i| cached.planes[i].is_none()) {
         // Most plug-ins ask for several planes. Read them together while keeping
         // a hard bound on speculative data for very large multipart files.
@@ -180,6 +217,13 @@ fn samples(
             .take()
             .or_else(|| ExrChannels::open(&cached.file).ok())?;
         let planes = reader.planes(&wanted).ok()?;
+        let bytes = planes.iter().map(|p| p.len() as u64).sum::<u64>();
+        if bytes <= LIMIT && RETAINED.take(bytes, LIMIT) {
+            cached.charged += bytes;
+            super::AHEAD_SLOTS.add(bytes);
+        } else {
+            transient = wanted.clone();
+        }
         for (i, p) in wanted.into_iter().zip(planes) {
             cached.planes[i] = Some(p);
         }
@@ -223,5 +267,29 @@ fn samples(
             }
         }
     }
+    for i in transient {
+        cached.planes[i] = None;
+    }
     Some((vec![desc], Some(memory)))
+}
+
+#[test]
+fn remapped_exr_uses_the_rendered_member_including_loops() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |n| dir.path().join(format!("shot.{n}.exr"));
+    for n in 1100..=1104 {
+        std::fs::write(file(n), [1]).unwrap();
+    }
+    let mut at = bae_aex_host::ipc::ExrFrame {
+        file: file(1100),
+        frame: Some(1),
+        range: Some((1101, 1103)),
+        alphabetical: false,
+    };
+    assert_eq!(resolved(&at, true), Some(file(1102)));
+    at.frame = Some(8);
+    assert_eq!(resolved(&at, true), Some(file(1103)));
+    at.frame = Some(0);
+    assert_eq!(resolved(&at, true), Some(file(1101)));
+    assert_eq!(resolved(&at, false), None);
 }

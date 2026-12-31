@@ -620,6 +620,12 @@ fn examiner_reads_exr_channels() {
                 kind: "footage".into(),
                 size: [16, 4],
                 footage: Some(Footage {
+                    exr: Some(Box::new(bae_aex_host::ipc::ExrFrame {
+                        file: dir.join("channels.exr"),
+                        frame: None,
+                        range: None,
+                        alphabetical: false,
+                    })),
                     file: dir.join("channels.exr").to_string_lossy().into_owned(),
                     ..Default::default()
                 }),
@@ -670,7 +676,9 @@ fn examiner_reads_exr_channels() {
     std::fs::write(dir.join("answers.tsv"), []).unwrap();
     let facts = layer.facts.as_mut().unwrap();
     facts.time_remap = true;
-    facts.source.as_mut().unwrap().duration = 1.;
+    let source = facts.source.as_mut().unwrap();
+    source.duration = 1.;
+    source.footage.as_mut().unwrap().exr = None;
     draw_in(
         &mut runner,
         &[0; 256],
