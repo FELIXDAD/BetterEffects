@@ -268,57 +268,68 @@ impl TimelinePanel {
         }
         // Alpha / Luma and Inverted toggles (only with a matte layer: AE 26
         // keeps the type of a removed matte, and it does nothing).
-        let has = source.is_some();
-        for (i, (luma, label, text)) in [
-            (
-                true,
-                "Alpha / Luma Matte",
-                if matte.starts_with("luma") { "L" } else { "α" },
-            ),
-            (false, "Invert Matte", ""),
-        ]
-        .into_iter()
-        .enumerate()
+        if source.is_none() {
+            return;
+        }
+        for (i, label) in ["Alpha / Luma Matte", "Invert Matte"]
+            .into_iter()
+            .enumerate()
         {
+            let luma = i == 0;
             let b = Rect::from_min_size(
                 pos2(toggles_x + i as f32 * 17.0, rect.top()),
                 vec2(17.0, ROW_H),
             );
             let on = if luma {
-                true
+                matte.starts_with("luma")
             } else {
                 matte.ends_with("inverted")
             };
             let resp = ui
-                .interact(b, base.with(("matte_toggle", i)), Sense::click())
+                .interact(
+                    b,
+                    base.with(("matte_toggle", i)),
+                    if locked {
+                        Sense::hover()
+                    } else {
+                        Sense::click()
+                    },
+                )
                 .labeled_toggle(
                     egui::WidgetType::Button,
                     &bae_ui::a11y::context(&[layer_ctx, tr(label)]),
-                    has && on,
+                    on,
                 );
-            let c = if !has {
-                color::TEXT_DISABLED
-            } else if !luma && !on {
-                color::ICON_DIM
-            } else {
-                color::TEXT_STRONG
-            };
             let center = pos2(b.left() + 8.0, cy);
-            if luma {
-                ui.painter()
-                    .text(center, Align2::CENTER_CENTER, text, theme::small(), c);
-            } else {
-                // Inverted: a half-filled square.
-                let sq = Rect::from_center_size(center, vec2(9.0, 9.0));
-                ui.painter()
-                    .rect_stroke(sq, 0.0, Stroke::new(1.0, c), egui::StrokeKind::Inside);
-                ui.painter().rect_filled(
-                    Rect::from_min_max(sq.min, pos2(sq.center().x, sq.max.y)),
-                    0.0,
-                    c,
+            let p = ui.painter();
+            super::switches::paint_cell(p, Rect::from_center_size(center, vec2(15., 15.)), true);
+            let sq = Rect::from_center_size(center, vec2(11., 11.));
+            let ink = color::TEXT_STRONG;
+            if luma && !on {
+                p.rect_filled(sq, 1.0, ink);
+                p.circle_filled(center, 3.2, color::SWITCH_BG);
+            } else if luma {
+                p.rect_stroke(sq, 1.0, Stroke::new(1.0, ink), egui::StrokeKind::Inside);
+                for i in 0..3 {
+                    let a = center + vec2(i as f32 * 3.0 - 3.0, 3.0);
+                    p.line_segment(
+                        [a, a - vec2(0., 2.0 + i as f32 * 2.)],
+                        Stroke::new(1.5, ink),
+                    );
+                }
+            } else if on {
+                p.add(Shape::convex_polygon(
+                    vec![sq.left_top(), sq.right_top(), sq.left_bottom()],
+                    ink,
+                    Stroke::NONE,
+                ));
+                p.circle_filled(center, 3.0, ink);
+                p.line_segment(
+                    [sq.left_bottom(), sq.right_top()],
+                    Stroke::new(1.5, color::SWITCH_BG),
                 );
             }
-            if resp.clicked() && has {
+            if resp.clicked() && !locked {
                 cx.invoke_with(
                     "layer.set_track_matte",
                     json!({"layers": [layer], "matte": flip_matte(&matte, luma, !luma)}),
