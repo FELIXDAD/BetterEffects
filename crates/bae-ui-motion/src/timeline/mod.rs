@@ -230,6 +230,7 @@ enum Drag {
         base: MarqueeBase,
     },
     PickWhip {
+        layer: PrimPath,
         layers: Vec<PrimPath>,
         origin: Pos2,
     },

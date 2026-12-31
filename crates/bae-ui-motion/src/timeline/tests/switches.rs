@@ -1252,3 +1252,69 @@ fn batch_matte_parent_menu_uses_unlocked_selection() {
         assert!(row_value(&h, p, "parent").is_none());
     }
 }
+
+#[test]
+fn batch_shape_whip_sends_ten_layers_to_one_selected_shape() {
+    let mut h = H::new();
+    for _ in 0..11 {
+        h.run("layer.create", json!({"comp":h.comp, "kind":"shape"}));
+    }
+    let mut tl = h.bars();
+    let shapes = &query::comp_layers(&h.stage, &h.comp)[..11];
+    h.session().lock().selected_layers = shapes.to_vec();
+    show_modes(&mut h, &mut tl);
+    let at = modes_cell(&tl, &shapes[1]).1;
+    let to = modes_cell(&tl, &shapes[0]).0.center();
+    let r = h.drag(&mut tl, at, to, Modifiers::NONE);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    assert_eq!(
+        row_value(&h, &shapes[0], "track_matte"),
+        Some(Value::Enum("none".into()))
+    );
+    for p in &shapes[1..] {
+        assert_eq!(
+            row_value(&h, p, "track_matte_layer"),
+            Some(Value::PrimRef(shapes[0].clone()))
+        );
+    }
+    h.undo();
+    for p in shapes {
+        assert_eq!(
+            row_value(&h, p, "track_matte"),
+            Some(Value::Enum("none".into()))
+        );
+    }
+}
+
+#[test]
+fn batch_parent_whip_skips_the_selected_target() {
+    let (mut h, mut tl, l) = matte_rows();
+    show_modes(&mut h, &mut tl);
+    h.painted_text = Some(Vec::new());
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let mut rows: Vec<_> = h
+        .painted_text
+        .as_ref()
+        .unwrap()
+        .iter()
+        .filter(|(s, _)| s == bae_ui::tr("None"))
+        .map(|(_, r)| *r)
+        .collect();
+    rows.sort_by(|a, b| a.center().y.total_cmp(&b.center().y));
+    let at = pos2(rows[1].left() - 18.0, rows[1].center().y);
+    let r = h.drag(&mut tl, at, rows[0].center(), Modifiers::NONE);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    assert!(row_value(&h, &l[0], "parent").is_none());
+    for p in &l[1..] {
+        assert_eq!(
+            row_value(&h, p, "parent"),
+            Some(Value::PrimRef(l[0].clone()))
+        );
+    }
+    h.undo();
+    for p in &l {
+        assert!(row_value(&h, p, "parent").is_none());
+    }
+}

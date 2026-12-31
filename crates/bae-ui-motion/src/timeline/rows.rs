@@ -582,6 +582,7 @@ impl TimelinePanel {
                     if !locked && wresp.drag_started_by(egui::PointerButton::Primary) {
                         let layers = targets();
                         self.drag = Some(Drag::PickWhip {
+                            layer: layer.clone(),
                             layers,
                             origin: whip.center(),
                         });
