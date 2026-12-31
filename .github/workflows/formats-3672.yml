@@ -1,0 +1,69 @@
+name: GLB sampler pixels 3672
+on:
+  push:
+    branches: ['tmp/formats-3672-*']
+permissions:
+  contents: read
+env:
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_BACKEND: vulkan
+  BAE_GPU_ADAPTER: software
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev mesa-vulkan-drivers
+          rustup toolchain install || rustup show
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/bae" >> "$GITHUB_ENV"
+      - name: Compare original and fixed renderer
+        run: |
+          set -o pipefail
+          mkdir -p /tmp/samplers
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('crates/bae-render/tests/gltf.rs')
+          src=p.read_text()
+          src=src.replace('let midtones = |', '''image.save(format!("/tmp/samplers/{}.png", std::env::var("VARIANT").unwrap())).unwrap();
+              std::fs::copy(&file, "/tmp/samplers/chart.glb").unwrap();
+              let midtones = |''')
+          src=src.replace('[(1920, 1080), (3840, 2160)]', '[(700, 220)]').replace('0..480 {','0..36 {').replace('0..48 {','0..6 {').replace('480. / start.elapsed()', '36. / start.elapsed()')
+          p.write_text(src)
+          PY
+          test_materials() { cargo test --locked -p bae-render --features bae-gpu/vulkan --test gltf -- "$@"; }
+          git restore --source=13583afe38f -- crates/bae-render/src
+          export VARIANT=before
+          if test_materials glb_sampler_slots --exact --nocapture 2>&1 | tee /tmp/before.log; then exit 1; fi
+          grep -F 'sampler pixels' /tmp/before.log
+          test_materials moving_material_chart --ignored --nocapture
+          git restore -- crates/bae-render/src
+          export VARIANT=after
+          test_materials glb_sampler_slots imported_material_chart --nocapture --test-threads=1
+          test_materials moving_material_chart --ignored --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: samplers
+          path: /tmp/samplers
+          retention-days: 7
+      - name: Parsed sampling modes and shadows
+        if: always()
+        run: |
+          git restore -- crates/bae-render/src crates/bae-render/tests/gltf.rs
+          cargo test --locked -p bae-render --features bae-gpu/vulkan --lib -- model::gltf::tests
+          cargo test --locked -p bae-render --features bae-gpu/vulkan --test three_d -- models_cast_shadows_on_layers models_receive_model_shadows --test-threads=1
+      - name: Check renderer
+        if: always()
+        run: cargo clippy --locked -p bae-render --features bae-gpu/vulkan --all-targets -- -D warnings
