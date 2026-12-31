@@ -527,6 +527,7 @@ fn names(en: &str, zh: &str, category: &str, match_name: &str) -> Arc<Names> {
     } else {
         category
     };
+    let zh = super::dictionary::alternate(match_name, en).unwrap_or(zh);
     let categories = [category, zh_category];
     let mut names = [(en, categories[0]), (zh, categories[1])];
     if i18n::lang() == i18n::Lang::Zh {
@@ -549,7 +550,7 @@ pub(crate) fn listed(resources: &bae_app::Resources) -> Arc<[Row]> {
     struct Listed {
         /// (Held, so that no other registry takes its address.)
         defs: Option<Arc<bae_app::Registry<EffectDef>>>,
-        generation: u64,
+        generation: (u64, u64),
         lang: i18n::Lang,
         rows: Arc<[Row]>,
     }
@@ -557,7 +558,10 @@ pub(crate) fn listed(resources: &bae_app::Resources) -> Arc<[Row]> {
         static LISTED: std::cell::RefCell<Option<Listed>> = const { std::cell::RefCell::new(None) };
     }
     let defs = super::registries(resources).map(|r| r.defs);
-    let generation = defs.as_ref().map_or(0, |d| d.generation());
+    let generation = (
+        defs.as_ref().map_or(0, |d| d.generation()),
+        super::dictionary::revision(),
+    );
     let lang = i18n::lang();
     LISTED.with_borrow_mut(|listed| {
         let address = |d: &Option<Arc<_>>| d.as_ref().map(Arc::as_ptr);
@@ -930,6 +934,9 @@ impl Panel for EffectsPanel {
                                     .frame_when_inactive(false)
                                     .sense(Sense::click_and_drag()),
                             );
+                            if resp.hovered() && let Some(other) = super::dictionary::alternate(&e.match_name, &e.name) {
+                                resp.clone().on_hover_text(other);
+                            }
                             self.reveal_if(selected, &resp);
                             let folder = (self.options.grouping != Grouping::Alphabetical)
                                 .then(|| category.clone());

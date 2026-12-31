@@ -1141,6 +1141,7 @@ pub(crate) fn publish_plugin_menu(
                     registries(cx.resources).is_some_and(|r| r.def(&check).is_some())
                         && has_layers(cx)
                 });
+            let spec = dictionary::menu_title(spec, &match_name);
             let spec = crate::menus::within_reach(spec).beside_its_namesakes();
             (format!("{PLUGIN_ITEM}{}", registry_id(&match_name)), spec)
         })
@@ -1184,7 +1185,7 @@ pub(crate) fn menu_items(
                         && has_layers(cx)
                 })
                 .edits_project();
-            (e.name, spec)
+            (e.name, dictionary::menu_title(spec, match_name))
         })
         .collect()
 }

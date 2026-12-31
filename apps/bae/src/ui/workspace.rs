@@ -563,6 +563,7 @@ impl Workspace {
             .cloned()
             .unwrap_or_default();
         bae_ui_motion::tools::configure_camera_keys(app, &prefs);
+        bae_ui_motion::effects::dictionary::configure(&prefs);
         if let Some(session) = app.resource::<bae_ui_motion::SharedSession>().cloned() {
             let apply = move |p: &bae_prefs::Preferences| {
                 session.configure_output(
@@ -1551,6 +1552,11 @@ impl Workspace {
         let page = self.settings.is_open().then(|| self.settings.page());
         if page != self.settings_page {
             self.settings_page = page;
+            if page == Some("plugin_translations") {
+                self.settings
+                    .set_translation_vendors(bae_ui_motion::effects::dictionary::installed());
+                ui.ctx().request_repaint();
+            }
             if page == Some(crate::folders::PAGE) {
                 self.host_requests.push(crate::folders::LIST.to_owned());
             }

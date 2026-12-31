@@ -27,7 +27,7 @@ pub(super) struct Entry {
     pub note: String,
 }
 
-pub(super) fn vendor(def: &EffectDef) -> Option<&'static str> {
+pub(super) fn vendor(def: &EffectDef) -> Option<&str> {
     if CC_EFFECTS.contains_key(def.match_name.as_str()) {
         return def.plugin.is_none().then_some(CC);
     }
@@ -44,7 +44,7 @@ pub(super) fn vendor(def: &EffectDef) -> Option<&'static str> {
         _ => super::BUNDLED
             .effects
             .get(&def.match_name)
-            .map_or("aex", |(id, _)| id.as_str()),
+            .map_or_else(|| super::family(def), |(id, _)| id.as_str()),
     })
 }
 
