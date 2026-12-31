@@ -4754,6 +4754,15 @@ impl Shell {
             .viewports
             .insert(egui::ViewportId::ROOT, view.viewport_info.clone());
         let native_floating = view.native;
+        let watching = bae_ui::dock::gesture::watching(&view.egui_ctx);
+        let pointer = (watching || (native_floating && bae_ui::dock::dragging(&view.egui_ctx)))
+            .then(|| floating::os_pointer(&view.window, view.egui_ctx.zoom_factor()))
+            .flatten();
+        if watching
+            && bae_ui::dock::gesture::sample(&view.egui_ctx, pointer, self.pressed_in.is_some())
+        {
+            self.pressed_in = None;
+        }
         if native_floating {
             carry_drag(view, &self.floats, self.pressed_in, &mut input);
             let mut floats = self.floats.borrow_mut();
@@ -4762,9 +4771,6 @@ impl Shell {
             drop(floats);
             // A panel being dragged between windows: where the pointer is on
             // the screen (the window it started in may not hear it).
-            let pointer = bae_ui::dock::dragging(&view.egui_ctx)
-                .then(|| floating::os_pointer(&view.window, view.egui_ctx.zoom_factor()))
-                .flatten();
             bae_ui::dock::set_pointer(&view.egui_ctx, pointer);
             bae_ui::dock::set_screens(
                 &view.egui_ctx,
@@ -4828,7 +4834,7 @@ impl Shell {
         if let Some(frame) = &cep_frame {
             frame.begin();
         }
-        let output = view.egui_ctx.run_ui(input, |ui| {
+        let mut output = view.egui_ctx.run_ui(input, |ui| {
             invocations = workspace.ui(ui, status, document, resources);
             // A project dropped where no panel took it opens (#866).
             if let Some(path) = bae_ui_motion::import::untaken_project_drop(ui.ctx()) {
@@ -4854,11 +4860,17 @@ impl Shell {
             tracing::info!("{told}");
         }
         // The floating windows' passes (run inside the main one).
-        let (float_passes, float_textures) = {
+        let (mut float_passes, float_textures) = {
             let mut floats = self.floats.borrow_mut();
             invocations.extend(open_files_invocation(&floats.take_dropped()));
             (floats.take_drawn(), floats.take_deltas())
         };
+        if native_floating && let Some(line) = bae_ui::dock::gesture::Guide::take(&view.egui_ctx) {
+            line.append(&view.egui_ctx, egui::ViewportId::ROOT, &mut output.shapes);
+            for pass in &mut float_passes {
+                line.append(&view.egui_ctx, pass.id, &mut pass.shapes);
+            }
+        }
         self.native_menus
             .extend(bae_ui::native_menu::take_requests(&view.egui_ctx));
         #[cfg(target_os = "macos")]
@@ -6081,10 +6093,17 @@ impl ApplicationHandler<UserEvent> for Shell {
         let Some(view) = self.view.as_mut() else {
             return;
         };
-        if view.native
-            && let WindowEvent::MouseInput { state, .. } = &event
+        if let WindowEvent::MouseInput {
+            state,
+            button: winit::event::MouseButton::Left,
+            ..
+        } = &event
         {
             self.pressed_in = state.is_pressed().then_some(id);
+        } else if matches!(event, WindowEvent::Focused(false)) && self.pressed_in == Some(id) {
+            // Clear before carry_drag can synthesize a drop in a different window.
+            egui::DragAndDrop::clear_payload(&view.egui_ctx);
+            self.pressed_in = None;
         }
         #[cfg(any(windows, target_os = "macos"))]
         if let WindowEvent::MouseInput {

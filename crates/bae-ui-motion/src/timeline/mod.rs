@@ -583,7 +583,7 @@ pub struct TimelinePanel {
     /// modes such as Alt time-scaling at mouse-down).
     press_mods: egui::Modifiers,
     /// The empty place (`empty.rs`) the button last went down on.
-    empty_press: Option<&'static str>,
+    empty_press: Option<(&'static str, MarqueeBase)>,
     /// The keyframe last Alt/Option-clicked (comp time): the next one's
     /// distance goes to the Info panel (AE).
     alt_clicked_key: Option<Time>,
@@ -1895,6 +1895,25 @@ impl TimelinePanel {
 
     fn contents(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, cols: &Cols) {
         let session = common::session(cx.resources);
+        if (self.drag.is_some() || self.pressed_key.is_some() || self.empty_press.is_some())
+            && bae_ui::dock::gesture::interrupted(ui.ctx())
+        {
+            if let Some(Drag::Marquee { base, .. } | Drag::LayerMarquee { base, .. }) =
+                self.drag.take()
+            {
+                let mut s = session.lock();
+                s.selected_layers = base.layers;
+                s.selected_keys = base.keys;
+                s.selected_props = base.props;
+                s.selected_groups = base.groups;
+                s.selected_effects = base.effects;
+            }
+            self.empty_press = None;
+            self.pressed_key = None;
+            self.expr_press = None;
+            self.bar_plan = None;
+            self.key_plan = None;
+        }
         for id in session.lock().close_groups.drain(..) {
             self.expanded.remove(&id);
         }
@@ -2374,6 +2393,12 @@ impl TimelinePanel {
             },
             comp_layers,
         );
+
+        if ui.input(|i| i.pointer.primary_released()) {
+            self.empty_press = None;
+        } else if self.drag.is_some() && ui.input(|i| i.pointer.primary_down()) {
+            bae_ui::dock::gesture::watch(ui.ctx());
+        }
 
         // Pointers (others', agents') on the rows at a time, and this user's
         // for them: the row under it and the time there.

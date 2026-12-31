@@ -142,7 +142,21 @@ impl TimelinePanel {
             prop_rows,
         } = hits;
         let pointer = ui.input(|i| i.pointer.interact_pos());
-        let released = ui.input(|i| i.pointer.any_released());
+        let released = ui.input(|i| i.pointer.primary_released());
+        if !released
+            && let Some(
+                Drag::MatteWhip { origin, .. }
+                | Drag::PickWhip { origin, .. }
+                | Drag::ExprWhip { origin, .. },
+            ) = &self.drag
+        {
+            bae_ui::dock::gesture::guide(
+                ui.ctx(),
+                *origin,
+                pointer,
+                Stroke::new(1.5, color::ACCENT),
+            );
+        }
         // A marquee box may cross from the outline into the time graph and
         // back (AE draws it over both).
         let rows_area =
@@ -325,15 +339,7 @@ impl TimelinePanel {
                     self.drag = None;
                 }
             }
-            Some(Drag::MatteWhip {
-                layer,
-                targets,
-                origin,
-            }) => {
-                if let Some(p) = pointer {
-                    ui.painter()
-                        .line_segment([origin, p], Stroke::new(1.5, color::ACCENT));
-                }
+            Some(Drag::MatteWhip { layer, targets, .. }) => {
                 if released {
                     self.drag = None;
                     if let Some(p) = pointer
@@ -345,19 +351,14 @@ impl TimelinePanel {
                 }
             }
             Some(Drag::PickWhip {
-                layer,
-                mut layers,
-                origin,
+                layer, mut layers, ..
             }) => {
-                if let Some(p) = pointer {
-                    ui.painter()
-                        .line_segment([origin, p], Stroke::new(1.5, color::ACCENT));
-                    // The layer it would parent to is outlined (AE).
-                    if let Some((r, target)) = layer_rows.iter().find(|(r, _)| r.contains(p))
-                        && *target != layer
-                    {
-                        outline(ui, *r);
-                    }
+                // The layer it would parent to is outlined (AE).
+                if let Some(p) = pointer
+                    && let Some((r, target)) = layer_rows.iter().find(|(r, _)| r.contains(p))
+                    && *target != layer
+                {
+                    outline(ui, *r);
                 }
                 if released {
                     self.drag = None;
@@ -375,19 +376,7 @@ impl TimelinePanel {
                     }
                 }
             }
-            Some(Drag::ExprWhip { whip, origin }) => {
-                if let Some(p) = pointer {
-                    ui.painter()
-                        .line_segment([origin, p], Stroke::new(1.5, color::ACCENT));
-                    if let Some(r) = prop_rows
-                        .iter()
-                        .map(|(r, ..)| r)
-                        .chain(layer_rows.iter().map(|(r, _)| r))
-                        .find(|r| r.contains(p))
-                    {
-                        outline(ui, *r);
-                    }
-                }
+            Some(Drag::ExprWhip { whip, .. }) => {
                 if released {
                     self.drag = None;
                     let now = session.lock().time(&info.path);

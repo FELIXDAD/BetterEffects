@@ -1753,6 +1753,15 @@ impl GraphEditor {
         live: bool,
         waveform: &mut dyn FnMut(&Ui, &PrimPath, Rect),
     ) -> GraphOut {
+        if self.drag.is_some()
+            && bae_ui::dock::gesture::interrupted(ui.ctx())
+            && let Some(GDrag::Marquee {
+                base, base_dims, ..
+            }) = self.drag.take()
+        {
+            session.lock().selected_keys = base;
+            self.sel_dims = base_dims;
+        }
         let mut out = GraphOut::default();
         let stage = cx.stage;
         let bar = Rect::from_min_max(pos2(rect.left(), rect.bottom() - BAR_H), rect.max);
@@ -1779,7 +1788,7 @@ impl GraphEditor {
             .labeled(egui::WidgetType::Other, tr("Graph Editor"));
         let pointer = ui.input(|i| i.pointer.interact_pos());
         let mods = ui.input(|i| i.modifiers);
-        let released = ui.input(|i| i.pointer.any_released());
+        let released = ui.input(|i| i.pointer.primary_released());
 
         // Snap targets (comp times): CTI, comp start / end, work area, In / Out points,
         // other keyframes.
@@ -2216,6 +2225,9 @@ impl GraphEditor {
             }
             session.lock().selected_keys = selected;
             self.sel_dims = dims;
+        }
+        if !released && self.drag.is_some() {
+            bae_ui::dock::gesture::watch(ui.ctx());
         }
         // Release: one key.edit for the whole drag.
         if released
