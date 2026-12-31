@@ -245,26 +245,26 @@ fn aep_empty_fills_use_descriptors_and_raster_gradients_keep_their_pixels() {
 }
 
 #[test]
-fn aep_shape_fill_is_not_cropped_to_its_saved_vector_preview() {
+fn aep_solid_fill_covers_the_document_with_or_without_a_vector_mask() {
     use bae_interop_psd::format::{
         Compression, Descriptor, LayerRecord, PsdBuilder, TaggedBlock, VersionedDescriptor,
         descriptor::Value as D,
         layer::{ChannelData, Rect},
     };
-    let mut file = PsdBuilder::new(8, 4).build().unwrap();
+    let mut file = PsdBuilder::new(256, 128).build().unwrap();
     let color = Descriptor::new("RGBC")
-        .with("Rd  ", D::Double(255.))
-        .with("Grn ", D::Double(0.))
-        .with("Bl  ", D::Double(255.));
+        .with("Rd  ", D::Double(238.))
+        .with("Grn ", D::Double(75.))
+        .with("Bl  ", D::Double(127.));
     let fill = Descriptor::new("null").with("Clr ", D::Descriptor(color));
     let saved = LayerRecord {
-        rect: Rect::from_xywh(3, 1, 2, 2),
-        channels: [(-1, 255), (0, 255), (1, 0), (2, 255)]
+        rect: Rect::from_xywh(104, 48, 48, 32),
+        channels: [(-1, 255), (0, 0), (1, 0), (2, 0)]
             .into_iter()
             .map(|(id, v)| ChannelData {
                 id,
                 compression: Some(Compression::Raw),
-                data: vec![v; 4],
+                data: vec![v; 48 * 32],
             })
             .collect(),
         blocks: vec![TaggedBlock::new(
@@ -281,28 +281,33 @@ fn aep_shape_fill_is_not_cropped_to_its_saved_vector_preview() {
             canvas,
         })
     };
-    let raster = select(PixelMask::AfterEffects, false);
-    let fallback = decode(&file, raster).unwrap();
-    assert_eq!((fallback.width, fallback.height), (2, 2));
-    for key in [*b"vmsk", *b"vsms"] {
+    let native = select(PixelMask::AsSaved, false);
+    let fallback = decode(&file, native).unwrap();
+    assert_eq!((fallback.width, fallback.height), (48, 32));
+    assert!(fallback.rgba.iter().all(|p| *p == [0., 0., 0., 1.]));
+    for key in [None, Some(*b"vmsk"), Some(*b"vsms")] {
         file.layers_mut()[0].blocks.truncate(1);
-        file.layers_mut()[0]
-            .blocks
-            .push(TaggedBlock::new(key, vec![0, 0, 0, 3, 0, 0, 0, 0]));
-        let saved = decode(&file, select(PixelMask::AsSaved, false)).unwrap();
-        assert_eq!((saved.width, saved.height), (2, 2));
-        assert_eq!(saved.rgba, fallback.rgba);
+        if let Some(key) = key {
+            file.layers_mut()[0]
+                .blocks
+                .push(TaggedBlock::new(key, vec![0, 0, 0, 3, 0, 0, 0, 0]));
+        }
+        assert_eq!(decode(&file, native).unwrap().rgba, fallback.rgba);
         for canvas in [true, false] {
             let layer = select(PixelMask::AfterEffects, canvas);
             let (shown, offset) = decode_shown(&file, layer).unwrap();
-            assert_eq!((shown.width, shown.height, offset), (8, 4, [0, 0]));
+            assert_eq!((shown.width, shown.height, offset), (256, 128, [0, 0]));
             let Samples::Eight(pixels) = shown.rgba else {
                 panic!("expected 8-bit fill")
             };
-            assert_eq!(pixels, [[255, 0, 255, 255]; 32]);
-            assert_eq!(decode(&file, layer).unwrap().rgba, [[1., 0., 1., 1.]; 32]);
+            assert!(pixels.iter().all(|p| *p == [238, 75, 127, 255]));
+            let color = [238. / 255., 75. / 255., 127. / 255., 1.];
+            let full = decode(&file, layer).unwrap();
+            assert_eq!((full.width, full.height), (256, 128));
+            assert!(full.rgba.iter().all(|p| *p == color));
         }
     }
     file.layers_mut()[0].blocks[0] = TaggedBlock::new(*b"SoCo", vec![]);
+    let raster = select(PixelMask::AfterEffects, false);
     assert_eq!(decode(&file, raster).unwrap().rgba, fallback.rgba);
 }
