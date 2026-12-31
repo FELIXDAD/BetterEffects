@@ -689,6 +689,7 @@ impl Document {
     /// A new untitled project; changes are attributed to the local user. Every
     /// stage event is recorded in `history` (the History panel's data).
     pub fn new(history: Option<Arc<HistoryLog>>) -> Self {
+        bae_model::project::HistoryRewrite::set_backup_suffix(|| tr(" (before history cleanup)"));
         let project = Project::new();
         let mut doc = Document {
             activity: bae_sync::Activity::new(),
@@ -1355,7 +1356,10 @@ impl Document {
     /// Show a version read-only in place of the project.
     pub fn view_version(&mut self, id: &CheckpointId, name: &str) -> anyhow::Result<()> {
         let mut versions = self.versions.lock();
-        let view = versions.history.view(&self.project.stage, id)?;
+        let view = versions
+            .history
+            .view(&self.project.stage, id)
+            .map_err(|e| Self::local_version_error(e.into()))?;
         versions.viewing = Some(id.clone());
         self.viewing = Some(Viewing {
             name: name.to_owned(),
@@ -1495,7 +1499,18 @@ impl Document {
         let applied = self.apply_restore(&request, pending.version());
         // Held until applied: it holds what was made.
         drop(pending);
-        Some(applied)
+        Some(applied.map_err(Self::local_version_error))
+    }
+
+    fn local_version_error(error: anyhow::Error) -> anyhow::Error {
+        if matches!(
+            error.downcast_ref::<bae_sync::SyncError>(),
+            Some(bae_sync::SyncError::VersionNotAvailable(_))
+        ) {
+            anyhow::anyhow!("{}", tr("This version is not on this computer."))
+        } else {
+            error
+        }
     }
 
     fn apply_restore(

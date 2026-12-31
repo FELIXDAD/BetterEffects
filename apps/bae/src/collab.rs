@@ -1745,6 +1745,11 @@ pub const ZH: &[(&str, &str)] = &[
         "The branch you were working on was deleted. You are on the main line now.",
         "你正在使用的分支已被删除，现在回到主线。",
     ),
+    (" (before history cleanup)", "（瘦身前备份）"),
+    (
+        "This version is not on this computer.",
+        "这个版本不在这台电脑上。",
+    ),
     ("Restore Version", "恢复版本"),
     (" ({n} more)", "（另有 {n} 项）"),
     ("Retry", "重试"),
