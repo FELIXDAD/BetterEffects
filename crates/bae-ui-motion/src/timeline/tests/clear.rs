@@ -702,3 +702,32 @@ fn refused_style_cut_does_not_disable_the_previous_copy() {
     );
     assert!(h.stage.has_prim(&other));
 }
+
+#[test]
+fn copying_a_style_row_replaces_a_previous_layer_copy_without_adding_a_layer() {
+    for suffix in ["styles", "styles#dropShadow"] {
+        let (mut h, from, _) = styled();
+        let target = h.layer("solid");
+        let mut tl = TimelinePanel::default();
+        tl.expanded.insert(from.to_string());
+        tl.expanded.insert(format!("{from}#styles"));
+        style_select(&h, std::slice::from_ref(&from), vec![]);
+        style_action(&mut h, &mut tl, ids::COPY);
+        assert!(!h.session().lock().layer_clipboard.is_empty());
+
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let id = format!("{from}#{suffix}");
+        let at = tl.last_groups.iter().find(|r| r.0 == id).unwrap().2;
+        h.click(&mut tl, at, Modifiers::NONE);
+        assert!(h.session().lock().selected_groups.contains(&id));
+        style_action(&mut h, &mut tl, ids::COPY);
+        style_select(&h, std::slice::from_ref(&target), vec![]);
+        let before = query::comp_layers(&h.stage, &h.comp);
+        style_action(&mut h, &mut tl, ids::PASTE);
+        assert_eq!(query::comp_layers(&h.stage, &h.comp), before, "{suffix}");
+        let p = layer_styles::effective_styles(&h.stage, &target).unwrap();
+        assert!(query::attr_spec(&h.stage, &p, &param_attr(100)).is_some());
+        h.undo();
+        assert!(layer_styles::effective_styles(&h.stage, &target).is_none());
+    }
+}
