@@ -310,7 +310,11 @@ impl ProjectContents {
             }
             let seen = container::stamp(path);
             let theirs = match own {
-                Some(o) if seen.is_some() && seen != o.stamp => {
+                Some(o)
+                    if seen.is_some()
+                        && seen != o.stamp
+                        && !super::compact::same_save(path, o, seen) =>
+                {
                     crate::durable::read_again(|| Theirs::read(path, o, self), ProjectError::io)?
                 }
                 _ => Theirs::default(),
@@ -816,8 +820,15 @@ struct Theirs {
     holds_files: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static REREADS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 impl Theirs {
     fn read(path: &Path, own: &Origin, ours: &ProjectContents) -> Result<Self, ProjectError> {
+        #[cfg(test)]
+        REREADS.with(|n| n.set(n.get() + 1));
         let mut file = container::ProjectDocs::open(path)?;
         let other = || Err(ProjectError::OtherProject(path.to_owned()));
         let same_id = match (&own.id, file.id()) {

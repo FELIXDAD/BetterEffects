@@ -21,6 +21,37 @@ pub struct HistoryRewrite {
     id: String,
 }
 
+// A completed cleanup changes the physical package, never its logical head.
+// Only bridge the exact input and output generations of a verified rewrite.
+// Other processes, evicted entries and incomplete timestamps take the normal
+// disk-merge path. No project-provided metadata can create such a receipt.
+struct Replacement {
+    path: PathBuf,
+    id: String,
+    before: Stamp,
+    after: Stamp,
+    inode: Option<super::Inode>,
+}
+static REPLACED: std::sync::Mutex<Vec<Replacement>> = std::sync::Mutex::new(Vec::new());
+
+pub(super) fn same_save(path: &Path, own: &super::contents::Origin, seen: Stamp) -> bool {
+    if !matches!((own.stamp, seen), (Some((_, Some(_))), Some((_, Some(_))))) {
+        return false;
+    }
+    let file = REPLACED
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|r| {
+            r.path == path
+                && Some(&r.id) == own.id.as_ref()
+                && r.before == own.stamp
+                && r.after == seen
+        })
+        .map(|r| r.inode);
+    file.is_some_and(|inode| inode == super::inode_of(path) && container::file_id(path) == own.id)
+}
+
 impl HistoryRewrite {
     /// Capture the source before planning the cut. In particular a save that
     /// occurs while encoding checkpoints invalidates the plan.
@@ -220,7 +251,27 @@ impl HistoryRewrite {
             }
             super::sync_parent(path);
             super::fault_point()?;
-            container::put_in_place_while(&tmp, path, &still).map_err(io_err(path))
+            // Capture the temporary file, not the destination: a different
+            // writer may replace the latter immediately after our rename.
+            let after = container::stamp(&tmp);
+            let inode = super::inode_of(&tmp);
+            let installed =
+                container::put_in_place_while(&tmp, path, &still).map_err(io_err(path))?;
+            if installed {
+                let mut recent = REPLACED.lock().unwrap();
+                recent.retain(|r| r.path != *path);
+                if recent.len() >= 32 {
+                    recent.swap_remove(0);
+                }
+                recent.push(Replacement {
+                    path: path.clone(),
+                    id: self.id.clone(),
+                    before: self.seen,
+                    after,
+                    inode,
+                });
+            }
+            Ok(installed)
         })();
         if let Some(copy) = original {
             let _ = fs::remove_file(copy);
@@ -243,6 +294,61 @@ mod tests {
     fn change() -> BTreeMap<String, Vec<u8>> {
         BTreeMap::from([("checkpoints/one".into(), vec![7; 4096])])
     }
+    #[test]
+    fn saving_after_our_cut_skips_the_reread_but_imports_another_writers_changes() {
+        use crate::project::{contents::REREADS, sublayer_file};
+        use crate::{AuthorId, CommandRegistry, loro::ExportMode};
+        let edit = |p: &mut Project, name: &str| {
+            CommandRegistry::with_builtins()
+                .execute(
+                    &mut p.stage,
+                    &AuthorId::system(),
+                    "prim.create",
+                    serde_json::json!({"path":name,"prim_type":"Layer"}),
+                )
+                .unwrap();
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Film.bae");
+        Project::new().save_as(&file).unwrap();
+        let mut first = Project::open(&file).unwrap();
+        edit(&mut first, "/Before");
+        edit(&mut first, "/Cut");
+        first.save().unwrap();
+        let mut second = Project::open(&file).unwrap();
+        let layer = first.stage.sublayers().next().unwrap();
+        let doc = layer.doc();
+        let slim = doc
+            .export(ExportMode::shallow_snapshot(&doc.oplog_frontiers()))
+            .unwrap();
+        let entries = BTreeMap::from([(sublayer_file(layer.id()), slim)]);
+        assert!(
+            HistoryRewrite::begin(&file)
+                .unwrap()
+                .replace(entries)
+                .unwrap()
+        );
+        assert_ne!(
+            first.origin.as_ref().unwrap().stamp,
+            container::stamp(&file)
+        );
+        REREADS.with(|n| n.set(0));
+        edit(&mut first, "/Local");
+        first.save().unwrap();
+        assert_eq!(REREADS.with(std::cell::Cell::get), 0);
+        edit(&mut second, "/Remote");
+        second.save().unwrap();
+        assert!(second.stage.has_prim(&"/Local".parse().unwrap()));
+        REREADS.with(|n| n.set(0));
+        edit(&mut first, "/Again");
+        first.save().unwrap();
+        assert_eq!(REREADS.with(std::cell::Cell::get), 1);
+        let reopened = Project::open(&file).unwrap();
+        for path in ["/Before", "/Cut", "/Local", "/Remote", "/Again"] {
+            assert!(reopened.stage.has_prim(&path.parse().unwrap()));
+        }
+    }
+
     #[test]
     fn history_rewrite_retries_an_empty_reserved_backup() {
         let d = tempfile::tempdir().unwrap();
