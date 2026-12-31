@@ -122,7 +122,7 @@ pub(super) unsafe extern "C" fn texture(
     if !scale.is_null() || !rect.is_null() || !matrix.is_null() {
         // A transformed request needs different pixels.
         // SAFETY: clear the out handle before rejecting it.
-        unsafe { super::fresh(out) };
+        let _ = unsafe { super::fresh(out) };
         return bad();
     }
     // SAFETY: the suite's writable texture output.

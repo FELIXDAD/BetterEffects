@@ -1398,6 +1398,7 @@ fn recompile_layers(stage: &Stage, comp: &CompiledComp, dirty: &[Dirty]) -> Opti
         layers,
         places: now,
         markers: comp.markers.clone(),
+        external_renderer: comp.external_renderer.clone(),
         ..*comp
     })
 }
