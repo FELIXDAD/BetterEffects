@@ -1,0 +1,58 @@
+name: Prepare the three ordinary 4K runners for a separate Windows machine
+on: { push: { branches: ['tmp/aeio-pack-5090-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 3, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - name: Build the previously measured runners and Looks, verify all four sizes
+        run: |
+          set -euo pipefail
+          mkdir results bench
+          paths=(crates/bae-aex-host/src crates/bae-aex-runner/src crates/bae-aex/src crates/bae-media/src crates/bae-render/src crates/bae-ui-motion/src)
+          for n in 1 2; do
+            git restore --source="HEAD^$((n+1))" --worktree -- "${paths[@]}"
+            cargo build --locked --release -p bae-aex-runner --bin bae-aex-runner
+            cp target/release/bae-aex-runner.exe "bench/$n.exe"
+          done
+          git restore --worktree -- "${paths[@]}"
+          git diff --exit-code -- crates
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          config=$(python -c 'from pathlib import Path; import os; d=Path(os.environ.get("CARGO_HOME",Path.home()/".cargo"))/"registry"/"src";print("target.x86_64-pc-windows-msvc.rustflags="+str(["--remap-path-prefix="+str(p)+"=" for p in d.iterdir()]).replace(chr(92)*2,chr(92)))')
+          echo "$config"
+          cargo build --release --locked -p bae -p bae-aex-runner --bin bae-aex-runner --config "$config"
+          cp target/release/bae-aex-runner.exe bench/3.exe
+          cargo build --locked --release -p bae-aex-runner --example looks
+          cp target/release/examples/looks.dll bench/looks.aex
+          mkdir -p package
+          mv bench package/
+          printf '%s\n' 'from pathlib import Path' 'import hashlib, json, os, re, statistics, subprocess' '' 'root = Path.cwd()' 'out = root / "results"' 'out.mkdir(exist_ok=True)' 'if (out / "rotate.json").exists():' '    raise SystemExit("Results already exist here. Use a fresh directory.")' 'for name in ("BAE_HOME","TEMP","TMP"):' '    os.environ[name] = str(out)' 'os.environ["BAE_AEX_PLUGIN_PATH"] = str(root/"bench")' 'bench = root / "bench"' 'plugin = bench / "looks.aex"' 'rows = []' 'for binary in sorted(bench.glob("*")):' '    with binary.open("rb") as f:' '        print("MEASURED",binary.name,binary.stat().st_size, hashlib.sha256(f.read()).hexdigest())' 'for rnd, order in enumerate([(1,2,3),(2,3,1),(3,1,2)], 1):' '    for pos, version in enumerate(order, 1):' '        command = [bench / f"{version}.exe","try","--frames","3840x2160x16",plugin]' '        proc = subprocess.run(command, env={**os.environ,"BAE_AEX_TIMING":"1","BAE_AEX_ONLY_PLUGIN_PATH":"1"},' '                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=100, check=True)' '        ts = [float(v) for v in re.findall(rb"timing: RENDER ([\d.]+) ms",proc.stderr)]' '        assert len(ts)==16, (proc.stdout[-600:],proc.stderr[-600:])' '        assert b"plug-in wrote into its input" not in proc.stdout' '        row = dict(round=rnd, position=pos, version=version, first=ts[0],' '                   median=statistics.median(ts[1:]), frames=ts)' '        rows.append(row)' '        print("ORDER",rnd,pos,version,row["first"],row["median"],ts,flush=True)' '(out / "rotate.json").write_text(json.dumps(rows, indent=2))' 'for k in ["version","position","round"]:' '    for n in (1,2,3):' '        group = [r for r in rows if r[k]==n]' '        print("GROUP",k,n, "median",statistics.median(r["median"] for r in group),' '              "pooled",statistics.median(t for r in group for t in r["frames"][1:]))' > package/rotate-016.py
+          printf '%s\n' 'MEASURED 1.exe 4035584 50b999ec3b63e3ae79d6cfec08900cea32e5ec4a3b235b331e6a509cff463897' 'MEASURED 2.exe 4115456 57f83e3809cfe668a1e93c4f2abc3ab8cafeaaea35a1f1c3f364570dec66cb54' 'MEASURED 3.exe 4114432 e116c6f4119ab353a1976a16546afe55babf587f71e30d9278fa39df1a8c13e6' 'MEASURED looks.aex 125440 e2470c90d40a1e49c19740b8a5953592a809d41927856be342ee957b4ef68edf' 'ORDER 1 1 1 2.24 2.3 [2.24, 2.07, 2.3, 2.12, 2.4, 2.14, 2.41, 1.93, 2.09, 2.32, 2.13, 2.34, 2.45, 2.4, 2.38, 2.3]' 'ORDER 1 2 2 2.12 2.24 [2.12, 2.29, 2.03, 2.3, 2.24, 2.31, 2.24, 2.26, 2.28, 2.13, 2.04, 2.15, 2.15, 2.31, 2.34, 2.21]' 'ORDER 1 3 3 2.35 2.2 [2.35, 2.25, 2.1, 2.09, 2.18, 2.15, 2.19, 2.37, 2.2, 2.04, 2.13, 2.31, 2.29, 2.26, 2.32, 2.39]' 'ORDER 2 1 2 2.46 2.29 [2.46, 2.27, 2.39, 2.27, 2.3, 2.48, 2.17, 2.3, 2.29, 2.1, 2.29, 2.33, 2.27, 2.31, 2.42, 2.05]' 'ORDER 2 2 3 4.91 2.27 [4.91, 2.51, 2.47, 2.57, 2.21, 2.29, 2.25, 2.36, 2.06, 2.09, 2.29, 2.07, 2.4, 2.08, 2.16, 2.27]' 'ORDER 2 3 1 2.18 2.2 [2.18, 2.27, 2.21, 2.3, 2.14, 2.2, 2.2, 2.24, 2.01, 2.29, 2.16, 2.26, 2.23, 2.0, 2.11, 1.95]' 'ORDER 3 1 3 2.03 2.2 [2.03, 2.08, 2.08, 2.15, 1.92, 2.2, 2.19, 2.07, 2.29, 2.18, 2.24, 3.0, 2.35, 2.46, 2.67, 2.26]' 'ORDER 3 2 1 2.24 2.2 [2.24, 2.27, 2.01, 2.23, 2.03, 2.2, 2.01, 2.14, 2.26, 2.04, 2.29, 2.24, 2.1, 2.3, 2.04, 2.22]' 'ORDER 3 3 2 2.29 2.19 [2.29, 2.28, 2.25, 2.46, 2.18, 2.13, 2.09, 2.37, 2.19, 2.01, 2.23, 2.08, 2.28, 1.92, 1.94, 2.4]' 'GROUP version 1 median 2.2 pooled 2.21' 'GROUP version 2 median 2.24 pooled 2.27' 'GROUP version 3 median 2.2 pooled 2.24' 'GROUP position 1 median 2.29 pooled 2.29' 'GROUP position 2 median 2.24 pooled 2.24' 'GROUP position 3 median 2.2 pooled 2.2' 'GROUP round 1 median 2.24 pooled 2.25' 'GROUP round 2 median 2.27 pooled 2.27' 'GROUP round 3 median 2.2 pooled 2.2' > package/windows-52937336396.txt
+          python -m py_compile package/rotate-016.py
+          wc -c package/bench/*
+          if [ "$(wc -c <package/bench/3.exe)" -ne 4114432 ]; then
+            echo "Recheck the third binary with the full release graph"
+            cargo xtask size --no-breakdown --json results/size-writers.json || test -s results/size-writers.json
+            cp target/release/bae-aex-runner.exe package/bench/3.exe
+          fi
+          cd package
+          wc -c bench/*
+          sha256sum bench/* rotate-016.py | tee checksums.txt
+          python -c 'from pathlib import Path; expected={"1.exe":4035584,"2.exe":4115456,"3.exe":4114432,"looks.aex":125440}; assert {p.name:p.stat().st_size for p in Path("bench").iterdir()}==expected'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aeio-5090
+          if-no-files-found: error
+          path: |
+            package/bench/*
+            package/rotate-016.py
+            package/windows-52937336396.txt
+            package/checksums.txt
+          retention-days: 2
