@@ -206,6 +206,37 @@ fn row_name(row: &crate::ui::ShortcutRow, zh: bool) -> String {
     }
 }
 
+/// Include every built-in keymap and its extensions, even bindings shadowed in
+/// the current workspace. The editor and its conflict prompt share these titles.
+#[test]
+fn every_default_shortcut_has_a_localized_action_name() {
+    let mut a = assemble();
+    let maps = a.app.get_registry::<Keymap>().unwrap().snapshot();
+    let workbench = a.workspace.workbench();
+    let mut missing = Vec::new();
+    let mut checked = 0;
+    for map in maps.iter() {
+        for binding in workbench.extended_keymap(map.id()).bindings {
+            checked += 1;
+            let (title, _) = workbench.command_title_parts(&binding.action, &binding.params);
+            if title.trim().is_empty()
+                || title == binding.action
+                || i18n::translation(&title)
+                    .is_none_or(|zh| zh.trim().is_empty() || zh == binding.action)
+            {
+                missing.push(format!(
+                    "{} {} {}: {title}",
+                    map.id(),
+                    binding.action,
+                    binding.params
+                ));
+            }
+        }
+    }
+    assert!(checked > 50, "only {checked} default shortcuts");
+    assert!(missing.is_empty(), "unnamed shortcuts: {missing:#?}");
+}
+
 /// #140: every row of the Keyboard Shortcuts window (every bindable command and
 /// variant) has its own name, in English and in Chinese: no four "Next Frame" rows
 /// for PageUp / PageDown / Shift+PageUp / Shift+PageDown.

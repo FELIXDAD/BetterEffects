@@ -7,7 +7,8 @@ fn vr_fractal_noise(@builtin(global_invocation_id) id: vec3u) {
     let ray = sphere_ray(uv_at(center,eye.rect),eye.fov);
     let rotation = vec3f(params.tilt_x_axis,params.pan_y_axis,params.roll_z_axis);
     let sub_rotation = vec3f(params.sub_tilt_x_axis,params.sub_pan_y_axis,params.sub_roll_z_axis);
-    var direction = rotate_ray(ray,rotation,true);
+    var direction = ray;
+    if any(rotation != vec3f(0)) { direction = rotate_ray(ray,rotation,true); }
     var frequency = 64.0/params.scale;
     var amplitude = 1.0;
     var sum = 0.0;
@@ -24,7 +25,9 @@ fn vr_fractal_noise(@builtin(global_invocation_id) id: vec3u) {
         sum += weight*v;
         peak = max(peak,weight*v);
         total += weight;
-        direction = rotate_ray(direction,sub_rotation,true);
+        if any(sub_rotation != vec3f(0)) {
+            direction = rotate_ray(direction,sub_rotation,true);
+        }
         frequency /= params.sub_scaling*0.01;
         amplitude *= params.sub_influence*0.01;
     }

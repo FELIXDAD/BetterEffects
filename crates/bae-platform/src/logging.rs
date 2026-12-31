@@ -11,6 +11,7 @@
 //!   in `….1.log`, `….2.log`. Old files beyond [`LogOptions::keep_files`] are
 //!   deleted at startup.
 //! * Records from the `log` crate (wgpu, winit, egui) are forwarded to `tracing`.
+//!   Release builds retain records through debug for both APIs.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, IsTerminal, Write};
@@ -562,6 +563,18 @@ impl<'a> MakeWriter<'a> for SinkWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_logging_apis_keep_debug_and_limit_trace_to_development() {
+        use tracing::level_filters::{LevelFilter, STATIC_MAX_LEVEL};
+        if cfg!(debug_assertions) {
+            assert_eq!(STATIC_MAX_LEVEL, LevelFilter::TRACE);
+            assert_eq!(log::STATIC_MAX_LEVEL, log::LevelFilter::Trace);
+        } else {
+            assert_eq!(STATIC_MAX_LEVEL, LevelFilter::DEBUG);
+            assert_eq!(log::STATIC_MAX_LEVEL, log::LevelFilter::Debug);
+        }
+    }
 
     /// The same warning (target and fields) is written once; another
     /// warning, or the same text with another value, is written too, and

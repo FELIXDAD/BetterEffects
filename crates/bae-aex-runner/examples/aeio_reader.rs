@@ -209,10 +209,16 @@ unsafe fn read(path: *const u16) -> Option<[u8; LENGTH]> {
     bytes.starts_with(b"BAE3").then_some(bytes)
 }
 
-unsafe extern "C" fn verify(_: Basic, sig: i32, path: *const u16, yes: *mut u8) -> i32 {
-    // SAFETY: input file name and output boolean of this call.
+unsafe extern "C" fn verify(data: Basic, sig: i32, path: *const u16, yes: *mut u8) -> i32 {
+    // SAFETY: the host supplies the name, output boolean and any callback
+    // for this call. The diagnostic is a static, terminated string.
     unsafe {
         *yes = u8::from(read(path).is_some());
+        if *yes == 0
+            && let Some(report) = data.as_ref().and_then(|basic| basic.msg_func)
+        {
+            report(BAD, c"Invalid BAE Three header".as_ptr());
+        }
         event("VerifyFileImportable", &format!("{sig:08x} {}", *yes));
     }
     0
@@ -542,6 +548,25 @@ mod reader_options;
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn a_rejected_input_reports_one_diagnostic_and_returns_success() {
+        static REPORTS: AtomicU32 = AtomicU32::new(0);
+        unsafe extern "C" fn report(err: ae::A_Err, msg: *const ae::A_char) {
+            // SAFETY: verify passes a static C string.
+            if err == BAD && unsafe { CStr::from_ptr(msg) } == c"Invalid BAE Three header" {
+                REPORTS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let mut yes = 1;
+        // SAFETY: only msg_func is needed. An empty path cannot open a movie.
+        unsafe {
+            let mut basic: ae::AEIO_BasicData = std::mem::zeroed();
+            basic.msg_func = Some(report);
+            assert_eq!(verify(&mut basic, SIG, [0].as_ptr(), &mut yes), 0);
+        }
+        assert_eq!((yes, REPORTS.load(Ordering::Relaxed)), (0, 1));
+    }
 
     #[test]
     fn verification_reads_the_header_and_checks_all_three_colours() {

@@ -8,9 +8,10 @@ use bae_ui::theme::{self, color};
 use bae_ui::{Accessible as _, dialog, tr, widgets};
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
-use crate::panel::{MarketPanel, PAD, Shelf};
+use crate::panel::{MarketPanel, PAD};
 use crate::place::{self, Place};
 use crate::service::Service;
+use crate::shelves::{self, On};
 
 const GAP: f32 = 14.0;
 const NARROWEST: f32 = 214.0;
@@ -123,7 +124,7 @@ impl MarketPanel {
         }
     }
 
-    pub(crate) fn cards_ui(&mut self, ui: &mut Ui, service: &Arc<Service>, shelf: Shelf) {
+    pub(crate) fn cards_ui(&mut self, ui: &mut Ui, service: &Arc<Service>, on: On) {
         let (catalog, looking, offline) = {
             let state = service.state();
             (state.catalog.clone(), state.looking, state.offline.clone())
@@ -155,8 +156,9 @@ impl MarketPanel {
             }
             return;
         };
-        let mut found = catalog.search(&self.search, shelf.category);
-        found.retain(|listing| shelf.has(listing));
+        let groups = shelves::groups(&catalog);
+        let mut found = catalog.search(&self.search, None);
+        found.retain(|listing| on.has(&groups, &listing.places()));
         if self.search.trim().is_empty() {
             // (What is not there yet comes first: the rest is found where it is used.)
             let state = service.state();
@@ -181,7 +183,7 @@ impl MarketPanel {
         let rows = found.len().div_ceil(columns);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .id_salt(("market cards", shelf))
+            .id_salt(("market cards", on))
             .show_viewport(ui, |ui, view| {
                 let height = rows as f32 * (size.y + GAP) + 6.0;
                 let (all, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());

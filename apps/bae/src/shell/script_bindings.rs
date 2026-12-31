@@ -7,12 +7,18 @@ use std::sync::Arc;
 
 #[derive(Debug)]
 struct Bindings {
+    frame: Arc<crate::cep::Frame>,
+    panels: Arc<Registry<bae_ui::PanelKind>>,
     menu: Arc<Registry<MenuItemSpec>>,
     keys: Arc<Registry<KeymapBindings>>,
 }
 
 pub(super) fn install(app: &mut AppBuilder) {
+    let frame = Arc::new(crate::cep::Frame::default());
+    app.insert_resource(frame.clone());
     let bindings = Bindings {
+        frame,
+        panels: app.registry(),
         menu: app.registry(),
         keys: app.registry(),
     };
@@ -20,10 +26,29 @@ pub(super) fn install(app: &mut AppBuilder) {
 }
 
 impl ScriptBindings for Bindings {
-    fn update(&self, id: &str, entries: &[ScriptEntry], templates: &[TemplateEntry]) {
+    fn update(
+        &self,
+        id: &str,
+        entries: &[ScriptEntry],
+        templates: &[TemplateEntry],
+        plugin: Option<&bae_plugin::LoadedPlugin>,
+    ) {
         let owner = Owner::plugin(id);
+        let pages = self.frame.update_pages(id, plugin, &self.panels);
         self.menu.batch(|tx| {
             tx.unregister_owner(&owner);
+            for (key, title) in pages {
+                let menu = MenuItemSpec::new(
+                    &["Window", "Extensions"],
+                    &title,
+                    bae_ui::action::ids::OPEN_PANEL,
+                )
+                .params(serde_json::json!({"id": key, "float":[636,453]}))
+                .workspace(bae_ui_motion::menus::WORKSPACE);
+                if let Err(error) = tx.register(owner.clone(), format!("menu.window.{key}"), menu) {
+                    tracing::warn!("{error}");
+                }
+            }
             for entry in entries {
                 let Some(path) = &entry.menu else { continue };
                 let action = &entry.info.id;
@@ -107,6 +132,37 @@ mod tests {
     use super::*;
     use crate::document::Document;
     use bae_plugin::{DirSource, PluginModule, PluginRuntime, Scope};
+
+    #[test]
+    fn panel_install_update_and_unload_revoke_old_pages() {
+        let mut builder = AppBuilder::new();
+        install(&mut builder);
+        builder.add_module(PluginModule);
+        let app = builder.build();
+        let runtime = app.resource::<PluginRuntime>().unwrap();
+        let pages = &app.resource::<Arc<crate::cep::Frame>>().unwrap().pages;
+        let menu = app.get_registry::<MenuItemSpec>().unwrap();
+        let kinds = app.get_registry::<bae_ui::PanelKind>().unwrap();
+        let package = DirSource::new(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples/stagger"),
+        );
+        let id = runtime.load(&package, Scope::User).unwrap();
+        let key = format!("extension.{}.stagger", crate::cep::key_of(&id));
+        let item = format!("menu.window.{key}");
+        assert_eq!(menu.get(&item).unwrap().path, ["Window", "Extensions"]);
+        assert!(kinds.get(&key).is_some());
+        let page = || pages.lock().unwrap()[&key].clone();
+        let old = page();
+        runtime.load(&package, Scope::User).unwrap();
+        let new = page();
+        use std::sync::atomic::Ordering::Acquire;
+        assert!(old.revoked.load(Acquire));
+        assert!(!new.revoked.load(Acquire));
+        runtime.unload(&id).unwrap();
+        assert!(new.revoked.load(Acquire));
+        assert!(menu.get(&item).is_none() && kinds.get(&key).is_none());
+        assert!(pages.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn installed_grid_actions_follow_the_plugin_lifetime_in_an_open_document() {

@@ -118,7 +118,8 @@ impl Reader {
                 transport_keys: (kind == 0
                     && path.extension().and_then(|s| s.to_str()).is_some_and(|e| {
                         [
-                            "ts", "mts", "m2ts", "mpg", "mpeg", "vob", "m1v", "m2v", "h263", "263",
+                            "ts", "mts", "m2ts", "m2t", "mpg", "mpeg", "vob", "m1v", "m2v", "h263",
+                            "263",
                         ]
                         .iter()
                         .any(|s| s.eq_ignore_ascii_case(e))

@@ -232,11 +232,11 @@ pub struct Note {
 
 impl Note {
     pub(crate) fn new(staged: &Staged, release: Release) -> Self {
-        let zh = staged.package.locale.get(&["plugin", "name"]);
+        let others = staged.package.locale.all(&["plugin", "name"]);
         Self {
             format: FORMAT,
             id: staged.id().to_owned(),
-            name: Words::new(&staged.manifest().plugin.name, zh),
+            name: Words::new(&staged.manifest().plugin.name, others),
             release,
         }
     }

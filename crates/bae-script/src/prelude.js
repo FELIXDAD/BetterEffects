@@ -281,7 +281,17 @@
         }
         var open = at === undefined ? props.size || CONTAINERS.indexOf(c._m) >= 0
           : wanted.some(function (p) { return p === at || p.indexOf(at + "/") === 0; });
-        if (open) visit(c._children());
+        if (!open) continue;
+        var start = out.length;
+        visit(c._children());
+        if (out.length === start) continue;
+        if (c._m === "ADBE FreePin3 Mesh Atom") {
+          __lib.selectedMesh(c, out, start, groups, selectedProps());
+        } else if (c._m === "ADBE FreePin3" && !groups.has(at)) {
+          // A click in the viewer only stores the pin row, unlike a script
+          // selection. Expose its effect without also selecting it for Delete.
+          out.splice(start, 0, c);
+        }
       }
     })(layer._groups());
     // (What the tree does not show.)
@@ -1051,6 +1061,14 @@
             return add({ kind: type === "comp" ? "pre_comp" : "footage", source: item._p, duration: d });
           },
           byName: function (n) { return comp.layer(n); },
+          unprecompose: function (indices, allowChanges) {
+            var layers = indices.map(function (i) {
+              var row = Number.isInteger(i) && member(layersOf(comp._p), i - 1);
+              if (!row) throw new RangeError("invalid layer index");
+              return row.path;
+            });
+            return H("invoke", { id: "layer.unprecompose", params: { layers: layers, allow_changes: allowChanges === true } }).paths.map(function (p) { return mkLayer(p); });
+          },
           precompose: function (indices, name, moveAllAttributes) {
             var layers = indices.map(function (i) {
               var row = Number.isInteger(i) && member(layersOf(comp._p), i - 1);
@@ -2988,7 +3006,15 @@
     effectsActive: { get: function () { return this._i().effectsActive; }, set: function (v) { layerSetter("effectsActive").call(this, !!v); } },
     preserveTransparency: { get: function () { return this._i().preserveTransparency; }, set: function (v) { layerSetter("preserveTransparency").call(this, !!v); } },
     guideLayer: { get: function () { return this._i().guideLayer; }, set: function (v) { layerSetter("guideLayer").call(this, !!v); } },
-    blendingMode: { get: function () { return this._i().blendingMode; }, set: function (v) { layerSetter("blendingMode").call(this, String(v)); } },
+    blendingMode: {
+      get: function () { return modes[(this._i().blendingMode || "normal").toUpperCase()]; },
+      set: function (v) {
+        // Keep accepting BAE's original spelling on write.
+        var name = typeof v === "number" ? blendNames[v - 5212] : v;
+        if (typeof name !== "string" || blendNames.indexOf(name) < 0) badValue("blendingMode", NOT_AN_ENUM);
+        layerSetter("blendingMode").call(this, name);
+      }
+    },
     width: { get: function () { var s = this.source; return s ? s.width : this.containingComp.width; } },
     sourcePointToComp: {
       value: function (point) { return H("layerPoint", { path: this._p, point: point, toComp: true }); },
@@ -3178,8 +3204,9 @@
     layerByPath: function (path) { return mkLayer(path); },
     get rootFolder() { return new FolderItem("/"); },
     get activeItem() {
-      var c = H("context").activeComp;
-      return c ? new CompItem(c) : null;
+      var context = H("context");
+      if (context.activeComp) return new CompItem(context.activeComp);
+      return context.selectedItems.length === 1 ? mkItem(context.selectedItems[0]) : null;
     },
     get selection() { return Array.from(selectedItems()).map(function (p) { return mkItem(p); }); },
     get file() { return null; },
@@ -3382,9 +3409,16 @@
   g.PurgeTarget = Object.freeze({ ALL_CACHES: 1412, UNDO_CACHES: 1413, SNAPSHOT_CACHES: 1414, IMAGE_CACHES: 1415 });
   g.Language = Object.freeze({ ENGLISH: 1612, JAPANESE: 1613, GERMAN: 1614, FRENCH: 1615, ITALIAN: 1616, SPANISH: 1617, KOREAN: 1618, CHINESE: 1619, RUSSIAN: 1620, PORTUGUESE: 1621 });
   g.ResolveType = Object.freeze({ ACCEPT_THEIRS: 8612, ACCEPT_THEIRS_AND_COPY: 8613, ACCEPT_YOURS: 8614 });
+  // Numeric order in ExtendScript (Types-for-Adobe, AfterEffects 23.0).
+  // Keep the host's menu order for scripts that enumerate the keys.
+  var blendNames = ("normal dissolve dancing_dissolve darken multiply linear_burn color_burn classic_color_burn " +
+    "add lighten screen linear_dodge color_dodge classic_color_dodge overlay soft_light hard_light linear_light " +
+    "vivid_light pin_light hard_mix difference classic_difference exclusion hue saturation color luminosity " +
+    "stencil_alpha stencil_luma silhouette_alpha silhouette_luma alpha_add luminescent_premul " +
+    "lighter_color darker_color subtract divide").split(" ");
   var modes = {};
   var names = H("blendModes");
-  for (var m = 0; m < names.length; m++) modes[names[m].toUpperCase()] = names[m];
+  for (var m = 0; m < names.length; m++) modes[names[m].toUpperCase()] = 5212 + blendNames.indexOf(names[m]);
   modes.SILHOUETE_ALPHA = modes.SILHOUETTE_ALPHA;
   g.BlendingMode = Object.freeze(modes);
   g.KeyframeInterpolationType = KeyframeInterpolationType;

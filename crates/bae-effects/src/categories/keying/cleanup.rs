@@ -8,7 +8,7 @@ use crate::{
     rust_builtin,
 };
 use bae_gpu::wgpu;
-use bae_model::{EffectDef, ParamKind, Time, Value};
+use bae_model::{EffectDef, Time};
 use bae_render::{
     Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError, effect::LayerDependency,
 };
@@ -45,54 +45,7 @@ struct Cleanup {
 }
 
 pub(super) fn builtins() -> [Builtin; 2] {
-    let (def, names) = DefBuilder::new("ADBE Difference Matte2", "Difference Matte", "Keying")
-        .popup(
-            1,
-            "View",
-            "视图",
-            1,
-            &["Final Output", "Source Only", "Matte Only"],
-        )
-        .layer(2, "Difference Layer", "差值图层")
-        .layer_stage(2)
-        .popup(
-            3,
-            "If Layer Sizes Differ",
-            "如果图层大小不同",
-            1,
-            &["Center", "Stretch to Fit"],
-        )
-        .slider(
-            4,
-            "Matching Tolerance",
-            "匹配容差",
-            15.,
-            [0., 100.],
-            [0., 100.],
-            1,
-            "percent",
-        )
-        .slider(
-            5,
-            "Matching Softness",
-            "匹配柔和度",
-            0.,
-            [0., 100.],
-            [0., 100.],
-            1,
-            "percent",
-        )
-        .slider(
-            6,
-            "Blur Before Difference",
-            "差值前模糊",
-            0.,
-            [0., 1000.],
-            [0., 100.],
-            1,
-            "pixels",
-        )
-        .build();
+    let (def, names) = DefBuilder::stored("ADBE Difference Matte2").build();
     let mut key = rust_builtin(
         (
             Arc::new(Cleanup {
@@ -114,48 +67,7 @@ pub(super) fn builtins() -> [Builtin; 2] {
             .push((id, options.iter().map(|s| (*s).to_owned()).collect()));
     }
 
-    let mut b = DefBuilder::new("CC Simple Wire Removal", "CC Simple Wire Removal", "Keying");
-    for (id, name, y) in [(1, "Point A", 270.), (2, "Point B", 90.)] {
-        b.push(
-            id,
-            name,
-            name,
-            ParamKind::Point,
-            Some(Value::Vec2([320., y])),
-        );
-    }
-    let (def, names) = b
-        .reference_points()
-        .popup(
-            3,
-            "Removal Style",
-            "Removal Style",
-            3,
-            &["Fade", "Frame Offset", "Displace", "Displace Horizontal"],
-        )
-        .slider(
-            4,
-            "Thickness",
-            "Thickness",
-            2.,
-            [0., 100.],
-            [0., 100.],
-            1,
-            "pixels",
-        )
-        .slider(5, "Slope", "Slope", 0.5, [0., 1.], [0., 1.], 2, "none")
-        .slider(
-            6,
-            "Mirror Blend",
-            "Mirror Blend",
-            0.25,
-            [0., 1.],
-            [0., 1.],
-            2,
-            "none",
-        )
-        .int(7, "Frame Offset", "Frame Offset", 5, [-120, 120])
-        .build();
+    let (def, names) = DefBuilder::stored("CC Simple Wire Removal").build();
     let wire = rust_builtin(
         (
             Arc::new(Cleanup {

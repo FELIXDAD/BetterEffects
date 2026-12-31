@@ -29,7 +29,13 @@ read = "params.radius"
 entry = "dust_scratches"
 reads = ["input"]
 writes = "output"
-when = "params.radius * frame.downsample_x < 5.5"
+when = "params.radius * frame.downsample_x < 1.5"
+
+[[effect.pass]]
+entry = "dust_scratches_shared"
+reads = ["input"]
+writes = "output"
+when = "(params.radius * frame.downsample_x >= 1.5) * (params.radius * frame.downsample_x < 5.5)"
 
 [[effect.pass]]
 entry = "dust_scratches_wide"
@@ -81,7 +87,13 @@ read = "params.radius"
 entry = "median"
 reads = ["input"]
 writes = "output"
-when = "params.radius * frame.downsample_x < 5.5"
+when = "params.radius * frame.downsample_x < 1.5"
+
+[[effect.pass]]
+entry = "median_shared"
+reads = ["input"]
+writes = "output"
+when = "(params.radius * frame.downsample_x >= 1.5) * (params.radius * frame.downsample_x < 5.5)"
 
 [[effect.pass]]
 entry = "median_wide"
@@ -125,7 +137,13 @@ read = "params.radius"
 entry = "median_inside"
 reads = ["input"]
 writes = "output"
-when = "params.radius * frame.downsample_x < 5.5"
+when = "params.radius * frame.downsample_x < 1.5"
+
+[[effect.pass]]
+entry = "median_inside_shared"
+reads = ["input"]
+writes = "output"
+when = "(params.radius * frame.downsample_x >= 1.5) * (params.radius * frame.downsample_x < 5.5)"
 
 [[effect.pass]]
 entry = "median_inside_wide"

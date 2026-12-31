@@ -94,6 +94,26 @@ fn ruler_origin_is_dragged_out_of_the_corner() {
     assert_eq!(h.viewer.rulers.origin(Some(&h.comp)), DVec2::ZERO);
 }
 
+/// AE 26.2.1: only Timeline and Effect Controls share these four Composition shortcuts.
+#[test]
+fn composition_shortcuts_reach_timeline_and_effect_controls_but_not_project() {
+    let keys = crate::actions::bindings().bindings;
+    for chord in ["Slash", "Quote", "Alt+Quote", "Shift+Quote"] {
+        let chord = bae_ui::Chord::parse(chord).unwrap();
+        let in_panel = |panel: &str| {
+            keys.iter()
+                .find(|k| k.chord == chord && k.when.as_deref() == Some(panel))
+        };
+        let comp = in_panel("composition").unwrap();
+        for panel in ["timeline", "effect_controls"] {
+            let got = in_panel(panel).unwrap_or_else(|| panic!("{panel}: {chord}"));
+            assert_eq!(got.action, comp.action);
+            assert_eq!(got.params, comp.params);
+        }
+        assert!(in_panel("project").is_none());
+    }
+}
+
 /// Shift+' is AE's other Show/Hide Grid key (TitleActionSafeToggle; every
 /// AE dictionary names it Show/Hide Grid); ' toggles Title/Action Safe.
 #[test]
