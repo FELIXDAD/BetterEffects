@@ -27,35 +27,45 @@ pub fn resolve(file: &PsdFile, key: LayerKey) -> Result<&LayerRecord> {
 }
 
 pub fn bounds(file: &PsdFile, selection: Option<LayerImage>) -> Result<Rect> {
-    let canvas = Rect::from_xywh(0, 0, file.header.width, file.header.height);
-    match selection {
-        Some(sel) => {
-            let layer = resolve(file, sel.key)?;
-            if let PixelMask::Group { origin, size, .. } = sel.mask {
-                let end = |v: i32, n: u32| {
-                    i32::try_from(i64::from(v) + i64::from(n))
-                        .map_err(|_| PsdError::LimitExceeded("group mask bounds"))
-                };
-                Ok(Rect {
-                    left: origin[0],
-                    top: origin[1],
-                    right: end(origin[0], size[0])?,
-                    bottom: end(origin[1], size[1])?,
-                })
-            } else if sel.canvas || Generated::covers(layer, sel.mask) {
-                Ok(canvas)
-            } else {
-                let (w, h) = layer.rect.size()?;
-                Ok(Rect::from_xywh(
-                    layer.rect.left,
-                    layer.rect.top,
-                    w.max(1) as u32,
-                    h.max(1) as u32,
-                ))
-            }
-        }
-        None => Ok(canvas),
+    Ok(source(file, selection)?.0)
+}
+
+// Parse a fill only once so bounds, visible cropping and pixel decoding
+// always agree on whether to fall back to the stored raster.
+fn source(file: &PsdFile, selection: Option<LayerImage>) -> Result<(Rect, Option<Generated>)> {
+    let (width, height) = (file.header.width, file.header.height);
+    let canvas = Rect::from_xywh(0, 0, width, height);
+    let Some(sel) = selection else {
+        return Ok((canvas, None));
+    };
+    let layer = resolve(file, sel.key)?;
+    if let PixelMask::Group { origin, size, .. } = sel.mask {
+        let end = |v: i32, n: u32| {
+            i32::try_from(i64::from(v) + i64::from(n))
+                .map_err(|_| PsdError::LimitExceeded("group mask bounds"))
+        };
+        let bounds = Rect {
+            left: origin[0],
+            top: origin[1],
+            right: end(origin[0], size[0])?,
+            bottom: end(origin[1], size[1])?,
+        };
+        return Ok((bounds, None));
     }
+    let generated = Generated::read(layer, sel.mask, width, height);
+    if sel.canvas || generated.is_some() {
+        return Ok((canvas, generated));
+    }
+    let (w, h) = layer.rect.size()?;
+    Ok((
+        Rect::from_xywh(
+            layer.rect.left,
+            layer.rect.top,
+            w.max(1) as u32,
+            h.max(1) as u32,
+        ),
+        None,
+    ))
 }
 
 struct RasterMask {
@@ -131,7 +141,7 @@ pub struct Picture {
 /// Decode the saved composite or a single layer. Opacity, blending, vector masks
 /// and layer effects belong to the composition and are not baked into these pixels.
 pub fn decode(file: &PsdFile, selection: Option<LayerImage>) -> Result<Pixels> {
-    let picture = decode_picture(file, selection, bounds(file, selection)?, false)?;
+    let picture = decode_picture(file, selection, source(file, selection)?, false)?;
     let Samples::Floats(rgba) = picture.rgba else {
         unreachable!("floats were asked for");
     };
@@ -145,20 +155,18 @@ pub fn decode(file: &PsdFile, selection: Option<LayerImage>) -> Result<Pixels> {
 /// [`decode`] in the samples of the file where they are enough, as those of most layers
 /// are: a quarter of the bytes, and nothing to work out.
 pub fn decode_as_saved(file: &PsdFile, selection: Option<LayerImage>) -> Result<Picture> {
-    decode_picture(file, selection, bounds(file, selection)?, true)
+    decode_picture(file, selection, source(file, selection)?, true)
 }
 
 /// [`decode_as_saved`] of only that part of the picture where a layer can have something, with
 /// an empty pixel around it as far as the picture goes, and where in it that is.
 pub fn decode_shown(file: &PsdFile, selection: Option<LayerImage>) -> Result<(Picture, [u32; 2])> {
-    let whole = bounds(file, selection)?;
+    let (whole, generated) = source(file, selection)?;
     let mut part = whole;
-    if let Some(selection) = selection.filter(|s| !matches!(s.mask, PixelMask::Group { .. })) {
-        let record = resolve(file, selection.key)?;
-        if Generated::covers(record, selection.mask) {
-            return Ok((decode_picture(file, Some(selection), whole, true)?, [0; 2]));
-        }
-        let layer = record.rect;
+    if generated.is_none()
+        && let Some(selection) = selection.filter(|s| !matches!(s.mask, PixelMask::Group { .. }))
+    {
+        let layer = resolve(file, selection.key)?.rect;
         part = Rect {
             left: layer.left.saturating_sub(1).max(whole.left),
             top: layer.top.saturating_sub(1).max(whole.top),
@@ -169,7 +177,7 @@ pub fn decode_shown(file: &PsdFile, selection: Option<LayerImage>) -> Result<(Pi
             part = Rect::from_xywh(whole.left, whole.top, 1, 1);
         }
     }
-    let picture = decode_picture(file, selection, part, true)?;
+    let picture = decode_picture(file, selection, (part, generated), true)?;
     let origin = [part.left - whole.left, part.top - whole.top];
     Ok((picture, origin.map(|v| v as u32)))
 }
@@ -228,7 +236,7 @@ fn empty<T: Clone>(count: usize, clear: T) -> Result<Vec<T>> {
 fn decode_picture(
     file: &PsdFile,
     selection: Option<LayerImage>,
-    output: Rect,
+    (output, generated): (Rect, Option<Generated>),
     as_saved: bool,
 ) -> Result<Picture> {
     let header = &file.header;
@@ -250,8 +258,6 @@ fn decode_picture(
     let layer = selection.map(|s| resolve(file, s.key)).transpose()?;
     let mask_setting = selection.map_or(PixelMask::AsSaved, |s| s.mask);
     let only_mask = matches!(mask_setting, PixelMask::Group { .. });
-    let generated =
-        layer.and_then(|l| Generated::read(l, mask_setting, header.width, header.height));
     let use_planes = !only_mask && generated.is_none();
     let src = if !use_planes {
         output

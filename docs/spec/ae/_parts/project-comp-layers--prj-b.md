@@ -742,6 +742,7 @@
 - **Exact semantics:**
   - Import as Composition / Composition – Retain Layer Sizes: each PS layer becomes a footage layer whose source item is "<layer name>/<file>.psd"; PS layer opacity, blend mode, visibility, layer masks, vector masks, layer styles (as AE Layer Styles), text (editable via Layer > Create > Convert to Editable Text) and adjustment layers (as AE effects where supported) are converted. Import options are prj-a.
   - Measured in AE 26.2.1, 8 bpc. A 256 × 128 PSD with a 48 × 32 saved raster at (104, 48) produced a 256 × 128 solid-color source (`SoCo`) in both composition modes. Without a vector mask the layer had zero masks. With either `vmsk` or `vsms` it had one editable mask. After removing masks, every pixel of each fill was RGBA (238, 75, 127, 255). The ordinary pixel layer retained just the central 48 × 32 colored area in both modes. Its source measured 256 × 128 in Composition and 48 × 32 in Retain Layer Sizes.
+  - AE 26.2.1 实测，同样尺寸的线性渐变填充（`GdFl`）在两种合成导入方式下均为 256×128，去掉蒙版后整张不透明。无矢量蒙版时从上到下有 128 种颜色。有 `vmsk` 或 `vsms` 时，渐变从 y=48 到 y=80，共 33 种颜色，上下两侧分别延续端点颜色。三种填充中心均为 RGBA (133, 115, 90, 255)，均不使用中央 48×32 的粉色预览。
   - Layer > New > Adobe Photoshop File creates a comp-sized blank PSD, imports it and adds it as the top layer; the source item re-reads the file when it changes on disk.
 - **Priority:** P2
 - **Owner:** bae-media (+ bae-model)
