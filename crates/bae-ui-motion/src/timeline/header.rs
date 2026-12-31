@@ -1,6 +1,6 @@
 //! The time header (current time, ruler, work area, CTI) and the footer.
 
-use bae_model::FrameRate;
+use bae_model::{FrameRate, TimeRange};
 
 use super::*;
 
@@ -685,17 +685,33 @@ impl TimelinePanel {
             f += step;
         }
         if self.display.cache {
-            // Green segments under the work area bar, one per cached run (AE-UI-064).
-            for span in session
-                .lock()
-                .cached_frames(&info.path, cx.stage.revision())
-            {
+            let y = wa.bottom() + 2.5;
+            let draw = |span: TimeRange, color| {
                 p.hline(
                     axis.x(span.start)..=axis.x(span.end),
-                    wa.bottom() + 2.5,
-                    Stroke::new(3.0, egui::Color32::from_rgb(0x10, 0xc0, 0x20)),
+                    y,
+                    Stroke::new(3.0, color),
                 );
+            };
+            let s = session.lock();
+            let revision = cx.stage.revision();
+            if let Some(marks) = &s.disk_marks
+                && s.cached_preview
+                    .as_ref()
+                    .is_some_and(|(path, rev, _)| path == &info.path && *rev == revision)
+            {
+                marks.visit(|span| draw(span, egui::Color32::from_rgb(0x10, 0x20, 0xc1)));
             }
+            for &span in s.cached_frames(&info.path, revision) {
+                draw(span, egui::Color32::from_rgb(0x10, 0xc0, 0x20));
+            }
+            drop(s);
+            ui.interact(
+                Rect::from_x_y_ranges(ruler.x_range(), y - 1.5..=y + 1.5),
+                ui.id().with("cache-indicators"),
+                Sense::hover(),
+            )
+            .on_hover_text(tr("Green frames are in memory. Blue frames are on disk."));
         }
         // CTI handle on the ruler; its line runs down through the work area.
         let x = axis.x(now);
