@@ -1,0 +1,133 @@
+diff --git a/crates/bae-aex-runner/src/host/channels.rs b/crates/bae-aex-runner/src/host/channels.rs
+index 5a43c67a400..10920a0c0eb 100644
+--- a/crates/bae-aex-runner/src/host/channels.rs
++++ b/crates/bae-aex-runner/src/host/channels.rs
+@@ -88,7 +88,13 @@ unsafe extern "C" fn find<const TYPED: bool>(
+             usize::try_from(key).ok()
+         };
+         let Some((index, d)) = index.and_then(|i| Some((i, list.get(i)?))) else {
+-            return absent;
++            // AE 26.2.1 distinguishes an EXR index past the last plane
++            // from a layer without a channel provider (9985).
++            return if TYPED || list.is_empty() {
++                absent
++            } else {
++                ae::AEIO_Err_PARSING as i32
++            };
+         };
+         if let Some(h) = reference.as_mut() {
+             h.opaque = [
+diff --git a/crates/bae-aex/src/effect/channels.rs b/crates/bae-aex/src/effect/channels.rs
+index e43251c8cc4..2710ddf9db1 100644
+--- a/crates/bae-aex/src/effect/channels.rs
++++ b/crates/bae-aex/src/effect/channels.rs
+@@ -10,59 +10,18 @@ const LONG: i32 = i32::from_be_bytes(*b"LON4");
+ 
+ fn passes(info: &ChannelInfo, size: [u32; 2]) -> Vec<(Channel, Vec<usize>)> {
+     let mut list = Vec::new();
+-    let mut group = |name: &str, kind: [u8; 4], aliases: &[&[&str]]| {
+-        if let Some(ids) = aliases
+-            .iter()
+-            .map(|names| info.find(names))
+-            .collect::<Option<Vec<_>>>()
+-        {
+-            list.push((
+-                Channel(
+-                    name.into(),
+-                    i32::from_be_bytes(kind),
+-                    FLOAT,
+-                    ids.len() as i32,
+-                    size,
+-                ),
+-                ids,
+-            ));
+-        }
+-    };
+-    group(
+-        "Normal",
+-        *b"NRML",
+-        &[
+-            &["Normal.X", "N.X", "NX"],
+-            &["Normal.Y", "N.Y", "NY"],
+-            &["Normal.Z", "N.Z", "NZ"],
+-        ],
+-    );
+-    group(
+-        "Motion",
+-        *b"MTVR",
+-        &[
+-            &["Motion.X", "MotionVector.X", "Vector.X", "Velocity.X"],
+-            &["Motion.Y", "MotionVector.Y", "Vector.Y", "Velocity.Y"],
+-        ],
+-    );
++    let mut vectors = Vec::new();
+     let depth = info.find(&["Depth.Z", "Depth", "ZBack"]).or_else(|| {
+         info.channels
+             .iter()
+             .position(|c| c.name.eq_ignore_ascii_case("Z"))
+     });
+-    let object = info.find(&[
+-        "ObjectID",
+-        "Object.ID",
+-        "Object_ID",
+-        "IndexOB.X",
+-        "IndexOB",
+-        "id",
+-    ]);
++    // AE 26.2.1 lists the file channels before synthetic vectors. Only Z
++    // advertised a semantic type in the measured file. A name such as
++    // ObjectID is still ordinary integer data, not a typed OBID channel.
+     for (id, c) in info.channels.iter().enumerate() {
+         let kind = if Some(id) == depth {
+             *b"DPTH"
+-        } else if Some(id) == object {
+-            *b"OBID"
+         } else {
+             *b"UNKN"
+         };
+@@ -75,7 +34,36 @@ fn passes(info: &ChannelInfo, size: [u32; 2]) -> Vec<(Channel, Vec<usize>)> {
+             Channel(c.name.clone(), i32::from_be_bytes(kind), ty, 1, size),
+             vec![id],
+         ));
++        if ty != FLOAT {
++            continue;
++        }
++        let Some(prefix) = c.name.strip_suffix(".X") else {
++            continue;
++        };
++        let component = |suffix: &str| {
++            let name = format!("{prefix}.{suffix}");
++            info.channels
++                .iter()
++                .position(|ch| ch.name == name && ch.kind != ChannelKind::Uint)
++        };
++        let Some(y) = component("Y") else { continue };
++        let mut ids = vec![id, y];
++        if let Some(z) = component("Z") {
++            ids.push(z);
++        }
++        let name = format!("{prefix}.{}", if ids.len() == 3 { "XYZ" } else { "XY" });
++        vectors.push((
++            Channel(
++                name,
++                i32::from_be_bytes(*b"UNKN"),
++                FLOAT,
++                ids.len() as i32,
++                size,
++            ),
++            ids,
++        ));
+     }
++    list.extend(vectors);
+     list
+ }
+ 
+@@ -231,7 +219,7 @@ fn samples(
+             wanted = (0..cached.info.len()).collect();
+         } else if cached.reader.is_some() {
+             for (pass, group) in &cached.list {
+-                if pass.1 != i32::from_be_bytes(*b"UNKN")
++                if (pass.1 == i32::from_be_bytes(*b"DPTH") || pass.2 == LONG || group.len() > 1)
+                     && (wanted.len() + group.len()) * stride <= 256 << 20
+                 {
+                     wanted.extend(group);

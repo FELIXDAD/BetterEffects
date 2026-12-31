@@ -1,0 +1,66 @@
+name: EXR channels compared to 92 answers from AE 26.2.1
+on:
+  push:
+    branches: ['tmp/sdk-c-batch-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          save-if: false
+      - run: |
+          set -euo pipefail
+          mkdir results
+          cargo fmt --check -p bae-aex-runner -p bae-aex-host -p bae-aex
+          bash .github/trace.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-c-linux
+          path: results/
+          retention-days: 5
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          save-if: false
+      - run: |
+          set -euo pipefail
+          mkdir -p results
+          bash .github/trace.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-c-windows
+          path: |
+            results/*.txt
+            results/*.json
+            results/**/*playback.png
+            results/windows/**/*.png
+          retention-days: 5
