@@ -445,18 +445,35 @@ pub fn crowded_now() -> Option<Crowded> {
 }
 
 fn crowded(memory: GpuMemory) -> Crowded {
-    let name = |pid| bae_platform::process::program_name(pid);
-    let ours = std::process::id();
-    // (A counter of a program can be nonsense: more than there is.)
-    let users: Vec<(u32, u64)> = (system::graphics_card_users().into_iter())
+    crowded_by(
+        memory,
+        &system::graphics_card_users(),
+        system::graphics_card_used().unwrap_or_default(),
+        (std::process::id(), &[]),
+        bae_platform::process::program_name,
+    )
+}
+
+fn crowded_by(
+    memory: GpuMemory,
+    users: &[(u32, u64)],
+    used: u64,
+    (ours, _plugins): (u32, &[u32]),
+    name: impl Fn(u32) -> Option<String>,
+) -> Crowded {
+    let users: Vec<_> = users
+        .iter()
+        .copied()
         .filter(|&(pid, bytes)| pid != ours && bytes <= memory.total)
         .collect();
     Crowded {
         total: memory.total,
-        others: (system::graphics_card_used().unwrap_or_default())
+        others: used
             .saturating_sub(memory.used)
             .max(users.first().map_or(0, |user| user.1)),
-        most: (users.iter()).find_map(|&(pid, bytes)| Some((name(pid)?, bytes))),
+        most: users
+            .iter()
+            .find_map(|&(pid, bytes)| Some((name(pid)?, bytes))),
     }
 }
 
@@ -1164,6 +1181,25 @@ mod tests {
         let all = |budget, least| share_for_old_frames(card(0, budget), Some(budget), least, 0, 4);
         assert_eq!(all(48 * gib, 3 * gib), 6 * gib);
         assert_eq!(all(4 * gib, 2 * gib), card(0, 4 * gib).limit() / 4);
+    }
+
+    #[test]
+    fn the_crowded_card_notice_excludes_the_apps_own_runners() {
+        let gib = 1u64 << 30;
+        let memory = GpuMemory {
+            used: gib,
+            budget: 7 * gib,
+            total: 8 * gib,
+            beside: None,
+        };
+        let users = [(11, 3 * gib), (12, 3 * gib), (1, gib), (9, gib / 2)];
+        let name = |pid| Some(format!("program {pid}"));
+        let ours = (1, &[11u32, 12][..]);
+        let notice = crowded_by(memory, &users, 7 * gib + gib / 2, ours, name);
+        assert_eq!(notice.others, gib / 2, "plug-ins are not other programs");
+        assert_eq!(notice.most, Some(("program 9".into(), gib / 2)));
+        let alone = crowded_by(memory, &users[..3], 7 * gib, ours, name);
+        assert_eq!((alone.others, alone.most), (0, None));
     }
 
     #[test]
