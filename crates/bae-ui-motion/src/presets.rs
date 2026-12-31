@@ -131,32 +131,80 @@ pub(crate) fn folder(resources: &bae_app::Resources) -> Option<PathBuf> {
 /// below `folder` ("Text/Animate In", "" for `folder` itself), name (file name
 /// without the extension) and path, in the panel's order. As AE, a folder
 /// named in parentheses is left out.
-pub(crate) fn list(folder: &Path) -> Vec<(String, String, PathBuf)> {
-    fn walk(dir: &Path, below: &str, depth: usize, out: &mut Vec<(String, String, PathBuf)>) {
+fn list(folder: &Path, shortcut: Shortcut) -> Vec<(String, String, PathBuf)> {
+    fn walk(
+        dir: &Path,
+        below: &str,
+        shortcut: Shortcut,
+        parents: &mut Vec<PathBuf>,
+        out: &mut Vec<(String, String, PathBuf)>,
+    ) {
+        let real = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
+        if parents.contains(&real) {
+            return;
+        }
+        parents.push(real);
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
+            let mut path = entry.path();
+            let mut name = entry.file_name().to_string_lossy().into_owned();
+            if path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("lnk"))
+            {
+                if entry
+                    .metadata()
+                    .is_ok_and(|m| bae_platform::disk::is_away(&m))
+                {
+                    continue;
+                }
+                let Some(to) = shortcut(&path) else { continue };
+                name.truncate(name.len() - 4);
+                path = to;
+            }
             if is_preset_file(&path) {
                 if let Some(stem) = path.file_stem() {
-                    let stem = stem.to_string_lossy().into_owned();
-                    out.push((below.to_owned(), stem, path));
+                    out.push((below.to_owned(), stem.to_string_lossy().into_owned(), path));
                 }
-            } else if depth < 8
+            } else if parents.len() <= 8
                 && !(name.starts_with('.') || name.starts_with('(') && name.ends_with(')'))
                 && path.is_dir()
             {
-                let below = match below {
-                    "" => name,
-                    below => format!("{below}/{name}"),
+                let below = if below.is_empty() {
+                    name
+                } else {
+                    format!("{below}/{name}")
                 };
-                walk(&path, &below, depth + 1, out);
+                walk(&path, &below, shortcut, parents, out);
             }
         }
+        parents.pop();
     }
     let mut out = Vec::new();
-    walk(folder, "", 0, &mut out);
+    walk(folder, "", shortcut, &mut Vec::new(), &mut out);
     in_order(&mut out);
     out
+}
+
+type Shortcut = fn(&Path) -> Option<PathBuf>;
+
+// Never hydrate placeholders or guess from a matching size alone. For large
+// or unreadable files keep both. Only compare names shared across installs.
+fn same_preset(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    let online = |path: &Path| {
+        path.metadata()
+            .ok()
+            .filter(|m| m.is_file() && m.len() <= 1024 * 1024 && !bae_platform::disk::is_away(m))
+    };
+    if let (Some(a_meta), Some(b_meta)) = (online(a), online(b))
+        && a_meta.len() == b_meta.len()
+        && let (Ok(a), Ok(b)) = (std::fs::read(a), std::fs::read(b))
+    {
+        return a == b;
+    }
+    false
 }
 
 /// By folder, name by name, so what is inside a folder stays together.
@@ -244,7 +292,7 @@ struct IndexState {
     /// The user's own folders in After Effects' documents, of every version.
     own: Vec<PathBuf>,
     /// After Effects was looked for.
-    looked: bool,
+    looked: Option<Instant>,
     scanned: Option<Instant>,
     /// How long the last listing took.
     took: Duration,
@@ -276,6 +324,7 @@ pub(crate) struct PresetIndex {
     folder: PathBuf,
     find_ae: FindAe,
     plugged: FindPlugged,
+    shortcut: Shortcut,
     state: Mutex<IndexState>,
 }
 
@@ -290,6 +339,7 @@ impl PresetIndex {
             folder,
             find_ae,
             plugged,
+            shortcut: |_| None,
             state: Mutex::default(),
         }
     }
@@ -324,10 +374,35 @@ impl PresetIndex {
         self.state.lock().unwrap().own.clone()
     }
 
+    // Separate from the plug-in search path: choosing a library does not
+    // authorize loading scripts or native code from it.
+    fn added(&self) -> Vec<PathBuf> {
+        std::fs::read(self.folder.join("folders.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    fn remember(&self, path: PathBuf) -> std::io::Result<()> {
+        let mut dirs = self.added();
+        if !dirs.contains(&path) {
+            dirs.push(path);
+            bae_platform::settings::write_atomic(
+                &self.folder.join("folders.json"),
+                &serde_json::to_vec(&dirs)?,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Whether the user's presets in the folder of `path` are listed.
     pub(crate) fn lists(&self, path: &Path) -> bool {
         let own = self.own_folders();
-        let own = own.iter().chain(std::iter::once(&self.folder));
+        let extra = self.added();
+        let own = own
+            .iter()
+            .chain(&extra)
+            .chain(std::iter::once(&self.folder));
         save::is_in(path, own)
     }
 
@@ -345,7 +420,7 @@ impl PresetIndex {
         let mut state = self.state.lock().unwrap();
         if force {
             // Refresh List looks for After Effects again too.
-            state.looked = false;
+            state.looked = None;
         }
         if state.busy {
             state.refresh_again |= force;
@@ -368,21 +443,39 @@ impl PresetIndex {
             let begun = Instant::now();
             self.scan_users();
             bae_gpu::warm_up::request_redraw();
-            let looked = std::mem::replace(&mut self.state.lock().unwrap().looked, true);
-            if !looked {
+            let discover = {
+                let mut state = self.state.lock().unwrap();
+                // New installs, versions and libraries can appear while BAE is open.
+                let due = state
+                    .looked
+                    .is_none_or(|t| t.elapsed() >= Duration::from_secs(30).max(state.took * 20));
+                if due {
+                    state.looked = Some(begun);
+                }
+                due
+            };
+            if discover {
                 // (A folder that was added may be on a server that is away.)
                 let found = (self.find_ae)();
                 let own = found.iter().filter(|f| f.own).map(|f| f.path.clone());
                 self.state.lock().unwrap().own = own.collect();
                 self.scan_users();
                 bae_gpu::warm_up::request_redraw();
-                // What comes with After Effects is only listed, never written
-                // to, and once: it does not change while BAE runs.
-                let mut seen = std::collections::HashSet::new();
+                let mut seen = HashMap::<_, PathBuf>::new();
                 let mut ae = Vec::new();
                 for folder in found.into_iter().filter(|f| !f.own) {
-                    let mut presets = list(&folder.path);
-                    presets.retain(|(folder, name, _)| seen.insert((folder.clone(), name.clone())));
+                    let mut presets = list(&folder.path, self.shortcut);
+                    presets.retain(|(folder, name, path)| {
+                        match seen.entry((folder.clone(), name.clone())) {
+                            std::collections::hash_map::Entry::Vacant(slot) => {
+                                slot.insert(path.clone());
+                                true
+                            }
+                            std::collections::hash_map::Entry::Occupied(slot) => {
+                                !same_preset(slot.get(), path)
+                            }
+                        }
+                    });
                     let entries = presets
                         .into_iter()
                         .map(|(folder, name, path)| IndexedPreset {
@@ -415,12 +508,17 @@ impl PresetIndex {
 
     /// Lists the user's own presets again: BAE's folder, then After Effects'
     /// of every version, then the plug-ins'. One that is in several (After
-    /// Effects copies them to a newer version) is listed once.
+    /// Effects copies them to a newer version) may differ despite its name.
     fn scan_users(&self) {
         let previous = self.entries();
         let own = self.state.lock().unwrap().own.clone();
-        let mut presets = list(&self.folder);
-        presets.extend(own.iter().flat_map(|folder| list(folder)));
+        let mut presets = list(&self.folder, self.shortcut);
+        let extra = self.added();
+        presets.extend(
+            own.iter()
+                .chain(&extra)
+                .flat_map(|folder| list(folder, self.shortcut)),
+        );
         let plugged = (self.plugged)();
         let also: HashMap<PathBuf, String> = (plugged.iter())
             .map(|p| (p.path.clone(), p.also.clone()))
@@ -430,7 +528,10 @@ impl PresetIndex {
         let mut seen = std::collections::HashSet::new();
         presets.retain(|(folder, name, path)| {
             let kind = path.extension().map(|x| x.to_ascii_lowercase());
-            seen.insert((folder.clone(), name.clone(), kind))
+            // The same filename in two user libraries need not be the same preset.
+            let file =
+                (kind.as_deref() == Some(std::ffi::OsStr::new(AE_EXTENSION))).then(|| path.clone());
+            seen.insert((folder.clone(), name.clone(), kind, file))
         });
         in_order(&mut presets);
         in_order(&mut plugged);
@@ -504,8 +605,12 @@ pub fn register_preset_index(
     directory: PathBuf,
     find_ae: FindAe,
     plugged: FindPlugged,
+    shortcut: fn(&Path) -> Option<PathBuf>,
 ) {
-    let index = Arc::new(PresetIndex::with_plugged(directory, find_ae, plugged));
+    let index = Arc::new(PresetIndex {
+        shortcut,
+        ..PresetIndex::with_plugged(directory, find_ae, plugged)
+    });
     app.registry::<dyn bae_gpu::WarmUp>()
         .register_arc(
             bae_app::Owner::module("bae-ui-motion"),
@@ -535,6 +640,24 @@ pub(crate) fn save(cx: &PanelContext<'_>, session: &SharedSession) {
     match dropped.or_else(|| save::to_save(cx.stage, session)) {
         Some(what) => save::save(cx, &what, dragged),
         None => why::say(cx, crate::actions::ids::SAVE_PRESET, why::NO_PROPERTIES),
+    }
+}
+
+pub(crate) const ADD_FOLDER: &str = "Add Preset Folder...";
+
+pub(crate) fn add_folder(cx: &PanelContext<'_>) {
+    let Some(index) = cx.resources.get::<Arc<PresetIndex>>() else {
+        return;
+    };
+    let Some(picker) = cx.resources.get::<SharedFilePicker>() else {
+        return;
+    };
+    let Some(path) = picker.0.pick_folder(tr(ADD_FOLDER)) else {
+        return;
+    };
+    match index.remember(path) {
+        Ok(()) => index.refresh(true),
+        Err(e) => crate::dialogs::alert(cx, tr(ADD_FOLDER), e.to_string()),
     }
 }
 
@@ -891,6 +1014,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("Show Effects", "显示效果"),
     ("Show Animation Presets", "显示动画预设"),
+    (ADD_FOLDER, "添加预设文件夹…"),
+    ("No user presets found.", "未找到用户预设。"),
     ("Refresh List", "刷新列表"),
     ("{name} Adjustment", "{name} 调整"),
 ];
@@ -898,6 +1023,87 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preset_names_do_not_hide_distinct_files_or_repeat_symlink_loops() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut roots = vec![];
+        for (i, own) in [true, true, false, false].into_iter().enumerate() {
+            let app = format!("After Effects {}", 2026 - i);
+            let path = dir.path().join(&app);
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join("Same.ffx"), [i as u8]).unwrap();
+            roots.push(bae_aex::PresetFolder { app, path, own });
+        }
+        let first = &roots[0].path;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(first, first.join("Loop")).unwrap();
+        let deep = first.join("字".repeat(73)).join("a".repeat(192));
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("Long.ffx"), b"broken").unwrap();
+        let index = PresetIndex::new(dir.path().join("BAE"), Box::new(move || roots.clone()));
+        index.scan();
+        let entries = index.entries();
+        assert_eq!(entries.iter().filter(|e| e.name == "Same").count(), 2);
+        assert_eq!(entries.len(), 3);
+        assert_eq!(index.ae().len(), 2);
+    }
+
+    #[test]
+    fn preset_libraries_survive_restart_and_refresh_without_installing_code() {
+        let home = tempfile::tempdir().unwrap();
+        let data = home.path().join("BAE");
+        let extra = home.path().join("Extra");
+        let install = home.path().join("Installed");
+        std::fs::create_dir(&extra).unwrap();
+        std::fs::create_dir(&install).unwrap();
+        for file in ["Script.jsx", "Extra.LNK", "Missing.lnk", "File.lnk"] {
+            std::fs::write(extra.join(file), []).unwrap();
+        }
+        let library = home.path().join("Library");
+        std::fs::create_dir(&library).unwrap();
+        std::fs::write(library.join("A.ffx"), []).unwrap();
+        let make = || {
+            let folders = vec![bae_aex::PresetFolder {
+                app: "After Effects".into(),
+                path: install.clone(),
+                own: false,
+            }];
+            PresetIndex {
+                shortcut: |p| {
+                    let library = p.parent()?.parent()?.join("Library");
+                    match p.file_stem()?.to_str()? {
+                        "Extra" => Some(library),
+                        "File" => Some(library.join("A.ffx")),
+                        _ => None,
+                    }
+                },
+                ..PresetIndex::new(data.clone(), Box::new(move || folders.clone()))
+            }
+        };
+        let index = make();
+        index.remember(extra.clone()).unwrap();
+        index.remember(extra.clone()).unwrap();
+        drop(index);
+        let fresh = make();
+        fresh.scan();
+        assert_eq!(fresh.added(), std::slice::from_ref(&extra));
+        assert!(fresh.own_folders().is_empty());
+        assert_eq!(fresh.listed().1, 2);
+        assert!(
+            fresh
+                .entries()
+                .iter()
+                .any(|e| e.folder == "Extra" && e.name == "A")
+        );
+        assert!(fresh.ae().is_empty());
+        std::fs::write(extra.join("New.ffx"), []).unwrap();
+        std::fs::write(install.join("After.ffx"), []).unwrap();
+        fresh.state.lock().unwrap().looked = Some(Instant::now() - Duration::from_secs(60));
+        fresh.scan();
+        assert_eq!(fresh.listed().1, 3);
+        assert_eq!(fresh.ae()[0].entries[0].name, "After");
+    }
 
     /// A preset OneDrive has not fetched is listed without being read (which
     /// would fetch it), and read once it is here.
@@ -938,7 +1144,7 @@ mod tests {
         let path = dir.join(format!("Blur.{EXTENSION}"));
         std::fs::write(&path, serde_json::to_string(&preset).unwrap()).unwrap();
         std::fs::write(dir.join("notes.txt"), "x").unwrap();
-        let listed = list(&dir);
+        let listed = list(&dir, |_| None);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].1, "Blur");
         let back = read(&path).unwrap();

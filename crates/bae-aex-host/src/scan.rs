@@ -450,20 +450,47 @@ fn user_presets_in(adobe: &Path) -> Vec<(Vec<u32>, PresetFolder)> {
         order.extend(number.split('.').filter_map(|n| n.parse::<u32>().ok()));
         Some((order, app, e.path()))
     });
-    let folders = versions.flat_map(|(order, app, path)| {
-        USER_PRESETS.map(|name| {
-            let (app, path) = (app.clone(), path.join(name));
-            (
-                order.clone(),
-                PresetFolder {
-                    app,
-                    path,
-                    own: true,
-                },
-            )
+    // The on-disk name is localized. Keep known empty save destinations,
+    // but do not assume every folder beside them (logs, etc.) is a library.
+    fn has_ffx(dir: &Path, depth: usize) -> bool {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| {
+                let path = e.path();
+                path.extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("ffx"))
+                    || (depth < 8
+                        && e.file_type().is_ok_and(|t| t.is_dir())
+                        && has_ffx(&path, depth + 1))
+            })
+    }
+    versions
+        .flat_map(|(order, app, path)| {
+            std::fs::read_dir(path)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(move |e| {
+                    let path = e.path();
+                    let known = USER_PRESETS.iter().any(|name| {
+                        e.file_name()
+                            .eq_ignore_ascii_case(std::ffi::OsStr::new(name))
+                    });
+                    (path.is_dir() && (known || has_ffx(&path, 0))).then(|| {
+                        (
+                            order.clone(),
+                            PresetFolder {
+                                app: app.clone(),
+                                path,
+                                own: true,
+                            },
+                        )
+                    })
+                })
         })
-    });
-    folders.filter(|(_, f)| f.path.is_dir()).collect()
+        .collect()
 }
 
 /// The user's documents: where the system says they are, and on Windows where
@@ -926,6 +953,34 @@ mod preset_tests {
                 "After Effects CS6"
             ]
         );
+    }
+
+    #[test]
+    fn preset_roots_in_redirected_documents_are_identified_by_files() {
+        let home = tempfile::tempdir().unwrap();
+        for base in ["Documents", "OneDrive/文档", "Moved/文档"] {
+            let adobe = home.path().join("用户甲").join(base).join("Adobe");
+            for name in [
+                "After Effects (Beta)/User Presets",
+                "After Effects 2023/用户预设",
+                "After Effects 2026/資料庫",
+                "After Effects 2025/テスト",
+                "After Effects 2024/테스트",
+                "Premiere Pro/Other",
+            ] {
+                let folder = adobe.join(name).join("Inside");
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join("Example.FFX"), []).unwrap();
+            }
+            std::fs::create_dir_all(adobe.join("After Effects 2026/Logs")).unwrap();
+            let found = user_presets_in(&adobe);
+            assert_eq!(found.len(), 5, "{found:?}");
+            assert!(
+                found
+                    .iter()
+                    .all(|(_, f)| f.own && f.path.join("Inside/Example.FFX").is_file())
+            );
+        }
     }
 
     /// Older ones have "CC" before the year; one without any comes before all others.
