@@ -25,6 +25,7 @@ use crate::session::SharedSession;
 /// Panel-local view state (twirled effects and parameters).
 #[derive(Default)]
 pub(crate) struct ControlsState {
+    sweep: Option<crate::timeline::Sweep>,
     rename: Option<(PrimPath, String)>,
     auto_tone: Option<(crate::live_preview::HistogramOf, std::time::Instant)>,
     /// Collapsed effects (AE shows new effects expanded).
@@ -767,6 +768,7 @@ pub(crate) fn show(
             }
         }
     }
+    crate::timeline::Sweep::finish_effects(&mut state.sweep, ui, cx);
     state.finish_auto_tone(ui, cx, session, &effects, now);
     // Below the last effect: empty space deselects effects on click.
     let rest = ui.available_rect_before_wrap();
@@ -928,7 +930,11 @@ fn header(
         // The fx box is the effect's on/off switch (AE: 14 pt, one point
         // below the band's top, with a dark ring).
         let fx = Rect::from_min_size(pos2(left + 18.0, top + 1.0), vec2(14.0, 14.0));
-        let resp = ui.interact(fx, ui.id().with(("fx", effect.as_str())), Sense::click());
+        let resp = ui.interact(
+            fx,
+            ui.id().with(("fx", effect.as_str())),
+            Sense::click_and_drag(),
+        );
         ui.advance_cursor_after_rect(fx);
         let resp = resp.labeled_toggle(
             egui::WidgetType::Checkbox,
@@ -942,7 +948,7 @@ fn header(
             egui::Stroke::new(1.0, color::PANEL),
             egui::StrokeKind::Inside,
         );
-        if enabled {
+        if crate::timeline::Sweep::effect(&mut state.sweep, ui, &resp, &session, effect, enabled) {
             let ink = if resp.hovered() {
                 color::TEXT_STRONG
             } else {
@@ -951,7 +957,7 @@ fn header(
             bae_ui::icons::paint(ui.painter(), fx.shrink(1.0), bae_ui::icons::Icon::Fx, ink);
         }
         // AE: with several effects selected, all of them get what this one has now.
-        if resp.clicked() {
+        if resp.clicked() && state.sweep.is_none() {
             let effects = session.lock().with_selected(effect);
             cx.invoke_with(
                 "effect.set_enabled",
