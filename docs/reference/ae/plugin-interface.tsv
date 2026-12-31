@@ -1637,15 +1637,15 @@
 结构字段	PF_SampPB		fcm_table	没做	不填、不读			
 结构字段	PF_SampPB		fcd_table	没做	不填、不读			
 结构字段	PF_CustomUIInfo		events	做了			有	
-结构字段	PF_CustomUIInfo		comp_ui_width	没做	不填、不读			
-结构字段	PF_CustomUIInfo		comp_ui_height	没做	不填、不读			
-结构字段	PF_CustomUIInfo		comp_ui_alignment	没做	不填、不读			
-结构字段	PF_CustomUIInfo		layer_ui_width	没做	不填、不读			
-结构字段	PF_CustomUIInfo		layer_ui_height	没做	不填、不读			
-结构字段	PF_CustomUIInfo		layer_ui_alignment	没做	不填、不读			
-结构字段	PF_CustomUIInfo		preview_ui_width	没做	不填、不读			
-结构字段	PF_CustomUIInfo		preview_ui_height	没做	不填、不读			
-结构字段	PF_CustomUIInfo		preview_ui_alignment	没做	不填、不读			
+结构字段	PF_CustomUIInfo		comp_ui_width	没做	当前按合成视图实际显示区域发送事件，登记尺寸是否生效待量			
+结构字段	PF_CustomUIInfo		comp_ui_height	没做	当前按合成视图实际显示区域发送事件，登记尺寸是否生效待量			
+结构字段	PF_CustomUIInfo		comp_ui_alignment	不用	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，保持合成视图原位		有	
+结构字段	PF_CustomUIInfo		layer_ui_width	没做	当前按图层视图实际显示区域发送事件，登记尺寸是否生效待量			
+结构字段	PF_CustomUIInfo		layer_ui_height	没做	当前按图层视图实际显示区域发送事件，登记尺寸是否生效待量			
+结构字段	PF_CustomUIInfo		layer_ui_alignment	不用	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，保持图层视图原位		有	
+结构字段	PF_CustomUIInfo		preview_ui_width	没做	没有独立的预览自绘区域，待核实 AE 是否用这个尺寸			
+结构字段	PF_CustomUIInfo		preview_ui_height	没做	没有独立的预览自绘区域，待核实 AE 是否用这个尺寸			
+结构字段	PF_CustomUIInfo		preview_ui_alignment	不用	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，不按对齐标志移动位置		有	
 结构字段	PF_PathVertex		x	做了			有	
 结构字段	PF_PathVertex		y	做了			有	
 结构字段	PF_PathVertex		tan_in_x	做了			有	
