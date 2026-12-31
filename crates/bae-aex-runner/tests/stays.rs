@@ -169,7 +169,7 @@ fn a_queue_listener_stays_without_an_idle_hook() {
     let text = std::fs::read_to_string(&log).unwrap();
     assert_eq!(text.matches("AEGP_RegisterListener\t").count(), 2);
     assert!(text.contains("AEGP_DeregisterListener\tqueue\tstart\t0"));
-    use bae_aex_host::stay::{End, QueueEvent};
+    use bae_aex_host::stay::{End, QueueEvent, QueueModule, QueueTask};
     let (tell, _ended) = channel();
     let (tx, _commands) = channel();
     let resident = Resident::new(
@@ -185,9 +185,35 @@ fn a_queue_listener_stays_without_an_idle_hook() {
         QueueEvent::Begin {
             session: 41,
             project: "試験.bae".into(),
-            items: vec![93],
+            items: vec![QueueTask {
+                id: 93,
+                settings: vec![("Quality".into(), "Best".into())],
+                outputs: vec![
+                    QueueModule {
+                        settings: vec![("Channels".into(), "RGBA".into())],
+                        properties: vec![("File Name".into(), "Movie".into())],
+                        warnings: vec!["Missing".into()],
+                    },
+                    QueueModule::default(),
+                ],
+            }],
         },
         QueueEvent::Started(93),
+        QueueEvent::Warning {
+            item: 93,
+            module: 0,
+            text: "Missing".into(),
+        },
+        QueueEvent::Warning {
+            item: 93,
+            module: 1,
+            text: "Missing".into(),
+        },
+        QueueEvent::Warning {
+            item: 93,
+            module: 1,
+            text: "Missing".into(),
+        },
         QueueEvent::Frame {
             item: 93,
             done: 1,
@@ -214,16 +240,34 @@ fn a_queue_listener_stays_without_an_idle_hook() {
         [
             "start\tcallback\t0\t41",
             "item\tcallback\t0\t41 93",
+            "log\tcallback\t0\t41 93 0",
             "frame\tcallback\t0\t41 93 1",
             "done\tcallback\t0\t41 93 1",
             "finish\tcallback\t0\t41"
         ]
     );
-    assert!(text.contains("AEGP_GetNumJobItemRenderSettings\tqueue\titem\t0\t"));
     assert!(
         text.contains("試験.bae") && text.contains("AEGP_GetJobItemID\tqueue\tstart\t0\t0 93"),
         "{text}"
     );
+    for (name, value) in [
+        ("GetNumJobItemRenderSettings", "1"),
+        ("GetJobItemRenderSetting", "Best"),
+        ("GetNumJobItemOutputModules", "2"),
+        ("GetJobItemOutputModuleSetting", "RGBA"),
+        ("GetJobItemOutputModuleProperty", "Movie"),
+        ("GetNumJobItemOutputModuleWarnings", "1"),
+        ("GetJobItemOutputModuleWarning", "Missing"),
+        ("GetJobItemFrameProperty", "Frame"),
+    ] {
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with(&format!("AEGP_{name}\t"))
+                    && line.contains("\t0\t")
+                    && line.contains(value)),
+            "{name}: {text}"
+        );
+    }
 }
 
 /// An effect can offer the same sort of menu item as a general plug-in.

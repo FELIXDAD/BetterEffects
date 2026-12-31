@@ -623,23 +623,23 @@
 接口函数	AEGP Render Suite	5 8	AEGP_RenderAndCheckoutLayerFrame	一半	画帧时只能要自己合成里的图层，分辨率要和这一帧一样；不画帧时都行	aegp/render.rs:505	有	量过
 接口函数	AEGP Render Suite	8	AEGP_RenderAndCheckoutLayerFrame_Async	一半	这一条命令完了就画，画好叫它；不是另外同时画	aegp/render.rs:519	有	
 接口函数	AEGP Render Suite	8	AEGP_CancelAsyncRequest	做了		aegp/render.rs:583	有	
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_RegisterListener	一半	常驻通用插件启动时登记。队列按批次发开始、任务、进度、完成和结束通知，未接日志	aegp/monitor.rs:41	有	
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_DeregisterListener	一半	按插件和用户数据撤销，不影响其他监听器	aegp/monitor.rs:62	有	
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetProjectName	一半	本批次启动时的工程文件名，未保存时是空串	aegp/monitor.rs:162	有	
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetAppVersion	一半	提供实际宿主版本	aegp/monitor.rs:165	有	
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItems	一半	本批次排队的任务数，后加入的留到下一批	aegp/monitor.rs:168		
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemID	一半	以本批次原始顺序查队列任务号	aegp/monitor.rs:171	有	
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemRenderSettings	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemRenderSetting	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModules	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModuleSettings	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemOutputModuleSetting	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModuleWarnings	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemOutputModuleWarning	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemFrameProperties	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemFrameProperty	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModuleProperties	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemOutputModuleProperty	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_RegisterListener	一半	常驻通用插件启动时登记。按批次发开始、任务、输出进度、告警、完成和结束通知	aegp/monitor.rs:42	有	
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_DeregisterListener	一半	按插件和用户数据撤销，不影响其他监听器	aegp/monitor.rs:63	有	
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetProjectName	一半	本批次启动时的工程文件名，未保存时是空串	aegp/monitor.rs:194	有	
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetAppVersion	一半	提供实际宿主版本	aegp/monitor.rs:197	有	
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItems	一半	本批次排队的任务数，后加入的留到下一批	aegp/monitor.rs:200		
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemID	一半	以本批次原始顺序查队列任务号	aegp/monitor.rs:203	有	
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemRenderSettings	一半	当前批次保留的渲染摘要条数	aegp/monitor.rs:263		
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemRenderSetting	一半	读取本批次渲染设置摘要，键和值各给独立的 UTF-16 句柄	aegp/monitor.rs:268		
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModules	一半	当前任务实际输出模块数	aegp/monitor.rs:271		
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModuleSettings	一半	指定输出模块的设置摘要条数	aegp/monitor.rs:281		
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemOutputModuleSetting	一半	当前批次中的输出模块设置摘要	aegp/monitor.rs:286		
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModuleWarnings	一半	指定输出模块已经报告的不同告警数	aegp/monitor.rs:296	有	
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemOutputModuleWarning	一半	只读指定输出模块的告警，其他模块独立	aegp/monitor.rs:301	有	
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemFrameProperties	一半	进度通知中可查当前进度和总帧数	aegp/monitor.rs:310		
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemFrameProperty	一半	当前进度和总帧数来自输出队列，跳过已有输出时可跳号	aegp/monitor.rs:313		
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModuleProperties	一半	指定模块的文件属性条数	aegp/monitor.rs:281		
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemOutputModuleProperty	一半	本批次输出模板的完整路径和文件名	aegp/monitor.rs:286		
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemFrameThumbnail	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_IsStreamLegal	做了		aegp/streams.rs:929	有	量过
 接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_CanVaryOverTime	做了		aegp/streams.rs:951		量过

@@ -1,7 +1,7 @@
 //! Ordered queue events on the resident plug-in's main thread. All reads
 //! are from the batch announced to it, never from a later project.
 use after_effects_sys as ae;
-use bae_aex_host::stay::{End, QueueEvent};
+use bae_aex_host::stay::{End, QueueEvent, QueueModule, QueueTask};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,6 +25,7 @@ thread_local! {
     static STARTING: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     static ALL: RefCell<Rc<Vec<Listener>>> = RefCell::default();
     static BATCH: RefCell<Option<Arc<QueueEvent>>> = const { RefCell::new(None) };
+    static FRAME: std::cell::Cell<Option<(Id,Id,usize)>> = const {std::cell::Cell::new(None)};
 }
 
 pub(crate) fn starting<T>(f: impl FnOnce() -> T) -> T {
@@ -73,8 +74,30 @@ unsafe extern "C" fn remove(plugin: ae::AEGP_PluginID, data: Ref) -> E {
 }
 
 pub(crate) fn notify(event: Arc<QueueEvent>) {
-    if matches!(*event, QueueEvent::Begin { .. }) {
-        BATCH.set(Some(event.clone()));
+    match &*event {
+        QueueEvent::Begin { .. } => BATCH.set(Some(event.clone())),
+        QueueEvent::Warning { item, module, text } => {
+            let inserted = BATCH.with_borrow_mut(|b| {
+                let QueueEvent::Begin { items, .. } = Arc::make_mut(b.as_mut()?) else {
+                    return None;
+                };
+                let target = items
+                    .iter_mut()
+                    .find(|t| t.id == *item)?
+                    .outputs
+                    .get_mut(*module)?;
+                if target.warnings.contains(text) {
+                    return None;
+                }
+                target.warnings.push(text.clone());
+                Some(())
+            });
+            if inserted.is_none() {
+                return;
+            }
+        }
+        QueueEvent::Frame { item, done, total } => FRAME.set(Some((*item, *done as Id, *total))),
+        _ => {}
     }
     let Some(session) = batch(|s, _, _| s) else {
         return;
@@ -105,6 +128,14 @@ pub(crate) fn notify(event: Arc<QueueEvent>) {
                 QueueEvent::Started(i) => h
                     .AEGP_RQM_RenderJobItemStarted
                     .map(|f| f(&mut data, session, *i)),
+                QueueEvent::Warning { item, text, .. } => {
+                    h.AEGP_RQM_RenderJobItemReportLog.map(|f| {
+                        let handle = utf16_handle(text);
+                        let result = f(&mut data, session, *item, 0, handle);
+                        super::script::free_mem(handle);
+                        result
+                    })
+                }
                 QueueEvent::Frame { item, done, .. } => h
                     .AEGP_RQM_RenderJobItemUpdated
                     .map(|f| f(&mut data, session, *item, *done as Id)),
@@ -126,12 +157,13 @@ pub(crate) fn notify(event: Arc<QueueEvent>) {
             eprintln!("bae-aex-runner: queue listener failed ({e})");
         }
     }
+    FRAME.set(None);
     if matches!(*event, QueueEvent::End) {
         BATCH.set(None);
     }
 }
 
-fn batch<T>(read: impl FnOnce(Id, &str, &[Id]) -> T) -> Option<T> {
+fn batch<T>(read: impl FnOnce(Id, &str, &[QueueTask]) -> T) -> Option<T> {
     BATCH.with_borrow(|active| {
         let QueueEvent::Begin {
             session,
@@ -145,7 +177,7 @@ fn batch<T>(read: impl FnOnce(Id, &str, &[Id]) -> T) -> Option<T> {
     })
 }
 
-fn get<T>(s: Id, out: *mut T, read: impl FnOnce(&str, &[Id]) -> Option<T>) -> E {
+fn get<T>(s: Id, out: *mut T, read: impl FnOnce(&str, &[QueueTask]) -> Option<T>) -> E {
     // SAFETY: the suite callers provide their out parameters or null.
     let Some(out) = (unsafe { fresh(out) }) else {
         return bad();
@@ -169,7 +201,146 @@ unsafe extern "C" fn count(s: Id, out: *mut ae::A_long) -> E {
     get(s, out, |_, items| items.len().try_into().ok())
 }
 unsafe extern "C" fn item(s: Id, index: ae::A_long, out: *mut Id) -> E {
-    get(s, out, |_, items| items.get(index as usize).copied())
+    get(s, out, |_, items| items.get(index as usize).map(|t| t.id))
+}
+
+type N = ae::A_long;
+
+fn task(items: &[QueueTask], id: Id) -> Option<&QueueTask> {
+    items.iter().find(|t| t.id == id)
+}
+
+fn module(items: &[QueueTask], id: Id, m: N) -> Option<&QueueModule> {
+    task(items, id)?.outputs.get(m as usize)
+}
+
+// Each output is independently optional. Clear both on failure.
+fn pair(
+    s: Id,
+    key: *mut Mem,
+    value: *mut Mem,
+    read: impl FnOnce(&[QueueTask]) -> Option<(&str, &str)>,
+) -> E {
+    // SAFETY: the suite callers supply optional writable handles.
+    unsafe {
+        if !key.is_null() {
+            key.write(std::ptr::null_mut());
+        }
+        if !value.is_null() {
+            value.write(std::ptr::null_mut());
+        }
+    }
+    if key == value {
+        return bad();
+    }
+    batch(|session, _, items| {
+        if session != s {
+            return bad();
+        }
+        let Some((k, v)) = read(items) else {
+            return bad();
+        };
+        // SAFETY: distinct outputs, one owned handle per requested string.
+        unsafe {
+            if !key.is_null() {
+                key.write(utf16_handle(k));
+            }
+            if !value.is_null() {
+                value.write(utf16_handle(v));
+            }
+        }
+        ok()
+    })
+    .unwrap_or_else(bad)
+}
+
+fn entry(values: &[(String, String)], at: N) -> Option<(&str, &str)> {
+    values
+        .get(at as usize)
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+}
+
+unsafe extern "C" fn setting_count(s: Id, i: Id, out: *mut N) -> E {
+    get(s, out, |_, all| {
+        task(all, i)?.settings.len().try_into().ok()
+    })
+}
+unsafe extern "C" fn setting(s: Id, i: Id, n: N, k: *mut Mem, v: *mut Mem) -> E {
+    pair(s, k, v, |all| entry(&task(all, i)?.settings, n))
+}
+unsafe extern "C" fn modules(s: Id, i: Id, out: *mut N) -> E {
+    get(s, out, |_, all| task(all, i)?.outputs.len().try_into().ok())
+}
+fn rows<const PROPERTIES: bool>(m: &QueueModule) -> &[(String, String)] {
+    if PROPERTIES {
+        &m.properties
+    } else {
+        &m.settings
+    }
+}
+unsafe extern "C" fn module_count<const PROPS: bool>(s: Id, i: Id, m: N, out: *mut N) -> E {
+    get(s, out, |_, all| {
+        rows::<PROPS>(module(all, i, m)?).len().try_into().ok()
+    })
+}
+unsafe extern "C" fn module_value<const PROPS: bool>(
+    s: Id,
+    i: Id,
+    m: N,
+    n: N,
+    k: *mut Mem,
+    v: *mut Mem,
+) -> E {
+    pair(s, k, v, |all| entry(rows::<PROPS>(module(all, i, m)?), n))
+}
+unsafe extern "C" fn warnings(s: Id, i: Id, m: N, out: *mut N) -> E {
+    get(s, out, |_, all| {
+        module(all, i, m)?.warnings.len().try_into().ok()
+    })
+}
+unsafe extern "C" fn warning(s: Id, i: Id, m: N, n: N, out: *mut Mem) -> E {
+    get(s, out, |_, all| {
+        Some(utf16_handle(module(all, i, m)?.warnings.get(n as usize)?))
+    })
+}
+fn frame(i: Id, f: Id) -> Option<usize> {
+    let (item, current, total) = FRAME.get()?;
+    (item == i && f == current).then_some(total)
+}
+unsafe extern "C" fn frame_count(s: Id, i: Id, f: Id, out: *mut N) -> E {
+    get(s, out, |_, _| frame(i, f).map(|_| 2))
+}
+unsafe extern "C" fn frame_value(s: Id, i: Id, f: Id, n: N, k: *mut Mem, v: *mut Mem) -> E {
+    // SAFETY: the two optional outputs are the plug-in's.
+    unsafe {
+        if !k.is_null() {
+            k.write(std::ptr::null_mut());
+        }
+        if !v.is_null() {
+            v.write(std::ptr::null_mut());
+        }
+    }
+    let Some(total) = frame(i, f) else {
+        return bad();
+    };
+    if k == v || batch(|id, _, _| id) != Some(s) {
+        return bad();
+    }
+    let (name, value) = match n {
+        0 => ("Frame", f),
+        1 => ("Total Frames", total as Id),
+        _ => return bad(),
+    };
+    // SAFETY: distinct outputs, checked above.
+    unsafe {
+        if !k.is_null() {
+            k.write(utf16_handle(name));
+        }
+        if !v.is_null() {
+            v.write(utf16_handle(&value.to_string()));
+        }
+    }
+    ok()
 }
 
 pub(super) static SUITE: ae::AEGP_RenderQueueMonitorSuite1 = ae::AEGP_RenderQueueMonitorSuite1 {
@@ -179,39 +350,17 @@ pub(super) static SUITE: ae::AEGP_RenderQueueMonitorSuite1 = ae::AEGP_RenderQueu
     AEGP_GetAppVersion: Some(version),
     AEGP_GetNumJobItems: Some(count),
     AEGP_GetJobItemID: Some(item),
-    AEGP_GetNumJobItemRenderSettings: missing!(
-        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemRenderSettings
-    ),
-    AEGP_GetJobItemRenderSetting: missing!(
-        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemRenderSetting
-    ),
-    AEGP_GetNumJobItemOutputModules: missing!(
-        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemOutputModules
-    ),
-    AEGP_GetNumJobItemOutputModuleSettings: missing!(
-        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemOutputModuleSettings
-    ),
-    AEGP_GetJobItemOutputModuleSetting: missing!(
-        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemOutputModuleSetting
-    ),
-    AEGP_GetNumJobItemOutputModuleWarnings: missing!(
-        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemOutputModuleWarnings
-    ),
-    AEGP_GetJobItemOutputModuleWarning: missing!(
-        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemOutputModuleWarning
-    ),
-    AEGP_GetNumJobItemFrameProperties: missing!(
-        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemFrameProperties
-    ),
-    AEGP_GetJobItemFrameProperty: missing!(
-        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemFrameProperty
-    ),
-    AEGP_GetNumJobItemOutputModuleProperties: missing!(
-        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemOutputModuleProperties
-    ),
-    AEGP_GetJobItemOutputModuleProperty: missing!(
-        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemOutputModuleProperty
-    ),
+    AEGP_GetNumJobItemRenderSettings: Some(setting_count),
+    AEGP_GetJobItemRenderSetting: Some(setting),
+    AEGP_GetNumJobItemOutputModules: Some(modules),
+    AEGP_GetNumJobItemOutputModuleSettings: Some(module_count::<false>),
+    AEGP_GetJobItemOutputModuleSetting: Some(module_value::<false>),
+    AEGP_GetNumJobItemOutputModuleWarnings: Some(warnings),
+    AEGP_GetJobItemOutputModuleWarning: Some(warning),
+    AEGP_GetNumJobItemFrameProperties: Some(frame_count),
+    AEGP_GetJobItemFrameProperty: Some(frame_value),
+    AEGP_GetNumJobItemOutputModuleProperties: Some(module_count::<true>),
+    AEGP_GetJobItemOutputModuleProperty: Some(module_value::<true>),
     AEGP_GetJobItemFrameThumbnail: missing!(
         AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemFrameThumbnail
     ),
