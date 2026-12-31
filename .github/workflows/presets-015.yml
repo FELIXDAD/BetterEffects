@@ -54,3 +54,64 @@ jobs:
           name: panel-checks
           path: ${{ runner.temp }}/results
           retention-days: 4
+  compare:
+    needs: focused
+    env: { PYTHONUTF8: "1" }
+    runs-on: windows-latest
+    timeout-minutes: 210
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 48
+      - name: A desktop and empty data folders
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet comtypes pillow
+          New-Item -Type Directory -Force work/home, work/bae, results/sizes
+          "HOME=$pwd\work\home" >> $env:GITHUB_ENV
+          "BAE_HOME=$pwd\work\bae" >> $env:GITHUB_ENV
+          "CARGO_HOME=$env:USERPROFILE\.cargo" >> $env:GITHUB_ENV
+          "RUSTUP_HOME=$env:USERPROFILE\.rustup" >> $env:GITHUB_ENV
+          python -m py_compile tools/windows/user_presets.py tools/windows/preset_result.py
+      - name: Build each release for the same runner, capture drags, default names and saved files
+        shell: bash
+        run: |
+          set -eo pipefail
+          errors=0
+          rustup show
+          git diff --name-only 7b36bedc31f HEAD -- apps crates > work/diff.txt
+          while read -r label rev; do
+            echo "=== $label $rev ==="
+            git restore --source="$rev" --pathspec-from-file=work/diff.txt
+            cargo xtask size --no-breakdown --json "results/sizes/$label.json" 2>&1 | tee "results/sizes/$label.log" | tail -35 || errors=1
+            test -s "results/sizes/$label.json"
+            if [ "$label" != new ]; then
+              python -u tools/windows/user_presets.py target/release/bae.exe "results/$label-scan" scan 2>&1 | tee "results/$label-scan.log" || errors=1
+            fi
+            if [ "$label" = folders ]; then
+              python -u tools/windows/user_presets.py target/release/bae.exe results/folders folders 2>&1 | tee results/folders.log || errors=1
+            else
+              python -u tools/windows/user_presets.py target/release/bae.exe "results/$label" drag 2>&1 | tee "results/$label.log" || errors=1
+            fi
+          done <<'ORDER'
+          old 7b36bedc31f
+          folders 205a5249511
+          new HEAD
+          ORDER
+          exit "$errors"
+      - name: Record actual values and differences
+        if: always()
+        run: python tools/windows/preset_result.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preset-window
+          path: |
+            results/sizes/
+            results/report.md
+            results/*.log
+            results/*/report.json
+            results/*/*.png
+            results/*/*.ffx
+          retention-days: 5
