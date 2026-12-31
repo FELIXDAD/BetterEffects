@@ -693,6 +693,36 @@ pub(super) fn hover(
     }
 }
 
+/// Called in a fresh Chinese process before changing any preferences or toggles.
+#[cfg(test)]
+pub(super) fn check_translation_defaults() {
+    use Category::*;
+    assert!(can_switch() && showing_translations());
+    let mut def = tests::glow();
+    assert_eq!(plugin_text(&def, Text::Name, "S_Glow").value, "S_Glow");
+    assert_eq!(
+        plugin_text(&def, Text::Parameter(50), "Brightness").value,
+        "亮度"
+    );
+    for column in [EffectName, ParameterName, PopupOption, ButtonAndLabel] {
+        assert!(!selected(CC, column));
+        assert_eq!(selected("boris-fx", column), column != EffectName);
+        assert_eq!(selected("plugin", column), column != EffectName);
+    }
+    for name in ["Flow", "Saber", "Deep Glow", "Optical Flares"] {
+        def.match_name = name.into();
+        assert_eq!(super::listed_name(name, name), name);
+        for term in [name, "Boris FX", "Video Copilot"] {
+            assert!(BUNDLED.keep.contains(term), "{term}");
+            assert_eq!(plugin_text(&def, Text::Parameter(50), term).value, term);
+        }
+        for key in [Text::Parameter(50), Text::Option(50, 1), Text::Caption(50)] {
+            assert_eq!(plugin_text(&def, key, "Opacity").value, "不透明度");
+            assert_eq!(plugin_text(&def, key, "Render").value, "Render");
+        }
+    }
+}
+
 #[cfg(test)]
 pub(super) fn check_cached_labels(dirs: &bae_platform::AppDirs) {
     use personal::{Entry, Store};

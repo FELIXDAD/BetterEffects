@@ -3950,6 +3950,7 @@ fn effect_translation_switch_and_tooltip() {
     fx.resources.insert(store.clone());
     let mut panel = crate::EffectControlsPanel::default();
     bae_ui::i18n::set_lang(bae_ui::Lang::Zh);
+    dictionary::check_translation_defaults();
     marketplace_labels(&fx);
     assert!(dictionary::can_switch());
     let names = external_names(&fx, &layer, &effect);

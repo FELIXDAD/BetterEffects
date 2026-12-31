@@ -40,9 +40,18 @@ fn third_party_panel_names_in_chinese() {
     let dirs = bae_platform::AppDirs::under_root(tmp.path());
     let scripts = dirs.data.join("Scripts/ScriptUI Panels");
     fs::create_dir_all(&scripts).unwrap();
-    let names = ["Flow", "Motion", "Colors", "Text", "Render"];
-    for name in names {
-        write_extension(tmp.path(), &format!("bae.{name}"), name);
+    let names = [
+        "Flow",
+        "Motion",
+        "Colors",
+        "Text",
+        "Render",
+        "Saber",
+        "Deep Glow",
+        "Optical Flares",
+    ];
+    for (i, name) in names.iter().enumerate() {
+        write_extension(tmp.path(), &format!("bae.panel{i}"), name);
         fs::write(
             scripts.join(format!("{name}.jsx")),
             "this.add('statictext', undefined, 'Demo');",
