@@ -279,7 +279,7 @@ const PLANE_EPS: f64 = 1e-5;
 
 /// Where a 3D group is seen from. How near something is, is its zoom divided by how far away
 /// it is, as large as it appears: for a flat layer that is linear on the screen.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
     /// The point everything is seen from ([`Camera::eye`]).
     eye: DVec3,
@@ -381,6 +381,32 @@ struct Node {
     on: Vec<Poly>,
     front: Option<usize>,
     back: Option<usize>,
+}
+
+/// Moving footage in fixed 3D planes needs the same intersections every
+/// frame. Keep one bounded group per worker, never its images or layer ops.
+pub(crate) fn plan_order(plates: Vec<Plate>, bounds: Vec<IRect>, view: View) -> Vec<Fragment> {
+    if !view.advanced || plates.len() > 512 {
+        return draw_order(&plates, &bounds, &view);
+    }
+    type Group = (Vec<Plate>, Vec<IRect>, View, Vec<Fragment>);
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<Group>> = const { std::cell::RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| {
+        if let Some((p, b, v, order)) = last
+            && *v == view
+            && *p == plates
+            && *b == bounds
+        {
+            return order.clone();
+        }
+        let order = draw_order(&plates, &bounds, &view);
+        if (order.len() > plates.len() || plates.len() >= 8) && order.len() <= 1024 {
+            *last = Some((plates, bounds, view, order.clone()));
+        }
+        order
+    })
 }
 
 /// Back-to-front drawing order of `plates` (bottom of the stack first), each within its
@@ -1022,6 +1048,30 @@ mod tests {
             order.iter().map(|f| f.item).collect::<Vec<_>>(),
             vec![0, 1, 2]
         );
+    }
+
+    #[test]
+    fn advanced_plan_follows_changes_to_camera_bounds_and_planes() {
+        let v = View {
+            advanced: true,
+            ..view()
+        };
+        let mut plates = vec![plate(0., 0.), plate(0., 45.)];
+        let mut bounds = vec![IRect::new(-100, -100, 100, 100); 2];
+        let check = |p: &[Plate], b: &[IRect], v: View| {
+            let order = plan_order(p.to_vec(), b.to_vec(), v);
+            assert_eq!(order, draw_order(p, b, &v));
+            order.len()
+        };
+        assert_eq!(check(&plates, &bounds, v), 3);
+        assert_eq!(check(&plates, &bounds, v), 3);
+        check(&plates, &bounds, View { eye: -v.eye, ..v });
+        bounds[0] = IRect::new(200, 200, 300, 300);
+        assert_eq!(check(&plates, &bounds, v), 2);
+        bounds[0] = bounds[1];
+        check(&plates, &bounds, v);
+        plates[1] = plate(100., 0.);
+        assert_eq!(check(&plates, &bounds, v), 2);
     }
 
     #[test]
