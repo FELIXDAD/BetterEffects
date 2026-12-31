@@ -37,6 +37,30 @@ impl Page {
 /// The scheme BAE answers pages through (`crate::cep::PAGE_ORIGIN`).
 const SCHEME: &str = "bae-cep";
 
+/// Keep a portable installation's existing logins. Ask Windows for the
+/// rights to create files and subdirectories without touching profile data.
+#[cfg(windows)]
+fn cep_profile(cache: &std::path::Path) -> std::path::PathBuf {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_FLAG_BACKUP_SEMANTICS,
+    };
+
+    if let Ok(exe) = std::env::current_exe() {
+        let legacy = exe.with_added_extension("WebView2");
+        if legacy.is_dir()
+            && std::fs::OpenOptions::new()
+                .access_mode(FILE_ADD_FILE.0 | FILE_ADD_SUBDIRECTORY.0)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+                .open(&legacy)
+                .is_ok()
+        {
+            return legacy;
+        }
+    }
+    cache.join("cep")
+}
+
 /// The address of `loaded`'s page.
 fn page_url(loaded: &Loaded) -> String {
     let page = loaded.extension.main_path.as_deref();
@@ -520,7 +544,7 @@ impl CepViews {
         // Program Files). CEP and BAE panels use different browser options,
         // so WebView2 needs a separate user data folder for each.
         #[cfg(windows)]
-        let mut context = wry::WebContext::new(Some(cache.join("cep")));
+        let mut context = wry::WebContext::new(Some(cep_profile(cache)));
         #[cfg(windows)]
         let builder = {
             use wry::WebViewBuilderExtWindows as _;

@@ -1,14 +1,14 @@
 """Open and reopen a CEP panel from a read-only installation (#3499).
 
-    python tools/windows/installed_panel.py path/to/bae.exe output_dir
+    python tools/windows/installed_panel.py path/to/bae.exe output_dir [--portable | --blocked]
 
 Use the same output directory after upgrading to test the next version. Only
 on an idle Windows test desktop. Does not change the install permissions.
 """
 
+import argparse
 import os
 from pathlib import Path
-import sys
 import uuid
 
 from bae_window import Bae, Results, until
@@ -27,15 +27,24 @@ cep.fs.writeFile({file}, String(opens));
 </script></body>"""
 
 
-def run(exe, out):
-    probe = exe.parent / str(uuid.uuid4())
+def read_only(folder):
+    probe = folder / str(uuid.uuid4())
     try:
         probe.mkdir()
     except PermissionError:
-        print("Read-only installation:", exe)
+        print("Read-only folder:", folder)
     else:
         probe.rmdir()
-        raise AssertionError("this installation permits creating a WebView profile")
+        raise AssertionError(f"{folder} was writable")
+
+
+def run(exe, out, portable, blocked):
+    old = exe.with_name(exe.name + ".WebView2")
+    if not portable:
+        read_only(exe.parent)
+    if blocked:
+        assert old.is_dir()
+        read_only(old)
     assert not os.getenv("WEBVIEW2_USER_DATA_FOLDER"), "unexpected WebView2 override"
     home = out / "home"
     folder = home / "data/CEP/extensions/org.bae.cover"
@@ -57,14 +66,16 @@ def run(exe, out):
         for n in (before + 1, before + 2):
             box = case.float()
             bae.shot(f"open-{n}")
-            assert opened.read_text() == str(n), "extension storage did not persist"
+            actual = opened.read_text()
+            assert actual == str(n), f"expected opening {n}, got {actual}"
             x, y, right, bottom = box
             case.mouse.hand.click(((x + right) / 2, (y + bottom) / 2))
             assert until(lambda: not case.page(), 15, "closed page")
             assert bae.process.poll() is None
             bae.shot(f"closed-{n}")
             print(f"Opened, read and closed panel {n} at {box}")
-        assert not exe.with_name(exe.name + ".WebView2").exists()
+        assert old.is_dir() == (portable or blocked)
+        assert (home / "cache/cep").is_dir() != portable
         post(bae, WM_CLOSE)
         assert bae.process.wait(timeout=45) == 0
     finally:
@@ -75,8 +86,15 @@ def run(exe, out):
 
 
 if __name__ == "__main__":
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("exe", type=Path)
+    args.add_argument("out", type=Path)
+    mode = args.add_mutually_exclusive_group()
+    mode.add_argument("--portable", action="store_true", help="upgrade a writable installation")
+    mode.add_argument("--blocked", action="store_true", help="legacy profile is read-only")
+    options = args.parse_args()
     previous = unsigned("1")
     try:
-        run(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+        run(options.exe.resolve(), options.out.resolve(), options.portable, options.blocked)
     finally:
         unsigned(previous)
