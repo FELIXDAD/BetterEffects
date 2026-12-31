@@ -2260,6 +2260,14 @@ fn prepare_to_merge(doc: &LoroDoc) {
     /// operations on the tree.
     const BLOCKS: usize = 1;
     const OPS: usize = 256;
+    let store = {
+        let oplog = doc.inner().oplog().lock();
+        if oplog.is_shallow() {
+            return;
+        }
+        oplog.change_store().clone()
+    };
+    store.prefetch_merge_blocks();
     in_steps(|| doc.inner().prepare_to_merge_step(BLOCKS, OPS));
 }
 

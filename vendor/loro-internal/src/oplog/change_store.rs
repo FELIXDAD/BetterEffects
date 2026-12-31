@@ -961,16 +961,72 @@ impl ChangeStore {
         }
     }
 
+    /// BAE patch: after reopening a snapshot, decompress its index on
+    /// the merge worker without holding the document or its live KV lock.
+    /// Call on a cloned handle, before the first prepare_to_merge_step.
+    pub fn prefetch_merge_blocks(&self) {
+        let (table, version) = {
+            let kv = self.external_kv.lock();
+            let version = self.external_vv.lock().clone();
+            if self.cached_through(&version) {
+                return;
+            }
+            (kv.clone_store(), version)
+        };
+        // Headers alone: parsing operations would mutate the live arena.
+        let mut blocks = Vec::new();
+        for (key, bytes) in table.lock().scan(Bound::Unbounded, Bound::Unbounded) {
+            if key.len() != 12 {
+                continue;
+            }
+            let Ok(block) = ChangesBlock::from_bytes(bytes) else {
+                // Leave corrupt-block reporting to the regular read.
+                return;
+            };
+            blocks.push((ID::from_bytes(&key), Arc::new(block)));
+        }
+        // Never expose a partial peer prefix to a concurrent append. Keep
+        // locally extended blocks, and discard this read if a flush raced it.
+        let mut inner = self.inner.lock();
+        if inner.retired || *self.external_vv.lock() != version {
+            return;
+        }
+        for (id, block) in blocks {
+            inner.mem_parsed_kv.entry(id).or_insert(block);
+        }
+    }
+
+    // BAE patch: see BAE-PATCH.md (9). Only for full histories. After a
+    // save the writer normally still has every block. Check for holes too:
+    // a reopened document may have only the last block of each author.
+    fn cached_through(&self, vv: &VersionVector) -> bool {
+        let inner = self.inner.lock();
+        vv.iter().all(|(&peer, &end)| {
+            let mut next = 0;
+            for (id, block) in inner.mem_parsed_kv.range(ID::new(peer, 0)..) {
+                if id.peer != peer || id.counter != next {
+                    break;
+                }
+                next = block.counter_range.1;
+                if next >= end {
+                    break;
+                }
+            }
+            next >= end
+        })
+    }
+
     // BAE patch: see BAE-PATCH.md (9).
     /// [`Self::visit_all_changes`] for the next `limit` blocks, from the start or
     /// from where the last call says to go on.
     pub(crate) fn visit_some(
         &self,
+        vv: &VersionVector,
         from: Option<ID>,
         limit: usize,
         mut f: impl FnMut(&Change),
     ) -> Option<ID> {
-        if from.is_none() {
+        if from.is_none() && !self.cached_through(vv) {
             self.ensure_block_loaded_in_range(Bound::Unbounded, Bound::Unbounded);
         }
         let mut inner = self.inner.lock();
