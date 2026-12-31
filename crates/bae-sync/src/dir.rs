@@ -2424,18 +2424,30 @@ impl DirTransport {
         version: &VersionVector,
         data: &[u8],
     ) -> Result<bool, SyncError> {
+        let Ok(source) = LoroDoc::from_snapshot(data) else {
+            return Ok(false);
+        };
+        if source.is_shallow() || source.oplog_vv() != *version || version.is_empty() {
+            return Ok(false);
+        }
+        match self.repair_from_doc(doc, version, &source) {
+            Err(SyncError::MessageTooLarge { .. }) => Ok(false),
+            result => result,
+        }
+    }
+
+    fn repair_from_doc(
+        &mut self,
+        doc: &DocKey,
+        version: &VersionVector,
+        source: &LoroDoc,
+    ) -> Result<bool, SyncError> {
         self.read_back_own(doc)?;
         if self
             .own
             .get(doc)
             .is_some_and(|own| own.foreign || !version.includes_vv(&own.vmax))
         {
-            return Ok(false);
-        }
-        let Ok(source) = LoroDoc::from_snapshot(data) else {
-            return Ok(false);
-        };
-        if source.is_shallow() || source.oplog_vv() != *version || version.is_empty() {
             return Ok(false);
         }
         let mut parts = crate::batches::Batches::new(&VersionVector::new(), version);
@@ -2472,7 +2484,7 @@ impl DirTransport {
             let mut size = 0;
             while parts.pending() {
                 let msg = parts
-                    .next(&source, doc, limit)
+                    .next(source, doc, limit)
                     .and_then(|msg| {
                         crate::transport::check_size(&msg, Some(limit))?;
                         Ok(msg)
@@ -2500,10 +2512,7 @@ impl DirTransport {
             Ok(size)
         });
         if let Some(e) = rejected {
-            return match e {
-                SyncError::MessageTooLarge { .. } => Ok(false),
-                _ => Err(e),
-            };
+            return Err(e);
         }
         result?;
         self.stats.records_written += count;
@@ -3195,6 +3204,59 @@ impl DirTransport {
 }
 
 impl Transport for DirTransport {
+    fn send_snapshot_of(&mut self, doc: &DocKey, source: &LoroDoc) -> bool {
+        if self.is_read_only() || source.is_shallow() {
+            return false;
+        }
+        let version = source.oplog_vv();
+        let needed = self.behind.contains_key(doc)
+            || self.too_large.contains_key(doc)
+            || !self
+                .folder
+                .get(doc)
+                .is_some_and(|v| v.includes_vv(&version));
+        // Normal compaction still needs a real snapshot to cover departed
+        // writers. Avoid materializing one when even history exceeds a record.
+        let limit = self.record_limit();
+        let budget = if needed {
+            limit.min(crate::batches::TARGET)
+        } else {
+            limit
+        };
+        if !crate::batches::exceeds(
+            source,
+            &VersionVector::new().get_missing_span(&version),
+            budget,
+        ) {
+            return false;
+        }
+        self.awaited.remove(doc);
+        let mut write = || -> Result<(), SyncError> {
+            if self.refuse_newer(doc)? || self.refuse_same_files(doc) {
+                return Ok(());
+            }
+            if !needed {
+                if self.unsplittable.insert(doc.clone()) {
+                    self.notes_changed();
+                }
+            } else if self.repair_from_doc(doc, &version, source)? {
+                self.settled(doc);
+            } else {
+                self.fell_behind(doc, Repair::Soon);
+            }
+            Ok(())
+        };
+        match write() {
+            Ok(()) => {}
+            Err(SyncError::MessageTooLarge { size, .. }) => self.oversized(doc, size),
+            Err(e) => {
+                self.set_error(e.to_string());
+                self.fell_behind(doc, Repair::Soon);
+            }
+        }
+        true
+    }
+
     fn max_update_size(&self) -> Option<usize> {
         Some(self.record_limit())
     }
