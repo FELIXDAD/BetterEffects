@@ -1099,8 +1099,8 @@ impl Mailbox {
         };
         // A temporary miss (warming source, failed disk read) retires the
         // queue entry without a frame. Keep scanning while its timer runs.
-        let mut wait = None::<Duration>;
         let pending = &mut d.idle_pending;
+        let mut wait = None::<Duration>;
         pending.retain(|f| {
             if self.queued.contains(&f.time) {
                 return true;
@@ -1108,28 +1108,25 @@ impl Mailbox {
             if !missing(f.time) {
                 return false;
             }
-            if f.retries >= 2 {
-                // No completion to renew the allowance for the next batch.
+            if f.retries == 2 && d.idle_allowance == 0 {
+                // Even an abandoned batch must let the next one start.
                 d.repaint.request_repaint();
-                return false;
             }
-            true
+            f.retries < 2
         });
-        if !pending.is_empty() {
+        for f in pending
+            .iter_mut()
+            .filter(|f| !self.queued.contains(&f.time))
+        {
             let now = Instant::now();
-            for f in pending
-                .iter_mut()
-                .filter(|f| !self.queued.contains(&f.time))
-            {
-                let delay = Duration::from_millis(100 << f.retries);
-                let due = *f.after.get_or_insert(now + delay);
-                if due <= now {
-                    f.retries += 1;
-                    f.after = None;
-                    return Work::Render(d.scene.clone(), f.time, 1);
-                }
-                wait = Some(wait.map_or(due - now, |left| left.min(due - now)));
+            let delay = Duration::from_millis(100 << f.retries);
+            let due = *f.after.get_or_insert(now + delay);
+            if due <= now {
+                f.retries += 1;
+                f.after = None;
+                return Work::Render(d.scene.clone(), f.time, 1);
             }
+            wait = Some(wait.map_or(due - now, |left| left.min(due - now)));
         }
         let rest = || wait.map_or(Work::Wait, Work::Later);
         if d.idle_allowance == 0 || pending.len() >= DEPTH {
@@ -1415,16 +1412,6 @@ impl PlaybackPreview {
     /// ([`crate::effects_in_use`]).
     pub(super) fn effects_version(&mut self, stage: &Stage, effects: &PreviewEffects) -> u64 {
         self.effects_in_use.version(stage, &effects.0)
-    }
-
-    #[cfg(test)]
-    pub(super) fn publish_ranges(
-        &mut self,
-        session: &crate::session::SharedSession,
-        rate: FrameRate,
-    ) {
-        let own = session.lock().preview_options().resolution;
-        self.publish_at(session, rate, own.map(|r| [r; 2]));
     }
 
     pub(super) fn publish_at(

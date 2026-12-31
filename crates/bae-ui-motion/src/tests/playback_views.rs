@@ -512,7 +512,8 @@ fn a_preview_at_a_resolution_of_its_own_is_there_when_it_plays_again() {
     let (a, square) = v.comp("A", [1., 0., 0., 1.]);
     let session = v.h.session();
     let bar = |v: &mut Viewer| -> i64 {
-        v.worker.publish_ranges(&session, RATE);
+        let target = session.lock().preview_options().resolution.map(|r| [r; 2]);
+        v.worker.publish_at(&session, RATE, target);
         let s = session.lock();
         let spans = s.cached_frames(&a);
         let frames = |t: &TimeRange| RATE.time_to_frame(t.end) - RATE.time_to_frame(t.start);

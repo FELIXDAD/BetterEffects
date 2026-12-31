@@ -59,7 +59,8 @@ fn parked(capacity: u64, frames: impl IntoIterator<Item = i64>) -> Option<Playba
 }
 
 fn bar(p: &mut PlaybackPreview, session: &SharedSession) -> Vec<i64> {
-    p.publish_ranges(session, RATE);
+    let target = session.lock().preview_options().resolution.map(|r| [r; 2]);
+    p.publish_at(session, RATE, target);
     let s = session.lock();
     let (_, spans) = s.cached_preview.as_ref().unwrap();
     spans
@@ -206,7 +207,7 @@ fn parked_bar_cost() {
             }
             let mut out = ctx.run_ui(Default::default(), |ui| {
                 let now = Instant::now();
-                p.publish_ranges(&session, RATE);
+                p.publish_at(&session, RATE, None);
                 let s = session.lock();
                 let (path, _) = s.cached_preview.as_ref().unwrap();
                 for r in s.cached_frames(path) {
