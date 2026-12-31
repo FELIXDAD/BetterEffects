@@ -56,3 +56,99 @@ fn parked(capacity: u64, frames: impl IntoIterator<Item = i64>) -> Option<Playba
     drop(state);
     Some(p)
 }
+
+fn next(p: &PlaybackPreview) -> (Arc<Scene>, Time, u64) {
+    let mut m = p.shared.state.lock().unwrap();
+    let Work::Render(scene, t, _) = m.next_frame() else {
+        panic!("idle scan left a hole");
+    };
+    m.queued.push(t);
+    (scene, t, m.epoch)
+}
+
+#[test]
+fn filling_n_minus_one_does_not_evict_n_plus_one() {
+    let Some(p) = parked(3, [11, 2, 10]) else {
+        return;
+    };
+    p.prefetch(Some(idle::around(
+        TimeRange::new(at(0), at(20)),
+        at(10),
+        RATE,
+    )));
+    let (scene, time, epoch) = next(&p);
+    assert_eq!(time, at(9));
+    let frame = pixels();
+    let slot = frame
+        .upload(&p.gpu, &p.registry, &Arc::default(), time)
+        .unwrap();
+    deliver(
+        &p.shared,
+        epoch,
+        &scene,
+        slot,
+        vec![],
+        Arc::new(FrameReads::untracked()),
+        Some(frame),
+    );
+    assert_eq!(p.green(), [9, 10, 11]);
+}
+
+#[test]
+fn idle_revisits_a_transient_miss_without_input() {
+    let Some(p) = parked(3, [10]) else { return };
+    p.prefetch(Some(idle::around(
+        TimeRange::new(at(10), at(13)),
+        at(10),
+        RATE,
+    )));
+    let (_, time, _) = next(&p);
+    assert_eq!(time, at(11));
+    // A cold source retired the request without a picture or a hard failure.
+    p.shared.state.lock().unwrap().queued.clear();
+    let (scene, later, epoch) = next(&p);
+    assert_eq!(later, at(12));
+    failed(&p.shared, epoch, &scene, later, "permanent");
+    let mut m = p.shared.state.lock().unwrap();
+    // Advance only the retry deadline. A hard failure must never reappear.
+    for delay in [100, 200] {
+        if delay == 200 {
+            assert!(
+                matches!(m.next_frame(), Work::Later(left) if left == Duration::from_millis(delay))
+            );
+        }
+        let pending = &mut m.demand.as_mut().unwrap().idle_pending[0];
+        assert_eq!(pending.time, at(11));
+        assert!(pending.after.is_some());
+        pending.after = Some(Instant::now());
+        assert!(matches!(m.next_frame(), Work::Render(_, t, _) if t == at(11)));
+    }
+    assert!(matches!(m.next_frame(), Work::Wait));
+    assert!(m.demand.as_ref().unwrap().idle_pending.is_empty());
+}
+
+#[test]
+fn shrinking_while_parked_keeps_near_frames_and_breaks_ties() {
+    let Some(p) = parked(5, [9, 10, 11, 0, 15]) else {
+        return;
+    };
+    for (count, expected) in [(3, vec![9, 10, 11]), (2, vec![9, 10]), (1, vec![10])] {
+        let mut m = p.shared.state.lock().unwrap();
+        let order = m.demand.as_ref().map(PlayOrder::of);
+        m.cache.fit(0, count * BYTES, order);
+        drop(m);
+        assert_eq!(p.green(), expected);
+    }
+}
+
+#[test]
+fn adjacent_rounded_frame_starts_still_describe_a_parked_view() {
+    let rate = FrameRate::new(27_123, 1_000);
+    let range = TimeRange::new(Time::ZERO, rate.frame_to_time(1));
+    assert!(range.duration() > rate.frame_duration());
+    assert!(single_frame(range, rate));
+    assert!(!single_frame(
+        TimeRange::new(Time::ZERO, rate.frame_to_time(2)),
+        rate
+    ));
+}
