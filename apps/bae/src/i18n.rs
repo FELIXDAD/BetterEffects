@@ -393,6 +393,10 @@ const ZH: &[(&str, &str)] = &[
         "没有找到能用的显卡，BAE 打不开。请更新显卡驱动，或者重启电脑再试。",
     ),
     (
+        "System memory is low, so BAE has paused idle caching and reduced preview memory use.",
+        "可用内存不足，已暂停空闲缓存并减少预览占用。",
+    ),
+    (
         "Not enough graphics memory: BAE draws with less at a time, which is slower, and leaves out what it cannot draw. Your project is safe and can be saved.",
         "显存不足：分几次画，会慢一些；画不出来的停在上一帧。工程没有受影响，可以照常保存。",
     ),

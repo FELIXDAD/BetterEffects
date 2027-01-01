@@ -96,6 +96,34 @@ fn cycles_through_versions_next_to_the_project() {
 }
 
 #[test]
+fn quitting_waits_for_the_auto_save_even_after_a_project_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefs = Preferences::default();
+    let (doc, _) = dirty_project(dir.path(), "Spot.bae");
+    let mut auto = AutoSave::default().on_worker(Arc::new(|| {}));
+    let due = auto.deadline(&prefs).unwrap();
+    assert!(auto.tick(due, &prefs, &doc, None).is_none());
+    assert!(auto.running.is_some());
+    // Simulate an earlier folder write that outlived the fallback timeout.
+    let folder = auto.writers.0.clone();
+    auto.reset();
+    let complete = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        let written = complete.clone();
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            written.store(true, std::sync::atomic::Ordering::Release);
+            drop(folder);
+        });
+        auto.finish(&doc);
+        assert!(complete.load(std::sync::atomic::Ordering::Acquire));
+    });
+    assert!(auto.running.is_none());
+    assert!(auto.copied.is_some());
+    assert!(doc.is_dirty());
+}
+
+#[test]
 fn a_due_auto_save_does_not_start_while_the_project_is_being_saved() {
     let dir = tempfile::tempdir().unwrap();
     let prefs = Preferences::default();

@@ -133,6 +133,9 @@ pub struct AutoSave {
     untitled_name: (u64, Arc<OnceLock<String>>),
     /// Held as well by a thread that writes to a project's folder.
     writing: Arc<()>,
+    /// A folder writer may outlive its timeout, and even a project change.
+    /// Each holds a sender until the actual write has finished.
+    writers: (mpsc::Sender<()>, mpsc::Receiver<()>),
 }
 
 impl Default for AutoSave {
@@ -156,6 +159,7 @@ impl AutoSave {
             left: LeftCopies::default(),
             untitled_name: Default::default(),
             writing: Arc::new(()),
+            writers: mpsc::channel(),
         }
     }
 
@@ -219,6 +223,27 @@ impl AutoSave {
     /// written.
     pub fn why_away(&self) -> Option<&str> {
         self.away.as_deref()
+    }
+
+    /// Called only on exit, after the last tick. No time limit applies to a save.
+    pub fn finish(&mut self, doc: &Document) {
+        if let Some(running) = self.running.take() {
+            tracing::info!("quitting: waiting for the auto-save copy");
+            let result = running
+                .rx
+                .recv()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("the copy stopped unexpectedly")));
+            if let Err(error) = self.done(result, running.of) {
+                tracing::warn!("auto-save on exit: {error:#}");
+            }
+        }
+        let (sender, writers) = std::mem::replace(&mut self.writers, mpsc::channel());
+        drop(sender);
+        if matches!(writers.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+            tracing::info!("quitting: waiting for auto-save in the project folder");
+            let _ = writers.recv();
+        }
+        self.settle(doc);
     }
 
     /// Call when everything in `doc` may have been saved, sent or given up: its
@@ -357,9 +382,10 @@ impl AutoSave {
         let local = local.map(|(dir, at)| Slots::local(dir, at, slots.max));
         let job = Arc::new(doc.copy_job());
         let writing = self.writing.clone();
+        let writer = self.writers.0.clone();
         let kept = self.left.kept();
         let copy = move || {
-            let written = write(slots, local, &job, writing)?;
+            let written = write(slots, local, &job, writing, writer)?;
             if let Some(dir) = old {
                 remove_old(&dir, &kept);
             }
@@ -433,6 +459,7 @@ fn write(
     local: Option<Slots>,
     job: &Arc<CopyJob>,
     writing: Arc<()>,
+    writer: mpsc::Sender<()>,
 ) -> anyhow::Result<Written> {
     let Some(local) = local else {
         let copy = slots.write(job)?;
@@ -450,6 +477,7 @@ fn write(
             .spawn(move || {
                 let result = slots.write(&job);
                 drop(writing);
+                drop(writer);
                 let _ = tx.send(result);
             })?;
         rx.recv_timeout(NO_ANSWER)

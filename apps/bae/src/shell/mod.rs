@@ -487,10 +487,8 @@ const MAX_DEVICE_RECOVERIES: u32 = 3;
 /// The single-instance lock and channel of the GUI.
 const INSTANCE: &str = "bae-gui";
 
-/// How long each thing that is taken down when BAE is quit may take ([`leaving`]).
-const TAKEN_DOWN_WITHIN: Duration = Duration::from_secs(5);
-/// And all that is left of it: with a large project a lot of memory.
-const ALL_WITHIN: Duration = Duration::from_secs(20);
+/// All non-writing teardown steps share this deadline.
+use leaving::CLEANUP;
 const ALL_IT_HAD: &str = "what BAE had open";
 const OTHER_STARTS: &str = "other starts of BAE";
 const NEW_VERSION: &str = "the new version";
@@ -505,7 +503,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     // One GUI per user, except for smoke tests (CI, or next to a running instance).
     let mut instance = match (&dirs, global.smoke_test) {
         (Some(dirs), None) => match SingleInstance::acquire(&dirs.state, INSTANCE) {
-            Ok(guard) => Some(guard),
+            Ok(guard) => {
+                tracing::info!("GUI instance acquired");
+                Some(guard)
+            }
             Err(SingleInstanceError::AlreadyRunning { pid }) => {
                 // AE's single instance: the running one opens the projects
                 // (asking about its unsaved changes) and comes forward.
@@ -517,6 +518,11 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
                     .and_then(|paths| {
                         bae_platform::single_instance::forward(&dirs.state, INSTANCE, &paths)
                     });
+                tracing::info!(
+                    ?pid,
+                    delivered = forwarded.is_ok(),
+                    "launch forwarded to the running instance"
+                );
                 return match forwarded {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(error) => {
@@ -949,10 +955,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     muda::MenuEvent::set_event_handler(None::<fn(muda::MenuEvent)>);
     #[cfg(windows)]
     {
-        leaving::step("the windows", TAKEN_DOWN_WITHIN);
+        leaving::step("the windows", CLEANUP);
         leaving::windows_end();
     }
-    leaving::step("the list of recent files", TAKEN_DOWN_WITHIN);
+    leaving::step("the list of recent files", CLEANUP);
     crate::recent::finish();
     let exit_code = shell.exit_code;
     let updates = shell.workspace.updates.take();
@@ -960,15 +966,14 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         && let Some(updates) = updates.as_ref().filter(|u| u.waits())
     {
         let project = shell.document.location().map(std::path::Path::to_owned);
-        leaving::step(ALL_IT_HAD, ALL_WITHIN);
-        drop(shell);
+        release_shell(shell);
         // (It waits until this process has ended, with all it still writes.)
         leaving::step(NEW_VERSION, leaving::STARTS_WITHIN);
         drop(leaving::rest());
         if let Err(problem) = updates.finish(true, project.clone()) {
             // (The BAE that opens again says why, in its box, and offers it again.)
             tracing::error!("the new version is not installed: {problem:?}");
-            leaving::step(OTHER_STARTS, TAKEN_DOWN_WITHIN);
+            leaving::step(OTHER_STARTS, CLEANUP);
             drop(instance);
             let again = std::env::current_exe()
                 .and_then(|exe| std::process::Command::new(exe).args(project).spawn());
@@ -982,9 +987,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     if shell.restart || shell.restart_safe {
         let safe = shell.restart_safe;
         let project = shell.document.location().map(std::path::Path::to_owned);
-        leaving::step(ALL_IT_HAD, ALL_WITHIN);
-        drop(shell);
-        leaving::step(OTHER_STARTS, TAKEN_DOWN_WITHIN);
+        release_shell(shell);
+        leaving::step(OTHER_STARTS, CLEANUP);
         drop(instance);
         let launched = std::env::current_exe().and_then(|exe| {
             let mut command = std::process::Command::new(exe);
@@ -1014,10 +1018,11 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     // to. (A process ended before that leaves them next to the file, for the
     // next one to open it.)
     let last_words = shell.last_words.take();
-    leaving::step(ALL_IT_HAD, ALL_WITHIN);
-    drop(shell);
-    leaving::step(OTHER_STARTS, TAKEN_DOWN_WITHIN);
+    // The event loop is gone. Stop forwarding launches to an invisible
+    // window before releasing the potentially large preview and project.
+    leaving::step(OTHER_STARTS, CLEANUP);
     drop(instance);
+    release_shell(shell);
     if let Some(words) = last_words {
         leaving::writes("the user reads why");
         rfd::MessageDialog::new()
@@ -1031,6 +1036,18 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     drop(leaving::rest());
     install_waiting(updates);
     ExitCode::from(exit_code)
+}
+
+/// Keep the usual field order, but tell a blocked driver or plug-in from
+/// the time it takes to release the project itself.
+fn release_shell(shell: Shell) {
+    leaving::step("application resources and plug-ins", CLEANUP);
+    drop(shell.app);
+    leaving::step("workspace and preview workers", CLEANUP);
+    drop(shell.workspace);
+    leaving::step("the open project", CLEANUP);
+    drop(shell.document);
+    leaving::step(ALL_IT_HAD, CLEANUP);
 }
 
 /// BAE is closed: the new version that waits is there at the next start.
@@ -1407,7 +1424,9 @@ impl Shell {
             desktop.use_gpu(&gpu);
         }
         #[cfg(windows)]
-        crate::view_state::prepare_project_effects(&self.app, &self.document);
+        crate::view_state::prepare_project_effects(&self.app, || {
+            Arc::new(self.document.stage().reading_copy())
+        });
         if let Some(frames) = self.app.resource::<Arc<crate::agent_render::GpuFrames>>() {
             frames.set_gpu(gpu.clone());
         }
@@ -3509,6 +3528,9 @@ impl Shell {
     /// A GPU allocation failed (once per run): caches already gave memory
     /// back, BAE goes on with the last picture; the user learns why.
     fn show_gpu_memory_notice(&mut self) {
+        if bae_media::memory::take_low_ram() {
+            self.set_notice(tr("System memory is low, so BAE has paused idle caching and reduced preview memory use.").to_owned());
+        }
         let out = bae_media::memory::take_notice();
         let borrowed = bae_media::memory::take_borrowed();
         if out {
@@ -4463,6 +4485,7 @@ impl Shell {
                 )
             });
             if go == files::Discard::Saving {
+                tracing::info!("quitting: waiting for the project save");
                 self.save_begun(inv);
             }
             if go != files::Discard::Go {
@@ -6674,7 +6697,20 @@ impl ApplicationHandler<UserEvent> for Shell {
         // (Quit closed the link and asked already; this is every other way
         // out). Links quitting waited for are not waited for again.
         leaving::writes("the project's edits");
-        self.autosave.settle(&self.document);
+        // Ordinary Quit already waits in confirm_quit. Also protect a save
+        // when the OS ends the event loop by another route.
+        if self.document.is_saving() {
+            tracing::info!("quitting: waiting for the project save");
+            while let Some(done) = self.document.wait_save() {
+                if let Err(error) = done.result {
+                    tracing::error!("project save on exit: {error:#}");
+                }
+            }
+        }
+        self.autosave.finish(&self.document);
+        if self.document.has_closing_links() || self.document.is_putting_away() {
+            tracing::info!("quitting: waiting for project edits to reach their files");
+        }
         self.document.close_project_links();
         let deadline = Instant::now() + files::LINK_WAIT;
         self.document.wait_own_link(deadline);
@@ -6690,14 +6726,14 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
         leaving::puts_away(self.document.take_put_away());
         crate::session::end();
-        leaving::step("the agents' connections", TAKEN_DOWN_WITHIN);
+        leaving::step("the agents' connections", CLEANUP);
         if let Some(service) = &self.agents {
             service.shutdown();
         }
-        leaving::step("the connection to Illustrator", TAKEN_DOWN_WITHIN);
+        leaving::step("the connection to Illustrator", CLEANUP);
         self.illustrator = None;
         // Drop GPU objects while the window still exists.
-        leaving::step("the graphics card", TAKEN_DOWN_WITHIN);
+        leaving::step("the graphics card", CLEANUP);
         self.view = None;
         // From the Dock: nothing after the event loop runs, so what is done there is done here.
         #[cfg(target_os = "macos")]
