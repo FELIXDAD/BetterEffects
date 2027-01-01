@@ -474,6 +474,15 @@ opt-level = "s"
 # (a 4K frame in 31 ms against 41 at "s", at the same size).
 [profile.release.package.blake3]
 opt-level = "s"
+# System TLS adapters and PEM encoding for the desktop server.
+[profile.release.package.native-tls]
+opt-level = "s"
+[profile.release.package.schannel]
+opt-level = "s"
+[profile.release.package.security-framework]
+opt-level = "s"
+[profile.release.package.data-encoding]
+opt-level = "s"
 # CEP panels: the bridge answers a page's calls, the system WebView renders;
 # nothing here is per frame.
 [profile.release.package.bae-cep]
