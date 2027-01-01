@@ -1,0 +1,13 @@
++++ b/crates/bae-aex-runner/examples/inquiry/edits.rs
+@@ -25 +25 @@ pub(super) unsafe fn flags(c: Comp, step: usize) -> Option<()> {
++++ b/crates/bae-aex-runner/examples/inquiry/events.rs
+@@ -178,17 +178,5 @@ pub(super) unsafe fn event(
+@@ -195,0 +184,12 @@ pub(super) unsafe fn event(
++++ b/crates/bae-aex-runner/examples/inquiry/menus.rs
+@@ -373 +373 @@ pub(super) unsafe fn audio(when: &str) -> Option<()> {
++++ b/crates/bae-aex-runner/examples/sampling_answers.rs
+@@ -178 +178 @@ pub unsafe extern "C" fn EffectMain(
++++ b/crates/bae-aex/Cargo.toml
+@@ -36,0 +37,2 @@ tracing.workspace = true
++++ b/crates/bae-aex/src/sound.rs
+@@ -295,0 +296,56 @@ mod tests {
