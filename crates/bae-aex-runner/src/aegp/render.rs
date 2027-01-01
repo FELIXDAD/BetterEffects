@@ -517,6 +517,52 @@ impl Options {
     }
 }
 
+/// Poll the plug-in outside the rendering call. An answer belongs to BAE until
+/// the second poll succeeds, even when cancellation is requested from a nested callback.
+///
+/// # Safety
+/// The callback, refcon and output are the caller's. Every non-null result of
+/// `make` can be relinquished exactly once by `discard`.
+pub(super) unsafe fn cancellable<T>(
+    check: unsafe extern "C" fn(*mut std::ffi::c_void, *mut ae::A_Boolean) -> ae::A_Err,
+    context: ae::AEGP_CancelRefcon,
+    out: *mut *mut T,
+    make: impl FnOnce(*mut *mut T) -> ae::A_Err,
+    discard: unsafe extern "C" fn(*mut T) -> ae::A_Err,
+) -> ae::A_Err {
+    if out.is_null() {
+        return bad();
+    }
+    // SAFETY: this is a writable slot. Do not retain a borrow while polling.
+    unsafe { out.write(std::ptr::null_mut()) };
+    let poll = || {
+        let mut stop = 0;
+        // SAFETY: synchronous callback and its original opaque refcon.
+        let error = unsafe { check(context.cast(), &mut stop) };
+        if error == ok() && stop != 0 {
+            ae::PF_Interrupt_CANCEL as _
+        } else {
+            error
+        }
+    };
+    let first = poll();
+    if first != ok() {
+        return first;
+    }
+    let mut result = std::ptr::null_mut();
+    let error = make(&mut result);
+    let status = if error == ok() { poll() } else { error };
+    // SAFETY: transfer the sole owned result or release it before returning.
+    unsafe {
+        if status == ok() {
+            out.write(result);
+        } else if !result.is_null() {
+            discard(result);
+        }
+    }
+    status
+}
+
 /// Suite 4 has one more argument before the cancellation callback. Reading
 /// its receipt from the v5 slot would dereference the cancel refcon.
 unsafe extern "C" fn render_layer_v4(
@@ -534,8 +580,31 @@ unsafe extern "C" fn render_layer_v4(
 /// without a world (the render is noted).
 pub(super) unsafe extern "C" fn render_layer(
     options: ae::AEGP_LayerRenderOptionsH,
-    _: ae::AEGP_RenderSuiteCheckForCancel,
-    _: ae::AEGP_CancelRefcon,
+    cancel: ae::AEGP_RenderSuiteCheckForCancel,
+    context: ae::AEGP_CancelRefcon,
+    receipt: *mut ae::AEGP_FrameReceiptH,
+) -> ae::A_Err {
+    // SAFETY: copy the options before re-entering the plug-in. A successful
+    // checkout owns its receipt until it is transferred or checked in.
+    unsafe {
+        if let Some(check) = cancel
+            && !options.is_null()
+        {
+            let mut snapshot = options.cast::<Options>().read();
+            return cancellable(
+                check,
+                context,
+                receipt,
+                |out| layer_picture(std::ptr::from_mut(&mut snapshot).cast(), out),
+                checkin,
+            );
+        }
+        layer_picture(options, receipt)
+    }
+}
+
+unsafe fn layer_picture(
+    options: ae::AEGP_LayerRenderOptionsH,
     receipt: *mut ae::AEGP_FrameReceiptH,
 ) -> ae::A_Err {
     // SAFETY: an options handle; `receipt` is the plug-in's out value.
@@ -1204,6 +1273,84 @@ mod tests {
     use super::*;
     use crate::host::{Call, World};
     use bae_aex_host::ipc::{CompLayer, Depth, FrameTime, IDENTITY, LayerInfo, LayerKind};
+
+    #[test]
+    fn cancellation_keeps_outputs_empty_and_returns_unclaimed_receipts_once() {
+        #[derive(Default)]
+        struct State {
+            polls: usize,
+            stop_at: usize,
+            error: ae::A_Err,
+            released: usize,
+        }
+        unsafe extern "C" fn poll(p: *mut std::ffi::c_void, stop: *mut ae::A_Boolean) -> ae::A_Err {
+            // SAFETY: this test passes a live state and the host passes a writable flag.
+            unsafe {
+                let state = &mut *p.cast::<State>();
+                state.polls += 1;
+                *stop = (state.polls == state.stop_at).into();
+                state.error
+            }
+        }
+        unsafe extern "C" fn release(state: *mut State) -> ae::A_Err {
+            // SAFETY: the test hands out this state's address as its result.
+            unsafe {
+                (*state).released += 1;
+            }
+            ok()
+        }
+        let mut state = State {
+            stop_at: 1,
+            ..Default::default()
+        };
+        let mut receipt = std::ptr::dangling_mut();
+        let options = some_options();
+        // SAFETY: all pointers are local to the test and live across each callback.
+        unsafe {
+            let code = render_layer_v4(
+                options,
+                0,
+                Some(poll),
+                (&raw mut state).cast(),
+                &mut receipt,
+            );
+            assert_eq!(code, ae::PF_Interrupt_CANCEL as ae::A_Err);
+            assert_eq!(state.polls, 1);
+            assert!(receipt.is_null());
+            state.error = 39;
+            assert_eq!(
+                render_layer(options, Some(poll), (&raw mut state).cast(), &mut receipt),
+                39
+            );
+            assert!(receipt.is_null());
+            assert_eq!(dispose(options), ok());
+        }
+        for cancel in [true, false] {
+            let mut state = State {
+                stop_at: if cancel { 2 } else { 0 },
+                ..Default::default()
+            };
+            let mut out = std::ptr::dangling_mut();
+            let value = &raw mut state;
+            // SAFETY: the state is stable until the synchronous check returns.
+            let code = unsafe {
+                cancellable(
+                    poll,
+                    value.cast(),
+                    &mut out,
+                    |slot| {
+                        slot.write(value);
+                        ok()
+                    },
+                    release,
+                )
+            };
+            assert_eq!(state.polls, 2);
+            assert_eq!(code == ok(), !cancel);
+            assert_eq!(state.released, usize::from(cancel));
+            assert_eq!(out.is_null(), cancel);
+        }
+    }
 
     const WHEN: When = When {
         at: FrameTime {
