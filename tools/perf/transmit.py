@@ -123,7 +123,18 @@ class Desktop:
 
     def focus(self):
         if MAC:
-            return mac('ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier') == str(self.pid)
+            active = mac('ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier')
+            if active != str(self.pid):
+                return False
+            # The editor and the output belong to the same application.
+            title = mac(f'''tell application "System Events" to tell (first process whose unix id is {self.pid})
+                                try
+                                    return name of (value of attribute "AXFocusedWindow")
+                                on error
+                                    return ""
+                                end try
+                            end tell''', "AppleScript")
+            return "preview.bae" in title
         return self.win.U.GetForegroundWindow() == self.hwnd
 
     def send(self, toggle):
@@ -156,7 +167,13 @@ class Desktop:
     def minimize(self, state):
         if MAC:
             value = "true" if state else "false"
-            mac(f'tell application "System Events" to tell (first process whose unix id is {self.pid}) to set value of attribute "AXMinimized" of (first window whose subrole is "AXStandardWindow") to {value}', "AppleScript")
+            result = mac(f'''tell application "System Events" to tell (first process whose unix id is {self.pid})
+                                 set editorWindow to first window whose name contains "preview.bae"
+                                 set value of attribute "AXMinimized" of editorWindow to {value}
+                                 delay 0.6
+                                 return value of attribute "AXMinimized" of editorWindow
+                             end tell''', "AppleScript")
+            assert result == value, f"editor minimized={result}, expected {value}"
             if not state:
                 mac(f'ObjC.import("AppKit"); {self.app}.activateWithOptions(2)')
         else:
