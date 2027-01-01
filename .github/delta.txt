@@ -1,0 +1,1548 @@
+diff --git a/apps/bae/src/document.rs b/apps/bae/src/document.rs
+index 10419356a98..108e10b1b3e 100644
+--- a/apps/bae/src/document.rs
++++ b/apps/bae/src/document.rs
+@@ -3935,0 +3936,60 @@ mod tests {
++    fn effect_save(doc: &mut Document) -> Result<String, String> {
++        let mut builder = bae_app::AppBuilder::new();
++        builder.add_module(bae_ui_motion::MotionUiModule);
++        let mut app = builder.build();
++        let mut workspace = crate::ui::Workspace::new(&mut app, bae_ui::WorkbenchState::default());
++        crate::view_state::save_for_effect(&mut app, doc, &mut workspace)
++    }
++
++    #[test]
++    fn idle_effect_save_waits_for_disk_and_leaves_an_existing_save_alone() {
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path().join("Effect.bae");
++        let mut doc = Document::new(None);
++        assert!(effect_save(&mut doc).is_err());
++        doc.save_as(&path).unwrap();
++        doc.save_on_worker(Arc::new(|| {}));
++        create(&mut doc, "/Before");
++        doc.save().unwrap();
++        create(&mut doc, "/After");
++        assert_eq!(
++            effect_save(&mut doc).unwrap_err(),
++            "save already in progress"
++        );
++        doc.wait_save().unwrap().result.unwrap();
++        assert!(!doc.is_saving() && doc.is_dirty());
++        let mut back = Document::new(None);
++        back.open(&path).unwrap();
++        assert!(has(&back, "/Before") && !has(&back, "/After"));
++        effect_save(&mut doc).unwrap();
++        assert!(!doc.is_saving() && !doc.is_dirty());
++        back.open(&path).unwrap();
++        assert!(has(&back, "/After"));
++    }
++
++    #[test]
++    fn idle_effect_save_keeps_a_writable_team_and_rejects_read_only_access() {
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path().join("Shared.bae");
++        let mut doc = Document::new(None);
++        doc.save_as_folder(&path).unwrap();
++        doc.share(ClientId::new("editor").unwrap(), Arc::new(|| {}))
++            .unwrap();
++        create(&mut doc, "/Together");
++        effect_save(&mut doc).unwrap();
++        assert!(doc.sharing().unwrap().connection().is_some());
++        let mut back = Document::new(None);
++        back.open(&path).unwrap();
++        assert!(has(&back, "/Together"));
++        // Offline the last access reported by the link is authoritative.
++        doc.pause_link();
++        doc.wait_own_link(Instant::now() + std::time::Duration::from_secs(10));
++        create(&mut doc, "/Private");
++        doc.sharing_mut().unwrap().access = Access::Read;
++        assert!(doc.read_only());
++        assert_eq!(effect_save(&mut doc).unwrap_err(), "read-only project");
++        assert!(!doc.is_saving());
++        back.open(&path).unwrap();
++        assert!(!has(&back, "/Private"));
++    }
++
+diff --git a/apps/bae/src/shell/mod.rs b/apps/bae/src/shell/mod.rs
+index fc4fa7e5d8f..e1fa172f503 100644
+--- a/apps/bae/src/shell/mod.rs
++++ b/apps/bae/src/shell/mod.rs
+@@ -3986,0 +3987,46 @@ impl Shell {
++            if let Some(query) = asked.source.strip_prefix("/*BAE*//*column:") {
++                let mut fields = query.trim_end_matches("*/").split(',');
++                let id = fields.next().and_then(|s| s.parse::<u32>().ok());
++                let slot = fields.next().and_then(|s| s.parse::<usize>().ok());
++                let change = fields.next();
++                let stage = self.document.stage();
++                let result = if let (Some(id), Some(slot @ 0..=1), Some(change @ ("0" | "1" | "?"))) =
++                    (id, slot, change)
++                    && let Some(comp) = bae_motion::query::comps(stage)
++                        .into_iter()
++                        .find(|p| stage.persistent_id(p) == i64::from(id))
++                    && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
++                {
++                    let set = (change != "?").then_some(change == "1");
++                    let value = session.lock().plugin_column(&comp, slot, set);
++                    if set.is_some() {
++                        self.workspace.show_panel("timeline");
++                        self.request_redraw();
++                    }
++                    Ok(value.map_or_else(String::new, |v| u8::from(v).to_string()))
++                } else {
++                    Err("unknown timeline or column".into())
++                };
++                return (result, self.document.stage().revision());
++            }
++            if asked.source == "/*BAE*/app.project.save()" {
++                let before = self.document.location().map(std::path::Path::to_owned);
++                let result = crate::view_state::save_for_effect(
++                    &mut self.app,
++                    &mut self.document,
++                    &mut self.workspace,
++                );
++                if result.is_ok() {
++                    self.after_file_command(true, before.as_deref());
++                    self.request_redraw();
++                }
++                return (result, self.document.stage().revision());
++            }
++            if plays
++                && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
++                && let Some(time) = session
++                    .lock()
++                    .plugin_preview(&asked.source, |p| self.document.stage().persistent_id(p))
++            {
++                return (Ok(time), self.document.stage().revision());
++            }
+diff --git a/apps/bae/src/view_state.rs b/apps/bae/src/view_state.rs
+index 9d31caa7ee4..9071a2cdd26 100644
+--- a/apps/bae/src/view_state.rs
++++ b/apps/bae/src/view_state.rs
+@@ -200,0 +201,36 @@ fn first_comp(stage: &Stage) -> Option<PrimPath> {
++/// An idle effect saves the current file through File > Save. It cannot
++/// choose another path or consent to dropping data on the user's behalf.
++/// Never consume another save's reply or queue a second save behind it.
++#[cfg(any(test, windows, target_os = "macos"))]
++pub fn save_for_effect(
++    app: &mut App,
++    doc: &mut Document,
++    workspace: &mut crate::ui::Workspace,
++) -> Result<String, String> {
++    if doc.is_saving() {
++        return Err("save already in progress".into());
++    }
++    if doc.read_only() || doc.versions().lock().viewing.is_some() {
++        return Err("read-only project".into());
++    }
++    if doc.save_destination().is_none() {
++        return Err("no project file".into());
++    }
++    match run_file_command(
++        app,
++        doc,
++        workspace,
++        &mut files::NoDialogs,
++        &Invocation::new(bae_ui::action::ids::SAVE),
++        None,
++    ) {
++        Some(FileOutcome::Saved) => Ok(String::new()),
++        Some(FileOutcome::Saving) => {
++            let done = doc.wait_save().ok_or("no save result")?;
++            done.result.map_err(|e| e.to_string())?;
++            Ok(String::new())
++        }
++        _ => Err("project was not saved".into()),
++    }
++}
++
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 979c72f8585..de85521ae3c 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -2406 +2406 @@ impl Runner {
+-            ("BAE_AEX_PROGRESS", "1"),
++            ("BAE_AEX_PROGRESS", "2"),
+diff --git a/crates/bae-aex-host/src/windows.rs b/crates/bae-aex-host/src/windows.rs
+index e15a4d10dc0..3488be8c96d 100644
+--- a/crates/bae-aex-host/src/windows.rs
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -266,0 +267,2 @@ pub enum Progress {
++    /// Poll the cancel button without reporting any progress.
++    Poll(u64),
+@@ -338,0 +341,7 @@ pub(crate) fn update(pid: u32, op: Progress) -> crate::general::Answer {
++        Progress::Poll(key) => {
++            return if list.iter().any(|w| w.owner == (pid, key) && w.cancelled) {
++                Answer::Cancelled
++            } else {
++                Answer::Noted
++            };
++        }
+@@ -422,0 +432,3 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
++    assert_eq!(update(42, Progress::Poll(1)), Answer::Cancelled);
++    assert_eq!(update(41, Progress::Poll(1)), Answer::Noted);
++    assert_eq!(work().unwrap().percent, Some(50));
+diff --git a/crates/bae-aex-runner/src/aegp.rs b/crates/bae-aex-runner/src/aegp.rs
+index 2d0ddf79eaa..1ed6bb5ea0f 100644
+--- a/crates/bae-aex-runner/src/aegp.rs
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1049 +1049 @@ mod composite;
+-mod dialogs;
++pub(crate) mod dialogs;
+diff --git a/crates/bae-aex-runner/src/aegp/adv_app.rs b/crates/bae-aex-runner/src/aegp/adv_app.rs
+index 6f11a70895d..a86c7e57f32 100644
+--- a/crates/bae-aex-runner/src/aegp/adv_app.rs
++++ b/crates/bae-aex-runner/src/aegp/adv_app.rs
+@@ -8,0 +9 @@ use after_effects_sys as ae;
++use crate::host::c_str;
+@@ -10 +10,0 @@ use crate::host::events::{tell, tell_color, tell_lines};
+-use crate::host::{c_str, running, unsupported};
+@@ -22 +22,2 @@ unsafe extern "C" fn set_project_dirty() -> ae::PF_Err {
+-/// PF_SaveProject: reported (saving is the user's in BAE).
++/// PF_SaveProject: save through the same command and desktop service as
++/// the Project suite, without choosing a different destination.
+@@ -24,4 +25,6 @@ unsafe extern "C" fn save_project() -> ae::PF_Err {
+-    // SAFETY: called while the plug-in runs a command, or outside one.
+-    match unsafe { running() } {
+-        Some(call) => unsupported(call, "saving the project"),
+-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
++    if super::draws() {
++        return super::locked() as ae::PF_Err;
++    }
++    match super::idle::run("app.project.save()") {
++        Ok(_) => none(),
++        Err(e) => e as ae::PF_Err,
+@@ -133,0 +137,29 @@ pub(super) static ADV_APP_SUITE2: ae::PF_AdvAppSuite2 = ae::PF_AdvAppSuite2 {
++
++#[test]
++fn save_uses_the_current_project_and_reports_the_host_error() {
++    let _one = crate::host::ONE_CALL
++        .lock()
++        .unwrap_or_else(|e| e.into_inner());
++    let mut scripts = Vec::new();
++    let mut service = |source: &str| {
++        scripts.push(source.to_string());
++        if scripts.len() == 1 {
++            Ok(String::new())
++        } else {
++            Err("save failed".into())
++        }
++    };
++    super::script::with_idle(None, 7, &mut service, || {
++        // SAFETY: no arguments. The examiner uses the live script scope.
++        unsafe {
++            assert_eq!(ADV_APP_SUITE1.PF_SaveProject.unwrap()(), 0);
++            assert_ne!(ADV_APP_SUITE2.PF_SaveProject.unwrap()(), 0);
++        }
++    });
++    assert_eq!(scripts.len(), 2);
++    assert!(scripts.iter().all(|s| s.ends_with("app.project.save()")));
++    // SAFETY: no arguments. Without a project service no save is accepted.
++    unsafe {
++        assert_ne!(save_project(), 0);
++    }
++}
+diff --git a/crates/bae-aex-runner/src/aegp/comp.rs b/crates/bae-aex-runner/src/aegp/comp.rs
+index 69769ea4fba..ccc26f8d7fa 100644
+--- a/crates/bae-aex-runner/src/aegp/comp.rs
++++ b/crates/bae-aex-runner/src/aegp/comp.rs
+@@ -217,2 +217 @@ unsafe extern "C" fn flags(comp: ae::AEGP_CompH, flags: *mut ae::AEGP_CompFlags)
+-/// What plug-ins set of comps' panels, which BAE does not show: the comp, whether its layers'
+-/// names are shown (or their sources'), and its Modes column.
++/// Last choices for frame callbacks and hosts without a timeline service.
+@@ -238 +237,4 @@ unsafe extern "C" fn set_shown<const WHICH: usize>(
+-    crate::gaps::not_yet("columns of a comp's panel set");
++    let value = u8::from(to != 0);
++    if let Some(Err(_)) = super::script::run_script(&format!("/*column:{id},{WHICH},{value}*/")) {
++        return bad();
++    }
+@@ -246,0 +249,10 @@ unsafe extern "C" fn set_shown<const WHICH: usize>(
++fn column(id: u32, slot: usize) -> ae::A_Boolean {
++    if !draws()
++        && let Some(Ok(value)) = super::script::run_script(&format!("/*column:{id},{slot},?*/"))
++        && matches!(value.as_str(), "0" | "1")
++    {
++        return ae::A_Boolean::from(value == "1");
++    }
++    shown(id)[slot]
++}
++
+@@ -253 +265 @@ unsafe extern "C" fn show_layer_names(
+-    unsafe { answer(comp, shown, |c| self::shown(c.id)[0]) }
++    unsafe { answer(comp, shown, |c| column(c.id, 0)) }
+@@ -262 +274 @@ unsafe extern "C" fn show_blend_modes(
+-    unsafe { answer(comp, shown, |c| self::shown(c.id)[1]) }
++    unsafe { answer(comp, shown, |c| column(c.id, 1)) }
+@@ -1349,0 +1362,20 @@ mod tests {
++    #[test]
++    fn idle_columns_read_back_a_manual_change() {
++        let _one = crate::host::ONE_CALL
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut service = |source: &str| match source {
++            "/*BAE*//*column:759,1,1*/" => Ok("1".into()),
++            "/*BAE*//*column:759,1,?*/" => Ok("0".into()),
++            _ => Err("unexpected column".into()),
++        };
++        super::super::script::with_idle(None, 291, &mut service, || {
++            // SAFETY: the item handle was made in this process.
++            unsafe {
++                assert_eq!(set_shown::<1>(item_handle(759).cast(), 1), ok());
++            }
++            assert_eq!(shown(759)[1], 1);
++            assert_eq!(column(759, 1), 0);
++        });
++    }
++
+diff --git a/crates/bae-aex-runner/src/aegp/dialogs.rs b/crates/bae-aex-runner/src/aegp/dialogs.rs
+index 6c82cc0649e..0dad1c1cc2e 100644
+--- a/crates/bae-aex-runner/src/aegp/dialogs.rs
++++ b/crates/bae-aex-runner/src/aegp/dialogs.rs
+@@ -7,0 +8 @@ use std::collections::HashMap;
++use std::sync::atomic::{AtomicBool, Ordering};
+@@ -58,0 +60 @@ struct Dialog {
++    owner: std::thread::ThreadId,
+@@ -62,0 +65 @@ struct Dialog {
++    checked: Option<Instant>,
+@@ -64,0 +68 @@ struct Dialog {
++static ACTIVE: AtomicBool = AtomicBool::new(false);
+@@ -87,0 +92 @@ pub(super) unsafe extern "C" fn new_progress(
++        owner: std::thread::current().id(),
+@@ -91,0 +97 @@ pub(super) unsafe extern "C" fn new_progress(
++        checked: None,
+@@ -95,0 +102 @@ pub(super) unsafe extern "C" fn new_progress(
++    ACTIVE.store(true, Ordering::Release);
+@@ -145,0 +153 @@ pub(super) unsafe extern "C" fn end_progress(dialog: ae::PF_AppProgressDialogP)
++    ACTIVE.store(!open.is_empty(), Ordering::Release);
+@@ -151,0 +160,80 @@ pub(super) unsafe extern "C" fn end_progress(dialog: ae::PF_AppProgressDialogP)
++
++/// Outside a frame a command may still have a cancellable progress window.
++/// The most recent dialog owns the button. A poll must never overwrite a
++/// concurrent update or extend the runner's progress timeout.
++pub(crate) fn abort() -> ae::PF_Err {
++    if !ACTIVE.load(Ordering::Acquire) {
++        return ok();
++    }
++    static SUPPORTS_POLL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    poll(|op| {
++        *SUPPORTS_POLL.get_or_init(|| std::env::var("BAE_AEX_PROGRESS").as_deref() == Ok("2"))
++            && crate::general::progress(op)
++    })
++}
++
++fn poll(send: impl FnOnce(Progress) -> bool) -> ae::PF_Err {
++    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
++    let owner = std::thread::current().id();
++    let Some(state) = open
++        .values_mut()
++        .filter(|s| s.owner == owner)
++        .max_by_key(|s| s.key)
++    else {
++        return ok();
++    };
++    if state.cancelled {
++        return ae::PF_Interrupt_CANCEL as _;
++    }
++    let now = Instant::now();
++    if crate::general::asks()
++        || state
++            .checked
++            .is_some_and(|at| now.duration_since(at) < Duration::from_millis(50))
++    {
++        return ok();
++    }
++    state.checked = Some(now);
++    let key = state.key;
++    drop(open);
++    if send(Progress::Poll(key)) {
++        let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
++        if let Some(current) = open.values_mut().find(|state| state.key == key) {
++            current.cancelled = true;
++            return ae::PF_Interrupt_CANCEL as _;
++        }
++    }
++    ok()
++}
++
++#[test]
++fn abort_sees_progress_cancellation_until_the_top_dialog_closes() {
++    use std::ptr::{null, null_mut};
++    let _guard = crate::host::ONE_CALL
++        .lock()
++        .unwrap_or_else(PoisonError::into_inner);
++    let (mut first, mut second) = (null_mut(), null_mut());
++    // SAFETY: local outputs and live handles from the same suite.
++    unsafe {
++        assert_eq!(new_progress(null(), null(), 0, &mut first), ok());
++        assert_eq!(new_progress(null(), null(), 1, &mut second), ok());
++        assert_eq!(update_progress(second, 1, 2), ok());
++        let cancel = ae::PF_Interrupt_CANCEL as ae::PF_Err;
++        assert_eq!(poll(|op| matches!(op, Progress::Poll(_))), cancel);
++        assert_eq!(crate::interrupt::abort(), cancel);
++        assert_eq!(update_progress(second, 2, 2), cancel);
++        // An unrelated worker and renders with or without a signal do not
++        // inherit cancellation from the command, even in the same process.
++        use crate::interrupt::{abort, during};
++        assert_eq!(std::thread::spawn(abort).join().unwrap(), ok());
++        assert_eq!(during(None, abort), ok());
++        assert_eq!(during(Some(&mut 0), abort), ok());
++        assert_eq!(during(Some(&mut 1), abort), cancel);
++        assert_eq!(during(Some(&mut 0), abort), ok());
++        assert_eq!(abort(), cancel);
++        assert_eq!(end_progress(second), ok());
++        assert_eq!(crate::interrupt::abort(), ok());
++        assert_eq!(end_progress(first), ok());
++        assert_eq!(crate::interrupt::abort(), ok());
++    }
++}
+diff --git a/crates/bae-aex-runner/src/aegp/idle_effects.rs b/crates/bae-aex-runner/src/aegp/idle_effects.rs
+index 140f02300bf..81964aa5456 100644
+--- a/crates/bae-aex-runner/src/aegp/idle_effects.rs
++++ b/crates/bae-aex-runner/src/aegp/idle_effects.rs
+@@ -157,0 +158,5 @@ fn change_effect(number: u32, body: &str) -> Result<String, ae::A_Err> {
++// PF_ParamIndex is signed. Its nonnegative range leaves the high bit for
++// references in Compositing Options, which are outside the parameter list.
++const MASK_SLOT: u32 = 1 << 31;
++const REFS: &str = "e.property('ADBE Effect Built In Params').property(1)";
++
+@@ -158,0 +164,6 @@ fn param_body(param: u32, body: &str) -> String {
++    if param & MASK_SLOT != 0 {
++        let place = (param & !MASK_SLOT) + 1;
++        return format!(
++            "var r = {REFS}; if (r.numProperties < {place}) throw new Error('mask reference removed'); var p = r.property({place}).property(1); {body}"
++        );
++    }
+@@ -314,11 +325 @@ pub(super) fn turn(number: u32, on: bool) -> Result<(), ae::A_Err> {
+-/// The number of the mask the effect is limited to (Compositing Options), 0 for none.
+-fn limit(number: u32) -> Result<u32, ae::A_Err> {
+-    count(on_effect(number, "return String(e.__mask());"))
+-}
+-
+-/// Limits the effect to mask `id` of its layer; 0: to none.
+-fn limit_to(number: u32, id: ae::AEGP_MaskIDVal) -> Result<(), ae::A_Err> {
+-    on_effect(number, &format!("e.__mask({id});")).map(|_| ())
+-}
+-
+-/// AEGP_NumEffectMask: BAE has one, or none.
++/// AEGP_NumEffectMask.
+@@ -329 +330,6 @@ pub(super) unsafe extern "C" fn num_masks(
+-    let n = changed_effect(effect).and_then(limit);
++    let n = changed_effect(effect).and_then(|n| {
++        count(on_effect(
++            n,
++            &format!("return String({REFS}.numProperties);"),
++        ))
++    });
+@@ -331 +337 @@ pub(super) unsafe extern "C" fn num_masks(
+-    unsafe { put(n.map(|id| ae::A_u_long::from(id != 0)), out) }
++    unsafe { put(n, out) }
+@@ -334 +340 @@ pub(super) unsafe extern "C" fn num_masks(
+-/// AEGP_GetEffectMaskID: 0 past the last (AE 26.2.1 says nothing then, and no error).
++/// AEGP_GetEffectMaskID: no error beyond the last (AE 26.2.1).
+@@ -340,5 +346,2 @@ pub(super) unsafe extern "C" fn mask_id(
+-    let id = changed_effect(effect).and_then(limit);
+-    let id = id.map(|id| match index {
+-        0 => id as ae::AEGP_MaskIDVal,
+-        _ => 0,
+-    });
++    let id = changed_effect(effect).and_then(|n| count(on_effect(n,
++        &format!("var r = {REFS}; return String(r.numProperties > {index} ? r.property({index}+1).property(1).value : 0);"))));
+@@ -346 +349 @@ pub(super) unsafe extern "C" fn mask_id(
+-    unsafe { put(id, out) }
++    unsafe { put(id.map(|i| i as ae::AEGP_MaskIDVal), out) }
+@@ -349 +352,45 @@ pub(super) unsafe extern "C" fn mask_id(
+-/// AEGP_AddEffectMask: the first; BAE has no place for a second.
++/// Change a reference and return its property stream, if requested. No
++/// stream escapes on failure, including when a mask belongs to another layer.
++fn reference(
++    effect: ae::AEGP_EffectRefH,
++    index: Option<u32>,
++    id: ae::AEGP_MaskIDVal,
++    stream: Option<&mut ae::AEGP_StreamRefH>,
++) -> ae::A_Err {
++    let mut stream = stream;
++    if let Some(out) = stream.as_mut() {
++        **out = std::ptr::null_mut();
++    }
++    let Ok(number) = changed_effect(effect) else {
++        return bad();
++    };
++    if id == 0 || index.is_some_and(|i| i >= MASK_SLOT) {
++        return bad();
++    }
++    let property = match index {
++        Some(i) => {
++            format!("var i = {i}; if (i >= r.numProperties) return '-1'; var m = r.property(i+1);")
++        }
++        None => "var i = r.numProperties; var m = r.addProperty('ADBE Effect Mask');".to_owned(),
++    };
++    let body =
++        format!("var r = {REFS}; {property} m.property(1).setValue({id}); return String(i);");
++    let result = on_effect(number, &body);
++    let slot = match result {
++        Ok(s) if s.trim() == "-1" => return bad(),
++        other => match count(other) {
++            Ok(slot) if slot < MASK_SLOT => slot,
++            Ok(_) => return bad(),
++            Err(e) => return e,
++        },
++    };
++    if let Some(out) = stream {
++        *out = super::streams::new_stream(super::streams::StreamRef::Of {
++            effect: number,
++            param: MASK_SLOT | slot,
++        });
++    }
++    ok()
++}
++
++/// AEGP_AddEffectMask.
+@@ -356,8 +403 @@ pub(super) unsafe extern "C" fn add_mask(
+-    if let Some(out) = unsafe { stream.as_mut() } {
+-        *out = std::ptr::null_mut();
+-    }
+-    let now = changed_effect(effect).and_then(|n| Ok((n, limit(n)?)));
+-    done(now.and_then(|(n, now)| match now {
+-        0 => limit_to(n, id),
+-        _ => Err(refused()),
+-    }))
++    reference(effect, None, id, unsafe { stream.as_mut() })
+@@ -371,4 +411,9 @@ pub(super) unsafe extern "C" fn remove_mask(
+-    let now = changed_effect(effect).and_then(|n| Ok((n, limit(n)?)));
+-    done(now.and_then(|(n, now)| match now {
+-        1.. if now as ae::AEGP_MaskIDVal == id => limit_to(n, 0),
+-        _ => Ok(()),
++    let body = format!(
++        "var r = {REFS}; for (var i=1;i<=r.numProperties;i++) {{ var m=r.property(i); if(m.property(1).value === {id}) {{ m.remove(); return String(i); }} }} return '0';"
++    );
++    done(changed_effect(effect).and_then(|number| {
++        let removed = count(on_effect(number, &body))?;
++        if removed > 0 {
++            super::streams::invalidate_mask_streams(number, MASK_SLOT | (removed - 1));
++        }
++        Ok(())
+@@ -386,8 +431 @@ pub(super) unsafe extern "C" fn set_mask(
+-    if let Some(out) = unsafe { stream.as_mut() } {
+-        *out = std::ptr::null_mut();
+-    }
+-    let now = changed_effect(effect).and_then(|n| Ok((n, limit(n)?)));
+-    done(now.and_then(|(n, now)| match (index, now) {
+-        (0, 1..) => limit_to(n, id),
+-        _ => Err(bad()),
+-    }))
++    reference(effect, Some(index), id, unsafe { stream.as_mut() })
+@@ -506 +544,6 @@ pub(super) fn set(number: u32, param: u32, v: &ae::AEGP_StreamVal2) -> Result<()
+-    change_param(number, param, &format!("p.setValue({value});")).map(drop)
++    change_param(number, param, &format!("p.setValue({value});"))?;
++    // The script bridge also removes a reference when its value is cleared.
++    if param & MASK_SLOT != 0 && value == "0" {
++        super::streams::invalidate_mask_streams(number, param);
++    }
++    Ok(())
+@@ -536,0 +580,153 @@ mod tests {
++    #[test]
++    fn removing_an_earlier_mask_rejects_stale_streams_even_after_slot_reuse() {
++        let _one = crate::host::ONE_CALL
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut count = 0;
++        let mut script = |source: &str| {
++            if source.contains("r.addProperty(") {
++                count += 1;
++                return Ok((count - 1).to_string());
++            }
++            if source.contains("m.remove()") {
++                if source.contains("=== 99)") {
++                    return Ok("0".into());
++                }
++                count -= 1;
++                return Ok("1".into());
++            }
++            if source.contains("p.setValue(0)") {
++                return Ok(String::new());
++            }
++            if source.contains("p.propertyValueType") {
++                return Ok("10".into());
++            }
++            if source.contains("p.valueAtTime") {
++                return Ok("[1]".into());
++            }
++            bae(source)
++        };
++        with_idle(Some(comp()), 1, &mut script, || {
++            let fx = handle(7, 1, "Mask Probe");
++            let mut first = std::ptr::null_mut();
++            let mut next = std::ptr::null_mut();
++            let mut copy = std::ptr::null_mut();
++            let mut new = std::ptr::null_mut();
++            let slot = |name| {
++                function(
++                    ae::kAEGPStreamSuite,
++                    ae::kAEGPStreamSuiteVersion5 as i32,
++                    name,
++                )
++            };
++            type S = ae::AEGP_StreamRefH;
++            // SAFETY: the suite signatures and local outputs match. Stale
++            // stream handles still belong to the caller until disposal.
++            unsafe {
++                let kind: unsafe extern "C" fn(S, *mut ae::AEGP_StreamType) -> ae::A_Err =
++                    std::mem::transmute(slot("AEGP_GetStreamType"));
++                let duplicate: unsafe extern "C" fn(ae::AEGP_PluginID, S, *mut S) -> ae::A_Err =
++                    std::mem::transmute(slot("AEGP_DuplicateStreamRef"));
++                let read: unsafe extern "C" fn(
++                    ae::AEGP_PluginID,
++                    S,
++                    ae::AEGP_LTimeMode,
++                    *const ae::A_Time,
++                    ae::A_Boolean,
++                    *mut ae::AEGP_StreamValue2,
++                ) -> ae::A_Err = std::mem::transmute(slot("AEGP_GetNewStreamValue"));
++                let dispose: unsafe extern "C" fn(S) -> ae::A_Err =
++                    std::mem::transmute(slot("AEGP_DisposeStream"));
++                let time = ae::A_Time { value: 0, scale: 1 };
++                let mode = ae::AEGP_LTimeMode_CompTime as ae::AEGP_LTimeMode;
++                let mut value = std::mem::zeroed();
++                let mut ty = 0;
++                assert_eq!(add_mask(fx, 2, &mut first), ok());
++                assert_eq!(add_mask(fx, 1, &mut next), ok());
++                assert_eq!(duplicate(0, next, &mut copy), ok());
++                assert_eq!(remove_mask(fx, 99), ok());
++                assert_eq!(kind(next, &mut ty), ok());
++                assert_eq!(ty, ae::AEGP_StreamType_MASK_ID as ae::AEGP_StreamType);
++                assert_eq!(remove_mask(fx, 2), ok());
++                assert_eq!(
++                    read(0, next, mode, &time, 0, &mut value),
++                    ae::A_Err_PARAMETER as ae::A_Err
++                );
++                assert_eq!(add_mask(fx, 2, &mut new), ok());
++                for old in [first, next, copy] {
++                    assert_eq!(kind(old, &mut ty), ae::A_Err_PARAMETER as ae::A_Err);
++                    assert_eq!(dispose(old), ok());
++                }
++                assert_eq!(kind(new, &mut ty), ok());
++                let Some(super::super::streams::StreamRef::Of { effect, param }) =
++                    super::super::streams::stream(new)
++                else {
++                    panic!("missing replacement")
++                };
++                value.val.mask_id = 0;
++                set(effect, param, &value.val).unwrap();
++                assert_eq!(kind(new, &mut ty), ae::A_Err_PARAMETER as ae::A_Err);
++                assert_eq!(dispose(new), ok());
++            }
++        });
++    }
++
++    #[test]
++    fn effect_mask_streams_address_the_second_reference_after_replacement() {
++        let _one = crate::host::ONE_CALL
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut script = |source: &str| {
++            let answer = if (source.contains("m.property(1).setValue(3)") && source.contains("r.addProperty")) || (source.contains("m.property(1).setValue(2)") && source.contains("var i = 1;")) {
++                "1"
++            } else if source.contains("var i = 9;") {
++                "-1"
++            } else if source.contains("r.property(2).property(1)") && source.contains("p.propertyValueType") {
++                "10"
++            } else if source.contains("r.property(2).property(1)") && source.contains("p.valueAtTime") {
++                "[2]"
++            } else if source.contains("r.numProperties > 1")
++                || source.contains("return String(e.property('ADBE Effect Built In Params').property(1).numProperties)")
++                || source.contains("m.remove()")
++            {
++                "2"
++            } else {
++                return bae(source);
++            };
++            Ok(answer.to_owned())
++        };
++        with_idle(Some(comp()), 1, &mut script, || {
++            let fx = handle(7, 1, "Mask Probe");
++            let mut first = std::ptr::null_mut();
++            let mut second = std::ptr::null_mut();
++            // SAFETY: live handles and local outputs. The stream suite owns
++            // both returned streams until their matching disposal.
++            unsafe {
++                let dispose: unsafe extern "C" fn(ae::AEGP_StreamRefH) -> ae::A_Err =
++                    std::mem::transmute(function(
++                        ae::kAEGPStreamSuite,
++                        ae::kAEGPStreamSuiteVersion5 as i32,
++                        "AEGP_DisposeStream",
++                    ));
++                assert_eq!(add_mask(fx, 3, &mut first), ok());
++                assert_eq!(set_mask(fx, 1, 2, &mut second), ok());
++                let (mut length, mut id) = (0, 0);
++                assert_eq!(num_masks(fx, &mut length), ok());
++                assert_eq!(mask_id(fx, 1, &mut id), ok());
++                assert_eq!((length, id), (2, 2));
++                for stream in [first, second] {
++                    let Some(crate::aegp::streams::StreamRef::Of { effect, param }) =
++                        crate::aegp::streams::stream(stream)
++                    else {
++                        panic!("missing stream")
++                    };
++                    assert_eq!(value(effect, param, "0", false).unwrap().mask_id, 2);
++                    assert_eq!(dispose(stream), ok());
++                }
++                assert_ne!(set_mask(fx, 9, 2, &mut first), ok());
++                assert!(first.is_null());
++                assert_eq!(remove_mask(fx, 2), ok());
++            }
++        });
++    }
++
+diff --git a/crates/bae-aex-runner/src/aegp/pictures.rs b/crates/bae-aex-runner/src/aegp/pictures.rs
+index b004cdc6ad8..ed138fcbab5 100644
+--- a/crates/bae-aex-runner/src/aegp/pictures.rs
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -229,0 +230,17 @@ pub(super) struct Drawn {
++/// Frame options belong to items. A layer request specifies its effect limit instead.
++pub(super) enum Settings {
++    Layer(Option<u32>),
++    Item { draft: bool, guides: bool },
++}
++
++impl Settings {
++    fn arguments(self) -> String {
++        match self {
++            Settings::Layer(effects) => effects.map_or(String::new(), |n| format!(", {n}")),
++            Settings::Item { draft, guides } => {
++                format!(", undefined, {{draft:{draft},guides:{guides}}}")
++            }
++        }
++    }
++}
++
+@@ -238 +255 @@ pub(super) fn drawn(
+-    effects: Option<u32>,
++    settings: Settings,
+@@ -241 +258 @@ pub(super) fn drawn(
+-        let effects = effects.map_or(String::new(), |n| format!(", {n}"));
++        let options = settings.arguments();
+@@ -244 +261 @@ pub(super) fn drawn(
+-         return o.__frame({time}, {}, {bits}, {}{effects}).join(' '); }})()",
++         return o.__frame({time}, {}, {bits}, {}{options}).join(' '); }})()",
+@@ -258 +275 @@ pub(super) fn begin(
+-    effects: Option<u32>,
++    settings: Settings,
+@@ -263 +280 @@ pub(super) fn begin(
+-    let effects = effects.map_or(String::new(), |n| format!(", {n}"));
++    let options = settings.arguments();
+@@ -265 +282 @@ pub(super) fn begin(
+-        "(function(){{var o={of};return o && o.__beginFrame ? o.__beginFrame({time}, {every}, {bits}{effects}) : 0;}})()"
++        "(function(){{var o={of};return o && o.__beginFrame ? o.__beginFrame({time}, {every}, {bits}{options}) : 0;}})()"
+@@ -277,0 +295,7 @@ impl Asked {
++    fn settings(&self) -> Settings {
++        Settings::Item {
++            draft: self.quality == ae::AEGP_ItemQuality_DRAFT as ae::AEGP_ItemQuality,
++            guides: self.guides != 0,
++        }
++    }
++
+@@ -293 +317 @@ impl Asked {
+-            None,
++            self.settings(),
+@@ -564 +588,7 @@ pub(super) unsafe extern "C" fn render(
+-        match drawn(&idle::comp_expr(asked.item), time, every, format, None) {
++        match drawn(
++            &idle::comp_expr(asked.item),
++            time,
++            every,
++            format,
++            asked.settings(),
++        ) {
+@@ -656,2 +686,2 @@ fn viewed(view: ae::AEGP_ItemViewP) -> Option<u32> {
+-/// AEGP_GetItemViewPlaybackTime: where the item is. BAE asks no plug-in anything while it
+-/// plays, so it never does.
++/// AEGP_GetItemViewPlaybackTime. The session can answer from a running preview.
++/// Keep the script executable for hosts that only report the current time.
+@@ -670,3 +700,3 @@ unsafe extern "C" fn playback_time(
+-    if let Some(plays) = plays {
+-        *plays = 0;
+-    }
++    let mut fallback = 0;
++    let plays = plays.unwrap_or(&mut fallback);
++    *plays = 0;
+@@ -680,4 +710,5 @@ unsafe extern "C" fn playback_time(
+-    let time = idle::run(&format!("String({}.time || 0)", idle::comp_expr(id)));
+-    let seconds = match time.map(|t| t.trim().parse::<f64>()) {
+-        Ok(Ok(seconds)) => seconds,
+-        Ok(Err(_)) => 0.0,
++    let time = match idle::run(&format!(
++        "/*item-view:{id}*/String({}.time || 0)",
++        idle::comp_expr(id)
++    )) {
++        Ok(time) => time,
+@@ -685,0 +717,13 @@ unsafe extern "C" fn playback_time(
++    let time = time.trim();
++    let seconds = if let Some(preview) = time.strip_prefix("playing ") {
++        *plays = 1;
++        preview
++    } else {
++        time
++    };
++    let Ok(seconds) = seconds.parse::<f64>() else {
++        return bad();
++    };
++    if !seconds.is_finite() {
++        return bad();
++    }
+@@ -829,0 +874,107 @@ mod tests {
++    #[test]
++    fn background_items_preserve_both_switches_without_limiting_effects() {
++        let _one = crate::host::ONE_CALL
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut jobs = Vec::new();
++        let mut host = |source: &str| {
++            if source.contains("o.__beginFrame(") {
++                jobs.push(source.to_string());
++                return Ok("119".into());
++            }
++            Ok(String::new())
++        };
++        script::with_idle(None, 56, &mut host, || {
++            let mut h = std::ptr::null_mut();
++            // SAFETY: this test owns the options until dispose.
++            unsafe {
++                assert_eq!(new_from_item(0, script::item_handle(919), &mut h), ok());
++                for (quality, guides) in [(0, 1), (1, 0)] {
++                    assert_eq!(set_quality(h, quality), ok());
++                    assert_eq!(set_guides(h, guides), ok());
++                    assert_eq!(asked(h).unwrap().begin(), Some(119));
++                }
++                assert_eq!(dispose(h), ok());
++            }
++        });
++        assert_eq!(jobs.len(), 2);
++        assert!(jobs[0].contains("undefined, {draft:true,guides:true}"));
++        assert!(jobs[1].contains("undefined, {draft:false,guides:false}"));
++        assert_eq!(Settings::Layer(Some(2)).arguments(), ", 2");
++    }
++
++    /// Act as an idle plug-in. Stop at the boundary with the script host instead
++    /// of requiring a GPU and a project. No file is written, so no receipt is due.
++    #[test]
++    fn requested_item_switches_reach_the_draw() {
++        let _one = crate::host::ONE_CALL
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut draws = Vec::new();
++        let mut host = |source: &str| {
++            if source.contains("o.__frame(") {
++                draws.push(source.to_string());
++            }
++            Ok(String::new())
++        };
++        script::with_idle(None, 56, &mut host, || {
++            let mut h = std::ptr::null_mut();
++            let mut out = std::ptr::null_mut();
++            // SAFETY: this test plug-in uses the handle before returning it and
++            // supplies writable, properly typed slots for every out parameter.
++            unsafe {
++                assert_eq!(new_from_item(0, script::item_handle(919), &mut h), ok());
++                for (quality, guides) in [(0, 1), (1, 0)] {
++                    assert_eq!(set_quality(h, quality), ok());
++                    assert_eq!(set_guides(h, guides), ok());
++                    assert_ne!(render(h, None, std::ptr::null_mut(), &mut out), ok());
++                    assert!(out.is_null());
++                }
++                assert_eq!(dispose(h), ok());
++            }
++        });
++        assert_eq!(draws.len(), 2);
++        assert!(
++            draws[0].contains("{draft:true,guides:true}"),
++            "{}",
++            draws[0]
++        );
++        assert!(
++            draws[1].contains("{draft:false,guides:false}"),
++            "{}",
++            draws[1]
++        );
++    }
++
++    #[test]
++    fn playback_reports_the_preview_frame_only_for_the_view_that_plays() {
++        let _one = crate::host::ONE_CALL
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut service = |source: &str| {
++            Ok(if source.starts_with("/*BAE*//*item-view:214*/") {
++                "playing 1.25"
++            } else if source.contains("item-view:") {
++                "0.5"
++            } else {
++                ""
++            }
++            .to_owned())
++        };
++        script::with_idle(None, 91310, &mut service, || {
++            for (id, running, seconds) in [(214, 1, 1.25), (215, 0, 0.5)] {
++                let mut handle = std::ptr::null_mut();
++                let mut plays = 9;
++                let mut at = ae::A_Time { value: 0, scale: 0 };
++                // SAFETY: both items belong to this runner and the outputs stay live.
++                unsafe {
++                    assert_eq!(view(script::item_handle(id), &mut handle), ok());
++                    assert_eq!(playback_time(handle, &mut plays, &mut at), ok());
++                    assert_eq!(plays, running);
++                    assert_eq!(f64::from(at.value) / f64::from(at.scale), seconds);
++                    assert_eq!(playback_time(handle, std::ptr::null_mut(), &mut at), ok());
++                }
++            }
++        });
++    }
++
+diff --git a/crates/bae-aex-runner/src/aegp/profiles.rs b/crates/bae-aex-runner/src/aegp/profiles.rs
+index 03dcfd6c9a9..eed63b80a00 100644
+--- a/crates/bae-aex-runner/src/aegp/profiles.rs
++++ b/crates/bae-aex-runner/src/aegp/profiles.rs
+@@ -100 +100,3 @@ pub(super) unsafe extern "C" fn working(
+-        let colors = frame.and_then(|f| f.comp_info.as_ref()?.colors.clone());
++        let colors = frame
++            .filter(|_| !ocio)
++            .and_then(|f| f.comp_info.as_ref()?.colors.clone());
+@@ -377,0 +380,41 @@ mod tests {
++    /// AE 26.2.1 reports the Rec.709 ICC fallback for OCIO even when the working
++    /// space is linear. Switching the engine must not reuse the previous ICC profile.
++    #[test]
++    fn ocio_working_profile_takes_precedence_over_the_comp_icc_snapshot() {
++        use crate::host::{Call, World};
++        use bae_aex_host::ipc::{Depth, OcioNames};
++        let mut pixels = [0; 16];
++        let mut input = World {
++            width: 2,
++            height: 2,
++            depth: Depth::Eight,
++            origin: [0; 2],
++            pixels: &mut pixels,
++        };
++        let mut when = crate::host::tests::still_frame();
++        when.linear = true;
++        Call::running_frame(when, &mut input, &mut [], &[], true, |call| {
++            let frame = call.frame.as_mut().unwrap();
++            let mut comp = super::super::comp::alone(&when);
++            comp.colors = Some(WorkingColors {
++                name: "Test RGB".into(),
++                curve: ToneCurve::Power(1.),
++                ..rec709()
++            });
++            frame.comp_info = Some(comp);
++            frame.ocio = Some(OcioNames {
++                working: "ACEScg".into(),
++                ..OcioNames::default()
++            });
++            let mut h = std::ptr::null_mut();
++            // SAFETY: the live comp and profile output belong to this call.
++            let error = unsafe { working(1, std::ptr::from_mut(&mut when).cast(), &mut h) };
++            assert_eq!(error, ok());
++            let profile = of(h).unwrap();
++            let result = (profile.name.clone(), profile.gamma);
++            // SAFETY: this test owns the only live handle.
++            assert_eq!(unsafe { dispose(h) }, ok());
++            assert_eq!(result, ("Rec.709 Gamma 2.4".into(), 2.399_993_7));
++        });
++    }
++
+diff --git a/crates/bae-aex-runner/src/aegp/render.rs b/crates/bae-aex-runner/src/aegp/render.rs
+index 342d33a574d..66c4d3877fa 100644
+--- a/crates/bae-aex-runner/src/aegp/render.rs
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -512 +512 @@ impl Options {
+-            (self.effects != ALL).then_some(self.effects),
++            super::pictures::Settings::Layer((self.effects != ALL).then_some(self.effects)),
+@@ -606 +606,7 @@ pub(super) unsafe extern "C" fn render_layer(
+-        return match super::pictures::drawn(&of, time, every, format, effects) {
++        return match super::pictures::drawn(
++            &of,
++            time,
++            every,
++            format,
++            super::pictures::Settings::Layer(effects),
++        ) {
+diff --git a/crates/bae-aex-runner/src/aegp/streams.rs b/crates/bae-aex-runner/src/aegp/streams.rs
+index d2e1146a585..fc00855293b 100644
+--- a/crates/bae-aex-runner/src/aegp/streams.rs
++++ b/crates/bae-aex-runner/src/aegp/streams.rs
+@@ -55,0 +56,2 @@ enum Held {
++    /// The caller can still dispose of it, but the slot has moved or vanished.
++    Stale,
+@@ -74,6 +76,26 @@ pub(super) fn new_stream(s: StreamRef) -> ae::AEGP_StreamRefH {
+-fn live(h: ae::AEGP_StreamRefH) -> bool {
+-    !h.is_null()
+-        && LIVE
+-            .lock()
+-            .unwrap_or_else(|e| e.into_inner())
+-            .contains(&(h as usize))
++fn held(h: ae::AEGP_StreamRefH) -> Option<Held> {
++    if h.is_null() {
++        return None;
++    }
++    let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
++    // SAFETY: the set owns one box per entry. Copy it under the same lock
++    // that protects removal and invalidation.
++    live.contains(&(h as usize))
++        .then(|| unsafe { *h.cast::<Held>() })
++}
++
++/// Removing a reference shifts every later slot, including duplicated
++/// streams. Ordinary effect parameters are below the first mask slot.
++pub(super) fn invalidate_mask_streams(number: u32, first: u32) {
++    let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
++    for &address in live.iter() {
++        // SAFETY: new_stream exposed the box address on insertion. No other
++        // access to its contents is possible while we hold LIVE.
++        let entry = unsafe { &mut *std::ptr::with_exposed_provenance_mut::<Held>(address) };
++        if let Held::Is(StreamRef::Of { effect, param }) = *entry
++            && effect == number
++            && param >= first
++        {
++            *entry = Held::Stale;
++        }
++    }
+@@ -87,2 +109,2 @@ pub(super) unsafe fn stream(h: ae::AEGP_StreamRefH) -> Option<StreamRef> {
+-    // SAFETY: a live handle is a box from `new_stream`.
+-    match live(h).then(|| unsafe { *h.cast::<Held>() })? {
++    match held(h)? {
++        Held::Stale => None,
+@@ -102,2 +124 @@ pub(super) unsafe fn node(h: ae::AEGP_StreamRefH) -> Option<u32> {
+-    // SAFETY: a live handle is a box from `new_stream`.
+-    match live(h).then(|| unsafe { *h.cast::<Held>() })? {
++    match held(h)? {
+@@ -105 +126 @@ pub(super) unsafe fn node(h: ae::AEGP_StreamRefH) -> Option<u32> {
+-        Held::Is(_) => None,
++        Held::Is(_) | Held::Stale => None,
+diff --git a/crates/bae-aex-runner/src/interrupt.rs b/crates/bae-aex-runner/src/interrupt.rs
+index 6fcaffa91e4..ee500e40e05 100644
+--- a/crates/bae-aex-runner/src/interrupt.rs
++++ b/crates/bae-aex-runner/src/interrupt.rs
+@@ -12,0 +13,3 @@ static SHARED: AtomicPtr<AtomicU8> = AtomicPtr::new(std::ptr::null_mut());
++// An export has no cancellation byte. Its workers must not fall through
++// to the enclosing command's progress window.
++static EXPORT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+@@ -18,0 +22,8 @@ pub fn during<T>(signal: Option<&mut u8>, render: impl FnOnce() -> T) -> T {
++        struct Export;
++        impl Drop for Export {
++            fn drop(&mut self) {
++                EXPORT.store(false, Ordering::Release);
++            }
++        }
++        EXPORT.store(true, Ordering::Release);
++        let _export = Export;
+@@ -45 +56,5 @@ pub(crate) fn abort() -> i32 {
+-            return 0;
++            return if EXPORT.load(Ordering::Acquire) {
++                0
++            } else {
++                crate::aegp::dialogs::abort()
++            };
+diff --git a/crates/bae-interop-ae/src/aep.rs b/crates/bae-interop-ae/src/aep.rs
+index efee0f3bab2..b27c50f236e 100644
+--- a/crates/bae-interop-ae/src/aep.rs
++++ b/crates/bae-interop-ae/src/aep.rs
+@@ -4186,2 +4186,2 @@ impl Effects<'_> {
+-    /// of `ADBE Effect Path Stream Ref`, 0: none). The first is kept; AE
+-    /// combines more, which BAE does not draw yet.
++    /// of `ADBE Effect Path Stream Ref`, 0: none). Keep the order of the
++    /// references, which may differ from that of the layer masks.
+@@ -4195,0 +4196 @@ impl Effects<'_> {
++        let mut slot = 0;
+@@ -4224 +4225,2 @@ impl Effects<'_> {
+-                Some(mask) if !spec.attrs.contains_key(bae_model::effect::MASK_ATTR) => {
++                Some(mask) => {
++                    let key = bae_model::effect::mask_attr(slot);
+@@ -4226 +4228 @@ impl Effects<'_> {
+-                        bae_model::effect::MASK_ATTR.to_owned().into(),
++                        key.into_owned().into(),
+@@ -4228,0 +4231 @@ impl Effects<'_> {
++                    slot += 1;
+diff --git a/crates/bae-interop-ae/src/aep/write/effects.rs b/crates/bae-interop-ae/src/aep/write/effects.rs
+index 72d069fd595..598f1b73d60 100644
+--- a/crates/bae-interop-ae/src/aep/write/effects.rs
++++ b/crates/bae-interop-ae/src/aep/write/effects.rs
+@@ -1042 +1042 @@ impl Chunks {
+-        // before them the mask the effect keeps to.
++        // before them the ordered mask references.
+@@ -1044,5 +1044,5 @@ impl Chunks {
+-        let limit = match value(effect, bae_model::effect::MASK_ATTR) {
+-            Some(Value::PrimRef(mask)) => mask_id(t, mask.as_str()),
+-            _ => None,
+-        };
+-        if let Some(id) = limit {
++        let limits = (0..)
++            .map_while(|slot| value(effect, &bae_model::effect::mask_attr(slot)))
++            .filter_map(|v| mask_id(t, v.as_prim_ref()?.as_str()));
++        let mut parade = None;
++        for id in limits {
+@@ -1051,2 +1051,5 @@ impl Chunks {
+-            let mut parade = Self::group("-_0_/-");
+-            parade.subgroup("ADBE Effect Mask", mask);
++            parade
++                .get_or_insert_with(|| Self::group("-_0_/-"))
++                .subgroup("ADBE Effect Mask", mask);
++        }
++        if let Some(parade) = parade {
+diff --git a/crates/bae-interop-ae/src/export.rs b/crates/bae-interop-ae/src/export.rs
+index 164cd07d957..60c9a885f4a 100644
+--- a/crates/bae-interop-ae/src/export.rs
++++ b/crates/bae-interop-ae/src/export.rs
+@@ -1287 +1287,8 @@ impl Exporter {
+-        if prim_type == "Effect" && name == bae_model::effect::MASK_ATTR {
++        if prim_type == "Effect"
++            && (name == bae_model::effect::MASK_ATTR
++                || name
++                    .strip_prefix(bae_model::effect::MASK_ATTR)
++                    .and_then(|s| s.strip_prefix(':'))
++                    .and_then(|slot| slot.parse::<usize>().ok())
++                    .is_some_and(|slot| slot >= 2))
++        {
+diff --git a/crates/bae-interop-ae/tests/import.rs b/crates/bae-interop-ae/tests/import.rs
+index 5b06753f2f1..a068552f161 100644
+--- a/crates/bae-interop-ae/tests/import.rs
++++ b/crates/bae-interop-ae/tests/import.rs
+@@ -9294,0 +9295,68 @@ fn a_kept_font_axis_does_not_damage_the_aep() {
++
++#[test]
++fn effect_mask_parade_keeps_reference_order_across_aep_save() {
++    fn targets(run: &Run, report: &ImportReport) -> (PrimPath, Vec<PrimPath>) {
++        let c = report
++            .comps
++            .iter()
++            .find(|c| run.value(c.as_str(), "name") == Some(Value::String("Limited".into())))
++            .unwrap();
++        let layers = run.stage.children(&c.child("layers").unwrap());
++        let masks = run.stage.children(&layers[0].child("masks").unwrap());
++        let effects = run.stage.children(&layers[0].child("effects").unwrap());
++        (effects[0].clone(), masks)
++    }
++    let mut r = Run::new();
++    let report = import_aep(&mut r, "t30");
++    let (effect, masks) = targets(&r, &report);
++    for (i, mask) in [masks[1].clone(), masks[0].clone(), masks[1].clone()]
++        .into_iter()
++        .enumerate()
++    {
++        r.reg.execute(&mut r.stage, &r.author,"attr.set",serde_json::json!({
++            "path":effect,"attr":bae_model::effect::mask_attr(i),"value":Value::PrimRef(mask)
++        })).unwrap();
++    }
++    for (mask, mode) in masks.iter().zip(["none", "intersect"]) {
++        r.reg
++            .execute(
++                &mut r.stage,
++                &r.author,
++                "attr.set",
++                serde_json::json!({
++                    "path":mask,"attr":"mode","value":Value::Enum(mode.into())
++                }),
++            )
++            .unwrap();
++    }
++    let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
++    let dir = tempfile::tempdir().unwrap();
++    let file = dir.path().join("masks.aep");
++    std::fs::write(
++        &file,
++        encode_as_saved(&doc, &ae_defs(&fixture_bytes("t30"))),
++    )
++    .unwrap();
++    let mut back = Run::new();
++    let again = back.import(&file);
++    let (effect, masks) = targets(&back, &again);
++    assert_eq!(
++        back.value(effect.as_str(), &bae_model::effect::mask_attr(3)),
++        None
++    );
++    for (mask, mode) in masks.iter().zip(["none", "intersect"]) {
++        assert_eq!(
++            back.value(mask.as_str(), "mode"),
++            Some(Value::Enum(mode.into()))
++        );
++    }
++    for (i, mask) in [masks[1].clone(), masks[0].clone(), masks[1].clone()]
++        .into_iter()
++        .enumerate()
++    {
++        assert_eq!(
++            back.value(effect.as_str(), &bae_model::effect::mask_attr(i)),
++            Some(Value::PrimRef(mask))
++        );
++    }
++}
+diff --git a/crates/bae-motion/src/effect.rs b/crates/bae-motion/src/effect.rs
+index 50d36b6ffd6..e30f3344463 100644
+--- a/crates/bae-motion/src/effect.rs
++++ b/crates/bae-motion/src/effect.rs
+@@ -1239,0 +1240,51 @@ impl bae_model::Command for ReorderEffects {
++/// Replace all references in one transaction so deletion never exposes a
++/// partially shifted parade to renderers or to an undo step.
++pub struct SetEffectMasks;
++
++#[derive(Deserialize, JsonSchema)]
++pub struct SetEffectMasksParams {
++    pub effect: PrimPath,
++    pub masks: Vec<PrimPath>,
++}
++
++impl bae_model::Command for SetEffectMasks {
++    type Params = SetEffectMasksParams;
++    type Output = ();
++    const ID: &'static str = "effect.set_masks";
++    const TITLE: &'static str = "Effect Mask References";
++    const DESCRIPTION: &'static str = "Set the ordered masks of an effect's compositing options.";
++
++    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
++        use bae_model::effect::mask_attr;
++        let layer = require_effect(tx.stage(), &p.effect)?;
++        ensure_unlocked(tx.stage(), [&layer])?;
++        let folder = child(&layer, "masks")?;
++        for mask in &p.masks {
++            if mask.parent().as_ref() != Some(&folder)
++                || !tx
++                    .stage()
++                    .prim(mask)
++                    .is_some_and(|m| m.is_a(&PrimType::MASK))
++            {
++                return Err(fail("an effect mask must belong to its own layer"));
++            }
++        }
++        let count = p.masks.len();
++        for (i, mask) in p.masks.into_iter().enumerate() {
++            set(tx, &p.effect, &mask_attr(i), Value::PrimRef(mask))?;
++        }
++        for i in count.. {
++            let attr = mask_attr(i);
++            if !tx
++                .stage()
++                .prim(&p.effect)
++                .is_some_and(|e| e.value(&attr).is_some())
++            {
++                break;
++            }
++            tx.clear_attr(&p.effect, &attr)?;
++        }
++        Ok(())
++    }
++}
++
+@@ -1650,0 +1702 @@ fn register(r: &mut CommandRegistry, defs: Arc<Registry<EffectDef>>) -> bae_inte
++        r.register(SetEffectMasks),
+diff --git a/crates/bae-script/src/host.rs b/crates/bae-script/src/host.rs
+index 9796811b307..1f39d543dcb 100644
+--- a/crates/bae-script/src/host.rs
++++ b/crates/bae-script/src/host.rs
+@@ -2806,0 +2807,10 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
++        "effectMaskSlots" => {
++            let effect = path(args, "path")?;
++            let prim = view(s.stage(), &effect)?;
++            let slots: Vec<_> = (0..)
++                .map_while(|slot| prim.value(&bae_model::effect::mask_attr(slot))?.as_prim_ref())
++                .map(|mask| mask_index(s.stage(), mask))
++                .filter(|&place| place != 0)
++                .collect();
++            Ok(json!(slots))
++        }
+diff --git a/crates/bae-script/src/panel.rs b/crates/bae-script/src/panel.rs
+index 60248f1b8ac..80e13ff2777 100644
+--- a/crates/bae-script/src/panel.rs
++++ b/crates/bae-script/src/panel.rs
+@@ -38,0 +39 @@ pub fn classify(id: &str) -> Option<Result<(), &'static str>> {
++        | "effect.set_masks"
+diff --git a/crates/bae-script/tests/scripts.rs b/crates/bae-script/tests/scripts.rs
+index 0b2ca5e79b6..3c35ec4d113 100644
+--- a/crates/bae-script/tests/scripts.rs
++++ b/crates/bae-script/tests/scripts.rs
+@@ -6610,0 +6611,45 @@ fn integer_sliders_without_a_stopwatch_stay_fixed() {
++
++#[test]
++fn effect_mask_references_append_replace_and_close_gaps() {
++    let mut fx = Fx::new();
++    let out = fx.ok(r#"
++        var c = app.project.items.addComp('Pair',64,64,1,4,24);
++        var l = c.layers.addSolid([1,0,0],"A",64,64,1);
++        for (var i=0;i<3;i++) l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
++        var e = l.property("Effects").addProperty("ADBE Gaussian Blur 2");
++        var refs = e.property("ADBE Effect Built In Params").property(1);
++        function add(k) { refs.addProperty("ADBE Effect Mask").property(1).setValue(k); }
++        function list() { var a=[]; for (var i=1;i<=refs.numProperties;i++) a.push(refs.property(i).property(1).value); return a; }
++        add(3); add(1);
++        var out = [list(),refs.property(2).propertyIndex];
++        refs.property(1).property(1).setValue(2); out.push(list());
++        try { refs.property(2).property(1).setValue(7); } catch (error) { out.push(list()); }
++        refs.property(1).remove(); out.push(list(),e.__mask());
++        e.__mask(0); out.push(list()); out
++    "#);
++    assert_eq!(out, norm(json!([[3, 1], 2, [2, 1], [2, 1], [1], 1, []])));
++}
++
++#[test]
++fn removing_one_effect_mask_is_one_undo_step_even_with_duplicates() {
++    let mut fx = Fx::new();
++    fx.ok(r#"
++        var c = app.project.items.addComp('Order',64,64,1,4,24);
++        var l = c.layers.addSolid([1,0,0],"A",64,64,1);
++        for (var i=0;i<2;i++) l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
++        var e = l.property("Effects").addProperty("ADBE Gaussian Blur 2");
++        var refs = e.property("ADBE Effect Built In Params").property(1);
++        function add(k) { refs.addProperty("ADBE Effect Mask").property(1).setValue(k); }
++        add(2); add(1); add(2); 0
++    "#);
++    let list = r#"
++        var refs = app.project.item(1).layer(1).property("Effects").property(1).property("ADBE Effect Built In Params").property(1);
++        function list() { var a=[]; for (var i=1;i<=refs.numProperties;i++) a.push(refs.property(i).property(1).value); return a; }
++    "#;
++    assert_eq!(
++        fx.ok(&format!("{list} refs.property(1).remove(); list()")),
++        norm(json!([1, 2]))
++    );
++    fx.stage.undo(&fx.author).unwrap();
++    assert_eq!(fx.ok(&format!("{list} list()")), norm(json!([2, 1, 2])));
++}
+diff --git a/crates/bae-ui-motion/src/script_services.rs b/crates/bae-ui-motion/src/script_services.rs
+index 4cc6818af83..e84cdf30416 100644
+--- a/crates/bae-ui-motion/src/script_services.rs
++++ b/crates/bae-ui-motion/src/script_services.rs
+@@ -478 +478 @@ impl Desktop {
+-        self.drawn(stage, look, resolution, |engine, frame| {
++        self.drawn(stage, look, resolution, None, |engine, frame| {
+@@ -499,0 +500,12 @@ impl Desktop {
++        let switches = args["switches"].as_object().map(|options| {
++            use bae_render::anim::LayerSwitchUse;
++            let draft = options.get("draft").and_then(Value::as_bool) == Some(true);
++            LayerSwitchUse {
++                guides: options.get("guides").and_then(Value::as_bool) == Some(true),
++                ..if draft {
++                    LayerSwitchUse::DRAFT
++                } else {
++                    LayerSwitchUse::BEST
++                }
++            }
++        });
+@@ -524 +536 @@ impl Desktop {
+-            let image = self.drawn(stage, look, resolution, |engine, frame| {
++            let image = self.drawn(stage, look, resolution, switches, |engine, frame| {
+@@ -534 +546 @@ impl Desktop {
+-            self.drawn(stage, look, resolution, |engine, frame| {
++            self.drawn(stage, look, resolution, switches, |engine, frame| {
+@@ -619 +631 @@ impl Desktop {
+-        self.drawn(stage, look, full, |engine, frame| {
++        self.drawn(stage, look, full, None, |engine, frame| {
+@@ -632,0 +645 @@ impl Desktop {
++        switches: Option<bae_render::anim::LayerSwitchUse>,
+@@ -642,0 +656 @@ impl Desktop {
++            let saved = switches.map(|s| engine.anim.replace_layer_switches(Some(s)));
+@@ -668,2 +682,6 @@ impl Desktop {
+-            })?;
+-            drawn = Some(image);
++            });
++            // The sampler is shared with normal script draws, including after errors.
++            if let Some(previous) = saved {
++                engine.anim.replace_layer_switches(previous);
++            }
++            drawn = Some(image?);
+diff --git a/crates/bae-ui-motion/src/session.rs b/crates/bae-ui-motion/src/session.rs
+index 80430bfe015..67c89926173 100644
+--- a/crates/bae-ui-motion/src/session.rs
++++ b/crates/bae-ui-motion/src/session.rs
+@@ -929,0 +930,2 @@ pub struct Session {
++    /// Per-composition column choices requested by plug-ins.
++    pub(crate) plugin_columns: Option<Box<crate::timeline::PluginColumns>>,
+@@ -1132,0 +1135 @@ impl Session {
++            plugin_columns: _,
+@@ -1709,0 +1713,17 @@ impl Session {
++    /// Handle a plug-in's playback query without evaluating a script or moving
++    /// the indicator. Other items fall through to the normal item time query.
++    pub fn plugin_preview(
++        &self,
++        source: &str,
++        id: impl FnOnce(&PrimPath) -> i64,
++    ) -> Option<String> {
++        let (requested, _) = source
++            .strip_prefix("/*BAE*//*item-view:")?
++            .split_once("*/")?;
++        let comp = &self.playback.as_ref()?.comp;
++        if requested.parse::<i64>().ok()? != id(comp) {
++            return None;
++        }
++        Some(format!("playing {}", self.time(comp).as_seconds()))
++    }
++
+@@ -1794,0 +1815,22 @@ impl Session {
++    /// Change one column or read back the latest manual choice. Like the
++    /// column menu this changes panel layout, never project or undo data.
++    pub fn plugin_column(
++        &mut self,
++        comp: &PrimPath,
++        slot: usize,
++        value: Option<bool>,
++    ) -> Option<bool> {
++        if slot > 1 {
++            return None;
++        }
++        if let Some(value) = value {
++            let mut changes = [None; 2];
++            changes[slot] = Some(value);
++            self.plugin_columns
++                .get_or_insert_default()
++                .request(comp, changes);
++            self.open_comp(comp);
++        }
++        self.plugin_columns.as_ref()?.read(comp, slot)
++    }
++
+@@ -3110,0 +3153,18 @@ mod tests {
++    #[test]
++    fn plugin_playback_reads_the_picture_not_the_indicator() {
++        let mut s = Session::default();
++        let info = info();
++        let query = "/*BAE*//*item-view:22*/String(0)";
++        assert!(s.plugin_preview(query, |_| 22).is_none());
++        s.play(&info);
++        s.put_time(&info.path, Time::from_seconds(1.25));
++        assert_eq!(
++            s.plugin_preview(query, |_| 22).as_deref(),
++            Some("playing 1.25")
++        );
++        assert!(s.plugin_preview(query, |_| 10).is_none());
++        assert!(s.plugin_preview("String(0)", |_| 22).is_none());
++        s.stop_preview(&info);
++        assert!(s.plugin_preview(query, |_| 22).is_none());
++    }
++
+diff --git a/crates/bae-ui-motion/src/timeline/columns.rs b/crates/bae-ui-motion/src/timeline/columns.rs
+index 475abd0a4ab..7b57e8976ec 100644
+--- a/crates/bae-ui-motion/src/timeline/columns.rs
++++ b/crates/bae-ui-motion/src/timeline/columns.rs
+@@ -123,0 +124,4 @@ impl Columns {
++    fn toggle_names(&mut self) {
++        self.layer_names = !self.layer_names;
++    }
++
+@@ -381 +385 @@ impl Columns {
+-            self.layer_names = !self.layer_names;
++            self.toggle_names();
+@@ -549,0 +554,88 @@ impl Cols {
++
++/// Allocated only once a plug-in has asked for per-composition layout.
++#[derive(Debug, Default)]
++pub(crate) struct PluginColumns {
++    active: Option<PrimPath>,
++    before: Option<[bool; 2]>,
++    saved: std::collections::HashMap<PrimPath, [bool; 2]>,
++    pending: std::collections::HashMap<PrimPath, [Option<bool>; 2]>,
++}
++
++impl PluginColumns {
++    pub(crate) fn read(&self, comp: &PrimPath, slot: usize) -> Option<bool> {
++        self.pending.get(comp).and_then(|v| v[slot]).or_else(|| {
++            self.saved
++                .get(comp)
++                .or(self.before.as_ref())
++                .map(|v| v[slot])
++        })
++    }
++
++    pub(super) fn remember(&mut self, columns: &Columns) {
++        if let Some(comp) = &self.active {
++            let now = [columns.layer_names, columns.visible(Column::Modes)];
++            if self.saved.get(comp) != Some(&now) {
++                self.saved.insert(comp.clone(), now);
++            }
++        }
++    }
++
++    pub(crate) fn request(&mut self, comp: &PrimPath, changes: [Option<bool>; 2]) {
++        let slots = self.pending.entry(comp.clone()).or_default();
++        for (slot, value) in slots.iter_mut().zip(changes) {
++            if value.is_some() {
++                *slot = value;
++            }
++        }
++    }
++
++    pub(super) fn activate(&mut self, comp: Option<&PrimPath>, columns: &mut Columns) {
++        let Some(comp) = comp else { return };
++        let now = [columns.layer_names, columns.visible(Column::Modes)];
++        let mut next = now;
++        if self.active.as_ref() != Some(comp) {
++            if let Some(previous) = self.active.replace(comp.clone()) {
++                self.saved.insert(previous, now);
++            }
++            let default = *self.before.get_or_insert(now);
++            next = self.saved.get(comp).copied().unwrap_or(default);
++        } else if self.pending.is_empty() {
++            return;
++        }
++        if let Some([names, modes]) = self.pending.remove(comp) {
++            next = [names.unwrap_or(next[0]), modes.unwrap_or(next[1])];
++        }
++        if next[0] != columns.layer_names {
++            columns.toggle_names();
++        }
++        if next[1] != columns.visible(Column::Modes) {
++            columns.toggle(Column::Modes);
++        }
++        self.remember(columns);
++    }
++}
++
++#[test]
++fn plugin_column_changes_follow_comp_tabs_and_preserve_manual_edits() {
++    let mut columns = Columns::default();
++    let mut pending = PluginColumns::default();
++    let a = PrimPath::new("/A").unwrap();
++    let b = PrimPath::new("/B").unwrap();
++    let saved = serde_json::to_value(&columns).unwrap();
++    pending.request(&a, [Some(true), None]);
++    pending.request(&a, [None, Some(true)]);
++    assert_eq!(pending.read(&a, 1), Some(true));
++    pending.activate(Some(&a), &mut columns);
++    assert!(columns.layer_names && columns.visible(Column::Modes));
++    columns.toggle(Column::Modes);
++    pending.activate(Some(&b), &mut columns);
++    assert!(!columns.layer_names && !columns.visible(Column::Modes));
++    pending.activate(Some(&a), &mut columns);
++    assert!(columns.layer_names && !columns.visible(Column::Modes));
++    assert!(columns.visible(Column::Switches));
++    columns.toggle_names();
++    pending.remember(&columns);
++    assert_eq!(pending.read(&a, 0), Some(false));
++    assert_eq!(pending.read(&a, 1), Some(false));
++    assert_eq!(serde_json::to_value(&columns).unwrap(), saved);
++}
+diff --git a/crates/bae-ui-motion/src/timeline/mod.rs b/crates/bae-ui-motion/src/timeline/mod.rs
+index 0b348909b1e..4bce0c03bf9 100644
+--- a/crates/bae-ui-motion/src/timeline/mod.rs
++++ b/crates/bae-ui-motion/src/timeline/mod.rs
+@@ -63 +62,0 @@ use crate::session::{Reveal, Session, SharedSession};
+-pub(crate) use columns::Column;
+@@ -64,0 +64 @@ use columns::{Cols, Columns};
++pub(crate) use columns::{Column, PluginColumns};
+@@ -1843 +1843,12 @@ impl Panel for TimelinePanel {
+-        let front = std::mem::take(&mut common::session(cx.resources).lock().timeline_front);
++        let session = common::session(cx.resources);
++        let (front, track_columns) = {
++            let mut s = session.lock();
++            if let Some(mut pending) = s.plugin_columns.take() {
++                pending.activate(s.active_comp.as_ref(), &mut self.columns);
++                s.plugin_columns = Some(pending);
++            }
++            (
++                std::mem::take(&mut s.timeline_front),
++                s.plugin_columns.is_some(),
++            )
++        };
+@@ -1868 +1879,6 @@ impl Panel for TimelinePanel {
+-            return;
++        } else {
++            let cols = self.columns.layout(ui, full, cx.stage);
++            self.contents(ui, cx, &cols);
++        }
++        if track_columns && let Some(pending) = session.lock().plugin_columns.as_mut() {
++            pending.remember(&self.columns);
+@@ -1870,2 +1885,0 @@ impl Panel for TimelinePanel {
+-        let cols = self.columns.layout(ui, full, cx.stage);
+-        self.contents(ui, cx, &cols);

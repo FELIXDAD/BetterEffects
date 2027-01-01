@@ -1,0 +1,33 @@
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -907,6 +907,30 @@
+         CANVAS
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner)
++    }
++
++    #[test]
++    fn none_and_camera_are_explicit_tool_selections() {
++        for selection in [0, 28] {
++            let interaction = During::begin();
++            let initial = TOOL.load(Ordering::Relaxed);
++            let mut answer = UiAnswer::default();
++            let (mut short, mut long) = (99, 99);
++            // SAFETY: the live interaction owns both output slots.
++            unsafe {
++                assert_eq!(set_tool(selection), 0);
++                assert_eq!(tool(&mut short), 0);
++                assert_eq!(extended_tool(&mut long), 0);
++                assert_eq!((short, long), (0, selection));
++                assert_ne!(set_tool(16), 0);
++            }
++            TOOL.store(initial, Ordering::Relaxed);
++            interaction.end(&mut answer);
++            assert_eq!(answer.tool, Some(selection as u8));
++            let mut next = UiAnswer::default();
++            During::begin().end(&mut next);
++            assert_eq!(next.tool, None);
++        }
+     }
+ 
+     #[test]

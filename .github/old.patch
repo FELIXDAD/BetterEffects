@@ -1,0 +1,357 @@
+--- a/crates/bae-aex-runner/src/aegp/profiles.rs
++++ b/crates/bae-aex-runner/src/aegp/profiles.rs
+@@ -374,6 +374,47 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    /// AE 26.2.1 reports the Rec.709 ICC fallback for OCIO even when the working
++    /// space is linear. Switching the engine must not reuse the previous ICC profile.
++    #[test]
++    fn ocio_working_profile_takes_precedence_over_the_comp_icc_snapshot() {
++        use crate::host::{Call, World};
++        use bae_aex_host::ipc::{Depth, OcioNames};
++        let mut pixels = [0; 16];
++        let mut input = World {
++            width: 2,
++            height: 2,
++            depth: Depth::Eight,
++            origin: [0; 2],
++            pixels: &mut pixels,
++        };
++        let mut when = crate::host::tests::still_frame();
++        when.linear = true;
++        Call::running_frame(when, &mut input, &mut [], &[], true, |call| {
++            let frame = call.frame.as_mut().unwrap();
++            let mut comp = super::super::comp::alone(&when);
++            comp.colors = Some(WorkingColors {
++                name: "Test RGB".into(),
++                curve: ToneCurve::Power(1.),
++                ..rec709()
++            });
++            frame.comp_info = Some(comp);
++            frame.ocio = Some(OcioNames {
++                working: "ACEScg".into(),
++                ..OcioNames::default()
++            });
++            let mut h = std::ptr::null_mut();
++            // SAFETY: the live comp and profile output belong to this call.
++            let error = unsafe { working(1, std::ptr::from_mut(&mut when).cast(), &mut h) };
++            assert_eq!(error, ok());
++            let profile = of(h).unwrap();
++            let result = (profile.name.clone(), profile.gamma);
++            // SAFETY: this test owns the only live handle.
++            assert_eq!(unsafe { dispose(h) }, ok());
++            assert_eq!(result, ("Rec.709 Gamma 2.4".into(), 2.399_993_7));
++        });
++    }
+ 
+     /// A profile that is written is read as what it was.
+     #[test]
+--- a/crates/bae-aex-runner/src/aegp/pictures.rs
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -828,6 +828,112 @@
+ #[cfg(test)]
+ mod tests {
+     #[test]
++    fn background_items_preserve_both_switches_without_limiting_effects() {
++        let _one = crate::host::ONE_CALL
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut jobs = Vec::new();
++        let mut host = |source: &str| {
++            if source.contains("o.__beginFrame(") {
++                jobs.push(source.to_string());
++                return Ok("119".into());
++            }
++            Ok(String::new())
++        };
++        script::with_idle(None, 56, &mut host, || {
++            let mut h = std::ptr::null_mut();
++            // SAFETY: this test owns the options until dispose.
++            unsafe {
++                assert_eq!(new_from_item(0, script::item_handle(919), &mut h), ok());
++                for (quality, guides) in [(0, 1), (1, 0)] {
++                    assert_eq!(set_quality(h, quality), ok());
++                    assert_eq!(set_guides(h, guides), ok());
++                    assert_eq!(asked(h).unwrap().begin(), Some(119));
++                }
++                assert_eq!(dispose(h), ok());
++            }
++        });
++        assert_eq!(jobs.len(), 2);
++        assert!(jobs[0].contains("undefined, {draft:true,guides:true}"));
++        assert!(jobs[1].contains("undefined, {draft:false,guides:false}"));
++    }
++
++    /// Act as an idle plug-in. Stop at the boundary with the script host instead
++    /// of requiring a GPU and a project. No file is written, so no receipt is due.
++    #[test]
++    fn requested_item_switches_reach_the_draw() {
++        let _one = crate::host::ONE_CALL
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut draws = Vec::new();
++        let mut host = |source: &str| {
++            if source.contains("o.__frame(") {
++                draws.push(source.to_string());
++            }
++            Ok(String::new())
++        };
++        script::with_idle(None, 56, &mut host, || {
++            let mut h = std::ptr::null_mut();
++            let mut out = std::ptr::null_mut();
++            // SAFETY: this test plug-in uses the handle before returning it and
++            // supplies writable, properly typed slots for every out parameter.
++            unsafe {
++                assert_eq!(new_from_item(0, script::item_handle(919), &mut h), ok());
++                for (quality, guides) in [(0, 1), (1, 0)] {
++                    assert_eq!(set_quality(h, quality), ok());
++                    assert_eq!(set_guides(h, guides), ok());
++                    assert_ne!(render(h, None, std::ptr::null_mut(), &mut out), ok());
++                    assert!(out.is_null());
++                }
++                assert_eq!(dispose(h), ok());
++            }
++        });
++        assert_eq!(draws.len(), 2);
++        assert!(
++            draws[0].contains("{draft:true,guides:true}"),
++            "{}",
++            draws[0]
++        );
++        assert!(
++            draws[1].contains("{draft:false,guides:false}"),
++            "{}",
++            draws[1]
++        );
++    }
++
++    #[test]
++    fn playback_reports_the_preview_frame_only_for_the_view_that_plays() {
++        let _one = crate::host::ONE_CALL
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut service = |source: &str| {
++            Ok(if source.starts_with("/*BAE*//*item-view:214*/") {
++                "playing 1.25"
++            } else if source.contains("item-view:") {
++                "0.5"
++            } else {
++                ""
++            }
++            .to_owned())
++        };
++        script::with_idle(None, 91310, &mut service, || {
++            for (id, running, seconds) in [(214, 1, 1.25), (215, 0, 0.5)] {
++                let mut handle = std::ptr::null_mut();
++                let mut plays = 9;
++                let mut at = ae::A_Time { value: 0, scale: 0 };
++                // SAFETY: both items belong to this runner and the outputs stay live.
++                unsafe {
++                    assert_eq!(view(script::item_handle(id), &mut handle), ok());
++                    assert_eq!(playback_time(handle, &mut plays, &mut at), ok());
++                    assert_eq!(plays, running);
++                    assert_eq!(f64::from(at.value) / f64::from(at.scale), seconds);
++                    assert_eq!(playback_time(handle, std::ptr::null_mut(), &mut at), ok());
++                }
++            }
++        });
++    }
++
++    #[test]
+     fn asymmetric_item_grids_preserve_the_other_axis_and_alpha() {
+         let picture = || {
+             Drawn::editor(
+--- a/crates/bae-aex-runner/src/aegp/comp.rs
++++ b/crates/bae-aex-runner/src/aegp/comp.rs
+@@ -1346,6 +1346,26 @@
+     use super::*;
+     use crate::host::{Call, World};
+     use bae_aex_host::ipc::{Depth, FrameTime, IDENTITY, LayerInfo, LayerKind};
++
++    #[test]
++    fn idle_columns_read_back_a_manual_change() {
++        let _one = crate::host::ONE_CALL
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut service = |source: &str| match source {
++            "/*BAE*//*column:759,1,1*/" => Ok("1".into()),
++            "/*BAE*//*column:759,1,?*/" => Ok("0".into()),
++            _ => Err("unexpected column".into()),
++        };
++        super::super::script::with_idle(None, 291, &mut service, || {
++            // SAFETY: the item handle was made in this process.
++            unsafe {
++                assert_eq!(set_shown::<1>(item_handle(759).cast(), 1), ok());
++            }
++            assert_eq!(shown(759)[1], 1);
++            assert_eq!(shown(759)[1], 0);
++        });
++    }
+ 
+     fn comp() -> CompInfo {
+         CompInfo {
+--- a/crates/bae-aex-runner/src/aegp/adv_app.rs
++++ b/crates/bae-aex-runner/src/aegp/adv_app.rs
+@@ -131,3 +131,33 @@
+     PF_InfoDrawText3Plus: Some(info_text3_plus),
+     PF_AppendInfoText: Some(append_info_text),
+ };
++
++
++#[test]
++fn save_uses_the_current_project_and_reports_the_host_error() {
++    let _one = crate::host::ONE_CALL
++        .lock()
++        .unwrap_or_else(|e| e.into_inner());
++    let mut scripts = Vec::new();
++    let mut service = |source: &str| {
++        scripts.push(source.to_string());
++        if scripts.len() == 1 {
++            Ok(String::new())
++        } else {
++            Err("save failed".into())
++        }
++    };
++    super::script::with_idle(None, 7, &mut service, || {
++        // SAFETY: no arguments. The examiner uses the live script scope.
++        unsafe {
++            assert_eq!(ADV_APP_SUITE1.PF_SaveProject.unwrap()(), 0);
++            assert_ne!(ADV_APP_SUITE2.PF_SaveProject.unwrap()(), 0);
++        }
++    });
++    assert_eq!(scripts.len(), 2);
++    assert!(scripts.iter().all(|s| s.ends_with("app.project.save()")));
++    // SAFETY: no arguments. Without a project service no save is accepted.
++    unsafe {
++        assert_ne!(save_project(), 0);
++    }
++}
+--- a/crates/bae-script/tests/scripts.rs
++++ b/crates/bae-script/tests/scripts.rs
+@@ -6608,3 +6608,49 @@
+     "#);
+     assert_eq!(result, json!([false, false, false]));
+ }
++
++
++#[test]
++fn effect_mask_references_append_replace_and_close_gaps() {
++    let mut fx = Fx::new();
++    let out = fx.ok(r#"
++        var c = app.project.items.addComp('Pair',64,64,1,4,24);
++        var l = c.layers.addSolid([1,0,0],"A",64,64,1);
++        for (var i=0;i<3;i++) l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
++        var e = l.property("Effects").addProperty("ADBE Gaussian Blur 2");
++        var refs = e.property("ADBE Effect Built In Params").property(1);
++        function add(k) { refs.addProperty("ADBE Effect Mask").property(1).setValue(k); }
++        function list() { var a=[]; for (var i=1;i<=refs.numProperties;i++) a.push(refs.property(i).property(1).value); return a; }
++        add(3); add(1);
++        var out = [list(),refs.property(2).propertyIndex];
++        refs.property(1).property(1).setValue(2); out.push(list());
++        try { refs.property(2).property(1).setValue(7); } catch (error) { out.push(list()); }
++        refs.property(1).remove(); out.push(list(),e.__mask());
++        e.__mask(0); out.push(list()); out
++    "#);
++    assert_eq!(out, norm(json!([[3, 1], 2, [2, 1], [2, 1], [1], 1, []])));
++}
++
++#[test]
++fn removing_one_effect_mask_is_one_undo_step_even_with_duplicates() {
++    let mut fx = Fx::new();
++    fx.ok(r#"
++        var c = app.project.items.addComp('Order',64,64,1,4,24);
++        var l = c.layers.addSolid([1,0,0],"A",64,64,1);
++        for (var i=0;i<2;i++) l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
++        var e = l.property("Effects").addProperty("ADBE Gaussian Blur 2");
++        var refs = e.property("ADBE Effect Built In Params").property(1);
++        function add(k) { refs.addProperty("ADBE Effect Mask").property(1).setValue(k); }
++        add(2); add(1); add(2); 0
++    "#);
++    let list = r#"
++        var refs = app.project.item(1).layer(1).property("Effects").property(1).property("ADBE Effect Built In Params").property(1);
++        function list() { var a=[]; for (var i=1;i<=refs.numProperties;i++) a.push(refs.property(i).property(1).value); return a; }
++    "#;
++    assert_eq!(
++        fx.ok(&format!("{list} refs.property(1).remove(); list()")),
++        norm(json!([1, 2]))
++    );
++    fx.stage.undo(&fx.author).unwrap();
++    assert_eq!(fx.ok(&format!("{list} list()")), norm(json!([2, 1, 2])));
++}
+--- a/crates/bae-interop-ae/tests/import.rs
++++ b/crates/bae-interop-ae/tests/import.rs
+@@ -9292,3 +9292,72 @@
+     assert_eq!(aep::mended(&anew), None);
+     assert_eq!(aep::mended(&bytes), None);
+ }
++
++
++#[test]
++fn effect_mask_parade_keeps_reference_order_across_aep_save() {
++    fn targets(run: &Run, report: &ImportReport) -> (PrimPath, Vec<PrimPath>) {
++        let c = report
++            .comps
++            .iter()
++            .find(|c| run.value(c.as_str(), "name") == Some(Value::String("Limited".into())))
++            .unwrap();
++        let layers = run.stage.children(&c.child("layers").unwrap());
++        let masks = run.stage.children(&layers[0].child("masks").unwrap());
++        let effects = run.stage.children(&layers[0].child("effects").unwrap());
++        (effects[0].clone(), masks)
++    }
++    let mut r = Run::new();
++    let report = import_aep(&mut r, "t30");
++    let (effect, masks) = targets(&r, &report);
++    for (i, mask) in [masks[1].clone(), masks[0].clone(), masks[1].clone()]
++        .into_iter()
++        .enumerate()
++    {
++        r.reg.execute(&mut r.stage, &r.author,"attr.set",serde_json::json!({
++            "path":effect,"attr":bae_model::effect::mask_attr(i),"value":Value::PrimRef(mask)
++        })).unwrap();
++    }
++    for (mask, mode) in masks.iter().zip(["none", "intersect"]) {
++        r.reg
++            .execute(
++                &mut r.stage,
++                &r.author,
++                "attr.set",
++                serde_json::json!({
++                    "path":mask,"attr":"mode","value":Value::Enum(mode.into())
++                }),
++            )
++            .unwrap();
++    }
++    let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
++    let dir = tempfile::tempdir().unwrap();
++    let file = dir.path().join("masks.aep");
++    std::fs::write(
++        &file,
++        encode_as_saved(&doc, &ae_defs(&fixture_bytes("t30"))),
++    )
++    .unwrap();
++    let mut back = Run::new();
++    let again = back.import(&file);
++    let (effect, masks) = targets(&back, &again);
++    assert_eq!(
++        back.value(effect.as_str(), &bae_model::effect::mask_attr(3)),
++        None
++    );
++    for (mask, mode) in masks.iter().zip(["none", "intersect"]) {
++        assert_eq!(
++            back.value(mask.as_str(), "mode"),
++            Some(Value::Enum(mode.into()))
++        );
++    }
++    for (i, mask) in [masks[1].clone(), masks[0].clone(), masks[1].clone()]
++        .into_iter()
++        .enumerate()
++    {
++        assert_eq!(
++            back.value(effect.as_str(), &bae_model::effect::mask_attr(i)),
++            Some(Value::PrimRef(mask))
++        );
++    }
++}

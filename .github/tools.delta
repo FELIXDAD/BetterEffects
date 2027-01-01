@@ -1,0 +1,131 @@
+diff --git a/crates/bae-aex-runner/src/host/events.rs b/crates/bae-aex-runner/src/host/events.rs
+index b848c37d471..2e386e52bfe 100644
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -84 +84,3 @@ static TOOL: AtomicI32 = AtomicI32::new(ae::PF_ExtendedSuiteTool_ARROW as i32);
+-static CHOSEN_TOOL: AtomicI32 = AtomicI32::new(0);
++// Zero is a selection (NONE), not the absence of a change.
++const UNCHANGED: i32 = -1;
++static CHOSEN_TOOL: AtomicI32 = AtomicI32::new(UNCHANGED);
+@@ -126 +128 @@ unsafe extern "C" fn set_tool(id: ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
+-    if !matches!(id, 1..=15 | 17..=27 | 29..=44) || !CAPTURING.load(Ordering::Relaxed) {
++    if !matches!(id, 0..=15 | 17..=44) || !CAPTURING.load(Ordering::Relaxed) {
+@@ -742 +744 @@ impl During {
+-        CHOSEN_TOOL.store(0, Ordering::Relaxed);
++        CHOSEN_TOOL.store(UNCHANGED, Ordering::Relaxed);
+@@ -760,2 +762,2 @@ impl During {
+-        let selection = CHOSEN_TOOL.swap(0, Ordering::Relaxed);
+-        if selection != 0 {
++        let selection = CHOSEN_TOOL.swap(UNCHANGED, Ordering::Relaxed);
++        if selection != UNCHANGED {
+@@ -911,0 +914,24 @@ pub(super) mod tests {
++    #[test]
++    fn none_and_camera_are_explicit_tool_selections() {
++        for selection in [0, 28] {
++            let interaction = During::begin();
++            let initial = TOOL.load(Ordering::Relaxed);
++            let mut answer = UiAnswer::default();
++            let (mut short, mut long) = (99, 99);
++            // SAFETY: the live interaction owns both output slots.
++            unsafe {
++                assert_eq!(set_tool(selection), 0);
++                assert_eq!(tool(&mut short), 0);
++                assert_eq!(extended_tool(&mut long), 0);
++                assert_eq!((short, long), (0, selection));
++                assert_ne!(set_tool(16), 0);
++            }
++            TOOL.store(initial, Ordering::Relaxed);
++            interaction.end(&mut answer);
++            assert_eq!(answer.tool, Some(selection as u8));
++            let mut next = UiAnswer::default();
++            During::begin().end(&mut next);
++            assert_eq!(next.tool, None);
++        }
++    }
++
+diff --git a/crates/bae-ui-motion/src/effects/plugin_ui.rs b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+index 893d28645df..3051ca322e1 100644
+--- a/crates/bae-ui-motion/src/effects/plugin_ui.rs
++++ b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+@@ -245,0 +246,32 @@ fn registered_tool_ids_round_trip_through_the_toolbar() {
++fn select_tool(tools: &mut crate::tools::ToolState, id: u8) -> bool {
++    use crate::tools::Tool;
++    match id {
++        0 => tools.set(Tool::Selection),
++        28 => tools.set(Tool::OrbitPoi),
++        _ => {
++            let Some(tool) = toolbar_tool(id) else {
++                return false;
++            };
++            tools.set(tool);
++            return true;
++        }
++    }
++    tools.extended_tool = Some(id);
++    true
++}
++
++#[test]
++fn none_and_camera_survive_another_event_until_a_user_selection() {
++    use crate::tools::{Tool, ToolState};
++    let mut tools = ToolState::default();
++    for (id, native) in [(0, Tool::Selection), (28, Tool::OrbitPoi)] {
++        assert!(select_tool(&mut tools, id));
++        assert_eq!(tools.current(), native);
++        assert_eq!(interface(&tools, None).tool, id);
++        assert_eq!(interface(&tools, Some(native)).tool, id);
++        assert_eq!(interface(&tools, Some(Tool::Hand)).tool, 13);
++        tools.set(native);
++        assert_eq!(interface(&tools, None).tool, tool_id(native));
++    }
++}
++
+@@ -247 +279,10 @@ fn registered_tool_ids_round_trip_through_the_toolbar() {
+-pub(crate) fn interface(tool: crate::tools::Tool) -> Interface {
++pub(crate) fn interface(
++    tools: &crate::tools::ToolState,
++    effective: Option<crate::tools::Tool>,
++) -> Interface {
++    let current = tools.current();
++    let tool = if let Some(other) = effective.filter(|&t| t != current) {
++        tool_id(other)
++    } else {
++        tools.extended_tool.unwrap_or_else(|| tool_id(current))
++    };
+@@ -253 +294 @@ pub(crate) fn interface(tool: crate::tools::Tool) -> Interface {
+-        tool: tool_id(tool),
++        tool,
+@@ -341 +382 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
+-            interface: interface(crate::tools::shared(cx.resources).current()),
++            interface: interface(&crate::tools::shared(cx.resources).lock(), None),
+@@ -460,2 +501,3 @@ impl Own {
+-                if let Some(tool) = answer.tool.and_then(toolbar_tool) {
+-                    crate::tools::shared(cx.resources).lock().set(tool);
++                if let Some(tool) = answer.tool
++                    && select_tool(&mut crate::tools::shared(cx.resources).lock(), tool)
++                {
+@@ -1489 +1531,4 @@ mod tests {
+-        assert_eq!(interface(crate::tools::Tool::Selection), Interface::DARK);
++        assert_eq!(
++            interface(&crate::tools::ToolState::default(), None),
++            Interface::DARK
++        );
+diff --git a/crates/bae-ui-motion/src/tools/mod.rs b/crates/bae-ui-motion/src/tools/mod.rs
+index e1c667eefae..ecfcf87d423 100644
+--- a/crates/bae-ui-motion/src/tools/mod.rs
++++ b/crates/bae-ui-motion/src/tools/mod.rs
+@@ -1224,0 +1225,3 @@ pub struct ToolState {
++    /// NONE and unified camera have no separate toolbar buttons.
++    /// Keep the exact SDK choice only until the next manual selection.
++    pub(crate) extended_tool: Option<u8>,
+@@ -1253,0 +1257 @@ impl Default for ToolState {
++            extended_tool: None,
+@@ -1294,0 +1299 @@ impl ToolState {
++        self.extended_tool = None;
+diff --git a/crates/bae-ui-motion/src/viewer/plugin_handles.rs b/crates/bae-ui-motion/src/viewer/plugin_handles.rs
+index ecd15515f05..a587d7838a9 100644
+--- a/crates/bae-ui-motion/src/viewer/plugin_handles.rs
++++ b/crates/bae-ui-motion/src/viewer/plugin_handles.rs
+@@ -225 +225 @@ pub(crate) fn frame(
+-                    interface: interface(tool),
++                    interface: interface(&crate::tools::shared(cx.resources).lock(), Some(tool)),
