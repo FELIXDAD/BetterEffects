@@ -1703,7 +1703,7 @@ mod tests {
             }
         }
 
-        let png = "\u{0089}PNG\r\n\x1a\nfake";
+        let png = "\u{0089}PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\r\0\0\0\x07";
         let png2 = format!("{png}2");
         let (uri_path, expected_fs, temp_a, temp_b) = if cfg!(windows) {
             (
@@ -1741,12 +1741,20 @@ mod tests {
             w.add("iconbutton", [0, 0, 27, 28], {uri});
             var fa = new File({ta});
             var ba = w.add("iconbutton", undefined, fa);
+            var preview = w.add("image");
+            preview.icon = fa.fsName;
+            if (preview.image.name !== fa.fsName || preview.image.size.width !== 13)
+                throw new Error("path metadata");
             fa.remove();
             var fb = new File({tb});
             var img = ScriptUI.newImage(fb);
             fb.remove();
-            w.add("iconbutton", undefined, img);
-            if (ba.image !== fa) throw new Error("image property mutated");
+            var second = w.add("iconbutton", undefined, img);
+            if (second.image !== img || second.icon !== img) throw new Error("wrapped image lost");
+            if (ba.image.name !== "icon_a.png" || ba.image.pathname !== fa.fsName ||
+                ba.image.size.height !== 7 || ba.image.format !== "PNG") throw new Error("file metadata");
+            ba.title = img;
+            if (typeof ba.title !== "string" || ba.image === img) throw new Error("title replaced image");
             w.show();"#,
             uri = serde_json::json!(uri_path),
             ta = serde_json::json!(temp_a),

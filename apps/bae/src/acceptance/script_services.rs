@@ -1151,6 +1151,100 @@ fn jsx_include_and_eval_file_run_other_scripts() {
     );
 }
 
+/// A real docked panel through the pointer, the event queue and the script
+/// runtime. A second click listener must not undo the first one's toggle.
+#[test]
+fn scriptui_each_click_reaches_its_listener_once() {
+    use egui::{Event, Modifiers, PointerButton};
+    let mut icon = Vec::new();
+    let mut png = png::Encoder::new(&mut icon, 4, 4);
+    png.set_color(png::ColorType::Rgba);
+    let mut writer = png.write_header().unwrap();
+    writer
+        .write_image_data(&[70, 120, 200, 255].repeat(16))
+        .unwrap();
+    writer.finish().unwrap();
+    let icon: String = icon.iter().map(|b| format!("\\x{b:02x}")).collect();
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = bae_platform::AppDirs::under_root(dir.path());
+    let folder = dirs.data.join("Scripts/ScriptUI Panels");
+    std::fs::create_dir_all(&folder).unwrap();
+    let script = r#"(function(panel) {
+        var top = panel.add("statictext",[10,10,250,30],"Events");
+        var data = "PICTURE";
+        function watch(button) {
+            button.onClick = function() { top.text += "A"; };
+            button.addEventListener("click",function(e) {
+                top.text += e.altKey ? "a" : (e.shiftKey ? "s" : (e.ctrlKey ? "c" : e.button));
+            });
+        }
+        watch(panel.add("button",[10,40,58,72],"Test"));
+        watch(panel.add("iconbutton",[70,40,102,72],data));
+        watch(panel.add("image",[114,40,146,72],data));
+    })(this);"#;
+    std::fs::write(folder.join("Click.jsx"), script.replace("PICTURE", &icon)).unwrap();
+    let mut builder = AppBuilder::new();
+    builder.insert_resource(dirs);
+    let mut h = gui_with(Gui::with_app(crate::assemble_modules(builder).build()));
+    let id = h
+        .state()
+        .menu_items()
+        .into_iter()
+        .find(|i| i.title == "Click.jsx")
+        .unwrap()
+        .id;
+    assert!(h.state_mut().menu(&id));
+    let wait = |h: &mut Ui, expected: &str| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            let shown = find_texts(h, |text| text == expected);
+            if let Some(rect) = shown.first() {
+                return *rect;
+            }
+            assert!(std::time::Instant::now() < until, "never saw {expected}");
+            settle(h);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    };
+    let mut expected = String::from("Events");
+    let title = wait(&mut h, &expected);
+    for dx in [24., 76., 120.] {
+        let pos = egui::pos2(title.min.x + dx, title.center().y + 36.);
+        drag(&mut h, pos, pos + egui::vec2(0., 54.), Modifiers::NONE);
+        click_at(&mut h, pos);
+        expected.push_str("A0");
+        wait(&mut h, &expected);
+        for (button, digit) in [
+            (PointerButton::Secondary, '2'),
+            (PointerButton::Middle, '1'),
+        ] {
+            for pressed in [true, false] {
+                send(
+                    &mut h,
+                    Event::PointerButton {
+                        pos,
+                        button,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                );
+            }
+            expected.push(digit);
+            wait(&mut h, &expected);
+        }
+    }
+    let pos = egui::pos2(title.min.x + 76., title.center().y + 36.);
+    for (keys, code) in [
+        (Modifiers::ALT, "Aa"),
+        (Modifiers::SHIFT, "As"),
+        (Modifiers::CTRL, "Ac"),
+    ] {
+        click_at_mods(&mut h, pos, keys);
+        expected.push_str(code);
+        wait(&mut h, &expected);
+    }
+}
+
 /// As in AE, a docked panel that never calls `layout.layout()` shows its
 /// controls at their bounds and leaves out those without; a number given as
 /// a control's text shows as text; an iconbutton draws

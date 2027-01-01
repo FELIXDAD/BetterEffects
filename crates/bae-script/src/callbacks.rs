@@ -209,6 +209,56 @@ fn a_panel_and_a_window_work_after_their_script_ended() {
     assert!(all.iter().all(|shown| *shown == all[0]));
 }
 
+/// A palette reads the natural image size before connecting its listeners.
+#[test]
+fn picture_controls_read_the_image_before_listening_for_clicks() {
+    let source = r#"var w = new Window("palette", "Icons"), reports = [];
+        var bytes = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\r\x00\x00\x00\x07";
+        var icon = ScriptUI.newImage(bytes);
+        var b = w.add("iconbutton", undefined, icon), im = w.add("image", undefined, bytes);
+        if (b.image !== icon || b.icon !== icon || im.image !== im.icon) throw Error("image identity");
+        function resize(c) {
+            var s = c.image.size;
+            if (!(s instanceof Dimension) || s[0] !== 13 || s.height !== 7) throw Error("dimensions");
+            if (c.image.format !== "PNG" || c.image.name || c.image.pathname) throw Error("source");
+            c.preferredSize = [s.width * 2, s[1] * 2];
+        }
+        resize(im); resize(b);
+        b.title = icon;
+        if (b.title !== icon.name || b.image !== icon) throw Error("title");
+        b.onClick = function () {
+            var k = ScriptUI.environment.keyboardState;
+            reports.push(k.ctrlKey ? "ctrl" : (k.altKey ? "alt" : (k.shiftKey ? "shift" : "plain")));
+        };
+        function heard(e) { reports.push(e.type + e.button); }
+        b.addEventListener("mousedown", heard);
+        b.addEventListener("mouseup", heard);
+        b.addEventListener("click", function (e) { heard(e); alert(reports.join()); reports = []; });
+        im.addEventListener("click", function (e) { alert(e.button + ":" + e.altKey); });
+        w.show();"#;
+    let mut desk = Desk::new(false);
+    let opened = desk.run(json!({"source": source, "interactive": true}));
+    assert_eq!(opened.error, None);
+    let window = desk.windows.windows().remove(0).id;
+    let id = desk.control("iconbutton")["id"].clone();
+    assert_eq!(desk.control("image")["size"], json!([26, 14]));
+    for key in ["plain", "alt", "shift", "ctrl"] {
+        let event = json!({"id": id, "kind": "onClick", "modifiers": {(key): true}});
+        let clicked = desk.run(json!({"window": window, "event": event}));
+        assert_eq!(clicked.alerts, [format!("{key},click0")]);
+    }
+    for kind in ["mousedown", "mouseup"] {
+        desk.event(&id, kind, json!([1, 2, 2]));
+    }
+    let right = json!({"id": id, "kind": "click", "value": [1, 2, 2]});
+    let report = desk.run(json!({"window": window, "event": right}));
+    assert_eq!(report.alerts, ["mousedown2,mouseup2,click2"]);
+    let id = desk.control("image")["id"].clone();
+    let event = json!({"id": id, "kind": "click", "value": [2, 3, 0], "modifiers":{"alt":true}});
+    let report = desk.run(json!({"window": window, "event": event}));
+    assert_eq!(report.alerts, ["0:true"]);
+}
+
 /// What `onDraw` draws goes with the control, drawn again when the pointer comes and presses;
 /// listeners hear where that was.
 #[test]
