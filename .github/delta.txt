@@ -1,0 +1,35 @@
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -40 +40 @@ PF AE Adv App Suite	PF_RestoreBackgroundState	pretends	不把 BAE 带到前面
+@@ -115 +115 @@ out_flags	PF_OutFlag_AUDIO_IIR	nothing	和别的声音效果一样给，AE 也
++++ b/crates/bae-aex-runner/src/aegp/adv_app.rs
+@@ -8,0 +9 @@ use after_effects_sys as ae;
+@@ -10 +10,0 @@ use crate::host::events::{tell, tell_color, tell_lines};
+@@ -22 +22,2 @@ unsafe extern "C" fn set_project_dirty() -> ae::PF_Err {
+@@ -24,4 +25,6 @@ unsafe extern "C" fn save_project() -> ae::PF_Err {
+@@ -133,0 +137,29 @@ pub(super) static ADV_APP_SUITE2: ae::PF_AdvAppSuite2 = ae::PF_AdvAppSuite2 {
++++ b/crates/bae-aex-runner/src/aegp/camera.rs
+@@ -309 +309 @@ unsafe extern "C" fn camera_type(
+@@ -329 +329,11 @@ unsafe extern "C" fn set_film_size(
+@@ -360,0 +371,12 @@ unsafe extern "C" fn film_size(
+@@ -486,0 +509,30 @@ mod tests {
++++ b/crates/bae-model/src/schema.rs
+@@ -483,0 +484,2 @@ const LAYER: &[AttrDef] = &[
++++ b/crates/bae-motion/src/camera.rs
+@@ -17,2 +17,2 @@ use crate::util::{fail, set};
+@@ -94,0 +95,6 @@ pub struct CameraSettings {
+@@ -154,0 +161,10 @@ impl CameraSettings {
+@@ -415,0 +432,22 @@ mod tests {
++++ b/crates/bae-script/src/prelude.js
+@@ -3156,0 +3157,14 @@
++++ b/crates/bae-ui-motion/src/dialogs/camera_settings.rs
+@@ -4,2 +4,2 @@
+@@ -62,0 +63 @@ enum Target {
+@@ -138,0 +140,14 @@ impl CameraSettings {
+@@ -156,0 +172 @@ impl CameraSettings {
+@@ -162 +178 @@ impl CameraSettings {
+@@ -164 +180 @@ impl CameraSettings {
+@@ -214,0 +231 @@ impl CameraSettings {
+@@ -221,0 +239,3 @@ impl CameraSettings {
+@@ -233,0 +254,11 @@ impl CameraSettings {
+@@ -254,0 +286,4 @@ impl CameraSettings {
+@@ -259 +294 @@ impl CameraSettings {

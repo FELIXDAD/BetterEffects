@@ -1,0 +1,88 @@
+diff --git a/crates/bae-aex-runner/src/aegp/camera.rs b/crates/bae-aex-runner/src/aegp/camera.rs
+index c2cc6d58f29..b5ddab438bb 100644
+--- a/crates/bae-aex-runner/src/aegp/camera.rs
++++ b/crates/bae-aex-runner/src/aegp/camera.rs
+@@ -306,7 +306,7 @@ unsafe extern "C" fn camera_type(
+     }
+ }
+ 
+-/// The film sizes plug-ins gave cameras, by the layer: BAE's cameras have none of their own.
++/// Last known measurement for a render callback that cannot run scripts.
+ static FILMS: Mutex<Vec<(u32, ae::AEGP_FilmSizeUnits, f64)>> = Mutex::new(Vec::new());
+ 
+ /// AEGP_SetCameraFilmSize: not while a frame is drawn (AE 26.2.1).
+@@ -326,7 +326,17 @@ unsafe extern "C" fn set_film_size(
+     if super::draws() {
+         return super::locked();
+     }
+-    crate::gaps::not_yet("a camera's own film size");
++    if !matches!(units, 1..=3) || !size.is_finite() || *size <= 0.0 {
++        return bad();
++    }
++    let mm = (*size / 72.) * 25.4;
++    let command = format!(
++        "app.project.layerByID({}).__film({units}, {mm})",
++        when.layer.id
++    );
++    if let Err(error) = super::idle::run(&command) {
++        return error;
++    }
+     let mut films = FILMS.lock().unwrap_or_else(|e| e.into_inner());
+     films.retain(|(of, ..)| *of != when.layer.id);
+     films.push((when.layer.id, units, *size));
+@@ -358,6 +368,18 @@ unsafe extern "C" fn film_size(
+     let (when, units, size) = unsafe { (layer.cast::<When>().as_ref(), fresh(units), fresh(size)) };
+     match (when, units, size) {
+         (Some(when), Some(units), Some(size)) if when.layer.kind == LayerKind::Camera => {
++            if !super::draws() {
++                let source = format!("app.project.layerByID({}).__film()", when.layer.id);
++                if let Ok(value) = super::idle::run(&source)
++                    && let Some((axis, mm)) = value.trim().split_once(' ')
++                    && let (Ok(axis @ 1..=3), Ok(mm)) = (axis.parse::<i32>(), mm.parse::<f64>())
++                    && mm.is_finite()
++                    && mm > 0.0
++                {
++                    (*units, *size) = (axis as ae::AEGP_FilmSizeUnits, mm * (72. / 25.4));
++                    return ok();
++                }
++            }
+             let films = FILMS.lock().unwrap_or_else(|e| e.into_inner());
+             let own = films.iter().find(|(of, ..)| *of == when.layer.id);
+             (*units, *size) = own.map_or(
+@@ -484,6 +506,36 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn camera_suite_sets_millimeters_and_reads_the_current_project() {
++        let _one = crate::host::ONE_CALL
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut camera = when();
++        camera.layer.kind = LayerKind::Camera;
++        camera.layer.id = 194;
++        let layer = (&raw mut camera).cast();
++        let mut scripts = Vec::new();
++        let mut service = |source: &str| {
++            scripts.push(source.to_owned());
++            Ok("3 50.8".to_string())
++        };
++        super::super::script::with_idle(None, 42, &mut service, || {
++            let (mut axis, mut size) = (2, 72.);
++            // SAFETY: this test examiner owns the camera and both values.
++            unsafe {
++                assert_eq!(set_film_size(layer, axis, &mut size), ok());
++                assert_eq!(film_size(layer, &mut axis, &mut size), ok());
++                assert_eq!(axis, 3);
++                assert!((size - 144.).abs() < 1e-8);
++                assert_ne!(set_film_size(layer, 0, &mut size), ok());
++            }
++        });
++        assert_eq!(scripts.len(), 2);
++        assert!(scripts[0].contains("layerByID(194).__film(2, 25.4"));
++        assert!(scripts[1].ends_with("layerByID(194).__film()"));
++    }
++
+     /// A camera layer 5 (on or off) at (160, 90, -500) with zoom 500 above
+     /// the effect's layer 1.
+     fn comp(camera_on: bool) -> [CompLayer; 2] {
