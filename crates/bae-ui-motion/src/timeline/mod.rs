@@ -1460,11 +1460,13 @@ impl TimelinePanel {
 
     /// The layer of an error that was asked for is seen, and what it lists.
     fn unfold_error(&mut self, stage: &Stage, s: &Session) {
-        let sought = s
-            .focus_expression
-            .as_ref()
-            .filter(|_| s.error_line.is_some());
-        let Some(layer) = sought.and_then(|(path, ..)| query::owning_layer(stage, path)) else {
+        let sought = s.stopwatch_row.as_ref().map(|(p, _)| p).or_else(|| {
+            s.focus_expression
+                .as_ref()
+                .filter(|_| s.error_line.is_some())
+                .map(|(p, ..)| p)
+        });
+        let Some(layer) = sought.and_then(|path| query::owning_layer(stage, path)) else {
             return;
         };
         self.search.clear();
@@ -2481,6 +2483,18 @@ impl TimelinePanel {
             }) {
                 area = area.vertical_scroll_offset(i as f32 * row_h);
             }
+        }
+        if let Some((path, attr)) = session.lock().stopwatch_row.take()
+            && let Some(i) = rows.iter().position(|row| {
+                matches!(&row.kind,
+                RowKind::Prop { path: p, attr: a, .. } if p == &path && a == &attr)
+            })
+        {
+            let top = i as f32 * row_h;
+            let y = self
+                .rows_offset
+                .clamp((top + row_h - body.height()).min(top), top);
+            area = area.vertical_scroll_offset(y);
         }
         if let Some(y) = self.to_new_expression(&rows, &session.lock(), body.height()) {
             area = area.vertical_scroll_offset(y);
