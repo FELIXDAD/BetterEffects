@@ -263,6 +263,17 @@
     var wanted = Array.from(groups);
     props.forEach(function (p) { wanted.push(p[0]); });
     var left = wanted.length;
+    // AE 26.2.1 lists selected transforms before effects, even though
+    // property(index) enumerates Effects first. Only reorder this local list.
+    var roots = layer._groups();
+    for (var j = 1; j < roots.length; j++) {
+      if (roots[j - 1]._m === "ADBE Effect Parade" && roots[j]._m === "ADBE Transform Group") {
+        var effects = roots[j - 1];
+        roots[j - 1] = roots[j];
+        roots[j] = effects;
+        break;
+      }
+    }
     (function visit(list) {
       for (var i = 0; i < list.length && left; i++) {
         var c = list[i];
@@ -294,7 +305,7 @@
           out.splice(start, 0, c);
         }
       }
-    })(layer._groups());
+    })(roots);
     // (What the tree does not show.)
     props.forEach(function (p) { out.push(new Property(p[0], p[1], p[1], p[1], null)); });
   }
