@@ -2057,6 +2057,23 @@ impl Repeated {
 }
 
 impl AexEffect {
+    /// A frame snapshot may still own the old implementation after removal.
+    /// It must not receive idle callbacks or reappear through Preferences.
+    pub(crate) fn retire(
+        registries: &bae_plugin::AppEffectRegistries,
+        names: &std::collections::BTreeSet<String>,
+    ) {
+        PLUGINS.lock().retain(|weak| {
+            weak.upgrade().is_some_and(|effect| {
+                !names.contains(&effect.def.match_name)
+                    || effect
+                        .registries
+                        .as_ref()
+                        .is_none_or(|r| !Arc::ptr_eq(&r.effects, &registries.effects))
+            })
+        });
+    }
+
     /// Registered effects receive idle time and interactive selectors.
     pub(crate) fn track(effect: &Arc<Self>) {
         let mut plugins = PLUGINS.lock();
@@ -2111,6 +2128,15 @@ impl AexEffect {
         let Some(registries) = &self.registries else {
             return;
         };
+        let id = bae_render::effect::registry_id(&self.def.match_name);
+        if !registries.effects.get(&id).is_some_and(|current| {
+            std::ptr::eq(
+                Arc::as_ptr(current).cast::<()>(),
+                std::ptr::from_ref(self).cast(),
+            )
+        }) {
+            return;
+        }
         let mut effect = Self::new(
             self.def.clone(),
             self.plugin.clone(),
@@ -2123,7 +2149,6 @@ impl AexEffect {
         effect.registries = Some(registries.clone());
         let effect = Arc::new(effect);
         Self::track(&effect);
-        let id = bae_render::effect::registry_id(&self.def.match_name);
         let owner = bae_app::Owner::plugin(crate::catalog::OWNER);
         if let Err(e) = registries.effects.replace(owner, id.as_ref(), effect) {
             tracing::warn!("{id}: {e}");

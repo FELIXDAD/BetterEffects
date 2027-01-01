@@ -507,22 +507,31 @@ impl Known {
                 || names.contains(name.as_str())
                 || PLUGIN_FIRST.contains(&name.as_str())
         };
-        if self.effects.lock().keys().all(keep) {
+        let gone: std::collections::BTreeSet<_> = self
+            .effects
+            .lock()
+            .keys()
+            .filter(|name| !keep(name))
+            .cloned()
+            .collect();
+        if gone.is_empty() {
             return 0;
         }
         self.products.wait_idle();
-        let mut known = self.effects.lock();
-        let before = known.len();
-        known.retain(|name, _| {
-            if keep(name) {
-                return true;
+        let _off = OFF.lock();
+        AexEffect::retire(registries, &gone);
+        self.effects.lock().retain(|name, _| !gone.contains(name));
+        registries.definitions.batch(|tx| {
+            for name in &gone {
+                tx.unregister(&registry_id(name));
             }
-            let id = registry_id(name);
-            registries.definitions.unregister(&id);
-            registries.effects.unregister(&id);
-            false
         });
-        before - known.len()
+        registries.effects.batch(|tx| {
+            for name in &gone {
+                tx.unregister(&registry_id(name));
+            }
+        });
+        gone.len()
     }
 
     /// Whether that very effect is registered.
@@ -1391,15 +1400,22 @@ fn registered_definition(
     Ok(def)
 }
 
-/// Registers one effect; `false` when BAE has its own.
-fn register(
+/// A complete registration without any writes to the live registries.
+struct Prepared {
+    id: String,
+    effect: Arc<AexEffect>,
+    def: Arc<bae_model::EffectDef>,
+}
+
+fn prepare(
     registries: &AppEffectRegistries,
     notices: &Notices,
     runner_exe: &Path,
     installed: &Installed,
     info: &EffectInfo,
     learned: &Arc<crate::learned::Learned>,
-) -> Result<bool, String> {
+    off: &Off,
+) -> Result<Option<Prepared>, String> {
     let name = installed.descriptor.match_name.as_str();
     let mut def = registered_definition(&installed.descriptor, info)?;
     def.category = category(&def.category).to_owned();
@@ -1414,7 +1430,7 @@ fn register(
             .get(&id)
             .is_some_and(|d| !is_plugins(&d))
     {
-        return Ok(false);
+        return Ok(None);
     }
     let plugin = Arc::new(Plugin::new(
         installed.path.clone(),
@@ -1436,10 +1452,31 @@ fn register(
     effect.options_button = info.options_button.clone();
     effect.own = own;
     effect.registries = Some(registries.clone());
-    // (Not changed until it is registered.)
+    effect.ours = in_its_place.or_else(|| drawn_by_bae(registries, &def, off));
+    Ok(Some(Prepared {
+        id,
+        effect: Arc::new(effect),
+        def: Arc::new(def),
+    }))
+}
+
+/// Registers one effect; `false` when BAE has its own.
+fn register(
+    registries: &AppEffectRegistries,
+    notices: &Notices,
+    runner_exe: &Path,
+    installed: &Installed,
+    info: &EffectInfo,
+    learned: &Arc<crate::learned::Learned>,
+) -> Result<bool, String> {
     let off = OFF.lock();
-    effect.ours = in_its_place.or_else(|| drawn_by_bae(registries, &def, &off));
-    let effect = Arc::new(effect);
+    let Some(Prepared { id, effect, def }) = prepare(
+        registries, notices, runner_exe, installed, info, learned, &off,
+    )?
+    else {
+        return Ok(false);
+    };
+    let name = installed.descriptor.match_name.as_str();
     AexEffect::track(&effect);
     let owner = Owner::plugin(OWNER);
     // Project readers take a published definition as ready to render.
@@ -1449,7 +1486,7 @@ fn register(
         .map_err(|e| format!("{name}: {e}"))?;
     registries
         .definitions
-        .replace(owner, id.as_str(), Arc::new(def))
+        .replace(owner, id.as_str(), def)
         .map_err(|e| format!("{name}: {e}"))?;
     // Publish only the winning, installed definition. The separate menu
     // process is still started lazily, on the user's first command.
