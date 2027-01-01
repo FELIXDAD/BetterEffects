@@ -279,3 +279,82 @@ fn numbered_keys_keep_their_own_centers_after_clipping_and_retargeting() {
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert!(tl.peer_motion.is_none());
 }
+
+#[test]
+fn local_agent_using_the_undo_author_does_not_capture_the_next_human_edit() {
+    let (mut h, mut tl) = shared();
+    h.resources.get::<Collaborators>().unwrap().set(vec![]);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(tl.peer_motion.is_none());
+    let layer = h.layer.clone();
+    let before = tl.last_bars[0].1;
+    let revision = h.stage.revision();
+    let params = json!({"layers":[layer], "delta":SEC});
+    h.run("layer.shift_time", params.clone());
+    h.session().lock().agent_batch(revision, h.stage.revision());
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let goal = tl.last_bars[0].1;
+    let grip = tl.motion_anchor(&layer, None, goal.center()).unwrap();
+    assert!(before.center().x < grip.x && grip.x < goal.center().x);
+    assert!(
+        h.painted_fills
+            .iter()
+            .any(|(r, _)| r.center().distance(grip) < 0.01)
+    );
+    h.run("layer.shift_time", params);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let final_rect = tl.last_bars[0].1;
+    assert!(
+        tl.motion_anchor(&layer, None, final_rect.center())
+            .is_none()
+    );
+    assert!(h.painted_fills.iter().any(|(r, _)| *r == final_rect));
+    h.undo();
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(h.painted_fills.iter().any(|(r, _)| *r == goal));
+}
+
+#[test]
+fn continuous_edits_make_progress_without_restarting_or_repainting_forever() {
+    let (mut h, mut tl) = shared();
+    let layer = h.layer.clone();
+    let mut previous = tl.last_bars[0].1.center().x;
+    for _ in 0..6 {
+        remote(
+            &mut h,
+            "layer.shift_time",
+            json!({"layers":[layer],"delta":SEC/4}),
+        );
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let target = tl.last_bars[0].1.center();
+        let grip = tl.motion_anchor(&layer, None, target).unwrap();
+        assert!(grip.x > previous && grip.x < target.x);
+        assert!(h.ctx.has_requested_repaint());
+        previous = grip.x;
+    }
+    for _ in 0..24 {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+    assert!(
+        tl.motion_anchor(&layer, None, tl.last_bars[0].1.center())
+            .is_none()
+    );
+    assert!(!h.ctx.has_requested_repaint());
+}
+
+#[test]
+fn a_local_agent_author_animates_without_a_user_alias() {
+    let (mut h, mut tl) = shared();
+    let layer = h.layer.clone();
+    h.reg
+        .execute(
+            &mut h.stage,
+            &AuthorId::new("agent:example").unwrap(),
+            "layer.shift_time",
+            json!({"layers":[layer],"delta":SEC}),
+        )
+        .unwrap();
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let goal = tl.last_bars[0].1.center();
+    assert!(tl.motion_anchor(&layer, None, goal).unwrap().x < goal.x);
+}

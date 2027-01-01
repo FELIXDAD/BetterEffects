@@ -26,6 +26,7 @@ pub(crate) mod navigation;
 mod no_comp;
 mod panel_menu;
 mod peer_motion;
+pub(crate) use peer_motion::AgentEdits;
 mod rows;
 pub(crate) use rows::frame_blending_switch;
 mod search;
@@ -596,6 +597,7 @@ pub struct TimelinePanel {
     /// The layer bars drawn this frame (a time-graph marquee selects them).
     bars: Vec<(Rect, PrimPath)>,
     peer_motion: Option<Box<peer_motion::Motion>>,
+    painted_revision: u64,
     /// Last frame's time axis, for tests.
     #[cfg(test)]
     pub(crate) last_axis: Option<TimeAxis>,
@@ -2066,10 +2068,15 @@ impl TimelinePanel {
             self.last_axis = Some(axis);
         }
         // While a preview runs the indicator stays, and `now` is the picture shown.
-        let (now, indicator, preview) = {
+        let (now, indicator, preview, agent_active) = {
             let s = session.lock();
             let comp = &info.path;
-            (s.time(comp), s.indicator(comp), s.preview_time(comp))
+            (
+                s.time(comp),
+                s.indicator(comp),
+                s.preview_time(comp),
+                s.agent_edits.as_ref().is_some_and(|a| a.active()),
+            )
         };
         let (pointer_x, shift) =
             ui.input(|i| (i.pointer.interact_pos().map(|p| p.x), i.modifiers.shift));
@@ -2168,13 +2175,12 @@ impl TimelinePanel {
         let mut drop_slot = None;
         let mut last_row_bottom = body.top();
         let mut key_rects: Vec<(Rect, KeyRef)> = Vec::new();
-        self.bars.clear();
         let mut layer_rows: Vec<(Rect, PrimPath)> = Vec::new();
         // The other rows (properties, groups …) and their layers.
         let mut content_rows: Vec<(Rect, PrimPath)> = Vec::new();
         let mut prop_rows: Vec<(Rect, PrimPath, String)> = Vec::new();
         let people = crate::presence::others(cx.resources);
-        if people.is_empty()
+        if (people.is_empty() && !agent_active)
             || self.graph_mode
             || ui.style().animation_time <= 0.
             || bae_gpu::level::level() == bae_gpu::level::Level::Low
@@ -2206,10 +2212,14 @@ impl TimelinePanel {
                 body,
                 &axis,
                 self.rows_offset,
-                ui.input(|i| i.time),
+                ui,
                 busy,
+                state.agent_edits.as_deref(),
+                (self.painted_revision, &self.bars),
             );
         }
+        self.painted_revision = stage.revision();
+        self.bars.clear();
         self.around.update(cx.stage, &info.path);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
         // show_rows measures the stride on its parent before allocating the visible rows.
@@ -2335,10 +2345,10 @@ impl TimelinePanel {
 
         // A shared project: the layers others selected and the properties
         // they edit, outlined in their colors with their names.
+        if let Some(motion) = &mut self.peer_motion {
+            motion.finish(ui, body);
+        }
         if !people.is_empty() {
-            if let Some(motion) = &mut self.peer_motion {
-                motion.finish(ui, body, ui.input(|i| i.time));
-            }
             let p = ui.painter().with_clip_rect(body);
             for (rect, layer) in &layer_rows {
                 let who: Vec<_> = people.iter().filter(|c| c.selects(layer)).collect();
@@ -2442,6 +2452,8 @@ impl TimelinePanel {
             },
             comp_layers,
         );
+        // Retain the already collected hit rectangles for the first agent edit.
+        self.bars = bars;
 
         if ui.input(|i| i.pointer.primary_released()) {
             self.empty_press = None;

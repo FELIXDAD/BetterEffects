@@ -2929,12 +2929,20 @@ impl Shell {
                 .unwrap_or_default()
         };
         let app = &self.app;
+        // These edits may share the person's author and undo stack.
+        let before = self.document.stage().revision();
+        let _ = self.document.stage().changes_since(before);
         let ((), labels) = self.document.with_agent_workspace(&selection, |ws| {
             crate::agent_host::await_saves(ws, app);
             for job in jobs {
                 job(ws);
             }
         });
+        if let Some(session) = session {
+            session
+                .lock()
+                .agent_batch(before, self.document.stage().revision());
+        }
         // The agent's pointer goes to what it changed last.
         if let Some(touch) = self.document.take_agent_touch() {
             let time = session
