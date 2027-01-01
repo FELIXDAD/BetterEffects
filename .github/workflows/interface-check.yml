@@ -1,0 +1,33 @@
+name: Floating frame, odd viewer and narrow panel
+on: { push: { branches: ['tmp/feedback019-fit-ui'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1, BAE_GPU_VALIDATION: 0 }
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth xdotool fonts-noto-cjk dbus-x11 ffmpeg > /dev/null
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Show both original failures
+        run: |
+          trap 'git restore --worktree -- crates/bae-ui-motion/src/viewer/mod.rs crates/bae-ui-motion/src/effects/controls.rs' EXIT
+          git restore --source=5dbad5f7bdb --worktree -- crates/bae-ui-motion/src/viewer/mod.rs crates/bae-ui-motion/src/effects/controls.rs
+          if cargo test --locked -p bae-ui-motion --lib -- --nocapture --test-threads=1 native_magnification_starts_on_a_pixel_in_odd narrow_effect_titles_leave_space_before_reset > "$RUNNER_TEMP/red" 2>&1; then tail -30 "$RUNNER_TEMP/red"; exit 1; fi
+          tail -32 "$RUNNER_TEMP/red"
+          grep 'native_magnification_starts_on_a_pixel_in_odd.*panicked' "$RUNNER_TEMP/red"
+          grep 'narrow_effect_titles_leave_space_before_reset.*panicked' "$RUNNER_TEMP/red"
+      - name: Verify the affected geometry
+        if: '!cancelled()'
+        run: |
+          dbus-run-session -- xvfb-run -a cargo test --locked -p bae-ui-motion -p bae-shell --lib -- --nocapture --test-threads=1 native_magnification_starts_on_a_pixel_in_odd narrow_effect_titles_leave_space_before_reset a_row_too_wide_leaves_the_columns_where_they_are long_effect_header_keeps_both_ends_on_one_line floating_frame_fits_work_area
+      - name: Clippy
+        if: '!cancelled()'
+        run: cargo clippy --locked -p bae-shell -p bae-ui-motion --all-targets --no-deps -- -D warnings
