@@ -685,13 +685,18 @@ impl Chunks {
             let to = reference(t, "target").and_then(target);
             let param = string(t, "target_property").and_then(bae_model::effect::param_id);
             let to = to.map(|(layer, effect)| (layer, effect.zip(param)));
-            let (info, to, options) = trackers::settings(t, layer, to);
+            let (info, to, options) = trackers::settings(t, layer, to)?;
             group.match_name("ADBE MTracker");
             group.leaf(b"tver", &[0, 3, 0, 0]);
             group.leaf(b"mtif", &info);
             group.leaf(b"mtpr", &to);
-            group.number(b"tpds", options.len() as u32);
-            group.leaf(b"mtpd", &options);
+            let options = options.as_ref();
+            group.number(
+                b"tpds",
+                u32::try_from(options.len())
+                    .map_err(|_| format_error("tracker state exceeds tpds"))?,
+            );
+            group.leaf(b"mtpd", options);
             let mut points = Self::named(t);
             for p in trackers::points(t) {
                 let mut props = Self::named(&p);
