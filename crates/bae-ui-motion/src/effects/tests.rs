@@ -3003,6 +3003,46 @@ fn pasted_effects_replace_a_selected_or_only_effect_of_their_kind() {
     );
 }
 
+#[test]
+fn pasted_puppet_keeps_the_source_trace_even_if_copy_preceded_readback() {
+    let mut fx = Fx::new();
+    let a = fx.comp_with_layer();
+    let out = fx.run("puppet.add_pin", json!({"layer":a,"at":[1.,1.]}));
+    let source = PrimPath::new(out["effect"].as_str().unwrap()).unwrap();
+    let session = fx.resources.get::<SharedSession>().unwrap().clone();
+    session.lock().select_effects(vec![source.clone()]);
+    fx.edit(crate::actions::ids::COPY);
+    let outline = bae_anim::puppet::Mask::from_alpha(
+        bae_anim::glam::DVec2::ZERO,
+        1.,
+        2,
+        2,
+        &[1., 0., 1., 1.],
+    )
+    .to_value();
+    fx.run(
+        "puppet.set_mesh",
+        json!({"effect":source,"outlines":outline}),
+    );
+    for _ in 0..2 {
+        let b = fx.solid();
+        {
+            let mut s = session.lock();
+            s.select_effects(Vec::new());
+            s.selected_layers = vec![b.clone()];
+        }
+        fx.edit(crate::actions::ids::PASTE);
+        let target = bae_motion::puppet::effect_on(&fx.stage, &b).unwrap();
+        let key = bae_model::effect::param_attr(6);
+        assert_eq!(fx.stage.prim(&target).unwrap().value(&key), Some(&outline));
+        // A later edit to the source must not replace the completed copy.
+        fx.run(
+            "puppet.set_mesh",
+            json!({"effect":source,"outlines":Value::FloatList(vec![])}),
+        );
+    }
+}
+
 /// Duplicate: each copy right below its original, numbered, the copies
 /// selected; Cut takes them away for a paste elsewhere.
 #[test]
