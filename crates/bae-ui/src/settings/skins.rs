@@ -67,23 +67,23 @@ impl SettingsDialog {
                     self.requests.push(id.to_owned());
                 }
             }
+            if selected
+                .extension
+                .as_ref()
+                .is_some_and(|e| !e.layout.center.is_empty() || !e.layout.toolbar.is_empty())
+            {
+                if self.use_skin_layout() {
+                    if dialog::button(ui, tr("Keep Current Layout"), 0.).clicked() {
+                        self.suggested_for = None;
+                    }
+                } else if dialog::button(ui, tr("Suggested Layout..."), 0.).clicked() {
+                    self.confirm_layout = true;
+                }
+            }
             if selected.is_custom() && dialog::button(ui, tr("Delete Skin"), 0.0).clicked() {
                 self.delete_skin(&selected);
             }
         });
-        if selected
-            .extension
-            .as_ref()
-            .is_some_and(|e| !e.layout.center.is_empty() || !e.layout.toolbar.is_empty())
-        {
-            if self.use_skin_layout() {
-                if dialog::button(ui, tr("Keep Current Layout"), 0.).clicked() {
-                    self.suggested_for = None;
-                }
-            } else if dialog::button(ui, tr("Suggested Layout..."), 0.).clicked() {
-                self.confirm_layout = true;
-            }
-        }
         if selected.is_custom() {
             self.custom_skin_editor(ui, selected);
         } else if selected.id != skin::ADOBE {

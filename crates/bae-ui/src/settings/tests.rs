@@ -425,6 +425,25 @@ fn skins_duplicate_export_import_and_delete() {
 }
 
 #[test]
+fn suggested_layout_shares_the_file_action_row() {
+    let mut prefs = Preferences::default();
+    let id = crate::skin::new_custom_id(&prefs);
+    let skin = crate::skin::Skin::from_toml(
+        &id,
+        "skin_version = 2\nname = 'Test Skin'\n[layout]\ncenter = ['composition']",
+    )
+    .unwrap();
+    assert!(prefs.set_custom_skin(&id, skin.to_json()));
+    prefs.set(keys::SKIN, id);
+    let h = harness_in(900., "appearance", &prefs);
+    let actions = h.get_by_label("Duplicate as Custom Skin").rect();
+    let suggest = h.get_by_label("Suggested Layout...").rect();
+    assert_eq!(suggest.top(), actions.top());
+    assert!(suggest.left() > h.get_by_label("Export Skin...").rect().right());
+    assert!(suggest.right() < h.get_by_label("OK").rect().left());
+}
+
+#[test]
 fn skin_import_offers_a_layout_without_opting_in() {
     let mut dialog = SettingsDialog::default();
     dialog.open(Some("appearance"), &Preferences::default());
