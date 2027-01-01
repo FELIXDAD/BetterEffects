@@ -45,6 +45,10 @@ pub struct CreateShapesFromVectorLayerParams {
 
 impl Command for CreateShapesFromVectorLayer {
     type Params = CreateShapesFromVectorLayerParams;
+    bae_model::read_command_params!(CreateShapesFromVectorLayerParams {
+        layers,
+        label = default,
+    });
     type Output = OutlinesOutput;
     const ID: &'static str = "layer.create_shapes_from_vector";
     const TITLE: &'static str = "Create Shapes from Vector Layer";

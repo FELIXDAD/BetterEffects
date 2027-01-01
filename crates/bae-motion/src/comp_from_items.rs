@@ -149,6 +149,18 @@ fn comp_name(stage: &Stage, item: &Item) -> String {
 
 impl Command for CompFromItems {
     type Params = CompFromItemsParams;
+    bae_model::read_command_params!(CompFromItemsParams {
+        items,
+        multiple = default,
+        dimensions_from = default,
+        still_duration = default,
+        fps = default,
+        sequence = default,
+        overlap = default,
+        transition = default,
+        label = default,
+        like = default,
+    });
     type Output = CompFromItemsOutput;
     const ID: &'static str = "comp.create_from_items";
     const TITLE: &'static str = "New Comp from Selection";

@@ -677,7 +677,7 @@ impl ActionHandler for Actions {
 }
 
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
     crate::register_panel(
         app,
         ID,

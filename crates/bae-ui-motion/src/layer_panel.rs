@@ -1632,7 +1632,7 @@ impl LayerPanel {
 
 /// Registers this module's panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
     crate::vision_bake::register(app);
     crate::register_panel(
         app,
