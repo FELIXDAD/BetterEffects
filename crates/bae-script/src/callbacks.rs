@@ -1218,3 +1218,61 @@ fn an_already_shown_palette_can_close_before_its_first_draw_after_an_error() {
     assert_eq!(end.error, None);
     assert!(desk.windows.windows().is_empty());
 }
+
+#[test]
+fn errors_identify_the_file_and_line_in_panels() {
+    let _turn = COLLECTING.write().unwrap_or_else(|e| e.into_inner());
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("Source.jsx");
+    let mut desk = Desk::new(false);
+    std::fs::write(
+        &file,
+        "function fail() {\n throw new Error('test');\n}\nfail();",
+    )
+    .unwrap();
+    let report = desk.run(json!({"session":"main", "name":"Page",
+        "source":format!("$.evalFile({});", json!(file))}));
+    assert_eq!(report.name, "Source.jsx");
+    assert!(
+        report
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("line 2")),
+        "{:?}",
+        report.error
+    );
+
+    std::fs::write(&file, "// header\nvar a = ;").unwrap();
+    let syntax = desk.run(json!({"session":"main", "name":"Page",
+        "source":format!("$.evalFile({});", json!(file))}));
+    assert_eq!(syntax.name, "Source.jsx");
+    assert!(
+        syntax
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("line 2")),
+        "{:?}",
+        syntax.error
+    );
+
+    std::fs::write(&file, "this.add('button', undefined, 'Run').onClick = function() {\n throw new Error('click');\n};\nthis.layout.layout(true);").unwrap();
+    let program = Arc::new(PanelProgram::new(file));
+    desk.windows.register_panel("test".into(), program);
+    let opened =
+        desk.run(json!({"source":"", "panel":"test", "interactive":true, "name":"Source.jsx"}));
+    assert_eq!(opened.error, None);
+    let window = desk.windows.windows().remove(0);
+    let button = desk.control("button")["id"].clone();
+    let report = desk.run(
+        json!({"window":window.id,"name":"Panel title","event":{"kind":"onClick","id":button}}),
+    );
+    assert_eq!(report.name, "Source.jsx");
+    assert!(
+        report
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("line 2")),
+        "{:?}",
+        report.error
+    );
+}

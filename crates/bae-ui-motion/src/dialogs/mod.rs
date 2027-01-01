@@ -179,6 +179,8 @@ pub enum Dialog {
 pub struct Dialogs {
     pub open: Option<Dialog>,
     history: retention::History,
+    /// A floating ScriptUI panel already drew its warning in this frame.
+    shown_by_panel: bool,
     /// What comes up once the open one is closed: alerts of the meantime, and the dialog an
     /// alert came up over.
     waiting: std::collections::VecDeque<Dialog>,
@@ -449,6 +451,29 @@ fn enqueue_alert(cx: &PanelContext<'_>, title: &str, message: String, diagnostic
         d.open = Some(alert);
     } else {
         d.waiting.push_back(alert);
+    }
+}
+
+/// ScriptUI tabs use the file stem, but their error titles keep the extension.
+/// Let the visible owner draw first. Hidden or closed tabs fall back to the
+/// ordinary dialog host, so the workspace cannot get stuck waiting for OK.
+pub(crate) fn script_warning(ctx: &egui::Context, resources: &Resources, file: &std::path::Path) {
+    let dialogs = shared(resources);
+    let mut d = dialogs.lock();
+    if !d.shown_by_panel
+        && let Some(Dialog::Alert {
+            title,
+            message,
+            diagnostics: false,
+        }) = &d.open
+        && file.file_name().and_then(|n| n.to_str()) == Some(title.as_str())
+    {
+        if alert_ui(ctx, title, message, None) {
+            d.shown_by_panel = true;
+        } else {
+            d.open = None;
+            ctx.request_repaint();
+        }
     }
 }
 
@@ -910,6 +935,9 @@ impl bae_ui::DialogHost for MotionDialogs {
         // Draw without holding the lock (a dialog may read the memory).
         let open = {
             let mut d = dialogs.lock();
+            if std::mem::take(&mut d.shown_by_panel) {
+                return;
+            }
             d.open
                 .take()
                 .or_else(|| d.waiting.pop_front())
