@@ -114,8 +114,7 @@ BAE_PAGES = [
         'Item::Table("BAE looks for plug-ins and scripts in these folders, the first first:", '
         '&["Folder", "What", "Found", "Whose"]), '
         'Item::Row(&[Item::Button("folders.add", "Add Folder..."), Item::Button("folders.remove", "Remove"), '
-        'Item::Button("folders.open", "Open Folder"), Item::Button("folders.again", "Search Again")]), Item::Button("folders.failures", "Plug-in Startup..."), '
-        'Item::Notes("Found, but not used:"), '
+        'Item::Button("folders.open", "Open Folder"), Item::Button("folders.again", "Search Again")]), Item::Button("folders.failures", "Manage Installed Plug-ins..."), '
         'Item::Info("A folder you add can hold plug-ins and scripts, or be an After Effects that was copied here: '
         'then its Plug-ins, Scripts and Presets are used.", ""), '
         'Item::Info("Plug-ins with an installer (Sapphire, Red Giant) have to be installed with it: '
@@ -126,8 +125,7 @@ BAE_PAGES = [
             "Folder": "文件夹", "What": "内容", "Found": "找到", "Whose": "来源",
             "Add Folder...": "添加文件夹...", "Remove": "移除", "Open Folder": "打开文件夹",
             "Search Again": "重新查找",
-            "Plug-in Startup...": "插件启动…",
-            "Found, but not used:": "找到了，但没用上：",
+            "Manage Installed Plug-ins...": "管理已安装的插件…",
             "A folder you add can hold plug-ins and scripts, or be an After Effects that was copied here: "
             "then its Plug-ins, Scripts and Presets are used.":
                 "添加的文件夹里可以放插件和脚本；也可以选拷贝过来的 AE 主文件夹，会用它里面的 Plug-ins、Scripts 和 Presets。",
@@ -299,8 +297,9 @@ AFTER = {
 # dropdown and the custom skin controls for it.
 BEFORE = {
     ("appearance", "color_theme"): (
-        'Item::P(text("appearance.skin", "Skin", "adobe"))',
-        {"Skin": "皮肤"},
+        'Item::P(text("appearance.skin", "Skin", "adobe")), '
+        'Item::P(text("appearance.motion_skin", "Response Motion", "follow"))',
+        {"Skin": "皮肤", "Response Motion": "响应动效"},
     ),
 }
 
