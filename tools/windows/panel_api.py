@@ -70,7 +70,9 @@ def instrument():
     insert("apps/bae/src/shell/mod.rs", "self.run_panel_messages(event_loop, drawn);", """
             self.run_panel_messages(event_loop, drawn);
             static OPEN: std::sync::Once = std::sync::Once::new();
-            if !OPEN.is_completed() && self.app.resource::<bae_ui_motion::SharedSession>()
+            static TEST_PANEL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *TEST_PANEL.get_or_init(|| std::env::var("BAE_PANEL_PROBE").as_deref() == Ok("1"))
+                && !OPEN.is_completed() && self.app.resource::<bae_ui_motion::SharedSession>()
                 .is_some_and(|s| !s.lock().selected_layers.is_empty()) {
                 OPEN.call_once(|| {
                     let id = format!("extension.{}.node-graph",crate::cep::key_of("com.example.node-graph"));
@@ -107,6 +109,7 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     desk = Desktop(exe, out)
     os.environ["HOME"] = str(desk.home)
+    os.environ["BAE_PANEL_PROBE"] = "1"
     settings = {"appearance.language": "zh-CN" if desk.zh else "en",
                 "updates.check_automatically": False, "updates.install_automatically": False,
                 "startup_repair.enable_home_screen": False, "previews.cache_frames_when_idle": False}
@@ -118,13 +121,14 @@ def main():
         file.write("\n;" + (ROOT / "tools/market/panel-probe.js").read_text(encoding="utf-8"))
     report = desk.home / "config/extensions" / (PLUGIN + ".json")
     if MAC:
-        from seal_ui import Mac, apple
+        from seal_ui import Mac
         desk.app = Mac(exe, out, desk.home, log=LOG)
     else:
         from bae_window import Bae
         desk.app = Bae(str(exe), str(out), log=LOG, home=str(desk.home))
     try:
         wait(desk.app.endpoint, "isolated window", 90)
+        time.sleep(2)
         check(desk.js(SCENE) == "ready", "Cannot create the playback scene")
         last = None
 
@@ -140,8 +144,6 @@ def main():
                 last = phase
                 (out / "probe.json").write_text(json.dumps(probe, indent=2), encoding="utf-8")
                 if phase in ("input", "output", "sample", "on", "failed"):
-                    if MAC:
-                        apple.ours()
                     desk.shot(phase)
             if phase == "failed":
                 raise AssertionError(probe)
@@ -158,8 +160,6 @@ def main():
         check(result["viewer"]["within_3_percent"], result["viewer"])
     except Exception:
         if desk.app.process.poll() is None:
-            if MAC:
-                apple.ours()
             desk.shot("failure")
         raise
     finally:
