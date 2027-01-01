@@ -3,7 +3,11 @@
 //! macOS). Plug-ins that draw their own controls make what they need in it, and
 //! delete it in it: without one, OpenGL reads from an address of nothing.
 //!
-//! Only where the plug-in has OpenGL loaded itself: BAE has no use for it.
+//! A plug-in can also ask for a separate offscreen context through the
+//! device suite. Only this explicit request can load OpenGL for it.
+
+#[cfg(target_os = "macos")]
+pub(crate) use mac::offscreen;
 
 /// Makes `cmd` find a context as in AE, or none.
 pub(crate) fn before(cmd: u32) {
@@ -49,11 +53,14 @@ mod mac {
     impl Gl {
         /// Where a plug-in has it loaded.
         fn loaded() -> Option<Gl> {
+            Self::open(RTLD_LAZY | RTLD_NOLOAD)
+        }
+
+        fn open(mode: c_int) -> Option<Gl> {
             const LIBRARY: &CStr = c"/System/Library/Frameworks/OpenGL.framework/OpenGL";
-            // SAFETY: a system library that is there already, and its public functions
-            // with the types of its headers.
+            // SAFETY: a fixed system library and its public C functions.
             unsafe {
-                let library = dlopen(LIBRARY.as_ptr(), RTLD_LAZY | RTLD_NOLOAD);
+                let library = dlopen(LIBRARY.as_ptr(), mode);
                 if library.is_null() {
                     return None;
                 }
@@ -94,6 +101,15 @@ mod mac {
             }
             context
         }
+    }
+
+    /// Like the Metal device this lives until the runner exits. Merely
+    /// asking for the handle must not change the calling thread's context.
+    pub(crate) fn offscreen() -> Context {
+        static HANDLE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        let address = HANDLE
+            .get_or_init(|| Gl::open(RTLD_LAZY).map_or(0, |gl| gl.context().expose_provenance()));
+        std::ptr::with_exposed_provenance_mut(*address)
     }
 
     thread_local! {
@@ -138,6 +154,40 @@ mod mac {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        // A device context is a loan to the plug-in, not the current
+        // context of this thread or the one a panel uses for drawing.
+        #[test]
+        fn metal_device_lends_one_offscreen_context_without_binding_it() {
+            let library = c"/System/Library/Frameworks/OpenGL.framework/OpenGL";
+            // SAFETY: system GL and a fresh test thread, with no external windows.
+            unsafe {
+                dlopen(library.as_ptr(), RTLD_LAZY);
+                let gl = Gl::loaded().unwrap();
+                let previous = (gl.current)();
+                let info = crate::gpu::GPU_DEVICE_SUITE.GetDeviceInfo.unwrap();
+                let mut device: ae::PF_GPUDeviceInfo = std::mem::zeroed();
+                assert_eq!(info(null_mut(), 0, &mut device), 0);
+                assert_eq!(
+                    device.device_framework,
+                    ae::PF_GPU_Framework_METAL as ae::PF_GPU_Framework
+                );
+                assert!(!device.devicePV.is_null() && !device.command_queuePV.is_null());
+                assert!(device.platformPV.is_null() && device.contextPV.is_null());
+                assert!(device.offscreen_opengl_devicePV.is_null());
+                let offscreen = device.offscreen_opengl_contextPV;
+                assert!(!offscreen.is_null());
+                assert_ne!(offscreen, previous);
+                assert_eq!((gl.current)(), previous);
+                assert_eq!((gl.set)(offscreen), 0);
+                let bound = (gl.current)();
+                assert_eq!((gl.set)(previous), 0);
+                assert_eq!(bound, offscreen);
+                assert_eq!(info(null_mut(), 0, &mut device), 0);
+                assert_eq!(device.offscreen_opengl_contextPV, offscreen);
+                assert_eq!((gl.current)(), previous);
+            }
+        }
 
         /// As in AE: one is current when a control is drawn, none in a frame, and it
         /// is the same one after it.
