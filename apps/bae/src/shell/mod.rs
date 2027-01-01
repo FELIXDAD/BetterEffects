@@ -516,6 +516,10 @@ const NEW_VERSION: &str = "the new version";
 
 /// Runs the GUI until the window closes. Returns the process exit code.
 pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStore>) -> ExitCode {
+    // Finish the launch sample before any native dialog or event loop can start.
+    let recovering = app
+        .remove_resource::<crate::startup::RecoverSkin>()
+        .is_some_and(|sample| sample.held());
     // The UI's system fonts load while the window and GPU are being set up.
     bae_ui::theme::prefetch_system_ui_fonts();
     crate::i18n::init_from_env();
@@ -681,7 +685,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             )
         });
     let loaded = workbench_file.as_ref().map(|file| file.load());
-    let first_appearance = app.resource::<crate::startup::FreshPreferences>().is_some()
+    let first_appearance = !recovering
+        && app.resource::<crate::startup::FreshPreferences>().is_some()
         && loaded
             .as_ref()
             .is_some_and(|s| s.status == bae_platform::settings::LoadStatus::Missing)
@@ -815,9 +820,6 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         .expect("script project location");
     document.tell(project_file);
     crate::i18n::apply_setting(prefs.current().str(bae_prefs::keys::LANGUAGE));
-    let recovering = app
-        .remove_resource::<crate::startup::RecoverSkin>()
-        .is_some();
     let skin_notice = if recovering {
         bae_ui::settings::apply_classic(&prefs.current());
         Some(tr("Opened with Classic for this session.").to_owned())
