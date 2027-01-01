@@ -1,6 +1,6 @@
 //! The suites After Effects gives a plug-in and at which versions: asked of AE
 //! 26.2.1 with a plug-in of our own (`tools/aex-probe`), versions 1 to 40 of every
-//! suite its interface names. A name that is not here, or a version, it refuses.
+//! suite its interface names. For the extra Premiere memory suite only v4 was tested.
 
 pub(crate) static SUITES: &[(&[u8], &[i32])] = &[
     (b"AE Plugin Helper Suite\0", &[1]),
@@ -93,6 +93,7 @@ pub(crate) static SUITES: &[(&[u8], &[i32])] = &[
     (b"PF World Transform Suite\0", &[1]),
     (b"PF iterate16 Suite\0", &[1, 2]),
     (b"PF iterateFloat Suite\0", &[1, 2]),
+    (b"Premiere Memory Manager Suite\0", &[4]),
     (b"SP Basic Suite\0", &[4]),
     (b"SP Suites Suite\0", &[2]),
 ];
@@ -186,7 +187,6 @@ static OTHERS: &[&str] = &[
     "PF ParamDefStrings",
     "Paint Suite",
     "Premiere Copy Paste Suite",
-    "Premiere Memory Manager Suite",
     "RenderQueue Monitor Provider Suite",
     "SP Access Suite",
     "SP Adapters Suite",
@@ -202,6 +202,18 @@ static OTHERS: &[&str] = &[
     "Stabilizer Host Suite",
     "Tracker 3D Host Suite",
 ];
+
+/// Some effects also run in other hosts and check which suites are available.
+/// Only omit a diagnostic for the exact probes AE also declines.
+pub(crate) fn host_probe(name: &[u8], version: i32) -> bool {
+    version == 1
+        && matches!(
+            name,
+            b"Combustion Basic Suite\0"
+                | b"REVision Concurrent Thread Suite\0"
+                | b"VDS App Suite\0"
+        )
+}
 
 /// Whether AE has a suite `name` at any version.
 pub(crate) fn has(name: &[u8]) -> bool {

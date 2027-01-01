@@ -134,3 +134,9 @@ field	layer_ui_height	part	按窗口保留登记尺寸。未给端口时用登�
 field	evt_in_flags	part	窗口正常可见时为零，控件滚出窗口后的待处理输入带禁止绘制标志，待核对 AE
 field	horiz_offset	part	新建上下文为零，布局后给出控件相对标题区左侧的偏移，待核对 AE
 out_flags2	PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	part	自绘首次请求独立帧时启动后台绘制，回调结束后取图、重绘并缓存，当前编辑器输入不递归画
+Premiere Memory Manager Suite	ReserveMemory		AE 也返回未实现，不预留内存
+Premiere Memory Manager Suite	GetMemoryManagerSize		AE 也返回未实现，不写输出
+Premiere Memory Manager Suite	AddBlock		AE 也返回未实现，不登记回调，不写输出
+Premiere Memory Manager Suite	TouchBlock	none	没有登记的缓存块，返回未实现
+Premiere Memory Manager Suite	RemoveBlock	none	没有登记的缓存块，返回未实现
+Premiere Memory Manager Suite	AdjustReservedMemorySize	none	没有预留的内存，返回未实现

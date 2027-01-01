@@ -46,6 +46,7 @@ pub(crate) mod events;
 mod kept;
 pub(crate) mod keys;
 mod lists;
+pub(crate) mod premiere;
 mod scene;
 pub(crate) mod tree;
 pub use keys::receive_keys;
@@ -922,6 +923,7 @@ pub(crate) fn given(name: &[u8], version: i32) -> Option<*const c_void> {
     }
     let found: Option<*const c_void> = match name {
         n if n == ae::kSPBasicSuite => Some(suites().cast_const().cast()),
+        premiere::NAME => Some(padded_suite!(name, premiere::SUITE)),
         b"SP Suites Suite\0" => Some(padded_suite!(name, crate::general::SUITES_SUITE)),
         n if n == ae::kPFHandleSuite => Some(padded_suite!(name, HANDLE_SUITE)),
         n if n == ae::kPFWorldSuite && version == ae::kPFWorldSuiteVersion1 as i32 => {
@@ -1044,6 +1046,7 @@ unsafe extern "C" fn acquire_suite(
             unsafe { *suite = p };
             ae::kSPNoError as ae::SPErr
         }
+        None if crate::ae_suites::host_probe(name, version) => SUITE_NOT_FOUND,
         None => {
             let printable = String::from_utf8_lossy(&name[..name.len() - 1]);
             crate::gaps::missed(&format!("{printable} v{version}"));
@@ -8529,8 +8532,8 @@ pub(crate) mod tests {
         (err == ae::kSPNoError as ae::SPErr).then_some(suite)
     }
 
-    /// An effect whose global setup asks for a suite there is not; it fails
-    /// where `FAILS`. What it was told is in `TOLD`.
+    /// An effect that probes several hosts before it asks for a required suite.
+    /// It fails where `FAILS`. What it was told is in `TOLD`.
     static FAILS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static TOLD: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
@@ -8546,17 +8549,21 @@ pub(crate) mod tests {
         if cmd as u32 != ae::PF_Cmd_GLOBAL_SETUP as u32 {
             return 0;
         }
-        let mut suite = std::ptr::null();
-        // SAFETY: the host's basic suite, a NUL-terminated name and an out
-        // pointer.
-        let got = unsafe {
-            (*(*in_data).pica_basicP).AcquireSuite.unwrap()(
-                c"Combustion Basic Suite".as_ptr(),
-                1,
-                &mut suite,
-            )
-        };
-        assert_eq!(got, SUITE_NOT_FOUND);
+        // SAFETY: the host's basic suite for this command.
+        let get = unsafe { (*(*in_data).pica_basicP).AcquireSuite.unwrap() };
+        for (name, version) in [
+            (c"Combustion Basic Suite", 1),
+            (c"REVision Concurrent Thread Suite", 1),
+            (c"VDS App Suite", 1),
+            (c"VDS App Suite", 2),
+        ] {
+            let mut suite = std::ptr::null();
+            // SAFETY: a NUL-terminated name and an out pointer.
+            let got = unsafe { get(name.as_ptr(), version, &mut suite) };
+            if got != SUITE_NOT_FOUND || !suite.is_null() {
+                return 14;
+            }
+        }
         if FAILS.load(Ordering::Relaxed) { 13 } else { 0 }
     }
 
@@ -8591,7 +8598,7 @@ pub(crate) mod tests {
         assert_eq!(told(), [setup]);
         assert_eq!(
             why,
-            format!("GLOBAL_SETUP failed (13); {NOT_PROVIDED}Combustion Basic Suite v1")
+            format!("GLOBAL_SETUP failed (13); {NOT_PROVIDED}VDS App Suite v2")
         );
         std::fs::remove_dir_all(dir).unwrap();
     }

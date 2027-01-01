@@ -106,6 +106,10 @@ name = "sleeps"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "asks_facts"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "wants_scene"
 crate-type = ["cdylib"]
 

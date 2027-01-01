@@ -2160,9 +2160,15 @@ impl AexEffect {
         params.parameter_keys.iter().any(|k| k.expression.is_some())
     }
 
-    /// A frame is planned without what the plug-in would say of it.
-    fn without_answer(&self, why: &str) {
-        if why != idle::BUSY {
+    /// A first request for layer data can come while planning dependencies or
+    /// the input region too. The runner learned what to send. Discard the plan
+    /// that used our fallback and let it ask again with that data.
+    fn without_answer(&self, why: &str, layers: &[SceneLayer]) {
+        if asked_for_layers(why, layers) {
+            self.plugin
+                .misplaced
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        } else if why != idle::BUSY {
             tracing::warn!("{}: {why}", self.def.name);
         }
     }
@@ -4870,10 +4876,7 @@ impl Effect for AexEffect {
             // The render fails the same way and passes its input through, or by then BAE
             // knows what the plug-in asks for.
             Err(e) => {
-                self.without_answer(&e);
-                if asked_for_layers(&e, params.comp_layers) {
-                    self.plugin.misplaced.store(true, Relaxed);
-                }
+                self.without_answer(&e, params.comp_layers);
                 input
             }
         }
@@ -4990,7 +4993,7 @@ impl Effect for AexEffect {
                     .collect()
             }
             Err(e) => {
-                self.without_answer(&e);
+                self.without_answer(&e, params.comp_layers);
                 Vec::new()
             }
         };
@@ -5051,7 +5054,7 @@ impl Effect for AexEffect {
             }
             Ok(_) => available,
             Err(e) => {
-                self.without_answer(&e);
+                self.without_answer(&e, params.comp_layers);
                 available
             }
         }
@@ -5207,6 +5210,74 @@ mod tests {
         }));
         assert!(!asked_more(&trees, &layers));
         assert!(!asked_more(&trees, &[]));
+    }
+
+    /// A request discards one plan. A frame already carrying these facts must survive.
+    #[test]
+    fn pre_render_replans_only_once_for_the_same_layer_facts() {
+        use bae_render::effect::{LayerDetail as Detail, LayerFacts};
+        use std::sync::atomic::Ordering::Relaxed;
+
+        struct Frames;
+        impl bae_render::graph::CompFrames for Frames {
+            fn comp_at(
+                &mut self,
+                _: &PrimPath,
+                _: Time,
+            ) -> Result<Option<bae_render::RenderComp>, RenderError> {
+                Ok(None)
+            }
+            fn ae_id(&self, _: &PrimPath) -> Option<u32> {
+                Some(7)
+            }
+            fn layer_facts(&self, _: &PrimPath) -> Option<LayerFacts> {
+                Some(LayerFacts {
+                    name: "First".into(),
+                    solo: true,
+                    ..LayerFacts::default()
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("learned.json");
+        let mut plugin = unstartable("PlanningFacts");
+        Arc::get_mut(&mut plugin).unwrap().learned =
+            Arc::new(crate::learned::Learned::load(cache.clone()));
+        plugin.state.lock().runner = Some(stand_in());
+        let effect = AexEffect::new(
+            slot_def(),
+            plugin.clone(),
+            Vec::new(),
+            EffectCaps::default(),
+        );
+        let comp = slot_comp(1);
+        let plan = || bae_render::graph::scene_layers(&comp, Some(&Frames), effect.layer_detail());
+        let first = plan();
+        assert_eq!(effect.layer_detail(), Detail::Placement);
+        assert!(first[0].facts.is_none());
+
+        // The first pre-render asked for more than the placement it got.
+        let why = plugin
+            .with_runner::<()>(|_| Err(RunnerError::NeedsLayers(LayerDetail::Facts)))
+            .unwrap_err();
+        effect.without_answer(&why, &first);
+        assert!(plugin.misplaced.swap(false, Relaxed));
+        assert_eq!(effect.layer_detail(), Detail::Facts);
+        let next = plan();
+        let sent = told_layers(None, 1.0, &next, true);
+        let facts = sent[0].facts.as_ref().unwrap();
+        assert_eq!(facts.name, "First");
+        assert!(facts.solo);
+        assert!(
+            crate::learned::Learned::load(cache).layers(&plugin.match_name, LayerDetail::Facts)
+        );
+
+        // No endless retry when data is already there or impossible to obtain.
+        effect.without_answer(&why, &next);
+        effect.without_answer(&why, &[]);
+        effect.without_answer("SMART_PRE_RENDER failed (512)", &first);
+        assert!(!plugin.misplaced.load(Relaxed));
     }
 
     /// A layer's keyframes are made ready for runners once, and go with the state of the
