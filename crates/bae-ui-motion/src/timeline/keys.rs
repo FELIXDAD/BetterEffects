@@ -406,6 +406,8 @@ impl TimelinePanel {
                     .filter(|_| plain && query::is_layer(stage, path) && !locked);
                 if attr == "audio:levels" && plain {
                     cx.open_panel("audio");
+                } else if attr == "time_remap" && plain && !locked {
+                    session.lock().key_dialog = KeyDialog::remap(stage, &kr);
                 } else if let Some(kind) = kind {
                     crate::dialogs::transform_value(
                         cx,
