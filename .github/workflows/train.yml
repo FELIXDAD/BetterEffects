@@ -1,0 +1,45 @@
+name: BAE Windows text edit 18 with the cluster fix
+'on':
+  push:
+    branches: [tmp/train-019-win4026b]
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  BAE_BUILD_SHA: '3b3a4e3a2cf0c8c04689e04fb6df7bee1ee83799'
+  CARGO_TERM_COLOR: never
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.platform }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: windows, os: windows-latest, target: x86_64-pc-windows-msvc}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - run: |
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/train.yml
+        rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: '${{ matrix.target }}-build', save-if: false}
+    - name: Check Windows point text edit 18 with the original 108-edit case
+      run: |
+        set -euo pipefail
+        unset BAE_TEXT_DELETE_STRESS
+        cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-ui-motion --lib -- --exact viewer::tests::type_tool::deletion::seeded_mixed_text_deletions_match_fresh_layout_and_history --nocapture --test-threads=1 2>&1 | tee stress.txt
+        grep -F 'test result: ok. 1 passed; 0 failed' stress.txt
+        grep -F '108 mixed text edits with fresh layout: ' stress.txt
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: win-4026
+        path: stress.txt
+        retention-days: 7
