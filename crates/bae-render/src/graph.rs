@@ -7000,14 +7000,9 @@ impl Builder<'_, '_> {
                     starts: layers.len() - read,
                 })
             });
-        let limit = (layer.effect_limits.iter()).find(|limit| limit.effect == instance.path);
+        let mut limits = layer.effect_limits.iter();
+        let limit = limits.find(|limit| limit.effect == instance.path);
         let opacity = limit.map_or(1.0, |limit| limit.opacity);
-        let limit = limit
-            .and_then(|limit| limit.mask.clone())
-            .map(|mask| RenderMask {
-                mode: crate::blend::MaskMode::Add,
-                ..mask
-            });
         let settings = h.finish();
         rect.hash(&mut h);
         let read = layers[..read].iter().map(|(_, n)| n);
@@ -7048,9 +7043,24 @@ impl Builder<'_, '_> {
         });
         // Compositing Options > Masks: the effect's result inside the mask,
         // its input outside (AE 26.2.1, tests/aep t30).
-        let inside = limit.and_then(|mut limit| {
-            let limit = std::slice::from_mut(&mut limit);
-            self.coverage(comp, layer, limit, frame.layer_bounds, scale)
+        let inside = limit.and_then(|first| {
+            let mut first_mask = first.mask.clone()?;
+            let mut more = limits
+                .take_while(|next| next.effect == first.effect)
+                .filter_map(|next| next.mask.clone())
+                .peekable();
+            if more.peek().is_none() {
+                first_mask.mode = crate::blend::MaskMode::Add;
+                return self.coverage(
+                    comp,
+                    layer,
+                    std::slice::from_mut(&mut first_mask),
+                    frame.layer_bounds,
+                    scale,
+                );
+            }
+            let mut masks = std::iter::once(first_mask).chain(more).collect::<Vec<_>>();
+            self.coverage(comp, layer, &mut masks, frame.layer_bounds, scale)
         });
         let node = match inside {
             Some(inside) => self.over_input(layer, input, node, MixCoverage::Alpha(inside)),
