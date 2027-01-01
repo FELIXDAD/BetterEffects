@@ -126,7 +126,22 @@ impl AeToolbar {
     }
 }
 
+thread_local! {
+    static ORDER: std::cell::Cell<[Group; Group::ALL.len()]> = const { std::cell::Cell::new(Group::ALL) };
+}
+
 impl Toolbar for AeToolbar {
+    fn skin_order(&self, order: &[String]) {
+        let mut groups = Group::ALL;
+        if !order.is_empty() {
+            groups.sort_by_key(|g| {
+                let name = format!("{g:?}");
+                order.iter().position(|k| k == &name).unwrap_or(usize::MAX)
+            });
+        }
+        ORDER.set(groups);
+    }
+
     fn ui(&self, ui: &mut Ui, cx: &mut PanelContext<'_>, keymap: &Keymap) {
         // Spring-loaded tools: back to the previous tool when the key is released.
         let pointer_pressed = ui.input(|i| i.pointer.any_pressed());
@@ -159,7 +174,7 @@ impl Toolbar for AeToolbar {
             separator(ui, ui.cursor().left() - gap / 2.0 - 1.5);
         };
         divider(ui, 7.0);
-        for group in Group::ALL {
+        for group in ORDER.get() {
             if matches!(
                 group,
                 Group::Orbit

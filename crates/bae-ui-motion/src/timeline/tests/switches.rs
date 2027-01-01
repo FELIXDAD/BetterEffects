@@ -3,6 +3,59 @@
 use super::*;
 
 #[test]
+fn skin_switch_wells_share_the_row_center_and_full_height_hit_slots() {
+    use crate::timeline::{Column, SW, switches};
+    use bae_ui::theme;
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let classic = Rect::from_min_size(pos2(5.25, 30.75), vec2(SW, 17.));
+    let original = Rect::from_min_size(pos2(5., 32.), vec2(13., 13.));
+    assert_eq!(switches::cell(classic), original);
+    let mut style = theme::skin_style();
+    style.custom = true;
+    for pitch in 17..=32 {
+        let height = pitch as f32;
+        style.timeline.row_height = height;
+        theme::with_skin_style(style, || {
+            let slot = Rect::from_min_size(classic.min, vec2(SW, height));
+            assert_eq!(switches::cell(slot).center().y, slot.center().y);
+            if !matches!(pitch, 17 | 25 | 32) {
+                return;
+            }
+            let mut h = H::new();
+            h.painted_text = Some(Vec::new());
+            let mut tl = h.bars();
+            let (cols, at) = tl.last_cols.as_ref().unwrap();
+            let av = at.x + cols.x(Column::Av);
+            let switches = at.x + cols.x(Column::Switches) + 2.;
+            let y = at.y + height * 0.5;
+            let wells = h.painted_fills.clone();
+            for (x, attr) in [
+                (av, "enabled"),
+                (av + SW * 2., "solo"),
+                (av + SW * 3., "locked"),
+                (switches, "shy"),
+                (switches + SW * 5., "motion_blur"),
+                (switches + SW * 7., "three_d"),
+            ] {
+                let center = pos2(x.round() + 6.5, y);
+                assert!(
+                    wells.iter().any(|(rect, color)| {
+                        *color == theme::color::SWITCH_BG && rect.center() == center
+                    }),
+                    "missing {attr} at {center:?} in a {pitch} pt row"
+                );
+                for dy in [0., height * 0.5 - 2.] {
+                    let request = h.click(&mut tl, center + vec2(0., dy), Modifiers::NONE);
+                    assert_eq!(request.invocations.len(), 1, "{attr} at {pitch} pt");
+                    assert_eq!(request.invocations[0].params["attr"], attr);
+                }
+            }
+        });
+        assert_eq!(switches::cell(classic), original);
+    }
+}
+
+#[test]
 fn f4_alternates_switches_and_modes() {
     let mut h = H::new();
     let mut tl = h.bars();
@@ -1220,6 +1273,70 @@ fn batch_matte_menu_sets_the_whole_selection_in_one_request() {
                 Some(Value::Enum("none".into()))
             );
         }
+    }
+}
+
+#[test]
+fn skin_parent_dropdown_fits_and_targets_its_own_layer() {
+    use crate::timeline::Column;
+    use bae_ui::theme;
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let mut style = theme::skin_style();
+    style.custom = true;
+    style.parts.control_height = Some(25.);
+    for pitch in [17., 25., 32.] {
+        style.timeline.row_height = pitch;
+        theme::with_skin_style(style, || {
+            let mut h = H::new();
+            h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}));
+            let layers = query::comp_layers(&h.stage, &h.comp);
+            h.painted_text = Some(Vec::new());
+            let mut tl = h.bars();
+            let (cols, at) = tl.last_cols.as_ref().unwrap();
+            let parent = at.x + cols.x(Column::Parent);
+            let end = at.x + cols.right(Column::Parent);
+            let mut fields: Vec<_> = h
+                .painted_fills
+                .iter()
+                .filter_map(|(r, fill)| {
+                    (r.left() >= parent
+                        && r.right() <= end
+                        && r.width() > 30.
+                        && r.top() >= at.y
+                        && r.top() < at.y + 2. * pitch
+                        && *fill == theme::color::FIELD)
+                        .then_some(*r)
+                })
+                .collect();
+            fields.sort_by(|a, b| a.center().y.total_cmp(&b.center().y));
+            assert_eq!(fields.len(), 2, "{fields:?}");
+            for (layer, field) in layers.iter().zip(&fields) {
+                // The duration bar ends a point before the row's bottom rule.
+                let center = bar_rect(&tl, layer).center().y + 0.5;
+                assert!(
+                    (field.center().y - center).abs() <= 0.5,
+                    "{field:?} at {center}"
+                );
+                assert!(field.height() <= (pitch - 2.).min(25.));
+                assert!(h.painted_text.as_ref().unwrap().iter().any(|(s, r)| {
+                    s == bae_ui::tr("None")
+                        && field.contains(r.center())
+                        && (r.center().y - center).abs() <= 1.
+                }));
+            }
+            assert!(fields[0].bottom() < fields[1].top());
+            let lower = fields[1];
+            let point = pos2(lower.center().x, lower.top() + 2.);
+            let request = pick_top(&mut h, &mut tl, point);
+            h.apply(&request);
+            assert_eq!(
+                row_value(&h, &layers[1], "parent"),
+                Some(Value::PrimRef(layers[0].clone()))
+            );
+            assert!(row_value(&h, &layers[0], "parent").is_none());
+            h.undo();
+            assert!(row_value(&h, &layers[1], "parent").is_none());
+        });
     }
 }
 
