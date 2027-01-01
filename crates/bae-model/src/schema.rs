@@ -481,6 +481,8 @@ const LAYER: &[AttrDef] = &[
         .kinds(&["text"])
         .doc("Text > More Options > Inter-Character Blending: how each character blends with those drawn before it (Fill & Stroke per character, not in per-character 3D)."),
     choice("camera:type", "two_node", &["one_node", "two_node"]).kinds(&["camera"]),
+    unset("camera:film_size", ValueType::Float).fixed().kinds(&["camera"]).doc("Film size in mm along camera:film_axis."),
+    unset("camera:film_axis", ValueType::Enum).fixed().kinds(&["camera"]).doc("Film measurement axis: horizontal, vertical or diagonal."),
     float("camera:zoom", 1777.8).at_least(1.0)
         .kinds(&["camera"])
         .doc("Pixels."),
