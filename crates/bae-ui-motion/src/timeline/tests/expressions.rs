@@ -1724,7 +1724,7 @@ fn graph_expression_budget_under_repeated_value_at_time() {
     h.keys(ROT, &[(1., float(10.)), (4., float(100.))]);
     h.run("attr.set_expression", json!({
         "path":h.layer,"attr":ROT,
-        "source":"var sum=0; for(var i=0;i<800;i++) sum += valueAtTime(time-i*0.00001); sum/800;"
+        "source":"var sum=0; for(var i=0;i<2400;i++) sum += valueAtTime(time-i*0.00001); sum/2400;"
     }));
     let mut tl = h.graph();
     let pair = (h.layer.clone(), ROT.to_owned());

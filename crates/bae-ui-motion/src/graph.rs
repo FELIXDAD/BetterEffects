@@ -191,7 +191,7 @@ pub(crate) struct GraphEditor {
     box_anchor: Option<(Vec<KeyRef>, egui::Vec2)>,
     /// Sampled graphs by (property, speed graph): reused while the keyframes and
     /// the view stay the same, so idle frames and drags resample only what changed.
-    cache: HashMap<RangeKey, CacheEntry>,
+    cache: HashMap<(RangeKey, bool), CacheEntry>,
     /// Last frame's geometry, for tests.
     #[cfg(test)]
     pub(crate) last: TestGeometry,
@@ -538,6 +538,7 @@ impl Sampled {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Stamp {
     expression: Option<(u64, u64)>,
+    sparse: bool,
     timing: LayerTiming,
     axis: (u32, u32, Time, Time),
     range: (u32, u32),
@@ -550,6 +551,8 @@ struct Stamp {
 struct CacheEntry {
     spec: AttrSpec,
     overrides: Vec<bae_anim::AttrOverride>,
+    todo: Vec<expression::Point>,
+    elapsed: std::time::Duration,
     stamp: Stamp,
     data: std::rc::Rc<Sampled>,
     used: bool,
@@ -1974,13 +1977,6 @@ impl GraphEditor {
             && props
                 .iter()
                 .any(|p| self.settings.post_expressions.contains(&p.id()));
-        let expressions = || {
-            enabled.then(|| expression::Input {
-                stage,
-                frame: info.frame_duration(),
-                overrides: session.lock().live_overrides(stage),
-            })
-        };
         // A key drag uses the stored geometry to compute edits. Evaluate the
         // overlay only for the preview that will actually be painted.
         let preview = enabled
@@ -1989,6 +1985,16 @@ impl GraphEditor {
                 self.drag,
                 Some(GDrag::Keys { .. } | GDrag::Handle { .. } | GDrag::Scale { .. })
             );
+        let expressions = || {
+            enabled.then(|| {
+                expression::Input::new(
+                    stage,
+                    info.frame_duration(),
+                    session.lock().live_overrides(stage),
+                    preview && !released,
+                )
+            })
+        };
         let original = if preview { None } else { expressions() };
         let mut frame = self.geometry(props, axis, area, &selected, fit, original.as_ref());
 
@@ -2075,6 +2081,9 @@ impl GraphEditor {
         let shown: HashSet<RangeKey> = frame.props.iter().map(Prop::range_key).collect();
         self.ranges.retain(|k, _| shown.contains(k));
         self.cache.retain(|_, e| e.used);
+        if enabled && self.cache.values().any(|e| !e.todo.is_empty()) {
+            ui.ctx().request_repaint();
+        }
 
         let _markers = self.paint(ui, stage, &frame, axis, area, &selected, waveform);
         #[cfg(test)]
@@ -2517,6 +2526,22 @@ impl GraphEditor {
         out
     }
 
+    #[cfg(test)]
+    pub(crate) fn expression_progress(&self) -> (usize, usize, bool) {
+        let entry = self
+            .cache
+            .values()
+            .find(|e| e.stamp.expression.is_some())
+            .expect("post-expression graph");
+        let done = entry
+            .data
+            .post
+            .iter()
+            .map(|line| line.pts.len())
+            .sum::<usize>();
+        (done, done + entry.todo.len(), entry.stamp.sparse)
+    }
+
     /// The sampled graph of `p` (cached).
     fn sampled(
         &mut self,
@@ -2527,7 +2552,14 @@ impl GraphEditor {
         expression: Option<&expression::Input<'_>>,
     ) -> Option<std::rc::Rc<Sampled>> {
         let overrides = expression.map_or(&[][..], |e| e.overrides.as_slice());
+        // A drag needs the stored curve as well as a mutable preview.
+        let key = (
+            (p.path.clone(), p.attr.clone(), speed),
+            expression.is_some(),
+        );
+        let sparse = expression.is_some_and(|input| input.sparse(self.cache.get(&key)));
         let stamp = Stamp {
+            sparse,
             expression: expression.map(|e| (e.stage.instance_id(), e.stage.revision())),
             timing: p.timing,
             axis: (
@@ -2542,16 +2574,18 @@ impl GraphEditor {
             shared: p.shared,
             clamp: p.clamp,
         };
-        let key = (p.path.clone(), p.attr.clone(), speed);
         if let Some(e) = self.cache.get_mut(&key)
             && e.stamp == stamp
             && e.overrides == overrides
             && e.spec == p.spec
         {
             e.used = true;
+            if let Some(input) = expression {
+                input.advance(p, e);
+            }
             return Some(e.data.clone());
         }
-        let mut data = if let Some(curve) = p.curve() {
+        let data = if let Some(curve) = p.curve() {
             let mut original = Sampled::new(
                 sample(p, &curve, axis, area.left(), area.right(), speed),
                 key_values(p, &curve, speed),
@@ -2563,21 +2597,20 @@ impl GraphEditor {
         } else {
             expression?.constant(p, area)?
         };
-        if let Some(lines) = expression.and_then(|e| e.sample(p, axis, area)) {
-            data.range = data.range_with(lines.iter().flat_map(|l| l.pts.iter().map(|(_, v)| *v)));
-            data.post = lines;
+        let mut entry = CacheEntry {
+            spec: p.spec.clone(),
+            overrides: overrides.to_vec(),
+            todo: expression.map_or_else(Vec::new, |e| e.plan(p, axis, area, sparse)),
+            elapsed: std::time::Duration::ZERO,
+            stamp,
+            data: std::rc::Rc::new(data),
+            used: true,
+        };
+        if let Some(input) = expression {
+            input.advance(p, &mut entry);
         }
-        let data = std::rc::Rc::new(data);
-        self.cache.insert(
-            key,
-            CacheEntry {
-                spec: p.spec.clone(),
-                overrides: overrides.to_vec(),
-                stamp,
-                data: data.clone(),
-                used: true,
-            },
-        );
+        let data = entry.data.clone();
+        self.cache.insert(key, entry);
         Some(data)
     }
 
