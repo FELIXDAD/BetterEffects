@@ -1,0 +1,28 @@
+name: Check SDK C 3914 Linux results
+on:
+  push:
+    branches: ['tmp/sdk-c-3914-ubuntu-logs']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-c-3914-ubuntu
+          run-id: 53118044474
+          github-token: ${{ github.token }}
+          path: results
+      - name: Check revision, previous run checksums and test output
+        run: |
+          test "$(git rev-parse HEAD^)" = "$(cat .github/green)"
+          cat .github/{base,red,green} | cmp - results/versions.txt
+          (cd results && sha256sum --check ../.github/sums.txt)
+          python3 .github/verify.py results Linux
