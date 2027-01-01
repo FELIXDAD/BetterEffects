@@ -34,6 +34,8 @@ pub struct Product {
     pub updated: bool,
     #[serde(skip)]
     pub market: Option<String>,
+    #[serde(skip)]
+    pub from_market: bool,
 }
 
 impl Product {
@@ -66,11 +68,20 @@ impl Product {
 pub struct Products {
     pub active: Vec<Arc<Product>>,
     pub removed: Vec<Arc<Product>>,
+    // Match name to source. Only installed and enabled packages participate.
+    pub prefer_market: BTreeMap<String, bool>,
     pub corrupt: bool,
     pub error: Option<String>,
 }
 
 impl Products {
+    pub fn counterpart(&self, id: &str) -> Option<&Product> {
+        self.active
+            .iter()
+            .find(|p| p.market.as_deref() == Some(id))
+            .map(AsRef::as_ref)
+    }
+
     pub fn excluded(&self, id: &str) -> bool {
         self.removed.iter().any(|p| p.id == id)
     }
@@ -86,6 +97,7 @@ impl Products {
 #[serde(default)]
 struct Disabled {
     products: Vec<Product>,
+    prefer_market: BTreeMap<String, bool>,
 }
 
 impl VersionedSettings for Disabled {
@@ -122,6 +134,7 @@ impl Discoveries {
         };
         if !corrupt {
             view.removed = loaded.value.products.into_iter().map(Arc::new).collect();
+            view.prefer_market = loaded.value.prefer_market;
         }
         Self {
             edit: Arc::new(Mutex::new(Editor {
@@ -220,6 +233,42 @@ impl Discoveries {
         changed
     }
 
+    /// Choose a source only for an unambiguous pair the scanner actually found.
+    pub fn prefer(&self, market: Option<&str>, products: &BTreeSet<String>) -> bool {
+        let mut saved = true;
+        self.change(|next, edit| {
+            let mut preferred = next.prefer_market.clone();
+            for p in &next.active {
+                if p.market.is_some()
+                    && market.map_or_else(
+                        || products.contains(&p.id),
+                        |id| p.market.as_deref() == Some(id),
+                    )
+                {
+                    for (name, _) in &p.effects {
+                        preferred.insert(name.clone(), market.is_some());
+                    }
+                }
+            }
+            if preferred == next.prefer_market {
+                return;
+            }
+            let Some(file) = &edit.file else { return };
+            let data = Disabled {
+                products: next.removed.iter().map(|p| (**p).clone()).collect(),
+                prefer_market: preferred,
+            };
+            if let Err(e) = file.save(&data) {
+                next.error = Some(e.to_string());
+                saved = false;
+            } else {
+                next.error = None;
+                next.prefer_market = data.prefer_market;
+            }
+        });
+        saved
+    }
+
     /// Commit the complete selection before any registry, menu or runner changes.
     pub fn set_removed(&self, ids: &BTreeSet<String>, remove: bool) -> bool {
         let mut saved = false;
@@ -236,6 +285,7 @@ impl Discoveries {
             let Some(file) = &edit.file else { return };
             let data = Disabled {
                 products: rows.iter().map(|p| (**p).clone()).collect(),
+                prefer_market: next.prefer_market.clone(),
             };
             if let Err(e) = file.save(&data) {
                 next.error = Some(e.to_string());

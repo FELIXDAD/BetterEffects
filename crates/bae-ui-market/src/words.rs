@@ -3,6 +3,10 @@
 pub(crate) const ZH: &[(&str, &str)] = &[
     ("Remove from BAE", "移除"),
     ("From After Effects", "来自 After Effects"),
+    ("Using market version", "正在用市场版"),
+    ("Using AE version", "正在用 AE 版"),
+    ("Update from AE", "更新到 AE 版"),
+    ("Update from Market", "更新到市场版"),
     ("Scripts & Panels", "脚本和脚本面板"),
     ("Script Panel", "脚本面板"),
     ("CEP Extension", "CEP 扩展"),

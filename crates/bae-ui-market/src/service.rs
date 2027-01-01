@@ -218,7 +218,6 @@ impl Service {
             let Some(sources) = me.sources.get() else {
                 return;
             };
-            let _guard = sources.turn.lock().unwrap();
             while me.busy.load(Ordering::Acquire)
                 && matches!(request, Request::Update(_) | Request::Check)
             {
@@ -227,6 +226,7 @@ impl Service {
                 }
                 std::thread::sleep(Duration::from_millis(200));
             }
+            let _guard = sources.turn.lock().unwrap();
             if (sources.change)(request) || !checking {
                 me.told();
             }
@@ -662,14 +662,39 @@ impl Service {
         {
             return Err(Problem::Withdrawn(Box::new(stop.why.clone())));
         }
+        let resume = !automatic
+            && !staged.manifest().ae_plugins.is_empty()
+            && approval.is_some()
+            && self
+                .state()
+                .installed(&id)
+                .is_some_and(|p| p.enabled && !p.manifest.ae_plugins.is_empty());
         let done = self
             .market
             .store
             .install_as(staged, origin, approval, automatic)?;
-        if let Err(problem) = self.check_installed(&id) {
+        let validate = || {
+            self.check_installed(&id)?;
+            if resume && matches!(done, bae_market::Done::Instead(_)) {
+                if let Some(s) = self.sources()
+                    && s.list.get().counterpart(&id).is_some()
+                    && !s.list.prefer(Some(&id), &Default::default())
+                {
+                    return Err(Problem::from(std::io::Error::other(
+                        "Could not save plug-in source",
+                    )));
+                }
+                self.market.store.enable(&id, true)?;
+            }
+            Ok(())
+        };
+        if let Err(problem) = validate() {
             if matches!(done, bae_market::Done::Instead(_)) {
                 self.market.store.go_back(&id)?;
                 self.check_installed(&id)?;
+                if resume {
+                    self.market.store.enable(&id, true)?;
+                }
             }
             return Err(problem);
         }

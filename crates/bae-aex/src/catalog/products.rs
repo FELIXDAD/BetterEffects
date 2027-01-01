@@ -16,6 +16,7 @@ use super::{Known, category, is_needed, registry_id, stamp};
 pub(crate) struct Index {
     list: Option<Discoveries>,
     own: Vec<PathBuf>,
+    plugins: PathBuf,
     files: Arc<Mutex<Files>>,
 }
 
@@ -30,9 +31,72 @@ struct Files {
     versions: BTreeMap<String, bae_aex_host::pipl::EffectVersion>,
     held: BTreeSet<String>,
     general: Option<PathBuf>,
+    pairs: BTreeMap<String, (String, Option<Installed>)>,
 }
 
 impl Files {
+    /// Compare actual effect identifiers, never file or display names. An
+    /// ambiguous collision keeps the host's normal duplicate handling.
+    fn choose(
+        &mut self,
+        found: &mut Found,
+        view: &bae_platform::discovered::Products,
+        plugins: &Path,
+        loaded: &[PathBuf],
+    ) {
+        self.pairs.clear();
+        if loaded.is_empty() || found.others.is_empty() {
+            return;
+        }
+        let package = |p: &Path| {
+            if !loaded.iter().any(|root| p.starts_with(root)) {
+                return None;
+            }
+            Some(
+                p.strip_prefix(plugins)
+                    .ok()?
+                    .components()
+                    .next()?
+                    .as_os_str()
+                    .to_str()?
+                    .to_owned(),
+            )
+        };
+        let mut candidates = BTreeMap::new();
+        for (i, copy) in found.others.iter().enumerate() {
+            candidates
+                .entry(copy.descriptor.match_name.clone())
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(i));
+        }
+        for active in &mut found.effects {
+            let name = &active.descriptor.match_name;
+            let Some(&Some(i)) = candidates.get(name) else {
+                continue;
+            };
+            let other = &mut found.others[i];
+            let (id, current) = if let Some(id) = package(&active.path)
+                && self.stamps.contains_key(&other.path)
+            {
+                (id, true)
+            } else if let Some(id) = package(&other.path)
+                && self.stamps.contains_key(&active.path)
+            {
+                (id, false)
+            } else {
+                continue;
+            };
+            let selected = view.prefer_market.get(name).copied().unwrap_or(current);
+            if selected != current {
+                std::mem::swap(active, other);
+            }
+            self.pairs.insert(
+                active.descriptor.match_name.clone(),
+                (id, selected.then(|| other.clone())),
+            );
+        }
+    }
+
     fn waiting(&self) -> impl Iterator<Item = &Product> {
         self.pending
             .keys()
@@ -92,6 +156,7 @@ fn identify(i: &Installed) -> (String, Option<&'static str>) {
 impl Index {
     pub(crate) fn attach(&mut self, list: Discoveries, dirs: &bae_platform::AppDirs) {
         self.list = Some(list);
+        self.plugins.clone_from(&dirs.user_plugins);
         self.own = dirs.own_folders(bae_platform::OwnFolder::PlugIns);
     }
 
@@ -146,6 +211,7 @@ impl Index {
             found.general.retain(|p| keep_file(p));
             found.fx_console = found.fx_console.filter(|p| keep_file(p));
         }
+        files.choose(&mut found, &view, &self.plugins, &packages);
         files.general.clone_from(&found.fx_console);
         // Preserve the registered implementation for every update not selected.
         files.held = files
@@ -198,7 +264,12 @@ impl Index {
             rows.insert(old.id.clone(), old.clone());
         }
         let mut by_path = BTreeMap::new();
-        for i in found {
+        let pairs = std::mem::take(&mut files.pairs);
+        for item in found {
+            let pair = pairs.get(&item.descriptor.match_name);
+            let i = pair
+                .and_then(|(_, external)| external.as_ref())
+                .unwrap_or(item);
             let d = &i.descriptor;
             let name = d.match_name.as_str();
             if !files.stamps.contains_key(&i.path)
@@ -214,6 +285,10 @@ impl Index {
             let row = rows.entry(id.clone()).or_insert_with(|| {
                 let mut row = Product::file(NATIVE, &i.path);
                 row.id = id.clone();
+                if let Some((id, inactive)) = pair {
+                    row.market = Some(id.clone());
+                    row.from_market = inactive.is_some();
+                }
                 row.name = suite.map_or_else(|| d.name.clone(), str::to_owned);
                 row.version = version(i);
                 if suite.is_some() {
@@ -308,6 +383,11 @@ impl crate::Again {
                 .flat_map(|row| row.files.iter().cloned())
                 .collect();
             if paths.is_empty() {
+                return;
+            }
+            if let Some(list) = &self.known.products.list
+                && !list.prefer(None, ids)
+            {
                 return;
             }
             files.pending.retain(|id, _| !ids.contains(id));

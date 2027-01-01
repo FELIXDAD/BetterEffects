@@ -70,6 +70,32 @@ fn toggle(ids: &mut BTreeSet<String>, id: &str) {
     }
 }
 
+pub(crate) fn source_label(p: &Product) -> &'static str {
+    tr(if p.from_market {
+        "Using market version"
+    } else {
+        "Using AE version"
+    })
+}
+
+pub(crate) fn update_ae(ui: &mut Ui, service: &Arc<Service>, p: &Product) {
+    if !p.update.is_empty()
+        && dialog::pill(
+            ui,
+            tr(if p.market.is_some() {
+                "Update from AE"
+            } else {
+                "Update"
+            }),
+            false,
+            true,
+        )
+        .clicked()
+    {
+        service.scan(Request::Update(BTreeSet::from([p.id.clone()])));
+    }
+}
+
 impl View {
     pub fn count(&self, which: u8) -> usize {
         self.snapshot
@@ -79,20 +105,31 @@ impl View {
             .count()
     }
 
-    pub fn updates(&self) -> usize {
+    pub fn updates(&self, market: &[bae_market::Update]) -> usize {
         self.snapshot
             .active
             .iter()
-            .filter(|p| !p.update.is_empty())
+            .filter(|p| {
+                !p.update.is_empty()
+                    && !market
+                        .iter()
+                        .any(|u| p.market.as_deref() == Some(u.installed.id()))
+            })
             .count()
     }
 
     pub fn update_all(&self, service: &Arc<Service>) {
+        let updates = service.state().updates.clone();
         let ids: BTreeSet<_> = self
             .snapshot
             .active
             .iter()
-            .filter(|p| !p.update.is_empty())
+            .filter(|p| {
+                !p.update.is_empty()
+                    && !updates
+                        .iter()
+                        .any(|u| !u.is_major() && p.market.as_deref() == Some(u.installed.id()))
+            })
             .map(|p| p.id.clone())
             .collect();
         if !ids.is_empty() {
@@ -135,7 +172,8 @@ impl View {
                 if dialog::pill(ui, tr("Search Again"), false, true).clicked() {
                     service.scan(Request::Search);
                 }
-                if self.updates() != 0 && dialog::pill(ui, tr("Update All"), true, true).clicked() {
+                let has_updates = self.updates(&[]) != 0 || !service.state().updates.is_empty();
+                if has_updates && dialog::pill(ui, tr("Update All"), true, true).clicked() {
                     self.update_all(service);
                     service.update_all();
                 }
@@ -389,11 +427,14 @@ impl View {
                 self.removing = BTreeSet::from([p.id.clone()]);
             }
         }
-        if !removed
-            && !p.update.is_empty()
-            && dialog::pill(right, tr("Update"), false, true).clicked()
-        {
-            service.scan(Request::Update(BTreeSet::from([p.id.clone()])));
+        if !removed {
+            update_ae(right, service, p);
+            if let Some(id) = &p.market
+                && service.state().update(id).is_some()
+                && dialog::pill(right, tr("Update from Market"), false, true).clicked()
+            {
+                service.install(id);
+            }
         }
         if !removed && !p.problem.is_empty() && right.link(tr("Retry")).clicked() {
             service.scan(Request::Search);
@@ -432,7 +473,12 @@ impl View {
             .and_then(|d| d.parent())
             .and_then(|d| parent.strip_prefix(d).ok())
             .unwrap_or(parent);
-        draw(1, -9., tr(label(p)), color::TEXT, theme::body());
+        let kind = if p.market.is_some() {
+            source_label(p)
+        } else {
+            tr(label(p))
+        };
+        draw(1, -9., kind, color::TEXT, theme::body());
         draw(
             1,
             9.,

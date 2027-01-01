@@ -309,7 +309,11 @@ impl MarketPanel {
                 None => shelves::lines(&groups, &listed, &on),
                 Some((mine, entries)) => mine::lines(&groups, &entries.all, mine),
             };
-            (state.updates.len(), listed.len(), lines)
+            (
+                state.updates.len() + self.ae.updates(&state.updates),
+                listed.len(),
+                lines,
+            )
         };
         ui.spacing_mut().item_spacing.y = 1.0;
         ui.add_space(10.0);
@@ -325,7 +329,6 @@ impl MarketPanel {
             Some((all, false)),
             Page::Found(On::All),
         );
-        let updates = updates + self.ae.updates();
         let marked = (updates > 0).then_some((updates, true));
         let on = mine.is_some();
         let installed = side_entry(ui, tr("Installed"), marked, on).clicked();
@@ -335,7 +338,17 @@ impl MarketPanel {
             entry(
                 ui,
                 tr("All"),
-                Some((entries.all.len() + self.ae.snapshot.active.len(), false)),
+                Some((
+                    entries.all.len()
+                        + self
+                            .ae
+                            .snapshot
+                            .active
+                            .iter()
+                            .filter(|p| p.market.is_none())
+                            .count(),
+                    false,
+                )),
                 Page::Installed(Mine::On(On::All)),
             );
             let newer = updates;
