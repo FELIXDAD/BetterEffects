@@ -110,7 +110,7 @@ pub fn open(plugin: &Path, key: &str, options: Option<bae_model::Bytes>) -> Resu
                     });
                 let code = create(session.instance, flat, &mut session.instance_data);
                 if !flat.is_null() && session.instance_data != flat {
-                    super::script::free_mem(flat);
+                    drop(super::script::take_flat(flat));
                 }
                 check("instance setup", code)?;
             }
@@ -150,13 +150,18 @@ pub fn options() -> Result<bae_model::Bytes, String> {
         if flat.is_null() {
             return result.map(|()| Vec::new().into());
         }
-        let bytes = result.and_then(|()| {
-            super::script::bytes_of(flat).ok_or_else(|| "invalid tracker options handle".to_owned())
-        });
-        if flat != s.instance_data && flat != s.global_data {
-            super::script::free_mem(flat);
-        }
-        bytes.map(Into::into)
+        let bytes = if flat == s.instance_data || flat == s.global_data {
+            result?;
+            super::script::bytes_of(flat)
+        } else {
+            // Release a distinct allocation even if the callback failed.
+            let owned = super::script::take_flat(flat);
+            result?;
+            owned
+        };
+        bytes
+            .map(Into::into)
+            .ok_or_else(|| "invalid tracker options handle".to_owned())
     }
 }
 
