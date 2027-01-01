@@ -335,3 +335,21 @@ fn offline_pressure() {
     }
     assert_eq!(rows.len(), 300);
 }
+
+#[test]
+fn later_stroke_survives_two_concurrent_undos() {
+    let mut peers = editors::<2>();
+    draw(&mut peers[0], 1, false);
+    draw(&mut peers[0], 2, false);
+    settle(&mut peers);
+    check(&peers[1], &[1, 2], false);
+    let me = AuthorId::system();
+    peers[0].undo(&me).unwrap();
+    peers[0].undo(&me).unwrap();
+    draw(&mut peers[1], 3, false);
+    settle(&mut peers);
+    check(&peers[0], &[3], false);
+    peers[1].undo(&me).unwrap();
+    settle(&mut peers);
+    check(&peers[0], &[], false);
+}

@@ -48,10 +48,8 @@ pub(super) fn remember(stage: &Stage, label: &str, edits: &[Step]) -> Option<Box
     let layer = stage.sublayers.get(key)?;
     let start = floats(value.as_ref()).len();
     let tail = read(layer, path, attr, start);
-    if !matches!(attr.as_str(), DATA | EDGE)
-        || tail[0].is_empty()
-        || !tail[0].len().is_multiple_of(N)
-    {
+    let len = tail[0].len();
+    if !matches!(attr.as_str(), DATA | EDGE) || len == 0 || !len.is_multiple_of(N) {
         return None;
     }
     let id = layer.last_own_op();
@@ -71,8 +69,9 @@ fn ops(path: &PrimPath, attr: &str, [data, modes]: Arrays) -> impl Iterator<Item
 
 impl Stroke {
     fn find(&self, data: &[f64]) -> Option<usize> {
-        (self.start..data.len())
+        (0..data.len())
             .step_by(N)
+            .rev()
             .find(|&at| data[at..].starts_with(&self.tail[0]))
     }
 }
@@ -81,13 +80,13 @@ impl UndoEntry {
     pub(super) fn spare(&self, stage: &Stage) -> Option<Vec<Step>> {
         let stroke = self.stroke.as_ref()?;
         let (key, edit) = &self.edits[0];
-        let Op::SetValue { attr, .. } = &edit.op else {
+        let Op::SetValue { attr, value, .. } = &edit.op else {
             return None;
         };
         let layer = stage.sublayers.get(key)?;
         let path = layer.node_path(layer.reverts(edit)?)?;
         let [mut data, mut modes] = read(layer, path, attr, 0);
-        if data.len() == stroke.start + stroke.tail[0].len() && data.ends_with(&stroke.tail[0]) {
+        if data.strip_suffix(stroke.tail[0].as_slice()) == Some(floats(value.as_ref())) {
             return None;
         }
         let mut edits = Vec::new();
@@ -157,9 +156,14 @@ impl Stage {
                     let doc = layer.doc();
                     let last = ID::new(span.peer, end - 1);
                     let Some(c) = doc.get_change(last) else { break };
-                    let range = IdSpan::new(span.peer, c.id.counter.max(end - 2), end);
+                    let start = span.counter.start.max(c.id.counter).max(end - 2);
+                    let range = IdSpan::new(span.peer, start, end);
+                    let count = (end - start) as usize;
                     end = c.id.counter;
-                    if !brush(c.message()) || !doc.get_changed_containers_in(last, 1).contains(&map)
+                    if !brush(c.message())
+                        || !doc
+                            .get_changed_containers_in(ID::new(span.peer, start), count)
+                            .contains(&map)
                     {
                         continue;
                     }
@@ -174,7 +178,7 @@ impl Stage {
                     let [data, modes] = merged.get_or_insert_with(|| read(layer, &path, attr, 0));
                     let before = data.len();
                     for s in active {
-                        if data.len() >= s.start && s.find(data).is_none() {
+                        if s.find(data).is_none() {
                             data.extend(&s.tail[0]);
                             modes.extend(&s.tail[1]);
                         }
