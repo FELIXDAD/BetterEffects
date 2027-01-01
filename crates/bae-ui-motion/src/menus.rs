@@ -23,6 +23,15 @@ use crate::common;
 /// Workspace id of the motion workspace (priority for conflicts).
 pub const WORKSPACE: &str = "motion";
 
+/// A hidden Timeline can retain a draft. Only defer Duplicate for a
+/// field that actually received keyboard input in the last UI pass.
+pub fn clicked(mut inv: Invocation, ctx: Option<&egui::Context>) -> Invocation {
+    if inv.id == actions::ids::DUPLICATE && ctx.is_some_and(bae_ui::keymap::repeats_lines) {
+        inv.params["finish_expression"] = serde_json::Value::Bool(true);
+    }
+    inv
+}
+
 /// What an item needs to be enabled (AE greys the item otherwise).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Need {
@@ -140,8 +149,8 @@ pub fn need(path: &[&str], item: &Item) -> Need {
     match item.action {
         "edit.copy" | "edit.cut" | "motion.delete" => return LayersOrKeys,
         "edit.paste" => return Paste,
-        "motion.select_all" | "motion.deselect_all" => return Comp,
-        "motion.duplicate" | "motion.split" | "motion.order" => return Layers,
+        "motion.select_all" | "motion.deselect_all" | "motion.duplicate" => return Comp,
+        "motion.split" | "motion.order" => return Layers,
         "motion.ease"
         | "motion.toggle_hold"
         | "motion.reverse_keys"

@@ -341,7 +341,9 @@ pub(crate) fn not_taken(stage: &Stage, s: &Session, id: &str) -> &'static str {
 /// Whether `inv` has what it needs; else says what is missing.
 pub(crate) fn can_begin(cx: &PanelContext<'_>, session: &SharedSession, inv: &Invocation) -> bool {
     let why = missing(cx, session, inv);
-    if let Some(why) = why {
+    if let Some(why) = why
+        && !(why == NO_LAYER && inv.id == ids::DUPLICATE && inv.params["from_menu"] == true)
+    {
         say(cx, &inv.id, why);
     }
     why.is_none()
