@@ -55,14 +55,21 @@ fn remote_bar_slides_but_the_stage_and_hits_are_final() {
             .0
             .left()
     };
+    let distance = goal.left() - old.left();
+    let fraction = |h: &H| (painted(h) - old.left()) / distance;
     assert!(
-        (painted(&h) - old.left()).abs() < 1.,
-        "remote edit snapped to its end"
+        (0.01..0.4).contains(&fraction(&h)),
+        "no motion in the first frame"
     );
-    h.time += 0.07;
-    h.frame(&mut tl, vec![], Modifiers::NONE);
-    assert!(painted(&h) > old.left() && painted(&h) < goal.left());
-    h.time += 0.23;
+    for _ in 0..2 {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+    assert!(
+        (0.45..0.60).contains(&fraction(&h)),
+        "50ms: {}",
+        fraction(&h)
+    );
+    h.time += 0.051;
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert!((painted(&h) - goal.left()).abs() < 1.);
     assert_eq!(h.stage.revision(), revision);
@@ -103,12 +110,14 @@ fn key_halves_follow_the_bar_without_moving_the_hit_target() {
     );
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert!(tl.last_keys[0].1.x > at.x + 10.);
+    let dx = (tl.last_keys[0].1.x - at.x)
+        * (1. - (1. + std::f32::consts::TAU / 10.8) * (-std::f32::consts::TAU / 10.8).exp());
     let halves = h
         .painted_shapes
         .iter()
         .filter(|s| {
             matches!(&s.shape, egui::Shape::Path(p)
-        if p.points.first().is_some_and(|pt| pt.distance(at - vec2(0.,6.5))<0.1))
+        if p.points.first().is_some_and(|pt| pt.distance(at + vec2(dx,-6.5))<0.1))
         })
         .count();
     assert_eq!(halves, 4);
@@ -131,7 +140,6 @@ fn new_bar_expands_and_a_removed_bar_has_no_hit_box() {
         .unwrap()
         .clone();
     assert!(!h.painted_fills.iter().any(|(r, _)| *r == bar));
-    h.time += 0.08;
     h.frame(&mut tl, vec![], Modifiers::NONE);
     let short = |h: &H| {
         h.painted_fills.iter().any(|(r, _)| {
@@ -146,7 +154,6 @@ fn new_bar_expands_and_a_removed_bar_has_no_hit_box() {
     h.frame(&mut tl, vec![], Modifiers::NONE);
     remote(&mut h, "layer.delete", json!({"layers":[layer]}));
     h.frame(&mut tl, vec![], Modifiers::NONE);
-    h.time += 0.08;
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert!(short(&h));
     assert!(tl.last_bars.iter().all(|(l, _)| l != &layer));
@@ -249,11 +256,11 @@ fn numbered_keys_keep_their_own_centers_after_clipping_and_retargeting() {
     );
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert_eq!(tl.last_keys.len(), 1);
+    let end = tl.last_keys[0].1.x;
     assert!(
-        (painted(&h) - at.x).abs() < 1.,
+        (painted(&h) - (at.x + 0.116 * (end - at.x))).abs() < 1.,
         "a clipped key displaced its neighbor"
     );
-    h.time += 0.06;
     h.frame(&mut tl, vec![], Modifiers::NONE);
     let mid = painted(&h);
     assert!(mid < at.x && mid > tl.last_keys[0].1.x);
@@ -263,7 +270,8 @@ fn numbered_keys_keep_their_own_centers_after_clipping_and_retargeting() {
         json!({"layers":[layer], "delta":2*SEC}),
     );
     h.frame(&mut tl, vec![], Modifiers::NONE);
-    assert!((painted(&h) - mid).abs() < 1.);
+    // It continues briefly in the old direction while decelerating.
+    assert!(painted(&h) < mid);
     h.time += 0.20;
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert!((painted(&h) - at.x).abs() < 1.);
