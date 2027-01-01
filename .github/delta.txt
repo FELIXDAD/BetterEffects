@@ -1,0 +1,202 @@
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -476,0 +477,4 @@ pub struct FrameContext {
+@@ -560,0 +565,9 @@ pub struct OcioNames {
+@@ -592,0 +606 @@ impl FrameContext {
+@@ -1439 +1453 @@ pub struct EffectInfo {
+@@ -2041,0 +2056,2 @@ pub enum LayerDetail {
+@@ -2110,0 +2127,6 @@ impl std::fmt::Display for RunnerError {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -3,2 +3,2 @@
+@@ -18 +18 @@ AEGP Register Suite	AEGP_RegisterIdleHook	part	效果自己登记的、常驻的
+@@ -60 +60 @@ command	PF_Cmd_ARBITRARY_CALLBACK	part	新建、释放、复制、展平、还
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1090 +1089,0 @@ pub(crate) use idle_effects::answers_for_several;
+@@ -1091,0 +1091 @@ pub(crate) use menus::{asked, changed, chosen};
+@@ -2079,0 +2080,18 @@ unsafe extern "C" fn effect_call(
+@@ -2086 +2104 @@ unsafe extern "C" fn effect_call(
+@@ -2088 +2106 @@ unsafe extern "C" fn effect_call(
++++ b/crates/bae-aex-runner/src/aegp/idle_effects.rs
+@@ -92 +92 @@ fn refused() -> ae::A_Err {
+@@ -133,0 +134,21 @@ pub(super) fn on_effect(number: u32, body: &str) -> Result<String, ae::A_Err> {
++++ b/crates/bae-aex-runner/src/aegp/menus.rs
+@@ -53,0 +54,14 @@ pub fn commands() -> Vec<MenuCommand> {
+@@ -166 +180,2 @@ pub(super) unsafe extern "C" fn menu_hook(
+@@ -313,0 +329,21 @@ mod tests {
+@@ -315,0 +352 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/scene.rs
+@@ -502,0 +503,35 @@ mod tests {
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -1480,0 +1481 @@ pub(crate) struct FrameCall {
+@@ -6563,0 +6565 @@ impl Module {
++++ b/crates/bae-aex-runner/src/host/beside.rs
+@@ -1 +1 @@
+@@ -14 +14 @@ use after_effects_sys as ae;
+@@ -55,3 +55,16 @@ fn module(all: &mut Vec<Called>, plugin: &(PathBuf, u32)) -> usize {
+@@ -67 +80,2 @@ fn told(caller: &FrameCall, place: u32) -> Option<(&BesideEffect, FrameContext)>
+@@ -73 +87,35 @@ fn told(caller: &FrameCall, place: u32) -> Option<(&BesideEffect, FrameContext)>
+@@ -79,0 +128 @@ pub(crate) unsafe fn call(
+@@ -89 +138,6 @@ pub(crate) unsafe fn call(
+@@ -93 +147 @@ pub(crate) unsafe fn call(
+@@ -100,2 +154,13 @@ pub(crate) unsafe fn call(
+@@ -207,0 +273,32 @@ pub(crate) unsafe fn call(
++++ b/crates/bae-aex-runner/src/host/scene.rs
+@@ -73,0 +74 @@ impl FrameCall {
++++ b/crates/bae-aex-runner/src/lib.rs
+@@ -88,2 +88,2 @@ pub use aegp::{
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -237,3 +237,6 @@ fn describe(path: &Path) -> Result<Vec<Result<EffectInfo, String>>, String> {
++++ b/crates/bae-aex/src/catalog.rs
+@@ -1396,0 +1397,10 @@ fn register(
++++ b/crates/bae-aex/src/effect.rs
+@@ -115,0 +116 @@ pub struct Plugin {
+@@ -1159 +1160,2 @@ impl Plugin {
+@@ -1175 +1177,3 @@ impl Plugin {
+@@ -1234,0 +1239,5 @@ impl Plugin {
+@@ -2190,0 +2200,2 @@ impl AexEffect {
+@@ -2218,2 +2229,3 @@ impl AexEffect {
+@@ -2286,5 +2298,41 @@ impl AexEffect {
+@@ -3383,0 +3432 @@ impl AexEffect {
+@@ -4441,0 +4491 @@ fn asked_for_layers(e: &str, layers: &[bae_render::effect::SceneLayer]) -> bool
+@@ -4944,0 +4995 @@ impl Effect for AexEffect {
++++ b/crates/bae-aex/src/effect/scene.rs
+@@ -70,0 +71,50 @@ pub fn of(
++++ b/crates/bae-aex/src/learned.rs
+@@ -26,0 +27,2 @@ struct Stored {
+@@ -67,0 +70 @@ impl Stored {
++++ b/crates/bae-script/src/project_services.js
+@@ -829,2 +829,4 @@
++++ b/crates/bae-ui-motion/src/script_services.rs
+@@ -602,0 +603,5 @@ impl Desktop {
++++ b/apps/bae/src/shell/mod.rs
+@@ -3929,0 +3930,8 @@ impl Shell {
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -239,0 +240,4 @@ pub enum Panel {
+@@ -254,0 +259,4 @@ pub struct Notices {
+@@ -269,0 +278,5 @@ impl Notices {
+@@ -320,0 +334,23 @@ pub fn notices() -> Option<Notices> {
++++ b/crates/bae-aex-runner/examples/arbitrary_answers.rs
+@@ -0,0 +1,253 @@
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -519,2 +519,2 @@ fn viewed(view: ae::AEGP_ItemViewP) -> Option<u32> {
+@@ -533,3 +533,3 @@ unsafe extern "C" fn playback_time(
+@@ -543,4 +543,5 @@ unsafe extern "C" fn playback_time(
+@@ -548,0 +550,13 @@ unsafe extern "C" fn playback_time(
+@@ -693,0 +708,31 @@ mod tests {
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -816,0 +817,12 @@ pub fn wants_panels_again() -> bool {
+@@ -1468,0 +1481 @@ pub(crate) struct FrameCall {
+@@ -6246 +6259 @@ impl Module {
+@@ -6256,2 +6269,6 @@ impl Module {
+@@ -6547,0 +6565 @@ impl Module {
+@@ -8408,0 +8427,22 @@ pub(crate) mod tests {
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -399,0 +400,3 @@ impl Module {
+@@ -410,0 +414,2 @@ impl Module {
+@@ -412 +417,11 @@ impl Module {
+@@ -528,0 +544,6 @@ impl Module {
+@@ -1124,0 +1146,51 @@ pub(super) mod tests {
+@@ -1221 +1293,3 @@ pub(super) mod tests {
++++ b/crates/bae-ui-motion/src/session.rs
+@@ -1707,0 +1708,17 @@ impl Session {
+@@ -3108,0 +3126,18 @@ mod tests {
++++ b/apps/bae/src/shell/mod.rs
+@@ -3929,0 +3930,8 @@ impl Shell {
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -239,0 +240,4 @@ pub enum Panel {
+@@ -254,0 +259,4 @@ pub struct Notices {
+@@ -269,0 +278,5 @@ impl Notices {
+@@ -320,0 +334,23 @@ pub fn notices() -> Option<Notices> {
++++ b/crates/bae-aex-runner/examples/arbitrary_answers.rs
+@@ -0,0 +1,253 @@
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -519,2 +519,2 @@ fn viewed(view: ae::AEGP_ItemViewP) -> Option<u32> {
+@@ -533,3 +533,3 @@ unsafe extern "C" fn playback_time(
+@@ -543,4 +543,5 @@ unsafe extern "C" fn playback_time(
+@@ -548,0 +550,13 @@ unsafe extern "C" fn playback_time(
+@@ -693,0 +708,31 @@ mod tests {
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -816,0 +817,12 @@ pub fn wants_panels_again() -> bool {
+@@ -1468,0 +1481 @@ pub(crate) struct FrameCall {
+@@ -6246 +6259 @@ impl Module {
+@@ -6256,2 +6269,6 @@ impl Module {
+@@ -6547,0 +6565 @@ impl Module {
+@@ -8408,0 +8427,22 @@ pub(crate) mod tests {
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -399,0 +400,3 @@ impl Module {
+@@ -410,0 +414,2 @@ impl Module {
+@@ -412 +417,11 @@ impl Module {
+@@ -528,0 +544,6 @@ impl Module {
+@@ -1124,0 +1146,51 @@ pub(super) mod tests {
+@@ -1221 +1293,3 @@ pub(super) mod tests {
++++ b/crates/bae-ui-motion/src/session.rs
+@@ -1707,0 +1708,17 @@ impl Session {
+@@ -3108,0 +3126,18 @@ mod tests {
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -476,0 +477,4 @@ pub struct FrameContext {
+@@ -560,0 +565,9 @@ pub struct OcioNames {
+@@ -592,0 +606 @@ impl FrameContext {
+@@ -1439 +1453 @@ pub struct EffectInfo {
+@@ -2041,0 +2056,2 @@ pub enum LayerDetail {
+@@ -2110,0 +2127,6 @@ impl std::fmt::Display for RunnerError {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -3,2 +3,2 @@
+@@ -18 +18 @@ AEGP Register Suite	AEGP_RegisterIdleHook	part	效果自己登记的、常驻的
+@@ -60 +60 @@ command	PF_Cmd_ARBITRARY_CALLBACK	part	新建、释放、复制、展平、还
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1090 +1089,0 @@ pub(crate) use idle_effects::answers_for_several;
+@@ -1091,0 +1091 @@ pub(crate) use menus::{asked, changed, chosen};
+@@ -2079,0 +2080,18 @@ unsafe extern "C" fn effect_call(
+@@ -2086 +2104 @@ unsafe extern "C" fn effect_call(
+@@ -2088 +2106 @@ unsafe extern "C" fn effect_call(
++++ b/crates/bae-aex-runner/src/aegp/idle_effects.rs
+@@ -92 +92 @@ fn refused() -> ae::A_Err {
+@@ -133,0 +134,21 @@ pub(super) fn on_effect(number: u32, body: &str) -> Result<String, ae::A_Err> {
++++ b/crates/bae-aex-runner/src/aegp/menus.rs
+@@ -53,0 +54,14 @@ pub fn commands() -> Vec<MenuCommand> {
+@@ -166 +180,2 @@ pub(super) unsafe extern "C" fn menu_hook(
+@@ -313,0 +329,21 @@ mod tests {
+@@ -315,0 +352 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/scene.rs
+@@ -502,0 +503,35 @@ mod tests {
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -1480,0 +1481 @@ pub(crate) struct FrameCall {
+@@ -6563,0 +6565 @@ impl Module {
++++ b/crates/bae-aex-runner/src/host/beside.rs
+@@ -1 +1 @@
+@@ -14 +14 @@ use after_effects_sys as ae;
+@@ -55,3 +55,16 @@ fn module(all: &mut Vec<Called>, plugin: &(PathBuf, u32)) -> usize {
+@@ -67 +80,2 @@ fn told(caller: &FrameCall, place: u32) -> Option<(&BesideEffect, FrameContext)>
+@@ -73 +87,35 @@ fn told(caller: &FrameCall, place: u32) -> Option<(&BesideEffect, FrameContext)>
+@@ -79,0 +128 @@ pub(crate) unsafe fn call(
+@@ -89 +138,6 @@ pub(crate) unsafe fn call(
+@@ -93 +147 @@ pub(crate) unsafe fn call(
+@@ -100,2 +154,13 @@ pub(crate) unsafe fn call(
+@@ -207,0 +273,32 @@ pub(crate) unsafe fn call(
++++ b/crates/bae-aex-runner/src/host/scene.rs
+@@ -73,0 +74 @@ impl FrameCall {
++++ b/crates/bae-aex-runner/src/lib.rs
+@@ -88,2 +88,2 @@ pub use aegp::{
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -237,3 +237,6 @@ fn describe(path: &Path) -> Result<Vec<Result<EffectInfo, String>>, String> {
++++ b/crates/bae-aex/src/catalog.rs
+@@ -1396,0 +1397,10 @@ fn register(
++++ b/crates/bae-aex/src/effect.rs
+@@ -115,0 +116 @@ pub struct Plugin {
+@@ -1159 +1160,2 @@ impl Plugin {
+@@ -1175 +1177,3 @@ impl Plugin {
+@@ -1234,0 +1239,5 @@ impl Plugin {
+@@ -2190,0 +2200,2 @@ impl AexEffect {
+@@ -2218,2 +2229,3 @@ impl AexEffect {
+@@ -2286,5 +2298,41 @@ impl AexEffect {
+@@ -3383,0 +3432 @@ impl AexEffect {
+@@ -4441,0 +4491 @@ fn asked_for_layers(e: &str, layers: &[bae_render::effect::SceneLayer]) -> bool
+@@ -4944,0 +4995 @@ impl Effect for AexEffect {
++++ b/crates/bae-aex/src/effect/scene.rs
+@@ -70,0 +71,50 @@ pub fn of(
++++ b/crates/bae-aex/src/learned.rs
+@@ -26,0 +27,2 @@ struct Stored {
+@@ -67,0 +70 @@ impl Stored {
++++ b/crates/bae-script/src/project_services.js
+@@ -829,2 +829,4 @@
++++ b/crates/bae-ui-motion/src/script_services.rs
+@@ -602,0 +603,5 @@ impl Desktop {

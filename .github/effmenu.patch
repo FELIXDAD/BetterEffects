@@ -1,0 +1,128 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 722fe3a5a72..84ce8caa2c8 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1436,7 +1436,7 @@ pub struct EffectInfo {
+     /// The plug-in asked for idle time (AEGP_RegisterIdleHook).
+     #[serde(default)]
+     pub idle: bool,
+-    /// Commands of this effect, announced only by its own process.
++    /// Commands from this effect's setup, scoped to its index in the file.
+     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+     pub commands: Vec<MenuCommand>,
+ }
+diff --git a/crates/bae-aex-runner/src/aegp.rs b/crates/bae-aex-runner/src/aegp.rs
+index f6143113d7e..c9842b3e978 100644
+--- a/crates/bae-aex-runner/src/aegp.rs
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1087,8 +1087,8 @@ pub mod tracker;
+ pub use application::wants_idle_time;
+ pub(crate) use comp::step;
+ pub(crate) use idle_effects::answers_for_several;
+-pub use menus::commands;
+ pub(crate) use menus::{asked, changed, chosen};
++pub use menus::{commands, described_commands};
+ pub(crate) use panels::{float, has_hidden_panels, hide_palettes};
+ pub use register::over;
+ pub(crate) use scene::scene_at;
+diff --git a/crates/bae-aex-runner/src/aegp/menus.rs b/crates/bae-aex-runner/src/aegp/menus.rs
+index dc6b2ee9ca3..54ab05a8a51 100644
+--- a/crates/bae-aex-runner/src/aegp/menus.rs
++++ b/crates/bae-aex-runner/src/aegp/menus.rs
+@@ -51,6 +51,20 @@ pub fn commands() -> Vec<MenuCommand> {
+     all().clone()
+ }
+ 
++/// A description process can load several effects from one file. Their
++/// live menu processes each start fresh, so keep identifiers local to each
++/// description too, including after a failed setup. Never run hooks here.
++pub fn described_commands() -> Vec<MenuCommand> {
++    if NEXT.load(Ordering::Relaxed) != FIRST {
++        NEXT.store(FIRST, Ordering::Relaxed);
++    }
++    if !CHANGED.load(Ordering::Relaxed) {
++        return Vec::new();
++    }
++    CHANGED.store(false, Ordering::Relaxed);
++    std::mem::take(&mut *all())
++}
++
+ /// [`commands`], if they are others than when that was asked last.
+ pub(crate) fn changed() -> Option<Vec<MenuCommand>> {
+     CHANGED.load(Ordering::Relaxed).then(commands)
+@@ -163,7 +177,8 @@ pub(super) unsafe extern "C" fn menu_hook(
+ }
+ 
+ /// AE 26.2.1's first is 5040.
+-static NEXT: AtomicI32 = AtomicI32::new(5040);
++const FIRST: i32 = 5040;
++static NEXT: AtomicI32 = AtomicI32::new(FIRST);
+ 
+ unsafe extern "C" fn unique(command: *mut ae::AEGP_Command) -> ae::A_Err {
+     // SAFETY: the plug-in's out value.
+@@ -311,8 +326,30 @@ mod tests {
+ 
+     /// Chosen, the hooks of a command and those of all are called; only what the plug-in
+     /// turns on can be chosen.
++    static MENU_TEST: Mutex<()> = Mutex::new(());
++
++    #[test]
++    fn menu_descriptions_are_local_to_each_effect_in_a_file() {
++        let _menu = MENU_TEST.lock().unwrap_or_else(PoisonError::into_inner);
++        let _ = described_commands();
++        for title in [c"First Panel", c"Other Panel"] {
++            let mut id = 0;
++            // SAFETY: this test owns the command slot and zero-terminated name.
++            unsafe {
++                assert_eq!(unique(&mut id), ok());
++                assert_eq!(insert(id, title.as_ptr(), 7, -1), ok());
++            }
++            let items = described_commands();
++            assert_eq!(items.len(), 1);
++            assert_eq!(items[0].id, FIRST);
++            assert_eq!(items[0].name, title.to_str().unwrap());
++            assert!(commands().is_empty());
++        }
++    }
++
+     #[test]
+     fn commands_are_shown_and_run() {
++        let _menu = MENU_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+         // SAFETY: values of this test, and hooks as AE calls them.
+         unsafe {
+             let (mut one, mut two) = (0, 0);
+diff --git a/crates/bae-aex-runner/src/lib.rs b/crates/bae-aex-runner/src/lib.rs
+index 04758b17a14..236c66d0b51 100644
+--- a/crates/bae-aex-runner/src/lib.rs
++++ b/crates/bae-aex-runner/src/lib.rs
+@@ -85,8 +85,8 @@ mod trace;
+ pub mod using;
+ 
+ pub use aegp::{
+-    Script, commands, discover, discovered, has_idle_hooks, idle, over, script, set_idle_stamp,
+-    tracker, wants_idle_time, with_scripts,
++    Script, commands, described_commands, discover, discovered, has_idle_hooks, idle, over, script,
++    set_idle_stamp, tracker, wants_idle_time, with_scripts,
+ };
+ pub use crash::{ending, report_crashes};
+ pub use trace::timing_on;
+diff --git a/crates/bae-aex-runner/src/main.rs b/crates/bae-aex-runner/src/main.rs
+index 7ccd437f53d..25bf8beee0b 100644
+--- a/crates/bae-aex-runner/src/main.rs
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -234,9 +234,12 @@ fn describe(path: &Path) -> Result<Vec<Result<EffectInfo, String>>, String> {
+             if what.kind != PluginKind::Effect {
+                 return Err(format!("{} is no effect", what.name));
+             }
+-            let module =
+-                std::mem::ManuallyDrop::new(Module::load(path, i).map_err(|e| e.to_string())?);
+-            Ok(info(&module))
++            let loaded = Module::load(path, i);
++            let commands = bae_aex_runner::described_commands();
++            let module = std::mem::ManuallyDrop::new(loaded.map_err(|e| e.to_string())?);
++            let mut described = info(&module);
++            described.commands = commands;
++            Ok(described)
+         })
+         .collect())
+ }
