@@ -521,6 +521,8 @@ AEGP RenderQueue Monitor 的监听器可以在通用插件启动时登记。即�
 
 渲染设置和输出模块设置保留面板摘要，并合入脚本接口的设置和命名模板。只列参与导出的模块。告警按模块去重，失败时先报告错误再通知单项结束。进度通知携带已输出和总帧数。QueueEvent::Frame.at 有值时，插件还能取当前输出帧号与合成时间，按导出范围、帧率和跳帧换算。缩略图从已映射的输出取样，最长边 128，按 ARGB 排列。设置键名、顺序、帧号及缩略图格式待与 AE 核对。
 
+[参数定义文档](https://ae-plugins.docsforadobe.dev/effect-basics/PF_ParamDef/)在“Parameter UI Flags”和“Parameter Flags”里分别说明，AE 忽略 PF_PUI_RADIO_BUTTON 和 PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE，只有 Premiere 使用这两项。BAE 原样保留标志。弹出菜单仍用下拉列表，图层参数仍按同一套取样规则读取。
+
 [交互回调文档](https://ae-plugins.docsforadobe.dev/effect-details/interaction-callback-functions/)明确说明登记自绘界面时不采用 `PF_UIAlignment`。合成和图层窗口继续按画面在面板中的实际位置绘制和命中。登记宽高对 AE 的影响待测，不能据此调整插件的坐标或裁剪区域。
 
 [自绘事件](https://ae-plugins.docsforadobe.dev/effect-ui-events/PF_EventUnion/)的点击和拖动传 `PF_DoClickEventInfo`，包含时间、位置、连击数、修饰键和拖动状态。Mac 的 Control 和 Command 分开上报。现用 Mac 和 Windows 绑定中 `PF_EventUnion` 均无 `PF_PointerEventInfo` 成员，数位笔结构只出现在这个未接入的结构中。总表的“不用”仅指这两份绑定的事件入口，不表示 AE 或设备不支持数位笔。
