@@ -384,6 +384,8 @@ pub enum Progress {
     Tick(u64, Option<u8>),
     /// The plug-in has finished.
     End(u64),
+    /// Poll the cancel button without reporting any progress.
+    Poll(u64),
 }
 
 /// The most recently opened progress dialog still alive.
@@ -456,6 +458,13 @@ pub(crate) fn update(pid: u32, op: Progress) -> crate::general::Answer {
             }
             work.percent = percent;
         }
+        Progress::Poll(key) => {
+            return if list.iter().any(|w| w.owner == (pid, key) && w.cancelled) {
+                Answer::Cancelled
+            } else {
+                Answer::Noted
+            };
+        }
         Progress::End(key) => list.retain(|w| w.owner != (pid, key)),
     }
     drop(list);
@@ -482,6 +491,9 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
     cancel(first.id);
     assert_eq!(tick(42), Answer::Noted);
     cancel(top.id);
+    assert_eq!(update(42, Progress::Poll(1)), Answer::Cancelled);
+    assert_eq!(update(41, Progress::Poll(1)), Answer::Noted);
+    assert_eq!(work().unwrap().percent, Some(50));
     assert_eq!(tick(42), Answer::Cancelled);
     assert_eq!(update(42, Progress::End(1)), Answer::Noted);
     assert_eq!(work().unwrap().id, first.id);
