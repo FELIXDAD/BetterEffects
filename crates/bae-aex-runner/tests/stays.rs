@@ -316,7 +316,8 @@ fn point_tracking_uses_the_selected_world_and_keeps_context_between_frames() {
     runner.close_tracker().unwrap();
     let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
     for row in [
-        "source\tsize\ttrack\t0\t2 32 24",
+        // The disabled point stays in the project but is absent from the callback.
+        "source\tsize\ttrack\t0\t1 32 24",
         "frame\tworld\ttrack\t0\t32 24 Some([2, 2, 2, 2])",
         "feature\tworld\ttrack\t0\t4 4 Some([255, 77, 128, 179])",
         "AEGP_GetTrackData\tread\ttracker\t0\ttrue",

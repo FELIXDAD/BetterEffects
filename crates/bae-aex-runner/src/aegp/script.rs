@@ -274,9 +274,7 @@ pub(super) unsafe fn bytes_of(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
 
 /// Transfer one of our blocks to the host without copying its bytes.
 pub(super) fn take_flat(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
-    if blocks().remove(&(handle as usize)).is_none() {
-        return None;
-    }
+    blocks().remove(&(handle as usize))?;
     // SAFETY: removing this live entry gives us exclusive ownership of
     // the Box made by new_block. No plug-in code runs under the lock.
     Some(unsafe { Box::from_raw(handle.cast::<Block>()) }.bytes)
@@ -658,10 +656,8 @@ mod tests {
         let alloc = |id, size| {
             let mut handle = std::ptr::null_mut();
             // SAFETY: the name and output are valid for the call.
-            assert_eq!(
-                unsafe { new_mem(id, c"probe".as_ptr(), size, 0, &mut handle) },
-                ok()
-            );
+            let result = unsafe { new_mem(id, c"probe".as_ptr(), size, 0, &mut handle) };
+            assert_eq!(result, ok());
             handle
         };
         let hidden = new_block(vec![0; 31]);

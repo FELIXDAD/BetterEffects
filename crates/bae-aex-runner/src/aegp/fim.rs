@@ -360,7 +360,13 @@ mod tests {
             // Its dialog is not a recorded numerical callback return value.
             assert_ne!(set(id, 0, &calls), 0);
             assert_ne!(set(id, 3, &calls), 0);
-            assert!(registered(4).is_empty());
+            // registered() consumes the startup table. Inspect it in place
+            // so the valid follow-up addresses the same flavor.
+            STARTING.with_borrow(|entries| {
+                let f = &entries[(id - 1) as usize];
+                assert_eq!(f.format.import_modes, 0);
+                assert!(f.callbacks.iter().all(Option::is_none));
+            });
             assert_eq!(set(id, 1, &calls), 0);
             calls.refcon = std::ptr::dangling_mut();
             assert_eq!(set(id, 2, &calls), 0);
