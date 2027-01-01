@@ -1,0 +1,52 @@
+name: Roto real mouse and magnification
+on:
+  push:
+    branches: [tmp/roto-018-reopen]
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONUTF8: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 53111602904
+          name: roto-window-binaries
+          path: target/debug
+          github-token: ${{ github.token }}
+      - name: Set up the display
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet comtypes pillow
+          New-Item -Type Directory -Force results, work/home, work/bae
+          "BAE_HOME=$pwd\work\bae" >> $env:GITHUB_ENV
+          "HOME=$pwd\work\home" >> $env:GITHUB_ENV
+      - name: Draw and subtract at N, play to N plus 30, capture three frames
+        if: ${{ !cancelled() }}
+        env:
+          BAE_LANG: en-US
+        run: python -u tools/windows/r18_mouse.py target/debug/bae.exe results/en 2>&1 | Tee-Object -FilePath results/en.log
+      - name: Reopen the drawn file in the old version and save back
+        if: ${{ !cancelled() }}
+        run: |
+          $folder = if (Test-Path results/en/drawn.bae) { "results/en" } else { "results/zh" }
+          python -u tools/windows/r18_reopen.py target/debug/bae017.exe target/debug/bae.exe $folder
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: roto-018-mouse
+          path: |
+            results/*.log
+            results/*/*.png
+            results/*/*.txt
+            results/*/*.json
+            results/*/*/*.txt
+            results/*/*/*.png
+          retention-days: 5
