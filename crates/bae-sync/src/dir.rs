@@ -6162,6 +6162,34 @@ mod tests {
         assert!(t.behind.is_empty());
     }
 
+    #[cfg(feature = "test-nas")]
+    #[test]
+    fn slow_compaction_retries_after_an_outage_and_a_refused_rename() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, clock, doc) = slow_writer(tmp.path());
+        let path = t.log_path(&root());
+        let before = fs::read(&path).unwrap();
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        let updates = tmp.path().join(UPDATES);
+        let offline = tmp.path().join("offline");
+        fs::rename(&updates, &offline).unwrap();
+        assert!(t.send_snapshot_of(&root(), &doc));
+        fs::rename(&offline, &updates).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), before);
+        clock.advance(Duration::from_secs(30));
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        let guard = test_fs::Reader::hold(&path);
+        assert!(t.send_snapshot_of(&root(), &doc));
+        drop(guard);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(t.stats.compactions, 0);
+        assert!(t.behind.is_empty());
+        clock.advance(Duration::from_secs(30));
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        assert!(t.send_snapshot_of(&root(), &doc));
+        assert_eq!(t.stats.compactions, 1);
+    }
+
     #[test]
     fn a_lost_compaction_request_is_asked_again_once_the_log_doubled() {
         let tmp = tempfile::tempdir().unwrap();
