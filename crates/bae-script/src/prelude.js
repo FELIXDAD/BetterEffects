@@ -265,14 +265,11 @@
     var left = wanted.length;
     // AE 26.2.1 lists selected transforms before effects, even though
     // property(index) enumerates Effects first. Only reorder this local list.
-    var roots = layer._groups();
-    for (var j = 1; j < roots.length; j++) {
-      if (roots[j - 1]._m === "ADBE Effect Parade" && roots[j]._m === "ADBE Transform Group") {
-        var effects = roots[j - 1];
-        roots[j - 1] = roots[j];
-        roots[j] = effects;
-        break;
-      }
+    var roots = layer._groups(), at = layer._table().indexOf(EFFECTS);
+    if (at >= 0 && layer._table()[at + 1] === PLACE) {
+      var effects = roots[at];
+      roots[at] = roots[at + 1];
+      roots[at + 1] = effects;
     }
     (function visit(list) {
       for (var i = 0; i < list.length && left; i++) {
