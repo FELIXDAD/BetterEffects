@@ -243,4 +243,156 @@ fn command_readers_match_serde() {
         duration: 1,
         origin: [1, 1],
     });
+    reader::case!(crate::import::ImportItems {
+        files: [],
+        folder_label: null,
+        parent: null,
+        comp: null,
+        precompose: true,
+        create_comp: true,
+        footage_markers: null,
+    });
+    reader::case!(crate::import::NewItem {
+        kind: "solid",
+        name: "example",
+        width: 1,
+        height: 1,
+        pixel_aspect: null,
+        color: null,
+        frame_rate: null,
+        duration: null,
+        parent: null,
+        replace: null,
+    });
+    reader::case!(crate::import::ReloadFiles { items: [] });
+    reader::case!(crate::import::ReplaceFile {
+        item: "/a",
+        file: {"path": "sample.png"},
+        keep_name: true,
+        keep_interpretation: true,
+    });
+    reader::case!(crate::insert_time::InsertTime {
+        comp: "/a",
+        time: 1,
+        duration: 1,
+        above: true,
+    });
+    reader::case!(crate::items::DuplicateItems { items: [] });
+    reader::case!(crate::items::PasteItems {
+        items: [],
+        folder: null
+    });
+    reader::case!(crate::keys::Constrain {
+        paths: [],
+        attr: "example",
+        on: true,
+        match_dimensions: true,
+        time: 1,
+    });
+    reader::case!(crate::keys::DeleteKeys { keys: [] });
+    reader::case!(crate::keys::EaseKeys {
+        keys: [],
+        mode: "easy_ease",
+        influence: null
+    });
+    reader::case!(crate::keys::EditKeys { edits: [] });
+    reader::case!(crate::keys::ExponentialScale { keys: [] });
+    reader::case!(crate::keys::MoveKeys { keys: [], delta: 1 });
+    reader::case!(crate::keys::PasteKeys {
+        path: "/a",
+        attr: "example",
+        time: 1,
+        keys: [],
+        reversed: true,
+    });
+    reader::case!(crate::keys::PasteKeysMany {
+        items: [],
+        reversed: true,
+        values: true
+    });
+    reader::case!(crate::keys::ReverseKeys { keys: [] });
+    reader::case!(crate::keys::SetAnimated {
+        path: "/a",
+        attr: "example",
+        animated: true,
+        time: 1,
+    });
+    reader::case!(crate::keys::SetAt {
+        auto_key: true,
+        path: "/a",
+        attr: "example",
+        time: 1,
+        value: {"type": "float", "value": 42.0},
+        exact: true,
+    });
+    reader::case!(crate::keys::SetInterpolation {
+        keys: [],
+        interp_in: null,
+        interp_out: null,
+        keep_curve: true,
+    });
+    reader::case!(crate::keys::SetMany {
+        auto_key: true,
+        exact: true,
+        edits: []
+    });
+    reader::case!(crate::layer::CreateLayers { layers: [] });
+    reader::case!(crate::layer::DeleteItems { paths: [] });
+    reader::case!(crate::layer::DeleteLayers {
+        layers: [],
+        time: 1
+    });
+    reader::case!(crate::layer::DuplicateLayers { layers: [] });
+    reader::case!(crate::layer::PasteLayers {
+        comp: "/a",
+        layers: [],
+        above: null,
+        time: null
+    });
+    reader::case!(crate::layer::ReorderLayers {
+        layers: [],
+        index: 1
+    });
+    reader::case!(crate::layer::SequenceLayers {
+        layers: [],
+        overlap: 1,
+        transition: "off"
+    });
+    reader::case!(crate::layer::SetLayerAttr {
+        layers: [],
+        attr: "example",
+        value: {"type": "float", "value": 42.0},
+        sampling: null,
+        enable_comp_switch: true,
+        nested: true,
+    });
+    reader::case!(crate::layer::SetParent {
+        layers: [],
+        parent: null,
+        keep_transform: true,
+        time: 1,
+        move_to_parent: true,
+    });
+    reader::case!(crate::layer::ShiftLayers {
+        layers: [],
+        delta: 1
+    });
+    reader::case!(crate::layer::SlipLayers {
+        layers: [],
+        delta: 1,
+        keys: []
+    });
+    reader::case!(crate::layer::SoloOnly { layer: "/a" });
+    reader::case!(crate::layer::SplitLayers {
+        layers: [],
+        time: 1,
+        above: true
+    });
+    reader::case!(crate::layer::TrimLayers {
+        layers: [],
+        in_point: null,
+        out_point: null
+    });
+    reader::case!(crate::layer_instance::Create3dInstance { layers: [] });
+    reader::case!(crate::light_background::CreateEnvironmentBackground { light: "/a" });
 }
