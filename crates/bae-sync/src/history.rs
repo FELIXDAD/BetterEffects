@@ -2397,7 +2397,7 @@ impl Placement {
     }
 
     fn parse(json: &str) -> Option<Placement> {
-        let v: serde_json::Value = serde_json::from_str(json).ok()?;
+        let v = bae_model::parse_json_value(json).ok()?;
         let id = |k: &str| v.get(k)?.as_str().and_then(|s| SublayerId::new(s).ok());
         Some(Placement {
             above: id("above"),

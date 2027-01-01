@@ -266,7 +266,7 @@ fn effect(doc: &LoroDoc, node: TreeID) -> Option<String> {
     else {
         return None;
     };
-    match serde_json::from_str(v.as_str()).ok()? {
+    match bae_model::Value::from_stored_json(v.as_str())? {
         bae_model::Value::String(s) => Some(s),
         _ => None,
     }

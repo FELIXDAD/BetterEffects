@@ -64,15 +64,11 @@ impl Element {
         };
         let s: &str = s;
         match self {
-            Element::Value => serde_json::from_str::<Value>(s)
-                .ok()
-                .map(ElementValue::Value),
+            Element::Value => Value::from_stored_json(s).map(ElementValue::Value),
             Element::Expression => serde_json::from_str::<Expression>(s)
                 .ok()
                 .map(ElementValue::Expression),
-            Element::Keyframe(_) => serde_json::from_str::<Keyframe>(s)
-                .ok()
-                .map(ElementValue::Keyframe),
+            Element::Keyframe(_) => Keyframe::from_stored_json(s).map(ElementValue::Keyframe),
         }
     }
 }

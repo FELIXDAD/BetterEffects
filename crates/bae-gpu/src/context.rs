@@ -216,10 +216,8 @@ impl fmt::Display for DeviceLostInfo {
 }
 
 /// Errors from GPU setup and surface management.
-#[derive(thiserror::Error)]
 pub enum GpuError {
     /// No adapter matched the descriptor.
-    #[error("no usable GPU adapter found (backends: {backends}; seen: {seen})")]
     NoAdapter {
         /// Backends that were searched.
         backends: String,
@@ -227,7 +225,6 @@ pub enum GpuError {
         seen: String,
     },
     /// The adapter lacks required features.
-    #[error("adapter `{adapter}` lacks required features: {missing}")]
     MissingFeatures {
         /// Adapter name.
         adapter: String,
@@ -235,33 +232,81 @@ pub enum GpuError {
         missing: wgpu::Features,
     },
     /// Device creation failed.
-    #[error("failed to create the GPU device: {0}")]
-    RequestDevice(#[from] wgpu::RequestDeviceError),
+    RequestDevice(wgpu::RequestDeviceError),
     /// Surface creation failed.
-    #[error("failed to create a window surface: {0}")]
-    CreateSurface(#[from] wgpu::CreateSurfaceError),
+    CreateSurface(wgpu::CreateSurfaceError),
     /// The surface cannot be presented by the selected adapter.
-    #[error("the window surface is not supported by adapter `{0}`")]
     SurfaceUnsupported(String),
     /// The surface was lost and must be recreated from the window.
-    #[error("the window surface was lost")]
     SurfaceLost,
     /// A surface / texture configuration is not supported.
-    #[error("unsupported configuration: {0}")]
     Unsupported(String),
     /// The system stopped the GPU's work each time it was tried
     /// ([`crate::stopped_submissions`]).
-    #[error("the system keeps stopping the GPU's work")]
     Stopped,
     /// The device was lost; recreate the context.
-    #[error("{0}")]
     DeviceLost(DeviceLostInfo),
     /// Mapping a buffer for readback failed.
-    #[error("buffer mapping failed: {0}")]
     Map(String),
     /// Waiting for the GPU failed.
-    #[error("waiting for the GPU failed: {0}")]
-    Poll(#[from] wgpu::PollError),
+    Poll(wgpu::PollError),
+}
+
+// Keep the wgpu error vtables (including shader validation) in this crate.
+// Otherwise each conversion to a dynamic error can pull in its own copy.
+impl std::error::Error for GpuError {
+    #[inline(never)]
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::RequestDevice(e) => Some(e),
+            Self::CreateSurface(e) => Some(e),
+            Self::Poll(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for GpuError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoAdapter { backends, seen } => write!(
+                f,
+                "no usable GPU adapter found (backends: {backends}; seen: {seen})"
+            ),
+            Self::MissingFeatures { adapter, missing } => {
+                write!(f, "adapter `{adapter}` lacks required features: {missing}")
+            }
+            Self::RequestDevice(e) => write!(f, "failed to create the GPU device: {e}"),
+            Self::CreateSurface(e) => write!(f, "failed to create a window surface: {e}"),
+            Self::SurfaceUnsupported(s) => {
+                write!(f, "the window surface is not supported by adapter `{s}`")
+            }
+            Self::SurfaceLost => f.write_str("the window surface was lost"),
+            Self::Unsupported(s) => write!(f, "unsupported configuration: {s}"),
+            Self::Stopped => f.write_str("the system keeps stopping the GPU's work"),
+            Self::DeviceLost(info) => write!(f, "{info}"),
+            Self::Map(s) => write!(f, "buffer mapping failed: {s}"),
+            Self::Poll(e) => write!(f, "waiting for the GPU failed: {e}"),
+        }
+    }
+}
+
+impl From<wgpu::RequestDeviceError> for GpuError {
+    fn from(error: wgpu::RequestDeviceError) -> Self {
+        Self::RequestDevice(error)
+    }
+}
+
+impl From<wgpu::CreateSurfaceError> for GpuError {
+    fn from(error: wgpu::CreateSurfaceError) -> Self {
+        Self::CreateSurface(error)
+    }
+}
+
+impl From<wgpu::PollError> for GpuError {
+    fn from(error: wgpu::PollError) -> Self {
+        Self::Poll(error)
+    }
 }
 
 // Keep the full device error (including shader validation) in one crate.

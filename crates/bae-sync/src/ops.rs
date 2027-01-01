@@ -307,7 +307,7 @@ pub(crate) fn agent_of(message: &serde_json::Value) -> Option<&str> {
 pub(crate) fn parse_message(
     msg: Option<&str>,
 ) -> (Option<AuthorId>, Option<String>, Option<String>) {
-    let Some(v) = msg.and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok()) else {
+    let Some(v) = msg.and_then(|m| bae_model::parse_json_value(m).ok()) else {
         return (None, None, None);
     };
     let agent = agent_of(&v).map(str::to_owned);

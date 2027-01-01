@@ -30,3 +30,21 @@ pub fn parse_json_value(text: &str) -> serde_json::Result<Value> {
 pub fn pretty_json_value(value: &Value) -> serde_json::Result<String> {
     serde_json::to_string_pretty(value)
 }
+
+// A keyframe can contain a whole text document. Keep these parsers with
+// the storage code so sync clients do not instantiate the same readers.
+impl crate::Value {
+    /// Decode an attribute value from its stored JSON.
+    #[inline(never)]
+    pub fn from_stored_json(text: &str) -> Option<Self> {
+        serde_json::from_str(text).ok()
+    }
+}
+
+impl crate::Keyframe {
+    /// Decode a keyframe from its stored JSON.
+    #[inline(never)]
+    pub fn from_stored_json(text: &str) -> Option<Self> {
+        serde_json::from_str(text).ok()
+    }
+}

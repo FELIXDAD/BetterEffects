@@ -308,7 +308,7 @@ impl Batches {
                         return None;
                     };
                     let bae_model::Value::String(s) =
-                        serde_json::from_str(&text(name.get("value"))?).ok()?
+                        bae_model::Value::from_stored_json(&text(name.get("value"))?)?
                     else {
                         return None;
                     };
