@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{Reply, Request};
-use bae_aex_host::stay::{Now, QueueEvent, Stays};
+use bae_aex_host::stay::{Choice, Now, QueueEvent, Stays};
 use bae_ipc::read_message;
 
 use crate::{aegp, general};
@@ -74,7 +74,7 @@ const PANEL: [i32; 2] = [420, 520];
 
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
 /// The commands the user chose that did not run yet.
-static CHOSEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+static CHOSEN: Mutex<Vec<Choice>> = Mutex::new(Vec::new());
 static QUEUE: Mutex<Vec<Arc<QueueEvent>>> = Mutex::new(Vec::new());
 
 fn enqueue(queue: &mut Vec<Arc<QueueEvent>>, event: Arc<QueueEvent>) {
@@ -202,9 +202,16 @@ pub fn stay(
                     );
                     app::wake();
                 }
+                Ok(Request::TogglePanel(name)) => {
+                    CHOSEN
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(Choice::Panel(name));
+                    app::wake();
+                }
                 Ok(Request::Command(id)) => {
                     let mut chosen = CHOSEN.lock().unwrap_or_else(PoisonError::into_inner);
-                    chosen.push(id);
+                    chosen.push(Choice::Command(id));
                     drop(chosen);
                     app::wake();
                 }
@@ -310,7 +317,13 @@ fn tick() -> Next {
     let chosen = std::mem::take(&mut *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner));
     for command in chosen {
         aegp::called();
-        aegp::chosen(command);
+        match command {
+            Choice::Command(id) => aegp::chosen(id),
+            Choice::Panel(name) => aegp::panels::requested(&name),
+        }
+    }
+    if let Some(panels) = aegp::panels::changes() {
+        general::turn().say(&Reply::OpenPanels(panels));
     }
     if let Some(all) = aegp::changed() {
         general::turn().say(&Reply::Commands(all));

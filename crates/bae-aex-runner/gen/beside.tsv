@@ -1,5 +1,5 @@
 # Rows of docs/reference/ae/plugin-interface.tsv that the bindings have no names for, by hand, in its columns.
-接口函数	AEGP Workspace Panel Suite	1	AEGP_RegisterCreatePanelHook	一半	通用插件的面板是浮在 BAE 上面的窗口，不能停靠；效果自己登记的不显示（日志说一次）	aegp/panels.rs	有	
+接口函数	AEGP Workspace Panel Suite	1	AEGP_RegisterCreatePanelHook	一半	通用和效果插件按登记名称创建原生浮窗。效果在自己的常驻进程开窗并同步显隐和焦点，尚不能停靠	aegp/panels.rs	有	
 接口函数	AEGP Workspace Panel Suite	1	AEGP_UnRegisterCreatePanelHook	做了		aegp/panels.rs	有	
 接口函数	AEGP Workspace Panel Suite	1	AEGP_SetTitle	做了		aegp/panels.rs	有	
 接口函数	AEGP Workspace Panel Suite	1	AEGP_ToggleVisibility	做了		aegp/panels.rs	有	

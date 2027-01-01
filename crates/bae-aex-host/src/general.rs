@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 /// What a runner asks while its plug-in waits for it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Question {
+    /// Ask about or toggle a panel belonging to this runner's effect.
+    Workspace(String, bool),
     /// Read the toolbar or choose an extended suite tool.
     Tool(Option<u8>),
     /// Viewer conversion of premultiplied RGBA. IEEE words preserve float
@@ -51,6 +53,7 @@ impl Question {
     /// The answer where nothing is known of other plug-ins.
     pub fn unknown(&self) -> Answer {
         match self {
+            Question::Workspace(..) => Answer::Workspace(None),
             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
             Question::View(_) | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { .. } => Answer::Plugin(None),
@@ -63,6 +66,8 @@ impl Question {
 /// The answer to a [`Question`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
+    /// Last visibility and focus reported by the effect's resident process.
+    Workspace(Option<[bool; 2]>),
     /// Active extended tool, if the toolbar was available.
     Tool(Option<u8>),
     /// Current display transform key and the corresponding converted batch.
@@ -155,6 +160,7 @@ impl General {
     /// Answers `question`.
     pub fn answer(&self, question: &Question) -> Answer {
         match question {
+            Question::Workspace(..) => Answer::Workspace(None),
             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
             Question::View(_) | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { from, suite, not } => {
