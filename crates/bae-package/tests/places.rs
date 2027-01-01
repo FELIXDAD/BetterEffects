@@ -213,3 +213,65 @@ fn a_bae_says_where_its_footage_is_from_itself() {
     let opened = open_project(desk.root.join("job/a/Film.bae")).unwrap();
     assert_eq!(opened.missing(), []);
 }
+
+/// An untitled project has only a private copy. First save and Save As must
+/// work on another computer with neither that copy nor the extension installed.
+#[test]
+fn market_footage_first_save() {
+    use bae_package::{PackSource, PackageReader, collect_files};
+
+    let desk = Desk::new();
+    let raw = desk.file("extension/grid.png", 4);
+    let name = format!("{}.png", bae_model::asset::hash_file(&raw).unwrap());
+    let staged = desk.file(&format!("data/BAE Footage/{name}"), 4);
+    let mut project = Project::new();
+    desk.import(&mut project, "/one", &staged);
+    desk.import(&mut project, "/two", &staged);
+    fs::remove_file(raw).unwrap();
+    let mut previous = staged;
+    for dir in ["share", "another"] {
+        let folder = desk.root.join(dir);
+        fs::create_dir(&folder).unwrap();
+        let film = folder.join("Film.bae");
+        embed::save_as(&mut project, &film).unwrap();
+        let copies = folder.join("BAE Footage");
+        let copy = copies.join(&name);
+        assert!(copy.is_file(), "the staged asset was left behind");
+        assert_eq!(fs::read_dir(copies).unwrap().count(), 1);
+        assert_eq!(fs::read(&copy).unwrap(), [4; 300]);
+        assert_eq!(
+            stored(&project, "/one").0,
+            Some(format!("../BAE Footage/{name}"))
+        );
+        fs::remove_file(previous).unwrap();
+        previous = copy;
+    }
+
+    // Same share mounted at a different path, no local path mappings.
+    let peer = desk.root.join("peer");
+    fs::rename(desk.root.join("another"), &peer).unwrap();
+    keep_in(&desk.root.join("peer-state/places"));
+    let opened = open_project(peer.join("Film.bae")).unwrap();
+    for path in ["/one", "/two"] {
+        let found = opened.locate(&PrimPath::new(path).unwrap());
+        assert_eq!(
+            found.path(),
+            Some(peer.join("BAE Footage").join(&name).as_path())
+        );
+    }
+    let collected = desk.root.join("collected/Film.bae");
+    let packed = desk.root.join("Film.baez");
+    let mut project = opened.project;
+    collect_files(
+        &PackSource::project(&project),
+        &collected,
+        &Default::default(),
+    )
+    .unwrap();
+    assert!(embed::save_as(&mut project, &packed).unwrap().is_empty());
+    assert_eq!(PackageReader::open(&packed).unwrap().entries().len(), 1);
+    fs::remove_file(peer.join("BAE Footage").join(name)).unwrap();
+    for path in [&collected, &packed] {
+        assert!(open_project(path).unwrap().missing().is_empty());
+    }
+}
