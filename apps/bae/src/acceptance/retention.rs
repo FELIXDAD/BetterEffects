@@ -61,9 +61,14 @@ fn join(h: &mut Ui, file: &std::path::Path) -> Document {
             name: "Sam".to_owned(),
             ..Default::default()
         });
+    sync_until(h, &mut other, dialog_open);
+    other
+}
+
+fn sync_until(h: &mut Ui, other: &mut Document, done: impl Fn(&Ui) -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while !dialog_open(h) {
-        assert!(std::time::Instant::now() < deadline, "no invitation");
+    while !done(h) {
+        assert!(std::time::Instant::now() < deadline, "sync timed out");
         other.pump_sync();
         let gui = h.state_mut();
         if gui.doc.pump_sync().is_some_and(|sync| sync.team_changed) {
@@ -72,7 +77,6 @@ fn join(h: &mut Ui, file: &std::path::Path) -> Document {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     settle(h);
-    other
 }
 
 #[test]
@@ -96,6 +100,67 @@ fn history_retention_first_connection_offers_one_day_and_escape_keeps_all() {
 }
 
 #[test]
+fn history_retention_peer_choice_closes_only_the_invitation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = gui();
+    let mut peer = join(&mut h, &dir.path().join("Together.bae"));
+    peer.set_retention(HistoryRetention::Hour).unwrap();
+    sync_until(&mut h, &mut peer, |h| {
+        h.state().doc.retention_status().current == Some(HistoryRetention::Hour)
+    });
+    assert!(!dialog_open(&h));
+    assert_eq!(
+        h.state().status.notice,
+        "The other editor chose: Keep for 1 hour"
+    );
+
+    open_menu(&mut h);
+    choose(&mut h, "7 Days");
+    peer.set_retention(HistoryRetention::All).unwrap();
+    sync_until(&mut h, &mut peer, |h| {
+        h.state().doc.retention_status().current == Some(HistoryRetention::All)
+    });
+    assert!(dialog_open(&h));
+    assert!(find_text(&h, "All").is_some());
+    choose(&mut h, "1 Day");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(
+        h.state().doc.retention_status().current,
+        Some(HistoryRetention::Day)
+    );
+    assert!(h.state().dialogs.errors.is_empty());
+    peer.stop_sharing();
+    h.state_mut().doc.stop_sharing();
+}
+
+#[test]
+fn history_retention_choice_arrives_between_the_last_frame_and_ok() {
+    for selected in [HistoryRetention::Day, HistoryRetention::All] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = gui();
+        let mut peer = join(&mut h, &dir.path().join("Together.bae"));
+        // The document has the peer's choice but the picker still shows its initial day.
+        h.state_mut().doc.set_retention(selected).unwrap();
+        let before = h.state().doc.versions().lock().history.version();
+        key(&mut h, Modifiers::NONE, Key::Enter);
+        assert_eq!(h.state().doc.versions().lock().history.version(), before);
+        if selected == HistoryRetention::Day {
+            assert!(!dialog_open(&h));
+            assert!(h.state().dialogs.errors.is_empty());
+        } else {
+            assert_eq!(
+                h.state().dialogs.errors,
+                ["History setting changed: Keep All"]
+            );
+            assert!(dialog_open(&h));
+            assert!(find_text(&h, "All").is_some());
+        }
+        peer.stop_sharing();
+        h.state_mut().doc.stop_sharing();
+    }
+}
+
+#[test]
 fn history_retention_menu() {
     let mut h = gui();
     assert!(!dialog_open(&h));
@@ -109,7 +174,7 @@ fn history_retention_menu() {
     key(&mut h, Modifiers::NONE, Key::Enter);
     assert_eq!(
         h.state().doc.retention_status().current,
-        HistoryRetention::Hour
+        Some(HistoryRetention::Hour)
     );
     show_settings(&mut h);
     assert!(find_text(&h, "1 Hour").is_some());
@@ -125,7 +190,7 @@ fn history_retention_in_settings() {
     key(&mut h, Modifiers::NONE, Key::Enter);
     assert_eq!(
         h.state().doc.retention_status().current,
-        HistoryRetention::Day
+        Some(HistoryRetention::Day)
     );
     assert_eq!(h.state().stage().revision(), before);
     open_menu(&mut h);
@@ -199,7 +264,10 @@ fn history_retention_needs_confirmation_and_checks_for_a_late_sync() {
         )
         .unwrap();
     key(&mut h, Modifiers::NONE, Key::Enter);
-    assert_eq!(h.state().dialogs.errors, [crate::collab::RETENTION_CHANGED]);
+    assert_eq!(
+        h.state().dialogs.errors,
+        [crate::collab::RETENTION_UNAVAILABLE]
+    );
 }
 
 fn approve(h: &mut Ui) {

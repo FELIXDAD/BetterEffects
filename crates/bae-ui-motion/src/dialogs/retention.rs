@@ -12,6 +12,8 @@ pub const TITLE: &str = "Keep Edit History...";
 const LABEL: &str = "Keep Edit History";
 const FIRST: &str = "Editing Together";
 const OPTIONS: [&str; 4] = ["All", "7 Days", "1 Day", "1 Hour"];
+const SELECTED: &str = "The other editor chose: {choice}";
+const CHANGED: &str = "History setting changed: {choice}";
 const NOTE: &str = "Keep each edit for this long, then keep only versions.";
 const ALL_NOTE: &str = "Keep every edit and every named version.";
 const TIP: &str = "BAE saves versions less often as they age, up to six months. Named versions are always kept. If detailed history exceeds twice the current project size (minimum 20 MB), BAE turns the oldest synced edits into versions early.";
@@ -29,6 +31,11 @@ pub(super) const ZH: &[(&str, &str)] = &[
     (TITLE, "保留编辑历史…"),
     (LABEL, "保留编辑历史"),
     (FIRST, "开始协作"),
+    (SELECTED, "对方已选：{choice}"),
+    (CHANGED, "设置已变：{choice}"),
+    ("Keep for 7 days", "保留 7 天"),
+    ("Keep for 1 day", "保留 1 天"),
+    ("Keep for 1 hour", "保留 1 小时"),
     ("Keep All", "全部保留"),
     ("7 Days", "7 天"),
     ("1 Day", "1 天"),
@@ -66,6 +73,22 @@ pub enum Period {
 }
 const PERIODS: [Period; 4] = [Period::All, Period::Week, Period::Day, Period::Hour];
 
+impl Period {
+    fn message(self, template: &str) -> String {
+        let choice = match self {
+            Self::All => "Keep All",
+            Self::Week => "Keep for 7 days",
+            Self::Day => "Keep for 1 day",
+            Self::Hour => "Keep for 1 hour",
+        };
+        tr(template).replace("{choice}", tr(choice))
+    }
+
+    pub fn changed_message(self) -> String {
+        self.message(CHANGED)
+    }
+}
+
 /// Names need not be unique. Recheck the version warning as well as the stable ID.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiting {
@@ -88,7 +111,7 @@ impl Waiting {
 #[derive(Clone, Debug, Default)]
 pub struct Status {
     pub generation: u64,
-    pub current: Period,
+    pub current: Option<Period>,
     pub writable: bool,
     pub ask: bool,
     pub too_big: bool,
@@ -110,7 +133,7 @@ impl Status {
 #[derive(Debug)]
 pub struct Change {
     pub generation: u64,
-    pub previous: Period,
+    pub previous: Option<Period>,
     pub value: Period,
     pub first: bool,
     pub release: Vec<Waiting>,
@@ -127,10 +150,25 @@ impl SharedDialogs {
     /// Update on a document or presence change and on opening either editor.
     pub fn publish_retention(&self, status: Status, open: bool) {
         let mut d = self.lock();
-        let first = status.writable && status.ask && d.history.asked != Some(status.generation);
-        if first {
+        let active = match d.open.as_mut() {
+            Some(Dialog::Retention(editor)) => Some(editor.as_mut()),
+            Some(Dialog::ProjectSettings(settings)) => settings.history.as_mut(),
+            _ => None,
+        }
+        .filter(|editor| editor.generation == status.generation);
+        let editing = active.is_some();
+        // A presence-only refresh must preserve an unfinished local edit.
+        if let Some(editor) = active
+            && !editor.first
+            && editor.previous != status.current
+        {
+            *editor = Editor::new(&status, false);
+        }
+        let ask = status.writable && status.ask && d.history.asked != Some(status.generation);
+        if ask {
             d.history.asked = Some(status.generation);
         }
+        let first = ask && !open && !editing;
         let editor = (first || open).then(|| Editor::new(&status, first));
         d.history.status = status;
         if let Some(editor) = editor {
@@ -151,7 +189,7 @@ impl SharedDialogs {
 #[derive(Clone, Debug)]
 pub struct Editor {
     generation: u64,
-    previous: Period,
+    previous: Option<Period>,
     chosen: Period,
     first: bool,
     confirm: Option<Waiting>,
@@ -163,7 +201,11 @@ impl Editor {
         Self {
             generation: status.generation,
             previous: status.current,
-            chosen: if first { Period::Day } else { status.current },
+            chosen: if first {
+                Period::Day
+            } else {
+                status.current.unwrap_or_default()
+            },
             first,
             confirm: None,
             release: Vec::new(),
@@ -174,8 +216,17 @@ impl Editor {
         let id = Id::new("bae-ui-motion.retention");
         let dialogs = shared(cx.resources);
         let status = dialogs.lock().history.status.clone();
-        if self.generation != status.generation || self.first && (!status.ask || !status.writable) {
+        if self.generation != status.generation {
             return false;
+        }
+        if self.first {
+            if let Some(period) = status.current {
+                cx.notice(period.message(SELECTED));
+                return false;
+            }
+            if !status.ask || !status.writable {
+                return false;
+            }
         }
         let confirming = self.confirmation(ctx, id);
         let title = if self.first { FIRST } else { LABEL };
@@ -214,7 +265,10 @@ impl Editor {
         if self.chosen == Period::All {
             self.release.clear();
         }
-        if !self.first && self.chosen == self.previous && self.release.is_empty() {
+        if !self.first
+            && self.chosen == self.previous.unwrap_or_default()
+            && self.release.is_empty()
+        {
             return false;
         }
         let dialogs = shared(cx.resources);
@@ -330,10 +384,10 @@ mod tests {
     #[test]
     fn large_projects_explain_the_pause_without_changing_the_period() {
         let mut status = Status {
-            current: Period::Hour,
+            current: Some(Period::Hour),
             ..Default::default()
         };
-        assert_eq!(status.tooltip(status.current), tr(TIP));
+        assert_eq!(status.tooltip(Period::Hour), tr(TIP));
         status.too_big = true;
         let editor = Editor::new(&status, false);
         assert_eq!(editor.chosen, Period::Hour);
@@ -356,6 +410,35 @@ mod tests {
         assert!(!prompt.contains(tr(LEGACY)));
         client.legacy = true;
         assert_eq!(client.prompt(), format!("{prompt}\n\n{}", tr(LEGACY)));
+    }
+
+    #[test]
+    fn menu_refresh_preserves_drafts_until_an_actual_choice_arrives() {
+        let dialogs = SharedDialogs::default();
+        let mut status = Status {
+            writable: true,
+            ask: true,
+            ..Default::default()
+        };
+        dialogs.publish_retention(status.clone(), true);
+        {
+            let mut d = dialogs.lock();
+            let Some(Dialog::Retention(editor)) = &mut d.open else {
+                panic!("missing menu")
+            };
+            assert!(!editor.first);
+            editor.chosen = Period::Week;
+        }
+        let chosen = || match &dialogs.lock().open {
+            Some(Dialog::Retention(editor)) => editor.chosen,
+            _ => panic!("menu closed"),
+        };
+        status.ask = false;
+        dialogs.publish_retention(status.clone(), false);
+        assert_eq!(chosen(), Period::Week);
+        status.current = Some(Period::All);
+        dialogs.publish_retention(status, false);
+        assert_eq!(chosen(), Period::All);
     }
 
     #[test]

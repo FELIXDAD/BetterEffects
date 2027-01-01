@@ -60,8 +60,7 @@ pub fn is_command(id: &str) -> bool {
     )
 }
 
-pub const RETENTION_CHANGED: &str =
-    "The project or its history settings changed. Open the settings again.";
+pub const RETENTION_UNAVAILABLE: &str = "This history request no longer applies to the project.";
 
 fn period(value: bae_sync::HistoryRetention) -> bae_ui_motion::dialogs::retention::Period {
     use bae_sync::HistoryRetention as H;
@@ -93,7 +92,7 @@ pub fn publish_retention(
     dialogs.publish_retention(
         bae_ui_motion::dialogs::retention::Status {
             generation: doc.generation(),
-            current: period(current),
+            current: current.map(period),
             writable: writable && native,
             ask: ask && native,
             too_big: native && doc.history_too_big(),
@@ -127,17 +126,31 @@ pub fn apply_retention(
     if doc.generation() != change.generation
         || !status.writable
         || doc.location().is_some_and(|p| !is_team_project(p))
-        || change.previous != period(status.current)
-        || (change.first && !status.ask)
-        || change.release.iter().any(|client| {
-            !status
-                .blockers
-                .iter()
-                .any(|(id, name)| id == &client.id && name == &client.name)
-                || doc.legacy_editor(&client.id) != client.legacy
-        })
+        || (change.first && !status.ask && status.current.is_none())
     {
-        return Err(tr(RETENTION_CHANGED).to_owned());
+        return Err(tr(RETENTION_UNAVAILABLE).to_owned());
+    }
+    let current = status.current.map(period);
+    if current == Some(change.value) && change.release.is_empty() {
+        return Ok(());
+    }
+    if change.previous != current {
+        if let Some(selected) = current
+            && selected != change.value
+        {
+            publish_retention(doc, resources, true);
+            return Err(selected.changed_message());
+        }
+        return Err(tr(RETENTION_UNAVAILABLE).to_owned());
+    }
+    if change.release.iter().any(|client| {
+        !status
+            .blockers
+            .iter()
+            .any(|(id, name)| id == &client.id && name == &client.name)
+            || doc.legacy_editor(&client.id) != client.legacy
+    }) {
+        return Err(tr(RETENTION_UNAVAILABLE).to_owned());
     }
     let value = match change.value {
         P::All => H::All,
@@ -145,7 +158,7 @@ pub fn apply_retention(
         P::Day => H::Day,
         P::Hour => H::Hour,
     };
-    if change.first || status.current != value {
+    if status.current != Some(value) {
         doc.set_retention(value)?;
     }
     for client in change.release {
