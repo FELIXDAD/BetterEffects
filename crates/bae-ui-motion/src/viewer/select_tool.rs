@@ -34,6 +34,51 @@ use crate::session::SharedSession;
 use crate::tools::cursor::Cursor;
 use crate::tools::{AxisMode, Tool};
 
+/// AE 26.2.1: a Timeline key can target all the points of a path, its
+/// outline alone, or the layer's motion. A box across layers shows the
+/// layer controls instead of competing vertex editors.
+#[derive(Default, Debug, PartialEq)]
+pub(crate) enum KeyView {
+    #[default]
+    Normal,
+    Vertices(PrimPath),
+    Outline,
+    Motion,
+    Layers,
+}
+
+impl KeyView {
+    pub(crate) fn of(s: &crate::session::Session) -> Self {
+        let Some(key) = s.selected_keys.first() else {
+            return Self::Normal;
+        };
+        if s.selected_layers.len() > 1
+            && s.selected_props.len() > 1
+            && s.selected_props
+                .iter()
+                .any(|(_, a)| a == bae_motion::path::PATH_ATTR)
+        {
+            return Self::Layers;
+        }
+        let [(p, attr)] = s.selected_props.as_slice() else {
+            return Self::Normal;
+        };
+        if *p != key.path || *attr != key.attr {
+            return Self::Normal;
+        }
+        match attr.as_str() {
+            bae_motion::path::PATH_ATTR => Self::Vertices(p.clone()),
+            "feather" => Self::Outline,
+            "transform:position" if s.selected_layers.first() == Some(p) => Self::Motion,
+            _ => Self::Normal,
+        }
+    }
+
+    pub(super) fn editing(&self) -> bool {
+        matches!(self, Self::Vertices(_) | Self::Outline)
+    }
+}
+
 /// What a press landed on.
 #[derive(Clone, Debug, PartialEq)]
 enum Press {
@@ -716,6 +761,7 @@ pub(super) fn frame(
     view: &View,
     tool: Tool,
     painter: &Painter,
+    key_view: &KeyView,
 ) -> Option<Cursor> {
     if !matches!(tool, Tool::Selection | Tool::Rotation | Tool::PanBehind) {
         state.press = None;
@@ -742,7 +788,7 @@ pub(super) fn frame(
     };
     let prefs = super::prefs::ViewerPrefs::current(cx.resources);
     // The bar's Toggle Mask and Shape Path Visibility off: no paths to edit.
-    let show_paths = alone || session.lock().view_options.paths;
+    let show_paths = alone || (*key_view != KeyView::Layers && session.lock().view_options.paths);
     // AE's three states of a shape layer under the Selection tool: the layer
     // selected (its paths outlined), a group selected (double-click: its
     // paths' vertices show as dots and a click on one edits that path), a
@@ -780,6 +826,7 @@ pub(super) fn frame(
     state.vertices.masks = whole_masks(stage, &session.lock(), &paths);
     let points_mode = tool == Tool::Selection
         && (alone
+            || (show_paths && key_view.editing())
             || targets.iter().any(|t| paths.iter().any(|p| &p.prim == t))
             || !state.vertices.is_empty()
             || !state.vertices.masks.is_empty());
@@ -1772,9 +1819,15 @@ pub(super) fn frame(
             stroke,
         ));
     }
-    let (dots, points): (Vec<EditablePath>, Vec<EditablePath>) =
-        shown.into_iter().partition(|p| dotted.contains(&p.prim));
-    path_edit::paint(painter, view, &points, &state.vertices);
+    let motion = *key_view == KeyView::Motion && state.vertices.is_empty();
+    let (dots, points): (Vec<EditablePath>, Vec<EditablePath>) = shown
+        .into_iter()
+        .partition(|p| motion || dotted.contains(&p.prim));
+    let filled = match key_view {
+        KeyView::Vertices(path) if state.vertices.is_empty() => Some(path),
+        _ => None,
+    };
+    path_edit::paint(painter, view, &points, &state.vertices, filled);
     path_edit::paint_dots(painter, view, &dots);
     if alone {
         let on = hover.filter(|_| !state.busy());

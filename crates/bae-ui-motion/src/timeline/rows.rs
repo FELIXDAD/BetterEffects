@@ -1320,12 +1320,14 @@ impl TimelinePanel {
         let stage = cx.stage;
         let l = rect.left();
         let cy = rect.center().y;
-        let spec = query::attr_spec(stage, path, attr)
-            .cloned()
-            .unwrap_or_default();
+        // The row already knows the layer. Reuse its timing and lock state
+        // for its keys and borrow the track even when it has thousands of keys.
+        let empty = bae_model::AttrSpec::default();
+        let spec = query::attr_spec(stage, path, attr).unwrap_or(&empty);
         let animated = spec.is_animated();
-        let key_now = query::to_key_time(stage, path, now);
-        let locked = query::locked_layer_of(stage, path).is_some();
+        let timing = query::key_timing(stage, layer);
+        let key_now = timing.layer_time(now);
+        let locked = query::is_locked(stage, layer);
         let id = ui.id().with(("prop", path.as_str(), attr));
         // What screen readers call this property: layer, shape group (when the
         // property is not on the layer itself), property (issue #128).
@@ -1564,7 +1566,7 @@ impl TimelinePanel {
                 .entry(layer.clone())
                 .or_default()
                 .insert(crate::session::hidden_prop_key(path, attr));
-        } else if nresp.clicked() && query::locked_layer_of(stage, path).is_none() {
+        } else if nresp.clicked() && !locked {
             let mods = ui.input(|i| i.modifiers);
             let keys: Vec<KeyRef> = spec
                 .keyframes
@@ -1595,7 +1597,7 @@ impl TimelinePanel {
         }
         // Right-click: AE's property menu (Edit Value…, keyframes, Reset,
         // expressions …).
-        if query::locked_layer_of(stage, path).is_none() {
+        if !locked {
             crate::common::context_menu(&nresp, &mut |ui| {
                 menus::property_menu(ui, cx, session, path, attr, now, menus::MenuPlace::Timeline);
             });
@@ -1672,7 +1674,7 @@ impl TimelinePanel {
             if widgets::link(&mut child, opens)
                 .labeled(egui::WidgetType::Button, &prop_name)
                 .clicked()
-                && query::locked_layer_of(stage, path).is_none()
+                && !locked
             {
                 let these = std::slice::from_ref(path);
                 if is_mask {
@@ -1941,7 +1943,7 @@ impl TimelinePanel {
                 i.pointer.secondary_clicked()
                     && i.pointer.interact_pos().is_some_and(|p| used.contains(p))
             });
-            if query::locked_layer_of(stage, path).is_none() {
+            if !locked {
                 let mut vresp = ui.interact(used, id.with("val_menu"), Sense::hover());
                 if right_click {
                     vresp.flags |= egui::response::Flags::CLICKED;
@@ -1996,9 +1998,10 @@ impl TimelinePanel {
             resp.on_hover_text(tip);
         }
         // Keyframes (layer bar mode; the Graph Editor draws its own).
-        if !self.graph_mode {
+        if !self.graph_mode && !spec.keyframes.is_empty() {
             self.key_track(
-                graph_ui, cx, session, info, axis, rect, path, attr, &spec, &prop_name, key_rects,
+                graph_ui, cx, session, info, axis, rect, layer, locked, timing, path, attr, spec,
+                &prop_name, key_rects,
             );
         }
     }

@@ -1038,3 +1038,35 @@ fn scale_corner_uses_the_same_default_and_explicit_chain() {
         assert!(close3(h.v3(&a, "transform:scale"), [100.; 3]));
     }
 }
+
+#[test]
+fn timeline_key_controls_distinguish_points_outlines_motion_and_mixed_layers() {
+    use crate::viewer::select_tool::KeyView;
+    use bae_model::Time;
+    use bae_motion::KeyRef;
+
+    let mut h = H::new();
+    let (a, masks) = masked_solid(&mut h, &[[70., 60.]]);
+    let b = h.solid([100., 100.], [320., 180.]);
+    let session = h.session();
+    let mut s = session.lock();
+    s.deselect_all();
+    s.selected_layers.push(a.clone());
+    let mask = &masks[0];
+    for (p, attr, expected) in [
+        (mask, "path", KeyView::Vertices(mask.clone())),
+        (mask, "feather", KeyView::Outline),
+        (&a, "transform:position", KeyView::Motion),
+    ] {
+        s.selected_props = vec![(p.clone(), attr.into())];
+        s.selected_keys = vec![KeyRef::new(p.clone(), attr, Time::ZERO)];
+        assert_eq!(KeyView::of(&s), expected);
+    }
+    s.selected_layers.push(b);
+    s.selected_props.push((mask.clone(), "path".into()));
+    s.selected_keys
+        .push(KeyRef::new(mask.clone(), "path", Time::ZERO));
+    assert_eq!(KeyView::of(&s), KeyView::Layers);
+    s.selected_keys.clear();
+    assert_eq!(KeyView::of(&s), KeyView::Normal);
+}

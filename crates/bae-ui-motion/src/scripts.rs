@@ -38,7 +38,7 @@ impl bae_script::ScriptView for crate::SharedSession {
 
     fn selection(&self) -> bae_script::ScriptSelection {
         let session = self.lock();
-        bae_script::ScriptSelection {
+        let mut selection = bae_script::ScriptSelection {
             comp: session.active_comp.clone(),
             layers: session.selected_layers.clone(),
             props: session.selected_props.clone(),
@@ -53,7 +53,23 @@ impl bae_script::ScriptView for crate::SharedSession {
             keys: session.selected_keys.clone(),
             items: session.selected_items.clone(),
             time: session.active_time(),
+        };
+        // A path key exposes its containing row in selectedProperties, too.
+        // Keep this separate from selecting a whole object for Copy or Delete.
+        if !selection.keys.is_empty() {
+            for (p, attr) in &selection.props {
+                if matches!(attr.as_str(), bae_motion::path::PATH_ATTR | "feather")
+                    && !selection.groups.contains(p)
+                    && selection
+                        .keys
+                        .iter()
+                        .any(|k| k.path == *p && k.attr == *attr)
+                {
+                    selection.groups.push(p.clone());
+                }
+            }
         }
+        selection
     }
 
     fn open_comp(&self, comp: &bae_model::PrimPath) {

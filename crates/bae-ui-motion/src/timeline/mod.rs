@@ -578,6 +578,8 @@ pub struct TimelinePanel {
     display: panel_menu::Display,
     /// The press target, so dragging can start before drawing the first moving frame.
     pressed_key: Option<(egui::Id, KeyRef, u64)>,
+    /// Rows selected by clicking individual keys, rather than their names.
+    key_rows: keys::KeyRows,
     /// Where a keyframe drag puts the keyframes this frame.
     key_plan: Option<keys::KeyPlan>,
     /// Modifiers held when the primary button last went down (AE decides drag
@@ -2098,7 +2100,8 @@ impl TimelinePanel {
             rows
         };
         let rows = self.expression_lines(stage, rows, ui, cx.resources, graph_body.width() - 8.0);
-        if let Some(m) = ui.input(|i| i.pointer.primary_pressed().then_some(i.modifiers)) {
+        let press = ui.input(|i| i.pointer.primary_pressed().then_some(i.modifiers));
+        if let Some(m) = press {
             self.press_mods = m;
         }
         self.start_key_drag(ui, stage, &session);
@@ -2382,6 +2385,11 @@ impl TimelinePanel {
         self.finish_switch_drag(switch_input, cx);
         self.finish_sweep(switch_input, cx, now);
 
+        // A new outline selection or marquee owns its rows independently of
+        // individual keys. A Shift-click may later turn off their last key.
+        if press.is_some() && self.pressed_key.is_none() && ui.rect_contains_pointer(body) {
+            self.key_rows.clear();
+        }
         // Drags that span rows.
         let bars = std::mem::take(&mut self.bars);
         self.finish_drags(

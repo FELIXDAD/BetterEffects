@@ -1031,6 +1031,124 @@ fn gaps_visible_label_groups_ignore_closed_rows() {
     }
 }
 
+#[test]
+fn clicking_a_key_selects_the_layer_and_property_from_expanded_and_revealed_rows() {
+    use crate::actions::ids;
+    let mut h = H::new();
+    let solid = h.layer.clone();
+    let mask = path(
+        &h.run(
+            "mask.create",
+            json!({"layer":solid,"kind":"rect","size":[120.,80.]}),
+        )["mask"],
+    );
+    let shape = h.run(
+        "shape.add",
+        json!({"comp":h.comp,"kind":"rect","bezier":true,"size":[100.,80.]}),
+    );
+    let layer = path(&shape["layer"]);
+    let group = path(&shape["group"]);
+    let outline = h.stage.children(&group.child("contents").unwrap())[0].clone();
+    for (p, attr) in [
+        (&mask, "path"),
+        (&mask, "feather"),
+        (&solid, POS),
+        (&outline, "path"),
+    ] {
+        h.run(
+            "attr.set_animated",
+            json!({"path":p,"attr":attr,"animated":true,"time":SEC}),
+        );
+    }
+    let session = h.session();
+    for (owner, p, attr, reveal) in [
+        (&solid, &mask, "path", ""),
+        (&solid, &mask, "path", "mask_path"),
+        (&solid, &mask, "path", "animated"),
+        (&solid, &mask, "feather", "animated"),
+        (&solid, &solid, POS, "animated"),
+        (&layer, &outline, "path", "animated"),
+    ] {
+        let mut tl = TimelinePanel::default();
+        {
+            let mut s = session.lock();
+            s.deselect_all();
+            s.reveal.clear();
+            s.last_reveal = None;
+            s.selected_layers.push(owner.clone());
+        }
+        if reveal.is_empty() {
+            tl.expanded.insert(solid.to_string());
+            tl.expanded.insert(format!("{solid}#masks"));
+            tl.expanded.insert(format!("{solid}#{mask}"));
+        } else {
+            h.action(
+                &mut tl,
+                Invocation::with_params(ids::REVEAL, json!({"what":reveal,"add":false})),
+            );
+        }
+        session.lock().deselect_all();
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let key = KeyRef::new(p.clone(), attr, Time(SEC));
+        let at = bar_key(&tl, &key);
+        let events = h.click(&mut tl, at, Modifiers::NONE);
+        assert!(events.invocations.is_empty());
+        let s = session.lock();
+        assert_eq!(s.selected_keys, [key]);
+        assert_eq!(s.selected_layers, [owner.clone()], "{reveal} {attr}");
+        assert_eq!(s.selected_props, [(p.clone(), attr.to_owned())]);
+        drop(s);
+        let rows = bae_script::ScriptView::selection(&session);
+        assert_eq!(rows.groups.contains(p), p != owner);
+    }
+}
+
+#[test]
+fn clicking_a_key_and_shift_clicking_another_matches_a_two_layer_marquee() {
+    use crate::session::Reveal;
+    let mut h = H::new();
+    let a = h.layer.clone();
+    let b = h.layer("solid");
+    let keys = [&a, &b].map(|p| {
+        h.run(
+            "attr.set_animated",
+            json!({"path":p,"attr":POS,"animated":true,"time":SEC}),
+        );
+        KeyRef::new(p.clone(), POS, Time(SEC))
+    });
+    let session = h.session();
+    let mut tl = h.bars();
+    {
+        let mut s = session.lock();
+        s.deselect_all();
+        s.reveal.insert(b.clone(), Reveal::Animated);
+    }
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let [first, second] = keys.each_ref().map(|k| bar_key(&tl, k));
+    let both = || {
+        let s = session.lock();
+        assert_eq!(s.selected_keys.len(), 2);
+        for k in &keys {
+            assert!(s.selected_keys.contains(k));
+            assert!(s.selected_layers.contains(&k.path));
+            assert!(s.selected_props.contains(&(k.path.clone(), POS.to_owned())));
+        }
+    };
+    h.click(&mut tl, first, Modifiers::NONE);
+    h.click(&mut tl, second, Modifiers::SHIFT);
+    both();
+    h.time += 0.6;
+    h.click(&mut tl, second, Modifiers::SHIFT);
+    assert_eq!(session.lock().selected_layers, [a]);
+    session.lock().deselect_all();
+    let top = first.min(second) - vec2(15., 6.);
+    let bottom = first.max(second) + vec2(15., 6.);
+    h.drag(&mut tl, top, bottom, Modifiers::NONE);
+    both();
+}
+
 /// Ask the same command a panel calls, using this timeline as its live view.
 fn read_key_rows(h: &mut H) -> Json {
     use std::sync::Arc;

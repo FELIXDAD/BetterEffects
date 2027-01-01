@@ -250,6 +250,65 @@ pub(super) fn apart(last: &mut Option<f32>, x: f32) -> bool {
     apart
 }
 
+/// A key selects its property and layer for the viewer as well as the
+/// timeline. Remember only rows added by keys so a Shift-click can release
+/// the last key without dropping an explicitly selected row.
+#[derive(Default)]
+pub(super) struct KeyRows {
+    layers: Vec<PrimPath>,
+    props: Vec<(PrimPath, String)>,
+}
+
+impl KeyRows {
+    pub(super) fn clear(&mut self) {
+        self.layers.clear();
+        self.props.clear();
+    }
+
+    fn select(&mut self, s: &mut Session, layer: &PrimPath, key: KeyRef, shift: bool) {
+        if s.selected_keys.is_empty() {
+            self.clear();
+        }
+        let prop = (key.path.clone(), key.attr.clone());
+        if !shift {
+            s.selected_groups.clear();
+            s.selected_effects.clear();
+            s.selected_keys.clear();
+            s.selected_props.retain(|p| p == &prop);
+            s.selected_layers.retain(|l| l == layer);
+            self.props.retain(|p| p == &prop);
+            self.layers.retain(|l| l == layer);
+        } else if let Some(i) = s.selected_keys.iter().position(|k| k == &key) {
+            s.selected_keys.remove(i);
+            if self.props.contains(&prop)
+                && !s
+                    .selected_keys
+                    .iter()
+                    .any(|k| k.path == key.path && k.attr == key.attr)
+            {
+                self.props.retain(|p| p != &prop);
+                s.selected_props.retain(|p| p != &prop);
+                if self.layers.contains(layer)
+                    && !s.selected_props.iter().any(|(p, _)| layer.is_prefix_of(p))
+                {
+                    self.layers.retain(|l| l != layer);
+                    s.selected_layers.retain(|l| l != layer);
+                }
+            }
+            return;
+        }
+        if !s.selected_layers.contains(layer) {
+            s.selected_layers.push(layer.clone());
+            self.layers.push(layer.clone());
+        }
+        if !s.selected_props.contains(&prop) {
+            self.props.push(prop.clone());
+            s.selected_props.push(prop);
+        }
+        s.selected_keys.push(key);
+    }
+}
+
 impl TimelinePanel {
     /// The keyframes of one property row in layer-bar mode.
     #[allow(clippy::too_many_arguments)]
@@ -261,6 +320,9 @@ impl TimelinePanel {
         info: &CompInfo,
         axis: &TimeAxis,
         rect: Rect,
+        layer: &PrimPath,
+        locked: bool,
+        timing: bae_anim::LayerTiming,
         path: &PrimPath,
         attr: &str,
         spec: &AttrSpec,
@@ -278,9 +340,6 @@ impl TimelinePanel {
         };
         let selected_times = own(&session.lock().selected_keys);
         let moving = self.key_plan.as_ref().map(|p| own(&p.keys.all));
-        // Keyframes of a locked layer cannot be selected or moved (AE).
-        let locked = query::locked_layer_of(stage, path).is_some();
-        let timing = query::key_timing(stage, path);
         let many = spec.keyframes.len() > MANY_KEYS;
         // A box selects all it covers, seen or not.
         let boxed = matches!(self.drag, Some(Drag::Marquee { .. }));
@@ -386,16 +445,8 @@ impl TimelinePanel {
                         ));
                     }
                 } else {
-                    let mut s = session.lock();
-                    if mods.shift {
-                        if let Some(i) = s.selected_keys.iter().position(|x| *x == kr) {
-                            s.selected_keys.remove(i);
-                        } else {
-                            s.selected_keys.push(kr.clone());
-                        }
-                    } else {
-                        s.selected_keys = vec![kr.clone()];
-                    }
+                    self.key_rows
+                        .select(&mut session.lock(), layer, kr.clone(), mods.shift);
                 }
             }
             // AE: double-click a keyframe to type its value (whatever the
@@ -434,11 +485,12 @@ impl TimelinePanel {
                     .input(|i| i.pointer.press_origin())
                     .or(resp.interact_pointer_pos())
             {
-                self.begin_keys(ui, session, kr.clone(), pos);
+                self.begin_keys(ui, session, layer, kr.clone(), pos);
             }
             crate::common::context_menu(&resp, &mut |ui| {
                 if !session.lock().selected_keys.contains(&kr) {
-                    session.lock().selected_keys = vec![kr.clone()];
+                    self.key_rows
+                        .select(&mut session.lock(), layer, kr.clone(), false);
                 }
                 menus::key_menu(ui, cx, session, &kr);
             });
@@ -457,15 +509,23 @@ impl TimelinePanel {
             && revision == stage.revision()
             && self.drag.is_none()
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+            && let Some(layer) = query::owning_layer(stage, &key.path)
         {
-            self.begin_keys(ui, session, key, origin);
+            self.begin_keys(ui, session, &layer, key, origin);
         }
     }
 
-    fn begin_keys(&mut self, ui: &Ui, session: &SharedSession, grabbed: KeyRef, origin: Pos2) {
+    fn begin_keys(
+        &mut self,
+        ui: &Ui,
+        session: &SharedSession,
+        layer: &PrimPath,
+        grabbed: KeyRef,
+        origin: Pos2,
+    ) {
         let mut s = session.lock();
         if !s.selected_keys.contains(&grabbed) {
-            s.selected_keys = vec![grabbed.clone()];
+            self.key_rows.select(&mut s, layer, grabbed.clone(), false);
         }
         crate::drag_feedback::keys(ui, grabbed.clone(), origin, s.selected_keys.len());
         // AE decides at mouse-down: Alt pressed later still moves.
