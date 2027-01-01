@@ -39,6 +39,16 @@ line = 2
 ruler = "compact"
 label_spacing = 64
 
+[layout]
+left = ["project", "effect_controls"]
+center = ["composition"]
+right = ["properties", "effects", "preview"]
+bottom = ["timeline", "render_queue"]
+left_pct = 18
+right_pct = 19
+bottom_pct = 34
+toolbar = ["Selection", "Hand", "Zoom", "Rotation", "PanBehind", "Shape", "Pen", "Type"]
+
 [icons]
 Selection = "icons/Selection.svg"
 Hand = "icons/Hand.svg"

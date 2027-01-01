@@ -559,6 +559,11 @@ fn skin_ids_survive_the_name_change() {
     assert_eq!(motion.style().parts.tab_height, 32.);
     assert_eq!(motion.style().timeline.row_height, 25.);
     assert_eq!(motion.resources.icons.len(), 40);
+    let layout = &motion.extension.as_ref().unwrap().layout;
+    assert_eq!(layout.center, ["composition"]);
+    assert_eq!(layout.bottom[0], "timeline");
+    assert_eq!(layout.left_pct, 18);
+    assert_eq!(layout.toolbar[3], "Rotation");
     assert_eq!(prefs.str(bae_prefs::keys::SKIN), "bae");
     prefs.set(bae_prefs::keys::SKIN, "indigo-night");
     assert_eq!(selected(&prefs).as_ref(), Some(night));
