@@ -37,6 +37,8 @@ const MAX_PENDING: usize = 128;
 pub(crate) struct Shared {
     pub config: Arc<HubConfig>,
     pub auth: Auth,
+    #[cfg(feature = "team")]
+    pub members: crate::members::Membership,
     pub registry: Registry,
     pub stopping: AtomicBool,
     pub started: Instant,
@@ -88,7 +90,6 @@ pub(crate) fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
 }
 
 /// A parsed request head.
-#[derive(Debug)]
 struct Request {
     method: String,
     path: String,
@@ -119,14 +120,11 @@ impl Request {
     }
 
     fn parse(head: &[u8]) -> Option<Request> {
-        let text = std::str::from_utf8(head).ok()?;
-        let mut lines = text.split("\r\n");
-        let mut first = lines.next()?.split(' ');
-        let method = first.next()?.to_owned();
-        let target = first.next()?;
-        if !first.next()?.starts_with("HTTP/1.") {
-            return None;
-        }
+        let bae_sync::http_head::Head {
+            method,
+            target,
+            headers,
+        } = bae_sync::http_head::parse(head)?;
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         let query = query
             .split('&')
@@ -136,15 +134,8 @@ impl Request {
                 (percent_decode(k), percent_decode(v))
             })
             .collect();
-        let headers = lines
-            .take_while(|l| !l.is_empty())
-            .filter_map(|l| {
-                let (n, v) = l.split_once(':')?;
-                Some((n.trim().to_ascii_lowercase(), v.trim().to_owned()))
-            })
-            .collect();
         Some(Request {
-            method,
+            method: method.to_owned(),
             path: percent_decode(path),
             query,
             headers,
@@ -237,7 +228,9 @@ impl Reply {
             403 => "Forbidden",
             404 => "Not Found",
             405 => "Method Not Allowed",
+            410 => "Gone",
             426 => "Upgrade Required",
+            429 => "Too Many Requests",
             500 => "Internal Server Error",
             _ => "Service Unavailable",
         };
@@ -273,9 +266,13 @@ impl From<HubError> for Reply {
             _ => 500,
         };
         if status == 500 {
-            tracing::error!(error = %e, "request failed");
+            tracing::error!("request failed");
         }
-        Reply::error(status, e.to_string())
+        if status == 500 {
+            Reply::error(status, "request failed")
+        } else {
+            Reply::error(status, e.to_string())
+        }
     }
 }
 
@@ -284,14 +281,18 @@ fn handle(stream: TcpStream, addr: SocketAddr, shared: &Shared) {
     let head = match peek_head(&stream) {
         Ok(Some(h)) => h,
         Ok(None) => return,
-        Err(e) => {
-            tracing::debug!(%addr, error = %e, "no request");
+        Err(_) => {
+            tracing::debug!("no request");
             return;
         }
     };
     let Some(req) = Request::parse(&head) else {
         return answer(stream, head.len(), Reply::error(400, "malformed request"));
     };
+    #[cfg(feature = "team")]
+    if req.method == "POST" && req.path == "/v1/team" {
+        return team(stream, addr, req, shared);
+    }
     if req.method != "GET" {
         return answer(stream, req.head_len, Reply::error(405, "only GET"));
     }
@@ -303,14 +304,69 @@ fn handle(stream: TcpStream, addr: SocketAddr, shared: &Shared) {
         }
         return;
     }
+    // Monitoring and NAS project enumeration belong only to the standalone
+    // service. The desktop serves just its project and team requests.
     let reply = match req.path.as_str() {
-        "/healthz" => Reply::text(200, "ok\n"),
-        "/v1/info" => info(shared),
-        "/v1/status" => status(&req, shared),
-        "/v1/projects" => projects(&req, shared),
+        "/healthz" if cfg!(feature = "standalone") => Reply::text(200, "ok\n"),
+        "/v1/info" if cfg!(feature = "standalone") => info(shared),
+        "/v1/status" if cfg!(feature = "standalone") => status(&req, shared),
+        "/v1/projects" if cfg!(feature = "standalone") => projects(&req, shared),
         _ => Reply::error(404, "no such endpoint"),
     };
     answer(stream, req.head_len, reply);
+}
+
+/// Management requests never use the query string or a cookie. A single
+/// bounded HTTP body is consumed and the socket is always closed.
+#[cfg(feature = "team")]
+fn team(mut stream: TcpStream, addr: SocketAddr, req: Request, shared: &Shared) {
+    use crate::members::Error;
+    let length = req
+        .header("content-length")
+        .and_then(|n| n.parse::<usize>().ok())
+        .filter(|n| (1..=2048).contains(n));
+    let accept = req.query.is_empty()
+        && !req.is_websocket()
+        && req.header("transfer-encoding").is_none()
+        && req.header("origin").is_none()
+        && req
+            .header("content-type")
+            .is_some_and(|s| s.eq_ignore_ascii_case("application/json"))
+        && ["authorization", "content-length", "content-type"]
+            .iter()
+            .all(|key| req.headers.iter().filter(|(k, _)| k == *key).count() <= 1);
+    let Some(length) = length.filter(|_| accept) else {
+        return answer(stream, req.head_len, Reply::error(400, "invalid request"));
+    };
+    let mut buf = vec![0u8; req.head_len + length];
+    let deadline = Instant::now() + HEAD_TIMEOUT;
+    let mut bytes = buf.as_mut_slice();
+    while !bytes.is_empty() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() || stream.set_read_timeout(Some(remaining)).is_err() {
+            return;
+        }
+        let Ok(n) = stream.read(bytes) else { return };
+        if n == 0 {
+            return;
+        }
+        bytes = &mut bytes[n..];
+    }
+    let token = token_from_request(req.header("authorization"), None);
+    let reply = match shared
+        .members
+        .request(&shared.auth, token, addr.ip(), &buf[req.head_len..])
+    {
+        Ok(value) => Reply::json(200, value),
+        Err(Error::Invalid) => Reply::error(400, "invalid request"),
+        Err(Error::Forbidden) => Reply::error(403, "owner required"),
+        Err(Error::Expired) => Reply::error(410, "invitation expired"),
+        Err(Error::Locked) => Reply::error(429, "try again in ten minutes"),
+        Err(Error::Storage) => Reply::error(500, "membership unavailable"),
+        Err(Error::Full) => Reply::error(503, "membership limit reached"),
+    };
+    let _ = stream.set_write_timeout(Some(HEAD_TIMEOUT));
+    answer(stream, 0, reply)
 }
 
 /// Consume the request head, write `reply`, close.
@@ -325,6 +381,12 @@ fn answer(mut stream: TcpStream, head_len: usize, reply: Reply) {
 
 fn authenticate(req: &Request, shared: &Shared) -> Result<Grant, Reply> {
     let token = token_from_request(req.header("authorization"), req.query("token"));
+    #[cfg(feature = "team")]
+    if let Some(t) = token_from_request(req.header("authorization"), None)
+        && let Some(grant) = shared.members.authenticate(t)
+    {
+        return Ok(grant);
+    }
     shared.auth.authenticate(token).map_err(|e| match e {
         AuthError::Missing => Reply::error(401, "token required"),
         AuthError::Invalid => Reply::error(401, "invalid token"),
@@ -428,13 +490,19 @@ fn sync(
     let limits = shared.config.client_limits(access);
     let transport = match HubTransport::accept_granting(stream, None, limits, access.into()) {
         Ok(t) => t,
-        Err(e) => {
-            tracing::debug!(%addr, error = %e, "WebSocket handshake failed");
+        Err(_) => {
+            tracing::debug!("WebSocket handshake failed");
             return Ok(());
         }
     };
     let max_incoming = transport.peer_max_incoming();
     let link = PeerLink::new(transport, access, shared.config.peer_timeout);
+    #[cfg(feature = "team")]
+    let link = {
+        let mut link = link;
+        link.revoked = grant.revoked;
+        link
+    };
     let info = PeerInfo {
         token: grant.name.clone(),
         access,
@@ -444,7 +512,7 @@ fn sync(
     };
     if let Err(e) = project.connect(Box::new(link), info) {
         // Unloaded in the meantime; the client reconnects.
-        tracing::info!(project = %project.id(), %addr, error = %e, "connection dropped");
+        tracing::info!(project = %project.id(), error = %e, "connection dropped");
     }
     Ok(())
 }

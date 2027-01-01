@@ -1,0 +1,214 @@
+name: Team validation, first sync and relay footprint
+on:
+  push:
+    branches: [tmp/connect-one-018]
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Prepare the focused desktop changes
+        run: |
+          git fetch --no-tags --depth=1 origin 030fd16eef4e2d5315ab0615c8d2e676991a42fd
+          git show HEAD^:crates/bae-agent/src/http.rs > "$RUNNER_TEMP/old_http.rs"
+          python3 tools/ci/team_mcp.py "$RUNNER_TEMP/old_http.rs" crates/bae-agent/src/http.rs
+      - name: Confirm failures before introducing the changes
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD^ --staged --worktree -- crates services/bae-hub Cargo.toml Cargo.lock
+          git apply --index --unidiff-zero tools/ci/team-before.patch
+          expect_failure() {
+            local pattern="$1"
+            shift
+            if cargo test --locked "$@" >"$RUNNER_TEMP/red" 2>&1; then
+              echo 'Test unexpectedly passed'
+              exit 1
+            fi
+            if ! grep -E "$pattern.*FAILED" "$RUNNER_TEMP/red"; then
+              tail -80 "$RUNNER_TEMP/red"
+              exit 1
+            fi
+          }
+          expect_failure 'remember_and_reopen_without_leaking_keys' -p bae-platform --lib -- connections::tests invitation::tests
+          grep -E 'invitation_never_places_a_ticket_before_the_fragment.*FAILED' "$RUNNER_TEMP/red"
+          expect_failure 'connection_debug_output_has_no_address_or_token' -p bae-sync --lib --features hub -- connection_debug_output_has_no_address_or_token handshake_errors_never_repeat_an_address_or_an_echoed_key
+          grep -E 'handshake_errors_never_repeat_an_address_or_an_echoed_key.*FAILED' "$RUNNER_TEMP/red"
+          expect_failure 'shared_counter_survives_restart' -p bae-hub --test invitations
+          grep -E 'an_expired_invitation_rejects_both_forms_after_restart.*FAILED' "$RUNNER_TEMP/red"
+          expect_failure 'desktop_keeps_sync_without_administrative_routes' -p bae-hub --no-default-features --test hub desktop_keeps_sync_without_administrative_routes
+          if cargo test --locked -p bae-ui-collab --lib -- members::tests setup::tests >"$RUNNER_TEMP/ui" 2>&1; then
+            exit 1
+          fi
+          grep -E 'error.*(undeclared|cannot find|failed to resolve|unresolved).*(Report|List|Missing)' "$RUNNER_TEMP/ui" || { tail -70 "$RUNNER_TEMP/ui"; exit 1; }
+          if cargo test --locked -p bae-model --lib temporary_matches_end_with_the_document >"$RUNNER_TEMP/model" 2>&1; then
+            exit 1
+          fi
+          grep -E 'error.*(undeclared|cannot find|failed to resolve|unresolved).*LocalMedia' "$RUNNER_TEMP/model" || { tail -50 "$RUNNER_TEMP/model"; exit 1; }
+          expect_failure 'header_limit_applies_before_reading_the_next_line' -p bae-agent --lib -- header_limit_applies_before_reading_the_next_line ambiguous_mcp_headers_are_rejected_before_authorization
+          grep -E 'ambiguous_mcp_headers_are_rejected_before_authorization.*FAILED' "$RUNNER_TEMP/red"
+          bash tools/ci/team_restore.sh
+          cp tools/ci/team-previous.rs crates/bae-platform/src/connections.rs
+          expect_failure 'renewed_invitation_updates_the_setup_version' -p bae-platform --lib renewed_invitation_updates_the_setup_version
+      - name: Restore implementation
+        if: always()
+        run: bash tools/ci/team_restore.sh
+      - name: Confirm fixed behavior and backward compatibility
+        if: "!cancelled()"
+        run: |
+          failed=0
+          check() {
+            "$@" || failed=1
+          }
+          check cargo test --locked -p bae-platform --lib -- connections::tests invitation::
+          check cargo test --locked -p bae-sync --lib --features hub -- connection_debug_output_has_no_address_or_token handshake_errors_never_repeat_an_address_or_an_echoed_key bounded_header_reader_keeps_the_body_and_duplicate_fields_separate
+          check cargo test --locked -p bae-sync --features hub --test hub wrong_or_missing_token_is_refused
+          check cargo test --locked -p bae-agent --lib -- header_limit_applies_before_reading_the_next_line ambiguous_mcp_headers_are_rejected_before_authorization loopback_hosts_only
+          check cargo test --locked -p bae-agent --test mcp_http endpoint_sessions_auth_and_relay
+          check cargo test --locked -p bae-hub --bin bae-hub options::tests
+          check cargo test --locked -p bae-hub --lib -- parse_request_head the_too_large_warning_says_what_helps a_shutdown_reads_what_clients_sent_until_they_answer
+          check cargo test --locked -p bae-hub --no-default-features --test hub -- desktop_keeps_sync_without_administrative_routes clients_converge_and_the_hub_keeps_the_project
+          cargo tree --locked -p bae-hub --no-default-features -e normal --depth 1 > "$RUNNER_TEMP/direct"
+          if grep -E 'anyhow|toml|clap|tracing-subscriber' "$RUNNER_TEMP/direct"; then exit 1; fi
+          check cargo test --locked -p bae-hub --no-default-features --features team --test invitations
+          check cargo test --locked -p bae-hub --test hub -- http_endpoints_and_tokens idle_projects_are_unloaded_and_reloaded
+          check cargo test --locked -p bae-hub --test multiprocess a_hub_start_that_times_out_leaves_no_hub_running
+          check cargo test --locked -p bae-ui-collab --lib -- members::tests setup::tests
+          check cargo test --locked -p bae-model --lib temporary_matches_end_with_the_document
+          exit "$failed"
+      - name: Lint platform, hub, sync and collaboration UI
+        if: "!cancelled()"
+        run: cargo clippy --locked --keep-going -p bae-agent -p bae-model -p bae-platform -p bae-hub -p bae-sync -p bae-ui-collab --features bae-sync/hub --all-targets -- -D warnings
+      - name: Download the original synthetic 1331 MiB project
+        if: "!cancelled()"
+        uses: actions/download-artifact@v4
+        with:
+          name: remote-seeds
+          path: ${{ runner.temp }}/seeds
+          run-id: 53020164490
+          github-token: ${{ github.token }}
+      - name: Compare one first synchronization per service on the same runner
+        if: "!cancelled()"
+        run: |
+          set -euo pipefail
+          export SEED="$RUNNER_TEMP/seeds/seed-1331.bae"
+          echo "$(jq -er .sha256 "$SEED.json")  $SEED" | sha256sum -c -
+          candidate=9ee8b4c2556482eaaa2086cda97241088401c475
+          git fetch --no-tags --depth=1 origin "$candidate"
+          export TEAM_BINS="$RUNNER_TEMP/programs"
+          mkdir -p "$TEAM_BINS" "$RUNNER_TEMP/source"
+          git archive "$candidate" | tar -xf - -C "$RUNNER_TEMP/source"
+          git diff HEAD^ HEAD -- Cargo.toml services/bae-hub/Cargo.toml services/bae-hub/src crates/bae-sync/src/http_head.rs > "$RUNNER_TEMP/relay.patch"
+          cd "$RUNNER_TEMP/source"
+          mkdir -p services/bae-hub/examples
+          cp "$GITHUB_WORKSPACE/tools/ci/first_sync.rs" services/bae-hub/examples/
+          export CARGO_PROFILE_RELEASE_STRIP=none
+          cargo build --locked --release -p bae-hub --bin bae-hub --example first_sync
+          cp target/release/bae-hub "$TEAM_BINS/standalone"
+          cp target/release/examples/first_sync "$TEAM_BINS/"
+          git apply "$RUNNER_TEMP/relay.patch"
+          sed -i '/^pub mod history;/a pub mod http_head;' crates/bae-sync/src/lib.rs
+          cp "$GITHUB_WORKSPACE/tools/ci/slim_host.rs" services/bae-hub/examples/
+          cargo build --locked --release -p bae-hub --no-default-features --example slim_host
+          cp target/release/examples/slim_host "$TEAM_BINS/slim"
+          df -h .
+          free -m
+          timeout 2250 python3 "$GITHUB_WORKSPACE/tools/ci/team_bench.py" "$RUNNER_TEMP/first_sync.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: first-sync
+          retention-days: 7
+          path: ${{ runner.temp }}/first_sync.json
+  compare:
+    needs: focused
+    if: "!cancelled()"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 145
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Compare release binaries with the same runner, assets and toolchain
+        run: |
+          set -euo pipefail
+          mkdir results symbols
+          for pair in app=HEAD^ service=HEAD; do
+            git restore --source="${pair#*=}" --worktree -- crates apps services/bae-hub Cargo.toml Cargo.lock
+            file="results/${pair%=*}.json"
+            cargo xtask size --no-breakdown --json "$file" || test -s "$file"
+            jq -e '.bytes>0' "$file"
+            if [ "$RUNNER_OS" = Windows ]; then
+              exe="$(cygpath -u "$(jq -er .binary "$file")")"
+              mkdir -p "symbols/${pair%=*}"
+              cp "$exe" "$(dirname "$exe")/bae.pdb" "symbols/${pair%=*}/"
+            fi
+          done
+          app="$(jq -er .bytes results/app.json)"
+          hub="$(jq -er .bytes results/service.json)"
+          echo "SIZE_RESULT $app $hub $((hub-app))" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Summarize x64 release symbols
+        if: runner.os == 'Windows'
+        run: |
+          for name in app service; do
+            python3 tools/ci/team_pdb.py "symbols/$name/bae.exe" "symbols/$name.json"
+          done
+          python3 tools/ci/team_symbols.py symbols results/top.json service
+      - name: Attribute code changes for the arm64 build
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          cargo install cargo-bloat --version 0.12.1 --no-default-features --locked
+          git fetch --no-tags --depth=1 origin refs/heads/tmp/connect-hub-bytes-018
+          original="$(git rev-parse FETCH_HEAD)"
+          test "$original" = 0497033969982083615b68b28091826f3b752e31
+          for pair in app=HEAD^ original="$original" service=HEAD; do
+            name="${pair%=*}"
+            git restore --source="${pair#*=}" --worktree -- crates apps services/bae-hub Cargo.toml Cargo.lock
+            printf '\n[profile.size-analysis.package.bae]\nstrip = false\n' >> Cargo.toml
+            cargo bloat --locked --profile size-analysis -p bae --bin bae --message-format json --full-fn --wide -n 0 >"symbols/$name.json"
+            jq -e '.functions | length>100' "symbols/$name.json"
+          done
+          python3 tools/ci/team_symbols.py symbols results/top.json original service
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: core-${{ matrix.target }}
+          retention-days: 7
+          path: results/*.json
