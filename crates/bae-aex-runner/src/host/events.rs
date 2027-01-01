@@ -23,6 +23,7 @@ struct Editor {
     id: u64,
     instance: Instance,
     context: Box<Context>,
+    frames: Option<Box<crate::aegp::later::draw::Cache>>,
     /// The plug-in was told of it.
     begun: bool,
     /// What it wants to have again with the next drag.
@@ -67,6 +68,7 @@ impl Editor {
             id,
             instance,
             context,
+            frames: None,
             begun: false,
             refcon: [0; 4],
             before: None,
@@ -326,6 +328,7 @@ impl Module {
     ) -> Result<DialogResult, Error> {
         let mut data = self.frame_in_data(call, when);
         let frame = call.frame.as_mut().unwrap();
+        let revision = frame.document();
         let control = |d: &&ae::PF_ParamDef| d.ui_flags & OWN_CONTROL != 0;
         let def = frame.defs.get(event.param as usize).filter(control);
         let (index, area) = match def.map(|d| d.ui_flags & ae::PF_PUI_CONTROL as i32 != 0) {
@@ -517,15 +520,36 @@ impl Module {
             result.ui = Some(answer);
             return Ok(result);
         }
-        crate::drawbot::begin(event.frame, event.scale);
-        let mut draw = at(extra(ae::PF_Event_DRAW as _, editor));
-        draw.u.draw = ae::PF_DrawEventInfo {
-            update_rect: rect,
-            depth: 32,
+        let frames =
+            (self.out_flags2 & ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32 != 0).then(|| {
+                use crate::aegp::later::draw::{Cache, Draw};
+                let old = editor.frames.take();
+                let cache = if matches!(event.kind, UiEventKind::Draw) {
+                    Cache::for_draw(old, revision, when)
+                } else {
+                    None
+                };
+                Draw::begin(&raw mut editor.context.pointer, cache)
+            });
+        let mut paint = || -> Result<(), Error> {
+            crate::drawbot::begin(event.frame, event.scale);
+            let mut draw = at(extra(ae::PF_Event_DRAW as _, editor));
+            draw.u.draw = ae::PF_DrawEventInfo {
+                update_rect: rect,
+                depth: 32,
+            };
+            let drawn = self.send(&mut data, &mut list, draw, editor);
+            answer.drawing = crate::drawbot::end();
+            drawn?;
+            Ok(())
         };
-        let drawn = self.send(&mut data, &mut list, draw, editor);
-        answer.drawing = crate::drawbot::end();
-        drawn?;
+        paint()?;
+        if frames.as_ref().is_some_and(|scope| scope.redraw()) {
+            paint()?;
+        }
+        if let Some(scope) = frames {
+            editor.frames = scope.completed();
+        }
         if let Some(picture) = &picture
             && (picture.took_matrix.get() || picture.took_points.get())
         {
@@ -1248,6 +1272,112 @@ pub(super) mod tests {
             -16
         )));
         assert!(!events.iter().any(|e| e.0 == ae::PF_Event_DRAW as i64));
+    }
+
+    #[test]
+    fn only_a_control_requesting_async_frames_gets_a_second_draw() {
+        static STEPS: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+        unsafe extern "C" fn histogram(
+            cmd: ae::PF_Cmd,
+            input: *mut ae::PF_InData,
+            output: *mut ae::PF_OutData,
+            params: ae::PF_ParamList,
+            layer: *mut ae::PF_LayerDef,
+            extra: *mut c_void,
+        ) -> ae::PF_Err {
+            // SAFETY: the bar handles setup and context lifetime. On DRAW
+            // these are the host's suites, the current effect and its event.
+            unsafe {
+                if cmd as u32 != ae::PF_Cmd_EVENT as u32
+                    || (*extra.cast::<ae::PF_EventExtra>()).e_type as i64
+                        != ae::PF_Event_DRAW as i64
+                {
+                    return bar(cmd, input, output, params, layer, extra);
+                }
+                STEPS.lock().unwrap().push("draw");
+                let ui: &ae::PF_EffectCustomUISuite2 =
+                    suite(&*input, ae::kPFEffectCustomUISuite, 2);
+                let options: &ae::AEGP_LayerRenderOptionsSuite2 =
+                    suite(&*input, ae::kAEGPLayerRenderOptionsSuite, 2);
+                let frames: &ae::AEGP_RenderAsyncManagerSuite1 =
+                    suite(&*input, ae::kAEGPRenderAsyncManagerSuite, 1);
+                let render: &ae::AEGP_RenderSuite5 = suite(&*input, ae::kAEGPRenderSuite, 8);
+                let mut manager = std::ptr::null_mut();
+                let mut source = std::ptr::null_mut();
+                let mut receipt = std::ptr::null_mut();
+                let mut world = std::ptr::null_mut();
+                if ui.PF_GetContextAsyncManager.unwrap()(input, extra.cast(), &mut manager) != 0
+                    || options.AEGP_NewFromUpstreamOfEffect.unwrap()(
+                        0,
+                        (*input).effect_ref.cast(),
+                        &mut source,
+                    ) != 0
+                {
+                    return 3;
+                }
+                let ask = frames
+                    .AEGP_CheckoutOrRender_LayerFrame_AsyncManager
+                    .unwrap();
+                let mut status = 0;
+                for purpose in [41, 41, 42, 43, 44, 45] {
+                    status = ask(manager, purpose, source, &mut receipt);
+                    if status != 0 {
+                        break;
+                    }
+                    status = render.AEGP_GetReceiptWorld.unwrap()(receipt, &mut world);
+                    STEPS
+                        .lock()
+                        .unwrap()
+                        .push(if world.is_null() { "empty" } else { "ready" });
+                    render.AEGP_CheckinFrame.unwrap()(receipt);
+                    if status != 0 {
+                        break;
+                    }
+                }
+                options.AEGP_Dispose.unwrap()(source);
+                status
+            }
+        }
+        let _canvas = canvas();
+        let mut plugin = set_up("Histogram", histogram);
+        for deferred in [true, false] {
+            plugin.out_flags2 = if deferred {
+                ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32
+            } else {
+                0
+            };
+            let mut editors = Editors::default();
+            let draw = event(UiEventKind::Draw, 0, 0);
+            for revision in [51, 51, 52] {
+                let mut request = dialog(DialogAction::Event(draw), vec![ParamValue::Float(1.0)]);
+                request.context.animation.document = revision;
+                let asks = Asks {
+                    frames: Box::new(|_, _, _| {
+                        STEPS.lock().unwrap().push("pixels");
+                        Some(([1, 1], vec![255; 4]))
+                    }),
+                    ..Asks::none()
+                };
+                plugin.event(&mut editors, request, draw, asks).unwrap();
+            }
+            plugin.close_all(editors);
+            let steps = std::mem::take(&mut *STEPS.lock().unwrap());
+            let mut expected = Vec::new();
+            for changed in [true, false, true] {
+                expected.push("draw");
+                if deferred {
+                    if changed {
+                        expected.extend(["empty"; 6]);
+                        expected.extend(["pixels"; 5]);
+                        expected.push("draw");
+                    }
+                    expected.extend(["ready"; 6]);
+                } else {
+                    expected.extend(["pixels", "ready"].repeat(6));
+                }
+            }
+            assert_eq!(steps, expected);
+        }
     }
 
     #[test]

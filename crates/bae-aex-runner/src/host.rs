@@ -6228,6 +6228,17 @@ impl Module {
         ]
         .contains(&cmd)
         {
+            if cmd == ae::PF_Cmd_EVENT as u32
+                && code == 0
+                && self.out_flags2 & ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32 != 0
+                && !extra.is_null()
+            {
+                // SAFETY: the event was supplied by this host for this command.
+                let event = unsafe { &*extra.cast::<ae::PF_EventExtra>() };
+                if event.e_type == ae::PF_Event_DRAW as ae::PF_EventType {
+                    crate::aegp::later::draw::finish(event.contextH);
+                }
+            }
             crate::aegp::later::deliver();
         }
         now_running(outer);
