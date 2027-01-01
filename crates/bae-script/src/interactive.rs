@@ -14,6 +14,7 @@ pub(crate) enum Request {
     Host(String, Value, mpsc::SyncSender<(Reply, Versions)>),
     Display(Value),
     Location(String),
+    Source(String),
     Done(Reply),
 }
 
@@ -450,6 +451,7 @@ impl ScriptWindows {
             };
             match request {
                 Request::Done(Err(error)) if error == STOPPED => return Ok(Value::Null),
+                Request::Source(name) => state.report.name = name,
                 Request::Location(at) => state.report.error_at = Some(at),
                 Request::Done(result) => return result,
                 Request::Host(method, args, reply) => {
@@ -470,6 +472,9 @@ impl ScriptWindows {
                         return Err(format!("{told}{TOO_MANY_TASKS}"));
                     }
                     let window = &mut script.window;
+                    if error.is_some() && window.panel.is_some() {
+                        state.report.name = window.script.to_string();
+                    }
                     if let Some(Value::Object(new)) =
                         tree.as_object_mut().and_then(|t| t.remove("images"))
                         && !new.is_empty()

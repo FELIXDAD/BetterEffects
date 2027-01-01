@@ -514,7 +514,7 @@ pub struct Workspace {
     /// Who has the graphics card's memory, on Preferences' page of it.
     card_memory: super::card_memory::CardMemory,
     /// AE-style alerts in turn (the first shows), over everything else.
-    alerts: std::collections::VecDeque<PendingAlert>,
+    alerts: std::collections::VecDeque<(PendingAlert, Option<bae_ui::PanelId>)>,
     /// New versions of BAE; none in tests and where nobody looks.
     pub updates: Option<crate::updates::Updates>,
     /// Why BAE cannot be restarted for one now ([`Self::updates`]), as the shell knows.
@@ -835,21 +835,29 @@ impl Workspace {
 
     /// Shows `pending` after the alerts before it (the same alert once).
     pub fn alert(&mut self, pending: PendingAlert) {
-        if !self.alerts.iter().any(|a| a.alert == pending.alert) {
-            self.alerts.push_back(pending);
+        self.alert_from(pending, None);
+    }
+
+    pub(crate) fn alert_from(&mut self, pending: PendingAlert, owner: Option<bae_ui::PanelId>) {
+        if !self
+            .alerts
+            .iter()
+            .any(|(a, p)| a.alert == pending.alert && *p == owner)
+        {
+            self.alerts.push_back((pending, owner));
         }
     }
 
     /// The alert showing, if any (the acceptance tests).
     #[cfg(test)]
     pub fn current_alert(&self) -> Option<&bae_ui::dialog::Alert> {
-        self.alerts.front().map(|a| &a.alert)
+        self.alerts.front().map(|(a, _)| &a.alert)
     }
 
     /// The first alert, drawn before everything else so it takes Enter, Esc
     /// and the mnemonics first; what its chosen button runs.
     fn show_alert(&mut self, ctx: &egui::Context, resources: &Resources) -> Option<Invocation> {
-        let pending = self.alerts.front()?;
+        let (pending, _) = self.alerts.front()?;
         let alert = &pending.alert;
         let chosen =
             bae_ui::dialog::alert_with_details(ctx, egui::Id::new("bae.alert"), alert, |ui| {
@@ -860,7 +868,11 @@ impl Workspace {
                     request.run(ctx, resources);
                 }
             })?;
-        let mut pending = self.alerts.pop_front()?;
+        self.answer_alert(ctx, chosen)
+    }
+
+    fn answer_alert(&mut self, ctx: &egui::Context, chosen: usize) -> Option<Invocation> {
+        let (mut pending, _) = self.alerts.pop_front()?;
         ctx.request_repaint();
         pending.then.get_mut(chosen).and_then(Option::take)
     }
@@ -1193,7 +1205,16 @@ impl Workspace {
         doc: &Document,
         resources: &Resources,
     ) -> Vec<Invocation> {
-        let answered = self.show_alert(ui.ctx(), resources);
+        let page = self.alerts.front().and_then(|(pending, owner)| {
+            let frame = resources.get::<Arc<crate::cep::Frame>>()?;
+            frame.begin_warning(owner.as_ref(), &pending.alert);
+            Some((frame, owner.is_some()))
+        });
+        let answered = if matches!(page, Some((_, true))) {
+            None
+        } else {
+            self.show_alert(ui.ctx(), resources)
+        };
         if self.settings.is_open()
             && let Some(updates) = &self.updates
         {
@@ -1210,6 +1231,19 @@ impl Workspace {
         }
         let mut out = self.frame_ui(ui, status, doc, resources);
         out.extend(answered);
+        if let Some((frame, owned)) = page
+            && let Some((shown, answer)) = frame.end_warning()
+        {
+            if let Some(chosen) = answer {
+                out.extend(self.answer_alert(ui.ctx(), chosen));
+            } else if owned
+                && !shown
+                && let Some((_, owner)) = self.alerts.front_mut()
+            {
+                *owner = None;
+                ui.ctx().request_repaint();
+            }
+        }
         out.extend(self.show_updates(ui.ctx(), resources));
         out
     }

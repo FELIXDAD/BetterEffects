@@ -1144,6 +1144,19 @@ fn errors_identify_the_file_and_line_in_panels() {
         report.error
     );
 
+    std::fs::write(&file, "// header\nvar a = ;").unwrap();
+    let syntax = desk.run(json!({"session":"main", "name":"Page",
+        "source":format!("$.evalFile({});", json!(file))}));
+    assert_eq!(syntax.name, "Source.jsx");
+    assert!(
+        syntax
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("line 2")),
+        "{:?}",
+        syntax.error
+    );
+
     std::fs::write(&file, "this.add('button', undefined, 'Run').onClick = function() {\n throw new Error('click');\n};\nthis.layout.layout(true);").unwrap();
     let program = Arc::new(PanelProgram::new(file));
     desk.windows.register_panel("test".into(), program);
