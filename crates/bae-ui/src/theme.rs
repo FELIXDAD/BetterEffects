@@ -666,6 +666,7 @@ pub struct SystemFont {
     pub index: u32,
     /// A variable font's `wght` for this face (`None`: the face as it is).
     pub weight: Option<f32>,
+    y_offset_factor: f32,
 }
 
 /// The UI's fonts, in fallback order. Nothing is bundled (egui's own fonts are off):
@@ -812,6 +813,7 @@ fn find_system_ui_fonts_uncached() -> Found {
             data: blob.data(),
             index: font.index(),
             weight: None,
+            y_offset_factor: 0.0,
         });
     }
     // The semibold faces of the UI and Chinese fonts (AE's bold labels): a
@@ -857,7 +859,11 @@ fn find_system_ui_fonts_uncached() -> Found {
             data: blob.data(),
             index: font.index(),
             weight,
+            y_offset_factor: 0.0,
         });
+    }
+    for face in &mut out {
+        face.y_offset_factor = ink_offset(face).unwrap_or_default();
     }
     let mut plain = Vec::new();
     for face in [Face::Arial, Face::Tahoma, Face::Trebuchet] {
@@ -877,9 +883,47 @@ fn find_system_ui_fonts_uncached() -> Found {
             data: blob.data(),
             index: font.index(),
             weight: None,
+            y_offset_factor: 0.0,
         });
     }
     Found { ui: out, plain }
+}
+
+/// epaint centres each fallback's line box in the row. Move the ink to that
+/// same centre. Font coordinates point up, epaint's offset points down.
+fn ink_offset(face: &SystemFont) -> Option<f32> {
+    use skrifa::{
+        FontRef, MetadataProvider,
+        instance::{LocationRef, Size},
+    };
+
+    let sample = match face.name {
+        "ui-text" | BOLD_TEXT => 'H',
+        CJK_TEXT | BOLD_CJK => '国',
+        "ui-ja" => 'あ',
+        "ui-ko" => '한',
+        _ => return None,
+    };
+    let font = FontRef::from_index(face.data, face.index).ok()?;
+    let glyph = font.charmap().map(sample)?;
+    let size = Size::unscaled();
+    // Match epaint: default line metrics, outlines at the chosen weight.
+    let m = font.metrics(size, LocationRef::default());
+    let location = font.axes().location(face.weight.map(|w| ("wght", w)));
+    let ink = font.glyph_metrics(size, &location).bounds(glyph)?;
+    if m.units_per_em == 0 || ink.y_max <= ink.y_min {
+        return None;
+    }
+    let baseline = m.ascent + m.descent - m.leading;
+    let shift = (ink.y_max + ink.y_min - baseline) / (2.0 * f32::from(m.units_per_em));
+    // Preserve a body face already within one pixel at 1x. Leave the
+    // subpixel correction in place for larger sizes and higher DPI.
+    let limit = (0.5 - egui::emath::GUI_ROUNDING) / metrics::FONT_SIZE;
+    Some(if shift.abs() * metrics::FONT_SIZE <= 1.0 {
+        shift.clamp(-limit, limit)
+    } else {
+        shift
+    })
 }
 
 const BOLD_TEXT: &str = "ui-text-bold";
@@ -966,6 +1010,7 @@ pub fn ui_font_definitions() -> FontDefinitions {
     for font in system_ui_fonts() {
         let mut data = FontData::from_static(font.data);
         data.index = font.index;
+        data.tweak.y_offset_factor = font.y_offset_factor;
         if let Some(w) = font.weight {
             data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", w)]);
         }

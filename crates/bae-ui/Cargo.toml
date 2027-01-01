@@ -24,6 +24,7 @@ flate2.workspace = true
 # System UI fonts (theme::system_ui_fonts): the font database bae-text / parley use,
 # already linked, so the app bundles no fonts.
 fontique.workspace = true
+skrifa.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
