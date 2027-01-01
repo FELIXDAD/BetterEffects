@@ -416,6 +416,8 @@ pub struct Object {
     /// The host library has something for the objects with this prototype: their class, who is
     /// asked for what they do not have. (All others are passed by with a look at this.)
     pub registered: bool,
+    /// The host opted this prototype or wrapper into reference equality.
+    pub host_reference: bool,
     marked: bool,
 }
 
@@ -441,6 +443,7 @@ impl Object {
             watchers: None,
             has_accessors: false,
             registered: false,
+            host_reference: false,
             marked: false,
         }
     }

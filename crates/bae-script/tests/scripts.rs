@@ -177,6 +177,72 @@ fn collection_loops_ask_the_host_a_few_times_and_refresh_after_edits() {
     );
 }
 
+/// Distinct placeholders in the same effect do not share an attribute.
+#[test]
+fn property_identity_needs_a_member_key() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 2, 25);
+        var l = c.layers.addSolid([1,1,1], "Card", 10, 10, 1);
+        var e = l.effect.addProperty("ADBE Gaussian Blur 2");
+        function placeholder(key, name) { return new Property(e._path, key, name, name, e); }
+        var a = placeholder(undefined, "A"), b = placeholder(undefined, "B");
+        var x = placeholder(null, "X"), y = placeholder(null, "Y");
+        var p = e.property(1), q = e.property(1);
+        var u = l.transform, v = l.transform, w = c.layers.addNull().transform;
+        u._path = undefined; v._path = null; w._path = null;
+        [a != b, x != y, a != x, p == q, p !== q, u == v, v != w]
+    "#);
+    assert_eq!(out, json!(vec![true; 7]));
+}
+
+/// AE 26.2.1: a property read twice denotes the same stream but is a new
+/// wrapper. Renaming or moving it does not change the stream.
+#[test]
+fn property_identity_survives_renaming_and_reordering() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 2, 25);
+        var l = c.layers.addSolid([1,1,1], "Card", 10, 10, 1), f = l.source;
+        var old = l.transform, p = old.property("ADBE Opacity"), other = c.layers.add(f);
+        var mask = l.mask.addProperty("ADBE Mask Atom"), path = mask.property(1);
+        var e = l.effect.addProperty("ADBE Gaussian Blur 2"), child = e.property(1);
+        var copy = l.effect.addProperty("ADBE Gaussian Blur 2");
+        function same(a, b) { return a == b && !(a != b) && a !== b; }
+        var result = [same(p, p.parentProperty.property(p.propertyIndex)), same(old, l.transform),
+                      same(mask, l.mask(1)), same(path, l.mask(1).property(1)), e != copy, child != copy.property(1),
+                      old != other.transform, p != other.opacity, p != l.position, {} != {}];
+        l.name = "Renamed"; l.moveToBeginning(); e.name = "Dial"; e.moveTo(2);
+        var folder = app.project.items.addFolder("Folder");
+        f.parentFolder = folder; f.name = "Source"; c.name = "Parent";
+        result.concat([l === c.layer(1), f === l.source, c === app.project.itemByID(c.id),
+                       same(e, l.effect("Dial")), same(child, l.effect(2).property(1)),
+                       same(p, c.layer(1).opacity), same(old, c.layer(1).transform)])
+    "#);
+    assert_eq!(out, json!(vec![true; 17]));
+}
+
+#[test]
+fn property_identity_loop_needs_no_host_queries() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 64, 64, 1, 1, 24), l = c.layers.addNull();
+        var a = l.opacity, b = l.transform.property(a.propertyIndex), x = l.transform, y = l.transform;
+        var bridge = typeof __hostValue === "function" ? "__hostValue" : "__host", host = $.global[bridge], calls = 0;
+        $.global[bridge] = function(k, args) { calls++; return host(k, args); };
+        function time(one, two) {
+            var t = $.hiresTimer, found;
+            for (var i = 0; i < 10000; ++i) found = one == two;
+            return [$.hiresTimer, found];
+        }
+        var p = time(a, b), group = time(x, y), ordinary = time({}, {});
+        $.global[bridge] = host;
+        [p, group, ordinary, calls]
+    "#);
+    eprintln!("10,000 comparisons in us (property, group, plain, calls): {out}");
+    assert_eq!(out[3], 0.0);
+    assert_eq!(out[2][1], false);
+    assert_eq!(out[1][1], true);
+    assert_eq!(out[0][1], true);
+}
+
 /// A script asks where the controls of its window are and how large (AE 26.2.1): there is no size
 /// before the first layout, one that is set holds, `notify` clicks as a user does.
 #[test]
@@ -1932,7 +1998,7 @@ fn effect_loops_read_each_snapshot_once() {
     assert_eq!(out, norm(json!([true, 2, true])));
 }
 
-/// The parameters of an effect are made once until an edit, however often a script asks for
+/// Parameter descriptions are made once until an edit, however often a script asks for
 /// them (LaForge Editor has 2042: going through them took half a minute), and say what is true
 /// after it.
 #[test]
@@ -1942,7 +2008,7 @@ fn an_effects_parameters_are_made_once_until_an_edit() {
         var c = app.project.items.addComp('FX', 64, 64, 1, 4, 24);
         var fxs = c.layers.addSolid([1, 0, 0], "S", 64, 64, 1).property("Effects");
         var e = fxs.addProperty("ADBE Gaussian Blur 2"), other = fxs.addProperty("ADBE Gaussian Blur 2");
-        var first = e.property(1), out = [first === e.property(1), first === e("Blurriness"), first === other.property(1)];
+        var first = e.property(1), out = [first == e.property(1), first == e("Blurriness"), first == other.property(1), first === e.property(1)];
         first.setValue(7);
         out.push(first.value, e.property(1).value, other.property(1).value, e.property(1).propertyIndex, first.propertyIndex);
         e.name = "Mine"; out.push(e.property(1).parentProperty.name, e.property(1).value, e.numProperties === other.numProperties);
@@ -1950,7 +2016,7 @@ fn an_effects_parameters_are_made_once_until_an_edit() {
         out
     "#);
     let expected = json!([
-        true, true, false, 7, 7, 0, 1, 1, "Mine", 7, true, "Mine", 7, 0
+        true, true, false, false, 7, 7, 0, 1, 1, "Mine", 7, true, "Mine", 7, 0
     ]);
     assert_eq!(out, norm(expected));
 }
