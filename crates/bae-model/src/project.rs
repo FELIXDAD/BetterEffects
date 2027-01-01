@@ -20,7 +20,7 @@
 //! saves as before ([`ProjectContents::upgrade_folder`] makes it one file).
 
 use crate::ColdSort as _;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -827,19 +827,13 @@ fn open_inner(
     let stamp = container::stamp(path);
     let container::Contents {
         manifest,
-        blobs,
+        sublayers,
+        skipped,
         id,
         holds_files,
         unfinished,
     } = if path.is_dir() {
-        let (manifest, blobs) = read_dir(path)?;
-        container::Contents {
-            manifest,
-            blobs,
-            id: None,
-            holds_files: false,
-            unfinished: false,
-        }
+        read_dir(path)?
     } else if path.is_file() {
         container::read(path).map_err(|e| e.of(path))?
     } else {
@@ -850,23 +844,6 @@ fn open_inner(
             "{}: the last save did not finish; this is the one before",
             path.display()
         );
-    }
-    let mut sublayers = Vec::with_capacity(manifest.layer_stack.len());
-    let mut skipped = Vec::new();
-    let mut keys = BTreeSet::new();
-    for id in &manifest.layer_stack {
-        if !keys.insert(id.file_key()) {
-            skipped.push(id.clone());
-            continue;
-        }
-        let bytes = blobs
-            .get(id)
-            .ok_or_else(|| ProjectError::MissingSublayer(id.clone()))?;
-        let mut layer = Sublayer::from_snapshot(id.clone(), bytes)?;
-        if layer.doc().is_shallow() {
-            layer.use_checkpoint_archive(path);
-        }
-        sublayers.push(layer);
     }
     let mut project = Project {
         stage: Stage::from_sublayers(sublayers)?,
@@ -939,24 +916,52 @@ fn referenced_projects(stage: &Stage) -> Vec<String> {
     keys
 }
 
-type Blobs = BTreeMap<SublayerId, Vec<u8>>;
+/// Import each layer before decompressing the next. The document can keep
+/// slices of its snapshot, but the opener never retains a second copy.
+fn read_layers(
+    path: &Path,
+    manifest: &ProjectManifest,
+    mut read: impl FnMut(&SublayerId) -> Result<Option<Vec<u8>>, ProjectError>,
+) -> Result<(Vec<Sublayer>, Vec<SublayerId>), ProjectError> {
+    let mut sublayers = Vec::with_capacity(manifest.layer_stack.len());
+    let mut skipped = Vec::new();
+    let mut keys = BTreeSet::new();
+    for id in &manifest.layer_stack {
+        if !keys.insert(id.file_key()) {
+            skipped.push(id.clone());
+            continue;
+        }
+        let bytes = read(id)?.ok_or_else(|| ProjectError::MissingSublayer(id.clone()))?;
+        let mut layer = Sublayer::from_owned_snapshot(id.clone(), bytes)?;
+        if layer.doc().is_shallow() {
+            layer.use_checkpoint_archive(path);
+        }
+        sublayers.push(layer);
+    }
+    Ok((sublayers, skipped))
+}
 
-fn read_dir(dir: &Path) -> Result<(ProjectManifest, Blobs), ProjectError> {
+fn read_dir(dir: &Path) -> Result<container::Contents, ProjectError> {
     let manifest_path = dir.join(MANIFEST);
     if !manifest_path.is_file() {
         return Err(ProjectError::NotAProject(dir.to_owned()));
     }
     let manifest = parse_manifest(&fs::read(&manifest_path).map_err(io_err(&manifest_path))?)?;
-    let mut blobs = Blobs::new();
-    // A listed snapshot that is not there fails the open in `open_inner`
-    // (`MissingSublayer`): the project never opens without one of its layers.
-    for id in &manifest.layer_stack {
+    let (sublayers, skipped) = read_layers(dir, &manifest, |id| {
         let file = dir.join(sublayer_file(id));
-        if file.is_file() {
-            blobs.insert(id.clone(), fs::read(&file).map_err(io_err(&file))?);
+        if !file.is_file() {
+            return Ok(None);
         }
-    }
-    Ok((manifest, blobs))
+        fs::read(&file).map(Some).map_err(io_err(&file))
+    })?;
+    Ok(container::Contents {
+        manifest,
+        sublayers,
+        skipped,
+        id: None,
+        holds_files: false,
+        unfinished: false,
+    })
 }
 
 /// `path` as macOS and Windows compare file names ([`crate::file_key`]): a
@@ -1446,6 +1451,83 @@ mod tests {
             parse_manifest(wrong.to_string().as_bytes()),
             Err(ProjectError::Manifest(_))
         ));
+    }
+
+    #[test]
+    fn owned_snapshot_imports_one_layer_before_reading_the_next() {
+        let root = SublayerId::root();
+        let other = SublayerId::new("other").unwrap();
+        let alias = SublayerId::new("OTHER").unwrap();
+        let path = Path::new("Film.bae");
+        let manifest = ProjectManifest {
+            layer_stack: vec![other.clone(), alias.clone(), root.clone()],
+            ..Default::default()
+        };
+        let mut read = Vec::new();
+        let failed = read_layers(path, &manifest, |id| {
+            read.push(id.clone());
+            Ok(Some(vec![0; 20]))
+        });
+        assert!(failed.is_err());
+        assert_eq!(read.as_slice(), std::slice::from_ref(&other));
+        read.clear();
+        let layer = Sublayer::new(root.clone());
+        let snapshot = layer.export_snapshot().unwrap();
+        let (layers, skipped) = read_layers(path, &manifest, |id| {
+            read.push(id.clone());
+            Ok(Some(snapshot.clone()))
+        })
+        .unwrap();
+        assert_eq!(read, [other, root]);
+        assert_eq!(skipped, [alias]);
+        assert!(layers.iter().map(Sublayer::id).eq(read.iter()));
+    }
+
+    #[test]
+    fn owned_snapshot_preserves_clocks_checkpoints_and_first_edit() {
+        use loro::ExportMode;
+        let mut stage = Stage::new();
+        let commands = CommandRegistry::with_builtins();
+        let author = AuthorId::system();
+        let edit = |s: &mut Stage, path: &str| {
+            commands
+                .execute(
+                    s,
+                    &author,
+                    "prim.create",
+                    serde_json::json!({"path": path, "prim_type": "Layer"}),
+                )
+                .unwrap();
+        };
+        edit(&mut stage, "/One");
+        edit(&mut stage, "/Two");
+        let root = SublayerId::root();
+        let layer = stage.sublayer(&root).unwrap();
+        let doc = layer.doc();
+        let file = Path::new("Film.bae");
+        for (bytes, archive) in [
+            (layer.export_snapshot().unwrap(), None),
+            (doc.export(ExportMode::all_updates()).unwrap(), None),
+            (
+                doc.export(ExportMode::shallow_snapshot(&doc.oplog_frontiers()))
+                    .unwrap(),
+                Some(file),
+            ),
+        ] {
+            let mut input = Some(bytes);
+            let (layers, skipped) =
+                read_layers(file, &ProjectManifest::default(), |_| Ok(input.take())).unwrap();
+            assert!(skipped.is_empty());
+            assert_eq!(layers[0].version(), layer.version());
+            assert_eq!(layers[0].checkpoint_archive(), archive);
+            let mut reopened = Stage::from_sublayers(layers).unwrap();
+            let original = stage.flatten();
+            assert_eq!(reopened.flatten(), original);
+            edit(&mut reopened, "/Three");
+            assert!(reopened.prim(&PrimPath::new("/Three").unwrap()).is_some());
+            reopened.undo(&author).unwrap();
+            assert_eq!(reopened.flatten(), original);
+        }
     }
 
     #[test]
