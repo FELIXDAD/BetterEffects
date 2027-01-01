@@ -322,27 +322,31 @@ fn ui_frame_times(count: usize) {
     report.push(idle.report());
 
     // Scrub: drag the current-time indicator along the time ruler.
-    let head = timeline_header(&h).expect("timeline");
-    let tick = find_texts(&h, |t| matches!(t, "2s" | "02s" | "02:00f"))
-        .into_iter()
-        .find(|r| r.left() > head.right())
-        .unwrap_or_else(|| panic!("no ruler label in {:?}", painted_texts(&h)));
-    // From just left of the 2 s label to the right along the ruler.
-    let (y, x0) = (tick.center().y, tick.center().x - 120.0);
+    // The second tick can be less than 120 pt from the left edge. Anchor
+    // both ends of the drag in the ruler, above the work area handles.
+    let ruler = h.get_by_label("Time Ruler").rect();
+    let (y, x0) = (ruler.top() + 8., ruler.left() + ruler.width() * 0.2);
     let mut scrub = times("scrub");
     let start = egui::pos2(x0, y);
     scrub.frame(&mut h, [Event::PointerMoved(start)]);
     scrub.frame(&mut h, [button(start, true, PointerButton::Primary)]);
-    for i in 1..=120 {
-        let x = x0 + (i % 60) as f32 * 8.0;
+    let mut at_right = bae_model::Time::ZERO;
+    for i in 1_i32..=120 {
+        let x = x0 + (60 - (i - 60).abs()) as f32 * ruler.width() * 0.01;
         scrub.frame(&mut h, [Event::PointerMoved(egui::pos2(x, y))]);
+        if i == 60 {
+            at_right = h.state().now();
+        }
     }
     let moved = h.state().now();
     scrub.frame(
         &mut h,
         [button(egui::pos2(x0, y), false, PointerButton::Primary)],
     );
-    assert!(moved > bae_model::Time::ZERO, "the scrub moved the time");
+    assert!(
+        at_right > moved && moved > bae_model::Time::ZERO,
+        "the playhead followed both directions of the scrub"
+    );
     report.push(scrub.report());
     pause(&mut h);
 
