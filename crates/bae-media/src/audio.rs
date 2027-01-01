@@ -207,7 +207,7 @@ pub fn file_info(path: &std::path::Path) -> Option<crate::MediaInfo> {
 }
 
 /// Audio streams of a file (empty when it has none or the container is not
-/// supported). Reads headers only.
+/// supported). Reads headers and, for streams without a length, packet durations.
 pub fn probe(path: &std::path::Path) -> Vec<AudioInfo> {
     let Ok(format) = open_format(path) else {
         return Vec::new();
@@ -234,23 +234,35 @@ pub fn probe(path: &std::path::Path) -> Vec<AudioInfo> {
         .collect()
 }
 
-/// The sample frames of an MP3 file that does not say how long it is. The demuxer guesses
-/// from its first packets then, which is far off when the bit rate varies. Counted once for
-/// each file.
+/// Count packet durations once for streams without a length. FLAC permits
+/// an unknown sample count in STREAMINFO. For MP3 the demuxer's guess
+/// from the first packets can be far off when the bit rate varies.
 fn counted(path: &std::path::Path, info: &AudioInfo) -> Option<u64> {
     static KNOWN: Mutex<BTreeMap<u64, u64>> = Mutex::new(BTreeMap::new());
-    if info.codec != "mp3" || says_its_length(path)? {
-        return None;
+    match info.codec.as_str() {
+        "flac" if info.frame_count.is_none() => {}
+        "mp3" if !says_its_length(path)? => {}
+        _ => return None,
     }
     let id = crate::source_id_for(path);
     if let Some(&known) = KNOWN.lock().get(&id) {
         return Some(known);
     }
     let mut format = open_format(path).ok()?;
+    // A FLAC track in a movie may share the container with other tracks.
+    if info.codec == "flac" && format.format_info().short_name != "flac" {
+        return None;
+    }
     let time_base = format.tracks().first()?.time_base;
     let mut length = 0;
-    while let Ok(Some(packet)) = format.next_packet() {
-        length += packet.dur.get() as i64;
+    loop {
+        match format.next_packet() {
+            Ok(Some(packet)) => length += packet.dur.get() as i64,
+            // Don't cache a partial scan on an I/O failure. MP3 may end
+            // with a truncated packet after the last complete one.
+            Err(_) if info.codec == "flac" => return None,
+            _ => break,
+        }
     }
     let length = frames_from_ts(length, time_base, info.sample_rate) as u64;
     (length > 0).then(|| *KNOWN.lock().entry(id).or_insert(length))
@@ -721,10 +733,10 @@ impl NativeAudio {
             },
         ) {
             Ok(seeked) => seeked,
-            // Accurate MP3 seeks scan frames. Inside the declared duration
-            // a missing frame header gives OutOfRange, a partial body EOF.
+            // Inside the declared duration a missing frame header gives
+            // OutOfRange, a partial body EOF.
             Err(e)
-                if self.format.format_info().short_name == "mp3"
+                if matches!(self.format.format_info().short_name, "mp3" | "flac")
                     && self.info.frame_count.is_some_and(|n| wanted < n)
                     && (matches!(e, Error::SeekError(SeekErrorKind::OutOfRange))
                         || unexpected_eof(&e)) =>
@@ -765,7 +777,7 @@ impl NativeAudio {
         if !self.warned_short
             && matches!(
                 self.format.format_info().short_name,
-                "wave" | "aiff" | "mp3"
+                "wave" | "aiff" | "mp3" | "flac"
             )
             && self.info.frame_count.is_some_and(|n| self.window_end() < n)
         {
@@ -791,7 +803,10 @@ impl NativeAudio {
                 }
                 Err(e)
                     if unexpected_eof(&e)
-                        && matches!(self.format.format_info().short_name, "wave" | "aiff") =>
+                        && matches!(
+                            self.format.format_info().short_name,
+                            "wave" | "aiff" | "flac"
+                        ) =>
                 {
                     self.finish_stream();
                     return Ok(());
