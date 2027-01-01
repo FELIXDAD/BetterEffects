@@ -2176,10 +2176,9 @@ fn encode_settings(
         // RGB output shows the comp background, like AE.
         encode.alpha = AlphaMode::Opaque;
     }
-    if format == ExportFormat::Exr && encode.alpha == AlphaMode::Straight {
-        // OpenEXR colour is premultiplied by definition (AE offers nothing else).
-        encode.alpha = AlphaMode::Premultiplied;
-    }
+    // Choose before readback: unmatting an 8-bit premultiplied pixel
+    // afterwards would already have lost the colour at soft edges.
+    encode.alpha = encode.file_alpha();
     encode.threads = settings.threads;
     if !format.is_image() {
         encode.bit_rate = settings.bit_rate;
