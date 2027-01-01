@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
@@ -78,8 +78,34 @@ struct Records {
     members: Vec<Member>,
 }
 
+/// One WebSocket owns this binding. No client-supplied field sets the
+/// device ID and nothing about a live connection is written to disk.
+pub(crate) struct Live {
+    project: ProjectId,
+    member: Option<(Uuid, Arc<AtomicBool>)>,
+    client: OnceLock<bae_sync::ClientId>,
+}
+
+impl Live {
+    pub(crate) fn revoked(&self) -> bool {
+        self.member
+            .as_ref()
+            .is_some_and(|(_, flag)| flag.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn accepts(&self, message: &bae_sync::Message) -> bool {
+        use bae_sync::Message;
+        match message {
+            Message::Hello { client, .. } => self.client.get_or_init(|| client.clone()) == client,
+            Message::Presence { client, .. } => self.client.get() == Some(client),
+            _ => true,
+        }
+    }
+}
+
 struct State {
     records: Records,
+    live: Vec<Weak<Live>>,
     failures: HashMap<IpAddr, (Instant, u8)>,
 }
 
@@ -135,9 +161,23 @@ impl Membership {
             path,
             state: Mutex::new(State {
                 records,
+                live: Vec::new(),
                 failures: HashMap::new(),
             }),
         })
+    }
+
+    pub(crate) fn connected(&self, project: ProjectId, grant: Grant) -> Arc<Live> {
+        let link = Arc::new(Live {
+            project,
+            member: grant.member,
+            client: OnceLock::new(),
+        });
+        if let Ok(mut state) = self.state.lock() {
+            state.live.retain(|entry| entry.strong_count() != 0);
+            state.live.push(Arc::downgrade(&link));
+        }
+        link
     }
 
     fn save(&self, state: &mut State, next: Records) -> Result<(), Error> {
@@ -236,7 +276,21 @@ impl Membership {
                         json!({"id": m.id, "name": m.name, "access": m.access, "online": online})
                     })
                     .collect::<Vec<_>>();
-                Ok(json!({"members":rows}))
+                // A Hello is self-reported. Any collision, including one
+                // with a fixed token, makes the shortcut ambiguous.
+                let mut clients = serde_json::Map::new();
+                for link in state.live.iter().filter_map(Weak::upgrade) {
+                    if link.project != id || link.revoked() {
+                        continue;
+                    }
+                    if let Some(client) = link.client.get() {
+                        clients
+                            .entry(client.as_str())
+                            .and_modify(|v| *v = Value::Null)
+                            .or_insert_with(|| json!(link.member.as_ref().map(|(id, _)| id)));
+                    }
+                }
+                Ok(json!({"members":rows, "clients":clients, "revokes_invites":true}))
             }
             Request::Remove { project, id } => {
                 let mut next = records.clone();
@@ -246,9 +300,12 @@ impl Membership {
                     .position(|m| m.id == id && m.project == project)
                     .ok_or(Error::Invalid)?;
                 let removed = next.members.swap_remove(i);
+                // Both forms of each invitation share one record. Publish
+                // the new grants and tickets together under the redemption lock.
+                next.invites.retain(|i| i.project != project);
                 self.save(&mut state, next)?;
                 removed.revoked.store(true, Ordering::Release);
-                Ok(json!({"removed":true}))
+                Ok(json!({"removed":true,"invites_revoked":true}))
             }
             Request::Invite {
                 project,

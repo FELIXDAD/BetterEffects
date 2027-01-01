@@ -1100,6 +1100,7 @@ pub fn collaborator(
             ..Collaborator {
                 id: c.id,
                 name: c.name,
+                author: c.author,
                 color: c.color,
                 ..Default::default()
             }
@@ -1318,6 +1319,15 @@ fn connection_line(status: &ConnectionStatus, hub: bool, count: bool) -> (String
         ConnectionState::Online { .. } => (tr("Shared").to_owned(), GREEN),
         ConnectionState::Offline { retry_in, .. } => (
             offline.replace("{n}", &retry_in.as_secs().max(1).to_string()),
+            RED,
+        ),
+        // A rejected reconnect after a successful handshake can mean the
+        // owner removed this device. The open document still owns local edits.
+        ConnectionState::Failed {
+            failure: Failure::BadToken | Failure::NoAccess,
+            ..
+        } if status.access != Access::Unknown => (
+            tr("Project access ended. Use Save As to keep your changes.").to_owned(),
             RED,
         ),
         ConnectionState::Failed { failure, .. } => (failure_text(*failure, hub).to_owned(), RED),
@@ -1824,6 +1834,10 @@ pub const ZH: &[(&str, &str)] = &[
         "这台电脑上的另一个 BAE 已经连接了此项目。",
     ),
     ("The hub did not accept the token.", "服务器不接受此令牌。"),
+    (
+        "Project access ended. Use Save As to keep your changes.",
+        "已失去工程访问权限，请另存为以保留本机修改。",
+    ),
     (
         "This token cannot open this project.",
         "此令牌无法打开此项目。",
