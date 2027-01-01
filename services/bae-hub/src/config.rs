@@ -82,11 +82,24 @@ impl Anonymous {
     }
 }
 
+// These types can reach a panic report. They include user-supplied paths,
+// addresses and the legacy fixed tokens.
+macro_rules! redacted {
+    ($($name:ident),+) => {$(
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, out: &mut std::fmt::Formatter<'_>)->std::fmt::Result {
+                out.debug_struct(stringify!($name)).finish_non_exhaustive()
+            }
+        }
+    )+};
+}
+redacted!(TokenConfig, FileConfig, HubConfig, LoadReport);
+
 /// One team token (`[[token]]` in `hub.toml`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TokenConfig {
-    /// Shown in logs and the status API instead of the secret.
+    /// Shown in the status API instead of the secret.
     pub name: String,
     pub token: String,
     pub access: Access,
@@ -96,7 +109,7 @@ pub struct TokenConfig {
 }
 
 /// Contents of `hub.toml`. Every field is optional.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileConfig {
     pub listen: Option<SocketAddr>,
@@ -142,7 +155,7 @@ impl FileConfig {
 }
 
 /// Everything the hub needs to run.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct HubConfig {
     pub listen: SocketAddr,
     /// Holds `hub.toml` and `projects/<id>/`.
@@ -371,12 +384,12 @@ pub fn generate_token() -> String {
 }
 
 /// What [`load`] did besides reading settings.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct LoadReport {
     /// The configuration file that was read or created.
     pub config_path: PathBuf,
     /// A write token generated because no access was configured at all; it was
-    /// saved in a new `hub.toml`. Show it to the administrator once.
+    /// saved in a new `hub.toml`. Never print this in service logs.
     pub generated_token: Option<String>,
 }
 
