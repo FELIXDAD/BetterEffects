@@ -1255,6 +1255,13 @@ impl fmt::Debug for CustomContent {
     }
 }
 
+/// Mask geometry at one shutter time, in layer pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaskSample {
+    pub shape: BezierPath,
+    pub expansion: f32,
+}
+
 /// An evaluated mask (rendered by [`crate::mask`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderMask {
@@ -1275,10 +1282,9 @@ pub struct RenderMask {
     /// Feather Falloff Linear (AE-CMP-042); `false`: Smooth, AE's default. Only
     /// variable-width feather points use it (checked in AE 26.2.1).
     pub linear_falloff: bool,
-    /// The path at each motion-blur sample time (Layer > Mask > Motion Blur,
-    /// AE-CMP-046): the coverage is their average. Empty: the path at the
-    /// frame time.
-    pub motion: Vec<BezierPath>,
+    /// Layer > Mask > Motion Blur (AE-CMP-046): average the coverage of
+    /// these samples. Empty for masks that stay still across the shutter.
+    pub motion: Vec<MaskSample>,
 }
 
 impl RenderMask {
@@ -1297,8 +1303,9 @@ impl RenderMask {
         self.expansion.to_bits().hash(h);
         self.linear_falloff.hash(h);
         self.motion.len().hash(h);
-        for p in &self.motion {
-            hash_bezier(p, h);
+        for sample in &self.motion {
+            hash_bezier(&sample.shape, h);
+            sample.expansion.to_bits().hash(h);
         }
     }
 }

@@ -1107,6 +1107,122 @@ fn mask_motion_blur_matches_ae() {
     }
 }
 
+/// The first half of the shutter is still. Once expansion starts, those
+/// earlier samples must still count, including with the layer switch off.
+#[test]
+fn mask_motion_blur_keeps_a_still_prefix_when_only_expansion_changes() {
+    let mut b = SceneBuilder::new();
+    let fps = FrameRate::from_fps(25.);
+    let comp = b
+        .comp("main", 320, 240, fps, Time::from_seconds(2.))
+        .unwrap();
+    b.set(&comp, "motion_blur", Value::Bool(true)).unwrap();
+    let l = b
+        .solid_layer(&comp, "l", [1.; 4], [320, 240], [0., 0.])
+        .unwrap();
+    b.set(&l, "motion_blur", Value::Bool(false)).unwrap();
+    let mask = b
+        .mask(&l, "mask", rect_path(40., 40., 280., 200.), "add")
+        .unwrap();
+    b.set(&mask, "motion_blur", Value::Enum("on".into()))
+        .unwrap();
+    for (frame, value) in [(12, 0.), (13, 16.)] {
+        b.key(
+            &mask,
+            "expansion",
+            fps.frame_to_time(frame),
+            Value::Float(value),
+        )
+        .unwrap();
+    }
+    let stage = b.into_stage();
+    let mut eval = AnimEvaluator::new(None);
+    for (frame, count) in [(11, 0), (12, 16), (14, 0)] {
+        let rc = eval
+            .evaluate(&stage, &comp, fps.frame_to_time(frame))
+            .unwrap();
+        assert_eq!(rc.layers[0].masks[0].motion.len(), count, "frame {frame}");
+    }
+}
+
+/// Mask Expansion and an equivalent animated radius in AE 26.2.1, frame 12.
+/// The right-hand ramp is eight pixels wide and reverses with the shutter.
+#[test]
+fn mask_motion_blur_samples_expansion_like_a_moving_path() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = Renderer::new(gpu);
+    let fps = FrameRate::from_fps(25.0);
+    let circle = |d: f64| ellipse_path(88. - d, 48. - d, 232. + d, 192. + d);
+    let mut picture = |from: f64, to: f64, offset: bool, mode: &str| {
+        let mut b = SceneBuilder::new();
+        let comp = b
+            .comp("main", 320, 240, fps, Time::from_seconds(2.))
+            .unwrap();
+        b.set(&comp, "motion_blur", Value::Bool(true)).unwrap();
+        b.set(&comp, "motion_blur_adaptive_limit", Value::Int(64))
+            .unwrap();
+        let l = b
+            .solid_layer(&comp, "l", [1.; 4], [320, 240], [0., 0.])
+            .unwrap();
+        b.set(&l, "motion_blur", Value::Bool(true)).unwrap();
+        let m = b.mask(&l, "m", circle(0.), "add").unwrap();
+        b.set(&m, "motion_blur", Value::Enum(mode.into())).unwrap();
+        for (frame, d) in [(11, from), (13, to)] {
+            let (name, value) = if offset {
+                ("expansion", Value::Float(d))
+            } else {
+                ("path", Value::Bezier(circle(d).into()))
+            };
+            b.key(&m, name, fps.frame_to_time(frame), value).unwrap();
+        }
+        let stage = b.into_stage();
+        let rc = AnimEvaluator::new(None)
+            .evaluate(&stage, &comp, fps.frame_to_time(12))
+            .unwrap();
+        let n = rc.layers[0].masks[0].motion.len();
+        assert_eq!(n, if mode == "off" || from == to { 0 } else { 16 });
+        render(&mut r, &rc, &RenderRequest::default())
+    };
+    let forward = [231, 199, 167, 136, 104, 72, 40, 8];
+    let backward = [247, 215, 183, 152, 120, 88, 56, 24];
+    for (from, to, start, reference) in [
+        (0., 32., 244, forward),
+        (32., 0., 244, backward),
+        (0., -32., 212, backward),
+    ] {
+        let expanded = picture(from, to, true, "same_as_layer");
+        let animated = picture(from, to, false, "same_as_layer");
+        for img in [&expanded, &animated] {
+            let ramp: Vec<_> = (160..320)
+                .filter(|&x| (1..255).contains(&img.alpha(x, 120)))
+                .collect();
+            assert_eq!(
+                ramp,
+                (start..start + 8).collect::<Vec<_>>(),
+                "{from} to {to}"
+            );
+            for (x, expected) in ramp.into_iter().zip(reference) {
+                let got = i32::from(img.alpha(x, 120));
+                assert!(
+                    (got - expected).abs() <= 4,
+                    "{from} to {to} at {x}: {got} vs AE {expected}"
+                );
+            }
+        }
+        let max = expanded
+            .data
+            .chunks_exact(4)
+            .zip(animated.data.chunks_exact(4))
+            .map(|(a, b)| a[3].abs_diff(b[3]))
+            .max()
+            .unwrap();
+        assert!(max <= 6, "{from} to {to}: max alpha difference {max}");
+    }
+    let off = picture(0., 32., true, "off");
+    let still = picture(16., 16., true, "same_as_layer");
+    assert_eq!(off.data, still.data);
+}
+
 /// A renderer drawing every frame: no frame cache, no layered cache.
 fn uncached(gpu: &Arc<GpuContext>) -> Renderer {
     Renderer::with_config(
