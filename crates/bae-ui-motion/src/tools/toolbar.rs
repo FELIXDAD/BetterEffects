@@ -626,7 +626,7 @@ fn puppet_options(
                     "Expansion:",
                     "Expansion of intrinsic shape used for deformation",
                 ],
-                0.0..=100.0,
+                -2000.0..=2000.0,
             ),
             if legacy {
                 (
