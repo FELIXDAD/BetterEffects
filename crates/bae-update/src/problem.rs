@@ -64,8 +64,7 @@ impl Problem {
     pub fn by_hand(&self) -> bool {
         !matches!(
             self,
-            Problem::NoConnection(_)
-                | Problem::NoRelease
+            Problem::NoRelease
                 | Problem::Stopped
                 | Problem::OwnCopy
                 | Problem::InUse(_)
@@ -84,7 +83,7 @@ impl Problem {
     pub fn sentence(&self) -> String {
         match self {
             Problem::NoConnection(why) => {
-                tr("BAE cannot reach GitHub, where its new versions are. ({why})")
+                tr("BAE cannot reach the download servers. ({why})")
                     .replace("{why}", why)
             }
             Problem::NoRelease => tr("The download page did not say which version is the newest.").into(),
@@ -137,8 +136,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "另一个 BAE 正在下载这一版。",
     ),
     (
-        "BAE cannot reach GitHub, where its new versions are. ({why})",
-        "连不上 GitHub，新版本在那里。（{why}）",
+        "BAE cannot reach the download servers. ({why})",
+        "连不上下载点。（{why}）",
     ),
     (
         "The download page did not say which version is the newest.",

@@ -12,18 +12,21 @@ use std::time::{Duration, Instant};
 
 use bae_model::ColdSort as _;
 
+use bae_platform::curl::{self, system_proxy};
+use bae_platform::download::{self, Action, Progress, Route};
 use bae_platform::process::without_console;
 
 use crate::{Problem, Version};
 
 /// Seconds until there is a connection, and without any data: where another place can be asked
 /// ([`first`]), and where not.
-const QUICK: [&str; 2] = ["4", "10"];
+const QUICK: [&str; 2] = [download::CONNECT, "8"];
+const SMALL: Duration = Duration::from_secs(8);
 const PATIENT: [&str; 2] = ["20", "30"];
 
 thread_local! {
-    /// Whether another place can be asked.
-    static ANOTHER: Cell<bool> = const { Cell::new(false) };
+    // A rename can take several requests. They share the same deadline.
+    static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// Places that did not answer, and when: for a while the others are asked before them.
@@ -32,7 +35,7 @@ const SILENT_FOR: Duration = Duration::from_secs(10 * 60);
 
 const NOWHERE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
-fn curl(url: &str) -> Command {
+fn curl(url: &str, quick: bool) -> Command {
     let program = bae_platform::curl::program();
     let mut command = Command::new(&program);
     // (The tests' pages are on this computer.)
@@ -40,7 +43,7 @@ fn curl(url: &str) -> Command {
         true => "=http,https",
         false => "=https",
     };
-    let [connects, silent] = if ANOTHER.get() { QUICK } else { PATIENT };
+    let [connects, silent] = if quick { QUICK } else { PATIENT };
     without_console(&mut command)
         .args(["-q", "--silent", "--show-error", "--fail"])
         .args(["--proto", only, "--proto-redir", only])
@@ -54,70 +57,6 @@ fn curl(url: &str) -> Command {
         command.args(["--proxy", &proxy]);
     }
     command
-}
-
-/// The proxy the user set for the whole system, which curl does not look at. (One in the
-/// environment it does, and that goes first.)
-fn system_proxy() -> Option<String> {
-    let set = ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"];
-    if set.iter().any(|name| std::env::var_os(name).is_some()) {
-        return None;
-    }
-    #[cfg(windows)]
-    {
-        const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
-        let on = bae_platform::registry::user_number(KEY, "ProxyEnable") == Some(1);
-        proxy_of_windows(&bae_platform::registry::user_text(KEY, "ProxyServer").filter(|_| on)?)
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let said = Command::new("/usr/sbin/scutil")
-            .arg("--proxy")
-            .output()
-            .ok()?;
-        proxy_of_mac(&String::from_utf8_lossy(&said.stdout))
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    None
-}
-
-/// `127.0.0.1:7890`, or `http=a:1;https=b:2;socks=c:3`.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn proxy_of_windows(setting: &str) -> Option<String> {
-    let setting = setting.trim();
-    if !setting.contains('=') {
-        return (!setting.is_empty()).then(|| setting.to_owned());
-    }
-    let of = |name: &str| setting.split(';').find_map(|p| p.trim().strip_prefix(name));
-    of("https=")
-        .map(str::to_owned)
-        .or_else(|| Some(format!("socks5h://{}", of("socks=")?)))
-}
-
-/// `scutil --proxy`: lines `HTTPSEnable : 1`.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn proxy_of_mac(said: &str) -> Option<String> {
-    let value = |name: &str| {
-        said.lines().find_map(|line| {
-            let (key, value) = line.split_once(" : ")?;
-            (key.trim() == name).then(|| value.trim())
-        })
-    };
-    let of = |kind: &str| {
-        (value(&format!("{kind}Enable")) == Some("1"))
-            .then(|| {
-                let (host, port) = (
-                    value(&format!("{kind}Proxy"))?,
-                    value(&format!("{kind}Port"))?,
-                );
-                Some(match host.contains(':') {
-                    true => format!("[{host}]:{port}"),
-                    false => format!("{host}:{port}"),
-                })
-            })
-            .flatten()
-    };
-    of("HTTPS").or_else(|| Some(format!("socks5h://{}", of("SOCKS")?)))
 }
 
 /// What curl's exit code and its words mean.
@@ -141,8 +80,8 @@ fn failed(code: Option<i32>, said: &[u8]) -> Problem {
 
 /// What `ask` gets from the first of `places` that has it. For what is signed: the places need
 /// not be trusted, one that has something else or nothing is passed over. One that does not
-/// answer within seconds is, too, and for a while the others come before it. Where nobody
-/// answers at all everyone is asked once more, with patience. Where none has it, the problem is
+/// answer within seconds is, too, and for a while the others come before it. If
+/// a certificate check timed out, Windows can try that place last. Where none has it, the problem is
 /// the first one's: where that is silent, that another has nothing says nothing.
 pub fn first<T>(
     places: &[String],
@@ -167,7 +106,7 @@ fn first_with(
         silent.iter().any(|(other, ..)| other == place)
     };
     let mut turns: Vec<&String> = places.iter().collect();
-    turns.cold_sort_by_cached_key(|place| silent(place));
+    turns.cold_sort_by_cached_key(|place| (silent(place), !download::preferred(place)));
     let mut why = None;
     let mut answered = false;
     for patient in [false, true] {
@@ -178,11 +117,14 @@ fn first_with(
             if answered && silent(place) {
                 continue;
             }
-            ANOTHER.set(!patient);
+            let previous = DEADLINE.replace((!patient).then(|| Instant::now() + SMALL));
             let done = ask(place);
-            ANOTHER.set(false);
+            DEADLINE.set(previous);
             match done {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    SILENT.lock().unwrap().retain(|(p, ..)| p != *place);
+                    return Ok(());
+                }
                 // (Those are the same whoever is asked.)
                 Err(problem @ (Problem::Stopped | Problem::NoSpace | Problem::NoPermission(_))) => {
                     return Err(problem);
@@ -232,12 +174,12 @@ enum Says {
 
 /// One answer to [`latest`].
 fn says(url: &str) -> Result<Says, Problem> {
-    let mut command = curl(url);
+    let mut command = curl(url, DEADLINE.get().is_some());
     command
         .args(["--write-out", "\n%{redirect_url}", "--max-time", "60"])
         .args(["--max-filesize", "65536"])
         .arg(url);
-    let answer = bae_platform::curl::answer(&mut command)
+    let answer = curl::answer(&mut command, DEADLINE.get())
         .map_err(|e| Problem::NoConnection(e.to_string()))?;
     if !answer.status.success() {
         return Err(match failed(answer.status.code(), &answer.stderr) {
@@ -260,13 +202,13 @@ fn says(url: &str) -> Result<Says, Problem> {
 /// Where `url` leads in the end. That is how GitHub says which release is the newest, and what a
 /// repository is called now. [`Problem::NoPackage`]: there is nothing.
 pub fn leads_to(url: &str) -> Result<String, Problem> {
-    let mut command = curl(url);
+    let mut command = curl(url, DEADLINE.get().is_some());
     command
         .args(["--head", "--location", "--max-redirs", "10"])
         .args(["--output", NOWHERE, "--max-time", "60"])
         .args(["--write-out", "%{url_effective}"])
         .arg(url);
-    let answer = bae_platform::curl::answer(&mut command)
+    let answer = curl::answer(&mut command, DEADLINE.get())
         .map_err(|e| Problem::NoConnection(e.to_string()))?;
     match answer.status.success() {
         true => Ok(String::from_utf8_lossy(&answer.stdout).trim().to_owned()),
@@ -278,7 +220,7 @@ pub fn leads_to(url: &str) -> Result<String, Problem> {
 /// as from there may come no answer for long: GitHub sends on to another of its hosts for a file
 /// that is there. Whatever else is said is no, and so is no answer within seconds.
 pub fn is_missing(url: &str) -> bool {
-    let answer = curl(url)
+    let answer = curl(url, DEADLINE.get().is_some())
         .args(["--head", "--output", NOWHERE])
         .args(["--connect-timeout", QUICK[0], "--max-time", QUICK[1]])
         .args(["--write-out", "%{http_code}"])
@@ -287,14 +229,14 @@ pub fn is_missing(url: &str) -> bool {
     answer.is_ok_and(|answer| answer.stdout == b"404")
 }
 
-/// The file at `url` as text, of at most `limit` bytes. For something small: it has a minute.
+/// The file at `url` as text, of at most `limit` bytes. A lone address has a minute.
 pub fn text(url: &str, limit: u64) -> Result<String, Problem> {
-    let mut command = curl(url);
+    let mut command = curl(url, DEADLINE.get().is_some());
     command
         .args(["--location", "--max-time", "60"])
         .args(["--max-filesize", &limit.to_string()])
         .arg(url);
-    let answer = bae_platform::curl::answer(&mut command)
+    let answer = curl::answer(&mut command, DEADLINE.get())
         .map_err(|e| Problem::NoConnection(e.to_string()))?;
     match answer.status.success() {
         true => String::from_utf8(answer.stdout).map_err(|_| Problem::NotSigned),
@@ -312,45 +254,100 @@ impl Drop for Running {
     }
 }
 
-/// `url` as the file `to`, which has to become `size` bytes, going on where an earlier try
-/// stopped. Without data for half a minute (or less, see [`first`]) it gives up; `stop` ends it at once, and what is there
-/// stays for the next time. `at` hears ten times a second how much is there. What came is not
-/// looked at: that is [`crate::signature::measure`]'s.
-pub fn file(
-    url: &str,
-    to: &Path,
-    size: u64,
-    stop: &AtomicBool,
-    at: &dyn Fn(u64),
-) -> Result<(), Problem> {
-    file_while(url, to, size, &|| !stop.load(Ordering::Relaxed), at)
+/// Either a cancel button or an updater which can also pause during playback.
+pub enum Control<'a> {
+    Stop(&'a AtomicBool),
+    Update(&'a crate::Go),
 }
 
-/// [`file`], as long as `go_on` says so.
-pub(crate) fn file_while(
-    url: &str,
+impl Control<'_> {
+    fn running(&self) -> bool {
+        match self {
+            Self::Stop(stop) => !stop.load(Ordering::Relaxed),
+            Self::Update(go) => !go.paused(),
+        }
+    }
+}
+
+/// Download byte-identical copies. Return the index that finished it, only after the
+/// caller has checked the whole file against a trusted size and digest.
+pub fn verified(
+    urls: &[String],
     to: &Path,
     size: u64,
-    go_on: &dyn Fn() -> bool,
-    at: &dyn Fn(u64),
-) -> Result<(), Problem> {
-    let there = || std::fs::metadata(to).map_or(0, |m| m.len());
-    if there() > size {
-        let _ = std::fs::remove_file(to);
+    control: Control<'_>,
+    at: &dyn Fn(Progress),
+    check: &dyn Fn() -> Result<bool, Problem>,
+) -> Result<usize, Problem> {
+    if urls.is_empty() {
+        return Err(Problem::NoRelease);
     }
-    // (Asked for what follows the end of a file, a server says that there is an error.)
-    if there() == size {
-        return Ok(());
+    let mut route = Route::new(urls);
+    if route.multiple
+        && SILENT.lock().unwrap().iter().any(|(place, when, _)| {
+            when.elapsed() < SILENT_FOR && urls[route.current()].starts_with(place)
+        })
+    {
+        route.switch();
     }
-    let mut command = curl(url);
-    command.args(["--continue-at", "-"]);
-    match bring(command, url, to, size, go_on, at) {
-        // It cannot begin in the middle: from the beginning, then.
-        Err((Some(33), _)) if there() > 0 => {
-            let _ = std::fs::remove_file(to);
-            file_while(url, to, size, go_on, at)
+    let mut why = None;
+    let remove = || std::fs::remove_file(to).map_err(|e| Problem::of(&e, to));
+    if download::size(to) > size {
+        remove()?;
+    }
+    loop {
+        if let Control::Update(go) = &control {
+            go.wait().map_err(|_| Problem::Stopped)?;
+        } else if !control.running() {
+            return Err(Problem::Stopped);
         }
-        done => done.map_err(|(_, problem)| problem),
+        let index = route.current();
+        let url = &urls[index];
+        let before = download::size(to);
+        let result = if before == size {
+            Ok(true)
+        } else {
+            if route.multiple && route.patient {
+                curl::silent_connection();
+            }
+            let mut command = curl(url, !route.patient);
+            command.args(["--continue-at", "-"]);
+            bring(command, url, to, size, &control, at, &mut route)
+        };
+        let problem = match result {
+            Ok(false) => {
+                route.switch();
+                continue;
+            }
+            Ok(true) if check()? => {
+                route.verified(url);
+                return Ok(index);
+            }
+            Ok(true) => {
+                remove()?;
+                // A prefix from disk or another host may have caused the mismatch.
+                // Give this host one clean attempt before blaming it.
+                if before != 0 && route.multiple {
+                    continue;
+                }
+                Problem::Damaged
+            }
+            Err((Some(33), _)) if before > 0 => {
+                // The server explicitly refused to resume.
+                remove()?;
+                continue;
+            }
+            Err((_, Problem::Stopped)) if matches!(&control, Control::Update(_)) => continue,
+            Err((_, p @ (Problem::Stopped | Problem::NoSpace | Problem::NoPermission(_)))) => {
+                return Err(p);
+            }
+            Err((_, p)) => p,
+        };
+        let resume = matches!(problem, Problem::NoConnection(_)).then(|| download::size(to));
+        why.get_or_insert(problem);
+        if !route.failed(resume) {
+            return Err(why.unwrap());
+        }
     }
 }
 
@@ -361,11 +358,21 @@ pub fn unmeasured(
     to: &Path,
     most: u64,
     stop: &AtomicBool,
-    at: &dyn Fn(u64),
+    at: &dyn Fn(Progress),
 ) -> Result<(), Problem> {
     let _ = std::fs::remove_file(to);
-    let go_on = || !stop.load(Ordering::Relaxed);
-    bring(curl(url), url, to, most, &go_on, at).map_err(|(_, problem)| problem)
+    let mut route = Route::new(&[]);
+    bring(
+        curl(url, false),
+        url,
+        to,
+        most,
+        &Control::Stop(stop),
+        at,
+        &mut route,
+    )
+    .map(|_| ())
+    .map_err(|(_, problem)| problem)
 }
 
 /// Runs `command` for `url`. With what went wrong comes curl's exit code.
@@ -374,14 +381,17 @@ fn bring(
     url: &str,
     to: &Path,
     most: u64,
-    go_on: &dyn Fn() -> bool,
-    at: &dyn Fn(u64),
-) -> Result<(), (Option<i32>, Problem)> {
-    let there = || std::fs::metadata(to).map_or(0, |m| m.len());
+    control: &Control<'_>,
+    at: &dyn Fn(Progress),
+    route: &mut Route,
+) -> Result<bool, (Option<i32>, Problem)> {
+    let there = || download::size(to);
+    let before = there();
+    route.start(Instant::now(), before);
     command
         .args(["--location", "--retry-delay", "2"])
         // (Another place goes on just as well.)
-        .args(["--retry", if ANOTHER.get() { "0" } else { "3" }])
+        .args(["--retry", if route.patient { "3" } else { "0" }])
         .args(["--max-filesize", &most.to_string(), "--output"])
         .arg(to)
         .arg(url)
@@ -390,7 +400,7 @@ fn bring(
     let other = |e: io::Error| (None, Problem::Other(e.to_string()));
     let mut running = Running(command.spawn().map_err(other)?);
     let status = loop {
-        if !go_on() {
+        if !control.running() {
             return Err((None, Problem::Stopped));
         }
         if let Some(status) = running.0.try_wait().map_err(other)? {
@@ -403,11 +413,20 @@ fn bring(
             let _ = std::fs::remove_file(to);
             return Err((None, Problem::Damaged));
         }
-        at(come);
+        match route.sample(Instant::now(), come) {
+            Action::Continue => at(route.meter.progress),
+            Action::Switch => return Ok(false),
+            Action::Stalled => {
+                if come == before {
+                    curl::silent_connection();
+                }
+                return Err((None, Problem::NoConnection("Timed out".into())));
+            }
+        }
         std::thread::sleep(Duration::from_millis(100));
     };
     if status.success() && there() <= most {
-        return Ok(());
+        return Ok(true);
     }
     let mut said = Vec::new();
     if let Some(mut errors) = running.0.stderr.take() {
@@ -488,28 +507,5 @@ mod tests {
             .retain(|(place, ..)| *place != places[0]);
         let said = first::<()>(&places, |_| Err(Problem::NoPackage));
         assert_eq!(said, Err(Problem::NoPackage));
-    }
-
-    #[test]
-    fn the_systems_proxy_is_found() {
-        assert_eq!(
-            proxy_of_windows("127.0.0.1:7890").unwrap(),
-            "127.0.0.1:7890"
-        );
-        assert_eq!(
-            proxy_of_windows("http=a:1;https=b:2;socks=c:3").unwrap(),
-            "b:2"
-        );
-        assert_eq!(
-            proxy_of_windows("http=a:1;socks=c:3").unwrap(),
-            "socks5h://c:3"
-        );
-        assert_eq!(proxy_of_windows("http=a:1"), None);
-        let mac = "<dictionary> {\n  HTTPEnable : 1\n  HTTPSEnable : 1\n  HTTPSPort : 7890\n  HTTPSProxy : 127.0.0.1\n  SOCKSEnable : 0\n}\n";
-        assert_eq!(proxy_of_mac(mac).unwrap(), "127.0.0.1:7890");
-        let socks =
-            "  HTTPSEnable : 0\n  SOCKSEnable : 1\n  SOCKSPort : 1080\n  SOCKSProxy : ::1\n";
-        assert_eq!(proxy_of_mac(socks).unwrap(), "socks5h://[::1]:1080");
-        assert_eq!(proxy_of_mac("<dictionary> {\n}\n"), None);
     }
 }
