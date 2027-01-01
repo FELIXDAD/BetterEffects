@@ -471,6 +471,7 @@ const ZH: &[(&str, &str)] = &[
         "This extension’s signature does not match ({}), so it is not loaded. After Effects loads it only when PlayerDebugMode is on.",
         "此扩展的签名不符（{}），因此未加载。After Effects 只在打开 PlayerDebugMode 时加载它。",
     ),
+    ("Save in subfolder", "保存到子文件夹"),
     // File > Import > File: the options of the import dialog (AE 26's terms).
     ("{} Sequence", "{} 序列"),
     ("Sequence not available", "序列不可用"),
