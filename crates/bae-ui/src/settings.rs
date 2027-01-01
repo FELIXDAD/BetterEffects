@@ -1209,10 +1209,10 @@ impl SettingsDialog {
                         } else {
                             device.name.clone()
                         };
-                        ui.add_sized(
-                            vec2(check - 122.0, 22.0),
-                            egui::Label::new(&name).halign(egui::Align::Min).truncate(),
-                        )
+                        ui.allocate_ui(vec2(check - 122.0, 22.0), |ui| {
+                            ui.add(egui::Label::new(&name).truncate())
+                        })
+                        .inner
                         .on_hover_text(name);
                         dialog::at_x(ui, check - 114.0);
                         ui.label(format!("{w} × {h}"));
