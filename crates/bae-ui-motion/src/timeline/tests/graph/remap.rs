@@ -399,3 +399,118 @@ fn graph_remap_frame_cost_600() {
         );
     }
 }
+
+/// Compare the actual row text with the precomp source time while dragging,
+/// on mouse-up, and once the edit has been applied to the stage.
+#[test]
+fn remap_row_tracks_the_picture_during_and_after_graph_edits() {
+    fn read(h: &H) -> (String, String) {
+        let mut eval = bae_anim::Evaluator::new();
+        eval.set_overrides(h.session().lock().live_overrides(&h.stage));
+        let comp = eval.evaluate_comp(&h.stage, &h.comp, Time(SEC)).unwrap();
+        let bae_anim::LayerSource::Comp { time, .. } = &comp.layer(&h.layer).unwrap().source else {
+            panic!("missing precomp");
+        };
+        let rate = query::comp_info(&h.stage, &h.comp).unwrap().frame_rate;
+        let expected = bae_ui::widgets::timecode(rate.time_to_frame(*time), rate.as_f64());
+        let texts = h.painted_text.as_ref().unwrap();
+        let y = texts
+            .iter()
+            .find(|(t, _)| t == bae_ui::tr("Time Remap"))
+            .unwrap()
+            .1
+            .center()
+            .y;
+        let row = texts
+            .iter()
+            .find(|(t, r)| t.contains(':') && (r.center().y - y).abs() < 4.)
+            .unwrap();
+        (row.0.clone(), expected)
+    }
+
+    let mut readings = Vec::new();
+    for mode in [GraphType::Value, GraphType::Speed] {
+        let mut h = H::new();
+        h.comp = path(
+            &h.run(
+                "comp.create",
+                json!({"width":400, "height":300, "fps":25, "duration":6*SEC}),
+            )["path"],
+        );
+        let src = h.run(
+            "comp.create",
+            json!({"width":400, "height":300, "fps":25, "duration":4*SEC}),
+        );
+        h.layer = path(
+            &h.run(
+                "layer.create",
+                json!({"comp":h.comp, "kind":"pre_comp", "source":src["path"]}),
+            )["path"],
+        );
+        h.run(
+            "layer.time_remap",
+            json!({"layers":[h.layer],"enabled":true}),
+        );
+        let info = query::comp_info(&h.stage, &h.comp).unwrap();
+        {
+            let session = h.session();
+            let mut s = session.lock();
+            s.open_comp(&h.comp);
+            s.reveal
+                .insert(h.layer.clone(), crate::session::Reveal::Animated);
+            s.set_time(&info, Time(SEC));
+        }
+        h.painted_text = Some(Vec::new());
+        let mut tl = h.graph();
+        tl.graph_editor().settings.graph_type = mode;
+        let mods = Modifiers::NONE;
+        h.frame(&mut tl, vec![], mods);
+        assert_eq!(read(&h), ("0:00:01:00".into(), "0:00:01:00".into()));
+        let from = key_pos(&mut tl, &h.key("time_remap", 4.), 0);
+        let va = vaxis(&mut tl, "time_remap");
+        let to = if mode == GraphType::Value {
+            pos2(x_of(&tl, 3.32), va.y(2.56))
+        } else {
+            pos2(from.x, va.y(1.09))
+        };
+        h.frame(&mut tl, vec![Event::PointerMoved(from)], mods);
+        h.frame(&mut tl, vec![button(from, true, mods)], mods);
+        for i in 1..=4 {
+            h.frame(
+                &mut tl,
+                vec![Event::PointerMoved(from.lerp(to, i as f32 / 4.))],
+                mods,
+            );
+        }
+        h.frame(&mut tl, vec![], mods);
+        let drag = read(&h);
+        let requests = h.frame(&mut tl, vec![button(to, false, mods)], mods);
+        let release = read(&h);
+        h.apply(&requests);
+        h.frame(&mut tl, vec![], mods);
+        let after = read(&h);
+        let source = query::sample_attr(&h.stage, &h.layer, "time_remap", Time(SEC))
+            .unwrap()
+            .as_time()
+            .unwrap();
+        println!(
+            "{mode:?} (row, picture) drag={drag:?} release={release:?} after={after:?} sampled={source:?}"
+        );
+        let sampled = bae_ui::widgets::timecode(
+            info.frame_rate.time_to_frame(source),
+            info.frame_rate.as_f64(),
+        );
+        if mode == GraphType::Value {
+            assert_eq!(sampled, "0:00:00:19");
+        }
+        assert_ne!(sampled, "0:00:01:00");
+        assert_eq!(after.1, sampled);
+        readings.extend([drag, release, after]);
+    }
+    for (row, picture) in readings {
+        assert_eq!(
+            row, picture,
+            "the time remap row must follow the displayed picture"
+        );
+    }
+}
