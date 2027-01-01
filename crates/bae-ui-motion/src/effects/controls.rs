@@ -1089,9 +1089,13 @@ fn header(
         } else {
             goto(ui, left + 36.0);
         }
-        let name_w = (left + value_x(ui) - 6.0 - ui.cursor().left()).max(40.0);
+        // Share the value column with Reset even in a narrow panel. The
+        // old minimum title width could consume the gap or displace Reset.
+        let reset_x = left + value_x(ui);
+        let name_w = (reset_x - 6.0 - ui.cursor().left()).max(0.0);
         if let Some((_, buffer)) = state.rename.as_mut().filter(|(path, _)| path == effect) {
-            let (rect, _) = ui.allocate_exact_size(vec2(name_w.min(140.0), ROW_H), Sense::hover());
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(name_w.clamp(40.0, 140.0), ROW_H), Sense::hover());
             if let Some(result) =
                 common::rename_field(ui, rect, buffer, ui.id().with(("effect-name", effect)))
             {
@@ -1148,8 +1152,8 @@ fn header(
         }
         // About... is in the effect's context menu.
         if def.is_some() {
-            let vx = left + value_x(ui);
-            goto(ui, vx);
+            ui.add_space(6.0);
+            goto(ui, reset_x);
             if widgets::link(ui, tr("Reset")).clicked() {
                 reset(cx, effect, now);
             }
