@@ -1,0 +1,49 @@
+name: Check timeline, viewer and queue changes
+on:
+  push:
+    branches: [tmp/feedback-late-019-6]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: 0
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: A, levels: "0 1 2 3" }
+          - { name: B, levels: "4 5 6" }
+          - { name: C, levels: "7 8 9" }
+    runs-on: windows-latest
+    timeout-minutes: 205
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 12 }
+      - run: |
+          cp tools/ci/feedback019size.py "$RUNNER_TEMP/"
+          echo "TIP=$(git rev-parse HEAD~1)" >> "$GITHUB_ENV"
+          git switch --detach HEAD~1
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure cumulative Windows production builds
+        run: |
+          set -euo pipefail
+          for level in ${{ matrix.levels }}; do
+            sha=$(git rev-parse "$TIP~$((9-level))")
+            git switch --detach "$sha"
+            python -u "$RUNNER_TEMP/feedback019size.py" "step$level" "$sha"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: steps-${{ matrix.name }}
+          path: ${{ runner.temp }}/reports/
+          retention-days: 5
+          if-no-files-found: error
