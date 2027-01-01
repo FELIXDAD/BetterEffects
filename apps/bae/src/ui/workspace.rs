@@ -1414,7 +1414,27 @@ impl Workspace {
         let over_page = self.home && status.notice_stays;
         let mut out = self.workbench.ui(ui, &cx, |ui| {
             if !over_page {
-                clicked = status_bar(ui, status);
+                // Existing notices (including a save or a failed edit) take priority.
+                if (status.notice.is_empty()
+                    || (status.is_free()
+                        && !status.notice_stays
+                        && !status.notice_kept
+                        && status.notice_action.is_none()
+                        && status.notice_dismiss.is_none()))
+                    && let Some(batch) = resources
+                        .get::<bae_ui::presence::LayerTransfers>()
+                        .and_then(bae_ui::presence::LayerTransfers::get)
+                {
+                    let progress = StatusInfo {
+                        notice: batch.status(),
+                        notice_stays: true,
+                        save_progress: batch.fraction(),
+                        ..Default::default()
+                    };
+                    clicked = status_bar(ui, &progress);
+                } else {
+                    clicked = status_bar(ui, status);
+                }
             }
         });
         out.extend(over_home);
