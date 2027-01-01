@@ -19,12 +19,15 @@ variants={
   'internal3':[n for n in family if n!='loro-internal'],
   'tree_delta':['generic-btree','loro-delta'],
   'inputs':['rust-motion-psd','ruzstd','keyboard-types'],
+  'ai':['bae-interop-ai'],
+  'psd':['bae-interop-psd'],
 }
 def configure(level):
+    opt='z' if level in ('ai','psd') else 's'
     text=original.decode()
     for name in variants[level]:
         assert f'[profile.release.package.{name}]' not in text
-        text+=f'\n[profile.release.package.{name}]\nopt-level = "s"\n'
+        text+=f'\n[profile.release.package.{name}]\nopt-level = "{opt}"\n'
     manifest.write_bytes(text.encode())
 def build(level):
     configure(level)
@@ -55,8 +58,9 @@ try:
         if all(r['change_pct']<=1.0 for r in results.values()):
             winner=level
             break
-    build('inputs')
-    compare('inputs','imports')
+    for level in ('inputs','ai','psd'):
+        build(level)
+        compare(level,'imports')
 finally:
     for path,content in prior.items():
         path.write_bytes(content)
