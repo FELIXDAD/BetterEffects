@@ -1,0 +1,36 @@
+name: Panel review
+on: { push: { branches: ['tmp/feedback018-ink-restart-018'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1 }
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 38
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - name: Linux packages
+        if: always() && !cancelled()
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev pkg-config libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev fonts-dejavu-core
+      - name: Prove the cache regression before enabling reuse
+        if: always() && !cancelled()
+        run: |
+          git restore --source=61f5a05b260 --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/src/theme/ink_cache.rs
+          test_name=ink_cache_survives_restart_and_remeasures_only_changed_faces
+          if cargo test --locked -p bae-ui --lib "$test_name" >before.txt 2>&1; then
+            tail -28 before.txt
+            exit 1
+          fi
+          tail -28 before.txt
+          grep "$test_name .*FAILED" before.txt
+      - name: Ensure cache hits, invalidation and corrupt entry recovery
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/src/theme/ink_cache.rs
+          cargo test --locked -p bae-ui --lib ink_cache_survives_restart_and_remeasures_only_changed_faces -- --nocapture
+          cargo fmt -p bae-ui -p bae-shell --check
+          cargo clippy --locked -p bae-ui --all-targets -- -D warnings
