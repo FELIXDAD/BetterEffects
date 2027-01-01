@@ -347,7 +347,7 @@ impl TimelinePanel {
         {
             let b = Rect::from_min_size(
                 pos2(toggles_x + i as f32 * 17.0, rect.top()),
-                vec2(17.0, ROW_H),
+                vec2(17.0, rect.height()),
             );
             let on = if luma {
                 true

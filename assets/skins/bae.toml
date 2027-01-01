@@ -1,44 +1,130 @@
-# BAE: BAE's own skin, after the app icon: a deep blue-slate ground (#1b1f2e),
-# the curve's warm white, and its two keyframes, teal (#2fd2b8) and orange
-# (#ff8a3d), kept for selection and the playhead. See docs/ui/skins.md.
+# BAE motion workspace. See docs/spec/skin-format.md.
+skin_version = 2
 name = "BAE"
 name_zh = "BAE"
 light = false
 
+[shape]
+radius = 3
+divider = 4
+
+[font]
+size = 13
+small = 11
+
+[parts]
+header = "tinted"
+header_fill = "#232326"
+tabs = "accent"
+tab_ink = "#8cbcf2"
+tab_height = 32
+tab_gap = 14
+tab_line = 2
+button = "flat"
+slider = "filled"
+dropdown = "flat"
+switch = "square"
+control_height = 25
+knob = 12
+
+[timeline]
+row_height = 25
+bar = "flat"
+bar_radius = 2
+bar_mix = 0.78
+key = "diamond"
+key_size = 11
+playhead = "triangle"
+line = 2
+ruler = "compact"
+label_spacing = 64
+
+[layout]
+left = ["project", "effect_controls"]
+center = ["composition"]
+right = ["properties", "effects", "preview"]
+bottom = ["timeline", "render_queue"]
+left_pct = 18
+right_pct = 19
+bottom_pct = 34
+toolbar = ["Selection", "Hand", "Zoom", "Rotation", "PanBehind", "Shape", "Pen", "Type"]
+
+[icons]
+Selection = "icons/Selection.svg"
+Hand = "icons/Hand.svg"
+Zoom = "icons/Zoom.svg"
+Rotate = "icons/Rotate.svg"
+PanBehind = "icons/PanBehind.svg"
+Rectangle = "icons/Rectangle.svg"
+Ellipse = "icons/Ellipse.svg"
+Pen = "icons/Pen.svg"
+Type = "icons/Type.svg"
+Brush = "icons/Brush.svg"
+Eraser = "icons/Eraser.svg"
+CloneStamp = "icons/CloneStamp.svg"
+Orbit = "icons/Orbit.svg"
+Folder = "icons/Folder.svg"
+Composition = "icons/Composition.svg"
+Video = "icons/Video.svg"
+Picture = "icons/Picture.svg"
+Eye = "icons/Eye.svg"
+Lock = "icons/Lock.svg"
+Unlock = "icons/Unlock.svg"
+Speaker = "icons/Speaker.svg"
+Solo = "icons/Solo.svg"
+Keyframe = "icons/Keyframe.svg"
+KeyframeOutline = "icons/KeyframeOutline.svg"
+Stopwatch = "icons/Stopwatch.svg"
+Search = "icons/Search.svg"
+Close = "icons/Close.svg"
+Menu = "icons/Menu.svg"
+ChevronDown = "icons/ChevronDown.svg"
+ChevronRight = "icons/ChevronRight.svg"
+ChevronLeft = "icons/ChevronLeft.svg"
+Play = "icons/Play.svg"
+Pause = "icons/Pause.svg"
+Stop = "icons/Stop.svg"
+FirstFrame = "icons/FirstFrame.svg"
+LastFrame = "icons/LastFrame.svg"
+PrevFrame = "icons/PrevFrame.svg"
+NextFrame = "icons/NextFrame.svg"
+Trash = "icons/Trash.svg"
+Add = "icons/Add.svg"
+
 [colors]
-window = "#11141d"
-panel = "#1b1f2e"
-surface = "#202537"
-field = "#141824"
-field_hover = "#191e2d"
-row = "#262c40"
-hover = "#252b3e"
-pressed = "#2f3650"
-control = "#3a4260"
-selected = "#2b3450"
-name_field = "#d5d8e2"
-name_text = "#1b1f2e"
-border = "#2c3247"
-separator = "#141824"
-title_bar = "#151925"
-title_text = "#a7aec4"
-text_bright = "#f4f1ea"
-text_strong = "#e8e7e3"
-text = "#c3c7d3"
-text_dim = "#9aa2bb"
-text_disabled = "#545c77"
-accent = "#2fd2b8"
-accent_hover = "#6be3cf"
-accent_dim = "#1b4a4f"
-accent_fill = "#16786b"
-accent_fill_hover = "#0c8375"
+window = "#0c0c0e"
+panel = "#202022"
+surface = "#19191c"
+field = "#151517"
+field_hover = "#242427"
+row = "#242426"
+hover = "#303033"
+pressed = "#3e3e42"
+control = "#46464a"
+selected = "#313745"
+name_field = "#d3d4d8"
+name_text = "#202022"
+border = "#37373b"
+separator = "#131315"
+title_bar = "#232326"
+title_text = "#d3d4d8"
+text_bright = "#ffffff"
+text_strong = "#f1f1f4"
+text = "#d3d4d8"
+text_dim = "#a4a5ab"
+text_disabled = "#74757c"
+accent = "#6ab7ff"
+accent_hover = "#8ecbff"
+accent_dim = "#254675"
+accent_fill = "#285eab"
+accent_fill_hover = "#2e71ca"
 on_accent = "#ffffff"
-playhead = "#ff8a3d"
-keyframe = "#e4ded2"
-work_area = "#3b4563"
-success = "#4cc38a"
-warning = "#f5b14c"
-error = "#f2685c"
+playhead = "#57a6ff"
+keyframe = "#e3e4eb"
+work_area = "#55565f"
+success = "#59c991"
+warning = "#f2ba62"
+error = "#fc7974"
 
 [labels]
 red = "#e5534b"

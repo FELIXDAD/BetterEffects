@@ -367,7 +367,22 @@ const ZH: &[(&str, &str)] = &[
     ("Blue", "蓝色"),
     ("Value", "值"),
     // Preferences ▸ Appearance ▸ Skin (`settings::skins`, docs/ui/skins.md).
+    ("Suggested Layout...", "推荐布局…"),
+    ("Suggested Layout", "推荐布局"),
+    ("Try Layout", "临时使用"),
+    ("Keep Current Layout", "保留当前布局"),
+    (
+        "Try this panel and toolbar layout after clicking OK? Your saved workspace stays unchanged.",
+        "点击“确定”后，临时使用推荐的面板和工具栏布局吗？已保存的工作区会保持原样。",
+    ),
     ("Duplicate as Custom Skin", "复制为自定义皮肤"),
+    ("Customize Skin", "自己调"),
+    ("Corner Radius", "圆角半径"),
+    ("Spacing", "间距"),
+    ("Compact", "紧凑"),
+    ("Roomy", "宽松"),
+    ("Interface Font Size", "界面字号"),
+    ("Panel Opacity", "面板不透明度"),
     ("Import Skin...", "导入皮肤..."),
     ("Export Skin...", "导出皮肤..."),
     ("Delete Skin", "删除皮肤"),
@@ -379,8 +394,8 @@ const ZH: &[(&str, &str)] = &[
     ("Text Color", "文本颜色"),
     ("Current Time Indicator", "当前时间指示器"),
     (
-        "Color Theme applies to the Adobe skin.",
-        "颜色主题只用于 Adobe 皮肤。",
+        "Color Theme applies to the Classic skin.",
+        "颜色主题只用于经典皮肤。",
     ),
     (
         "Text contrast: body {body}:1, secondary {secondary}:1",

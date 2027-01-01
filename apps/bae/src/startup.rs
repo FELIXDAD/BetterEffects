@@ -36,6 +36,9 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     let global = invocation.global().clone();
     let is_subcommand = matches!(invocation, Invocation::Subcommand { .. });
 
+    // Sample before cache cleanup or plug-in discovery can delay startup.
+    let recover_skin =
+        matches!(invocation, Invocation::Gui(_)) && global.smoke_test.is_none() && shift_down();
     let dirs_ok = dirs.create_all();
 
     // Subcommands print results on stdout; keep stderr quiet unless asked, and do
@@ -112,6 +115,9 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     } else {
         bae_host::prefs::open(&dirs)
     });
+    if recover_skin {
+        reset_skin(&prefs);
+    }
     // Scripts run from the menus, `bae --headless` and MCP all write files
     // only with "Allow Scripts to Write Files and Access Network".
     if let Some(desktop) = app.resource::<bae_ui_motion::script_services::Desktop>() {
@@ -321,4 +327,56 @@ fn plugged_presets(app: &App) -> bae_ui_motion::FindPlugged {
         });
         presets.collect()
     })
+}
+
+#[cfg(target_os = "macos")]
+fn shift_down() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceFlagsState(state: i32) -> u64;
+    }
+    // kCGEventSourceStateCombinedSessionState and kCGEventFlagMaskShift.
+    // SAFETY: this reads the current flags and takes no pointers.
+    unsafe { CGEventSourceFlagsState(0) & (1 << 17) != 0 }
+}
+
+#[cfg(windows)]
+fn shift_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
+    // SAFETY: VK_SHIFT is a valid virtual key. No pointers or handles.
+    unsafe { GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0 }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn shift_down() -> bool {
+    false
+}
+
+fn reset_skin(store: &bae_prefs::PrefsStore) {
+    let mut prefs = (*store.current()).clone();
+    if prefs.set(bae_prefs::keys::SKIN, bae_ui::skin::ADOBE)
+        && let Err(error) = store.set(prefs)
+    {
+        // The store publishes first. Classic remains usable for this session
+        // even on read-only storage.
+        tracing::warn!("could not save the recovery skin: {error}");
+    }
+}
+
+#[test]
+fn shift_recovery_only_changes_the_skin_selection() {
+    use bae_prefs::{Preferences, PrefsStore, keys};
+    let mut prefs = Preferences::default();
+    prefs.set(keys::SKIN, "custom-1");
+    prefs.set(keys::COLOR_THEME, "light");
+    prefs.set_custom_skin("custom-1", serde_json::json!({"name":"Local"}));
+    let store = PrefsStore::new(prefs);
+    reset_skin(&store);
+    let restored = store.current();
+    assert_eq!(restored.str(keys::SKIN), bae_ui::skin::ADOBE);
+    assert_eq!(restored.str(keys::COLOR_THEME), "light");
+    assert!(restored.custom_skin("custom-1").is_some());
+    let generation = store.generation();
+    reset_skin(&store);
+    assert_eq!(generation, store.generation());
 }
