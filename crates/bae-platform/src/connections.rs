@@ -181,7 +181,14 @@ impl Book {
         let mut team = if let Some(i) = next.teams.iter().position(|t| {
             t.place == place && (!matches!(place, Place::Secure(_)) || t.project == project)
         }) {
-            let existing = next.teams.remove(i);
+            let mut existing = next.teams.remove(i);
+            // The version describes setup, not the credential destination.
+            // A plain reconnect may not know the version at all.
+            if let (Place::Secure(saved), Place::Secure(incoming)) = (&mut existing.place, &place)
+                && incoming.version.is_some()
+            {
+                saved.version.clone_from(&incoming.version);
+            }
             if existing.project == project
                 && self
                     .secret(existing.id)
