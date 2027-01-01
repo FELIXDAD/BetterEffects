@@ -664,10 +664,14 @@ impl TimelinePanel {
                         );
                     let targets = || modes::row_targets(stage, session, layer, layer_selected);
                     // Cmd/Ctrl-click: remove the parent (Alt too: the layer jumps).
-                    if !locked && wresp.clicked() && ui.input(|i| i.modifiers.command) {
-                        let layers = targets();
-                        let mods = ui.input(|i| i.modifiers);
-                        cx.invoke_with("layer.set_parent", parent_params(&layers, None, now, mods));
+                    if !locked && wresp.clicked() {
+                        let mods = parent_modifiers(ui);
+                        if mods.command || (!cfg!(target_os = "macos") && mods.ctrl) {
+                            cx.invoke_with(
+                                "layer.set_parent",
+                                parent_params(&targets(), None, now, mods),
+                            );
+                        }
                     }
                     if !locked && wresp.drag_started_by(egui::PointerButton::Primary) {
                         let layers = targets();
@@ -2547,6 +2551,25 @@ pub(crate) fn frame_blending_switch(stage: &Stage, layer: &PrimPath) -> Option<F
             _ => FrameBlending::Off,
         },
     )
+}
+
+/// A modifier can be released later in the same frame as the pointer.
+pub(super) fn parent_modifiers(ui: &Ui) -> egui::Modifiers {
+    ui.input(|i| {
+        i.events
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers,
+                    ..
+                } => Some(*modifiers),
+                _ => None,
+            })
+            .unwrap_or(i.modifiers)
+    })
 }
 
 /// `layer.set_parent` for a pick whip or Parent & Link choice with `mods`
