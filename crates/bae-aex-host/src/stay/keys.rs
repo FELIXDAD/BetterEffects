@@ -102,6 +102,52 @@ mod tests {
     }
 
     #[test]
+    fn punctuation_and_keypad_shortcuts_keep_their_own_numbers() {
+        let names = [
+            "Backtick",
+            "Minus",
+            "Equals",
+            "OpenBracket",
+            "CloseBracket",
+            "Backslash",
+            "Semicolon",
+            "Quote",
+            "Comma",
+            "Period",
+            "Slash",
+            "PadMultiply",
+            "PadSlash",
+            "PadPlus",
+            "PadMinus",
+            "PadDecimal",
+            "Pad0",
+            "Pad1",
+            "Pad2",
+            "Pad3",
+            "Pad4",
+            "Pad5",
+            "Pad6",
+            "Pad7",
+            "Pad8",
+            "Pad9",
+        ];
+        #[cfg(windows)]
+        let codes = [
+            192, 189, 187, 219, 221, 220, 186, 222, 188, 190, 191, 106, 111, 107, 109, 110, 96, 97,
+            98, 99, 100, 101, 102, 103, 104, 105,
+        ];
+        #[cfg(not(windows))]
+        let codes = [
+            50, 27, 24, 33, 30, 42, 41, 39, 43, 47, 44, 67, 75, 69, 78, 65, 82, 83, 84, 85, 86, 87,
+            88, 89, 91, 92,
+        ];
+        for (key, code) in names.into_iter().zip(codes) {
+            assert_eq!(name(code).as_deref(), Some(key));
+            assert_eq!(number(key), Some(code));
+        }
+    }
+
+    #[test]
     fn a_number_gives_the_name_again() {
         for key in ["Space", "Tab", "S", "7", "F9", "Left"] {
             assert_eq!(name(number(key).unwrap()).as_deref(), Some(key));

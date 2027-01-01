@@ -114,6 +114,8 @@ mod tests {
         let is = |with, key: &str| (with, key.to_owned());
         assert_eq!(told("Ctrl+Space"), is([true, false, false, false], "Space"));
         assert_eq!(told("Shift+Tab"), is([false, true, false, false], "Tab"));
+        assert_eq!(told("Ctrl+Slash"), is([true, false, false, false], "Slash"));
+        assert_eq!(told("Shift+Pad1"), is([false, true, false, false], "Pad1"));
         let mac = cfg!(target_os = "macos");
         assert_eq!(told("Cmd+Alt+G"), is([!mac, false, true, mac], "G"));
     }
