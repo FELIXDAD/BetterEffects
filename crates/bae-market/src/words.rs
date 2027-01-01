@@ -231,6 +231,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Read and change the clipboard", "读取和修改剪贴板"),
     ("Render frames of the project", "渲染工程里的画面"),
     (
+        "Store extension data in the project and on this computer",
+        "在工程和这台电脑上保存扩展自己的数据",
+    ),
+    (
+        "Create shader effects in the project",
+        "在工程里创建着色器效果",
+    ),
+    (
         "Start other programs on this computer: they can do everything you can",
         "启动这台电脑上的其他程序：你能做的它们都能做",
     ),

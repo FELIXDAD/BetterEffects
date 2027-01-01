@@ -267,6 +267,9 @@ pub(crate) fn check_command(
     // Nor can a generic attribute command write an Asset's file reference
     // (`file:original` …): that would point footage at any path.
     if let Some(attr) = file_attr(params) {
+        if attr.starts_with("extension:") {
+            return Err("private extension data".into());
+        }
         return Err(format!(
             "`{attr}` is a file reference: command `{id}` cannot set it without a host-granted file handle"
         ));
@@ -278,7 +281,7 @@ pub(crate) fn check_command(
 /// `bae_model::asset::file`) that command `params` name: an `attr` string, an
 /// `attrs` list, or the keys of an `attrs` map, at any depth.
 fn file_attr(params: &Json) -> Option<&str> {
-    let file = |name: &str| name.starts_with("file:");
+    let file = |name: &str| name.starts_with("file:") || name.starts_with("extension:");
     match params {
         Json::Object(map) => map
             .iter()

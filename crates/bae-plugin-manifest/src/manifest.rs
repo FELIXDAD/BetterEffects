@@ -153,7 +153,7 @@ pub struct PluginInfo {
 /// The plug-in API of manifests. (That of programs is [`ApiVersion::CURRENT`]: what came with 1.1
 /// is for things that are none.)
 pub const API: bae_plugin_sdk::HostApiSupport = bae_plugin_sdk::HostApiSupport {
-    current: ApiVersion::new(1, 1),
+    current: ApiVersion::new(1, 2),
     compatible_0x_minors: &[1],
 };
 
@@ -284,6 +284,12 @@ pub struct Permissions {
     /// May request rendered frames.
     #[serde(default)]
     pub render: bool,
+    /// Own project data and machine-local preferences.
+    #[serde(default)]
+    pub storage: bool,
+    /// Define project-local shader effects.
+    #[serde(default)]
+    pub effects: bool,
 }
 
 pub use bae_script::ProjectAccess;
@@ -1621,6 +1627,11 @@ impl Validator {
 
     /// What only a manifest of API 1.1 may have, and what one has to have.
     fn since_1_1(&mut self, m: &PluginManifest) {
+        let api12 = m.plugin.api.major == 1 && m.plugin.api.minor >= 2;
+        if !api12 && (m.permissions.storage || m.permissions.effects) {
+            self.context = "[permissions]".into();
+            self.err("storage and effects require API 1.2");
+        }
         let tables = m.file_tables();
         let categories = tables.iter().flat_map(|table| {
             let with = table.files.iter().filter_map(|f| f.category.as_deref());
@@ -1658,10 +1669,13 @@ impl Validator {
         let older = |host: &semver::VersionReq| {
             let accepts = |last: semver::Version| here > last && host.matches(&last);
             accepts(LAST_WITHOUT_1_1)
-                || (files && (14..18).any(|patch| accepts(semver::Version::new(0, 2, patch))))
+                || ((files || api12)
+                    && (14..18).any(|patch| accepts(semver::Version::new(0, 2, patch))))
         };
         if m.plugin.host.as_ref().is_none_or(older) {
-            self.err(if files {
+            self.err(if api12 {
+                "API 1.2 requires host >=0.2.18"
+            } else if files {
                 "these file types need `host = \">=0.2.18\"`: an older BAE cannot read them"
             } else {
                 "api = \"1.1\" needs `host = \">=0.2.14\"`: an older BAE cannot read it"
