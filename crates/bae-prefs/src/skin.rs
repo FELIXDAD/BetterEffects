@@ -11,43 +11,28 @@ pub use icon::{IconLayer, SkinIcon, parse_icon};
 pub use style::*;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
 use toml::{Table, Value};
 
 pub const CLASSIC: &str = "adobe";
 
-/// Built-in palettes in display order. Both readers use the same source.
-pub const PRESET_FILES: &[(&str, &str)] = &[
-    (CLASSIC, include_str!("../../../assets/skins/adobe.toml")),
-    (
-        "bae-slate",
-        include_str!("../../../assets/skins/bae-slate.toml"),
-    ),
-    ("bae", include_str!("../../../assets/skins/bae.toml")),
-    (
-        "vscode-dark",
-        include_str!("../../../assets/skins/vscode-dark.toml"),
-    ),
-    (
-        "vscode-light",
-        include_str!("../../../assets/skins/vscode-light.toml"),
-    ),
-    ("codex", include_str!("../../../assets/skins/codex.toml")),
-    ("claude", include_str!("../../../assets/skins/claude.toml")),
-    (
-        "one-dark",
-        include_str!("../../../assets/skins/one-dark.toml"),
-    ),
-    (
-        "dracula",
-        include_str!("../../../assets/skins/dracula.toml"),
-    ),
-    ("nord", include_str!("../../../assets/skins/nord.toml")),
-    (
-        "github-dark",
-        include_str!("../../../assets/skins/github-dark.toml"),
-    ),
-];
+/// Built-in palettes in display order. Both readers borrow the same text.
+/// Keep startup with the default palette independent of the bundled files.
+pub static PRESET_FILES: LazyLock<Vec<(&str, &str)>> = LazyLock::new(|| {
+    static TEXT: LazyLock<String> = LazyLock::new(|| {
+        use std::io::Read as _;
+        let packed = include_bytes!(concat!(env!("OUT_DIR"), "/skins.z"));
+        let mut text = String::new();
+        flate2::read::ZlibDecoder::new(&packed[..])
+            .read_to_string(&mut text)
+            .expect("bundled skin data");
+        text
+    });
+    TEXT.split_terminator('\0')
+        .map(|pair| pair.split_once('\n').expect("preset id and TOML"))
+        .collect()
+});
 
 /// Names, never file paths supplied by a plug-in. Checked against Icon::ALL.
 pub const ICON_NAMES: &str =
@@ -100,6 +85,13 @@ pub struct Extension {
     pub icons: BTreeMap<String, String>,
     /// Validated optional tables, retained for lossless copying and export.
     pub tables: Table,
+}
+
+impl Extension {
+    /// Keep the catalog metadata and the decoded card in the same picker.
+    pub fn has_motion(&self) -> bool {
+        !self.actors.is_empty() || self.tables.contains_key("motion")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -883,7 +883,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         });
     }
     let mut shell = Shell {
-        loading_skins: false,
+        loading_skins: None,
         skin_notice,
         instance,
         aex_dialog: false,
@@ -1186,7 +1186,8 @@ impl SmokeTest {
 }
 
 struct Shell {
-    loading_skins: bool,
+    // While the worker runs, remember a picker request made after it started.
+    loading_skins: Option<bool>,
     skin_notice: Option<String>,
     instance: Option<SingleInstance>,
     aex_dialog: bool,
@@ -3482,8 +3483,8 @@ impl Shell {
                 if let Some(dirs) = self.app.resource::<AppDirs>() {
                     reveal(&dirs.config_file(bae_prefs::FILE_NAME));
                 }
-            } else if request == skin_files::LOAD_CARDS {
-                self.load_skin_cards();
+            } else if request == skin_files::LOAD_CARDS || request == bae_ui::skin::LOAD_PLUGGED {
+                self.load_skin_cards(request == bae_ui::skin::LOAD_PLUGGED);
             } else if request == bae_ui::settings::IMPORT_SKIN {
                 self.import_skin();
             } else if request == crate::ae_import::CHOOSE_FOLDER {

@@ -157,6 +157,8 @@ pub struct Package {
     pub manifest: PluginManifest,
     /// Typed data in manifest order, shared with the host without reparsing it.
     pub data: Vec<crate::data::Payload>,
+    /// Eligibility for the skin and motion pickers in manifest order.
+    pub skin_pickers: Vec<[bool; 2]>,
     /// Effects, in manifest order.
     pub effects: Vec<EffectPackage>,
     /// Script module and the manifest entries it implements.
@@ -267,7 +269,7 @@ impl Package {
                 Err(problem) => diags.push(problem),
             }
         }
-        diags.extend(crate::skins::check(&manifest, source));
+        let skin_pickers = crate::skins::check(&manifest, source, &mut diags);
         diags.extend(crate::extension::check(&manifest, source));
         if has_errors(&diags) {
             return Err(diags);
@@ -286,6 +288,7 @@ impl Package {
         let locale = Locale::read(source).map_err(|e| vec![e])?;
         Ok(Package {
             data,
+            skin_pickers,
             manifest,
             effects,
             scripts,

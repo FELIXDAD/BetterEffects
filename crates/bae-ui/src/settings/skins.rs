@@ -32,6 +32,7 @@ const AA: f32 = 4.5;
 pub(super) struct Hover {
     // Do not decode and validate the user's skin files on every repaint.
     pub(super) cards: Option<[std::sync::Arc<[Skin]>; 2]>,
+    pending_cards: [usize; 2],
     motion: bool,
     pub(super) seen: bool,
     pub(super) open: bool,
@@ -103,7 +104,8 @@ impl SettingsDialog {
 
     fn skins(&mut self, motion: bool) -> std::sync::Arc<[Skin]> {
         self.skin_hover.cards.get_or_insert_with(|| {
-            let mut list = skin::all(&self.draft);
+            let (mut list, pending) = skin::cards(&self.draft);
+            self.skin_hover.pending_cards = pending;
             let mut profiles = Vec::new();
             for (id, name) in [("follow", "Follow Skin"), ("default", "Default Motion")] {
                 let mut choice = list[0].clone();
@@ -162,6 +164,7 @@ impl SettingsDialog {
             if dialog::button(ui, tr("Change..."), 0.).clicked() {
                 self.skin_hover.motion = motion;
                 self.skin_hover.open = true;
+                self.requests.push(skin::LOAD_PLUGGED.to_owned());
             }
         });
     }
@@ -198,9 +201,20 @@ impl SettingsDialog {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         let card_width = (ui.available_width() - 3. * gap) / 4.;
-                        for group in skins.chunks(4) {
+                        let total =
+                            skins.len() + self.skin_hover.pending_cards[usize::from(motion)];
+                        for row in (0..total).step_by(4) {
                             ui.horizontal_top(|ui| {
-                                for skin in group {
+                                for slot in row..(row + 4).min(total) {
+                                    let Some(skin) = skins.get(slot) else {
+                                        let height = picture_size(card_width).y + 32.;
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            vec2(card_width, height),
+                                            egui::Sense::hover(),
+                                        );
+                                        ui.painter().rect_filled(rect.shrink(5.), 3., color::FIELD);
+                                        continue;
+                                    };
                                     let response = ui
                                         .push_id(&skin.id, |ui| {
                                             card(
@@ -740,10 +754,15 @@ fn thumbnail(ui: &Ui, skin: &Skin, rect: egui::Rect, motion: bool) {
     }
 }
 
+fn picture_size(width: f32) -> egui::Vec2 {
+    let scale = ((width - 10.) / 112.).min(1.);
+    vec2(112. * scale, (57. * scale).round())
+}
+
 fn card(ui: &mut Ui, skin: &Skin, selected: bool, width: f32, motion: bool) -> egui::Response {
     use egui::{Rect, Sense, Stroke, StrokeKind, WidgetInfo, WidgetType};
-    let scale = ((width - 10.) / 112.).min(1.);
-    let picture_h = (57. * scale).round();
+    let size = picture_size(width);
+    let picture_h = size.y;
     let name = skin.display_name();
     let mut job = egui::text::LayoutJob::simple(
         name.into(),
@@ -788,10 +807,7 @@ fn card(ui: &mut Ui, skin: &Skin, selected: bool, width: f32, motion: bool) -> e
         StrokeKind::Inside,
     );
 
-    let thumb = Rect::from_center_size(
-        rect.center_top() + vec2(0., 5. + picture_h / 2.),
-        vec2(112. * scale, picture_h),
-    );
+    let thumb = Rect::from_center_size(rect.center_top() + vec2(0., 5. + picture_h / 2.), size);
     thumbnail(ui, skin, thumb, motion);
 
     let pos = rect.center_top() + vec2(0., picture_h + 10.);

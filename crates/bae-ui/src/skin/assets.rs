@@ -9,7 +9,8 @@ use std::path::Path;
 pub struct Resources {
     pub files: BTreeMap<String, Vec<u8>>,
     pub(super) key: String,
-    pub icons: BTreeMap<String, SkinIcon>,
+    /// Sorted by name in the order of the validated icon map.
+    pub icons: Vec<(String, SkinIcon)>,
     pub background: Option<Arc<egui::ColorImage>>,
     pub(crate) atlas: Option<crate::pointers::Atlas>,
 }
@@ -44,6 +45,8 @@ fn read(path: &Path, max: usize) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
+
+type AssetReader<'a> = dyn FnMut(&str, usize) -> Result<Vec<u8>, String> + 'a;
 
 impl Skin {
     /// Read a local or packaged skin, including every referenced resource.
@@ -87,6 +90,13 @@ impl Skin {
         &mut self,
         mut load: impl FnMut(&str, usize) -> Result<Vec<u8>, String>,
     ) -> Result<(), String> {
+        self.load_resources_with(&mut load)
+    }
+
+    // Only the file lookup varies by source. Keep a single copy of the
+    // validators, image conversion and resource fingerprinting in release.
+    #[inline(never)]
+    fn load_resources_with(&mut self, load: &mut AssetReader<'_>) -> Result<(), String> {
         let mut set = Resources::default();
         let mut digest = blake3::Hasher::new();
         if let Some(extra) = &self.extension {
@@ -105,9 +115,10 @@ impl Skin {
                 );
                 set.atlas = Some(crate::pointers::Atlas::new(image, atlas.tile, atlas.sizes));
             }
+            set.icons.reserve(extra.icons.len());
             for (key, path) in &extra.icons {
                 let bytes = load(path, 32 * 1024)?;
-                set.icons.insert(key.clone(), parse_icon(&bytes)?);
+                set.icons.push((key.clone(), parse_icon(&bytes)?));
                 set.files.insert(path.clone(), bytes);
             }
             if let Some(path) = &extra.background_file {

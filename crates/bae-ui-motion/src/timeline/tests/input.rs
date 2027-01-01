@@ -493,19 +493,7 @@ fn marquees_select_layers_from_the_empty_outline_and_keys_in_the_graph() {
     assert!(keys_sel(&h).is_empty());
 }
 
-/// Pointers on the rows ([`bae_ui::pointers`]): someone's in their Timeline
-/// on a layer's row at a time, an agent's on the property it changes (at
-/// the current time); this user's over a row goes out as that row and the
-/// time under it.
-#[test]
-fn actors_point_at_bar_edges_and_visible_key_centers() {
-    use bae_ui::pointers::{Pointer, PointerAt, PointerKind, Pointers};
-    let mut h = H::new();
-    h.keys(ROT, &[(1.0, float(0.0)), (6.0, float(90.0))]);
-    let info = query::comp_info(&h.stage, &h.comp).unwrap();
-    h.session().lock().set_time(&info, Time::from_seconds(2.));
-    let pointers = Pointers::default();
-    h.resources.insert(pointers.clone());
+fn enable_test_actor() {
     let mut skin = bae_ui::skin::Skin::from_toml(
         "custom-1",
         "skin_version=2\n[[actor]]\nwho='agent:*'\nidle={file='actors/rest.png'}",
@@ -526,6 +514,84 @@ fn actors_point_at_bar_edges_and_visible_key_centers() {
     prefs.set(bae_prefs::keys::MOTION_SKIN, "custom-1");
     bae_ui::settings::apply(&prefs);
     assert!(bae_ui::pointers::actors_active());
+}
+
+#[test]
+fn low_tier_actor_glides_without_changing_the_collaborator_arrow() {
+    use bae_ui::pointers::{Pointer, PointerAt, PointerKind, Trail};
+    use std::time::{Duration, Instant};
+
+    enable_test_actor();
+    bae_ui::theme::set_skin_low_end(true);
+    let agent = Pointer {
+        id: "agent".into(),
+        name: "Example".into(),
+        kind: PointerKind::Agent,
+        at: PointerAt::Control {
+            panel: "timeline".into(),
+            control: "Layer".into(),
+        },
+        color: egui::Color32::WHITE,
+        doing: None,
+    };
+    let arrow = Pointer {
+        id: "peer".into(),
+        kind: PointerKind::Collaborator,
+        ..agent.clone()
+    };
+    assert!(agent.has_actor() && !arrow.has_actor());
+    let start = Instant::now();
+    for still in [false, true] {
+        let mut trail = Trail::default();
+        let mut baseline = Trail::default();
+        let mut samples = Vec::new();
+        for frame in 0..=20 {
+            let time = start + Duration::from_secs_f64(f64::from(frame) / 60.);
+            let target = pos2(if frame == 0 { 0. } else { 100. }, 10.);
+            let (shown, busy) = trail.update_with(
+                time,
+                &[(target, &agent), (target, &arrow)],
+                1.5,
+                still,
+                |_, _| None,
+            );
+            let (ordinary, _) = baseline.update(time, &[(target, &arrow)]);
+            assert_eq!(shown[1], ordinary[0]);
+            let x = shown[0].pos.x;
+            if frame > 0 && still {
+                assert_eq!(x, target.x);
+            } else if frame == 1 {
+                assert!(
+                    x > 0. && x < 100.,
+                    "low-end background stopped actor motion"
+                );
+                assert!(busy);
+            }
+            samples.push(x);
+        }
+        assert_eq!(samples.last(), Some(&100.));
+        if !still {
+            assert!(samples.windows(2).filter(|pair| pair[0] != pair[1]).count() >= 8);
+        }
+    }
+    bae_ui::theme::set_skin_low_end(false);
+    bae_ui::settings::apply(&bae_prefs::Preferences::default());
+}
+
+/// Pointers on the rows ([`bae_ui::pointers`]): someone's in their Timeline
+/// on a layer's row at a time, an agent's on the property it changes (at
+/// the current time); this user's over a row goes out as that row and the
+/// time under it.
+#[test]
+fn actors_point_at_bar_edges_and_visible_key_centers() {
+    use bae_ui::pointers::{Pointer, PointerAt, PointerKind, Pointers};
+    let mut h = H::new();
+    h.keys(ROT, &[(1.0, float(0.0)), (6.0, float(90.0))]);
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session().lock().set_time(&info, Time::from_seconds(2.));
+    let pointers = Pointers::default();
+    h.resources.insert(pointers.clone());
+    enable_test_actor();
     pointers.set(
         "test",
         ["in_point", "out_point", ROT]
