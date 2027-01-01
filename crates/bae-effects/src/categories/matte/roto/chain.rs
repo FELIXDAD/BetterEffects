@@ -49,6 +49,8 @@ struct Group<'a> {
     strokes: Vec<(&'a [f64; SEGMENT_LEN], f64, bool)>,
     /// Of all strokes up to here.
     hash: u64,
+    /// The prefix contains a versioned Object Matte stroke.
+    persistent: bool,
 }
 
 /// What the strokes and the span say about one frame.
@@ -82,10 +84,12 @@ impl<'a> Route<'a> {
         // The order of drawing on one frame, of the way between frames.
         strokes.sort_by_key(|(s, ..)| away(Time(s[0] as i64)));
         let mut h = FxHasher::default();
+        let mut persistent = false;
         let groups: Vec<_> = strokes
             .chunk_by(|a, b| a.0[0] == b.0[0])
             .map(|group| {
                 for (s, mode, edge) in group {
+                    persistent |= *mode == bae_vision::KEEPS_NEAR;
                     s.map(f64::to_bits).hash(&mut h);
                     (mode.to_bits(), edge).hash(&mut h);
                 }
@@ -93,6 +97,7 @@ impl<'a> Route<'a> {
                     time: Time(group[0].0[0] as i64),
                     strokes: group.to_vec(),
                     hash: h.finish(),
+                    persistent,
                 }
             })
             .collect();
@@ -134,6 +139,21 @@ impl<'a> Route<'a> {
         self.reach(t)
             .checked_sub(1)
             .map_or(0, |i| self.groups[i].hash)
+    }
+
+    /// Cut uniform for the prefix ending here. Count from the base so jumping
+    /// via a saved frame and walking either arrow give the same decay.
+    pub fn retention(&self, t: Time) -> u32 {
+        if self.groups[..self.reach(t)]
+            .last()
+            .is_none_or(|g| !g.persistent)
+        {
+            return 0;
+        }
+        let place = self
+            .frames
+            .partition_point(|f| f.0.abs_diff(self.base.0) < t.0.abs_diff(self.base.0));
+        1 + u32::from(place.is_multiple_of(8))
     }
 
     /// The strokes drawn on `t` in render pixels, joined.
@@ -600,6 +620,56 @@ impl Kept {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_corrections_leave_earlier_frames_and_the_other_arrow_unchanged() {
+        use bae_vision::{KEEPS_NEAR, STROKE_MODES, append_stroke};
+        let at = |i: i64| Time(i * 100);
+        let mut strokes = Vec::new();
+        for (frame, radius) in [(0, 3.), (3, -2.), (5, 1.)] {
+            append_stroke(&mut strokes, at(frame), radius, &[[50., 50.]]);
+        }
+        let instance = |mode| bae_render::RenderEffect {
+            path: PrimPath::new("/comps/main/layers/a/effects/roto").unwrap(),
+            effect: bae_vision::ROTO.to_owned(),
+            enabled: true,
+            params: vec![
+                (STROKES, Value::FloatList(strokes.clone())),
+                (STROKE_MODES, Value::FloatList(vec![0., mode, 1.])),
+            ],
+        };
+        let (old, new) = (instance(0.), instance(KEEPS_NEAR));
+        let route = |effect, base, end| {
+            let p = EffectParams {
+                time: at(end),
+                time_step: at(1),
+                layer_time_scale: 1.,
+                ..EffectParams::new(effect)
+            };
+            let span = Span {
+                start: at(-10),
+                base: at(base),
+                end: at(10),
+            };
+            let r = Route::new(&p, span);
+            r.frames
+                .iter()
+                .map(|&t| (r.hash(t), r.retention(t)))
+                .collect::<Vec<_>>()
+        };
+        let before = route(&old, 0, 9);
+        let forward = route(&new, 0, 9);
+        assert_eq!(before[..3], forward[..3]);
+        assert_ne!(before[3].0, forward[3].0);
+        assert_eq!(forward[3].1, 1);
+        assert_eq!(forward[8].1, 2);
+        assert_eq!(forward[9].1, 1);
+        assert_eq!(route(&old, 0, -9), route(&new, 0, -9));
+        let reverse = route(&new, 5, -4);
+        assert_eq!(reverse[1].1, 0);
+        assert_eq!(reverse[2].1, 1);
+        assert_eq!(reverse[8].1, 2);
+    }
 
     /// A span longer than there is room for: the frames gone through last
     /// stay, and before them every 16th.

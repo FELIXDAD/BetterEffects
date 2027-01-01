@@ -248,17 +248,28 @@ fn hidden_by(
 
 /// The base selection remains unchanged until a foreground stroke opts in.
 fn legacy_selection(ui: &mut Ui, stage: &bae_model::Stage, effect: &PrimPath) {
-    let Some(prim) = stage.prim(effect) else {
-        return;
-    };
-    let read = |id| prim.value(&param_attr(id));
-    let [span, strokes, modes] = [
-        bae_vision::SPAN,
-        bae_vision::STROKES,
-        bae_vision::STROKE_MODES,
-    ]
-    .map(read);
-    if !bae_vision::selects_as_before(span, strokes, modes) {
+    // Redrawing the live brush should not walk all previously drawn strokes.
+    let id = ui.id().with(("legacy-selection", effect));
+    let revision = stage.revision();
+    let legacy = ui.data_mut(|data| {
+        if let Some((at, legacy)) = data.get_temp::<(u64, bool)>(id)
+            && at == revision
+        {
+            return legacy;
+        }
+        let Some(prim) = stage.prim(effect) else {
+            return false;
+        };
+        let read = |id| prim.value(&param_attr(id));
+        let legacy = bae_vision::selects_as_before(
+            read(bae_vision::SPAN),
+            read(bae_vision::STROKES),
+            read(bae_vision::STROKE_MODES),
+        );
+        data.insert_temp(id, (revision, legacy));
+        legacy
+    });
+    if !legacy {
         return;
     }
     ui.horizontal(|ui| {

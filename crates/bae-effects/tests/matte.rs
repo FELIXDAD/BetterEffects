@@ -648,6 +648,11 @@ fn roto_views_show_the_whole_layer_with_the_boundary_or_an_overlay() {
         (1..8).contains(&edge),
         "a thin magenta outline: {edge} texels"
     );
+    assert!(
+        boundary.chunks_exact(4).any(|p| (10..245).contains(&p[1])),
+        "the boundary has subpixel coverage"
+    );
+    assert_eq!(pixels(&mut renderer, |_| scene(0), 0.), matte);
     let overlay = pixels(&mut renderer, |_| scene(bae_vision::VIEW_OVERLAY), 0.);
     assert_eq!(at(&overlay, 4), [255; 4]);
     let tinted = at(&overlay, 46);
@@ -923,6 +928,109 @@ fn many_roto_strokes_do_not_take_what_is_far_from_them() {
             assert_eq!(part > 0.5, old, "wall {what}: {part}");
         }
         assert!((part(&stick) > 0.9) == held, "stick: {}", part(&stick));
+    }
+}
+
+#[test]
+fn roto_fills_small_holes_but_preserves_a_gap_and_a_dab_on_an_island() {
+    use bae_vision::{KEEPS_NEAR, STROKE_MODES, STROKES, append_stroke};
+    use common::{F16, Pixels};
+    let Some(gpu) = common::context() else { return };
+    let rect = bae_render::IRect::new(0, 0, 960, 180);
+    let pixels = Pixels::new(rect, |x, y| {
+        let part = |a, b, w, h| (a..a + w).contains(&x) && (b..b + h).contains(&y);
+        let body = part(250, 20, 200, 130)
+            && !part(353, 60, 3, 2)
+            && !part(390, 80, 2, 2)
+            && !part(360, 20, 3, 38);
+        let on = body || part(62, 75, 4, 3) || part(101, 90, 3, 3) || (x, y) == (150, 83);
+        let v = if on { 198. / 255. } else { 20. / 255. };
+        [v, v, v, 1.]
+    });
+    let mut strokes = Vec::new();
+    append_stroke(&mut strokes, Time::ZERO, 5., &[[326., 24.], [326., 146.]]);
+    append_stroke(&mut strokes, Time::ZERO, 1.5, &[[102.5, 91.5]]);
+    append_stroke(&mut strokes, Time::ZERO, 0.5, &[[150., 83.]]);
+    append_stroke(&mut strokes, Time::ZERO, -1.5, &[[391., 81.]]);
+    let params = vec![
+        (STROKES, Value::FloatList(strokes)),
+        (STROKE_MODES, Value::FloatList(vec![KEEPS_NEAR; 5])),
+    ];
+    let mask = common::run(
+        &gpu,
+        F16,
+        common::builtin(bae_vision::ROTO),
+        params,
+        &pixels,
+        rect,
+        1.,
+    );
+    let on = |x, y| mask.get(x, y)[3] > 0.5;
+    assert!(on(290, 30) && on(354, 61), "fill an enclosed speck");
+    assert!(
+        !on(391, 81) && !on(361, 54),
+        "keep the cut and the open gap"
+    );
+    assert!(!on(63, 76) && on(102, 91), "keep only the marked island");
+    assert!(on(150, 83), "a one-pixel dab on a grid corner");
+}
+
+/// A hand slides one pixel per frame away from the base in both directions.
+/// The rod is just two grey levels lighter than the background. A second
+/// correction fills part of a cut in the palm, then the rod is occluded.
+#[test]
+fn roto_carries_ordinary_corrections_along_both_arrows_until_replaced_or_hidden() {
+    use bae_vision::{KEEPS_NEAR, SEGMENT_LEN, append_stroke};
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    const SIZE: [u32; 2] = [192, 112];
+    let step = bae_model::FrameRate::FPS_30.frame_duration().0;
+    let at = |i: i64| Time((31 + i) * step);
+    let mut strokes = Vec::new();
+    append_stroke(&mut strokes, at(0), 4., &[[42., 33.], [60., 84.]]);
+    for sign in [-1, 1] {
+        append_stroke(&mut strokes, at(sign), 2., &[[101., 46.], [101., 86.]]);
+        append_stroke(&mut strokes, at(sign), -2., &[[64., 45.], [64., 74.]]);
+        append_stroke(&mut strokes, at(sign), 2., &[[131., 52.]]);
+        append_stroke(&mut strokes, at(sign * 12), 2., &[[75., 53.], [75., 64.]]);
+    }
+    let modes = vec![KEEPS_NEAR; strokes.len() / SEGMENT_LEN];
+    let scene = |t: Time| {
+        let dx = (t.0 / step).abs_diff(31) as u32;
+        let block = |x, y, w, h, grey: f32| ([x + dx, y], [w, h], [grey / 255.; 3]);
+        let mut blocks = Vec::new();
+        if dx >= 23 {
+            blocks.push(block(97, 38, 10, 54, 240.));
+        }
+        blocks.extend([
+            block(46, 30, 5, 54, 150.),
+            block(32, 25, 46, 69, 144.),
+            block(98, 40, 5, 52, 107.),
+            block(78, 45, 17, 6, 140.),
+            block(78, 57, 19, 6, 140.),
+            block(78, 69, 21, 6, 140.),
+            block(78, 81, 21, 5, 140.),
+            block(128, 50, 5, 5, 142.),
+            block(19, 70, 2, 2, 144.),
+            ([0, 0], SIZE, [105. / 255.; 3]),
+        ]);
+        let mut comp = blocks_with_strokes(SIZE, &blocks, [strokes.clone(), modes.clone()], t);
+        comp.layers[0].effects[0].path = path(&format!("{CLIP}/effects/roto-hand"));
+        comp
+    };
+    for sign in [-1, 1] {
+        for n in [2, 11, 12, 13, 22, 23, 31] {
+            let frame = pixels(&mut renderer, scene, at(sign * n).as_seconds());
+            let on = |x: usize, y: usize| frame[4 * (y * 192 + x + n as usize) + 3] > 127;
+            assert!(on(40, 60) && on(130, 52), "palm and dab at {sign} × {n}");
+            assert_eq!(on(63, 58), n >= 12, "second correction at {sign} × {n}");
+            assert!(
+                (46..51).filter(|&y| on(63, y)).count() < 4,
+                "untouched part of the cut at {sign} × {n}"
+            );
+            assert_eq!(on(100, 66), n < 23, "rod at {sign} × {n}");
+        }
     }
 }
 
