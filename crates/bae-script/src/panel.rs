@@ -220,76 +220,105 @@ pub fn classify(id: &str) -> Option<Result<(), &'static str>> {
 
 // Nested structs can also deserialize from a positional array. Check the
 // exact object form at every level that carries a property, value or script.
-fn property(edit: &Json) -> bool {
-    edit["attr"].as_str().is_some_and(|attr| {
-        matches!(
-            attr,
-            "transform:anchor"
-                | "transform:anchor_point"
-                | "transform:position"
-                | "transform:position_x"
-                | "transform:position_y"
-                | "transform:position_z"
-                | "transform:rotation"
-                | "transform:rotation_x"
-                | "transform:rotation_y"
-                | "transform:scale"
-                | "transform:opacity"
-                | "transform:orientation"
-                | "transform:point_of_interest"
-                | "transform:skew"
-                | "transform:skew_axis"
-                | "path"
-                | "feather"
-                | "expansion"
-                | "opacity"
-                | "color"
-                | "inverted"
-                | "mode"
-                | "size"
-                | "position"
-                | "roundness"
-                | "stroke_width"
-                | "width"
-                | "time_remap"
-        ) || bae_model::effect::param_id(attr).is_some()
-    })
+// Use the very same schema as script reads. Unknown attributes, file
+// references, raw text documents and model-level ids are never writable.
+fn admitted(def: &bae_model::schema::AttrDef, value: Option<&Json>, expression: bool) -> bool {
+    use bae_model::ValueType as T;
+    let kind = match def.value_type {
+        T::Float => "float",
+        T::Int => "int",
+        T::Vec2 => "vec2",
+        T::Vec3 => "vec3",
+        T::FloatList => "float_list",
+        T::Color => "color",
+        T::Bool => "bool",
+        T::Bezier => "bezier",
+        T::Enum => "enum",
+        T::TextDocument => return expression && def.name == "text:source" && value.is_none(),
+        T::Time if def.animatable => "time",
+        _ => return false,
+    };
+    if let Some(value) = value {
+        if def.value_type == T::Float && value["type"] == "int" {
+            return true;
+        }
+        if def.value_type == T::Enum
+            && !value["value"]
+                .as_str()
+                .is_some_and(|s| def.options.contains(&s))
+        {
+            return false;
+        }
+        return value["type"] == kind;
+    }
+    true
 }
 
-fn editable(edit: &Json, value: &Json) -> bool {
-    property(edit)
-        && match value["type"].as_str() {
-            Some("float" | "int" | "bool" | "vec2" | "vec3" | "color") => true,
-            Some("bezier") => edit["attr"] == "path",
-            Some("enum") => {
-                edit["attr"] == "mode"
-                    && matches!(
-                        value["value"].as_str(),
-                        Some(
-                            "none"
-                                | "add"
-                                | "subtract"
-                                | "intersect"
-                                | "lighten"
-                                | "darken"
-                                | "difference"
-                        )
-                    )
-            }
-            _ => false,
-        }
+fn allowed(
+    stage: &Stage,
+    path: &Json,
+    attr: &Json,
+    value: Option<&Json>,
+    expression: bool,
+) -> bool {
+    let Some(attr) = attr.as_str() else {
+        return false;
+    };
+    if ["file:", "proxy", "font", "extension:", "ae:"]
+        .iter()
+        .any(|name| attr.contains(name))
+        || matches!(
+            attr,
+            "locked" | "kind" | "operator" | "selector_type" | "markers_locked"
+        )
+    {
+        return false;
+    }
+    let Some(path) = path.as_str().and_then(|s| PrimPath::new(s).ok()) else {
+        return false;
+    };
+    let Some(view) = stage.prim(&path) else {
+        return false;
+    };
+    let Some(kind) = view.prim_type() else {
+        return false;
+    };
+    if kind != &bae_model::PrimType::LAYER && stage.layer_of(&path).is_none() {
+        return false;
+    }
+    if let Some(def) = bae_model::schema::attr_def(kind, attr) {
+        return admitted(def, value, expression);
+    }
+    // Effect parameters use their actual type (including animated-only
+    // values). No LUT path, file handle or opaque effect blob passes here.
+    if kind == &bae_model::PrimType::EFFECT && bae_model::effect::param_id(attr).is_some() {
+        let Some(spec) = view.attr(attr) else {
+            return false;
+        };
+        let Some(v) = spec
+            .value
+            .as_ref()
+            .or_else(|| spec.keyframes.values().next().map(|k| &k.value))
+        else {
+            return false;
+        };
+        let expected = match v {
+            bae_model::Value::Float(_) => "float",
+            bae_model::Value::Int(_) => "int",
+            bae_model::Value::Bool(_) => "bool",
+            bae_model::Value::Vec2(_) => "vec2",
+            bae_model::Value::Vec3(_) => "vec3",
+            bae_model::Value::Color(_) => "color",
+            _ => return false,
+        };
+        return value
+            .is_none_or(|v| v["type"] == expected || (expected == "float" && v["type"] == "int"));
+    }
+    false
 }
 
 fn all(list: &Json, valid: impl Fn(&Json) -> bool) -> bool {
     list.as_array().is_some_and(|items| items.iter().all(valid))
-}
-
-fn paste(item: &Json) -> bool {
-    item["expression"].is_null()
-        && property(item)
-        && all(&item["keys"], |key| {
-            editable(item, &key["keyframe"]["value"])
-        })
 }
 
 // Font names go through the ordinary family / PostScript lookup. No path,
@@ -319,7 +348,7 @@ fn face(fields: &Json) -> bool {
     })
 }
 
-fn check(id: &str, cmd: &dyn DynCommand, params: &Json) -> Result<(), String> {
+fn check(stage: &Stage, id: &str, cmd: &dyn DynCommand, params: &Json) -> Result<(), String> {
     crate::host::check_command(id, cmd, params)?;
     classify(id).ok_or("command unavailable to panels")??;
     if cmd.info().owner.is_some() || cmd.info().id != id {
@@ -339,6 +368,18 @@ fn check(id: &str, cmd: &dyn DynCommand, params: &Json) -> Result<(), String> {
     {
         return Err("expected command parameters without host controls".into());
     }
+    let expression = matches!(id, "attr.set_expression" | "attr.set_expressions");
+    let property = |edit: &Json| allowed(stage, &edit["path"], &edit["attr"], None, expression);
+    let editable = |edit: &Json, value: &Json| {
+        allowed(stage, &edit["path"], &edit["attr"], Some(value), false)
+    };
+    let paste = |item: &Json| {
+        item["expression"].is_null()
+            && property(item)
+            && all(&item["keys"], |key| {
+                editable(item, &key["keyframe"]["value"])
+            })
+    };
     let valid = match id {
         "attr.set_expression" => property(params),
         "attr.set_expressions" => all(&params["items"], property),
@@ -351,7 +392,10 @@ fn check(id: &str, cmd: &dyn DynCommand, params: &Json) -> Result<(), String> {
         }
         "attr.set" | "attr.set_at" => editable(params, &params["value"]),
         "key.set" => editable(params, &params["keyframe"]["value"]),
-        "attr.clear" | "attr.constrain" | "attr.set_animated" | "key.remove" => property(params),
+        "attr.constrain" => all(&params["paths"], |path| {
+            allowed(stage, path, &params["attr"], None, false)
+        }),
+        "attr.clear" | "attr.set_animated" | "key.remove" => property(params),
         "key.delete"
         | "key.ease"
         | "key.move"
@@ -462,7 +506,7 @@ fn commands(host: &impl Host, steps: Vec<Step>) -> Result<Batch, String> {
     let mut batch = Vec::with_capacity(steps.len());
     for Step { id, params } in steps {
         let cmd = host.command(&id).ok_or("unknown command")?;
-        check(&id, &*cmd, &params)?;
+        check(host.stage(), &id, &*cmd, &params)?;
         batch.push((cmd, params));
     }
     Ok(Batch(batch))
@@ -509,21 +553,19 @@ pub fn dispatch(
                     }))
                 }
                 "property.get" => {
-                    let path: PrimPath = serde_json::from_value(params["path"].clone())
-                        .map_err(|e| e.to_string())?;
-                    let attr = params["attr"]
-                        .as_str()
-                        .filter(|a| !a.starts_with("extension:") && *a != "ae:xmpPacket")
-                        .ok_or("property unavailable to panels")?;
-                    let stage = host.stage();
-                    let view = stage.prim(&path).ok_or("unknown prim")?;
-                    let time = at(&params)?;
-                    let value = bae_anim::evaluate_attribute(stage, &path, attr, time)
-                        .map_err(|e| e.to_string())?;
-                    let mut answer = json!({"value":value, "raw":view.attr(attr),
-                        "key_time":query::to_key_time(stage, &path, time)});
-                    filenames(&mut answer, file_attribute(attr));
-                    Ok(answer)
+                    get_property(host.stage(), &mut bae_anim::Evaluator::new(), &params)
+                }
+                "properties.get" => {
+                    let items = params["items"]
+                        .as_array()
+                        .filter(|v| (1..=512).contains(&v.len()))
+                        .ok_or("properties.get limit is 1–512 items")?;
+                    let mut eval = bae_anim::Evaluator::new();
+                    items
+                        .iter()
+                        .map(|p| get_property(host.stage(), &mut eval, p))
+                        .collect::<Result<Vec<_>, _>>()
+                        .map(Json::Array)
                 }
                 "comp.layers" => {
                     let path = serde_json::from_value(params["comp"].clone())
@@ -541,6 +583,30 @@ pub fn dispatch(
             }
         }
     }
+}
+
+fn get_property(
+    stage: &Stage,
+    eval: &mut bae_anim::Evaluator,
+    params: &Json,
+) -> Result<Json, String> {
+    let path = params["path"]
+        .as_str()
+        .and_then(|p| PrimPath::new(p).ok())
+        .ok_or("invalid path")?;
+    let attr = params["attr"]
+        .as_str()
+        .filter(|a| !a.starts_with("extension:") && *a != "ae:xmpPacket")
+        .ok_or("property unavailable to panels")?;
+    let view = stage.prim(&path).ok_or("unknown prim")?;
+    let time = at(params)?;
+    let value = eval
+        .evaluate_attribute(stage, &path, attr, time)
+        .map_err(|e| e.to_string())?;
+    let mut answer = json!({"value":value, "raw":view.attr(attr),
+        "key_time":bae_motion::query::to_key_time(stage, &path, time)});
+    filenames(&mut answer, file_attribute(attr));
+    Ok(answer)
 }
 
 fn at(params: &Json) -> Result<Time, String> {

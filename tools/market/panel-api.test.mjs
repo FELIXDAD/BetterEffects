@@ -89,15 +89,18 @@ test("alignment preserves depth and uses each layer's key time", async () => {
     const {element, context, load, calls, fire} = page();
     context.respond = ({name, params}) => {
         if (name === "selection.get") return {result: {layers: ["/a","/b","/c"], time: context.bae.SECOND}};
-        if (name === "property.get") {
-            const x = {"/a": 42,"/b": 10,"/c": 5}[params.path];
-            return {result: {key_time: x, value: {type: "vec3", value: [x, 17, -100]}}};
+        if (name === "properties.get") {
+            return {result: params.items.map(({path}) => {
+                const x = {"/a": 42,"/b": 10,"/c": 5}[path];
+                return {key_time: x, value: {type: "vec3", value: [x, 17, -100]}};
+            })};
         }
         return {result: null};
     };
     load("plugins/examples/panel-align/align.js");
     fire("selectionChanged", {layers: ["/a","/b","/c"]});
     await element("x").onclick();
+    assert.equal(calls.filter(c => c.name === "properties.get").length, 1);
     const edits = calls.filter(c => c.op === "run");
     assert.equal(edits.length, 1);
     assert.deepEqual(edits[0].steps.map(s => [s.params.time, ...s.params.value.value]),

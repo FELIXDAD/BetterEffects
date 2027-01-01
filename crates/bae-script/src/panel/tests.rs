@@ -104,7 +104,10 @@ fn rejected(id: &str, params: Json) {
     let doc = Document::new();
     let command = doc.command(id).unwrap();
     // Check admission only. A regression must never actually touch a file or run a script.
-    assert!(check(id, &*command, &params).is_err(), "{id}: {params}");
+    assert!(
+        check(&doc.stage, id, &*command, &params).is_err(),
+        "{id}: {params}"
+    );
 }
 
 #[test]
@@ -317,18 +320,58 @@ fn panel_thousand_layer_query() {
         "panel comp.layers (1000 paths, {} bytes) {elapsed:?}",
         bytes.len()
     );
+    let items = result
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(200)
+        .map(|p| json!({"path":p,"attr":"transform:opacity","time":0}))
+        .collect::<Vec<_>>();
+    let now = std::time::Instant::now();
+    for item in &items {
+        let answer = doc
+            .call(
+                Read,
+                json!({"op":"query","name":"property.get","params":item}),
+            )
+            .unwrap();
+        std::hint::black_box(serde_json::to_vec(&answer).unwrap());
+    }
+    eprintln!(
+        "200 individual property.get with serialization {:?}",
+        now.elapsed()
+    );
+    let request = json!({"op":"query","name":"properties.get","params":{"items":items}});
+    let now = std::time::Instant::now();
+    let result = doc.call(Read, request).unwrap();
+    let bytes = serde_json::to_vec(&result).unwrap();
+    let many = now.elapsed();
+    assert_eq!(result.as_array().unwrap().len(), 200);
+    eprintln!(
+        "one properties.get (200 values, {} bytes) {many:?}",
+        bytes.len()
+    );
     if !cfg!(debug_assertions) {
+        assert!(many <= std::time::Duration::from_millis(5));
         assert!(elapsed <= std::time::Duration::from_millis(5));
     }
 }
 
 #[test]
 fn panel_expression_and_font_permissions() {
-    let doc = Document::new();
+    let mut doc = Document::new();
+    let comp = doc
+        .call(
+            Write,
+            json!({"op":"run","steps":[{"id":"comp.create","params":{}}]}),
+        )
+        .unwrap()[0]["path"]
+        .clone();
+    let layer = doc.call(Write, json!({"op":"run","steps":[{"id":"layer.create","params":{"comp":comp,"kind":"null"}}]})).unwrap()[0]["path"].clone();
     for (id, params) in [
         (
             "attr.set_expression",
-            json!({"attr":"transform:rotation","source":"time * 90"}),
+            json!({"path":layer,"attr":"transform:rotation","source":"time * 90"}),
         ),
         (
             "text.create",
@@ -336,7 +379,7 @@ fn panel_expression_and_font_permissions() {
         ),
         ("text.set_style", json!({"style":{"font":"Example-Bold"}})),
     ] {
-        check(id, &*doc.command(id).unwrap(), &params).unwrap();
+        check(&doc.stage, id, &*doc.command(id).unwrap(), &params).unwrap();
     }
     rejected(
         "attr.set_expressions",
@@ -357,4 +400,56 @@ fn panel_expression_and_font_permissions() {
     }
     rejected("text.create", json!({"font_data":[1,2,3]}));
     rejected("text.set_style", json!({"style":["a.ttf"]}));
+}
+
+#[test]
+fn panel_schema_property_types_and_expression_only_source_text() {
+    use bae_model::{PrimType as P, schema::attr_def};
+    for (kind, attr) in [
+        (P::SHAPE_OPERATOR, "trim:start"),
+        (P::SHAPE_OPERATOR, "trim:end"),
+        (P::SHAPE_OPERATOR, "trim:offset"),
+        (P::SHAPE_OPERATOR, "repeater:copies"),
+        (P::STAR, "star_type"),
+        (P::STAR, "points"),
+        (P::STAR, "inner_radius"),
+        (P::STAR, "outer_radius"),
+        (P::RECT, "roundness"),
+        (P::STROKE, "dash_1"),
+        (P::GRADIENT_FILL, "start_point"),
+        (P::GRADIENT_FILL, "colors"),
+        (P::TEXT_ANIMATOR, "animator:opacity"),
+        (P::TEXT_SELECTOR, "start"),
+        (P::LAYER, "camera:zoom"),
+        (P::LAYER, "light:radius"),
+        (P::LAYER, "audio:levels"),
+        (P::LAYER, "material:metal"),
+    ] {
+        let def = attr_def(&kind, attr).unwrap();
+        assert!(admitted(def, None, false), "{attr}");
+        assert!(!admitted(
+            def,
+            Some(&json!({"type":"string","value":"path"})),
+            false
+        ));
+    }
+    let ty = attr_def(&P::STAR, "star_type").unwrap();
+    assert!(admitted(
+        ty,
+        Some(&json!({"type":"enum","value":"polygon"})),
+        false
+    ));
+    assert!(!admitted(
+        ty,
+        Some(&json!({"type":"enum","value":"file"})),
+        false
+    ));
+    let source = attr_def(&P::LAYER, "text:source").unwrap();
+    assert!(admitted(source, None, true));
+    assert!(!admitted(source, None, false));
+    assert!(!admitted(
+        source,
+        Some(&json!({"type":"text_document"})),
+        true
+    ));
 }

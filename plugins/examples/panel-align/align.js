@@ -23,12 +23,16 @@ buttons.forEach((button, axis) => button.onclick = async () => {
         const {layers, time} = await bae.query("selection.get");
         if (layers.length < 2) return;
         const attr = "transform:position";
-        const read = path => bae.query("property.get", {path, attr, time});
-        const first = await read(layers[0]);
+        const values = [];
+        for (let i = 0; i < layers.length; i += 512) {
+            const items = layers.slice(i, i + 512).map(path => ({path, attr, time}));
+            values.push(...await bae.query("properties.get", {items}));
+        }
         const steps = [];
-        for (const path of layers.slice(1)) {
-            const {key_time, value} = await read(path);
-            value.value[axis] = first.value.value[axis];
+        for (let i = 1; i < layers.length; ++i) {
+            const path = layers[i];
+            const {key_time, value} = values[i];
+            value.value[axis] = values[0].value.value[axis];
             steps.push({id: "attr.set_at", params: {path, attr, time: key_time, value}});
         }
         await bae.run(steps);
