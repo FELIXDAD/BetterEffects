@@ -168,6 +168,8 @@ fn the_toolbar_notes_follow_the_state() {
         read_only: false,
         status,
         last_error: None,
+        oversized_edit: None,
+        upgrade_history: None,
         not_written: 0,
         folder_write_failed: false,
         pending_download: pending,

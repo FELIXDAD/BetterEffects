@@ -6,7 +6,7 @@
 pub const REPOSITORY: &str = "https://github.com/FELIXDAD/BetterEffects";
 /// Whether rimlight.studio has the downloads. With `false` nothing in BAE names it as a place
 /// to get BAE from, and nobody asks it for new versions: this is all there is to change.
-const SITE_HAS_DOWNLOADS: bool = false;
+const SITE_HAS_DOWNLOADS: bool = true;
 /// The downloads at the maker's own site, where it has them.
 pub const DOWNLOADS: Option<&str> = match SITE_HAS_DOWNLOADS {
     true => Some("https://rimlight.studio/docs/bae/#download"),
@@ -97,6 +97,11 @@ mod tests {
                 badge.contains(group.name) && badge.contains(group.number),
                 "{badge}"
             );
+        }
+        if let Some(downloads) = DOWNLOADS {
+            for readme in [page, include_str!("../../../README.en.md")] {
+                assert!(readme.contains(&format!("]({downloads})")));
+            }
         }
         assert!(LICENSE.starts_with(REPOSITORY));
     }
