@@ -1,0 +1,75 @@
+name: AE project memory 3751
+on:
+  push:
+    branches: ['tmp/memory-3751-review']
+permissions: { contents: read }
+concurrency:
+  group: memory-3751
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  RUST_BACKTRACE: '1'
+  PYTHONUTF8: '1'
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - run: |
+          mkdir -p results
+          rustup toolchain install || rustup show
+          cp tools/pair3751.py "$RUNNER_TEMP/pair.py"
+          cp tools/native3751.py "$RUNNER_TEMP/native.py"
+      - if: true
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-xkb1 libfontconfig1-dev fonts-dejavu-core mesa-vulkan-drivers libvulkan1 ffmpeg libgtk-3-dev xvfb xauth xdotool fonts-noto-cjk openbox python3-pil > /dev/null
+          python -m pip install pillow
+          df -h .
+      - if: false
+        run: python -m pip install pillow imageio-ffmpeg
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: linux-3751
+          cache-on-failure: true
+      - name: Compare both revisions on this machine
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo"
+            export HOME="$RUNNER_TEMP/test-home"
+            mkdir -p "$HOME"
+            Xvfb :92 -screen 0 1600x1000x24 >results/display.log 2>&1 &
+            export DISPLAY=:92
+            sleep 1
+            openbox >results/openbox.log 2>&1 &
+          else
+            export RUSTUP_HOME="$USERPROFILE/.rustup" CARGO_HOME="$USERPROFILE/.cargo"
+            export HOME="$RUNNER_TEMP/test-home"
+            mkdir -p "$HOME"
+          fi
+          export BAE_HOME="$RUNNER_TEMP/test-bae"
+          mkdir -p "$BAE_HOME"
+          python -u "$RUNNER_TEMP/pair.py" 594b3e26e8bc0c76a3ea88f84ad6e5ec49c0b289 4c3d6adbb60db9caf9c7a0c12ddc5205539cad1c f677264c1729ced01341fff7c369391cadf78339 0825aa8dce8698ae8e15c245d08aa345e8e66878 2>&1 |tee results/steps.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: memory-ubuntu
+          path: |
+            results/*.log
+            results/*.json
+            results/*/*/*.png
+            results/*/*/bae.txt
+            results/*/concurrent.txt
+          retention-days: 3
