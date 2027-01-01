@@ -1,0 +1,24 @@
+name: 0.2.17 two Windows snap positions
+on: { push: { branches: ['tmp/feedback018-small-017'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1 }
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 19
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Check only regular 125 percent and small title at 100 percent
+        if: always() && !cancelled()
+        run: |
+          git config core.autocrlf false
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/src/theme/tests.rs 
+          python -c 'from pathlib import Path; files=[Path("crates/bae-ui/src/"+p) for p in ["theme.rs","theme/tests.rs"]];[p.write_bytes(p.read_bytes().replace(b"\r\n",b"\n")) for p in files]'
+          rustfmt --edition 2024 --check crates/bae-ui/src/theme.rs
+          python -u tools/windows/small.py
+          cargo test --locked -p bae-ui --lib windows_small_title_and_body_snap_boundary -- --nocapture
