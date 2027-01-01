@@ -1118,3 +1118,51 @@ fn graph_speed_frame_cost_600() {
         );
     }
 }
+
+#[test]
+fn direction_handles_edit_both_linear_time_endpoints_without_a_conversion_click() {
+    use crate::graph::GraphType;
+    const ATTR: &str = "time_remap";
+    let mut h = H::new();
+    let inner = h.run(
+        "comp.create",
+        json!({"width":64,"height":36,"fps":30,"duration":4*SEC}),
+    );
+    h.layer = path(
+        &h.run(
+            "layer.create",
+            json!({"comp":h.comp,"kind":"pre_comp","source":inner["path"]}),
+        )["path"],
+    );
+    h.run(
+        "layer.time_remap",
+        json!({"layers":[h.layer],"enabled":true}),
+    );
+    let before = h.spec(ATTR);
+    let ends = [h.key(ATTR, 0.), h.key(ATTR, 4.)];
+    h.session().lock().selected_keys = ends.to_vec();
+    let mut tl = h.graph();
+    for mode in [GraphType::Value, GraphType::Speed] {
+        tl.graph_editor().settings.graph_type = mode;
+        for (i, key) in ends.iter().enumerate() {
+            h.frame(&mut tl, vec![], Modifiers::NONE);
+            let arm = handle_pos(&mut tl, key, i == 0);
+            let to = arm + vec2(if i == 0 { 14. } else { -14. }, -40.);
+            let r = h.drag(&mut tl, arm, to, Modifiers::NONE);
+            assert_eq!(r.invocations.len(), 1);
+            h.apply(&r);
+            let spec = h.spec(ATTR);
+            let k = &spec.keyframes[&key.time];
+            let (kind, e) = if i == 0 {
+                (k.interp_out, k.ease_out[0])
+            } else {
+                (k.interp_in, k.ease_in[0])
+            };
+            assert_eq!(kind, Interpolation::Bezier);
+            assert!(e.influence > 17. && (e.speed - 1.).abs() > 0.001);
+            assert_eq!(k.value, Value::Time(key.time));
+            h.undo();
+            assert_eq!(h.spec(ATTR), before);
+        }
+    }
+}
