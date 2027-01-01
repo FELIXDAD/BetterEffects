@@ -3,8 +3,6 @@
 
 use super::*;
 
-const LABEL_SPACING: f32 = 49.5;
-
 // Gray tokens before the shell remaps them. Light needs a lighter ground
 // as well as a lighter current frame, or the two end up just one step apart.
 fn cell_grays(appearance: theme::Appearance) -> [Color32; 4] {
@@ -31,13 +29,14 @@ impl TimeAxis {
 
     pub(crate) fn label_step(&self, info: &CompInfo) -> i64 {
         let w = self.frame_width(info);
-        if w >= LABEL_SPACING {
+        let spacing = theme::skin_style().timeline.label_spacing;
+        if w >= spacing {
             1
-        } else if w * 5. >= LABEL_SPACING {
+        } else if w * 5. >= spacing {
             5
         } else {
             let second = widgets::timecode_base(info.frame_rate.as_f64());
-            header::ruler_step(self.per_point(), info.frame_rate, LABEL_SPACING).max(second)
+            header::ruler_step(self.per_point(), info.frame_rate, spacing).max(second)
         }
     }
 
@@ -65,7 +64,8 @@ impl TimeAxis {
             Rect::from_x_y_ranges(x(current)..=x(current + 1), area.y_range()).intersect(area);
         let mut mesh = egui::Mesh::default();
         // Fade in over the last few points before switching to per-frame labels.
-        let fade = ((width - LABEL_SPACING + 6.) / 6.).clamp(0., 1.);
+        let spacing = theme::skin_style().timeline.label_spacing;
+        let fade = ((width - spacing + 6.) / 6.).clamp(0., 1.);
         if fade > 0. && bottom > area.top() {
             let colors = [even, odd].map(|c| theme::lerp(ground, c, fade));
             let first = rate.time_to_frame(self.t(area.left())).max(0);

@@ -16,6 +16,10 @@ use bae_plugin::{DirSource, PluginManifest, PluginSettings, locale::Locale};
 use bae_update::patience::patiently;
 use serde::{Deserialize, Serialize};
 
+mod moving;
+pub(crate) use moving::JOURNAL;
+use moving::move_folder;
+
 use crate::files;
 use crate::staged::{COMING, GOING, passing};
 use crate::{Problem, Repository, Staged};
@@ -95,6 +99,13 @@ impl Installed {
         &self.manifest.plugin.id
     }
 
+    /// What its files take on the disk.
+    pub fn size(&self) -> u64 {
+        let files = files::list(&self.path).unwrap_or_default();
+        let sizes = files.iter().filter_map(|(_, path)| fs::metadata(path).ok());
+        sizes.map(|m| m.len()).sum()
+    }
+
     /// Whether its files are not those any more that were installed. Reads them all.
     pub fn changed(&self) -> bool {
         // (Nobody installed what is only part of BAE.)
@@ -135,6 +146,27 @@ impl Store {
             built_in: bae_plugin::built_in(dirs),
             settings: PluginSettings::file(&dirs.config),
         }
+    }
+
+    /// Before loading plug-ins, put back files left by an interrupted Windows move.
+    pub fn recover(&self) -> Result<(), Problem> {
+        if self.root.join(JOURNAL).try_exists()? {
+            drop(self.turn()?);
+        }
+        Ok(())
+    }
+
+    /// The plug-in whose files still need to go back, and where they are now.
+    pub fn interrupted(&self) -> Option<(String, PathBuf)> {
+        moving::interrupted(&self.root)
+    }
+
+    /// Recovery failure only holds back the affected plug-in, including on later scans.
+    pub fn prepare_scan(&self, runtime: &bae_plugin::PluginRuntime) {
+        if let Err(problem) = self.recover() {
+            tracing::error!("plug-in recovery: {}", problem.sentence());
+        }
+        runtime.set_interrupted(self.interrupted().map(|(id, _)| id));
     }
 
     /// Unpacks a `.baeplugin` or a folder to be looked at ([`Staged`]).
@@ -223,11 +255,15 @@ impl Store {
             self.write(&home, &record)?;
             return Ok(Done::AlreadyThere);
         }
+        // Persist opt-in before exposing new executable files to any concurrent scan.
+        if !staged.manifest().ae_plugins.is_empty() {
+            self.set(staged.id(), false)?;
+        }
         fs::create_dir_all(&home)?;
         if place.exists() {
             self.discard(&place)?;
         }
-        patiently(|| fs::rename(staged.folder(), &place))?;
+        patiently(|| move_folder(&self.root, staged.folder(), &place))?;
         self.write(&home, &record)?;
         let kept = there.as_ref().map(|t| home.join(t.version.to_string()));
         for old in versions(&home)? {
@@ -274,7 +310,9 @@ impl Store {
         }
         fs::create_dir_all(&kept)?;
         let name = old.file_name().expect("the folder of a version");
-        Ok(patiently(|| fs::rename(old, kept.join(name)))?)
+        Ok(patiently(|| {
+            move_folder(&self.root, old, &kept.join(name))
+        })?)
     }
 
     /// The version before takes the place of this one, which is kept in turn. Nothing is asked of
@@ -297,11 +335,14 @@ impl Store {
         if is.as_ref() != Ok(&record.fingerprint) {
             return Err(nothing());
         }
+        if files::manifest_of(&kept).is_some_and(|m| !m.ae_plugins.is_empty()) {
+            self.set(now.id(), false)?;
+        }
         let place = home.join(&name);
         if place.exists() {
             self.discard(&place)?;
         }
-        patiently(|| fs::rename(&kept, &place))?;
+        patiently(|| move_folder(&self.root, &kept, &place))?;
         let left = &now.record.version;
         record.unwanted = (*left > record.version).then(|| left.clone());
         record.before = Some(now.record.alone());
@@ -334,9 +375,35 @@ impl Store {
         Ok(PluginSettings::enable(&self.settings, id, enabled)?)
     }
 
+    /// Has the plug-in `id` at the top of what is installed, or not any more.
+    pub fn pin(&self, id: &str, pinned: bool) -> Result<(), Problem> {
+        Ok(PluginSettings::pin(&self.settings, id, pinned)?)
+    }
+
+    /// The plug-ins the user has at the top.
+    pub fn pinned(&self) -> BTreeSet<String> {
+        self.settings.load().value.pinned
+    }
+
     /// The plug-ins that are not loaded because the user does not want them.
     pub fn disabled(&self) -> BTreeSet<String> {
         self.settings.load().value.disabled
+    }
+
+    /// Background checks are only for packages a user actually installed.
+    pub fn has_installs(&self) -> bool {
+        fs::read_dir(&self.root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| {
+                let home = e.path();
+                self.record(&home).is_some_and(|r| {
+                    home.join(r.version.to_string())
+                        .join(MANIFEST_FILE)
+                        .is_file()
+                })
+            })
     }
 
     /// Everything that is installed or comes with BAE, by id.
@@ -462,7 +529,7 @@ impl Store {
     /// Takes a folder away in one step, and then deletes it.
     fn discard(&self, folder: &Path) -> Result<(), Problem> {
         let going = passing(&self.root, GOING);
-        patiently(|| fs::rename(folder, &going))?;
+        patiently(|| move_folder(&self.root, folder, &going))?;
         // (Else it is deleted some other time: nobody looks there.)
         if let Err(error) = fs::remove_dir_all(&going) {
             tracing::info!("{}: {error}", going.display());
@@ -486,6 +553,7 @@ impl Store {
                 Err(fs::TryLockError::Error(_)) => break,
             }
         }
+        moving::recover(&self.root)?;
         self.sweep();
         Ok(Turn(file))
     }

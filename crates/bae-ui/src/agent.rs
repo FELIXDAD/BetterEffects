@@ -279,7 +279,10 @@ fn activity_row(ui: &mut Ui, e: &AgentActivity) {
                 .size(10.5)
                 .color(color::TEXT_DIM),
         );
-        ui.label(RichText::new(&e.agent).color(color::ACCENT));
+        ui.label(RichText::new(&e.agent).color(color::ACCENT))
+            .on_hover_ui(|ui| {
+                crate::pointers::portrait(ui, &e.agent, 192.);
+            });
         ui.label(RichText::new(&e.tool).color(color::TEXT_STRONG));
         if e.changes > 0 {
             ui.label(

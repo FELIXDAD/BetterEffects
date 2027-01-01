@@ -207,6 +207,12 @@ impl Session {
     /// selected preset follows the draft (written on OK).
     fn changed(&mut self, before: Undo) {
         self.undo = Some(before);
+        if self.preset.starts_with(crate::data::PREFIX) {
+            self.preset = (1usize..)
+                .map(|i| format!("Custom {i}.txt"))
+                .find(|name| !self.presets.contains(name))
+                .unwrap();
+        }
         if self.preset == DEFAULT_PRESET {
             self.preset = CUSTOM_PRESET.into();
         }
@@ -263,7 +269,7 @@ impl Session {
     fn undo_change(&mut self) {
         if let Some(u) = self.undo.take() {
             self.overrides = u.overrides;
-            if self.preset != DEFAULT_PRESET {
+            if self.preset != DEFAULT_PRESET && !self.preset.starts_with(crate::data::PREFIX) {
                 self.presets.put(&self.preset, self.overrides.clone());
             }
             self.rebuild();
@@ -314,7 +320,7 @@ pub(super) struct ShortcutEditor {
 }
 
 /// What the user has of a keymap.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ShortcutsInUse {
     /// The preset's file name; `None`: BAE's own shortcuts.
     pub preset: Option<String>,
@@ -573,6 +579,13 @@ impl Workbench {
                 let notice = crate::panel::settings_not_saved(&e);
                 self.requests.invocations.push(notice);
             }
+            if s.preset.starts_with(crate::data::PREFIX) {
+                if self.state.previous_shortcuts.is_none() {
+                    self.state.previous_shortcuts = Some(self.shortcuts_in_use(&s.keymap_id));
+                }
+            } else if s.keymap_id == "ae" {
+                self.state.previous_shortcuts = None;
+            }
             let overrides = if s.preset == DEFAULT_PRESET {
                 self.state.shortcut_presets.remove(&s.keymap_id);
                 KeymapOverrides::default()
@@ -588,7 +601,28 @@ impl Workbench {
         self.editor = ShortcutEditor::default();
     }
 
-    /// What the user has of keymap `keymap`: its preset and the changes.
+    /// An installed preset was updated or removed.
+    pub(super) fn refresh_installed_keys(&mut self) {
+        let Some(id) = self
+            .state
+            .shortcut_presets
+            .get("ae")
+            .filter(|s| s.starts_with(crate::data::PREFIX))
+        else {
+            return;
+        };
+        if let Some(new) = crate::data::installed()
+            .iter()
+            .find(|d| d.id == *id)
+            .and_then(|d| d.payload.downcast_ref::<KeymapOverrides>())
+        {
+            self.state.keymaps.insert("ae".into(), new.clone());
+        } else {
+            let previous = self.state.previous_shortcuts.take().unwrap_or_default();
+            self.use_shortcuts("ae", previous);
+        }
+    }
+
     pub fn shortcuts_in_use(&self, keymap: &str) -> ShortcutsInUse {
         ShortcutsInUse {
             preset: self.state.shortcut_presets.get(keymap).cloned(),
@@ -968,17 +1002,22 @@ impl Workbench {
         ui.horizontal(|ui| {
             right_label(ui, label_w, tr("Preset:"));
             let names = s.presets.names();
-            fn preset_name(name: &str) -> &str {
+            let entries = crate::data::installed();
+            fn preset_name<'a>(name: &'a str, entries: &'a [crate::data::Entry]) -> &'a str {
                 match name {
                     DEFAULT_PRESET | CUSTOM_PRESET => tr(name),
+                    _ if name.starts_with(crate::data::PREFIX) => entries
+                        .iter()
+                        .find(|e| e.id == name)
+                        .map_or(name, |e| &e.name),
                     _ => name,
                 }
             }
-            let current = preset_name(&s.preset).to_owned();
+            let current = preset_name(&s.preset, &entries).to_owned();
             let mut picked = None;
             combo(ui, "preset", tr("Preset:"), &current, 258.0, |ui| {
                 for n in &names {
-                    if check_item(ui, preset_name(n), *n == s.preset, true).clicked() {
+                    if check_item(ui, preset_name(n, &entries), *n == s.preset, true).clicked() {
                         picked = Some(n.clone());
                     }
                 }
@@ -999,7 +1038,8 @@ impl Workbench {
                     fresh: true,
                 });
             }
-            let deletable = s.preset != DEFAULT_PRESET;
+            let deletable =
+                s.preset != DEFAULT_PRESET && !s.preset.starts_with(crate::data::PREFIX);
             if ui.add_enabled(deletable, button(tr("Delete"))).clicked() {
                 s.confirm = Some(Confirm::Delete(s.preset.clone()));
             }
@@ -1477,10 +1517,12 @@ fn combo(
         );
         icons::paint(p, chev, Icon::ChevronDown, fg);
     }
-    egui::Popup::menu(&resp)
-        .id(ui.id().with(id_salt))
-        .width(width)
-        .show(|ui| crate::native_menu::scroll_within_window(ui, items));
+    crate::motion::show_menu(
+        egui::Popup::menu(&resp)
+            .id(ui.id().with(id_salt))
+            .width(width),
+        |ui| crate::native_menu::scroll_within_window(ui, items),
+    );
     resp
 }
 

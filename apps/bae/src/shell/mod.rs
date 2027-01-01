@@ -61,6 +61,7 @@ mod redraws;
 mod save_guard;
 mod script_bindings;
 mod seen;
+pub(crate) mod skin_files;
 pub(crate) mod system_color;
 mod template;
 mod transmit;
@@ -301,6 +302,11 @@ fn agent_selection(s: &bae_ui_motion::Session) -> bae_agent::Selection {
 /// Events delivered to the event loop from other threads.
 #[derive(Debug)]
 enum UserEvent {
+    SkinFile(skin_files::Loaded),
+    SkinCards(Vec<skin_files::Card>),
+    /// Drain extension requests in about_to_wait, without a UI pass.
+    #[cfg(any(windows, target_os = "macos"))]
+    PanelMessage,
     /// egui asked for a repaint after `delay`.
     Repaint {
         delay: Duration,
@@ -315,6 +321,8 @@ enum UserEvent {
     /// Control+Space was pressed, and the system kept it ([`quick_keys::taken`]).
     #[cfg(target_os = "macos")]
     ControlSpace,
+    /// A discovered ScriptUI or CEP panel has just been unregistered.
+    RetireAePanel(Arc<str>),
     /// The GPU device was lost (not destroyed on purpose).
     DeviceLost,
     /// A screen reader or UI automation client asked for the accessibility
@@ -673,6 +681,13 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             )
         });
     let loaded = workbench_file.as_ref().map(|file| file.load());
+    let first_appearance = app.resource::<crate::startup::FreshPreferences>().is_some()
+        && loaded
+            .as_ref()
+            .is_some_and(|s| s.status == bae_platform::settings::LoadStatus::Missing)
+        && dirs
+            .as_ref()
+            .is_some_and(|d| crate::ae_import::Records::new(d).last().is_none());
     let workbench_state = loaded.map(|l| l.value.0).unwrap_or_default();
     let mut document = Document::new(app.resource::<Arc<HistoryLog>>().cloned());
     document.add_module_commands(&app);
@@ -800,15 +815,32 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         .expect("script project location");
     document.tell(project_file);
     crate::i18n::apply_setting(prefs.current().str(bae_prefs::keys::LANGUAGE));
-    bae_ui::settings::apply(&prefs.current());
+    let recovering = app
+        .remove_resource::<crate::startup::RecoverSkin>()
+        .is_some();
+    let skin_notice = if recovering {
+        bae_ui::settings::apply_classic(&prefs.current());
+        Some(tr("Opened with Classic for this session.").to_owned())
+    } else {
+        let notice = skin_files::restore(app.resource::<AppDirs>(), &prefs.current());
+        bae_ui::settings::apply(&prefs.current());
+        notice
+    };
     document.set_undo_limit(prefs.current().levels_of_undo());
     document.set_display_name(prefs.current().str(bae_prefs::keys::COLLABORATOR_NAME));
     apply_collab_prefs(&mut document, &prefs.current());
     let mut workspace = Workspace::new(&mut app, workbench_state);
+    if recovering {
+        workspace.settings_dialog().recover_skin(&prefs.current());
+    }
     if let Some(session) = app.resource::<bae_ui_motion::SharedSession>() {
         session.lock().use_system_clipboard();
     }
     workspace.restore_project_workspace(&document);
+    let panels = Proxy::new(proxy.clone());
+    workspace.watch_ae_panels(&app, move |key| {
+        let _ = panels.send_event(UserEvent::RetireAePanel(key));
+    });
     #[cfg(target_os = "macos")]
     workspace.set_standard_system_shortcuts(
         prefs.current().bool("composition.use_system_shortcut_keys"),
@@ -826,7 +858,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         workspace.start_without_project();
     }
     if global.smoke_test.is_none() && !global.safe_mode && starts_for_its_user() {
-        workspace.offer_performance_level();
+        workspace.offer_performance_level(first_appearance);
     }
 
     let folders = crate::folders::Searcher::new(&app, {
@@ -849,6 +881,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         });
     }
     let mut shell = Shell {
+        loading_skins: false,
+        skin_notice,
         instance,
         aex_dialog: false,
         aex_added: Default::default(),
@@ -1150,6 +1184,8 @@ impl SmokeTest {
 }
 
 struct Shell {
+    loading_skins: bool,
+    skin_notice: Option<String>,
     instance: Option<SingleInstance>,
     aex_dialog: bool,
     aex_added: aex_dialog::Added,
@@ -1424,6 +1460,7 @@ impl Shell {
             }
             made => made?,
         };
+        crate::graphics_card::sync_skin_level();
         self.workspace.set_graphics_cards(&gpu);
         let size = window.inner_size();
         let options = SurfaceOptions {
@@ -1531,6 +1568,10 @@ impl Shell {
             });
         }
         bae_ui::theme::apply(&egui_ctx);
+        bae_ui::motion::install_policy(|| {
+            bae_gpu::level::level() != bae_gpu::level::Level::Low
+                && !bae_platform::system::reduced_motion()
+        });
         // Double-clicks follow the system setting, as in AE (egui's 0.3 s,
         // measured between frames, missed ordinary double-clicks, #735).
         egui_ctx.options_mut(|o| o.input_options.max_double_click_delay = double_click_time());
@@ -1742,11 +1783,30 @@ impl Shell {
                 self.set_notice(String::new());
                 self.show_startup_choices();
             }
+            bae_ui::skin::USE => {
+                if let Some(skin) = inv.params.get("skin").and_then(|s| s.as_str()) {
+                    self.use_skin(skin);
+                }
+            }
+            bae_ui::skin::USE_MOTION => {
+                if let Some(id) = inv.params.get("skin").and_then(|v| v.as_str()) {
+                    let mut prefs = (*self.prefs.current()).clone();
+                    if (matches!(id, "follow" | "default")
+                        || bae_ui::skin::by_id(&prefs, id).is_some_and(|s| s.has_motion()))
+                        && prefs.set(bae_prefs::keys::MOTION_SKIN, id)
+                    {
+                        if let Err(error) = self.prefs.set(prefs) {
+                            tracing::warn!("could not save motion skin: {error}");
+                        }
+                        bae_ui::settings::apply(&self.prefs.current());
+                        self.request_redraw();
+                    }
+                }
+            }
             crate::plugin_failures::SHOW => {
                 self.set_notice(String::new());
-                if let Some(alert) = self.plugin_failures.take_alert() {
-                    self.workspace.alert(PendingAlert::new(alert));
-                }
+                self.plugin_failures = Default::default();
+                self.show_startup_choices();
             }
             crate::plugin_waits::CANCEL => {
                 if let Some(id) = inv.params.get("task").and_then(|p| p.as_u64()) {
@@ -2928,7 +2988,8 @@ impl Shell {
         self.prefs_generation = generation;
         let prefs = self.prefs.current();
         crate::i18n::apply_setting(prefs.str(bae_prefs::keys::LANGUAGE));
-        bae_ui::settings::apply(&prefs);
+        crate::graphics_card::sync_skin_level();
+        self.workspace.settings_dialog().apply_saved(&prefs);
         #[cfg(target_os = "macos")]
         {
             let standard = prefs.bool("composition.use_system_shortcut_keys");
@@ -3102,12 +3163,20 @@ impl Shell {
                 .unwrap_or_default()
         };
         let app = &self.app;
+        // These edits may share the person's author and undo stack.
+        let before = self.document.stage().revision();
+        let _ = self.document.stage().changes_since(before);
         let ((), labels) = self.document.with_agent_workspace(&selection, |ws| {
             crate::agent_host::await_saves(ws, app);
             for job in jobs {
                 job(ws);
             }
         });
+        if let Some(session) = session {
+            session
+                .lock()
+                .agent_batch(before, self.document.stage().revision());
+        }
         // The agent's pointer goes to what it changed last.
         if let Some(touch) = self.document.take_agent_touch() {
             let time = session
@@ -3169,6 +3238,10 @@ impl Shell {
             return;
         }
         let language_changed = self.menu_lang != lang;
+        if language_changed && let Some(market) = self.app.resource::<Arc<bae_ui_market::Service>>()
+        {
+            market.language_changed();
+        }
         // (Made anew when somebody sees it, before the first picture: `about_to_wait`.)
         if !language_changed && self.hidden.is_some_and(|(_, hidden)| hidden) {
             return;
@@ -3352,6 +3425,8 @@ impl Shell {
                 if let Some(dirs) = self.app.resource::<AppDirs>() {
                     reveal(&dirs.config_file(bae_prefs::FILE_NAME));
                 }
+            } else if request == skin_files::LOAD_CARDS {
+                self.load_skin_cards();
             } else if request == bae_ui::settings::IMPORT_SKIN {
                 self.import_skin();
             } else if request == crate::ae_import::CHOOSE_FOLDER {
@@ -3453,45 +3528,60 @@ impl Shell {
         true
     }
 
+    /// The interface wears the skin `id` from now on, as if it had been chosen in Preferences.
+    fn use_skin(&self, id: &str) {
+        let mut prefs = (*self.prefs.current()).clone();
+        prefs.set(bae_prefs::keys::SKIN, id);
+        if let Err(error) = self.prefs.set(prefs) {
+            tracing::warn!("the skin is not kept: {error}");
+        }
+        bae_ui::settings::apply(&self.prefs.current());
+        self.request_redraw();
+    }
+
     /// Preferences ▸ Appearance ▸ Skin ▸ Import…: a skin file becomes a
     /// custom skin (selected in the dialog, kept on OK).
     fn import_skin(&mut self) {
         let _away = dialogs::in_a_window();
-        let mut dialog = rfd::FileDialog::new().add_filter(tr("BAE Skin"), &["toml"]);
+        let mut dialog = rfd::FileDialog::new().add_filter(tr("BAE Skin"), &["toml", "zip"]);
         if let Some(view) = &self.view {
             dialog = dialog.set_parent(&*view.window);
         }
         let Some(path) = dialog.pick_file() else {
             return;
         };
-        let imported = std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|text| self.workspace.import_skin(&text).map_err(|e| e.to_string()));
-        if let Err(error) = imported {
-            let text = tr("Could not import the skin: {error}").replace("{error}", &error);
-            self.workspace
-                .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, text)));
+        let id = bae_ui::skin::new_custom_id(self.workspace.settings_draft());
+        match skin_files::Watch::start(self.proxy.clone(), id, path) {
+            Ok(watch) => self.workspace.skin_watch = Some(watch),
+            Err(error) => self.skin_error(&error.to_string()),
         }
+    }
+
+    fn skin_error(&mut self, error: &str) {
+        let text = tr("Could not import the skin: {error}").replace("{error}", error);
+        self.workspace
+            .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, text)));
         self.request_redraw();
     }
 
     /// Preferences ▸ Appearance ▸ Skin ▸ Export…: the selected skin as a file.
     fn export_skin(&mut self) {
-        let Some((name, text)) = self.workspace.skin_to_export() else {
+        let Some((name, skin)) = self.workspace.skin_to_export() else {
             return;
         };
         let _away = dialogs::in_a_window();
         let mut dialog = rfd::FileDialog::new()
-            .add_filter(tr("BAE Skin"), &["toml"])
-            .set_file_name(format!("{name}.toml"));
+            .add_filter(tr("BAE Skin"), &[skin.file_extension()])
+            .set_file_name(format!("{name}.{}", skin.file_extension()));
         if let Some(view) = &self.view {
             dialog = dialog.set_parent(&*view.window);
         }
         if let Some(path) = dialog.save_file()
-            && let Err(error) = std::fs::write(&path, text)
+            && let Err(error) = skin.export_bytes().and_then(|data| {
+                bae_platform::settings::write_atomic(&path, &data).map_err(|e| e.to_string())
+            })
         {
-            let text =
-                tr("Could not export the skin: {error}").replace("{error}", &error.to_string());
+            let text = tr("Could not export the skin: {error}").replace("{error}", &error);
             self.workspace
                 .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, text)));
         }
@@ -3595,8 +3685,9 @@ impl Shell {
     }
 
     fn show_startup_choices(&mut self) {
-        if let Some(startup) = self.app.resource::<Arc<bae_aex::startup::Startup>>() {
-            self.workspace.plugin_choices = Some(crate::plugin_failures::Choices::new(startup));
+        if let Some(market) = self.app.resource::<Arc<bae_ui_market::Service>>() {
+            market.state().show_ae = true;
+            self.pending.push(bae_ui::Invocation::plugin_market());
         }
     }
 
@@ -3972,7 +4063,7 @@ impl Shell {
             return;
         };
         let drawn = frame.take();
-        if drawn.placements.is_empty() && self.cep.is_idle() {
+        if drawn.placements.is_empty() && self.cep.is_idle(&extensions) {
             return;
         }
         // The modal dialog's page stays while it is open.
@@ -4024,6 +4115,7 @@ impl Shell {
                 .expect("desktop directories")
                 .cache,
             &wake,
+            &self.proxy,
         );
         if !self.workspace.has_alerts() {
             let focus = pages.host.refocus.lock().unwrap().take();
@@ -4298,12 +4390,14 @@ impl Shell {
                     self.cep.open_page(&panel);
                 }
                 Message::Open { extension, .. } => {
-                    let target = extensions.by_id(&extension);
+                    let target = extensions.requested_by(&extension, &loaded);
                     tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(),
-                        found = target.is_some(), background = target.is_some_and(|t| t.is_background()),
+                        found = target.is_some(), background = target.as_ref().is_some_and(|t| t.is_background()),
                         "CEP requestOpenExtension");
                     match target {
-                        Some(loaded) if loaded.is_background() => self.cep.start(loaded.clone()),
+                        Some(loaded) if loaded.is_background() => {
+                            self.cep.start(loaded, &extensions)
+                        }
                         Some(loaded) => self.pending.push(Invocation::with_params(
                             crate::cep::open_action(&loaded.extension),
                             crate::cep::open_params(&loaded.key, &loaded.extension),
@@ -4413,9 +4507,9 @@ impl Shell {
     ) {
         let script = bae_cep::bridge::dispatch(&event);
         self.cep.broadcast(|_| script.clone());
-        for loaded in &extensions.0 {
+        for loaded in extensions.all() {
             if loaded.is_background() && loaded.starts_on(&event.kind) {
-                self.cep.start(loaded.clone());
+                self.cep.start(loaded, extensions);
             }
         }
     }
@@ -5118,7 +5212,11 @@ impl Shell {
         if self.smoke.is_none()
             && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
         {
-            let ordered = session.lock().ordered_preview();
+            let ordered = {
+                let s = session.lock();
+                bae_ui::motion::preview(s.is_playing());
+                s.ordered_preview()
+            };
             let refresh = if ordered {
                 view.surface
                     .set_present_mode(PresentModePreference::Ordered);
@@ -5196,6 +5294,7 @@ impl Shell {
             if native_floating {
                 bae_ui::color_picker::aim_in_window(ui.ctx());
             }
+            bae_ui::motion::finish(ui.ctx());
         });
         #[cfg(not(any(target_os = "macos", windows)))]
         if let Some(id) = chosen {
@@ -5404,7 +5503,10 @@ impl Shell {
         };
         // Set: the panels that are open, where the page of a closed one is still seen.
         #[cfg(any(target_os = "macos", windows))]
-        let page_closed = if self.cep.is_idle() {
+        let pages_idle = (self.app.resource::<Arc<crate::cep::Extensions>>())
+            .is_none_or(|extensions| self.cep.is_idle(extensions));
+        #[cfg(any(target_os = "macos", windows))]
+        let page_closed = if pages_idle {
             None
         } else {
             let mut open = self.workspace.open_panels();
@@ -5416,7 +5518,7 @@ impl Shell {
         // Where this frame has the extensions' pages, and the windows they are in.
         #[cfg(any(target_os = "macos", windows))]
         let mut pages = cep_frame
-            .filter(|_| !hidden && !self.cep.is_idle())
+            .filter(|_| !hidden && !pages_idle)
             .map(|frame| frame.placements())
             .filter(|placements| !placements.is_empty());
         #[cfg(any(target_os = "macos", windows))]
@@ -6390,6 +6492,9 @@ impl ApplicationHandler<UserEvent> for Shell {
                 {
                     self.set_notice(tr("BAE found no graphics card it can use: the processor draws, which is much slower. If this computer has one, update its driver.").to_owned());
                 }
+                if let Some(text) = self.skin_notice.take() {
+                    self.set_notice(text);
+                }
                 #[cfg(target_os = "linux")]
                 if self.smoke.is_none() && !crate::i18n::chinese_fonts() {
                     self.set_notice(tr("Chinese fonts are missing. Install Noto Sans CJK (Ubuntu: fonts-noto-cjk) and restart BAE.").to_owned());
@@ -6432,6 +6537,9 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
         if matches!(event, WindowEvent::Focused(true)) {
             pointer_size::read();
+            if let Some(market) = self.app.resource::<Arc<bae_ui_market::Service>>() {
+                market.check_ae();
+            }
         }
         if let WindowEvent::Focused(front) = event
             && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
@@ -6593,6 +6701,8 @@ impl ApplicationHandler<UserEvent> for Shell {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::Repaint { delay } => self.schedule_repaint(delay),
+            #[cfg(any(windows, target_os = "macos"))]
+            UserEvent::PanelMessage => {}
             UserEvent::Agent => self.run_agent_calls(),
             UserEvent::Illustrator(ask) => self.answer_illustrator(ask),
             // `about_to_wait` is next: once, also after several of these.
@@ -6608,8 +6718,8 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.request_redraw();
                 }
             }
-            UserEvent::Folders(crate::folders::Told::List(folders, unused)) => {
-                self.workspace.set_folders(&folders, &unused);
+            UserEvent::Folders(crate::folders::Told::List(folders)) => {
+                self.workspace.set_folders(&folders);
                 self.request_redraw();
             }
             UserEvent::Folders(crate::folders::Told::Searched(text)) => {
@@ -6627,6 +6737,8 @@ impl ApplicationHandler<UserEvent> for Shell {
                     menu.set_recent(paths);
                 }
             }
+            UserEvent::SkinFile(loaded) => self.accept_skin_file(loaded),
+            UserEvent::SkinCards(cards) => self.accept_skin_cards(cards),
             UserEvent::CacheVolume { dir, mut free } => {
                 if self
                     .app
@@ -6762,6 +6874,10 @@ impl ApplicationHandler<UserEvent> for Shell {
             }
             UserEvent::AexDialog(result) => self.finish_aex_dialog(event_loop, *result),
             UserEvent::AexAnswer(result, step) => self.apply_aex_answer(*result, step),
+            UserEvent::RetireAePanel(key) => {
+                self.workspace.retire_ae_panel(&key);
+                self.request_redraw();
+            }
             UserEvent::Invoke(inv) => {
                 self.pending.push(inv);
                 self.request_redraw();

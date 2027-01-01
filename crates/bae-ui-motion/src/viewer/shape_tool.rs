@@ -63,7 +63,7 @@ impl Target {
         !matches!(self, Target::Mask(_))
     }
 
-    fn layer(&self) -> Option<&PrimPath> {
+    pub(super) fn layer(&self) -> Option<&PrimPath> {
         match self {
             Target::NewLayer => None,
             Target::Shape(l) | Target::Mask(l) => Some(l),
@@ -385,6 +385,42 @@ pub(crate) fn run(
     options: &ToolOptions,
     outline: Color32,
 ) -> Option<PrimPath> {
+    let (layer, command, params) = prepare(cx, session, info, target, g, bezier, options, outline)?;
+    match target {
+        Target::Mask(_) => crate::masks::select_new(cx.stage, session, &layer),
+        Target::Shape(_) => {
+            let before = crate::session::shape_groups(cx.stage, &layer);
+            session.lock().expect(Pending::NewGroup {
+                layer: layer.clone(),
+                before,
+            });
+        }
+        Target::NewLayer => {
+            let mut s = session.lock();
+            s.expect(Pending::Layer(layer.clone()));
+            s.expect(Pending::NewGroup {
+                layer: layer.clone(),
+                before: Vec::new(),
+            });
+        }
+    }
+    cx.invoke_with(command, params);
+    Some(layer)
+}
+
+/// A replacement commits these parameters with its controls, then selects the
+/// actual path from its receipt. Do not schedule a second selection here.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    info: &CompInfo,
+    target: &Target,
+    g: Geometry,
+    bezier: bool,
+    options: &ToolOptions,
+    outline: Color32,
+) -> Option<(PrimPath, &'static str, serde_json::Value)> {
     let stage = cx.stage;
     let mut params = serde_json::to_value(&g).unwrap();
     let obj = params.as_object_mut().expect("geometry is an object");
@@ -397,9 +433,7 @@ pub(crate) fn run(
                 "color".into(),
                 json!(outline.to_array().map(|v| f64::from(v) / 255.0)),
             );
-            crate::masks::select_new(stage, session, layer);
-            cx.invoke_with("mask.create", params);
-            Some(layer.clone())
+            Some((layer.clone(), "mask.create", params))
         }
         Target::Shape(layer) => {
             obj.insert("layer".into(), json!(layer));
@@ -415,14 +449,7 @@ pub(crate) fn run(
                 obj.insert("above".into(), json!(above));
             }
             add_paint(obj, bezier, options);
-            let before = crate::session::shape_groups(stage, layer);
-            cx.invoke_with("shape.add", params);
-            // AE selects the new group: its box scales it around its anchor.
-            session.lock().expect(Pending::NewGroup {
-                layer: layer.clone(),
-                before,
-            });
-            Some(layer.clone())
+            Some((layer.clone(), "shape.add", params))
         }
         Target::NewLayer => {
             let folder = query::layers_folder(&info.path);
@@ -454,15 +481,8 @@ pub(crate) fn run(
                 bae_model::LayerKind::Shape,
                 &mut params,
             );
-            cx.invoke_with("shape.add", params);
-            let mut s = session.lock();
-            s.expect(Pending::Layer(path.clone()));
-            s.expect(Pending::NewGroup {
-                layer: path.clone(),
-                before: Vec::new(),
-            });
-            s.reserve_name(path.clone(), name);
-            Some(path)
+            session.lock().reserve_name(path.clone(), name);
+            Some((path, "shape.add", params))
         }
     }
 }

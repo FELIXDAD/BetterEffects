@@ -260,7 +260,7 @@ fn child_offsets(body: &[u8]) -> impl Iterator<Item = (usize, [u8; 4], &[u8])> +
             0 => (body.len() - offset, 8),
             n => (n, 8),
         };
-        if size < header || offset + size > body.len() {
+        if size < header || size > body.len() - offset {
             return None;
         }
         let child = &body[offset + header..offset + size];
@@ -605,7 +605,43 @@ fn sample_sizes(trak: &[u8]) -> Option<Vec<u32>> {
 /// header alone (no decoder is opened).
 pub fn picture_size(path: &Path) -> Option<[u32; 2]> {
     let moov = read_moov(path)?;
-    let stsd = find_path(video_track(&moov)?, &[b"mdia", b"minf", b"stbl", b"stsd"])?;
+    track_size(video_track(&moov)?)
+}
+
+/// Check a portable movie without requiring the destination's video decoder.
+pub fn portable_movie(bytes: &[u8]) -> bool {
+    let Some(moov) = find(bytes, b"moov") else {
+        return false;
+    };
+    if video_track(moov).and_then(track_size).is_none()
+        || !children(bytes).any(|(kind, data)| &kind == b"mdat" && !data.is_empty())
+    {
+        return false;
+    }
+    // A reference movie can have local samples and still depend on other files.
+    for (_, track) in children(moov).filter(|(k, _)| k == b"trak") {
+        let Some(refs) = find_path(track, &[b"mdia", b"minf", b"dinf", b"dref"]) else {
+            return false;
+        };
+        let Some(entries) = refs.get(8..) else {
+            return false;
+        };
+        let mut count = 0;
+        for (_, entry) in children(entries) {
+            if entry.get(3).is_none_or(|flags| flags & 1 == 0) {
+                return false;
+            }
+            count += 1;
+        }
+        if count == 0 || be_u32(refs, 4) != Some(count) {
+            return false;
+        }
+    }
+    true
+}
+
+fn track_size(track: &[u8]) -> Option<[u32; 2]> {
+    let stsd = find_path(track, &[b"mdia", b"minf", b"stbl", b"stsd"])?;
     // Version and flags, the entry count, then the first sample entry: its
     // length and format, 24 bytes, the width and the height.
     let side = |at: usize| {

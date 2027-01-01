@@ -275,6 +275,18 @@ fn set_english_names(cx: &PanelContext<'_>, on: bool) {
 /// The Character (`character`) or Paragraph panel menu.
 pub(crate) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, character: bool) {
     let selection = Selection::read(cx);
+    if character {
+        let entries = bae_ui::data::installed();
+        if entries.iter().any(|e| e.kind == "text-style") {
+            bae_ui::widgets::menu_button(ui, tr("Text Styles"), |ui| {
+                if let Some(e) = bae_ui::data::pick(ui, &entries, "text-style")
+                    && let Some(value) = e.payload.downcast_ref::<Value>()
+                {
+                    selection.apply(cx, value.clone());
+                }
+            });
+        }
+    }
     let styles = selection.styles();
     let session = common::session(cx.resources);
     let smart = !session.lock().straight_quotes;

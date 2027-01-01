@@ -14,7 +14,7 @@
 //! The persistent part ([`WorkbenchState`]: active workspace, layouts, panel view
 //! state, shortcut customizations) is saved by the shell.
 
-mod shortcuts;
+pub(crate) mod shortcuts;
 mod workspaces;
 
 use bae_model::ColdSort as _;
@@ -55,6 +55,10 @@ const WORKSPACE_BAR_W: f32 = 567.0;
 pub struct WorkbenchState {
     /// Id of the active workspace.
     pub active: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_workspace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_shortcuts: Option<shortcuts::ShortcutsInUse>,
     /// Current (possibly unsaved) layout of each workspace.
     pub current: BTreeMap<String, Layout>,
     /// Layouts saved with "Save Changes to this Workspace"; "Reset" returns here.
@@ -132,6 +136,7 @@ const AE_TOOLS: [(Icon, &str); 18] = [
 
 pub struct Workbench {
     dock: Dock,
+    before_skin: Option<Layout>,
     /// The size of the panels' place when it was last drawn.
     panels_size: egui::Vec2,
     panels: HashMap<PanelId, Box<dyn Panel>>,
@@ -211,6 +216,7 @@ impl Workbench {
     /// Menu items (`Registry<MenuItemSpec>`), for the Keyboard Shortcuts tree.
     pub fn with_menus(mut self, menus: Arc<Registry<crate::menu::MenuItemSpec>>) -> Self {
         self.menus = menus;
+        self.register_installed_workspaces();
         for (id, custom) in &self.state.custom {
             self.register_workspace_menu(id, &custom.title);
         }
@@ -239,6 +245,7 @@ impl Workbench {
     pub fn with_toolbars(mut self, toolbars: Arc<Registry<dyn Toolbar>>) -> Self {
         self.toolbars = toolbars;
         self.toolbars_loaded.clear();
+        self.restore_starting_toolbar();
         self
     }
 
@@ -345,6 +352,7 @@ impl Workbench {
     ) -> Self {
         let mut wb = Workbench {
             dock: Dock::new(crate::dock::Node::tabs(&[])),
+            before_skin: None,
             panels_size: egui::Vec2::ZERO,
             panels: HashMap::new(),
             kinds,
@@ -502,6 +510,11 @@ impl Workbench {
             return false;
         }
         if id != self.active {
+            self.end_skin_layout();
+            if id.starts_with(crate::data::PREFIX) && !self.active.starts_with(crate::data::PREFIX)
+            {
+                self.state.previous_workspace = Some(self.active.clone());
+            }
             self.capture();
             self.load_workspace(id);
         }
@@ -510,6 +523,9 @@ impl Workbench {
 
     /// "Reset to Saved Layout": the last saved layout, or the preset.
     pub fn reset_workspace(&mut self) {
+        if self.end_skin_layout() {
+            return;
+        }
         let id = self.active.clone();
         let layout = self.saved_layout(&id);
         self.state.current.remove(&id);
@@ -520,7 +536,7 @@ impl Workbench {
     pub fn save_workspace(&mut self) {
         self.state
             .saved
-            .insert(self.active.clone(), self.dock.layout.clone());
+            .insert(self.active.clone(), self.persistent_layout().clone());
     }
 
     fn saved_layout(&self, id: &str) -> Layout {
@@ -537,6 +553,11 @@ impl Workbench {
     }
 
     fn load_workspace(&mut self, id: &str) {
+        if self.active == workspaces::STARTER
+            && let Some(bar) = self.toolbars.get(&self.keymap_id())
+        {
+            bar.skin_order(&[]);
+        }
         self.active = id.to_owned();
         self.state.active = Some(id.to_owned());
         let layout = self
@@ -547,6 +568,7 @@ impl Workbench {
             .unwrap_or_else(|| self.saved_layout(id));
         self.set_layout(layout);
         self.rebuild_keymap();
+        self.restore_starting_toolbar();
     }
 
     /// Replace the dock layout, dropping instances of panels it no longer shows
@@ -574,7 +596,7 @@ impl Workbench {
         if !self.active.is_empty() {
             self.state
                 .current
-                .insert(self.active.clone(), self.dock.layout.clone());
+                .insert(self.active.clone(), self.persistent_layout().clone());
         }
         for (id, panel) in &self.panels {
             if let Some(state) = panel.save_state() {
@@ -594,7 +616,7 @@ impl Workbench {
         let generation = self.presets.generation();
         if generation != self.presets_gen {
             self.presets_gen = generation;
-            self.rebuild_workspaces();
+            self.refresh_installed_workspaces();
         }
         let generations = (
             self.keymaps.generation(),
@@ -602,6 +624,7 @@ impl Workbench {
         );
         if generations != (self.keymaps_gen, self.extensions_gen) {
             (self.keymaps_gen, self.extensions_gen) = generations;
+            self.refresh_installed_keys();
             self.rebuild_keymap();
         }
         let generation = self.handlers.generation();
@@ -1270,6 +1293,15 @@ impl Workbench {
         opened
     }
 
+    /// A registration ended. Keep the tab in place if its replacement
+    /// already arrived while the window event was in flight.
+    pub fn retire_panel(&mut self, id: &PanelId) {
+        if !self.kinds.contains(id.kind()) {
+            self.dock.close(id);
+        }
+        self.panels.remove(id);
+    }
+
     /// Takes the panel `id` out of the dock.
     pub fn take_out_panel(&mut self, id: &PanelId) {
         self.dock.close(id);
@@ -1714,7 +1746,13 @@ impl Host<'_, '_> {
                 state: state.as_ref(),
                 resources: self.cx.resources,
             }),
-            None => Box::new(Missing(id.clone())),
+            None => {
+                let saved = state.as_ref().filter(|v| v["market_panel"].is_string());
+                Box::new(Missing(
+                    id.clone(),
+                    saved.map(|v| crate::panel::reopen::Reopen::new(Some(v))),
+                ))
+            }
         };
         self.panels.insert(id.clone(), panel);
     }
@@ -1850,10 +1888,23 @@ impl PanelHost for Host<'_, '_> {
 }
 
 /// Shown for panel ids no module registers (a removed plugin, an old layout).
-struct Missing(PanelId);
+struct Missing(PanelId, Option<crate::panel::reopen::Reopen>);
 
 impl Panel for Missing {
-    fn ui(&mut self, ui: &mut Ui, _cx: &mut PanelContext<'_>) {
+    fn save_state(&self) -> Option<serde_json::Value> {
+        self.1.as_ref()?.save()
+    }
+
+    fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        if let Some(panel) = &mut self.1 {
+            let button = if self.0.kind().starts_with("scriptui.") {
+                "Run Script"
+            } else {
+                "Open Extension"
+            };
+            panel.ready(ui, cx.resources, None, button);
+            return;
+        }
         ui.centered_and_justified(|ui| {
             ui.weak(format!(
                 "{} ({})",
@@ -2511,6 +2562,59 @@ mod tests {
         // Panels of the old workspace were dropped but kept their view state.
         assert!(!wb.has_instance(&"a".into()));
         assert_eq!(wb.state().panels.get("a"), Some(&serde_json::json!("kept")));
+    }
+
+    #[test]
+    fn first_skin_choice_survives_restart_without_overwriting_classic() {
+        let (kinds, presets, keymaps, actions) = registries();
+        let create = |state| {
+            Workbench::with_registries(
+                kinds.clone(),
+                presets.clone(),
+                keymaps.clone(),
+                actions.clone(),
+                state,
+            )
+        };
+        let mut wb = create(WorkbenchState::default());
+        let original = wb.dock.layout.clone();
+        let mut layout = bae_prefs::skin::resolve_toml("skin_version=2")
+            .unwrap()
+            .extension
+            .layout;
+        layout.center = vec!["c".into()];
+        wb.apply_skin_layout(&layout);
+        wb.keep_starting_layout();
+        assert_eq!(wb.active_workspace(), "user:bae-slate");
+        let mut restarted = create(wb.state());
+        assert!(restarted.dock.contains(&"c".into()));
+        restarted.restore_classic_layout();
+        assert_eq!(restarted.active_workspace(), "one");
+        assert_eq!(restarted.dock.layout, original);
+        assert!(restarted.switch_workspace("user:bae-slate"));
+        assert!(restarted.dock.contains(&"c".into()));
+    }
+
+    #[test]
+    fn temporary_skin_layout_never_overwrites_the_users_dock() {
+        let (kinds, presets, keymaps, actions) = registries();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default());
+        let original = wb.dock.layout.clone();
+        let mut layout = bae_prefs::skin::resolve_toml("skin_version=2")
+            .unwrap()
+            .extension
+            .layout;
+        layout.center = vec!["c".into()];
+        wb.apply_skin_layout(&layout);
+        assert!(wb.dock.contains(&"c".into()));
+        wb.save_workspace();
+        let state = wb.state();
+        assert_eq!(state.current["one"], original);
+        assert_eq!(state.saved["one"], original);
+        wb.switch_workspace("two");
+        wb.switch_workspace("one");
+        assert_eq!(wb.dock.layout, original);
     }
 
     #[test]

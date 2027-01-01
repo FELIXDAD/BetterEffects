@@ -128,6 +128,13 @@ impl PresetStore {
                 }
             }
         }
+        if keymap == "ae" {
+            for item in crate::data::installed().iter() {
+                if let Some(changes) = item.payload.downcast_ref::<KeymapOverrides>() {
+                    presets.insert(item.id.clone(), changes.clone());
+                }
+            }
+        }
         PresetStore {
             dir: dir.map(Path::to_path_buf),
             keymap: keymap.to_owned(),

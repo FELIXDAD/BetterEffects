@@ -1,7 +1,15 @@
 //! The Chinese.
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (
+        "\nTo load it, run bae plugin enable {id}.",
+        "\n需要时运行 bae plugin enable {id} 启用。",
+    ),
     // What goes wrong.
+    (
+        "Could not put these files back. They are still here: {files}",
+        "这些文件没能放回原处，仍在这里：{files}",
+    ),
     (
         "This is not a BAE plug-in: there is no bae-plugin.toml in it.",
         "这不是 BAE 插件：里面没有 bae-plugin.toml。",
@@ -192,8 +200,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("See nothing of your project", "看不到你的工程"),
     ("Read the open project", "读取打开的工程"),
     (
-        "Read and change the open project (Undo takes it back)",
-        "读取和修改打开的工程（可以撤销）",
+        "Edit the project, including writing expressions",
+        "修改工程，包括写表达式",
     ),
     (
         "Read the files in the project's folder",
@@ -223,8 +231,20 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Read and change the clipboard", "读取和修改剪贴板"),
     ("Render frames of the project", "渲染工程里的画面"),
     (
+        "Store extension data in the project and on this computer",
+        "在工程和这台电脑上保存扩展自己的数据",
+    ),
+    (
+        "Create shader effects in the project",
+        "在工程里创建着色器效果",
+    ),
+    (
         "Start other programs on this computer: they can do everything you can",
         "启动这台电脑上的其他程序：你能做的它们都能做",
+    ),
+    (
+        "Read files and, if enabled in Preferences, write files, use the network and start other programs",
+        "可读取本机文件，若首选项允许，还能写文件、联网和启动其他程序",
     ),
     (
         "Use the graphics card directly, past BAE",
@@ -252,6 +272,22 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "它是独立的程序，你能做的它都能做。它自己说会：",
     ),
     ("It carries a script, which could:", "它带有脚本，能够："),
+    (
+        "It is an extension panel, which could:",
+        "它是扩展面板，能够：",
+    ),
+    (
+        "It is a plug-in made for After Effects, which could:",
+        "它是 AE 插件，能够：",
+    ),
+    (
+        "Run native code with your account’s access to files, programs and the network",
+        "以你的账户权限运行原生代码，能读写文件、启动程序和联网",
+    ),
+    (
+        "Open a page that can use the network and read files and, if enabled in Preferences, write files and start other programs",
+        "网页可联网、读取本机文件，若首选项允许，还能写文件和启动其他程序",
+    ),
     ("To install it, approve that:", "同意的话，用这条命令安装："),
     (
         "{name} is removed. Projects that use it keep what they have of it.",

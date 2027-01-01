@@ -1105,6 +1105,9 @@ impl Importer<'_> {
         def: Option<&EffectDef>,
         crumbs: &[String],
     ) -> (String, AttrSpec) {
+        if name.starts_with("extension:data:") {
+            return (name, a);
+        }
         if let Some(def) = def
             && let Some(id) = param_id(&name)
         {
