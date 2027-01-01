@@ -635,6 +635,7 @@ const DEEPEST: usize = 20;
 
 /// What is in a folder and those in it.
 struct Walked {
+    directories: Vec<PathBuf>,
     /// The plug-in files.
     files: Vec<PathBuf>,
     /// Folders that could not be looked into, and aliases that lead nowhere.
@@ -650,6 +651,7 @@ struct Walked {
 impl Default for Walked {
     fn default() -> Self {
         Walked {
+            directories: Vec::new(),
             files: Vec::new(),
             shut: Vec::new(),
             followed: Default::default(),
@@ -668,6 +670,7 @@ fn walk(dir: &Path, depth: usize, out: &mut Walked) {
     if depth > 0 && dir.join(OF_BAE).is_file() {
         return;
     }
+    out.directories.push(dir.to_owned());
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) => {
@@ -877,9 +880,25 @@ pub fn scan(folders: &[PathBuf]) -> Found {
 }
 
 /// Exclude disabled files before resolving duplicate effects and discovering general plug-ins.
-pub fn scan_if(folders: &[PathBuf], mut enabled: impl FnMut(&Path) -> bool) -> Found {
+pub fn scan_if(folders: &[PathBuf], enabled: impl FnMut(&Path) -> bool) -> Found {
+    scan_indexed(folders, enabled, &mut Vec::new())
+}
+
+/// Keep the nested directories from this walk. A focus check can then
+/// detect newly installed files with stat alone, without a second walk.
+pub fn scan_indexed(
+    folders: &[PathBuf],
+    mut enabled: impl FnMut(&Path) -> bool,
+    directories: &mut Vec<PathBuf>,
+) -> Found {
     let installed = installed_ae();
-    let Walked { files, shut, .. } = files_in(folders, &installed);
+    let Walked {
+        files,
+        shut,
+        directories: visited,
+        ..
+    } = files_in(folders, &installed);
+    *directories = visited;
     // (One that was copied here has its plug-ins in a folder like the installed ones.)
     let copied: Vec<PathBuf> = (folders.iter())
         .filter_map(|f| ae_in_folder(f.parent()?))

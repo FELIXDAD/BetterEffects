@@ -214,12 +214,22 @@ impl Market {
     /// does not answer is passed over within seconds).
     pub fn look(&self) -> Result<Catalog, Problem> {
         let known = self.known();
+        let cache = self.folder.join("catalog.etag");
+        let saved = fs::read_to_string(&cache).unwrap_or_default();
         let (mut old, mut wrong) = (false, None);
         let read = fetch::first(&self.beside(), |folder| {
             // (The folder is what is remembered of one that does not answer: the pictures are there, too.)
             let is = |a: &&String| a.rsplit_once('/').is_some_and(|(f, _)| f == folder);
             let address = self.source.addresses.iter().find(is);
-            let text = fetch::text(address.map_or(folder, String::as_str), LARGEST_CATALOG)?;
+            let url = address.map_or(folder, String::as_str);
+            let tag = known
+                .as_ref()
+                .and_then(|k| saved.strip_prefix(&format!("{url}\n{}\n", k.number)));
+            let Some((text, tag)) =
+                fetch::conditional_text(url, LARGEST_CATALOG, tag.unwrap_or(""))?
+            else {
+                return Ok(None);
+            };
             let catalog = Catalog::read(&text, &self.source.keys).map_err(|problem| {
                 wrong.get_or_insert(problem);
                 Fetching::NotSigned
@@ -230,12 +240,16 @@ impl Market {
                 return Err(Fetching::NoRelease);
             }
             tracing::info!("market: catalog {} from {folder}", catalog.number);
-            Ok((catalog, text))
+            let meta = format!("{url}\n{}\n{tag}", catalog.number);
+            Ok(Some((catalog, text, meta)))
         });
         match (read, known) {
-            (Ok((catalog, text)), _) => {
+            (Ok(None), known) => known.ok_or(Problem::NoCatalog),
+            (Ok(Some((catalog, text, meta))), _) => {
                 if let Err(error) = write_atomic(&self.kept(), text.as_bytes()) {
                     tracing::warn!("the catalog is not kept: {error}");
+                } else {
+                    let _ = write_atomic(&cache, meta.as_bytes());
                 }
                 Ok(catalog)
             }

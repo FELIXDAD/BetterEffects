@@ -3,6 +3,48 @@
 use bae_ui::panel::reopen;
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Remove from BAE", "移除"),
+    ("From After Effects", "来自 After Effects"),
+    ("Using market version", "正在用市场版"),
+    ("Using AE version", "正在用 AE 版"),
+    ("Update from AE", "更新到 AE 版"),
+    ("Update from Market", "更新到市场版"),
+    ("Scripts & Panels", "脚本和脚本面板"),
+    ("Script Panel", "脚本面板"),
+    ("CEP Extension", "CEP 扩展"),
+    ("AE Plug-ins", "AE 插件"),
+    ("CEP Extensions", "CEP 扩展"),
+    ("Check for Updates", "检查更新"),
+    ("All vendors", "所有厂商"),
+    ("Select All", "全选"),
+    ("Remove Selected", "卸载所选"),
+    ("{n} selected", "已选 {n} 项"),
+    ("Removed", "已移除"),
+    ("Restore", "恢复"),
+    ("Uninstall", "卸载"),
+    ("Retry", "重新查找"),
+    ("Update All", "全部更新"),
+    ("Search Again", "重新查找"),
+    ("Remove {n} selected products?", "移除所选的 {n} 个产品？"),
+    (
+        "This only removes them from BAE. Your After Effects plug-ins, scripts and extensions stay untouched.",
+        "只从 BAE 里移除，After Effects 里的插件、脚本和扩展不受影响。",
+    ),
+    (
+        "This project uses them in {n} places.",
+        "这个工程里有 {n} 处在用",
+    ),
+    ("{n} products", "{n} 个产品"),
+    ("{n} effects", "{n} 个效果"),
+    ("Updated to {version}", "已更新到 {version}"),
+    (
+        "The removed list was unreadable. All products are available again.",
+        "移除记录损坏，已按未移除任何产品处理。",
+    ),
+    (
+        "The removed list could not be saved.",
+        "无法保存移除记录，未更改插件。",
+    ),
     (
         "{name} {version} requests these permissions",
         "{name} {version} 申请以下权限",

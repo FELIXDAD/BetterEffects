@@ -13,6 +13,7 @@ pub(crate) enum Mine {
     On(On),
     /// What there is a newer version of.
     Updates,
+    AfterEffects(u8),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,6 +28,7 @@ pub(crate) enum Order {
 impl std::fmt::Display for Mine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Mine::AfterEffects(which) => write!(f, "after-effects-{which}"),
             Mine::Updates => f.write_str("updates"),
             Mine::On(On::All) => f.write_str("all"),
             Mine::On(On::Group(id)) => write!(f, "group:{id}"),
@@ -42,6 +44,7 @@ impl Mine {
         Some(match text {
             "" => return None,
             "updates" => Mine::Updates,
+            s if s.starts_with("after-effects-") => Mine::AfterEffects(s[14..].parse().ok()?),
             "all" => Mine::On(On::All),
             _ => Mine::On(match (text.strip_prefix("group:"), text.split_once('/')) {
                 (Some(group), _) => On::Group(group.to_owned()),
@@ -106,6 +109,7 @@ impl Mine {
         match self {
             Mine::On(on) => on.has(groups, std::slice::from_ref(&entry.place)),
             Mine::Updates => entry.has_update,
+            Mine::AfterEffects(_) => false,
         }
     }
 
@@ -136,7 +140,7 @@ pub(crate) fn most(groups: &[Group], entries: &[Entry]) -> Mine {
 pub(crate) fn lines(groups: &[Group], entries: &[Entry], mine: &Mine) -> Vec<Line> {
     let on = match mine {
         Mine::On(on) => on,
-        Mine::Updates => &On::All,
+        Mine::Updates | Mine::AfterEffects(_) => &On::All,
     };
     shelves::lines_of(groups, on, &|filter| {
         entries

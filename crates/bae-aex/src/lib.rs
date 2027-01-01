@@ -280,6 +280,7 @@ impl Again {
         let turn = self.turn.lock();
         bae_gpu::warm_up::request_redraw();
         let result = scan();
+        self.known.publish();
         drop(turn);
         bae_gpu::warm_up::request_redraw();
         result
@@ -368,7 +369,10 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
     let startup = Arc::new(startup::Startup::new(
         dirs.config_file("plug-in-startup.json"),
     ));
-    let known = catalog::Known::with_startup(startup.clone());
+    let mut known = catalog::Known::with_startup(startup.clone());
+    if let Some(found) = app.resource::<bae_platform::discovered::Discoveries>() {
+        known.products.attach(found.clone(), &dirs);
+    }
     let again = Again {
         packages: runtime.clone(),
         registries: registries.clone(),

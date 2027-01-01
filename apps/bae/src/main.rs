@@ -202,6 +202,9 @@ fn app_builder() -> AppBuilder {
 }
 
 fn assemble_modules(mut builder: AppBuilder) -> AppBuilder {
+    if let Some(dirs) = builder.resource::<bae_platform::AppDirs>() {
+        builder.insert_resource(bae_platform::discovered::Discoveries::new(dirs));
+    }
     builder
         .add_module(bae_platform::PlatformModule)
         .add_module(bae_gpu::GpuModule)

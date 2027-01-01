@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone, Debug)]
 pub enum Page {
     File(Vec<u8>),
+    Tagged(Vec<u8>),
     /// It is somewhere else.
     Moved(String),
     /// Nobody says how large it is, as GitHub does not of the zips it makes.
@@ -40,8 +41,12 @@ impl Server {
                 let mut first = String::new();
                 let mut lines = BufReader::new(&stream);
                 let _ = lines.read_line(&mut first);
+                let mut matched = false;
                 let mut line = String::new();
                 while lines.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    matched |= line
+                        .trim()
+                        .eq_ignore_ascii_case("if-none-match: W/\"signed\"");
                     line.clear();
                 }
                 let mut words = first.split(' ');
@@ -50,6 +55,14 @@ impl Server {
                 asked.lock().unwrap().push(name.to_owned());
                 let page = files.lock().unwrap().get(name).cloned();
                 let (head, body) = match page {
+                    Some(Page::Tagged(_)) if matched => ("304 Not Modified".into(), Vec::new()),
+                    Some(Page::Tagged(body)) => (
+                        format!(
+                            "200 OK\r\nETag: W/\"signed\"\r\nContent-Length: {}",
+                            body.len()
+                        ),
+                        body,
+                    ),
                     Some(Page::File(body)) => {
                         (format!("200 OK\r\nContent-Length: {}", body.len()), body)
                     }

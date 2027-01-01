@@ -596,3 +596,25 @@ fn an_ae_effect_stays_disabled_until_enabled() {
         assert!(store.get(ID).unwrap().enabled);
     }
 }
+
+#[test]
+fn unchanged_catalog_uses_one_request_and_needs_a_verified_copy() {
+    let world = World::new();
+    world.enter("1.0.0", false);
+    world.publish(1, "{}");
+    let server = &world.server;
+    let file = "catalog.signed";
+    let server::Page::File(body) = server.files.lock().unwrap()[file].clone() else {
+        panic!()
+    };
+    server.set(file, server::Page::Tagged(body));
+    assert_eq!(world.market.look().unwrap().number, 1);
+    server.asked.lock().unwrap().clear();
+    // Only a conditional GET works. A second body would fail signature checking.
+    server.set(file, server::Page::Tagged(b"wrong".to_vec()));
+    assert_eq!(world.market.look().unwrap().number, 1);
+    assert_eq!(&*server.asked.lock().unwrap(), &[file]);
+    let dirs = AppDirs::under_root(world.root.path().join("home"));
+    fs::write(dirs.cache.join("market").join(file), "invalid").unwrap();
+    assert!(world.market.look().is_err());
+}

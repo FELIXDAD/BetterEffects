@@ -103,6 +103,15 @@ impl Found {
 
 /// The bundles in `folders` that After Effects would load under `rules`.
 pub fn scan(folders: &[PathBuf], rules: &Rules<'_>) -> Found {
+    scan_if(folders, rules, |_| true)
+}
+
+/// Exclude removed bundles before reading their manifests or signatures.
+pub fn scan_if(
+    folders: &[PathBuf],
+    rules: &Rules<'_>,
+    mut enabled: impl FnMut(&Path) -> bool,
+) -> Found {
     let mut found = Found::default();
     for folder in folders {
         let Ok(entries) = std::fs::read_dir(folder) else {
@@ -111,7 +120,7 @@ pub fn scan(folders: &[PathBuf], rules: &Rules<'_>) -> Found {
         let mut dirs: Vec<PathBuf> = entries
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.join(manifest::MANIFEST).is_file())
+            .filter(|p| enabled(p) && p.join(manifest::MANIFEST).is_file())
             .collect();
         dirs.sort();
         for dir in dirs {

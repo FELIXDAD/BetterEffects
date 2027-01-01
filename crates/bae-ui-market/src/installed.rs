@@ -26,6 +26,7 @@ const GAP: f32 = 6.0;
 pub(crate) struct Entries {
     installed: Arc<Vec<Installed>>,
     updates: Arc<Vec<Update>>,
+    sources: Arc<bae_platform::discovered::Products>,
     pinned: Arc<BTreeSet<String>>,
     pub(crate) catalog: Option<Arc<Catalog>>,
     language: &'static str,
@@ -63,6 +64,7 @@ impl MarketPanel {
                 (was, is) => was.is_none() && is.is_none(),
             };
             catalog
+                && Arc::ptr_eq(&e.sources, &self.ae.snapshot)
                 && Arc::ptr_eq(&e.installed, &installed)
                 && Arc::ptr_eq(&e.updates, &updates)
                 && Arc::ptr_eq(&e.pinned, &pinned)
@@ -82,6 +84,13 @@ impl MarketPanel {
                 words.extend(plugin.locale.all(&path).into_iter().map(|(_, text)| text));
             }
             words.extend(place::places(plugin).into_iter().map(|place| place.name));
+            let counterpart = self.ae.snapshot.counterpart(id);
+            if let Some(other) = counterpart {
+                words.extend([other.name.clone(), other.vendor.clone()]);
+                for (key, title) in &other.effects {
+                    words.extend([key.clone(), title.clone()]);
+                }
+            }
             let place = place(catalog.as_deref(), plugin);
             let kind = groups
                 .iter()
@@ -94,12 +103,14 @@ impl MarketPanel {
                 words: words.join("\n").to_lowercase(),
                 at: plugin.record.at,
                 size: sizes.get(id).copied().unwrap_or_default(),
-                has_update: updates.iter().any(|update| update.installed.id() == id),
+                has_update: updates.iter().any(|update| update.installed.id() == id)
+                    || counterpart.is_some_and(|p| !p.update.is_empty()),
                 pinned: pinned.contains(id),
             }
         };
         let all = installed.iter().map(entry).collect();
         let entries = Arc::new(Entries {
+            sources: self.ae.snapshot.clone(),
             installed,
             updates,
             pinned,
@@ -116,7 +127,18 @@ impl MarketPanel {
         let snapshot = self.entries(service);
         let entries = &snapshot.all;
         let installed = &snapshot.installed;
-        let updates = snapshot.updates.iter().filter(|u| !u.is_major()).count();
+        let updates = snapshot.updates.iter().filter(|u| !u.is_major()).count()
+            + self.ae.updates(&snapshot.updates);
+        let mut scanned = match mine {
+            Mine::Updates => self.ae.filtered(0, &self.search, true),
+            Mine::On(crate::shelves::On::All) => self.ae.filtered(0, &self.search, false),
+            _ => Vec::new(),
+        };
+        scanned.retain(|p| {
+            p.market
+                .as_ref()
+                .is_none_or(|id| !installed.iter().any(|m| m.id() == id))
+        });
         let (notice, looking) = {
             let state = service.state();
             (state.notice.clone(), state.looking)
@@ -140,7 +162,7 @@ impl MarketPanel {
                 return;
             }
         }
-        if installed.is_empty() {
+        if installed.is_empty() && scanned.is_empty() {
             empty(
                 ui,
                 tr("Nothing is installed yet. A .baeplugin file can be dropped here, too."),
@@ -159,7 +181,7 @@ impl MarketPanel {
             Row::Kind(..) => 0,
             Row::One(_) => 1,
         });
-        let shown: usize = shown.sum();
+        let shown: usize = shown.sum::<usize>() + scanned.len();
         ui.horizontal(|ui| {
             let count = tr("{n} plug-ins").replace("{n}", &shown.to_string());
             ui.label(egui::RichText::new(count).color(color::TEXT_DIM));
@@ -168,11 +190,13 @@ impl MarketPanel {
                 let text = if looking { "Checking..." } else { "Check Now" };
                 if dialog::pill(ui, tr(text), false, !looking).clicked() {
                     service.check_now();
+                    service.check_ae();
                 }
                 if updates > 0 {
                     let text = tr("Update All ({n})").replace("{n}", &updates.to_string());
                     if dialog::pill(ui, &text, true, true).clicked() {
                         service.update_all();
+                        self.ae.update_all(service);
                     }
                 }
                 let titles = Order::ALL.map(|order| tr(order.title()));
@@ -183,7 +207,7 @@ impl MarketPanel {
             });
         });
         ui.add_space(8.0);
-        if rows.is_empty() {
+        if rows.is_empty() && scanned.is_empty() {
             empty(ui, tr("Nothing that is installed is called like that."));
             return;
         }
@@ -195,7 +219,10 @@ impl MarketPanel {
             .auto_shrink([false, false])
             .id_salt(("market installed", mine.to_string()))
             .show_viewport(ui, |ui, view| {
-                let size = vec2(ui.available_width() - 10.0, rows.iter().map(height).sum());
+                let size = vec2(
+                    ui.available_width() - 10.0,
+                    rows.iter().map(height).sum::<f32>() + self.ae.height(&scanned),
+                );
                 let (all, _) = ui.allocate_exact_size(size, Sense::hover());
                 let mut top = 0.0;
                 for row in &rows {
@@ -220,6 +247,15 @@ impl MarketPanel {
                         }
                     }
                 }
+                let offset = vec2(0., top);
+                self.ae.rows(
+                    ui,
+                    service,
+                    all.translate(offset),
+                    view.translate(-offset),
+                    &scanned,
+                    false,
+                );
             });
     }
 
@@ -314,6 +350,10 @@ impl MarketPanel {
                 service.go_back(id);
             }
         }
+        let other = self.ae.snapshot.counterpart(id);
+        if let Some(p) = other {
+            crate::scanned::update_ae(&mut row, service, p);
+        }
         let places = place::places(plugin);
         self.begin_ui(&mut row, plugin, &places);
         let offer = offer(service, id);
@@ -370,7 +410,7 @@ impl MarketPanel {
             (Some(problem), _) => (problem, color::TRAFFIC_CLOSE),
             (_, Some(speed)) => (speed, color::TEXT_DIM),
             _ if plugin.too_slow => (tr(TOO_SLOW).to_owned(), color::TRAFFIC_CLOSE),
-            _ => (about(service, plugin), color::TEXT_DIM),
+            _ => (about(service, plugin, other), color::TEXT_DIM),
         };
         let fine = ink == color::TEXT_DIM;
         let words = crate::cards::lines(p, &about, (end - below).max(0.0), 1, ink);
@@ -439,12 +479,27 @@ impl MarketPanel {
 }
 
 /// `1.0.0 → 1.1.0 · BAE · from a file`.
-fn about(service: &Service, plugin: &Installed) -> String {
+fn about(
+    service: &Service,
+    plugin: &Installed,
+    other: Option<&bae_platform::discovered::Product>,
+) -> String {
     let state = service.state();
     let mut parts = vec![match state.update(plugin.id()) {
         Some(update) => format!("{} → {}", plugin.record.version, update.version),
         None => plugin.record.version.to_string(),
     }];
+    if let Some(p) = other {
+        let version = if p.update.is_empty() {
+            p.version.clone()
+        } else {
+            format!("{} → {}", p.version, p.update)
+        };
+        parts.insert(
+            0,
+            format!("{} · AE {version}", crate::scanned::source_label(p)),
+        );
+    }
     if state.update(plugin.id()).is_some_and(|u| u.is_major()) {
         parts.push(tr("pictures may look different with it").to_owned());
     } else if let (true, Some(before)) = (plugin.record.by_itself, &plugin.record.before) {

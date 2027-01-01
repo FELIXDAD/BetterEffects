@@ -400,12 +400,11 @@ impl AppModule for MotionUiModule {
         // (Those added in the preferences come once these are read.)
         let folders = dirs.map(|d| bae_aex::script_folders(d, &bae_aex::added_folders()));
         let folders = folders.unwrap_or_default();
-        scriptui::install(app, &folders);
+        scriptui::install(app);
         script_services::install(app);
         // (It draws with the scripts' renderer.)
         frames::register(app);
         let menu = app.registry::<MenuItemSpec>();
-        scripts::register_menu(&menu, &owner, &folders);
         let _ = app.register(
             scripts::REPEAT_SCRIPT,
             ActionInfo::new(scripts::REPEAT_TITLE),
@@ -431,14 +430,20 @@ impl AppModule for MotionUiModule {
         let windows = app.resource::<bae_script::ScriptWindows>();
         let windows = windows.cloned().unwrap_or_default();
         let panels = app.registry::<PanelKind>();
-        app.insert_resource(scripts::ScriptMenus {
+        let scripts = scripts::ScriptMenus {
+            discovered: app
+                .resource::<bae_platform::discovered::Discoveries>()
+                .cloned()
+                .unwrap_or_default(),
             menu: menu.clone(),
             panels: panels.clone(),
             owner: owner.clone(),
             windows: windows.clone(),
             turn: Default::default(),
             plugged: Default::default(),
-        });
+        };
+        scripts.search(|| folders);
+        app.insert_resource(scripts);
         let script_actions: std::sync::Arc<dyn ActionHandler> =
             std::sync::Arc::new(scripts::ScriptActions {
                 recent: std::sync::Mutex::new(recent),
