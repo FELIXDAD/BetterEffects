@@ -63,7 +63,7 @@ pub struct Updater {
     /// Where the packages are downloaded to.
     downloads: PathBuf,
     memory: PathBuf,
-    status: Mutex<Status>,
+    status: Mutex<(Status, Instant)>,
     /// The user wants BAE's own in the place of the copy they changed.
     official: AtomicBool,
     go: Go,
@@ -305,7 +305,7 @@ impl Updater {
             exe,
             downloads: dirs.cache.join("updates"),
             memory: dirs.state_file("updates.json"),
-            status: Mutex::default(),
+            status: Mutex::new((Status::Idle, Instant::now())),
             official: AtomicBool::new(false),
             go: Go::default(),
             changed: Box::new(changed),
@@ -313,14 +313,18 @@ impl Updater {
     }
 
     pub fn status(&self) -> Status {
-        self.status.lock().unwrap().clone()
+        self.status.lock().unwrap().0.clone()
     }
 
     /// (Also for what the interface knows by itself: a version that waited at the start.)
     pub fn set(&self, status: Status) {
+        self.set_at(status, Instant::now());
+    }
+
+    fn set_at(&self, status: Status, time: Instant) {
         let mut now = self.status.lock().unwrap();
-        // Of a download every percent is news, not every byte: whoever hears of it draws.
-        let same = match (&*now, &status) {
+        // Keep the latest sample, but only wake the UI on a new percent or once a second.
+        let same = match (&now.0, &status) {
             (
                 Status::Downloading {
                     version,
@@ -336,12 +340,14 @@ impl Updater {
                 let percent = |done: u64, size: u64| (done * 100).checked_div(size);
                 version == other
                     && percent(progress.bytes, *size) == percent(more.bytes, *whole)
-                    && progress.switched == more.switched
-                    && progress.per_second / 1000 == more.per_second / 1000
+                    && time.saturating_duration_since(now.1).as_secs() == 0
             }
             (now, status) => now == status,
         };
-        *now = status;
+        now.0 = status;
+        if !same {
+            now.1 = time;
+        }
         drop(now);
         if !same {
             (self.changed)();

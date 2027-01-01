@@ -221,28 +221,17 @@ impl MarketPanel {
             Page::Found(on) => on.clone(),
             _ => On::All,
         };
-        let (updates, all, lines, failed) = {
+        let (updates, all, lines) = {
             let state = service.state();
             let catalog = state.catalog.as_ref();
             let listed = catalog.iter().flat_map(|k| &k.plugins);
             let listed: Vec<_> = listed.filter(|p| p.newest().is_some()).collect();
             let groups = catalog.map_or_else(Vec::new, |catalog| shelves::groups(catalog));
             let lines = shelves::lines(&groups, &listed, &on);
-            (
-                state.updates.len(),
-                listed.len(),
-                lines,
-                state.offline.is_some() || !state.failed.is_empty(),
-            )
+            (state.updates.len(), listed.len(), lines)
         };
         ui.spacing_mut().item_spacing.y = 1.0;
         ui.add_space(10.0);
-        if failed
-            && let Some(url) = bae_platform::links::DOWNLOADS
-            && widgets::link(ui, tr("rimlight.studio Downloads")).clicked()
-        {
-            bae_platform::open(std::path::Path::new(url));
-        }
         let mut go = None;
         let mut entry = |ui: &mut Ui, text: &str, count: Option<(usize, bool)>, page: Page| {
             if side_entry(ui, text, count, shown == page).clicked() {

@@ -98,7 +98,7 @@ pub(super) fn fetch(
                 }
                 Err(error) => {
                     fs::remove_file(path)?;
-                    if !route.multiple || (!mixed && !route.failed(false)) {
+                    if !route.multiple || (!mixed && !route.failed(None)) {
                         return Err(error);
                     }
                     mixed = false;
@@ -109,7 +109,7 @@ pub(super) fn fetch(
         if before > source.length {
             fs::remove_file(path)?;
             mixed = false;
-            if route.multiple && !route.failed(false) {
+            if route.multiple && !route.failed(None) {
                 return Err(io::Error::other("Oversized decoder download"));
             }
             continue;
@@ -124,10 +124,9 @@ pub(super) fn fetch(
             return Err(io::ErrorKind::Interrupted.into());
         }
         let since = Instant::now();
-        route.meter.start(since, before);
-        let compatible = curl::compatibility();
-        let multiple = route.multiple;
-        let launch = || start(curl, source, url, path, quiet, multiple);
+        route.start(since, before);
+        let patient = route.patient;
+        let launch = || start(curl, source, url, path, quiet, patient);
         let mut child = launch()?;
         let ended = loop {
             if let Some(status) = child.try_wait()? {
@@ -173,7 +172,12 @@ pub(super) fn fetch(
             if url != &urls[route.current()] {
                 continue;
             }
-            if !route.failed(!compatible && curl::compatibility()) {
+            let invalid = ended.is_some_and(|s| matches!(s.code(), Some(22 | 63)) || s.success());
+            if invalid && after > before {
+                fs::remove_file(path)?;
+                mixed = false;
+            }
+            if !route.failed((!invalid).then_some(after)) {
                 return Err(io::Error::other("Decoder download failed"));
             }
         } else {
@@ -198,7 +202,7 @@ fn start(
     url: &str,
     path: &Path,
     quiet: Duration,
-    multiple: bool,
+    patient: bool,
 ) -> io::Result<Child> {
     let mut command = Command::new(curl);
     #[cfg(windows)]
@@ -214,7 +218,14 @@ fn start(
     if let Some(proxy) = curl::system_proxy() {
         command.args(["--proxy", &proxy]);
     }
-    let connect = if multiple { download::CONNECT } else { "15" };
+    let connect = if !patient {
+        download::CONNECT
+    } else if source.backup.is_some() {
+        command.args(["--retry", "3", "--retry-delay", "2"]);
+        "20"
+    } else {
+        "15"
+    };
     let only = format!("={}", source.protocol);
     command
         .args(["--fail", "--silent", "--location"])

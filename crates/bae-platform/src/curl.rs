@@ -93,11 +93,6 @@ pub fn waits_in_vain(since: Instant) -> bool {
     cfg!(windows) && since.elapsed() > ENOUGH && !NOBODY.swap(true, Ordering::Relaxed)
 }
 
-/// Whether new requests already use the fallback for an unreachable revocation service.
-pub fn compatibility() -> bool {
-    NOBODY.load(Ordering::Relaxed)
-}
-
 /// The large-file watchdog has a shorter deadline than a small request.
 pub fn silent_connection() {
     if cfg!(windows) {

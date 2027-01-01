@@ -70,16 +70,11 @@ impl Meter {
             if rate >= first {
                 return Action::Continue;
             }
-        } else if let Some(since) = self.settled {
-            if self.baseline == 0 {
-                self.baseline = rate;
-            }
-            if now - since < COOLDOWN || rate >= SLOW || rate.saturating_mul(2) >= self.baseline {
-                return Action::Continue;
-            }
-            self.settled = Some(now);
-            self.baseline = 0;
-        } else if rate < SLOW {
+        } else if rate < SLOW
+            && self.settled.is_none_or(|since| {
+                now - since >= COOLDOWN && rate.saturating_mul(2) < self.baseline
+            })
+        {
             self.probe = Some(rate);
         } else {
             return Action::Continue;
@@ -106,6 +101,9 @@ pub fn preferred(url: &str) -> bool {
 /// Indices into the caller's URLs. An author's own package may have a third copy.
 pub struct Route {
     order: Vec<usize>,
+    empty: Vec<u8>,
+    furthest: u64,
+    pub patient: bool,
     pub multiple: bool,
     pub meter: Meter,
 }
@@ -118,6 +116,9 @@ impl Route {
         }
         Self {
             order,
+            empty: vec![0; urls.len()],
+            furthest: 0,
+            patient: urls.len() < 2,
             multiple: urls.len() > 1,
             meter: Meter::default(),
         }
@@ -127,9 +128,18 @@ impl Route {
         self.order[0]
     }
 
+    pub fn start(&mut self, now: Instant, bytes: u64) {
+        self.furthest = self.furthest.max(bytes);
+        self.meter.start(now, bytes);
+    }
+
     pub fn sample(&mut self, now: Instant, bytes: u64) -> Action {
-        self.meter
-            .sample(now, bytes, self.multiple, self.order.len() > 1)
+        self.meter.sample(
+            now,
+            bytes,
+            !self.patient,
+            !self.patient && self.order.len() > 1,
+        )
     }
 
     pub fn switch(&mut self) {
@@ -137,15 +147,32 @@ impl Route {
         self.meter.progress.switched = true;
     }
 
-    /// Retire a failed copy. A Windows certificate lookup that timed out may get one
-    /// more turn with the compatibility option, after all the other copies.
-    pub fn failed(&mut self, retry_last: bool) -> bool {
-        let failed = self.order.remove(0);
-        if retry_last {
-            self.order.push(failed);
+    /// None means wrong or missing content. A broken connection can keep taking
+    /// turns as long as it adds new bytes, even if a server refuses Range.
+    pub fn failed(&mut self, length: Option<u64>) -> bool {
+        if !self.multiple {
+            return false;
+        }
+        let i = self.order.remove(0);
+        let empty = &mut self.empty[i];
+        match length {
+            None => *empty = u8::MAX,
+            Some(n) if n > self.furthest => {
+                self.furthest = n;
+                *empty = 0;
+            }
+            Some(_) => *empty += 1,
+        }
+        if *empty < if self.patient { 1 } else { 2 } {
+            self.order.push(i);
+        }
+        // One last patient round if all copies were unreachable. Never resurrect bad content.
+        if self.order.is_empty() && !self.patient && self.empty.iter().all(|n| *n == 2) {
+            self.patient = true;
+            self.order.extend(0..self.empty.len());
         }
         self.meter.probe = None;
-        self.meter.progress.switched = true;
+        self.meter.progress.switched |= self.order.first().is_some_and(|next| *next != i);
         !self.order.is_empty()
     }
 

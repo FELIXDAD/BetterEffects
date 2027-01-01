@@ -108,43 +108,39 @@ fn first_with(
     let mut turns: Vec<&String> = places.iter().collect();
     turns.cold_sort_by_cached_key(|place| (silent(place), !download::preferred(place)));
     let mut why = None;
-    let mut missing = false;
-    let mut retry = None;
-    for place in &turns {
-        if missing && silent(place) {
+    let mut answered = false;
+    for patient in [false, true] {
+        if !patient && places.len() < 2 || answered {
             continue;
         }
-        let compatible = curl::compatibility();
-        let limit = (places.len() > 1).then(|| Instant::now() + SMALL);
-        let previous = DEADLINE.replace(limit);
-        let done = ask(place);
-        DEADLINE.set(previous);
-        match done {
-            Ok(()) => return Ok(()),
-            Err(problem @ (Problem::Stopped | Problem::NoSpace | Problem::NoPermission(_))) => {
-                return Err(problem);
+        for place in &turns {
+            if answered && silent(place) {
+                continue;
             }
-            Err(problem) => {
-                tracing::info!("{place}: {problem:?}");
-                if let Problem::NoConnection(reason) = &problem {
-                    if !compatible && curl::compatibility() && limit.is_some() {
-                        retry = Some(*place);
-                    }
-                    let since = (place.to_string(), Instant::now(), reason.clone());
-                    SILENT.lock().unwrap().push(since);
+            let previous = DEADLINE.replace((!patient).then(|| Instant::now() + SMALL));
+            let done = ask(place);
+            DEADLINE.set(previous);
+            match done {
+                Ok(()) => {
+                    SILENT.lock().unwrap().retain(|(p, ..)| p != *place);
+                    return Ok(());
                 }
-                missing |= matches!(problem, Problem::NoPackage);
-                why.get_or_insert(problem);
+                // (Those are the same whoever is asked.)
+                Err(problem @ (Problem::Stopped | Problem::NoSpace | Problem::NoPermission(_))) => {
+                    return Err(problem);
+                }
+                Err(problem) => {
+                    tracing::info!("{place}: {problem:?}");
+                    match &problem {
+                        Problem::NoConnection(why) => {
+                            let since = (place.to_string(), Instant::now(), why.clone());
+                            SILENT.lock().unwrap().push(since);
+                        }
+                        _ => answered = true,
+                    }
+                    why.get_or_insert(problem);
+                }
             }
-        }
-    }
-    if let Some(place) = retry {
-        let previous = DEADLINE.replace(Some(Instant::now() + SMALL));
-        let done = ask(place);
-        DEADLINE.set(previous);
-        if done.is_ok() {
-            SILENT.lock().unwrap().retain(|(p, ..)| p != place);
-            return done;
         }
     }
     let first = places.first().filter(|first| silent(first));
@@ -308,11 +304,10 @@ pub fn verified(
         let index = route.current();
         let url = &urls[index];
         let before = download::size(to);
-        let compatible = curl::compatibility();
         let result = if before == size {
             Ok(true)
         } else {
-            let mut command = curl(url, route.multiple);
+            let mut command = curl(url, !route.patient);
             command.args(["--continue-at", "-"]);
             bring(command, url, to, size, &control, at, &mut route)
         };
@@ -345,10 +340,9 @@ pub fn verified(
             }
             Err((_, p)) => p,
         };
-        let retry =
-            matches!(problem, Problem::NoConnection(_)) && !compatible && curl::compatibility();
+        let resume = matches!(problem, Problem::NoConnection(_)).then(|| download::size(to));
         why.get_or_insert(problem);
-        if !route.failed(retry) {
+        if !route.failed(resume) {
             return Err(why.unwrap());
         }
     }
@@ -390,11 +384,11 @@ fn bring(
 ) -> Result<bool, (Option<i32>, Problem)> {
     let there = || download::size(to);
     let before = there();
-    route.meter.start(Instant::now(), before);
+    route.start(Instant::now(), before);
     command
         .args(["--location", "--retry-delay", "2"])
         // (Another place goes on just as well.)
-        .args(["--retry", if route.multiple { "0" } else { "3" }])
+        .args(["--retry", if route.patient { "3" } else { "0" }])
         .args(["--max-filesize", &most.to_string(), "--output"])
         .arg(to)
         .arg(url)
