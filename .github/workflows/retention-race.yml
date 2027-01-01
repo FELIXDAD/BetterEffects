@@ -1,0 +1,92 @@
+name: Retention picker race
+on:
+  push:
+    branches: ['tmp/retention-race-017-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  CARGO_BUILD_JOBS: '4'
+  BAE_HOME: ${{ github.workspace }}/.bae-test
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 36
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libfontconfig1-dev libudev-dev libxkbcommon-dev libwayland-dev pkg-config fonts-noto-cjk
+          mkdir -p "$BAE_HOME" "$RUNNER_TEMP/desktop"
+          chmod 700 "$RUNNER_TEMP/desktop"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/desktop" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: shell-linux
+          save-if: false
+      - name: Gate unavailable OS panels on the Linux workbench runner only
+        run: |
+          sed -i '/^\[dependencies\]$/a libc.workspace = true' crates/bae-shell/Cargo.toml
+          sed -i '/^    #\[cfg(any(windows, target_os = "macos"))\]$/{N; /pub fn dock_mut(/s/any(windows/any(test, windows/; P; D;}' apps/bae/src/ui/workspace.rs
+          grep -B1 'pub fn dock_mut(' apps/bae/src/ui/workspace.rs | grep -q 'any(test, windows'
+          cd apps/bae/src/shell
+          sed -i -e '/^    use muda::ContextMenu as _;$/d' -e 's/{HasWindowHandle, RawWindowHandle}/HasWindowHandle/' native_menus.rs
+          sed -i '/^mod caps_lock;$/d; s/^mod cep_cut;$/mod cep_cut;\nmod caps_lock;/' mod.rs
+          echo 'pub(crate) fn in_a_window() -> Option<()> { unreachable!("native dialog") }' >> dialogs.rs
+          cat >> mod.rs <<'RUST'
+          #[cfg(target_os = "linux")]
+          mod rfd {
+              use std::path::PathBuf;
+              pub enum MessageLevel { Error }
+              pub struct MessageDialog;
+              impl MessageDialog {
+                  pub fn new() -> Self { panic!("native messages are unavailable in the Linux harness") }
+                  pub fn set_title(self, _: impl AsRef<str>) -> Self { self }
+                  pub fn set_description(self, _: impl AsRef<str>) -> Self { self }
+                  pub fn set_level(self, _: MessageLevel) -> Self { self }
+                  pub fn show(self) { unreachable!() }
+              }
+              pub struct FileDialog;
+              impl FileDialog {
+                  pub fn new() -> Self { panic!("native dialogs are unavailable in the Linux harness") }
+                  pub fn set_parent<T>(self, _: &T) -> Self { self }
+                  pub fn set_directory(self, _: &std::path::Path) -> Self { self }
+                  pub fn set_file_name(self, _: String) -> Self { self }
+                  pub fn add_filter(self, _: &str, _: &[&str]) -> Self { self }
+                  pub fn pick_folder(self) -> Option<PathBuf> { unreachable!() }
+                  pub fn pick_file(self) -> Option<PathBuf> { unreachable!() }
+                  pub fn save_file(self) -> Option<PathBuf> { unreachable!() }
+              }
+          }
+          RUST
+      - name: Exercise only the retention picker and the folder-link regression
+        shell: bash
+        run: |
+          sed -i '/^\[profile.dev.package."\*"\]$/,/^$/s/^opt-level = 2/opt-level = 0/' Cargo.toml
+          cat >> crates/bae-ui-motion/src/dialogs/retention.rs <<'RUST'
+          #[test]
+          fn history_retention_zh_notices() {
+              use bae_ui::i18n::{self, Lang};
+              i18n::register(ZH);
+              i18n::set_lang(Lang::Zh);
+              let peer = Period::Hour.message(SELECTED);
+              let changed = Period::All.changed_message();
+              i18n::set_lang(Lang::En);
+              assert_eq!(peer, "对方已选：保留 1 小时");
+              assert_eq!(changed, "设置已变：全部保留");
+          }
+          RUST
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
+          export HOME="$RUNNER_TEMP/desktop" BAE_LANG=en RUST_TEST_THREADS=1
+          cargo test --locked --no-fail-fast -p bae-shell -p bae-ui-motion --lib -- history_retention_ dialogs::retention::tests:: 2>&1 | tee "$RUNNER_TEMP/retention.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: retention-race
+          path: ${{ runner.temp }}/retention.log
+          retention-days: 3
