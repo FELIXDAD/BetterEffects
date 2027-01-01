@@ -288,10 +288,8 @@ fn may_ui(ui: &mut Ui, release: &Release) {
         );
         return;
     }
-    for grant in bae_market::Grant::of_keys(&release.permissions) {
-        crate::ask::permission(ui, grant.serious, &grant.sentence());
-    }
-    let asked = tr("It carries a script. You are asked before it is installed.");
+    crate::ask::permissions(ui, &bae_market::Grant::of_keys(&release.permissions));
+    let asked = tr("You will be asked to allow these permissions before installation.");
     ui.label(RichText::new(asked).color(color::TEXT_DIM));
 }
 
@@ -338,7 +336,15 @@ fn facts_ui(ui: &mut Ui, listing: &Listing, release: &Release, category: Option<
                 Some(Review::Other) | None => {}
             }
             if let Some(source) = &listing.repository
-                && widgets::link(ui, tr("Source Code")).clicked()
+                && widgets::link(
+                    ui,
+                    tr(if listing.sealed {
+                        "Website or Release Page"
+                    } else {
+                        "Source Code"
+                    }),
+                )
+                .clicked()
             {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(source));
             }

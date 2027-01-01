@@ -40,12 +40,12 @@ fn way(parts: &[&str]) -> String {
 /// Where what is mainly a `kind` will be.
 pub(crate) fn of_kind(kind: Kind) -> String {
     match kind {
-        Kind::Effect => way(&["Effect"]),
+        Kind::Effect | Kind::AePlugin => way(&["Effect"]),
         Kind::Preset => way(&["Effects & Presets", "Animation Presets"]),
         Kind::Script => tr("Animation > Script Tools").to_owned(),
         Kind::Template => way(&["File", "New", "From Template"]),
-        Kind::AeExtension => way(&["Window", "Extensions"]),
         Kind::AeScript => way(&["File", "Scripts"]),
+        Kind::AeExtension => way(&["Window", "Extensions"]),
         Kind::Font => way(&["Character", "Font List"]),
         Kind::Skin => way(&["Preferences", "Appearance", "Skin"]),
     }
@@ -103,37 +103,20 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
             name,
         });
     }
-    let locale = bae_ui::i18n::lang().locale();
-    for folder in manifest.ae_extensions.iter().map(|one| file(&one.folder)) {
-        let Ok(bundle) = bae_cep::manifest::read(&folder, locale) else {
-            continue;
-        };
-        for extension in bundle.extensions {
-            // (Those without a name in the menu are opened by another one.)
-            let Some(name) = extension.menu else {
-                continue;
-            };
-            let action = match extension.kind {
-                bae_cep::UiKind::ModalDialog => "cep.open_modal",
-                _ => bae_ui::action::ids::OPEN_PANEL,
-            };
-            let key = extension.id.bytes().map(|b| format!("{b:02x}"));
-            let mut params = json!({ "id": format!("cep.{}", key.collect::<String>()) });
-            if let Some(size) = extension.size {
-                params["float"] = json!(size);
-            }
-            let opens = Invocation::with_params(action, params);
-            all.push(Place {
-                name,
-                at: of_kind(Kind::AeExtension),
-                shows: Some(opens.clone()),
-                button: Button {
-                    text: "Open",
-                    wants_layers: false,
-                    does: opens,
-                },
-            });
-        }
+    for plugin in &manifest.ae_plugins {
+        // (Which effects are in it, and where in the menu, only the plug-in itself says.)
+        let name = name("ae_plugin", &plugin.id, &plugin.name);
+        let search = Invocation::search_in(EFFECTS, &plugin.name);
+        all.push(Place {
+            name,
+            at: of_kind(Kind::AePlugin),
+            shows: Some(search.clone()),
+            button: Button {
+                text: "Show",
+                wants_layers: false,
+                does: search,
+            },
+        });
     }
     for script in &manifest.ae_scripts {
         let button = match script.panel {
@@ -165,6 +148,38 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
                 does: button.1,
             },
         });
+    }
+    let locale = bae_ui::i18n::lang().locale();
+    for folder in manifest.ae_extensions.iter().map(|one| file(&one.folder)) {
+        let Ok(bundle) = bae_cep::manifest::read(&folder, locale) else {
+            continue;
+        };
+        for extension in bundle.extensions {
+            // (Those without a name in the menu are opened by another one.)
+            let Some(name) = extension.menu else {
+                continue;
+            };
+            let action = match extension.kind {
+                bae_cep::UiKind::ModalDialog => "cep.open_modal",
+                _ => bae_ui::action::ids::OPEN_PANEL,
+            };
+            let key = extension.id.bytes().map(|b| format!("{b:02x}"));
+            let mut params = json!({ "id": format!("cep.{}", key.collect::<String>()) });
+            if let Some(size) = extension.size {
+                params["float"] = json!(size);
+            }
+            let opens = Invocation::with_params(action, params);
+            all.push(Place {
+                name,
+                at: of_kind(Kind::AeExtension),
+                shows: Some(opens.clone()),
+                button: Button {
+                    text: "Open",
+                    wants_layers: false,
+                    does: opens,
+                },
+            });
+        }
     }
     for font in &manifest.fonts {
         let panel = json!({ "id": "character" });
@@ -256,6 +271,10 @@ pub(crate) fn together(
 
 /// What is said once `plugin` was installed.
 pub(crate) fn said(plugin: &Installed) -> String {
+    if !plugin.enabled && !plugin.manifest.ae_plugins.is_empty() {
+        return tr("Enable it in Installed to use it.").to_owned();
+    }
+
     let at = together(plugin, &places(plugin)).map(|(at, _)| at);
     let text = match at {
         Some(_) => tr("“{name}” is installed: {place}."),
@@ -319,6 +338,67 @@ mod tests {
     }
 
     #[test]
+    fn a_skin_is_worn_with_one_click() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("night");
+        std::fs::create_dir(&folder).unwrap();
+        let manifest = format!(
+            "schema_version = 1\n[plugin]\nid = \"com.example.night\"\nversion = \"1.0.0\"\napi = \"1.1\"\nhost = \">={}\"\nname = \"Night\"\n[[skin]]\nid = \"blue\"\nname = \"Blue Night\"\nfile = \"blue.toml\"\n",
+            bae_platform::VERSION
+        );
+        std::fs::write(folder.join("bae-plugin.toml"), manifest).unwrap();
+        let blue = "[colors]\npanel = \"#141d2e\"\n";
+        std::fs::write(folder.join("blue.toml"), blue).unwrap();
+        let store = Store::new(&AppDirs::under_root(root.path()));
+        let staged = store.stage(&folder).unwrap();
+        assert!(staged.ask().is_none(), "there is no code in it");
+        store.install(staged, Origin::File, None).unwrap();
+        let places = places(&store.get("com.example.night").unwrap());
+        let [place] = &places[..] else {
+            panic!("{}", places.len());
+        };
+        assert_eq!(place.name, "Blue Night");
+        assert_eq!(place.at, "Preferences > Appearance > Skin");
+        assert_eq!(place.shows.as_ref().unwrap().params["page"], "appearance");
+        assert_eq!(place.button.does.id, bae_ui::skin::USE);
+        let skin = place.button.does.params["skin"].as_str().unwrap();
+        assert_eq!(skin, "market:com.example.night/blue");
+    }
+
+    #[test]
+    fn a_script_for_after_effects_runs_and_its_panel_opens() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("tools");
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = format!(
+            "schema_version = 1\n[plugin]\nid = \"com.example.tools\"\nversion = \"1.0.0\"\napi = \"1.1\"\nhost = \">={}\"\nname = \"Tools\"\n[[ae_script]]\nid = \"number\"\nname = \"Number Layers\"\nfile = \"number.jsx\"\n[[ae_script]]\nid = \"panel\"\nname = \"Tools\"\nfile = \"panel.jsx\"\npanel = true\n",
+            bae_platform::VERSION
+        );
+        std::fs::write(folder.join("bae-plugin.toml"), manifest).unwrap();
+        for name in ["number.jsx", "panel.jsx"] {
+            std::fs::write(folder.join(name), "alert(1);").unwrap();
+        }
+        let store = Store::new(&AppDirs::under_root(root.path()));
+        let staged = store.stage(&folder).unwrap();
+        let approval = staged.ask().unwrap().approval;
+        assert!(store.install(staged, Origin::File, None).is_err());
+        let staged = store.stage(&folder).unwrap();
+        (store.install(staged, Origin::File, Some(&approval))).unwrap();
+        let places = places(&store.get("com.example.tools").unwrap());
+        let shown = places.iter().map(|p| (p.at.as_str(), p.button.text));
+        let shown: Vec<_> = shown.collect();
+        assert_eq!(shown, [("File > Scripts", "Run"), ("Window", "Open")]);
+        let file = places[0].button.does.params["path"].as_str().unwrap();
+        assert!(Path::new(file).is_file(), "{file}");
+        let panel = &places[1].button.does;
+        assert_eq!(panel.id, bae_ui::action::ids::OPEN_PANEL);
+        assert_eq!(
+            panel.params["id"],
+            "scriptui.market.com.example.tools/panel"
+        );
+    }
+
+    #[test]
     fn an_extension_opens_its_panel() {
         let root = tempfile::tempdir().unwrap();
         let folder = root.path().join("tools");
@@ -356,67 +436,6 @@ mod tests {
         assert_eq!(opens.id, bae_ui::action::ids::OPEN_PANEL);
         assert_eq!(opens.params["id"], "cep.612e62");
         assert_eq!(opens.params["float"], json!([200, 300]));
-    }
-
-    #[test]
-    fn a_script_for_after_effects_runs_and_its_panel_opens() {
-        let root = tempfile::tempdir().unwrap();
-        let folder = root.path().join("tools");
-        std::fs::create_dir_all(&folder).unwrap();
-        let manifest = format!(
-            "schema_version = 1\n[plugin]\nid = \"com.example.tools\"\nversion = \"1.0.0\"\napi = \"1.1\"\nhost = \">={}\"\nname = \"Tools\"\n[[ae_script]]\nid = \"number\"\nname = \"Number Layers\"\nfile = \"number.jsx\"\n[[ae_script]]\nid = \"panel\"\nname = \"Tools\"\nfile = \"panel.jsx\"\npanel = true\n",
-            bae_platform::VERSION
-        );
-        std::fs::write(folder.join("bae-plugin.toml"), manifest).unwrap();
-        for name in ["number.jsx", "panel.jsx"] {
-            std::fs::write(folder.join(name), "alert(1);").unwrap();
-        }
-        let store = Store::new(&AppDirs::under_root(root.path()));
-        let staged = store.stage(&folder).unwrap();
-        let approval = staged.ask().unwrap().approval;
-        assert!(store.install(staged, Origin::File, None).is_err());
-        let staged = store.stage(&folder).unwrap();
-        (store.install(staged, Origin::File, Some(&approval))).unwrap();
-        let places = places(&store.get("com.example.tools").unwrap());
-        let shown = places.iter().map(|p| (p.at.as_str(), p.button.text));
-        let shown: Vec<_> = shown.collect();
-        assert_eq!(shown, [("File > Scripts", "Run"), ("Window", "Open")]);
-        let file = places[0].button.does.params["path"].as_str().unwrap();
-        assert!(Path::new(file).is_file(), "{file}");
-        let panel = &places[1].button.does;
-        assert_eq!(panel.id, bae_ui::action::ids::OPEN_PANEL);
-        assert_eq!(
-            panel.params["id"],
-            "scriptui.market.com.example.tools/panel"
-        );
-    }
-
-    #[test]
-    fn a_skin_is_worn_with_one_click() {
-        let root = tempfile::tempdir().unwrap();
-        let folder = root.path().join("night");
-        std::fs::create_dir(&folder).unwrap();
-        let manifest = format!(
-            "schema_version = 1\n[plugin]\nid = \"com.example.night\"\nversion = \"1.0.0\"\napi = \"1.1\"\nhost = \">={}\"\nname = \"Night\"\n[[skin]]\nid = \"blue\"\nname = \"Blue Night\"\nfile = \"blue.toml\"\n",
-            bae_platform::VERSION
-        );
-        std::fs::write(folder.join("bae-plugin.toml"), manifest).unwrap();
-        let blue = "[colors]\npanel = \"#141d2e\"\n";
-        std::fs::write(folder.join("blue.toml"), blue).unwrap();
-        let store = Store::new(&AppDirs::under_root(root.path()));
-        let staged = store.stage(&folder).unwrap();
-        assert!(staged.ask().is_none(), "there is no code in it");
-        store.install(staged, Origin::File, None).unwrap();
-        let places = places(&store.get("com.example.night").unwrap());
-        let [place] = &places[..] else {
-            panic!("{}", places.len());
-        };
-        assert_eq!(place.name, "Blue Night");
-        assert_eq!(place.at, "Preferences > Appearance > Skin");
-        assert_eq!(place.shows.as_ref().unwrap().params["page"], "appearance");
-        assert_eq!(place.button.does.id, bae_ui::skin::USE);
-        let skin = place.button.does.params["skin"].as_str().unwrap();
-        assert_eq!(skin, "market:com.example.night/blue");
     }
 
     /// `bae plugin check` knows the colors the interface has.

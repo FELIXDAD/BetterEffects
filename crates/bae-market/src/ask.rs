@@ -27,8 +27,36 @@ pub(crate) const AE_SCRIPT: &str = "ae_script";
 /// The key of what an extension panel made for After Effects can do.
 pub(crate) const AE_EXTENSION: &str = "ae_extension";
 
-/// What of all that can do everything this BAE installs.
-pub(crate) const INSTALLED: [&str; 2] = [AE_SCRIPT, AE_EXTENSION];
+/// The key of what an effect plug-in made for After Effects can do.
+pub(crate) const AE_PLUGIN: &str = "ae_plugin";
+
+/// One order for the catalog, approval fingerprint and permission dialog.
+const AE_GRANTS: [(&str, &str); 3] = [
+    (
+        AE_PLUGIN,
+        "Run native code with your account’s access to files, programs and the network",
+    ),
+    (
+        AE_SCRIPT,
+        "Read files and, if enabled in Preferences, write files, use the network and start other programs",
+    ),
+    (
+        AE_EXTENSION,
+        "Open a page that can use the network and read files and, if enabled in Preferences, write files and start other programs",
+    ),
+];
+
+fn declared(m: &PluginManifest) -> [bool; 3] {
+    [
+        !m.ae_plugins.is_empty(),
+        !m.ae_scripts.is_empty(),
+        !m.ae_extensions.is_empty(),
+    ]
+}
+
+pub(crate) fn ae_keys(keys: &[String]) -> [bool; 3] {
+    AE_GRANTS.map(|(key, _)| keys.iter().any(|k| k == key))
+}
 
 /// Whether there is a library in it, which BAE would load.
 pub(crate) fn has_library(m: &PluginManifest) -> bool {
@@ -41,7 +69,7 @@ pub(crate) fn has_library(m: &PluginManifest) -> bool {
 impl Level {
     pub fn of(manifest: &PluginManifest) -> Self {
         let m = manifest;
-        if has_library(m) || MADE_FOR_AE.iter().any(|(_, _, has)| has(m)) {
+        if has_library(m) || declared(m).contains(&true) {
             return Level::Native;
         }
         match m.script.is_some()
@@ -82,9 +110,7 @@ impl Grant {
             project: Some(ProjectAccess::None),
             ..Default::default()
         };
-        let mut made_for_ae = Vec::new();
         for key in keys {
-            made_for_ae.extend(MADE_FOR_AE.iter().filter(|(of, ..)| of == key));
             match key.split_once(':').unwrap_or((key, "")) {
                 ("project", "write") => asked.project = Some(ProjectAccess::Write),
                 ("project", "read") => asked.project = Some(ProjectAccess::Read),
@@ -97,7 +123,7 @@ impl Grant {
                 _ => {}
             }
         }
-        grants(&asked, &made_for_ae)
+        grants(&asked, ae_keys(keys))
     }
 
     pub fn sentence(&self) -> String {
@@ -126,11 +152,7 @@ impl Ask {
         if level == Level::Content {
             return None;
         }
-        let made_for_ae: Vec<_> = MADE_FOR_AE
-            .iter()
-            .filter(|(.., has)| has(manifest))
-            .collect();
-        let grants = grants(&manifest.permissions, &made_for_ae);
+        let grants = grants(&manifest.permissions, declared(manifest));
         let mut hasher = Sha256::new();
         let (id, version) = (&manifest.plugin.id, &manifest.plugin.version);
         hasher.update(format!("{id}\n{version}\n{fingerprint}\n"));
@@ -149,29 +171,13 @@ impl Ask {
     }
 }
 
-/// What of After Effects' has no list of what it needs: the key, what is said of it, and whether a
-/// plug-in has it. Nobody can hold it to one.
-type MadeForAe = (&'static str, &'static str, fn(&PluginManifest) -> bool);
-const MADE_FOR_AE: [MadeForAe; 2] = [
-    (
-        AE_SCRIPT,
-        "Read files and, if enabled in Preferences, write files, use the network and start other programs",
-        |m| !m.ae_scripts.is_empty(),
-    ),
-    (
-        AE_EXTENSION,
-        "Open a page that can use the network and read files and, if enabled in Preferences, write files and start other programs",
-        |m| !m.ae_extensions.is_empty(),
-    ),
-];
-
 /// Everything a manifest asks for. (That a script runs is said by [`Level`].)
-fn grants(p: &bae_plugin::manifest::Permissions, made_for_ae: &[&MadeForAe]) -> Vec<Grant> {
+fn grants(p: &bae_plugin::manifest::Permissions, made_for_ae: [bool; 3]) -> Vec<Grant> {
     let mut all = Vec::new();
-    let project = p.project.unwrap_or(ProjectAccess::Read);
-    let project = match made_for_ae {
-        [] => project,
-        _ => ProjectAccess::Write,
+    let project = if made_for_ae.contains(&true) {
+        ProjectAccess::Write
+    } else {
+        p.project.unwrap_or(ProjectAccess::Read)
     };
     all.push(match project {
         ProjectAccess::None => Grant::new("project:none", "See nothing of your project"),
@@ -181,10 +187,12 @@ fn grants(p: &bae_plugin::manifest::Permissions, made_for_ae: &[&MadeForAe]) -> 
             "Read and change the open project (Undo takes it back)",
         ),
     });
-    for (key, text, _) in made_for_ae {
-        let mut grant = Grant::new(*key, text);
-        grant.serious = true;
-        all.push(grant);
+    for ((key, text), required) in AE_GRANTS.into_iter().zip(made_for_ae) {
+        if required {
+            let mut grant = Grant::new(key, text);
+            grant.serious = true;
+            all.push(grant);
+        }
     }
     for scope in &p.filesystem {
         let (how, place) = scope.split_once(':').unwrap_or(("read", scope));
@@ -262,6 +270,19 @@ mod tests {
     }
 
     #[test]
+    fn catalog_and_installation_share_ae_grants_in_manifest_order() {
+        let keys = [AE_EXTENSION, AE_SCRIPT, AE_PLUGIN, AE_SCRIPT].map(str::to_owned);
+        let grants = Grant::of_keys(&keys);
+        assert!(grants[1..].iter().all(|g| g.serious));
+        let labels: Vec<_> = grants.iter().map(|g| g.key.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["project:write", AE_PLUGIN, AE_SCRIPT, AE_EXTENSION]
+        );
+        assert!(!ae_keys(&["unknown".to_owned()]).contains(&true));
+    }
+
+    #[test]
     fn only_code_is_asked_for() {
         let preset = manifest("[[preset]]\nid = \"a\"\nname = \"A\"\nfile = \"a.baepreset\"");
         assert_eq!(Level::of(&preset), Level::Content);
@@ -282,6 +303,11 @@ mod tests {
         assert!(ask.level == Level::Native && !has_library(&panel));
         let keys: Vec<String> = ask.grants.iter().map(|g| g.key.clone()).collect();
         assert_eq!(keys, ["project:write", AE_EXTENSION]);
+        let plugin = "[[ae_plugin]]\nid = \"a\"\nname = \"A\"\nwindows = \"win\"";
+        let ask = Ask::of(&manifest(plugin), "f", None).unwrap();
+        let keys: Vec<String> = ask.grants.iter().map(|g| g.key.clone()).collect();
+        assert_eq!(keys, ["project:write", AE_PLUGIN]);
+        assert!(ask.level == Level::Native && ask.grants[1].serious);
     }
 
     #[test]

@@ -16,7 +16,7 @@
 //! entries.
 
 use bae_model::ColdSort as _;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -53,6 +53,7 @@ pub struct PluginRuntime {
     notices: crate::native::Notices,
     settings: Option<SettingsFile<PluginSettings>>,
     interrupted: Arc<Mutex<Option<String>>>,
+    withdrawn: Arc<Mutex<BTreeSet<String>>>,
 }
 
 /// A file of a loaded plug-in that is there to be used as it is.
@@ -62,7 +63,7 @@ pub struct PluginFile {
     pub plugin: String,
     /// The plug-in's name.
     pub plugin_name: String,
-    /// The contribution id in the manifest.
+    /// Its id in the plug-in.
     pub id: String,
     /// The name of what is in the file.
     pub name: String,
@@ -88,6 +89,7 @@ impl PluginRuntime {
         Self {
             settings,
             interrupted: Arc::default(),
+            withdrawn: Arc::default(),
             host: Arc::new(Mutex::new(host)),
             registries,
             problems: Arc::default(),
@@ -110,6 +112,21 @@ impl PluginRuntime {
         *self.interrupted.lock() = id;
     }
 
+    /// Honor withdrawals for the session even when preferences cannot be written.
+    pub fn withdraw(&self, id: &str) -> bool {
+        self.withdrawn.lock().insert(id.to_owned())
+    }
+
+    /// Whether this session is blocking the installed version, even with read-only settings.
+    pub fn is_withdrawn(&self, id: &str) -> bool {
+        self.withdrawn.lock().contains(id)
+    }
+
+    /// The installed version has been checked and is no longer withdrawn.
+    pub fn clear_withdrawal(&self, id: &str) {
+        self.withdrawn.lock().remove(id);
+    }
+
     /// The host, with what the user decided about plug-ins as it is on the disk now.
     fn host_as_set(&self) -> parking_lot::MutexGuard<'_, PluginHost> {
         let settings = self.settings.as_ref().map(|file| file.load().value);
@@ -118,14 +135,18 @@ impl PluginRuntime {
         let slow = settings.disabled.iter().filter(|id| settings.too_slow(id));
         host.set_slow(slow.cloned().collect());
         settings.disabled.extend(self.interrupted.lock().clone());
+        settings
+            .disabled
+            .extend(self.withdrawn.lock().iter().cloned());
         host.set_disabled(settings.disabled);
         host
     }
 
+    #[inline(never)]
     fn files(
         &self,
         kind: &str,
-        which: impl Fn(&crate::PluginManifest) -> &[crate::manifest::FileDecl],
+        which: fn(&crate::PluginManifest) -> &[crate::manifest::FileDecl],
     ) -> Vec<PluginFile> {
         let host = self.host.lock();
         let mut files = Vec::new();
@@ -154,37 +175,52 @@ impl PluginRuntime {
         files
     }
 
-    /// Return only the declared paths. The system font directories are never modified.
-    pub fn fonts(&self) -> Vec<PathBuf> {
-        let host = self.host.lock();
-        let mut files = Vec::new();
-        for plugin in host.plugins() {
-            if let Some(root) = &plugin.package.root {
-                for font in &plugin.package.manifest.fonts {
-                    files.extend(font.files.iter().map(|path| root.join(path)));
-                }
-            }
-        }
-        files
-    }
-
     /// The scripts made for After Effects in the loaded plug-ins.
     pub fn ae_scripts(&self) -> Vec<PluginFile> {
         self.files("ae_script", |m| &m.ae_scripts)
     }
 
-    /// The folders of the extension panels made for After Effects in the loaded plug-ins.
-    pub fn ae_extensions(&self) -> Vec<PathBuf> {
+    /// Collect declared paths directly, without copying titles and descriptions.
+    fn paths(&self, append: fn(&crate::PluginManifest, &Path, &mut Vec<PathBuf>)) -> Vec<PathBuf> {
         let host = self.host.lock();
-        let plugins = host.plugins().filter_map(|plugin| {
-            let root = plugin.package.root.as_ref()?;
-            Some((root, &plugin.package.manifest.ae_extensions))
-        });
-        let folders = plugins.flat_map(|(root, all)| {
-            let below = |folder: &str| folder.split('/').fold(root.clone(), |p, s| p.join(s));
-            all.iter().map(move |one| below(&one.folder))
-        });
-        folders.collect()
+        let mut paths = Vec::new();
+        for plugin in host.plugins() {
+            if let Some(root) = &plugin.package.root {
+                append(&plugin.package.manifest, root, &mut paths);
+            }
+        }
+        paths
+    }
+
+    /// The extension panel folders in the loaded plug-ins.
+    pub fn ae_extensions(&self) -> Vec<PathBuf> {
+        self.paths(|manifest, root, out| {
+            for panel in &manifest.ae_extensions {
+                out.push(root.join(&panel.folder));
+            }
+        })
+    }
+
+    /// The effect plug-in folders for this system in the loaded plug-ins.
+    pub fn ae_plugins(&self) -> Vec<PathBuf> {
+        self.paths(|manifest, root, out| {
+            for plugin in &manifest.ae_plugins {
+                if let Some(path) = plugin.for_system(std::env::consts::OS) {
+                    out.push(root.join(path));
+                }
+            }
+        })
+    }
+
+    /// The font files in the loaded plug-ins.
+    pub fn fonts(&self) -> Vec<PathBuf> {
+        self.paths(|manifest, root, out| {
+            for font in &manifest.fonts {
+                for file in &font.files {
+                    out.push(root.join(file));
+                }
+            }
+        })
     }
 
     /// The animation presets of the loaded plug-ins.

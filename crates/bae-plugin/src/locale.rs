@@ -19,27 +19,7 @@ pub struct Locale {
     misnamed: Vec<String>,
 }
 
-/// Whether `tag` is one as the files are named by: `ja`, `zh-CN`, `zh-Hant`, `es-419`.
-pub fn is_tag(tag: &str) -> bool {
-    let all = |part: &str, is: fn(&u8) -> bool| part.as_bytes().iter().all(is);
-    let mut parts = tag.split('-').peekable();
-    let language = parts.next().unwrap_or_default();
-    if !(2..=3).contains(&language.len()) || !all(language, u8::is_ascii_lowercase) {
-        return false;
-    }
-    let script = |part: &&str| {
-        part.len() == 4
-            && part.starts_with(|c: char| c.is_ascii_uppercase())
-            && all(&part[1..], u8::is_ascii_lowercase)
-    };
-    parts.next_if(script);
-    let region = |part: &&str| {
-        part.len() == 2 && all(part, u8::is_ascii_uppercase)
-            || part.len() == 3 && all(part, u8::is_ascii_digit)
-    };
-    parts.next_if(region);
-    parts.next().is_none()
-}
+pub use bae_plugin_manifest::is_tag;
 
 impl Locale {
     /// Reads them.

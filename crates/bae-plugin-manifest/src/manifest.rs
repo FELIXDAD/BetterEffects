@@ -4,7 +4,7 @@
 //! unknown keys (with line and column). [`PluginManifest::validate`] then checks
 //! the rules that serde cannot express: id syntax, uniqueness, ranges, form
 //! specific keys, pass/texture consistency and expression syntax. Shader
-//! compilation is a separate step ([`crate::wgsl`]).
+//! compilation is a separate step (`bae_plugin::wgsl`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -93,6 +93,9 @@ pub struct PluginManifest {
     /// `[[ae_script]]`: scripts made for After Effects (API 1.1).
     #[serde(default, rename = "ae_script")]
     pub ae_scripts: Vec<FileDecl>,
+    /// `[[ae_plugin]]`: effect plug-ins made for After Effects (API 1.1).
+    #[serde(default, rename = "ae_plugin")]
+    pub ae_plugins: Vec<FileDecl>,
     /// `[[ae_extension]]`: extension panels made for After Effects (API 1.1).
     #[serde(default, rename = "ae_extension")]
     pub ae_extensions: Vec<FileDecl>,
@@ -167,7 +170,7 @@ const TRANSITION: &str = "Transition";
 
 /// The id of a category of the Effect menu: `Blur & Sharpen` is `blur-sharpen`.
 fn category_id(category: &str) -> Option<String> {
-    let known = crate::advice::EFFECT_CATEGORIES.contains(&category);
+    let known = crate::EFFECT_CATEGORIES.contains(&category);
     let words = category.split([' ', '&']).filter(|word| !word.is_empty());
     known.then(|| words.collect::<Vec<_>>().join("-").to_lowercase())
 }
@@ -843,7 +846,7 @@ impl ParamDecl {
 }
 
 /// Numbers of a TOML scalar or array (integers become floats).
-pub(crate) fn numbers(v: &toml::Value) -> Option<Vec<f64>> {
+pub fn numbers(v: &toml::Value) -> Option<Vec<f64>> {
     let one = |v: &toml::Value| match v {
         toml::Value::Integer(i) => Some(*i as f64),
         toml::Value::Float(f) => Some(*f),
@@ -1029,6 +1032,12 @@ pub struct FileDecl {
     /// `[[ae_extension]]`, in place of `file`: the folder with `CSXS/manifest.xml` in it.
     #[serde(default)]
     pub folder: String,
+    /// `[[ae_plugin]]`, in place of `file`: the folder with the plug-ins for Windows.
+    #[serde(default)]
+    pub windows: String,
+    /// `[[ae_plugin]]`: the folder with those for the Mac.
+    #[serde(default)]
+    pub macos: String,
     /// `[[font]]`: the languages it is for, by their BCP 47 codes.
     #[serde(default)]
     pub languages: Vec<String>,
@@ -1244,7 +1253,7 @@ impl PluginManifest {
     }
 
     /// Validates everything serde cannot (spec §5.4). File existence and shader
-    /// compilation are checked by [`crate::package::Package::load`].
+    /// compilation are checked by `bae_plugin::Package::load`.
     pub fn validate(&self) -> Vec<Diagnostic> {
         let mut v = Validator::default();
         v.manifest(self);
@@ -1289,7 +1298,7 @@ impl PluginManifest {
     }
 
     /// The tables of files that are there to be used as they are.
-    pub fn file_tables(&self) -> [FileTable<'_>; 6] {
+    pub fn file_tables(&self) -> [FileTable<'_>; 7] {
         let table = |name, kind, files, extensions, since_1_1| FileTable {
             name,
             kind,
@@ -1298,6 +1307,7 @@ impl PluginManifest {
             since_1_1,
         };
         [
+            table("ae_plugin", "ae-plugin", &self.ae_plugins[..], &[], true),
             table(
                 "ae_script",
                 "ae-script",
@@ -1410,7 +1420,7 @@ pub enum Misfit {
 }
 
 /// 1-based line and column of byte `offset` in `text`.
-pub(crate) fn line_col(text: &str, offset: usize) -> (u32, u32) {
+pub fn line_col(text: &str, offset: usize) -> (u32, u32) {
     let offset = offset.min(text.len());
     let prefix = &text[..offset];
     let line = prefix.matches('\n').count() + 1;
@@ -1546,19 +1556,40 @@ impl Validator {
                         }
                         self.path(&f.folder);
                     }
+                    "ae_plugin" => {
+                        if f.paths().next().is_some()
+                            || !f.folder.is_empty()
+                            || !f.languages.is_empty()
+                        {
+                            self.err(
+                                "has a folder for `windows` and for `macos`, and nothing else",
+                            );
+                        }
+                        for folder in [&f.windows, &f.macos] {
+                            if !folder.is_empty() {
+                                self.path(folder);
+                            }
+                        }
+                        if let Some(wrong) = crate::ae_plugin::check(m, f) {
+                            self.err(wrong);
+                        }
+                    }
                     _ if f.file.is_empty() => self.err("`file` is missing"),
                     _ if !f.files.is_empty() || !f.languages.is_empty() => {
                         self.err("only a [[font]] has `files` and `languages`");
                     }
                     _ => {}
                 }
-                for tag in f.languages.iter().filter(|tag| !crate::locale::is_tag(tag)) {
+                for tag in f.languages.iter().filter(|tag| !crate::is_tag(tag)) {
                     self.err(format!(
                         "`{tag}` is no code of a language, as \"en\", \"zh-CN\" or \"ja\""
                     ));
                 }
                 if !f.folder.is_empty() && table.name != "ae_extension" {
                     self.err("only an [[ae_extension]] has a `folder`");
+                }
+                if table.name != "ae_plugin" && !(f.windows.is_empty() && f.macos.is_empty()) {
+                    self.err("only an [[ae_plugin]] has folders for `windows` and `macos`");
                 }
                 if f.panel && table.name != "ae_script" {
                     self.err("only an [[ae_script]] can be a `panel`");
@@ -1640,12 +1671,12 @@ impl Validator {
             self.err("native plug-ins are of api = \"1.0\"");
         }
         for effect in &m.effects {
-            if !crate::advice::EFFECT_CATEGORIES.contains(&effect.category.as_str()) {
+            if !crate::EFFECT_CATEGORIES.contains(&effect.category.as_str()) {
                 self.context = format!("effect \"{}\"", effect.id);
                 self.err(format!(
                     "unknown category `{}`, expected one of {}",
                     effect.category,
-                    crate::advice::EFFECT_CATEGORIES.join(", ")
+                    crate::EFFECT_CATEGORIES.join(", ")
                 ));
             }
         }
@@ -2242,7 +2273,7 @@ impl Validator {
 }
 
 /// `true` for a plain WGSL identifier (ASCII subset).
-pub(crate) fn is_wgsl_ident(s: &str) -> bool {
+pub fn is_wgsl_ident(s: &str) -> bool {
     let mut chars = s.chars();
     chars
         .next()

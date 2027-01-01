@@ -1,7 +1,18 @@
 //! The Chinese.
 
 pub(crate) const ZH: &[(&str, &str)] = &[
-    ("{name} {version} can:", "{name} {version} 能够："),
+    (
+        "{name} {version} requests these permissions",
+        "{name} {version} 申请以下权限",
+    ),
+    (
+        "Only install trusted plug-ins and enable them in Installed when ready.",
+        "请只安装信任的插件，需要时在“已安装”中启用。",
+    ),
+    (
+        "Enable it in Installed to use it.",
+        "要使用它，请在“已安装”中启用。",
+    ),
     ("Plug-in Market", "插件市场"),
     ("Plug-in Market...", "插件市场..."),
     ("All Plug-ins", "全部插件"),
@@ -41,13 +52,17 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("New Project from It", "用它新建工程"),
     ("Install from File...", "从文件安装..."),
     ("Install Plug-in", "安装插件"),
+    ("Website or Release Page", "官网或发布页"),
     ("BAE plug-in", "BAE 插件"),
     ("Effect", "效果"),
     ("Animation Presets", "动画预设"),
     ("Project Template", "工程模板"),
     ("Script", "脚本"),
-    ("AE Extension Panel", "AE 扩展面板"),
+    ("AE Plug-in", "AE 插件"),
+    ("Source Not Public", "源码不公开"),
+    ("Show", "显示"),
     ("AE Script", "AE 脚本"),
+    ("AE Extension Panel", "AE 扩展面板"),
     ("Font", "字体"),
     ("Font List", "字体列表"),
     ("Open Character Panel", "打开字符面板"),
@@ -68,8 +83,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "只能画画面：它不带代码，不能读文件、不能上网，也改不了 BAE。",
     ),
     (
-        "It carries a script. You are asked before it is installed.",
-        "它带有脚本，安装前会先问你。",
+        "You will be asked to allow these permissions before installation.",
+        "安装前会请你确认这些权限。",
     ),
     ("Versions", "版本"),
     ("Needs {what}", "需要 {what}"),
@@ -120,10 +135,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("by machine", "只有机器检查过"),
     ("Update All ({n})", "全部更新（{n}）"),
     ("from a file", "从文件安装"),
-    (
-        "{name} {version} carries a script. It could:",
-        "{name} {version} 带有脚本，它能够：",
-    ),
     (
         "BAE lets it do nothing else. Another version that wants more asks again.",
         "别的事 BAE 不让它做。以后的版本想要更多，会再问你。",

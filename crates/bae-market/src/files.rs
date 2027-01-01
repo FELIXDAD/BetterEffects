@@ -18,7 +18,7 @@ pub const MOST_BYTES: u64 = 256 << 20;
 pub const MOST_FILES: usize = 4096;
 
 /// The manifest of the package in `root`, if it can be read: it says what some of the files are.
-fn manifest_of(root: &Path) -> Option<PluginManifest> {
+pub(crate) fn manifest_of(root: &Path) -> Option<PluginManifest> {
     let text = fs::read_to_string(root.join(manifest::MANIFEST_FILE)).ok()?;
     PluginManifest::parse(&text).ok()
 }
@@ -27,8 +27,14 @@ fn manifest_of(root: &Path) -> Option<PluginManifest> {
 /// in one.
 pub fn list(root: &Path) -> Result<Vec<(String, PathBuf)>, Problem> {
     let mut found = Vec::new();
-    let manifest = manifest_of(root);
-    let named = |name: &str| manifest.as_ref().is_some_and(|m| contents::names(m, name));
+    // Ordinary packages use only well-known extensions and need no extra parse.
+    let manifest = std::cell::OnceCell::new();
+    let named = |name: &str| {
+        manifest
+            .get_or_init(|| manifest_of(root))
+            .as_ref()
+            .is_some_and(|m| contents::names(m, name))
+    };
     let mut folders = vec![(String::new(), root.to_owned())];
     while let Some((below, folder)) = folders.pop() {
         for entry in fs::read_dir(&folder)? {
@@ -70,7 +76,7 @@ pub fn list(root: &Path) -> Result<Vec<(String, PathBuf)>, Problem> {
 /// Deletes what [`list`] passes over: nothing is installed that is not in the fingerprint. From the
 /// `source` of a repository also what no plug-in has a use for: its author works on it with that.
 pub fn sweep(root: &Path, source: bool) -> io::Result<()> {
-    let manifest = manifest_of(root).filter(|_| source);
+    let manifest = if source { manifest_of(root) } else { None };
     sweep_in(root, "", source, manifest.as_ref())
 }
 

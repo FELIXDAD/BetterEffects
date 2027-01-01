@@ -63,7 +63,7 @@ fn our_own_plug_ins_are_complete() {
         if here < release
             && matches!(
                 shown.as_str(),
-                "night-harbor" | "quick-rename" | "signal-dots"
+                "night-harbor" | "signal-dots" | "quick-rename"
             )
         {
             let manifest = staged.manifest();
