@@ -122,6 +122,7 @@ const BAE_ONLY: &[&str] = &[
     "shell.file.collaborate.collaborators",
     "shell.file.collaborate.activity_log",
     "shell.file.collaborate.version_history",
+    "shell.file.collaborate.retention",
     "shell.window.collaborators",
     // Window ▸ Version History, File ▸ Save Version….
     "shell.window.version_history",
@@ -1271,6 +1272,7 @@ fn collaborate_has_no_sharing_or_disconnecting() {
         "shell.file.collaborate.collaborators",
         "shell.file.collaborate.activity_log",
         "shell.file.collaborate.version_history",
+        "shell.file.collaborate.retention",
     ] {
         assert!(ids.iter().any(|i| i == here), "{here} is not in the menus");
     }

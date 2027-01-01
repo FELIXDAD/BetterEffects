@@ -479,12 +479,16 @@ impl BaeMcpServer {
     /// For `history_revert` and `version_revert`: starts making the version
     /// the call goes back to on another thread (`prepare_revert`) and waits
     /// for it here, on the server's thread, not the host's.
-    fn prepare_revert(&self, name: &str, args: &Json) -> Option<bae_sync::history::PreparedRevert> {
+    fn prepare_revert(
+        &self,
+        name: &str,
+        args: &Json,
+    ) -> Result<Option<bae_sync::history::PreparedRevert>, AgentError> {
         let revert = [tools::HISTORY_REVERT, bae_sync::REVERT_COMMAND]
             .iter()
             .any(|id| name == *id || name == tools::tool_name(id));
         if !revert {
-            return None;
+            return Ok(None);
         }
         let (name, args) = (name.to_owned(), args.clone());
         let prepared = self
@@ -492,11 +496,12 @@ impl BaeMcpServer {
                 let tool = tools::resolve(ws.registry, &name)?;
                 let to = revert_target(ws, &tool, &args)?;
                 Some(bae_sync::history::prepare_revert(&ws.project.stage, &to))
-            })
-            .ok()
-            .flatten()?;
-        prepared.wait(HOST_TIMEOUT);
-        Some(prepared)
+            })?
+            .transpose()?;
+        if let Some(pending) = &prepared {
+            pending.wait(HOST_TIMEOUT);
+        }
+        Ok(prepared)
     }
 
     /// `args` with what is in the files they only name: read here, on the
@@ -624,7 +629,11 @@ impl BaeMcpServer {
         let prepared = self.prepare_revert(name, &args);
         let server = self.clone();
         let wanted = name.to_owned();
-        let call = self.read_footage(name, args.clone()).and_then(|call_args| {
+        let (prepared, input) = match prepared {
+            Ok(held) => (held, self.read_footage(name, args.clone())),
+            Err(error) => (None, Err(error)),
+        };
+        let call = input.and_then(|call_args| {
             self.with_ws(move |ws| {
                 let tool = tools::resolve(ws.registry, &wanted);
                 let result = match &tool {

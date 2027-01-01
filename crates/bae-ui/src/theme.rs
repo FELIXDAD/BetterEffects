@@ -666,6 +666,7 @@ pub struct SystemFont {
     pub index: u32,
     /// A variable font's `wght` for this face (`None`: the face as it is).
     pub weight: Option<f32>,
+    y_offset_factor: f32,
 }
 
 /// The UI's fonts, in fallback order. Nothing is bundled (egui's own fonts are off):
@@ -812,6 +813,7 @@ fn find_system_ui_fonts_uncached() -> Found {
             data: blob.data(),
             index: font.index(),
             weight: None,
+            y_offset_factor: 0.0,
         });
     }
     // The semibold faces of the UI and Chinese fonts (AE's bold labels): a
@@ -857,7 +859,11 @@ fn find_system_ui_fonts_uncached() -> Found {
             data: blob.data(),
             index: font.index(),
             weight,
+            y_offset_factor: 0.0,
         });
+    }
+    for face in &mut out {
+        face.y_offset_factor = ink_offset(face, face.data).unwrap_or_default();
     }
     let mut plain = Vec::new();
     for face in [Face::Arial, Face::Tahoma, Face::Trebuchet] {
@@ -877,9 +883,43 @@ fn find_system_ui_fonts_uncached() -> Found {
             data: blob.data(),
             index: font.index(),
             weight: None,
+            y_offset_factor: 0.0,
         });
     }
     Found { ui: out, plain }
+}
+
+/// epaint centres each fallback's line box in the row. Move the ink to that
+/// same centre. Font coordinates point up, epaint's offset points down.
+fn ink_offset(face: &SystemFont, bytes: &[u8]) -> Option<f32> {
+    use skrifa::{
+        FontRef, MetadataProvider,
+        instance::{LocationRef, Size},
+    };
+
+    let sample = match face.name {
+        "ui-text" | BOLD_TEXT => 'H',
+        // In light faces the enclosing box of 国 can stop short of the
+        // main strokes. Use the full centre stem for running text and
+        // the heavy enclosure for the heavier face.
+        CJK_TEXT => '中',
+        BOLD_CJK => '国',
+        "ui-ja" => 'あ',
+        "ui-ko" => '한',
+        _ => return None,
+    };
+    let font = FontRef::from_index(bytes, face.index).ok()?;
+    let glyph = font.charmap().map(sample)?;
+    let size = Size::unscaled();
+    // Match epaint: default line metrics, outlines at the chosen weight.
+    let m = font.metrics(size, LocationRef::default());
+    let location = font.axes().location(face.weight.map(|w| ("wght", w)));
+    let ink = font.glyph_metrics(size, &location).bounds(glyph)?;
+    if m.units_per_em == 0 || ink.y_max <= ink.y_min {
+        return None;
+    }
+    let baseline = m.ascent + m.descent - m.leading;
+    Some((ink.y_max + ink.y_min - baseline) / (2.0 * f32::from(m.units_per_em)))
 }
 
 const BOLD_TEXT: &str = "ui-text-bold";
@@ -960,12 +1000,46 @@ pub fn install_fonts(ctx: &Context) {
 /// [`system_ui_fonts`] as egui's proportional and monospace families (the UI's
 /// monospace text also uses the system UI font, as AE does).
 pub fn ui_font_definitions() -> FontDefinitions {
+    ui_fonts(system_ui_fonts())
+}
+
+fn ui_fonts(faces: &[SystemFont]) -> FontDefinitions {
     let mut defs = FontDefinitions::empty();
     let mut names = Vec::new();
     let mut bold = Vec::new();
-    for font in system_ui_fonts() {
+    let mut latin_origin = 0.0;
+    for font in faces {
         let mut data = FontData::from_static(font.data);
         data.index = font.index;
+        // Keep the full measured slope at every weight. epaint snaps the
+        // baseline and the glyph origin separately. When the body face is
+        // already within one pixel at 1x, align that origin just inside the
+        // half-pixel boundary. This bias is in points, so it never grows
+        // with the font size or erases a large title's correction.
+        data.tweak.y_offset_factor = font.y_offset_factor;
+        let body = font.y_offset_factor * metrics::FONT_SIZE;
+        let edge = 0.5 - egui::emath::GUI_ROUNDING;
+        let mut origin = body.clamp(-edge, edge);
+        if matches!(font.name, "ui-text" | BOLD_TEXT) {
+            latin_origin = origin;
+        }
+        if body.abs() < 1.0 {
+            // On fractional Windows scales a nearly aligned fallback can
+            // snap one pixel later than the primary face. Share the body
+            // origin when the measured corrections point the same way.
+            if cfg!(windows) && font.name == CJK_TEXT && body * latin_origin > 0.0 {
+                origin = latin_origin;
+            }
+            data.tweak.y_offset = origin - body;
+        }
+        // A large correction can round against the baseline. Move the
+        // difference into the fallback's line metrics before layout, keeping
+        // the primary face's 1x origin and the full measured correction.
+        #[cfg(windows)]
+        if body.abs() >= 1.0 && matches!(font.name, CJK_TEXT | BOLD_CJK) {
+            data.tweak.y_offset_factor = latin_origin / metrics::FONT_SIZE;
+            data.baseline_shift_factor = font.y_offset_factor - data.tweak.y_offset_factor;
+        }
         if let Some(w) = font.weight {
             data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", w)]);
         }
@@ -1065,6 +1139,9 @@ pub fn apply(ctx: &Context) {
         }
     });
 }
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+mod tests;
 
 #[cfg(test)]
 #[test]

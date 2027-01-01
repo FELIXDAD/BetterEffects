@@ -7,6 +7,51 @@ use std::sync::{Arc, Mutex};
 use loro::{ExportMode, LoroDoc, TreeID, TreeParentId};
 use loro_internal::loro::ExportFlushStep;
 
+#[test]
+fn pending_suffix_blocks_a_shallow_baseline_without_being_consumed() {
+    use bae_model::{ModelError, Sublayer};
+    let source = doc(1);
+    let local = doc(2);
+    let map = source.get_map("m");
+    map.insert("first", 1).unwrap();
+    source.commit();
+    local
+        .import(&source.export(ExportMode::Snapshot).unwrap())
+        .unwrap();
+    let original = local.oplog_vv();
+    map.insert("missing", 2).unwrap();
+    // The shallow snapshot includes the frontier op itself. Leave an
+    // earlier op between the local version and that frontier.
+    map.insert("floor", 3).unwrap();
+    source.commit();
+    let floor = source.oplog_frontiers();
+    let missing = source.export(ExportMode::updates(&original)).unwrap();
+    map.insert("last", 4).unwrap();
+    source.commit();
+    let shallow = source.export(ExportMode::shallow_snapshot(&floor)).unwrap();
+    assert!(
+        Sublayer::incoming_baseline(&local, &shallow)
+            .unwrap()
+            .is_some()
+    );
+    let tail = source
+        .export(ExportMode::updates_in_range(vec![loro::IdSpan::new(
+            1, 3, 4,
+        )]))
+        .unwrap();
+    local.import(&tail).unwrap();
+    let pending = local.export_pending_updates().unwrap().unwrap();
+    assert!(matches!(
+        Sublayer::incoming_baseline(&local, &shallow),
+        Err(ModelError::OfflineHistory)
+    ));
+    assert_eq!(local.oplog_vv(), original);
+    assert_eq!(local.export_pending_updates().unwrap().unwrap(), pending);
+    local.import(&missing).unwrap();
+    assert!(local.export_pending_updates().unwrap().is_none());
+    assert_eq!(local.get_deep_value(), source.get_deep_value());
+}
+
 struct Rng(u64);
 
 impl Rng {
@@ -117,4 +162,51 @@ fn preparing_in_steps_merges_the_same() {
         assert_eq!(bytes(&stepped), bytes(&plain), "seed {seed}");
     }
     assert!(prepared_first > 50, "{prepared_first}");
+}
+
+#[test]
+fn prefetch_after_reopening_keeps_edits_between_snapshot_and_merge() {
+    let source = doc(1);
+    let make = |n: u64| {
+        let d = doc(n);
+        let map = d.get_map("frames");
+        for i in 0..3000 {
+            map.insert(&format!("{n}/{i}"), i).unwrap();
+        }
+        d.commit();
+        d
+    };
+    for peer in [make(2), make(3)] {
+        source
+            .import(&peer.export(ExportMode::all_updates()).unwrap())
+            .unwrap();
+    }
+    let snapshot = source.export(ExportMode::Snapshot).unwrap();
+    let reopened = doc(4);
+    reopened.import(&snapshot).unwrap();
+    let base = reopened.oplog_vv();
+    let store = reopened.inner().oplog().lock().change_store().clone();
+    reopened.get_map("frames").insert("2/0", -1).unwrap();
+    reopened.commit();
+    store.prefetch_merge_blocks();
+    while reopened.inner().prepare_to_merge_step(1, 16) == ExportFlushStep::More {}
+    source.get_map("frames").insert("3/0", -2).unwrap();
+    source.commit();
+    reopened
+        .import(&source.export(ExportMode::updates(&base)).unwrap())
+        .unwrap();
+    source
+        .import(&reopened.export(ExportMode::updates(&base)).unwrap())
+        .unwrap();
+    assert_eq!(source.oplog_vv(), reopened.oplog_vv());
+    assert_eq!(source.get_deep_value(), reopened.get_deep_value());
+    assert_eq!(
+        reopened
+            .get_map("frames")
+            .get("2/0")
+            .unwrap()
+            .into_value()
+            .unwrap(),
+        (-1).into()
+    );
 }
