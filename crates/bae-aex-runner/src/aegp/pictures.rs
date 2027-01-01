@@ -274,6 +274,22 @@ pub(super) fn drawn(
 }
 
 impl Drawn {
+    /// Deliver only the requested scan lines, in the coordinates of the
+    /// downsampled picture before a region shifts its origin. Keep the
+    /// original stride and a transparent background between these lines.
+    fn keep_field(mut self, field: ae::PF_Field) -> Self {
+        let skip = match field as i64 {
+            v if v == ae::PF_Field_UPPER as i64 => 1,
+            v if v == ae::PF_Field_LOWER as i64 => 0,
+            _ => return self,
+        };
+        let stride = self.bytes.len() / self.size[1] as usize;
+        for row in self.bytes.chunks_exact_mut(stride).skip(skip).step_by(2) {
+            row.fill(0);
+        }
+        self
+    }
+
     /// Only its `part` (in pixels of full size, each `every`th of which is there), as AE (26.2.1)
     /// gives a frame of which a part was asked: all of it while that is empty.
     fn cut(self, part: &ae::A_LRect, every: ae::A_short) -> Drawn {
@@ -410,7 +426,7 @@ pub(super) unsafe extern "C" fn render(
             Err(e) => return e,
         }
     };
-    let picture = picture.cut(&asked.region, every);
+    let picture = picture.keep_field(asked.field).cut(&asked.region, every);
     let straight = asked.matte as u32 == ae::AEGP_MatteMode_STRAIGHT as u32;
     let turned = asked.order as u32 == ae::AEGP_ChannelOrder_BGRA as u32;
     *out = picture.receipt(format, every, straight, turned);
@@ -675,6 +691,67 @@ pub(super) fn options_suite(version: i32) -> Option<*const std::ffi::c_void> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requested_fields_keep_their_phase_when_the_region_moves() {
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut host = |_: &str| Ok(String::new());
+        script::with_idle(None, 56, &mut host, || {
+            let mut handle = std::ptr::null_mut();
+            // SAFETY: the examiner owns the options handle, uses real suite
+            // callbacks and does not retain the borrowed settings across calls.
+            unsafe {
+                assert_eq!(
+                    new_from_item(0, script::item_handle(919), &mut handle),
+                    ok()
+                );
+                for (field, rows) in [
+                    (ae::PF_Field_FRAME, [1, 2, 3, 4, 5]),
+                    (ae::PF_Field_UPPER, [1, 0, 3, 0, 5]),
+                    (ae::PF_Field_LOWER, [0, 2, 0, 4, 0]),
+                ] {
+                    assert_eq!(set_field(handle, field as ae::PF_Field), ok());
+                    let mut answer = 0;
+                    assert_eq!(get_field(handle, &mut answer), ok());
+                    assert_eq!(answer, field as ae::PF_Field);
+                    for (editor_input, stride) in [(true, 12), (false, 12), (false, 48)] {
+                        let delivered = Drawn {
+                            size: [3, 5],
+                            corner: [0.; 2],
+                            editor_input,
+                            bytes: (1..=5)
+                                .flat_map(|v| std::iter::repeat_n(v, stride))
+                                .collect(),
+                        }
+                        .keep_field(asked(handle).unwrap().field);
+                        let actual = delivered
+                            .bytes
+                            .chunks_exact(stride)
+                            .map(|row| {
+                                assert!(row.iter().all(|&b| b == row[0]));
+                                row[0]
+                            })
+                            .collect::<Vec<_>>();
+                        assert_eq!(actual, rows);
+                        let part = delivered.cut(
+                            &ae::A_LRect {
+                                left: 0,
+                                top: 3,
+                                right: 6,
+                                bottom: 9,
+                            },
+                            2,
+                        );
+                        assert_eq!(part.corner, [0., 2.]);
+                        assert_eq!(part.bytes[0], rows[1]);
+                    }
+                }
+                assert_eq!(dispose(handle), ok());
+            }
+        });
+    }
 
     /// A part of a frame is as large as it is, and begins where it does (AE 26.2.1); one that
     /// ends beyond the frame ends with it.

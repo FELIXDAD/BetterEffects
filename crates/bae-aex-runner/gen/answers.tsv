@@ -98,8 +98,8 @@ AEGP Comp Suite	AEGP_SetShowLayerNameOrSourceName	part	插件自己记得住，�
 AEGP Comp Suite	AEGP_SetShowBlendModes	part	插件自己记得住，合成面板的栏不变（日志说一次）
 AEGP Effect Suite	AEGP_AddEffectMask	part	BAE 的效果只能限在一张蒙版里，第二张拒绝；不给那个属性的流
 AEGP Effect Suite	AEGP_SetEffectMask	part	BAE 的效果只能限在一张蒙版里；不给那个属性的流
-AEGP Render Options Suite	AEGP_SetFieldRender	part	记得住，画的时候不看
-AEGP Render Options Suite	AEGP_GetFieldRender	part	记得住，画的时候不看
+AEGP Render Options Suite	AEGP_SetFieldRender	part	按缩采样后整图行号选择上下场，再裁区域，另一场透明。等待 AE 各行实测
+AEGP Render Options Suite	AEGP_GetFieldRender	part	按缩采样后整图行号选择上下场，再裁区域，另一场透明。等待 AE 各行实测
 AEGP Render Options Suite	AEGP_SetRenderGuideLayers	part	记得住，画的时候不看
 AEGP Render Options Suite	AEGP_GetRenderGuideLayers	part	记得住，画的时候不看
 AEGP Render Options Suite	AEGP_SetRenderQuality	part	记得住，画的时候不看
