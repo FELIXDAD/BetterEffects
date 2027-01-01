@@ -1,0 +1,58 @@
+name: Check companion movement policy and normal pointers
+on:
+  push:
+    branches: [tmp/actors-glide-019-check1]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_LANG: en
+  BAE_LEVEL: low
+  XDG_RUNTIME_DIR: /tmp/bae-skin-runtime
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          echo "BAE_HOME=$RUNNER_TEMP/empty" >> "$GITHUB_ENV"
+          sudo apt-get -q update
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth xdotool fonts-noto-cjk fonts-dejavu-core dbus-x11 ffmpeg > /dev/null
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Assert the actor stopped moving on the previous tree
+        run: |
+          set -euo pipefail
+          candidate=$(git rev-parse HEAD^)
+          tests=crates/bae-ui-motion/src/timeline/tests/input.rs
+          git switch --detach HEAD~2
+          git show "$candidate:$tests" > "$tests"
+          if cargo test --locked -p bae-ui-motion --lib -- low_tier_actor_glides_without_changing_the_collaborator_arrow > "$RUNNER_TEMP/red" 2>&1; then
+            echo "Baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -32 "$RUNNER_TEMP/red"
+          grep -F 'low-end background stopped actor motion' "$RUNNER_TEMP/red"
+          git restore -- "$tests"
+          git switch --detach "$candidate"
+          git diff --exit-code HEAD
+      - name: Check both pointer types, software, disabled motion, playback and timeline
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-ui-motion -p bae-ui --lib -- pointer_policy_only_stops low_tier_actor_glides actors_point_at_bar_edges pointers_show_on_rows pointers::tests:: remote_bar_slides_but --test-threads=1 2>&1 | tee "$RUNNER_TEMP/green"
+          grep -F 'low_tier_actor_glides_without_changing_the_collaborator_arrow ... ok' "$RUNNER_TEMP/green"
+          grep -F 'pointer_policy_only_stops_for_playback_disabled_motion_or_software ... ok' "$RUNNER_TEMP/green"
+          cargo clippy --locked -p bae-ui-motion -p bae-ui --all-targets --no-deps -- -D warnings
