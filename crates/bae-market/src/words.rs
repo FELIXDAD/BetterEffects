@@ -200,8 +200,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("See nothing of your project", "看不到你的工程"),
     ("Read the open project", "读取打开的工程"),
     (
-        "Read and change the open project (Undo takes it back)",
-        "读取和修改打开的工程（可以撤销）",
+        "Edit the project, including writing expressions",
+        "修改工程，包括写表达式",
     ),
     (
         "Read the files in the project's folder",
