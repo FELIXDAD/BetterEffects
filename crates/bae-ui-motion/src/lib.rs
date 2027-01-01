@@ -72,6 +72,7 @@ mod pace_log;
 mod packed;
 mod paint_panels;
 mod panel_columns;
+pub mod panel_preview;
 mod panels;
 mod path_menu;
 mod path_nulls;

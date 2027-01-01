@@ -95,6 +95,7 @@ pub mod effect;
 pub mod essential;
 pub mod essential_media;
 pub mod expressions;
+pub mod extension_data;
 pub mod fill;
 pub mod import;
 pub mod insert_time;

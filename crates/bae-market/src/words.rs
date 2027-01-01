@@ -200,8 +200,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("See nothing of your project", "看不到你的工程"),
     ("Read the open project", "读取打开的工程"),
     (
-        "Read and change the open project (Undo takes it back)",
-        "读取和修改打开的工程（可以撤销）",
+        "Edit the project, including writing expressions",
+        "修改工程，包括写表达式",
     ),
     (
         "Read the files in the project's folder",
@@ -230,6 +230,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Put something on the clipboard", "往剪贴板里放东西"),
     ("Read and change the clipboard", "读取和修改剪贴板"),
     ("Render frames of the project", "渲染工程里的画面"),
+    (
+        "Store extension data in the project and on this computer",
+        "在工程和这台电脑上保存扩展自己的数据",
+    ),
+    (
+        "Create shader effects in the project",
+        "在工程里创建着色器效果",
+    ),
     (
         "Start other programs on this computer: they can do everything you can",
         "启动这台电脑上的其他程序：你能做的它们都能做",

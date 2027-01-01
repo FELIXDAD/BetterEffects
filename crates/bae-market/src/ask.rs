@@ -118,6 +118,8 @@ impl Grant {
                 ("network", site) => asked.network.push(site.to_owned()),
                 ("clipboard", how) => asked.clipboard = Some(how.to_owned()),
                 ("render", _) => asked.render = true,
+                ("storage", _) => asked.storage = true,
+                ("effects", _) => asked.effects = true,
                 ("process", _) => asked.process = true,
                 ("gpu_native", _) => asked.gpu_native = true,
                 _ => {}
@@ -212,7 +214,7 @@ fn grants(p: &bae_plugin::manifest::Permissions, made_for_ae: [bool; 3]) -> Vec<
         ProjectAccess::Read => Grant::new("project:read", "Read the open project"),
         ProjectAccess::Write => Grant::new(
             "project:write",
-            "Read and change the open project (Undo takes it back)",
+            "Edit the project, including writing expressions",
         ),
     });
     for ((key, text), required) in AE_GRANTS.into_iter().zip(made_for_ae) {
@@ -264,6 +266,18 @@ fn grants(p: &bae_plugin::manifest::Permissions, made_for_ae: [bool; 3]) -> Vec<
     }
     if p.render {
         all.push(Grant::new("render", "Render frames of the project"));
+    }
+    if p.storage {
+        all.push(Grant::new(
+            "storage",
+            "Store extension data in the project and on this computer",
+        ));
+    }
+    if p.effects {
+        all.push(Grant::new(
+            "effects",
+            "Create shader effects in the project",
+        ));
     }
     for (asked, key, text) in [
         (

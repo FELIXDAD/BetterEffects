@@ -22,7 +22,7 @@ mod web;
 
 enum Page {
     Cep(Arc<Loaded>),
-    Panel(web::Bridge),
+    Panel(Box<web::Bridge>),
 }
 
 impl Page {
@@ -153,6 +153,7 @@ impl Drop for View {
 /// The WebViews of the open CEP panels, and the menus their pages set.
 #[derive(Default)]
 pub(super) struct CepViews {
+    panel_drag: Option<crate::document::panels::Drag>,
     views: HashMap<PanelId, View>,
     /// What pages posted, in order.
     /// The context menus pages set.
@@ -204,6 +205,7 @@ impl CepViews {
         frame: &crate::cep::Frame,
         cache: &std::path::Path,
         #[cfg_attr(not(windows), expect(unused_variables))] wake: &Rc<dyn Fn()>,
+        proxy: &super::Proxy,
     ) -> Vec<PanelId> {
         let changes = pages.extensions.changes();
         if self.activated != Some(changes) {
@@ -312,8 +314,12 @@ impl CepViews {
                     else {
                         continue;
                     };
-                    web::create(&host, shown.bounds, page, pages.host.wake.clone(), cache)
-                        .map(|(w, p)| (w, Page::Panel(p)))
+                    let proxy = proxy.clone();
+                    let notify = Arc::new(move || {
+                        let _ = proxy.send_event(super::UserEvent::PanelMessage);
+                    });
+                    web::create(&host, shown.bounds, page, notify, cache)
+                        .map(|(w, p)| (w, Page::Panel(Box::new(p))))
                 };
                 match created {
                     Ok((webview, loaded)) => {

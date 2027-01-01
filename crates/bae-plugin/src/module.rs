@@ -102,6 +102,11 @@ impl PluginRuntime {
         &self.registries
     }
 
+    /// Independent of the authoring extension's installation.
+    pub fn project_effects(&self) -> crate::project_effects::ProjectEffects {
+        crate::project_effects::ProjectEffects::new(self.registries.clone(), self.notices.clone())
+    }
+
     /// Runs `f` with the host (loaded plugins, their warnings and effects).
     pub fn with_host<R>(&self, f: impl FnOnce(&PluginHost) -> R) -> R {
         f(&self.host.lock())

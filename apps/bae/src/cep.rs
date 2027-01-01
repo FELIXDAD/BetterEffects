@@ -209,9 +209,83 @@ pub struct Frame {
     ended: Mutex<HashSet<PanelId>>,
 }
 
+/// Rectangles in fractions of the WebView's client area. Subtract the
+/// page's own menus before cutting the native preview out of the web layer.
+#[derive(Debug, Default)]
+pub struct PanelSurface {
+    area: [f64; 4],
+    over: Vec<[f64; 4]>,
+    pub image: Option<(u64, f32)>,
+    pub transparent: bool,
+}
+
+impl PanelSurface {
+    #[cfg(any(test, windows, target_os = "macos"))]
+    pub fn parse(data: &mut serde_json::Value) -> Option<Self> {
+        let area: [f64; 4] = serde_json::from_value(data.get_mut("area")?.take()).ok()?;
+        let over: Vec<[f64; 4]> = serde_json::from_value(data.get_mut("over")?.take()).ok()?;
+        let valid = over.len() <= 16
+            && std::iter::once(&area)
+                .chain(&over)
+                .all(|r| r.iter().all(|n| n.abs() <= 64.) && r[2] >= 0. && r[3] >= 0.);
+        valid.then_some(Self {
+            area,
+            over,
+            ..Self::default()
+        })
+    }
+
+    fn paint(&self, ui: &egui::Ui, rect: egui::Rect, cuts: &mut Vec<egui::Rect>) {
+        let [x, y, w, h] = self.area;
+        if w <= 0. || h <= 0. {
+            return;
+        }
+        let bounds = |x: f64, y: f64, w: f64, h: f64| {
+            egui::Rect::from_min_size(
+                rect.min + egui::vec2(x as f32 * rect.width(), y as f32 * rect.height()),
+                egui::vec2(w as f32 * rect.width(), h as f32 * rect.height()),
+            )
+        };
+        let area = bounds(x, y, w, h);
+        let clip = rect.intersect(area);
+        if !clip.is_positive() {
+            return;
+        }
+        let holes: Vec<_> = self
+            .over
+            .iter()
+            .map(|&[a, b, c, d]| [a - x, b - y, c, d])
+            .collect();
+        cuts.extend(
+            without([w, h], &holes)
+                .into_iter()
+                .map(|[a, b, c, d]| bounds(a + x, b + y, c, d).intersect(clip))
+                .filter(|r| r.is_positive()),
+        );
+        let painter = ui.painter_at(clip);
+        if !self.transparent {
+            painter.rect_filled(area, 0., egui::Color32::BLACK);
+        }
+        if let Some((id, aspect)) = self.image {
+            let height = area.height().min(area.width() / aspect);
+            let dst =
+                egui::Rect::from_center_size(area.center(), egui::vec2(height * aspect, height));
+            painter.image(
+                egui::TextureId::User(id),
+                dst,
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                egui::Color32::WHITE,
+            );
+        }
+    }
+}
+
 /// Registration identity changes even when reinstalling the same version.
 #[derive(Debug)]
 pub struct WebPage {
+    pub surface: Mutex<Option<PanelSurface>>,
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+    pub plugin: String,
     pub revoked: std::sync::atomic::AtomicBool,
     pub key: String,
     pub title: String,
@@ -265,6 +339,8 @@ impl Frame {
                 pages.insert(
                     key.clone(),
                     Arc::new(WebPage {
+                        surface: Mutex::default(),
+                        plugin: id.to_owned(),
                         revoked: false.into(),
                         key: key.clone(),
                         title: panel.name.clone(),
@@ -854,11 +930,18 @@ impl Panel for CepPanel {
             cx.grow_window(size - rect.size());
         }
         ui.allocate_rect(rect, egui::Sense::hover());
+        let mut cuts = over(ui.ctx(), rect, ui.layer_id());
+        if let PanelSource::Web(Some(last)) = &self.source
+            && let Some(page) = last.upgrade()
+            && let Some(surface) = page.surface.lock().unwrap().as_ref()
+        {
+            surface.paint(ui, rect, &mut cuts);
+        }
         self.frame.drawn.lock().unwrap().placements.push(Placement {
             panel: cx.panel.clone(),
             key: self.key.clone(),
             rect,
-            over: over(ui.ctx(), rect, ui.layer_id()),
+            over: cuts,
             inert: bae_ui::panel::modal_open(ui.ctx()),
             viewport: ui.ctx().viewport_id(),
         });
@@ -1683,6 +1766,25 @@ pub fn percent_decode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_preview_geometry_is_bounded_and_leaves_page_menus_in_front() {
+        let mut data = json!({"area":[0.25,0.25,0.5,0.5],"over":[[0.25,0.25,0.25,0.25]]});
+        let surface = PanelSurface::parse(&mut data).unwrap();
+        let ctx = egui::Context::default();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            let mut cuts = Vec::new();
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200., 100.));
+            surface.paint(ui, rect, &mut cuts);
+            assert!(cuts.iter().all(|r| rect.contains_rect(*r)));
+            assert!(!cuts.iter().any(|r| r.contains(egui::pos2(60., 30.))));
+            assert_eq!(cuts.iter().map(|r| r.area()).sum::<f32>(), 3750.);
+        });
+        assert!(PanelSurface::parse(&mut json!({"area":[0,0,-1,1],"over":[]})).is_none());
+        assert!(
+            PanelSurface::parse(&mut json!({"area":[0,0,1,1],"over":vec![[0,0,1,1];17]})).is_none()
+        );
+    }
 
     /// Frames that nobody took what they drew from, as while an edge of the window is dragged: only
     /// the last one's places are there, and what was chosen in any of them.

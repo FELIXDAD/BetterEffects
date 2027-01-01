@@ -796,6 +796,7 @@ fn made(
     if let Some(back) = back {
         bytes = back.with_path_names(&model, bytes);
     }
+    bytes = aep::with_extensions(&model, bytes)?;
     if let Some(open) = view.and_then(|v| aep::with_open_comps(&bytes, &v.for_ae(stage, &model))) {
         bytes = open;
     }

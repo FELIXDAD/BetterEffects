@@ -243,7 +243,7 @@ pub(crate) struct PlaybackStats {
     next_source: u64,
     sample: Option<Instant>,
     frames: u32,
-    slow: bool,
+    pub(crate) slow: bool,
 }
 
 /// Preview panel ▸ Range (AE's choices for the Spacebar shortcut).

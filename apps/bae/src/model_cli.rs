@@ -90,6 +90,13 @@ impl AppModule for ModelCliModule {
         // since its last save, like export-json, pack and mcp here (sync spec
         // 4.9).
         let effects = app.registry::<bae_model::EffectDef>();
+        let project_effects = bae_plugin::project_effects::ProjectEffects::new(
+            bae_plugin::AppEffectRegistries {
+                definitions: effects.clone(),
+                effects: app.registry::<dyn bae_render::Effect>(),
+            },
+            bae_plugin::Notices::default(),
+        );
         app.insert_resource(bae_render::ProjectOpener(std::sync::Arc::new(
             move |path| {
                 let crate::windowless::Opened {
@@ -99,6 +106,7 @@ impl AppModule for ModelCliModule {
                     tracing::warn!("{}: {lacks}", path.display());
                 }
                 // (What follows goes by the effects there are.)
+                project_effects.sync(&project.stage);
                 crate::view_state::read_plugins_used(&project.stage);
                 bae_motion::renumber::renumber(&mut project.stage, &effects)?;
                 Ok(project)
