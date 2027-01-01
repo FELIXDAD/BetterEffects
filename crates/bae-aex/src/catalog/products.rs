@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use bae_aex_host::scan::{Found, Installed, scan_if, scan_indexed};
+use bae_aex_host::scan::{Found, Installed, scan_if, scan_probed};
 use bae_platform::discovered::{Discoveries, NATIVE, Product};
 use parking_lot::Mutex;
 
@@ -242,14 +242,15 @@ impl Index {
         files.pending.retain(|id, _| !view.excluded(id));
         files.broken.retain(|id, _| !view.excluded(id));
         let mut directories = Vec::new();
-        let mut found = scan_indexed(
+        let mut found = scan_probed(
             folders,
-            |path| {
+            |probe| {
+                let path = probe.path();
                 if self.external(path) && !packages.iter().any(|p| path.starts_with(p)) {
                     if view.skip(NATIVE, path) {
                         return false;
                     }
-                    files.stamps.insert(path.to_owned(), Watch::read(path));
+                    files.stamps.insert(path.to_owned(), Watch::observe(probe));
                 }
                 startup.enabled(path)
             },
@@ -505,9 +506,10 @@ impl crate::Again {
             let mut directories = Vec::new();
             let packages = crate::PLUGGED.lock().clone();
             let mut changed = BTreeSet::new();
-            let found = scan_indexed(
+            let found = scan_probed(
                 &folders,
-                |path| {
+                |probe| {
+                    let path = probe.path();
                     if !index.external(path)
                         || packages.iter().any(|p| path.starts_with(p))
                         || view.skip(NATIVE, path)
@@ -517,7 +519,7 @@ impl crate::Again {
                     if files.stamps.get(path).is_some_and(|old| !old.changed(path)) {
                         return false;
                     }
-                    files.stamps.insert(path.to_owned(), Watch::read(path));
+                    files.stamps.insert(path.to_owned(), Watch::observe(probe));
                     changed.insert(path.to_owned());
                     true
                 },
