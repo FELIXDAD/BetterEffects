@@ -131,6 +131,23 @@ impl Staged {
             tracing::info!("{}: {error}", manifest.display());
         }
         let package = Package::load(&source).map_err(Problem::unloadable)?;
+        let m = &package.manifest;
+        if m.ae_extensions.is_empty() && m.ae_plugins.is_empty() && m.panels.is_empty() {
+            let scripts = m.script.is_some() || !m.tools.is_empty() || !m.exports.js.is_empty();
+            for (name, _) in &files {
+                let Some((_, ext)) = name.rsplit_once('.') else {
+                    continue;
+                };
+                let is = |kind: &str| ext.eq_ignore_ascii_case(kind);
+                if is("html")
+                    || (is("jsx") || is("jsxinc")) && m.ae_scripts.is_empty()
+                    || is("mjs") && !scripts
+                    || is("js") && !scripts && m.ae_scripts.is_empty()
+                {
+                    return Err(Problem::File(name.clone()));
+                }
+            }
+        }
         // (Loading does not look for them: it is asked once, here.)
         let loops = package.check_loops();
         if !loops.is_empty() {

@@ -72,15 +72,104 @@ impl Level {
         if has_library(m) || declared(m).contains(&true) {
             return Level::Native;
         }
-        match m.script.is_some()
-            || !m.commands.is_empty()
-            || !m.automations.is_empty()
-            || !m.panels.is_empty()
-        {
-            true => Level::Script,
-            false => Level::Content,
+        if content_only(m) {
+            Level::Content
+        } else {
+            Level::Script
         }
     }
+}
+
+// Exhaustive on purpose: a new manifest table must make an explicit choice here.
+// Check every contribution, independent of the primary shelf or marketing text.
+fn content_only(m: &PluginManifest) -> bool {
+    let PluginManifest {
+        schema_version: _,
+        plugin: _,
+        permissions: _,
+        dependencies: _,
+        market: _,
+        x: _,
+        native: None,
+        script: None,
+        exports,
+        effects,
+        commands,
+        automations,
+        shape_operators,
+        text_selectors,
+        importers,
+        exporters,
+        codecs,
+        panels,
+        tools,
+        viewer_guides,
+        workspaces,
+        keymaps,
+        expression_libraries,
+        presets,
+        templates,
+        skins,
+        fonts,
+        ae_scripts,
+        ae_plugins,
+        ae_extensions,
+        data,
+    } = m
+    else {
+        return false;
+    };
+    let only_files = data.iter().all(|d| {
+        matches!(
+            d.kind.as_str(),
+            "workspace"
+                | "keymap"
+                | "composition-preset"
+                | "output-preset"
+                | "brush"
+                | "lut"
+                | "essential-graphics"
+                | "language"
+                | "plugin-names"
+                | "easing"
+                | "text-style"
+                | "palette"
+                | "graphic"
+                | "picture"
+                | "video"
+                | "sound-effect"
+                | "music"
+                | "model"
+                | "tutorial"
+        )
+    });
+    only_files
+        && (!effects.is_empty()
+            || !viewer_guides.is_empty()
+            || !data.is_empty()
+            || !presets.is_empty()
+            || !templates.is_empty()
+            || !skins.is_empty()
+            || !fonts.is_empty())
+        && effects
+            .iter()
+            .all(|e| e.implementation == EffectImplementation::Wgsl)
+        && exports.js.is_empty()
+        && commands.is_empty()
+        && automations.is_empty()
+        && shape_operators.is_empty()
+        && text_selectors.is_empty()
+        && importers.is_empty()
+        && exporters.is_empty()
+        && codecs.is_empty()
+        && panels.is_empty()
+        && tools.is_empty()
+        && workspaces.is_empty()
+        && keymaps.is_empty()
+        && expression_libraries.is_empty()
+        && ae_scripts.is_empty()
+        && ae_plugins.is_empty()
+        && ae_extensions.is_empty()
 }
 
 /// One thing it could do.
@@ -322,6 +411,77 @@ mod tests {
             ["project:write", AE_PLUGIN, AE_SCRIPT, AE_EXTENSION]
         );
         assert!(!ae_keys(&["unknown".to_owned()]).contains(&true));
+    }
+
+    #[test]
+    fn extension_levels_do_not_depend_on_their_shelf() {
+        use Level::{Content, Script};
+        let tool = include_str!("../../../plugins/examples/bspline/bae-plugin.toml");
+        let panel = include_str!("../../../plugins/examples/panel-align/bae-plugin.toml");
+        let guide = include_str!("../../../plugins/examples/framing/bae-plugin.toml");
+        let agent = "[[command]]\nid='read'\nname='Read'\nimplementation='script'\nentry='read'\nschema='input.json'\nagent='read'";
+        for (kind, m, expected) in [
+            ("agent-skill", manifest(agent), Script),
+            ("panel", PluginManifest::parse(panel).unwrap(), Script),
+            ("tool", PluginManifest::parse(tool).unwrap(), Script),
+            (
+                "viewer-guide",
+                PluginManifest::parse(guide).unwrap(),
+                Content,
+            ),
+        ] {
+            assert_eq!(Level::of(&m), expected, "{kind}");
+            assert_eq!(
+                Ask::of(&m, "f", None).is_some(),
+                expected == Script,
+                "{kind}"
+            );
+        }
+        let data = |kind: &str| {
+            manifest(&format!(
+                "[[data]]\nkind='{kind}'\nid='a'\nname='A'\nfile='a.txt'"
+            ))
+        };
+        for (kind, expected) in [
+            ("workspace", Content),
+            ("keymap", Content),
+            ("composition-preset", Content),
+            ("output-preset", Content),
+            ("brush", Content),
+            ("lut", Content),
+            ("essential-graphics", Content),
+            ("language", Content),
+            ("plugin-names", Content),
+            ("easing", Content),
+            ("expression", Script),
+            ("text-style", Content),
+            ("palette", Content),
+            ("graphic", Content),
+            ("picture", Content),
+            ("video", Content),
+            ("sound-effect", Content),
+            ("music", Content),
+            ("model", Content),
+            ("tutorial", Content),
+        ] {
+            let m = data(kind);
+            assert_eq!(Level::of(&m), expected, "{kind}");
+            assert_eq!(
+                Ask::of(&m, "f", None).is_some(),
+                expected == Script,
+                "{kind}"
+            );
+        }
+        assert_eq!(Level::of(&manifest("")), Script);
+        let mut mixed = data("palette");
+        mixed.data.extend(data("future-contribution").data);
+        assert_eq!(Level::of(&mixed), Script);
+        mixed.data.pop();
+        mixed.exports.js.push("helper.js".into());
+        assert_eq!(Level::of(&mixed), Script);
+        mixed.exports.js.clear();
+        mixed.tools = PluginManifest::parse(tool).unwrap().tools;
+        assert_eq!(Level::of(&mixed), Script);
     }
 
     #[test]

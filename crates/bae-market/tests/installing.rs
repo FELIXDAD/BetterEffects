@@ -217,6 +217,45 @@ fn nothing_is_installed_that_the_fingerprint_does_not_have() {
 }
 
 #[test]
+fn staged_bspline_pen_needs_approval_before_installation() {
+    let place = Place::new();
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples/bspline");
+    let Problem::Approval(ask) = place.install(&folder).unwrap_err() else {
+        panic!("a replacement tool must ask before installation");
+    };
+    assert!(place.store.all().is_empty());
+    assert_eq!(ask.level, bae_market::Level::Script);
+    assert_eq!(ask.grants[0].key, "project:write");
+    assert!(ask.grants.iter().any(|g| g.key == "storage"));
+    let staged = place.store.stage(&folder).unwrap();
+    place
+        .store
+        .install(staged, Origin::File, Some(&ask.approval))
+        .unwrap();
+    let record = place.store.get("org.bae.bspline").unwrap().record;
+    assert_eq!(record.approval, Some(ask.approval));
+}
+
+#[test]
+fn staged_content_cannot_carry_undeclared_scripts_or_web_pages() {
+    let place = Place::new();
+    let folder = place.tint("1.0.0");
+    for name in [
+        "hidden.JS",
+        "code.mjs",
+        "a.jsx",
+        "extra.jsxinc",
+        "page.HTML",
+    ] {
+        let path = folder.join(name);
+        fs::write(&path, "unexpected").unwrap();
+        assert!(matches!(place.install(&folder), Err(Problem::File(file)) if file == name));
+        fs::remove_file(path).unwrap();
+    }
+    assert!(place.store.all().is_empty());
+}
+
+#[test]
 fn a_panel_alone_requires_approval() {
     let text = manifest(
         TINT,
