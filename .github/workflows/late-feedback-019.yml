@@ -1,0 +1,40 @@
+name: Compare timeline interaction cost
+on:
+  push:
+    branches: [tmp/feedback-late-019-5]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 12 }
+      - name: Prepare the timeline test harness
+        run: |
+          echo "BASE=$(git rev-parse HEAD~10)" >> "$GITHUB_ENV"
+          echo "PRODUCT=$(git rev-parse HEAD~1)" >> "$GITHUB_ENV"
+          git switch --detach HEAD~1
+          sudo apt-get -q update
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
+          rustup show
+      - name: Build the release UI harness on both revisions
+        run: |
+          set -euo pipefail
+          for rev in BASE PRODUCT; do
+            git switch --detach "${!rev}"
+            cargo test --release --locked -p bae-ui-motion --lib --no-run --message-format json-render-diagnostics > "$RUNNER_TEMP/build.json"
+            binary=$(jq -r 'select(.reason=="compiler-artifact" and .target.name=="bae_ui_motion" and .executable!=null)|.executable' "$RUNNER_TEMP/build.json")
+            cp "$binary" "$RUNNER_TEMP/$rev"
+          done
+      - name: Alternate both binaries on one CPU
+        run: |
+          set -euo pipefail
+          cpu=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
+          for rev in BASE PRODUCT PRODUCT BASE BASE PRODUCT; do
+            echo "TIMING $rev ${!rev} cpu=$cpu"
+            taskset -c "$cpu" "$RUNNER_TEMP/$rev" graph_speed_frame_cost_600 --ignored --test-threads=1 --nocapture
+          done
