@@ -1,0 +1,74 @@
+name: Check two collaboration clients
+'on':
+  push:
+    branches: [tmp/train-beta017-2-verify-mac]
+permissions:
+  contents: read
+  actions: read
+env:
+  TRIAL_SHA: e8cc2986a82ae2683bd2ab7f5ca5e1b56fe3727d
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: '0'
+defaults:
+  run:
+    shell: bash
+jobs:
+  verify:
+    name: try-${{ matrix.id }}
+    timeout-minutes: 32
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - id: mac
+            os: macos-26
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD^)" = "$TRIAL_SHA"
+      - uses: actions/download-artifact@v4
+        with:
+          name: trial-${{ matrix.id }}
+          run-id: 53063234720
+          github-token: ${{ github.token }}
+          path: product
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -q pillow
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop
+          python -m pip install -q comtypes
+      - if: runner.os == 'macOS'
+        run: |
+          swiftc tools/windows/seal_mac.swift -o "$RUNNER_TEMP/ax"
+          echo "SEAL_AX=$RUNNER_TEMP/ax" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/ax" resolution normal
+      - name: Shared file, sync, history setting and checkpoint
+        run: |
+          set -euo pipefail
+          mkdir -p proof
+          python -u tools/trial/try_shared.py 2>&1 | tee proof/walk.log
+      - name: Check both directions against v0.2.15
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          mkdir -p proof
+          python -u tools/trial/compat.py 2>&1 | tee proof/compat.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.id }}
+          retention-days: 7
+          path: |
+            proof/*.txt
+            proof/*.log
+            proof/*/*.json
+            proof/*/*.png
+          if-no-files-found: error
