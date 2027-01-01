@@ -20,3 +20,6 @@ fn record(step: &str, err: i32, value: &str) {
     let at = std::thread::current().id();
     log::note("session", step, "0101", err, &format!("{n} {at:?} {value}"));
 }
+mod edits;
+mod menus;
+mod panel;
