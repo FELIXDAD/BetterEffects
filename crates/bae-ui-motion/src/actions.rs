@@ -2033,6 +2033,29 @@ fn content_middle(layer: &bae_anim::EvaluatedLayer) -> Option<bae_anim::glam::DV
     Some((from.max(lo) + to.min(hi)) / 2.0)
 }
 
+/// Transform defaults which depend on the comp or the layer. Position is a
+/// number in the parent's space even when the parent has moved.
+pub(crate) fn reset_position(info: &CompInfo) -> bae_anim::glam::DVec3 {
+    bae_anim::glam::DVec3::new(f64::from(info.width) / 2., f64::from(info.height) / 2., 0.)
+}
+
+pub(crate) fn reset_anchor(layer: &bae_anim::EvaluatedLayer) -> bae_anim::glam::DVec3 {
+    match layer.kind {
+        LayerKind::Null | LayerKind::Shape | LayerKind::Text => bae_anim::glam::DVec3::ZERO,
+        _ => crate::render::layer_bounds(layer).map_or(layer.transform.anchor_point, |(a, b)| {
+            ((a + b) / 2.0).extend(0.0)
+        }),
+    }
+}
+
+pub(crate) fn reset_opacity(kind: &str) -> f64 {
+    if kind == LayerKind::Null.as_str() {
+        0.0
+    } else {
+        100.0
+    }
+}
+
 /// Layer ▸ Transform commands on `layers` at comp time `now`, as `attr.set_many`
 /// edits (a keyframe where the property is animated, like AE). Center In View
 /// and the Fit commands put a layer with a parent where they say, too (AE
@@ -2050,7 +2073,7 @@ fn transform_edits(
         return Vec::new();
     };
     let size = bae_anim::glam::DVec2::new(info.width.into(), info.height.into());
-    let center = (size / 2.0).extend(0.0);
+    let center = reset_position(info);
     // A 3D layer in the middle of the view: as far away as the camera's zoom.
     let camera = crate::viewer::view3d::active_camera(&comp, size);
     let in_view = camera.position() + camera.direction() * camera.zoom;
@@ -2074,18 +2097,11 @@ fn transform_edits(
                 t.anchor_point = c;
             }
             ids::RESET_TRANSFORM => {
-                // What a new layer has: Position in numbers, whatever the
-                // parent.
-                use bae_model::LayerKind::{Null, Shape, Text};
-                t.anchor_point = match l.kind {
-                    Null | Shape | Text => DVec3::ZERO,
-                    _ => crate::render::layer_bounds(l)
-                        .map_or(t.anchor_point, |(a, b)| ((a + b) / 2.0).extend(0.0)),
-                };
+                t.anchor_point = reset_anchor(l);
                 t.scale = DVec3::splat(100.0);
                 t.rotation = DVec3::ZERO;
                 t.orientation = DVec3::ZERO;
-                t.opacity = if l.kind == Null { 0.0 } else { 100.0 };
+                t.opacity = reset_opacity(l.kind.as_str());
                 t.position = center;
             }
             _ => {

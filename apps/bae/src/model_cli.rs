@@ -1,3 +1,4 @@
+//! `bae size`: report anonymous project byte counts without opening the project.
 //! `bae export-json`: print a project (or one sublayer / one prim) as readable JSON.
 //! `bae export-aep`: save it as an After Effects project, for an older version too.
 //!
@@ -112,12 +113,35 @@ impl AppModule for ModelCliModule {
         app.insert_resource(cli::Translator(std::sync::Arc::new(|en| {
             crate::i18n::tr(en).to_owned()
         })));
-        for command in [export, export_aep()] {
+        for command in [export, export_aep(), size()] {
             if let Err(error) = cli::implement(&registry, app.current_owner(), command) {
                 tracing::warn!("not registered: {error}");
             }
         }
     }
+}
+
+fn size() -> CliSubcommand {
+    CliSubcommand::new(
+        "size",
+        "Report stored and uncompressed property bytes by type, including the ten largest items",
+    )
+    .with_args(|cmd| {
+        cmd.arg(
+            Arg::new("project")
+                .value_name("PROJECT")
+                .required(true)
+                .value_parser(clap::value_parser!(PathBuf))
+                .help("The saved project file (.bae or .baez)"),
+        )
+    })
+    .with_run(|ctx| {
+        let path = ctx.matches.get_one::<PathBuf>("project").expect("required");
+        let report = bae_sync::size::measure(path)
+            .ok_or_else(|| anyhow::anyhow!("{}", crate::i18n::tr("Could not open the project.")))?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        Ok(ExitCode::SUCCESS)
+    })
 }
 
 fn export_aep() -> CliSubcommand {

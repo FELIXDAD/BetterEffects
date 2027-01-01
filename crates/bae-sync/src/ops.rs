@@ -129,6 +129,12 @@ impl<'d> Walker<'d> {
         }
     }
 
+    /// Share the walker for diagnostics (size report and oversized edit).
+    #[inline(never)]
+    pub fn walk_report(&mut self, span: IdSpan, f: &mut dyn FnMut(&OpInfo<'_>)) {
+        self.walk(span, f);
+    }
+
     /// Call `f` for every op in `span` that belongs to a prim, in order.
     pub fn walk(&mut self, span: IdSpan, mut f: impl FnMut(&OpInfo<'_>)) {
         for change in self.doc.export_json_in_id_span(span) {
@@ -298,7 +304,9 @@ pub(crate) fn agent_of(message: &serde_json::Value) -> Option<&str> {
 }
 
 /// `(author, label, agent)` of a commit message written by `Stage::transact`.
-fn parse_message(msg: Option<&str>) -> (Option<AuthorId>, Option<String>, Option<String>) {
+pub(crate) fn parse_message(
+    msg: Option<&str>,
+) -> (Option<AuthorId>, Option<String>, Option<String>) {
     let Some(v) = msg.and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok()) else {
         return (None, None, None);
     };

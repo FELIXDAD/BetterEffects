@@ -30,6 +30,8 @@ struct Entry {
     /// The client whose edits its user gave up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     give_up: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    compact: bool,
 }
 
 impl Pending {
@@ -42,12 +44,19 @@ impl Pending {
             list.retain(|e| e.path != place);
             list.push(Entry {
                 path: place.to_owned(),
+                compact: *how == HowToLeave::Compact,
                 give_up: match how {
-                    HowToLeave::Keep => None,
+                    HowToLeave::Keep | HowToLeave::Compact => None,
                     HowToLeave::GiveUp(client) => Some(client.as_str().to_owned()),
                 },
             });
         });
+    }
+
+    /// Reopening and closing again can enqueue a new fold while the
+    /// previous cut winds down. Never erase that fold or a discard.
+    pub(super) fn finish_cleanup(&self, place: &Path) {
+        self.change(|list| list.retain(|e| !e.compact || e.path != place));
     }
 
     pub(super) fn forget(&self, place: &Path) {
@@ -63,9 +72,13 @@ impl Pending {
             .into_iter()
             .map(|e| ToDo {
                 place: e.path,
-                how: match e.give_up.and_then(|id| ClientId::new(&id).ok()) {
-                    Some(client) => HowToLeave::GiveUp(client),
-                    None => HowToLeave::Keep,
+                how: if e.compact {
+                    HowToLeave::Compact
+                } else {
+                    match e.give_up.and_then(|id| ClientId::new(&id).ok()) {
+                        Some(client) => HowToLeave::GiveUp(client),
+                        None => HowToLeave::Keep,
+                    }
                 },
             })
             .collect()

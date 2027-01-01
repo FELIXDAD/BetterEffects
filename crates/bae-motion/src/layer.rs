@@ -243,6 +243,19 @@ impl CreateLayerParams {
     }
 }
 
+/// AE 26 default light placement. Measured center offsets at 1920 and
+/// 640 pixels wide are (80, -80, -666.67) and (26.67, -26.67, -222.22).
+pub fn default_light_position(info: &query::CompInfo) -> DVec3 {
+    let w = f64::from(info.width);
+    let offset = w / 24.0;
+    let zoom = bae_anim::default_camera_zoom(info.width, info.pixel_aspect);
+    DVec3::new(
+        w / 2.0 + offset,
+        f64::from(info.height) / 2.0 - offset,
+        -zoom / 4.0,
+    )
+}
+
 pub fn source_size_and_duration(
     stage: &Stage,
     source: &PrimPath,
@@ -529,10 +542,8 @@ impl Command for CreateLayer {
                             set(tx, &path, attr, value)?;
                         }
                     }
-                    // AE 26 puts a new light up and to the right of the comp
-                    // center, aiming at it: [cx + 80, cy - 80, -666.67].
                     if p.position.is_none() {
-                        position = [pos[0] + 80.0, pos[1] - 80.0, -2000.0 / 3.0];
+                        position = default_light_position(&info).to_array();
                     }
                 }
                 if let Some(p3) = p.position_3d {

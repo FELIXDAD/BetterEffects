@@ -147,7 +147,7 @@ impl Default for Backoff {
     fn default() -> Self {
         Backoff {
             first: Duration::from_millis(500),
-            max: Duration::from_secs(30),
+            max: Duration::from_secs(8),
             jitter: 0.25,
             stable_after: Duration::from_secs(10),
             failed_retry: Some(Duration::from_secs(60)),
@@ -465,6 +465,7 @@ impl Drop for Releasing {
 
 /// What a connect worker needs (everything but the target).
 struct Worker {
+    resume: crate::dir::Resume,
     client: ClientId,
     folder: DirConfig,
     /// Shared folders: join read-only when our lock file is denied, even if
@@ -607,7 +608,7 @@ impl Worker {
                 // there either; otherwise it was the lock file (one being
                 // deleted), and a later attempt gets it. Unless it was
                 // denied a few times in a row already: then it stays so.
-                let (dir, access) = match open_folder(path, &client, &self.folder) {
+                let (mut dir, access) = match open_folder(path, &client, &self.folder) {
                     Ok(dir) => (dir, Access::Write),
                     Err(e) => {
                         let denied =
@@ -622,6 +623,7 @@ impl Worker {
                         (dir, Access::Read)
                     }
                 };
+                dir.resume_from(self.resume.clone());
                 let tick = self.io_tick.unwrap_or(FOLDER_TICK);
                 let has_updates = dir.has_updates();
                 Ok(Link {
@@ -811,6 +813,7 @@ impl Alarm {
 /// Remote changes are imported with `Stage::import_updates` and never enter
 /// an undo stack (spec §1).
 pub struct Connection {
+    resume: crate::dir::Resume,
     target: Target,
     config: ConnectionConfig,
     session: SyncSession,
@@ -896,12 +899,14 @@ impl Connection {
         session_config.client = config.client.clone();
         let send_data = session_config.send_data;
         let mut session = SyncSession::new(session_config);
+        session.export_in_background(config.wake.clone());
         if let Some(p) = config.presence.clone() {
             session.set_presence(p);
         }
         let alarm = Alarm::spawn(config.wake.clone());
         let rng = RandomState::new().hash_one(config.client.as_str()) | 1;
         let mut c = Connection {
+            resume: Default::default(),
             target,
             config,
             session,
@@ -1049,6 +1054,13 @@ impl Connection {
     /// deleted branch listed either.
     fn show_notes(&mut self, held: &BTreeSet<DocKey>) {
         let shown = LinkNotes {
+            missing_logs: self
+                .raw_notes
+                .missing_logs
+                .iter()
+                .filter(|(doc, _, _)| held.contains(doc))
+                .cloned()
+                .collect(),
             last_error: self.raw_notes.last_error.clone(),
             not_written: (self.raw_notes.not_written.iter())
                 .filter(|(doc, _)| held.contains(doc))
@@ -1185,7 +1197,7 @@ impl Connection {
                         *since = Some(now);
                     }
                     if o.received >= self.session.config().max_messages_per_pump
-                        || self.session.pending_snapshot_requests() > 0
+                        || self.session.snapshot_needs_pump()
                         || self.session.is_importing()
                     {
                         // More may be waiting (messages, or snapshot requests
@@ -1485,6 +1497,7 @@ impl Connection {
         folder.rejoin |= self.rejoin;
         folder.first &= !self.rejoin;
         let worker = Worker {
+            resume: self.resume.clone(),
             client: self.config.client.clone(),
             folder,
             read_only_if_denied: self.lock_denied >= LOCK_DENIED_ATTEMPTS,
@@ -1917,6 +1930,7 @@ fn classify(e: &SyncError) -> Option<Failure> {
 struct Collect {
     msgs: Vec<Collected>,
     max_message: Option<usize>,
+    max_update: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -1931,6 +1945,7 @@ impl Collect {
         Collect {
             msgs: Vec::new(),
             max_message: link.max_message_size(),
+            max_update: link.max_update_size(),
         }
     }
 }
@@ -1957,6 +1972,10 @@ impl Transport for Collect {
 
     fn max_message_size(&self) -> Option<usize> {
         self.max_message
+    }
+
+    fn max_update_size(&self) -> Option<usize> {
+        self.max_update
     }
 }
 
@@ -3457,7 +3476,7 @@ mod tests {
     fn backoff_doubles_up_to_the_cap() {
         let b = Backoff::default();
         let d: Vec<u128> = (0..9).map(|n| b.delay(n).as_millis()).collect();
-        assert_eq!(d, [500, 1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+        assert_eq!(d, [500, 1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000]);
         assert_eq!(b.delay(u32::MAX), b.max);
     }
 

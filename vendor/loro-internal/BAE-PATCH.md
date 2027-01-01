@@ -7,7 +7,7 @@
 每处都有 `BAE patch` 注释：
 
 1. `LoroDoc::flush_for_export_step(cursor, max_blocks, max_containers)`（`src/loro.rs`），以及记位置的 `ExportFlushCursor`、表示结果的 `ExportFlushStep`（`More` / `Busy` / `Done`）。每次调用只把不超过 `max_blocks` 个变更块、或（变更块都编完以后）不超过 `max_containers` 个容器编码进文档的 kv 存储，然后放开文档的锁。做的就是快照导出开头那两段：
-   - 变更块：`ChangeStore::flush_some`（`src/oplog/change_store.rs`，`flush_and_compact` 里循环的那一段，从 cursor 记的块往后），由 `OpLog::flush_change_blocks`（`src/oplog.rs`）调用；
+   - 变更块用 `ChangeStore::pending_block` 取一块不可变引用，放开文档锁之后编码，再用 `publish_pending` 核对仍是原来那一块才提交。写入会触发写时复制，旧结果失效就从该块重试。协作回执用 `try_version` 取版本，操作日志忙时留到下一轮。
    - 容器：`InnerStore::flush_some`（`src/state/container_store/inner_store.rs`，`flush` 的那一段，从 cursor 记的槽位往后；已删除的根容器留给 `flush`），由 `ContainerStore::flush_some` 调用。
 2. 事务里有未提交的操作时返回 `Busy`，什么也不做：导出会先把它提交掉，把界面上的一次编辑拆成两个变更（前一半没有提交信息）。分离（detached）或浅（shallow）文档直接返回 `Done`：导出对它们走别的路。
 3. mergeable 子容器的父边按容器下标记住（`src/state/mergeable.rs` 的 `MergeableEdge`，`DocState::mergeable_edges`）。Loro 每应用一个本地操作都要检查目标容器没有被删（`DocState::is_deleted`），一路往上查每一级父容器还挂着它；对 mergeable 子容器，每一级都要重新解析容器名、算两次 CRC、分配几个字符串。现在每个容器只算一次：父容器下标、键、应有的标记值；之后每一级只查一次父 map 的这个键、比较 8 个字节。条目只取决于容器 ID，而容器下标永远对应同一个 ID（下标从不回收，见 `SharedArena::rollback`），所以不会过期。`get_logical_child_index` / `contains_logical_child` 多了子容器下标这个参数（调用处本来就有）。debug 构建里每次都和原来的解析结果比较。
@@ -24,20 +24,28 @@
 6. `join_updates`（`src/encoding.rs`，只加了函数，编码和解码都没改）：把几份增量（`FastUpdates`）并成一份。增量本来就是一串各自独立的变更块，导入时 Loro 会排序、跳过已有的，所以把块接在一起、重新写文件头和校验和就行。
 
 7. 增量分几份导入（`src/encoding.rs`，只加了函数，编码和解码都没改）。增量（`FastUpdates`）本来就是一串各自独立的变更块：
-   - `update_blocks` 检查校验和、列出每块的结尾和操作数（一次导入多少按操作数算，字节数说明不了要多久）；`update_of_blocks` 把其中连续几块包成一份单独的增量（新的文件头和校验和）。按顺序导入全部几份，等于导入原来那份。
-   - `update_in_small_blocks` 把每块改写成最多这么多次操作（`write_small_blocks`，`src/oplog/change_store.rs`）。Loro 估计一次 map 写入 3 字节，不管值多大，所以满 4 KiB 才另起一块要约 1400 次操作，导入一块要好几毫秒。改写不需要文档，在后台线程上做；切开变更的办法和 Loro 切超过上限的变更一样。
-   - `update_of_snapshot` 把快照里的全部变更写成这样的增量（`write_blocks_of_snapshot`）：快照只能一次导入，文档里已经有大部分内容时改用增量分几次。`known` 已有的块原样写出，不改写、也不去掉。
+   - `update_blocks` 检查校验和、列出每块的结尾和操作数（导入同时约束操作数和字节数）；`update_of_blocks` 把其中连续几块包成一份单独的增量（新的文件头和校验和）。按顺序导入全部几份，等于导入原来那份。
+   - `update_in_small_blocks` 把每块改写成最多这么多次操作（`write_small_blocks`，`src/oplog/change_store.rs`）。Loro 估计一次 map 写入 3 字节，不管值多大，所以满 4 KiB 才另起一块要约 1400 次操作，导入一块要好几毫秒。改写在接收端后台做，按 128 次操作和含头 1 MiB 两道上限切块。按平均大小试切，再核对编码长度，过大时减半，单个大值自成一块。
+   - `update_of_snapshot` 把快照里的全部变更写成这样的增量（`write_blocks_of_snapshot`）：快照只能一次导入，文档里已经有大部分内容时改用增量分几次。即使对方称已有某块，也照常检查两道上限。所有历史都带上，避免链路掌握的版本与本机实际版本不同而漏项。
 
 8. 树的合并不再把后来的操作撤掉重做（`src/diff_calc/tree.rs`、`src/oplog.rs`）。结果不变，只是少做：
    - 原来窗口从两个版本之间第一个操作（任何容器的）开始，窗口里的树操作全部撤掉，再按顺序重做，每个节点都报一次删除、一次新建，上层把它们的属性也重读一遍。现在窗口从第一个不同的树操作开始（`first_op_of_one`）。
    - 导入时（新版本包含旧版本），窗口里没有哪个移动可能成环，就把新操作直接插进去（`ops_to_insert`）：这时每个操作都有效，节点在哪里由关于它的最后一个操作决定，后来的操作不用撤。成环的可能按父节点的全部历史判断，宁可多算；可能成环时照原来的做。
    - `register_only_concurrency` 也认树：树的差别只由它自己在两个版本之间的操作算出，不看从哪里重放，所以两边同时加图层时不必从很早的共同版本重放全部历史。
 
-9. 合并要用的历史表可以提前分几次建（`src/history_cache.rs`、`src/oplog.rs`、`src/oplog/change_store.rs`、`src/diff_calc/tree.rs`、`src/loro.rs`，只加了函数）。`LoroDoc::prepare_to_merge_step` 每次读几个变更块，读完再按顺序执行几百个树操作，和 `ensure_all_caches_exist` 一次建成的表相同；中间来的编辑和导入照常记进去。没建完时有人要用，仍然当场一次建成。由后台线程一次一步地调，每步拿着文档的锁不到一毫秒。
+9. 合并要用的历史表可以提前分几次建（`src/history_cache.rs`、`src/oplog.rs`、`src/oplog/change_store.rs`、`src/diff_calc/tree.rs`、`src/loro.rs`，只加了函数）。`LoroDoc::prepare_to_merge_step` 每次读几个变更块，读完再按顺序执行几百个树操作，和 `ensure_all_caches_exist` 一次建成的表相同；中间来的编辑和导入照常记进去。没建完时有人要用，仍然当场一次建成。后台线程分步调用。第一次预读前，按作者核对内存中变更块的起止位置，已齐全时跳过压缩表扫描。从快照重开的文档可能只有末块，先在文档锁外读取共享字节的表副本。一次放回缺少的块头，保留其间改过的块。若期间表的版本变了则丢弃预读，首次访问仍会核对，缺块时沿用原读法。
 
 10. 从头到尾读一遍存着的 map（`src/stored.rs`，以及 `src/loro.rs` 的 `LoroDoc::stored_containers`、`src/state/value_decode.rs` 的 `visit_map`、`src/utils/kv_wrapper.rs` 的 `scan_in_steps`、`size`、两层 store 里的 `all_stored`，只加了函数）。`stored_containers` 给出 kv 存储这一刻的一份（共用字节，不复制内容），前提是所有容器都已经编码在里面：刚从快照读入的文档就是这样；有还没编码的改动、有未提交的操作、或者是裁过历史的文档，返回 `None`。`stored::read_map` 直接在字节上读一个 map：它在谁里面（名字里的各级键）、每个键的文字、哪些子 map 还在。里面有列表、别的容器，或者字节读不懂，就报错，由调用的人改用原来的办法。不改文档，也不在文档里留下解码后的东西。
 
+11. `ChangeStore::update_block_hint` 统计一段操作里的实际文本、二进制和列表值，避免把一笔很大的写入算成几个字节。`ChangeStore::export_ranges_aside`（`src/oplog/change_store.rs`）在已有的变更存储句柄上导出固定范围，复用原有的编码函数。后台只读已提交的操作，不触发文档提交，编码时也不占着文档的操作日志锁。调用方复核每位作者的覆盖范围。
+
+12. `LoroDoc::shallow_root_bytes` 和 `ChangeStore::history_bytes` 读取浅快照根、日志存储的长度，另估算还没写入的块，供回看版本之前估算内存使用。它不复制数据，也不改变存储格式。
+
+13. 首次并发导入（`src/oplog/loro_dag.rs`）计算依赖版本时，快照如只有一个末端，其余操作都是该末端的祖先。记住快照版本，按需解开含该末端的块时，把该作者计数退到整个线性节点的起点，得到节点之前的版本。节点切分沿用 `slice`。多末端照旧回溯，空文档导入失败回滚时清除记录。测试见 `bae-sync` 的 `first_overlap_uses_the_snapshot_tip_without_loading_its_ancestors`。
+
 ## 为什么
+
+第 11 条：协作发送大批修改时，普通导出会先提交文档正在进行的编辑。后台导出需要只读取发起时已经提交的区间，让界面里的新编辑按原来的时机提交。
 
 第 10 条：打开工程时要读出每个对象，一个对象在 Loro 里是七八个 map（它自己、属性表、每个属性一个、每个属性的关键帧一个）。原来一个一个按长名字去找，每次都要拼出、登记各级容器的名字，解码后的内容还留在文档里。（前后的时间和内存见 `crates/bae-model/src/sublayer/stored.rs` 和加进来的 PR。）
 

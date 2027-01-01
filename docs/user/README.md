@@ -6,7 +6,8 @@
   <a href="https://github.com/FELIXDAD/BetterEffects/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-%E6%9C%80%E6%96%B0%E7%89%88-3B6BFF?style=flat&labelColor=24292f" alt="下载最新版"></a>
   <img src="https://img.shields.io/badge/macOS%20%7C%20Windows-3B6BFF?style=flat" alt="支持 macOS 和 Windows">
   <a href="https://www.bilibili.com/video/BV1cbSGz1EgS"><img src="https://img.shields.io/badge/B%20%E7%AB%99-%E8%A7%86%E9%A2%91%E4%BB%8B%E7%BB%8D-3B6BFF?style=flat&labelColor=24292f&logo=bilibili&logoColor=white" alt="B 站上的视频介绍"></a>
-  <a href="https://qm.qq.com/q/wgpptdayJM"><img src="https://img.shields.io/badge/QQ%20%E7%BE%A4-1141870662-3B6BFF?style=flat&labelColor=24292f&logo=qq&logoColor=white" alt="BAE 交流 1 群，QQ 群号 1141870662，点开加入"></a>
+  <a href="https://qm.qq.com/q/HYsLePH8US"><img src="https://img.shields.io/badge/QQ%202%20%E7%BE%A4-619894043-3B6BFF?style=flat&labelColor=24292f&logo=qq&logoColor=white" alt="BAE 交流 2 群，QQ 群号 619894043，点开加入"></a>
+  <a href="https://qm.qq.com/q/wgpptdayJM"><img src="https://img.shields.io/badge/QQ%201%20%E7%BE%A4-1141870662%EF%BC%88%E5%BF%AB%E6%BB%A1%E4%BA%86%EF%BC%89-57606A?style=flat&labelColor=24292f&logo=qq&logoColor=white" alt="BAE 交流 1 群（快满了），QQ 群号 1141870662，点开加入"></a>
 </p>
 
 <h2 align="center">想做什么，从这里找。</h2>
@@ -183,7 +184,7 @@
 
 ## 这一版有什么新的
 
-[0.2.16](../releases/0.2.16.md)、[0.2.15](../releases/0.2.15.md)、[0.2.14](../releases/0.2.14.md)、[0.2.13](../releases/0.2.13.md)、[0.2.12](../releases/0.2.12.md)、[0.2.11](../releases/0.2.11.md) 和 [0.2.10](../releases/0.2.10.md) 的发布说明，更早的在[更新记录](../../CHANGELOG.md)里。
+[0.2.17](../releases/0.2.17.md)、[0.2.16](../releases/0.2.16.md)、[0.2.15](../releases/0.2.15.md)、[0.2.14](../releases/0.2.14.md)、[0.2.13](../releases/0.2.13.md)、[0.2.12](../releases/0.2.12.md)、[0.2.11](../releases/0.2.11.md) 和 [0.2.10](../releases/0.2.10.md) 的发布说明，更早的在[更新记录](../../CHANGELOG.md)里。
 
 ---
 

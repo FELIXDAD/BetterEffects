@@ -254,7 +254,7 @@ impl Market {
         named: Option<&str>,
         to: &Path,
         stop: &AtomicBool,
-        at: &dyn Fn(u64),
+        at: &dyn Fn(bae_platform::download::Progress),
     ) -> Result<(), Problem> {
         let right = |path: &Path| {
             measure(path).is_ok_and(|(size, sha256)| size == file.size && sha256 == file.sha256)
@@ -279,24 +279,20 @@ impl Market {
             fs::write(&part, fs::read(here)?)?;
             return Ok(fs::rename(&part, to)?);
         }
-        let beside = name.map_or(&[][..], |_| beside).iter().cloned();
-        let places: Vec<String> = own.clone().into_iter().chain(beside).collect();
-        // (What the first one said is what is told: it is where the file belongs.)
-        fetch::first(&places, |place| {
-            let url = match (own.as_deref() == Some(place), name) {
-                (false, Some(name)) => format!("{place}/{name}"),
-                _ => place.to_owned(),
-            };
-            fetch::file(&url, &part, file.size, stop, at)?;
-            if right(&part) {
-                tracing::info!("market: {url}");
-                return Ok(());
-            }
-            // Somebody else's file: nothing of it stays.
-            let _ = fs::remove_file(&part);
-            Err(Fetching::Damaged)
-        })
+        let mut urls: Vec<_> = own.into_iter().collect();
+        if let Some(name) = name {
+            urls.extend(beside.iter().map(|place| format!("{place}/{name}")));
+        }
+        let index = fetch::verified(
+            &urls,
+            &part,
+            file.size,
+            fetch::Control::Stop(stop),
+            at,
+            &|| Ok(right(&part)),
+        )
         .map_err(Problem::Fetching)?;
+        tracing::info!("market: {}", urls[index]);
         fs::rename(&part, to)?;
         Ok(())
     }
@@ -365,7 +361,7 @@ impl Market {
         listing: &Listing,
         release: &Release,
         stop: &AtomicBool,
-        at: &dyn Fn(u64),
+        at: &dyn Fn(bae_platform::download::Progress),
     ) -> Result<Staged, Problem> {
         self.bring(&listing.id, release, &self.beside(), stop, at)
     }
@@ -377,7 +373,7 @@ impl Market {
         release: &Release,
         beside: &[String],
         stop: &AtomicBool,
-        at: &dyn Fn(u64),
+        at: &dyn Fn(bae_platform::download::Progress),
     ) -> Result<Staged, Problem> {
         if release.package.size > crate::files::MOST_BYTES {
             return Err(Problem::TooLarge);
@@ -446,7 +442,7 @@ impl Market {
         update: &Update,
         catalog: Option<&Catalog>,
         stop: &AtomicBool,
-        at: &dyn Fn(u64),
+        at: &dyn Fn(bae_platform::download::Progress),
     ) -> Result<(Staged, Origin), Problem> {
         match &update.from {
             UpdateFrom::Market(from) => {
