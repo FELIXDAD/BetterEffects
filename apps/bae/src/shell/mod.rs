@@ -290,7 +290,6 @@ fn agent_selection(s: &bae_ui_motion::Session) -> bae_agent::Selection {
 /// Events delivered to the event loop from other threads.
 #[derive(Debug)]
 enum UserEvent {
-    RetireAePanel(Arc<str>),
     /// egui asked for a repaint after `delay`.
     Repaint {
         delay: Duration,
@@ -305,6 +304,8 @@ enum UserEvent {
     /// Control+Space was pressed, and the system kept it ([`quick_keys::taken`]).
     #[cfg(target_os = "macos")]
     ControlSpace,
+    /// A discovered ScriptUI or CEP panel has just been unregistered.
+    RetireAePanel(Arc<str>),
     /// The GPU device was lost (not destroyed on purpose).
     DeviceLost,
     /// A screen reader or UI automation client asked for the accessibility
