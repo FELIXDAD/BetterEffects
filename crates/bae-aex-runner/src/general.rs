@@ -183,6 +183,26 @@ pub(crate) fn view(pixels: Vec<[u32; 4]>) -> Option<(u64, Vec<[u32; 4]>)> {
     }
 }
 
+/// Keep the pipes until the descriptor following the answer has also been read.
+pub(crate) fn channels(
+    q: Question,
+) -> Option<(
+    Vec<bae_aex_host::general::Channel>,
+    Option<bae_ipc::shm::Mapping>,
+)> {
+    if asks() {
+        return None;
+    }
+    let mut line = turn();
+    if !line.0.works {
+        return None;
+    }
+    let Request::Answer(Answer::Channels(list, spec)) = line.ask(&Reply::Asks(q))? else {
+        return None;
+    };
+    Some((list, spec.map(|s| s.open()).transpose().ok()?))
+}
+
 /// Only a host that advertises progress understands this question.
 pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
