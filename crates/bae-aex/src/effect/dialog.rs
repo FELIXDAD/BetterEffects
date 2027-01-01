@@ -2,7 +2,7 @@
 //! values and parameter order. The project stores only stable disk ids.
 
 use super::*;
-use bae_aex_host::ipc::{Dialog, DialogResult, ItemView, KeptData, PluginScript};
+use bae_aex_host::ipc::{ArbitraryKeys, Dialog, DialogResult, ItemView, KeptData, PluginScript};
 pub use bae_aex_host::ipc::{DialogAction, ParamControls, ParamUi};
 use bae_aex_host::ui::{UiAnswer, UiEventKind};
 use bae_model::{PrimType, Stage, effect::param_attr};
@@ -164,6 +164,70 @@ fn plugin_of(stage: &Stage, effect: &PrimPath) -> Option<Arc<AexEffect>> {
         return None;
     }
     find(prim.value("match_name")?.as_str()?)
+}
+
+/// A system clipboard conversion is opt-in. It uses a short-lived runner so
+/// a declined selector cannot discard a live render instance.
+pub struct ArbitraryColumn {
+    plugin: Arc<Plugin>,
+    disk: u32,
+    /// The effect and parameter as shown on the timeline.
+    pub labels: [String; 2],
+}
+
+impl ArbitraryColumn {
+    /// Resolve a selected effect attribute by disk ID, never by its name.
+    pub fn of(stage: &Stage, effect: &PrimPath, attr: &str) -> Option<Self> {
+        let disk = bae_model::effect::param_id(attr)?;
+        let fx = plugin_of(stage, effect)?;
+        let p = fx.params.iter().find(|p| p.disk_id.0 == disk)?;
+        if !matches!(p.kind, ParamKind::ArbitraryData { .. }) {
+            return None;
+        }
+        Some(Self {
+            plugin: fx.plugin.clone(),
+            disk,
+            // Clipboard labels count the effect in the stack and the input
+            // layer as parameter one. Disk IDs are private to the plug-in.
+            labels: [
+                format!(
+                    "{} #{}",
+                    fx.def.name,
+                    stage
+                        .children_of_type(&effect.parent()?, &PrimType::EFFECT)
+                        .iter()
+                        .position(|other| other == effect)?
+                        + 1
+                ),
+                format!("{} #{}", p.name.as_str(), p.index.checked_add(1)?),
+            ],
+        })
+    }
+
+    fn convert(&self, values: ArbitraryKeys) -> Option<ArbitraryKeys> {
+        let mut runner = self.plugin.start_runner().ok()?;
+        let loaded = runner.load(&self.plugin.path, self.plugin.effect).ok()?;
+        let param = loaded.params.iter().find(|p| {
+            p.disk_id.0 == self.disk && matches!(p.kind, ParamKind::ArbitraryData { .. })
+        })?;
+        runner.arbitrary_keys(param.index, values).ok()?
+    }
+
+    /// Convert one property in a single request.
+    pub fn print(&self, values: Vec<bae_model::Bytes>) -> Option<Vec<String>> {
+        match self.convert(ArbitraryKeys::Data(values))? {
+            ArbitraryKeys::Text(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    /// Return all keys or none on any malformed row.
+    pub fn scan(&self, values: Vec<String>) -> Option<Vec<bae_model::Bytes>> {
+        match self.convert(ArbitraryKeys::Text(values))? {
+            ArbitraryKeys::Data(values) => Some(values),
+            _ => None,
+        }
+    }
 }
 
 /// What the plug-in of `effect` is called in the menu.
