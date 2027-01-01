@@ -381,8 +381,8 @@ const ZH: &[(&str, &str)] = &[
     ("Text Color", "文本颜色"),
     ("Current Time Indicator", "当前时间指示器"),
     (
-        "Color Theme applies to the Adobe skin.",
-        "颜色主题只用于 Adobe 皮肤。",
+        "Color Theme applies to the Classic skin.",
+        "颜色主题只用于经典皮肤。",
     ),
     (
         "Text contrast: body {body}:1, secondary {secondary}:1",
