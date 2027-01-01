@@ -182,6 +182,25 @@ mod tests {
     }
 
     #[test]
+    fn actor_archive_keeps_its_motion_only_manifest_and_tiles() {
+        let text = "skin_version = 2\n[[actor]]\nwho='agent:*'\nidle={file='actors/rest.png'}";
+        let mut skin = Skin::from_toml("custom-1", text).unwrap();
+        assert!(skin.export_bytes().is_err());
+        assert!(skin.load_resources(|_, _| Ok(vec![0])).is_err());
+        skin.load_resources(|_, _| Ok(png(1))).unwrap();
+        assert_eq!(skin.file_extension(), "zip");
+        let archive = skin.export_bytes().unwrap();
+        let back = Skin::from_archive(&skin.id, &archive).unwrap();
+        assert_eq!(back, skin);
+        assert!(
+            bae_prefs::skin::resolve_toml(&back.to_toml())
+                .unwrap()
+                .motion_only
+        );
+        assert_eq!(Skin::from_json(&skin.id, &skin.to_json()).unwrap(), skin);
+    }
+
+    #[test]
     fn images_are_bounded_and_prepared_before_activation() {
         let source = "skin_version = 2\n[background]\nfile = 'background.png'\nblur = 3";
         let mut skin = Skin::from_toml("custom-1", source).unwrap();

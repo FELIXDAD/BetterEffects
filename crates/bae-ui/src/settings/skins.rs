@@ -756,6 +756,18 @@ mod tests {
     }
 
     #[test]
+    fn motion_import_leaves_the_palette_in_place() {
+        let mut dialog = SettingsDialog::default();
+        dialog.open(Some("appearance"), &bae_prefs::Preferences::default());
+        dialog.set(keys::SKIN, "nord");
+        dialog
+            .import_skin("skin_version=2\n[motion]\nbounce=0.15")
+            .unwrap();
+        assert_eq!(dialog.draft().str(keys::SKIN), "nord");
+        assert_eq!(dialog.draft().str("appearance.motion_skin"), "custom-1");
+    }
+
+    #[test]
     fn hovering_waits_and_does_not_save_or_notify_the_project() {
         let mut dialog = SettingsDialog::default();
         let store = bae_prefs::PrefsStore::default();
