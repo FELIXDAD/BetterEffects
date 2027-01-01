@@ -14,7 +14,8 @@ pub struct Inventory {
     strokes: usize,
     keyframes: u64,
     keyframe_bytes: usize,
-    effect_state_bytes: usize,
+    /// Raw effect payload, before the native document encodes its history.
+    pub effect_state_bytes: usize,
     largest_image_pixels: u64,
     largest_block_bytes: usize,
 }

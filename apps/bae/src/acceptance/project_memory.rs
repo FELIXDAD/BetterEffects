@@ -1,6 +1,6 @@
 //! Generate one synthetic AE file per process, then measure it in a fresh
 //! process. Set BAE_MEMORY_PROJECT to the file, named after a case below.
-//! For movies, put a ten-minute 320x180 movie called sample.mov beside it.
+//! For movies, put a ten-minute 320x180 QuickTime Animation sample.mov beside it.
 
 use super::*;
 use bae_interop_ae::{Interchange, aep, format::Generator, names};
@@ -150,6 +150,21 @@ fn generate_case() {
                 ("out_point", length.clone()),
             ],
         );
+        if case == "movies" {
+            // A sequence of cuts. All 73 long sources are in the project,
+            // each drawn over its own part of the timeline.
+            let cut = |i| Value::Time(Time::from_seconds(600. * i as f64 / count as f64));
+            for (key, value) in [
+                ("in_point", cut(i)),
+                ("out_point", cut(i + 1)),
+                ("start_time", cut(i)),
+            ] {
+                layer
+                    .spec
+                    .attrs
+                    .insert(key.into(), AttrSpec::with_value(value));
+            }
+        }
         let mut opacity = AttrSpec::default();
         for j in 0..if case == "keys" { 10000 } else { 2 } {
             let time = rate.frame_to_time(if case == "keys" { j } else { j * 100 });
@@ -299,8 +314,11 @@ fn profile_case() {
     h.state().session().lock().open_comp(&info.path);
     measure("idle", || {
         settle(&mut h);
+        if case == "movies" {
+            key(&mut h, Modifiers::NONE, Key::Escape);
+        }
         while opened_at.elapsed() < Duration::from_secs(10) + Duration::from_millis(100)
-            || super::project_playback::picture(&h, &registry).is_none()
+            || (case != "movies" && super::project_playback::picture(&h, &registry).is_none())
         {
             assert!(opened_at.elapsed() < Duration::from_secs(120), "no preview");
             frame(&mut h);
@@ -322,7 +340,22 @@ fn profile_case() {
         "keys" => assert!(keys >= 100000),
         "paint" => assert_eq!(strokes, 512),
         "layers" => assert_eq!(layers, 1200),
-        "movies" => assert_eq!(layers, 73),
+        "movies" => {
+            assert_eq!(layers, 73);
+            let mut found = 0;
+            for path in stage.traverse() {
+                let p = stage.prim(&path).unwrap();
+                if let Some(name) = p.value("file:original").and_then(Value::as_str)
+                    && std::path::Path::new(name).is_file()
+                {
+                    found += 1;
+                }
+            }
+            println!(
+                "movies_found={found} first_picture={}",
+                super::project_playback::picture(&h, &registry).is_some()
+            );
+        }
         _ => {}
     }
     measure("scrub", || {
@@ -335,6 +368,7 @@ fn profile_case() {
             std::thread::sleep(Duration::from_millis(16));
         }
     });
+    let mut played = false;
     measure("play", || {
         for _ in 0..5 {
             if h.state().is_playing() {
@@ -373,10 +407,30 @@ fn profile_case() {
             costs[n / 2],
             costs[95 * n / 100]
         );
-        assert!(changes > 0, "playhead did not move");
+        played = changes > 0 && last.is_some();
     });
+    assert!(played, "no moving playhead with a preview picture");
     if matches!(case, "opaque" | "state") {
         assert!(opened <= 6 * 506 + 1024);
+    }
+    if case == "state" {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("auto.bae");
+        measure("native_copy", || h.state().doc.save_copy(&backup).unwrap());
+        drop(h);
+        let reopened = bae_model::Project::open(&backup).unwrap();
+        let mut states = Vec::new();
+        for path in reopened.stage.traverse() {
+            let p = reopened.stage.prim(&path).unwrap();
+            if let Some(Value::Bytes(blob)) = p.value(bae_model::effect::STATE_ATTR) {
+                assert_eq!(blob.len(), (505 << 20) / 32);
+                assert!(blob.iter().all(|&b| b == blob[0]));
+                states.push(blob[0]);
+            }
+        }
+        states.sort_unstable();
+        assert_eq!(states, (0..32).collect::<Vec<_>>());
+        println!("native_copy_states={}", states.len());
     }
     if case == "opaque" {
         assert!(

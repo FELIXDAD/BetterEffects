@@ -2054,9 +2054,12 @@ impl Document {
     /// Adopt the exact bytes and model loaded by the Open Project worker.
     pub fn replace_from_ae(&mut self, opened: impl Into<ReadProject>, source: AepSource) {
         self.replace(opened);
+        // Saving back to AE does not need a native history. For a large
+        // effect payload let the first native save or auto-save encode it.
+        if !source.defer_native_encoding {
+            self.project.encode_ahead();
+        }
         self.aep = Some(source.into());
-        // Every layer is a new operation to encode: do it before the user saves.
-        self.project.encode_ahead();
     }
 
     /// Which project is open, counted: another one after Open or New Project.

@@ -37,6 +37,8 @@ fn proxies(stage: &Stage) -> Proxies {
 }
 
 pub struct AepSource {
+    /// An opening hint for native backup preparation only, never persisted.
+    pub defer_native_encoding: bool,
     proxies: Proxies,
     path: PathBuf,
     bytes: Vec<u8>,
@@ -162,7 +164,15 @@ pub fn load_ae(path: &Path, effects: EffectLookup<'_>) -> anyhow::Result<(Opened
     if let Some(view) = ViewState::in_ae(&bytes, &project.stage) {
         view.save_in(&mut project.manifest);
     }
+    // A native backup encodes binary values as base64 and retains the
+    // serialized change blocks. A 505 MiB state added 1.5 GiB while idle.
+    // Keep this optional work off the opening path for large payloads.
+    // Count borrowed chunks here on the file worker, never on a UI frame.
+    const HEAVY_STATE: usize = 128 << 20;
+    let defer_native_encoding = bytes.len() >= HEAVY_STATE
+        && aep::Inventory::measure(&bytes).is_some_and(|i| i.effect_state_bytes >= HEAVY_STATE);
     let source = AepSource {
+        defer_native_encoding,
         proxies: proxies(&project.stage),
         path: path.to_owned(),
         older: aep::older(&bytes),
@@ -511,6 +521,7 @@ fn commit_aep(
         .or_else(|| source.and_then(|s| s.path().file_name().map(Path::new)));
     let notes = saved_notes(notes, made.anew, old);
     let saved = AepSource {
+        defer_native_encoding: false,
         proxies: made.proxies,
         path: path.to_owned(),
         bytes: made.bytes,
@@ -2000,6 +2011,7 @@ mod tests {
             bae_interop_ae::open_document_into(&input, &file, &mut project.stage, &|_| None)
                 .unwrap();
             let source = AepSource {
+                defer_native_encoding: false,
                 proxies: proxies(&project.stage),
                 older: None,
                 saved_25: None,
