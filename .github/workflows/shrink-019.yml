@@ -1,0 +1,45 @@
+name: Check shared icon slots and lossless skin data
+on:
+  push:
+    branches: [tmp/skin-019-shrink1]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_LANG: en
+  XDG_RUNTIME_DIR: /tmp/bae-skin-runtime
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          echo "BAE_HOME=$RUNNER_TEMP/empty" >> "$GITHUB_ENV"
+          sudo apt-get -q update
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth xdotool fonts-noto-cjk fonts-dejavu-core dbus-x11 ffmpeg > /dev/null
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Compare preset text, icon mappings, order, and serialization
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-ui -p bae-ui-motion --lib -- presets_load_and_set_every_color files_round_trip versioned_metrics_and_assets_round_trip_and_bind_together old_bae_selection_survives_upgrade_and_motion_is_opt_in icon_slots_follow_names_across_gaps_and_unknown_icons blob_parses skin_paths_replace_only_the_named_icon_and_reset_existing_atlases skin_order_only_reorders_the_groups_that_are_listed
+          python3 -c 'from pathlib import Path; print("Original:",sum(p.stat().st_size for p in Path("assets/skins").glob("*.toml")),"zlib:",sum(p.stat().st_size for p in Path("target/debug/build").glob("bae-prefs-*/out/skins.z")))'
+      - name: Lint the changed crates
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-prefs -p bae-ui -p bae-ui-motion --all-targets --no-deps -- -D warnings
+          cargo check --locked -p bae-prefs --no-default-features
