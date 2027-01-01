@@ -2,18 +2,7 @@
 // Font objects of a TextDocument, `project.usedFonts` and `replaceFont`.
 (function (g) {
   "use strict";
-  var H = __lib.host, all = null, byName = new Map(), byId = new Map(), lastId = 0, revision = 0;
-  // The main engine lives across runs. A replacement can keep the PostScript name.
-  function refresh() {
-    var now = H("fonts", { revision: true });
-    if (now !== revision) {
-      revision = now;
-      all = null;
-      byName = new Map();
-      byId = new Map();
-    }
-    return now;
-  }
+  var H = __lib.host, all = null, byName = new Map(), ids = new Map(), byId = [];
   function wrong(member, v) {
     throw new Error("After Effects error: Unable to " + member + " " + v + " is not of the correct type.");
   }
@@ -23,14 +12,14 @@
     var known = byName.get(face.postScriptName);
     if (known) return known;
     known = new Font();
-    Object.defineProperty(known, "_id", { value: ++lastId });
+    byId.push(known);
     Object.defineProperty(known, "_face", { value: face });
-    byId.set(lastId, known);
+    ids.set(known, byId.length);
     byName.set(face.postScriptName, known);
     return known;
   }
   var MEMBERS = {
-    fontID: function () { return this._id; },
+    fontID: function () { return ids.get(this); },
     // A variable font's axes and where this one is on them.
     designAxesData: axes(function (a) { return { name: a.name, tag: a.tag, min: a.min, max: a.max, default: a.default }; }),
     designVector: axes(function (a) { return a.value; }),
@@ -68,12 +57,11 @@
     }).join("");
   };
   // The font a text names; one that is not installed is a substitute.
-  function named(name) { refresh(); return byName.get(name) || font(H("fonts", { name: name })); }
+  function named(name) { return byName.get(name) || font(H("fonts", { name: name })); }
   function used() { return H("usedFonts"); }
   function Fonts() {}
   getters(Fonts.prototype, {
     allFonts: function () {
-      refresh();
       all = all || H("fonts", {}).map(function (family) { return family.map(font); });
       return all.map(function (family) { return family.slice(); });
     },
@@ -86,19 +74,18 @@
     fontsDuplicateByPostScriptName: function () { return []; },
     favoriteFontFamilyList: function () { return []; },
     mruFontFamilyList: function () { return []; },
-    fontServerRevision: refresh
+    fontServerRevision: function () { return 1; }
   });
   Fonts.prototype.getFontsByPostScriptName = function (name) {
     var f = named(String(name));
     return f.isSubstitute || f.postScriptName !== String(name) ? [] : [f];
   };
   Fonts.prototype.getFontsByFamilyNameAndStyleName = function (family, style) {
-    refresh();
     return H("fonts", { family: String(family) }).map(font).filter(function (f) {
       return f.familyName === String(family) && f.styleName === String(style);
     });
   };
-  Fonts.prototype.getFontByID = function (id) { refresh(); return byId.get(Number(id)); };
+  Fonts.prototype.getFontByID = function (id) { return byId[id - 1]; };
   Fonts.prototype.pollForAndPushNonSystemFontFoldersChanges = function () { return false; };
   g.Font = Font;
   var fonts = new Fonts();

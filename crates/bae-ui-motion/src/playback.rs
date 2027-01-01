@@ -65,8 +65,6 @@ struct SceneKey {
     sources: Option<u64>,
     /// [`PlaybackPreview::effects_version`].
     effects: Option<u64>,
-    /// [`crate::effects_in_use::EffectsInUse::fonts`]. (What is on the disk goes by its content.)
-    fonts: u64,
     /// Half-float frames in the window's extended range: a 32-bpc project
     /// with HDR previews on a display that has the range (8 and 16 bpc have
     /// no super-whites: their frames stay 8-bit, the memory unchanged).
@@ -111,9 +109,6 @@ impl SceneKey {
         if self.effects != old.effects {
             what.push("effects");
         }
-        if self.fonts != old.fonts {
-            what.push("fonts");
-        }
         what.join(", ")
     }
 
@@ -125,15 +120,11 @@ impl SceneKey {
             && self.scope_source == other.scope_source
             && self.sources == other.sources
             && self.effects == other.effects
-            && self.fonts == other.fonts
     }
 
     /// Whether frames of the one are still right where the other is shown, but for edits.
     fn same_sources(&self, other: &Self) -> bool {
-        self.files == other.files
-            && self.sources == other.sources
-            && self.effects == other.effects
-            && self.fonts == other.fonts
+        self.files == other.files && self.sources == other.sources && self.effects == other.effects
     }
 }
 
@@ -1867,7 +1858,6 @@ impl PlaybackPreview {
             scope_source: crate::scopes::needs_working_frame(repaint),
             sources: sources.map(|s| s.0.generation()),
             effects: effects.map(|e| self.effects_version(stage, e)),
-            fonts: (self.effects_in_use).fonts(stage, bae_text::fonts_version() as u64),
         };
         let (fps, mut dragging_time) =
             resources
@@ -4488,7 +4478,6 @@ mod tests {
             scope_source: false,
             sources: None,
             effects: None,
-            fonts: 0,
             float,
         };
         assert_ne!(key(true).frame(Time::ZERO), key(false).frame(Time::ZERO));

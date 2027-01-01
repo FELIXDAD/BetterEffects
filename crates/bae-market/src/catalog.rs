@@ -69,25 +69,15 @@ pub enum Kind {
     Script,
     #[serde(rename = "ae-plugin")]
     AePlugin,
-    #[serde(rename = "ae-script")]
-    AeScript,
-    #[serde(rename = "ae-extension")]
-    AeExtension,
-    Font,
-    Skin,
 }
 
 impl Kind {
-    const ALL: [Kind; 9] = [
+    const ALL: [Kind; 5] = [
         Kind::Effect,
         Kind::Preset,
         Kind::Template,
         Kind::Script,
         Kind::AePlugin,
-        Kind::AeScript,
-        Kind::AeExtension,
-        Kind::Font,
-        Kind::Skin,
     ];
 
     /// What `manifest` mainly is.
@@ -108,10 +98,6 @@ impl Kind {
             Kind::Template => "template",
             Kind::Script => "script",
             Kind::AePlugin => "ae-plugin",
-            Kind::AeScript => "ae-script",
-            Kind::AeExtension => "ae-extension",
-            Kind::Font => "font",
-            Kind::Skin => "skin",
         }
     }
 }
@@ -241,12 +227,11 @@ impl Release {
         let version = semver::Version::parse(bae_platform::VERSION).expect("BAE's own version");
         let here = bae_plugin::id::current_platform();
         // (Of what can do everything, only this is installed.)
-        let known = crate::ask::INSTALLED;
-        let known = self
+        let script = self
             .permissions
             .iter()
-            .any(|key| known.contains(&key.as_str()));
-        (self.level != Level::Native || known)
+            .any(|key| key == crate::ask::AE_PLUGIN);
+        (self.level != Level::Native || script)
             && self
                 .bae
                 .as_ref()
@@ -282,9 +267,6 @@ pub struct Listing {
     /// It is had from this page only, not from the market: it has no versions here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<String>,
-    /// The languages a font is for, by their codes.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub languages: Vec<String>,
     /// More words it is found by, of both languages.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -300,35 +282,8 @@ pub struct Listing {
 }
 
 impl Listing {
-    /// A website is the sole destination. It must not be mixed with installable packages.
-    pub fn website(&self) -> Option<&str> {
-        let url = self.site.as_deref()?;
-        let rest = url.strip_prefix("https://")?;
-        let host = rest.split(['/', '?', '#']).next()?;
-        (self.versions.is_empty()
-            && self.follow.is_none()
-            && host
-                .split('.')
-                .all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-'))
-            && host
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
-            && !rest.contains('\\')
-            && !rest.contains(char::is_whitespace)
-            && !rest.contains(char::is_control))
-        .then_some(url)
-    }
-
-    /// Can be installed here or has a link to the author.
-    pub fn available(&self) -> bool {
-        self.newest().is_some() || self.website().is_some()
-    }
-
     /// The newest version for this BAE.
     pub fn newest(&self) -> Option<&Release> {
-        if self.site.is_some() {
-            return None;
-        }
         (self.versions.iter().filter(|r| r.fits())).max_by(|a, b| a.version.cmp(&b.version))
     }
 
@@ -356,7 +311,6 @@ impl Listing {
             score += match () {
                 () if self.name.has(word) => 8,
                 () if self.tags.iter().any(tag) || self.id.contains(word) => 4,
-                () if self.languages.iter().any(|l| is_language(l, word)) => 4,
                 () if self.summary.has(word) || self.author.name.to_lowercase().contains(word) => 2,
                 () if self.about.has(word) => 1,
                 () => return 0,
@@ -364,32 +318,6 @@ impl Listing {
         }
         score.max(1)
     }
-}
-
-/// What a language calls itself, by its code: read where nobody reads the interface's language.
-pub fn language_name(tag: &str) -> &str {
-    match tag {
-        "en" => "English",
-        "zh-CN" => "简体中文",
-        "zh-TW" => "繁體中文",
-        "ja" => "日本語",
-        "ko" => "한국어",
-        "fr" => "Français",
-        "de" => "Deutsch",
-        "es" => "Español",
-        "it" => "Italiano",
-        "pt" => "Português",
-        "ru" => "Русский",
-        "vi" => "Tiếng Việt",
-        "th" => "ไทย",
-        "ar" => "العربية",
-        _ => tag,
-    }
-}
-
-/// Whether somebody who writes `word` (in lower case) means the language: `ja`, `日本`.
-fn is_language(tag: &str, word: &str) -> bool {
-    tag.eq_ignore_ascii_case(word) || language_name(tag).to_lowercase().contains(word)
 }
 
 /// Plug-ins that turned out to do harm: nobody can install them, and where they are they are
@@ -541,7 +469,7 @@ impl Catalog {
         let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
         let mut found: Vec<_> = (self.plugins.iter())
             .filter(|p| category.is_none_or(|c| p.category == c))
-            .filter(|p| p.available())
+            .filter(|p| p.newest().is_some())
             .map(|p| (p.found_by(&words), p))
             .filter(|(score, _)| *score > 0)
             .collect();
@@ -713,26 +641,6 @@ pub(crate) mod tests {
         );
         let bad = &catalog.withdrawn["org.test.bad"];
         assert!(bad.is(&semver::Version::new(1, 9, 0)) && !bad.is(&semver::Version::new(2, 0, 0)));
-    }
-
-    #[test]
-    fn only_a_valid_website_can_replace_downloads() {
-        let data = listing("org.test.site", "Visit", "Website", &["1.0.0"]);
-        let mut item: Listing = serde_json::from_value(data).unwrap();
-        item.site = Some("https://example.org".into());
-        assert!(!item.available() && item.newest().is_none());
-        item.versions.clear();
-        assert_eq!(item.website(), Some("https://example.org"));
-        for url in [
-            "http://example.org",
-            "https://a@b",
-            "https://.",
-            "https://a\\b",
-            "https://a/\0",
-        ] {
-            item.site = Some(url.into());
-            assert!(!item.available(), "{url:?}");
-        }
     }
 
     #[test]

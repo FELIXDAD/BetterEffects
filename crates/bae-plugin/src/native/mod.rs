@@ -20,7 +20,7 @@
 //! [`Notices`] for the UI.
 
 pub mod library;
-pub mod pixels;
+pub use bae_plugin_pixels as pixels;
 pub mod runner;
 
 use std::collections::BTreeSet;

@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use bae_market::catalog::language_name;
 use bae_market::{Listing, Release, Review};
 use bae_ui::icons::{self, Icon};
 use bae_ui::theme::{self, color};
@@ -31,7 +30,7 @@ impl MarketPanel {
             self.removing = None;
             return;
         }
-        let Some(listing) = listing.filter(|l| l.available()) else {
+        let Some((listing, release)) = listing.and_then(|l| Some((l, l.newest()?))) else {
             return;
         };
         ui.add_space(8.0);
@@ -40,20 +39,21 @@ impl MarketPanel {
             .id_salt(("market details", id))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width() - 10.0);
-                self.head_ui(ui, service, listing);
+                self.head_ui(ui, service, listing, release);
                 ui.add_space(18.0);
-                if let Some(release) = listing.newest() {
-                    self.body_ui(ui, service, listing, release);
-                } else {
-                    let width = ui.available_width().min(640.0);
-                    self.about_ui(ui, service, listing, None, width);
-                }
+                self.body_ui(ui, service, listing, release);
                 ui.add_space(24.0);
             });
     }
 
     /// The name, who made it, and the buttons.
-    fn head_ui(&mut self, ui: &mut Ui, service: &Arc<Service>, listing: &Listing) {
+    fn head_ui(
+        &mut self,
+        ui: &mut Ui,
+        service: &Arc<Service>,
+        listing: &Listing,
+        release: &Release,
+    ) {
         let name = listing.name.get();
         let offer = offer(service, &listing.id);
         ui.horizontal(|ui| {
@@ -67,10 +67,6 @@ impl MarketPanel {
             });
             ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if let Some(site) = listing.website() {
-                    crate::cards::website_button(ui, site, name);
-                    return;
-                }
                 if offer_button(ui, offer, name) {
                     Self::take(service, offer, &listing.id);
                 }
@@ -85,13 +81,7 @@ impl MarketPanel {
             ui.add_space(6.0);
             ui.label(RichText::new(problem).color(color::TRAFFIC_CLOSE));
         }
-        if let Some(site) = listing.website() {
-            ui.label(site);
-            if listing.sealed {
-                ui.label(tr("Source Not Public"));
-            }
-            return;
-        }
+        let _ = release;
         ui.add_space(12.0);
         self.places_ui(ui, service, listing);
     }
@@ -149,8 +139,32 @@ impl MarketPanel {
         name: &str,
     ) {
         let (id, enabled) = (plugin.id(), plugin.enabled);
-        if !plugin.built_in && self.remove_ui(ui, service, id, name, "?") {
+        if self.removing.as_deref() == Some(id) {
+            // (One more click, in the same place: nothing is lost that cannot be had again.)
+            let sure = dialog::pill(ui, tr("Remove"), true, true);
+            let sure = sure.labeled(
+                egui::WidgetType::Button,
+                &format!("{} {name}?", tr("Remove")),
+            );
+            if sure.clicked() {
+                self.removing = None;
+                service.remove(id);
+            }
+            if dialog::pill(ui, tr("Keep"), false, true).clicked() {
+                self.removing = None;
+            }
             return;
+        }
+        // (What came with BAE is only switched off.)
+        if !plugin.built_in {
+            let remove = dialog::pill(ui, tr("Remove..."), false, true);
+            let remove = remove.labeled(
+                egui::WidgetType::Button,
+                &format!("{} {name}", tr("Remove...")),
+            );
+            if remove.clicked() {
+                self.removing = Some(id.to_owned());
+            }
         }
         let text = if enabled { "Disable" } else { "Enable" };
         let toggle = dialog::pill(ui, tr(text), false, true);
@@ -194,7 +208,7 @@ impl MarketPanel {
             ui.spacing_mut().item_spacing.x = 24.0;
             ui.vertical(|ui| {
                 ui.set_width(main);
-                self.about_ui(ui, service, listing, Some(release), main);
+                self.about_ui(ui, service, listing, release, main);
                 if !wide {
                     ui.add_space(18.0);
                     facts_ui(ui, listing, release, category.as_deref());
@@ -214,7 +228,7 @@ impl MarketPanel {
         ui: &mut Ui,
         service: &Arc<Service>,
         listing: &Listing,
-        release: Option<&Release>,
+        release: &Release,
         width: f32,
     ) {
         let size = vec2(width, (width * 9.0 / 16.0).min(360.0).round());
@@ -237,7 +251,6 @@ impl MarketPanel {
         };
         ui.spacing_mut().item_spacing.y = 6.0;
         ui.add(egui::Label::new(RichText::new(about).color(color::TEXT_STRONG)).wrap());
-        let Some(release) = release else { return };
         self.inside_ui(ui, service, &listing.id);
         ui.add_space(14.0);
         heading(ui, tr("What It Can Do on This Computer"));
@@ -279,8 +292,16 @@ fn place_row(ui: &mut Ui, of: &str) -> Ui {
 
 /// What a version may do, in words.
 fn may_ui(ui: &mut Ui, release: &Release) {
+    let line = |ui: &mut Ui, icon: Icon, ink, text: &str| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+            icons::paint(ui.painter(), rect, icon, ink);
+            ui.add(egui::Label::new(text).wrap());
+        });
+    };
     if !has_code(release.level) {
-        crate::ask::line(
+        line(
             ui,
             Icon::Checkmark,
             color::CACHE_GREEN,
@@ -291,7 +312,11 @@ fn may_ui(ui: &mut Ui, release: &Release) {
         return;
     }
     for grant in bae_market::Grant::of_keys(&release.permissions) {
-        crate::ask::permission(ui, grant.serious, &grant.sentence());
+        let (icon, ink) = match grant.serious {
+            true => (Icon::Alert, dialog_warning()),
+            false => (Icon::Info, color::ICON),
+        };
+        line(ui, icon, ink, &grant.sentence());
     }
     let asked = tr(
         if release.permissions.iter().any(|key| key == "ae_plugin") {
@@ -301,6 +326,10 @@ fn may_ui(ui: &mut Ui, release: &Release) {
         },
     );
     ui.label(RichText::new(asked).color(color::TEXT_DIM));
+}
+
+fn dialog_warning() -> egui::Color32 {
+    egui::Color32::from_rgb(0xf2, 0x8c, 0x1a)
 }
 
 fn heading(ui: &mut Ui, text: &str) {
@@ -331,10 +360,6 @@ fn facts_ui(ui: &mut Ui, listing: &Listing, release: &Release, category: Option<
             fact("Size", &size_text(release.package.size));
             if let Some(category) = category {
                 fact("Category", category);
-            }
-            if !listing.languages.is_empty() {
-                let names = listing.languages.iter().map(|tag| language_name(tag));
-                fact("Languages", &names.collect::<Vec<_>>().join(", "));
             }
             fact("License", &listing.license);
             if let Some(needs) = &release.bae {

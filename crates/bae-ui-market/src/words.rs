@@ -1,7 +1,6 @@
 //! The Chinese.
 
 pub(crate) const ZH: &[(&str, &str)] = &[
-    ("{name} {version} can:", "{name} {version} 能够："),
     (
         "Only install trusted plug-ins and enable them in Installed when ready.",
         "请只安装信任的插件，需要时在“已安装”中启用。",
@@ -15,17 +14,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("All Plug-ins", "全部插件"),
     ("Installed", "已安装"),
     ("Kinds", "种类"),
-    ("All", "全部"),
-    ("With Updates", "有更新"),
-    ("By Name", "按名字"),
-    ("Newest First", "最近装的在前"),
-    ("Largest First", "占地方的在前"),
-    ("Keep at the Top", "置顶"),
-    ("Not at the Top Any More", "取消置顶"),
-    (
-        "Nothing that is installed is called like that.",
-        "已安装的里面没有找到。",
-    ),
     ("Submit a Plug-in", "提交插件"),
     (
         "Make your own effects, presets, templates and scripts, and put them into the market. The guide opens in the browser.",
@@ -48,7 +36,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("New Project from It", "用它新建工程"),
     ("Install from File...", "从文件安装..."),
     ("Install Plug-in", "安装插件"),
-    ("Visit Website", "去官网"),
     ("Website or Release Page", "官网或发布页"),
     (
         "{name} {version} includes an AE plug-in. It could:",
@@ -66,21 +53,9 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("AE Plug-in", "AE 插件"),
     ("Source Not Public", "源码不公开"),
     ("Show", "显示"),
-    ("AE Script", "AE 脚本"),
-    ("AE Extension Panel", "AE 扩展面板"),
-    ("Font", "字体"),
-    ("Font List", "字体列表"),
-    ("Open Character Panel", "打开字符面板"),
-    ("Languages", "语言"),
-    ("Skin", "皮肤"),
-    ("Wear It", "换上"),
     ("Asking the plug-in market...", "正在读取插件市场……"),
     ("The plug-in market is empty.", "插件市场里还没有东西。"),
     ("Try Again", "重试"),
-    (
-        "{id}: the last update did not finish. Files are in {folder}.",
-        "{id} 上次更新没做完，文件在 {folder}。",
-    ),
     ("Back", "返回"),
     ("What It Can Do on This Computer", "它能在这台电脑上做什么"),
     (
@@ -147,10 +122,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "BAE lets it do nothing else. Another version that wants more asks again.",
         "别的事 BAE 不让它做。以后的版本想要更多，会再问你。",
-    ),
-    (
-        "Install it only from somebody you trust. Another version asks again.",
-        "只装你信得过的人做的。换一个版本会再问你。",
     ),
     ("Allow and Install", "同意并安装"),
     ("Comes with BAE", "自带"),

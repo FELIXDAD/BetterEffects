@@ -47,13 +47,12 @@ type PackageProblems = Vec<(PathBuf, Vec<Diagnostic>)>;
 /// The running plugin host (an app resource).
 #[derive(Clone, Debug)]
 pub struct PluginRuntime {
+    withdrawn: Arc<Mutex<BTreeSet<String>>>,
     host: Arc<Mutex<PluginHost>>,
     registries: AppEffectRegistries,
     problems: Arc<Mutex<PackageProblems>>,
     notices: crate::native::Notices,
     settings: Option<SettingsFile<PluginSettings>>,
-    interrupted: Arc<Mutex<Option<String>>>,
-    withdrawn: Arc<Mutex<BTreeSet<String>>>,
 }
 
 /// A file of a loaded plug-in that is there to be used as it is.
@@ -71,8 +70,6 @@ pub struct PluginFile {
     pub description: String,
     /// Where the file is.
     pub path: PathBuf,
-    /// It is a script with a panel.
-    pub panel: bool,
 }
 
 impl PluginRuntime {
@@ -87,9 +84,8 @@ impl PluginRuntime {
             host.set_trials(Trials::new(settings.clone(), notices.clone()));
         }
         Self {
-            settings,
-            interrupted: Arc::default(),
             withdrawn: Arc::default(),
+            settings,
             host: Arc::new(Mutex::new(host)),
             registries,
             problems: Arc::default(),
@@ -105,11 +101,6 @@ impl PluginRuntime {
     /// Runs `f` with the host (loaded plugins, their warnings and effects).
     pub fn with_host<R>(&self, f: impl FnOnce(&PluginHost) -> R) -> R {
         f(&self.host.lock())
-    }
-
-    /// Keep a partially moved package out of scans until its files are back.
-    pub fn set_interrupted(&self, id: Option<String>) {
-        *self.interrupted.lock() = id;
     }
 
     /// Honor withdrawals for the session even when preferences cannot be written.
@@ -134,7 +125,6 @@ impl PluginRuntime {
         let mut settings = settings.unwrap_or_default();
         let slow = settings.disabled.iter().filter(|id| settings.too_slow(id));
         host.set_slow(slow.cloned().collect());
-        settings.disabled.extend(self.interrupted.lock().clone());
         settings
             .disabled
             .extend(self.withdrawn.lock().iter().cloned());
@@ -142,11 +132,10 @@ impl PluginRuntime {
         host
     }
 
-    #[inline(never)]
     fn files(
         &self,
         kind: &str,
-        which: fn(&crate::PluginManifest) -> &[crate::manifest::FileDecl],
+        which: impl Fn(&crate::PluginManifest) -> &[crate::manifest::FileDecl],
     ) -> Vec<PluginFile> {
         let host = self.host.lock();
         let mut files = Vec::new();
@@ -168,59 +157,33 @@ impl PluginRuntime {
                         .to_owned(),
                     description: file.description.clone(),
                     path: file.file.split('/').fold(root.clone(), |p, s| p.join(s)),
-                    panel: file.panel,
                 }
             }));
         }
         files
     }
 
-    /// The scripts made for After Effects in the loaded plug-ins.
-    pub fn ae_scripts(&self) -> Vec<PluginFile> {
-        self.files("ae_script", |m| &m.ae_scripts)
+    /// The folders of the effect plug-ins made for After Effects in the loaded plug-ins, for this
+    /// system.
+    pub fn ae_plugins(&self) -> Vec<PathBuf> {
+        let os = std::env::consts::OS;
+        self.folders(|m| {
+            (m.ae_plugins.iter())
+                .filter_map(|one| one.for_system(os))
+                .collect()
+        })
     }
 
-    /// Collect declared paths directly, without copying titles and descriptions.
-    fn paths(&self, append: fn(&crate::PluginManifest, &Path, &mut Vec<PathBuf>)) -> Vec<PathBuf> {
+    fn folders(&self, which: impl Fn(&crate::PluginManifest) -> Vec<&str>) -> Vec<PathBuf> {
         let host = self.host.lock();
-        let mut paths = Vec::new();
+        let mut folders = Vec::new();
         for plugin in host.plugins() {
             if let Some(root) = &plugin.package.root {
-                append(&plugin.package.manifest, root, &mut paths);
+                let below = |folder: &str| folder.split('/').fold(root.clone(), |p, s| p.join(s));
+                folders.extend(which(&plugin.package.manifest).into_iter().map(below));
             }
         }
-        paths
-    }
-
-    /// The extension panel folders in the loaded plug-ins.
-    pub fn ae_extensions(&self) -> Vec<PathBuf> {
-        self.paths(|manifest, root, out| {
-            for panel in &manifest.ae_extensions {
-                out.push(root.join(&panel.folder));
-            }
-        })
-    }
-
-    /// The effect plug-in folders for this system in the loaded plug-ins.
-    pub fn ae_plugins(&self) -> Vec<PathBuf> {
-        self.paths(|manifest, root, out| {
-            for plugin in &manifest.ae_plugins {
-                if let Some(path) = plugin.for_system(std::env::consts::OS) {
-                    out.push(root.join(path));
-                }
-            }
-        })
-    }
-
-    /// The font files in the loaded plug-ins.
-    pub fn fonts(&self) -> Vec<PathBuf> {
-        self.paths(|manifest, root, out| {
-            for font in &manifest.fonts {
-                for file in &font.files {
-                    out.push(root.join(file));
-                }
-            }
-        })
+        folders
     }
 
     /// The animation presets of the loaded plug-ins.
@@ -231,11 +194,6 @@ impl PluginRuntime {
     /// Their project templates.
     pub fn templates(&self) -> Vec<PluginFile> {
         self.files("template", |m| &m.templates)
-    }
-
-    /// Their skins, called what they are in the user's language.
-    pub fn skins(&self) -> Vec<PluginFile> {
-        self.files("skin", |m| &m.skins)
     }
 
     /// The scripts of the loaded plug-ins that are in a menu.

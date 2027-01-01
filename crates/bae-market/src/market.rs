@@ -476,7 +476,6 @@ impl Market {
         &self,
         runtime: &bae_plugin::PluginRuntime,
     ) -> Vec<(Installed, Withdrawn)> {
-        self.store.prepare_scan(runtime);
         self.known_with(Catalog::withdrawals)
             .map(|catalog| self.withdraw_for_session(&catalog, runtime))
             .unwrap_or_default()

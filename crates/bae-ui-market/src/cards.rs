@@ -59,19 +59,6 @@ fn offer_from(service: &Service, address: &Address) -> Offer {
     }
 }
 
-/// The author distributes the plug-in. Open only the address in the signed catalog.
-pub(crate) fn website_button(ui: &mut Ui, site: &str, name: &str) {
-    let text = tr("Visit Website");
-    let button = dialog::pill(ui, text, true, true);
-    if button
-        .labeled(egui::WidgetType::Button, &format!("{text} {name}"))
-        .on_hover_text(site)
-        .clicked()
-    {
-        ui.ctx().open_url(egui::OpenUrl::new_tab(site));
-    }
-}
-
 /// The button for `offer`, its right edge at `right`: whether it was clicked.
 pub(crate) fn offer_button(ui: &mut Ui, offer: Offer, name: &str) -> bool {
     match offer {
@@ -266,12 +253,7 @@ impl MarketPanel {
                 .id_salt(&listing.id)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        let taken = if let Some(site) = listing.website() {
-            website_button(&mut buttons, site, name);
-            false
-        } else {
-            offer_button(&mut buttons, offer, name)
-        };
+        let taken = offer_button(&mut buttons, offer, name);
         let left = row.right() - buttons.min_rect().width() - 8.0;
         let bold = theme::bold(ui.ctx(), 12.5).unwrap_or_else(theme::body);
         let p = ui.painter();
@@ -322,10 +304,6 @@ impl MarketPanel {
 impl MarketPanel {
     /// The last line of a card: where it is or will be, and the button for its kind.
     fn where_ui(&mut self, ui: &mut Ui, service: &Arc<Service>, listing: &Listing) {
-        if let Some(site) = listing.website() {
-            line_ui(ui, site, color::TEXT_DIM);
-            return;
-        }
         let name = listing.name.get();
         let there = service.state().installed(&listing.id).cloned();
         let Some(there) = there else {
@@ -427,10 +405,6 @@ pub(crate) fn kind_title(listing: &Listing) -> &'static str {
         Kind::Template => "Project Template",
         Kind::Script => "Script",
         Kind::AePlugin => "AE Plug-in",
-        Kind::AeScript => "AE Script",
-        Kind::AeExtension => "AE Extension Panel",
-        Kind::Font => "Font",
-        Kind::Skin => "Skin",
     })
 }
 

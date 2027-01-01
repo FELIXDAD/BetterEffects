@@ -1,9 +1,6 @@
 //! The files a package can have, by their names: what a plug-in has a use for, and what every
 //! system can have.
 
-use crate::PluginManifest;
-use crate::manifest::FileDecl;
-
 /// What `bae plugin pack` writes beside a package.
 pub const NOTE: &str = "bae-plugin.json";
 /// (Windows has 260 for the whole path.)
@@ -18,8 +15,7 @@ const EXTENSIONS: &[&str] = &[
     "mjs",
     "html",
     "css",
-    "jsx",
-    "jsxinc", // what BAE reads
+    "jsx", // what BAE reads
     "baepreset",
     "ffx",
     "bae",
@@ -52,8 +48,7 @@ pub fn is_litter(name: &str) -> bool {
         || name.ends_with(".baeplugin")
 }
 
-/// Whether a plug-in has a use for a file of this name. What only one
-/// kind of plug-in has is allowed by its manifest ([`names`]).
+/// Whether a plug-in has a use for a file of this name.
 pub fn has_a_use(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
     match name.rsplit_once('.') {
@@ -62,14 +57,9 @@ pub fn has_a_use(path: &str) -> bool {
     }
 }
 
-/// Whether the plug-in of `manifest` says what the file `path` is: a font, of the page of an
-/// extension, or of a plug-in for After Effects.
-pub fn names(manifest: &PluginManifest, path: &str) -> bool {
-    let mut fonts = manifest.fonts.iter().flat_map(FileDecl::paths);
-    let mut extensions = manifest.ae_extensions.iter();
-    fonts.any(|font| font == path)
-        || extensions.any(|one| crate::extension::has(&one.folder, path))
-        || crate::ae_plugin::has(manifest, path)
+/// Files allowed only within a declared bundle.
+pub fn names(manifest: &crate::PluginManifest, path: &str) -> bool {
+    crate::ae_plugin::has(manifest, path)
 }
 
 /// Whether it is the text of the licence.

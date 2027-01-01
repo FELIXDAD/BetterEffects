@@ -39,7 +39,7 @@ pub use fonts::{
     FontMatch, FontSystem, Outlines, SharedFonts, add_project_fonts, ask_fonts,
     find_unlisted_fonts, fonts_are_known, fonts_may_come_later, fonts_version, hold_font_names,
     know_fonts, place_on_axis, project_font_count, read_font_names, reload_system_fonts,
-    set_plugged_fonts, system_fonts, wait_for_fonts,
+    system_fonts, wait_for_fonts,
 };
 pub use layout::{
     CharKind, GlyphRun, Justification, PositionedGlyph, TextChar, TextLayout, TextLine, TextPaint,

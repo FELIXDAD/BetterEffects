@@ -524,18 +524,7 @@ fn search(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
     let found = catalog.search(&words.join(" "), category);
     let (mut text, mut json) = (Vec::new(), Vec::<Value>::new());
     for listing in &found {
-        let (id, name, summary) = (&listing.id, listing.name.get(), listing.summary.get());
-        if let Some(site) = listing.website() {
-            text.push(format!("{id}  {name}  {site}\n    {summary}"));
-            json.push(
-                serde_json::json!({"id": id, "kind": listing.kind, "name": listing.name,
-                "summary": listing.summary, "author": listing.author.name, "site": site}),
-            );
-            continue;
-        }
-        let Some(newest) = listing.newest() else {
-            continue;
-        };
+        let newest = listing.newest().expect("only those are found");
         let installed = market.store.get(&listing.id).ok();
         let here = installed.as_ref().map(|i| i.record.version.to_string());
         let version = newest.version.to_string();
@@ -543,6 +532,7 @@ fn search(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
             Some(here) => said(" (installed: {version})", &[("{version}", here)]),
             None => String::new(),
         };
+        let (id, name, summary) = (&listing.id, listing.name.get(), listing.summary.get());
         text.push(format!("{id}  {name} {version}{have}\n    {summary}"));
         let one = Fields(Map::new())
             .with("id", id.as_str())
@@ -712,11 +702,10 @@ fn approve(about: &str, ask: &Ask, again: &str) -> Answer {
 
 /// How what it asks for begins.
 fn asks(ask: &Ask) -> &'static str {
-    let has = |key: &str| ask.grants.iter().any(|g| g.key == key);
+    let script = ask.grants.iter().any(|g| g.key == crate::ask::AE_PLUGIN);
     match ask.level {
-        _ if has(crate::ask::AE_PLUGIN) => "It is a plug-in made for After Effects, which could:",
-        _ if has(crate::ask::AE_EXTENSION) => "It is an extension panel, which could:",
-        Level::Native if !has(crate::ask::AE_SCRIPT) => {
+        _ if script => "It is a plug-in made for After Effects, which could:",
+        Level::Native => {
             "It is a program of its own and can do everything you can. It says that it will:"
         }
         _ => "It carries a script, which could:",
@@ -891,14 +880,7 @@ fn contents(manifest: &PluginManifest) -> Map<String, Value> {
     let inside = Fields(Map::new()).with("effects", names(&manifest.effects, |e| &e.name));
     let inside = inside.with("presets", names(&manifest.presets, |f| &f.name));
     let inside = inside.with("templates", names(&manifest.templates, |f| &f.name));
-    let mut inside = inside.with("commands", commands).0;
-    for table in manifest.file_tables() {
-        let key = format!("{}s", table.name);
-        if !table.files.is_empty() && !inside.contains_key(&key) {
-            inside.insert(key, names(table.files, |f| &f.name).into());
-        }
-    }
-    inside
+    inside.with("commands", commands).0
 }
 
 fn info(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
