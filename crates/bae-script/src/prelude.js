@@ -2090,6 +2090,12 @@
       told = params;
       return made;
     }, {
+      // Keep the expensive list cached. AE hands out a fresh wrapper for
+      // each lookup, even for two reads from the very same effect.
+      property: function (which) {
+        var p = PropertyGroup.prototype.property.call(this, which);
+        return p instanceof Property ? Object.create(p) : p;
+      },
       // BAE extension: point values are full-resolution pixels in this space.
       get pointSpace() { return effectInfo(e.path).pointSpace; },
       get enabled() { return effectInfo(e.path).enabled; },

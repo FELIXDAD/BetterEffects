@@ -49,10 +49,23 @@ impl HostLib {
                 .get(key)
                 .filter(|p| p.flags & ACCESSOR == 0)
                 .map(|p| &p.value)
+                .filter(|v| !matches!(v, Value::Undefined | Value::Null | Value::Hole))
+        }
+        // An effect may serve fresh wrappers sharing one parameter record.
+        // Look through that one indirection, without walking user prototypes.
+        fn record(vm: &Vm, object: Obj) -> &Object {
+            let view = vm.heap.get(object);
+            if let Some(proto) = view.proto
+                && proto != vm.realm.object_proto
+                && !vm.heap.get(proto).registered
+            {
+                return vm.heap.get(proto);
+            }
+            view
         }
         // A script can form a cycle by writing a private field.
         for _ in 0..MAX_NESTED {
-            let (left, right) = (vm.heap.get(x), vm.heap.get(y));
+            let (left, right) = (record(vm, x), record(vm, y));
             let Some(proto) = left.proto else {
                 return false;
             };
