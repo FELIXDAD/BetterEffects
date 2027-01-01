@@ -1,0 +1,90 @@
+name: Check QQ groups in About and measure on the 0.2.17 candidate
+'on':
+  push:
+    branches: [tmp/train-qq017-1]
+env:
+  BAE_BUILD_SHA: 41f49346ca8e753f5d5e19f97da46e57bb351ba4
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+  CARGO_TERM_COLOR: never
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+jobs:
+  measure:
+    name: ${{ matrix.desk }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - desk: windows
+          os: windows-latest
+          before: 53969408
+        - desk: mac
+          os: macos-26
+          before: 43986304
+    timeout-minutes: 130
+    steps:
+    - uses: actions/checkout@v4
+      with: {fetch-depth: 2, persist-credentials: false}
+    - run: |
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        rustup toolchain install || rustup show
+    - if: runner.os == 'Windows'
+      uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: x86_64-pc-windows-msvc-build, save-if: false}
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop
+        python -m pip install -q pillow comtypes
+    - run: |
+        set -euo pipefail
+        if [ "$RUNNER_OS" = macOS ]; then
+          export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/bae --remap-path-prefix=$HOME=/home"
+        fi
+        cargo xtask size --json size-report.json 2>&1 | tee measure.log
+        bin=$(jq -r .binary size-report.json)
+        if [ "$RUNNER_OS" = Windows ]; then bin=$(cygpath -u "$bin"); fi
+        grep -aFq "$BAE_BUILD_SHA" "$bin"
+        echo "BAE release size change $(( $(jq -r .bytes size-report.json) - ${{ matrix.before }} )) bytes" | tee -a measure.log
+        if [ "$RUNNER_OS" = Windows ]; then
+          cp tools/train/about_shot.py tools/windows/
+          python -u tools/windows/about_shot.py "$(cygpath -w "$bin")" 2>&1 | tee about.log
+        fi
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: qq-${{ matrix.desk }}
+        path: |
+          size-report.json
+          measure.log
+          about.log
+          about/*.png
+          about/*.json
+        retention-days: 7
+  buttons:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 36066a8a17aeff043605a3de888abd33e1b6e744
+        persist-credentials: false
+    - run: rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: x86_64-pc-windows-msvc-test, save-if: false}
+    - run: |
+        set -eo pipefail
+        cargo fmt -p bae-shell -p bae-platform -- --check
+        cargo test --locked -p bae-platform --lib the_front_page_has_the_same_links 2>&1 | tee readme.log
+        cargo test --locked -p bae-shell --lib -- ui::about::tests:: help_opens_the_first_qq_group_shown_in_about every_menu_item_is_compared_with_ae version_line_and_about --test-threads=1 2>&1 | tee buttons.log
+        grep 'test result: ok. 6 passed' buttons.log
+    - if: always()
+      run: |
+        set -eo pipefail
+        cargo clippy --locked -p bae-shell -p bae-platform --all-targets --no-deps -- -D warnings 2>&1 | tee lint.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with: {name: qq-buttons, path: '*.log', retention-days: 7}
