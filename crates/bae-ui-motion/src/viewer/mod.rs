@@ -3094,6 +3094,7 @@ impl Panel for CompositionViewer {
                 .or_else(|| {
                     select_tool::frame(
                         &mut self.select,
+                        self.plugin_handles.declined,
                         ui,
                         &resp,
                         cx,
