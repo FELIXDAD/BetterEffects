@@ -1,0 +1,58 @@
+name: Confirm one output and reopen on Mac
+on:
+  push:
+    branches: ['tmp/ae-parity0218-mac02']
+permissions:
+  contents: read
+env:
+  BAE_GPU_VALIDATION: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  desktop:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain and native event helper
+        run: |
+          set -eo pipefail
+          mkdir -p results
+          rustup toolchain install 1.100 --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=1.100" >> "$GITHUB_ENV"
+          python3 tools/ci/prepare_mac.py
+          python3 -m venv "$RUNNER_TEMP/env"
+          "$RUNNER_TEMP/env/bin/pip" install -q pillow
+          swiftc tools/windows/seal_mac.swift -o "$RUNNER_TEMP/ax" 2>&1 | tee results/helper.log
+          "$RUNNER_TEMP/ax" resolution normal
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Build only the desktop test executable
+        run: |
+          set -eo pipefail
+          cargo --config 'profile.dev.package."*".opt-level=0' build --locked -p bae --bin bae 2>&1 | tee results/build.log
+      - name: Finish save, render one frame and reopen
+        run: |
+          set -eo pipefail
+          export SEAL_AX="$RUNNER_TEMP/ax"
+          "$RUNNER_TEMP/env/bin/python" -u tools/ci/review_mac.py target/debug/bae results output 2>&1 | tee results/window.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: parity-mac
+          retention-days: 7
+          path: |
+            results/*.log
+            results/zoom/*.txt
+            !results/zoom/bae.txt
+            results/zoom/*.mov
+            results/zoom/*.png
+            results/output/*.png
+            results/output/OutputParent/Delivery/*.gif
