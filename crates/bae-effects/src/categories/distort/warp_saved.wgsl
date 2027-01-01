@@ -47,11 +47,17 @@ fn stabilized(p: vec2i) -> vec4f {
     // Invert the small non-projective part at the recovered source position.
     uv = local_uv(point-shift(uv));
     uv = local_uv(point-shift(uv));
-    let source = vec2f(u.layer.xy)+uv*(extent-u.scale)+(u.scale-1.0)*0.5;
+    // The projected quad ends at the outer pixel centres. Coverage at
+    // either edge is in sixteenths (measured with an oversized comp).
+    let local = uv*(extent-u.scale);
+    let edge = min(local,extent-u.scale-local);
+    let coverage = ceil(clamp(edge+0.5,vec2f(0),vec2f(1))*16.0)/16.0;
+    let source = clamp(vec2f(u.layer.xy)+local+(u.scale-1.0)*0.5,
+                       vec2f(u.layer.xy),vec2f(u.layer.zw)-1.0);
     let lo = vec2i(floor(source));
     let f = fract(source);
     return mix(mix(pixel(lo),pixel(lo+vec2i(1,0)),f.x),
-               mix(pixel(lo+vec2i(0,1)),pixel(lo+vec2i(1)),f.x),f.y);
+               mix(pixel(lo+vec2i(0,1)),pixel(lo+vec2i(1)),f.x),f.y)*coverage.x*coverage.y;
 }
 
 @compute @workgroup_size(8,8)
