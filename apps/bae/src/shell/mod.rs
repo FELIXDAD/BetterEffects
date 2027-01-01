@@ -146,7 +146,8 @@ const SHOW_SAVE_AFTER: Duration = Duration::from_millis(300);
 /// The alert after a failed GPU allocation.
 pub(crate) const GPU_LOST_NOTICE: &str = "The graphics card stopped responding. BAE reconnected to it; your project is unchanged and cached frames were dropped.";
 /// `BAE_DEBUG_LOSE_CARD=<file>`: once the file is there the device is removed as by the
-/// system; while `gone` is in it no other is found. For `tools/windows/card_gone.py`.
+/// system; while `gone` is in it no other is found. A .simulate marker instead
+/// exercises recoverable device loss without removing the Windows adapter.
 const DEBUG_LOSE_CARD: &str = "BAE_DEBUG_LOSE_CARD";
 /// BAE ends: the card was lost and cannot be had again. What became of the open project,
 /// or that there was none.
@@ -3624,6 +3625,13 @@ impl Shell {
         self.redraws.asked(std::panic::Location::caller());
         if let Some(view) = &self.view {
             view.window.request_redraw();
+            if view.video.running()
+                && (self.hidden.is_some_and(|(_, h)| h)
+                    || view.hidden
+                    || view.window.is_minimized() == Some(true))
+            {
+                view.video.request_redraw();
+            }
             // Floating windows on: a covered or minimized window may not be
             // asked to draw, a floating panel window asks for the frame.
             if view.native
@@ -4571,6 +4579,16 @@ impl Shell {
             end_as_it_is(&reason);
         }
         self.app.remove_resource::<bae_ui_motion::transmit::Feed>();
+        // sync_viewports runs before panels can notice the replacement device.
+        // Old views (including inactive tabs) cannot be bound on the new GPU.
+        if self
+            .app
+            .resource::<Arc<ViewportTextureRegistry>>()
+            .is_some()
+        {
+            self.app
+                .insert_resource(Arc::new(ViewportTextureRegistry::new()));
+        }
         self.recoveries += 1;
         let info = view.gpu.lost_info();
         tracing::warn!(
@@ -4704,7 +4722,7 @@ impl Shell {
         false
     }
 
-    /// Whether nobody sees any of BAE's windows ([`seen`]): then they are not drawn.
+    /// Whether nobody sees the editor or its floating panels ([`seen`]).
     fn is_hidden(&mut self, now: Instant) -> bool {
         // (Those count the pictures that come to the screen.)
         let Some(view) = &self.view else {
@@ -4712,7 +4730,7 @@ impl Shell {
         };
         // (Windows shows a window empty that has not been drawn yet.)
         let empty = cfg!(windows) && self.last_present.is_none();
-        if self.smoke.is_some() || self.play_report.is_some() || empty || view.video.running() {
+        if self.smoke.is_some() || (self.play_report.is_some() && !view.video.running()) || empty {
             return false;
         }
         let fresh = |at: Instant| now.saturating_duration_since(at) < seen::LOOK;
@@ -4728,13 +4746,19 @@ impl Shell {
     /// Where nobody sees the windows: the interface has no other pass before this.
     fn next_hidden_pass(&self) -> Option<Instant> {
         self.hidden.filter(|(_, hidden)| *hidden)?;
+        if self.view.as_ref().is_some_and(|v| v.video.running()) {
+            return None;
+        }
         Some(self.passed? + seen::PACE)
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         // Floating windows on: every window asking draws one frame (it draws
         // them all).
-        if self.view.as_ref().is_some_and(|v| v.native)
+        if self
+            .view
+            .as_ref()
+            .is_some_and(|v| v.native || v.video.running())
             && std::mem::replace(&mut self.redrawn, true)
         {
             return;
@@ -4742,7 +4766,10 @@ impl Shell {
         // Nobody sees it: what goes on in the interface goes on, a few times a second and
         // without a picture. (A command may wait for the pass, `CommitGate`.)
         let now = Instant::now();
-        let hidden = self.is_hidden(now);
+        let editor_hidden = self.is_hidden(now);
+        // Keep painting the viewer when the only visible window is video.
+        // With no editor surface to present, the preview follows its timer.
+        let hidden = editor_hidden && !self.view.as_ref().is_some_and(|v| v.video.running());
         if hidden
             && !self.gate.is_waiting()
             && let Some(at) = self.next_hidden_pass().filter(|at| now < *at)
@@ -4756,7 +4783,7 @@ impl Shell {
         }
         (self.passed, self.owed) = (Some(now), hidden);
         if let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>() {
-            session.lock().set_window_seen(!hidden);
+            session.lock().set_window_seen(!editor_hidden);
         }
         if let Some(locks) = self.app.resource::<bae_ui::keylocks::KeyLocks>() {
             locks.set_caps_lock(caps_lock::on());
@@ -4847,7 +4874,11 @@ impl Shell {
             let refresh = if ordered {
                 view.surface
                     .set_present_mode(PresentModePreference::Ordered);
-                view.refresh_rate()
+                if editor_hidden {
+                    None
+                } else {
+                    view.refresh_rate()
+                }
             } else {
                 view.surface
                     .set_present_mode(PresentModePreference::LowLatency);
@@ -5128,7 +5159,7 @@ impl Shell {
         // is not relied on: if the one that ends it did not come, the old
         // picture would stay for good (#1160).
         let before = Instant::now();
-        let frame = if hidden {
+        let frame = if editor_hidden {
             Ok(None)
         } else {
             view.surface.acquire()
@@ -5352,7 +5383,11 @@ impl Shell {
             && let Some(file) = &self.debug_lose_card
             && file.exists()
         {
-            view.gpu.remove_device();
+            if file.extension().is_some_and(|ext| ext == "simulate") {
+                view.gpu.simulate_device_loss();
+            } else {
+                view.gpu.remove_device();
+            }
         }
         if presented && let Some(smoke) = &mut self.smoke {
             smoke.rendered += 1;
@@ -5784,11 +5819,26 @@ fn feed_event(
 /// (`bae_ui::dock::set_screens`); on Windows in those of the main window, whose
 /// scale is `main` (`floating::desktop_unit`).
 fn screens(event_loop: &ActiveEventLoop, main: f64, zoom: f32) -> Vec<egui::Rect> {
-    let scale = |own| if cfg!(windows) { main } else { own };
-    event_loop
-        .available_monitors()
-        .map(|m| screen_rect(m.position(), m.size(), scale(m.scale_factor()), zoom))
-        .collect()
+    let monitors = event_loop.available_monitors();
+    #[cfg(windows)]
+    return monitors
+        .filter_map(|m| {
+            let r = win_dpi::monitor_info(&m)?.monitorInfo.rcMonitor;
+            Some(screen_rect(
+                winit::dpi::PhysicalPosition::new(r.left, r.top),
+                winit::dpi::PhysicalSize::new((r.right - r.left) as u32, (r.bottom - r.top) as u32),
+                main,
+                zoom,
+            ))
+        })
+        .collect();
+    #[cfg(not(windows))]
+    {
+        let _ = main;
+        monitors
+            .map(|m| screen_rect(m.position(), m.size(), m.scale_factor(), zoom))
+            .collect()
+    }
 }
 
 /// A monitor's area in egui points: its pixels at its own scale, as winit
@@ -6092,7 +6142,7 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        if self.video_event(id, &event) {
+        if self.video_event(event_loop, id, &event) {
             return;
         }
         if matches!(event, WindowEvent::Focused(true)) {
@@ -6239,7 +6289,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 view.surface.resize(size.width, size.height);
                 view.window.request_redraw();
             }
-            WindowEvent::Occluded(covered) if view.native => {
+            WindowEvent::Occluded(covered) if view.native || view.video.running() => {
                 view.hidden = covered;
                 view.window.request_redraw();
             }

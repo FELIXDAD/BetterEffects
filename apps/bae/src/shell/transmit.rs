@@ -53,6 +53,12 @@ impl Video {
         !self.outputs.is_empty()
     }
 
+    pub fn request_redraw(&self) {
+        if let Some(output) = self.outputs.first() {
+            output.window.request_redraw();
+        }
+    }
+
     pub fn formats(&self) -> impl Iterator<Item = output::Format> + '_ {
         self.outputs.iter().map(Output::format)
     }
@@ -66,8 +72,9 @@ impl Video {
 }
 
 fn toggle(prefs: &mut Preferences, first: Option<&str>) -> bool {
-    let enable = !prefs.bool(TRANSMIT);
-    if enable && prefs.video_devices().next().is_none() {
+    let unselected = prefs.video_devices().next().is_none();
+    let enable = unselected || !prefs.bool(TRANSMIT);
+    if unselected {
         let Some(id) = first else { return false };
         prefs.set_video_device(id, true);
     }
@@ -77,15 +84,24 @@ fn toggle(prefs: &mut Preferences, first: Option<&str>) -> bool {
 
 impl Shell {
     pub(super) fn toggle_video(&mut self) {
-        if self.workspace.preferences_open() {
-            let dialog = self.workspace.settings_dialog();
-            dialog.set(TRANSMIT, !dialog.draft().bool(TRANSMIT));
-        } else if let Some(view) = &self.view {
-            let mut prefs = (*self.prefs.current()).clone();
-            let screens = screen::list(&view.window);
-            let first = screens.iter().find(|s| !s.device.main);
-            if !toggle(&mut prefs, first.map(|s| s.device.id.as_str())) {
+        if let Some(view) = &self.view {
+            let editing = self.workspace.preferences_open();
+            let mut prefs = if editing {
+                self.workspace.settings_draft().clone()
+            } else {
+                (*self.prefs.current()).clone()
+            };
+            let first = if prefs.video_devices().next().is_none() {
+                screen::list(&view.window)
+                    .into_iter()
+                    .find(|s| !s.device.main)
+            } else {
+                None
+            };
+            if !toggle(&mut prefs, first.as_ref().map(|s| s.device.id.as_str())) {
                 self.set_notice(tr("No second display").to_owned());
+            } else if editing {
+                self.workspace.settings_dialog().preview_video(&prefs);
             } else if let Err(error) = self.prefs.set(prefs) {
                 let inv = bae_ui::panel::settings_not_saved(&error);
                 self.set_notice(inv.params["text"].as_str().unwrap_or_default().into());
@@ -96,7 +112,12 @@ impl Shell {
 
     /// Events for video windows must never reach normal window handling, even
     /// when the editor uses native floating panels.
-    pub(super) fn video_event(&mut self, id: WindowId, event: &WindowEvent) -> bool {
+    pub(super) fn video_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        id: WindowId,
+        event: &WindowEvent,
+    ) -> bool {
         let Some(view) = self.view.as_mut() else {
             return false;
         };
@@ -104,8 +125,15 @@ impl Shell {
         if !video.running() {
             return false;
         }
-        if id == view.window.id() && matches!(event, WindowEvent::Occluded(false)) {
-            video.resumed();
+        if id == view.window.id() {
+            match event {
+                WindowEvent::Occluded(false) => video.resumed(),
+                WindowEvent::Occluded(true) => video.request_redraw(),
+                WindowEvent::Resized(size) if size.width == 0 || size.height == 0 => {
+                    video.request_redraw()
+                }
+                _ => {}
+            }
         }
         let output = video.outputs.iter().find(|o| o.window.id() == id);
         if matches!(event, WindowEvent::KeyboardInput { event, .. }
@@ -122,11 +150,11 @@ impl Shell {
         let Some(output) = output else { return false };
         match event {
             WindowEvent::CloseRequested => self.toggle_video(),
+            WindowEvent::RedrawRequested => self.redraw(event_loop),
             WindowEvent::Resized(_)
             | WindowEvent::Moved(_)
             | WindowEvent::ScaleFactorChanged { .. }
-            | WindowEvent::Occluded(false)
-            | WindowEvent::RedrawRequested => {
+            | WindowEvent::Occluded(false) => {
                 output.invalidate();
                 view.window.request_redraw();
             }
@@ -202,6 +230,7 @@ impl Shell {
             }
             match Output::new(event_loop, &view.gpu, &view.window, screen, color) {
                 Ok(output) => {
+                    tracing::info!(main = ?view.surface.color_space(), video = ?output.format().1, "video display spaces");
                     video.outputs.push(output);
                     redraw = true;
                 }
@@ -226,10 +255,13 @@ impl Shell {
         }
         let redraw = redraw || count != video.outputs.len();
         if redraw || video.running() {
-            self.hidden = None;
+            if redraw {
+                self.hidden = None;
+            }
             follow_displays(view, &self.floats.borrow());
         }
         if redraw {
+            view.video.request_redraw();
             view.window.request_redraw();
         }
         if unavailable {
@@ -250,6 +282,7 @@ mod tests {
         let mut p = Preferences::default();
         assert!(!toggle(&mut p, None));
         assert!(!p.bool(TRANSMIT));
+        p.set(TRANSMIT, true); // Enabled in Preferences without a device yet.
         assert!(toggle(&mut p, Some("A")));
         assert!(p.bool(TRANSMIT));
         assert!(toggle(&mut p, None));

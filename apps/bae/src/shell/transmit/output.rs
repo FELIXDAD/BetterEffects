@@ -25,9 +25,11 @@ struct Slot {
 }
 
 impl Slot {
-    fn offer(&mut self, frame: &Frame) -> bool {
+    // Return the previous cache lease so its last reference is dropped outside
+    // the mailbox lock, even when a monitor is far behind.
+    fn offer(&mut self, frame: &Frame) -> (bool, Option<Frame>) {
         let stamp = match frame {
-            Frame::Hold => return false,
+            Frame::Hold => return (false, None),
             Frame::Black => (0, 0.0, [0.0; 4]),
             Frame::Picture {
                 image,
@@ -37,11 +39,10 @@ impl Slot {
             } => (image.generation, *aspect, *rect),
         };
         if self.last == Some(stamp) {
-            return false;
+            return (false, None);
         }
         self.last = Some(stamp);
-        self.pending = Some(frame.clone());
-        true
+        (true, self.pending.replace(frame.clone()))
     }
 }
 
@@ -96,6 +97,8 @@ impl Output {
                 if let Err(error) = present(&mut surface, period, &mailbox, &editor) {
                     tracing::warn!("video output stopped: {error}");
                 }
+                drop(surface);
+                tracing::info!("video output thread exited");
                 editor.request_redraw();
             })?;
         tracing::info!(
@@ -125,9 +128,11 @@ impl Output {
     }
 
     pub fn submit(&self, frame: &Frame) {
-        if self.slot.lock().unwrap().offer(frame) {
+        let (wake, previous) = self.slot.lock().unwrap().offer(frame);
+        if wake {
             self.worker.thread().unpark();
         }
+        drop(previous);
     }
 }
 
@@ -148,10 +153,17 @@ fn present(
     main: &Window,
 ) -> Result<(), GpuError> {
     let gpu = surface.context().clone();
+    if gpu.is_lost() {
+        return Ok(());
+    }
     let mut blit = Blit::new(gpu.device(), surface.format());
+    let mut first = true;
     let mut due = Instant::now();
     loop {
         let now = Instant::now();
+        if gpu.is_lost() {
+            return Ok(());
+        }
         if surface.look_at_display(now, true) {
             {
                 let mut slot = mailbox.lock().unwrap();
@@ -190,6 +202,9 @@ fn present(
             }
             slot.pending.take().unwrap()
         };
+        if gpu.is_lost() {
+            return Ok(());
+        }
         let start = Instant::now();
         blit.draw(
             &gpu,
@@ -198,13 +213,22 @@ fn present(
             surface.white(),
             &frame,
         );
-        drop(frame);
         let suboptimal = target.is_suboptimal();
         target.present();
+        if first && let Frame::Picture { image, .. } = &frame {
+            tracing::info!(source = ?image.size, source_format = ?image.format,
+                display = ?surface.color_space(), "video output first picture");
+            first = false;
+        }
+        drop(frame);
         if suboptimal {
             surface.handle_suboptimal();
         }
-        due = (due + period).max(start);
+        due = if start.duration_since(due) >= period {
+            start + period
+        } else {
+            due + period
+        };
     }
 }
 
@@ -250,12 +274,12 @@ mod tests {
                 rect: [0., 0., 1., 1.],
                 lease: Some(lease.clone()),
             };
-            assert!(slot.offer(&frame));
-            assert!(!slot.offer(&frame));
+            assert!(slot.offer(&frame).0);
+            assert!(!slot.offer(&frame).0);
             drop(frame);
             assert_eq!(Arc::strong_count(&lease), 2);
         }
-        assert!(!slot.offer(&Frame::Hold));
+        assert!(!slot.offer(&Frame::Hold).0);
         let Some(Frame::Picture { image, .. }) = slot.pending.take() else {
             panic!("no frame")
         };
