@@ -403,3 +403,6 @@ impl AppModule for MotionModule {
         });
     }
 }
+
+#[cfg(test)]
+mod reader_cases;

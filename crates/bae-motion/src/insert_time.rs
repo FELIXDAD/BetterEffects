@@ -30,6 +30,7 @@ fn yes() -> bool {
 
 impl Command for InsertTime {
     type Params = InsertTimeParams;
+    bae_model::read_command_params!(InsertTimeParams { comp, time, duration, above = yes });
     type Output = LayersOutput;
     const ID: &'static str = "comp.insert_time";
     const TITLE: &'static str = "Insert Time";

@@ -68,3 +68,6 @@ pub fn register_commands(registry: &mut bae_model::CommandRegistry) {
 
 #[doc(no_inline)]
 pub use bae_model::CommandRegistry;
+
+#[cfg(test)]
+mod reader_cases;
