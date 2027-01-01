@@ -1,0 +1,94 @@
+name: Check 20 commands and compare signed-off release settings on Ubuntu
+on:
+  push:
+    branches: [tmp/size-018-command-sample]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  BAE_BUILD_SHA: 470cac5241151b5a0709af4b228e890451cce9b5
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  command:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - run: |
+          mkdir -p results "$RUNNER_TEMP/bae" crates/bae-motion/examples
+          echo "BAE_HOME=$RUNNER_TEMP/bae" >> "$GITHUB_ENV"
+          git rev-parse HEAD^ "$BAE_BUILD_SHA" > results/versions
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev mesa-vulkan-drivers > /dev/null
+          rustc -Vv
+          cp tools/ci/command_batch.rs crates/bae-motion/examples/
+          echo '[profile.dev.package."*"]' > "$RUNNER_TEMP/fast.toml"
+          echo 'opt-level = 0' >> "$RUNNER_TEMP/fast.toml"
+      - name: Confirm the comparison exercises the new hook, then check all fields
+        run: |
+          cfg="$RUNNER_TEMP/fast.toml"
+          git restore --source="$BAE_BUILD_SHA" --worktree -- crates/bae-model/src crates/bae-motion/src/comp.rs
+          if cargo --config "$cfg" test --locked -p bae-model --test command_params > results/before-test.log 2>&1; then exit 1; fi
+          grep -m1 'read_params' results/before-test.log || { tail -60 results/before-test.log; exit 1; }
+          git restore --worktree -- crates/bae-model/src crates/bae-motion/src/comp.rs
+          cargo --config "$cfg" test --locked -p bae-model --test command_params
+          cargo --config "$cfg" test --locked -p bae-motion --test commands
+          cp tools/ci/parameter_compare.rs crates/bae-motion/examples/
+          sed -i 's/^#\[derive(Deserialize, JsonSchema)\]/#[derive(Debug, Deserialize, JsonSchema)]/' crates/bae-model/src/commands.rs
+          sed -i -E '/^#\[derive\(Deserialize, JsonSchema\)\]$/ {N; /pub struct (CompSettingsParams|SetWorkAreaParams|CreateFolderParams) /s/derive\(/derive(Debug, /;}' crates/bae-motion/src/comp.rs
+          cargo --config "$cfg" run --locked -p bae-motion --example parameter_compare | tee results/comparison.txt
+          test "$(grep -c ' cases=' results/comparison.txt)" -eq 20
+          git restore --worktree -- crates/bae-model/src/commands.rs crates/bae-motion/src/comp.rs
+          rm crates/bae-motion/examples/parameter_compare.rs
+      - name: Compare release binaries with identical 20-command registries
+        run: |
+          for version in base sample; do
+            ref="$BAE_BUILD_SHA"
+            if [[ "$version" = sample ]]; then ref=HEAD; fi
+            git restore --source="$ref" --worktree -- crates/bae-model/src crates/bae-motion/src/comp.rs
+            cargo rustc --release --locked -p bae-motion --example command_batch -- -C strip=none
+            bin=target/release/examples/command_batch
+            nm -S -n --defined-only "$bin" > "results/$version.nm"
+            grep -q 'run_json' "results/$version.nm"
+            size -A "$bin" > "results/$version.sections"
+            strip --strip-all "$bin" -o "$RUNNER_TEMP/$version"
+            stat -c '%s %n' "$RUNNER_TEMP/$version" | tee -a results/sizes
+          done
+          for version in base sample sample base base sample; do
+            echo -n "$version " >> results/batch
+            "$RUNNER_TEMP/$version" >> results/batch
+          done
+          cat results/batch
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: command-sample, path: results/, retention-days: 7 }
+      - name: Clippy and formatting
+        run: |
+          rm crates/bae-motion/examples/command_batch.rs
+          cargo fmt --check -p bae-model -p bae-motion
+          cargo --config "$RUNNER_TEMP/fast.toml" clippy --locked -p bae-model -p bae-motion --all-targets --no-deps -- -D warnings
+      - name: Compare full Linux desktop with symbols retained until measurement
+        run: |
+          mkdir -p desktop
+          for version in base sample; do
+            ref="$BAE_BUILD_SHA"
+            if [[ "$version" = sample ]]; then ref=HEAD; fi
+            git restore --source="$ref" --worktree -- crates/bae-model/src crates/bae-motion/src/comp.rs
+            cargo rustc --release --locked -p bae --bin bae -- -C strip=none
+            bin=target/release/bae
+            nm -S -n --defined-only "$bin" > "desktop/$version.nm"
+            size -A "$bin" > "desktop/$version.sections"
+            strip --strip-all "$bin" -o "$RUNNER_TEMP/bae-$version"
+            stat -c '%s %n' "$RUNNER_TEMP/bae-$version" | tee -a desktop/sizes
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: command-desktop, path: desktop/, retention-days: 7 }
