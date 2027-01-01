@@ -1,0 +1,39 @@
+name: Sample Shift before AppKit
+on:
+  push:
+    branches: [tmp/skin-shift-018-mac]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_LANG: en
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - name: Check that the old entry point blocks and the new one defers
+        run: |
+          git show HEAD~2:apps/bae/src/startup.rs | grep -F '&& shift_down();'
+          ! grep -F '&& shift_down();' apps/bae/src/startup.rs
+          rustfmt --edition 2024 --config skip_children=true --check apps/bae/src/startup.rs apps/bae/src/shell/mod.rs
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Check the real shell and GUI preference path
+        run: |
+          set -eo pipefail
+          cargo test --locked -p bae-shell -p bae-ui --lib -- launch_shift_is_shared shift_session_never_saves first_appearance_is_explicit | tee shift.log
+          for name in launch_shift_is_shared shift_session_never_saves first_appearance_is_explicit; do
+            grep -E "test .*$name.* \.\.\. ok" shift.log
+          done
