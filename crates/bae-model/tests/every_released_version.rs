@@ -124,6 +124,9 @@ fn projects_of_every_released_version_open_and_lose_nothing() {
         "0.2.11",
         "0.2.12",
         "0.2.13",
+        "0.2.14",
+        "0.2.15",
+        "0.2.16",
         "0.2.17",
         "0.2.17-windows",
     ] {
