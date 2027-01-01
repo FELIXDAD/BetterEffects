@@ -974,7 +974,8 @@ fn least(node: &Node, axis: Axis) -> f32 {
         } => {
             let each = children.iter().map(|c| least(c, axis));
             if *along == axis {
-                each.sum::<f32>() + metrics::PANEL_GAP * children.len().saturating_sub(1) as f32
+                each.sum::<f32>()
+                    + theme::skin_style().shape.divider * children.len().saturating_sub(1) as f32
             } else {
                 each.fold(0.0, f32::max)
             }
@@ -1625,7 +1626,7 @@ impl Dock {
     pub fn show(&mut self, ui: &mut Ui, host: &mut impl PanelHost) {
         let rect = ui.available_rect_before_wrap();
         ui.allocate_rect(rect, Sense::hover());
-        ui.painter().rect_filled(rect, 0.0, color::APP_BG);
+        theme::paint_backdrop(ui.painter(), rect);
         self.area = rect;
         self.layer = ui.layer_id();
         self.targets.clear();
@@ -1788,8 +1789,7 @@ impl Dock {
     }
 
     fn frame_ui(&mut self, ui: &mut Ui, rect: Rect, frame: &Frame, host: &mut impl PanelHost) {
-        let p = ui.painter();
-        p.rect_filled(rect, 0.0, color::PANEL);
+        theme::paint_panel(ui.painter(), rect);
 
         // Not what lies over the panel: a menu opened in the Timeline reaches up over the
         // Project panel, and what is chosen in it is still for the Timeline.
@@ -1821,10 +1821,11 @@ impl Dock {
         }
 
         if self.focused == Some(frame.id) {
+            let header = crate::titlebar::header();
             ui.painter().rect_stroke(
                 rect,
-                0.0,
-                Stroke::new(1.0, color::FOCUS),
+                header.radius,
+                Stroke::new(header.border, color::FOCUS),
                 StrokeKind::Inside,
             );
         }
@@ -1841,7 +1842,7 @@ impl Dock {
     ) -> Rect {
         let compact = if frame.small_tabs { 4.0 } else { 0.0 };
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), metrics::TAB_BAR_H - compact));
-        theme::bar_fill(ui.painter(), bar, color::PANEL);
+        crate::titlebar::paint_header(ui.painter(), bar, color::PANEL);
         let font = theme::body();
         let baseline = bar.top() + geom::BASELINE - compact * 0.5;
         let mut tab_rects = Vec::new();
@@ -2480,7 +2481,7 @@ impl Dock {
         }
         self.panel_menu(&resp, frame, i, host, true);
         let painter = ui.painter_at(header);
-        theme::bar_fill(&painter, header, color::PANEL);
+        crate::titlebar::paint_header(&painter, header, color::PANEL);
         let tc = if is_open || resp.hovered() {
             color::TAB_ACTIVE
         } else {
@@ -2989,21 +2990,16 @@ impl Dock {
             // (`with_clip_rect` would keep it within the window.)
             let mut around = ui.painter().clone();
             around.set_clip_rect(screen);
-            let shadow = egui::Shadow {
-                offset: [0, 6],
-                blur: metrics::FLOATING_SHADOW,
-                spread: 0,
-                color: color::FLOATING_SHADOW,
-            };
-            around.add(shadow.as_shape(rect, 0.0));
+            let header = crate::titlebar::header();
+            around.add(header.shadow.as_shape(rect, header.radius));
             let bar = Rect::from_min_size(rect.min, vec2(rect.width(), title_h));
             (close, moved) = window_title_bar(ui, bar, area_id, &title);
             let panels = Rect::from_min_max(pos2(rect.left(), bar.bottom()), rect.max);
-            ui.painter().rect_filled(panels, 0.0, color::APP_BG);
+            theme::paint_backdrop(ui.painter(), panels);
             self.show_tree(ui, Tree::Floating(window), panels, host);
             // Around the panels, not over them: a focused one has its own line there.
-            let edge = Stroke::new(1.0, color::FLOATING_EDGE);
-            around.rect_stroke(rect, 0.0, edge, egui::StrokeKind::Outside);
+            let edge = Stroke::new(header.border, color::FLOATING_EDGE);
+            around.rect_stroke(rect, header.radius, edge, egui::StrokeKind::Outside);
             panels
         });
         let Some(shown) = shown else {
@@ -3318,7 +3314,7 @@ fn window_title_bar(ui: &Ui, bar: Rect, id: Id, title: &str) -> (bool, Vec2) {
         .interact(bar, id.with("title"), Sense::click_and_drag())
         .labeled(egui::WidgetType::Other, title);
     let painter = ui.painter();
-    theme::bar_fill(painter, bar, color::FLOATING_BAR);
+    crate::titlebar::paint_header(painter, bar, color::FLOATING_BAR);
     painter.rect_filled(
         Rect::from_min_max(pos2(bar.left(), bar.bottom() - 1.0), bar.max),
         0.0,
@@ -3705,7 +3701,7 @@ fn node_min(node: &Node, mins: &[(FrameId, Vec2)]) -> Vec2 {
                 *m * vec2(x, y)
             }),
         Node::Split { axis, children, .. } => {
-            let gaps = metrics::PANEL_GAP * children.len().saturating_sub(1) as f32;
+            let gaps = theme::skin_style().shape.divider * children.len().saturating_sub(1) as f32;
             let sum = children
                 .iter()
                 .map(|c| node_min(c, mins))
@@ -3913,7 +3909,7 @@ fn layout_node(node: &Node, rect: Rect, path: &mut Vec<usize>, out: &mut LayoutO
             if n == 0 {
                 return;
             }
-            let gap = metrics::PANEL_GAP;
+            let gap = theme::skin_style().shape.divider;
             let span = match axis {
                 Axis::Row => rect.width(),
                 Axis::Column => rect.height(),
@@ -4001,6 +3997,61 @@ pub fn frame_rects(root: &Node, rect: Rect) -> Vec<(FrameId, Rect)> {
 mod tests {
     use super::*;
     use egui::{Event, Modifiers, PointerButton, RawInput};
+
+    #[test]
+    fn skin_header_tints_tabs_and_both_states_of_a_stack() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let draw = |root| {
+            let mut dock = Dock::new(root);
+            let mut out = ctx.run_ui(RawInput::default(), |ui| dock.show(ui, &mut Host));
+            out.textures_delta.clear();
+            out.shapes
+                .into_iter()
+                .filter_map(|s| match s.shape {
+                    egui::Shape::Rect(r) if r.fill == color::SKIN_HEADER_FILL => {
+                        Some(r.rect.height())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let single = || Node::tabs(&["one"]);
+        let mut style = crate::skin::SkinStyle::default();
+        style.parts.header = crate::skin::Header::Tinted;
+        style.parts.header_fill = Some([35, 35, 38]);
+        theme::with_skin_style(style, || {
+            assert_eq!(draw(single()), [28.0]);
+            let stack = Frame::new(&["one", "two"]).stacked(None);
+            assert_eq!(draw(Node::frame(stack)), [28.0, 24.0]);
+        });
+        assert!(draw(single()).is_empty());
+    }
+
+    #[test]
+    fn skin_header_wide_divider_drags_from_its_outer_half() {
+        let mut style = crate::skin::SkinStyle::CLASSIC;
+        style.shape.divider = 8.0;
+        style.shape.shadow = Some(0);
+        theme::with_skin_style(style, || {
+            assert_eq!(crate::titlebar::header().shadow, egui::Shadow::NONE);
+            let mut d = ByHand::new(Node::row(vec![
+                (300.0, Node::tabs(&["left"])),
+                (300.0, Node::tabs(&["right"])),
+            ]));
+            let at = pos2(307.0, 100.0);
+            let to = at + vec2(20.0, 0.0);
+            for events in [
+                vec![],
+                vec![Event::PointerMoved(at)],
+                vec![press(at, true)],
+                vec![Event::PointerMoved(to)],
+                vec![press(to, false)],
+            ] {
+                d.frame(608.0, events);
+            }
+            assert_eq!(d.widths(&["left", "right"]), [320.0, 280.0]);
+        });
+    }
 
     /// AE 26: ` maximizes the panel under the pointer, not the focused one;
     /// with the pointer outside the panels, the focused one; again restores.
