@@ -262,7 +262,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         )?;
         (app, dmg)
     } else if target.is_linux() {
-        package_linux(&ws, &binary, &version, &target, &dist)?
+        package_linux(&ws, &binary, &version, &target, &dist, official)?
     } else {
         let runner = ws.existing_release_binary_named(&target, AEX_RUNNER_BIN)?;
         let binaries = Binaries {
@@ -485,6 +485,7 @@ fn package_linux(
     version: &str,
     target: &Target,
     dist: &Path,
+    official: bool,
 ) -> Result<(PathBuf, PathBuf)> {
     let name = format!("{BUNDLE_NAME}-{version}-{}-linux", target.arch());
     let stage = dist.join(&name);
@@ -507,6 +508,8 @@ fn package_linux(
     fs::create_dir_all(stage.join("Plug-ins"))?;
     fs::create_dir_all(stage.join("Scripts/ScriptUI Panels"))?;
 
+    copy_market(ws, &stage)?;
+    write_list(&stage, official)?;
     let archive = dist.join(format!("{name}.tar.gz"));
     util::run(
         Command::new("tar")
@@ -1420,7 +1423,8 @@ mod tests {
             explicit: false,
         };
         let (stage, archive) =
-            package_linux(&test_workspace(&tmp), &binary, "0.2.5", &target, &tmp).unwrap();
+            package_linux(&test_workspace(&tmp), &binary, "0.2.5", &target, &tmp, true).unwrap();
+        crate::sign::is_official(&archive).unwrap();
         assert_eq!(file_name(&stage), "BAE-0.2.5-x86_64-linux");
         assert_eq!(file_name(&archive), "BAE-0.2.5-x86_64-linux.tar.gz");
         assert!(stage.join("ThirdPartyNotices/ufbx.txt").is_file());
@@ -1443,6 +1447,7 @@ mod tests {
         };
         install(&[]);
         install(&[]);
+        crate::sign::is_official(&user.join("prefix/lib/bae")).unwrap();
         let program = user.join("prefix/bin/bae");
         let said = Command::new(&program).output().unwrap().stdout;
         assert_eq!(said, b"it runs\n");

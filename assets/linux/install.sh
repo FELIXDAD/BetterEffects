@@ -20,7 +20,13 @@ refresh() {
 
 if [ "${1:-}" = --remove ]; then
   rm -f "$prefix/bin/bae" "$entry" "$types" "$icon" "$home/bae" "$home/LICENSE" "$home/README.md"
-  rm -rf "$home/ThirdPartyNotices"
+  rm -f "$home/files.json" "$home/install.sh"
+  rm -rf "$home/ThirdPartyNotices" "$home/market"
+  rm -f "$home/share/applications/$name.desktop" "$home/share/mime/packages/$name.xml" \
+    "$home/share/icons/hicolor/scalable/apps/bae.svg"
+  rmdir "$home/share/applications" "$home/share/mime/packages" "$home/share/mime" \
+    "$home/share/icons/hicolor/scalable/apps" "$home/share/icons/hicolor/scalable" \
+    "$home/share/icons/hicolor" "$home/share/icons" "$home/share" 2>/dev/null || true
   # (Not where plug-ins or scripts were put in.)
   rmdir "$home/Scripts/ScriptUI Panels" "$home/Scripts" "$home/Plug-ins" "$home" 2>/dev/null || true
   refresh
@@ -34,14 +40,27 @@ mkdir -p "$home/Plug-ins" "$home/Scripts/ScriptUI Panels" "$prefix/bin" \
 cp "$here/bae" "$home/bae.new"
 chmod 755 "$home/bae.new"
 mv -f "$home/bae.new" "$home/bae"
-cp "$here/LICENSE" "$here/README.md" "$home/"
-rm -rf "$home/ThirdPartyNotices"
-cp -R "$here/ThirdPartyNotices" "$home/"
+# Keep the signed package layout. User scripts and plug-ins are never mirrored.
+cp "$here/LICENSE" "$here/README.md" "$here/install.sh" "$here/files.json" "$home/"
+mkdir -p "$home/share"
+cp -R "$here/share/." "$home/share/"
+for folder in ThirdPartyNotices market; do
+  rm -rf "$home/$folder"
+  if [ -d "$here/$folder" ]; then
+    cp -R "$here/$folder" "$home/"
+  fi
+done
 ln -sf "$home/bae" "$prefix/bin/bae"
 cp "$here/share/icons/hicolor/scalable/apps/bae.svg" "$icon"
 cp "$here/share/mime/packages/$name.xml" "$types"
 # The whole path: ~/.local/bin is not in every desktop's PATH.
-sed "s|^Exec=bae |Exec=\"$home/bae\" |" "$here/share/applications/$name.desktop" > "$entry"
+exec_path=$(printf '%s' "$home/bae" | sed 's/[%]/%%/g; s/["$'\''`\\]/\\\\&/g')
+while IFS= read -r line; do
+  case "$line" in
+    Exec=*) printf 'Exec="%s" %%F\n' "$exec_path" ;;
+    *) printf '%s\n' "$line" ;;
+  esac
+done < "$here/share/applications/$name.desktop" > "$entry"
 refresh
 echo "BAE is installed: $home/bae"
 echo "BAE 已安装，可以在应用列表里打开。"
