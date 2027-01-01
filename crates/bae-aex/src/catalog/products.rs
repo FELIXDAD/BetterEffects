@@ -13,6 +13,12 @@ use parking_lot::Mutex;
 
 use super::{Known, category, is_needed, registry_id, stamp};
 
+mod watch;
+use watch::Watch;
+
+#[cfg(test)]
+mod checks;
+
 type Busy = Box<dyn Fn() -> bool + Send + Sync>;
 
 #[derive(Clone, Default)]
@@ -28,7 +34,7 @@ pub(crate) struct Index {
 struct Files {
     rows: BTreeMap<String, Product>,
     folders: Vec<PathBuf>,
-    stamps: BTreeMap<PathBuf, (u64, u64)>,
+    stamps: BTreeMap<PathBuf, Watch>,
     directories: Vec<(PathBuf, (u64, u64))>,
     pending: BTreeMap<String, String>,
     broken: BTreeMap<String, String>,
@@ -120,7 +126,7 @@ impl Files {
 
     fn changed(&self) -> bool {
         self.directories.iter().any(|(p, old)| stamp(p) != *old)
-            || self.stamps.iter().any(|(p, old)| stamp(p) != *old)
+            || self.stamps.iter().any(|(p, old)| old.changed(p))
     }
 }
 
@@ -147,10 +153,13 @@ fn identify(i: &Installed) -> (String, Option<&'static str>) {
             .filter_map(Path::file_name)
             .any(|n| {
                 n.to_string_lossy()
-                    .to_ascii_lowercase()
-                    .contains("sapphire")
+                    .split_ascii_whitespace()
+                    .any(|part| part.eq_ignore_ascii_case("Sapphire"))
             })
-        && category(&i.descriptor.category).starts_with("Sapphire")
+        && category(&i.descriptor.category)
+            .split_ascii_whitespace()
+            .next()
+            == Some("Sapphire")
     {
         return ("suite:Sapphire".into(), Some("Sapphire"));
     }
@@ -169,6 +178,46 @@ impl Index {
         while self.busy.get().is_some_and(|busy| busy()) {
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// The pre-0.2.18 cache knows only the directory stamp. Promote matching
+    /// entries once, without retrying failures or invalidating suite names.
+    pub(super) fn upgrade(&self, cache: &mut super::Cache) {
+        let files = self.files.lock();
+        for (path, file) in &files.stamps {
+            if file.root == file.at {
+                continue;
+            }
+            let mut promote = |old: &mut (u64, u64)| {
+                if *old == file.root {
+                    *old = file.at;
+                    cache.changed = true;
+                }
+            };
+            if let Some(entry) = cache.files.get_mut(path) {
+                promote(&mut entry.stamp);
+            }
+            if let Some(entry) = cache.general.get_mut(path) {
+                promote(&mut entry.stamp);
+            }
+            if let Some(entry) = cache.crashes.get_mut(path) {
+                promote(&mut entry.stamp);
+            }
+            if let Some(entry) = cache.silent.get_mut(path) {
+                promote(entry);
+            }
+        }
+    }
+
+    /// Reuse the discovery snapshot for every effect in this file. The
+    /// persistent cache and the live registry must agree on bundle changes.
+    pub(super) fn stamp(&self, path: &Path) -> (u64, u64) {
+        if self.list.is_some()
+            && let Some(file) = self.files.lock().stamps.get(path)
+        {
+            return file.at;
+        }
+        stamp(path)
     }
 
     fn external(&self, path: &Path) -> bool {
@@ -194,7 +243,7 @@ impl Index {
                     if view.skip(NATIVE, path) {
                         return false;
                     }
-                    files.stamps.insert(path.to_owned(), stamp(path));
+                    files.stamps.insert(path.to_owned(), Watch::read(path));
                 }
                 startup.enabled(path)
             },
@@ -443,11 +492,10 @@ impl crate::Again {
                 {
                     return false;
                 }
-                let now = stamp(path);
-                if files.stamps.get(path) == Some(&now) {
+                if files.stamps.get(path).is_some_and(|old| !old.changed(path)) {
                     return false;
                 }
-                files.stamps.insert(path.to_owned(), now);
+                files.stamps.insert(path.to_owned(), Watch::read(path));
                 changed.insert(path.to_owned());
                 true
             },
@@ -556,7 +604,11 @@ mod tests {
                 if name != "S_Three" {
                     d.category = "Sapphire Render".into();
                 }
-                index.files.lock().stamps.insert(path.clone(), stamp(&path));
+                index
+                    .files
+                    .lock()
+                    .stamps
+                    .insert(path.clone(), Watch::read(&path));
                 Installed {
                     path,
                     descriptor: d,
@@ -588,7 +640,7 @@ mod tests {
         for n in 0..1000 {
             let path = root.join(format!("{n}.aex"));
             std::fs::write(&path, "test").unwrap();
-            files.stamps.insert(path.clone(), stamp(&path));
+            files.stamps.insert(path.clone(), Watch::read(&path));
         }
         let nested = root.join("vendor");
         std::fs::create_dir(&nested).unwrap();
@@ -602,7 +654,7 @@ mod tests {
         std::fs::write(root.join("999.aex"), "longer").unwrap();
         assert!(files.changed());
         let file = root.join("999.aex");
-        files.stamps.insert(file.clone(), stamp(&file));
+        files.stamps.insert(file.clone(), Watch::read(&file));
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(nested.join("new.aex"), "new").unwrap();
         assert!(files.changed());
