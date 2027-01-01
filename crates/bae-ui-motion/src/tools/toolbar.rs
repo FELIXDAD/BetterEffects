@@ -14,7 +14,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use bae_model::{PrimPath, PrimType, Value};
+use bae_model::{ColdSort as _, PrimPath, PrimType, Value};
 use bae_motion::query;
 use bae_ui::Accessible as _;
 use bae_ui::color_picker::{self, ColorEdit};
@@ -132,13 +132,29 @@ thread_local! {
     static ORDER: std::cell::Cell<[Group; Group::ALL.len()]> = const { std::cell::Cell::new(Group::ALL) };
 }
 
+#[test]
+fn skin_order_only_reorders_the_groups_that_are_listed() {
+    let names = bae_prefs::skin::TOOL_GROUPS.split_ascii_whitespace();
+    assert!(names.eq(Group::ALL.iter().map(|g| format!("{g:?}"))));
+    let toolbar = AeToolbar::new(SharedTools::default());
+    toolbar.skin_order(&["Zoom".into(), "Hand".into(), "Zoom".into()]);
+    let mut expected = Group::ALL;
+    expected[..3].reverse();
+    assert_eq!(ORDER.get(), expected);
+    toolbar.skin_order(&[]);
+    assert_eq!(ORDER.get(), Group::ALL);
+}
+
 impl Toolbar for AeToolbar {
     fn skin_order(&self, order: &[String]) {
         let mut groups = Group::ALL;
         if !order.is_empty() {
-            groups.sort_by_key(|g| {
-                let name = format!("{g:?}");
-                order.iter().position(|k| k == &name).unwrap_or(usize::MAX)
+            let names: Vec<_> = bae_prefs::skin::TOOL_GROUPS
+                .split_ascii_whitespace()
+                .collect();
+            groups.cold_sort_by_cached_key(|&group| {
+                let name = names[group as usize];
+                order.iter().position(|k| k == name).unwrap_or(usize::MAX)
             });
         }
         ORDER.set(groups);

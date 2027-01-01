@@ -135,13 +135,17 @@ fn a_skin_of_a_plug_in_is_offered_and_leaves_with_it() {
 
 #[test]
 fn presets_load_and_set_every_color() {
+    assert_eq!(PRESET_FILES.len(), 11);
     assert_eq!(
         presets().len(),
         PRESET_FILES.len(),
         "a preset failed to parse"
     );
     assert_eq!(presets()[0].id, ADOBE, "the default comes first");
-    for (id, text) in PRESET_FILES {
+    for &(id, text) in PRESET_FILES.iter() {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../assets/skins/{id}.toml"));
+        assert_eq!(text, std::fs::read_to_string(source).unwrap());
         let file: SkinFile = toml::from_str(text).unwrap();
         for name in Palette::NAMES {
             assert!(file.colors.contains_key(*name), "{id}: no {name}");

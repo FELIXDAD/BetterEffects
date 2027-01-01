@@ -1193,6 +1193,7 @@ name = "bae-prefs"
 version = "0.2.19"
 dependencies = [
  "bae-platform",
+ "flate2",
  "image",
  "kurbo",
  "roxmltree",

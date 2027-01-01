@@ -95,8 +95,11 @@ pub(super) fn parse(blob: &'static [u8]) -> Result<Vec<Option<IconData>>, BadBlo
     if r.u8()? != 1 {
         return Err(BadBlob("version"));
     }
-    let mut by_name: HashMap<&str, IconData> = HashMap::new();
-    for _ in 0..r.u16()? {
+    let names: Vec<_> = bae_prefs::skin::ICON_NAMES
+        .split_ascii_whitespace()
+        .collect();
+    let mut icons = vec![None; names.len()];
+    for index in 0..usize::from(r.u16()?) {
         let len = r.u8()? as usize;
         let name = std::str::from_utf8(r.take(len)?).map_err(|_| BadBlob("name"))?;
         let view = f32::from(r.u16()?);
@@ -119,12 +122,18 @@ pub(super) fn parse(blob: &'static [u8]) -> Result<Vec<Option<IconData>>, BadBlo
         if view <= 0.0 {
             return Err(BadBlob("view box"));
         }
-        by_name.insert(name, IconData { view, layers });
+        // The blob mostly follows enum order. Its names remain authoritative
+        // for out-of-order layers and for older blobs with missing icons.
+        let slot = if names.get(index) == Some(&name) {
+            index
+        } else if let Some(slot) = names.iter().position(|&n| n == name) {
+            slot
+        } else {
+            continue;
+        };
+        icons[slot] = Some(IconData { view, layers });
     }
-    Ok(Icon::ALL
-        .iter()
-        .map(|icon| by_name.remove(format!("{icon:?}").as_str()))
-        .collect())
+    Ok(icons)
 }
 
 struct Reader {
@@ -559,8 +568,12 @@ pub(crate) fn bind(resources: Option<&crate::skin::Resources>) {
         }
         registry.icons = replacements.map(|icons| {
             let mut active = table().to_vec();
-            for (slot, icon) in active.iter_mut().zip(Icon::ALL) {
-                if let Some(data) = icons.get(&format!("{icon:?}")) {
+            for (slot, name) in active
+                .iter_mut()
+                .zip(bae_prefs::skin::ICON_NAMES.split_ascii_whitespace())
+            {
+                if let Ok(index) = icons.binary_search_by(|(key, _)| key.as_str().cmp(name)) {
+                    let data = &icons[index].1;
                     *slot = Some(IconData {
                         view: data.view,
                         layers: data
@@ -654,6 +667,15 @@ pub(super) fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icon_slots_follow_names_across_gaps_and_unknown_icons() {
+        // Three empty paths. Only the two known names occupy their enum slots.
+        let table = parse(b"BAEI\x01\x03\0\x03Eye\x10\0\0\x01?\x08\0\0\x04Menu\x0c\0\0").unwrap();
+        assert_eq!(table.iter().flatten().count(), 2);
+        assert_eq!(table[Icon::Menu as usize].as_ref().unwrap().view, 12.);
+        assert_eq!(table[Icon::Eye as usize].as_ref().unwrap().view, 16.);
+    }
 
     #[test]
     fn blob_parses() {
