@@ -678,6 +678,7 @@ pub(crate) fn told(effect: Arc<dyn Effect>, draws_for: Option<&str>) -> Arc<dyn 
     };
     let beyond = BEYOND_MASKS.contains(&draws_for.unwrap_or(name));
     if !ink
+        && name != "CC Scale Wipe"
         && parts == Parts::Others
         && hairs == Hairs::Split
         && !beyond
@@ -732,6 +733,32 @@ impl Told {
     fn is_still(&self, params: &EffectParams<'_>) -> bool {
         self.def().match_name.as_str() == "ADBE Scatter" && !Params::new(self.def(), params).b(3)
     }
+}
+
+// The shader displaces pixels along one axis. Each component of its inverse
+// map is monotone in x and y, so the four corners bound every sample.
+fn scale_wipe_input(p: Params<'_>, output: IRect) -> Option<IRect> {
+    let bounds = p.p.layer_bounds;
+    let size = DVec2::new(f64::from(bounds.width()), f64::from(bounds.height())) * p.p.scale;
+    let k = p.f(1) * 2.0 / size.length().max(1.);
+    if k == 0. || output.is_empty() {
+        return Some(output);
+    }
+    let center = DVec2::from_array(p.render_point(p.def.param(2)?, [0.; 2], size.to_array())?);
+    let (sin, cos) = p.f(3).to_radians().sin_cos();
+    let axis = DVec2::new(sin, -cos) * k.signum();
+    let mut extent = output;
+    for x in [output.x0, output.x1] {
+        for y in [output.y0, output.y1] {
+            let v = DVec2::new(f64::from(x), f64::from(y));
+            let q = (v - center).dot(axis).max(0.);
+            let source = (v - axis * (q - q / (1. + q * k.abs())))
+                .clamp(DVec2::splat(-1e8), DVec2::splat(1e8));
+            let at = source.floor().as_ivec2();
+            extent = extent.union(&IRect::new(at.x - 1, at.y - 1, at.x + 2, at.y + 2));
+        }
+    }
+    Some(extent)
 }
 
 // (Clippy says which method of the trait is missing here; see the test below.)
@@ -892,7 +919,17 @@ impl Effect for Told {
         self.effect.required_input(params, output, available)
     }
 
+    fn reads_beyond_comp(&self) -> bool {
+        matches!(
+            self.def().match_name.as_str(),
+            "ADBE Geometry2" | "CC Scale Wipe"
+        ) || self.effect.reads_beyond_comp()
+    }
+
     fn shown_input(&self, params: &EffectParams<'_>, output: IRect) -> Option<IRect> {
+        if self.def().match_name == "CC Scale Wipe" {
+            return scale_wipe_input(Params::new(self.def(), params), output);
+        }
         self.effect.shown_input(params, output)
     }
 
