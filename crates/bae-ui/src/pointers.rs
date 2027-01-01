@@ -181,7 +181,6 @@ impl Trail {
         static_only: bool,
         grip: impl Fn(&Pointer, Pos2) -> Option<Pos2>,
     ) -> (Vec<Drawn>, bool) {
-        let static_only = static_only || crate::theme::LOW_END.get();
         let dt = self
             .last
             .map_or(0.0, |l| now.saturating_duration_since(l).as_secs_f32());
