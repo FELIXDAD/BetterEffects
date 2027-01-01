@@ -250,6 +250,64 @@ pub(super) fn drawn(
     .ok_or_else(|| crate::gaps::refused(ae::A_Err_GENERIC as E))
 }
 
+pub(super) fn begin(
+    of: &str,
+    world: ae::AEGP_WorldType,
+    at: ae::A_Time,
+    down: [ae::A_short; 2],
+    effects: Option<u32>,
+) -> Option<u32> {
+    let bits = if format_of(world)? == ARGB32 { 8 } else { 32 };
+    let time = f64::from(at.value) / f64::from(at.scale.max(1));
+    let every = down[0].max(down[1]).max(1);
+    let effects = effects.map_or(String::new(), |n| format!(", {n}"));
+    let source = format!(
+        "(function(){{var o={of};return o && o.__beginFrame ? o.__beginFrame({time}, {every}, {bits}{effects}) : 0;}})()"
+    );
+    idle::run(&source).ok()?.parse().ok().filter(|n| *n != 0)
+}
+
+pub(super) fn collect(format: u32, id: u32, wait: bool) -> Result<Option<Drawn>, E> {
+    let wait = if wait { ", true" } else { "" };
+    from_script(format, |_, path| {
+        idle::run(&format!("app.__takeFrame({id}, {path}{wait})"))
+    })
+}
+
+impl Asked {
+    pub(super) fn begin(&self) -> Option<u32> {
+        // Never re-enter the comp that is showing this editor.
+        // SAFETY: the draw callback holds no reference into the frame.
+        let current = unsafe { crate::host::running() }.and_then(|call| {
+            call.dialog.as_ref()?;
+            Some(call.frame.as_ref()?.comp_info.as_ref()?.id)
+        });
+        if draws() || current == Some(self.item) {
+            return None;
+        }
+        begin(
+            &idle::comp_expr(self.item),
+            self.world,
+            self.time,
+            self.down,
+            None,
+        )
+    }
+
+    pub(super) fn collect(&self, id: u32) -> Result<Option<ae::AEGP_FrameReceiptH>, E> {
+        let format = format_of(self.world).ok_or_else(bad)?;
+        Ok(collect(format, id, true)?.map(|p| self.receipt(p, format)))
+    }
+
+    fn receipt(&self, picture: Drawn, format: u32) -> ae::AEGP_FrameReceiptH {
+        let every = self.down[0].max(self.down[1]).max(1);
+        let picture = picture.keep_field(self.field).cut(&self.region, every);
+        let straight = self.matte as u32 == ae::AEGP_MatteMode_STRAIGHT as u32;
+        let turned = self.order as u32 == ae::AEGP_ChannelOrder_BGRA as u32;
+        picture.receipt(format, every, straight, turned)
+    }
+}
+
 pub(super) fn from_script(
     format: u32,
     request: impl FnOnce(u32, &str) -> Result<String, E>,
@@ -439,10 +497,7 @@ pub(super) unsafe extern "C" fn render(
             Err(e) => return e,
         }
     };
-    let picture = picture.keep_field(asked.field).cut(&asked.region, every);
-    let straight = asked.matte as u32 == ae::AEGP_MatteMode_STRAIGHT as u32;
-    let turned = asked.order as u32 == ae::AEGP_ChannelOrder_BGRA as u32;
-    *out = picture.receipt(format, every, straight, turned);
+    *out = asked.receipt(picture, format);
     ok()
 }
 

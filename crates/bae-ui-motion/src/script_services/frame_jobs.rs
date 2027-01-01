@@ -63,13 +63,22 @@ impl Jobs {
         id
     }
 
-    fn take(&self, id: u32, cancel: bool) -> Result<Option<Picture>> {
+    fn take(&self, id: u32, cancel: bool, wait: bool) -> Result<Option<Picture>> {
         let missing = "no such layer request";
         let mut jobs = self.0.get().ok_or(missing)?.lock().unwrap();
         let i = jobs.iter().position(|job| job.id == id).ok_or(missing)?;
         if cancel {
             jobs.swap_remove(i);
             return Ok(None);
+        }
+        if wait {
+            let frame = jobs.swap_remove(i);
+            drop(jobs);
+            return frame
+                .result
+                .recv()
+                .map_err(|_| "frame renderer stopped")?
+                .map(Some);
         }
         let result = jobs[i].result.try_recv();
         if matches!(result, Err(mpsc::TryRecvError::Empty)) {
@@ -97,7 +106,7 @@ impl Desktop {
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok())
                 .ok_or("expected a frame number")?;
-            let Some(frame) = jobs.take(id, path.is_none())? else {
+            let Some(frame) = jobs.take(id, path.is_none(), args["wait"] == true)? else {
                 return Ok(Value::Null);
             };
             frame
@@ -129,18 +138,35 @@ fn layer_requests_are_bounded_cancellable_and_collected_once() {
     });
     assert!(one != 0 && two != 0 && one != two);
     assert_eq!(jobs.start(|| || Err("unexpected".into())), 0);
-    assert_eq!(jobs.take(one, false).unwrap(), None);
-    assert_eq!(jobs.take(one, true).unwrap(), None);
+    assert_eq!(jobs.take(one, false, false).unwrap(), None);
+    assert_eq!(jobs.take(one, true, false).unwrap(), None);
     release.send(()).unwrap();
-    assert!(jobs.take(one, false).is_err());
+    assert!(jobs.take(one, false, false).is_err());
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
-        if let Some(frame) = jobs.take(two, false).unwrap() {
+        if let Some(frame) = jobs.take(two, false, false).unwrap() {
             assert_eq!(frame, (json!([1, 1, 0, 0]), vec![7, 8, 9, 10]));
             break;
         }
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
     }
-    assert!(jobs.take(two, false).is_err());
+    assert!(jobs.take(two, false, false).is_err());
+}
+
+#[test]
+fn the_redraw_can_collect_its_pending_picture_without_polling() {
+    let jobs = Jobs::default();
+    let (release, wait) = mpsc::channel();
+    let id = jobs.start(|| {
+        move || {
+            wait.recv().unwrap();
+            Ok((Value::Null, vec![4, 5, 6, 7]))
+        }
+    });
+    assert!(jobs.take(id, false, false).unwrap().is_none());
+    release.send(()).unwrap();
+    let frame = jobs.take(id, false, true).unwrap().unwrap();
+    assert_eq!(frame.1, [4, 5, 6, 7]);
+    assert!(jobs.take(id, false, true).is_err());
 }

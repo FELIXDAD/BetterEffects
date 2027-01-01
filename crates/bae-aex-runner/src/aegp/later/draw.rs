@@ -16,11 +16,24 @@ struct Request {
     purpose: u32,
     frame: Frame,
     receipt: ae::AEGP_FrameReceiptH,
+    job: Option<u32>,
     error: E,
 }
 
 impl Request {
     fn render(&mut self) {
+        if let Some(job) = self.job.take() {
+            let result = match &self.frame {
+                Frame::Item(o) => o.collect(job),
+                Frame::Layer(o) => o.collect(job, true),
+            };
+            match result {
+                Ok(Some(frame)) => self.receipt = frame,
+                Ok(None) => self.error = bad(),
+                Err(e) => self.error = e,
+            }
+            return;
+        }
         // SAFETY: private copies of the host's options, valid until the
         // render returns. Neither render retains or frees the options.
         unsafe {
@@ -38,6 +51,9 @@ impl Request {
 
 impl Drop for Request {
     fn drop(&mut self) {
+        if let Some(id) = self.job.take() {
+            let _ = crate::aegp::idle::run(&format!("app.__takeFrame({id}, null)"));
+        }
         if !self.receipt.is_null() {
             // SAFETY: no redraw took ownership of this receipt.
             unsafe { render::checkin(self.receipt) };
@@ -84,6 +100,7 @@ impl Cache {
                 purpose: q.purpose,
                 frame: q.frame,
                 receipt,
+                job: None,
                 error: ok(),
             });
         }
@@ -149,7 +166,8 @@ pub(super) fn ask(
     frame: Frame,
     out: &mut ae::AEGP_FrameReceiptH,
 ) -> Option<E> {
-    DRAW.with_borrow_mut(|slot| {
+    let mut begin = false;
+    let answer = DRAW.with_borrow_mut(|slot| {
         let batch = slot.as_mut()?;
         if batch.context.cast() != manager {
             return Some(bad());
@@ -178,7 +196,9 @@ pub(super) fn ask(
             if batch.requests.len() >= 4 {
                 return None;
             }
+            begin = true;
             batch.requests.push(Request {
+                job: None,
                 purpose,
                 frame,
                 receipt: null_mut(),
@@ -196,5 +216,71 @@ pub(super) fn ask(
             },
         );
         Some(ok())
-    })
+    });
+    if begin {
+        // Starting the job can run host code. Do not retain the thread-local borrow.
+        let job = match &frame {
+            Frame::Item(o) => o.begin(),
+            Frame::Layer(o) => o.begin(),
+        };
+        DRAW.with_borrow_mut(|slot| {
+            if let Some(batch) = slot
+                && let Some(request) = batch
+                    .requests
+                    .iter_mut()
+                    .find(|r| r.frame == frame && r.purpose == purpose)
+            {
+                request.job = job;
+            }
+        });
+    }
+    answer
+}
+
+#[test]
+fn the_first_checkout_starts_one_job_before_the_control_returns() {
+    use crate::aegp::script;
+    use std::cell::Cell;
+    let _guard = crate::host::ONE_CALL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let phase = Cell::new(0);
+    let mut service = |source: &str| {
+        if source.contains("o.__beginFrame(0, 1, 8)") {
+            assert_eq!(phase.replace(1), 0);
+            return Ok("7".into());
+        }
+        let path = source
+            .split_once("__takeFrame(7, ")
+            .unwrap()
+            .1
+            .strip_suffix(", true)")
+            .unwrap();
+        assert_eq!(phase.replace(2), 1);
+        let path: String = serde_json::from_str(path).unwrap();
+        std::fs::write(path, [0, 0, 255, 255]).unwrap();
+        Ok("1 1 0 0".into())
+    };
+    script::with_idle(None, 2345, &mut service, || {
+        let options = render::some_options();
+        // SAFETY: sole owner of these private options.
+        let frame = Frame::Layer(unsafe { *Box::from_raw(options.cast::<render::Options>()) });
+        let mut token = 0u8;
+        let context = std::ptr::from_mut(&mut token).cast();
+        let scoped = Draw::begin(context, None);
+        let checkout = || {
+            let mut receipt = null_mut();
+            assert_eq!(ask(context.cast(), 44, frame, &mut receipt), Some(ok()));
+            assert!(!receipt.is_null());
+            // SAFETY: each pending or delivered receipt belongs to this caller.
+            unsafe { render::checkin(receipt) };
+        };
+        checkout();
+        checkout();
+        assert_eq!(phase.get(), 1);
+        finish(context);
+        assert!(scoped.redraw());
+        checkout();
+        assert_eq!(phase.get(), 2);
+    });
 }

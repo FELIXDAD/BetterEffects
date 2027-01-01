@@ -110,7 +110,7 @@ pub(crate) fn deliver() {
             if request.cancelled {
                 let _ = super::idle::run(&format!("app.__takeFrame({job}, null)"));
             } else {
-                match request.options.collect(job) {
+                match request.options.collect(job, false) {
                     Ok(Some(frame)) => receipt = frame,
                     Err(e) => err = e,
                     Ok(None) => {
