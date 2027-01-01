@@ -20,6 +20,7 @@ use serde_json::json;
 
 use super::BoxText;
 use super::dictionary::{self, Text as DictionaryText};
+use crate::args;
 use crate::common::{self, Edit, EvalCache};
 use crate::session::SharedSession;
 
@@ -95,9 +96,9 @@ impl ControlsState {
         };
         let time = query::to_key_time(cx.stage, effect, now);
         let edits: Vec<_> = (11..=16).zip(values).map(|(id, v)|
-            json!({"path": effect, "attr": param_attr(id), "time": time, "value": Value::Float(v)})
+            args!({"path": effect, "attr": param_attr(id), "time": time, "value": Value::Float(v)})
         ).collect();
-        cx.invoke_with("attr.set_many", json!({"edits": edits}));
+        cx.invoke_with("attr.set_many", args!({"edits": edits}));
     }
 
     pub(crate) fn take_drag_scroll(&mut self) -> Option<f32> {
@@ -878,7 +879,7 @@ pub(crate) fn show(
         }
         if crate::drag_feedback::released(ui.ctx()) {
             if changes_order {
-                cx.invoke_with("effect.reorder", json!({"effects": moved, "index": index}));
+                cx.invoke_with("effect.reorder", args!({"effects": moved, "index": index}));
             }
             egui::DragAndDrop::clear_payload(ui.ctx());
         }
@@ -1071,7 +1072,7 @@ fn header(
             let effects = session.lock().with_selected(effect);
             cx.invoke_with(
                 "effect.set_enabled",
-                json!({"effects": effects, "enabled": !enabled}),
+                args!({"effects": effects, "enabled": !enabled}),
             );
         }
         // AE's GPU badge: 12 x 11 pt, two points below the fx box's top;
@@ -1133,7 +1134,7 @@ fn header(
                 if let Some(new_name) = result.filter(|s| !s.trim().is_empty() && s != &name) {
                     cx.invoke_with(
                         "attr.set",
-                        json!({"path":effect,"attr":"name","value":Value::String(new_name)}),
+                        args!({"path":effect,"attr":"name","value":Value::String(new_name)}),
                     );
                 }
                 state.rename = None;
@@ -1256,7 +1257,7 @@ fn params(
         let local = query::to_key_time(cx.stage, effect, now);
         cx.invoke_with(
             "attr.set_at",
-            json!({"path":effect,"attr":param_attr(9001),"time":local,"value":Value::Time(local)}),
+            args!({"path":effect,"attr":param_attr(9001),"time":local,"value":Value::Time(local)}),
         );
     }
     if def.match_name == bae_vision::ROTO {
@@ -1636,16 +1637,16 @@ fn param_row(
                 let t = query::to_key_time(stage, effect, now);
                 let sync: Vec<_> = stopwatch_sync
                     .iter()
-                    .map(|(id, value)| json!({"path": effect, "attr": param_attr(*id), "time": t, "value": value}))
+                    .map(|(id, value)| args!({"path": effect, "attr": param_attr(*id), "time": t, "value": value}))
                     .collect();
                 let on = !spec.is_animated();
                 cx.one_step_named(common::stopwatch_step(on), |cx| {
                     if on && !sync.is_empty() {
-                        cx.invoke_with("attr.set_many", json!({"edits": sync}));
+                        cx.invoke_with("attr.set_many", args!({"edits": sync}));
                     }
                     common::set_stopwatches(cx, [(effect, attr.as_str())], on, now);
                     if !on && !sync.is_empty() {
-                        cx.invoke_with("attr.set_many", json!({"edits": sync}));
+                        cx.invoke_with("attr.set_many", args!({"edits": sync}));
                     }
                 });
             }
@@ -1747,9 +1748,9 @@ fn param_row(
                 let time = query::to_key_time(stage, effect, now);
                 let edits: Vec<_> = super::lumetri_ui::reset_targets(param.id)
                     .iter()
-                    .filter_map(|&id| Some(json!({"path": effect, "attr": param_attr(id), "time": time, "value": def.param(id)?.default.clone()?})))
+                    .filter_map(|&id| Some(args!({"path": effect, "attr": param_attr(id), "time": time, "value": def.param(id)?.default.clone()?})))
                     .collect();
-                cx.invoke_with("attr.set_many", json!({"edits": edits}));
+                cx.invoke_with("attr.set_many", args!({"edits": edits}));
             }
             return;
         }
@@ -1761,7 +1762,7 @@ fn param_row(
                 let time = query::to_key_time(stage, effect, now);
                 cx.invoke_with(
                     "motion.effect.curves_open",
-                    json!({"path": effect, "attr": param_attr(param.id), "time": time, "maps": true}),
+                    args!({"path": effect, "attr": param_attr(param.id), "time": time, "maps": true}),
                 );
             }
             return;
@@ -1801,7 +1802,7 @@ fn param_row(
                                     let value = Value::Bytes(bytes.into());
                                     cx.invoke_with(
                                         "attr.set",
-                                        json!({
+                                        args!({
                                             "path": effect, "attr": attr, "value": value
                                         }),
                                     );
@@ -1835,7 +1836,7 @@ fn param_row(
                     _ => None,
                 });
                 if ui.button(filename.unwrap_or(tr("Open..."))).clicked() {
-                    cx.invoke_with("motion.effect.open_color_file",json!({"path":effect,"time":query::to_key_time(stage,effect,now),"cdl":is_cdl}));
+                    cx.invoke_with("motion.effect.open_color_file",args!({"path":effect,"time":query::to_key_time(stage,effect,now),"cdl":is_cdl}));
                 }
                 return;
             }
@@ -2171,10 +2172,10 @@ fn param_row(
         match out.file {
             Some(super::curves_ui::FileAction::Open) => cx.invoke_with(
                 "motion.effect.curves_open",
-                json!({"path": effect, "attr": attr, "time": time}),
+                args!({"path": effect, "attr": attr, "time": time}),
             ),
             Some(super::curves_ui::FileAction::Save) => {
-                cx.invoke_with("motion.effect.curves_save", json!({"value": value}))
+                cx.invoke_with("motion.effect.curves_save", args!({"value": value}))
             }
             None => {}
         }
@@ -2250,8 +2251,8 @@ fn param_row(
             if !changes.is_empty() {
                 let time = query::to_key_time(stage, effect, now);
                 let edits: Vec<_> = changes.into_iter().map(|(id, value)|
-                    json!({"path": effect, "attr": param_attr(id), "time": time, "value": value})).collect();
-                cx.invoke_with("attr.set_many", json!({"edits": edits}));
+                    args!({"path": effect, "attr": param_attr(id), "time": time, "value": value})).collect();
+                cx.invoke_with("attr.set_many", args!({"edits": edits}));
             }
             return;
         }
@@ -2286,9 +2287,9 @@ fn param_row(
             edits.extend(shown_ids.zip(values.into_iter().map(Value::Float)));
             let edits: Vec<_> = edits
                 .into_iter()
-                .map(|(id, value)| json!({"path": effect, "attr": param_attr(id), "time": time, "value": value}))
+                .map(|(id, value)| args!({"path": effect, "attr": param_attr(id), "time": time, "value": value}))
                 .collect();
-            cx.invoke_with("attr.set_many", json!({"edits": edits}));
+            cx.invoke_with("attr.set_many", args!({"edits": edits}));
             return;
         }
     }
@@ -2583,7 +2584,7 @@ fn value_control(
                     ui.label(tr("Load your own LUT"));
                 }
                 if chosen == Some(3) || needs_file && ui.button(tr("Browse...")).clicked() {
-                    cx.invoke_with(super::lut::BROWSE, json!({"path": effect, "menu":param.id}));
+                    cx.invoke_with(super::lut::BROWSE, args!({"path": effect, "menu":param.id}));
                 } else if let Some(n) = chosen
                     && n != current
                 {

@@ -21,6 +21,7 @@ use bae_motion::query;
 use bae_ui::PanelContext;
 use egui::{Color32, CursorIcon, Painter, Pos2, Rect, Response, Stroke, Ui};
 
+use crate::args;
 use crate::render::View;
 use crate::session::{Scrub, Session, SharedSession};
 use crate::tools::Tool;
@@ -190,7 +191,7 @@ pub(crate) fn delete_selected(cx: &mut PanelContext<'_>, session: &SharedSession
         return false;
     }
     select(cx.stage, &mut session.lock(), &[]);
-    cx.invoke_with("puppet.delete_pins", serde_json::json!({ "pins": pins }));
+    cx.invoke_with("puppet.delete_pins", args!({ "pins": pins }));
     true
 }
 
@@ -286,7 +287,7 @@ pub(crate) fn edit_pins(
         let edits: Vec<serde_json::Value> = values
             .iter()
             .map(|(p, v)| {
-                serde_json::json!({
+                args!({
                     "path": p,
                     "attr": attr,
                     "time": query::to_key_time(cx.stage, p, now),
@@ -294,7 +295,7 @@ pub(crate) fn edit_pins(
                 })
             })
             .collect();
-        cx.invoke_with("attr.set_many", serde_json::json!({ "edits": edits }));
+        cx.invoke_with("attr.set_many", args!({ "edits": edits }));
     }
 }
 
@@ -317,7 +318,7 @@ fn store_traces(ui: &Ui, cx: &mut PanelContext<'_>, comp: &EvaluatedComp) {
         };
         if !stored && let Some(outlines) = take_trace(&e.path) {
             // No step of its own: undoing the pin takes it along.
-            let mut params = serde_json::json!({ "effect": e.path, "outlines": outlines });
+            let mut params = args!({ "effect": e.path, "outlines": outlines });
             params[bae_model::BY_ITSELF] = true.into();
             cx.invoke_with("puppet.set_mesh", params);
         }
@@ -803,7 +804,7 @@ pub(crate) fn frame(
                         r.pins.moved(c).into_iter().map(move |pin| (t, pin))
                     })
                     .map(|(t, (pin, value))| {
-                        serde_json::json!({
+                        args!({
                             "time": query::to_key_time(cx.stage, &pin, t),
                             "path": pin,
                             "attr": "position",
@@ -812,7 +813,7 @@ pub(crate) fn frame(
                     })
                     .collect();
             if !edits.is_empty() {
-                cx.invoke_with("attr.set_many", serde_json::json!({ "edits": edits }));
+                cx.invoke_with("attr.set_many", args!({ "edits": edits }));
             }
         }
     }

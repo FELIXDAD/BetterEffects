@@ -21,6 +21,8 @@
 //! (`gpu_preview`), and falls back to a simplified vector preview ([`render`])
 //! without one (tests, headless hosts).
 
+mod arguments;
+pub(crate) use arguments::args;
 pub mod actions;
 pub mod ae_panels;
 mod ae_shells;

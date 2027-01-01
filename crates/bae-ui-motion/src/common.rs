@@ -20,6 +20,7 @@ use egui::{Color32, Id, Ui};
 use serde_json::json;
 pub(crate) use time_style::TimeStyle;
 
+use crate::args;
 use crate::session::{Pending, Scrub, SharedSession};
 
 /// The session resource (inserted by [`crate::MotionUiModule`]); a private one when
@@ -1438,14 +1439,14 @@ fn edit_all(
                         (Some(from), Some(base)) if dragged => offset(&base, from, &value, range),
                         _ => value.clone(),
                     };
-                    also_keys.push(json!({"path": path, "attr": attr, "time": k, "value": v}));
+                    also_keys.push(args!({"path": path, "attr": attr, "time": k, "value": v}));
                 }
             }
             let edits: Vec<serde_json::Value> = std::iter::once((path.clone(), value))
                 .chain(peers)
                 .flat_map(|(p, v)| {
                     let time = query::to_key_time(cx.stage, &p, t);
-                    let edit = json!({"path": p, "attr": attr, "time": time, "value": v});
+                    let edit = args!({"path": p, "attr": attr, "time": time, "value": v});
                     // Only a menu change follows the default matte level.
                     // Keep explicit levels and direct command writes independent.
                     let level = if attr == "param:0030"
@@ -1454,7 +1455,7 @@ fn edit_all(
                         && matches!((from, &v), (1, Value::Int(2)) | (2, Value::Int(1)))
                         && level == (from - 1) as f64
                     {
-                        Some(json!({"path": p, "attr": "param:0031", "time": time,
+                        Some(args!({"path": p, "attr": "param:0031", "time": time,
                                    "value": Value::Float(1. - level)}))
                     } else {
                         None
@@ -1463,7 +1464,7 @@ fn edit_all(
                 })
                 .chain(also_keys)
                 .chain(beside.map(
-                    |(attr, value)| json!({"path": path, "attr": attr, "time": kt, "value": value}),
+                    |(attr, value)| args!({"path": path, "attr": attr, "time": kt, "value": value}),
                 ))
                 .collect();
             keep_selected(cx.stage, session, &edits);
@@ -1482,7 +1483,7 @@ fn edit_all(
                 // One undo step for all of them.
                 cx.invoke_with(
                     "attr.set_many",
-                    json!({ "edits": edits, "auto_key": auto_key }),
+                    args!({ "edits": edits, "auto_key": auto_key }),
                 );
             }
         }
@@ -1549,7 +1550,7 @@ pub(crate) fn with_selected_keys(
         for t in times {
             if let (Some(from), Some(base)) = (&from, value(t)) {
                 let v = offset(&base, from, &e.value, range);
-                also.push(json!({"path": e.path, "attr": e.attr, "time": t, "value": v}));
+                also.push(args!({"path": e.path, "attr": e.attr, "time": t, "value": v}));
             }
         }
     }
@@ -1577,7 +1578,7 @@ pub(crate) fn set_keys_here<'p>(
             Some(key) if !on => keys.push(KeyRef::new(path.clone(), attr, key)),
             None if on => {
                 if let Some(v) = query::sample_attr(stage, path, attr, time) {
-                    edits.push(json!({"path": path, "attr": attr, "time": time, "value": v}));
+                    edits.push(args!({"path": path, "attr": attr, "time": time, "value": v}));
                 }
             }
             _ => {}
@@ -1585,10 +1586,10 @@ pub(crate) fn set_keys_here<'p>(
     }
     cx.one_step_named("Toggle Keyframes", |cx| {
         if !keys.is_empty() {
-            cx.invoke_with("key.delete", json!({ "keys": keys }));
+            cx.invoke_with("key.delete", args!({ "keys": keys }));
         }
         if !edits.is_empty() {
-            cx.invoke_with("attr.set_many", json!({ "edits": edits }));
+            cx.invoke_with("attr.set_many", args!({ "edits": edits }));
         }
     });
 }
@@ -1607,7 +1608,7 @@ pub(crate) fn set_stopwatches<'p>(
             let time = query::to_key_time(stage, p, now);
             cx.invoke_with(
                 "attr.set_animated",
-                json!({"path": p, "attr": attr, "animated": on, "time": time}),
+                args!({"path": p, "attr": attr, "animated": on, "time": time}),
             );
         }
     });
@@ -1922,7 +1923,7 @@ pub(crate) fn text_path_picker(
             }
         });
     if let Some(mask) = chosen.filter(|m| *m != current) {
-        cx.invoke_with("text.set_path", json!({"layer": layer, "mask": mask}));
+        cx.invoke_with("text.set_path", args!({"layer": layer, "mask": mask}));
     }
 }
 
@@ -1970,7 +1971,7 @@ pub(crate) fn clone_source_picker(
     if let Some(layer) = chosen.filter(|l| Some(l) != current.as_ref()) {
         cx.invoke_with(
             "attr.set",
-            json!({"path": stroke, "attr": "clone:source", "value": bae_model::Value::PrimRef(layer)}),
+            args!({"path": stroke, "attr": "clone:source", "value": bae_model::Value::PrimRef(layer)}),
         );
     }
 }
@@ -2024,7 +2025,7 @@ pub(crate) fn media_picker(
     });
     match chosen {
         Some(None) if current.is_some() => {
-            cx.invoke_with("attr.clear", json!({"path": layer, "attr": attr}));
+            cx.invoke_with("attr.clear", args!({"path": layer, "attr": attr}));
         }
         Some(Some(item)) if current.as_ref() != Some(&item) => {
             replace_media(cx, layer, &attr, &item)
@@ -2042,7 +2043,7 @@ pub(crate) fn replace_media(
 ) {
     cx.invoke_with(
         "essential.replace_media",
-        json!({"layer": layer, "attr": attr, "item": item}),
+        args!({"layer": layer, "attr": attr, "item": item}),
     );
 }
 
@@ -2095,9 +2096,9 @@ pub(crate) fn light_source_picker(
     match chosen.filter(|l| *l != current) {
         Some(Some(layer)) => cx.invoke_with(
             "attr.set",
-            json!({"path": light, "attr": "light:source", "value": bae_model::Value::PrimRef(layer)}),
+            args!({"path": light, "attr": "light:source", "value": bae_model::Value::PrimRef(layer)}),
         ),
-        Some(None) => cx.invoke_with("attr.clear", json!({"path": light, "attr": "light:source"})),
+        Some(None) => cx.invoke_with("attr.clear", args!({"path": light, "attr": "light:source"})),
         None => {}
     }
 }
@@ -2262,7 +2263,7 @@ pub(crate) fn new_layer_in(
     };
     let path = query::unique_child_name(stage, &folder, &name);
     let path = folder.child(&path).ok()?;
-    let mut params = json!({"comp": comp, "kind": kind, "name": name, "index": index});
+    let mut params = args!({"comp": comp, "kind": kind, "name": name, "index": index});
     if let Some(info) = query::comp_info(stage, &comp) {
         crate::prefs::apply_layer_defaults(cx.resources, session, &info, kind, &mut params);
     }
@@ -2553,7 +2554,7 @@ pub(crate) fn chain_switch(
         let alt = ui.input(|i| i.modifiers.alt);
         cx.invoke_with(
             "attr.constrain",
-            json!({
+            args!({
                 "paths": paths,
                 "attr": attr,
                 "on": !on,
