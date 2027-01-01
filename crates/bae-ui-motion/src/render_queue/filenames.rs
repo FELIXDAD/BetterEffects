@@ -69,7 +69,7 @@ pub(super) struct Context<'a> {
 
 #[derive(Debug, Default, Clone)]
 pub(super) struct Naming {
-    base: Option<PathBuf>,
+    pub(super) base: Option<PathBuf>,
     pub(super) pattern: Option<String>,
 }
 

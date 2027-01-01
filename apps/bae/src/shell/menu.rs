@@ -68,7 +68,7 @@ pub const TEXT_EDIT_ACTIONS: &[&str] = &[
 
 /// Edit ▸ Duplicate: its key is the field's where a field repeats lines
 /// ([`bae_ui::keymap::repeats_lines`]).
-pub const DUPLICATE: &str = "motion.edit.duplicate";
+pub const DUPLICATE: &str = "motion.duplicate";
 
 /// Whether the focused text field gets the command `id` of the menu (`lines`: it
 /// repeats its line on Ctrl/Cmd+D).

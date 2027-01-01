@@ -378,6 +378,29 @@ impl bae_ui::files::FilePicker for NativePicker {
         Vec::new()
     }
 
+    #[cfg(any(target_os = "macos", windows))]
+    fn save_output(
+        &self,
+        request: &bae_ui::files::SaveRequest,
+        folder: &str,
+        checked: bool,
+    ) -> Option<(PathBuf, Option<String>)> {
+        let _away = in_a_window();
+        #[cfg(target_os = "macos")]
+        {
+            super::mac_panels::output(self.parent.as_deref(), request, folder, checked)
+        }
+        #[cfg(windows)]
+        super::win_save::output(
+            self.parent.as_deref().and_then(hwnd),
+            request,
+            folder,
+            checked,
+        )
+        .inspect_err(|error| tracing::warn!("render output dialog: {error}"))
+        .ok()?
+    }
+
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     fn save(&self, request: &bae_ui::files::SaveRequest) -> Option<PathBuf> {
         let _away = in_a_window();

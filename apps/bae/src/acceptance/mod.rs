@@ -899,7 +899,7 @@ pub(crate) fn native_menu(h: &mut Ui, registry_id: &str, clipboard: &str) -> boo
     let focused = h.ctx.text_edit_focused();
     let item = h.state().menu_item(registry_id);
     let id = item.invocation.id.clone();
-    let text = focused && menu::field_takes(&id, bae_ui::keymap::repeats_lines(&h.ctx));
+    let text = focused && menu::field_takes(&id, false);
     // `AppMenu::sync` keeps these enabled while a text field has the keyboard.
     if !item.enabled && !text {
         return false;
@@ -914,7 +914,8 @@ pub(crate) fn native_menu(h: &mut Ui, registry_id: &str, clipboard: &str) -> boo
     if text {
         send(h, menu::text_edit_event(&id, || clipboard.to_owned()));
     } else {
-        h.state_mut().pending.push(item.invocation);
+        let inv = bae_ui_motion::menus::clicked(item.invocation, Some(&h.ctx));
+        h.state_mut().pending.push(inv);
     }
     true
 }

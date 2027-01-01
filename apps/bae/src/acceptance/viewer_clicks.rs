@@ -208,6 +208,47 @@ fn clicks_with_a_shaky_pointer_or_a_busy_frame() {
     }
 }
 
+#[test]
+fn period_and_comma_zoom_the_composition_from_the_two_editing_panels() {
+    let mut h = gui();
+    comp_with(&mut h, &["motion.layer.new.solid"]);
+    h.state_mut().workspace.focus_panel("composition");
+    h.state_mut()
+        .dispatch(Invocation::new("motion.viewer.zoom_100"));
+    settle(&mut h);
+    let tools = h
+        .state()
+        .app
+        .resource::<bae_ui_motion::SharedTools>()
+        .unwrap()
+        .clone();
+    let zoom = || tools.lock().magnification;
+    assert_eq!(zoom(), 1.);
+    key(&mut h, Modifiers::NONE, Key::Comma);
+    assert_eq!(zoom(), 0.5, "baseline in Composition");
+    let mut observed = Vec::new();
+    for panel in ["timeline", "effect_controls", "project", "effects"] {
+        h.state_mut().workspace.focus_panel(panel);
+        settle(&mut h);
+        assert_eq!(h.state().workspace.focused_kind().as_deref(), Some(panel));
+        let before = zoom();
+        key(&mut h, Modifiers::NONE, Key::Period);
+        let after_period = zoom();
+        key(&mut h, Modifiers::NONE, Key::Comma);
+        observed.push((panel, [before, after_period, zoom()]));
+        assert_eq!(h.state().workspace.focused_kind().as_deref(), Some(panel));
+    }
+    assert_eq!(
+        observed,
+        [
+            ("timeline", [0.5, 1., 0.5]),
+            ("effect_controls", [0.5, 1., 0.5]),
+            ("project", [0.5; 3]),
+            ("effects", [0.5; 3]),
+        ]
+    );
+}
+
 /// #2810: Space held down moves the picture under the mouse. The system sends the key again and
 /// again: the preview is as it was before, whether it played or not, also where the key and the
 /// button come in one frame (a slow one).

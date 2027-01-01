@@ -302,3 +302,71 @@ fn transmit_takes_the_same_quarter_resolution_texture_and_holds_drafts() {
     h.apply(&r);
     assert!(matches!(take(&mut h), Frame::Hold));
 }
+
+#[test]
+fn live_update_crops_a_new_mask_while_the_pointer_is_still_down() {
+    let Some(gpu) = shared_context() else { return };
+    for (tool, live) in [
+        (Tool::Rectangle, true),
+        (Tool::Ellipse, true),
+        (Tool::Rectangle, false),
+        (Tool::Ellipse, false),
+    ] {
+        let mut h = H::new();
+        let registry = Arc::new(ViewportTextureRegistry::new());
+        h.resources.insert(gpu.clone());
+        h.resources.insert(registry.clone());
+        h.resources
+            .insert(Arc::new(bae_prefs::PrefsStore::default()));
+        h.viewer = CompositionViewer::new(None);
+        h.side = Some(Box::new(crate::TimelinePanel::from_state(Some(
+            &json!({"display": {"live": live}}),
+        ))));
+        let solid = h.layer("solid");
+        h.select(&[&solid]);
+        let revision = h.stage.revision();
+        let alpha = |h: &mut H, point: [f64; 2], expected: u8| {
+            let until = if shows_picture(h, &registry) {
+                Instant::now() + Duration::from_secs(8)
+            } else {
+                crate::tests::hang_deadline()
+            };
+            loop {
+                register(&registry);
+                h.frame(Vec::new(), Modifiers::NONE);
+                if shows_picture(h, &registry)
+                    && let Some(pixel) = h.viewer.gpu.as_mut().unwrap().sample(point, 1, &h.ctx)
+                    && pixel[3] == expected
+                {
+                    break;
+                }
+                assert!(
+                    Instant::now() < until,
+                    "{tool:?} live={live} at {point:?}: wanted {expected}"
+                );
+                std::thread::sleep(Duration::from_millis(4));
+            }
+        };
+        let middle = [230., 140.];
+        alpha(&mut h, middle, 255);
+        let before = h.viewer.gpu.as_ref().unwrap().live_frames();
+        h.tools().lock().set(tool);
+        h.drag_to((40., 40.), (140., 100.), Modifiers::NONE);
+        assert!(h.viewer.shape.as_ref().unwrap().geometry().is_some());
+        alpha(&mut h, middle, if live { 0 } else { 255 });
+        h.move_to(h.screen(420., 240.), Modifiers::NONE, vec![]);
+        alpha(&mut h, middle, 255);
+        alpha(&mut h, [550., 140.], if live { 0 } else { 255 });
+        if !live {
+            assert_eq!(h.viewer.gpu.as_ref().unwrap().live_frames(), before);
+        }
+        assert_eq!(h.stage.revision(), revision);
+        let r = h.release((420., 240.), Modifiers::NONE);
+        assert_eq!(one(&r, "mask.create")["layer"], json!(solid));
+        h.apply(&r);
+        let folder = solid.child("masks").unwrap();
+        assert_eq!(h.children(&folder).len(), 1);
+        h.stage.undo(&h.author).unwrap();
+        assert!(h.children(&folder).is_empty());
+    }
+}

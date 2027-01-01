@@ -36,6 +36,7 @@ mod chrome;
 mod claims;
 mod filenames;
 mod item_menu;
+mod output_picker;
 pub(crate) use filenames::add as add_to_queue;
 pub mod ae_templates;
 pub(crate) mod scripting;
@@ -3405,39 +3406,20 @@ impl Panel for RenderQueuePanel {
             return true;
         };
         let queue = shared(cx.resources);
-        let request = queue
-            .lock()
-            .item_mut(id)
-            .and_then(|i| i.outputs.get(index))
-            .map(|module| {
-                let initial = Path::new(&module.output);
-                bae_ui::files::SaveRequest {
-                    title: tr("Output Movie To").to_owned(),
-                    filters: vec![(
-                        tr(format_label(module.format)).to_owned(),
-                        vec![module.format.extension().to_owned()],
-                    )],
-                    directory: initial
-                        .parent()
-                        .filter(|dir| !dir.as_os_str().is_empty())
-                        .map(Path::to_owned),
-                    file_name: initial
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                }
-            });
-        if let Some(request) = request
+        let request = queue.lock().item_mut(id).and_then(|item| {
+            let module = item.outputs.get(index)?;
+            Some(module.output_request(&item.comp_name))
+        });
+        if let Some((request, folder, checked)) = request
             && let Some(picker) = cx.resources.get::<bae_ui::files::SharedFilePicker>()
-            && let Some(path) = picker.0.save(&request)
+            && let Some((path, folder)) = picker.0.save_output(&request, &folder, checked)
             && let Some(module) = queue
                 .lock()
                 .item_mut(id)
                 .and_then(|i| i.outputs.get_mut(index))
+            && !module.pick_output(&path, folder.as_deref())
         {
-            module.set_picked(&path);
-            module.naming = Default::default();
+            cx.notice(tr("Enter a single valid folder name."));
         }
         true
     }
@@ -4512,6 +4494,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Not yet specified", "未指定"),
     ("Output Movie To", "将影片输出到"),
     (
+        "Enter a single valid folder name.",
+        "请输入一个有效的文件夹名。",
+    ),
+    (
         "Output modules must use different files.",
         "每个输出模块需要使用不同的文件。",
     ),
@@ -4867,6 +4853,102 @@ mod tests {
             ),
             bg_color: [0.0, 0.0, 0.0, 1.0],
             display_start: Time::ZERO,
+        }
+    }
+
+    #[test]
+    fn output_to_edits_one_subfolder_without_changing_the_filename() {
+        use bae_ui::files::{FilePicker, OpenRequest, SaveRequest, SharedFilePicker};
+
+        struct Pick {
+            checked: bool,
+            suggested: String,
+            choice: Option<Option<String>>,
+        }
+        impl FilePicker for Pick {
+            fn open(&self, _: &OpenRequest) -> Vec<PathBuf> {
+                Vec::new()
+            }
+            fn save_output(
+                &self,
+                save: &SaveRequest,
+                name: &str,
+                checked: bool,
+            ) -> Option<(PathBuf, Option<String>)> {
+                assert_eq!(name, self.suggested);
+                assert_eq!(checked, self.checked);
+                assert_eq!(save.directory.as_deref(), Some(Path::new("out")));
+                Some((Path::new("out").join(&save.file_name), self.choice.clone()?))
+            }
+        }
+
+        let comp = comp_info("/comps/a", "Main: Shot");
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let stage = Stage::new();
+        let queue = SharedRenderQueue::default();
+        for (format, still) in [
+            (ExportFormat::H264, false),
+            (ExportFormat::Wav, false),
+            (ExportFormat::Png, false),
+            (ExportFormat::Png, true),
+        ] {
+            let id = if still {
+                queue.lock().add_frame(&comp, Path::new("out"), 5)
+            } else {
+                queue
+                    .lock()
+                    .add_with_format(&comp, Path::new("out"), format)
+            };
+            queue.lock().add_output(id);
+            let module = |index: usize| queue.lock().item_mut(id).unwrap().outputs[index].clone();
+            let other = module(1).output;
+            let file = PathBuf::from(module(0).output)
+                .file_name()
+                .unwrap()
+                .to_owned();
+            let choose = |checked, suggested: &str, choice: Option<Option<&str>>| {
+                let mut resources = Resources::new();
+                resources.insert(queue.clone());
+                resources.insert(SharedFilePicker::new(Pick {
+                    checked,
+                    suggested: suggested.to_owned(),
+                    choice: choice.map(|folder| folder.map(str::to_owned)),
+                }));
+                let panel = bae_ui::PanelId::new("render_queue");
+                let mut requests = bae_ui::PanelRequests::default();
+                let mut cx = PanelContext::new(
+                    &panel,
+                    "render_queue",
+                    &stage,
+                    &author,
+                    &resources,
+                    &mut requests,
+                );
+                let inv = bae_ui::Invocation::with_params(
+                    CHOOSE_OUTPUT,
+                    serde_json::json!({"item":id, "module":0}),
+                );
+                assert!(RenderQueuePanel::default().on_action(&inv, &mut cx));
+                module(0)
+            };
+            let sub = choose(!still, "Main_ Shot", Some(Some("Delivery")));
+            assert_eq!(
+                Path::new(&sub.output),
+                Path::new("out").join("Delivery").join(&file)
+            );
+            assert!(sub.replace_agreed.is_none());
+            assert_eq!(choose(true, "Delivery", None).output, sub.output);
+            for name in ["", "..", "a/b", r"a\b", "D:dir"] {
+                assert_eq!(
+                    choose(true, "Delivery", Some(Some(name))).output,
+                    sub.output
+                );
+            }
+            let direct = choose(true, "Delivery", Some(None));
+            assert_eq!(Path::new(&direct.output), Path::new("out").join(&file));
+            assert_eq!(direct.replace_agreed.as_ref(), Some(&direct.output));
+            assert_eq!(choose(false, "Main_ Shot", None).output, direct.output);
+            assert_eq!(module(1).output, other);
         }
     }
 
