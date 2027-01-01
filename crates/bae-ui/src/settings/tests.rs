@@ -864,3 +864,77 @@ fn skin_import_offers_a_layout_without_opting_in() {
     assert!(!dialog.confirm_layout);
     assert!(!dialog.use_skin_layout());
 }
+
+#[test]
+fn interface_size_menu_is_live_and_the_buttons_fit_a_small_window() {
+    let prefs = Preferences::default();
+    let mut h = harness("appearance", &prefs);
+    h.get_by_value("Automatic (Follow System)").click();
+    h.run();
+    for label in ["90%", "100%", "110%", "125%", "150%", "175%", "200%"] {
+        h.get_by_label(label);
+    }
+    h.get_by_label("150%").click();
+    h.run();
+    let preview = h.state_mut().dialog.take_display_preview().unwrap().clone();
+    assert_eq!(preview.str(keys::INTERFACE_SIZE), "150");
+    for size in [vec2(853., 480.), vec2(640., 400.)] {
+        h.set_size(size);
+        h.run();
+        for name in ["OK", "Cancel"] {
+            let rect = h.get_by_label(name).rect();
+            assert!(
+                egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(rect),
+                "{name} {rect:?}"
+            );
+        }
+    }
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert_eq!(h.state().outcomes, [Outcome::Cancel]);
+    assert_eq!(prefs.str(keys::INTERFACE_SIZE), "auto");
+}
+
+#[test]
+fn interface_size_stacks_with_dpi_and_restores_the_choice_after_resize() {
+    let ctx = crate::testing::ctx_with_fonts();
+    let mut prefs = Preferences::default();
+    let small = vec2(800., 500.);
+    let large = vec2(1600., 1000.);
+    let draw = || {
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(1.25);
+        let mut output = ctx.run_ui(input, |ui| {
+            ui.painter().line_segment(
+                [egui::pos2(1., 1.), egui::pos2(80., 1.)],
+                egui::Stroke::new(1., Color32::WHITE),
+            );
+        });
+        output.textures_delta.clear();
+        output
+    };
+    assert!(apply_interface_size(&ctx, &prefs, small).is_none());
+    assert_eq!(draw().pixels_per_point, 1.25);
+    prefs.set(keys::INTERFACE_SIZE, "110");
+    assert!(apply_interface_size(&ctx, &prefs, large).is_none());
+    let out = draw();
+    assert_eq!(out.pixels_per_point, 1.375);
+    assert!(out.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::LineSegment{stroke,..} if (stroke.width * 1.375 - 1.).abs()<1e-5)));
+    prefs.set(keys::INTERFACE_SIZE, "200");
+    assert!(
+        apply_interface_size(&ctx, &prefs, small)
+            .unwrap()
+            .contains("125%")
+    );
+    assert_eq!(draw().pixels_per_point, 1.25 * 1.25);
+    assert!(apply_interface_size(&ctx, &prefs, small).is_none());
+    assert!(apply_interface_size(&ctx, &prefs, large).is_none());
+    assert_eq!(draw().pixels_per_point, 2.5);
+    prefs.set(keys::INTERFACE_SIZE, "auto");
+    assert!(apply_interface_size(&ctx, &prefs, large).is_none());
+    assert_eq!(draw().pixels_per_point, 1.25);
+}

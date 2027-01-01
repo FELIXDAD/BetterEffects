@@ -1631,10 +1631,21 @@ impl Workspace {
         {
             self.settings_in_market = false;
             let outcome = self.settings.show(ui.ctx());
+            let apply_size = |prefs: &bae_prefs::Preferences| {
+                let ctx = ui.ctx();
+                let size = ctx.content_rect().size() * ctx.zoom_factor();
+                bae_ui::settings::apply_interface_size(ctx, prefs, size).map(|text| {
+                    Invocation::with_params(
+                        bae_ui::action::ids::NOTICE,
+                        serde_json::json!({"text": text}),
+                    )
+                })
+            };
             if outcome == bae_ui::settings::Outcome::None {
                 if let Some(draft) = self.settings.take_display_preview() {
                     self.prefs.preview_display(Some(draft));
                     bae_ui::settings::apply(draft);
+                    out.extend(apply_size(draft));
                     ui.ctx().request_repaint();
                 }
             } else {
@@ -1676,6 +1687,7 @@ impl Workspace {
                 {
                     self.workbench.apply_skin_layout(&extra.layout);
                 }
+                out.extend(apply_size(&current));
                 ui.ctx().request_repaint();
             }
         }

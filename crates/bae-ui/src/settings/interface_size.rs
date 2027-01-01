@@ -1,0 +1,80 @@
+//! Interface size is relative to each display's scale. Window sizes here are
+//! in system points, before egui's extra zoom.
+use super::{Kind, Preferences, schema, tr};
+use bae_prefs::keys::INTERFACE_SIZE;
+use egui::{Context, Shape, Vec2};
+
+pub const MIN_WINDOW: [f64; 2] = [640., 400.];
+
+/// Called on opening, resizing, changing displays and editing preferences.
+pub fn apply_interface_size(ctx: &Context, prefs: &Preferences, size: Vec2) -> Option<String> {
+    if size.x <= 0. || size.y <= 0. {
+        return None; // Minimized.
+    }
+    let wanted = prefs.str(INTERFACE_SIZE).parse::<u16>().unwrap_or(100);
+    let [w, h] = MIN_WINDOW;
+    let limit = (size.x / w as f32).min(size.y / h as f32) * 100.;
+    let applied = if wanted <= 100 || wanted as f32 <= limit + 0.001 {
+        wanted
+    } else {
+        let Kind::Choice { options, .. } = schema::find(INTERFACE_SIZE)?.kind else {
+            return None;
+        };
+        options
+            .iter()
+            .rev()
+            .filter_map(|o| o.value.parse::<u16>().ok())
+            .find(|&n| n <= wanted && n as f32 <= limit + 0.001)
+            .unwrap_or(100)
+    };
+    let zoom = f32::from(applied) / 100.;
+    if zoom != ctx.zoom_factor() {
+        if zoom != 1. && ctx.plugin_opt::<PixelBorders>().is_none() {
+            ctx.add_plugin(PixelBorders);
+        }
+        ctx.set_zoom_factor(zoom);
+    }
+    let limited = (wanted != applied).then_some((wanted, applied));
+    let key = egui::Id::new("interface-size-limit");
+    let previous = ctx.data_mut(|d| d.remove_temp::<(u16, u16)>(key));
+    if let Some(pair) = limited {
+        ctx.data_mut(|d| d.insert_temp(key, pair));
+        if limited != previous {
+            return Some(
+                tr("This window fits up to {size}%. Enlarge it to use the selected size.")
+                    .replace("{size}", &applied.to_string()),
+            );
+        }
+    }
+    None
+}
+
+// egui snaps the edges of straight lines and rectangles, but a fractional
+// stroke width still feathers one edge. Leave paths and artwork alone.
+struct PixelBorders;
+impl egui::Plugin for PixelBorders {
+    fn debug_name(&self) -> &'static str {
+        "PixelBorders"
+    }
+
+    fn output_hook(&mut self, ctx: &Context, output: &mut egui::FullOutput) {
+        let ppp = output.pixels_per_point;
+        if ppp.fract() == 0. || ctx.zoom_factor() == 1. {
+            return;
+        }
+        let width = ppp.round().max(1.) / ppp;
+        for shape in &mut output.shapes {
+            let stroke = match &mut shape.shape {
+                Shape::Rect(r) => &mut r.stroke,
+                Shape::LineSegment {
+                    points: [a, b],
+                    stroke,
+                } if a.x == b.x || a.y == b.y => stroke,
+                _ => continue,
+            };
+            if stroke.width == 1. {
+                stroke.width = width;
+            }
+        }
+    }
+}
