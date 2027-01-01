@@ -1,0 +1,58 @@
+name: Market checks check-a
+on:
+  push:
+    branches: [tmp/market018-check-a]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers >/dev/null
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - name: Check installed
+        if: always()
+        run: |
+          git checkout -q 3c2d59ca7e1184c27ca9939c6e3b5120e70062a7
+          failed=0
+          cargo clippy --locked -p bae-plugin -p bae-market -p bae-ui-market --all-targets -- -D warnings || failed=1
+          cargo test -p bae-ui-market --lib -- mine:: one_click_installs_and_what_carries_code_is_asked_about || failed=1
+          exit $failed
+      - name: Check skin
+        if: always()
+        run: |
+          git checkout -q 19db6f97977d06caa203bb4ace68dab4ce65d8ea
+          failed=0
+          cargo clippy --locked -p bae-plugin -p bae-market -p bae-ui-market -p bae-ui -p bae --all-targets -- -D warnings || failed=1
+          cargo test -p bae-ui --lib a_skin_of_a_plug_in || failed=1
+          cargo test -p bae-ui-market --lib a_skin || failed=1
+          cargo test -p bae-plugin --test advice a_skin || failed=1
+          exit $failed
+      - name: Check font
+        if: always()
+        run: |
+          git checkout -q 45e8fb7a3fc05ada9d4cc9bc20cebc5af39ce4c3
+          failed=0
+          cargo clippy --locked -p bae-plugin -p bae-market -p bae-ui-market -p bae-ui-motion -p bae-text -p bae-script -p bae-render -p bae --all-targets -- -D warnings || failed=1
+          cargo test -p bae-plugin --test manifest a_later_manifest || failed=1
+          cargo test -p bae-market --lib -- store::moving a_font_is_only || failed=1
+          cargo test -p bae-market --test installing interrupted_update || failed=1
+          cargo test -p bae-script --test market_fonts || failed=1
+          cargo test -p bae-text --test plugged_fonts || failed=1
+          cargo test -p bae-ui-motion --lib fonts_count_where || failed=1
+          exit $failed

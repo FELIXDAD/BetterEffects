@@ -40,14 +40,25 @@ pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
         let question = question.replace("{version}", &version);
         ui.label(RichText::new(question).color(color::TEXT_STRONG));
         ui.add_space(2.0);
+        let line = |ui: &mut egui::Ui, serious: bool, text: &str| {
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                let (icon, ink) = match serious {
+                    true => (Icon::Alert, WARNING),
+                    false => (Icon::Info, color::ICON),
+                };
+                icons::paint(ui.painter(), rect, icon, ink);
+                ui.add(egui::Label::new(text).wrap());
+            });
+        };
         for grant in &grants {
-            permission(ui, grant.serious, &grant.sentence());
+            line(ui, grant.serious, &grant.sentence());
         }
         if let Some(whose) = &whose {
             let text = tr("It is {repository}'s, from GitHub. Nobody at BAE has looked at it.");
-            permission(ui, true, &text.replace("{repository}", whose));
+            line(ui, true, &text.replace("{repository}", whose));
             if draws {
-                permission(ui, true, tr(bae_market::github::MAY_HANG));
+                line(ui, true, tr(bae_market::github::MAY_HANG));
             }
         }
         ui.add_space(2.0);
@@ -63,21 +74,4 @@ pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
         _ if dialog::closed_by_title_bar(ctx, window) => service.answer(false),
         _ => {}
     }
-}
-
-pub(crate) fn permission(ui: &mut egui::Ui, serious: bool, text: &str) {
-    let (icon, ink) = match serious {
-        true => (Icon::Alert, WARNING),
-        false => (Icon::Info, color::ICON),
-    };
-    line(ui, icon, ink, text);
-}
-
-pub(crate) fn line(ui: &mut egui::Ui, icon: Icon, ink: Color32, text: &str) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-        icons::paint(ui.painter(), rect, icon, ink);
-        ui.add(egui::Label::new(text).wrap());
-    });
 }
