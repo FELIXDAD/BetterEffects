@@ -1,0 +1,47 @@
+name: Skin format1
+on:
+  push:
+    branches: [tmp/skin-018-format1]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Targeted skin tests
+        if: runner.os == 'macOS'
+        run: |
+          cargo clippy --locked -p bae-prefs -p bae-plugin -p bae-ui --all-targets -- -D warnings
+          cargo test --locked -p bae-ui --lib -- skin::tests
+      - name: Record release bytes
+        run: |
+          set -e
+          for rev in HEAD~2 HEAD~1; do
+            ref=$(git rev-parse "$GITHUB_SHA${rev#HEAD}")
+            git checkout --detach "$ref"
+            cargo xtask size --json "$RUNNER_TEMP/size.json"
+            echo "release $RUNNER_OS $ref $(jq -r .bytes "$RUNNER_TEMP/size.json")"
+          done
