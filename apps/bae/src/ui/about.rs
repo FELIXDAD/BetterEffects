@@ -409,7 +409,11 @@ impl About {
             if license.on_hover_text(links::LICENSE).clicked() {
                 open(links::LICENSE);
             }
-            let systems = "macOS · Windows";
+            let systems = if cfg!(target_os = "linux") {
+                "Linux · macOS · Windows"
+            } else {
+                "macOS · Windows"
+            };
             badge(ui, tr("Runs on"), systems, systems, Sense::hover());
             self.say_copied(ui, "version");
         });
