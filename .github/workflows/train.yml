@@ -1,0 +1,43 @@
+name: Check the approved introduction and actual About window with current documentation
+'on':
+  push:
+    branches: [tmp/train-intro017]
+env:
+  BAE_BUILD_SHA: 77b672a0c41560250dff9c205fdd79062c9890c6
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+  CARGO_TERM_COLOR: never
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+jobs:
+  buttons:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-latest
+          target: x86_64-pc-windows-msvc
+        - os: macos-26
+          target: aarch64-apple-darwin
+    timeout-minutes: 90
+    steps:
+    - run: git config --global core.autocrlf false
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 2
+        persist-credentials: false
+    - run: rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: "${{ matrix.target }}-test", save-if: false}
+    - run: |
+        set -eo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        git diff --exit-code "$BAE_BUILD_SHA" -- apps/bae crates
+        python -X utf8 -c 'from pathlib import Path; import re; s=Path("apps/bae/src/ui/about.rs").read_text(); en,zh=[re.search(r"<h2 [^>]+>(.*?)</h2>",Path(p).read_text())[1] for p in ("README.en.md","README.md")]; assert s.count(en)==2 and s.count(zh)==1 and "motion graphics and compositing" in en and "动画和合成软件" in zh'
+        cargo test --locked -p bae-shell --lib -- acceptance::startup::version_line_and_about --test-threads=1 2>&1 | tee intro.log
+        grep 'version_line_and_about ... ok' intro.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with: {name: "intro-${{ matrix.os }}", path: intro.log, retention-days: 7}
