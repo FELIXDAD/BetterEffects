@@ -31,23 +31,8 @@ unsafe extern "C" fn save_project() -> ae::PF_Err {
     }
 }
 
-/// PF_SaveBackgroundState, PF_ForceForeground, PF_RestoreBackgroundState:
-/// for a plug-in about to show a window while AE is in the background. The
-/// runner does not bring its windows to the front yet.
-unsafe extern "C" fn save_background() -> ae::PF_Err {
-    crate::gaps::not_yet("PF_SaveBackgroundState");
-    none()
-}
-
-unsafe extern "C" fn foreground() -> ae::PF_Err {
-    crate::gaps::not_yet("PF_ForceForeground");
-    none()
-}
-
-unsafe extern "C" fn restore_background() -> ae::PF_Err {
-    crate::gaps::not_yet("PF_RestoreBackgroundState");
-    none()
-}
+mod focus;
+use focus::{foreground, restore_background, save_background};
 
 /// PF_RefreshAllWindows: BAE redraws its views after every command.
 unsafe extern "C" fn refresh_all_windows() -> ae::PF_Err {
@@ -161,5 +146,63 @@ fn save_uses_the_current_project_and_reports_the_host_error() {
     // SAFETY: no arguments. Without a project service no save is accepted.
     unsafe {
         assert_ne!(save_project(), 0);
+    }
+}
+
+/// Two real windows in a disposable Windows desktop. Both versions operate on
+/// the same stack. A third window taking focus cancels the pending restore.
+#[cfg(all(test, windows))]
+#[test]
+fn foreground_returns_only_to_the_saved_window() {
+    use crate::host::dialog::OWNER;
+    use std::sync::atomic::Ordering;
+    use windows_sys::Win32::UI::WindowsAndMessaging as ui;
+    let _one = crate::host::ONE_CALL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // SAFETY: all windows belong to the test thread, and the suite calls have no arguments.
+    unsafe {
+        let [host, previous, other] = [0, 1, 2].map(|i| {
+            let w = ui::CreateWindowExW(
+                0,
+                windows_sys::core::w!("STATIC"),
+                windows_sys::core::w!("BAE test"),
+                ui::WS_POPUP | ui::WS_VISIBLE,
+                10 + i * 32,
+                10,
+                30,
+                30,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!w.is_null());
+            w
+        });
+        let old = OWNER.swap(host as usize, Ordering::Relaxed);
+        let save = ADV_APP_SUITE1.PF_SaveBackgroundState.unwrap();
+        let show = ADV_APP_SUITE2.PF_ForceForeground.unwrap();
+        let restore = ADV_APP_SUITE1.PF_RestoreBackgroundState.unwrap();
+        ui::SetForegroundWindow(previous);
+        assert_eq!(ui::GetForegroundWindow(), previous);
+        assert_eq!(save(), none());
+        assert_eq!(show(), none());
+        assert_eq!(ui::GetForegroundWindow(), host);
+        assert_eq!(save(), none());
+        assert_eq!(show(), none());
+        assert_eq!(restore(), none());
+        assert_eq!(ui::GetForegroundWindow(), host);
+        assert_eq!(restore(), none());
+        assert_eq!(ui::GetForegroundWindow(), previous);
+        assert_eq!(save(), none());
+        assert_eq!(show(), none());
+        ui::SetForegroundWindow(other);
+        assert_eq!(restore(), none());
+        assert_eq!(ui::GetForegroundWindow(), other);
+        OWNER.store(old, Ordering::Relaxed);
+        for w in [host, previous, other] {
+            ui::DestroyWindow(w);
+        }
     }
 }
