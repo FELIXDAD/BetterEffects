@@ -1,0 +1,41 @@
+name: Feedback 019 Metal and Apple alpha
+on: { push: { branches: ['tmp/market019-metal-*'] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, BAE_REQUIRE_GPU: '1', BAE_GPU_VALIDATION: '0', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16', CARGO_PROFILE_RELEASE_LTO: 'off' }
+jobs:
+  metal:
+    runs-on: macos-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 15, persist-credentials: false }
+      - run: |
+          cp tools/ci/market-metal.py "$RUNNER_TEMP/"
+          git rev-parse HEAD^ > "$RUNNER_TEMP/current-ref"
+          git rev-parse HEAD~9 > "$RUNNER_TEMP/base-ref"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aarch64-apple-darwin-build, save-if: false }
+      - name: 4K Metal and QuickTime
+        run: |
+          set -o pipefail
+          git switch --detach "$(cat "$RUNNER_TEMP/current-ref")"
+          python3 "$RUNNER_TEMP/market-metal.py" current
+          cargo test --release --no-fail-fast --locked -p bae-ui-motion -p bae-media -p bae-effects --lib --test adjustment_edges --test encode --test animation_movie -- --test-threads=1 --nocapture feedback_timing_4k prores_4444_keeps_straight_alpha hevc_with_premultiplied_alpha animation_movie_reads_back written_animation_preserves_alpha 2>&1 | tee "$RUNNER_TEMP/current.log"
+      - name: Baseline graph
+        if: "!cancelled()"
+        run: |
+          set -o pipefail
+          git restore -- crates/bae-effects/tests/adjustment_edges.rs crates/bae-ui-motion/src/tests/layer_panel.rs
+          git switch --detach "$(cat "$RUNNER_TEMP/base-ref")"
+          python3 "$RUNNER_TEMP/market-metal.py" base
+          cargo test --release --locked -p bae-effects --test adjustment_edges -- --nocapture feedback_timing_4k 2>&1 | tee "$RUNNER_TEMP/base.log"
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: feedback-metal
+          path: |
+            ${{ runner.temp }}/current.log
+            ${{ runner.temp }}/base.log
+          retention-days: 4
