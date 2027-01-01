@@ -203,6 +203,14 @@ impl Clipboard {
         std::mem::take(&mut self.drawn)
     }
 
+    /// False while an internal paste still owns the system clipboard.
+    pub(crate) fn external_copy(&self) -> bool {
+        self.source
+            .as_ref()
+            .and_then(|s| s.glance().0)
+            .is_some_and(|seq| Some(seq) != self.ahead.own())
+    }
+
     /// Whether Paste pastes another program's artwork.
     pub(crate) fn is_last(&self) -> bool {
         self.source
