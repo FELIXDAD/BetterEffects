@@ -38,6 +38,7 @@ use crate::trace::{self, trace};
 
 pub(crate) mod beside;
 mod blur;
+mod channels;
 pub(crate) use blur::blur_all;
 #[cfg(test)]
 mod copy_test;
@@ -410,6 +411,11 @@ fn new_handle(size: usize) -> ae::PF_Handle {
     let Some(data) = zeroed(size) else {
         return std::ptr::null_mut();
     };
+    handle_for(data)
+}
+
+fn handle_for(data: Box<[u8]>) -> ae::PF_Handle {
+    let size = data.len();
     let block = Box::new(HandleBlock {
         data: into_data(data),
         size,
@@ -993,7 +999,7 @@ pub(crate) fn given(name: &[u8], version: i32) -> Option<*const c_void> {
         n if n == ae::kPFIterate16Suite => Some(padded_suite!(name, *ITERATE16_SUITE)),
         n if n == ae::kPFIterateFloatSuite => Some(padded_suite!(name, *ITERATE_FLOAT_SUITE)),
         n if n == ae::kPFEffectSequenceDataSuite => Some(padded_suite!(name, SEQUENCE_DATA_SUITE)),
-        n if n == ae::kPFChannelSuite1 => Some(padded_suite!(name, *CHANNEL_SUITE)),
+        n if n == ae::kPFChannelSuite1 => Some(padded_suite!(name, channels::SUITE)),
         n if n == ae::kPFGPUDeviceSuite && version == ae::kPFGPUDeviceSuiteVersion1 as i32 => {
             Some(padded_suite!(name, crate::gpu::GPU_DEVICE_SUITE))
         }
@@ -1053,6 +1059,17 @@ unsafe extern "C" fn acquire_suite(
     // SAFETY: suite names are NUL-terminated strings.
     let plain = unsafe { CStr::from_ptr(name) };
     let name = plain.to_bytes_with_nul();
+    // Do not search other plug-ins for a newer registration suite while
+    // this file module is negotiating its own older public entry point.
+    if name == ae::kAEGPRegisterSuite && crate::aeio::negotiating(version) {
+        if !suite.is_null() {
+            // SAFETY: this is the caller's out pointer for AcquireSuite.
+            unsafe {
+                *suite = std::ptr::null();
+            }
+        }
+        return SUITE_NOT_FOUND;
+    }
     if let Some(p) = given(name, version) {
         // SAFETY: `suite` is the plug-in's out pointer.
         unsafe { *suite = crate::spy::suite(name, version, p) };
@@ -1521,6 +1538,7 @@ pub(crate) struct FrameCall {
     /// The effects on its layer ([`beside`]), and the calls of them it made: what they
     /// handed it goes with the frame.
     beside: Vec<bae_aex_host::ipc::BesideEffect>,
+    other_stacks: Option<Box<[bae_aex_host::ipc::LayerStack]>>,
     called: Vec<(&'static Module, Box<Call>)>,
     /// The comp's layers as BAE sent them, which outlive the frame.
     layers: *const [CompLayer],
@@ -1530,6 +1548,7 @@ pub(crate) struct FrameCall {
     pub(crate) heard: Vec<bool>,
     /// The ones it has and did not give back (BCC+ effects never do).
     pub(crate) handed: Vec<sound::Given>,
+    channels: channels::Channels,
     pub(crate) sounds_wanted: Vec<SoundAsk>,
     /// What the plug-in asked about the comp's layers and BAE did not send.
     pub(crate) layers_wanted: Option<LayerDetail>,
@@ -4621,51 +4640,6 @@ unsafe extern "C" fn composite_rect(
     }
 }
 
-/// PF_GetLayerChannelCount: BAE's layers have no auxiliary channels (depth,
-/// normals, object ids).
-unsafe extern "C" fn layer_channel_count(
-    _: ae::PF_ProgPtr,
-    _: ae::PF_ParamIndex,
-    count: *mut ae::A_long,
-) -> ae::PF_Err {
-    // SAFETY: `count` is the plug-in's out value.
-    match unsafe { count.as_mut() } {
-        Some(out) => {
-            *out = 0;
-            ae::PF_Err_NONE as ae::PF_Err
-        }
-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
-    }
-}
-
-/// PF_GetLayerChannelIndexedRefAndDesc / TypedRefAndDesc: no channel found.
-unsafe extern "C" fn layer_channel_none<T>(
-    _: ae::PF_ProgPtr,
-    _: ae::PF_ParamIndex,
-    _: T,
-    found: *mut ae::PF_Boolean,
-    _: *mut ae::PF_ChannelRef,
-    _: *mut ae::PF_ChannelDesc,
-) -> ae::PF_Err {
-    // SAFETY: `found` is the plug-in's out value.
-    match unsafe { found.as_mut() } {
-        Some(out) => {
-            *out = 0;
-            ae::PF_Err_NONE as ae::PF_Err
-        }
-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
-    }
-}
-
-static CHANNEL_SUITE: std::sync::LazyLock<ae::PF_ChannelSuite1> =
-    std::sync::LazyLock::new(|| ae::PF_ChannelSuite1 {
-        PF_GetLayerChannelCount: Some(layer_channel_count),
-        PF_GetLayerChannelIndexedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelIndex>),
-        PF_GetLayerChannelTypedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelType>),
-        PF_CheckoutLayerChannel: missing!(ChannelSuite.PF_CheckoutLayerChannel),
-        PF_CheckinLayerChannel: missing!(ChannelSuite.PF_CheckinLayerChannel),
-    });
-
 static WORLD_TRANSFORM_SUITE: std::sync::LazyLock<ae::PF_WorldTransformSuite1> =
     std::sync::LazyLock::new(|| ae::PF_WorldTransformSuite1 {
         composite_rect: Some(composite_rect),
@@ -6636,11 +6610,13 @@ impl Module {
                 missed: instance.missed,
                 place: context.place,
                 beside: context.beside.clone(),
+                other_stacks: context.other_stacks.clone(),
                 called: Vec::new(),
                 layers: comp,
                 sounds: context.sounds.clone(),
                 heard: vec![false; context.sounds.len()],
                 handed: Vec::new(),
+                channels: Default::default(),
                 sounds_wanted: Vec::new(),
                 layers_wanted: None,
                 ahead: context.ahead,

@@ -229,7 +229,26 @@ fn import_into(
         .into_iter()
         .partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")));
     svg::import(cx, svgs, None, None);
-    let paths: Vec<PathBuf> = paths.into_iter().cloned().collect();
+    let composition = photoshop_kind != bae_model::psd::ImportKind::Footage;
+    let paths: Vec<PathBuf> = paths
+        .into_iter()
+        .filter(|path| {
+            let Some(as_comp) = bae_aex::project_import_kind(path, composition) else {
+                return true;
+            };
+            let how = match sequence {
+                SequenceMode::Single => None,
+                SequenceMode::Sequence => Some(false),
+                SequenceMode::Alphabetical => Some(true),
+            };
+            cx.invoke_with(
+                "item.import_project_plugin",
+                json!({"path":path,"sequence":how,"composition":as_comp}),
+            );
+            false
+        })
+        .cloned()
+        .collect();
     if paths.is_empty() {
         return;
     }

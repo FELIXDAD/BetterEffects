@@ -101,6 +101,8 @@ pub struct SceneLayer {
     /// What the comp it shows sounds like, for effects that listen
     /// ([`Effect::listens`]).
     pub comp_sound: Option<Arc<CompSound>>,
+    /// The exact EXR request of this frame, including time remapping and looping.
+    pub exr: Option<Arc<crate::FootageRef>>,
     /// Its prims and their properties, for effects that walk them
     /// ([`LayerDetail::Trees`]).
     pub tree: Option<Arc<TreeNode>>,
@@ -219,6 +221,10 @@ pub struct LayerFacts {
     pub time_remap: bool,
     /// A null object.
     pub null: bool,
+    /// Per-character 3D on a text layer.
+    pub per_char_3d: bool,
+    /// Authored camera film axis (horizontal, vertical, diagonal) and size in millimeters.
+    pub film: Option<(u8, f64)>,
     /// `off`, `frame_mix`, `pixel_motion`.
     pub frame_blending: String,
     /// `off`, `along_path`, `towards_point_of_interest`.
@@ -265,6 +271,12 @@ impl LayerFacts {
             &self.light,
         )
             .hash(h);
+        if let Some((axis, mm)) = self.film {
+            ("camera:film_size", axis, mm.to_bits()).hash(h);
+        }
+        if self.per_char_3d {
+            "text:per_char_3d".hash(h);
+        }
         if let Some(s) = &self.source {
             (&s.path, s.ae_id, s.kind, &s.name, s.size, s.duration).hash(h);
             (
@@ -309,6 +321,7 @@ pub struct SourceFacts {
 /// What footage is made of, and how it is read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FootageFacts {
+    pub picture: bae_model::asset::PictureInterpretation,
     /// Where the project says its file is; empty: a solid or a placeholder.
     pub file: String,
     /// A solid's colour.
@@ -324,6 +337,16 @@ pub struct FootageFacts {
 }
 
 pub use crate::source_sound::{CompSound, SourceSound};
+
+/// Audio of a project item, independent of any layer's time mapping.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ItemAudio {
+    Comp(Arc<CompSound>),
+    Footage(SourceSound),
+    Missing,
+}
+
+pub type ItemMixes = std::collections::BTreeMap<Option<u32>, ItemAudio>;
 
 /// A marker of a comp or of a layer.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -639,6 +662,8 @@ impl ParameterKeys {
 /// ([`Effect::uses_comp_layers`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompFacts {
+    /// Only for effects that requested audio. None as an item key means this comp.
+    pub mix: Option<Arc<ItemMixes>>,
     /// The comp prim.
     pub path: PrimPath,
     /// Its AE item id (`Item.id`, AEGP's).
@@ -695,7 +720,21 @@ impl CompFacts {
     pub(crate) fn hash_into(&self, h: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         // (Frames stay when the project is saved somewhere else.)
+        // An audio-driven effect must miss even when only the soundtrack changed.
+        // Keep this independent of how CompSound is formatted for diagnostics.
+        if let Some(sounds) = &self.mix {
+            for (id, sound) in sounds.iter() {
+                id.hash(h);
+                std::mem::discriminant(sound).hash(h);
+                match sound {
+                    ItemAudio::Comp(c) => c.content.hash(h),
+                    ItemAudio::Footage(f) => f.hash_into(h),
+                    ItemAudio::Missing => {}
+                }
+            }
+        }
         let facts = CompFacts {
+            mix: None,
             project: None,
             ..self.clone()
         };
@@ -1335,6 +1374,16 @@ pub trait Effect: Send + Sync {
     /// ([`EffectParams::moments`]). Only with [`Effect::uses_comp_layers`].
     fn scene_times(&self, _params: &EffectParams<'_>) -> Vec<Time> {
         Vec::new()
+    }
+
+    /// Reads audio at composition time, independent of the effect layer's stretch.
+    fn listens_to_mix(&self) -> bool {
+        false
+    }
+
+    /// Only consulted for instances that read a mix. None is the enclosing comp.
+    fn audio_items(&self, _instance: &PrimPath) -> Vec<Option<u32>> {
+        vec![None]
     }
 
     /// Reads what layers sound like ([`SceneLayer::comp_sound`]).

@@ -36,6 +36,7 @@ use crate::gpu_frame::{FrameBuffers, FramePasses};
 use crate::learned::{AtOnce, Found};
 use crate::several::{CHEAP, Dearer, Of, Span, TRIAL, place, size_of};
 
+mod channels;
 pub mod dialog;
 pub mod drawn;
 mod excess;
@@ -43,6 +44,11 @@ mod hearing;
 mod idle;
 mod moments;
 mod own_blur;
+
+/// Install the same EXR reader on stand-alone test runners as on registered effects.
+pub fn enable_channels(runner: &mut Runner) {
+    runner.set_channel_reader(channels::read);
+}
 pub mod scene;
 pub mod scripts;
 
@@ -98,6 +104,7 @@ pub struct Plugin {
     misplaced: std::sync::atomic::AtomicBool,
     /// It calls the other effects on its layer (AEGP_EffectCallGeneric), as the others.
     calls_effects: std::sync::atomic::AtomicBool,
+    calls_other_layers: std::sync::atomic::AtomicBool,
     match_name: String,
     learned: Arc<crate::learned::Learned>,
     /// Its runner waits in [`WARM_UP_QUEUE`] or warms up ([`Plugin::prepare`]).
@@ -131,7 +138,7 @@ pub struct Plugin {
 }
 
 /// A runner's frame memory as a GPU buffer, and which memory it is.
-type MemoryBuffer = Option<(u64, FrameBuffers)>;
+pub(crate) type MemoryBuffer = Option<(u64, FrameBuffers)>;
 
 #[derive(Default)]
 struct State {
@@ -1141,7 +1148,8 @@ impl Plugin {
     ) -> Self {
         use LayerDetail as Detail;
         let looks = [Detail::Facts, Detail::Trees, Detail::Keys, Detail::Effects];
-        if looks.iter().any(|what| learned.layers(&match_name, *what)) {
+        let other_layers = learned.layers(&match_name, Detail::OtherEffects);
+        if other_layers || looks.iter().any(|what| learned.layers(&match_name, *what)) {
             bae_render::effect::known_to_look_around(&match_name);
         }
         Plugin {
@@ -1160,7 +1168,9 @@ impl Plugin {
             asks_keys: learned.layers(&match_name, LayerDetail::Keys).into(),
             asks_whole: learned.whole(&match_name).into(),
             misplaced: Default::default(),
-            calls_effects: learned.layers(&match_name, LayerDetail::Effects).into(),
+            calls_effects: (learned.layers(&match_name, LayerDetail::Effects) || other_layers)
+                .into(),
+            calls_other_layers: other_layers.into(),
             match_name,
             learned,
             queued: std::sync::atomic::AtomicBool::new(false),
@@ -1199,6 +1209,7 @@ impl Plugin {
         // between them none does.
         static SAPPHIRE: Turns = Turns::new(Duration::from_millis(100));
         let mut runner = start(&self.runner_exe, &self.path)?;
+        enable_channels(&mut runner);
         if self.match_name.starts_with("S_") {
             runner.starts_alone(&SAPPHIRE);
         }
@@ -1220,6 +1231,11 @@ impl Plugin {
             LayerDetail::Keys => &self.asks_keys,
             LayerDetail::Trees => &self.walks_layers,
             LayerDetail::Effects => &self.calls_effects,
+            LayerDetail::OtherEffects => {
+                self.calls_effects
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                &self.calls_other_layers
+            }
         };
         seen.store(true, std::sync::atomic::Ordering::Relaxed);
         bae_render::effect::looks_around_from_now(&self.match_name);
@@ -1937,6 +1953,7 @@ pub struct AexEffect {
     listening: Mutex<crate::sound::Listening>,
     /// It asked for one ([`Effect::listens`]).
     listens: std::sync::atomic::AtomicBool,
+    mix: std::sync::atomic::AtomicBool,
     /// The frames that were planned again for what a comp sounds like.
     asked_comps: Mutex<std::collections::HashSet<(PrimPath, Time)>>,
     /// It was tried for them once ([`Self::try_values`]).
@@ -2100,6 +2117,7 @@ impl AexEffect {
             said: Default::default(),
             listening: Default::default(),
             listens: Default::default(),
+            mix: Default::default(),
             asked_comps: Default::default(),
             values_tried: Default::default(),
             failures: Default::default(),
@@ -2265,6 +2283,7 @@ impl AexEffect {
     /// over time, its comp and its layer's masks.
     fn context(&self, params: &EffectParams<'_>) -> FrameContext {
         let own = Self::own_place(params);
+        let given = own.and_then(|(l, _)| l.given.as_deref());
         FrameContext {
             animation: self.animation(params),
             fixed_layer: own.is_some_and(|(layer, _)| layer.fixed_layer),
@@ -2293,7 +2312,8 @@ impl AexEffect {
             sounds: Vec::new(),
             ahead: false,
             place: own.map(|(_, place)| place),
-            beside: Self::beside(params),
+            beside: given.map_or_else(Vec::new, |g| Self::stack(params, g)),
+            other_stacks: self.other_stacks(params, own.map(|(l, _)| &l.path)),
             ocio: params.ocio.map(ocio_names),
             masks_move: params.masks_move,
             moments: params
@@ -2360,11 +2380,47 @@ impl AexEffect {
         })
     }
 
-    /// The effects on its layer as the plug-ins they are would get them, once the plug-in
-    /// called one ([`LayerDetail::Effects`]).
-    fn beside(params: &EffectParams<'_>) -> Vec<bae_aex_host::ipc::BesideEffect> {
-        let given = Self::own_place(params).and_then(|(layer, _)| layer.given.as_ref());
-        let given = given.map_or(&[][..], |g| g);
+    /// Collect other stacks only for an effect that asked to call across layers.
+    fn other_stacks(
+        &self,
+        params: &EffectParams<'_>,
+        own: Option<&bae_model::PrimPath>,
+    ) -> Option<Box<[bae_aex_host::ipc::LayerStack]>> {
+        if !self
+            .plugin
+            .calls_other_layers
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return None;
+        }
+        Some(
+            params
+                .comp_layers
+                .iter()
+                .filter(|l| Some(&l.path) != own)
+                .filter_map(|layer| {
+                    let given = layer.given.as_deref()?;
+                    let time = if layer.time_scale == 0.0 {
+                        Time::ZERO
+                    } else {
+                        Time::from_seconds(
+                            (params.comp_time - layer.start_time).as_seconds() / layer.time_scale,
+                        )
+                    };
+                    let at = EffectParams { time, ..*params };
+                    Some(bae_aex_host::ipc::LayerStack {
+                        layer: layer.ae_id.unwrap_or_else(|| layer_id(&layer.path)),
+                        effects: Self::stack(&at, given),
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    fn stack(
+        params: &EffectParams<'_>,
+        given: &[bae_render::effect::GivenEffect],
+    ) -> Vec<bae_aex_host::ipc::BesideEffect> {
         let one = |g: &bae_render::effect::GivenEffect| {
             let Some(other) = dialog::find(&g.effect.effect) else {
                 return Default::default();
@@ -2688,17 +2744,15 @@ impl AexEffect {
 
     fn at(params: &EffectParams<'_>) -> FrameTime {
         let ([scale, step], stretch) = (ae_time_base(params.frame_rate), params.layer_time_scale);
-        // A frame is `step`, whatever becomes of 1000/1001.
-        let rate = f64::from(params.frame_rate.num) / f64::from(params.frame_rate.den.max(1));
-        let mut seconds = params.time.as_seconds();
         if stretch == 1.0 {
             return FrameTime {
-                time: (seconds * rate * f64::from(step)).round() as i32,
+                time: comp_ticks(params.time, params.frame_rate, step),
                 step: step as i32,
                 scale,
             };
         }
-        let [scale, step] = stretched([scale, step], stretch);
+        let [scale, step] = bae_aex_host::ipc::stretched([scale, step], stretch);
+        let mut seconds = params.time.as_seconds();
         if stretch < 0.0 {
             seconds -= bae_aex_host::ipc::BACKWARDS;
         }
@@ -3491,6 +3545,7 @@ impl AexEffect {
                         LayerDetail::Keys,
                         LayerDetail::Trees,
                         LayerDetail::Effects,
+                        LayerDetail::OtherEffects,
                     ];
                     let says =
                         |what: &LayerDetail| *e == RunnerError::NeedsLayers(*what).to_string();
@@ -3922,8 +3977,14 @@ impl AexEffect {
                     *stable = self.failures.lock().note(params, Some(&e));
                     return Err(e);
                 };
-                self.listens
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                for ask in asks {
+                    let flag = if ask.param == SoundAsk::COMP {
+                        &self.mix
+                    } else {
+                        &self.listens
+                    };
+                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
                 rounds += 1;
                 if rounds > crate::sound::MOST_ROUNDS {
                     let why = "the plug-in asks for ever more sounds";
@@ -4032,7 +4093,7 @@ fn ms_between(a: Instant, b: Instant) -> String {
 
 /// Submits what `ctx` recorded so far and waits for the GPU to finish it
 /// (before the plug-in reads what the GPU wrote).
-fn flush(ctx: &mut EncodeContext<'_>) -> Result<(), String> {
+pub(crate) fn flush(ctx: &mut EncodeContext<'_>) -> Result<(), String> {
     let index = submit(ctx);
     ctx.gpu
         .device()
@@ -4135,7 +4196,7 @@ fn available_slot<T>(
 /// The runner's frame memory, at least `len` bytes, and its buffers on the
 /// GPU (made again with the memory). Before the memory is made anew, the
 /// GPU finishes what reads the old one.
-fn memory_buffer(
+pub(crate) fn memory_buffer(
     ctx: &mut EncodeContext<'_>,
     runner: &mut Runner,
     cache: &mut MemoryBuffer,
@@ -4156,7 +4217,7 @@ fn memory_buffer(
     Ok((frames, memory))
 }
 
-fn kind_of(kind: bae_render::effect::LayerKind) -> LayerKind {
+pub(crate) fn kind_of(kind: bae_render::effect::LayerKind) -> LayerKind {
     match kind {
         bae_render::effect::LayerKind::Av => LayerKind::Av,
         bae_render::effect::LayerKind::Text => LayerKind::Text,
@@ -4495,6 +4556,12 @@ fn working_colors(
     })
 }
 
+/// A frame is exactly `step` even at fractional rates such as 30000/1001.
+pub(crate) fn comp_ticks(time: bae_model::Time, rate: bae_model::FrameRate, step: u32) -> i32 {
+    let fps = f64::from(rate.num) / f64::from(rate.den.max(1));
+    (time.as_seconds() * fps * f64::from(step)).round() as i32
+}
+
 /// AE's units of time in a comp at `rate`: how many are a second, and how many
 /// a frame, as its projects have them (`cdta`) and plug-ins see them (AE 26.2.1
 /// at eighteen rates). Particles are born at random by them: CC Particle World's
@@ -4512,22 +4579,7 @@ pub(crate) fn ae_time_base(rate: bae_model::FrameRate) -> [u32; 2] {
         }
         a
     };
-    finest([(num / common) as u32, (den / common) as u32])
-}
-
-/// `[second, frame]`, doubled while a second fits 15 bits.
-fn finest([mut second, mut frame]: [u32; 2]) -> [u32; 2] {
-    while second > 0 && second * 2 <= i16::MAX as u32 {
-        (second, frame) = (second * 2, frame * 2);
-    }
-    [second, frame]
-}
-
-/// `[second, frame]` on the clock of a layer that takes `stretch` times as long.
-fn stretched([second, frame]: [u32; 2], stretch: f64) -> [u32; 2] {
-    // (AE counts with 16 bits after the point: 120% of 25600 is 30719.)
-    let stretch = (stretch.abs() * 65536.0).round() / 65536.0;
-    finest([(f64::from(second) * stretch).max(1.0) as u32, frame])
+    bae_aex_host::ipc::finest([(num / common) as u32, (den / common) as u32])
 }
 
 /// A layer's AEGP id: its AE id when it has one (what scripts read as
@@ -4604,6 +4656,7 @@ fn asked_for_layers(e: &str, layers: &[bae_render::effect::SceneLayer]) -> bool 
         && (asked(LayerDetail::Facts) && layers.iter().all(|l| l.facts.is_none())
             || asked(LayerDetail::Keys) && layers.iter().all(|l| l.curves.is_none())
             || asked(LayerDetail::Trees) && layers.iter().all(|l| l.tree.is_none())
+            || asked(LayerDetail::OtherEffects)
             || asked(LayerDetail::Effects) && layers.iter().all(|l| l.given.is_none()))
 }
 
@@ -4638,6 +4691,8 @@ fn layer_facts(
         hide_locked_masks: f.hide_locked_masks,
         time_remap: f.time_remap,
         null: f.null,
+        per_char_3d: f.per_char_3d,
+        film: f.film,
         frame_blending: f.frame_blending.clone(),
         auto_orient: f.auto_orient.clone(),
         quality: f.quality.clone(),
@@ -4655,7 +4710,18 @@ fn layer_facts(
             has_audio: s.has_audio,
             label: s.label as i32,
             comment: s.comment.clone(),
-            footage: s.footage.as_ref().map(footage),
+            footage: s.footage.as_ref().map(|source| {
+                let mut out = footage(source);
+                out.exr = l.exr.as_ref().and_then(|e| {
+                    Some(Box::new(bae_aex_host::ipc::ExrFrame {
+                        file: e.file.clone()?,
+                        frame: e.sequence.map(|rate| rate.time_to_frame(e.source_time)),
+                        range: e.range,
+                        alphabetical: e.alphabetical,
+                    }))
+                });
+                out
+            }),
         }),
         light: f.light.as_ref().map(|(kind, source)| {
             let source = source.as_ref().map(|path| ae_layer_id(layers, path));
@@ -4667,7 +4733,9 @@ fn layer_facts(
 /// What footage is made of, for AE's Footage suite.
 fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
     bae_aex_host::ipc::Footage {
+        picture: f.picture,
         file: f.file.clone(),
+        exr: None,
         color: f.color,
         rates: f.rates.map(|r| r.map_or(0.0, |r| r.as_f64())),
         alpha: f.alpha.clone(),
@@ -4679,7 +4747,7 @@ fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
 
 /// An AE layer id for `layer`: its path's hash, the same in every frame (0
 /// is no layer in AE).
-fn layer_id(layer: &PrimPath) -> u32 {
+pub(crate) fn layer_id(layer: &PrimPath) -> u32 {
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
     layer.hash(&mut h);
@@ -4929,6 +4997,14 @@ impl Effect for AexEffect {
         }
     }
 
+    fn listens_to_mix(&self) -> bool {
+        self.mix.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn audio_items(&self, instance: &PrimPath) -> Vec<Option<u32>> {
+        self.listening.lock().items(instance)
+    }
+
     fn listens(&self) -> bool {
         self.listens.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -5104,6 +5180,7 @@ impl Effect for AexEffect {
                     LayerDetail::Keys,
                     LayerDetail::Trees,
                     LayerDetail::Effects,
+                    LayerDetail::OtherEffects,
                 ];
                 let asks = asks.map(|what| RunnerError::NeedsLayers(what).to_string());
                 let own = own.filter(|_| !asks.contains(&e));

@@ -153,6 +153,22 @@ pub fn display_name_of(stage: &Stage, path: &PrimPath) -> String {
         .map_or_else(|| path.name().to_owned(), |v| display_name(&v))
 }
 
+/// A command/UI token, distinct from the stable built-in enum stored on disk.
+pub const EXTERNAL_RENDERER: &str = "artisan:";
+
+/// Preserve the choice even on a machine without the renderer installed.
+pub fn renderer(view: &PrimView<'_>) -> String {
+    if let Some(key) = view.value("renderer_match_name").and_then(Value::as_str)
+        && !key.is_empty()
+    {
+        return format!("{EXTERNAL_RENDERER}{key}");
+    }
+    view.value("renderer")
+        .and_then(Value::as_str)
+        .unwrap_or("classic_3d")
+        .to_owned()
+}
+
 /// Comp settings, or `None` when `comp` is not a `Comp` prim.
 pub fn comp_info(stage: &Stage, comp: &PrimPath) -> Option<CompInfo> {
     let view = stage.prim(comp)?;

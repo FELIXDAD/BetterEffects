@@ -9067,6 +9067,39 @@ fn the_effects_that_render_in_a_comp_are_found_once() {
 /// is never rendered on the UI thread; one without, or with it switched
 /// off, is.
 #[test]
+fn nested_artisan_selection_changes_the_preview_wait_decision() {
+    let mut h = Harness::new();
+    let (inner, ..) = h.comp_with_layers();
+    let outer = PrimPath::new(
+        h.run("comp.create", json!({"width":64,"height":64}))["path"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    h.run(
+        "layer.create",
+        json!({"comp":outer,"kind":"pre_comp","source":inner}),
+    );
+    let mut lookup = CompEffects::default();
+    let _ = lookup.of(&h.stage, &outer);
+    assert!(!lookup.external);
+    let at = h.stage.revision();
+    h.run(
+        "comp.set_settings",
+        json!({"comp":inner, "renderer":"artisan:BAE Test Scene"}),
+    );
+    assert!(crate::comp_effects::may_differ(&h.stage, at));
+    let _ = lookup.of(&h.stage, &outer);
+    assert!(lookup.external);
+    h.run(
+        "comp.set_settings",
+        json!({"comp":inner, "renderer":"classic_3d"}),
+    );
+    let _ = lookup.of(&h.stage, &outer);
+    assert!(!lookup.external);
+}
+
+#[test]
 fn comps_with_effects_that_may_wait_render_off_the_ui_thread() {
     struct Waiting(std::sync::Arc<dyn bae_render::Effect>);
     impl bae_render::Effect for Waiting {

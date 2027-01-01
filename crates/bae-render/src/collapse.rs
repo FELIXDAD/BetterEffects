@@ -467,5 +467,6 @@ fn group(comp: &mut RenderComp, i: usize, fades: bool) -> RenderComp {
         software: comp.software,
         placed: true,
         merged: Vec::new(),
+        external_renderer: nested.external_renderer.clone(),
     }
 }

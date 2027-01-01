@@ -69,6 +69,21 @@ pub unsafe extern "C" fn GeneralMain(
         let (info, functions): (ae::AEIO_ModuleInfo, ae::AEIO_FunctionBlock4) = std::mem::zeroed();
         err |= hooks.AEGP_RegisterIO.expect("there")(id, none.cast(), &info, &functions);
         err |= hooks.AEGP_RegisterAboutStringHook.expect("there")(id, Some(about), none.cast());
+        // A borrowed provider must still reach AddSuite below. Returning
+        // an error here would prevent the dependent effect from starting.
+        let api = ae::A_Version {
+            majorS: 1,
+            minorS: 0,
+        };
+        let mut table: ae::PR_ArtisanEntryPoints = std::mem::zeroed();
+        table.render_func = Some(unused_render);
+        let name = c"BAE Borrowed Renderer".as_ptr();
+        for register in [
+            hooks.AEGP_RegisterArtisan,
+            hooks.AEGP_RegisterInteractiveArtisan,
+        ] {
+            err |= register.expect("there")(api, api, id, none, name, name, &mut table);
+        }
         if err != 0 {
             return err;
         }
@@ -89,6 +104,18 @@ pub unsafe extern "C" fn GeneralMain(
             &mut suite,
         ) as ae::A_Err
     }
+}
+
+unsafe extern "C" fn unused_render(
+    _: *const ae::PR_InData,
+    _: ae::PR_GlobalContextH,
+    _: ae::PR_InstanceContextH,
+    _: ae::PR_RenderContextH,
+    _: ae::PR_Handle,
+    _: ae::PR_Handle,
+    _: ae::PR_Handle,
+) -> ae::A_Err {
+    ae::PF_Err_INVALID_CALLBACK as ae::A_Err
 }
 
 unsafe extern "C" fn about(

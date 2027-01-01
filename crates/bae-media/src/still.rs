@@ -22,6 +22,7 @@ pub(crate) mod dpx;
 pub(crate) mod finite;
 mod hdr;
 mod openexr;
+pub use openexr::ExrChannels;
 mod photo;
 pub(crate) use photo::is_photo;
 pub mod tga;
@@ -272,6 +273,7 @@ fn still_video(
     codec: &str,
 ) -> VideoInfo {
     VideoInfo {
+        source_picture: None,
         width,
         height,
         pixel_aspect: PixelAspect::SQUARE,

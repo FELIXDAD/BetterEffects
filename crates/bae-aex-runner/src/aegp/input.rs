@@ -14,11 +14,25 @@ type Err = ae::A_Err;
 type Options = *mut c_void;
 const NAME: &[u8] = b"AEGP IO In Suite\0";
 
+#[derive(Default)]
 struct State {
     path: String,
-    info: FileInfo,
     options: usize,
     sound: Sound,
+    color: bae_aex_host::ipc::FileColor,
+    assigned: Option<Vec<u8>>,
+    // Keep an omitted field distinct from a reader explicitly writing zero.
+    size: Option<[i32; 2]>,
+    depth: Option<i16>,
+    fps: Option<i32>,
+    sequence_fps: i32,
+    start: Option<(i32, u32)>,
+    drop_frame: Option<u8>,
+    aspect: Option<ae::A_Ratio>,
+    fields: Option<ae::FIEL_Label>,
+    duration: Option<(i32, u32)>,
+    alpha: Option<FileAlpha>,
+    data_bytes: Option<ae::AEIO_FileSize>,
 }
 
 #[derive(Default)]
@@ -54,9 +68,7 @@ impl Spec {
             id,
             State {
                 path: path.into(),
-                info: FileInfo::default(),
-                options: 0,
-                sound: Sound::default(),
+                ..State::default()
             },
         );
         Self(id)
@@ -66,12 +78,31 @@ impl Spec {
         self.0 as Handle
     }
 
+    pub(crate) fn take_color(&self) -> bae_aex_host::ipc::FileColor {
+        let mut specs = live();
+        let state = specs.get_mut(&self.0).unwrap();
+        let mut color = std::mem::take(&mut state.color);
+        if let Some(assigned) = state.assigned.take() {
+            color.icc = assigned;
+        }
+        color
+    }
+
     pub(crate) fn info(&self) -> FileInfo {
         let all = live();
         let state = &all[&self.0];
         FileInfo {
+            size: state.size.unwrap_or_default(),
+            depth: state.depth.unwrap_or_default(),
+            fps: state.fps.unwrap_or_default(),
+            sequence_fps: state.sequence_fps,
+            native_start: state.start,
+            drop_frame: state.drop_frame.map(|d| d != 0),
+            duration: state.duration.unwrap_or_default(),
+            alpha: state.alpha,
+            aspect: state.aspect.map(|a| [a.num as u32, a.den]),
+            fields: state.fields.map(|f| [f.type_, f.order]),
             stereo_pcm: state.sound.stereo_pcm(),
-            ..state.info
         }
     }
 }
@@ -92,29 +123,35 @@ fn update(h: Handle, f: impl FnOnce(&mut State)) -> Err {
 }
 
 unsafe extern "C" fn dimensions(h: Handle, w: i32, height: i32) -> Err {
-    update(h, |s| s.info.size = [w, height])
+    update(h, |s| s.size = Some([w, height]))
 }
 
-unsafe extern "C" fn depth(h: Handle, bits: i16) -> Err {
-    update(h, |s| s.info.depth = bits)
-}
-
-unsafe extern "C" fn fps(h: Handle, rate: i32) -> Err {
-    update(h, |s| s.info.fps = rate)
-}
-
-macro_rules! sound_field {
-    ($set:ident, $get:ident, $field:ident, $ty:ty) => {
-        unsafe extern "C" fn $set(h: Handle, value: $ty) -> Err {
-            update(h, |s| s.sound.$field = Some(value))
+unsafe extern "C" fn get_dimensions(h: Handle, width: *mut i32, height: *mut i32) -> Err {
+    if width.is_null() && height.is_null() {
+        return bad();
+    }
+    let size = live().get(&(h as usize)).and_then(|s| s.size);
+    // SAFETY: either output can be omitted. Write each separately and
+    // clear the supplied slots even if the spec is stale.
+    unsafe {
+        if !width.is_null() {
+            width.write(size.map_or(0, |[w, _]| w));
         }
+        if !height.is_null() {
+            height.write(size.map_or(0, |[_, h]| h));
+        }
+    }
+    if size.is_some() { ok() } else { bad() }
+}
 
+macro_rules! getter {
+    ($get:ident, $ty:ty, |$s:ident| $field:expr) => {
         unsafe extern "C" fn $get(h: Handle, out: *mut $ty) -> Err {
-            // SAFETY: the caller supplies a writable slot for the scalar.
+            // SAFETY: the caller supplies a writable slot for the suite type.
             let Some(out) = (unsafe { fresh(out) }) else {
                 return bad();
             };
-            let Some(value) = live().get(&(h as usize)).and_then(|s| s.sound.$field) else {
+            let Some(value) = live().get(&(h as usize)).and_then(|$s| $field) else {
                 return bad();
             };
             *out = value;
@@ -122,18 +159,109 @@ macro_rules! sound_field {
         }
     };
 }
-sound_field!(set_rate, get_rate, rate, f64);
-sound_field!(set_encoding, get_encoding, encoding, i16);
-sound_field!(set_bytes, get_bytes, bytes, i16);
-sound_field!(set_input_channels, get_channels, channels, i16);
+
+getter!(aspect, ae::A_Ratio, |s| Some(
+    s.aspect.unwrap_or(ae::A_Ratio { num: 1, den: 1 })
+));
+unsafe extern "C" fn set_aspect(h: Handle, ratio: *const ae::A_Ratio) -> Err {
+    // SAFETY: the suite borrows one ratio for the duration of this call.
+    let Some(&v) = (unsafe { ratio.as_ref() }) else {
+        return bad();
+    };
+    if v.num <= 0 || v.den == 0 {
+        return bad();
+    }
+    update(h, |s| s.aspect = Some(v))
+}
+getter!(fields, ae::FIEL_Label, |s| Some(
+    s.fields.unwrap_or_else(super::progressive)
+));
+unsafe extern "C" fn set_fields(h: Handle, label: *const ae::FIEL_Label) -> Err {
+    // SAFETY: copy the label, including its reserved fields.
+    let Some(&v) = (unsafe { label.as_ref() }) else {
+        return bad();
+    };
+    update(h, |s| s.fields = Some(v))
+}
+
+fn scaled(n: i32, r: ae::A_Ratio) -> Option<i32> {
+    if n <= 0 || r.num <= 0 || r.den == 0 {
+        return None;
+    }
+    (n as u64 * r.num as u64)
+        .div_ceil(u64::from(r.den))
+        .try_into()
+        .ok()
+}
+
+unsafe extern "C" fn rational(
+    h: Handle,
+    ratio: *const ae::AEIO_RationalScale,
+    width: *mut i32,
+    height: *mut i32,
+    bounds: *mut ae::A_Rect,
+) -> Err {
+    // SAFETY: null scale means native pixels. Each result slot is optional.
+    let (width, height, bounds, scale) =
+        unsafe { (fresh(width), fresh(height), fresh(bounds), ratio.as_ref()) };
+    if width.is_none() && height.is_none() && bounds.is_none() {
+        return bad();
+    }
+    let Some([w, h]) = live().get(&(h as usize)).and_then(|s| s.size) else {
+        return bad();
+    };
+    let (w, h) = if let Some(r) = scale {
+        let (Some(w), Some(h)) = (scaled(w, r.x), scaled(h, r.y)) else {
+            return bad();
+        };
+        (w, h)
+    } else {
+        (w, h)
+    };
+    if let Some(out) = width {
+        *out = w;
+    }
+    if let Some(out) = height {
+        *out = h;
+    }
+    if let Some(out) = bounds {
+        out.right = w;
+        out.bottom = h;
+    }
+    ok()
+}
+
+macro_rules! scalar {
+    ($set:ident, $get:ident, $($field:ident).+, $ty:ty) => {
+        unsafe extern "C" fn $set(h: Handle, value: $ty) -> Err {
+            update(h, |s| s.$($field).+ = Some(value))
+        }
+        getter!($get, $ty, |s| s.$($field).+);
+    };
+}
+scalar!(depth, get_depth, depth, i16);
+scalar!(fps, get_fps, fps, i32);
+scalar!(
+    set_input_bytes,
+    get_input_bytes,
+    data_bytes,
+    ae::AEIO_FileSize
+);
+scalar!(set_rate, get_rate, sound.rate, f64);
+scalar!(set_encoding, get_encoding, sound.encoding, i16);
+scalar!(set_bytes, get_bytes, sound.bytes, i16);
+scalar!(set_input_channels, get_channels, sound.channels, i16);
 
 unsafe extern "C" fn duration(h: Handle, time: *const ae::A_Time) -> Err {
     // SAFETY: the plug-in lends the time for this call.
     let Some(t) = (unsafe { time.as_ref() }) else {
         return bad();
     };
-    update(h, |s| s.info.duration = (t.value, t.scale))
+    update(h, |s| s.duration = Some((t.value, t.scale)))
 }
+getter!(get_duration, ae::A_Time, |s| s
+    .duration
+    .map(|(value, scale)| ae::A_Time { value, scale }));
 
 unsafe extern "C" fn alpha(h: Handle, label: *const ae::AEIO_AlphaLabel) -> Err {
     // SAFETY: copy the packed label before returning to the plug-in.
@@ -141,7 +269,7 @@ unsafe extern "C" fn alpha(h: Handle, label: *const ae::AEIO_AlphaLabel) -> Err 
         return bad();
     };
     update(h, |s| {
-        s.info.alpha = Some(FileAlpha {
+        s.alpha = Some(FileAlpha {
             version: a.version,
             flags: a.flags,
             color: [a.red, a.green, a.blue],
@@ -149,6 +277,16 @@ unsafe extern "C" fn alpha(h: Handle, label: *const ae::AEIO_AlphaLabel) -> Err 
         })
     })
 }
+getter!(get_alpha, ae::AEIO_AlphaLabel, |s| s.alpha.map(|a| {
+    ae::AEIO_AlphaLabel {
+        version: a.version,
+        flags: a.flags,
+        red: a.color[0],
+        green: a.color[1],
+        blue: a.color[2],
+        alpha: a.kind,
+    }
+}));
 
 unsafe extern "C" fn file(h: Handle, out: *mut ae::AEGP_MemHandle) -> Err {
     // SAFETY: the plug-in supplies a handle slot and will free the returned block.
@@ -176,6 +314,150 @@ unsafe extern "C" fn input_options(h: Handle, out: *mut Options) -> Err {
     update(h, |s| *out = s.options as Options)
 }
 
+getter!(start, ae::A_Time, |s| Some(
+    s.start
+        .map_or(ae::A_Time { value: 0, scale: 0 }, |(value, scale)| {
+            ae::A_Time { value, scale }
+        })
+));
+unsafe extern "C" fn set_start(h: Handle, time: *const ae::A_Time) -> Err {
+    // SAFETY: copy the borrowed fraction before returning.
+    let Some(&v) = (unsafe { time.as_ref() }) else {
+        return bad();
+    };
+    if v.scale == 0 {
+        return bad();
+    }
+    update(h, |s| s.start = Some((v.value, v.scale)))
+}
+unsafe extern "C" fn clear_start(h: Handle) -> Err {
+    update(h, |s| s.start = None)
+}
+getter!(drop_frame, u8, |s| Some(s.drop_frame.unwrap_or_default()));
+unsafe extern "C" fn set_drop_frame(h: Handle, value: u8) -> Err {
+    update(h, |s| s.drop_frame = Some(u8::from(value != 0)))
+}
+
+unsafe extern "C" fn embedded(
+    h: Handle,
+    profile: ae::AEGP_ConstColorProfileP,
+    desc: *const u16,
+) -> Err {
+    if profile.is_null() == desc.is_null() {
+        return bad();
+    }
+    if profile.is_null() {
+        // SAFETY: the module lends a terminated UTF-16 description.
+        let Some(name) = (unsafe { super::idle::name(desc.cast(), true) }) else {
+            return bad();
+        };
+        if name.is_empty() {
+            return bad();
+        }
+        update(h, |s| {
+            s.color.icc.clear();
+            s.color.description = Some(name);
+        })
+    } else {
+        let Some(bytes) = super::profiles::copy_rgb(profile) else {
+            return bad();
+        };
+        update(h, |s| {
+            s.color.icc = bytes;
+            s.color.description = None;
+        })
+    }
+}
+
+unsafe extern "C" fn assigned(h: Handle, profile: ae::AEGP_ConstColorProfileP) -> Err {
+    let Some(bytes) = super::profiles::copy_rgb(profile) else {
+        return bad();
+    };
+    update(h, |s| s.assigned = Some(bytes))
+}
+
+fn set_codes(h: Handle, codes: [i32; 4], model: [i32; 3]) -> Err {
+    if !codes.iter().all(|&c| (0..=255).contains(&c))
+        || codes[3] > 1
+        || !(1..=32).contains(&model[0])
+    {
+        return bad();
+    }
+    update(h, |s| {
+        s.color.codes = Some(codes.map(|c| c as u8));
+        s.color.model = Some(model);
+    })
+}
+
+unsafe extern "C" fn cicp(
+    h: Handle,
+    p: i32,
+    t: i32,
+    m: i32,
+    full: i32,
+    depth: i32,
+    rgb: u8,
+) -> Err {
+    set_codes(h, [p, t, m, full], [depth, i32::from(rgb != 0), 0])
+}
+
+unsafe extern "C" fn cicp2(
+    h: Handle,
+    p: i32,
+    t: i32,
+    m: i32,
+    full: i32,
+    depth: i32,
+    model: i32,
+    colorimetry: i32,
+) -> Err {
+    set_codes(h, [p, t, m, full], [depth, model, colorimetry])
+}
+
+unsafe extern "C" fn still_rate(h: Handle, value: i32) -> Err {
+    if value < 0 {
+        return bad();
+    }
+    update(h, |s| s.sequence_fps = value)
+}
+
+thread_local! {
+    static AUXILIARY:std::cell::RefCell<Vec<(String,i32,i32)>>=const{std::cell::RefCell::new(Vec::new())};
+}
+
+pub(crate) fn take_auxiliary() -> Vec<(String, i32, i32)> {
+    AUXILIARY.take()
+}
+
+unsafe extern "C" fn add_aux(ext: *const std::ffi::c_char, kind: i32, creator: i32) -> Err {
+    if crate::general::starting_guest() {
+        return ok();
+    }
+    if ext.is_null() {
+        return bad();
+    }
+    // SAFETY: the suite borrows a terminated extension string.
+    let bytes = unsafe { std::ffi::CStr::from_ptr(ext) }.to_bytes();
+    let suffix = bytes.strip_prefix(b".").unwrap_or(bytes);
+    if suffix.is_empty() || suffix.len() > 255 || !suffix.iter().all(u8::is_ascii_alphanumeric) {
+        return bad();
+    }
+    let entry = (
+        String::from_utf8_lossy(suffix).to_ascii_lowercase(),
+        kind,
+        creator,
+    );
+    AUXILIARY.with_borrow_mut(|entries| {
+        if !entries.contains(&entry) {
+            if entries.len() >= 1024 {
+                return bad();
+            }
+            entries.push(entry);
+        }
+        ok()
+    })
+}
+
 pub(super) fn suite(version: i32) -> Option<*const c_void> {
     static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
     macro_rules! f {
@@ -188,10 +470,33 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_GetInSpecOptionsHandle", input_options, *mut Options),
         f!("AEGP_SetInSpecOptionsHandle", set, Options, *mut Options),
         f!("AEGP_GetInSpecFilePath", file, *mut ae::AEGP_MemHandle),
+        ("AEGP_AddAuxExtMap",slot!(add_aux,unsafe extern "C" fn(*const std::ffi::c_char,i32,i32)->Err)),
+        f!("AEGP_GetInSpecHSF",aspect,*mut ae::A_Ratio),
+        f!("AEGP_SetInSpecHSF",set_aspect,*const ae::A_Ratio),
+        f!("AEGP_GetInSpecInterlaceLabel",fields,*mut ae::FIEL_Label),
+        f!("AEGP_SetInSpecInterlaceLabel",set_fields,*const ae::FIEL_Label),
+        f!("AEGP_InSpecGetRationalDimensions",rational,*const ae::AEIO_RationalScale,*mut i32,*mut i32,*mut ae::A_Rect),
+        f!("AEGP_GetInSpecNativeFPS", get_fps, *mut i32),
         f!("AEGP_SetInSpecNativeFPS", fps, i32),
+        f!("AEGP_GetInSpecNativeStartTime",start,*mut ae::A_Time),
+        f!("AEGP_SetInSpecNativeStartTime",set_start,*const ae::A_Time),
+        f!("AEGP_ClearInSpecNativeStartTime",clear_start),
+        f!("AEGP_GetInSpecNativeDisplayDropFrame",drop_frame,*mut ae::A_Boolean),
+        f!("AEGP_SetInSpecNativeDisplayDropFrame",set_drop_frame,ae::A_Boolean),
+        f!("AEGP_SetInSpecEmbeddedColorProfile",embedded,ae::AEGP_ConstColorProfileP,*const u16),
+        f!("AEGP_SetInSpecAssignedColorProfile",assigned,ae::AEGP_ConstColorProfileP),
+        f!("AEGP_SetInSpecColorSpaceFromCICP",cicp,i32,i32,i32,i32,i32,u8),
+        f!("AEGP_SetInSpecColorSpaceFromCICP2",cicp2,i32,i32,i32,i32,i32,i32,i32),
+        f!("AEGP_SetInSpecStillSequenceNativeFPS", still_rate, i32),
+        f!("AEGP_GetInSpecDepth", get_depth, *mut i16),
         f!("AEGP_SetInSpecDepth", depth, i16),
+        f!("AEGP_GetInSpecSize", get_input_bytes, *mut ae::AEIO_FileSize),
+        f!("AEGP_SetInSpecSize", set_input_bytes, ae::AEIO_FileSize),
+        f!("AEGP_GetInSpecAlphaLabel", get_alpha, *mut ae::AEIO_AlphaLabel),
         f!("AEGP_SetInSpecAlphaLabel", alpha, *const ae::AEIO_AlphaLabel),
+        f!("AEGP_GetInSpecDuration", get_duration, *mut ae::A_Time),
         f!("AEGP_SetInSpecDuration", duration, *const ae::A_Time),
+        f!("AEGP_GetInSpecDimensions", get_dimensions, *mut i32, *mut i32),
         f!("AEGP_SetInSpecDimensions", dimensions, i32, i32),
         f!("AEGP_GetInSpecSoundRate", get_rate, *mut f64),
         f!("AEGP_SetInSpecSoundRate", set_rate, f64),
@@ -208,6 +513,166 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidecar_maps_are_local_to_startup_and_do_not_accept_paths() {
+        // SAFETY: constant terminated strings or an intentionally absent input.
+        unsafe {
+            assert_eq!(add_aux(c".B3X".as_ptr(), 1, 2), 0);
+            assert_eq!(add_aux(c"b3x".as_ptr(), 1, 2), 0);
+            assert_ne!(add_aux(c"../x".as_ptr(), 1, 2), 0);
+            assert_ne!(add_aux(std::ptr::null(), 1, 2), 0);
+        }
+        assert_eq!(take_auxiliary(), [("b3x".to_owned(), 1, 2)]);
+        assert!(take_auxiliary().is_empty());
+    }
+    #[test]
+    fn rational_bounds_allow_omitted_results_and_reject_bad_scales() {
+        use std::ptr::{null, null_mut};
+        let spec = Spec::new("one");
+        let h = spec.handle();
+        // SAFETY: typed arguments with one writable dimension or rectangle.
+        unsafe {
+            let io = &*suite(5).unwrap().cast::<ae::AEGP_IOInSuite4>();
+            let get = io.AEGP_InSpecGetRationalDimensions.unwrap();
+            let mut r = std::mem::zeroed();
+            assert_eq!(dimensions(h, 65, 33), 0);
+            assert_eq!(get(h, null(), null_mut(), null_mut(), &mut r), 0);
+            assert_eq!((r.left, r.top, r.right, r.bottom), (0, 0, 65, 33));
+            let (mut width, bad_scale) = (
+                99,
+                ae::AEIO_RationalScale {
+                    x: ae::A_Ratio { num: 1, den: 0 },
+                    y: ae::A_Ratio { num: 1, den: 1 },
+                },
+            );
+            assert_ne!(get(h, &bad_scale, &mut width, null_mut(), null_mut()), 0);
+            assert_eq!(width, 0);
+            assert!(scaled(i32::MAX, ae::A_Ratio { num: 2, den: 1 }).is_none());
+        }
+    }
+
+    #[test]
+    fn still_rate_is_separate_from_movie_time_and_dies_with_the_spec() {
+        let first = Spec::new("one");
+        let later = Spec::new("two");
+        let h = first.handle();
+        // SAFETY: the suite is static. A disposed handle is tested by ID only.
+        unsafe {
+            let io = &*suite(8).unwrap().cast::<ae::AEGP_IOInSuite7>();
+            let set = io.AEGP_SetInSpecStillSequenceNativeFPS.unwrap();
+            assert_eq!(io.AEGP_SetInSpecNativeFPS.unwrap()(h, 24 << 16), 0);
+            assert_eq!(set(h, 25 << 16), 0);
+            assert_ne!(set(h, -1), 0);
+            assert_eq!(first.info().fps, 24 << 16);
+            assert_eq!(first.info().sequence_fps, 25 << 16);
+            assert_eq!(later.info().sequence_fps, 0);
+            let zero = ae::A_Time {
+                value: 0,
+                scale: 24,
+            };
+            assert_eq!(set_start(h, &zero), 0);
+            assert_eq!(first.info().native_start, Some((0, 24)));
+            assert_eq!(clear_start(h), 0);
+            assert_eq!(first.info().native_start, None);
+            assert_ne!(set_start(h, &ae::A_Time { value: 0, scale: 0 }), 0);
+            assert_eq!(set_drop_frame(h, 1), 0);
+            assert_eq!(first.info().drop_frame, Some(true));
+            assert_eq!(later.info().drop_frame, None);
+            drop(first);
+            assert_ne!(set(h, 25 << 16), 0);
+        }
+    }
+
+    #[test]
+    fn image_readback_is_per_spec_in_all_four_input_suites() {
+        use std::ptr::null_mut;
+        let a = Spec::new("one.0001.b3f");
+        let b = Spec::new("two.0001.b3f");
+        let h = a.handle();
+        let bytes = (1_u64 << 33) + 99;
+        // SAFETY: each table is acquired at its declared version. All output
+        // pointers refer to local variables or test a missing slot.
+        unsafe {
+            let io = &*crate::aegp::suite(NAME, 8)
+                .unwrap()
+                .cast::<ae::AEGP_IOInSuite7>();
+            let mut size = 17;
+            assert_ne!(io.AEGP_GetInSpecSize.unwrap()(h, &mut size), 0);
+            assert_eq!(size, 0);
+            assert_eq!(io.AEGP_SetInSpecSize.unwrap()(h, bytes), 0);
+            assert_eq!(io.AEGP_SetInSpecSize.unwrap()(b.handle(), 0), 0);
+            assert_eq!(io.AEGP_SetInSpecNativeFPS.unwrap()(h, 1_571_293), 0);
+            assert_eq!(io.AEGP_SetInSpecDepth.unwrap()(h, 32), 0);
+            assert_eq!(io.AEGP_SetInSpecDimensions.unwrap()(h, 65, 33), 0);
+            let t = ae::A_Time {
+                value: 1001,
+                scale: 24_000,
+            };
+            assert_eq!(io.AEGP_SetInSpecDuration.unwrap()(h, &t), 0);
+            let label = ae::AEIO_AlphaLabel {
+                version: 1,
+                flags: 3,
+                red: 48,
+                green: 5,
+                blue: 1,
+                alpha: 1,
+            };
+            assert_eq!(io.AEGP_SetInSpecAlphaLabel.unwrap()(h, &label), 0);
+            macro_rules! read {
+                ($version:literal, $suite:ty) => {{
+                    let s = &*crate::aegp::suite(NAME, $version).unwrap().cast::<$suite>();
+                    let (mut depth, mut rate, mut side) = (0, 0, 0);
+                    let mut time: ae::A_Time = std::mem::zeroed();
+                    let mut alpha: ae::AEIO_AlphaLabel = std::mem::zeroed();
+                    let dims = s.AEGP_GetInSpecDimensions.unwrap();
+                    assert_eq!(dims(h, &mut side, null_mut()), 0);
+                    assert_eq!(side, 65);
+                    assert_eq!(dims(h, null_mut(), &mut side), 0);
+                    assert_eq!(side, 33);
+                    assert_eq!(s.AEGP_GetInSpecDepth.unwrap()(h, &mut depth), 0);
+                    assert_eq!(s.AEGP_GetInSpecNativeFPS.unwrap()(h, &mut rate), 0);
+                    assert_eq!(s.AEGP_GetInSpecDuration.unwrap()(h, &mut time), 0);
+                    assert_eq!(s.AEGP_GetInSpecAlphaLabel.unwrap()(h, &mut alpha), 0);
+                    assert_eq!(
+                        (depth, rate, time.value, time.scale),
+                        (32, 1_571_293, 1001, 24_000)
+                    );
+                    assert_eq!(
+                        (
+                            alpha.version,
+                            alpha.flags,
+                            alpha.red,
+                            alpha.green,
+                            alpha.blue,
+                            alpha.alpha
+                        ),
+                        (1, 3, 48, 5, 1, 1)
+                    );
+                    assert_eq!(s.AEGP_GetInSpecSize.unwrap()(h, &mut size), 0);
+                    assert_eq!(size, bytes);
+                    assert_eq!(s.AEGP_GetInSpecSize.unwrap()(b.handle(), &mut size), 0);
+                    assert_eq!(size, 0);
+                }};
+            }
+            read!(5, ae::AEGP_IOInSuite4);
+            read!(6, ae::AEGP_IOInSuite5);
+            read!(7, ae::AEGP_IOInSuite6);
+            read!(8, ae::AEGP_IOInSuite7);
+            let depth = io.AEGP_GetInSpecDepth.unwrap();
+            let mut bits = 1;
+            assert_ne!(depth(b.handle(), &mut bits), 0);
+            assert_eq!(bits, 0);
+            assert_eq!(io.AEGP_SetInSpecDepth.unwrap()(h, 24), 0);
+            assert_eq!(depth(h, &mut bits), 0);
+            assert_eq!(bits, 24);
+            assert_ne!(depth(h, null_mut()), 0);
+            drop(a);
+            assert_ne!(depth(h, &mut bits), 0);
+            assert_eq!(bits, 0);
+            assert_ne!(io.AEGP_SetInSpecSize.unwrap()(h, 8), 0);
+        }
+    }
 
     #[test]
     fn pulse_sound_fields_match_the_four_pairs_on_io_in_eight() {

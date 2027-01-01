@@ -57,7 +57,8 @@ pub fn sequence_check(formats: &MediaFormats, selected: &[PathBuf]) -> SequenceC
 /// A layered Photoshop document (Import As applies to it).
 #[cfg(any(windows, test))]
 pub fn is_layered(path: &Path) -> bool {
-    extension(path).is_some_and(|e| e == "psd" || e == "psb")
+    extension(path)
+        .is_some_and(|e| e == "psd" || e == "psb" || bae_aex::composition_extensions().contains(&e))
 }
 
 /// Every extension BAE imports, for the "All Acceptable Files" filter.
@@ -75,7 +76,15 @@ pub fn acceptable_extensions(formats: &MediaFormats) -> Vec<String> {
     all.extend(bae_ui_motion::import::other_extensions().map(str::to_owned));
     all.sort();
     all.dedup();
+    omit_auxiliary(&mut all, formats.auxiliary_extensions());
     all
+}
+
+#[cfg(any(windows, test))]
+fn omit_auxiliary(extensions: &mut Vec<String>, hidden: &[String]) {
+    if !hidden.is_empty() {
+        extensions.retain(|ext| hidden.binary_search(ext).is_err());
+    }
 }
 
 /// The still formats that import as sequences: each extension (lowercase) and
@@ -98,6 +107,7 @@ pub fn sequence_formats(formats: &MediaFormats) -> Vec<(String, String)> {
                 (e.to_ascii_lowercase(), name)
             })
         })
+        .filter(|(ext, _)| formats.auxiliary_extensions().binary_search(ext).is_err())
         .collect()
 }
 
@@ -120,6 +130,12 @@ fn extension(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sidecars_are_excluded_without_matching_partial_names() {
+        let mut files = vec!["b3f".to_owned(), "b3x".to_owned(), "b3x2".to_owned()];
+        super::omit_auxiliary(&mut files, &["b3x".to_owned()]);
+        assert_eq!(files, ["b3f", "b3x2"]);
+    }
     use super::*;
 
     /// As After Effects 26.2.1's panel has it for the same files.

@@ -654,7 +654,12 @@ pub(crate) fn execute(
         // Effects and sources run code outside the executor that may submit
         // the frame's encoder (an effect flushing its work to read it back):
         // what is recorded so far needs its records uploaded first.
-        if cached.is_none() && matches!(node.kind, NodeKind::Effect(_) | NodeKind::Source(_)) {
+        if cached.is_none()
+            && matches!(
+                node.kind,
+                NodeKind::Effect(_) | NodeKind::Source(_) | NodeKind::External(_)
+            )
+        {
             ctx.flush_writes();
         }
         // A composite drawn into a new texture of its own (not one handed on),
@@ -745,6 +750,38 @@ pub(crate) fn execute(
                     pool.acquire_target(device, format, node_pixels(node), node.pixel_scale)?;
                 ctx.fill(&mut encoder, node, fill.color, &fill.rect, &target)?;
                 target
+            }
+            (NodeKind::External(draw), None) => {
+                let mut alloc = PoolAllocator {
+                    pool,
+                    device,
+                    effect: false,
+                };
+                let mut ectx = EncodeContext {
+                    gpu,
+                    encoder: &mut encoder,
+                    format,
+                    allocator: &mut alloc,
+                    effect_inputs: &[],
+                    writable_inputs: &[],
+                    intermediates: None,
+                    effect_masks: &[],
+                    compute: None,
+                    before: Some(&*submitter),
+                    late: late[index],
+                    reader: crate::source::Reader::Any,
+                };
+                let inputs = draw
+                    .inputs
+                    .iter()
+                    .map(|id| {
+                        outputs[id.index()]
+                            .as_ref()
+                            .ok_or_else(|| RenderError::Other("missing renderer input".into()))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                draw.work
+                    .render(&mut ectx, &inputs, node_pixels(node), node.pixel_scale)?
             }
             (NodeKind::Source(src), None) => {
                 let mut alloc = PoolAllocator {

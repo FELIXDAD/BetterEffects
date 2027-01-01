@@ -89,7 +89,7 @@ fn refused() -> ae::A_Err {
 }
 
 /// The handle of effect `place` of layer `layer`.
-fn handle(layer: u32, place: u32, match_name: &str) -> ae::AEGP_EffectRefH {
+pub(super) fn handle(layer: u32, place: u32, match_name: &str) -> ae::AEGP_EffectRefH {
     let mut all = all();
     let known = |e: &Placed| (e.layer, e.place, &*e.match_name) == (layer, place, match_name);
     let at = all.iter().position(|e| known(e)).unwrap_or_else(|| {
@@ -129,6 +129,27 @@ pub(super) fn on_effect(number: u32, body: &str) -> Result<String, ae::A_Err> {
         with_effect(e.layer, e.place, &e.match_name, body)
     };
     idle::run(&source)
+}
+
+/// Revalidate the handle in the same script that samples its layer.
+pub(super) fn call_scene(
+    number: u32,
+    time: Option<ae::A_Time>,
+) -> Result<(bae_aex_host::ipc::Scene, Vec<bae_aex_host::ipc::LayerStack>), ae::A_Err> {
+    let (layer, _) = placed(number).ok_or_else(bad)?;
+    let at = match time {
+        None => "undefined".to_owned(),
+        Some(t) if t.scale > 0 => format!(
+            "l.startTime + ({}) * l.stretch / 100",
+            f64::from(t.value) / f64::from(t.scale)
+        ),
+        Some(_) => return Err(bad()),
+    };
+    let text = on_effect(
+        number,
+        &format!("return l.containingComp.__scene({at}, [{layer}], false, true);"),
+    )?;
+    bae_model::read_json(text.as_bytes()).map_err(|_| bad())
 }
 
 /// [`on_effect`] for a change, which those put on with it get too. (One script: one step to

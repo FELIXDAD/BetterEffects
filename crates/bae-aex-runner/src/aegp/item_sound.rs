@@ -44,13 +44,46 @@ unsafe fn rendered(
     let Some((id, _)) = script::item_of(item) else {
         return bad();
     };
-    if draws() {
-        // (AE has it there too. BAE would have to mix it while a frame is drawn.)
-        return locked();
-    }
     let (start, duration) = (seconds(start), seconds(duration).clamp(0.0, LONGEST));
     let rate = format.sample_rateF.round().clamp(1.0, 384_000.0) as u32;
     let count = (duration * f64::from(rate) + 1e-6).floor() as usize;
+    if draws() {
+        use bae_aex_host::ipc::SoundAsk;
+        // SAFETY: this is the synchronous, command-local frame.
+        let Some(frame) = (unsafe { super::frame_now() }) else {
+            return locked();
+        };
+        let item = frame
+            .comp_info
+            .as_ref()
+            .is_none_or(|c| c.id != id)
+            .then_some(id);
+        if item.is_some() && std::env::var_os("BAE_AEX_ITEM_MIX").is_none() {
+            return locked();
+        }
+        if !format.sample_rateF.is_finite() || count > 1 << 25 {
+            return bad();
+        }
+        let ask = SoundAsk {
+            item,
+            param: SoundAsk::COMP,
+            start: (start * f64::from(rate)).round() as i64,
+            duration: count as i64,
+            scale: rate,
+            rate,
+        };
+        if let Some(index) = frame.sounds.iter().position(|s| s.ask == ask) {
+            frame.heard[index] = true;
+            if frame.sounds[index].samples < 0 {
+                return bad();
+            }
+            return sounds::give(format, &frame.sounds[index].pcm.0, out);
+        }
+        if !frame.sounds_wanted.contains(&ask) {
+            frame.sounds_wanted.push(ask);
+        }
+        return sounds::give(format, &[], out);
+    }
     let file = std::env::temp_dir().join(format!(
         "bae-sound-{}-{}",
         std::process::id(),

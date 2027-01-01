@@ -171,6 +171,18 @@ pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
         && matches!(ask(Question::Panel(update)), Some(Answer::Noted))
 }
 
+/// The menu process owns all native panel handles.
+pub(crate) fn workspace(name: String, toggle: bool) -> Option<[bool; 2]> {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_WORKSPACE").is_some()) {
+        return None;
+    }
+    match ask(Question::Workspace(name, toggle))? {
+        Answer::Workspace(state) => state,
+        _ => None,
+    }
+}
+
 /// Outside a custom control's event, go directly to the live toolbar.
 pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -181,6 +193,30 @@ pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
         Answer::Tool(current) => current,
         _ => None,
     }
+}
+
+pub(crate) fn render_progress(value: bae_aex_host::canvas::Progress) -> bool {
+    matches!(ask(Question::Rendering(value)), Some(Answer::Cancelled))
+}
+
+/// Keep the pipes until the descriptor following the answer has also been read.
+pub(crate) fn channels(
+    q: Question,
+) -> Option<(
+    Vec<bae_aex_host::general::Channel>,
+    Option<bae_ipc::shm::Mapping>,
+)> {
+    if asks() {
+        return None;
+    }
+    let mut line = turn();
+    if !line.0.works {
+        return None;
+    }
+    let Request::Answer(Answer::Channels(list, spec)) = line.ask(&Reply::Asks(q))? else {
+        return None;
+    };
+    Some((list, spec.map(|s| s.open()).transpose().ok()?))
 }
 
 /// Only a host that advertises progress understands this question.
@@ -671,21 +707,28 @@ static STARTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 /// Starts the general plug-ins of the file `plugin` as AE does: they are here to stay
 /// ([`crate::stay`]), their hooks run.
 pub(crate) fn stay(plugin: &Path) -> Result<(), String> {
-    STAYS.store(true, std::sync::atomic::Ordering::Relaxed);
+    STAYS.store(GENERAL, std::sync::atomic::Ordering::Relaxed);
     started_as(plugin, false)
 }
 
 /// This copy owns commands and panels. Rendering remains in the original runner.
 pub(crate) fn stay_effect(plugin: &Path, effect: u32) -> Result<crate::host::Module, String> {
-    STAYS.store(true, std::sync::atomic::Ordering::Relaxed);
+    STAYS.store(EFFECT, std::sync::atomic::Ordering::Relaxed);
     crate::host::Module::load(plugin, effect as usize).map_err(|e| e.to_string())
 }
 
-static STAYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const GENERAL: u8 = 1;
+const EFFECT: u8 = 2;
+static STAYS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// A general plug-in owns this process, as opposed to an effect's menu copy.
+pub(crate) fn general_menu() -> bool {
+    STAYS.load(std::sync::atomic::Ordering::Relaxed) == GENERAL
+}
 
 /// Whether this process is that of plug-ins that stay.
 pub(crate) fn stays() -> bool {
-    STAYS.load(std::sync::atomic::Ordering::Relaxed)
+    STAYS.load(std::sync::atomic::Ordering::Relaxed) != 0
 }
 
 /// Starts the general plug-ins of the file `plugin` for their suites, unless they are.

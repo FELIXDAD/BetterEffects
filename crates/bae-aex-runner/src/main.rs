@@ -780,6 +780,8 @@ fn scan_cli() -> u8 {
 /// The loaded effect, its instances and the frame memory.
 #[derive(Default)]
 struct State {
+    artisan: Option<Box<bae_aex_runner::artisan::Session>>,
+    movie: Option<bae_aex_runner::aeio::Movie>,
     files: Option<bae_aex_runner::aeio::Formats>,
     module: Option<Module>,
     instances: HashMap<u64, Instance>,
@@ -832,16 +834,61 @@ impl State {
 
     fn handle(&mut self, request: Request) -> Reply {
         match request {
-            Request::FileFormats(plugin) => {
+            Request::ArtisanDialog(about) => {
+                let Some(session) = &mut self.artisan else {
+                    return Reply::Failed("no renderer loaded".into());
+                };
+                match session.dialog(about) {
+                    Ok(Some(data)) => Reply::PluginOptions(data),
+                    Ok(None) => Reply::Done,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::OpenArtisan(plugin, expected, flat) => {
+                if self.artisan.is_some() || self.module.is_some() || self.files.is_some() {
+                    return Reply::Failed("renderer needs a dedicated runner".into());
+                }
+                match bae_aex_runner::artisan::Session::open(&plugin, &expected, flat.into_vec()) {
+                    Ok(renderer) => {
+                        self.artisan = Some(Box::new(renderer));
+                        Reply::Done
+                    }
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::FileFormats(plugin, classic) => {
                 if self.files.is_some() {
                     return Reply::Failed("file plug-in already started".into());
                 }
-                match bae_aex_runner::aeio::start(&plugin) {
+                let load = if classic {
+                    bae_aex_runner::aeio::start_classic
+                } else {
+                    bae_aex_runner::aeio::start
+                };
+                match load(&plugin) {
                     Ok(files) => {
                         let reply = Reply::FileFormats(files.descriptions());
                         self.files = Some(files);
                         reply
                     }
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::ImportProject(index, signature, request, comp) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.import_project(index, signature, &request, comp) {
+                    Ok(id) => Reply::ImportedItem(id),
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::ImportFile(index, signature, request) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.import(index, signature, &request) {
+                    Ok(path) => Reply::ImportedFile(path),
                     Err(e) => Reply::Failed(e),
                 }
             }
@@ -859,8 +906,45 @@ impl State {
                     return Reply::Failed("no file plug-in loaded".into());
                 };
                 match files.open(index, signature, &path) {
-                    Ok((id, info)) => Reply::OpenedFile(id, info),
+                    Ok((id, info, color)) => Reply::OpenedFile(id, Box::new((info, color))),
                     Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::ArtisanTransform(query) => {
+                let Some(session) = &mut self.artisan else {
+                    return Reply::Failed("no renderer loaded".into());
+                };
+                let Some(query) = bae_aex_host::canvas::Transform::unpack(query) else {
+                    return Reply::Failed("invalid renderer query".into());
+                };
+                match session.transform(query) {
+                    Ok(matrix) => Reply::ArtisanTransform(
+                        bae_aex_host::canvas::Transform::matrix_bytes(matrix),
+                    ),
+                    Err(code) => Reply::Failed(format!("renderer transform failed ({code})")),
+                }
+            }
+            Request::DrawArtisan { draw, shm } => {
+                if let Some(spec) = shm {
+                    match spec.open() {
+                        Ok(m) => self.shm = Some(m),
+                        Err(e) => return Reply::Failed(format!("cannot map renderer frame: {e}")),
+                    }
+                }
+                let (Some(session), Some(map)) = (&mut self.artisan, &mut self.shm) else {
+                    return Reply::Failed("no renderer or frame memory".into());
+                };
+                let Some(draw) = bae_aex_host::canvas::Draw::unpack(draw) else {
+                    return Reply::Failed("invalid renderer scene".into());
+                };
+                match session.draw(draw, map) {
+                    Ok(()) => Reply::Rendered,
+                    Err(code)
+                        if i64::from(code) == i64::from(after_effects_sys::PF_Interrupt_CANCEL) =>
+                    {
+                        Reply::Cancelled
+                    }
+                    Err(code) => Reply::Failed(format!("renderer draw failed ({code})")),
                 }
             }
             Request::ReadFile { id, read, shm } => {
@@ -886,6 +970,61 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
+            Request::MovieOptions(spec) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.movie_options(*spec) {
+                    Ok(Some(data)) => Reply::PluginOptions(data),
+                    Ok(None) => Reply::Done,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::BeginMovie(spec) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                if self.movie.is_some() {
+                    return Reply::Failed("movie already open".into());
+                }
+                match files.begin_movie(*spec) {
+                    Ok(movie) => {
+                        let accepted = movie.layout();
+                        self.movie = Some(movie);
+                        Reply::MovieStarted(accepted)
+                    }
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::WriteMovieFrame { shm, samples } => {
+                // Consume an accompanying Unix descriptor even for a stale movie.
+                if let Some(spec) = shm {
+                    match spec.open() {
+                        Ok(m) => self.shm = Some(m),
+                        Err(e) => return Reply::Failed(format!("cannot map output memory: {e}")),
+                    }
+                }
+                let (Some(movie), Some(map)) = (&mut self.movie, &mut self.shm) else {
+                    return Reply::Failed("no movie or output memory".into());
+                };
+                let written = match samples {
+                    Some(count) => movie.sound(count, map),
+                    None => movie.append(map),
+                };
+                match written {
+                    Ok(()) => Reply::Rendered,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::FinishMovie => {
+                let Some(movie) = self.movie.take() else {
+                    return Reply::Failed("no movie to finish".into());
+                };
+                match movie.finish() {
+                    Ok(()) => Reply::Done,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
             Request::CloseFile(id) => {
                 let Some(files) = &mut self.files else {
                     return Reply::Failed("no file plug-in loaded".into());
@@ -895,6 +1034,44 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
+            Request::OpenTracker {
+                plugin,
+                match_name,
+                options,
+            } => match bae_aex_runner::tracker::open(&plugin, &match_name, options) {
+                Ok(()) => Reply::Done,
+                Err(e) => Reply::Failed(e),
+            },
+            Request::TrackerOptions => match bae_aex_runner::tracker::options() {
+                Ok(data) => Reply::TrackerOptions(data),
+                Err(e) => Reply::Failed(e),
+            },
+            Request::CloseTracker => match bae_aex_runner::tracker::close() {
+                Ok(()) => Reply::Done,
+                Err(e) => Reply::Failed(e),
+            },
+            Request::Track { frame, shm } => {
+                if let Some(spec) = shm {
+                    match spec.open() {
+                        Ok(memory) => self.shm = Some(memory),
+                        Err(e) => {
+                            return Reply::Failed(format!("cannot map tracker pictures: {e}"));
+                        }
+                    }
+                }
+                let Some((flag, memory)) = self.shm.as_mut().and_then(|m| m.split_last_mut())
+                else {
+                    return Reply::Failed("no tracker pictures".into());
+                };
+                bae_aex_runner::interrupt::during(Some(flag), || {
+                    bae_aex_runner::tracker::track(frame, memory)
+                })
+            }
+            Request::Arbitrary(index, keys) => Reply::Arbitrary(
+                self.module
+                    .as_ref()
+                    .and_then(|module| module.arbitrary_keys(index, keys)),
+            ),
             Request::Describe { plugin } => match describe(&plugin) {
                 Ok(e) => Reply::Described(e),
                 Err(e) => Reply::Failed(e),
@@ -1116,6 +1293,7 @@ impl State {
             | Request::Now(_)
             | Request::CheckMenuWindow
             | Request::Command(_)
+            | Request::TogglePanel(_)
             | Request::ScriptDone { .. } => {
                 Reply::Failed("idle time is served by the runner's loop".into())
             }
@@ -1147,6 +1325,7 @@ impl Drop for SetDown {
 
 impl Drop for State {
     fn drop(&mut self) {
+        let _ = bae_aex_runner::tracker::close();
         // Every instance's sequence setdown before the global setdown.
         if let Some(module) = self.module.as_ref() {
             for (_, i) in self.instances.drain() {
@@ -1240,6 +1419,10 @@ fn serve() -> u8 {
             _ => {}
         }
         let reply = match request {
+            r @ Request::ImportProject(..) => {
+                let mut script = |source: &str| run_in_bae(&mut output, &mut input, source);
+                bae_aex_runner::with_scripts(&mut script, || state.handle(r))
+            }
             // Nothing to look at: the plug-in stays loaded for the next change.
             Request::Dialog {
                 plugin,

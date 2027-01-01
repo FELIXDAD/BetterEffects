@@ -107,6 +107,10 @@ pub(super) fn flags_of(f: &LayerFacts, when: &When) -> ae::AEGP_LayerFlags {
         (f.solo, ae::AEGP_LayerFlag_SOLO),
         (f.markers_locked, ae::AEGP_LayerFlag_MARKERS_LOCKED),
         (f.null, ae::AEGP_LayerFlag_NULL_LAYER),
+        (
+            f.per_char_3d,
+            ae::AEGP_LayerFlag_SUBLAYERS_RENDER_SEPARATELY,
+        ),
         (f.hide_locked_masks, ae::AEGP_LayerFlag_HIDE_LOCKED_MASKS),
         (f.guide, ae::AEGP_LayerFlag_GUIDE_LAYER),
         (f.environment, ae::AEGP_LayerFlag_ENVIRONMENT_LAYER),
@@ -352,6 +356,10 @@ fn set_flag(flag: ae::AEGP_LayerFlags, on: bool) -> Option<String> {
     };
     match () {
         () if is(ae::AEGP_LayerFlag_VIDEO_ACTIVE as u32) => property("enabled"),
+        () if is(ae::AEGP_LayerFlag_NULL_LAYER as u32) => switch("null_layer"),
+        () if is(ae::AEGP_LayerFlag_SUBLAYERS_RENDER_SEPARATELY as u32) => Some(format!(
+            "if (l instanceof TextLayer) l.threeDPerChar = {on}; else l.__switch('sublayers_separate', {on});"
+        )),
         () if is(ae::AEGP_LayerFlag_SOLO as u32) => property("solo"),
         () if is(ae::AEGP_LayerFlag_SHY as u32) => property("shy"),
         () if is(ae::AEGP_LayerFlag_LOCKED as u32) => property("locked"),
@@ -397,7 +405,7 @@ unsafe extern "C" fn set_layer_flag(
         Some(set) => change(layer, &set),
         None if draws() => locked(),
         None => {
-            crate::gaps::not_yet("a layer made a null, or its layers drawn apart");
+            crate::gaps::not_yet("unrecognized layer switch");
             ok()
         }
     }
@@ -1482,6 +1490,29 @@ pub(super) mod tests {
     use super::*;
     use crate::host::{Call, World};
     use bae_aex_host::ipc::{CompLayer, Depth, FrameTime, IDENTITY, LayerInfo, LayerKind};
+
+    #[test]
+    fn null_and_per_character_switches_reach_the_layer_and_return_in_its_flags() {
+        let mut when = crate::host::tests::still_frame();
+        when.layer.kind = LayerKind::Text;
+        when.layer.three_d = true;
+        let per = ae::AEGP_LayerFlag_SUBLAYERS_RENDER_SEPARATELY as ae::AEGP_LayerFlags;
+        let null = ae::AEGP_LayerFlag_NULL_LAYER as ae::AEGP_LayerFlags;
+        let facts = LayerFacts {
+            per_char_3d: true,
+            ..Default::default()
+        };
+        assert_eq!(flags_of(&facts, &when) & (null | per), per);
+        assert!(
+            set_flag(per, true)
+                .unwrap()
+                .contains("l.threeDPerChar = true")
+        );
+        assert_eq!(
+            set_flag(null, false).as_deref(),
+            Some("l.__switch('null_layer', false);")
+        );
+    }
 
     /// The effect's layer 1 (Screen, preserving transparency, luma-matted
     /// by layer 2, parented to it, a still footage source) above layer 2

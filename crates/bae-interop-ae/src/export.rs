@@ -463,6 +463,7 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "guide_colors",
         "file:frame_rate",
         "timecode:override",
+        bae_model::asset::attrs::PIXEL_DEPTH,
         "sequence:first_frame",
         "sequence:pattern",
         "sequence:part",
@@ -501,6 +502,8 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "shutter_phase",
         "motion_blur_samples",
         "renderer",
+        "renderer_match_name",
+        "renderer_options",
         "preserve_frame_rate",
         "preserve_resolution",
         "guides",
@@ -562,6 +565,8 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
     ];
     // All of a tracker's settings: `aep::trackers` writes the ones AE has.
     const TRACKER: &[&str] = &[
+        "tracker_plugin",
+        "tracker_options",
         "name",
         "match_name",
         "track_type",

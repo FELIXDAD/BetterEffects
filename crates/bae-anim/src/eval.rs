@@ -596,6 +596,7 @@ pub(crate) struct CompiledComp {
     pub(crate) motion_blur: MotionBlur,
     pub(crate) frame_blending: bool,
     pub(crate) advanced_3d: bool,
+    pub(crate) external_renderer: Option<Arc<crate::ExternalRenderer>>,
     /// The default camera it keeps ([`crate::kept_camera()`]).
     pub(crate) default_camera: Option<CameraState>,
     /// Those that did not change are the next compilation's, too.
@@ -1222,6 +1223,18 @@ fn compile_settings(stage: &Stage, path: &PrimPath) -> Result<CompiledComp, Eval
         motion_blur,
         frame_blending: setting_bool(&view, ct, c::FRAME_BLENDING),
         advanced_3d: setting_str(&view, ct, "renderer").as_deref() == Some("advanced_3d"),
+        external_renderer: match view.value("renderer_match_name") {
+            Some(Value::String(name)) if !name.is_empty() => {
+                Some(Arc::new(crate::ExternalRenderer {
+                    name: name.clone(),
+                    options: match view.value("renderer_options") {
+                        Some(Value::Bytes(data)) => data.clone(),
+                        _ => Default::default(),
+                    },
+                }))
+            }
+            _ => None,
+        },
         default_camera: crate::kept_camera(&view),
         markers: Arc::new([]),
         layers: Vec::new(),
@@ -1429,6 +1442,7 @@ fn recompile_layers(stage: &Stage, comp: &CompiledComp, dirty: &[Dirty]) -> Opti
         layers,
         places: now,
         markers: comp.markers.clone(),
+        external_renderer: comp.external_renderer.clone(),
         ..*comp
     })
 }
@@ -2895,6 +2909,7 @@ impl CompiledComp {
             motion_blur: self.motion_blur,
             frame_blending: self.frame_blending,
             advanced_3d: self.advanced_3d,
+            external_renderer: self.external_renderer.clone(),
             layers: out,
             camera,
             default_camera: self.default_camera,

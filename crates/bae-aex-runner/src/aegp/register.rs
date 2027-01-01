@@ -1,14 +1,14 @@
 //! What a plug-in sets up for later when it starts: its hooks (the Register suite), and what it
-//! asks about itself then. AE takes all of it from general plug-ins and effects alike. BAE
-//! does too, so that they start; of the hooks it runs the idle ones ([`super::script`]), those
-//! for menus ([`super::menus`]) and, when the runner ends, those for the end.
+//! asks about itself then. The runner runs idle hooks ([`super::script`]), menu hooks
+//! ([`super::menus`]) and, when it ends, the hooks for the end. Renderers are unavailable.
 
-use std::ffi::{c_char, c_void};
+use std::cell::RefCell;
+use std::ffi::{CStr, c_char, c_void};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use after_effects_sys as ae;
+use bae_aex_host::stay::Artisan;
 
 use super::menus::{command_hook, menu_hook};
 use super::script::{register_idle_hook, utf16_handle};
@@ -32,6 +32,7 @@ pub fn over() {
             }
         }
     }
+    RENDERERS.with_borrow_mut(Vec::clear);
     super::script::report_leaks();
 }
 
@@ -60,20 +61,127 @@ unsafe extern "C" fn about_hook(
     if hook.is_null() { bad() } else { ok() }
 }
 
-/// A 3D renderer.
-unsafe extern "C" fn artisan(
-    _: ae::A_Version,
-    _: ae::A_Version,
-    _: ae::AEGP_PluginID,
-    _: *mut c_void,
-    _: *const c_char,
-    _: *const c_char,
+// Each renderer belongs to the thread that started its general plug-in.
+// Keep a copy of the entries (the caller may use a stack table), never
+// the caller's table pointer. The library stays loaded until process exit.
+pub(super) struct Renderer {
+    pub(super) description: Artisan,
+    pub(super) owner: ae::AEGP_PluginID,
+    pub(super) refcon: *mut c_void,
+    pub(super) calls: ae::PR_ArtisanEntryPoints,
+}
+
+thread_local! {
+    static RENDERERS: RefCell<Vec<Renderer>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Only descriptions can cross the process boundary.
+pub(crate) fn artisans() -> Vec<Artisan> {
+    RENDERERS.with_borrow(|all| all.iter().map(|r| r.description.clone()).collect())
+}
+
+/// Revalidate the cached key and version in a fresh renderer process.
+pub(super) fn load_renderer(path: &std::path::Path, expected: &[u8]) -> Result<Renderer, String> {
+    RENDERERS.with_borrow_mut(Vec::clear);
+    let result = general::started_as(path, false);
+    let registered = RENDERERS.with_borrow_mut(std::mem::take);
+    result?;
+    registered
+        .into_iter()
+        .find(|r| r.description.identity() == expected)
+        .ok_or_else(|| "renderer missing or changed".into())
+}
+
+unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
+    api: ae::A_Version,
+    version: ae::A_Version,
+    id: ae::AEGP_PluginID,
+    refcon: *mut c_void,
+    key: *const c_char,
+    name: *const c_char,
     entries: *mut ae::PR_ArtisanEntryPoints,
+) -> ae::A_Err {
+    // SAFETY: both registration slots have the same signature.
+    unsafe { register_renderer(api, version, id, refcon, key, name, entries, INTERACTIVE) }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn register_renderer(
+    api: ae::A_Version,
+    version: ae::A_Version,
+    id: ae::AEGP_PluginID,
+    refcon: *mut c_void,
+    key: *const c_char,
+    name: *const c_char,
+    entries: *mut ae::PR_ArtisanEntryPoints,
+    interactive: bool,
 ) -> ae::A_Err {
     if entries.is_null() {
         return bad();
     }
-    not_yet("3D renderers");
+    // Never read a different ABI's table or let a dependency register
+    // under the file name of the plug-in that happened to load it.
+    let guest = general::is_guest(id);
+    if api.majorS != ae::PR_ARTISAN_API_VERSION_MAJOR as i16
+        || api.minorS != ae::PR_ARTISAN_API_VERSION_MINOR as i16
+        || (!guest && !general::is_primary(id))
+    {
+        let code = ae::PF_Err_INVALID_CALLBACK as ae::A_Err;
+        return if interactive {
+            crate::gaps::refused_for(
+                code,
+                "AEGP_RegisterInteractiveArtisan: unsupported owner or API",
+            )
+        } else {
+            crate::gaps::refused_for(code, "AEGP_RegisterArtisan: unsupported owner or API")
+        };
+    }
+    if guest {
+        // A suite provider may abort startup on any error. Its own
+        // process will publish the renderer under the correct file.
+        crate::gaps::once(crate::gaps::Key::Place(file!(), line!(), column!()), || {
+            "the plug-in registers its renderer in its own process".into()
+        });
+        return ok();
+    }
+    if key.is_null() || name.is_null() {
+        return bad();
+    }
+    // SAFETY: the supported registration ABI supplies two C strings and
+    // an initialized function table for the duration of this call.
+    let (key, name, calls) = unsafe { (CStr::from_ptr(key), CStr::from_ptr(name), *entries) };
+    let Ok(key) = key.to_str() else {
+        return bad();
+    };
+    // The ABI packs pointers to four-byte alignment. Copy before borrowing.
+    let (render, query) = (calls.render_func, calls.query_func0);
+    if key.is_empty() || name.is_empty() || render.is_none() {
+        return bad();
+    }
+    let (dialog, flatten, about) = (
+        calls.do_instance_dialog_func0,
+        calls.flatten_instance_func0,
+        calls.global_do_about_func0,
+    );
+    let description = Artisan {
+        match_name: key.to_owned(),
+        name: crate::host::text(name.to_bytes()),
+        interactive,
+        api: [api.majorS, api.minorS],
+        version: [version.majorS, version.minorS],
+        query: query.is_some(),
+        options: dialog.is_some() && flatten.is_some(),
+        about: about.is_some(),
+    };
+    RENDERERS.with_borrow_mut(|all| {
+        all.push(Renderer {
+            description,
+            owner: id,
+            refcon,
+            calls,
+        })
+    });
     ok()
 }
 
@@ -97,19 +205,29 @@ unsafe extern "C" fn file_kind(
 }
 
 unsafe extern "C" fn tracker(
+    api: ae::A_Version,
     _: ae::A_Version,
-    _: ae::A_Version,
-    _: ae::AEGP_PluginID,
-    _: *const c_void,
-    _: *const c_char,
-    _: *const c_char,
-    entries: *const c_void,
+    id: ae::AEGP_PluginID,
+    _: ae::AEGP_GlobalRefcon,
+    key: *const c_char,
+    name: *const c_char,
+    entries: *const ae::PT_TrackerEntryPoints,
 ) -> ae::A_Err {
     if entries.is_null() {
         return bad();
     }
-    not_yet("trackers");
-    ok()
+    if api.majorS != 1
+        || !general::stays()
+        || general::is_guest(id)
+        || general::library_of(id).is_none()
+    {
+        return crate::gaps::refused_for(ae::PF_Err_INVALID_CALLBACK as _, "AEGP_RegisterTracker");
+    }
+    if key.is_null() || name.is_null() {
+        return bad();
+    }
+    // SAFETY: both names and the callback table are borrowed for registration.
+    unsafe { super::tracker::register(CStr::from_ptr(key), CStr::from_ptr(name), *entries) }
 }
 
 unsafe extern "C" fn preset_text(english: *const c_char, own: *const c_char) -> ae::A_Err {
@@ -164,10 +282,10 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
         ae::A_Version,
         ae::A_Version,
         ae::AEGP_PluginID,
-        *const c_void,
+        ae::AEGP_GlobalRefcon,
         *const c_char,
         *const c_char,
-        *const c_void,
+        *const ae::PT_TrackerEntryPoints,
     ) -> ae::A_Err;
     type Text = unsafe extern "C" fn(*const c_char, *const c_char) -> ae::A_Err;
     table(
@@ -179,20 +297,31 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
             (3, slot!(about_hook, About)),
             (4, slot!(about_hook, About)),
             (5, slot!(about_hook, About)),
-            (6, slot!(artisan, Artisan)),
+            (6, slot!(artisan::<false>, Artisan)),
             (7, slot!(file_kind, FileKind)),
             (8, slot!(register_idle_hook, Idle)),
             (9, slot!(tracker, Tracker)),
-            (10, slot!(artisan, Artisan)),
+            (10, slot!(artisan::<true>, Artisan)),
             (11, slot!(preset_text, Text)),
         ],
     )
 });
 
+thread_local! {
+    static LATER_IO: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+}
+
+pub(crate) fn take_classic_request() -> bool {
+    LATER_IO.replace(false)
+}
+
 /// The examiner found a different function in slot 7 in both later
 /// versions. Do not inspect any arguments until their layout is known.
 unsafe extern "C" fn unsupported_io() -> ae::A_Err {
     // Keep the rest of the plug-in (e.g. Cineware's commands) available.
+    if !general::starting_guest() {
+        LATER_IO.set(true);
+    }
     not_yet("AEGP_RegisterIO in Register Suite v7/v8");
     ok()
 }
@@ -210,54 +339,13 @@ pub(super) fn suite(version: i32) -> &'static [Stub; STUB_SLOTS] {
     }
 }
 
-/// AEGP_RegisterImportFlavor: a kind of file it imports by itself, by a number from 1.
-unsafe extern "C" fn import_flavor(
-    name: *const c_char,
-    out: *mut ae::AE_FIM_ImportFlavorRef,
-) -> ae::A_Err {
-    // SAFETY: the plug-in's out value.
-    match (name.is_null(), unsafe { fresh(out) }) {
-        (false, Some(out)) => {
-            not_yet("AEGP_RegisterImportFlavor");
-            *out = FLAVORS.fetch_add(1, Ordering::Relaxed) + 1;
-            ok()
-        }
-        _ => bad(),
-    }
-}
-
-/// How many kinds of files plug-ins said they import.
-static FLAVORS: AtomicI32 = AtomicI32::new(0);
-
-fn is_flavor(flavor: ae::AE_FIM_ImportFlavorRef) -> bool {
-    (1..=FLAVORS.load(Ordering::Relaxed)).contains(&flavor)
-}
-
-unsafe extern "C" fn flavor_types(
-    flavor: ae::AE_FIM_ImportFlavorRef,
-    _: ae::A_long,
-    _: *const ae::AEIO_FileKind,
-    _: ae::A_long,
-    _: *const ae::AEIO_FileKind,
-) -> ae::A_Err {
-    if is_flavor(flavor) { ok() } else { bad() }
-}
-
-unsafe extern "C" fn flavor_callbacks(
-    flavor: ae::AE_FIM_ImportFlavorRef,
-    _: ae::AE_FIM_ImportFlags,
-    callbacks: *const ae::AE_FIM_ImportCallbacks,
-) -> ae::A_Err {
-    if is_flavor(flavor) && !callbacks.is_null() {
-        ok()
-    } else {
-        bad()
-    }
-}
-
-/// The File Import Manager suite: BAE imports nothing through a plug-in, but those that say
-/// they could do more than that (Cineware's exporter and OpenEXR have menu commands).
 pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
+    use super::fim::{
+        flavor_callbacks, flavor_types, import_flavor, sequence_options, set_imported_item,
+    };
+    type Options = ae::AE_FIM_ImportOptions;
+    type Item = ae::AEGP_ItemH;
+    type Sequence = ae::AEGP_FileSequenceImportOptions;
     static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
     type Flavor = unsafe extern "C" fn(*const c_char, *mut ae::AE_FIM_ImportFlavorRef) -> ae::A_Err;
     type Types = unsafe extern "C" fn(
@@ -281,6 +369,20 @@ pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
         (
             "AEGP_RegisterImportFlavorImportCallbacks",
             slot!(flavor_callbacks, Callbacks),
+        ),
+        (
+            "AEGP_SetImportedItem",
+            slot!(
+                set_imported_item,
+                unsafe extern "C" fn(Options, Item) -> ae::A_Err
+            ),
+        ),
+        (
+            "AEGP_FileSequenceImportOptionsFromFIMImportOptions",
+            slot!(
+                sequence_options,
+                unsafe extern "C" fn(Options, *mut Sequence) -> ae::A_Err
+            ),
         ),
     ];
     super::by_name(ae::kAEGPFIMSuite, version, &given, &TABLES)
@@ -360,6 +462,81 @@ pub(super) unsafe extern "C" fn no_windows(out: *mut ae::A_Boolean) -> ae::A_Err
 mod tests {
     use super::*;
 
+    unsafe extern "C" fn draw(
+        _: *const ae::PR_InData,
+        _: ae::PR_GlobalContextH,
+        _: ae::PR_InstanceContextH,
+        _: ae::PR_RenderContextH,
+        _: ae::PR_Handle,
+        _: ae::PR_Handle,
+        _: ae::PR_Handle,
+    ) -> i32 {
+        0
+    }
+
+    #[test]
+    fn artisan_entries_are_owned_by_the_primary_plugin() {
+        let _alone = crate::gaps::alone();
+        let id = general::test_general(false);
+        let guest = general::test_general(true);
+        let effect = general::number_effect(0);
+        let mut token = 7_u8;
+        let refcon = std::ptr::from_mut(&mut token).cast();
+        let api = ae::A_Version {
+            majorS: 1,
+            minorS: 0,
+        };
+        let other = ae::A_Version {
+            majorS: 2,
+            minorS: 0,
+        };
+        let invalid = ae::PF_Err_INVALID_CALLBACK as ae::A_Err;
+        let param = ae::A_Err_PARAMETER as ae::A_Err;
+        // SAFETY: v6 is RegisterSuite5. The strings and local callback
+        // table outlive each call. Null arguments exercise validation.
+        unsafe {
+            let suite = &*suite(6).as_ptr().cast::<ae::AEGP_RegisterSuite5>();
+            for (method, interactive) in [
+                (suite.AEGP_RegisterArtisan, false),
+                (suite.AEGP_RegisterInteractiveArtisan, true),
+            ] {
+                RENDERERS.with_borrow_mut(Vec::clear);
+                let register = method.unwrap();
+                let call = |owner, v, key, entries| {
+                    register(v, other, owner, refcon, key, c"Scene".as_ptr(), entries)
+                };
+                let key = c"Test Scene".as_ptr();
+                let mut entries: ae::PR_ArtisanEntryPoints = std::mem::zeroed();
+                assert_eq!(call(id, api, key, std::ptr::null_mut()), param);
+                assert_eq!(call(id, api, key, &mut entries), param);
+                entries.render_func = Some(draw);
+                assert_eq!(call(id, api, c"".as_ptr(), &mut entries), param);
+                assert_eq!(call(id, api, std::ptr::null(), &mut entries), param);
+                assert_eq!(call(id, other, key, &mut entries), invalid);
+                assert_eq!(call(effect, api, key, &mut entries), invalid);
+                assert_eq!(call(guest, other, key, &mut entries), invalid);
+                assert_eq!(call(guest, api, key, &mut entries), ok());
+                assert!(artisans().is_empty());
+                assert_eq!(call(id, api, key, &mut entries), ok());
+                entries.render_func = None;
+                assert_eq!(call(id, api, key, &mut entries), param);
+                RENDERERS.with_borrow(|all| {
+                    let r = all
+                        .iter()
+                        .find(|r| r.description.interactive == interactive)
+                        .unwrap();
+                    assert_eq!(r.owner, id);
+                    assert_eq!(r.refcon, refcon);
+                    let copied = r.calls.render_func;
+                    assert!(copied.is_some());
+                    assert!(!r.description.query);
+                    assert_eq!(r.description.version, [2, 0]);
+                });
+                RENDERERS.with_borrow_mut(Vec::clear);
+            }
+        }
+    }
+
     #[test]
     fn only_the_register_io_slot_changes_after_v6() {
         for version in [7, 8] {
@@ -371,5 +548,28 @@ mod tests {
         }
         // SAFETY: this startup acknowledgement reads no parameters.
         assert_eq!(unsafe { unsupported_io() }, ok());
+        assert!(take_classic_request());
+        assert!(!take_classic_request());
     }
+}
+
+#[test]
+fn an_absent_tracker_table_is_a_parameter_error() {
+    let v = ae::A_Version {
+        majorS: 1,
+        minorS: 0,
+    };
+    // SAFETY: the tracker entry point must reject a null table without reading it.
+    let err = unsafe {
+        tracker(
+            v,
+            v,
+            1,
+            std::ptr::null_mut(),
+            c"test".as_ptr(),
+            c"Test".as_ptr(),
+            std::ptr::null(),
+        )
+    };
+    assert_eq!(err, ae::A_Err_PARAMETER as ae::A_Err);
 }

@@ -7,17 +7,20 @@
 //! the Effects menu, their parameters in Effect Controls. Each frame renders
 //! in the runner process (docs/spec/aex-compat.md).
 
+pub mod artisan;
 pub mod catalog;
 pub mod effect;
 pub mod gpu_frame;
 mod input_reuse;
 pub mod learned;
 mod reader;
+pub use reader::{composition_extensions, import_project, project_import_kind};
 mod several;
 mod sound;
 pub mod startup;
 pub mod stay;
 mod tree;
+mod writer;
 
 pub use bae_aex_host::windows;
 
@@ -445,6 +448,14 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
             startup.finish();
         } else {
             stay::cached_readers(&done.general, &runner, &stays);
+        }
+        if let Some(installed) = &again.installed {
+            installed.publish_renderers(
+                stay::renderers()
+                    .choices()
+                    .map(|r| r.match_name.clone())
+                    .collect(),
+            );
         }
     };
     if in_window {

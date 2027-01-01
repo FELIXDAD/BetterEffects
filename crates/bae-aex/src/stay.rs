@@ -1,12 +1,11 @@
 //! General plug-ins that stay while BAE runs ([`bae_aex_host::stay`]): those that ask AE for idle
-//! time. Which ones do is known once each was started; what they asked for is kept with the file's
-//! stamp. A new runner probes pre-AEIO cache entries once for formats.
-//! Those with no formats and no idle hook need no further background starts.
+//! time or menu updates. Which ones do is known once each was started; what they asked for is kept with the file's
+//! stamp. A new runner probes pre-AEIO or pre-FIM entries once for formats.
 //!
 //! FX Console, which is one, is not started while BAE's own window for what it does is used
 //! ([`use_quick_search`]), which takes over what is set in it ([`console_settings`]).
 //!
-//! Those that only have commands in the menus are started when the user chooses one: what the
+//! Those that only have static commands in the menus are started when the user chooses one: what the
 //! commands are is known from the first start.
 //!
 //! They start once BAE's window is there, on the thread that read the plug-in folders. One
@@ -19,8 +18,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
-pub use bae_aex_host::stay::{Keys, MenuCommand};
-use bae_aex_host::stay::{Now, Resident, Serves, Stays};
+pub use bae_aex_host::stay::{Artisan, Keys, MenuCommand};
+use bae_aex_host::stay::{Choice, FileFormat, Now, Resident, Serves, Stays};
 use bae_plugin::{Notice, NoticeKind, Notices};
 use bae_render::effect::CompFacts;
 pub use fx_console::{ConsoleFavorite, ConsoleItem, ConsoleSettings, ConsoleShortcut};
@@ -31,6 +30,7 @@ use crate::catalog::stamp;
 use crate::effect::comp_info;
 
 mod fx_console;
+pub mod point;
 
 /// What is known of a general plug-in's file from when it was started.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -39,6 +39,9 @@ struct Known {
     stamp: (u64, u64),
     /// The runner it was started in.
     runner: (u64, u64),
+    /// An older empty format list excluded import callbacks.
+    #[serde(default)]
+    checked_importers: bool,
     /// What it asked for, or why it did not start.
     stays: Result<Stays, String>,
     /// How often in a row it did not start, or crashed soon.
@@ -78,12 +81,19 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
     };
     let wants = match &known.stays {
         Ok(stays) => {
-            stays.idle
+            stays.resident()
                 || (known.runner != runner
-                    && stays
-                        .formats
-                        .as_ref()
-                        .is_none_or(|formats| !formats.is_empty()))
+                    && ((stays.menu_updates.is_none() && !stays.commands.is_empty())
+                        || !known.checked_importers
+                        || stays.trackers.is_none()
+                        || stays
+                            .artisans
+                            .as_ref()
+                            .is_none_or(|entries| !entries.is_empty())
+                        || stays
+                            .formats
+                            .as_ref()
+                            .is_none_or(|formats| !formats.is_empty())))
         }
         Err(why) => why != ADOBES,
     };
@@ -256,11 +266,37 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
     if effect.is_some() && !command_state(plugin, effect, id).0 {
         return;
     }
+    act(plugin, effect, Choice::Command(id));
+}
+
+type OpenPanels = BTreeMap<u64, Vec<(String, bool)>>;
+static OPEN: Mutex<OpenPanels> = Mutex::new(BTreeMap::new());
+
+fn workspace(plugin: &Path, effect: u32, name: String, toggle: bool) -> Option<[bool; 2]> {
+    if name.is_empty() || name.contains('\0') {
+        return None;
+    }
+    if toggle {
+        return act(plugin, Some(effect), Choice::Panel(name)).then_some([false; 2]);
+    }
+    let bae = BAE.lock();
+    let open = OPEN.lock();
+    let focus = bae
+        .residents
+        .iter()
+        .find(|(_, path, which, _)| path == plugin && *which == Some(effect))
+        .and_then(|(id, ..)| open.get(id))
+        .and_then(|panels| panels.iter().find(|(n, _)| n == &name))
+        .map(|(_, focus)| *focus);
+    Some([focus.is_some(), focus.unwrap_or(false)])
+}
+
+fn act(plugin: &Path, effect: Option<u32>, choice: Choice) -> bool {
     crate::effect::scripts::hurry();
     let mut bae = BAE.lock();
-    if let Some(i) = effect
-        && let Some((_, since)) = bae.usage.get_mut(&(plugin.to_owned(), i))
-    {
+    if let Some(i) = effect {
+        // Panel-only effects have no command to publish at discovery.
+        let (_, since) = bae.usage.entry((plugin.to_owned(), i)).or_default();
         *since = None;
     }
     if let Some((.., resident)) = bae
@@ -268,23 +304,23 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
         .iter()
         .find(|(_, path, which, _)| path == plugin && *which == effect)
     {
-        return resident.choose(id);
+        resident.act(choice);
+        return true;
     }
     drop(bae);
     let Some(starts) = STARTS.get().cloned() else {
-        tracing::warn!(
-            id,
-            "AE plug-in command unavailable: plug-in discovery has not started"
-        );
-        return;
+        tracing::warn!("AE plug-in command unavailable: plug-in discovery has not started");
+        return false;
     };
     let path = plugin.to_owned();
     let started = std::thread::Builder::new()
         .name("bae-aex-command".into())
-        .spawn(move || starts.start(path, effect, Some(id)));
+        .spawn(move || starts.start(path, effect, Some(choice)));
     if let Err(e) = started {
         tracing::warn!("an AE plug-in cannot start: {e}");
+        return false;
     }
+    true
 }
 
 /// BAE as the plug-ins see it.
@@ -344,8 +380,7 @@ pub fn menu_usage(used: impl FnOnce() -> std::collections::HashSet<String>) {
             .iter()
             .find(|r| &r.1 == path && r.2 == Some(*index));
         if let Some((.., resident)) = live
-            && !id.is_empty()
-            && !used.contains(id)
+            && (id.is_empty() || !used.contains(id))
         {
             resident.check_menu_window();
         } else {
@@ -577,16 +612,149 @@ struct Starts {
 
 static STARTS: OnceLock<Starts> = OnceLock::new();
 
-fn readers(runner_exe: &Path, known: &BTreeMap<PathBuf, Known>) {
+/// Renderers found by the general plug-in scan, including colliding names.
+#[derive(Default)]
+pub struct Renderers(Vec<(PathBuf, Artisan)>);
+
+impl Renderers {
+    /// Open a renderer-owned dialog in a fresh process, only on explicit
+    /// user action. The caller commits the returned bytes with the settings.
+    pub fn dialog(
+        &self,
+        key: &str,
+        about: bool,
+        flat: bae_model::Bytes,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let (plugin, renderer) = self
+            .resolve(key, false)
+            .or_else(|| self.interactive(key))
+            .ok_or_else(|| key.to_owned())?;
+        let exe = crate::runner_exe().ok_or_else(|| crate::no_runner().why)?;
+        let edit = || {
+            let mut runner = Runner::start_for_user(&exe, plugin)?;
+            runner.open_artisan(plugin, renderer, flat)?;
+            runner.artisan_dialog(about)
+        };
+        edit().map_err(|why| format!("{} · {why}", renderer.name))
+    }
+
+    /// Each description is tied to the file BAE scanned.
+    pub fn all(&self) -> &[(PathBuf, Artisan)] {
+        &self.0
+    }
+
+    /// Prefer the ordinary entry when a file registers both modes.
+    /// Built-in keys must never be shadowed by third-party registrations.
+    pub fn choices(&self) -> impl Iterator<Item = &Artisan> {
+        self.0.iter().filter_map(|(file, r)| {
+            ((!r.interactive
+                || !self.0.iter().any(|(path, other)| {
+                    !other.interactive && (other.match_name == r.match_name || path == file)
+                }))
+                && !matches!(
+                    r.match_name.as_str(),
+                    "ADBE Advanced 3d" | "ADBE Escher" | "ADBE Calder" | "ADBE Ernst"
+                )
+                && self.resolve(&r.match_name, r.interactive).is_some())
+            .then_some(r)
+        })
+    }
+
+    /// A companion must come from the selected file. Some plug-ins use
+    /// separate names for the two entries. Never guess between two views.
+    pub fn interactive(&self, key: &str) -> Option<(&Path, &Artisan)> {
+        let Some((file, _)) = self.resolve(key, false) else {
+            if self
+                .0
+                .iter()
+                .any(|(_, r)| !r.interactive && r.match_name == key)
+            {
+                return None;
+            }
+            return self.resolve(key, true);
+        };
+        let mut views = self.0.iter().filter(|(p, r)| p == file && r.interactive);
+        if let Some((_, entry)) = views.clone().find(|(_, r)| r.match_name == key) {
+            return self
+                .resolve(&entry.match_name, true)
+                .filter(|(p, _)| *p == file);
+        }
+        let (_, candidate) = views.next()?;
+        views.next().is_none().then_some((file, candidate))
+    }
+
+    /// A saved renderer key is usable only with one unambiguous provider.
+    /// Identical copies were folded at discovery. Distinct versions remain ambiguous.
+    pub fn resolve(&self, key: &str, interactive: bool) -> Option<(&Path, &Artisan)> {
+        let mut matches = self
+            .0
+            .iter()
+            .filter(|(_, r)| r.match_name == key && r.interactive == interactive);
+        let (path, artisan) = matches.next()?;
+        matches
+            .next()
+            .is_none()
+            .then_some((path.as_path(), artisan))
+    }
+}
+
+static RENDERERS: OnceLock<Renderers> = OnceLock::new();
+
+/// Empty before discovery or if no plug-in supplied a renderer.
+pub fn renderers() -> &'static Renderers {
+    static EMPTY: Renderers = Renderers(Vec::new());
+    RENDERERS.get().unwrap_or(&EMPTY)
+}
+
+fn providers(
+    order: &[PathBuf],
+    known: &BTreeMap<PathBuf, Known>,
+) -> (Vec<(PathBuf, FileFormat)>, Renderers) {
     let mut found = Vec::new();
+    let mut registered: Vec<(usize, &PathBuf, &Vec<Artisan>)> = Vec::new();
     for (path, k) in known {
         if k.crashes < CRASHES_BEFORE_GIVING_UP
             && let Ok(stays) = &k.stays
-            && let Some(formats) = &stays.formats
         {
-            found.extend(formats.iter().cloned().map(|m| (path.clone(), m)));
+            if let Some(formats) = &stays.formats {
+                found.extend(formats.iter().cloned().map(|m| (path.clone(), m)));
+            }
+            if let Some(entries) = &stays.artisans
+                && !entries.is_empty()
+                && let Some(rank) = order.iter().position(|file| file == path)
+            {
+                // Typically only one file has an Artisan. Insert the rare
+                // provider in scan order without another whole-table sort.
+                let at = registered.partition_point(|(n, ..)| *n < rank);
+                registered.insert(at, (rank, path, entries));
+            }
         }
     }
+    // The cache sorts by path. Respect the original folder search order
+    // instead, without changing which file formats get priority.
+    let mut renderers = Renderers::default();
+    for (_, path, entries) in registered {
+        for entry in entries {
+            if !renderers.0.iter().any(|(_, seen)| {
+                seen.match_name == entry.match_name
+                    && seen.interactive == entry.interactive
+                    && seen.version == entry.version
+            }) {
+                renderers.0.push((path.clone(), entry.clone()));
+            }
+        }
+    }
+    (found, renderers)
+}
+
+fn readers(runner_exe: &Path, order: &[PathBuf], known: &BTreeMap<PathBuf, Known>) {
+    let (found, renderers) = providers(order, known);
+    if !renderers.0.is_empty() {
+        let _ = RENDERERS.set(renderers);
+        bae_render::graph::external::install(crate::artisan::prepare, crate::artisan::view_key);
+        bae_anim::ExternalRenderer::install_projection(crate::artisan::project);
+    }
+    crate::writer::publish(runner_exe, &found);
     crate::reader::publish(runner_exe, found);
 }
 
@@ -602,7 +770,7 @@ fn known_files(files: &[PathBuf], kept: &Path) -> BTreeMap<PathBuf, Known> {
 /// A command without a window can use readers discovered by the desktop.
 /// It must not start residents or wait for a window owner.
 pub(crate) fn cached_readers(files: &[PathBuf], runner_exe: &Path, kept: &Path) {
-    readers(runner_exe, &known_files(files, kept));
+    readers(runner_exe, files, &known_files(files, kept));
 }
 
 /// Starts those of the general plug-ins in `files` that stay, once BAE's window is there, and FX
@@ -614,6 +782,7 @@ pub(crate) fn start(
     notices: &Notices,
     startup: &crate::startup::Startup,
 ) {
+    bae_aex_host::windows::install_workspace(workspace);
     let runner = stamp(runner_exe);
     files.extend(FX_CONSOLE.lock().clone());
     let known = known_files(&files, kept);
@@ -628,11 +797,12 @@ pub(crate) fn start(
     });
     let kept = &starts.kept;
     files.dedup();
+    let mut pending = Vec::new();
     let mut probes = Vec::new();
-    files.retain_mut(|path| {
+    for path in &files {
         // (From here on the user starts it with the preference, or ends it.)
         if is_replaced(path) {
-            return false;
+            continue;
         }
         let mut kept = kept.lock();
         let known = kept.files.get(path);
@@ -641,35 +811,41 @@ pub(crate) fn start(
             && known.crashes < CRASHES_BEFORE_GIVING_UP
         {
             show(path, None, stays.commands.clone());
+            if let Some(trackers) = &stays.trackers {
+                point::show(path, trackers);
+            }
         }
         if !is_started(known, runner) {
-            return false;
+            continue;
         }
-        if known.is_some_and(|k| k.stays.as_ref().is_ok_and(|s| !s.idle)) {
-            probes.push(std::mem::take(path));
-            return false;
+        if known.is_some_and(|k| k.stays.as_ref().is_ok_and(|s| !s.resident())) {
+            probes.push(path);
+            continue;
         }
         let adobes = known.is_none() && bae_aex_host::scan::is_adobes(path);
         if adobes {
             let known = Known {
                 stamp: stamp(path),
                 runner,
+                checked_importers: false,
                 stays: Err(ADOBES.into()),
                 crashes: 0,
             };
             kept.files.insert(path.clone(), known);
+        } else {
+            pending.push(path);
         }
-        !adobes
-    });
+    }
     kept.lock().save();
-    let any = !files.is_empty() || !probes.is_empty();
+    let probed = !pending.is_empty() || !probes.is_empty();
     // On the scan thread, after the window and the usual resident starts.
     // TURN and Runner::drop limit extra discovery processes to one at a time.
-    for path in files.into_iter().chain(probes) {
-        starts.start(path, None, None);
+    for path in pending.into_iter().chain(probes) {
+        starts.start(path.clone(), None, None);
     }
-    readers(runner_exe, &kept.lock().files);
-    starts.report(startup, |_| true, any);
+    // Both formats and renderers include this launch's completed probes.
+    readers(runner_exe, &files, &kept.lock().files);
+    starts.report(startup, |_| true, probed);
 }
 
 /// Only retry re-enabled general plug-ins still present in this search.
@@ -708,7 +884,7 @@ impl Starts {
 
     /// Starts the plug-in file `path`, for its `command` if there is one: it stays if it asks
     /// for idle time, or for its command.
-    fn start(&self, path: PathBuf, effect: Option<u32>, command: Option<i32>) {
+    fn start(&self, path: PathBuf, effect: Option<u32>, command: Option<Choice>) {
         /// One at a time: chosen twice, a command starts its plug-in once.
         static TURN: Mutex<()> = Mutex::new(());
         let _turn = TURN.lock();
@@ -728,8 +904,8 @@ impl Starts {
                 .iter()
                 .find(|(_, p, which, _)| *p == path && *which == effect);
             if let Some((.., resident)) = there {
-                if let Some(id) = command {
-                    resident.choose(id);
+                if let Some(action) = command {
+                    resident.act(action);
                 }
                 return;
             }
@@ -741,13 +917,13 @@ impl Starts {
         // What one opens that stays is for the user. (Of those not known yet most do not.)
         let known = command.is_some()
             || (kept.lock().files.get(&path))
-                .is_some_and(|k| k.stays.as_ref().is_ok_and(|s| s.idle));
+                .is_some_and(|k| k.stays.as_ref().is_ok_and(Stays::resident));
         let started = started(&self.runner_exe, &path, effect, owner, known);
         // A shutdown during an entry script is not a plug-in crash.
         if crate::effect::scripts::closing() {
             return;
         }
-        let (stays, left) = match started {
+        let (mut stays, mut left) = match started {
             Ok((stays, runner)) => (Ok(stays), Some(runner)),
             Err(e) => (Err(e), None),
         };
@@ -760,23 +936,63 @@ impl Starts {
             ),
             Err(e) => tracing::warn!("AE plug-in {name} did not start: {e}"),
         }
-        let stays_on = command.is_some() || stays.as_ref().is_ok_and(|s| s.idle);
+        let stays_on = command.is_some() || stays.as_ref().is_ok_and(Stays::resident);
         if let Ok(stays) = &stays {
             show(&path, effect, stays.commands.clone());
             if effect.is_some()
-                && command.is_some_and(|id| !stays.commands.iter().any(|c| c.id == id))
+                && let Some(Choice::Command(id)) = &command
+                && !stays.commands.iter().any(|c| c.id == *id)
             {
                 tracing::warn!("AE effect {name} no longer offers the chosen command");
                 return;
             }
         }
         if effect.is_none() {
+            if let Ok(s) = &mut stays
+                && s.try_classic
+                && s.formats.as_ref().is_some_and(Vec::is_empty)
+            {
+                // No lock over IPC. Once per runner/file stamp, even if a
+                // resident starts again for a command in this session.
+                let known = {
+                    let cache = kept.lock();
+                    cache
+                        .files
+                        .get(&path)
+                        .filter(|k| k.runner == runner && k.checked_importers)
+                        .and_then(|k| k.stays.as_ref().ok()?.formats.clone())
+                };
+                if let Some(formats) = known {
+                    s.formats = Some(formats);
+                } else if !crate::effect::scripts::closing() {
+                    if !stays_on {
+                        drop(left.take());
+                    }
+                    match Runner::start_for(&self.runner_exe, &path)
+                        .and_then(|mut r| r.file_formats_for(&path, true))
+                    {
+                        Ok(formats) => s.formats = Some(formats),
+                        Err(error) => {
+                            tracing::info!("AE file plug-in {name} has no public fallback: {error}")
+                        }
+                    }
+                }
+            }
+            point::show(
+                &path,
+                stays
+                    .as_ref()
+                    .ok()
+                    .and_then(|s| s.trackers.as_deref())
+                    .unwrap_or_default(),
+            );
             let mut kept = kept.lock();
             let before = kept.files.get(&path).filter(|known| known.runner == runner);
             let crashes = before.map_or(0, |known| known.crashes) + u32::from(stays.is_err());
             let known = Known {
                 stamp: stamp(&path),
                 runner,
+                checked_importers: true,
                 stays: stays.map_err(|e| e.to_string()),
                 crashes,
             };
@@ -806,8 +1022,8 @@ impl Starts {
         match Resident::new(left, host) {
             Ok(resident) => {
                 resident.tell(bae.now.clone());
-                if let Some(id) = command {
-                    resident.choose(id);
+                if let Some(action) = command {
+                    resident.act(action);
                 }
                 bae.residents.push((number, path, effect, resident));
                 if effect.is_some() {
@@ -844,7 +1060,7 @@ fn started(
         Ok((stays, runner))
     };
     match start(known) {
-        Ok((stays, runner)) if stays.idle && runner.is_unseen() => {
+        Ok((stays, runner)) if stays.resident() && runner.is_unseen() => {
             drop(runner);
             start(true)
         }
@@ -869,6 +1085,14 @@ struct Host {
 }
 
 impl Serves for Host {
+    fn open_panels(&mut self, panels: Vec<(String, bool)>) {
+        if panels.is_empty() {
+            OPEN.lock().remove(&self.number);
+        } else {
+            OPEN.lock().insert(self.number, panels);
+        }
+    }
+
     fn menu_window(&mut self, open: bool) {
         let Some(index) = self.effect else { return };
         let mut bae = BAE.lock();
@@ -876,6 +1100,7 @@ impl Serves for Host {
             && expired(since, open, Instant::now())
         {
             *since = None;
+            OPEN.lock().remove(&self.number);
             bae.residents.retain(|(n, ..)| *n != self.number);
             tracing::info!("AE effect menu {} unused for 30 s, closing", self.name);
             count_menus(&bae);
@@ -895,6 +1120,7 @@ impl Serves for Host {
     }
 
     fn ended(self, why: RunnerError) {
+        OPEN.lock().remove(&self.number);
         let owner = {
             let mut bae = BAE.lock();
             bae.residents.retain(|(n, ..)| *n != self.number);
@@ -989,6 +1215,167 @@ mod tests {
         MENUS.lock().1.retain(|m| m.plugin != plugin);
     }
 
+    #[test]
+    fn pre_artisan_cache_is_probed_once_on_upgrade() {
+        let mut cached: Known = serde_json::from_str(
+            r#"{"stamp":[1,1],"runner":[2,2],"stays":{"Ok":{"idle":false,"commands":[],"formats":[],"trackers":[]}},"checked_importers":true}"#,
+        ).unwrap();
+        assert!(!is_started(Some(&cached), (2, 2)));
+        assert!(is_started(Some(&cached), (3, 3)));
+        cached.stays.as_mut().unwrap().artisans = Some(Vec::new());
+        assert!(!is_started(Some(&cached), (3, 3)));
+    }
+
+    #[test]
+    fn interactive_peers_never_cross_plugin_files() {
+        let registration = |file: &str, name: &str, interactive| {
+            (
+                PathBuf::from(file),
+                Artisan {
+                    name: name.into(),
+                    match_name: name.into(),
+                    interactive,
+                    api: [1, 0],
+                    version: [1, 0],
+                    options: false,
+                    about: false,
+                    query: true,
+                },
+            )
+        };
+        let mut entries = Renderers(vec![
+            registration("a", "ordinary", false),
+            registration("b", "view", true),
+        ]);
+        assert!(entries.interactive("ordinary").is_none());
+        assert_eq!(entries.choices().count(), 2);
+        entries.0.push(registration("a", "local", true));
+        assert_eq!(
+            entries.interactive("ordinary").unwrap().1.match_name,
+            "local"
+        );
+        entries.0.push(registration("a", "alternate", true));
+        assert!(entries.interactive("ordinary").is_none());
+        entries.0.push(registration("a", "ordinary", true));
+        assert_eq!(
+            entries.interactive("ordinary").unwrap().1.match_name,
+            "ordinary"
+        );
+    }
+
+    #[test]
+    fn renderer_lookup_folds_equal_versions_in_scan_order() {
+        let renderer = |key: &str, interactive| Artisan {
+            name: "Scene".into(),
+            match_name: key.into(),
+            interactive,
+            api: [1, 0],
+            version: [1, 3],
+            query: false,
+            options: false,
+            about: false,
+        };
+        let provider = |entries, crashes| Known {
+            stamp: (1, 1),
+            runner: (2, 2),
+            crashes,
+            checked_importers: true,
+            stays: Ok(Stays {
+                artisans: Some(entries),
+                ..Stays::default()
+            }),
+        };
+        let first = provider(vec![renderer("a", true), renderer("a", false)], 0);
+        let mut files = BTreeMap::from([
+            (PathBuf::from("first"), first),
+            (
+                PathBuf::from("second"),
+                provider(vec![renderer("b", false)], 0),
+            ),
+            (
+                PathBuf::from("broken"),
+                provider(vec![renderer("a", false)], CRASHES_BEFORE_GIVING_UP),
+            ),
+        ]);
+        let mut failed = provider(Vec::new(), 0);
+        failed.stays = Err("startup failed".into());
+        files.insert("failed".into(), failed);
+        let order = ["first", "duplicate", "second", "broken", "failed"].map(PathBuf::from);
+        let (_, found) = providers(&order, &files);
+        assert!(found.resolve("Scene", false).is_none());
+        assert!(found.resolve("b", true).is_none());
+        assert_eq!(found.resolve("b", false).unwrap().0, Path::new("second"));
+        for interactive in [true, false] {
+            assert_eq!(
+                found.resolve("a", interactive).unwrap().0,
+                Path::new("first")
+            );
+        }
+        files.insert("duplicate".into(), provider(vec![renderer("a", false)], 0));
+        let (_, found) = providers(&order, &files);
+        assert_eq!(found.resolve("a", false).unwrap().0, Path::new("first"));
+        let mut reversed = order.clone();
+        reversed.swap(0, 1);
+        let (_, found) = providers(&reversed, &files);
+        assert_eq!(found.resolve("a", false).unwrap().0, Path::new("duplicate"));
+        let mut newer = renderer("a", false);
+        newer.version = [1, 4];
+        files.insert("duplicate".into(), provider(vec![newer], 0));
+        let (_, found) = providers(&order, &files);
+        assert!(found.resolve("a", false).is_none());
+        assert!(found.resolve("a", true).is_some());
+        assert_eq!(
+            found
+                .choices()
+                .map(|r| r.match_name.as_str())
+                .collect::<Vec<_>>(),
+            ["b"]
+        );
+        assert!(
+            found
+                .all()
+                .iter()
+                .any(|(path, _)| path == Path::new("duplicate"))
+        );
+    }
+
+    #[test]
+    fn empty_aeio_cache_needs_one_probe_for_file_importers() {
+        let mut cached: Known = serde_json::from_str(
+            r#"{"stamp":[1,1],"runner":[2,2],"stays":{"Ok":{"idle":false,"commands":[],"formats":[],"trackers":[],"artisans":[]}}}"#,
+        ).unwrap();
+        assert!(!is_started(Some(&cached), (2, 2)));
+        assert!(is_started(Some(&cached), (3, 3)));
+        cached.checked_importers = true;
+        assert!(!is_started(Some(&cached), (3, 3)));
+    }
+
+    #[test]
+    fn only_a_dynamic_menu_needs_its_owner_before_the_first_command() {
+        let start = |updates, runner| {
+            let item = Known {
+                stamp: (0, 0),
+                runner,
+                crashes: 0,
+                checked_importers: true,
+                stays: Ok(Stays {
+                    trackers: Some(Vec::new()),
+                    menu_updates: updates,
+                    idle: false,
+                    commands: vec![MenuCommand::default()],
+                    formats: Some(Vec::new()),
+                    artisans: Some(Vec::new()),
+                    try_classic: false,
+                }),
+            };
+            is_started(Some(&item), (1, 1))
+        };
+        assert!(start(Some(true), (1, 1)));
+        assert!(!start(Some(false), (1, 1)));
+        assert!(start(None, (2, 2)));
+        assert!(!start(Some(false), (2, 2)));
+    }
+
     /// One is started to see what it asks for, then only if it asks for idle time, and not
     /// one that crashes every time.
     #[test]
@@ -997,14 +1384,19 @@ mod tests {
         let known = |stays, runner, crashes| Known {
             stamp: (0, 0),
             runner,
+            checked_importers: true,
             stays,
             crashes,
         };
         let idle = |idle| {
             Ok(Stays {
+                trackers: Some(Vec::new()),
                 idle,
+                menu_updates: Some(false),
                 commands: Vec::new(),
                 formats: Some(Vec::new()),
+                artisans: Some(Vec::new()),
+                try_classic: false,
             })
         };
         assert!(is_started(None, bae));

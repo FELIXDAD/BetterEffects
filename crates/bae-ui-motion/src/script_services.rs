@@ -617,6 +617,11 @@ impl Desktop {
         let whole = whole.filter_map(|id| u32::try_from(id.as_u64()?).ok());
         let whole: Vec<u32> = whole.collect();
         let only = args["only"].as_bool() == Some(true);
+        if args["effects"] == true {
+            let call = bae_aex::effect::scene::for_call(stage, &comp, time, folder, &whole)?;
+            return serde_json::to_string(&call)
+                .map_or_else(|e| Err(e.to_string()), |s| Ok(json!(s)));
+        }
         let scene = bae_aex::effect::scene::of(stage, &comp, time, folder, &whole, only)?;
         serde_json::to_string(&scene).map_or_else(|e| Err(e.to_string()), |s| Ok(json!(s)))
     }

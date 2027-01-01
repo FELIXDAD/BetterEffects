@@ -47,6 +47,10 @@ pub(super) const POINT_3D: u8 = 18;
 /// names.
 pub trait EffectDefs {
     fn def(&self, match_name: &str) -> Option<EffectDef>;
+    /// A unique registration is required to author a new PRin header.
+    fn renderer_name(&self, _match_name: &str) -> Option<&str> {
+        None
+    }
     fn default_names(&self, _match_name: &str) -> Vec<String> {
         Vec::new()
     }

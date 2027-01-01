@@ -77,21 +77,109 @@ pub struct FileFormat {
     /// Zero-based index among the modules kept from this plug-in.
     #[serde(default)]
     pub index: usize,
+    /// Open with the public Register Suite 5 (wire version 6) only.
+    #[serde(default)]
+    pub classic_register: bool,
     /// The module's four-byte ID. Multiple modules can share one.
     pub signature: i32,
     /// The plug-in's name for this format.
     pub name: String,
     /// Lowercase input suffixes without a dot.
     pub extensions: Vec<String>,
+    /// Classic Mac file type / creator pairs, independent of suffixes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<[i32; 2]>,
+    /// File Import Manager callbacks: bit 0 footage, bit 1 composition.
+    #[serde(default)]
+    pub import_modes: u8,
+    /// Companion suffix, classic file type and creator registered by the module.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auxiliary: Vec<(String, i32, i32)>,
     /// The output suffix, if any.
     pub creates: Option<String>,
+    /// An installed file writer with the callbacks for a sequence of frames.
+    /// Older caches only know the suffix and cannot authorize a movie export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub movie: Option<MovieOutput>,
     /// The two words of module capabilities, preserved separately.
     pub flags: [u32; 2],
+}
+
+/// A point tracker, identified within its plug-in by its stable match name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tracker {
+    /// Plug-in label displayed in tracker options.
+    pub name: String,
+    /// Has a dialog and can flatten its result for the next analysis.
+    #[serde(default)]
+    pub options: bool,
+    /// Stable identifier supplied at registration.
+    pub match_name: String,
+}
+
+/// A renderer a general plug-in can supply. Function pointers and private
+/// state belong to the runner that loaded the library.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Artisan {
+    /// Stable, untranslated renderer key.
+    pub match_name: String,
+    /// Name for the current locale.
+    pub name: String,
+    /// Registered for the interactive viewer.
+    pub interactive: bool,
+    /// Major and minor revision of the renderer API.
+    pub api: [i16; 2],
+    /// Major and minor revision of the renderer.
+    pub version: [i16; 2],
+    /// The renderer supplies a query callback.
+    pub query: bool,
+    /// A settings dialog and a way to save its result.
+    #[serde(default)]
+    pub options: bool,
+    /// The renderer supplies its own About dialog.
+    #[serde(default)]
+    pub about: bool,
+}
+
+impl Artisan {
+    /// Exact discovery key for reopening a renderer. The prefix has fixed
+    /// width, so even names containing punctuation are unambiguous. Neither
+    /// localized labels nor dialog capabilities participate in matching.
+    pub fn identity(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(9 + self.match_name.len());
+        bytes.push(u8::from(self.interactive));
+        for part in self.api.into_iter().chain(self.version) {
+            bytes.extend_from_slice(&part.to_le_bytes());
+        }
+        bytes.extend_from_slice(self.match_name.as_bytes());
+        bytes
+    }
+}
+
+/// Plain registration data. The function pointers stay in the runner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovieOutput {
+    /// Width and height limits as declared by the module.
+    pub max_size: [i32; 2],
+    /// The module registered a format-options callback.
+    pub dialog: bool,
+    /// The live depth mask can change with the codec and is never cached.
+    #[serde(default)]
+    pub depths: bool,
+    /// The module advertises audio and accepts chunks of interleaved samples.
+    #[serde(default)]
+    pub audio: bool,
 }
 
 /// What a general plug-in asked for when it was started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stays {
+    /// Analysis has its own process and lifetime, independent of idle hooks.
+    #[serde(default)]
+    pub trackers: Option<Vec<Tracker>>,
+    /// Update-menu callbacks can run before the first command. Missing in older scans.
+    #[serde(default)]
+    pub menu_updates: Option<bool>,
     /// Idle time.
     pub idle: bool,
     /// Its commands in the menus.
@@ -99,6 +187,19 @@ pub struct Stays {
     /// None in the cache from before runners reported file formats.
     #[serde(default)]
     pub formats: Option<Vec<FileFormat>>,
+    /// None for old caches, Some(empty) after a probe that found none.
+    #[serde(default)]
+    pub artisans: Option<Vec<Artisan>>,
+    /// A newer, opaque IO registration was made during startup.
+    #[serde(default)]
+    pub try_classic: bool,
+}
+
+impl Stays {
+    /// An update-menu hook has to be available before a command is chosen.
+    pub fn resident(&self) -> bool {
+        self.idle || self.menu_updates == Some(true)
+    }
 }
 
 /// What BAE does for one of them, on a thread of its own.
@@ -107,6 +208,8 @@ pub trait Serves: Send + 'static {
     fn script(&mut self, asked: &PluginScript) -> ScriptOutcome;
     /// Its commands in the menus are others now.
     fn commands(&mut self, all: Vec<MenuCommand>);
+    /// Visible workspace panels and their keyboard focus.
+    fn open_panels(&mut self, _panels: Vec<(String, bool)>) {}
     /// A menu process checked its own windows between commands.
     fn menu_window(&mut self, _open: bool) {}
     /// On Windows: brings `window` of process `process` in front of BAE's.
@@ -121,11 +224,18 @@ pub struct Resident {
     process: u32,
 }
 
+/// A command in the menus or a panel requested by the same installed effect.
+pub enum Choice {
+    /// A menu command identifier.
+    Command(i32),
+    /// A registered panel name.
+    Panel(String),
+}
+
 enum Event {
     Said(std::io::Result<Vec<u8>>),
     Now(Box<Now>),
-    /// The user chose a command of its.
-    Command(i32),
+    Chosen(Choice),
     CheckMenuWindow,
     /// [`Resident`] is gone.
     End,
@@ -162,7 +272,12 @@ impl Resident {
                     let done = match events.recv_timeout(LOOKS) {
                         Ok(Event::Said(message)) => said_by(&mut runner, message, &mut serves),
                         Ok(Event::Now(now)) => runner.tell(&Request::Now(*now)),
-                        Ok(Event::Command(id)) => runner.tell(&Request::Command(id)),
+                        Ok(Event::Chosen(Choice::Command(id))) => {
+                            runner.tell(&Request::Command(id))
+                        }
+                        Ok(Event::Chosen(Choice::Panel(name))) => {
+                            runner.tell(&Request::TogglePanel(name))
+                        }
                         Ok(Event::CheckMenuWindow) => runner.tell(&Request::CheckMenuWindow),
                         Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => return,
                         Err(RecvTimeoutError::Timeout) => runner.looked_at(&mut watch),
@@ -186,11 +301,13 @@ impl Resident {
 
     /// The user chose its command `id`.
     pub fn choose(&self, id: i32) {
-        if self.tell.send(Event::Command(id)).is_err() {
-            tracing::warn!(
-                id,
-                "AE plug-in command not delivered: the resident has ended"
-            );
+        self.act(Choice::Command(id));
+    }
+
+    /// The effect and its panels share one resident.
+    pub fn act(&self, choice: Choice) {
+        if self.tell.send(Event::Chosen(choice)).is_err() {
+            tracing::warn!("AE plug-in command not delivered: the resident has ended");
         }
     }
 
@@ -229,6 +346,10 @@ fn said_by(
             serves.commands(all);
             Ok(())
         }
+        Reply::OpenPanels(panels) => {
+            serves.open_panels(panels);
+            Ok(())
+        }
         Reply::MenuWindow(open) => {
             serves.menu_window(open);
             Ok(())
@@ -241,5 +362,34 @@ fn said_by(
             tracing::debug!("a plug-in that stays said {other:?}");
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MovieOutput;
+    use crate::ipc::Depth;
+
+    #[test]
+    fn output_dimensions_are_checked_before_allocating_a_world() {
+        let mut movie = MovieOutput {
+            max_size: [256, 128],
+            dialog: false,
+            audio: false,
+            depths: false,
+        };
+        for [w, h] in [[1, 1], [64, 34], [65, 33], [256, 128]] {
+            assert_eq!(
+                movie.argb_bytes([w, h]),
+                Some(Depth::Eight.world_bytes(w, h))
+            );
+        }
+        for size in [[0, 1], [1, 0], [1, 129], [257, 1], [u32::MAX, 1]] {
+            assert_eq!(movie.argb_bytes(size), None);
+        }
+        movie.max_size = [0; 2];
+        assert_eq!(movie.argb_bytes([1, 33]), Some(64 * 33));
+        assert_eq!(movie.argb_bytes([16384, 32768]), None);
+        assert_eq!(movie.argb_bytes([u32::MAX, 1]), None);
     }
 }

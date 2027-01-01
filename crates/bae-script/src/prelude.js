@@ -1003,6 +1003,17 @@
     constructor: FootageSource,
     get isStill() { return this._item._i().duration === 0; },
     get hasAlpha() { return this._item._i().hasAlpha === true; },
+    get fieldSeparationType() {
+      var order = this._item._i().picture[1];
+      return order === null ? 5613 : (order ? 5614 : 5612);
+    },
+    set fieldSeparationType(v) {
+      var order = {5612:"upper_field_first", 5613:"off", 5614:"lower_field_first"}[v];
+      if (!order) badValue("fieldSeparationType", NOT_AN_ENUM);
+      interpret(this._item, {field_separation:order});
+    },
+    get highQualityFieldSeparation() { return !!this._item._i().picture[2]; },
+    set highQualityFieldSeparation(v) { interpret(this._item, {high_quality_fields:!!v}); },
     get alphaMode() { return 5412 + ALPHA_MODES.indexOf(this._item._i().alphaMode || "straight"); },
     set alphaMode(v) {
       if (ALPHA_MODES[v - 5412] === undefined) badValue("alphaMode", NOT_AN_ENUM);
@@ -1095,13 +1106,14 @@
       get: function () { return Math.round(this.displayStartTime * this.frameRate); },
       set: function (v) { this.displayStartTime = Math.round(Number(v)) / this.frameRate; },
     },
-    renderers: { get: function () { return ["ADBE Advanced 3d", "ADBE Calder", "ADBE Ernst"]; } },
-    // AE takes any name: one it does not know is Classic 3D.
+    renderers: { get: function () { return ["ADBE Advanced 3d", "ADBE Calder", "ADBE Ernst"].concat(H("renderers")); } },
     renderer: {
-      get: function () { return { advanced_3d: "ADBE Calder", cinema_4d: "ADBE Ernst" }[this._i().renderer] || "ADBE Advanced 3d"; },
-      set: function (v) {
-        H("setComp", { path: this._p, field: "renderer", value: { "ADBE Calder": "advanced_3d", "ADBE Ernst": "cinema_4d" }[v] || "classic_3d" });
+      get: function () {
+        var key = this._i().renderer;
+        if (key.indexOf("artisan:") === 0) return key.slice("artisan:".length);
+        return { advanced_3d: "ADBE Calder", cinema_4d: "ADBE Ernst" }[key] || "ADBE Advanced 3d";
       },
+      set: compSetter("renderer"),
     },
     bgColor: { get: function () { return this._i().bgColor.slice(); }, set: compSetter("bgColor") },
     workAreaStart: { get: function () { return this._i().workAreaStart; }, set: compSetter("workAreaStart") },
@@ -3321,6 +3333,20 @@
   }
   // A layer's switches as AE's plug-ins are told of them and set them, by BAE's names: scripts
   // have no words for some.
+  // Private camera bridge used by the AEGP Camera suite. Store both
+  // dimensions in one camera command and leave animated zoom untouched.
+  Object.defineProperty(CameraLayer.prototype, "__film", { value: function (axis, millimeters) {
+    var axes = ["", "horizontal", "vertical", "diagonal"];
+    if (arguments.length) {
+      H("invoke", { id: "camera.set_settings", params: {
+        layer: this._p, film_axis: axes[axis], film_size: millimeters
+      } });
+      return;
+    }
+    var mode = H("sample", { path: this._p, attr: "camera:film_axis" });
+    var mm = H("sample", { path: this._p, attr: "camera:film_size" });
+    return (mode ? axes.indexOf(mode) : 1) + " " + (mm || 36);
+  } });
   Object.defineProperty(Layer.prototype, "__switches", { value: function () {
     var path = this._p;
     return ["audio_enabled", "effects_enabled", "collapse_transformation", "guide", "environment_layer",
@@ -3329,6 +3355,9 @@
     });
   } });
   Object.defineProperty(Layer.prototype, "__switch", { value: function (attr, value) {
+    if (attr === "null_layer" || attr === "sublayers_separate") return H("invoke", { id: "layer.set_attr", params: {
+      layers: [this._p], attr: attr, value: { type: "bool", value: !!value }
+    } });
     H("set", { path: this._p, attr: attr, value: value });
   } });
   refuseLocked(Layer.prototype, "name comment startTime inPoint outPoint stretch parent",

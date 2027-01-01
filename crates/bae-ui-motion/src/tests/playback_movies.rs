@@ -94,6 +94,7 @@ impl Slow {
             },
             format: "slow".into(),
             video: Some(VideoInfo {
+                source_picture: None,
                 width,
                 height,
                 pixel_aspect: PixelAspect::SQUARE,

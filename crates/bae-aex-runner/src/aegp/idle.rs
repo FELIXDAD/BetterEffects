@@ -134,7 +134,9 @@ pub(super) fn ratio(fps: f64) -> [u32; 2] {
 /// What comp `id` is: the active comp as BAE said while the project is as
 /// it was then, otherwise read through a script.
 pub(super) fn comp(id: u32) -> Option<CompInfo> {
-    let stamp = idle_stamp()?;
+    let Some(stamp) = idle_stamp() else {
+        return super::artisan::canvas::comp_info(id);
+    };
     if let Some(c) = idle_comp().filter(|c| c.id == id && stamp.given == stamp.now) {
         return Some(c);
     }
@@ -257,9 +259,10 @@ const FACTS: &str = "function (l) { if (!l) return ''; var c = l.containingComp;
     var kind = l instanceof CameraLayer ? 'camera' : (l instanceof LightLayer ? 'light' : \
     (l instanceof TextLayer ? 'text' : (l instanceof ShapeLayer ? 'shape' : 'av'))); \
     return j([l.id, c.id, l.index, l.startTime, l.inPoint, l.outPoint, \
-    l.stretch, !!l.adjustmentLayer, !!l.threeDLayer, l.width || 0, l.height || 0, kind, \
+    l.stretch, !!l.adjustmentLayer, kind === 'camera' || !!l.threeDLayer, l.width || 0, l.height || 0, kind, \
     c.time, c.frameRate, c.bgColor, l.enabled, l.solo, l.shy, l.locked, !!l.motionBlur, \
-    l.nullLayer, l.autoOrient, l.label, l.__switches ? l.__switches() : []]); }";
+    l.nullLayer, l.autoOrient, l.label, l.__switches ? l.__switches() : [], \
+    !!((kind === 'text' || kind === 'shape' || kind === 'camera') && l._i().threeDPerChar)]); }";
 
 /// A handle to the layer the ExtendScript expression `layer` gives (`c`
 /// is comp `comp` in it, `None` for none); null if it gives no layer. One of the frame that is
@@ -288,8 +291,11 @@ fn idle_handle(comp: Option<u32>, layer: &str) -> Result<ae::AEGP_LayerH, ae::A_
         eprintln!("bae-aex-runner: BAE described a layer as {text:?}");
         crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err)
     })?;
-    let mut layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
-    Ok(layers.keep(fresh))
+    Ok(keep(fresh))
+}
+
+pub(super) fn keep(fresh: IdleLayer) -> ae::AEGP_LayerH {
+    LAYERS.lock().unwrap_or_else(|e| e.into_inner()).keep(fresh)
 }
 
 /// The layer at place `index` of comp `comp`, from 0; null where there is none. ([`layer_handle`]
@@ -383,6 +389,7 @@ fn read(f: &[Json]) -> Option<IdleLayer> {
         locked: on(18),
         motion_blur: on(19),
         null: on(20),
+        per_char_3d: on(24),
         // AutoOrientType.ALONG_PATH, CAMERA_OR_POINT_OF_INTEREST.
         auto_orient: match num(21).map(|v| v as i64) {
             Some(4213) => "along_path",

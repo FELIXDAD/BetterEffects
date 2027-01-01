@@ -816,6 +816,7 @@ impl bae_media::MediaFormat for Counted {
             },
             format: "counted".into(),
             video: Some(bae_media::VideoInfo {
+                source_picture: None,
                 width: 640,
                 height: 360,
                 pixel_aspect: PixelAspect::SQUARE,

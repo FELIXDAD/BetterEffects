@@ -120,6 +120,9 @@ pub struct Values {
     pub preserve_frame_rate: bool,
     pub preserve_resolution: bool,
     pub renderer: String,
+    /// Private project data does not belong in user presets or preferences.
+    #[serde(skip)]
+    pub renderer_options: Option<bae_model::Bytes>,
 }
 
 impl Default for Values {
@@ -142,6 +145,7 @@ impl Default for Values {
             preserve_frame_rate: false,
             preserve_resolution: false,
             renderer: "classic_3d".into(),
+            renderer_options: None,
         }
     }
 }
@@ -156,10 +160,10 @@ impl Values {
             Some(bae_model::Value::Vec2([h, v])) => [h.max(1.0) as u32, v.max(1.0) as u32],
             _ => [1, 1],
         };
-        let renderer = match get("renderer") {
-            Some(bae_model::Value::Enum(r)) => r,
-            _ => "classic_3d".into(),
-        };
+        let renderer = view
+            .as_ref()
+            .map(query::renderer)
+            .unwrap_or_else(|| "classic_3d".into());
         Values {
             width: info.width,
             height: info.height,
@@ -176,6 +180,10 @@ impl Values {
             adaptive_limit: num("motion_blur_adaptive_limit", 128.0) as i64,
             preserve_frame_rate: flag("preserve_frame_rate", false),
             preserve_resolution: flag("preserve_resolution", false),
+            renderer_options: match get("renderer_options") {
+                Some(bae_model::Value::Bytes(bytes)) if !bytes.is_empty() => Some(bytes),
+                _ => None,
+            },
             renderer,
         }
     }
@@ -315,6 +323,8 @@ pub struct CompSettings {
     fps_question: bool,
     /// The user chose to use such a rate: this dialog does not ask again.
     fps_confirmed: bool,
+    renderer_reply: Option<super::render_output::OptionsReply>,
+    renderer_error: Option<String>,
     live: LivePreview,
 }
 
@@ -351,6 +361,8 @@ impl CompSettings {
             custom_resolution: None,
             fps_question: false,
             fps_confirmed: false,
+            renderer_reply: None,
+            renderer_error: None,
             live: LivePreview::default(),
         }
     }
@@ -385,6 +397,8 @@ impl CompSettings {
             custom_resolution: None,
             fps_question: false,
             fps_confirmed: false,
+            renderer_reply: None,
+            renderer_error: None,
             live: LivePreview::default(),
         })
     }
@@ -426,7 +440,21 @@ impl CompSettings {
             .flatten();
         let title = tr("Composition Settings");
         let inset = egui::Margin::ZERO;
-        let shown = dialog::window_inset(ctx, id, title, inset, |ui| self.body(ui, id));
+        let waiting = self.renderer_reply.is_some();
+        if let Some(result) = self.renderer_reply.as_ref().and_then(|r| r.get()) {
+            match result {
+                Ok(Some(bytes)) => self.values.renderer_options = Some(bytes.clone().into()),
+                Ok(None) => {}
+                Err(why) => self.renderer_error = Some(why.clone()),
+            }
+            self.renderer_reply = None;
+        }
+        let shown = dialog::window_inset(ctx, id, title, inset, |ui| {
+            dialog::enabled_ui(ui, !waiting, |ui| self.body(ui, id))
+        });
+        if waiting || self.renderer_reply.is_some() {
+            return true;
+        }
         if std::mem::take(&mut self.presets_changed) {
             let mut d = dialogs.lock();
             d.comp.presets = self.presets.clone();
@@ -493,6 +521,9 @@ impl CompSettings {
         };
         let name = self.name.trim().to_owned();
         let mut params = self.values.params();
+        if let Some(options) = &self.values.renderer_options {
+            params["renderer_options"] = json!(options);
+        }
         params["name"] = json!(name);
         let prefs = crate::prefs::current(cx.resources);
         params["label"] = json!(crate::prefs::comp_label(&prefs));
@@ -512,7 +543,9 @@ impl CompSettings {
             s.reserve_name(path, name);
         }
         let mut d = dialogs.lock();
-        d.comp.values = Some(self.values.clone());
+        let mut remembered = self.values.clone();
+        remembered.renderer_options = None;
+        d.comp.values = Some(remembered);
         d.comp.lock_aspect = self.lock_aspect;
         super::memory::save(&d);
     }
@@ -540,6 +573,12 @@ impl CompSettings {
                     params[k] = v.clone();
                 }
             }
+        }
+        if self.values.renderer_options != initial.renderer_options
+            && let Some(data) = &self.values.renderer_options
+        {
+            params["renderer"] = json!(self.values.renderer);
+            params["renderer_options"] = json!(data);
         }
         if params.get("width").is_some() || params.get("height").is_some() {
             params["width"] = json!(self.values.width);
@@ -1042,15 +1081,24 @@ impl CompSettings {
         row_at(ui, 141.0, 26.0, |ui| {
             dialog::label_to(ui, end, tr("Renderer:"));
             dialog::at_x(ui, field);
-            let current = RENDERERS
-                .iter()
-                .position(|(_, t)| *t == v.renderer)
-                .unwrap_or(0);
+            let choices = bae_aex::stay::renderers().choices().collect::<Vec<_>>();
             let items: Vec<Option<String>> = RENDERERS
                 .iter()
                 .map(|(n, _)| Some(tr(n).to_owned()))
+                .chain(choices.iter().map(|r| Some(r.name.clone())))
                 .collect();
-            let label = tr(RENDERERS[current].0).to_owned();
+            let label = match v.renderer.strip_prefix(query::EXTERNAL_RENDERER) {
+                Some(key) => choices.iter().find(|r| r.match_name == key).map_or_else(
+                    || format!("{key} ({})", tr("Renderer unavailable")),
+                    |r| r.name.clone(),
+                ),
+                None => tr(RENDERERS
+                    .iter()
+                    .find(|(_, token)| *token == v.renderer)
+                    .unwrap_or(&RENDERERS[0])
+                    .0)
+                .to_owned(),
+            };
             if let Some(i) = menu_dropdown(
                 ui,
                 Id::new("cs.renderer"),
@@ -1059,16 +1107,52 @@ impl CompSettings {
                 210.0,
                 tr("Renderer"),
             ) {
-                v.renderer = RENDERERS[i].1.to_owned();
+                let selected = if let Some((_, token)) = RENDERERS.get(i) {
+                    (*token).to_owned()
+                } else {
+                    format!(
+                        "{}{}",
+                        query::EXTERNAL_RENDERER,
+                        choices[i - RENDERERS.len()].match_name
+                    )
+                };
+                if selected != v.renderer {
+                    v.renderer = selected;
+                    v.renderer_options = None;
+                    self.renderer_error = None;
+                }
             }
             dialog::at_x(ui, field + 251.0);
             ui.spacing_mut().item_spacing.x = 12.0;
-            // The renderer options and About windows are not implemented yet.
-            dialog::enabled_ui(ui, false, |ui| {
-                let _ = dialog::button(ui, tr("Options..."), 80.0);
-                let _ = dialog::button(ui, tr("About..."), 80.0);
-            });
+            let chosen = v
+                .renderer
+                .strip_prefix(query::EXTERNAL_RENDERER)
+                .and_then(|key| choices.into_iter().find(|r| r.match_name == key));
+            for (about, title) in [(false, "Options..."), (true, "About...")] {
+                let on = chosen.is_some_and(|r| if about { r.about } else { r.options });
+                let clicked =
+                    dialog::enabled_ui(ui, on, |ui| dialog::button(ui, tr(title), 80.0).clicked());
+                if clicked && let Some(r) = chosen {
+                    self.renderer_error = None;
+                    let data = v.renderer_options.clone().unwrap_or_default();
+                    match super::render_output::plugin_options(ui.ctx(), move || {
+                        bae_aex::stay::renderers().dialog(&r.match_name, about, data)
+                    }) {
+                        Ok(reply) => self.renderer_reply = Some(reply),
+                        Err(e) => self.renderer_error = Some(e.to_string()),
+                    }
+                }
+            }
         });
+        if let Some(key) = v.renderer.strip_prefix(query::EXTERNAL_RENDERER) {
+            let width = ui.max_rect().width() - RIGHT - field;
+            let mut text = child_at(ui, field, 180.0, vec2(width, 290.0));
+            text.label(key);
+            if let Some(error) = &self.renderer_error {
+                text.label(error);
+            }
+            return;
+        }
         let (about, lists) = match v.renderer.as_str() {
             "cinema_4d" => (ABOUT_C4D, Some((ENABLED_C4D, DISABLED_C4D))),
             "advanced_3d" => (ABOUT_ADVANCED, Some((ENABLED_ADVANCED, DISABLED_ADVANCED))),
@@ -1526,6 +1610,7 @@ pub(crate) const STRINGS: &[&str] = &[
     "Advanced 3D",
     "Options...",
     "About...",
+    "Renderer unavailable",
     MOTION_BLUR_HELP,
     RENDERER_HELP,
     ABOUT_CLASSIC,

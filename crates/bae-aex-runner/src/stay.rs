@@ -15,7 +15,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{Reply, Request};
-use bae_aex_host::stay::{Now, Stays};
+use bae_aex_host::stay::{Choice, Now, Stays};
 use bae_ipc::read_message;
 
 use crate::{aegp, general};
@@ -49,6 +49,11 @@ pub(crate) struct Window;
 
 #[cfg(not(any(target_os = "macos", windows)))]
 impl Window {
+    pub(crate) fn surface() -> Option<Self> {
+        None
+    }
+    pub(crate) fn resize(self, _: [u32; 2]) {}
+    pub(crate) fn retire(self) {}
     pub(crate) fn new(_: &str) -> Option<Window> {
         None
     }
@@ -74,7 +79,7 @@ const PANEL: [i32; 2] = [420, 520];
 
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
 /// The commands the user chose that did not run yet.
-static CHOSEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+static CHOSEN: Mutex<Vec<Choice>> = Mutex::new(Vec::new());
 /// BAE or the plug-in was in front at the last tick.
 static FRONT: AtomicBool = AtomicBool::new(true);
 /// BAE said something new.
@@ -133,9 +138,16 @@ pub fn stay(
                     CHECK_WINDOW.store(true, Ordering::Release);
                     app::wake();
                 }
+                Ok(Request::TogglePanel(name)) => {
+                    CHOSEN
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(Choice::Panel(name));
+                    app::wake();
+                }
                 Ok(Request::Command(id)) => {
                     let mut chosen = CHOSEN.lock().unwrap_or_else(PoisonError::into_inner);
-                    chosen.push(id);
+                    chosen.push(Choice::Command(id));
                     drop(chosen);
                     app::wake();
                 }
@@ -177,9 +189,21 @@ pub fn stay(
     });
     let reply = match started {
         Ok(()) => Reply::Stays(Stays {
+            trackers: Some(aegp::tracker::registered()),
             idle: effect.is_none() && aegp::has_idle_hooks(),
+            menu_updates: Some(effect.is_none() && aegp::updates_menus()),
             commands: aegp::commands(),
-            formats: Some(crate::aeio::registered().descriptions()),
+            try_classic: effect.is_none() && aegp::take_classic_request(),
+            formats: Some(if effect.is_none() {
+                crate::aeio::registered().descriptions()
+            } else {
+                Vec::new()
+            }),
+            artisans: Some(if effect.is_none() {
+                aegp::artisans()
+            } else {
+                Vec::new()
+            }),
         }),
         Err(e) => Reply::Failed(e),
     };
@@ -234,7 +258,13 @@ fn tick() -> Next {
     let chosen = std::mem::take(&mut *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner));
     for command in chosen {
         aegp::called();
-        aegp::chosen(command);
+        match command {
+            Choice::Command(id) => aegp::chosen(id),
+            Choice::Panel(name) => aegp::panels::requested(&name),
+        }
+    }
+    if let Some(panels) = aegp::panels::changes() {
+        general::turn().say(&Reply::OpenPanels(panels));
     }
     if let Some(all) = aegp::changed() {
         general::turn().say(&Reply::Commands(all));
