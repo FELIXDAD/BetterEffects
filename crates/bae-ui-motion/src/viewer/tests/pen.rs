@@ -415,7 +415,10 @@ fn viewer_tool_queued_selection_never_steals_a_different_layer() {
     // Resolve the command receipt after another panel has changed selection.
     h.select(&[&other]);
     h.frame(Vec::new(), Modifiers::NONE);
-    assert_eq!(h.session().lock().selected_layers, [other.clone()]);
+    assert_eq!(
+        h.session().lock().selected_layers.as_slice(),
+        std::slice::from_ref(&other)
+    );
     assert_eq!(h.stage.children(&first.child("masks").unwrap()).len(), 1);
     place(&mut h, 300.);
     assert_eq!(h.stage.children(&other.child("masks").unwrap()).len(), 1);

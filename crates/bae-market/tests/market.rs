@@ -77,7 +77,9 @@ impl World {
             "[plugin]\nname = \"网点\"\n[market]\ntags = [\"印刷\"]\n[preset.soft]\nname = \"柔\"\n[automation.go]\nname = \"走\"\n",
         );
         write("soft.baepreset", "{}");
-        write("main.js", "export function go() {}");
+        if script {
+            write("main.js", "export function go() {}");
+        }
         write("cover.png", "a picture");
         write("LICENSE", "MIT");
         let author = Store::new(&AppDirs::under_root(self.root.path().join("author")));

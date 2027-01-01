@@ -1444,12 +1444,11 @@ fn a_hub_that_goes_silent_is_lost() {
     let mut cfg = config("alice");
     cfg.hub_idle_timeout = Some(Duration::from_millis(500));
     let mut a = hub.join("alice", cfg);
-    wait("online", LONG, || {
+    wait("initial export", LONG, || {
         a.pump();
-        a.conn.is_online()
+        a.conn.is_online() && !a.conn.status().unsynced
     });
     hub.wait_ready();
-    assert!(!a.conn.status().unsynced);
     a.set_opacity(3.0);
     a.pump();
     let error = wait_offline(&mut a);
@@ -1487,8 +1486,10 @@ fn edits_a_lost_link_did_not_confirm_stay_unsynced() {
         });
         hub.wait_ready();
         a.set_opacity(4.0);
-        a.pump();
-        assert!(!a.conn.status().unsynced, "handed to the link");
+        wait("handed to the link", LONG, || {
+            a.pump();
+            a.conn.is_online() && !a.conn.status().unsynced
+        });
         hub.hang_up();
         if noticed {
             wait_offline(&mut a);

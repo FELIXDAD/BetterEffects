@@ -412,7 +412,7 @@ pub(crate) fn run(
 /// actual path from its receipt. Do not schedule a second selection here.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare(
-    cx: &mut PanelContext<'_>,
+    cx: &PanelContext<'_>,
     session: &SharedSession,
     info: &CompInfo,
     target: &Target,

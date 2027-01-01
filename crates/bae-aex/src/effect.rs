@@ -5993,9 +5993,18 @@ mod tests {
         let ours = drawn(&theirs);
         assert!(ours.is_some());
         assert!(drawn(&def("Other")).is_none());
+        // Only the currently registered instance may replace itself.
+        let id = bae_render::effect::registry_id("TEST Deep Glow").into_owned();
+        let first = Arc::new(first);
+        effects
+            .register_arc(
+                bae_app::Owner::plugin(crate::catalog::OWNER),
+                id.as_str(),
+                first.clone(),
+            )
+            .unwrap();
         first.again(ours);
 
-        let id = bae_render::effect::registry_id("TEST Deep Glow").into_owned();
         let now = || effects.get(&id).unwrap();
         let instance = |params| bae_render::RenderEffect {
             path: PrimPath::new("/comp/layers/solid/effects/glow").unwrap(),

@@ -110,6 +110,7 @@ pub(crate) const SAME_IN_CHINESE: &[&str] = &[
     "BAE",
     "After Effects",
     "Photoshop",
+    "Mercury Transmit",
     "Agent",
     // BAE's collaboration server (`bae-hub`), named like Agent in both.
     "Hub",

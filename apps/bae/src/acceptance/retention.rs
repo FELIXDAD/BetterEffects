@@ -274,10 +274,9 @@ fn approve(h: &mut Ui) {
     let stop = "Stop Waiting";
     h.get_by_role_and_label(Role::Button, stop).click();
     settle(h);
-    let button = find_texts(h, |t| t == stop)
-        .into_iter()
-        .min_by(|a, b| a.center().x.total_cmp(&b.center().x))
-        .unwrap();
+    // The alert paints above the identically named row button. Its button
+    // order varies by platform, so the leftmost label can belong to the row.
+    let button = find_texts(h, |t| t == stop).pop().unwrap();
     click_at(h, button.center());
     assert!(find_text(h, "Undo").is_some());
 }
@@ -285,6 +284,14 @@ fn approve(h: &mut Ui) {
 #[test]
 fn history_retention_waits_for_the_outer_ok() {
     let mut h = waiting_for_sam();
+    approve(&mut h);
+    let undo = find_text(&h, "Undo").unwrap();
+    click_at(&mut h, undo.center());
+    assert!(find_text(&h, "Waiting for Sam to sync").is_some());
+    assert!(find_text(&h, "Undo").is_none());
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(h.state().doc.retention_status().blockers.len(), 1);
+    open_menu(&mut h);
     approve(&mut h);
     assert_eq!(h.state().doc.retention_status().blockers.len(), 1);
     key(&mut h, Modifiers::NONE, Key::Escape);

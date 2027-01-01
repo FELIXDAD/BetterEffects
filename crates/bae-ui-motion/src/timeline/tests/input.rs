@@ -263,10 +263,10 @@ fn a_middle_drag_over_a_layer_bar_pans_and_moves_nothing() {
     h.session().lock().set_time(&info, Time::from_seconds(1.0));
     let mut tl = h.bars();
     assert_eq!(h.session().lock().selected_layers, vec![layer.clone()]);
-    // Zoomed in, so a sideways pan shows.
+    // Leave room for all five pans. macOS counts one notch per wheel event.
     let over = pos2(x_of(&tl, 4.0), bar_rect(&tl, &layer).center().y);
     h.frame(&mut tl, vec![Event::PointerMoved(over)], Modifiers::NONE);
-    h.frame(&mut tl, vec![wheel(6.0, alt())], alt());
+    h.frame(&mut tl, vec![wheel(1.0, alt()); 6], alt());
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     let timing = |h: &H| {
         let t = query::layer_timing(&h.stage, &layer);
