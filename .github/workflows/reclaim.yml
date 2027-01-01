@@ -1,0 +1,77 @@
+name: Recheck panel scripts and plug-in calls on linux
+on:
+  push:
+    branches: ['tmp/aex-019-reclaim-linux*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 14
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          bash tools/ci/aex_linux.sh
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - name: Check opening activity before and after the fix
+        run: |
+          set -euo pipefail
+          source=crates/bae-aex-runner/src/host/events.rs
+          sed -i '/editor.context.mark(true);/d' "$source"
+          if cargo test --locked -p bae-aex-runner --lib effect_activity_from_open_to_close_is_local_to_the_live_context 2>&1 | tee results/before.log; then exit 1; fi
+          git restore --source=HEAD^ --worktree -- "$source"
+          grep 'assertion.*failed' results/before.log
+      - name: Recheck matching hidden restore
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bae-aex-runner --example window_answers
+          cargo test --locked -p bae-aex-runner --test suites optional_windows_keep_working_without_a_desktop_host 2>&1 | tee results/export.log
+          grep -F 'test result: ok. 1 passed' results/export.log
+      - name: Recheck callbacks and panel interactions
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cases="scripts_find_registered_plugin_commands custom_surfaces_deliver_click_before_mouseup_without_invoking_on_click a_drawn_custom_button_paints_and_acts_once a_failed_panel_releases_progress_before_drawing an_already_shown_palette_can_close_before_its_first_draw_after_an_error errors_identify_the_file_and_line_in_panels the_first_page_warning_already_paints_its_message modal_dialog_extensions_open_as_modal_dialogs shift_deselecting_the_last_slider_key_keeps_its_row_and_effect shift_releases_keys_but_keeps_their_property_rows_and_layer script_selection_lists_the_mask_and_path_without_the_outer_shape_group script_selection_lists_the_same_mesh_and_pin_rows_as_the_timeline picture_controls_read_the_image_before_listening_for_clicks a_dialog_that_raises_an_alert_goes_on_after_it plugin_palette_edits_selected_text_in_one_step_or_just_the_defaults info_messages_cross_the_wire_in_command_order palette_slots_coalesce_without_overwriting_other_colors list_identity_skips_stream_payload_and_preserves_every_checkout a_list_has_the_number_of_what_is_in_it both_sides_hold_the_same_lists effect_activity_from_open_to_close_is_local_to_the_live_context disabled_context_survives_another_panel_but_not_its_close premiere_ui_hints_do_not_change_ae_parameter_definitions the_list_has_what_the_runner_knows what_was_compared_is_there suites_are_given_as_ae_gives_them a_hidden_or_reentrant_editor_cannot_take_the_outer_focus_slot"
+          cargo test --locked -p bae-aex-host -p bae-aex-runner -p bae-aex -p bae-script -p bae-extendscript -p bae-ui-motion -p bae-shell --lib --no-fail-fast -- $cases --test-threads=1 --nocapture 2>&1 | tee results/focused.log
+          for test in $cases; do grep -F "$test ..." results/focused.log; done
+      - name: Record native interface results
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-runner --lib interface::list -- --ignored --nocapture > results/tables.log
+          python3 crates/bae-aex-runner/gen/interface.py ~/.cargo/registry/src/*/after-effects-sys-0.4.0 results/tables.log
+          python3 crates/bae-aex-runner/gen/table.py
+          cp target/aex-interface-bae.tsv docs/reference/ae/plugin-interface.tsv docs/spec/aex-interface.tsv results/
+      - name: Lint changed crates
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-host -p bae-aex -p bae-script -p bae-extendscript -p bae-ui-motion -p bae-shell --no-deps --all-targets --message-format short -- -D warnings 2>&1 | tee results/lint.log
+          cargo clippy --locked -p bae-aex-runner --no-deps --lib --bins --test suites --example window_answers --example asks_facts --test export_facts --message-format short 2>&1 | tee results/runner.log
+          if grep -E 'src/(aegp/adv_app|host/events|host.rs|aegp/streams|interface|params)|tests/suites.rs' results/runner.log | grep ': warning:'; then exit 1; fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reclaim-linux
+          path: results
+          retention-days: 3
+          if-no-files-found: error
