@@ -82,7 +82,7 @@ pub(crate) fn update_ae(ui: &mut Ui, service: &Arc<Service>, p: &Product) {
     if p.update.is_empty() {
         return;
     }
-    if service.state().updating_ae.contains(&p.id) {
+    if service.state().pending_ae.contains_key(&p.id) {
         ui.label(tr(if service.busy() {
             "Updates after playback and export stop"
         } else {
@@ -427,7 +427,14 @@ impl View {
                 .layout(Layout::right_to_left(Align::Center)),
         );
         let action = tr(if removed { "Restore" } else { "Uninstall" });
-        if dialog::pill(right, action, false, true)
+        let retiring = !removed && service.state().pending_ae.get(&p.id) == Some(&true);
+        if retiring {
+            right.label(tr(if service.busy() {
+                "Removes after playback and export stop"
+            } else {
+                "Removing…"
+            }));
+        } else if dialog::pill(right, action, false, true)
             .labeled(egui::WidgetType::Button, &format!("{action} {}", p.name))
             .clicked()
         {
@@ -437,7 +444,7 @@ impl View {
                 self.removing = BTreeSet::from([p.id.clone()]);
             }
         }
-        if !removed {
+        if !removed && !retiring {
             update_ae(right, service, p);
             if let Some(id) = &p.market
                 && service.state().update(id).is_some()
@@ -446,7 +453,7 @@ impl View {
                 service.install(id);
             }
         }
-        if !removed && !p.problem.is_empty() && right.link(tr("Retry")).clicked() {
+        if !removed && !retiring && !p.problem.is_empty() && right.link(tr("Retry")).clicked() {
             service.scan(Request::Search);
         }
         let end = right.min_rect().left() - 8.;

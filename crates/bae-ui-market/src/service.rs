@@ -94,7 +94,7 @@ impl Offline {
 #[derive(Default)]
 pub struct State {
     pub show_ae: bool,
-    pub(crate) updating_ae: BTreeSet<String>,
+    pub(crate) pending_ae: HashMap<String, bool>,
     pub catalog: Option<Arc<Catalog>>,
     /// The catalog is being asked for.
     pub looking: bool,
@@ -257,7 +257,7 @@ impl Service {
         self.scan(crate::scanned::Request::Check);
     }
 
-    pub(crate) fn scan(self: &Arc<Self>, request: crate::scanned::Request) {
+    pub(crate) fn scan(self: &Arc<Self>, mut request: crate::scanned::Request) {
         use crate::scanned::Request;
         let checking = matches!(request, Request::Check);
         if self.sources.get().is_none()
@@ -265,12 +265,16 @@ impl Service {
         {
             return;
         }
-        let updating = if let Request::Update(ids) = &request {
+        let removing = matches!(request, Request::Remove(_));
+        let queued = if let Request::Update(ids) | Request::Remove(ids) = &mut request {
             let mut state = self.state();
-            if ids.iter().all(|id| state.updating_ae.contains(id)) {
+            ids.retain(|id| !state.pending_ae.contains_key(id));
+            if ids.is_empty() {
                 return;
             }
-            state.updating_ae.extend(ids.iter().cloned());
+            state
+                .pending_ae
+                .extend(ids.iter().map(|id| (id.clone(), removing)));
             Some(ids.clone())
         } else {
             None
@@ -289,8 +293,8 @@ impl Service {
                 std::thread::sleep(Duration::from_millis(200));
             }
             let changed = (sources.change)(request);
-            if let Some(ids) = updating {
-                me.state().updating_ae.retain(|id| !ids.contains(id));
+            if let Some(ids) = queued {
+                me.state().pending_ae.retain(|id, _| !ids.contains(id));
             }
             if changed || !checking {
                 me.told();

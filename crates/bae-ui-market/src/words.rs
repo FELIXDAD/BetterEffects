@@ -5,6 +5,11 @@ use bae_ui::panel::reopen;
 pub(crate) const ZH: &[(&str, &str)] = &[
     ("Remove from BAE", "移除"),
     ("From After Effects", "来自 After Effects"),
+    (
+        "Removes after playback and export stop",
+        "播放和导出停下后移除",
+    ),
+    ("Removing…", "正在移除…"),
     ("Updating…", "正在更新…"),
     (
         "Updates after playback and export stop",
