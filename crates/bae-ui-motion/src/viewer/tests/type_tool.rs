@@ -594,6 +594,77 @@ fn kerning_of_a_selection_is_only_zero_or_automatic() {
     assert_eq!(typed("0"), (false, zero, own));
 }
 
+fn property_click(h: &mut H, p: Pos2) {
+    h.move_to(p, Modifiers::NONE, Vec::new());
+    for pressed in [true, false] {
+        let r = h.pointer_button(p, pressed, Modifiers::NONE);
+        h.apply(&r);
+    }
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.frame(Vec::new(), Modifiers::NONE);
+}
+
+fn property_number(h: &mut H, row: &str, number: &str) {
+    let p = h.labeled(row).expect(row);
+    property_click(h, p);
+    let enter = [true, false].map(|pressed| Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    for events in [vec![Event::Text(number.into())], enter.to_vec(), Vec::new()] {
+        let r = h.frame(events, Modifiers::NONE);
+        h.apply(&r);
+    }
+}
+
+#[test]
+fn text_stroke_in_properties_keeps_color_and_edits_width_and_order() {
+    let mut h = H::new();
+    h.fonts();
+    h.side = Some(Box::new(crate::PropertiesPanel::default()));
+    let layer = path(
+        &h.run(
+            "text.create",
+            json!({"comp":h.comp, "text":"Hello", "position":[100.0,200.0]}),
+        )["path"],
+    );
+    let blue = [0.0, 0.0, 1.0, 1.0];
+    h.run(
+        "text.set_style",
+        json!({"layers":[layer], "style":{
+            "stroke_color":blue, "stroke_width":3.0, "stroke_over_fill":false
+        }}),
+    );
+    h.select(&[&layer]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let click = |h: &mut H, label: &str| {
+        let p = h.labeled(bae_ui::tr(label)).expect(label);
+        property_click(h, p);
+    };
+    property_number(&mut h, bae_ui::tr("Set the stroke width"), "7.5");
+    assert_eq!(h.doc(&layer).style.stroke_width, 7.5);
+    click(&mut h, "Round Join");
+    assert_eq!(h.doc(&layer).style.line_join, bae_model::TextJoin::Round);
+    click(&mut h, "Fill & Stroke");
+    click(&mut h, "Stroke Over Fill");
+    assert!(h.doc(&layer).style.stroke_over_fill);
+    h.stage.undo(&h.author).unwrap();
+    let style = h.doc(&layer).style;
+    assert!(!style.stroke_over_fill);
+    assert_eq!(style.stroke_width, 7.5);
+    click(&mut h, "Stroke");
+    assert_eq!(h.doc(&layer).style.stroke_color, None);
+    assert!(h.labeled(bae_ui::tr("Set the stroke width")).is_none());
+    assert!(h.labeled(bae_ui::tr("Fill & Stroke")).is_none());
+    click(&mut h, "Stroke");
+    assert_eq!(h.doc(&layer).style.stroke_color, Some(blue));
+    assert_eq!(h.doc(&layer).style.stroke_width, 7.5);
+}
+
 /// A text box's own settings are at the end of Properties ▸ Paragraph ▸ More, for
 /// text in a box only.
 #[test]
@@ -609,19 +680,10 @@ fn a_text_box_has_its_settings_in_properties() {
         layers.push(path(&h.run("text.create", params)["path"]));
     }
     h.side = Some(Box::new(crate::PropertiesPanel::default()));
-    let click = |h: &mut H, p: Pos2| {
-        h.move_to(p, Modifiers::NONE, Vec::new());
-        for pressed in [true, false] {
-            let r = h.pointer_button(p, pressed, Modifiers::NONE);
-            h.apply(&r);
-        }
-        h.frame(Vec::new(), Modifiers::NONE);
-        h.frame(Vec::new(), Modifiers::NONE);
-    };
     h.select(&[&layers[0]]);
     h.frame(Vec::new(), Modifiers::NONE);
     while let Some(p) = h.labeled(bae_ui::tr("More")) {
-        click(&mut h, p);
+        property_click(&mut h, p);
     }
     assert!(h.labeled(bae_ui::tr("Less")).is_some());
     let inset = bae_ui::tr("Inset Spacing");
@@ -634,27 +696,15 @@ fn a_text_box_has_its_settings_in_properties() {
         ("First Baseline", "Leading"),
     ] {
         let p = h.labeled(bae_ui::tr(row)).expect(row);
-        click(&mut h, p);
+        property_click(&mut h, p);
         let p = h.labeled(choice).expect(choice);
-        click(&mut h, p);
+        property_click(&mut h, p);
     }
     for (row, number) in [
         (inset, "12.5"),
         (bae_ui::tr("First Baseline Minimum"), "30"),
     ] {
-        let p = h.labeled(row).expect(row);
-        click(&mut h, p);
-        let enter = [true, false].map(|pressed| Event::Key {
-            key: Key::Enter,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        });
-        for events in [vec![Event::Text(number.into())], enter.to_vec(), Vec::new()] {
-            let r = h.frame(events, Modifiers::NONE);
-            h.apply(&r);
-        }
+        property_number(&mut h, row, number);
     }
     let want = bae_model::TextBox {
         inset: 12.5,

@@ -543,51 +543,14 @@ impl Panel for CharacterPanel {
                 change["stroke_width"] = json!(v);
             }
             at_x(ui, 94.0);
-            // The layer's Fill & Stroke when it is not Per Character Palette,
-            // else the characters' own order.
-            let layer_order = layers.first().map_or(FillAndStroke::PerCharacter, |l| {
-                query::attr_spec(cx.stage, l, bae_motion::text::FILL_AND_STROKE)
-                    .and_then(|s| s.value.as_ref()?.as_str())
-                    .map_or(FillAndStroke::PerCharacter, FillAndStroke::from_token)
-            });
-            let per_character = selected.character(|s| s.stroke_over_fill);
-            let shown = match (layer_order, per_character) {
-                (FillAndStroke::AllFillsOverAllStrokes, _) => tr("All Fills Over All Strokes"),
-                (FillAndStroke::AllStrokesOverAllFills, _) => tr("All Strokes Over All Fills"),
-                (_, Some(true)) => tr("Stroke Over Fill"),
-                (_, Some(false)) => tr("Fill Over Stroke"),
-                (_, None) => "",
-            };
-            let resp = combo_sized(ui, shown, vec2(RIGHT - 94.0, 19.0), tr("Stroke"));
-            bae_ui::native_menu::show_popup(
-                egui::Popup::menu(&resp).id(id.with("stroke_order")),
-                &mut |ui| {
-                    // The first two are the characters' order (the layer back
-                    // to Per Character Palette), the last two the layer's.
-                    for (label, over, order) in [
-                        ("Fill Over Stroke", Some(false), FillAndStroke::PerCharacter),
-                        ("Stroke Over Fill", Some(true), FillAndStroke::PerCharacter),
-                        (
-                            "All Fills Over All Strokes",
-                            None,
-                            FillAndStroke::AllFillsOverAllStrokes,
-                        ),
-                        (
-                            "All Strokes Over All Fills",
-                            None,
-                            FillAndStroke::AllStrokesOverAllFills,
-                        ),
-                    ] {
-                        let current =
-                            layer_order == order && (over.is_none() || per_character == over);
-                        if ui.selectable_label(current, tr(label)).clicked() {
-                            if let Some(over) = over {
-                                change["stroke_over_fill"] = json!(over);
-                            }
-                            change["fill_and_stroke"] = json!(order);
-                        }
-                    }
-                },
+            stroke_order(
+                ui,
+                cx.stage,
+                &about,
+                id,
+                RIGHT - 94.0,
+                tr("Stroke"),
+                &mut change,
             );
         });
         ui.add_space(4.0);
@@ -1215,6 +1178,69 @@ pub(crate) fn style_button(
 /// A dark dropdown field.
 pub(crate) fn combo(ui: &mut Ui, current: &str, width: f32, label: &str) -> egui::Response {
     combo_sized(ui, current, vec2(width, 22.0), label)
+}
+
+/// Character and Properties share the order of the four text painting modes.
+pub(crate) fn stroke_order(
+    ui: &mut Ui,
+    stage: &Stage,
+    selection: &super::text_menu::Selection,
+    id: Id,
+    width: f32,
+    label: &str,
+    change: &mut Json,
+) {
+    // The layer's Fill & Stroke when it is not Per Character Palette,
+    // else the characters' own order.
+    let layer_order = selection
+        .layers
+        .first()
+        .map_or(FillAndStroke::PerCharacter, |l| {
+            query::attr_spec(stage, l, bae_motion::text::FILL_AND_STROKE)
+                .and_then(|s| s.value.as_ref()?.as_str())
+                .map_or(FillAndStroke::PerCharacter, FillAndStroke::from_token)
+        });
+    let per_character = selection.styles().character(|s| s.stroke_over_fill);
+    let shown = match (layer_order, per_character) {
+        (FillAndStroke::AllFillsOverAllStrokes, _) => tr("All Fills Over All Strokes"),
+        (FillAndStroke::AllStrokesOverAllFills, _) => tr("All Strokes Over All Fills"),
+        (_, Some(true)) => tr("Stroke Over Fill"),
+        (_, Some(false)) => tr("Fill Over Stroke"),
+        (_, None) => "",
+    };
+    let resp = combo_sized(ui, shown, vec2(width, 19.0), label);
+    bae_ui::native_menu::show_popup(
+        egui::Popup::menu(&resp).id(id.with("stroke_order")),
+        &mut |ui| {
+            // The first two are the characters' order (the layer back
+            // to Per Character Palette), the last two the layer's.
+            for (label, over, order) in [
+                ("Fill Over Stroke", Some(false), FillAndStroke::PerCharacter),
+                ("Stroke Over Fill", Some(true), FillAndStroke::PerCharacter),
+                (
+                    "All Fills Over All Strokes",
+                    None,
+                    FillAndStroke::AllFillsOverAllStrokes,
+                ),
+                (
+                    "All Strokes Over All Fills",
+                    None,
+                    FillAndStroke::AllStrokesOverAllFills,
+                ),
+            ] {
+                if order == FillAndStroke::AllFillsOverAllStrokes {
+                    ui.separator();
+                }
+                let current = layer_order == order && (over.is_none() || per_character == over);
+                if ui.selectable_label(current, tr(label)).clicked() {
+                    if let Some(over) = over {
+                        change["stroke_over_fill"] = json!(over);
+                    }
+                    change["fill_and_stroke"] = json!(order);
+                }
+            }
+        },
+    );
 }
 
 fn combo_sized(ui: &mut Ui, current: &str, size: egui::Vec2, label: &str) -> egui::Response {
