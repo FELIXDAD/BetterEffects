@@ -1,0 +1,50 @@
+name: Online release fallback with GitHub unavailable
+'on':
+  push:
+    branches: [tmp/train-live-site-017-1]
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+env:
+  BAE_BUILD_SHA: cd109e8780e57d0c29c252bfc3bcb98adc5cf316
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.lane }} / ${{ matrix.pick }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        pick: [website]
+        lane: [win, mac]
+        include:
+          - {lane: win, os: windows-latest, package: BAE-0.2.17-x86_64-windows.zip, sha: cf2119bb1cef7e06080c032cc0049188e2812ea33f4769dc7ec0b9a87d5a64f2}
+          - {lane: mac, os: macos-26, package: BAE-0.2.17-aarch64-macos.dmg, sha: 7a3b6a4f9a4123bc70d0c168779162507a36a80f578f06a748e3cfa382465d87}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - uses: actions/setup-python@v5
+      with: {python-version: '3.12'}
+    - run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        mkdir proof
+        curl --fail --location --silent --show-error --proto '=https' --max-time 150 'https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.17/${{ matrix.package }}' -o '${{ matrix.package }}'
+        python -c 'from pathlib import Path; import hashlib; assert hashlib.sha256(Path("${{ matrix.package }}").read_bytes()).hexdigest()=="${{ matrix.sha }}"'
+        cp tools/train/*.py tools/windows/
+        unset BAE_UPDATE_KEY BAE_UPDATE_RELEASES
+        mkdir -p crates/bae-update/examples
+        cp tools/train/live_trial.rs crates/bae-update/examples/
+        cargo build --locked -p bae-update --example live_trial
+        ext=""
+        if [ "$RUNNER_OS" = Windows ]; then ext=.exe; fi
+        python -u tools/windows/live_trial.py "target/debug/examples/live_trial$ext" 2>&1 | tee proof/trial.log
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: ${{ matrix.lane }}-${{ matrix.pick }}
+        path: proof
+        retention-days: 7
+        if-no-files-found: error
