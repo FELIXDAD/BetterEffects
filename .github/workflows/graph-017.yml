@@ -1,0 +1,51 @@
+name: Graph checks
+on:
+  push:
+    branches: ['tmp/graph-017-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-linked
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Compare original row text and viewer source sample
+        run: |
+          sed -n '/^\/\/\/ Compare the actual row text/,$p' crates/bae-ui-motion/src/timeline/tests/graph/remap.rs > /tmp/row-test.rs
+          git restore --source=9ee8b4c2556 -- crates/bae-ui-motion/src
+          echo 'mod remap;' >> crates/bae-ui-motion/src/timeline/tests/graph.rs
+          printf 'use super::*;\nuse crate::graph::GraphType;\n' > crates/bae-ui-motion/src/timeline/tests/graph/remap.rs
+          cat /tmp/row-test.rs >> crates/bae-ui-motion/src/timeline/tests/graph/remap.rs
+          code=0
+          cargo test --release --locked -p bae-ui-motion --lib remap_row_tracks_the_picture -- --nocapture > before.log 2>&1 || code=$?
+          tail -32 before.log
+          git restore --source=HEAD -- crates/bae-ui-motion/src
+          test "$code" = 101 && grep -q 'the time remap row must follow' before.log
+      - name: Read the new row text and source sample in both graphs
+        if: always()
+        run: cargo test --release --locked -p bae-ui-motion --lib remap_row_tracks_the_picture -- --nocapture
+      - name: Check formatting and lints
+        if: always()
+        run: |
+          cargo fmt -p bae-ui-motion --check
+          cargo clippy --release --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings
