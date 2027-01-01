@@ -1,0 +1,35 @@
+name: Graph checks
+on:
+  push:
+    branches: ['tmp/graph-018-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 135
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-linked-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - run: cargo xtask size --json size.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: graph-release
+          path: |
+            target/release/bae.exe
+            size.json
+          retention-days: 1
