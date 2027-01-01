@@ -122,7 +122,7 @@ pub fn stay(
     app::begin(owner);
     std::thread::spawn(move || {
         while let Ok(bytes) = read_message(&mut input) {
-            match serde_json::from_slice(&bytes) {
+            match general::read_request(&bytes) {
                 Ok(Request::Now(now)) => {
                     keys::keep(&now.kept);
                     *NOW.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
