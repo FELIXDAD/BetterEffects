@@ -47,7 +47,18 @@ fn address(
     } else {
         PrimPath::new(PROJECT).expect("project path")
     };
-    Ok((path, format!("extension:data:{plugin}:")))
+    // Attribute names cannot contain dots. Package ids cannot contain '_',
+    // so the translation is one-to-one and still supports prefix lookups.
+    Ok((
+        path,
+        format!("extension:data:{}:", plugin.replace('.', "_")),
+    ))
+}
+
+fn attribute(prefix: &str, key: &str) -> String {
+    // Keys allow underscores, but never colons. A fixed terminator keeps
+    // even a final dot valid without expanding the 64-byte key unboundedly.
+    format!("{prefix}{}_", key.replace('.', ":"))
 }
 
 /// None is an absent entry, distinct from an explicitly stored JSON null.
@@ -57,8 +68,8 @@ pub fn get(
     layer: Option<&PrimPath>,
     key: &str,
 ) -> Result<Option<Json>, CommandError> {
-    let (path, mut name) = address(stage, plugin, layer, key)?;
-    name.push_str(key);
+    let (path, prefix) = address(stage, plugin, layer, key)?;
+    let name = attribute(&prefix, key);
     match stage.prim(&path).and_then(|v| v.value(&name)) {
         None => Ok(None),
         Some(Value::String(s)) if s.is_empty() => Ok(None),
@@ -80,7 +91,7 @@ pub fn set(
 ) -> Result<(), CommandError> {
     let stage = tx.stage();
     let (path, prefix) = address(stage, plugin, layer, key)?;
-    let attr = format!("{prefix}{key}");
+    let attr = attribute(&prefix, key);
     ensure_unlocked(stage, [&path])?;
     let Some(value) = value else {
         let Some(view) = stage.prim(&path) else {
