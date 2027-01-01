@@ -22,6 +22,32 @@ use crate::{
     live_preview::{LiveJob, LivePreview, LiveScene},
 };
 
+/// Both the native slot and explicit readbacks consume the same budget.
+/// A new request or a different shader must not reset it during playback.
+#[derive(Default)]
+pub struct Pace {
+    last: Option<Instant>,
+    dropped: u64,
+    resume: Option<Instant>,
+}
+
+impl Pace {
+    fn ready(&mut self, now: Instant, playing: bool, dropped: u64, slow: bool) -> bool {
+        if !playing {
+            *self = Self::default();
+            return true;
+        }
+        if dropped > self.dropped || slow {
+            self.resume = Some(now + Duration::from_millis(500));
+        }
+        self.dropped = dropped;
+        self.resume.is_none_or(|t| now >= t)
+            && self
+                .last
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_nanos(83_333_334))
+    }
+}
+
 /// Target paths and times are model values. The package never chooses
 /// a shader implementation, renderer, GPU, texture handle or output path.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -195,6 +221,7 @@ impl Picture {
         resources: &Resources,
         stage: &Stage,
         ctx: &egui::Context,
+        pace: &mut Pace,
     ) -> Result<Update, &'static str> {
         if self
             .started
@@ -245,7 +272,7 @@ impl Picture {
             self.last = None;
         }
         if self.screen.is_some() || self.last.is_none() {
-            self.enqueue(resources, stage, ctx)?;
+            self.enqueue(resources, stage, ctx, pace)?;
         }
         if self.started.is_some() {
             // A failed renderer may never post a completion.
@@ -265,10 +292,20 @@ impl Picture {
         resources: &Resources,
         stage: &Stage,
         ctx: &egui::Context,
+        pace: &mut Pace,
     ) -> Result<(), &'static str> {
         let session = session(resources);
-        let layer = self.spec.layer()?;
         let s = session.lock();
+        let plays = s.is_playing();
+        if !pace.ready(
+            Instant::now(),
+            plays,
+            s.playback_stats.dropped,
+            s.playback_stats.slow,
+        ) {
+            return Ok(());
+        }
+        let layer = self.spec.layer()?;
         let comp = if let Some(layer) = &layer {
             bae_motion::query::owning_comp(stage, layer)
         } else {
@@ -284,7 +321,6 @@ impl Picture {
                 .unwrap_or_else(crate::display_color::current)
                 .0,
         };
-        let plays = s.is_playing();
         drop(s);
         let sources = resources.get::<PreviewSources>();
         let effects = resources.get::<PreviewEffects>();
@@ -359,6 +395,7 @@ impl Picture {
             comp = Arc::new(one);
         }
         self.reading_samples = self.samples.is_waiting();
+        pace.last = Some(Instant::now());
         self.live.submit(LiveJob {
             scene,
             resolution: self.spec.resolution(comp.width, comp.height),
@@ -412,6 +449,31 @@ fn pixels(image: bae_gpu::transfer::ImageData, transparent: bool) -> Result<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn panel_preview_shared_budget_yields_to_playback() {
+        let start = Instant::now();
+        for hz in [60, 120, 144] {
+            let mut pace = Pace::default();
+            let mut jobs = 0;
+            for frame in 0..hz {
+                let now = start + Duration::from_secs_f64(frame as f64 / hz as f64);
+                for _lane in 0..2 {
+                    if pace.ready(now, true, 0, false) {
+                        jobs += 1;
+                        pace.last = Some(now);
+                    }
+                }
+            }
+            assert!((10..=12).contains(&jobs), "{hz} Hz, {jobs} jobs");
+            let now = start + Duration::from_secs(2);
+            assert!(!pace.ready(now, true, 1, false));
+            assert!(!pace.ready(now + Duration::from_millis(499), true, 1, false));
+            assert!(pace.ready(now + Duration::from_millis(500), true, 1, false));
+            assert!(!pace.ready(now + Duration::from_secs(1), true, 1, true));
+            assert!(pace.ready(now + Duration::from_secs(1), false, 1, true));
+        }
+    }
+
     #[test]
     fn panel_preview_rejects_ambiguous_targets_and_limits_resolution() {
         for json in [

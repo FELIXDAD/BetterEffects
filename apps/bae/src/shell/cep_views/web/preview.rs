@@ -4,11 +4,13 @@
 use super::{RequestAsyncResponder, WebPage, respond};
 use crate::cep::PanelSurface;
 use bae_script::ProjectAccess;
-use bae_ui_motion::panel_preview::{Picture, Port, Spec, Update};
+use bae_ui_motion::panel_preview::{Pace, Picture, Port, Spec, Update};
 use serde_json::{Value, json};
 
 #[derive(Default)]
 pub(super) struct Pictures {
+    stage: Option<u64>,
+    pace: Pace,
     native: Option<Box<Lane>>,
     export: Option<Box<Lane>>,
     answer: Option<RequestAsyncResponder>,
@@ -29,6 +31,7 @@ impl Lane {
         stage: &bae_model::Stage,
         ctx: &egui::Context,
         pixels: bool,
+        pace: &mut Pace,
     ) -> Result<Update, &'static str> {
         if self.failed == Some(stage.revision()) {
             return Ok(Update::Waiting);
@@ -46,11 +49,21 @@ impl Lane {
             p.restart(self.spec.clone())?;
         }
         self.restart = false;
-        self.picture.as_mut().unwrap().update(resources, stage, ctx)
+        self.picture
+            .as_mut()
+            .unwrap()
+            .update(resources, stage, ctx, pace)
     }
 }
 
 impl Pictures {
+    pub(super) fn bind(&mut self, page: &WebPage, stage: &bae_model::Stage) {
+        let id = stage.instance_id();
+        if self.stage.replace(id).is_some_and(|old| old != id) {
+            self.release(page);
+        }
+    }
+
     pub(super) fn showing(&self) -> bool {
         self.native.is_some()
     }
@@ -151,6 +164,18 @@ impl Pictures {
         }
     }
 
+    fn release(&mut self, page: &WebPage) {
+        self.cancel();
+        self.export = None;
+        if let Some(lane) = &mut self.native {
+            lane.picture = None;
+            lane.failed = None;
+            if let Some(s) = &mut *page.surface.lock().unwrap() {
+                s.image = None;
+            }
+        }
+    }
+
     pub(super) fn update(
         &mut self,
         page: &WebPage,
@@ -160,20 +185,27 @@ impl Pictures {
         visible: bool,
     ) -> bool {
         if !visible {
-            self.cancel();
-            self.export = None;
-            if let Some(lane) = &mut self.native {
-                lane.picture = None;
-                lane.failed = None;
-                if let Some(s) = &mut *page.surface.lock().unwrap() {
-                    s.image = None;
-                }
-            }
+            self.release(page);
             return false;
         }
         let mut redraw = false;
+        if let Some(answer) = self.answer.take()
+            && let Some(lane) = &mut self.export
+        {
+            match lane.update(resources, stage, ctx, true, &mut self.pace) {
+                Ok(Update::Bytes(bytes)) => answer.respond(super::super::response(Some((
+                    bytes,
+                    "application/octet-stream",
+                )))),
+                Err(e) => {
+                    self.export = None;
+                    respond(answer, Err(e.into()));
+                }
+                _ => self.answer = Some(answer),
+            }
+        }
         if let Some(lane) = &mut self.native {
-            match lane.update(resources, stage, ctx, false) {
+            match lane.update(resources, stage, ctx, false, &mut self.pace) {
                 Ok(Update::Image(id, aspect)) => {
                     if let Some(s) = &mut *page.surface.lock().unwrap()
                         && s.image != Some((id, aspect))
@@ -190,21 +222,6 @@ impl Pictures {
                     }
                 }
                 _ => {}
-            }
-        }
-        if let Some(answer) = self.answer.take()
-            && let Some(lane) = &mut self.export
-        {
-            match lane.update(resources, stage, ctx, true) {
-                Ok(Update::Bytes(bytes)) => answer.respond(super::super::response(Some((
-                    bytes,
-                    "application/octet-stream",
-                )))),
-                Err(e) => {
-                    self.export = None;
-                    respond(answer, Err(e.into()));
-                }
-                _ => self.answer = Some(answer),
             }
         }
         redraw

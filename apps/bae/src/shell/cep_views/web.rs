@@ -339,7 +339,7 @@ impl Bridge {
         let access = page.permissions.project.unwrap_or(ProjectAccess::Read);
         match request["op"].as_str() {
             Some("listen") => self.events.listen(access, &request),
-            Some("appearance") => Ok(events::appearance()),
+            Some("appearance") => Ok(self.events.appearance()),
             Some("store") => storage::store(page, doc, app, &request),
             _ if access == ProjectAccess::None => Err("project read permission required".into()),
             Some("play" | "pause" | "seek") => transport(app, doc.stage(), &request),
@@ -416,11 +416,13 @@ impl super::super::Shell {
             let Page::Panel(p) = &mut view.loaded else {
                 continue;
             };
+            p.events.density = self.view.as_ref().map_or(1.0, |v| v.egui_ctx.zoom_factor());
             if p.revoked() {
                 p.pictures = preview::Pictures::default();
                 *p.page.surface.lock().unwrap() = None;
                 continue;
             }
+            p.pictures.bind(&p.page, self.document.stage());
             if p.text.load(Ordering::Acquire) {
                 if !self.cep.text_focus.contains(panel) {
                     self.cep.text_focus.insert(panel.clone());
@@ -440,7 +442,6 @@ impl super::super::Shell {
                     answer.respond(super::response(None));
                     continue;
                 }
-                redraw = true;
                 if save {
                     let result = if visible {
                         storage::save(&self.app, &p.page, &bytes)
@@ -456,6 +457,7 @@ impl super::super::Shell {
                     Some("preview" | "geometry" | "frame")
                 ) {
                     if visible {
+                        redraw = true;
                         p.pictures.request(&p.page, &mut request, answer);
                     } else {
                         respond(answer, Err("cancelled".into()));
@@ -476,7 +478,10 @@ impl super::super::Shell {
                             &p.page.plugin,
                             request["spec"].take(),
                         ) {
-                            Ok(name) => respond(answer, Ok(name)),
+                            Ok(name) => {
+                                redraw = true;
+                                respond(answer, Ok(name));
+                            }
                             Err(d) if d.line.is_some() || d.message.contains("shader") => {
                                 let out = json!({"code":"shader","error":d.message,"line":d.line,"column":d.column});
                                 answer.respond(super::response(Some((
@@ -510,16 +515,21 @@ impl super::super::Shell {
                         .view
                         .as_ref()
                         .is_some_and(|v| v.egui_ctx.dragged_id().is_some());
-                respond(
-                    answer,
-                    p.dispatch(
-                        &mut self.document,
-                        &self.app,
-                        &mut self.cep.panel_drag,
-                        user_dragging,
-                        request,
-                    ),
+                let visual = matches!(
+                    request["op"].as_str(),
+                    Some("drag" | "play" | "pause" | "seek")
                 );
+                let revision = self.document.stage().revision();
+                let result = p.dispatch(
+                    &mut self.document,
+                    &self.app,
+                    &mut self.cep.panel_drag,
+                    user_dragging,
+                    request,
+                );
+                redraw |=
+                    (visual && result.is_ok()) || revision != self.document.stage().revision();
+                respond(answer, result);
             }
             if drawn {
                 if let Some(window) = &self.view {
@@ -531,6 +541,8 @@ impl super::super::Shell {
                         visible,
                     );
                 }
+            }
+            if drawn || p.events.initial_pending() && visible {
                 p.events
                     .observe(&view.webview, self.document.stage(), &self.app, visible);
             }

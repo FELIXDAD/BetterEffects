@@ -631,6 +631,7 @@ pub mod metrics {
     pub const PANEL_PADDING: f32 = 8.0;
     /// AE uses Adobe Clean; SF at 11.5pt matches its text widths within ~1%.
     pub const FONT_SIZE: f32 = 11.5;
+    pub const CONTROL_RADIUS: u8 = 3;
     pub const SMALL_FONT_SIZE: f32 = 10.5;
 }
 
@@ -1135,7 +1136,7 @@ pub fn apply(ctx: &Context) {
         w.active.weak_bg_fill = color::BUTTON_ON;
         w.active.fg_stroke.color = color::TEXT_STRONG;
         for s in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-            s.corner_radius = egui::CornerRadius::same(3);
+            s.corner_radius = egui::CornerRadius::same(metrics::CONTROL_RADIUS);
         }
     });
 }

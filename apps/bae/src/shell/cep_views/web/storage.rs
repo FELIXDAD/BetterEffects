@@ -154,9 +154,78 @@ fn unpack(bytes: &[u8]) -> Option<(&str, &[u8])> {
         .then_some((name, body))
 }
 
+// Check both the suggestion and the user's final name. Windows strips
+// trailing dots/spaces and treats a colon as a stream separator.
+fn safe_name(path: &Path) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("invalid filename")?;
+    let trimmed = name.trim_end_matches([' ', '.']);
+    let suffix = trimmed
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if name.contains(':')
+        || matches!(
+            suffix.as_str(),
+            "exe"
+                | "bat"
+                | "cmd"
+                | "com"
+                | "scr"
+                | "ps1"
+                | "psm1"
+                | "vbs"
+                | "vbe"
+                | "lnk"
+                | "msi"
+                | "msp"
+                | "msix"
+                | "appx"
+                | "app"
+                | "command"
+                | "sh"
+                | "bash"
+                | "zsh"
+                | "fish"
+                | "pkg"
+                | "dmg"
+                | "dll"
+                | "cpl"
+                | "hta"
+                | "pif"
+                | "reg"
+                | "url"
+                | "js"
+                | "jse"
+                | "jsx"
+                | "jsxbin"
+                | "wsf"
+                | "wsh"
+                | "jar"
+                | "py"
+                | "pl"
+                | "rb"
+                | "scpt"
+                | "applescript"
+                | "workflow"
+                | "dylib"
+                | "bundle"
+                | "so"
+                | "desktop"
+        )
+    {
+        return Err("permission denied: panels cannot save executable files or shortcuts".into());
+    }
+    Ok(())
+}
+
 pub(super) fn save(app: &bae_app::App, page: &WebPage, bytes: &[u8]) -> Result<Value, String> {
     let picker = picker(app, page, "write:user-picked")?;
     let (name, body) = unpack(bytes).ok_or("invalid filename or file size limit")?;
+    safe_name(Path::new(name))?;
     let Some(path) = picker.0.save(&SaveRequest {
         title: page.title.clone(),
         file_name: name.into(),
@@ -164,6 +233,7 @@ pub(super) fn save(app: &bae_app::App, page: &WebPage, bytes: &[u8]) -> Result<V
     }) else {
         return Ok(Value::Null);
     };
+    safe_name(&path)?;
     bae_platform::settings::write_atomic(&path, body).map_err(|_| "file unavailable")?;
     Ok(Value::Bool(true))
 }
@@ -171,6 +241,23 @@ pub(super) fn save(app: &bae_app::App, page: &WebPage, bytes: &[u8]) -> Result<V
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn panel_save_refuses_executables_even_after_the_picker_renames_a_file() {
+        for ext in [
+            "exe", "bat", "cmd", "com", "scr", "ps1", "vbs", "lnk", "msi", "app", "command", "sh",
+            "pkg", "dmg", "jse", "js", "jsx", "scpt", "url",
+        ] {
+            assert!(
+                safe_name(Path::new(&format!(
+                    "frame.png.{}.",
+                    ext.to_ascii_uppercase()
+                )))
+                .is_err()
+            );
+        }
+        assert!(safe_name(Path::new("frame.png:stream")).is_err());
+        assert!(safe_name(Path::new("notes.exe.json")).is_ok());
+    }
     #[test]
     fn panel_local_settings_and_file_envelope() {
         let dir = tempfile::tempdir().unwrap();

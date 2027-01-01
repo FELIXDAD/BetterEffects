@@ -290,6 +290,9 @@ fn agent_selection(s: &bae_ui_motion::Session) -> bae_agent::Selection {
 /// Events delivered to the event loop from other threads.
 #[derive(Debug)]
 enum UserEvent {
+    /// Drain extension requests in about_to_wait, without a UI pass.
+    #[cfg(any(windows, target_os = "macos"))]
+    PanelMessage,
     /// egui asked for a repaint after `delay`.
     Repaint {
         delay: Duration,
@@ -3858,6 +3861,7 @@ impl Shell {
                 .expect("desktop directories")
                 .cache,
             &wake,
+            &self.proxy,
         );
         #[cfg(windows)]
         {
@@ -6267,6 +6271,8 @@ impl ApplicationHandler<UserEvent> for Shell {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::Repaint { delay } => self.schedule_repaint(delay),
+            #[cfg(any(windows, target_os = "macos"))]
+            UserEvent::PanelMessage => {}
             UserEvent::Agent => self.run_agent_calls(),
             UserEvent::Illustrator(ask) => self.answer_illustrator(ask),
             // `about_to_wait` is next: once, also after several of these.

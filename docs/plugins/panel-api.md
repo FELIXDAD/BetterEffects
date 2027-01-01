@@ -2,7 +2,7 @@
 
 从 BetterEffects 0.2.18 开始，网页面板可用 API 1.2。面板在「窗口 ▸ 扩展」里打开，可以停靠或浮动。Windows 用 WebView2，macOS 用 WKWebView。网页入口是扩展包内的 HTML，脚本用 `<script src="panel.js"></script>` 引入。宿主提供 `window.bae`。没有 Node.js、CEP 对象或宿主原生代码入口。
 
-先看两个完整的包。[位置对齐](../../plugins/examples/panel-align/)用一批命令对齐选中的图层。[小节点图](../../plugins/examples/node-graph/)能定义效果、保存连线、切换预览、拖动参数并读取中心像素。可以先把一个示例目录放在 `BAE_PLUGIN_PATH` 指向的目录内，重启 BAE，在「窗口 ▸ 扩展」里选它。
+先看两个完整的包。[位置对齐](../../plugins/examples/panel-align/)用一批命令对齐选中的图层。[小节点图](../../plugins/examples/node-graph/)能定义效果、保存连线、切换预览、拖动参数并读取中心像素。按[本地打包与安装说明](market.md)装好示例后，在「窗口 ▸ 扩展」里选它。宿主只加载已安装的网页面板，工程目录和 `BAE_PLUGIN_PATH` 中的网页不会执行。
 
 ## 声明需要的权限
 
@@ -43,6 +43,7 @@ page = "index.html"
 | `comp.layers` | `{comp}` | 按时间轴顺序列出的图层路径 |
 | `prim.get` | `{path, include_defaults: false}` | 对象类型、`children` 子项名、`attributes` 属性表、引用和来源。文件只给文件名，隐藏扩展私有字段 |
 | `property.get` | `{path, attr, time}` | `value` 是此刻的求值，`raw` 是原始属性，含关键帧表、插值、时间缓动、空间切线及表达式。没有写过时 `raw` 可能为空。`key_time` 是换算好的写键时间 |
+| `properties.get` | `{items: [{path, attr, time}, …]}` | 一次查 1 到 512 项，按传入顺序返回各项的 `property.get` 结果。任一项失败则整批报错 |
 | `camera.get` | `{comp, time}` | `position`、`view`、`projection` 和相机图层 `layer`。默认相机没有图层 |
 
 所有时间参数均为整数 flicks，一秒为 `bae.SECOND`（705600000）。网页和脚本都提供这个常量。查询传合成时间，写键或读原始关键帧表时用属性自己的时间，例如移动或变速后的图层时间。播放用 `await bae.play()`，暂停用 `await bae.pause()`，跳到 0.1 秒用 `await bae.seek(bae.SECOND / 10)`。这三个操作需要工程读取权限，不进入撤销历史。
@@ -69,7 +70,9 @@ page = "index.html"
 | `selectionChanged` | 和 `selection.get` 相同。只移动播放头请订阅下一项 |
 | `timeChanged` | `{comp, time, playing}` |
 | `projectChanged` | `{revision, full}`。`full` 为真时重新读取所需状态 |
-| `appearanceChanged` | `{language, colors}`。`language` 是语言标签，`colors` 含 `background`、`field`、`text`、`accent`，值为十六进制网页颜色。也可用 `await bae.appearance()` 读取 |
+| `appearanceChanged` | `{language, colors, radius, fontSize, density}`。`language` 是语言标签，`radius` 是控件圆角，`fontSize` 是正文字号，两者以逻辑像素计。`density` 是界面缩放倍数。也可用 `await bae.appearance()` 读取 |
+
+`colors` 里的值均为十六进制网页颜色。面板底色用 `background`，分区用 `surface`，输入框用 `field`，分隔线用 `border`。正文、次要文字和强调色分别为 `text`、`textDim`、`accent`，悬停和选中用 `hover`、`selected`，警告和错误用 `warning`、`error`。
 
 ## 批量编辑与拖动
 
@@ -103,6 +106,7 @@ if (layers.length) {
 
 - `spec` 的 `comp`、`layer`、`effect` 三选一。都省略时用当前合成。图层和效果使用图层查看器的独立画布。`effect` 默认包含这个效果，`before: true` 看它之前，`after: true` 看它之后。
 - `time` 可指定合成时间，原生画面省略时跟随播放头。`maxSide` 是最长边上限，1 到 2048，默认 512。复用预览的整数降采样倍率，实际尺寸可能更小。`transparent` 默认关闭，透明部分合到黑底。
+- 播放期间，每个面板的原生预览和像素请求合计每秒最多提交 12 次。主预览掉帧或速度跟不上时暂停提交，恢复平稳半秒后继续。
 - 对图层或效果，可传 `wgsl` 作为最后一个临时像素节点。只在该预览中使用，无参数表，额外需要 `effects = true`。
 - 要实际像素时才用 `await bae.frame(spec)`。它在主预览之后排队，以二进制回传非预乘 RGBA8，结果为 `ImageData`，最大 2048 × 2048 × 4 字节。每面板保留最新像素请求，旧请求收到 `cancelled`。不要依赖逐帧送达。
 
@@ -129,13 +133,15 @@ if (layers.length) await bae.run([{id: "effect.apply", params: {layers, match_na
 
 - `await bae.store.set(key, value, scope)` 保存 JSON。`get(key, scope)` 读取，缺失返回 `undefined`，与保存的 `null` 有别。`remove(key, scope)` 删除。三者都在 `bae.store` 上，均需 `storage = true`。
 - 省略 `scope` 跟工程，传图层路径或效果路径跟实例。读写还需对应的工程权限。写入可撤销，协作按键合并。宿主从安装包取扩展编号，扩展之间互相隔离。`scope = "local"` 只保存在本机，不改工程。
-- 键限 1 到 64 位 ASCII 字母、数字和 `._-`。每个扩展每处至多 256 键，JSON 值共 256 KiB，同一工程共 1 MiB。电脑设置每扩展 256 键，整个 JSON 对象最多 64 KiB。
-- `await bae.openFile()` 需要 `filesystem = ["read:user-picked"]`，返回 `{name, bytes}`，其中 `bytes` 是 ArrayBuffer。`await bae.saveFile(name, bytes)` 需要 `"write:user-picked"`，接受 ArrayBuffer 或类型化数组，成功返回 `true`。文件名只传建议名称，最多 255 个 UTF-8 字节。每次都经系统选择框，用户取消返回 `null`。单文件最多 16 MiB，不提供系统路径。
+- 键限 1 到 64 位 ASCII 字母、数字和 `._-`。每个扩展每处至多 256 键，JSON 值共 256 KiB，同一扩展在整个工程里合计最多 1 MiB。保存 `.aep` 时，所有扩展的私有数据合计最多 4 MiB，超过时会报告触及上限的扩展编号。效果定义单独计数。电脑设置每扩展 256 键，整个 JSON 对象最多 64 KiB。
+- `await bae.openFile()` 需要 `filesystem = ["read:user-picked"]`，返回 `{name, bytes}`，其中 `bytes` 是 ArrayBuffer。`await bae.saveFile(name, bytes)` 需要 `"write:user-picked"`，接受 ArrayBuffer 或类型化数组，成功返回 `true`。文件名只传建议名称，最多 255 个 UTF-8 字节。每次都经系统选择框，用户取消返回 `null`。单文件最多 16 MiB，不提供系统路径。建议名和最终文件名都不能指向可执行程序、脚本、快捷方式、安装包或磁盘映像，例如 .exe、.ps1、.lnk、.app、.command、.pkg、.dmg。检查不区分大小写。
 - 失败时 Promise 拒绝，`error.code` 可为 `permission`、`invalid`、`limit`、`busy`、`cancelled`、`unavailable` 或 `shader`。着色器报错在可定位时给出从 1 开始的 `line` 和 `column`。
 
 ## 可调用的完整命令表
 
-只有内置模型命令可以进入审核，宿主还会检查参数和值。普通属性编辑只允许变换、路径、常用数字、开关、颜色和效果参数。批量操作、关键帧和粘贴内容逐项检查。字体传名称和字重，缺失时由 BAE 按现有规则处理。禁止字体路径和内嵌数据。表达式在受限引擎中求值。未列出的命令不开放。
+只有内置模型命令可以进入审核，宿主还会检查参数和值。普通属性与脚本共用属性表，允许数字、向量、数值列表、可动画时间、开关、颜色、路径和有效枚举值。这包括修剪路径、星形与多边形、圆角、中继器、虚线、渐变点、文字动画和范围选择器、摄像机、灯光、音频电平、材质选项及数值效果参数。源文字可写表达式，编辑文字本身用文字命令。
+
+批量操作、关键帧和粘贴内容逐项检查。普通属性命令不开放含 `file:`、`proxy`、`font`、`extension:` 或 `ae:` 的属性，也不允许改锁定状态和对象类别。字体传名称和字重，缺失时由 BAE 按现有规则处理。禁止字体路径和内嵌数据。表达式在受限引擎中求值。未列出的命令不开放。
 
 | 放行 | 不放行 | 为什么 |
 | --- | --- | --- |

@@ -14,10 +14,11 @@ const SELECTION: u8 = 2;
 const TIME: u8 = 4;
 const LOOK: u8 = 8;
 
-type Appearance = (i18n::Lang, u64, theme::Appearance, bool);
+type Appearance = (i18n::Lang, u64, theme::Appearance, bool, u32);
 
 #[derive(Default)]
 pub(super) struct Events {
+    pub(super) density: f32,
     mask: u8,
     initial: u8,
     revision: Option<u64>,
@@ -50,17 +51,28 @@ pub(super) fn selection(stage: &Stage, s: &Selection) -> Value {
     result
 }
 
-pub(super) fn appearance() -> Value {
-    use theme::color::*;
-    let hex = |c: egui::Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
-    json!({
-        "language":i18n::lang().tag(),
-        "colors":{"background":hex(theme::shade(PANEL)), "field":hex(theme::shade(FIELD)),
-            "text":hex(theme::shade_text(TEXT)), "accent":hex(theme::shade(ACCENT))}
-    })
-}
-
 impl Events {
+    pub(super) fn appearance(&self) -> Value {
+        use theme::color::*;
+        let hex = |c: egui::Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
+        json!({
+            "language":i18n::lang().tag(),
+            "radius":theme::metrics::CONTROL_RADIUS, "fontSize":theme::metrics::FONT_SIZE,
+            "density":self.density,
+            "colors":{"background":hex(theme::shade(PANEL)), "field":hex(theme::shade(FIELD)),
+                "text":hex(theme::shade_text(TEXT)), "accent":hex(theme::shade(ACCENT)),
+                "surface":hex(theme::shade(TIMELINE_BG)), "border":hex(theme::shade(DIVIDER)),
+                "textDim":hex(theme::shade_text(TEXT_DIM)), "hover":hex(theme::shade(HOVER)),
+                "selected":hex(theme::shade(ROW_SELECTED)),
+                "warning":hex(theme::shade(bae_ui::dialog::ALERT_WARNING)),
+                "error":hex(theme::shade(bae_ui::dialog::ALERT_ERROR))}
+        })
+    }
+
+    pub(super) fn initial_pending(&self) -> bool {
+        self.initial & self.mask != 0
+    }
+
     pub(super) fn listen(
         &mut self,
         access: ProjectAccess,
@@ -112,9 +124,10 @@ impl Events {
                 theme::skin_generation(),
                 theme::appearance(),
                 theme::accessible_contrast(),
+                self.density.to_bits(),
             );
             if self.look.replace(now) != Some(now) || initial & LOOK != 0 {
-                send("appearanceChanged", appearance());
+                send("appearanceChanged", self.appearance());
             }
         }
         if self.mask & PROJECT != 0 {
