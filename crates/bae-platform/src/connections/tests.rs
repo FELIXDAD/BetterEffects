@@ -179,3 +179,40 @@ fn invitations_to_two_projects_keep_separate_credentials() {
     assert_eq!(book.secret(second).unwrap().as_deref(), Some("second"));
     assert_eq!(book.entries()[0].name, "Team A");
 }
+
+#[test]
+fn renewed_invitation_updates_the_setup_version_without_losing_the_team() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(dir.path());
+    let keys = Arc::new(Memory::default());
+    let mut book = Book::with_keys(&dirs, keys.clone()).unwrap();
+    let place = |version: Option<&str>| {
+        let mut peer = Peer::new(vec!["studio.test:7341".into()], "a".repeat(64));
+        peer.version = version.map(str::to_owned);
+        Place::Secure(peer)
+    };
+    let id = book
+        .remember("Studio", place(Some("0.2.17")), "film", Some("first"))
+        .unwrap();
+    book.pin(id, true).unwrap();
+    for (version, key) in [
+        (Some("0.2.18"), "second"),
+        (Some("0.2.19"), "second"),
+        (None, "second"),
+    ] {
+        assert_eq!(
+            book.remember("film", place(version), "film", Some(key)),
+            Ok(id)
+        );
+    }
+    let book = Book::with_keys(&dirs, keys).unwrap();
+    let [team] = book.entries() else {
+        panic!("expected one team")
+    };
+    let Place::Secure(peer) = &team.place else {
+        panic!("expected a secure team")
+    };
+    assert!(team.pinned && team.name == "Studio");
+    assert_eq!(peer.version.as_deref(), Some("0.2.19"));
+    assert_eq!(book.secret(id).unwrap().as_deref(), Some("second"));
+}
