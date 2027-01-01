@@ -110,6 +110,7 @@ impl TimelinePanel {
         unavailable: &crate::footage_status::Items,
         parent_items: &[&str],
         key_rects: &mut Vec<(Rect, KeyRef)>,
+        syncing: bool,
     ) {
         let stage = cx.stage;
         let now = session.lock().time(&info.path);
@@ -350,12 +351,8 @@ impl TimelinePanel {
                             &bae_ui::a11y::context(&[&layer_ctx, tip]),
                         );
                 }
-                let name_left = if guide { 19.0 + GUIDE_MARK_W } else { 19.0 };
                 // Double-click opens a precomp or renames an ordinary layer.
-                let name_rect = Rect::from_min_max(
-                    pos2(l + cols.x(Column::Name) + name_left, rect.top()),
-                    pos2(l + cols.right(Column::Name) - 2.0, rect.bottom()),
-                );
+                let name_rect = layer_name_rect(cols, rect, guide, syncing);
                 let name = query::display_name_of(stage, layer);
                 let source_name = stage
                     .prim(layer)
@@ -402,7 +399,7 @@ impl TimelinePanel {
                         - editors.len() as f32 * crate::presence::EDITING_MARK_STEP;
                     widgets::clipped_text(
                         ui.painter(),
-                        pos2(name_rect.left() + 5.0, cy),
+                        layer_name_origin(name_rect),
                         &display_name,
                         theme::body(),
                         ink,
@@ -446,7 +443,7 @@ impl TimelinePanel {
                             select_layer(session, stage, layer, egui::Modifiers::NONE);
                         }
                         self.drag = Some(Drag::Reorder {
-                            layers: session.lock().selected_layers.clone(),
+                            layers: layer_progress::drag_layers(cx, session),
                         });
                     }
                     let mut menu_out = None;
@@ -2436,6 +2433,19 @@ pub(super) fn parent_params(
 
 /// Room for a guide layer's mark between its type and its name.
 const GUIDE_MARK_W: f32 = 16.0;
+
+/// The type icon keeps its slot even when a layer has not arrived yet.
+pub(super) fn layer_name_rect(cols: &Cols, row: Rect, guide: bool, syncing: bool) -> Rect {
+    let cell = cols.cell(Column::Name, row);
+    let offset = 19. + if guide { GUIDE_MARK_W } else { 0. };
+    let reserve = if syncing { layer_progress::ROOM } else { 0. };
+    cell.with_min_x(cell.left() + offset)
+        .with_max_x(cell.right() - 2. - reserve)
+}
+
+pub(super) fn layer_name_origin(field: Rect) -> Pos2 {
+    field.left_center() + vec2(5., 0.)
+}
 
 /// A guide layer's mark: two upright and two level guides that cross, in whole
 /// pixels.

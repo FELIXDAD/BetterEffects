@@ -18,6 +18,7 @@ mod frame_cells;
 pub(crate) mod header;
 mod keys;
 mod layer_bar;
+mod layer_progress;
 mod markers;
 mod mask_row;
 pub(crate) mod menus;
@@ -2243,7 +2244,14 @@ impl TimelinePanel {
             cx.resources,
             ui.ctx(),
         );
-        let scrolled = area.show_rows(&mut child, ROW_H, rows.len(), |ui, range| {
+        let transfers = cx
+            .resources
+            .get::<bae_ui::presence::LayerTransfers>()
+            .and_then(bae_ui::presence::LayerTransfers::get);
+        // Rows announced in the manifest may not have a prim yet.
+        let missing = layer_progress::missing(transfers.as_deref(), &layers);
+        let count = rows.len() + missing.len();
+        let scrolled = area.show_rows(&mut child, ROW_H, count, |ui, range| {
             let mut outline = ui.new_child(egui::UiBuilder::new().id_salt("outline_rows"));
             let mut clip = ui.clip_rect();
             clip.max.x = clip.max.x.min(graph_left - LINE);
@@ -2256,9 +2264,37 @@ impl TimelinePanel {
             };
             let visible_end = range.end;
             for i in range {
-                let row = &rows[i];
                 let width = graph_right - full.left();
                 let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::hover());
+                let Some(row) = rows.get(i) else {
+                    let item = missing[i - rows.len()];
+                    layer_progress::placeholder(
+                        ui,
+                        cx,
+                        cols,
+                        rect,
+                        graph_left,
+                        item,
+                        item.layer.name(),
+                    );
+                    continue;
+                };
+                let layer = &layers.paths[row.layer_index];
+                let transfer = transfers.as_ref().and_then(|b| b.layers.get(layer));
+                if let Some(item) = transfer.filter(|t| t.whole_layer) {
+                    if matches!(row.kind, RowKind::Layer) {
+                        layer_progress::placeholder(
+                            ui,
+                            cx,
+                            cols,
+                            rect,
+                            graph_left,
+                            item,
+                            &layers.read[row.layer_index].0,
+                        );
+                    }
+                    continue;
+                }
                 if outline.rect_contains_pointer(rect.with_max_x(graph_left)) {
                     hovered_layer = Some(layers.paths[row.layer_index].clone());
                 }
@@ -2298,7 +2334,18 @@ impl TimelinePanel {
                     &unavailable,
                     &parent_items,
                     &mut key_rects,
+                    transfer.is_some(),
                 );
+                if let Some(item) = transfer
+                    && matches!(row.kind, RowKind::Layer)
+                {
+                    let bar = self
+                        .bars
+                        .last()
+                        .filter(|(_, l)| l == layer)
+                        .map(|(r, _)| *r);
+                    layer_progress::marks(ui, cols, rect, graph_left, item, bar);
+                }
                 // (An expression's row is an empty place: nothing in it is selected.)
                 if !matches!(row.kind, RowKind::Layer | RowKind::Expression { .. }) {
                     content_rows.push((rect, layers.paths[row.layer_index].clone()));

@@ -1414,7 +1414,7 @@ impl Workspace {
         let over_page = self.home && status.notice_stays;
         let mut out = self.workbench.ui(ui, &cx, |ui| {
             if !over_page {
-                clicked = status_bar(ui, status);
+                clicked = status_or_progress(ui, status, Some(resources));
             }
         });
         out.extend(over_home);
@@ -1794,8 +1794,29 @@ impl Workspace {
 /// left (BAE keeps AE's window: no status bar). Its action, when clicked.
 /// A notice with a link stays longer, and while the pointer is over it.
 fn status_bar(ui: &mut egui::Ui, status: &StatusInfo) -> Option<Invocation> {
+    status_or_progress(ui, status, None)
+}
+
+fn status_or_progress(
+    ui: &mut egui::Ui,
+    status: &StatusInfo,
+    resources: Option<&Resources>,
+) -> Option<Invocation> {
+    // Respect saves, sticky notices, actions and the extra time a hovered link gets.
+    let progress = |ui: &mut egui::Ui| {
+        let batch = resources?
+            .get::<bae_ui::presence::LayerTransfers>()?
+            .get()?;
+        let progress = StatusInfo {
+            notice: batch.status(),
+            notice_stays: true,
+            save_progress: batch.fraction(),
+            ..Default::default()
+        };
+        draw_status(ui, &progress, false)
+    };
     if status.notice.is_empty() {
-        return None;
+        return progress(ui);
     }
     let linked = status.notice_action.is_some() || status.notice_dismiss.is_some();
     let (limit, hovered_at) = if linked {
@@ -1820,7 +1841,7 @@ fn status_bar(ui: &mut egui::Ui, status: &StatusInfo) -> Option<Invocation> {
     let age = since.map_or(0.0, |at| at.elapsed().as_secs_f32());
     if !status.notice_stays && !status.notice_kept {
         if age > limit {
-            return None;
+            return progress(ui);
         }
         if status.saved {
             let left = limit - age;
@@ -1835,6 +1856,10 @@ fn status_bar(ui: &mut egui::Ui, status: &StatusInfo) -> Option<Invocation> {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs_f32((limit - age).max(0.05)));
     }
+    draw_status(ui, status, linked)
+}
+
+fn draw_status(ui: &mut egui::Ui, status: &StatusInfo, linked: bool) -> Option<Invocation> {
     let shown = egui::Frame::new()
         .fill(bae_ui::theme::color::FIELD)
         .stroke(egui::Stroke::new(1.0, bae_ui::theme::color::FIELD_BORDER))
@@ -1943,12 +1968,21 @@ mod notice_tests {
     /// The texts `status_bar` draws for `status` in one frame, with the
     /// pointer at `pointer`.
     fn draw(ctx: &egui::Context, status: &StatusInfo, pointer: egui::Pos2) -> Vec<String> {
+        draw_with(ctx, status, pointer, None)
+    }
+
+    fn draw_with(
+        ctx: &egui::Context,
+        status: &StatusInfo,
+        pointer: egui::Pos2,
+        resources: Option<&Resources>,
+    ) -> Vec<String> {
         let raw = egui::RawInput {
             events: vec![egui::Event::PointerMoved(pointer)],
             ..Default::default()
         };
         let mut out = ctx.run_ui(raw, |ui| {
-            status_bar(ui, status);
+            status_or_progress(ui, status, resources);
         });
         out.textures_delta.clear();
         fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
@@ -1963,6 +1997,32 @@ mod notice_tests {
             collect(&s.shape, &mut texts);
         }
         texts
+    }
+
+    #[test]
+    fn transfer_status_yields_to_notices_and_disappears() {
+        use bae_ui::presence::{LayerTransfer, LayerTransfers};
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        let mut resources = Resources::new();
+        let pending = LayerTransfers::default();
+        resources.insert(pending.clone());
+        pending.set(vec![LayerTransfer {
+            layer: bae_model::PrimPath::new("/comp/layers/fx").unwrap(),
+            total_bytes: Some(1024),
+            received_bytes: 24,
+            eta_seconds: Some(4),
+            whole_layer: false,
+        }]);
+        let line = pending.get().unwrap().status();
+        let read = |s: &StatusInfo| draw_with(&ctx, s, egui::Pos2::ZERO, Some(&resources));
+        assert_eq!(read(&StatusInfo::default()), std::slice::from_ref(&line));
+        let mut notice = StatusInfo::default();
+        notice.say("Saved".to_owned());
+        assert_eq!(read(&notice), ["Saved"]);
+        notice.notice_at = Some(Instant::now() - Duration::from_secs(60));
+        assert_eq!(read(&notice), [line]);
+        pending.set(vec![]);
+        assert!(read(&notice).is_empty());
     }
 
     fn status(age: Duration, linked: bool) -> StatusInfo {
