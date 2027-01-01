@@ -1347,7 +1347,6 @@ fn paint_control(
 
 fn paint_swatch(ui: &Ui, rect: Rect, paint: &Paint, stroke: bool, mixed: bool, hovered: bool) {
     let p = ui.painter();
-    let c = color32(paint.color);
     match paint.kind {
         // AE: the selection's items differ (or there are none).
         _ if mixed => {
@@ -1378,12 +1377,11 @@ fn paint_swatch(ui: &Ui, rect: Rect, paint: &Paint, stroke: bool, mixed: bool, h
                 p.rect_filled(rect.shrink(4.0), 0.0, color::PANEL);
             }
         }
-        _ if stroke => {
-            p.rect_filled(rect, 1.0, c);
-            p.rect_filled(rect.shrink(4.0), 0.0, color::PANEL);
-        }
-        _ => {
-            p.rect_filled(rect, 1.0, c);
+        PaintKind::Solid => {
+            theme::paint_true_color(p, rect, color32(paint.color));
+            if stroke {
+                p.rect_filled(rect.shrink(4.0), 0.0, color::PANEL);
+            }
         }
     }
     let border = if hovered {
