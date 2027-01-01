@@ -248,8 +248,10 @@ pub fn extra_items() -> Vec<(&'static str, MenuItemSpec)> {
             .group(10)
             .order(2),
         ),
-        // File ▸ Collaborate: whoever opens a project folder edits it with
-        // the others; what is left here is to look at who and what.
+        (
+            "shell.file.collaborate.teams",
+            collab("Teams...", bae_ui_collab::ids::TEAMS, 0, 0),
+        ),
         (
             "shell.file.collaborate.collaborators",
             collab_panel("collaborators", "Collaborators", 1),

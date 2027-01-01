@@ -1,0 +1,181 @@
+use super::*;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+#[derive(Default)]
+struct Memory {
+    values: Mutex<BTreeMap<String, Vec<u8>>>,
+    locked: bool,
+}
+
+impl Keys for Memory {
+    fn insert(&self, id: &str, secret: &[u8]) -> Result<(), Error> {
+        if self.locked {
+            return Err(Error::Keychain);
+        }
+        let old = self
+            .values
+            .lock()
+            .unwrap()
+            .insert(id.into(), secret.to_vec());
+        assert!(old.is_none());
+        Ok(())
+    }
+
+    fn read(&self, id: &str) -> Result<Vec<u8>, Error> {
+        self.values
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .ok_or(Error::Keychain)
+    }
+
+    fn delete(&self, id: &str) -> Result<(), Error> {
+        self.values.lock().unwrap().remove(id);
+        Ok(())
+    }
+}
+
+fn server() -> Place {
+    Place::Hub("studio.test:7341".into())
+}
+
+#[test]
+fn remember_and_reopen_without_leaking_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(dir.path());
+    let keys = Arc::new(Memory::default());
+    let mut book = Book::with_keys(&dirs, keys.clone()).unwrap();
+    let key = "private-test-password";
+    let id = book.remember("A", server(), "Film", Some(key)).unwrap();
+    book.rename(id, "Team A").unwrap();
+    book.pin(id, true).unwrap();
+    let folder = Place::Folder(dir.path().join("share"));
+    book.remember("B", folder, "First.bae", None).unwrap();
+    let mut book = Book::with_keys(&dirs, keys.clone()).unwrap();
+    assert_eq!(book.entries().len(), 2);
+    assert_eq!(book.entries()[0].name, "Team A");
+    assert!(book.entries()[0].pinned);
+    assert_eq!(book.secret(id).unwrap().as_deref(), Some(key));
+    let bytes = std::fs::read_to_string(dirs.config_file("teams.json")).unwrap();
+    assert!(!bytes.contains(key));
+    assert!(!format!("{:?}", book.entries()).contains("studio.test"));
+    assert!(
+        keys.values
+            .lock()
+            .unwrap()
+            .keys()
+            .all(|k| !k.contains("studio.test"))
+    );
+    let next = book
+        .remember("ignored", server(), "Next", Some("next-key"))
+        .unwrap();
+    assert_eq!(next, id);
+    assert_eq!(book.entries()[0].project, "Next");
+    assert_eq!(book.entries()[0].name, "Team A");
+    assert_eq!(keys.values.lock().unwrap().len(), 1);
+    book.remove(id).unwrap();
+    assert!(keys.values.lock().unwrap().is_empty());
+    assert_eq!(Book::with_keys(&dirs, keys).unwrap().entries().len(), 1);
+}
+
+#[test]
+fn locked_keychain_never_falls_back_to_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(dir.path());
+    let mut book = Book::with_keys(
+        &dirs,
+        Arc::new(Memory {
+            locked: true,
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        book.remember("Team", server(), "Film", Some("secret")),
+        Err(Error::Keychain)
+    );
+    assert!(book.entries().is_empty());
+    assert!(!dirs.config_file("teams.json").exists());
+    book.remember("Team", server(), "Film", None).unwrap();
+}
+
+#[test]
+fn credentials_cannot_be_redirected_by_changing_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(dir.path());
+    let keys = Arc::new(Memory::default());
+    let mut book = Book::with_keys(&dirs, keys.clone()).unwrap();
+    let id = book
+        .remember("Team", server(), "Film", Some("secret"))
+        .unwrap();
+    let path = dirs.config_file("teams.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("studio.test", "another.test")).unwrap();
+    let changed = Book::with_keys(&dirs, keys).unwrap();
+    assert_eq!(changed.secret(id), Err(Error::Keychain));
+}
+
+#[test]
+fn invalid_authorities_and_uncommitted_secrets_are_discarded() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(dir.path());
+    let keys = Arc::new(Memory::default());
+    let mut book = Book::with_keys(&dirs, keys.clone()).unwrap();
+    for host in [
+        "a:b@host:7341",
+        "host:80/?token=test",
+        "host:7341#secret",
+        "a:0",
+        "127.0.0.1:99999",
+    ] {
+        assert_eq!(
+            book.remember("x", Place::Hub(host.into()), "Film", Some("key")),
+            Err(Error::Invalid)
+        );
+    }
+    std::fs::create_dir_all(dirs.config_file("teams.json")).unwrap();
+    assert_eq!(
+        book.remember("x", server(), "Film", Some("key")),
+        Err(Error::Settings)
+    );
+    assert!(book.entries().is_empty());
+    assert!(keys.values.lock().unwrap().is_empty());
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+#[ignore = "uses the isolated CI user's credential store"]
+fn system_credential_round_trip() {
+    let account = Uuid::new_v4().simple().to_string();
+    let value = Uuid::new_v4();
+    SystemKeys.insert(&account, value.as_bytes()).unwrap();
+    let read = SystemKeys.read(&account);
+    SystemKeys.delete(&account).unwrap();
+    assert!(read.is_ok_and(|bytes| bytes == value.as_bytes()));
+    assert_eq!(SystemKeys.read(&account), Err(Error::Keychain));
+}
+
+#[test]
+fn invitations_to_two_projects_keep_separate_credentials() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(dir.path());
+    let keys = Arc::new(Memory::default());
+    let mut book = Book::with_keys(&dirs, keys.clone()).unwrap();
+    let place = Place::Secure(Peer::new(vec!["studio.test:7341".into()], "a".repeat(64)));
+    let first = book
+        .remember("Team A", place.clone(), "A", Some("first"))
+        .unwrap();
+    let second = book
+        .remember("Team B", place.clone(), "B", Some("second"))
+        .unwrap();
+    assert_ne!(first, second);
+    let before = keys.values.lock().unwrap().clone();
+    assert_eq!(book.remember("A", place, "A", Some("first")), Ok(first));
+    assert_eq!(*keys.values.lock().unwrap(), before);
+    let book = Book::with_keys(&dirs, keys).unwrap();
+    assert_eq!(book.secret(first).unwrap().as_deref(), Some("first"));
+    assert_eq!(book.secret(second).unwrap().as_deref(), Some("second"));
+    assert_eq!(book.entries()[0].name, "Team A");
+}

@@ -7,8 +7,10 @@
 mod activity;
 mod conflicts;
 mod hub;
+mod invite;
 mod merge;
 mod panel;
+mod teams;
 mod versions;
 
 use std::sync::{Arc, Mutex};
@@ -94,6 +96,8 @@ impl AppModule for CollabUiModule {
         bae_ui::i18n::register(conflicts::ZH);
         bae_ui::i18n::register(merge::ZH);
         bae_ui::i18n::register(hub::ZH);
+        bae_ui::i18n::register(teams::ZH);
+        bae_ui::i18n::register(invite::ZH);
         bae_ui::i18n::register(activity::ZH);
         app.insert_resource(Arc::new(Dialogs::default()));
         app.insert_resource(Arc::new(HubLogin::default()));
@@ -122,7 +126,8 @@ impl AppModule for CollabUiModule {
             (ids::RENAME_BRANCH_DIALOG, "Rename Branch..."),
             (ids::DELETE_BRANCH_DIALOG, "Delete Branch..."),
             (ids::SHARE_HUB_DIALOG, "Share Project to Hub..."),
-            (ids::JOIN_HUB_DIALOG, "Join Hub Project..."),
+            (ids::JOIN_HUB_DIALOG, "Connect Manually..."),
+            (ids::TEAMS, "Teams..."),
         ] {
             app.register(id, ActionInfo::new(title))
                 .expect("the version and branch dialogs are this module's actions");
@@ -164,6 +169,17 @@ pub fn show_merge_summary(resources: &Resources) {
     }
 }
 
+/// Only one external link can wait behind a modal. A second untrusted
+/// launch must never replace a destination the user is already reviewing.
+pub fn present_invitation(
+    resources: &Resources,
+    invite: Option<bae_platform::invitation::Invitation>,
+) {
+    if let Some(login) = resources.get::<Arc<HubLogin>>() {
+        login.queue_dialog(invite::Form::review(invite));
+    }
+}
+
 impl Dialogs {
     fn open(&self, what: panel::Ask, resources: &Resources) {
         let mut open = self.0.lock().unwrap();
@@ -189,6 +205,11 @@ impl DialogHost for Host {
         let Some(dialogs) = cx.resources.get::<Arc<Dialogs>>().cloned() else {
             return;
         };
+        if let Some(login) = cx.resources.get::<Arc<HubLogin>>()
+            && let Some(error) = login.take_notice()
+        {
+            cx.notice(teams::message(error));
+        }
         let mut merged = dialogs.1.lock().unwrap();
         if let Some(m) = merged.as_mut().filter(|m| m.shown) {
             let id = egui::Id::new("bae-ui-collab.merge-summary");
@@ -200,6 +221,12 @@ impl DialogHost for Host {
         }
         drop(merged);
         let mut open = dialogs.0.lock().unwrap();
+        if open.is_none()
+            && let Some(login) = cx.resources.get::<Arc<HubLogin>>()
+            && let Some(form) = login.next_dialog()
+        {
+            *open = Some(panel::OpenDialog::new(panel::Ask::Invite(form), None));
+        }
         let Some(answer) = open.as_mut().and_then(|d| d.ui(ctx, cx)) else {
             return;
         };
@@ -234,19 +261,20 @@ impl ActionHandler for Actions {
             ids::DELETE_BRANCH_DIALOG,
             ids::SHARE_HUB_DIALOG,
             ids::JOIN_HUB_DIALOG,
+            ids::TEAMS,
         ]
         .map(str::to_owned)
         .to_vec()
     }
 
     fn handle(&self, inv: &Invocation, cx: &mut PanelContext<'_>) -> bool {
+        if inv.id == ids::TEAMS {
+            panel::ask(cx, panel::Ask::Teams(Box::default()));
+            return true;
+        }
         if inv.id == ids::JOIN_HUB_DIALOG || inv.id == ids::SHARE_HUB_DIALOG {
             let join = inv.id == ids::JOIN_HUB_DIALOG;
-            let login = cx.resources.get::<Arc<HubLogin>>().cloned();
-            panel::ask(
-                cx,
-                panel::Ask::Hub(hub::HubForm::new(join, login.as_deref())),
-            );
+            panel::ask(cx, panel::Ask::Hub(hub::HubForm::new(join)));
             return true;
         }
         let Some(versions) = cx.resources.get::<SharedVersions>().cloned() else {
