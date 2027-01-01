@@ -58,6 +58,9 @@ pub trait Panel: 'static {
         TabInfo::new(tr(cx.kind_title))
     }
 
+    /// Receive a drag over the title, even when the panel body is hidden.
+    fn tab_drop(&mut self, _ui: &Ui, _rect: egui::Rect, _cx: &mut PanelContext<'_>) {}
+
     /// Open documents to show in the dock in place of this panel's single tab.
     fn document_tabs(&self, _cx: &PanelContext<'_>) -> Vec<DocumentTab> {
         Vec::new()

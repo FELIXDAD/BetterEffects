@@ -1802,6 +1802,14 @@ impl PanelHost for Host<'_, '_> {
         self.with_panel(panel, |p, cx| p.tab(cx))
     }
 
+    fn tab_drop(&mut self, ui: &Ui, panel: &PanelId, rect: egui::Rect) {
+        if let Some(kind) = self.kinds.get(panel.kind())
+            && !(kind.edits_project && crate::ProjectReadOnly::of(self.cx.resources))
+        {
+            self.with_panel(panel, |p, cx| p.tab_drop(ui, rect, cx));
+        }
+    }
+
     fn document_tabs(&mut self, panel: &PanelId) -> Vec<DocumentTab> {
         self.with_panel(panel, |p, cx| p.document_tabs(cx))
     }

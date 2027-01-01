@@ -713,6 +713,8 @@ impl FrameTab {
 pub trait PanelHost {
     fn tab(&mut self, panel: &PanelId) -> TabInfo;
 
+    fn tab_drop(&mut self, _ui: &Ui, _panel: &PanelId, _rect: Rect) {}
+
     fn document_tabs(&mut self, _panel: &PanelId) -> Vec<DocumentTab> {
         Vec::new()
     }
@@ -2236,6 +2238,9 @@ impl Dock {
                 paint_menu(&painter, pos2(mr.left(), mid_y), mc);
                 self.panel_menu(&menu_resp, frame, tab.panel_index, host, false);
             }
+            if resp.contains_pointer() && egui::DragAndDrop::has_any_payload(ui.ctx()) {
+                host.tab_drop(ui, panel, tab_rect);
+            }
             x += w + fit.spacing;
         }
 
@@ -2725,6 +2730,9 @@ impl Dock {
             self.panel_menu(&menu_resp, frame, i, host, false);
         } else {
             painter.galley(title_pos, galley, tc);
+        }
+        if resp.contains_pointer() && egui::DragAndDrop::has_any_payload(ui.ctx()) {
+            host.tab_drop(ui, panel, header);
         }
         resp.clicked()
     }
