@@ -9,7 +9,7 @@ pub fn read(kind: &str, path: &Path, bytes: &[u8]) -> Result<Payload, String> {
         "workspace" => bae_ui::data::workspace(bytes),
         "keymap" => bae_ui::data::keymap(bytes),
         "composition-preset" => {
-            let value: serde_json::Value = json(bytes)?;
+            let value = bae_ui::data::json_value(bytes)?;
             if !["width", "height", "fps", "pixel_aspect"]
                 .iter()
                 .all(|&key| value[key].is_number())
@@ -45,7 +45,7 @@ pub fn read(kind: &str, path: &Path, bytes: &[u8]) -> Result<Payload, String> {
         "plugin-names" => crate::effects::dictionary::read_data(bytes),
         "palette" => bae_ui::data::palette(bytes),
         "text-style" => {
-            let value: serde_json::Value = json(bytes)?;
+            let value = bae_ui::data::json_value(bytes)?;
             // All TextStyleChange fields are value types. Keep unrecognised keys out of a
             // published preset even though the general editing command accepts extra fields.
             const FIELDS: &str = "font font_size leading auto_leading tracking auto_kern kerning \
