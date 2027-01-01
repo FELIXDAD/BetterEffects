@@ -127,6 +127,18 @@ pub(crate) fn selected_pins(stage: &Stage, s: &Session) -> Vec<PrimPath> {
         .collect()
 }
 
+/// A selected Position row also highlights its pin. Keep such pins out of
+/// the whole-pin selection used by Delete and Select All.
+pub(super) fn highlighted_pins(stage: &Stage, s: &Session) -> Vec<PrimPath> {
+    let mut pins = selected_pins(stage, s);
+    for (p, attr) in &s.selected_props {
+        if attr == "position" && !pins.contains(p) && is_pin(stage, p) {
+            pins.push(p.clone());
+        }
+    }
+    pins
+}
+
 /// Selects `pins` and no other group, property or keyframe.
 fn select(stage: &Stage, s: &mut Session, pins: &[PrimPath]) {
     s.selected_groups = pins
@@ -532,7 +544,11 @@ pub(crate) fn frame(
         });
     }
     let handles = handles;
-    let mut picked = selected_pins(cx.stage, &session.lock());
+    let mut picked = if handles.is_empty() {
+        Vec::new()
+    } else {
+        highlighted_pins(cx.stage, &session.lock())
+    };
     picked.retain(|p| handles.iter().any(|h| h.pin == *p));
     let before = picked.clone();
     for h in &handles {

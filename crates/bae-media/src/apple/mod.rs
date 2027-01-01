@@ -165,10 +165,9 @@ pub(crate) fn use_gpu(ctx: &bae_gpu::GpuContext) {
     }
 }
 
-/// This process's GPU memory against the device's recommended working set
-/// (memory is shared with the CPU: the working set is also the total).
+/// This process's GPU memory against the device's recommended working set.
 ///
-/// Metal's own count (`currentAllocatedSize`) is no measure of it: a texture
+/// On shared memory Metal's count (`currentAllocatedSize`) can overstate it: a texture
 /// over a decoded frame counts as the whole frame, so a frame counts once for
 /// each of its planes, and again while a texture cache holds on to it. Playing
 /// 4K movies it said 12 GB with under 4 in use, and the caches shrank and
@@ -179,6 +178,10 @@ pub(crate) fn metal_memory() -> Option<crate::GpuMemory> {
     let device = &metal.as_ref()?.0;
     let budget = device.recommendedMaxWorkingSetSize();
     let counted = device.currentAllocatedSize() as u64;
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    if !device.hasUnifiedMemory() {
+        return discrete_memory(budget, counted);
+    }
     let process = process_memory();
     let used = process.map_or(counted, |p| {
         counted.min(p.graphics + FRAMES.load(Ordering::Relaxed))
@@ -188,6 +191,18 @@ pub(crate) fn metal_memory() -> Option<crate::GpuMemory> {
         budget,
         total: budget,
         beside: Some(process.map_or(0, |p| p.other)),
+    })
+}
+
+/// Neither the process footprint nor the decoder service's allocations
+/// describe how much of a discrete card's own memory it has in use.
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+fn discrete_memory(budget: u64, used: u64) -> Option<crate::GpuMemory> {
+    (budget > 0).then_some(crate::GpuMemory {
+        used,
+        budget,
+        total: budget,
+        beside: None,
     })
 }
 
@@ -1836,6 +1851,15 @@ pub(crate) mod tests {
         MediaSource as _, PixelAspect, PixelFormat, VideoCodec,
     };
 
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    #[test]
+    fn intel_mac_discrete_memory_keeps_allocations_over_budget_visible() {
+        let memory = super::discrete_memory(4 << 30, 5 << 30).unwrap();
+        assert_eq!((memory.used, memory.budget), (5 << 30, 4 << 30));
+        assert_eq!(memory.beside, None);
+        assert_eq!(super::discrete_memory(0, 0), None);
+    }
+
     /// Metal counts a frame once for each texture over it.
     #[test]
     fn decoded_frames_count_once_as_gpu_memory() {
@@ -1847,6 +1871,10 @@ pub(crate) mod tests {
         };
         let gpu = crate::MediaGpu::new(ctx.clone());
         super::use_gpu(&ctx);
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        if super::metal_memory().is_some_and(|memory| memory.beside.is_none()) {
+            return;
+        }
         let metal = || {
             // SAFETY: only a figure is read.
             unsafe {

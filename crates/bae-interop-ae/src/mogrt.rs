@@ -96,7 +96,7 @@ fn collect(path: &Path, to: &Path) -> Result<PathBuf, Error> {
     let mut collected = archive(File::open(&inner).map_err(at(&inner))?)?;
     let mut aep = None;
     for i in 0..collected.len() {
-        let mut entry = collected.by_index(i).map_err(damaged)?;
+        let mut entry = bae_model::project::zip_entry(&mut collected, i).map_err(damaged)?;
         // Only what stays in the folder; AE's thumbnails are the panel's.
         let Some(name) = entry.enclosed_name().filter(|_| entry.is_file()) else {
             continue;

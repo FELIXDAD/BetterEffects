@@ -120,6 +120,7 @@ pub struct CreatePrimParams {
 
 impl Command for CreatePrim {
     type Params = CreatePrimParams;
+    crate::read_command_params!(CreatePrimParams { path, prim_type, index = default });
     type Output = PathOutput;
     const ID: &'static str = "prim.create";
     const TITLE: &'static str = "Create Prim";
@@ -159,6 +160,7 @@ pub struct CreateTextAnimatorParams {
 
 impl Command for CreateTextAnimator {
     type Params = CreateTextAnimatorParams;
+    crate::read_command_params!(CreateTextAnimatorParams { layer, name });
     type Output = PathOutput;
     const ID: &'static str = "text.create_animator";
     const TITLE: &'static str = "Create Text Animator";
@@ -211,6 +213,7 @@ pub struct DeletePrimParams {
 
 impl Command for DeletePrim {
     type Params = DeletePrimParams;
+    crate::read_command_params!(DeletePrimParams { path });
     type Output = ();
     const ID: &'static str = "prim.delete";
     const TITLE: &'static str = "Delete Prim";
@@ -309,6 +312,7 @@ fn move_notes(
 
 impl Command for MovePrim {
     type Params = MovePrimParams;
+    crate::read_command_params!(MovePrimParams { from, to, index = default });
     type Output = PathOutput;
     const ID: &'static str = "prim.move";
     const TITLE: &'static str = "Move Prim";
@@ -332,6 +336,7 @@ pub struct RenamePrimParams {
 
 impl Command for RenamePrim {
     type Params = RenamePrimParams;
+    crate::read_command_params!(RenamePrimParams { path, name });
     type Output = PathOutput;
     const ID: &'static str = "prim.rename";
     const TITLE: &'static str = "Rename Prim";
@@ -425,6 +430,7 @@ pub struct SetAttrParams {
 
 impl Command for SetAttr {
     type Params = SetAttrParams;
+    crate::read_command_params!(SetAttrParams { path, attr, value });
     type Output = ();
     const ID: &'static str = "attr.set";
     const TITLE: &'static str = "Set Value";
@@ -478,6 +484,7 @@ pub struct ClearAttrParams {
 
 impl Command for ClearAttr {
     type Params = ClearAttrParams;
+    crate::read_command_params!(ClearAttrParams { path, attr });
     type Output = ();
     const ID: &'static str = "attr.clear";
     const TITLE: &'static str = "Clear Attribute";
@@ -517,6 +524,12 @@ pub struct SetKeyParams {
 
 impl Command for SetKey {
     type Params = SetKeyParams;
+    crate::read_command_params!(SetKeyParams {
+        path,
+        attr,
+        time,
+        keyframe
+    });
     type Output = ();
     const ID: &'static str = "key.set";
     const TITLE: &'static str = "Set Keyframe";
@@ -548,6 +561,7 @@ pub struct RemoveKeyParams {
 
 impl Command for RemoveKey {
     type Params = RemoveKeyParams;
+    crate::read_command_params!(RemoveKeyParams { path, attr, time });
     type Output = ();
     const ID: &'static str = "key.remove";
     const TITLE: &'static str = "Remove Keyframe";
@@ -583,6 +597,12 @@ fn yes() -> bool {
 
 impl Command for SetExpression {
     type Params = SetExpressionParams;
+    crate::read_command_params!(SetExpressionParams {
+        path,
+        attr,
+        source = optional,
+        enabled = yes,
+    });
     type Output = ();
     const ID: &'static str = "attr.set_expression";
     const TITLE: &'static str = "Set Expression";
@@ -615,6 +635,7 @@ pub struct SetReferencesParams {
 
 impl Command for SetReferences {
     type Params = SetReferencesParams;
+    crate::read_command_params!(SetReferencesParams { path, references });
     type Output = ();
     const ID: &'static str = "prim.set_references";
     const TITLE: &'static str = "Set References";
@@ -645,6 +666,7 @@ pub struct CreateSublayerParams {
 
 impl Command for CreateSublayer {
     type Params = CreateSublayerParams;
+    crate::read_command_params!(CreateSublayerParams { id, index = default });
     type Output = ();
     const ID: &'static str = "sublayer.create";
     const TITLE: &'static str = "New Sublayer";
@@ -666,6 +688,7 @@ pub struct SetEditTargetParams {
 
 impl Command for SetEditTarget {
     type Params = SetEditTargetParams;
+    crate::read_command_params!(SetEditTargetParams { id });
     type Output = ();
     const ID: &'static str = "sublayer.set_edit_target";
     const TITLE: &'static str = "Set Edit Target";
@@ -835,6 +858,13 @@ pub struct MoveOpinionsParams {
 
 impl Command for MoveOpinions {
     type Params = MoveOpinionsParams;
+    crate::read_command_params!(MoveOpinionsParams {
+        path,
+        attr = default,
+        from,
+        to,
+        keep = default,
+    });
     type Output = ();
     const ID: &'static str = "opinion.move";
     const TITLE: &'static str = "Push Down Overrides";
@@ -866,6 +896,7 @@ pub struct MoveUp {
 
 impl Command for MoveOpinionsUp {
     type Params = MoveOpinionsUpParams;
+    crate::read_command_params!(MoveOpinionsUpParams { moves });
     type Output = ();
     const ID: &'static str = "opinion.move_up";
     const TITLE: &'static str = "Edit in That Layer";
@@ -926,6 +957,7 @@ pub struct FlattenSublayerParams {
 
 impl Command for FlattenSublayer {
     type Params = FlattenSublayerParams;
+    crate::read_command_params!(FlattenSublayerParams { from, into, keep = default });
     type Output = ();
     const ID: &'static str = "sublayer.merge";
     const TITLE: &'static str = "Merge Sublayer";
@@ -971,6 +1003,7 @@ pub struct SetAssetFileParams {
 
 impl Command for SetAssetFile {
     type Params = SetAssetFileParams;
+    crate::read_command_params!(SetAssetFileParams { path, file });
     type Output = ();
     const ID: &'static str = "asset.set_file";
     const FILESYSTEM: bool = true;

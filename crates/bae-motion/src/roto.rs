@@ -36,6 +36,17 @@ pub struct Params {
 
 impl Command for Stroke {
     type Params = Params;
+    bae_model::read_command_params!(Params {
+        layer,
+        time,
+        points,
+        radius,
+        background,
+        refine = default,
+        manual = default,
+        quick = default,
+        new_base = default,
+    });
     type Output = PrimPath;
     const ID: &'static str = "roto.stroke";
     const TITLE: &'static str = "Object Matte Stroke Foreground";
@@ -236,6 +247,7 @@ pub struct SpanParams {
 
 impl Command for EditSpan {
     type Params = SpanParams;
+    bae_model::read_command_params!(SpanParams { effect, base, range = optional });
     type Output = ();
     const ID: &'static str = "roto.span";
     const TITLE: &'static str = "Edit Propagation Span";
@@ -326,6 +338,12 @@ pub struct FreezeParams {
 }
 impl Command for Freeze {
     type Params = FreezeParams;
+    bae_model::read_command_params!(FreezeParams {
+        effect,
+        file = optional,
+        start = default,
+        duration = default,
+    });
     type Output = ();
     const ID: &'static str = "roto.freeze";
     // AE 26 names freezing and unfreezing alike (BEE LStr/0927).
