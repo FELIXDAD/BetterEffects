@@ -1,0 +1,36 @@
+name: SDK C Artisan view13 Linux
+on:
+  push:
+    branches: ['tmp/sdk-c-artisan-07']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 60
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          save-if: false
+      - run: |
+          set -euo pipefail
+          mkdir results
+          bash .github/artisan07.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-c-view13
+          path: results/
+          retention-days: 5
