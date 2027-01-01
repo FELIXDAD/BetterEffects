@@ -1,0 +1,40 @@
+name: Mac size check before the 0.2.17 release cut
+'on':
+  push:
+    branches: [tmp/train-budget017-2]
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+env:
+  BAE_BUILD_SHA: 1eda06c3395a2500e5406e89869a3e6183aaf23a
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  size:
+    runs-on: macos-26
+    timeout-minutes: 130
+    steps:
+    - uses: actions/checkout@v4
+      with: {ref: '1eda06c3395a2500e5406e89869a3e6183aaf23a', persist-credentials: false}
+    - run: |
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        test "$(uname -m)" = arm64
+        rustup toolchain install || rustup show
+        cargo metadata --locked --no-deps --format-version 1 > /dev/null
+    - run: |
+        set -euo pipefail
+        export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/bae --remap-path-prefix=$HOME=/home"
+        rc=0
+        cargo xtask size --json size-report.json 2>&1 | tee size.log || rc=$?
+        bin=$(jq -r .binary size-report.json)
+        grep -aFq "$BAE_BUILD_SHA" "$bin"
+        echo "Headroom $((44040192 - $(jq -r .bytes size-report.json))) bytes" | tee -a size.log
+        exit "$rc"
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: mac-size
+        path: |
+          size-report.json
+          size.log
+        retention-days: 7
