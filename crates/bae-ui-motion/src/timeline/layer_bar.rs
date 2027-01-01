@@ -387,18 +387,27 @@ impl TimelinePanel {
         self.bars.push((bar, layer.clone()));
         #[cfg(test)]
         self.last_bars.push((layer.clone(), bar));
-        let c = theme::layer_bar_color(label_of(stage, layer), selected);
-        let p = ui.painter().with_clip_rect(graph);
-        p.rect_filled(bar, 0.0, c);
-        // AE's bevel: a lighter top edge (much lighter when selected), a darker
-        // bottom edge.
-        let top = theme::lerp(c, Color32::WHITE, if selected { 0.35 } else { 0.02 });
-        p.hline(bar.x_range(), bar.top() + 0.5, Stroke::new(1.0, top));
-        p.hline(
-            bar.x_range(),
-            bar.bottom() - 0.5,
-            Stroke::new(1.0, theme::lerp(c, Color32::BLACK, 0.2)),
-        );
+        {
+            let mut c = theme::layer_bar_color(label_of(stage, layer), selected);
+            let bar = if let Some(motion) = &mut self.peer_motion {
+                motion.bar(layer, bar, &mut c)
+            } else {
+                bar
+            };
+            let p = ui.painter().with_clip_rect(graph.union(bar));
+            if bar.height() > 0. {
+                p.rect_filled(bar, 0.0, c);
+                // AE's bevel: a lighter top edge (much lighter when selected), a darker
+                // bottom edge.
+                let top = theme::lerp(c, Color32::WHITE, if selected { 0.35 } else { 0.02 });
+                p.hline(bar.x_range(), bar.top() + 0.5, Stroke::new(1.0, top));
+                p.hline(
+                    bar.x_range(),
+                    bar.bottom() - 0.5,
+                    Stroke::new(1.0, theme::lerp(c, Color32::BLACK, 0.2)),
+                );
+            }
+        }
         let edge = 5.0;
         // An edge is caught from just outside the bar, too.
         let resp = ui

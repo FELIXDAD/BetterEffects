@@ -78,6 +78,34 @@ pub struct System {
 
 pub use platform::{addresses, load, system, uptime};
 
+/// The desktop's current preference for reducing interface animation.
+pub fn reduced_motion() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+        // SAFETY: both NSWorkspace getters are read-only and available on our minimum OS.
+        unsafe {
+            let workspace: Option<Retained<AnyObject>> =
+                msg_send![class!(NSWorkspace), sharedWorkspace];
+            workspace.is_some_and(|w| msg_send![&*w, accessibilityDisplayShouldReduceMotion])
+        }
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+        };
+        let mut enabled = 1i32;
+        // SAFETY: this action writes a BOOL into the supplied storage.
+        unsafe {
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0);
+        }
+        enabled == 0
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    false
+}
+
 /// Whether this Intel process is running under Rosetta on Apple silicon.
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 pub fn translated() -> bool {
