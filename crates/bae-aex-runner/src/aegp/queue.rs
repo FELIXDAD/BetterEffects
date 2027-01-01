@@ -700,3 +700,28 @@ pub(super) fn module_suite(version: i32) -> Option<*const c_void> {
     ];
     by_name(ae::kAEGPOutputModuleSuite, version, &given, &TABLES)
 }
+
+#[test]
+fn a_general_listener_can_be_registered_removed_and_registered_again() {
+    // AE 26.2.1, case 100: all three returned zero. Neither manual
+    // nor scripted queue renders reached a listener callback.
+    let suite = super::own(ae::kAEGPRenderQueueMonitorSuite, 1).unwrap();
+    let plugin = crate::general::test_general(false);
+    let sibling = crate::general::test_general(false);
+    let mut tag = 0u8;
+    let data = std::ptr::from_mut(&mut tag).cast();
+    // SAFETY: this test owns the refcon and the block of optional callbacks.
+    // The acquired table is permanent and has the SDK's v1 layout.
+    unsafe {
+        let suite = &*suite.cast::<ae::AEGP_RenderQueueMonitorSuite1>();
+        let register = suite.AEGP_RegisterListener.unwrap();
+        let remove = suite.AEGP_DeregisterListener.unwrap();
+        let callbacks = std::mem::zeroed::<ae::AEGP_RQM_FunctionBlock1>();
+        assert_eq!(register(plugin, data, &callbacks), 0);
+        assert_ne!(remove(sibling, data), 0);
+        assert_eq!(remove(plugin, data), 0);
+        assert_eq!(register(plugin, data, &callbacks), 0);
+        assert_ne!(register(plugin, data, std::ptr::null()), 0);
+        assert_eq!(remove(plugin, data), 0);
+    }
+}
