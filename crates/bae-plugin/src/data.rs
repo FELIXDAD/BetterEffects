@@ -4,10 +4,12 @@
 use crate::{Diagnostic, PackageSource, manifest::DataDecl};
 use std::{path::Path, sync::OnceLock};
 
+/// Parsed data shared between a loaded package and its host editors.
 pub type Payload = std::sync::Arc<dyn std::any::Any + Send + Sync>;
 type Reader = fn(&str, &Path, &[u8]) -> Result<Payload, String>;
 static READER: OnceLock<Reader> = OnceLock::new();
 
+/// Install the host's data validators before inspecting or loading packages.
 pub fn set_reader(reader: Reader) {
     let _ = READER.set(reader);
 }
