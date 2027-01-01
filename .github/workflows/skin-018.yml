@@ -1,0 +1,62 @@
+name: Skin linux2
+on:
+  push:
+    branches: [tmp/skin-018-linux2]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Install system font discovery and development files
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev fonts-dejavu-core fonts-noto-cjk libasound2-dev libudev-dev
+      - name: Confirm both failures on the old reader
+        run: |
+          git checkout --detach "$GITHUB_SHA^2"
+          status=0
+          cargo test --locked -p bae-ui --lib -- skin::tests::v2_skins_use_classic_defaults skin::tests::skin_ids_survive > result.log 2>&1 || status=$?
+          tail -70 result.log
+          test "$status" = 101
+          grep -F 'v2_skins_use_classic_defaults_and_validate_before_activation ... FAILED' result.log
+          grep -F 'skin_ids_survive_the_name_change ... FAILED' result.log
+      - name: Check pre-release selection handoff
+        run: |
+          git checkout --detach "$GITHUB_SHA^3"
+          cargo test --locked -p bae-ui --lib -- skin::tests::skin_ids_survive
+      - name: Switch to integrated source
+        if: always() && !cancelled()
+        run: git checkout --detach "$GITHUB_SHA"
+      - name: Check UI and parser
+        if: always() && !cancelled()
+        run: cargo clippy --locked -p bae-prefs -p bae-ui --all-targets -- -D warnings
+      - name: Check static icon parsing
+        if: always() && !cancelled()
+        run: cargo test --locked -p bae-prefs --features skin --lib -- skin::icon::tests
+      - name: Check integrated configurations, preferences and assets
+        if: always() && !cancelled()
+        run: cargo test --locked -p bae-ui --lib -- skin::tests skin::archive::tests skin::assets::tests skin::metrics::tests icons::vector::tests settings::tests::skin settings::skins::tests temporary_skin_layout --test-threads=1
+      - name: Check application and motion workbench
+        if: always() && !cancelled()
+        run: cargo clippy --locked -p bae-shell -p bae-ui-motion --all-targets -- -D warnings
+      - name: Check startup and file events
+        if: always() && !cancelled()
+        run: cargo test --locked -p bae-shell --lib -- shift_recovery_only_changes_the_skin an_external_save_cannot_replace --test-threads=1
