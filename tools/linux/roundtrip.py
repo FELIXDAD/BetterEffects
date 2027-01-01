@@ -50,6 +50,7 @@ g.addProperty("ADBE Vector Graphic - Fill").property("Color").setValue([0.1, 0.8
 var pos = l.property("Transform").property("Position");
 pos.setValueAtTime(0, [48, 90]);
 pos.setValueAtTime(1, [272, 90]);
+c.openInViewer();
 app.project.save(new File(%s)); "saved project";
 """ % json.dumps(str(project)))
     frames(bae, project, out / "frames")
@@ -63,6 +64,12 @@ var c = app.project.items.addComp("Movie", 320, 180, 1, 2, 24);
 c.layers.add(f);
 var t = c.layers.addText("你好，世界");
 t.name = "中文";
+var p = t.property("ADBE Text Properties").property("ADBE Text Document");
+var v = p.value;
+v.fontSize = 24;
+v.fillColor = [1, 1, 1];
+p.setValue(v);
+t.position.setValue([20, 42]);
 c.openInViewer();
 app.project.save(new File(%s)); "saved project";
 """ % (json.dumps(str(movie)), json.dumps(str(clip))))
