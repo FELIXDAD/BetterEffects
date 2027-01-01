@@ -596,4 +596,133 @@ fn command_readers_match_serde() {
         affect_all: true,
     });
     reader::case!(crate::stereo_rig::CreateStereoRig { camera: "/a" });
+    reader::case!(crate::text::ConvertTextKind {
+        layer: "/a",
+        text_box: null,
+        edits: [],
+        anchor_point: null,
+        time: null,
+    });
+    reader::case!(crate::text::ConvertTextOrientation {
+        layers: [],
+        orientation: "horizontal"
+    });
+    reader::case!(crate::text::SetText {
+        layer: "/a",
+        text: "example",
+        edits: [],
+        time: null
+    });
+    reader::case!(crate::text::SetTextBox {
+        layer: "/a",
+        position: [1, 1],
+        size: [1, 1]
+    });
+    reader::case!(crate::text::SetTextStyle {
+        layers: [],
+        time: null,
+        style: {},
+        range: null
+    });
+    reader::case!(crate::text_animators::AddTextSelector {
+        animator: null,
+        layers: [],
+        selector: "example",
+    });
+    reader::case!(crate::text_animators::AnimateText {
+        layers: [],
+        animator: null,
+        axes: [],
+        property: "example",
+    });
+    reader::case!(crate::text_animators::RemoveTextAnimators { layers: [] });
+    reader::case!(crate::text_convert::ConvertToEditableText { layers: [] });
+    reader::case!(crate::text_outlines::CreateMasksFromText {
+        layers: [],
+        time: null,
+        chars: null,
+        label: null,
+    });
+    reader::case!(crate::text_outlines::CreateShapesFromText {
+        layers: [],
+        time: null,
+        chars: null,
+        label: null,
+    });
+    reader::case!(crate::text_outlines::PerCharacter3d {
+        layers: [],
+        enabled: null
+    });
+    reader::case!(crate::text_paste::PasteTextFormatting {
+        layers: [],
+        time: null,
+        range: null,
+        style: {},
+        paragraph: null,
+    });
+    reader::case!(crate::text_path::SetTextPath {
+        layer: "/a",
+        mask: null
+    });
+    reader::case!(crate::time::FreezeFrame {
+        layers: [],
+        time: 1
+    });
+    reader::case!(crate::time::FreezeOnLastFrame { layers: [] });
+    reader::case!(crate::time::SetModelClip {
+        layers: [],
+        clip: "example"
+    });
+    reader::case!(crate::time::SetTimeRemap {
+        layers: [],
+        enabled: true
+    });
+    reader::case!(crate::time::TimeReverse { layers: [] });
+    reader::case!(crate::time::TimeStretch {
+        layers: [],
+        stretch: null,
+        new_duration: null,
+        hold: "in_point",
+        time: null,
+    });
+    reader::case!(crate::tracker::AddPoint { tracker: "/a" });
+    reader::case!(crate::tracker::ConfigureTracker {
+        tracker: "/a",
+        values: {}
+    });
+    reader::case!(crate::tracker::CreateTracker {
+        layer: "/a",
+        center: [1, 1],
+        stabilize: true,
+        property_target: null,
+    });
+    reader::case!(crate::tracker::RecordTrack {
+        tracker: "/a",
+        frames: []
+    });
+    reader::case!(crate::tracker::ResetTracker { tracker: "/a" });
+    reader::case!(crate::tracker::ApplyTrack {
+        tracker: "/a",
+        axes: "xy"
+    });
+    reader::case!(crate::tracker::RecordStabilization {
+        effect: "/a",
+        quality: 1,
+        frames: []
+    });
+    reader::case!(crate::unprecompose::Unprecompose {
+        layers: [],
+        allow_changes: true,
+        cleanup: [],
+    });
+    reader::case!(crate::vector_outlines::CreateShapesFromVectorLayer {
+        layers: [],
+        label: null
+    });
+    reader::case!(crate::work_area::LiftWorkArea {
+        comp: "/a",
+        layers: [],
+        extract: true,
+        above: true,
+    });
 }

@@ -208,6 +208,12 @@ pub struct AnimateTextParams {
 
 impl Command for AnimateText {
     type Params = AnimateTextParams;
+    bae_model::read_command_params!(AnimateTextParams {
+        layers = default,
+        animator = default,
+        axes = default,
+        property,
+    });
     type Output = AnimatorsOutput;
     const ID: &'static str = "text.animate";
     const TITLE: &'static str = "Animate Text";
@@ -402,6 +408,11 @@ fn range() -> String {
 
 impl Command for AddTextSelector {
     type Params = AddTextSelectorParams;
+    bae_model::read_command_params!(AddTextSelectorParams {
+        animator = default,
+        layers = default,
+        selector = range,
+    });
     type Output = PathOutput;
     const ID: &'static str = "text.add_selector";
     const TITLE: &'static str = "Add Text Selector";
@@ -499,6 +510,7 @@ pub struct RemoveTextAnimatorsParams {
 
 impl Command for RemoveTextAnimators {
     type Params = RemoveTextAnimatorsParams;
+    bae_model::read_command_params!(RemoveTextAnimatorsParams { layers });
     type Output = ();
     const ID: &'static str = "text.remove_animators";
     const TITLE: &'static str = "Remove All Text Animators";
