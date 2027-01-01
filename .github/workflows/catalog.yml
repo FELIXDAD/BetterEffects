@@ -1,0 +1,46 @@
+name: Paired native effect registration test subjects
+on:
+  push:
+    branches: ['tmp/sdk-019-catalog-*']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      CARGO_TERM_COLOR: never
+      BASE: 10e92330e6c6365972e9906b158fe8d5909d07f4
+      DEV: 7ce9150cd4fcee86e3b65501d95e495d7cbdb9df
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Pin both sources and the compiler
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD^)" = "$DEV"
+          cp .github/catalog-recipient.pem "$RUNNER_TEMP/recipient.pem"
+          cp .github/catalog-subjects.sh "$RUNNER_TEMP/subjects.sh"
+          git fetch --no-tags --depth=1 origin refs/tags/v0.2.18:refs/tags/v0.2.18
+          test "$(git rev-parse v0.2.18^{commit})" = "$BASE"
+          git switch --detach "$DEV"
+          git diff --exit-code "$BASE" "$DEV" -- rust-toolchain.toml .cargo/config.toml
+          rustup toolchain install || rustup show
+          rustc -vV
+          cargo --version
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Build, verify and seal only the local test executables
+        run: bash "$RUNNER_TEMP/subjects.sh"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalog-test-inputs-arm64
+          path: ${{ runner.temp }}/measurements
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
