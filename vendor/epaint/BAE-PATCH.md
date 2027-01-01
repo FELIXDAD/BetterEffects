@@ -18,7 +18,7 @@ egui 0.36.2 的 epaint 用 skrifa 0.44 + harfrust 0.12（+ read-fonts 0.41），
 
 ## 改了什么
 
-在 Windows 上，`FontTweak::baseline_shift_factor` 让界面补字字体在加载时平移上下边界，保持行高不变。字库自报的基线和字形中线相差较大时，用它吸收与主字体的差值，避免基线和绘制偏移分别取整。默认值为零。回归测试见 `bold_title_and_buttons_ignore_fallback_line_metrics`。
+在 Windows 上，`FontData::baseline_shift_factor` 让界面补字字体在加载时平移上下边界，保持行高不变。字库自报的基线和字形中线相差较大时，用它吸收与主字体的差值，避免基线和绘制偏移分别取整。默认值为零。回归测试见 `bold_title_and_buttons_ignore_fallback_line_metrics`。
 
 和 crates.io 原版的差别只有：
 

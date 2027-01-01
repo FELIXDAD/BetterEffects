@@ -119,6 +119,12 @@ pub struct FontData {
 
     /// Extra scale and vertical tweak to apply to all text of this font.
     pub tweak: FontTweak,
+
+    /// Move the baseline down by this fraction of an em before snapping,
+    /// without changing the line height. Applied once when loading the face.
+    #[cfg(windows)]
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub baseline_shift_factor: f32,
 }
 
 impl FontData {
@@ -126,6 +132,8 @@ impl FontData {
         Self {
             font: Cow::Borrowed(font),
             index: 0,
+            #[cfg(windows)]
+            baseline_shift_factor: 0.0,
             tweak: Default::default(),
         }
     }
@@ -134,6 +142,8 @@ impl FontData {
         Self {
             font: Cow::Owned(font),
             index: 0,
+            #[cfg(windows)]
+            baseline_shift_factor: 0.0,
             tweak: Default::default(),
         }
     }
@@ -223,12 +233,6 @@ pub struct FontTweak {
     /// Example value: `-0.2`.
     pub y_offset_factor: f32,
 
-    /// Move the baseline down by this fraction of an em before snapping,
-    /// without changing the line height. Applied once when loading the face.
-    #[cfg(windows)]
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub baseline_shift_factor: f32,
-
     /// Shift font's glyphs downwards by this amount of logical points.
     /// this is only a visual effect and does not affect the text layout.
     ///
@@ -274,8 +278,6 @@ impl Default for FontTweak {
         Self {
             scale: 1.0,
             y_offset_factor: 0.0,
-            #[cfg(windows)]
-            baseline_shift_factor: 0.0,
             y_offset: 0.0,
             hinting: None,
             hinting_target: HintingTarget::default(),
@@ -988,14 +990,8 @@ impl FontsImpl {
         let mut fonts_by_name: ahash::HashMap<String, FontFaceKey> = Default::default();
         for (name, font_data) in &definitions.font_data {
             let blob = blob_from_font_data(font_data);
-            let font_face = FontFace::new(
-                options,
-                name.clone(),
-                blob,
-                font_data.index,
-                font_data.tweak.clone(),
-            )
-            .unwrap_or_else(|err| panic!("Error parsing {name:?} TTF/OTF font file: {err}"));
+            let font_face = FontFace::new(options, name.clone(), blob, font_data)
+                .unwrap_or_else(|err| panic!("Error parsing {name:?} TTF/OTF font file: {err}"));
             let key = FontFaceKey::new();
             fonts_by_id.insert(key, font_face);
             fonts_by_name.insert(name.clone(), key);
