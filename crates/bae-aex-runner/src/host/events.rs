@@ -510,6 +510,8 @@ impl Module {
             answer.drag = press.send_drag != 0 && !last_time;
             result.values = self.edited(call, rerender)?;
             if !result.values.is_empty() {
+                // Older controls can edit on a click without setting HANDLED.
+                answer.handled |= click && event.param == bae_aex_host::ui::HANDLES;
                 self.update_params_ui(&mut data, &mut list)?;
             }
             result.controls = Self::changed_controls(call, &before);
