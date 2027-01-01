@@ -6468,3 +6468,61 @@ fn blend_mode_numbers_round_trip_without_changing_the_project_schema() {
         Some(Value::Enum("multiply".into()))
     );
 }
+
+#[test]
+fn a_curve_panel_reads_and_eases_the_selected_time_remap_keys() {
+    let mut fx = Fx::new();
+    let result = fx.ok(r#"
+        var sub = app.project.items.addComp("Source", 128, 128, 1, 4, 25);
+        var c = app.project.items.addComp("Outer", 128, 128, 1, 4, 25);
+        var layer = c.layers.add(sub);
+        layer.timeRemapEnabled = true;
+        layer.selected = false;
+        layer.timeRemap.setSelectedAtKey(1, true);
+        layer.timeRemap.setSelectedAtKey(2, true);
+        var layers = c.selectedLayers, props = c.selectedProperties;
+        var found = [layers.length, props.length], bez = KeyframeInterpolationType.BEZIER;
+        for (var i = 0; i < props.length; i++) {
+            var p = props[i];
+            if (p.propertyType !== PropertyType.PROPERTY || p.propertyValueType !== PropertyValueType.OneD ||
+                !p.canVaryOverTime || p.numKeys < 2 || !p.isInterpolationTypeValid(bez)) continue;
+            var keys = p.selectedKeys;
+            if (keys.length !== 2) continue;
+            found.push(p.matchName, keys, p.keyTime(keys[0]), p.keyTime(keys[1]),
+                        p.keyValue(keys[0]), p.keyValue(keys[1]), p.keyInTemporalEase(keys[1])[0].speed);
+            for (var j = 0; j < keys.length; j++) {
+                p.setInterpolationTypeAtKey(keys[j], bez, bez);
+                p.setTemporalEaseAtKey(keys[j], [new KeyframeEase(0, 100 / 3)]);
+            }
+            found.push(p.keyInTemporalEase(keys[1])[0].speed, p.valueAtTime(1, true));
+        }
+        found
+    "#);
+    assert_eq!(
+        result,
+        norm(json!([
+            1,
+            1,
+            "ADBE Time Remapping",
+            [1, 2],
+            0,
+            4,
+            0,
+            4,
+            1,
+            0,
+            0.625
+        ]))
+    );
+    let outer = fx
+        .comps()
+        .into_iter()
+        .find(|p| query::display_name_of(&fx.stage, p) == "Outer")
+        .unwrap();
+    let evaluated = bae_anim::evaluate_comp(&fx.stage, &outer, Time(SEC)).unwrap();
+    let layer = &query::comp_layers(&fx.stage, &outer)[0];
+    let bae_anim::LayerSource::Comp { time, .. } = &evaluated.layer(layer).unwrap().source else {
+        panic!("missing precomp");
+    };
+    assert_eq!(*time, Time::from_seconds(0.625));
+}
