@@ -1,0 +1,42 @@
+name: Check integrated Linux release executable size
+on:
+  push:
+    branches: [tmp/size-018-linux2]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libssl-dev pkg-config
+          rustup show
+      - name: Measure without packaging
+        run: |
+          set -euo pipefail
+          export BAE_BUILD_SHA="$(git rev-parse HEAD^)"
+          git switch --detach "$BAE_BUILD_SHA"
+          out="$RUNNER_TEMP/measure"
+          mkdir -p "$out"
+          echo "$BAE_BUILD_SHA" > "$out/commit"
+          cargo xtask size --no-breakdown --json "$out/xtask.json" || test -s "$out/xtask.json"
+          binary=$(jq -r .binary "$out/xtask.json")
+          test "$(stat -c %s "$binary")" = "$(jq -r .bytes "$out/xtask.json")"
+          grep -aFq "$BAE_BUILD_SHA" "$binary"
+          sha256sum "$binary" > "$out/hash"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-release
+          path: ${{ runner.temp }}/measure/
+          if-no-files-found: warn
+          retention-days: 5
