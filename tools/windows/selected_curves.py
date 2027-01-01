@@ -1,6 +1,6 @@
 """Read the same timeline keys through ScriptUI and CEP on an idle Windows test desktop.
 
-    python tools/windows/selected_curves.py path/to/bae.exe unused_output_folder
+    python tools/windows/selected_curves.py path/to/bae.exe unused_output_folder [--panels-only]
 """
 
 import difflib
@@ -9,12 +9,14 @@ import os
 from pathlib import Path
 import re
 import sys
+from types import SimpleNamespace
 
 from bae_window import Bae, until
 from covered_panel import COLORS, SIDE, Screen
 from extension_pages import make
 from guides_and_axes import result
 from panel_checks import unsigned
+from seal_dialogs import click_menu
 from use_mouse import Mouse, TIMELINE, press
 
 COMPAT = Path(__file__).resolve().parents[2] / "crates/bae-script/tests/compat"
@@ -57,7 +59,7 @@ def reference(d):
     print("Matched", len(actual), "AE property rows", flush=True)
 
 
-def check(d, folder):
+def check(d, folder, panels_only):
     def selected(label, want):
         d.settle()
         got = result(d, READ)
@@ -73,6 +75,29 @@ def check(d, folder):
         a.selected = false; b.selected = true;
         c.openInViewer(); c.time = 1; "made";
     """) == "made"
+    if panels_only:
+        assert result(d, """
+            app.project.activeItem.layer(1).timeRemap.setSelectedAtKey(2, true); "first";
+        """) == "first"
+    else:
+        timeline_selection(d, selected)
+    assert result(d, """
+        var c = app.project.activeItem;
+        c.layer(2).timeRemap.setSelectedAtKey(1, true); "second";
+    """) == "second"
+    want = "2 layers 1 / 2"
+    selected("keys from two precomps", want)
+    try:
+        script_panel(d, want)
+        selected("ScriptUI focus", want)
+    finally:
+        if d.menus():
+            press("Esc Esc")
+        extension_panel(d, folder, want)
+        selected("CEP focus", want)
+
+
+def timeline_selection(d, selected):
     assert until(lambda: d.rects("“Retimed” · Duration Bar$"), 30, "the layer in the Timeline")
     d.pace()
     keys = d.show("Retimed", "U", "Time Remap · Keyframe")
@@ -97,30 +122,25 @@ def check(d, folder):
     press("U")
     assert until(lambda: not d.rects("“Retimed” · Time Remap · Keyframe", TIMELINE), 10, "collapse")
     selected("collapsed row", "1 layers 2")
-    assert result(d, """
-        var c = app.project.activeItem;
-        c.layer(2).timeRemap.setSelectedAtKey(1, true); "second";
-    """) == "second"
-    want = "2 layers 1 / 2"
-    selected("keys from two precomps", want)
-    # On a 1080p desktop the native Window menu scrolls. Its accessibility
-    # tree also includes items outside the screen, so reveal the last rows.
-    d.hand.click(d.middle("^Window$", (0, 20, 700, 50)))
-    assert until(d.menus, 8, "Window menu")
-    press("End")
-    d.settle()
-    d.hand.click(d.middle(r"^ReadCurves\.jsx$"))
+
+
+def script_panel(d, want):
+    # Read the native menu's highlighted item. UI Automation also returns
+    # off-screen coordinates for scrolled items on a 1080p desktop.
+    click_menu(SimpleNamespace(d=d, app=d.bae), "Window/ReadCurves.jsx")
     assert until(lambda: d.rects("^Read curves$"), 30, "ScriptUI button")
     d.hand.click(d.middle("^Read curves$"))
     assert until(lambda: d.rects("^" + want + "$"), 15, "ScriptUI readback")
-    selected("ScriptUI focus", want)
+    d.settle()
     d.bae.shot("script-panel")
 
+
+def extension_panel(d, folder, want):
     def page():
         box, count = Screen().of("green")
         return box if count > 1000 else None
 
-    d.menu("Window", "Extensions", "Cover green")
+    click_menu(SimpleNamespace(d=d, app=d.bae), "Window/Extensions/Cover green")
     box = until(page, 60, "CEP page")
     assert box
     d.settle()
@@ -129,7 +149,7 @@ def check(d, folder):
     answer = folder / "green.txt"
     assert until(lambda: answer.exists() and answer.stat().st_size, 30, "CEP readback")
     assert answer.read_text() == want, answer.read_text()
-    selected("CEP focus", want)
+    d.settle()
     d.bae.shot("extension-panel")
 
 
@@ -152,10 +172,10 @@ def main():
         bae.prepared()
         bae.front()
         d = Mouse(bae, "")
-        try:
+        panels_only = "--panels-only" in sys.argv
+        if not panels_only:
             reference(d)
-        finally:
-            check(d, folder)
+        check(d, folder, panels_only)
     except Exception:
         if bae:
             bae.shot("failed")
