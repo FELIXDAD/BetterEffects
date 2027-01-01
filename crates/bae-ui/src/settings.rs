@@ -684,7 +684,14 @@ impl SettingsDialog {
         // Enter is OK even on a focused button or menu (AE); Space clicks it.
         let enter = crate::dialog::take_enter(ctx);
         let id = egui::Id::new("bae-settings");
-        if let Some(o) = dialog::window(ctx, id, tr(title()), |ui| self.contents(ui)) {
+        // Use the side margins before making the right-hand buttons scroll
+        // out of sight. Keep the page columns at their measured widths.
+        let work = dialog::work_area(ctx);
+        let side = ((work.width() - SIZE.x) * 0.5 - 1.0).clamp(4.0, dialog::MARGIN);
+        let inset = egui::Margin::symmetric(side as i8, dialog::MARGIN as i8);
+        if let Some(o) = dialog::window_inset(ctx, id, tr(title()), inset, |ui| {
+            self.contents(ui, work.height())
+        }) {
             outcome = o;
         } else if dialog::closed_by_title_bar(ctx, id) {
             window_open = false;
@@ -767,11 +774,10 @@ impl SettingsDialog {
     }
 
     /// Page list | current page | OK, Cancel, Previous, Next at the top right.
-    fn contents(&mut self, ui: &mut Ui) -> Outcome {
+    fn contents(&mut self, ui: &mut Ui, work_height: f32) -> Outcome {
         let mut outcome = Outcome::None;
         // Lower where the app's window is.
-        let room =
-            dialog::work_area(ui.ctx()).height() - dialog::TITLE_BAR_H - 2.0 * dialog::MARGIN;
+        let room = work_height - dialog::TITLE_BAR_H - 2.0 * dialog::MARGIN;
         let height = SIZE.y.min(room - 24.0).max(200.0);
         let texts = [tr("OK"), tr("Cancel"), tr("Previous"), tr("Next")];
         let button_w = texts
