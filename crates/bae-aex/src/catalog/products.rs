@@ -4,7 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use bae_aex_host::scan::{Found, Installed, scan_if, scan_indexed};
 use bae_platform::discovered::{Discoveries, NATIVE, Product};
@@ -12,12 +13,15 @@ use parking_lot::Mutex;
 
 use super::{Known, category, is_needed, registry_id, stamp};
 
+type Busy = Box<dyn Fn() -> bool + Send + Sync>;
+
 #[derive(Clone, Default)]
 pub(crate) struct Index {
     list: Option<Discoveries>,
     own: Vec<PathBuf>,
     plugins: PathBuf,
     files: Arc<Mutex<Files>>,
+    busy: Arc<OnceLock<Busy>>,
 }
 
 #[derive(Default)]
@@ -158,6 +162,13 @@ impl Index {
         self.list = Some(list);
         self.plugins.clone_from(&dirs.user_plugins);
         self.own = dirs.own_folders(bae_platform::OwnFolder::PlugIns);
+    }
+
+    /// Called only on the scanner thread, without holding the index lock.
+    pub(crate) fn wait_idle(&self) {
+        while self.busy.get().is_some_and(|busy| busy()) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     fn external(&self, path: &Path) -> bool {
@@ -373,6 +384,12 @@ impl Known {
 }
 
 impl crate::Again {
+    /// Install the application's playback and export probe once for all
+    /// scanner handles. Capture the application weakly so shutdown can proceed.
+    pub fn watch_busy(&self, is_busy: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self.known.products.busy.set(Box::new(is_busy));
+    }
+
     pub fn apply_versions(&self, ids: &BTreeSet<String>) {
         self.while_scanning(|| {
             let mut files = self.known.products.files.lock();
@@ -392,6 +409,7 @@ impl crate::Again {
             }
             files.pending.retain(|id, _| !ids.contains(id));
             drop(files);
+            self.known.products.wait_idle();
             crate::stay::unload(&paths);
             self.search_again();
         });

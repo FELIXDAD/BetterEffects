@@ -293,6 +293,7 @@ impl Again {
     }
 
     fn search_again(&self) -> catalog::Changes {
+        self.known.products.wait_idle();
         let (found, gone) = (self.packages).search_again(&bae_plugin::plugin_dirs(&self.dirs));
         let cache = catalog::CacheFile::new(self.dirs.cache.join("aex-plugins.json"));
         let folders = searched(&self.dirs);

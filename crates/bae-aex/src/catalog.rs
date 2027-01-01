@@ -794,6 +794,9 @@ fn register_known(
         }
     }
     known.products.keep(&found, &done.general, registries);
+    if again {
+        known.products.wait_idle();
+    }
     let gone = known.drop_missing(registries, &found);
     found.retain(|f| !known.has(f));
     let mut files: BTreeMap<PathBuf, Vec<Installed>> = BTreeMap::new();
