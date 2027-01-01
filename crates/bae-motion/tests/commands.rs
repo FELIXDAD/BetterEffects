@@ -6600,3 +6600,310 @@ fn solids_folder_takes_only_new_sources_and_survives_reopening() {
     assert_eq!(query::display_name_of(&f.stage, &rebuilt), "Child");
     assert_eq!(add(&mut f, "null").parent(), Some(rebuilt));
 }
+
+#[test]
+fn new_keyframe_inherits_easy_ease_after_f9_but_linear_stays_linear() {
+    let mut f = Fx::new();
+    let comp = f.comp();
+    let layer = f.layer(&comp, "solid", json!({}));
+    let attr = "transform:position";
+    f.run("attr.set_at", json!({"path": layer, "attr": attr, "time": 0, "value": {"type": "vec3", "value": [0, 0, 0]}, "auto_key": true, "exact": true}));
+    f.run("attr.set_at", json!({"path": layer, "attr": attr, "time": SEC * 2, "value": {"type": "vec3", "value": [200, 0, 0]}, "auto_key": true, "exact": true}));
+
+    // Before F9: keys are linear; a third key at 1s is linear too.
+    f.run("attr.set_at", json!({"path": layer, "attr": attr, "time": SEC, "value": {"type": "vec3", "value": [100, 0, 0]}, "auto_key": true, "exact": true}));
+    let spec = query::attr_spec(&f.stage, &layer, attr).unwrap();
+    let mid_key = &spec.keyframes[&Time(SEC)];
+    assert_eq!(mid_key.interp_in, Interpolation::Linear);
+    assert_eq!(mid_key.interp_out, Interpolation::Linear);
+
+    // Apply F9 (key.ease) to all three keys.
+    let keys: Vec<_> = spec
+        .keyframes
+        .keys()
+        .map(|t| bae_motion::keys::KeyRef::new(layer.clone(), attr, *t))
+        .collect();
+    f.run("key.ease", json!({"keys": keys}));
+    let after_f9 = query::attr_spec(&f.stage, &layer, attr).unwrap();
+    assert_eq!(
+        after_f9.keyframes[&Time(SEC)].interp_out,
+        Interpolation::Bezier
+    );
+
+    // Create a fourth keyframe at 1.5s: it must inherit Bezier ease.
+    f.run("attr.set_at", json!({"path": layer, "attr": attr, "time": SEC + SEC / 2, "value": {"type": "vec3", "value": [150, 0, 0]}, "auto_key": true, "exact": true}));
+    let s2 = query::attr_spec(&f.stage, &layer, attr).unwrap();
+    let k4 = &s2.keyframes[&(Time(SEC) + Time(SEC / 2))];
+    assert_eq!(
+        k4.interp_in,
+        Interpolation::Bezier,
+        "new key after F9 has Bezier in"
+    );
+    assert_eq!(
+        k4.interp_out,
+        Interpolation::Bezier,
+        "new key after F9 has Bezier out"
+    );
+    for ease in k4.ease_in.iter().chain(&k4.ease_out) {
+        assert_eq!(ease.speed, 0.0);
+        assert!((ease.influence - 100.0 / 3.0).abs() < 1e-9);
+    }
+    assert_eq!(k4.ease_in.len(), 1);
+    assert_eq!(k4.ease_out.len(), 1);
+    assert!(k4.flags.temporal_continuous);
+    assert!(!k4.flags.temporal_auto_bezier);
+}
+
+#[test]
+fn new_keyframe_stays_linear_on_linear_neighbours() {
+    let mut f = Fx::new();
+    let comp = f.comp();
+    let layer = f.layer(&comp, "solid", json!({}));
+    let attr = "transform:opacity";
+    for (t, v) in [(SEC, 0.0), (3 * SEC, 100.0)] {
+        f.run("attr.set_at", json!({"path": layer, "attr": attr, "time": t, "value": {"type": "float", "value": v}, "auto_key": true, "exact": true}));
+    }
+    f.run("attr.set_at", json!({"path": layer, "attr": attr, "time": 2 * SEC, "value": {"type": "float", "value": 50.0}, "auto_key": true, "exact": true}));
+    let spec = query::attr_spec(&f.stage, &layer, attr).unwrap();
+    let k = &spec.keyframes[&Time(2 * SEC)];
+    assert_eq!(
+        (k.interp_in, k.interp_out),
+        (Interpolation::Linear, Interpolation::Linear)
+    );
+    assert!(k.ease_in.is_empty() && k.ease_out.is_empty());
+    assert!(!k.flags.temporal_continuous);
+}
+
+#[test]
+fn new_keyframe_inherits_per_side_and_respects_hold() {
+    let mut f = Fx::new();
+    let comp = f.comp();
+    let attr = "transform:opacity";
+
+    // Hold outgoing on prev, Bezier incoming on next: new key keeps Hold in, Bezier out.
+    let layer1 = f.layer(&comp, "solid", json!({}));
+    for (t, v) in [(0, 0.0), (4 * SEC, 100.0)] {
+        f.run("attr.set_at", json!({"path": layer1, "attr": attr, "time": t, "value": {"type": "float", "value": v}, "auto_key": true, "exact": true}));
+    }
+    f.run(
+        "key.set_interpolation",
+        json!({"keys": [key(&layer1, attr, 0)], "interp_out": "hold"}),
+    );
+    f.run(
+        "key.set_interpolation",
+        json!({"keys": [key(&layer1, attr, 4 * SEC)], "interp_in": "bezier"}),
+    );
+    f.run("attr.set_at", json!({"path": layer1, "attr": attr, "time": 2 * SEC, "value": {"type": "float", "value": 50.0}, "auto_key": true, "exact": true}));
+    {
+        let spec = query::attr_spec(&f.stage, &layer1, attr).unwrap();
+        let k = &spec.keyframes[&Time(2 * SEC)];
+        assert_eq!(
+            k.interp_in,
+            Interpolation::Hold,
+            "prev Hold out gives Hold in"
+        );
+        assert_eq!(
+            k.interp_out,
+            Interpolation::Bezier,
+            "next Bezier in gives Bezier out"
+        );
+        assert!(k.ease_in.is_empty());
+        assert_eq!(k.ease_out.len(), 1);
+        assert_eq!(k.ease_out[0].speed, 0.0);
+        assert!(!k.flags.temporal_continuous);
+    }
+
+    // Mirror: Bezier on prev out, Hold on next in -> Bezier in, Hold out.
+    let layer2 = f.layer(&comp, "solid", json!({}));
+    for (t, v) in [(0, 0.0), (4 * SEC, 100.0)] {
+        f.run("attr.set_at", json!({"path": layer2, "attr": attr, "time": t, "value": {"type": "float", "value": v}, "auto_key": true, "exact": true}));
+    }
+    f.run(
+        "key.set_interpolation",
+        json!({"keys": [key(&layer2, attr, 0)], "interp_out": "bezier"}),
+    );
+    f.run(
+        "key.set_interpolation",
+        json!({"keys": [key(&layer2, attr, 4 * SEC)], "interp_in": "hold"}),
+    );
+    f.run("attr.set_at", json!({"path": layer2, "attr": attr, "time": 2 * SEC, "value": {"type": "float", "value": 50.0}, "auto_key": true, "exact": true}));
+    {
+        let spec = query::attr_spec(&f.stage, &layer2, attr).unwrap();
+        let k = &spec.keyframes[&Time(2 * SEC)];
+        assert_eq!(
+            (k.interp_in, k.interp_out),
+            (Interpolation::Bezier, Interpolation::Hold)
+        );
+        assert!(k.ease_out.is_empty());
+        assert!(!k.flags.temporal_continuous);
+    }
+
+    // Ease Out only on prev (interp_in Linear) and outer-segment-only Bezier on next
+    // (interp_in Linear, interp_out Bezier): only new interp_in becomes Bezier.
+    let layer3 = f.layer(&comp, "solid", json!({}));
+    for (t, v) in [(0, 0.0), (4 * SEC, 100.0)] {
+        f.run("attr.set_at", json!({"path": layer3, "attr": attr, "time": t, "value": {"type": "float", "value": v}, "auto_key": true, "exact": true}));
+    }
+    f.run(
+        "key.set_interpolation",
+        json!({"keys": [key(&layer3, attr, 0)], "interp_out": "bezier"}),
+    );
+    f.run(
+        "key.set_interpolation",
+        json!({"keys": [key(&layer3, attr, 4 * SEC)], "interp_out": "bezier"}),
+    );
+    f.run("attr.set_at", json!({"path": layer3, "attr": attr, "time": 2 * SEC, "value": {"type": "float", "value": 50.0}, "auto_key": true, "exact": true}));
+    {
+        let spec = query::attr_spec(&f.stage, &layer3, attr).unwrap();
+        let k = &spec.keyframes[&Time(2 * SEC)];
+        assert_eq!(
+            (k.interp_in, k.interp_out),
+            (Interpolation::Bezier, Interpolation::Linear)
+        );
+        assert_eq!(k.ease_in.len(), 1);
+        assert!(k.ease_out.is_empty());
+        assert!(!k.flags.temporal_continuous);
+    }
+
+    // prev only has Bezier on interp_in (outer segment): inserting to its right stays Linear.
+    let layer4 = f.layer(&comp, "solid", json!({}));
+    for (t, v) in [(0, 0.0), (4 * SEC, 100.0)] {
+        f.run("attr.set_at", json!({"path": layer4, "attr": attr, "time": t, "value": {"type": "float", "value": v}, "auto_key": true, "exact": true}));
+    }
+    f.run(
+        "key.set_interpolation",
+        json!({"keys": [key(&layer4, attr, 0)], "interp_in": "bezier"}),
+    );
+    f.run("attr.set_at", json!({"path": layer4, "attr": attr, "time": 2 * SEC, "value": {"type": "float", "value": 50.0}, "auto_key": true, "exact": true}));
+    {
+        let spec = query::attr_spec(&f.stage, &layer4, attr).unwrap();
+        let k = &spec.keyframes[&Time(2 * SEC)];
+        assert_eq!(
+            (k.interp_in, k.interp_out),
+            (Interpolation::Linear, Interpolation::Linear)
+        );
+    }
+}
+
+#[test]
+fn new_keyframe_inherits_only_the_neighbour_facing_side_at_boundaries() {
+    let mut f = Fx::new();
+    let comp = f.comp();
+    let attr = "transform:opacity";
+
+    // Before the first key: next has Bezier interp_in -> new interp_out is Bezier, interp_in Linear.
+    let l1 = f.layer(&comp, "solid", json!({}));
+    f.run("attr.set_at", json!({"path": l1, "attr": attr, "time": SEC, "value": {"type": "float", "value": 10.0}, "auto_key": true, "exact": true}));
+    f.run(
+        "key.set_interpolation",
+        json!({"keys": [key(&l1, attr, SEC)], "interp_in": "bezier", "interp_out": "linear"}),
+    );
+    f.run("attr.set_at", json!({"path": l1, "attr": attr, "time": 0, "value": {"type": "float", "value": 0.0}, "auto_key": true, "exact": true}));
+    {
+        let spec = query::attr_spec(&f.stage, &l1, attr).unwrap();
+        let k = &spec.keyframes[&Time(0)];
+        assert_eq!(
+            (k.interp_in, k.interp_out),
+            (Interpolation::Linear, Interpolation::Bezier)
+        );
+        assert!(k.ease_in.is_empty());
+        assert_eq!(k.ease_out.len(), 1);
+        assert!(!k.flags.temporal_continuous);
+    }
+
+    // After the last key: prev has Bezier interp_out -> new interp_in is Bezier, interp_out Linear.
+    let l2 = f.layer(&comp, "solid", json!({}));
+    f.run("attr.set_at", json!({"path": l2, "attr": attr, "time": SEC, "value": {"type": "float", "value": 10.0}, "auto_key": true, "exact": true}));
+    f.run(
+        "key.set_interpolation",
+        json!({"keys": [key(&l2, attr, SEC)], "interp_in": "linear", "interp_out": "bezier"}),
+    );
+    f.run("attr.set_at", json!({"path": l2, "attr": attr, "time": 2 * SEC, "value": {"type": "float", "value": 20.0}, "auto_key": true, "exact": true}));
+    {
+        let spec = query::attr_spec(&f.stage, &l2, attr).unwrap();
+        let k = &spec.keyframes[&Time(2 * SEC)];
+        assert_eq!(
+            (k.interp_in, k.interp_out),
+            (Interpolation::Bezier, Interpolation::Linear)
+        );
+        assert_eq!(k.ease_in.len(), 1);
+        assert!(k.ease_out.is_empty());
+        assert!(!k.flags.temporal_continuous);
+    }
+}
+
+#[test]
+fn new_keyframe_uses_default_ease_and_checks_auto_bezier_and_dims() {
+    let mut f = Fx::new();
+    let comp = f.comp();
+    let layer = f.layer(&comp, "solid", json!({}));
+    let attr = "transform:scale";
+    for (t, x) in [(0, 100.0), (4 * SEC, 200.0)] {
+        f.run("attr.set_at", json!({"path": layer, "attr": attr, "time": t, "value": {"type": "vec3", "value": [x, x, x]}, "auto_key": true, "exact": true}));
+    }
+    let refs = vec![key(&layer, attr, 0), key(&layer, attr, 4 * SEC)];
+    f.run("key.ease", json!({"keys": refs}));
+    // Custom speeds on neighbours must not be copied into the new key.
+    f.run("key.edit", json!({"edits": [
+        {"key": key(&layer, attr, 0), "ease_out": [{"speed": 80.0, "influence": 70.0}, {"speed": 60.0, "influence": 50.0}, {"speed": 40.0, "influence": 30.0}]},
+        {"key": key(&layer, attr, 4 * SEC), "ease_in": [{"speed": -30.0, "influence": 20.0}, {"speed": -20.0, "influence": 40.0}, {"speed": -10.0, "influence": 60.0}]}
+    ]}));
+    f.run("attr.set_at", json!({"path": layer, "attr": attr, "time": 2 * SEC, "value": {"type": "vec3", "value": [150.0, 150.0, 150.0]}, "auto_key": true, "exact": true}));
+    {
+        let spec = query::attr_spec(&f.stage, &layer, attr).unwrap();
+        let k = &spec.keyframes[&Time(2 * SEC)];
+        assert_eq!(
+            (k.interp_in, k.interp_out),
+            (Interpolation::Bezier, Interpolation::Bezier)
+        );
+        assert_eq!(k.ease_in.len(), 3, "scale is per-dimension (3 dims)");
+        assert_eq!(k.ease_out.len(), 3);
+        for e in k.ease_in.iter().chain(&k.ease_out) {
+            assert_eq!(e.speed, 0.0);
+            assert!((e.influence - 100.0 / 3.0).abs() < 1e-9);
+        }
+        assert!(k.flags.temporal_continuous);
+    }
+
+    // Auto Bezier neighbours do not mark the new key auto-bezier.
+    f.run(
+        "key.edit",
+        json!({"edits": [
+            {"key": key(&layer, attr, 0), "auto_bezier": true},
+            {"key": key(&layer, attr, 4 * SEC), "auto_bezier": true}
+        ]}),
+    );
+    f.run("attr.set_at", json!({"path": layer, "attr": attr, "time": SEC, "value": {"type": "vec3", "value": [125.0, 125.0, 125.0]}, "auto_key": true, "exact": true}));
+    {
+        let spec = query::attr_spec(&f.stage, &layer, attr).unwrap();
+        let k = &spec.keyframes[&Time(SEC)];
+        assert_eq!(k.interp_in, Interpolation::Bezier);
+        assert!(!k.flags.temporal_auto_bezier);
+        assert_eq!(
+            k.ease_in.len(),
+            query::ease_dimensions(attr, spec, &k.value).max(1)
+        );
+        assert_eq!(
+            k.ease_out.len(),
+            query::ease_dimensions(attr, spec, &k.value).max(1)
+        );
+    }
+
+    // Position is spatial: one ease dimension even with 3-component values.
+    let pos = "transform:position";
+    for (t, x) in [(0, 0), (2 * SEC, 100)] {
+        f.run("attr.set_at", json!({"path": layer, "attr": pos, "time": t, "value": {"type": "vec3", "value": [x, 0, 0]}, "auto_key": true, "exact": true}));
+    }
+    f.run(
+        "key.ease",
+        json!({"keys": [key(&layer, pos, 0), key(&layer, pos, 2 * SEC)]}),
+    );
+    f.run("attr.set_at", json!({"path": layer, "attr": pos, "time": SEC, "value": {"type": "vec3", "value": [50, 0, 0]}, "auto_key": true, "exact": true}));
+    let spec = query::attr_spec(&f.stage, &layer, pos).unwrap();
+    let k = &spec.keyframes[&Time(SEC)];
+    assert_eq!(
+        k.ease_in.len(),
+        query::ease_dimensions(pos, spec, &k.value).max(1)
+    );
+    assert_eq!(k.ease_out.len(), 1);
+}
