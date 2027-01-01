@@ -241,7 +241,7 @@ fn ask(
     };
     let script = &mut |_: &PluginScript| (Err("no scripts here".to_owned()), 0);
     let (plugin, pick) = (plugin.to_owned(), &mut |_: &str, _| None);
-    runner.dialog(plugin, 0, dialog, |_, _| None, pick, script)
+    runner.dialog(plugin, 0, dialog, |_, _, _| None, pick, script)
 }
 
 #[test]

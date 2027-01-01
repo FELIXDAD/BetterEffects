@@ -1656,10 +1656,28 @@ pub fn build_layer_image(
     region: IRect,
     room: Room,
 ) -> Result<Option<RenderGraph>, RenderError> {
+    build_layer_input(
+        comp, request, sources, effects, frames, dep, None, region, room,
+    )
+}
+
+/// Give an editor the same layer as a render-time layer checkout.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_layer_input(
+    comp: &RenderComp,
+    request: &RenderRequest,
+    sources: &mut dyn SourceResolver,
+    effects: &EffectLibrary,
+    frames: Option<&mut dyn CompFrames>,
+    dep: &LayerDependency,
+    by: Option<&PrimPath>,
+    region: IRect,
+    room: Room,
+) -> Result<Option<RenderGraph>, RenderError> {
     let scale = f64::from(request.resolution.factor());
     let mut builder = Builder::new(comp, request, sources, effects, frames);
     builder.room = room;
-    let Some((layer, _)) = builder.layer_input(comp, dep, None, None, scale, 0)? else {
+    let Some((layer, _)) = builder.layer_input(comp, dep, by, None, scale, 0)? else {
         return Ok(None);
     };
     Ok(layer_image(builder, request, dep, layer, Some(region)))
