@@ -146,12 +146,21 @@ fn shortcuts_of_ae_are_used_and_put_back() {
     h.state_mut().workspace.ae_import().unwrap().wait();
     settle(&mut h);
     button(&mut h, "Keyboard Shortcuts");
-    for text in ["我的", "F5", "ToggleTransmit"] {
+    for text in ["我的", "F5", "F6"] {
         assert!(shows(&h, text), "{text}");
     }
     button(&mut h, "Import");
     assert_eq!(key_of(&h).as_deref(), Some("F5"));
-    assert!(shows(&h, "ToggleTransmit"));
+    let transmit = Invocation::new(bae_ui::settings::TRANSMIT_ACTION);
+    assert_eq!(
+        h.state()
+            .workspace
+            .keymap()
+            .chord_for_invocation(&transmit)
+            .unwrap()
+            .to_string(),
+        "F6"
+    );
     button(&mut h, "Put Back");
     key(&mut h, Modifiers::NONE, Key::Enter);
     assert_eq!(key_of(&h).as_deref(), Some("Cmd+K"));

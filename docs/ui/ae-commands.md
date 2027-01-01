@@ -961,7 +961,7 @@ AE 快捷键文件里不在主菜单上的命令（菜单上的命令见上表�
 | `ShowConsole` | `motion.window.console` |  | Ctrl+F12 | Cmd+F12 |  | B | ⏸ |
 | `ShowDebugMonitor` | `motion.window.debug_monitor` |  | Ctrl+Shift+9 | Cmd+Shift+9 |  | B | Ⓐ |
 | `TestHostPlugin` | `motion.help.test_host_plugin` |  | Ctrl+Shift+F12 | Cmd+Shift+F12 |  | B | Ⓐ |
-| `ToggleTransmit` | `motion.view.mercury_transmit` |  | PadSlash | PadSlash / Control+Shift+/ |  | B | Ⓐ |
+| `ToggleTransmit` | `motion.view.mercury_transmit` |  | PadSlash | PadSlash / Control+Shift+/ |  | B | ◐ |
 | `WriteStringFile` | `motion.help.write_string_file` |  |  | Control+Cmd+Opt+Shift+S |  | B | Ⓐ |
 
 ### `CEggAppTool`

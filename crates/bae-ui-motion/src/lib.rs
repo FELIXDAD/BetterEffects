@@ -123,6 +123,7 @@ mod tracker;
 #[cfg(windows)]
 pub use tracker::prepare_distribution;
 pub use tracker::{alone as alone_for_tracking, project_opened as end_tracking};
+pub mod transmit;
 mod viewer;
 mod vr_editor;
 pub mod why;

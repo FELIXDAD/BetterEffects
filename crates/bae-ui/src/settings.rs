@@ -31,6 +31,7 @@ use crate::widgets;
 
 /// Action id that opens the dialog; parameter `{"page": "<page id>"}`.
 pub const ACTION: &str = "app.settings";
+pub const TRANSMIT_ACTION: &str = "motion.view.mercury_transmit";
 
 /// The window's content in points, inside its title bar and margins (AE 26.2.1
 /// on macOS: a 932 × 829 window).
@@ -86,6 +87,10 @@ pub fn register(app: &mut bae_app::AppBuilder) {
         .collect();
     crate::i18n::register(&new);
     crate::i18n::register_table!(&[
+        ("Toggle Mercury Transmit", "切换 Mercury Transmit"),
+        ("No second display", "没有第二块屏幕"),
+        ("Main window", "主窗口"),
+        ("Monitor", "显示器"),
         ("System Default", "系统默认值"),
         ("Output device unavailable", "输出设备不可用"),
         ("Current device buffer", "当前设备缓冲区"),
@@ -96,6 +101,11 @@ pub fn register(app: &mut bae_app::AppBuilder) {
     if !actions.snapshot().contains(ACTION) {
         let _ = actions.register(owner.clone(), ACTION, crate::ActionInfo::new(title()));
     }
+    let _ = actions.register(
+        owner.clone(),
+        TRANSMIT_ACTION,
+        crate::ActionInfo::new("Toggle Mercury Transmit"),
+    );
     // One named variant per page ("Preferences: Project"), as the Keyboard
     // Shortcuts window and the menus list them.
     let zh_title = zh(title());
@@ -383,6 +393,15 @@ pub struct Levels {
     pub details: fn(&str) -> Vec<(&'static str, Value)>,
 }
 
+/// One physical display, in system order. Names need not be unique.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoDevice {
+    pub id: String,
+    pub name: String,
+    pub size: [u32; 2],
+    pub main: bool,
+}
+
 /// The Preferences window.
 #[derive(Default)]
 pub struct SettingsDialog {
@@ -401,6 +420,7 @@ pub struct SettingsDialog {
     listed: Option<usize>,
     draft: Preferences,
     requests: Vec<Request>,
+    pub video_devices: Vec<VideoDevice>,
     audio_device: String,
     system_output: String,
     audio_outputs: std::sync::Arc<[(String, String)]>,
@@ -617,6 +637,20 @@ impl SettingsDialog {
     /// The edited, not yet stored values.
     pub fn draft(&self) -> &Preferences {
         &self.draft
+    }
+
+    /// A shortcut can select a first monitor while the dialog is open.
+    pub fn preview_video(&mut self, prefs: &Preferences) {
+        self.set(
+            bae_prefs::keys::TRANSMIT,
+            prefs.bool(bae_prefs::keys::TRANSMIT),
+        );
+        for id in prefs.video_devices() {
+            if !self.draft.video_devices().any(|d| d == id) {
+                self.draft.set_video_device(id, true);
+                self.display_changed = true;
+            }
+        }
     }
 
     /// Sets a draft value (host answers to Choose…, tests).
@@ -1092,6 +1126,10 @@ impl SettingsDialog {
                     }
                 });
             }
+            Item::Table(label @ "Video Device:", columns) => {
+                ui.label(tr(label));
+                self.video_table(ui, columns);
+            }
             Item::Table(label, columns) if self.tables.iter().any(|(l, _)| l == label) => {
                 ui.label(tr(label));
                 self.table(ui, label, columns);
@@ -1148,6 +1186,51 @@ impl SettingsDialog {
                 }
             }
         }
+    }
+
+    fn video_table(&mut self, ui: &mut Ui, columns: &[&str]) {
+        let stream = tr(columns[1]);
+        egui::Frame::new()
+            .fill(color::FIELD)
+            .inner_margin(6)
+            .show(ui, |ui| {
+                let check = ui.available_width() - dialog::widest(ui, &[stream]).max(88.0);
+                dialog::line(ui, 22.0, |ui| {
+                    ui.label(RichText::new(tr(columns[0])).color(color::TEXT_DIM));
+                    dialog::at_x(ui, check);
+                    ui.label(RichText::new(stream).color(color::TEXT_DIM));
+                });
+                for device in &self.video_devices {
+                    let [w, h] = device.size;
+                    let mut on = self.draft.video_devices().any(|id| id == device.id);
+                    dialog::line(ui, 24.0, |ui| {
+                        let name = if device.main {
+                            format!("{} · {}", device.name, tr("Main window"))
+                        } else {
+                            device.name.clone()
+                        };
+                        ui.allocate_ui(vec2(check - 122.0, 22.0), |ui| {
+                            ui.add(egui::Label::new(&name).truncate())
+                        })
+                        .inner
+                        .on_hover_text(name);
+                        dialog::at_x(ui, check - 114.0);
+                        ui.label(format!("{w} × {h}"));
+                        dialog::at_x(ui, check);
+                        // Never cover the editor. A saved main screen can still be deselected.
+                        dialog::enabled_ui(ui, !device.main || on, |ui| {
+                            let label = format!("{stream} · {}", device.name);
+                            if widgets::checkbox_named(ui, &mut on, "", &label, 0.0).changed() {
+                                self.draft.set_video_device(&device.id, on);
+                                self.display_changed = true;
+                            }
+                        });
+                    });
+                }
+                if self.video_devices.iter().all(|d| d.main) {
+                    ui.label(tr("No second display"));
+                }
+            });
     }
 
     /// A table with the host's rows; a click chooses one. The first column takes what the
@@ -1277,9 +1360,7 @@ impl SettingsDialog {
         let draft = &self.draft;
         match p.kind {
             Kind::Bool => {
-                // A setting BAE does not support shows AE's default (greyed;
-                // Mercury Transmit: off), whatever a preferences file saved for
-                // it; the saved value stays.
+                // An unsupported setting shows AE's default but retains the saved value.
                 let mut v = if p.unsupported {
                     matches!(p.default, bae_prefs::DefaultValue::Bool(true))
                 } else {
@@ -1672,7 +1753,8 @@ impl SettingsDialog {
 }
 
 fn visual_setting(key: &str) -> bool {
-    key.starts_with("grids_guides.")
+    key.starts_with("video.")
+        || key.starts_with("grids_guides.")
         || key.starts_with("appearance.")
         || key.starts_with("labels.")
         || key.starts_with("scripting_expressions.expr_")

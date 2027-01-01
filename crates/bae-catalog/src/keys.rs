@@ -273,7 +273,7 @@ pub const KEYS: &[Key] = &[
     k("CEggApp", "ShowConsole", "Ctrl+F12", "motion.window.console", "", B, Later, 0),
     k("CEggApp", "ShowDebugMonitor", "Ctrl+Shift+9", "motion.window.debug_monitor", "", B, Adobe, 0),
     k("CEggApp", "TestHostPlugin", "Ctrl+Shift+F12", "motion.help.test_host_plugin", "", B, Adobe, 0),
-    k("CEggApp", "ToggleTransmit", "PadSlash|macControl+Shift+/", "motion.view.mercury_transmit", "", B, Adobe, 0),
+    k("CEggApp", "ToggleTransmit", "PadSlash|macControl+Shift+/", "motion.view.mercury_transmit", "", B, Partial, 0),
     k("CEggApp", "WriteStringFile", "Ctrl+Alt+Shift+macControl+S", "motion.help.write_string_file", "", B, Adobe, 0),
     k("CEggAppTool", "GizmoModeLegacy", "Ctrl+Shift+1", "motion.tool.gizmo_legacy", "", A, Todo, BOUND_ELSEWHERE),
     k("CEggAppTool", "GizmoModePosition", "4", "motion.tool.gizmo_position", "", A, Todo, BOUND_ELSEWHERE),

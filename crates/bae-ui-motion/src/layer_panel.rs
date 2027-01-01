@@ -468,6 +468,15 @@ impl Panel for LayerPanel {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
         session.lock().sync(cx.stage);
+        if self
+            .gpu
+            .as_ref()
+            .is_some_and(|g| !g.is_current(cx.resources))
+        {
+            self.gpu = None;
+            self.gpu_tried = false;
+            self.picture_drawn = None;
+        }
         if !self.locked {
             self.pinned = None;
         } else if self.pinned.is_none() {
@@ -1016,6 +1025,9 @@ impl LayerPanel {
         view: &View,
         panning: bool,
     ) {
+        if let Some(feed) = cx.resources.get::<crate::transmit::Feed>() {
+            feed.preview(cx, image, [one.width, one.height], view.aspect, None);
+        }
         let frame = render::comp_rect(view, one.width, one.height);
         let painter = ui.painter_at(area);
         if self.display.grid {

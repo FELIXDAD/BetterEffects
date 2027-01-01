@@ -94,8 +94,8 @@ const ZH: &[(&str, &str)] = &[
     ("The Same in Both ({n})", "一样的（{n}）"),
     ("In After Effects, Not in BAE", "AE 里有、BAE 没有的"),
     (
-        "Mercury Transmit; buffer, sample rate and clock of the sound hardware; switching to the Advanced 3D renderer; what plug-ins and scripts keep for themselves, as licenses can be in it",
-        "Mercury Transmit、声音硬件的缓冲区、采样率和时钟源、自动切换到高级 3D 渲染器，还有插件和脚本自己存的（里面可能有授权信息，不读）",
+        "Mercury Transmit hardware settings, buffer, sample rate and clock of the sound hardware; switching to the Advanced 3D renderer; what plug-ins and scripts keep for themselves, as licenses can be in it",
+        "Mercury Transmit 设备设置、声音硬件的缓冲区、采样率和时钟源、自动切换到高级 3D 渲染器，还有插件和脚本自己存的（里面可能有授权信息，不读）",
     ),
     ("Automatic", "自动"),
     ("{n} changed", "改了 {n} 项"),

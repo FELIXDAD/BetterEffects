@@ -514,7 +514,7 @@ mod unsupported_tests {
                 _ => None,
             })
             .collect();
-        assert!(groups.contains(&("Mercury Transmit", true)));
+        assert!(groups.contains(&("Mercury Transmit", false)));
         assert!(groups.contains(&("Memory", false)));
         let mut greyed = Vec::new();
         for page in PAGES {
