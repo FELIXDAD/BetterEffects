@@ -1,0 +1,44 @@
+name: Check the updated base and capture the macOS timeline
+on:
+  push:
+    branches: [checks/peer-ui-mac18]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  BAE_LEVEL: high
+jobs:
+  window:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      BAE_LANG: zh
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Build the native window fixture
+        run: |
+          python3 tools/ci/capture.py
+          cargo build --locked -p bae --bin bae
+      - name: Record 180 frames after successful native presents
+        timeout-minutes: 12
+        env:
+          BAE_HOME: ${{ runner.temp }}/fixture-home
+          CAPTURE_DIR: ${{ runner.temp }}/frames
+        run: |
+          mkdir -p "$BAE_HOME" "$CAPTURE_DIR"
+          target/debug/bae 2>&1 | tee "$CAPTURE_DIR/capture.log"
+          test "$(ls "$CAPTURE_DIR"/frame-*.png | wc -l)" -eq 180
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: timeline-window-macOS
+          path: ${{ runner.temp }}/frames
