@@ -49,6 +49,7 @@ mod sharing_read_only;
 #[cfg(test)]
 mod sharing_safety;
 mod shell;
+mod skins;
 mod startup;
 #[cfg(any(windows, target_os = "macos"))]
 mod team_host;

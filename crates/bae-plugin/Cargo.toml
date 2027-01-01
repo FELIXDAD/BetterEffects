@@ -27,6 +27,7 @@ bae-i18n.workspace = true
 bae-ipc.workspace = true
 bae-model.workspace = true
 bae-platform.workspace = true
+bae-plugin-manifest.workspace = true
 bae-plugin-sdk.workspace = true
 bae-prefs = { workspace = true, features = ["skin"] }
 bae-render.workspace = true

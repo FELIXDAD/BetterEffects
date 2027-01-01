@@ -107,6 +107,7 @@ impl ScriptWindow {
 
 /// A script between two parts of it.
 struct Waiting {
+    file: Option<String>,
     worker: Worker,
     window: ScriptWindow,
     undo: RunUndo,
@@ -178,6 +179,25 @@ impl ScriptWindows {
             .programs
             .get(id)
             .is_some_and(|p| p.path == file)
+    }
+
+    /// Uninstallation ends the script, including any pending app.scheduleTask calls.
+    pub fn remove_installed_script(&self, panel: &str, file: &std::path::Path) {
+        let mut sessions = self.0.lock().unwrap();
+        sessions.programs.remove(panel);
+        let ended: Vec<_> = sessions
+            .pending
+            .extract_if(.., |_, run| {
+                run.window.panel.as_deref() == Some(panel)
+                    || run
+                        .file
+                        .as_deref()
+                        .is_some_and(|path| std::path::Path::new(path) == file)
+            })
+            .collect();
+        // Dropping a worker also releases its task scope, which takes other locks.
+        drop(sessions);
+        drop(ended);
     }
 
     /// Compile installed panel files on the application's warm-up thread.
@@ -323,9 +343,11 @@ impl ScriptWindows {
             scope: state.scope.clone(),
             stop,
         };
+        let file = state.file.clone();
         self.segment(
             state,
             Waiting {
+                file,
                 worker,
                 window,
                 undo,
