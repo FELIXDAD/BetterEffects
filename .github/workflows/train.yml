@@ -1,0 +1,77 @@
+name: Check both release feeds with signed BAE 0.2.17
+'on':
+  push:
+    branches: [tmp/train-mirror017-1]
+env:
+  BAE_BUILD_SHA: b429591d0961255557b8b03852952d271b0386fa
+  LINKS_SHA: 4c9e02393c5382528c7f27447502ea5aaf844052
+  PYTHONUTF8: '1'
+  CARGO_INCREMENTAL: '0'
+permissions: {contents: read, actions: read}
+defaults:
+  run: {shell: bash}
+jobs:
+  mirror:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - lane: win
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+        - lane: mac
+          os: macos-26
+          target: aarch64-apple-darwin
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: package
+        run-id: 53076072103
+        github-token: "${{ github.token }}"
+    - uses: actions/download-artifact@v4
+      with:
+        name: signed-assets
+        path: signed
+        run-id: 53082541351
+        github-token: "${{ github.token }}"
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$LINKS_SHA"
+        test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA"
+        rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: "${{ matrix.target }}-test", save-if: false}
+    - name: Check signature, fallback and resume on isolated loopback feeds
+      run: |
+        set -euo pipefail
+        unset BAE_UPDATE_KEY BAE_UPDATE_RELEASES CARGO_TARGET_DIR
+        ext=
+        if [ "$RUNNER_OS" = macOS ]; then
+          cp package/target/dist/BAE-0.2.17-aarch64-macos.dmg signed/
+        else
+          cp package/target/dist/BAE-0.2.17-x86_64-windows.zip signed/
+          ext=.exe
+        fi
+        mkdir -p crates/bae-update/examples
+        cp tools/train/mirror_017.rs crates/bae-update/examples/
+        cargo build --locked -p bae-update --example mirror_017
+        python -u tools/train/mirror_test.py "target/debug/examples/mirror_017$ext" 2>&1 | tee mirror.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: mirror-${{ matrix.lane }}
+        path: |
+          mirror.log
+          mirror.json
+        if-no-files-found: error
+        retention-days: 7
