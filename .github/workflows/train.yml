@@ -1,0 +1,42 @@
+name: Rehearse on an isolated Windows desktop
+'on':
+  push:
+    branches: [tmp/train-hidden017-1]
+permissions: {contents: read, actions: read}
+jobs:
+  hidden:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false}
+    - uses: actions/download-artifact@v4
+      with:
+        name: qq-windows
+        github-token: ${{ github.token }}
+        run-id: 53098263541
+        path: stage
+    - shell: pwsh
+      run: |
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop
+        python -m pip install -q pillow
+    - shell: bash
+      run: |
+        set -euo pipefail
+        cp -R tools/train/desk stage/lab
+        cp tools/windows/shipped_shaders.py stage/lab/
+        mv stage/target stage/lab/target
+        cd stage/lab
+        python -u -X utf8 -B launch.py
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: private-desktop
+        retention-days: 2
+        path: |
+          stage/lab/evidence/
+          stage/lab/*.txt
+          stage/lab/*/trial.log
+          stage/lab/sync/*/trial.log
+          stage/lab/sync/*.log
+          stage/lab/three/*/stderr.log
