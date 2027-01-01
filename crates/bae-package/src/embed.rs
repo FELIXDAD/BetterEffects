@@ -262,7 +262,7 @@ impl Footage {
             // Known only from where the project was.
             if !file.is_embedded()
                 && let (Some(base), Some(relative)) = (base, &file.relative)
-                && (!is_absolute(&file.original) || relative.starts_with("../BAE Footage/"))
+                && (!is_absolute(&file.original) || crate::footage::beside(relative))
             {
                 file.original = to_slash(&join_relative(base, relative));
             }

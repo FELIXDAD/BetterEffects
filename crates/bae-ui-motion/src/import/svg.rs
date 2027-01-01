@@ -33,14 +33,19 @@ pub(crate) fn check(bytes: &[u8]) -> std::result::Result<(), String> {
     Ok(())
 }
 
-pub(super) fn import(cx: &mut PanelContext<'_>, paths: Vec<&PathBuf>) {
+pub(crate) fn import(
+    cx: &mut PanelContext<'_>,
+    paths: Vec<&PathBuf>,
+    title: Option<&str>,
+    comp: Option<&bae_model::PrimPath>,
+) {
     let mut doc = AiDocument {
         name: "SVG".into(),
         ..Default::default()
     };
     let mut messages = Vec::new();
     for path in paths {
-        let name = bae_import::file_name(path);
+        let name = title.map_or_else(|| bae_import::file_name(path), str::to_owned);
         let mut xml = String::new();
         let mut skipped = BTreeSet::new();
         let read = std::fs::File::open(path)
@@ -70,6 +75,14 @@ pub(super) fn import(cx: &mut PanelContext<'_>, paths: Vec<&PathBuf>) {
             Ok(plan) => cx.one_step_named("Import SVG", |cx| {
                 for step in plan.batch.commands {
                     cx.invoke_with(&step.command, step.params);
+                }
+                if let (Some(comp), Some(source)) = (comp, plan.report.comps.first()) {
+                    cx.invoke_with(
+                        "layer.create",
+                        serde_json::json!({
+                            "comp":comp, "kind":"pre_comp", "source":source
+                        }),
+                    );
                 }
             }),
             Err(_) => messages.push(tr(BAD).to_owned()),

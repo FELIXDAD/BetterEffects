@@ -9,6 +9,11 @@ use std::path::{Path, PathBuf};
 const DIR: &str = "BAE Footage";
 const LIMIT: u64 = 30_000_000;
 
+pub(crate) fn beside(relative: &str) -> bool {
+    let path = Path::new(relative);
+    path.parent() == Some(Path::new("../BAE Footage")) && path.file_name().is_some()
+}
+
 fn regular(path: &Path) -> io::Result<()> {
     let meta = path.symlink_metadata()?;
     if !meta.is_file() || meta.len() == 0 || meta.len() > LIMIT {
@@ -49,6 +54,7 @@ fn publish(source: &Path, dest: &Path, hash: &str) -> io::Result<()> {
     }
     // A competing import can win, including from another host on the share.
     // Publish only complete, verified files and never replace the winner.
+    regular(source)?;
     let mut input = File::open(source)?.take(LIMIT + 1);
     let mut i = 0u64;
     let (tmp, mut output) = loop {

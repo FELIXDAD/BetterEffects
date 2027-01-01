@@ -99,3 +99,174 @@ fn tutorial(path: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+use bae_model::PrimPath;
+use bae_ui::{PanelContext, data::Entry, files::ProjectFile, tr};
+use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
+
+pub(crate) struct Drag(pub Entry);
+
+pub(crate) fn drop_on(
+    ui: &egui::Ui,
+    cx: &mut PanelContext<'_>,
+    folder: impl FnOnce() -> Option<PrimPath>,
+    viewer: bool,
+    create: bool,
+) -> bool {
+    use egui::DragAndDrop;
+    if !bae_ui::data::has_entries() || !DragAndDrop::has_payload_of_type::<Drag>(ui.ctx()) {
+        return false;
+    }
+    crate::drag_feedback::accept(ui.ctx());
+    if crate::drag_feedback::released(ui.ctx())
+        && let Some(drag) = DragAndDrop::take_payload::<Drag>(ui.ctx())
+        && let Some(entry) = bae_ui::data::installed()
+            .iter()
+            .find(|e| e.id == drag.0.id && Arc::ptr_eq(&e.payload, &drag.0.payload))
+    {
+        let comp = if viewer && !create {
+            crate::common::session(cx.resources)
+                .lock()
+                .active_comp
+                .clone()
+        } else {
+            None
+        };
+        start(cx, entry, folder(), comp, create);
+    }
+    true
+}
+
+type Ready = Result<(PathBuf, bae_import::Probed), String>;
+
+/// Keep the slow share and the media probe off the event thread. Only the
+/// dialog that started the copy may issue the import, in the same project.
+#[derive(Clone, Debug)]
+pub struct Import {
+    result: Arc<parking_lot::Mutex<mpsc::Receiver<Ready>>>,
+    stage: u64,
+    project: Option<PathBuf>,
+    name: String,
+    defaults: bae_import::ImportDefaults,
+    parent: Option<PrimPath>,
+    comp: Option<PrimPath>,
+    create: bool,
+}
+
+fn project(cx: &PanelContext<'_>) -> Option<PathBuf> {
+    cx.resources.get::<ProjectFile>().and_then(ProjectFile::get)
+}
+
+pub(crate) fn start(
+    cx: &mut PanelContext<'_>,
+    entry: &Entry,
+    parent: Option<PrimPath>,
+    comp: Option<PrimPath>,
+    create: bool,
+) {
+    match entry.kind.as_str() {
+        "tutorial" => {
+            return cx.invoke_with(
+                bae_ui::action::ids::NEW_PROJECT,
+                serde_json::json!({"template":entry.path}),
+            );
+        }
+        "essential-graphics" => return crate::data::open_graphics(cx, entry),
+        "graphic" => {
+            crate::import::svg::import(cx, vec![&entry.path], Some(&entry.name), comp.as_ref());
+            if create {
+                crate::import::open_imported_comp(cx, &crate::common::session(cx.resources));
+            }
+            return;
+        }
+        _ => {}
+    }
+    let project = project(cx);
+    let Some(dir) = project
+        .as_deref()
+        .map(bae_model::project::folder_of)
+        .or_else(|| {
+            cx.resources
+                .get::<bae_platform::AppDirs>()
+                .map(|dirs| dirs.data.as_path())
+        })
+    else {
+        return crate::dialogs::alert(cx, tr("Import File"), tr("File not found.").to_owned());
+    };
+    let dir = dir.to_owned();
+    let path = entry.path.clone();
+    let (send, receive) = mpsc::channel();
+    let defaults = bae_import::ImportDefaults::of(&crate::prefs::current(cx.resources));
+    let settings = defaults.clone();
+    let task = std::thread::Builder::new()
+        .name("bae-import-footage".into())
+        .spawn(move || {
+            let ready = bae_package::footage::keep(&path, &dir)
+                .map(|copy| {
+                    let found = bae_import::probe_selected(
+                        std::slice::from_ref(&copy),
+                        &settings,
+                        bae_media::SequenceMode::Single,
+                    );
+                    (copy, found)
+                })
+                .map_err(|e| e.to_string());
+            let _ = send.send(ready);
+            bae_gpu::warm_up::request_redraw();
+        });
+    if let Err(e) = task {
+        return crate::dialogs::file_error(cx, tr("Import File"), e.to_string());
+    }
+    let dialog = Import {
+        result: Arc::new(parking_lot::Mutex::new(receive)),
+        stage: cx.stage.instance_id(),
+        project,
+        name: entry.name.clone(),
+        defaults,
+        parent,
+        comp,
+        create,
+    };
+    crate::dialogs::open(
+        cx.resources,
+        crate::dialogs::Dialog::ImportData(Box::new(dialog)),
+    );
+}
+
+impl Import {
+    pub(crate) fn ui(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
+        if self.stage != cx.stage.instance_id() || self.project != project(cx) {
+            return false;
+        }
+        let title = tr("Import File");
+        match self.result.lock().try_recv() {
+            Err(mpsc::TryRecvError::Empty) => {
+                return !bae_ui::dialog::busy(
+                    ctx,
+                    egui::Id::new("market-import"),
+                    title,
+                    &self.name,
+                    true,
+                );
+            }
+            Err(e) => crate::dialogs::file_error(cx, title, e.to_string()),
+            Ok(Err(e)) => crate::dialogs::file_error(cx, title, e),
+            Ok(Ok((path, mut found))) => {
+                for file in &mut found.files {
+                    file.name = Some(self.name.clone());
+                }
+                crate::import::from_extension(
+                    cx,
+                    path,
+                    self.defaults.clone(),
+                    found,
+                    self.parent.clone(),
+                    self.comp.clone(),
+                    self.create,
+                );
+            }
+        }
+        false
+    }
+}
