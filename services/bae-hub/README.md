@@ -39,7 +39,7 @@ bae-hub healthcheck                   # 本机的服务正常就返回 0（Docke
 
 | 操作 | 其余字段 | 结果 |
 | --- | --- | --- |
-| `invite` | `access` 为 `read` 或 `write`，`hours` 为 1 到 168，`uses` 为 1 到 100 | 链接用的 `ticket`、六位 `code` 和到期时间 `expires`，两种凭据共用次数 |
+| `invite` | `access` 为 `read` 或 `write`，`hours` 为 1 到 168，`uses` 为 1 到 100，可选 `version` 为邀请人的 BAE 版本，兑换时一并返回 | 链接用的 `ticket`、六位 `code` 和到期时间 `expires`，两种凭据共用次数 |
 | `redeem` | `ticket` 填邀请号或六位码，`name` 填显示名 | 仅回传一次的设备密钥 `key`、成员编号 `id` 和权限 |
 | `members` | 无 | 本工程成员的编号、显示名、权限和在线状态 |
 | `remove` | `id` 填成员编号 | 注销该成员密钥，同时断开该成员现有连接 |

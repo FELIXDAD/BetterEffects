@@ -139,6 +139,8 @@ fn owner_only_and_bounded_fields() {
         ("extra", json!(true)),
         ("project", json!("../x")),
         ("access", json!("owner")),
+        ("version", json!("1.2.3/invalid")),
+        ("version", json!("1".repeat(49))),
     ] {
         let mut bad = invite(1);
         bad[field] = value;
@@ -146,10 +148,12 @@ fn owner_only_and_bounded_fields() {
     }
     let mut read = invite(1);
     read["access"] = json!("read");
+    read["version"] = json!("0.2.18-rc1");
     let (status, pass) = post(addr, Some(WRITE), read);
     assert_eq!(status, 200);
     let (status, member) = post(addr, None, redeem(pass["ticket"].as_str().unwrap()));
     assert_eq!(status, 200);
     assert_eq!(member["access"], "read");
+    assert_eq!(member["version"], "0.2.18-rc1");
     assert!(connect(addr, "film", member["key"].as_str()).is_err());
 }

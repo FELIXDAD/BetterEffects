@@ -29,6 +29,8 @@ enum Request {
         access: Access,
         hours: u16,
         uses: u16,
+        #[serde(default)]
+        version: Option<String>,
     },
     Redeem {
         project: String,
@@ -50,6 +52,8 @@ struct Invitation {
     access: Access,
     expires: u64,
     remaining: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
     ticket: [u8; 32],
     code: [u8; 32],
 }
@@ -219,8 +223,18 @@ impl Membership {
                 access,
                 hours,
                 uses,
+                version,
             } => {
-                if !(1..=168).contains(&hours) || !(1..=100).contains(&uses) {
+                if !(1..=168).contains(&hours)
+                    || !(1..=100).contains(&uses)
+                    || version.as_deref().is_some_and(|v| {
+                        !(1..=48).contains(&v.len())
+                            || !v.starts_with(|c: char| c.is_ascii_digit())
+                            || !v.bytes().all(|c| {
+                                c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'+')
+                            })
+                    })
+                {
                     return Err(Error::Invalid);
                 }
                 let mut next = records.clone();
@@ -245,6 +259,7 @@ impl Membership {
                     access,
                     expires,
                     remaining: uses,
+                    version,
                     ticket: salt,
                     code: *blake3::keyed_hash(&salt, code.as_bytes()).as_bytes(),
                 });
@@ -305,6 +320,7 @@ impl Membership {
                     return Err(Error::Full);
                 }
                 let access = next.invites[i].access;
+                let version = next.invites[i].version.clone();
                 next.invites[i].remaining -= 1;
                 if next.invites[i].remaining == 0 {
                     next.invites.swap_remove(i);
@@ -320,7 +336,7 @@ impl Membership {
                     revoked: Arc::default(),
                 });
                 self.save(&mut state, next)?;
-                Ok(json!({"id":id,"key":key,"access":access}))
+                Ok(json!({"id":id,"key":key,"access":access,"version":version}))
             }
         }
     }
