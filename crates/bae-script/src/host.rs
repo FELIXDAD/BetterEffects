@@ -1194,6 +1194,15 @@ impl RunState<'_, '_, '_> {
             _ if attr == "marker" => ("MARKER", false),
             _ if self.is_layer_param(path, attr) => ("LAYER_INDEX", false),
             _ if self.is_path_param(path, attr) => ("MASK_INDEX", false),
+            // Menus also store integers. Only a slider counts between keys,
+            // including when the instance still uses its implicit default.
+            Some(Value::Int(_)) | None
+                if self.effect_param(path, attr, |p| {
+                    matches!(p.kind, bae_model::ParamKind::Slider { integer: true, .. })
+                }) == Some(true) =>
+            {
+                ("OneD", true)
+            }
             None => ("NO_VALUE", false),
             Some(Value::Time(_)) if attr == "time_remap" => ("OneD", true),
             Some(Value::Float(_) | Value::FloatList(_)) => ("OneD", true),
