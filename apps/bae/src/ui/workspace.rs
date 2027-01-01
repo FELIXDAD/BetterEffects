@@ -507,6 +507,9 @@ pub struct Workspace {
     host_requests: Vec<String>,
     /// Preferences opened: the default app for `.aep` files is read again.
     aep_query: bool,
+    /// Retire the local source with its discarded draft, even if the
+    /// imported file is never edited again.
+    pub(crate) skin_watch: Option<crate::shell::skin_files::Watch>,
     /// The page Preferences showed last.
     settings_page: Option<&'static str>,
     /// The first start with performance levels asks for one.
@@ -604,6 +607,7 @@ impl Workspace {
             ae_put_back_asked: false,
             host_requests: Vec::new(),
             aep_query: false,
+            skin_watch: None,
             settings_page: None,
             first_level: None,
             card_memory: Default::default(),
@@ -1576,6 +1580,12 @@ impl Workspace {
         }
         let page = self.settings.is_open().then(|| self.settings.page());
         if page != self.settings_page {
+            if page.is_none() {
+                crate::shell::skin_files::Watch::retain_selected(
+                    &mut self.skin_watch,
+                    &self.prefs.current(),
+                );
+            }
             self.settings_page = page;
             if page == Some(crate::folders::PAGE) {
                 self.host_requests.push(crate::folders::LIST.to_owned());
