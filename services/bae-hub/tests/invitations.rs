@@ -227,3 +227,189 @@ fn moving_a_local_project_retires_grants_and_cannot_restart_the_old_host() {
     assert!(service.retire_local().is_err());
     assert_eq!(post(service.local_addr(), Some(WRITE), invite(1)).0, 200);
 }
+
+/// A removal closes the whole project's outstanding invitations atomically,
+/// including the code printed beside each link. Already joined peers stay.
+#[test]
+fn removal_expires_all_forms_for_one_project_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = start(config(dir.path()));
+    let addr = hub.local_addr();
+    let pass = issue(addr, 8);
+    let spare = issue(addr, 3);
+    let mut elsewhere = invite(2);
+    elsewhere["project"] = json!("elsewhere");
+    let (status, other) = post(addr, Some(WRITE), elsewhere);
+    assert_eq!(status, 200);
+    let join = || {
+        let (status, member) = post(addr, None, redeem(pass["ticket"].as_str().unwrap()));
+        assert_eq!(status, 200);
+        member
+    };
+    let a = join();
+    let b = join();
+    let mut survivor = connect(addr, "film", b["key"].as_str()).unwrap();
+    let remove = json!({"op":"remove","project":"film","id":a["id"]});
+    for key in [None, Some(READ), b["key"].as_str()] {
+        assert_eq!(post(addr, key, remove.clone()).0, 403);
+        assert_eq!(
+            post(addr, key, json!({"op":"members","project":"film"})).0,
+            403
+        );
+    }
+    let mut wrong = remove.clone();
+    wrong["project"] = json!("elsewhere");
+    assert_eq!(post(addr, Some(WRITE), wrong).0, 400);
+    let _ = join();
+    let (status, reply) = post(addr, Some(WRITE), remove);
+    assert_eq!(status, 200);
+    for pass in [&pass, &spare] {
+        for field in ["ticket", "code"] {
+            assert_eq!(
+                post(addr, None, redeem(pass[field].as_str().unwrap())).0,
+                410
+            );
+        }
+    }
+    assert_eq!(reply["invites_revoked"], true);
+    for field in ["ticket", "code"] {
+        let mut req = redeem(other[field].as_str().unwrap());
+        req["project"] = json!("elsewhere");
+        assert_eq!(post(addr, None, req).0, 200);
+    }
+    // A round trip on the original connection, without reconnecting.
+    survivor
+        .send(bae_sync::Message::hello(
+            bae_sync::ClientId::new("other").unwrap(),
+            vec![],
+        ))
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(8);
+    loop {
+        let (_, list) = post(addr, Some(WRITE), json!({"op":"members","project":"film"}));
+        if list["clients"]["other"] == b["id"] {
+            break;
+        }
+        survivor.recv().unwrap();
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(survivor);
+    hub.shutdown();
+    let hub = start(config(dir.path()));
+    assert_eq!(
+        post(
+            hub.local_addr(),
+            None,
+            redeem(pass["ticket"].as_str().unwrap())
+        )
+        .0,
+        410
+    );
+    assert!(connect(hub.local_addr(), "film", a["key"].as_str()).is_err());
+    assert!(connect(hub.local_addr(), "film", b["key"].as_str()).is_ok());
+}
+
+#[test]
+fn removal_requires_a_unique_authenticated_client_on_this_project() {
+    use bae_sync::{ClientId, Message};
+    let dir = tempfile::tempdir().unwrap();
+    let hub = start(config(dir.path()));
+    let addr = hub.local_addr();
+    let pass = issue(addr, 3);
+    let join = || {
+        let (status, member) = post(addr, None, redeem(pass["code"].as_str().unwrap()));
+        assert_eq!(status, 200);
+        let mut link = connect(addr, "film", member["key"].as_str()).unwrap();
+        link.send(Message::hello(ClientId::new("same").unwrap(), vec![]))
+            .unwrap();
+        (member, link)
+    };
+    let wait = |expected: &Value| {
+        let end = Instant::now() + Duration::from_secs(8);
+        loop {
+            let (status, list) = post(addr, Some(WRITE), json!({"op":"members","project":"film"}));
+            assert_eq!(status, 200);
+            assert_eq!(list["revokes_invites"], true);
+            if &list["clients"]["same"] == expected {
+                break;
+            }
+            assert!(Instant::now() < end, "incorrect member selection");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let (first, a) = join();
+    wait(&first["id"]);
+    #[cfg(feature = "standalone")]
+    {
+        let reply = common::http_get(addr, "/v1/projects", first["key"].as_str());
+        assert_eq!(reply.status, 200);
+        assert!(!reply.body.contains(first["id"].as_str().unwrap()));
+    }
+    let (second, b) = join();
+    assert_ne!(first["id"], second["id"]);
+    wait(&Value::Null);
+    drop(a);
+    wait(&second["id"]);
+    drop(b);
+    wait(&Value::Null);
+}
+
+/// Run this with the sender crate from v0.2.18 as well as today's sender.
+/// The agent travels inside the same presence and the leave packet has no state.
+#[test]
+fn an_older_sender_announces_the_person_agent_and_leave() {
+    use bae_sync as sender;
+    let dir = tempfile::tempdir().unwrap();
+    let hub = start(config(dir.path()));
+    let addr = hub.local_addr();
+    let pass = issue(addr, 1);
+    let (status, member) = post(addr, None, redeem(pass["ticket"].as_str().unwrap()));
+    assert_eq!(status, 200);
+    let mut viewer = common::Client::join(addr, "film", WRITE, "viewer", &common::base_snapshots());
+    let mut docs = sender::MemDocs::new();
+    let mut link = sender::HubTransport::connect(
+        &common::url(addr, "film"),
+        member["key"].as_str(),
+        Duration::from_secs(8),
+    )
+    .unwrap();
+    let mut guest = sender::SyncSession::new(sender::SessionConfig::new(
+        sender::ClientId::new("editor").unwrap(),
+    ));
+    guest.set_presence(sender::PresenceState {
+        name: "Editor".into(),
+        agents: vec![sender::AgentPresence {
+            name: "Helper".into(),
+            pointer: sender::PointerPos {
+                at: Some([12., 34.]),
+                ..Default::default()
+            },
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    for present in [true, false] {
+        if !present {
+            guest.clear_presence()
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            guest.pump(&mut docs, &mut link).unwrap();
+            viewer.pump();
+            let peers = viewer.session.presence();
+            if !present && peers.is_empty() {
+                break;
+            }
+            if present && let [peer] = peers.as_slice() {
+                assert_eq!(peer.client.as_str(), "editor");
+                assert_eq!(peer.state.name, "Editor");
+                assert_eq!(peer.state.agents[0].name, "Helper");
+                assert_eq!(peer.state.agents[0].pointer.at, Some([12., 34.]));
+                break;
+            }
+            assert!(Instant::now() < deadline, "presence or leave not delivered");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
