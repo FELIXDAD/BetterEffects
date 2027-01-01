@@ -79,6 +79,21 @@ impl RunningHub {
         self.stop();
     }
 
+    /// Permanently revoke this desktop host before moving its open
+    /// document. This operation is intentionally not an HTTP endpoint.
+    #[cfg(feature = "team")]
+    pub fn retire_local(&mut self) -> Result<(), HubError> {
+        if self.shared.secure.is_none() {
+            return Err(HubError::Config("a desktop host is required".into()));
+        }
+        self.shared
+            .members
+            .retire()
+            .map_err(|_| HubError::Config("cannot revoke the previous share".into()))?;
+        self.stop();
+        Ok(())
+    }
+
     fn stop(&mut self) {
         if self.shared.stopping.swap(true, Ordering::AcqRel) {
             return;

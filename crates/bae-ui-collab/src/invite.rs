@@ -34,7 +34,8 @@ enum Work {
     Members(Team, Option<uuid::Uuid>),
     Issue(Team, usize, bool, u16, u16),
     Redeem(Invitation, String),
-    Server(String, String, Option<String>, bool),
+    Server(Vec<String>, String, Option<String>, bool),
+    Publish(String),
 }
 
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
@@ -43,6 +44,7 @@ enum Done {
     Removed(uuid::Uuid),
     Open(Peer, String, Option<String>, bool),
     Created(String, String),
+    Configure,
 }
 
 type Response = Result<Done, &'static str>;
@@ -66,18 +68,84 @@ fn owner(dirs: &AppDirs, team: &Team) -> Result<(Peer, String), &'static str> {
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-fn run(work: Work, dirs: &AppDirs) -> Response {
+fn publish(
+    dirs: &AppDirs,
+    name: String,
+    project: String,
+    mut peer: Peer,
+    key: String,
+    previous: Option<(Peer, String)>,
+) -> Response {
+    use bae_platform::connections::Book;
+    use bae_platform::invitation::tls::race;
+    let book = Book::open(dirs).map_err(teams::message)?;
+    book.check_credentials().map_err(|_| KEYCHAIN)?;
+    // Reject a wrong pin, an unreachable destination and a scoped or
+    // read-only key before changing the current sharing session.
+    let response = race(&peer.addresses, &peer.fingerprint)
+        .map_err(describe)?
+        .request(
+            Some(&key),
+            serde_json::json!({"op":"members","project":project}),
+        )
+        .map_err(describe)?;
+    if !response["members"].is_array() {
+        return Err(UNAVAILABLE);
+    }
+    if let Some((old, project_id)) = previous {
+        if old.fingerprint == peer.fingerprint {
+            return Err("Choose a different server.");
+        }
+        let source = book
+            .entries()
+            .iter()
+            .find(|t| t.project == project_id && matches!(&t.place, Place::Secure(p) if p == &old))
+            .ok_or(INVALID)?;
+        let retire = old
+            .retire
+            .lock()
+            .map_err(|_| UNAVAILABLE)?
+            .clone()
+            .ok_or(UNAVAILABLE)?;
+        retire().map_err(teams::message)?;
+        peer.moved_from = Some(source.id);
+    }
+    peer.managed = true;
+    peer.share_name = Some(name);
+    Ok(Done::Open(peer, project, Some(key), false))
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn run(work: Work, dirs: &AppDirs, previous: Option<(Peer, String)>) -> Response {
     use bae_platform::connections::Book;
     use bae_platform::invitation::tls::{race, server};
     use serde_json::json;
     match work {
-        Work::Server(address, project, token, join) => {
-            let channel = server(address).map_err(describe)?;
-            let mut peer = Peer::new(vec![channel.address], channel.fingerprint);
+        Work::Publish(name) => {
+            let book = Book::open(dirs).map_err(teams::message)?;
+            let Some(team) = book.server() else {
+                return Ok(Done::Configure);
+            };
+            let (peer, key) = owner(dirs, team)?;
+            let project = teams::project_id(&name);
+            publish(dirs, name, project, peer, key, previous)
+        }
+        Work::Server(addresses, project, token, join) => {
+            let primary = addresses.first().ok_or(INVALID)?.clone();
+            let channel = server(primary).map_err(describe)?;
+            let mut peer = Peer::new(addresses, channel.fingerprint.clone());
             if !join {
-                peer.share_name = Some(project.clone());
+                let key = token.ok_or("Enter an owner key to share this project.")?;
+                return publish(dirs, project.clone(), project, peer, key, previous);
             }
-            Ok(Done::Open(peer, project, token, join))
+            // Existing fixed-token servers may have no team endpoint.
+            // They remain joinable but cannot become a publishing target.
+            if let Some(key) = &token {
+                peer.managed = channel
+                    .request(Some(key), json!({"op":"members","project":project}))
+                    .is_ok_and(|v| v["members"].is_array());
+            }
+            Ok(Done::Open(peer, project, token, true))
         }
         Work::Members(team, remove) => {
             let (peer, key) = owner(dirs, &team)?;
@@ -171,7 +239,7 @@ fn run(work: Work, dirs: &AppDirs) -> Response {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn run(_: Work, _: &AppDirs) -> Response {
+fn run(_: Work, _: &AppDirs, _: Option<(Peer, String)>) -> Response {
     Err(UNAVAILABLE)
 }
 
@@ -188,6 +256,7 @@ pub(crate) struct Form {
     issue: Option<Team>,
     members: Option<members::List>,
     settings: Options,
+    switching: bool,
     routes: Vec<(usize, String)>,
     probing: Option<mpsc::Receiver<Vec<(usize, String)>>>,
     generated: Option<(String, String)>,
@@ -197,7 +266,7 @@ pub(crate) struct Form {
 }
 
 #[derive(Default, PartialEq, Copy, Clone)]
-struct Options {
+pub(crate) struct Options {
     route: usize,
     read_only: bool,
     duration: usize,
@@ -221,8 +290,25 @@ impl Form {
         }
     }
 
+    pub(crate) fn after_share(team: Team, moved: Option<Options>) -> Self {
+        let mut form = Self::issue(team.clone());
+        if let Some(mut settings) = moved {
+            settings.route = 0;
+            form.settings = settings;
+            form.pending = Some(settings.request(team, &[]));
+        }
+        form
+    }
+
+    pub(crate) fn publish(name: String) -> Self {
+        Self {
+            pending: Some(Work::Publish(name)),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn server(
-        address: String,
+        address: Vec<String>,
         project: String,
         token: Option<String>,
         join: bool,
@@ -331,11 +417,31 @@ impl Form {
             self.error = Some(UNAVAILABLE);
             return;
         };
+        let publish = matches!(&work, Work::Publish(_) | Work::Server(_, _, _, false));
+        let previous = if publish {
+            login
+                .active
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|(place, project)| {
+                    let Place::Secure(peer) = place else {
+                        return None;
+                    };
+                    peer.hosted.then(|| (peer.clone(), project.clone()))
+                })
+        } else {
+            None
+        };
+        self.switching = previous.is_some();
+        if self.switching && self.issue.is_some() {
+            *login.options.lock().unwrap() = self.settings;
+        }
         self.error = None;
         let (send, recv) = mpsc::channel();
         let wake = ctx.clone();
         if let Err(e) = login.submit(Box::new(move || {
-            let _ = send.send(run(work, &dirs));
+            let _ = send.send(run(work, &dirs, previous));
             wake.request_repaint();
         })) {
             self.error = Some(teams::message(e));
@@ -352,6 +458,9 @@ impl Form {
             self.task = None;
             match result {
                 Err(error) => self.error = Some(error),
+                Ok(Done::Configure) => {
+                    return Some(Some((ids::SHARE_HUB_DIALOG, true.into())));
+                }
                 Ok(Done::Members(list)) => self.members = Some(list),
                 Ok(Done::Removed(id)) => {
                     if let Some(list) = &mut self.members {
@@ -371,7 +480,9 @@ impl Form {
         }
         self.probe(ctx);
         let busy = self.task.is_some();
-        let title = if self.members.is_some() {
+        let title = if self.switching && busy {
+            tr("Switch to Server")
+        } else if self.members.is_some() {
             tr("Manage Members")
         } else if self.issue.is_some() {
             tr("Invite a Colleague")
@@ -400,6 +511,17 @@ impl Form {
                     None => {}
                 }
             } else if let Some(team) = &self.issue {
+                if matches!(&team.place, Place::Secure(p) if p.hosted) {
+                    ui.horizontal(|ui| {
+                        ui.small(tr("Others cannot connect after you quit BAE."));
+                        if ui.add_enabled(!busy, egui::Link::new(tr("Switch to Server")))
+                            .on_hover_text(tr("The old invitation and device keys will stop working. Send the new link to your team."))
+                            .clicked()
+                        {
+                            work = Some(Work::Publish(team.name.clone()));
+                        }
+                    });
+                }
                 let before = self.settings;
                 ui.add_enabled_ui(!busy, |ui| self.settings.controls(ui, team, &self.routes));
                 if before != self.settings {
@@ -534,6 +656,9 @@ impl Form {
                 ui.colored_label(ui.visuals().warn_fg_color, tr(error));
             }
         });
+        if self.switching && busy {
+            return None;
+        }
         if close
             || shown.is_none() && dialog::closed_by_title_bar(ctx, id)
             || ctx.input(|i| i.key_pressed(egui::Key::Escape))
@@ -606,6 +731,20 @@ impl Options {
 }
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (
+        "Others cannot connect after you quit BAE.",
+        "关掉 BAE 以后别人就连不上了",
+    ),
+    ("Switch to Server", "改用服务器分享"),
+    (
+        "The old invitation and device keys will stop working. Send the new link to your team.",
+        "旧链接和设备钥匙会失效，请把新链接发给同事。",
+    ),
+    ("Choose a different server.", "请选择另一台服务器。"),
+    (
+        "Enter an owner key to share this project.",
+        "共享工程需要管理员钥匙。",
+    ),
     ("Invite", "邀请同事"),
     ("Invite a Colleague", "邀请同事"),
     ("Join Project", "加入工程"),

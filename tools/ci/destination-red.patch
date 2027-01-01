@@ -1,0 +1,114 @@
+diff --git a/crates/bae-platform/src/connections/tests.rs b/crates/bae-platform/src/connections/tests.rs
+index c948050711a..d514033a31f 100644
+--- a/crates/bae-platform/src/connections/tests.rs
++++ b/crates/bae-platform/src/connections/tests.rs
+@@ -249,0 +250,40 @@ fn a_local_service_can_move_adapters_without_retargeting_an_invited_team() {
++
++#[test]
++fn only_an_owner_server_is_reused_and_the_last_destination_survives_restart() {
++    let dir = tempfile::tempdir().unwrap();
++    let dirs = AppDirs::under_root(dir.path());
++    let keys = Arc::new(Memory::default());
++    let mut book = Book::with_keys(&dirs, keys.clone()).unwrap();
++    let remote = || Peer::new(vec!["studio.test:443".into()], "a".repeat(64));
++    let local = || {
++        let mut p = Peer::new(vec!["192.168.10.2:7341".into()], "b".repeat(64));
++        p.hosted = true;
++        p.share_name = Some("Local".into());
++        Place::Secure(p)
++    };
++    book.remember("Incoming", Place::Secure(remote()), "A", Some("invited"))
++        .unwrap();
++    assert!(book.server().is_none() && book.share_locally());
++    let mut owner = remote();
++    owner.managed = true;
++    owner.share_name = Some("Main".into());
++    let id = book
++        .remember("Main", Place::Secure(owner.clone()), "A", Some("owner"))
++        .unwrap();
++    assert_eq!(book.server().unwrap().id, id);
++    assert!(!book.share_locally());
++    book.remember("Local", local(), "Local", Some("local"))
++        .unwrap();
++    owner.share_name = None;
++    book.remember("Main", Place::Secure(owner.clone()), "A", Some("owner"))
++        .unwrap();
++    let mut book = Book::with_keys(&dirs, keys).unwrap();
++    assert!(book.share_locally());
++    assert_eq!(book.server().unwrap().id, id);
++    owner.share_name = Some("Main".into());
++    book.remember("Main", Place::Secure(owner), "A", Some("owner"))
++        .unwrap();
++    assert!(!book.share_locally());
++    book.remove(id).unwrap();
++    assert!(book.share_locally() && book.server().is_none());
++}
+diff --git a/crates/bae-platform/src/invitation.rs b/crates/bae-platform/src/invitation.rs
+index f5cefe72ed7..af9e4966773 100644
+--- a/crates/bae-platform/src/invitation.rs
++++ b/crates/bae-platform/src/invitation.rs
+@@ -221,0 +222,26 @@ mod tests {
++
++#[cfg(test)]
++mod server_tests {
++    #[test]
++    fn one_server_accepts_up_to_three_distinct_authorities() {
++        let parse = super::server_addresses;
++        let result = parse("wss://studio.test,192.168.20.2:8431，100.78.1.3:7341").unwrap();
++        assert_eq!(
++            result,
++            ["studio.test:443", "192.168.20.2:8431", "100.78.1.3:7341"]
++        );
++        assert_eq!(parse("wss://[fd00::1]").unwrap(), ["[fd00::1]:443"]);
++        for value in [
++            "ws://studio.test",
++            "wss://studio.test,studio.test:443",
++            "wss://127.0.0.1",
++            "wss://studio.test,",
++            "wss://a.test,b.test,c.test,d.test",
++            "wss://studio.test/?token=abc",
++            "wss://studio.test,https://b.test",
++            "wss://studio.test,192.168.1.4:0",
++        ] {
++            assert!(parse(value).is_none());
++        }
++    }
++}
+diff --git a/services/bae-hub/tests/invitations.rs b/services/bae-hub/tests/invitations.rs
+index d113be84875..135354214bd 100644
+--- a/services/bae-hub/tests/invitations.rs
++++ b/services/bae-hub/tests/invitations.rs
+@@ -196,0 +197,33 @@ fn an_expired_invitation_rejects_both_forms_after_restart() {
++
++#[test]
++fn moving_a_local_project_retires_grants_and_cannot_restart_the_old_host() {
++    use std::net::TcpListener;
++    use std::sync::Arc;
++    let data = tempfile::tempdir().unwrap();
++    let open = || {
++        let config = config(data.path());
++        let listener = TcpListener::bind(config.listen).unwrap();
++        bae_hub::start_secure(config, vec![listener], Arc::new(|s| Some(Box::new(s))))
++    };
++    let mut hub = open().unwrap();
++    let addr = hub.local_addr();
++    let pass = issue(addr, 2);
++    let (status, data1) = post(addr, None, redeem(pass["code"].as_str().unwrap()));
++    assert_eq!(status, 200);
++    let current = connect(addr, "film", Some(data1["key"].as_str().unwrap())).unwrap();
++    hub.retire_local().unwrap();
++    assert!(TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err());
++    drop(current);
++    drop(hub);
++    let saved: Value =
++        serde_json::from_slice(&std::fs::read(data.path().join("members.json")).unwrap()).unwrap();
++    assert_eq!(saved["retired"], true);
++    assert_eq!(saved["members"], json!([]));
++    assert_eq!(saved["invites"], json!([]));
++    assert!(open().is_err());
++
++    let standalone = tempfile::tempdir().unwrap();
++    let mut service = start(config(standalone.path()));
++    assert!(service.retire_local().is_err());
++    assert_eq!(post(service.local_addr(), Some(WRITE), invite(1)).0, 200);
++}

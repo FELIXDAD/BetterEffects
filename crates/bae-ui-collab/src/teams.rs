@@ -66,6 +66,19 @@ pub(crate) fn route(address: &str) -> &'static str {
 #[derive(Clone, Copy)]
 pub struct TeamHost(pub fn(&AppDirs, Option<&Peer>) -> Result<Peer, Error>);
 
+pub(crate) fn project_id(name: &str) -> String {
+    let stem: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(*c, '-' | '_'))
+        .take(32)
+        .collect();
+    let stem = if stem.is_empty() { "BAE" } else { &stem };
+    format!(
+        "{stem}-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    )
+}
+
 enum Action {
     Reload,
     Share(String),
@@ -76,7 +89,7 @@ enum Action {
 }
 
 enum Reply {
-    Rows(Vec<Team>),
+    Rows(Vec<Team>, Option<bool>),
     Share(Peer, String, String),
     Open(Team, Option<String>),
 }
@@ -91,16 +104,7 @@ impl Action {
                 let prepare = host.ok_or(Error::Unavailable)?.0;
                 book.check_credentials()?;
                 let mut peer = prepare(dirs, None)?;
-                let stem: String = name
-                    .chars()
-                    .filter(|c| c.is_ascii_alphanumeric() || matches!(*c, '-' | '_'))
-                    .take(32)
-                    .collect();
-                let stem = if stem.is_empty() { "BAE" } else { &stem };
-                let project = format!(
-                    "{stem}-{}",
-                    &uuid::Uuid::new_v4().simple().to_string()[..12]
-                );
+                let project = project_id(&name);
                 peer.share_name = Some(name);
                 let key = format!(
                     "{}{}",
@@ -132,7 +136,10 @@ impl Action {
             Self::Remove(t) => book.remove(t.id)?,
             Self::Pin(t) => book.pin(t.id, !t.pinned)?,
         }
-        Ok(Reply::Rows(book.entries().to_vec()))
+        Ok(Reply::Rows(
+            book.entries().to_vec(),
+            book.server().map(|_| book.share_locally()),
+        ))
     }
 }
 
@@ -144,6 +151,7 @@ enum Edit {
 #[derive(Default)]
 pub(crate) struct List {
     loaded: bool,
+    use_local: Option<bool>,
     rows: Vec<Team>,
     edit: Option<Edit>,
     task: Option<mpsc::Receiver<ResultMessage>>,
@@ -257,7 +265,8 @@ impl List {
                     };
                     return Some(Some((action, login.prepare((t.place, t.project, secret)))));
                 }
-                Ok(Reply::Rows(rows)) => {
+                Ok(Reply::Rows(rows, use_local)) => {
+                    self.use_local = use_local;
                     self.latency = vec![None; rows.len()];
                     self.rows = rows;
                     self.check(ctx);
@@ -482,12 +491,34 @@ impl List {
             if let Some(e) = self.error {
                 ui.colored_label(ui.visuals().warn_fg_color, message(e));
             }
-            if cfg!(windows) && !hosting {
-                ui.label(tr(
+            let local = hosting || self.use_local.unwrap_or(true);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.;
+                ui.small(tr(if local { "This Computer" } else { "My Server" }));
+                if local {
+                    ui.small(tr("Others cannot connect after you quit BAE."));
+                }
+                if hosting {
+                    if ui.add_enabled(!busy, egui::Link::new(tr("Switch to Server")))
+                        .on_hover_text(tr("The old invitation and device keys will stop working. Send the new link to your team."))
+                        .clicked() && let Some((_, name)) = &active
+                    {
+                        login.queue_dialog(crate::invite::Form::publish(name.clone()));
+                        answer = Some(None);
+                    }
+                } else if let Some(selected) = &mut self.use_local {
+                    let change = if *selected { "Use My Server" } else { "Use This Computer" };
+                    if ui.add_enabled(!busy, egui::Link::new(tr(change))).clicked() {
+                        *selected = !*selected;
+                    }
+                } else if ui.add_enabled(!busy, egui::Link::new(tr("Set Up Server..."))).clicked() {
+                    answer = Some(Some((ids::SHARE_HUB_DIALOG, true.into())));
+                }
+            });
+            if cfg!(windows) && local && !hosting {
+                ui.small(tr(
                     "If the firewall asks, click Allow so colleagues can join.",
                 ));
-            } else {
-                ui.add_space(19.);
             }
             dialog::line(ui, 24., |ui| {
                 if dialog::button(ui, tr("Connect Manually..."), 0.).clicked() {
@@ -514,7 +545,12 @@ impl List {
                             .and_then(bae_ui::files::ProjectFile::get)
                             .and_then(|path| path.file_stem()?.to_str().map(str::to_owned))
                             .unwrap_or_else(|| tr("Untitled Project").to_owned());
-                        next = Some(Action::Share(name));
+                        if self.use_local == Some(false) {
+                            login.queue_dialog(crate::invite::Form::publish(name));
+                            answer = Some(None);
+                        } else {
+                            next = Some(Action::Share(name));
+                        }
                     }
                     Outcome::Cancel => answer = Some(None),
                     Outcome::None => {}
@@ -630,6 +666,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Teams...", "团队…"),
     ("Share This Project", "共享这个工程"),
     ("Stop Sharing", "停止共享"),
+    ("This Computer", "这台电脑"),
+    ("Use This Computer", "改用这台电脑"),
+    ("Use My Server", "改用我的服务器"),
+    ("Set Up Server...", "设置服务器…"),
     (
         "If the firewall asks, click Allow so colleagues can join.",
         "防火墙提示时点允许，同事才连得进来。",

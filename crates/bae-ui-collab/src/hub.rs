@@ -20,6 +20,7 @@ type Details = (Place, String, Option<String>);
 pub struct HubLogin {
     pending: Mutex<Option<(String, Details)>>,
     dialog: Arc<Mutex<Option<Box<crate::invite::Form>>>>,
+    pub(crate) options: Arc<Mutex<crate::invite::Options>>,
     queue: OnceLock<Option<mpsc::Sender<Job>>>,
     notice: Arc<Mutex<Option<Error>>>,
     pub(crate) active: Mutex<Option<(Place, String)>>,
@@ -128,8 +129,13 @@ impl HubLogin {
         *self.active.lock().unwrap() = Some((place.clone(), project.clone()));
         let notice = self.notice.clone();
         let dialog = self.dialog.clone();
+        let options = self.options.clone();
         let queued = self.submit(Box::new(move || {
             let invite = matches!(&place, Place::Secure(p) if p.share_name.is_some());
+            let moved = match &place {
+                Place::Secure(p) => p.moved_from,
+                _ => None,
+            };
             let name = match &place {
                 Place::Secure(p) => p.share_name.clone().unwrap_or_else(|| project.clone()),
                 Place::Hub(_) => project.clone(),
@@ -141,11 +147,18 @@ impl HubLogin {
             };
             let save = Book::open(&dirs).and_then(|mut book| {
                 let id = book.remember(&name, place, &project, secret.as_deref())?;
+                if let Some(old) = moved
+                    && old != id
+                {
+                    book.remove(old)?;
+                }
                 if invite && let Some(team) = book.entries().iter().find(|t| t.id == id) {
-                    dialog
-                        .lock()
-                        .unwrap()
-                        .get_or_insert_with(|| Box::new(crate::invite::Form::issue(team.clone())));
+                    dialog.lock().unwrap().get_or_insert_with(|| {
+                        Box::new(crate::invite::Form::after_share(
+                            team.clone(),
+                            moved.map(|_| std::mem::take(&mut *options.lock().unwrap())),
+                        ))
+                    });
                     wake();
                 }
                 Ok(())
@@ -173,6 +186,7 @@ impl HubLogin {
 pub(crate) struct HubForm {
     join: bool,
     publish: bool,
+    server_only: bool,
     address: String,
     project: String,
     token: String,
@@ -181,6 +195,14 @@ pub(crate) struct HubForm {
 }
 
 impl HubForm {
+    pub(crate) fn configure_server() -> Self {
+        Self {
+            address: "wss://".into(),
+            server_only: true,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn new(join: bool) -> Self {
         Self {
             join,
@@ -193,7 +215,9 @@ impl HubForm {
         id: egui::Id,
         cx: &PanelContext<'_>,
     ) -> Answer {
-        let title = if self.join {
+        let title = if self.server_only {
+            tr("Share on My Server")
+        } else if self.join {
             tr("Connect Manually")
         } else {
             tr("Share Project to Hub")
@@ -212,12 +236,15 @@ impl HubForm {
                 let token = Some(self.token.trim().to_owned()).filter(|s| !s.is_empty());
                 if tls {
                     login.queue_dialog(crate::invite::Form::server(
-                        address,
+                        bae_platform::invitation::server_addresses(self.address.trim())?,
                         project,
                         token,
                         self.join && !self.publish,
                     ));
                     return Some(None);
+                }
+                if self.server_only {
+                    return None;
                 }
                 let what = if self.join {
                     ids::JOIN_HUB
@@ -233,16 +260,14 @@ impl HubForm {
     }
 
     fn endpoint(&self) -> (String, bool) {
-        let Some(address) = self.address.trim().strip_prefix("wss://") else {
-            return (hub_address(&self.address), false);
-        };
-        let address = address.trim_end_matches('/');
-        let authority = if address.contains(':') {
-            address.to_owned()
+        if self.address.trim().starts_with("wss://") {
+            let first = bae_platform::invitation::server_addresses(self.address.trim())
+                .and_then(|v| v.into_iter().next())
+                .unwrap_or_default();
+            (first, true)
         } else {
-            format!("{address}:443")
-        };
-        (authority, true)
+            (hub_address(&self.address), false)
+        }
     }
 
     fn form(&mut self, ui: &mut Ui) -> Outcome {
@@ -278,7 +303,7 @@ impl HubForm {
                         r.request_focus();
                     }
                     r.on_hover_text(tr(
-                        "For encrypted sharing, use wss:// and a trusted server name.",
+                        "Use wss:// followed by the trusted name and up to two comma-separated addresses for this server.",
                     ));
                 }
             });
@@ -293,9 +318,10 @@ impl HubForm {
         } else {
             self.publish = false;
         }
-        let ready = Place::Hub(address.clone())
-            .validate(self.project.trim())
-            .is_ok();
+        let ready = (!self.server_only || tls && !self.token.trim().is_empty())
+            && Place::Hub(address.clone())
+                .validate(self.project.trim())
+                .is_ok();
         if !self.address.trim().is_empty() && !self.project.trim().is_empty() && !ready {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
@@ -323,6 +349,7 @@ impl HubForm {
 }
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Share on My Server", "改用服务器分享"),
     ("Connect Manually", "手动连接"),
     ("Connect Manually...", "手动连接…"),
     ("Shared Folder...", "共享文件夹…"),
@@ -333,8 +360,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Token:", "令牌:"),
     ("Connect", "连接"),
     (
-        "For encrypted sharing, use wss:// and a trusted server name.",
-        "加密共享请填写 wss:// 和受信任的服务器域名。",
+        "Use wss:// followed by the trusted name and up to two comma-separated addresses for this server.",
+        "填写 wss:// 和受信任的域名。同一服务器还可以再填两个地址，用逗号分隔。",
     ),
     (
         "Check the address and project ID.",

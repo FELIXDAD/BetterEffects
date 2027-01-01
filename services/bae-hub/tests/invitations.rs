@@ -194,3 +194,36 @@ fn an_expired_invitation_rejects_both_forms_after_restart() {
         200
     );
 }
+
+#[test]
+fn moving_a_local_project_retires_grants_and_cannot_restart_the_old_host() {
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    let data = tempfile::tempdir().unwrap();
+    let open = || {
+        let config = config(data.path());
+        let listener = TcpListener::bind(config.listen).unwrap();
+        bae_hub::start_secure(config, vec![listener], Arc::new(|s| Some(Box::new(s))))
+    };
+    let mut hub = open().unwrap();
+    let addr = hub.local_addr();
+    let pass = issue(addr, 2);
+    let (status, data1) = post(addr, None, redeem(pass["code"].as_str().unwrap()));
+    assert_eq!(status, 200);
+    let current = connect(addr, "film", Some(data1["key"].as_str().unwrap())).unwrap();
+    hub.retire_local().unwrap();
+    assert!(TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err());
+    drop(current);
+    drop(hub);
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(data.path().join("members.json")).unwrap()).unwrap();
+    assert_eq!(saved["retired"], true);
+    assert_eq!(saved["members"], json!([]));
+    assert_eq!(saved["invites"], json!([]));
+    assert!(open().is_err());
+
+    let standalone = tempfile::tempdir().unwrap();
+    let mut service = start(config(standalone.path()));
+    assert!(service.retire_local().is_err());
+    assert_eq!(post(service.local_addr(), Some(WRITE), invite(1)).0, 200);
+}

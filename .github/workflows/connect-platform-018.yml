@@ -1,0 +1,160 @@
+name: Team destination and native URL, credential and TLS checks
+on:
+  push:
+    branches: [tmp/connect-platform-018]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Install Linux development dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev
+          pkg-config --modversion fontconfig
+      - name: Confirm the old host and book lack migration support
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD^ --staged --worktree -- crates apps services/bae-hub Cargo.toml Cargo.lock
+          git apply --index --unidiff-zero tools/ci/destination-red.patch
+          if cargo test --locked -p bae-platform --lib -- one_server_accepts_up_to_three_distinct_authorities only_an_owner_server_is_reused_and_the_last_destination_survives_restart >"$RUNNER_TEMP/owner" 2>&1; then exit 1; fi
+          grep -E 'error.*cannot find value.*server_addresses' "$RUNNER_TEMP/owner" || { tail -60 "$RUNNER_TEMP/owner"; exit 1; }
+          grep -E 'error.*(no field.*managed|no method.*share_locally)' "$RUNNER_TEMP/owner" || { tail -60 "$RUNNER_TEMP/owner"; exit 1; }
+          if cargo test --locked -p bae-hub --no-default-features --features team --test invitations moving_a_local_project_retires_grants >"$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E 'error.*no method.*retire_local' "$RUNNER_TEMP/old" || { tail -60 "$RUNNER_TEMP/old"; exit 1; }
+      - name: Restore only the new sharing change
+        if: always()
+        run: git restore --source=HEAD --staged --worktree -- crates apps services/bae-hub Cargo.toml Cargo.lock
+      - name: Verify retirement and persistence
+        if: "!cancelled()"
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-platform --lib -- one_server_accepts_up_to_three_distinct_authorities only_an_owner_server_is_reused_and_the_last_destination_survives_restart
+          cargo test --locked -p bae-hub --no-default-features --features team --test invitations moving_a_local_project_retires_grants
+      - name: Check changed types and migration logic
+        if: "!cancelled()"
+        run: cargo clippy --locked --keep-going -p bae-platform -p bae-hub -p bae-ui-collab --no-default-features --features bae-hub/team --all-targets -- -D warnings
+  native:
+    needs: focused
+    if: "!cancelled()"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Make a one-run TLS fixture
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then export MSYS2_ARG_CONV_EXCL='*'; fi
+          mkdir -p "$RUNNER_TEMP/fixture"
+          cd "$RUNNER_TEMP/fixture"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' -keyout key.pem -out cert.pem 2>/dev/null
+          openssl pkcs12 -export -in cert.pem -inkey key.pem -passout pass:test-only -out server.p12 -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
+          openssl x509 -in cert.pem -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | od -An -v -tx1 | tr -d ' \n' > pin.txt
+          echo "BAE_TLS_TEST_DIR=$RUNNER_TEMP/fixture" >> "$GITHUB_ENV"
+      - name: Check that the old platform lacks the credential and TLS operations
+        run: |
+          set -euo pipefail
+          path=crates/bae-platform/src
+          before=c15cb885be080dadb73f4dab21c4c081a984e7e8
+          git fetch --no-tags --depth=1 origin "$before" 5efff1ecc6a6d5407665eb91f51879b493919ba3 874000740ce200af746466b0a8a4370890ce65c4
+          git restore --source=5efff1ecc6a6d5407665eb91f51879b493919ba3 --staged --worktree -- "$path"
+          if cargo test --locked -p bae-platform --lib only_a_pinned_peer_receives_application_bytes -- --ignored >"$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          grep -E 'only_a_pinned_peer_receives_application_bytes.*FAILED' "$RUNNER_TEMP/red" || { tail -50 "$RUNNER_TEMP/red"; exit 1; }
+          git restore --source="$before" --staged --worktree -- "$path"
+          git apply --index tools/ci/credential-red.patch
+          if cargo test --locked -p bae-platform --lib system_credential_round_trip -- --ignored >"$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          grep -E 'system_credential_round_trip.*FAILED' "$RUNNER_TEMP/red" && grep -E 'left: Err\(Keychain\)' "$RUNNER_TEMP/red" && grep -E 'right: Err\(Missing\)' "$RUNNER_TEMP/red" || { tail -50 "$RUNNER_TEMP/red"; exit 1; }
+          git apply --index tools/ci/identity-red.patch
+          if cargo test --locked -p bae-platform --lib generated_host_keeps_its_pin -- --ignored >"$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          grep -E 'error.*(unresolved import|could not find|cannot find function).*(host|forget_identity)' "$RUNNER_TEMP/red" || { tail -50 "$RUNNER_TEMP/red"; exit 1; }
+      - name: Verify the native store, a generated identity and the pin before any application byte
+        if: "!cancelled()"
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD --staged --worktree -- crates/bae-platform/src
+          cargo test --locked -p bae-platform --lib -- --ignored only_a_pinned_peer_receives_application_bytes system_credential_round_trip generated_host_keeps_its_pin
+      - name: Exercise URL registration before the change
+        if: "!cancelled()"
+        run: |
+          set -euo pipefail
+          old=874000740ce200af746466b0a8a4370890ce65c4
+          git restore --source="$old" --staged --worktree -- apps/bae/src/file_association/registration.rs apps/bae/src/shell/open_documents.rs xtask/src/dist.rs
+          red() {
+            local pattern="$1"
+            shift
+            if cargo test --locked "$@" "$pattern" >"$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+            grep -E "$pattern.*FAILED" "$RUNNER_TEMP/red" || { tail -80 "$RUNNER_TEMP/red"; exit 1; }
+          }
+          if [ "$RUNNER_OS" = macOS ]; then
+            red plist_has_every_required_key -p xtask
+            red open_urls_reaches_the_sink -p bae-shell --lib
+          else
+            red registers_the_bae_url_without_reassigning_a_project_file -p bae-shell --lib
+          fi
+      - name: Application URL handling and focused team dialogs
+        if: "!cancelled()"
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD --staged --worktree -- apps/bae/src/file_association/registration.rs apps/bae/src/shell/open_documents.rs xtask/src/dist.rs
+          if [ "$RUNNER_OS" = macOS ]; then
+            cargo test --locked -p xtask plist_has_every_required_key
+            cargo test --locked -p bae-shell --lib open_urls_reaches_the_sink
+          else
+            trap 'git restore --source=HEAD --worktree -- apps/bae/src/document.rs apps/bae/src/team_host.rs crates/bae-platform/src/invitation/tls.rs' EXIT
+            python tools/ci/inject_routes.py
+            export BAE_CI_OWNER="$(openssl rand -hex 32)"
+            if ! cargo test --locked -p bae-shell --lib -- registers_the_bae_url_without_reassigning_a_project_file teams_open_the_manual_connection_dialog the_hub_dialog_asks_for_address_project_and_token collaborate_has_no_sharing_or_disconnecting team_invitation_review_requires_an_explicit_click team_folder_respects_relative_structure_and_ambiguous_names native_invite_and_migrate_a_live_document >"$RUNNER_TEMP/window.log" 2>&1; then
+              grep -E '^error|^ *-->|^test .* (FAILED|ok)$|^thread .*panicked at|^test result:' "$RUNNER_TEMP/window.log" | tail -65
+              exit 1
+            fi
+            grep -E '^test .* (FAILED|ok)$|^test result:' "$RUNNER_TEMP/window.log"
+            grep -E 'native_invite_and_migrate_a_live_document .*ok' "$RUNNER_TEMP/window.log"
+          fi
+      - name: Windows running application and forwarded URL
+        if: "runner.os == 'Windows' && success()"
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bae
+          python -m pip install --quiet pillow comtypes
+          python tools/windows/team_review.py target/debug/bae.exe
+      - name: Native source checks
+        if: "!cancelled()"
+        run: cargo clippy --locked --no-deps --keep-going -p bae-platform -p bae-ui-collab -p bae-shell -p xtask --all-targets -- -D warnings

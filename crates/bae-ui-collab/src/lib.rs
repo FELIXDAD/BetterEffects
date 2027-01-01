@@ -295,7 +295,12 @@ impl ActionHandler for Actions {
         }
         if inv.id == ids::JOIN_HUB_DIALOG || inv.id == ids::SHARE_HUB_DIALOG {
             let join = inv.id == ids::JOIN_HUB_DIALOG;
-            panel::ask(cx, panel::Ask::Hub(hub::HubForm::new(join)));
+            let form = if !join && inv.params.as_bool() == Some(true) {
+                hub::HubForm::configure_server()
+            } else {
+                hub::HubForm::new(join)
+            };
+            panel::ask(cx, panel::Ask::Hub(form));
             return true;
         }
         let Some(versions) = cx.resources.get::<SharedVersions>().cloned() else {
