@@ -2309,7 +2309,24 @@ impl Panel for CompositionViewer {
             )
         };
         let histogram_now = histogram_wanted.map(|effect| (effect, comp.time, cx.stage.revision()));
+        let external = comp.external_renderer.as_ref();
+        if let Some(g) = self.gpu.as_mut() {
+            g.external_view = external.and_then(|selected| {
+                // Even an ordinary renderer can wait on another process.
+                g.live_edit.get_or_insert(false);
+                bae_aex::stay::renderers().interactive(&selected.name)?;
+                let px = ui.ctx().pixels_per_point();
+                let pan = (view.origin - area.min) * px;
+                Some(std::sync::Arc::new(bae_aex::artisan::Viewport {
+                    scale: [view.scale * view.aspect * px, view.scale * px].map(f32::to_bits),
+                    origin: [pan.x, pan.y].map(|v| v.round() as i32),
+                    size: [area.width(), area.height()].map(|v| (v * px).round().max(1.) as u32),
+                    fallow: pasteboard.to_array(),
+                }))
+            });
+        }
         let direct = editing
+            || external.is_some()
             || view_camera.is_some()
             || measure
             || self.display.render() != bae_render::Display::default()

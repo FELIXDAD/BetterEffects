@@ -7,6 +7,8 @@ use std::sync::OnceLock;
 
 /// Only borrowed while constructing the draw operation.
 pub struct Group<'a> {
+    /// One viewport draw for all bins, never used for final output.
+    pub interactive: bool,
     /// Evaluated scene and the project that provided it.
     pub comp: &'a RenderComp,
     /// Available for real projects, optional for isolated renders.
@@ -46,11 +48,13 @@ pub trait Work: Send + Sync {
 
 /// Builds one draw operation.
 pub type Prepare = fn(Group<'_>) -> Result<Box<dyn Work>, RenderError>;
-static PREPARE: OnceLock<Prepare> = OnceLock::new();
+/// Validate the selection and return a viewport key only for on-screen draws.
+pub type ViewKey = fn(&str, bool) -> Result<Option<u64>, RenderError>;
+static PREPARE: OnceLock<(Prepare, ViewKey)> = OnceLock::new();
 
 /// Called when the plug-in scan finds an external renderer.
-pub fn install(prepare: Prepare) {
-    let _ = PREPARE.set(prepare);
+pub fn install(prepare: Prepare, view: ViewKey) {
+    let _ = PREPARE.set((prepare, view));
 }
 
 /// A group with its input nodes.
@@ -77,19 +81,43 @@ impl Builder<'_, '_> {
         scale: f64,
         depth: usize,
         hidden: &[bool],
-    ) -> Result<(), RenderError> {
-        let original = segments.to_vec();
+    ) -> Result<Option<NodeId>, RenderError> {
+        let &(prepare, view_key) = PREPARE
+            .get()
+            .ok_or_else(|| RenderError::MissingProvider(selected.name.clone()))?;
+        let view = view_key(
+            &selected.name,
+            first == 0 && depth == 0 && self.purpose == crate::RenderPurpose::Preview,
+        )?;
+        let mut original = segments.to_vec();
+        let mut all;
+        let targets = if view.is_some() {
+            if original.is_empty() {
+                original.push(Segment::Group(Vec::new()));
+            }
+            // Ask the renderer once. Retain the original bins for Canvas
+            // while scheduling textures for every drawing layer.
+            let mut indices = Vec::new();
+            for bin in &original {
+                match bin {
+                    Segment::Layer(i) | Segment::Prepared(i, _) => indices.push(*i),
+                    Segment::Group(group) => indices.extend_from_slice(group),
+                }
+            }
+            all = [Segment::Group(indices)];
+            &mut all[..]
+        } else {
+            segments
+        };
         let fingerprint = comp.content_hash();
-        for (current, segment) in segments.iter_mut().enumerate() {
+        for (current, segment) in targets.iter_mut().enumerate() {
             let Segment::Group(indices) = segment else {
                 continue;
             };
-            if indices.is_empty() || indices.iter().any(|&i| hidden[first + i]) {
+            if view.is_none() && (indices.is_empty() || indices.iter().any(|&i| hidden[first + i]))
+            {
                 continue;
             }
-            let prepare = PREPARE
-                .get()
-                .ok_or_else(|| RenderError::MissingProvider(selected.name.clone()))?;
             self.time_dependent = true;
             let mut sources = Vec::new();
             let mut inputs = Vec::new();
@@ -103,7 +131,13 @@ impl Builder<'_, '_> {
                 // Place only this layer through the normal projection, mask,
                 // matte and effect paths. Never re-enter external_groups here.
                 let mut ops = Vec::new();
-                self.expose_group(comp, &[index], region, scale, depth, &mut ops)?;
+                if layer.adjustment {
+                    ops = self.adjustment(comp, index, region, scale, depth, ops, false)?;
+                } else if layer.matrix_3d.is_none() || layer.layer_styles.is_some() {
+                    self.plan_flat(comp, index, region, scale, depth, &mut ops)?;
+                } else {
+                    self.expose_group(comp, &[index], region, scale, depth, &mut ops)?;
+                }
                 let key = hash_of(&(
                     "placed for renderer",
                     fingerprint,
@@ -126,6 +160,7 @@ impl Builder<'_, '_> {
                 sources.push((index, true));
             }
             let work = prepare(Group {
+                interactive: view.is_some(),
                 comp,
                 frames: self.frames.as_deref(),
                 segments: &original,
@@ -146,6 +181,8 @@ impl Builder<'_, '_> {
             })?;
             let key = hash_of(&(
                 "external group",
+                view,
+                self.purpose,
                 fingerprint,
                 first,
                 current,
@@ -159,8 +196,11 @@ impl Builder<'_, '_> {
                 key,
                 cacheable: false,
             });
+            if view.is_some() {
+                return Ok(Some(id));
+            }
             *segment = Segment::Prepared(first + indices[0], id);
         }
-        Ok(())
+        Ok(None)
     }
 }

@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 /// One drawing operation, with its initial bin chosen by the compositor.
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
+    /// Only present for a visible interactive render.
+    pub view: Option<Viewport>,
     /// The compositor's groups, in the order supplied by the caller.
     pub bins: Vec<Bin>,
     /// All evaluated layers, including hidden track mattes.
@@ -28,6 +30,20 @@ pub struct Scene {
     pub downsample: [i16; 2],
     /// Bits per color channel for receipt validation.
     pub bits: u8,
+}
+
+/// Geometry of the host viewer in device pixels, relative to its own window.
+/// Floating point values travel as bits so they can also key a cached draw.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Viewport {
+    /// Pixels per composition pixel, horizontal and vertical.
+    pub scale: [u32; 2],
+    /// Composition (0, 0) in the viewer.
+    pub origin: [i32; 2],
+    /// Visible size of the viewport.
+    pub size: [u32; 2],
+    /// RGBA outside the composition.
+    pub fallow: [u8; 4],
 }
 
 /// A progressive frame or one field of an interlaced output.

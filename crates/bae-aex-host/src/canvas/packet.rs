@@ -3,7 +3,7 @@
 //! payload is local to a matching host/runner pair. No object representations,
 //! padding or addresses are copied, and decoding accepts no trailing bytes.
 
-use super::{Bin, Draw, Field, Layer, Picture, Scene, Space, Transform};
+use super::{Bin, Draw, Field, Layer, Picture, Scene, Space, Transform, Viewport};
 use crate::ipc::{CompInfo, Depth, LayerInfo, LayerKind, Rect};
 
 /// The only scene representation on the control channel.
@@ -173,7 +173,8 @@ record!(
     flatten,
     keys
 );
-record!(Scene, bins, layers, current, time, roi, field, blank, downsample, bits; comp);
+record!(Viewport, scale, origin, size, fallow);
+record!(Scene, view, bins, layers, current, time, roi, field, blank, downsample, bits; comp);
 record!(Draw, scene, depth, inputs, output);
 record!(Transform, scene, spaces, layer, camera, view_time, matrix);
 

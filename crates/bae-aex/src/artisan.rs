@@ -3,6 +3,42 @@
 use bae_aex_host::canvas::{Bin, Scene};
 use bae_render::three_d::Segment;
 
+pub use bae_aex_host::canvas::Viewport;
+
+thread_local! {
+    static VIEW: std::cell::RefCell<Option<Arc<Viewport>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Only the viewer worker lends its viewport, for one render. Nested jobs
+/// and exports on the same thread must not inherit a stale window.
+pub fn with_view<T>(view: Arc<Viewport>, render: impl FnOnce() -> T) -> T {
+    struct Reset(Option<Arc<Viewport>>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            VIEW.set(self.0.take());
+        }
+    }
+    let _reset = Reset(VIEW.replace(Some(view)));
+    render()
+}
+
+pub(crate) fn view_key(key: &str, onscreen: bool) -> Result<Option<u64>, RenderError> {
+    use std::hash::{Hash, Hasher};
+    let entries = crate::stay::renderers();
+    if onscreen
+        && let Some(view) = VIEW.with_borrow(Clone::clone)
+        && entries.interactive(key).is_some()
+    {
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        view.hash(&mut hash);
+        return Ok(Some(hash.finish()));
+    }
+    entries
+        .resolve(key, false)
+        .map(|_| None)
+        .ok_or_else(|| RenderError::MissingProvider(key.to_owned()))
+}
+
 /// Preserve the compositor's grouping, including the start of a partial
 /// stack. A flattened 3D precomposition can be a group all by itself.
 pub fn scene(segments: &[Segment], first_layer: usize, current: usize) -> Option<Scene> {
@@ -151,6 +187,7 @@ struct Instance {
     comp: bae_model::PrimPath,
     renderer: Arc<bae_anim::ExternalRenderer>,
     purpose: RenderPurpose,
+    interactive: bool,
 }
 
 struct Job {
@@ -199,6 +236,12 @@ pub(crate) fn prepare(group: Group<'_>) -> Result<Box<dyn Work>, RenderError> {
     }
     set_layers(&mut scene, comp, group.frames);
     scene.bits = group.bits;
+    if group.interactive {
+        scene.view = Some(
+            VIEW.with_borrow(|v| v.as_deref().cloned())
+                .ok_or_else(wrong)?,
+        );
+    }
     for (&(index, whole), key) in group.sources.iter().zip(group.keys) {
         scene.layers[index].keys[usize::from(whole)] = Some(key);
     }
@@ -212,6 +255,7 @@ pub(crate) fn prepare(group: Group<'_>) -> Result<Box<dyn Work>, RenderError> {
             comp: comp.path.clone(),
             renderer: selected.clone(),
             purpose: group.purpose,
+            interactive: group.interactive,
         },
         scene,
         sources: group.sources,
@@ -248,10 +292,20 @@ fn start(
 impl Job {
     fn open(&self, ctx: &EncodeContext<'_>) -> Result<Live, RunnerError> {
         let selection = &self.instance.renderer;
-        let (plugin, renderer) = crate::stay::renderers()
-            .resolve(&selection.name, false)
-            .ok_or_else(|| RunnerError::Failed("renderer missing or ambiguous".into()))?;
-        let runner = start(plugin, renderer, &selection.options)?;
+        let entries = crate::stay::renderers();
+        let (plugin, renderer) = if self.instance.interactive {
+            entries.interactive(&selection.name)
+        } else {
+            entries.resolve(&selection.name, false)
+        }
+        .ok_or_else(|| RunnerError::Failed("renderer missing or ambiguous".into()))?;
+        let empty = bae_model::Bytes::default();
+        let options = if renderer.match_name == selection.name {
+            &selection.options
+        } else {
+            &empty
+        };
+        let runner = start(plugin, renderer, options)?;
         Ok(Live {
             instance: self.instance.clone(),
             gpu: Arc::downgrade(ctx.gpu),

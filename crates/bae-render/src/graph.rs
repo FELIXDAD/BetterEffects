@@ -3008,8 +3008,8 @@ impl Builder<'_, '_> {
             // AE draws from the bottom of the stack (highest index) to the top;
             // contiguous 3D layers form groups drawn in depth order.
             let mut segments = crate::three_d::segments(&comp.layers[first_layer..]);
-            if let Some(selected) = &comp.external_renderer {
-                self.external_groups(
+            if let Some(selected) = &comp.external_renderer
+                && let Some(view) = self.external_groups(
                     comp,
                     selected,
                     first_layer,
@@ -3018,7 +3018,9 @@ impl Builder<'_, '_> {
                     scale,
                     depth,
                     &cover.hidden,
-                )?;
+                )?
+            {
+                return Ok(view);
             }
             for segment in segments {
                 let (drawn, planned) = (ops.len(), self.nodes.len());
@@ -8580,6 +8582,59 @@ mod tests {
 
     fn build_default(comp: &RenderComp, request: &RenderRequest) -> RenderGraph {
         build(comp, request, &mut NoSources, &EffectLibrary::new()).unwrap()
+    }
+
+    #[test]
+    fn interactive_view_schedules_all_bins_but_final_only_the_3d_group() {
+        external::install(
+            |group| {
+                assert_eq!(group.segments.len(), 3);
+                let placed: Vec<_> = group
+                    .sources
+                    .iter()
+                    .filter(|(_, whole)| *whole)
+                    .map(|(i, _)| *i)
+                    .collect();
+                if group.interactive {
+                    assert_eq!(placed, [2, 1, 0]);
+                    assert_eq!(group.purpose, crate::RenderPurpose::Preview);
+                    Err(RenderError::Other("view".into()))
+                } else {
+                    assert_eq!(placed, [1]);
+                    assert_eq!(group.purpose, crate::RenderPurpose::Final);
+                    Err(RenderError::Other("ordinary".into()))
+                }
+            },
+            |key, visible| {
+                if key != "Test View" {
+                    return Err(RenderError::MissingProvider(key.into()));
+                }
+                Ok(visible.then_some(27))
+            },
+        );
+        let mut comp = RenderComp::new(p("/comps/view"), 64, 32);
+        for name in ["title", "plane", "ground"] {
+            let mut l = solid(name, 10, 10, [0.5; 4], (2., 2.));
+            if name == "plane" {
+                l.matrix_3d = Some(DMat4::IDENTITY);
+            }
+            comp.layers.push(l);
+        }
+        comp.external_renderer = Some(Arc::new(bae_anim::ExternalRenderer {
+            name: "Test View".into(),
+            options: Default::default(),
+        }));
+        for (purpose, expected) in [
+            (crate::RenderPurpose::Preview, "view"),
+            (crate::RenderPurpose::Final, "ordinary"),
+        ] {
+            let req = RenderRequest {
+                purpose,
+                ..Default::default()
+            };
+            let result = build(&comp, &req, &mut NoSources, &EffectLibrary::new());
+            assert!(matches!(result, Err(RenderError::Other(s)) if s == expected));
+        }
     }
 
     #[test]

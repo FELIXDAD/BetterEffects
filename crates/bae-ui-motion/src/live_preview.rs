@@ -30,6 +30,7 @@ pub(crate) struct LiveScene {
 /// One frame to render: the comp evaluated with the dragged value (this
 /// thread converts it for the renderer, so the UI thread never does).
 pub(crate) struct LiveJob {
+    pub external_view: Option<Arc<bae_aex::artisan::Viewport>>,
     pub scene: Arc<LiveScene>,
     /// Shared with the viewer that evaluated it (no copy per edit).
     pub comp: Arc<bae_anim::EvaluatedComp>,
@@ -376,7 +377,11 @@ fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
             plays: job.plays,
         };
         let rendered = bae_render::effect::with_frame_wanted(wanted, || {
-            bae_render::footage::with_reading(reading, render)
+            let draw = || bae_render::footage::with_reading(reading, render);
+            match job.external_view.take() {
+                Some(view) => bae_aex::artisan::with_view(view, draw),
+                None => draw(),
+            }
         });
         let Ok((out, source, _)) = rendered else {
             continue;

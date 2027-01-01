@@ -626,6 +626,7 @@ pub(crate) struct GpuPreview {
     /// had input, so the edit may have changed. Set before each
     /// [`Self::frame`].
     pub live_edit: Option<bool>,
+    pub external_view: Option<Arc<bae_aex::artisan::Viewport>>,
     /// The values a drag in the viewer has reached, when the comp shown was
     /// evaluated with them ([`crate::viewer`]): samples of other times are,
     /// too. Set before each [`Self::frame`].
@@ -664,6 +665,7 @@ const HEAVY: std::time::Duration = std::time::Duration::from_millis(50);
 /// the viewer edits).
 #[derive(PartialEq)]
 struct LiveRequest {
+    external_view: Option<Arc<bae_aex::artisan::Viewport>>,
     revision: u64,
     time: Time,
     resolution: [u32; 2],
@@ -750,6 +752,7 @@ impl GpuPreview {
             live_sent: None,
             alone: None,
             live_edit: None,
+            external_view: None,
             edit_overrides: Vec::new(),
             live_texture: None,
             live_generation: 0,
@@ -1059,6 +1062,7 @@ impl GpuPreview {
             let arrived = self.engine.renderer.poll_samples(&self.samples);
             self.waiting = arrived || self.samples.is_waiting();
             let request = LiveRequest {
+                external_view: self.external_view.clone(),
                 revision: stage.revision(),
                 time: comp.get().time,
                 resolution,
@@ -1238,6 +1242,7 @@ impl GpuPreview {
     ) -> Option<PreviewImage> {
         self.live_sent = sent;
         let request = LiveRequest {
+            external_view: None,
             revision: stage.revision(),
             time: key.1,
             resolution: key.2,
@@ -1337,6 +1342,7 @@ impl GpuPreview {
         }
         let scene = self.live_scene(resources, stage);
         self.live.probe(crate::live_preview::LiveJob {
+            external_view: None,
             scene,
             comp: comp.clone(),
             camera,
@@ -1676,6 +1682,7 @@ impl GpuPreview {
         let frame = Some((comp.path.clone(), resolution));
         let render = self.live_warm_frame != frame;
         self.live.warm(crate::live_preview::LiveJob {
+            external_view: None,
             scene: scene.clone(),
             comp: comp.clone(),
             camera: None,
@@ -1827,6 +1834,7 @@ impl GpuPreview {
             if reading {
                 let scene = self.live_scene(resources, stage);
                 self.live.submit(LiveJob {
+                    external_view: None,
                     scene,
                     comp: comp.shared(),
                     camera: request.camera,
@@ -1848,6 +1856,7 @@ impl GpuPreview {
         if input || self.live_sent.as_ref() != Some(&request) {
             let scene = self.live_scene(resources, stage);
             self.live.submit(LiveJob {
+                external_view: request.external_view.clone(),
                 scene,
                 comp: comp.shared(),
                 camera: request.camera,
