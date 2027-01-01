@@ -1,0 +1,169 @@
+name: Linux 018 verification
+on:
+  push:
+    branches: [tmp/linux-018-verify]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: linux-018-single-machine
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 115
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p results
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x86_64-preview
+          run-id: 53102193251
+          github-token: ${{ github.token }}
+          path: package
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-018-results
+          run-id: 53102193251
+          github-token: ${{ github.token }}
+          path: fixture
+      - run: |
+          mkdir -p results/desktop
+          cp fixture/desktop/Shapes.bae results/desktop
+      - name: Prepare desktop with software Vulkan and input methods
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb xdotool imagemagick mesa-vulkan-drivers libvulkan1 \
+            libxkbcommon-x11-0 fonts-noto-cjk desktop-file-utils shared-mime-info libglib2.0-bin ffmpeg xz-utils locales \
+            dbus-x11 fcitx5 fcitx5-chinese-addons ibus ibus-libpinyin > /dev/null
+          sudo locale-gen zh_CN.UTF-8
+          cd package
+          sha256sum -c SHA256SUMS-linux.txt
+      - name: Type pinyin in the composition viewer
+        if: always() && hashFiles('results/desktop/Shapes.bae') != ''
+        run: |
+          cat > "$RUNNER_TEMP/ime" <<'IMETEST'
+          #!/bin/bash
+          set -euo pipefail
+          out="$(realpath results)/$1"
+          mkdir -p "$out"
+          work="$(mktemp -d)"
+          trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+          export HOME="$work/home" BAE_HOME="$work/bae" XDG_RUNTIME_DIR="$work/run"
+          export PREFIX="$HOME/.local" XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
+          export VK_LOADER_DRIVERS_SELECT='*lvp*' DISPLAY=:93 BAE_LANG=zh
+          unset WAYLAND_DISPLAY
+          export LANG=zh_CN.UTF-8 LC_ALL=zh_CN.UTF-8 XDG_SESSION_TYPE=x11
+          mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$work/build"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          tar -xzf package/BAE-*-linux.tar.gz -C "$work/build" --strip-components=1
+          "$work/build/install.sh"
+          bae="$PREFIX/bin/bae"
+          cp results/desktop/Shapes.bae "$work/Input.bae"
+          Xvfb "$DISPLAY" -screen 0 1600x1000x24 >"$out/x.log" 2>&1 &
+          for _ in $(seq 50); do xdotool getdisplaygeometry 2>/dev/null && break; sleep 0.2; done
+          if [[ $1 = fcitx ]]; then
+            export XMODIFIERS=@im=fcitx
+            mkdir -p "$XDG_CONFIG_HOME/fcitx5"
+            cat > "$XDG_CONFIG_HOME/fcitx5/profile" <<'PROFILE'
+          [Groups/0]
+          Name=Default
+          Default Layout=us
+          DefaultIM=pinyin
+
+          [Groups/0/Items/0]
+          Name=keyboard-us
+          Layout=
+
+          [Groups/0/Items/1]
+          Name=pinyin
+          Layout=
+
+          [GroupOrder]
+          0=Default
+          PROFILE
+            fcitx5 -d > "$out/ime.log" 2>&1
+          else
+            export XMODIFIERS=@im=ibus
+            ibus-daemon -drx > "$out/ime.log" 2>&1
+          fi
+          sleep 3
+          "$bae" "$work/Input.bae" > "$out/bae.log" 2>&1 &
+          pid=$!
+          for _ in $(seq 100); do
+            window="$(xdotool search --onlyvisible --name Input.bae 2>/dev/null | head -1 || true)"
+            [[ -n "$window" ]] && break
+            kill -0 "$pid"
+            sleep 0.5
+          done
+          [[ -n "$window" ]]
+          xdotool windowsize "$window" 1600 1000 windowmove "$window" 0 0 windowfocus "$window"
+          sleep 6
+          shot() { sleep 1; import -window root "$out/$1.png"; }
+          shot 1-opened
+          xdotool mousemove 700 364 key ctrl+t sleep 1 click 1 sleep 1
+          if [[ $1 = fcitx ]]; then
+            fcitx5-remote -s pinyin
+            fcitx5-remote -o
+            sleep 1
+            fcitx5-remote || true
+          else
+            ibus list-engine | grep pinyin || true
+            ibus engine libpinyin || true
+            sleep 2
+            ibus engine || true
+          fi
+          xdotool key --delay 180 n i h a o
+          shot 2-composing
+          xdotool key space
+          shot 3-committed
+          xdotool key ctrl+Return sleep 1 key ctrl+s
+          shot 4-saved
+          xdotool key ctrl+q
+          for _ in $(seq 60); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+          if kill -0 "$pid" 2>/dev/null; then shot 5-exit; exit 1; fi
+          wait "$pid"
+          python3 -B - "$bae" "$work/Input.bae" <<'PY'
+          from tools.market.mcp import Mcp, first, read_json
+          import os, sys
+          m = Mcp(sys.argv[1], os.environ["BAE_HOME"], sys.argv[2], "--permission", "any-layer")
+          try:
+              result = m.text("script_run", source="""
+          var c;
+          for(var i=1;i<=app.project.numItems;i++) {
+            var x=app.project.item(i);
+            if(x.name==='Shapes') c=x;
+          }
+          var t=c.layer(1).property("ADBE Text Properties").property("ADBE Text Document");
+          t.value.text;""")
+              print(result[:400])
+              assert first(read_json(result), "result") == "你好"
+          finally:
+              m.close()
+          PY
+          echo "PASS $1"
+          IMETEST
+          failed=0
+          for im in fcitx ibus; do
+            timeout 150 dbus-run-session -- bash "$RUNNER_TEMP/ime" "$im" 2>&1 | tee "results/$im.txt" || failed=1
+          done
+          exit "$failed"
+      - name: Save results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-018-results
+          path: results
+          if-no-files-found: warn
+          retention-days: 7
