@@ -1,0 +1,74 @@
+name: Linux 018 verification
+on:
+  push:
+    branches: [tmp/linux-018-verify]
+permissions:
+  contents: read
+concurrency:
+  group: linux-018-single-machine
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 115
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p results
+          df -h .
+          rustup toolchain install || rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev fonts-noto-cjk fonts-dejavu-core ffmpeg libxml2-utils desktop-file-utils shared-mime-info squashfs-tools > /dev/null
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: linux-018-verify
+          cache-on-failure: true
+          save-if: true
+      - name: Compile desktop, libraries and test targets
+        run: |
+          set -o pipefail
+          cargo clippy --locked --keep-going -p bae -p bae-shell -p bae-media -p bae-platform -p bae-render -p bae-ui -p bae-ui-motion -p bae-update -p bae-gpu -p bae-cep -p bae-actions -p bae-catalog -p bae-agent -p bae-prefs -p xtask --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - name: Linux components, desktop, collaboration and updating
+        run: |
+          export BAE_HOME="$RUNNER_TEMP/isolated-home"
+          t() {
+            local name="$1"
+            shift
+            set -o pipefail
+            cargo test --locked "$@" 2>&1 | tee "results/$name.txt" || failed=1
+          }
+          failed=0
+          desktop-file-validate assets/linux/*.desktop
+          xmllint --noout assets/linux/*.xml
+          t package -p xtask -- linux_package_layout packages_say_what_they_are two_images_are_patched
+          t updates -p bae-update --lib -- renamed_image_rolls_back the_two_linux_packages
+          t process -p bae-platform --lib -- a_process_says_what_it_was_started_with
+          t schema -p bae-agent --lib -- every_property_is_described_by_an_object
+          t decoder -p bae-media --lib -- --ignored the_component_is_downloaded
+          t decoding -p bae-media --lib -- --ignored software_goes_on_at_the_frame_that_failed pictures_without_times_follow_one_another sound_begins_where_the_movie_has_it
+          t movies -p bae-media --features movie-tests --lib -- linux_ffmpeg component::install::tests::truncated component::download::tests component::queue::tests::decoder_budget
+          t editor -p bae-ui-motion --lib -- unavailable_effect_is_named type_tool_takes_input_method_composition
+          t shell -p bae-shell --lib -- opening_the_same_project_folder_is_editing_it_together agents_cannot_change_a_read_only_shared_project a_card_bae_does_not_start_with_is_given_up a_new_version_is_offered_downloaded_and_installed
+          t import -p bae-interop-ae --test import -- mock_project_reports_missing_footage_and_unknown_effects
+          t aep -p bae-interop-ae --test write_aep -- orientation_and_jpeg_survive_a_rename_with_an_opaque_effect
+          grep -H "^test result" results/*.txt || true
+          df -h .
+          exit "$failed"
+      - name: Save results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-018-results
+          path: results
+          if-no-files-found: warn
+          retention-days: 7
