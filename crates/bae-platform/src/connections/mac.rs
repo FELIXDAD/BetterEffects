@@ -87,3 +87,29 @@ impl Keys for SystemKeys {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn only_a_slow_pending_keychain_read_changes_the_connection_label() {
+        let reads = Reads::default();
+        let start = Instant::now();
+        let later = start + Duration::from_millis(501);
+        assert!(!reads.waiting(later));
+        let result = reads.during(start, || {
+            assert!(!reads.waiting(start + Duration::from_millis(500)));
+            assert!(reads.waiting(later));
+            reads.during(later, || {
+                assert!(reads.waiting(later));
+                0
+            });
+            assert!(reads.waiting(later));
+            -1
+        });
+        assert_eq!(result, -1);
+        assert!(!reads.waiting(later));
+    }
+}

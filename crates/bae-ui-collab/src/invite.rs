@@ -806,3 +806,29 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "只有工程所有者能邀请或移除成员。",
     ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn denied_credential_access_returns_to_a_fresh_paste_field() {
+        let link = format!(
+            "bae://join#v=1&project=film&fp={}&ticket={}&via=studio.test:443",
+            "a".repeat(64),
+            "b".repeat(64)
+        );
+        let mut form = Form::review(Invitation::parse(&link));
+        assert!(form.confirmed.is_some());
+        form.focused = true;
+        form.failed(UNAVAILABLE);
+        assert!(form.confirmed.is_some());
+        form.failed(KEYCHAIN);
+        assert!(!form.focused && form.confirmed.is_none());
+        assert!(form.input.is_empty() && form.task.is_none() && form.pending.is_none());
+        assert!(form.error.is_some());
+        form.input = link;
+        assert!(form.entered().is_some());
+        assert!(form.confirmed.is_none() && form.pending.is_none());
+    }
+}

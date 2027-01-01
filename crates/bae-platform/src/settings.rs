@@ -256,6 +256,14 @@ mod tests {
     }
 
     #[test]
+    fn settings_and_team_replies_parse_exactly_one_value() {
+        let value = super::parse_value(r#"{"ok":true}"#).unwrap();
+        assert_eq!(value["ok"], true);
+        assert!(super::parse_value("{} {}").is_err());
+        assert!(super::parse_value("[").is_err());
+    }
+
+    #[test]
     fn missing_then_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
         let settings = file(&dir);
