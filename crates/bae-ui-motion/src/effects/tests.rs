@@ -798,6 +798,54 @@ fn a_row_too_wide_leaves_the_columns_where_they_are() {
 }
 
 #[test]
+fn narrow_effect_titles_leave_space_before_reset() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    for name in ["ADBE Fill", "ADBE Tint", "ADBE Gaussian Blur 2"] {
+        fx.apply(&layer, name);
+    }
+    let mut panel = crate::EffectControlsPanel::default();
+    let id = PanelId::new("effect_controls");
+    for ppp in [1.0, 1.5] {
+        fx.ctx.set_pixels_per_point(ppp);
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(116., 1200.))),
+            ..Default::default()
+        };
+        let mut output = fx.ctx.run_ui(input, |ui| {
+            let mut requests = PanelRequests::default();
+            let mut cx = PanelContext::new(
+                &id,
+                "effect_controls",
+                &fx.stage,
+                &fx.author,
+                &fx.resources,
+                &mut requests,
+            );
+            panel.ui(ui, &mut cx);
+        });
+        output.textures_delta.clear();
+        let mut previous = None;
+        let mut count = 0;
+        for shape in &output.shapes {
+            if let egui::Shape::Text(t) = &shape.shape {
+                if t.galley.text() == bae_ui::tr("Reset") {
+                    let end = previous.expect("missing effect title");
+                    assert!(
+                        t.pos.x - end >= 6.0 - 0.01,
+                        "end {end}, reset {:?}, {ppp}x",
+                        t.pos
+                    );
+                    count += 1;
+                }
+                previous = Some(t.pos.x + t.galley.size().x);
+            }
+        }
+        assert_eq!(count, 3, "{ppp}x");
+    }
+}
+
+#[test]
 fn long_effect_header_keeps_both_ends_on_one_line() {
     let mut fx = Fx::new();
     let layer = fx.comp_with_layer();

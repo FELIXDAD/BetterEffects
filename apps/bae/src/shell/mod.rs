@@ -3992,6 +3992,14 @@ impl Shell {
             view.egui_state.egui_input_mut().events.extend(keys);
         }
         let window = f.window.clone();
+        if matches!(
+            event,
+            WindowEvent::Moved(_)
+                | WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+        ) {
+            floating::fit_after_move(&window);
+        }
         match event {
             WindowEvent::CloseRequested => floats.close_requested(viewport),
             WindowEvent::Resized(size) => {

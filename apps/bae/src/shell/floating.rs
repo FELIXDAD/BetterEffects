@@ -25,8 +25,9 @@ mod tool_window {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongW, STYLESTRUCT, SetWindowLongW, WM_NCDESTROY, WM_STYLECHANGING,
-        WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        GWL_EXSTYLE, GetWindowLongW, STYLESTRUCT, SetWindowLongW, WM_DISPLAYCHANGE,
+        WM_EXITSIZEMOVE, WM_NCDESTROY, WM_SETTINGCHANGE, WM_STYLECHANGING, WS_EX_APPWINDOW,
+        WS_EX_TOOLWINDOW,
     };
 
     const ID: usize = 1;
@@ -50,6 +51,33 @@ mod tool_window {
         Ok(())
     }
 
+    pub(super) fn fit(hwnd: HWND) {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowRect, IsIconic, IsZoomed, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        };
+        let mut r = RECT::default();
+        // SAFETY: this is our own floating HWND on its window thread. Changing
+        // the bounds must neither take focus nor change the stacking order.
+        unsafe {
+            if IsIconic(hwnd).as_bool()
+                || IsZoomed(hwnd).as_bool()
+                || GetWindowRect(hwnd, &mut r).is_err()
+            {
+                return;
+            }
+            let Some(work) = super::super::dialog_area::monitor_work(hwnd) else {
+                return;
+            };
+            let before = [r.left, r.top, r.right - r.left, r.bottom - r.top];
+            let after = super::fit_frame(before, [work.left, work.top, work.right, work.bottom]);
+            if before != after {
+                let [x, y, w, h] = after;
+                let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+            }
+        }
+    }
+
     // winit replaces the extended style when e.g. visibility changes.
     unsafe extern "system" fn window_proc(
         hwnd: HWND,
@@ -65,6 +93,11 @@ mod tool_window {
             if message == WM_STYLECHANGING && w.0 as i32 == GWL_EXSTYLE.0 {
                 let style = &mut *(l.0 as *mut STYLESTRUCT);
                 style.styleNew = tool_style(style.styleNew);
+            } else if matches!(
+                message,
+                WM_EXITSIZEMOVE | WM_DISPLAYCHANGE | WM_SETTINGCHANGE
+            ) {
+                fit(hwnd);
             } else if message == WM_NCDESTROY {
                 let _ = RemoveWindowSubclass(hwnd, Some(window_proc), ID);
             }
@@ -78,6 +111,96 @@ mod tool_window {
         let style = tool_style(WS_EX_WINDOWEDGE.0 | WS_EX_APPWINDOW.0);
         assert_eq!(style, WS_EX_WINDOWEDGE.0 | WS_EX_TOOLWINDOW.0);
         assert_eq!(tool_style(style), style);
+    }
+}
+
+/// Limit the full frame, including the native caption, in desktop pixels.
+/// The target may be left of the primary or have a taskbar on any edge.
+fn fit_frame([x, y, w, h]: [i32; 4], [left, top, right, bottom]: [i32; 4]) -> [i32; 4] {
+    if right <= left || bottom <= top || w <= 0 || h <= 0 {
+        return [x, y, w, h];
+    }
+    let w = w.min(right - left);
+    let h = h.min(bottom - top);
+    [x.clamp(left, right - w), y.clamp(top, bottom - h), w, h]
+}
+
+#[cfg(windows)]
+fn fit(window: &Window) {
+    if let Some(hwnd) = super::dialogs::hwnd(window) {
+        tool_window::fit(hwnd);
+    }
+}
+
+#[cfg(not(windows))]
+fn fit(window: &Window) {
+    use winit::dpi::{PhysicalPosition, PhysicalSize};
+    let Ok(origin) = window.outer_position() else {
+        return;
+    };
+    let size = window.outer_size();
+    let inner = window.inner_size();
+    #[cfg(target_os = "macos")]
+    let work = {
+        let (Some(area), Ok(client)) = (
+            super::dialog_area::work_area(window),
+            window.inner_position(),
+        ) else {
+            return;
+        };
+        let r = area * window.scale_factor() as f32;
+        [
+            client.x + r.left().round() as i32,
+            client.y + r.top().round() as i32,
+            client.x + r.right().round() as i32,
+            client.y + r.bottom().round() as i32,
+        ]
+    };
+    #[cfg(not(target_os = "macos"))]
+    let work = {
+        // Compositors without desktop coordinates place their own windows.
+        let Some(monitor) = window.current_monitor() else {
+            return;
+        };
+        let p = monitor.position();
+        let s = monitor.size();
+        [p.x, p.y, p.x + s.width as i32, p.y + s.height as i32]
+    };
+    let [x, y, w, h] = fit_frame(
+        [origin.x, origin.y, size.width as i32, size.height as i32],
+        work,
+    );
+    if w as u32 != size.width || h as u32 != size.height {
+        let w = inner.width.saturating_sub(size.width - w as u32).max(1);
+        let h = inner.height.saturating_sub(size.height - h as u32).max(1);
+        let _ = window.request_inner_size(PhysicalSize::new(w, h));
+    }
+    if x != origin.x || y != origin.y {
+        window.set_outer_position(PhysicalPosition::new(x, y));
+    }
+}
+
+#[test]
+fn floating_frame_fits_work_area_without_losing_its_saved_geometry_when_it_fits() {
+    assert_eq!(
+        fit_frame([30, 30, 1190, 810], [0, 0, 1024, 720]),
+        [0, 0, 1024, 720]
+    );
+    let left = [-1920, 48, 0, 1080];
+    assert_eq!(
+        fit_frame([-400, -120, 800, 860], left),
+        [-800, 48, 800, 860]
+    );
+    let at = [-1440, 60, 780, 690];
+    assert_eq!(fit_frame(at, left), at);
+    assert_eq!(fit_frame(at, [40, 0, 1920, 1080]), [40, 60, 780, 690]);
+}
+
+/// Do not pin a window to its source display while it crosses a boundary.
+/// Windows reports the end of a native move to the tool-window procedure.
+pub(super) fn fit_after_move(window: &Window) {
+    if !os_pointer(window, 1.0).is_some_and(|p| p.down) {
+        fit(window);
     }
 }
 
@@ -431,6 +554,7 @@ impl Floats {
     /// Previews): one renderer draws them all.
     pub fn set_color(&mut self, color: SurfaceColorPreference) {
         for f in self.windows.values_mut() {
+            fit_after_move(&f.window);
             f.surface.set_color(color);
             f.window.request_redraw();
         }
@@ -570,6 +694,7 @@ fn make_window(
     egui_winit::apply_viewport_builder_to_window(ctx, &window, &placed);
     #[cfg(windows)]
     tool_window::install(&window)?;
+    fit(&window);
     if cfg!(target_os = "macos") && new.active {
         window.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
     }
@@ -694,6 +819,7 @@ impl Floats {
         }
         if let Some(f) = self.translucent.and_then(|id| self.windows.get(&id)) {
             set_alpha(&f.window, 1.0);
+            fit(&f.window);
         }
         // A window made this frame (Command-drag) is made translucent once
         // it exists.
