@@ -1,0 +1,276 @@
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 3d4873827d5..af5a930bc68 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -8575,7 +8575,9 @@ pub(crate) mod tests {
+             *SHUTTER.lock().unwrap()
+         };
+         assert_eq!(told(None), [0, 0]);
+-        assert_eq!(told(Some([180.0, -90.0])), [32768, -16384]);
++        // AE 26.2.1: Still Lights, and the original examiner's fourth instance.
++        assert_eq!(told(Some([180.0, -90.0])), [32768, -16383]);
++        assert_eq!(told(Some([90.0, -30.0])), [16384, -5460]);
+         assert_eq!(told(Some([720.0, 360.0])), [131072, 65536]);
+         module.forget(instance);
+     }
+diff --git a/crates/bae-aex-runner/src/host/dialog.rs b/crates/bae-aex-runner/src/host/dialog.rs
+index 87d6086f111..6b3aff07871 100644
+--- a/crates/bae-aex-runner/src/host/dialog.rs
++++ b/crates/bae-aex-runner/src/host/dialog.rs
+@@ -726,6 +726,85 @@ pub(super) mod tests {
+     use bae_aex_host::ipc::Kept;
+     use std::sync::atomic::AtomicUsize;
+ 
++    unsafe extern "C" fn texture_editor(
++        cmd: ae::PF_Cmd,
++        input: *mut ae::PF_InData,
++        output: *mut ae::PF_OutData,
++        _: ae::PF_ParamList,
++        _: *mut ae::PF_LayerDef,
++        _: *mut c_void,
++    ) -> ae::PF_Err {
++        // SAFETY: the test host supplies each command's arguments. Both worlds
++        // must stay readable until their respective check-ins.
++        unsafe {
++            let (i, o) = (&mut *input, &mut *output);
++            match cmd as u32 {
++                c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
++                    o.out_flags = ae::PF_OutFlag_I_DO_DIALOG as _;
++                }
++                c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
++                    for id in [17, 93] {
++                        let mut def: ae::PF_ParamDef = std::mem::zeroed();
++                        def.uu.id = id;
++                        def.param_type = ae::PF_Param_LAYER;
++                        def.flags = ae::PF_ParamFlag_SUPERVISE as _;
++                        i.inter.add_param.unwrap()(i.effect_ref, -1, &mut def);
++                    }
++                    o.num_params = 3;
++                }
++                c if c == ae::PF_Cmd_DO_DIALOG as u32
++                    || c == ae::PF_Cmd_USER_CHANGED_PARAM as u32 =>
++                {
++                    let mut defs: [ae::PF_ParamDef; 3] = std::mem::zeroed();
++                    for (n, def) in defs.iter_mut().enumerate() {
++                        let err =
++                            i.inter.checkout_param.unwrap()(i.effect_ref, n as _, 3, 1, 30, def);
++                        if err != 0 {
++                            return err;
++                        }
++                    }
++                    let [own, empty, texture] = defs.map(|d| d.u.ld);
++                    let correct = empty.data.is_null()
++                        && !own.data.is_null()
++                        && !texture.data.is_null()
++                        && (own.width, texture.width) == (1, 2)
++                        && *own.data.cast::<u8>().add(1) == 11
++                        && *texture.data.cast::<u8>().add(5) == 72;
++                    o.return_msg[0] = if correct { b'Y' } else { b'N' } as _;
++                    for def in &mut defs {
++                        i.inter.checkin_param.unwrap()(i.effect_ref, def);
++                    }
++                }
++                _ => {}
++            }
++        }
++        0
++    }
++
++    #[test]
++    fn an_editor_can_hold_the_input_and_a_selected_texture_at_the_same_time() {
++        let module = set_up("TextureEditor", texture_editor);
++        for action in [DialogAction::Options, DialogAction::Changed(2)] {
++            let mut question = dialog(action, vec![ParamValue::Layer(0), ParamValue::Layer(7)]);
++            question.layer.start = 1.0;
++            question.layer.stretch = 2.0;
++            let mut requests = 0;
++            let asks = Asks {
++                frames: Box::new(move |at, scale| {
++                    requests += 1;
++                    match (requests, at.time, at.scale, scale) {
++                        (1, 36, 30, 1) => Some(([1, 1], vec![255, 11, 0, 0])),
++                        (2, 36, 30, 1) => Some(([2, 1], vec![255, 0, 0, 0, 255, 72, 0, 0])),
++                        _ => None,
++                    }
++                }),
++                ..Asks::none()
++            };
++            let done = module.answer(question, asks).unwrap();
++            assert_eq!(done.message, "Y");
++        }
++    }
++
+     /// The effect `entry` as if it were a plug-in's.
+     pub(in crate::host) fn set_up(name: &str, entry: EntryPoint) -> Module {
+         static NUMBER: AtomicUsize = AtomicUsize::new(0);
+diff --git a/crates/bae-aex-runner/src/param_utils.rs b/crates/bae-aex-runner/src/param_utils.rs
+index fc1bf975ab6..d977693a241 100644
+--- a/crates/bae-aex-runner/src/param_utils.rs
++++ b/crates/bae-aex-runner/src/param_utils.rs
+@@ -712,14 +712,75 @@ mod tests {
+     }
+ 
+     fn state_of(fx: ae::PF_ProgPtr, index: ae::PF_ParamIndex) -> ae::PF_State {
++        state_at(fx, index, std::ptr::null(), std::ptr::null())
++    }
++
++    fn state_at(
++        fx: ae::PF_ProgPtr,
++        index: ae::PF_ParamIndex,
++        start: *const ae::A_Time,
++        length: *const ae::A_Time,
++    ) -> ae::PF_State {
+         // SAFETY: all-zero is a valid PF_State.
+         let mut s: ae::PF_State = unsafe { std::mem::zeroed() };
+-        // SAFETY: the call is running; the state outlives the call.
+-        let err = unsafe { current_state(fx, index, std::ptr::null(), std::ptr::null(), &mut s) };
++        // SAFETY: the test supplies a running call and live times or null.
++        let err = unsafe { current_state(fx, index, start, length, &mut s) };
+         assert_eq!(err, ok());
+         s
+     }
+ 
++    /// Still Lights, AE 26.2.1: two static lights, a solid, Seed 123 and a keyed slider.
++    /// All three comp/layer blur combinations gave the same answers at 199 and 200.
++    #[test]
++    fn still_lights_state_intervals() {
++        with_frame(1, 100, 1, |fx| {
++            // SAFETY: the running test frame is only borrowed for setup.
++            let f = unsafe { frame(fx) }.unwrap();
++            f.when.layer.solid = true;
++            f.place = Some(0);
++            f.defs.swap(1, 2);
++            f.defs[1] = def(ae::PF_Param_FLOAT_SLIDER);
++            f.values.swap(0, 1);
++            f.values[0] = ParamValue::Float(123.0);
++            f.layer_ids.clear();
++            f.animation.params[0].param = 1;
++            let at = |i, n, factor| {
++                let time = |ticks| ae::A_Time {
++                    value: ticks * 1024 * factor,
++                    scale: (25600 * factor) as _,
++                };
++                state_at(fx, i, &time(n), &time(1))
++            };
++            let same = |a: ae::PF_State, b: ae::PF_State| {
++                let mut answer = 9;
++                // SAFETY: both returned states and the out value are live.
++                let err = unsafe { states_identical(fx, &a, &b, &mut answer) };
++                assert_eq!(err, ok());
++                answer
++            };
++            for i in [
++                0,
++                1,
++                2,
++                ae::PF_ParamIndex_CHECK_ALL,
++                ae::PF_ParamIndex_CHECK_ALL_EXCEPT_LAYER_PARAMS,
++            ] {
++                let all = state_of(fx, i);
++                for n in [199, 200] {
++                    let now = at(i, n, 1);
++                    assert_eq!(same(now, at(i, n, 1)), 1);
++                    assert_eq!(same(now, at(i, n, 2)), 1);
++                    assert_eq!(
++                        same(now, at(i, n - 1, 1)),
++                        u8::from(matches!(i, 0 | 1)),
++                        "prev {i}"
++                    );
++                    assert_eq!(same(now, all), u8::from(i == 1), "all {i}");
++                }
++            }
++        });
++    }
++
+     /// States are the same while nothing changes (whatever the frame), and
+     /// change with what each set covers: a static value, the document for
+     /// layers, and the instance.
+diff --git a/crates/bae-ui-motion/src/viewer/tests/view3d.rs b/crates/bae-ui-motion/src/viewer/tests/view3d.rs
+index b8548bcc5d9..83225c11716 100644
+--- a/crates/bae-ui-motion/src/viewer/tests/view3d.rs
++++ b/crates/bae-ui-motion/src/viewer/tests/view3d.rs
+@@ -2,6 +2,35 @@
+ 
+ use super::*;
+ 
++/// An effect querying the active camera layer must see the same matrix as
++/// the viewer before the drag has committed any project change.
++#[test]
++fn a_camera_drag_reaches_effect_layer_queries_before_release() {
++    let mut h = H::new();
++    let path = h.layer("camera");
++    h.tools().lock().set(Tool::OrbitPoi);
++    h.frame(Vec::new(), Modifiers::NONE);
++    let revision = h.stage.revision();
++    h.drag_to((320.0, 180.0), (370.0, 200.0), Modifiers::NONE);
++    let preview = h.viewer.camera_drag.as_ref().unwrap().project_camera();
++    let comp = h.viewer.last_comp.as_ref().unwrap();
++    let mut eval = bae_render::AnimEvaluator::new(None);
++    let rc = eval.convert(&h.stage, comp, 0).unwrap();
++    let matrix = |rc: &bae_render::RenderComp| {
++        let layers =
++            bae_render::graph::scene_layers(rc, None, bae_render::effect::LayerDetail::Placement);
++        layers.iter().find(|l| l.path == path).unwrap().world
++    };
++    let before = matrix(&rc);
++    let shown = crate::live_preview::with_camera(rc, preview);
++    assert_ne!(shown.view_camera().world, before);
++    assert_eq!(matrix(&shown), shown.view_camera().world);
++    assert_eq!(h.stage.revision(), revision);
++    let release = h.release((370.0, 200.0), Modifiers::NONE);
++    assert_eq!(release.invocations.len(), 1);
++    assert_eq!(release.invocations[0].id, "attr.set_many");
++}
++
+ #[test]
+ fn alt_camera_navigation_draws_the_chosen_pivot_indicator() {
+     use bae_ui::theme::color;
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -11939,6 +11939,45 @@
+     }
+ 
+     #[test]
++    fn both_sampling_interfaces_finish_zero_edge_samples_before_returning() {
++        let mut world = asked_picture(5, 4, ARGB32);
++        let table = util_callbacks();
++        let suite = &crate::paths::BATCH_SAMPLING_SUITE;
++        let instance = std::ptr::null_mut();
++        // SAFETY: the sampler only uses the live world and writable block.
++        // Both interfaces accept the same sampling parameters.
++        unsafe {
++            for (begin, end) in [
++                (table.begin_sampling, table.end_sampling),
++                (suite.begin_sampling, suite.end_sampling),
++            ] {
++                let (begin, end) = (begin.unwrap(), end.unwrap());
++                assert_ne!(begin(instance, 1, 0, std::ptr::null_mut()), 0);
++                for allow in [0, 1] {
++                    let mut p: ae::PF_SampPB = std::mem::zeroed();
++                    p.src = &raw mut world;
++                    p.samp_behave = ae::PF_SampleEdgeBehav_ZERO as _;
++                    p.allow_asynch = allow;
++                    assert_eq!(begin(instance, 1, 0, &mut p), 0);
++                    let mut result: ae::PF_Pixel = std::mem::zeroed();
++                    for (x, alpha) in [(0, 255), (-1, 0), (5, 0)] {
++                        assert_eq!(
++                            table.subpixel_sample.unwrap()(instance, x * 65536, 0, &p, &mut result),
++                            0
++                        );
++                        assert_eq!(result.alpha, alpha);
++                    }
++                    assert_eq!(end(instance, 1, 0, &mut p), 0);
++                    assert_eq!(p.allow_asynch, allow);
++                    assert_eq!(p.src, &raw mut world);
++                    assert!(p.mask0.is_null() && p.fcm_table.is_null() && p.fcd_table.is_null());
++                }
++            }
++            free_world(&mut world);
++        }
++    }
++
++    #[test]
+     fn samples_are_as_ae_takes_them() {
+         let mut w = asked_picture(5, 4, ARGB64);
+         // SAFETY: all-zero is valid sampling parameters; the source is set.
