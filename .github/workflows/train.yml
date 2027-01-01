@@ -1,0 +1,31 @@
+name: Check About and README on Windows with repository line endings
+'on':
+  push:
+    branches: [tmp/train-qq017-win-links]
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+env:
+  CARGO_INCREMENTAL: '0'
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+    - run: git config --global core.autocrlf false
+    - uses: actions/checkout@v4
+      with: {ref: 'd30a4354abe63ad1ae63a3d1845f80a2fd584f4d', persist-credentials: false}
+    - run: |
+        test "$(git rev-parse HEAD)" = "d30a4354abe63ad1ae63a3d1845f80a2fd584f4d"
+        git ls-files --eol apps/bae/src/ui/about.rs crates/bae-platform/src/links.rs
+        rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: x86_64-pc-windows-msvc-test, save-if: false}
+    - run: |
+        set -eo pipefail
+        cargo fmt -p bae-platform -- --check
+        cargo test --locked -p bae-platform --lib the_front_page_has_the_same_links 2>&1 | tee readme.log
+        grep 'the_front_page_has_the_same_links ... ok' readme.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with: {name: qq017-win-links, path: '*.log', retention-days: 7}
