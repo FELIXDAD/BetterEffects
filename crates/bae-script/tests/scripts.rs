@@ -6825,3 +6825,57 @@ fn removing_one_effect_mask_is_one_undo_step_even_with_duplicates() {
     fx.stage.undo(&fx.author).unwrap();
     assert_eq!(fx.ok(&format!("{list} list()")), norm(json!([2, 1, 2])));
 }
+
+/// ScriptUI custom controls (`customButton`, `customBoundedValue`,
+/// `customView`) are accepted, expose the `Custom` class, lay out with their
+/// bounds/values, and trigger click handlers.
+#[test]
+fn scriptui_custom_controls_work() {
+    let out = Fx::new().ok(r#"
+        var w = new Window("palette", "Custom");
+        var b1 = w.add("customButton", [0, 0, 25, 25]);
+        var b2 = w.add("custombutton", undefined, "Go");
+        var bv = w.add("customBoundedValue", undefined, 40, 10, 90);
+        var cv = w.add("customView", [0, 0, 40, 30]);
+        var naturalView = w.add("customView");
+        var clicks = 0;
+        b1.onClick = function () { clicks++; };
+        b1.notify();
+        w.layout.layout(true);
+        [
+            b1 instanceof Custom,
+            b1.reflect.name,
+            b1.type,
+            String(b1.size),
+            b2.text,
+            b2.type, String(b2.size), bv.type, String(bv.size),
+            naturalView.type, String(naturalView.size),
+            bv.value,
+            bv.minvalue,
+            bv.maxvalue,
+            String(cv.size),
+            clicks
+        ]
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            true,
+            "Custom",
+            "customButton",
+            "25,25",
+            "Go",
+            "custombutton",
+            "10,29",
+            "customBoundedValue",
+            "10,10",
+            "customView",
+            "10,10",
+            0,
+            0,
+            1,
+            "40,30",
+            1
+        ]))
+    );
+}

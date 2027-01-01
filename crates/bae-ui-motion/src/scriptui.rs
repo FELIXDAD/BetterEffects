@@ -1232,6 +1232,21 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
             let own = node["draw"].as_array();
             let as_usual = own.is_none_or(|all| all.iter().any(|what| what["os"] == true));
             match node["type"].as_str().unwrap_or_default() {
+                "custombutton" | "customboundedvalue" | "customview" => {
+                    let r = ui.allocate_rect(place, egui::Sense::click());
+                    if node["type"] == "custombutton" && as_usual {
+                        let shade = if r.is_pointer_button_down_on() {
+                            68
+                        } else if r.hovered() {
+                            110
+                        } else {
+                            88
+                        };
+                        ui.painter()
+                            .rect_filled(r.rect, 4., egui::Color32::from_gray(shade));
+                    }
+                    response = Some(r);
+                }
                 // Drawn by the script (`onDraw`), a button is no less one.
                 "button" | "iconbutton" | "image" | "statictext" if !as_usual => {
                     let presses = node["type"] == "button"
@@ -1598,6 +1613,18 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
             let Some(r) = response else {
                 return;
             };
+            // Even a press and release between paints must send mousedown first.
+            if r.clicked()
+                && matches!(
+                    node["type"].as_str(),
+                    Some("custombutton" | "customboundedvalue" | "customview")
+                )
+            {
+                let at = r
+                    .interact_pointer_pos()
+                    .map_or(egui::Vec2::ZERO, |p| p - r.rect.min);
+                event(cx, "onClick", json!([at.x, at.y]));
+            }
             // `control.active = true`, once each time the script says so.
             if let Some(n) = node["focus"].as_u64() {
                 let key = egui::Id::new(("scriptui focus", window.id));
