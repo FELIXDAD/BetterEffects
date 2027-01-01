@@ -17,8 +17,6 @@ use std::sync::{Arc, mpsc};
 
 pub struct Missing {
     pub name: String,
-    /// Present only for an unambiguous entry in the local, verified catalog.
-    pub install: Option<String>,
 }
 
 #[derive(Default)]
@@ -58,11 +56,20 @@ impl Report {
 }
 
 type Scan = dyn Fn(&Stage, Option<PathBuf>) -> Option<Report> + Send + Sync;
+pub enum Installation {
+    Available(String),
+    Failed(String),
+    Installing,
+    Installed,
+    Unlisted,
+}
+
 pub struct Setup {
     pub project: String,
     pub read_only: bool,
     pub scan: Arc<Scan>,
     pub install: Box<dyn Fn(&str) + Send + Sync>,
+    pub status: Box<dyn Fn(&str) -> Installation + Send + Sync>,
     pub folder: Box<dyn Fn() -> Option<PathBuf> + Send + Sync>,
 }
 
@@ -189,16 +196,42 @@ impl Form {
                                 } else {
                                     "Missing Plug-ins"
                                 };
+                                let status = if title == "Plug-ins" {
+                                    (self.setup.status)(&item.name)
+                                } else {
+                                    Installation::Unlisted
+                                };
+                                let (caption, action) = match &status {
+                                    Installation::Installing => {
+                                        ctx.request_repaint_after(
+                                            std::time::Duration::from_millis(350),
+                                        );
+                                        (format!("{} · {}", item.name, tr("Installing…")), None)
+                                    }
+                                    Installation::Installed => {
+                                        (format!("{} · {}", item.name, tr("Installed")), None)
+                                    }
+                                    Installation::Available(id) | Installation::Failed(id) => {
+                                        (item.name.clone(), Some(id))
+                                    }
+                                    Installation::Unlisted => (item.name.clone(), None),
+                                };
                                 if row(
                                     ui,
                                     if i == 0 { missing } else { "" },
-                                    &item.name,
+                                    &caption,
                                     false,
-                                    item.install.as_ref().map(|_| "Install"),
+                                    action.map(|_| "Install"),
                                     None,
-                                ) && let Some(id) = &item.install
+                                ) && let Some(id) = action
                                 {
                                     (self.setup.install)(id);
+                                }
+                                if matches!(status, Installation::Failed(_)) {
+                                    ui.colored_label(
+                                        ui.visuals().warn_fg_color,
+                                        tr("Install failed. Retry or skip."),
+                                    );
                                 }
                             }
                         }
@@ -332,6 +365,9 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Missing Plug-ins", "缺少插件"),
     ("Ready", "已就绪"),
     ("Install", "安装"),
+    ("Installing…", "正在安装…"),
+    ("Installed", "已安装"),
+    ("Install failed. Retry or skip.", "安装失败，可重试或跳过。"),
     ("Footage", "素材"),
     ("{n} missing", "缺 {n} 个"),
     ("Choose Folder", "选择文件夹"),
@@ -364,7 +400,6 @@ mod tests {
         report.footage.clear();
         report.fonts.push(Missing {
             name: "Missing".into(),
-            install: None,
         });
         assert_eq!(report.open_label(), "Skip and Open");
         report.fonts.clear();
