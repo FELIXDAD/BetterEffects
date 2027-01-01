@@ -1,0 +1,350 @@
+--- a/crates/bae-ui/src/native_menu.rs
++++ b/crates/bae-ui/src/native_menu.rs
+@@ -523,6 +523,136 @@
+     use super::*;
+     use egui::{RawInput, Rect};
+ 
++    fn mouse(pos: Pos2, button: egui::PointerButton, pressed: bool) -> egui::Event {
++        egui::Event::PointerButton {
++            pos,
++            button,
++            pressed,
++            modifiers: egui::Modifiers::NONE,
++        }
++    }
++
++    #[test]
++    fn context_menu_opens_on_press_and_waits_after_a_small_move() {
++        use egui::PointerButton::Secondary;
++        let ctx = crate::testing::ctx_with_fonts();
++        let frame = |events| {
++            let mut shown = false;
++            let mut out = ctx.run_ui(
++                RawInput {
++                    events,
++                    ..Default::default()
++                },
++                |ui| {
++                    let layer = ui.interact(
++                        Rect::from_min_size(Pos2::ZERO, vec2(160., 32.)),
++                        Id::new("layer"),
++                        egui::Sense::click_and_drag(),
++                    );
++                    context_menu(&layer, &mut |ui| {
++                        shown = true;
++                        assert!(!ui.button("Invert Selection").clicked());
++                    });
++                },
++            );
++            out.textures_delta.clear();
++            shown
++        };
++        let at = egui::pos2(45., 15.);
++        assert!(!frame(vec![egui::Event::PointerMoved(at)]));
++        assert!(frame(vec![mouse(at, Secondary, true)]));
++        assert!(frame(vec![]));
++        let near = at + vec2(2., 2.);
++        assert!(frame(vec![
++            egui::Event::PointerMoved(near),
++            mouse(near, Secondary, false)
++        ]));
++        assert!(frame(vec![]));
++    }
++
++    #[test]
++    fn slide_from_a_layer_releases_only_over_an_enabled_menu_item() {
++        use egui::PointerButton::Secondary;
++        use egui_kittest::kittest::Queryable as _;
++        for (target, expected) in [("Rename", 0), ("Invert", 1)] {
++            let mut h = egui_kittest::Harness::new_ui_state(
++                |ui, count: &mut usize| {
++                    let r = ui.add(egui::Button::new("Layer").sense(egui::Sense::click_and_drag()));
++                    if context(&r, || {
++                        vec![
++                            Item::tagged("Rename", false, "rename"),
++                            Item::tagged("Invert", true, "invert"),
++                        ]
++                    })
++                    .is_some()
++                    {
++                        *count += 1;
++                    }
++                },
++                0,
++            );
++            h.run();
++            let at = h.get_by_label("Layer").rect().center();
++            h.hover_at(at);
++            h.event(mouse(at, Secondary, true));
++            h.run();
++            let row = h.get_by_label(target).rect().center();
++            h.hover_at(row);
++            h.run();
++            assert_eq!(*h.state(), 0);
++            h.event(mouse(row, Secondary, false));
++            h.run();
++            assert_eq!(*h.state(), expected);
++        }
++    }
++
++    #[test]
++    fn grouped_menu_opens_on_press_and_keeps_keyboard_and_accessibility_clicks() {
++        use egui::PointerButton::Primary;
++        use egui_kittest::kittest::Queryable as _;
++        let mut h = egui_kittest::Harness::new_ui_state(
++            |ui, selected: &mut usize| {
++                crate::widgets::grouped_dropdown(
++                    ui,
++                    Id::new("mode"),
++                    selected,
++                    &["Normal", "(-", "Multiply"],
++                    140.,
++                );
++            },
++            0,
++        );
++        h.run();
++        let at = h.get_by_value("Normal").rect().center();
++        h.hover_at(at);
++        h.event(mouse(at, Primary, true));
++        h.run();
++        h.get_by_label("Multiply");
++        h.event(mouse(at, Primary, false));
++        h.run();
++        assert_eq!(*h.state(), 0);
++        h.get_by_label("Multiply").click();
++        h.run();
++        assert_eq!(*h.state(), 2);
++        h.get_by_value("Multiply").click_accesskit();
++        h.run();
++        h.get_by_label("Normal").focus();
++        h.run();
++        h.key_press(egui::Key::Enter);
++        h.run();
++        assert_eq!(*h.state(), 0);
++        h.hover_at(at);
++        h.event(mouse(at, Primary, true));
++        h.run();
++        let row = h.get_by_label("Multiply").rect().center();
++        h.hover_at(row);
++        h.run();
++        assert_eq!(*h.state(), 0);
++        h.event(mouse(row, Primary, false));
++        h.run();
++        assert_eq!(*h.state(), 2);
++    }
++
+     fn lines(n: usize) -> Vec<Item> {
+         (0..n)
+             .map(|i| Item::tagged(format!("Line {i}"), true, i.to_string()))
+--- a/crates/bae-ui-motion/src/effects/controls.rs
++++ b/crates/bae-ui-motion/src/effects/controls.rs
+@@ -2925,6 +2925,47 @@
+     use egui::{Event, RawInput, Rect};
+ 
+     #[test]
++    fn popup_well_opens_on_press_and_waits_for_a_choice_after_a_tap() {
++        use egui::PointerButton;
++        let ctx = bae_ui::testing::ctx_with_fonts();
++        let id = egui::Id::new("ramp");
++        let at = pos2(20., 10.);
++        let frame = |events| {
++            let mut out = ctx.run_ui(
++                RawInput {
++                    events,
++                    ..Default::default()
++                },
++                |ui| {
++                    let (picked, _) = popup_well(
++                        ui,
++                        id,
++                        "Ramp",
++                        "Linear",
++                        &["Linear".into(), "Radial".into()],
++                        1,
++                        120.,
++                    );
++                    assert_eq!(picked, None);
++                },
++            );
++            out.textures_delta.clear();
++            egui::Popup::is_id_open(&ctx, id.with("popup"))
++        };
++        let button = |pressed| Event::PointerButton {
++            pos: at,
++            button: PointerButton::Primary,
++            pressed,
++            modifiers: Modifiers::NONE,
++        };
++        assert!(!frame(vec![Event::PointerMoved(at)]));
++        assert!(frame(vec![button(true)]));
++        assert!(frame(vec![]));
++        assert!(frame(vec![button(false)]));
++        assert!(frame(vec![]));
++    }
++
++    #[test]
+     fn supervised_button_click_dispatches_once_with_disk_id_and_time() {
+         let stage = bae_model::Stage::new();
+         let author = bae_model::AuthorId::new("user:test").unwrap();
+--- a/crates/bae-ui-motion/src/viewer/bar.rs
++++ b/crates/bae-ui-motion/src/viewer/bar.rs
+@@ -655,3 +655,61 @@
+ 
+ /// Index of Alpha in [`super::display::CHANNELS`].
+ const ALPHA: u32 = 4;
++
++#[test]
++fn magnification_menu_picks_the_released_row_and_ignores_a_return_to_the_arrow() {
++    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput};
++    let ctx = bae_ui::testing::ctx_with_fonts();
++    ctx.enable_accesskit();
++    let frame = |events| {
++        let mut chosen = None;
++        let mut out = ctx.run_ui(
++            RawInput {
++                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600., 800.))),
++                events,
++                ..Default::default()
++            },
++            |ui| {
++                chosen = chosen.or(magnification(ui, Some(1.), Some(true), 1., &mut None));
++            },
++        );
++        out.textures_delta.clear();
++        let target = out
++            .platform_output
++            .accesskit_update
++            .unwrap()
++            .nodes
++            .into_iter()
++            .find_map(|(_, node)| {
++                let b = node.bounds()?;
++                (node.label()? == "3200%")
++                    .then_some(pos2((b.x0 + b.x1) as f32 * 0.5, (b.y0 + b.y1) as f32 * 0.5))
++            });
++        (chosen, target)
++    };
++    let mouse = |pos, pressed| {
++        vec![
++            Event::PointerMoved(pos),
++            Event::PointerButton {
++                pos,
++                button: PointerButton::Primary,
++                pressed,
++                modifiers: Modifiers::NONE,
++            },
++        ]
++    };
++    let arrow = pos2(83., 10.);
++    frame(vec![Event::PointerMoved(arrow)]);
++    frame(mouse(arrow, true));
++    let row = frame(vec![]).1.expect("open while still down");
++    assert_eq!(frame(vec![Event::PointerMoved(row)]).0, None);
++    assert_eq!(frame(mouse(arrow, false)).0, None);
++    assert!(frame(vec![]).1.is_some());
++    frame(mouse(arrow, true));
++    frame(mouse(arrow, false));
++    assert!(frame(vec![]).1.is_none());
++    frame(mouse(arrow, true));
++    let row = frame(vec![]).1.unwrap();
++    assert_eq!(frame(mouse(row, false)).0, Some(Zoom::To(32.)));
++    assert_eq!(frame(vec![]), (None, None));
++}
+diff --git a/crates/bae-ui-motion/src/expr_menu/field.rs b/crates/bae-ui-motion/src/expr_menu/field.rs
+index 3fc48b3c481..f55b824f360 100644
+--- a/crates/bae-ui-motion/src/expr_menu/field.rs
++++ b/crates/bae-ui-motion/src/expr_menu/field.rs
+@@ -275,6 +275,48 @@ pub(super) fn show(
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn timeline_expression_loses_and_regains_its_gutter_and_syntax_with_focus() {
++        let ctx = bae_ui::testing::ctx_with_fonts();
++        let id = Id::new("expression");
++        let source = "// value\nx = time * 10;\n[x, 20]";
++        let mut buffer = source.to_owned();
++        let mut paint = |focus: bool, decorate: bool| {
++            let mut resources = Resources::new();
++            let mut prefs = bae_prefs::Preferences::default();
++            prefs.set("scripting_expressions.expr_show_line_numbers", decorate);
++            prefs.set("scripting_expressions.expr_syntax_highlighting", decorate);
++            resources.insert(Arc::new(bae_prefs::PrefsStore::new(prefs)));
++            let mut x = 0.;
++            let mut out = ctx.run_ui(Default::default(), |ui| {
++                ui.memory_mut(|m| {
++                    if focus {
++                        m.request_focus(id)
++                    } else {
++                        m.surrender_focus(id)
++                    }
++                });
++                let rect = Rect::from_min_size(pos2(20., 20.), egui::vec2(350., 90.));
++                let edit = show(ui, &resources, rect, id, &mut buffer, Some(3), None);
++                let spans = &edit.galley.job.sections;
++                assert_eq!(spans.len() > 1, focus && decorate);
++                if !focus {
++                    assert_eq!(spans[0].format.color, bae_ui::theme::color::TEXT);
++                }
++                x = edit.galley_pos.x;
++            });
++            out.textures_delta.clear();
++            assert_eq!(buffer, source);
++            x
++        };
++        let plain = paint(false, true);
++        let editing = paint(true, true);
++        assert!(editing > plain + 4.);
++        assert_eq!(paint(false, true), plain);
++        assert_eq!(paint(true, false), plain);
++        assert_eq!(paint(true, true), editing);
++    }
++
+     #[test]
+     fn tab_stops_align_with_spaces_at_the_configured_width() {
+         let ctx = bae_ui::testing::ctx_with_fonts();
+diff --git a/crates/bae-interop-ae/tests/import.rs b/crates/bae-interop-ae/tests/import.rs
+index 5b06753f2f1..38ca9bdf400 100644
+--- a/crates/bae-interop-ae/tests/import.rs
++++ b/crates/bae-interop-ae/tests/import.rs
+@@ -6708,6 +6708,39 @@ fn mask_parameters_at_their_default_pick_the_effects_default_mask() {
+     assert_fresh_aep_round_trip("t35");
+ }
+ 
++/// A layer control distinguishes an omitted source (use the default) from
++/// explicitly choosing None. This applies to every effect, including Caustics.
++#[test]
++fn explicit_no_layer_is_valid_only_for_a_layer_control() {
++    use bae_interop_ae::param_value;
++    let none = Value::String(String::new());
++    let layer = Value::PrimRef(PrimPath::new("/comp/layers/L").unwrap());
++    for valid in [&none, &layer] {
++        assert_eq!(param_value(&ParamKind::Layer, valid).as_ref(), Some(valid));
++    }
++    for bad in [
++        Value::String(" ".into()),
++        Value::String("L".into()),
++        Value::Int(0),
++    ] {
++        assert_eq!(param_value(&ParamKind::Layer, &bad), None);
++    }
++    assert_eq!(param_value(&ParamKind::Path, &none), None);
++    assert_eq!(param_value(&ParamKind::Checkbox, &none), None);
++
++    // AE's Set Matte in t36 is explicitly set to None instead of the host layer.
++    let mut r = Run::new();
++    let report = import_aep(&mut r, "t36");
++    let at = format!("{}/layers/controls/effects/matte", report.comps[0]);
++    assert_eq!(r.value(&at, "param:0001"), Some(none));
++    assert!(
++        !report
++            .of(EntryKind::Property)
++            .any(|e| e.what.contains("Take Matte From Layer")),
++        "{report:?}"
++    );
++}
++
+ /// build_t36.jsx: AE does not write effect parameters left at their default.
+ /// They come in at the value the project's own definition gives, points on
+ /// the layer, a layer parameter on the effect's own layer (None where the
