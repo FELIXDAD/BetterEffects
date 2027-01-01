@@ -1,0 +1,31 @@
++++ b/crates/bae-aex-runner/examples/port_answers.rs
+@@ -9 +9,106 @@ mod log;
+@@ -18,0 +124 @@ unsafe fn ask(e: &ae::PF_EventExtra) {
+@@ -57,0 +164,3 @@ pub unsafe extern "C" fn EffectMain(
+@@ -91 +200 @@ pub unsafe extern "C" fn EffectMain(
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -123 +123 @@ AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒
++++ b/crates/bae-aex-runner/src/aegp/later.rs
+@@ -10,0 +11 @@ pub(crate) mod draw;
+@@ -24 +25 @@ struct Request {
+@@ -30 +31,5 @@ struct Request {
+@@ -32 +37,5 @@ static WAITING: Mutex<Vec<Request>> = Mutex::new(Vec::new());
+@@ -49 +58 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -56 +65 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -58 +67 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -69 +78,4 @@ pub(super) unsafe extern "C" fn cancel(id: ae::AEGP_AsyncRequestId) -> E {
+@@ -75 +87,2 @@ pub(super) unsafe extern "C" fn cancel(id: ae::AEGP_AsyncRequestId) -> E {
+@@ -77,3 +90,10 @@ pub(crate) fn deliver() {
+@@ -83 +103,2 @@ pub(crate) fn deliver() {
+@@ -88,2 +109,9 @@ pub(crate) fn deliver() {
+@@ -92,3 +120,2 @@ pub(crate) fn deliver() {
+@@ -96,0 +124 @@ pub(crate) fn deliver() {
+@@ -97,0 +126 @@ pub(crate) fn deliver() {
+@@ -201,0 +231,4 @@ mod tests {
+@@ -210 +243,8 @@ mod tests {
+@@ -225 +265,2 @@ mod tests {
+@@ -228 +269 @@ mod tests {
+@@ -232 +273,5 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -279,2 +278,0 @@ unsafe extern "C" fn dispose(options: ae::AEGP_LayerRenderOptionsH) -> ae::A_Err
+@@ -282,11 +280,2 @@ unsafe extern "C" fn dispose(options: ae::AEGP_LayerRenderOptionsH) -> ae::A_Err
