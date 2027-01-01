@@ -74,7 +74,9 @@ impl World {
             ),
         );
         write("soft.baepreset", "{}");
-        write("main.js", "export function go() {}");
+        if script {
+            write("main.js", "export function go() {}");
+        }
         folder
     }
 

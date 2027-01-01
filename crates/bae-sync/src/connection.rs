@@ -2666,11 +2666,10 @@ mod tests {
             &mut c,
             ThreadedTransport::spawn(link, Duration::from_millis(1), || {}),
         );
-        wait_for("online", || {
+        wait_for("an upload held back by flow control", || {
             c.pump(&mut docs);
-            c.is_online()
+            c.is_online() && c.session.stats().held_back > 0
         });
-        assert!(c.session.stats().held_back > 0, "{:?}", c.session.stats());
         let mut closing = c.close(&mut docs);
         assert!(closing.unsynced().is_empty(), "{:?}", closing.unsynced());
         let result = closing
@@ -2744,10 +2743,10 @@ mod tests {
             ThreadedTransport::spawn(link, Duration::from_millis(1), || {}),
         );
         let mut errors = Vec::new();
-        wait_for("a to be sent", || {
+        wait_for("a to be sent and b to be rejected", || {
             let out = c.pump(&mut docs);
             errors.extend(out.errors);
-            took.lock().unwrap().contains(&"a".to_owned())
+            !errors.is_empty() && took.lock().unwrap().contains(&"a".to_owned())
         });
         for _ in 0..5 {
             errors.extend(c.pump(&mut docs).errors);
@@ -2977,8 +2976,10 @@ mod tests {
             c.is_online()
         });
         edit(&mut docs, &DocKey::sublayer(&SublayerId::root()), 1);
-        c.pump(&mut docs);
-        assert!(c.session.unsynced(&docs).is_empty(), "handed to the link");
+        wait_for("the edit to reach the stuck link", || {
+            c.pump(&mut docs);
+            c.session.unsynced(&docs).is_empty()
+        });
         wait_for("unsynced", || {
             c.pump(&mut docs);
             c.status().unsynced
@@ -3477,7 +3478,8 @@ mod tests {
             .expect("the requests arrived");
         c.pump(&mut docs);
         assert_eq!(c.session.stats().messages_received, 6);
-        assert_eq!(c.session.pending_snapshot_requests(), 3);
+        // Both requests tried on this pump wait for their first export.
+        assert_eq!(c.session.pending_snapshot_requests(), names.len());
 
         let mut closing = c.close(&mut docs);
         let result = closing

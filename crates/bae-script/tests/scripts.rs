@@ -2133,23 +2133,23 @@ fn held_layers_and_missing_members_read_as_before() {
         f.remove(); out.push(of(d), told(function () { return c.numLayers; }), told(function () { return c.layer(1); }), told(function () { return c.layer("n1"); }), told(function () { return c.layers.length; }), told(function () { return c.name; }), told(function () { return f.numItems; }), told(function () { return f.name; }), g.numItems);
         out
     "#);
-    // (Written down from the code that made every list anew.)
+    // AE 26.2.1 invalidates deleted objects, including the contents of a deleted
+    // folder. Precomposing still gives the host's missing-path diagnostic.
     let gone = "does not exist (it may have been deleted)";
     let expected = r#"
         "n1 n2 n3 n2 n5",2.0,null,null,null,null,null,null,null,"undefined","undefined",
         "n2 n3 n2 n5 n1",["n1",5.0,"Film"],["n2",1.0,"Film"],["n5",4.0,"Film"],"n5 n2 n3 n2 n1",
         ["n5",1.0,"Film"],5.0,"n5 n3 n3 n2 n1",true,4.0,["n3",2.0,"Film"],"n5 n3 n3 n2",
-        ["/comps/Film/layers/Null_1_5 GONE","/comps/Film/layers/Null_1_5 GONE","/comps/Film/layers/Null_1_5 GONE"],
-        "/comps/Film/layers/Null_1_5 GONE","/comps/Film/layers/Null_1_5 GONE",
-        "/comps/Film/layers/Null_1_5 is not a layer","n5 n3 2 n3 n3 n2",2.0,3.0,false,
+        ["Object is invalid","Object is invalid","Object is invalid"],
+        "Object is invalid","Object is invalid","Object is invalid","n5 n3 2 n3 n3 n2",2.0,3.0,false,
         "In n3 2 n3 n2",
         ["/comps/Film/layers/Null_1_4 GONE","/comps/Film/layers/Null_1_4 GONE","/comps/Film/layers/Null_1_4 GONE"],
         ["/comps/Film/layers/Null_1 GONE","/comps/Film/layers/Null_1 GONE","/comps/Film/layers/Null_1 GONE"],
         2.0,"n5","Other","In",8.0,"/G/Folder/Film",4.0,"/G/Folder/Film/layers/In",
         ["n3 2",2.0,"Other"],1.0,1.0,3.0,"undefined","undefined",
-        ["/G/Folder/Film/layers/n3_2 GONE","/G/Folder/Film/layers/n3_2 GONE","/G/Folder/Film/layers/n3_2 GONE"],
-        "/G/Folder/Film GONE","/G/Folder/Film GONE","/G/Folder/Film GONE","/G/Folder/Film GONE",
-        "/G/Folder/Film GONE",0.0,"/G/Folder GONE",0.0
+        ["Object is invalid","Object is invalid","Object is invalid"],
+        "Object is invalid","Object is invalid","Object is invalid","Object is invalid",
+        "Object is invalid","Object is invalid","Object is invalid",0.0
     "#;
     let expected = expected.replace("\n        ", "").replace("GONE", gone);
     assert_eq!(out.to_string(), format!("[{}]", expected.trim()));
