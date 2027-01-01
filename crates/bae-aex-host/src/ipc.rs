@@ -4601,7 +4601,7 @@ impl MovieEncoder {
         r.send(request)?;
         loop {
             let until = Instant::now() + Duration::from_millis(100);
-            let reply = r.message(until, &mut watch)?;
+            let reply = r.message(until, &mut watch, ChannelSources::default())?;
             if stopped() {
                 if reply.is_none() {
                     // A polling writer gets the interrupt and can finish
@@ -4609,8 +4609,12 @@ impl MovieEncoder {
                     if let Some(shm) = r.shm.as_mut() {
                         shm.signal();
                     }
-                    if r.message(Instant::now() + Duration::from_millis(250), &mut watch)?
-                        .is_none()
+                    if r.message(
+                        Instant::now() + Duration::from_millis(250),
+                        &mut watch,
+                        ChannelSources::default(),
+                    )?
+                    .is_none()
                     {
                         r.stop("movie export cancelled".into());
                     }

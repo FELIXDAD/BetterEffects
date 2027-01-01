@@ -122,6 +122,7 @@ impl Command for CreateComp {
         preserve_frame_rate = default,
         preserve_resolution = default,
         renderer = default,
+        renderer_options = default,
         label = default,
     });
     type Output = CompOutput;
@@ -509,6 +510,7 @@ impl Command for SetCompSettings {
         preserve_frame_rate = default,
         preserve_resolution = default,
         renderer = default,
+        renderer_options = default,
     });
     type Output = ();
     const ID: &'static str = "comp.set_settings";
