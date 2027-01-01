@@ -1,0 +1,85 @@
+name: Chrome 018 frames17
+on:
+  push:
+    branches: [tmp/chrome-018-frames17]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Install system font and window libraries
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev fonts-dejavu-core fonts-liberation fonts-noto-cjk libasound2-dev libudev-dev
+          pkg-config --modversion fontconfig
+      - name: Check panel movement, keyboard focus, row sizing and dialog controls on the new base
+        run: |
+          cargo test --locked -p bae-ui --lib -- --test-threads=1 \
+            skin_header_wide_divider_drags_from_its_outer_half cycle_tab_walks_the_focused_frame \
+            splits_give_panels_their_minimum_size layout_matches_ae_default floating_windows_grow_for_their_panel \
+            a_border_dragged_by_half_points_takes_nothing_from_afar dragging_a_tab_onto_a_frame_edge_redocks \
+            solo_and_multi_panel_modes_retain_the_visible_panels clicking_outside_keeps_the_dialog_clickable \
+            arrows_move_the_save_question_ring_across_frames button_order_follows_the_platform \
+            click_selects_all_tab_moves_arrows_step
+  compare:
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Same instrumented inputs and fonts on this host
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+          CARGO_PROFILE_RELEASE_DEBUG: 0
+          BAE_GPU_VALIDATION: 0
+        run: |
+          set -euo pipefail
+          mkdir results
+          cp .github/chrome-pixels.py results/
+          for pair in base:d90d327ee13bdd4db26c304283f1d7c4f181e107 header:56eddce02784961ebe590c9cefaaf254a4f96f8b tabs:54814a5f700b9d3253aefbc75cee02f2ffa0966a button:174f75801f21328e1b17c70f3281e8f1dfb1a964 dropdown:891011cafc138b8bfd35c35bfe3678be4888c826 slider:1aa90f58b299e36c52f028e581b18e1f417364d8 switch:d4b7589c23c595632b7f47adaec48a130b329ccc combined:ec1ea8f22a4397b8cc70941b3ce31231ce9066ec; do
+            name="${pair%:*}"
+            sha="${pair#*:}"
+            git fetch --no-tags --depth=1 origin "$sha"
+            git switch --detach "$sha"
+            test "$(git rev-parse HEAD)" = "$sha"
+            grep -q 'BAE_SMOKE_APPEARANCE' apps/bae/src/headless.rs
+            grep -q 'BAE_SMOKE_FIXED_TIME' apps/bae/src/headless.rs
+            cargo build --locked --release -p bae
+            cp target/release/bae.exe "results/$name.exe"
+          done
+          python results/chrome-pixels.py results/frames base header tabs button dropdown slider switch combined
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frame-differences
+          path: results/frames
+          retention-days: 7
