@@ -230,9 +230,18 @@ fn measure(phase: &str, work: impl FnOnce()) -> u64 {
         let sample = scope.spawn(move || {
             let mut peaks = [0; 5];
             let mut last = false;
+            let mut at_ten = false;
             loop {
                 let ram = bae_media::memory::preview_ram().bytes() + bae_media::pictures::bytes();
                 let rss = bae_platform::memory::resident_bytes().unwrap_or_default();
+                if phase == "idle" && !at_ten && start.elapsed() >= Duration::from_secs(10) {
+                    println!(
+                        "idle_ms={} idle_MiB={}",
+                        start.elapsed().as_millis(),
+                        rss >> 20
+                    );
+                    at_ten = true;
+                }
                 let gpu = bae_media::memory::gpu_memory().map_or(0, |m| m.used);
                 let spill = bae_gpu::in_computers_memory();
                 for (peak, n) in
@@ -283,9 +292,22 @@ fn profile_case() {
             serde_json::json!({"path": path}),
         ));
     });
+    let opened_at = Instant::now();
     let stage = h.state().stage();
     let comp = bae_motion::query::comps(stage).into_iter().next().unwrap();
     let info = bae_motion::query::comp_info(stage, &comp).unwrap();
+    h.state().session().lock().open_comp(&info.path);
+    measure("idle", || {
+        settle(&mut h);
+        while opened_at.elapsed() < Duration::from_secs(10) + Duration::from_millis(100)
+            || super::project_playback::picture(&h, &registry).is_none()
+        {
+            assert!(opened_at.elapsed() < Duration::from_secs(120), "no preview");
+            frame(&mut h);
+            std::thread::sleep(Duration::from_millis(16));
+        }
+    });
+    let stage = h.state().stage();
     let (mut keys, mut strokes, mut layers) = (0usize, 0usize, 0usize);
     for path in stage.traverse() {
         let p = stage.prim(&path).unwrap();
@@ -303,18 +325,6 @@ fn profile_case() {
         "movies" => assert_eq!(layers, 73),
         _ => {}
     }
-    h.state().session().lock().open_comp(&info.path);
-    measure("idle", || {
-        settle(&mut h);
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(6)
-            || super::project_playback::picture(&h, &registry).is_none()
-        {
-            assert!(start.elapsed() < Duration::from_secs(90), "no preview");
-            frame(&mut h);
-            std::thread::sleep(Duration::from_millis(16));
-        }
-    });
     measure("scrub", || {
         for i in 0..24 {
             h.state()
@@ -336,13 +346,34 @@ fn profile_case() {
         assert!(h.state().is_playing());
         let start = Instant::now();
         let mut changes = 0;
-        while start.elapsed() < Duration::from_secs(4) {
+        let mut shown = 0;
+        let mut last = super::project_playback::picture(&h, &registry);
+        let mut costs = Vec::new();
+        let refresh = Duration::from_secs_f64(1.0 / 60.0);
+        let mut next = start;
+        while start.elapsed() < Duration::from_secs(30) {
+            next = (next + refresh).max(Instant::now());
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            h.state().session().lock().set_preview_refresh(Some(60000));
             let before = h.state().now();
+            let drawing = Instant::now();
             frame(&mut h);
+            costs.push(drawing.elapsed().as_micros());
             changes += usize::from(h.state().now() != before);
-            std::thread::sleep(Duration::from_millis(16));
+            let seen = super::project_playback::picture(&h, &registry);
+            if seen.is_some() && seen != last {
+                last = seen;
+                shown += 1;
+            }
         }
-        println!("playhead_changes={changes}");
+        costs.sort_unstable();
+        let n = costs.len();
+        println!(
+            "playhead_changes={changes} shown={shown} ui_frames={n} ui_p50_us={} ui_p95_us={}",
+            costs[n / 2],
+            costs[95 * n / 100]
+        );
+        assert!(changes > 0, "playhead did not move");
     });
     if matches!(case, "opaque" | "state") {
         assert!(opened <= 6 * 506 + 1024);
