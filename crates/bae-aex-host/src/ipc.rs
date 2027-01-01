@@ -493,6 +493,49 @@ pub struct FrameContext {
     pub all: Option<[i32; 4]>,
 }
 
+/// The host is the sole source of channel paths, including on remapped sequences.
+#[derive(Clone, Copy, Default)]
+struct ChannelSources<'a> {
+    now: &'a [CompLayer],
+    other: &'a [Moment],
+}
+
+impl ChannelSources<'_> {
+    fn get(&self, id: u32, at: Option<f64>) -> Option<&CompLayer> {
+        let layers = match at {
+            Some(t) => self
+                .other
+                .iter()
+                .find(|m| (m.time - t).abs() <= 1e-6)?
+                .layers
+                .as_slice(),
+            None => self.now,
+        };
+        layers.iter().find(|l| l.id == id)
+    }
+}
+
+#[test]
+fn an_exr_checkout_uses_only_the_requested_evaluated_moment() {
+    let now = [layer_of(22)];
+    let mut earlier = layer_of(22);
+    earlier.start = -2.;
+    let other = [Moment {
+        time: 1.25,
+        layers: vec![earlier],
+        masks: Vec::new(),
+    }];
+    let sources = ChannelSources {
+        now: &now,
+        other: &other,
+    };
+    assert_eq!(sources.get(22, None).unwrap().start, 0.);
+    assert_eq!(sources.get(22, Some(1.25)).unwrap().start, -2.);
+    assert!(sources.get(22, Some(2.)).is_none());
+    assert!(sources.get(22, Some(f64::NAN)).is_none());
+    assert!(sources.get(17, Some(1.25)).is_none());
+}
+
 /// The layers of the effect's comp and the masks of its layer at another time.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Moment {
@@ -2550,6 +2593,7 @@ impl Runner {
             ("BAE_AEX_AREAS", "1"),
             ("BAE_AEX_ITEM_VIEW", "1"),
             ("BAE_AEX_ITEM_MIX", "1"),
+            ("BAE_AEX_CHANNEL_TIME", "1"),
             ("BAE_AEX_VIEW", "1"),
             ("BAE_AEX_TOOLS", "1"),
         ];
@@ -2932,7 +2976,9 @@ impl Runner {
                     let mut watch = Watch::default();
                     loop {
                         let look = std::time::Instant::now() + memory::EVERY;
-                        if let Some(message) = self.message(look, &mut watch, &[])? {
+                        if let Some(message) =
+                            self.message(look, &mut watch, ChannelSources::default())?
+                        {
                             break self.reply(message)?;
                         }
                     }
@@ -3143,7 +3189,7 @@ impl Runner {
         loop {
             let began = std::time::Instant::now();
             let until = began + timeout;
-            match self.message(until, &mut watch, &[])? {
+            match self.message(until, &mut watch, ChannelSources::default())? {
                 Some(message) => return self.reply(message),
                 None if self.progress_at.is_some_and(|at| at >= began) => {}
                 None if waits(&self.windows) => {}
@@ -3158,7 +3204,7 @@ impl Runner {
         &mut self,
         until: std::time::Instant,
         watch: &mut Watch,
-        layers: &[CompLayer],
+        layers: ChannelSources<'_>,
     ) -> Result<Option<io::Result<Vec<u8>>>, RunnerError> {
         let mut check = std::time::Instant::now() + memory::EVERY;
         loop {
@@ -3199,7 +3245,7 @@ impl Runner {
     fn answered(
         &mut self,
         message: io::Result<Vec<u8>>,
-        layers: &[CompLayer],
+        layers: ChannelSources<'_>,
     ) -> Result<Option<io::Result<Vec<u8>>>, RunnerError> {
         // (Few are as short as this, and none so often that reading them twice matters.)
         const QUESTION: &[u8] = b"{\"Asks\":";
@@ -3231,14 +3277,21 @@ impl Runner {
             self.send(&Request::Answer(Answer::Noted))?;
             return Ok(None);
         }
-        if let Asked::Channels(id, at, scale, plane) = question {
+        let channel = match question {
+            Asked::Channels(id, now, scale, plane) => Some((id, now, None, scale, plane)),
+            Asked::ChannelsAt(id, t, scale, index, ty) => {
+                Some((id, true, Some(t), scale, Some((index, ty))))
+            }
+            _ => None,
+        };
+        if let Some((id, now, at, scale, plane)) = channel {
             // Resolve the layer on this side. Never open a path provided by the runner.
             let mut answer = Answer::Noted;
             if let Some(open) = self.channel_reader
-                && let Some(layer) = layers.iter().find(|l| l.id == id)
+                && let Some(layer) = layers.get(id, at)
             {
                 let (read, memory) = self.channels.get_or_insert_with(|| (open(), None));
-                if let Some((list, pixels)) = read(layer, at, scale, plane) {
+                if let Some((list, pixels)) = read(layer, now, scale, plane) {
                     *memory = pixels;
                     answer = Answer::Channels(list, memory.as_ref().map(Shm::spec));
                 }
@@ -3274,7 +3327,7 @@ impl Runner {
     fn receive_frame(
         &mut self,
         cancellable: bool,
-        layers: &[CompLayer],
+        layers: ChannelSources<'_>,
     ) -> Result<Reply, RunnerError> {
         let mut signalled = false;
         let p = self.patience;
@@ -3375,7 +3428,13 @@ impl Runner {
             *last = 0;
         }
         self.send(request)?;
-        let reply = self.receive_frame(cancellable, layers);
+        let other = match request {
+            Request::Bounds { context, .. } | Request::Render { context, .. } => {
+                context.moments.as_slice()
+            }
+            _ => &[],
+        };
+        let reply = self.receive_frame(cancellable, ChannelSources { now: layers, other });
         if let Some((_, memory)) = &mut self.channels {
             *memory = None;
         }
@@ -3392,7 +3451,9 @@ impl Runner {
         let mut idle = Idle::new(self.cpu.and_then(|f| f(&self.child)));
         loop {
             let look = std::time::Instant::now() + Idle::EVERY;
-            if let Some(message) = self.message(until.min(look), &mut watch, &[])? {
+            if let Some(message) =
+                self.message(until.min(look), &mut watch, ChannelSources::default())?
+            {
                 return self.reply(message);
             }
             let waits = self.windows.any();
@@ -3945,7 +4006,7 @@ impl Runner {
         &mut self,
         message: io::Result<Vec<u8>>,
     ) -> Result<Option<Reply>, RunnerError> {
-        match self.answered(message, &[])? {
+        match self.answered(message, ChannelSources::default())? {
             Some(message) => self.reply(message).map(Some),
             None => Ok(None),
         }
@@ -4277,7 +4338,9 @@ mod tests {
     fn a_hang_is_told_from_a_crash() {
         let mut blind = script("blind-hang", "exec sleep 30");
         blind.set_patience(quick());
-        let e = blind.receive_frame(false, &[]).unwrap_err();
+        let e = blind
+            .receive_frame(false, ChannelSources::default())
+            .unwrap_err();
         assert!(e.timed_out(), "{e:?}");
         let mut killed = script("killed-hang", "head -c 1 >/dev/null; kill -KILL $$");
         let e = killed.describe(Path::new("x.plugin")).unwrap_err();
@@ -4528,7 +4591,7 @@ done"#;
             "while [ $SECONDS -lt 2 ]; do :; done\nprintf '\\012\\000\\000\\000\"Rendered\"'\nexec sleep 30",
         ));
         let asked = std::time::Instant::now();
-        let reply = slow.receive_frame(false, &[]);
+        let reply = slow.receive_frame(false, ChannelSources::default());
         assert!(matches!(reply, Ok(Reply::Rendered)), "{reply:?}");
         assert!(asked.elapsed() >= Duration::from_millis(1000));
         assert!(slow.alive());
@@ -4550,7 +4613,9 @@ done"#;
             std::thread::sleep(Duration::from_millis(100));
             wanted.store(false, std::sync::atomic::Ordering::Relaxed);
         });
-        let e = busy.receive_frame(false, &[]).unwrap_err();
+        let e = busy
+            .receive_frame(false, ChannelSources::default())
+            .unwrap_err();
         flip.join().unwrap();
         let took = asked.elapsed();
         assert!(matches!(e, RunnerError::Abandoned), "{e:?}");
@@ -4568,7 +4633,9 @@ done"#;
     fn a_stuck_runner_is_stopped() {
         let mut idle = watched(script("idle", "exec sleep 30"));
         let asked = std::time::Instant::now();
-        let e = idle.receive_frame(false, &[]).unwrap_err();
+        let e = idle
+            .receive_frame(false, ChannelSources::default())
+            .unwrap_err();
         let took = asked.elapsed();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("stopped working")),
@@ -4582,7 +4649,9 @@ done"#;
 
         let mut busy = watched(script("busy", "while :; do :; done"));
         let asked = std::time::Instant::now();
-        let e = busy.receive_frame(false, &[]).unwrap_err();
+        let e = busy
+            .receive_frame(false, ChannelSources::default())
+            .unwrap_err();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("still not done")),
             "{e:?}"
@@ -4592,7 +4661,9 @@ done"#;
         let mut blind = script("blind", "exec sleep 30");
         blind.set_patience(quick());
         let asked = std::time::Instant::now();
-        let e = blind.receive_frame(false, &[]).unwrap_err();
+        let e = blind
+            .receive_frame(false, ChannelSources::default())
+            .unwrap_err();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("did not answer")),
             "{e:?}"
