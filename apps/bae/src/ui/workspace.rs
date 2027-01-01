@@ -784,6 +784,22 @@ impl Workspace {
         }
     }
 
+    pub(crate) fn team_release(&mut self, requested: &str) {
+        let Some(version) = bae_update::Version::parse(requested) else {
+            return;
+        };
+        if version.to_string() == requested
+            && !self
+                .updates
+                .as_mut()
+                .is_some_and(|u| u.offer_team_release(requested))
+        {
+            // An older version is never installed over this one automatically.
+            let page = crate::this_product().page_of(Some(version));
+            bae_platform::open(std::path::Path::new(&page));
+        }
+    }
+
     pub fn cache_free_space(&mut self, dir: &std::path::Path, free: u64) {
         self.settings.set_cache_free_space(dir, free);
     }
