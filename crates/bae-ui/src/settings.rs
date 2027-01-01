@@ -630,6 +630,17 @@ impl SettingsDialog {
     pub fn set(&mut self, key: &str, value: impl Into<Value>) {
         if self.draft.set(key, value) {
             self.display_changed |= visual_setting(key);
+            if key == bae_prefs::keys::SKIN {
+                // A newly installed skin can offer a layout. Built-in skins
+                // keep the same explicit button without an installation prompt.
+                self.suggested_for = None;
+                self.confirm_layout = crate::skin::preset(self.draft.str(key)).is_none()
+                    && crate::skin::selected(&self.draft)
+                        .and_then(|skin| skin.extension)
+                        .is_some_and(|e| {
+                            !e.layout.center.is_empty() || !e.layout.toolbar.is_empty()
+                        });
+            }
             if key == "disk.disk_cache_folder" {
                 self.request_disk_measurement();
             }
