@@ -24,7 +24,7 @@ pub const LICENSE: &str = "https://github.com/FELIXDAD/BetterEffects/blob/main/L
 pub const SITE: &str = "https://rimlight.studio/";
 /// What BAE is, shown in a few minutes (Bilibili, in Chinese).
 pub const VIDEO: &str = "https://www.bilibili.com/video/BV1cbSGz1EgS";
-/// A BAE user group. Help opens the first one; About lists them all in order.
+/// A BAE user group. About lists the groups in this order.
 pub struct QqGroup {
     pub name: &'static str,
     pub number: &'static str,

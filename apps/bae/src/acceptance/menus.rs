@@ -115,7 +115,6 @@ const BAE_ONLY: &[&str] = &[
     "shell.window.workspace.agent",
     // Help ▸ Report a Problem...
     "shell.help.report_a_problem",
-    "shell.help.join_qq_group",
     // File ▸ Scripts ▸ Open Script Editor... (#763).
     "motion.file.script_editor",
     // File ▸ Collaborate: who and what (a project folder is edited together
@@ -169,20 +168,6 @@ fn every_menu_item_is_compared_with_ae() {
         .filter(|k| !items.iter().any(|i| i.id == **k))
         .collect();
     assert!(missing.is_empty(), "items gone from the menu: {missing:?}");
-}
-
-#[test]
-fn help_opens_the_first_qq_group_shown_in_about() {
-    let mut h = gui();
-    let _ = bae_platform::take_launches();
-    assert!(h.state_mut().menu("shell.help.join_qq_group"));
-    settle(&mut h);
-    let group = &bae_platform::links::QQ_GROUPS[0];
-    assert_eq!(group.number, "619894043");
-    assert_eq!(
-        bae_platform::take_launches(),
-        [bae_platform::Launch::Open(group.join.into())]
-    );
 }
 
 #[test]

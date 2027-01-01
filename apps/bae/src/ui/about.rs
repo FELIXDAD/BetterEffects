@@ -53,9 +53,6 @@ pub const PAGE: &str = "about";
 pub const REPORT: &str = "about.report";
 pub const LOGS: &str = "about.logs";
 
-/// Help opens the first invitation directly.
-pub const JOIN: &str = "app.join_qq_group";
-
 /// QQ's original codes in fewer colours, in the order of [`links::QQ_GROUPS`].
 const GROUPS: [(&str, &[u8]); links::QQ_GROUPS.len()] = [
     (
@@ -126,7 +123,6 @@ pub const ZH: &[(&str, &str)] = &[
     ),
     ("Group number: {number}", "群号：{number}"),
     ("Copy Number", "复制群号"),
-    ("Join the QQ Group", "加入 QQ 群"),
 ];
 
 pub fn page() -> HostPage {
