@@ -2,7 +2,99 @@
 //! of their coefficients use the same separable box kernel.
 use super::{Kind, Shader, filter, image_grid};
 use crate::{EffectTarget, blur, params::Params};
+use bae_gpu::{GpuContext, wgpu};
 use bae_render::{GpuImage, IRect, RenderError};
+use std::sync::Arc;
+
+// Each moment constructs a field, filters it horizontally, then vertically.
+// Only the last image survives into the regression. Keep the two temporaries
+// local to this encoding, in the order the next moment will request them.
+struct Fields<'a> {
+    target: &'a mut dyn EffectTarget,
+    images: Vec<GpuImage>,
+    used: usize,
+}
+
+impl Fields<'_> {
+    fn take(
+        &mut self,
+        rect: IRect,
+        scale: f64,
+        format: wgpu::TextureFormat,
+        drawn: bool,
+    ) -> Result<GpuImage, RenderError> {
+        let i = self.used;
+        self.used += 1;
+        if let Some(image) = self.images.get(i)
+            && image.rect == rect
+            && image.pixel_scale == scale
+            && image.texture.format() == format
+            && image
+                .texture
+                .usage()
+                .contains(wgpu::TextureUsages::STORAGE_BINDING)
+                != drawn
+        {
+            return Ok(image.clone());
+        }
+        self.images.truncate(i);
+        let image = if drawn {
+            self.target.allocate_drawn(rect, scale, format)?
+        } else {
+            self.target.allocate_format(rect, scale, format)?
+        };
+        self.images.push(image.clone());
+        Ok(image)
+    }
+
+    fn retain_result(&mut self, result: &GpuImage) {
+        self.images.retain(|i| i.texture != result.texture);
+        self.used = 0;
+    }
+}
+
+impl EffectTarget for Fields<'_> {
+    fn gpu(&self) -> &Arc<GpuContext> {
+        self.target.gpu()
+    }
+    fn late(&self) -> bool {
+        self.target.late()
+    }
+    fn format(&self) -> wgpu::TextureFormat {
+        self.target.format()
+    }
+    fn encoder(&mut self) -> &mut wgpu::CommandEncoder {
+        self.target.encoder()
+    }
+    fn compute_pass(&mut self) -> &mut wgpu::ComputePass<'static> {
+        self.target.compute_pass()
+    }
+    fn declarative(
+        &mut self,
+        effect: &bae_plugin::DeclarativeEffect,
+        p: &bae_render::EffectParams<'_>,
+        input: &GpuImage,
+        roi: IRect,
+    ) -> Result<GpuImage, RenderError> {
+        self.target.declarative(effect, p, input, roi)
+    }
+    fn allocate_format(
+        &mut self,
+        rect: IRect,
+        scale: f64,
+        format: wgpu::TextureFormat,
+    ) -> Result<GpuImage, RenderError> {
+        self.take(rect, scale, format, false)
+    }
+    fn allocate_drawn(
+        &mut self,
+        rect: IRect,
+        scale: f64,
+        format: wgpu::TextureFormat,
+    ) -> Result<GpuImage, RenderError> {
+        self.take(rect, scale, format, true)
+    }
+}
 
 pub(super) fn radius(kind: Kind, v: Params<'_>) -> f64 {
     let mut r = match kind {
@@ -98,27 +190,35 @@ pub(super) fn encode(
         return finish(target, None, None);
     }
     let stats_roi = coeff_roi.inflate(halo).intersect(&bounds);
+    let mut fields = Fields {
+        target,
+        images: Vec::new(),
+        used: 0,
+    };
     let mut moments = |index| {
-        let field = shader.dispatch(target, v, stats_roi, input, [None; 3], [mode, index])?;
-        mean(target, &field, radius, coeff_roi)
+        let field = shader.dispatch(&mut fields, v, stats_roi, input, [None; 3], [mode, index])?;
+        let result = mean(&mut fields, &field, radius, coeff_roi)?;
+        fields.retain_result(&result);
+        Ok::<_, RenderError>(result)
     };
     let colour = moments(0)?;
     let squares = moments(1)?;
     let products = moments(2)?;
     let colour_alpha = moments(3)?;
     let coeff = shader.dispatch(
-        target,
+        &mut fields,
         v,
         coeff_roi,
         &colour,
         [Some(&squares), Some(&products), Some(&colour_alpha)],
         [mode, 4],
     )?;
-    let averaged = mean(target, &coeff, radius, roi)?;
+    let averaged = mean(&mut fields, &coeff, radius, roi)?;
+    fields.retain_result(&averaged);
     // Key Cleaner only needs the edge statistics when a previous frame is available.
     let context = if kind != Kind::Cleaner || previous.is_some() {
         Some(shader.dispatch(
-            target,
+            &mut fields,
             v,
             roi,
             &colour,
@@ -128,5 +228,5 @@ pub(super) fn encode(
     } else {
         None
     };
-    finish(target, Some(&averaged), context.as_ref())
+    finish(&mut fields, Some(&averaged), context.as_ref())
 }
