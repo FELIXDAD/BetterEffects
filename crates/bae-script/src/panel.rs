@@ -337,9 +337,25 @@ fn face(fields: &Json) -> bool {
                         && !name.starts_with(['.', '~'])
                         && !name.contains(['/', '\\', ':'])
                         && !name.chars().any(char::is_control)
-                        && ![".ttf", ".otf", ".ttc", ".woff", ".woff2", ".dfont", ".otc"]
-                            .iter()
-                            .any(|ext| name.to_ascii_lowercase().ends_with(ext))
+                        && !name.rsplit_once('.').is_some_and(|(_, ext)| {
+                            matches!(
+                                ext.to_ascii_lowercase().as_str(),
+                                "ttf"
+                                    | "otf"
+                                    | "ttc"
+                                    | "woff"
+                                    | "woff2"
+                                    | "dfont"
+                                    | "otc"
+                                    | "pfa"
+                                    | "pfb"
+                                    | "pfm"
+                                    | "cube"
+                                    | "3dl"
+                                    | "icc"
+                                    | "icm"
+                            )
+                        })
                 })
         }
         "font_size" | "font_weight" => value.is_null() || value.is_number(),

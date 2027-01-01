@@ -35,8 +35,11 @@ fn owner(name: &str) -> String {
 
 /// What the host can commit after all checks passed.
 pub struct Definition {
+    /// Definition being replaced, for preserving existing instance values.
     pub previous: Option<Arc<EffectDef>>,
+    /// Validated parameter declaration and persistent match name.
     pub def: EffectDef,
+    /// Validated source to store with the project.
     pub encoded: String,
 }
 
@@ -175,6 +178,7 @@ pub struct ProjectEffects {
 }
 
 impl ProjectEffects {
+    /// Connect project definitions to the same registries as installed effects.
     pub fn new(registries: AppEffectRegistries, notices: Notices) -> Self {
         Self {
             registries,

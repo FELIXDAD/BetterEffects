@@ -242,7 +242,12 @@ fn verify_capacity(stage: &Stage) {
 }
 
 #[test]
+#[ignore = "requires a file saved by another application"]
 fn project_effects_check_external_resave() {
+    assert!(
+        std::env::var_os("BAE_PANEL_REOPEN_BAE").is_some()
+            || std::env::var_os("BAE_PANEL_REOPEN_AEP").is_some()
+    );
     if let Some(path) = std::env::var_os("BAE_PANEL_REOPEN_BAE") {
         verify_capacity(&Project::open(path).unwrap().stage);
     }
