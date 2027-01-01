@@ -5,7 +5,7 @@
 <p align="center">
   <!-- Add the star and download badges back once the numbers are worth showing. -->
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-3B6BFF?style=flat&labelColor=24292f" alt="License: Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows-3B6BFF?style=flat" alt="Runs on macOS and Windows">
+  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-3B6BFF?style=flat" alt="Runs on macOS, Windows and Linux">
   <a href="https://www.bilibili.com/video/BV1cbSGz1EgS"><img src="https://img.shields.io/badge/Bilibili-watch%20the%20video-3B6BFF?style=flat&labelColor=24292f&logo=bilibili&logoColor=white" alt="The introduction video on Bilibili (in Chinese)"></a>
   <a href="https://rimlight.studio/"><img src="https://img.shields.io/badge/Website-rimlight.studio-3B6BFF?style=flat&labelColor=24292f&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIj48Y2lyY2xlIGN4PSIxMiIgY3k9IjEyIiByPSIxMCIvPjxwYXRoIGQ9Ik0yIDEyaDIwTTEyIDJjMyAzIDQgNi41IDQgMTBzLTEgNy00IDEwYy0zLTMtNC02LjUtNC0xMHMxLTcgNC0xMHoiLz48L3N2Zz4%3D&logoColor=white" alt="The author's website, rimlight.studio"></a>
 </p>
@@ -15,7 +15,7 @@
 <h2 align="center">Free, open-source software for motion graphics and compositing.</h2>
 
 <p align="center">
-  Open your .aep directly and keep your AE plug-ins and scripts.<br>
+  Open your .aep directly and keep your scripts. Compatible AE plug-ins run on Windows and macOS.<br>
   Several people can edit one project, and AI can lend a hand.
 </p>
 
@@ -229,6 +229,10 @@ On Windows, if you see "Windows protected your PC", click More info, then Run an
 
 </details>
 
+### Linux
+
+Starting with 0.2.18, use an x86_64 system with Vulkan graphics and drivers. The minimum is Ubuntu 22.04 (glibc 2.35). Both X11 and Wayland are supported. Extract `x86_64-linux.tar.gz` and run `./install.sh`, or mark `x86_64-linux.AppImage` executable and launch it.
+
 ## Not there yet
 
 - Saving `.aep` has only been checked with AE 2026: 159 real projects written again by BAE all open in it. Only a few things cannot be written yet: the effects Numbers, Apply Color LUT and Object Matte when they were added in BAE, film and log colour profiles, and `.spi1d` and `.spi3d` LUTs. BAE lists them before it saves.
@@ -236,7 +240,7 @@ On Windows, if you see "Windows protected your PC", click More info, then Run an
 - Some CC effects match AE only when AE is installed, because BAE then renders them with AE's own plug-ins. Without AE, BAE's own versions look noticeably different.
 - `wiggle()` and `random()` move by the same amount and at the same pace as in AE, but the exact value on a given frame differs.
 - Floating panels on Windows are still drawn inside the main window.
-- No Intel Mac or Linux builds yet.
+- No Intel Mac build yet. Linux cannot run native AE plug-ins or WebView panels. Some videos require a separate decoder download of about 49 MB. H.264 and HEVC export needs system FFmpeg.
 
 ## Reporting a problem
 

@@ -1,5 +1,6 @@
 //! Measure what epaint actually painted, including hinting and pixel snapping.
 use super::*;
+#[cfg(not(target_os = "linux"))]
 use crate::dialog;
 
 fn ink(galley: &Galley, atlas: &egui::ColorImage, scale: f32, take: impl Fn(char) -> bool) -> f32 {
@@ -25,6 +26,54 @@ fn ink(galley: &Galley, atlas: &egui::ColorImage, scale: f32, take: impl Fn(char
     (top + bottom) * 0.5
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_mixed_labels_align_to_half_a_pixel() {
+    if !system_ui_fonts().iter().any(|f| f.name == CJK_TEXT) {
+        return;
+    }
+    let ctx = crate::testing::ctx_with_fonts();
+    for scale in [1.0, 1.5] {
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let mut rows = Vec::new();
+        let mut out = ctx.run_ui(input, |ui| {
+            let group = bold(&ctx, 12.5).unwrap_or_else(|| font(12.5));
+            for (face, text) in [
+                (body(), "内存和 CPU"),
+                (body(), "用 QQ 扫这个码，或者点它。"),
+                (body(), "群号：1141870662"),
+                (group.clone(), "BAE 交流 1 群"),
+                (group, "BAE 交流 2 群"),
+            ] {
+                let original = ui
+                    .painter()
+                    .layout_no_wrap(text.into(), face, Color32::WHITE);
+                let label = mixed_label(&ctx, original.clone());
+                assert_eq!(original.rect, label.rect);
+                assert!(std::sync::Arc::ptr_eq(&label, &mixed_label(&ctx, original)));
+                rows.push(label);
+            }
+        });
+        out.textures_delta.clear();
+        let atlas = ctx.fonts(|f| f.image());
+        for label in rows {
+            let latin = ink(&label, &atlas, scale, |c| c.is_ascii_alphanumeric());
+            let han = ink(&label, &atlas, scale, |c| ('㐀'..='鿿').contains(&c));
+            eprintln!(
+                "{scale}x {}: Latin {latin:.1}, Han {han:.1} px",
+                label.text()
+            );
+            assert!((latin - han).abs() <= 0.5, "{} at {scale}x", label.text());
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn mixed_ui_text_and_single_line_controls_align_to_one_pixel() {
     let ctx = crate::testing::ctx_with_fonts();

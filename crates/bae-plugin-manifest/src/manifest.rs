@@ -1594,14 +1594,7 @@ impl Validator {
             }
         };
         let api12 = m.plugin.api.major == 1 && m.plugin.api.minor >= 2;
-        if api12 {
-            let older = |host: &semver::VersionReq| {
-                (0..18).any(|p| host.matches(&semver::Version::new(0, 2, p)))
-            };
-            if m.plugin.host.as_ref().is_none_or(older) {
-                self.err("API 1.2 requires host >=0.2.18");
-            }
-        } else if !m.data.is_empty() || m.commands.iter().any(|c| c.agent.is_some()) {
+        if !api12 && (!m.data.is_empty() || m.commands.iter().any(|c| c.agent.is_some())) {
             self.err("data and agent commands require API 1.2");
         }
         if m.data.len() > 256 {
@@ -1896,9 +1889,11 @@ impl Validator {
         let files = tables.iter().any(|t| t.since_1_1 && !t.files.is_empty());
         let older = |host: &semver::VersionReq| {
             let accepts = |last: semver::Version| here > last && host.matches(&last);
+            if api12 {
+                return (0..18).any(|p| host.matches(&semver::Version::new(0, 2, p)));
+            }
             accepts(LAST_WITHOUT_1_1)
-                || ((files || api12)
-                    && (14..18).any(|patch| accepts(semver::Version::new(0, 2, patch))))
+                || (files && (14..18).any(|patch| accepts(semver::Version::new(0, 2, patch))))
         };
         if m.plugin.host.as_ref().is_none_or(older) {
             self.err(if api12 {
