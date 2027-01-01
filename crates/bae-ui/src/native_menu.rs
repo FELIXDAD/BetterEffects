@@ -246,7 +246,14 @@ struct MenuPress {
 /// egui's activation for keyboard, assistive technology, touch and clicks
 /// whose press and release arrive in the same pass.
 pub fn on_press<'a>(resp: &Response, popup: egui::Popup<'a>) -> egui::Popup<'a> {
+    use egui::response::Flags;
     use egui::{PointerButton, PopupAnchor, PopupCloseBehavior, SetOpenCommand};
+    // No context access on idle rows. The popup tracks the pointer once it
+    // leaves the opener, including a release that egui no longer calls a click.
+    const INPUT: Flags = Flags::IS_POINTER_BUTTON_DOWN_ON.union(Flags::CLICKED);
+    if !resp.flags.intersects(INPUT) {
+        return popup;
+    }
     let ctx = &resp.ctx;
     let id = popup.get_id();
     let context = matches!(popup.get_anchor(), PopupAnchor::PointerFixed);
@@ -273,30 +280,36 @@ pub fn on_press<'a>(resp: &Response, popup: egui::Popup<'a>) -> egui::Popup<'a> 
         ctx.data_mut(|d| d.insert_temp(id, press));
         return popup.open_memory(SetOpenCommand::Bool(true));
     }
-    if popup.is_open() || resp.clicked_by(button) {
-        let pass = ctx.cumulative_pass_nr();
-        if let Some(mut press) = ctx.data(|d| d.get_temp::<MenuPress>(id)) {
-            let (down, up, cancel) = ctx.input(|i| {
-                (
-                    i.pointer.button_down(button),
-                    i.pointer.button_released(button),
-                    !i.focused || i.pointer.any_pressed() || i.key_pressed(egui::Key::Escape),
-                )
-            });
-            if press.button != button || press.pass + 1 < pass || cancel || !(down || up) {
-                ctx.data_mut(|d| d.remove::<MenuPress>(id));
-            } else {
-                press.pass = pass;
-                ctx.data_mut(|d| d.insert_temp(id, press));
-                if up {
-                    return popup
-                        .open_memory(None)
-                        .close_behavior(PopupCloseBehavior::IgnoreClicks);
-                }
-            }
-        }
+    if resp.clicked_by(button) && track_press(ctx, id).is_some_and(|p| p.button == button) {
+        return popup
+            .open_memory(None)
+            .close_behavior(PopupCloseBehavior::IgnoreClicks);
     }
     popup
+}
+
+/// Advance the gesture only for the open popup. A short click may already
+/// have advanced it on the opener in this pass.
+fn track_press(ctx: &Context, id: Id) -> Option<MenuPress> {
+    let mut press = ctx.data(|d| d.get_temp::<MenuPress>(id))?;
+    let pass = ctx.cumulative_pass_nr();
+    if press.pass != pass {
+        if press.pass + 1 != pass
+            || ctx.input(|i| {
+                !i.focused
+                    || i.pointer.any_pressed()
+                    || i.key_pressed(egui::Key::Escape)
+                    || !(i.pointer.button_down(press.button)
+                        || i.pointer.button_released(press.button))
+            })
+        {
+            ctx.data_mut(|d| d.remove::<MenuPress>(id));
+            return None;
+        }
+        press.pass = pass;
+        ctx.data_mut(|d| d.insert_temp(id, press));
+    }
+    Some(press)
 }
 
 pub(crate) fn inherit_press(ui: &Ui, parent: Id) {
@@ -314,9 +327,7 @@ pub(crate) fn inherit_press(ui: &Ui, parent: Id) {
 fn highlight_pressed(ui: &Ui) {
     let ctx = ui.ctx();
     let layer = ui.layer_id();
-    if !ui.input(|i| i.pointer.any_down())
-        || !ctx.data(|d| d.get_temp::<MenuPress>(layer.id).is_some())
-    {
+    if track_press(ctx, layer.id).is_none() || !ui.input(|i| i.pointer.any_down()) {
         return;
     }
     let hits = ctx.interaction_snapshot(|s| s.contains_pointer.clone());
