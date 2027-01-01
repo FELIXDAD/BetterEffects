@@ -22,6 +22,7 @@ pub(crate) mod dpx;
 pub(crate) mod finite;
 mod hdr;
 mod openexr;
+pub use openexr::ExrChannels;
 mod photo;
 pub(crate) use photo::is_photo;
 pub mod tga;

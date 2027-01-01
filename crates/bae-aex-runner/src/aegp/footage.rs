@@ -144,6 +144,7 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
                 lower_first: f.get(14).and_then(Json::as_bool),
                 high_quality: on(15),
             },
+            exr: None,
         },
         seconds: number(10),
         has_audio: on(11),

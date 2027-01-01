@@ -1210,6 +1210,19 @@ pub struct SourceItem {
     pub footage: Option<Footage>,
 }
 
+/// An EXR source at the current composition time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExrFrame {
+    /// Resolved path including any proxy substitution.
+    pub file: PathBuf,
+    /// Zero-based frame after time remapping, trimming and loops. None for stills.
+    pub frame: Option<i64>,
+    /// Imported sequence range.
+    pub range: Option<(i64, i64)>,
+    /// Sequence sorted by file name.
+    pub alphabetical: bool,
+}
+
 /// What footage is made of, and how it is read (AE's Footage suite).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1217,6 +1230,9 @@ pub struct Footage {
     /// Source bit depth, field order and the user's field separation settings.
     #[serde(skip_serializing_if = "bae_model::asset::PictureInterpretation::is_empty")]
     pub picture: bae_model::asset::PictureInterpretation,
+    /// Resolved source selected by the render graph.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exr: Option<Box<ExrFrame>>,
     /// Its file; empty: a solid or a placeholder.
     pub file: String,
     /// A solid's colour.
@@ -2635,6 +2651,8 @@ impl FrameHold {
 
 /// A running `bae-aex-runner`.
 pub struct Runner {
+    channel_reader: Option<fn() -> Box<ChannelReader>>,
+    channels: Option<(Box<ChannelReader>, Option<Shm>)>,
     child: Helper,
     /// Open until the runner is let go.
     stdin: Option<RunnerInput>,
@@ -2710,6 +2728,16 @@ pub struct Runner {
 fn serves(plugin: &Path, effect: u32) -> String {
     format!("{} {effect}", plugin.display())
 }
+
+/// List a source's channels, or decode the requested one at composition time and render scale.
+pub type ChannelReader = dyn FnMut(
+        &CompLayer,
+        bool,
+        f64,
+        Option<(usize, i32)>,
+    ) -> Option<(Vec<crate::general::Channel>, Option<Shm>)>
+    + Send
+    + Sync;
 
 impl Runner {
     /// Starts `program` (the runner executable).
@@ -2822,6 +2850,8 @@ impl Runner {
             shm: None,
             output: None,
             spare: None,
+            channels: None,
+            channel_reader: None,
             shm_id: 0,
             mapped: false,
             told_where: false,
@@ -3087,7 +3117,7 @@ impl Runner {
                     let mut watch = Watch::default();
                     loop {
                         let look = std::time::Instant::now() + memory::EVERY;
-                        if let Some(message) = self.message(look, &mut watch)? {
+                        if let Some(message) = self.message(look, &mut watch, &[])? {
                             break self.reply(message)?;
                         }
                     }
@@ -3236,6 +3266,11 @@ impl Runner {
         self.receive(timeout)
     }
 
+    /// Enable on-demand auxiliary planes for the current comp only.
+    pub fn set_channel_reader(&mut self, read: fn() -> Box<ChannelReader>) {
+        self.channel_reader = Some(read);
+    }
+
     /// Writes `request` to the runner (with the frame memory, the first
     /// time a render uses it).
     fn send(&mut self, request: &Request) -> Result<(), RunnerError> {
@@ -3267,6 +3302,13 @@ impl Runner {
         {
             return Err(self.stop(format!("cannot share the frame memory: {e}")));
         }
+        #[cfg(unix)]
+        if let (Request::Answer(Answer::Channels(_, Some(_))), Some((_, Some(pixels)))) =
+            (request, &self.channels)
+            && let Err(e) = pixels.send_fd(self.stdin.as_ref().expect("open until dropped"))
+        {
+            return Err(self.stop(format!("cannot share EXR samples: {e}")));
+        }
         Ok(())
     }
 
@@ -3286,7 +3328,7 @@ impl Runner {
         loop {
             let began = std::time::Instant::now();
             let until = began + timeout;
-            match self.message(until, &mut watch)? {
+            match self.message(until, &mut watch, &[])? {
                 Some(message) => return self.reply(message),
                 None if self.progress_at.is_some_and(|at| at >= began) => {}
                 None if waits(&self.windows) => {}
@@ -3301,12 +3343,13 @@ impl Runner {
         &mut self,
         until: std::time::Instant,
         watch: &mut Watch,
+        layers: &[CompLayer],
     ) -> Result<Option<io::Result<Vec<u8>>>, RunnerError> {
         let mut check = std::time::Instant::now() + memory::EVERY;
         loop {
             let left = until.saturating_duration_since(std::time::Instant::now());
             match self.replies.recv_timeout(left.min(memory::EVERY)) {
-                Ok(message) => match self.answered(message)? {
+                Ok(message) => match self.answered(message, layers)? {
                     // Continuous updates must not starve the memory and preview checks.
                     None if std::time::Instant::now() >= check.min(until) => {}
                     None => continue,
@@ -3341,6 +3384,7 @@ impl Runner {
     fn answered(
         &mut self,
         message: io::Result<Vec<u8>>,
+        layers: &[CompLayer],
     ) -> Result<Option<io::Result<Vec<u8>>>, RunnerError> {
         // (Few are as short as this, and none so often that reading them twice matters.)
         const QUESTION: &[u8] = b"{\"Asks\":";
@@ -3377,6 +3421,23 @@ impl Runner {
             self.send(&Request::Answer(reply))?;
             return Ok(None);
         }
+        if let Asked::Channels(id, at, scale, plane) = question {
+            // Resolve the layer on this side. Never open a path provided by the runner.
+            let mut answer = Answer::Noted;
+            if let Some(open) = self.channel_reader
+                && let Some(layer) = layers.iter().find(|l| l.id == id)
+            {
+                let (read, memory) = self.channels.get_or_insert_with(|| (open(), None));
+                if let Some((list, pixels)) = read(layer, at, scale, plane) {
+                    *memory = pixels;
+                    answer = Answer::Channels(list, memory.as_ref().map(Shm::spec));
+                }
+            }
+            self.send(&Request::Answer(answer))?;
+            // The runner spent this interval waiting for our file I/O and decompression.
+            self.progress_at = Some(std::time::Instant::now());
+            return Ok(None);
+        }
         if let Asked::Progress(progress) = question {
             let tick = matches!(progress, crate::windows::Progress::Tick(..));
             let reply = crate::windows::update(self.pid(), progress);
@@ -3400,7 +3461,12 @@ impl Runner {
 
     /// The runner's reply to a frame, waited for with [`Patience`]: as long
     /// as the runner works on it.
-    fn receive_frame(&mut self, cancellable: bool, bounded: bool) -> Result<Reply, RunnerError> {
+    fn receive_frame(
+        &mut self,
+        cancellable: bool,
+        bounded: bool,
+        layers: &[CompLayer],
+    ) -> Result<Reply, RunnerError> {
         let mut signalled = false;
         let p = self.patience;
         let asked = std::time::Instant::now();
@@ -3416,7 +3482,7 @@ impl Runner {
             } else {
                 check
             };
-            if let Some(message) = self.message(until, &mut watch)? {
+            if let Some(message) = self.message(until, &mut watch, layers)? {
                 let reply = self.reply(message);
                 if signalled && matches!(reply, Err(RunnerError::Cancelled)) {
                     // Only a runner that mapped this frame can have polled its flag.
@@ -3483,7 +3549,11 @@ impl Runner {
 
     /// Sends a frame's request ([`Self::exchange`]) and waits for its reply
     /// with [`Patience`].
-    fn exchange_frame(&mut self, request: &Request) -> Result<Reply, RunnerError> {
+    fn exchange_frame(
+        &mut self,
+        request: &Request,
+        layers: &[CompLayer],
+    ) -> Result<Reply, RunnerError> {
         let renders = matches!(
             request,
             Request::Track { .. } | Request::Render { .. } | Request::DrawArtisan { .. }
@@ -3510,7 +3580,11 @@ impl Runner {
             request,
             Request::OpenArtisan(..) | Request::DrawArtisan { .. } | Request::ArtisanTransform(_)
         );
-        self.receive_frame(cancellable, bounded)
+        let reply = self.receive_frame(cancellable, bounded, layers);
+        if let Some((_, memory)) = &mut self.channels {
+            *memory = None;
+        }
+        reply
     }
 
     /// [`Self::exchange`] for what loads the plug-in, which may wait for the user. One that
@@ -3523,7 +3597,7 @@ impl Runner {
         let mut idle = Idle::new(self.cpu.and_then(|f| f(&self.child)));
         loop {
             let look = std::time::Instant::now() + Idle::EVERY;
-            if let Some(message) = self.message(until.min(look), &mut watch)? {
+            if let Some(message) = self.message(until.min(look), &mut watch, &[])? {
                 return self.reply(message);
             }
             let waits = self.windows.any();
@@ -3559,7 +3633,7 @@ impl Runner {
         flat: bae_model::Bytes,
     ) -> Result<(), RunnerError> {
         let request = Request::OpenArtisan(plugin.to_owned(), renderer.identity().into(), flat);
-        let reply = self.exchange_frame(&request).map_err(|e| match e {
+        let reply = self.exchange_frame(&request, &[]).map_err(|e| match e {
             RunnerError::Crashed(why) => {
                 RunnerError::Crashed(format!("{}: {why}", renderer.match_name))
             }
@@ -3647,7 +3721,7 @@ impl Runner {
     /// Test a file in the process that owns the callbacks.
     pub fn verify_file(&mut self, reader: &FileFormat, path: &Path) -> Result<bool, RunnerError> {
         let ask = Request::VerifyFile(reader.index, reader.signature, path.to_owned());
-        match self.exchange_frame(&ask)? {
+        match self.exchange_frame(&ask, &[])? {
             Reply::Verified(yes) => Ok(yes),
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         }
@@ -3714,7 +3788,7 @@ impl Runner {
         &mut self,
         query: crate::canvas::Transform,
     ) -> Result<[[f64; 4]; 4], RunnerError> {
-        match self.exchange_frame(&Request::ArtisanTransform(query.pack()))? {
+        match self.exchange_frame(&Request::ArtisanTransform(query.pack()), &[])? {
             Reply::ArtisanTransform(matrix) => crate::canvas::Transform::read_matrix(&matrix)
                 .ok_or_else(|| RunnerError::Failed("invalid renderer matrix".into())),
             other => Err(RunnerError::Failed(format!(
@@ -3743,7 +3817,7 @@ impl Runner {
             shm: (!self.mapped).then(|| shm.spec()),
         };
         self.told_where = true;
-        match self.exchange_frame(&ask)? {
+        match self.exchange_frame(&ask, &[])? {
             Reply::Rendered => {
                 self.mapped = true;
                 Ok(())
@@ -3759,7 +3833,7 @@ impl Runner {
             shm: (!self.mapped).then(|| self.shm.as_ref().unwrap().spec()),
         };
         self.told_where = true;
-        match self.exchange_frame(&ask)? {
+        match self.exchange_frame(&ask, &[])? {
             Reply::Rendered => {
                 self.mapped = true;
                 Ok(&self.shm.as_ref().unwrap().map[..len])
@@ -3893,7 +3967,7 @@ impl Runner {
                 comp: self.list_told(comp),
                 context: self.told(instance, context),
             };
-            return match self.exchange_frame(&request)? {
+            return match self.exchange_frame(&request, comp)? {
                 Reply::Bounds(said) => {
                     self.answers.keep(&question, &said);
                     Ok(said)
@@ -3960,7 +4034,7 @@ impl Runner {
         let shm = (!self.mapped).then(|| shm.spec());
         let count = frame.points.len();
         self.told_where = true;
-        match self.exchange_frame(&Request::Track { frame, shm })? {
+        match self.exchange_frame(&Request::Track { frame, shm }, &[])? {
             Reply::Tracked(points)
                 if points.len() == count && points.iter().flatten().all(|x| x.is_finite()) =>
             {
@@ -4102,7 +4176,7 @@ impl Runner {
         let mut again = false;
         loop {
             let context = self.told(instance, context);
-            let comp = self.list_told(comp);
+            let told = self.list_told(comp);
             let shm = self
                 .shm
                 .as_ref()
@@ -4115,11 +4189,11 @@ impl Runner {
                 others: others.to_vec(),
                 shm: (!self.mapped).then(|| shm.spec()),
                 cancellable: self.wanted.is_some(),
-                comp,
+                comp: told,
                 context,
             };
             self.told_where = true;
-            let reply = self.exchange_frame(&request)?;
+            let reply = self.exchange_frame(&request, comp)?;
             // (All of these come from a runner that has the frame memory.)
             self.mapped |= matches!(
                 reply,
@@ -4310,7 +4384,7 @@ impl Runner {
         &mut self,
         message: io::Result<Vec<u8>>,
     ) -> Result<Option<Reply>, RunnerError> {
-        match self.answered(message)? {
+        match self.answered(message, &[])? {
             Some(message) => self.reply(message).map(Some),
             None => Ok(None),
         }
@@ -4828,7 +4902,7 @@ mod tests {
     fn a_hang_is_told_from_a_crash() {
         let mut blind = script("blind-hang", "exec sleep 30");
         blind.set_patience(quick());
-        let e = blind.receive_frame(false, false).unwrap_err();
+        let e = blind.receive_frame(false, false, &[]).unwrap_err();
         assert!(e.timed_out(), "{e:?}");
         let mut killed = script("killed-hang", "head -c 1 >/dev/null; kill -KILL $$");
         let e = killed.describe(Path::new("x.plugin")).unwrap_err();
@@ -5078,7 +5152,7 @@ done"#;
             "while [ $SECONDS -lt 2 ]; do :; done\nprintf '\\012\\000\\000\\000\"Rendered\"'\nexec sleep 30",
         ));
         let asked = std::time::Instant::now();
-        let reply = slow.receive_frame(false, false);
+        let reply = slow.receive_frame(false, false, &[]);
         assert!(matches!(reply, Ok(Reply::Rendered)), "{reply:?}");
         assert!(asked.elapsed() >= Duration::from_millis(1000));
         assert!(slow.alive());
@@ -5100,7 +5174,7 @@ done"#;
             std::thread::sleep(Duration::from_millis(100));
             wanted.store(false, std::sync::atomic::Ordering::Relaxed);
         });
-        let e = busy.receive_frame(false, false).unwrap_err();
+        let e = busy.receive_frame(false, false, &[]).unwrap_err();
         flip.join().unwrap();
         let took = asked.elapsed();
         assert!(matches!(e, RunnerError::Abandoned), "{e:?}");
@@ -5118,7 +5192,7 @@ done"#;
     fn a_stuck_runner_is_stopped() {
         let mut idle = watched(script("idle", "exec sleep 30"));
         let asked = std::time::Instant::now();
-        let e = idle.receive_frame(false, false).unwrap_err();
+        let e = idle.receive_frame(false, false, &[]).unwrap_err();
         let took = asked.elapsed();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("stopped working")),
@@ -5132,7 +5206,7 @@ done"#;
 
         let mut busy = watched(script("busy", "while :; do :; done"));
         let asked = std::time::Instant::now();
-        let e = busy.receive_frame(false, false).unwrap_err();
+        let e = busy.receive_frame(false, false, &[]).unwrap_err();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("still not done")),
             "{e:?}"
@@ -5142,7 +5216,7 @@ done"#;
         let mut blind = script("blind", "exec sleep 30");
         blind.set_patience(quick());
         let asked = std::time::Instant::now();
-        let e = blind.receive_frame(false, false).unwrap_err();
+        let e = blind.receive_frame(false, false, &[]).unwrap_err();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("did not answer")),
             "{e:?}"

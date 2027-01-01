@@ -27,6 +27,8 @@ pub enum Question {
     Panel(crate::windows::Panel),
     /// Frame progress, independent of user-interface progress windows.
     Rendering(crate::canvas::Progress),
+    /// Layer id, current-time flag, scale and optionally channel index + requested sample type.
+    Channels(u32, bool, f64, Option<(usize, i32)>),
     /// Progress of a long command in the runner.
     Progress(crate::windows::Progress),
     /// The next general plug-in that may offer `suite`. It is started then, and the runner
@@ -55,6 +57,7 @@ impl Question {
             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
             Question::Rendering(_)
             | Question::Refresh
+            | Question::Channels(..)
             | Question::Progress(_)
             | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { .. } => Answer::Plugin(None),
@@ -64,11 +67,17 @@ impl Question {
     }
 }
 
+/// A layer channel's name, semantic and sample type codes, component count and size.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Channel(pub String, pub i32, pub i32, pub i32, pub [u32; 2]);
+
 /// The answer to a [`Question`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
     /// Active extended tool, if the toolbar was available.
     Tool(Option<u8>),
+    /// Channel descriptions or one interleaved plane in a separate mapping.
+    Channels(Vec<Channel>, Option<bae_ipc::shm::ShmSpec>),
     /// The user asked this particular operation to stop.
     Cancelled,
     /// To [`Question::WhoOffers`]; none has it.
@@ -160,6 +169,7 @@ impl General {
             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
             Question::Rendering(_)
             | Question::Refresh
+            | Question::Channels(..)
             | Question::Progress(_)
             | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { from, suite, not } => {
