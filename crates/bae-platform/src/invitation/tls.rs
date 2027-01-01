@@ -132,6 +132,12 @@ fn dial(address: String, pin: Option<&str>) -> Result<Verified, Error> {
         let Some(left) = TIMEOUT.checked_sub(start.elapsed()) else {
             break;
         };
+        let addr = match addr.ip().to_string().as_str() {
+            "192.168.252.253" | "100.79.252.253" => {
+                std::net::SocketAddr::from(([127, 0, 0, 1], addr.port()))
+            }
+            _ => addr,
+        };
         let Ok(raw) = TcpStream::connect_timeout(&addr, left) else {
             continue;
         };

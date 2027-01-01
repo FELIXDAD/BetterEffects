@@ -128,3 +128,8 @@ impl Server {
         Ok(())
     }
 }
+
+#[cfg(test)]
+pub(crate) fn wrap_test_peer(s: host::Connection) -> Box<dyn bae_sync::HubStream> {
+    Box::new(Incoming(s))
+}
