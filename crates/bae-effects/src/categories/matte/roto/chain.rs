@@ -159,6 +159,7 @@ impl<'a> Route<'a> {
                     radius: (s[1].abs() / grid) as f32,
                     mark,
                     quick: *mode == 2.,
+                    near: *mode == bae_vision::KEEPS_NEAR,
                 });
             }
         }
