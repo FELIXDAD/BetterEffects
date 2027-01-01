@@ -2249,8 +2249,10 @@ impl AexEffect {
     /// What the plug-in is told besides values and pixels: its parameters
     /// over time, its comp and its layer's masks.
     fn context(&self, params: &EffectParams<'_>) -> FrameContext {
+        let own = Self::own_place(params);
         FrameContext {
             animation: self.animation(params),
+            fixed_layer: own.is_some_and(|(layer, _)| layer.fixed_layer),
             comp: params.comp.map(|c| comp_info(c, params.scale)),
             masks: masks(params),
             same: Vec::new(),
@@ -2276,7 +2278,7 @@ impl AexEffect {
             sounds: Vec::new(),
             ahead: false,
             queue_rendering: ACTIVE_QUEUES.load(std::sync::atomic::Ordering::Relaxed) != 0,
-            place: Self::own_place(params).map(|(_, place)| place),
+            place: own.map(|(_, place)| place),
             beside: Self::beside(params),
             ocio: params.ocio.map(ocio_names),
             masks_move: params.masks_move,
@@ -6119,6 +6121,38 @@ mod tests {
             thread_safe: false,
             gpu: false,
         }
+    }
+
+    #[test]
+    fn still_lights_only_the_owning_layer_can_confirm_the_state() {
+        let comp = slot_comp(2);
+        let mut layers = bae_render::graph::scene_layers(
+            &comp,
+            None,
+            bae_render::effect::LayerDetail::Placement,
+        );
+        let effect = AexEffect::new(
+            slot_def(),
+            unstartable("Slots"),
+            vec![],
+            EffectCaps::default(),
+        );
+        let context = |layers: &[SceneLayer]| {
+            let p = EffectParams {
+                comp_layers: layers,
+                document: 100,
+                ..EffectParams::new(&comp.layers[1].effects[0])
+            };
+            let bytes = serde_json::to_vec(&effect.context(&p).silent()).unwrap();
+            serde_json::from_slice::<FrameContext>(&bytes).unwrap()
+        };
+        assert!(!context(&[]).fixed_layer);
+        layers[0].fixed_layer = true;
+        assert!(!context(&layers).fixed_layer);
+        layers[1].fixed_layer = true;
+        let c = context(&layers);
+        assert_eq!(c.place, Some(0));
+        assert!(c.fixed_layer);
     }
 
     #[test]

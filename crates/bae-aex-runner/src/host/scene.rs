@@ -36,6 +36,7 @@ impl FrameCall {
             when,
             instance: 0,
             animation: Animation::default(),
+            fixed_layer: false,
             curves: std::sync::OnceLock::new(),
             values: Vec::new(),
             comp_info: None,
