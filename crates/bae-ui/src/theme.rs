@@ -1018,18 +1018,27 @@ fn ui_fonts(faces: &[SystemFont]) -> FontDefinitions {
         // with the font size or erases a large title's correction.
         data.tweak.y_offset_factor = font.y_offset_factor;
         let body = font.y_offset_factor * metrics::FONT_SIZE;
+        let edge = 0.5 - egui::emath::GUI_ROUNDING;
+        let mut origin = body.clamp(-edge, edge);
+        if matches!(font.name, "ui-text" | BOLD_TEXT) {
+            latin_origin = origin;
+        }
         if body.abs() < 1.0 {
-            let edge = 0.5 - egui::emath::GUI_ROUNDING;
-            let mut origin = body.clamp(-edge, edge);
             // On fractional Windows scales a nearly aligned fallback can
             // snap one pixel later than the primary face. Share the body
             // origin when the measured corrections point the same way.
-            if font.name == "ui-text" {
-                latin_origin = origin;
-            } else if cfg!(windows) && font.name == CJK_TEXT && body * latin_origin > 0.0 {
+            if cfg!(windows) && font.name == CJK_TEXT && body * latin_origin > 0.0 {
                 origin = latin_origin;
             }
             data.tweak.y_offset = origin - body;
+        }
+        // A large correction can round against the baseline. Move the
+        // difference into the fallback's line metrics before layout, keeping
+        // the primary face's 1x origin and the full measured correction.
+        #[cfg(windows)]
+        if body.abs() >= 1.0 && matches!(font.name, CJK_TEXT | BOLD_CJK) {
+            data.tweak.y_offset_factor = latin_origin / metrics::FONT_SIZE;
+            data.tweak.baseline_shift_factor = font.y_offset_factor - data.tweak.y_offset_factor;
         }
         if let Some(w) = font.weight {
             data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", w)]);

@@ -223,6 +223,12 @@ pub struct FontTweak {
     /// Example value: `-0.2`.
     pub y_offset_factor: f32,
 
+    /// Move the baseline down by this fraction of an em before snapping,
+    /// without changing the line height. Applied once when loading the face.
+    #[cfg(windows)]
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub baseline_shift_factor: f32,
+
     /// Shift font's glyphs downwards by this amount of logical points.
     /// this is only a visual effect and does not affect the text layout.
     ///
@@ -268,6 +274,8 @@ impl Default for FontTweak {
         Self {
             scale: 1.0,
             y_offset_factor: 0.0,
+            #[cfg(windows)]
+            baseline_shift_factor: 0.0,
             y_offset: 0.0,
             hinting: None,
             hinting_target: HintingTarget::default(),

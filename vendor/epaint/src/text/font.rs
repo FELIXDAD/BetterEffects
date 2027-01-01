@@ -403,6 +403,17 @@ impl FontFace {
                 skrifa::instance::LocationRef::default(),
             );
 
+            // BAE: move both signed extrema together. The fallback's line
+            // box keeps its height and the baseline is snapped only once.
+            #[cfg(windows)]
+            let metrics = {
+                let mut m = metrics;
+                let shift = tweak.baseline_shift_factor * f32::from(m.units_per_em);
+                m.ascent += shift;
+                m.descent += shift;
+                m
+            };
+
             let hinting_enabled = tweak.hinting.unwrap_or(options.font_hinting);
             let hinting_instance = hinting_enabled
                 .then(|| {
