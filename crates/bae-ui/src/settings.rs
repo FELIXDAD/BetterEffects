@@ -849,17 +849,25 @@ impl SettingsDialog {
             if let Some(fill) = fill {
                 ui.painter().rect_filled(rect, 0.0, fill);
             }
-            ui.painter().text(
-                rect.left_center() + vec2(6.0, 0.0),
-                egui::Align2::LEFT_CENTER,
-                title,
-                crate::theme::body(),
-                if selected {
-                    color::TEXT_STRONG
-                } else {
-                    color::TEXT
-                },
-            );
+            let ink = if selected {
+                color::TEXT_STRONG
+            } else {
+                color::TEXT
+            };
+            let at = rect.left_center() + vec2(6.0, 0.0);
+            let anchor = egui::Align2::LEFT_CENTER;
+            #[cfg(target_os = "linux")]
+            {
+                let label =
+                    ui.painter()
+                        .layout_no_wrap(title.to_owned(), crate::theme::body(), ink);
+                let label = crate::theme::mixed_label(ui.ctx(), label);
+                ui.painter()
+                    .galley(anchor.anchor_size(at, label.size()).min, label, ink);
+            }
+            #[cfg(not(target_os = "linux"))]
+            ui.painter()
+                .text(at, anchor, title, crate::theme::body(), ink);
             // In a low window the list is longer than its room.
             if selected && self.listed != Some(i) {
                 self.listed = Some(i);

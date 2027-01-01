@@ -484,8 +484,16 @@ impl About {
         let scan = ui
             .interact(code, response.id.with("qr"), Sense::click())
             .labeled(egui::WidgetType::Link, tr(SCAN))
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(tr(SCAN));
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        #[cfg(not(target_os = "linux"))]
+        let scan = scan.on_hover_text(tr(SCAN));
+        #[cfg(target_os = "linux")]
+        let scan = scan.on_hover_ui(|ui| {
+            let label =
+                ui.painter()
+                    .layout_no_wrap(tr(SCAN).to_owned(), theme::body(), color::TEXT);
+            ui.label(theme::mixed_label(ui.ctx(), label));
+        });
         if scan.clicked() {
             open(group.join);
         }
@@ -497,6 +505,11 @@ impl About {
         );
         let number = tr("Group ID: {number}").replace("{number}", group.number);
         let number = painter.layout_no_wrap(number, theme::body(), color::TEXT);
+        #[cfg(target_os = "linux")]
+        let (name, number) = (
+            theme::mixed_label(ui.ctx(), name),
+            theme::mixed_label(ui.ctx(), number),
+        );
         let space = 6.0;
         let height = name.size().y + number.size().y + 2.0 * space + dialog::CONTROL_H;
         let top = pos2(code.right() + space, center.y - height / 2.0);

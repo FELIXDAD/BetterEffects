@@ -1211,7 +1211,12 @@ pub fn apply(ctx: &Context) {
     });
 }
 
-#[cfg(all(test, any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::mixed_label;
+
+#[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
 mod tests;
 
 #[cfg(test)]
