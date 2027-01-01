@@ -18,7 +18,7 @@
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetCompRenderTime	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetCompDestinationBuffer	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetROI	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Canvas Suite		AEGP_RenderLayer	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
+接口函数	AEGP Canvas Suite		AEGP_RenderLayer	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_RenderTexture	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_DisposeTexture	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetFieldRender	没做	接口给，调用时返回错误，指针清零，日志写函数名			
@@ -68,7 +68,7 @@
 接口函数	AEGP Collection Suite	1 2	AEGP_CollectionPushBack	做了		aegp/collections.rs:112	有	量过
 接口函数	AEGP Collection Suite	1 2	AEGP_CollectionErase	做了		aegp/collections.rs:170	有	量过
 接口函数	AEGP Command Suite	1	AEGP_GetUniqueCommand	做了		aegp/menus.rs:169	有	
-接口函数	AEGP Command Suite	1	AEGP_InsertMenuCommand	一半	支持常驻通用插件和已加载的效果。首次载入前不扫描效果菜单，借用套件的副本不重复登记	aegp/menus.rs:179	有	
+接口函数	AEGP Command Suite	1	AEGP_InsertMenuCommand	一半	效果和通用插件均按指定菜单和位置插入，效果首次选择命令再启动常驻进程	aegp/menus.rs:194	有	
 接口函数	AEGP Command Suite	1	AEGP_RemoveMenuCommand	做了		aegp/menus.rs:217	有	
 接口函数	AEGP Command Suite	1	AEGP_SetMenuCommandName	做了		aegp/menus.rs:227	有	
 接口函数	AEGP Command Suite	1	AEGP_EnableCommand	做了		aegp/menus.rs:235		
@@ -113,9 +113,9 @@
 接口函数	AEGP Comp Suite	18 19 21 25 26	AEGP_GetCompDisplayDropFrame	做了		aegp/comp.rs:398		量过
 接口函数	AEGP Comp Suite	18 19 21 25 26	AEGP_SetCompDisplayDropFrame	做了		aegp/comp.rs:595		
 接口函数	AEGP Comp Suite	21 25 26	AEGP_GetShowLayerNameOrSourceName	做了		aegp/comp.rs:248	有	量过
-接口函数	AEGP Comp Suite	21 25 26	AEGP_SetShowLayerNameOrSourceName	一半	插件自己记得住，合成面板的栏不变（日志说一次）	aegp/comp.rs:228	有	量过
+接口函数	AEGP Comp Suite	21 25 26	AEGP_SetShowLayerNameOrSourceName	一半	按合成 ID 打开时间轴并切换相应列，保留其余列及标签页的设置。空闲时读取手动切换，渲染时沿用插件最近一次设置	aegp/comp.rs:227	有	量过
 接口函数	AEGP Comp Suite	21 25 26	AEGP_GetShowBlendModes	做了		aegp/comp.rs:257	有	量过
-接口函数	AEGP Comp Suite	21 25 26	AEGP_SetShowBlendModes	一半	插件自己记得住，合成面板的栏不变（日志说一次）	aegp/comp.rs:228	有	量过
+接口函数	AEGP Comp Suite	21 25 26	AEGP_SetShowBlendModes	一半	按合成 ID 打开时间轴并切换相应列，保留其余列及标签页的设置。空闲时读取手动切换，渲染时沿用插件最近一次设置	aegp/comp.rs:227	有	量过
 接口函数	AEGP Comp Suite	21 25 26	AEGP_GetCompMotionBlurAdaptiveSampleLimit	做了		aegp/comp.rs:338	有	量过
 接口函数	AEGP Comp Suite	21 25 26	AEGP_SetCompMotionBlurAdaptiveSampleLimit	做了		aegp/comp.rs:514	有	量过
 接口函数	AEGP Comp Suite	25 26	AEGP_ReorderCompSelection	做了		aegp/comp.rs:960		
@@ -176,9 +176,9 @@
 接口函数	AEGP Effect Suite	2 3 4 5	AEGP_DuplicateEffect	做了		aegp.rs:1875	有	量过
 接口函数	AEGP Effect Suite	4 5	AEGP_NumEffectMask	做了		aegp/idle_effects.rs:325	有	量过
 接口函数	AEGP Effect Suite	4 5	AEGP_GetEffectMaskID	做了		aegp/idle_effects.rs:335	有	量过
-接口函数	AEGP Effect Suite	4 5	AEGP_AddEffectMask	一半	BAE 的效果只能限在一张蒙版里，第二张拒绝；不给那个属性的流	aegp/idle_effects.rs:350	有	量过
+接口函数	AEGP Effect Suite	4 5	AEGP_AddEffectMask	一半	按顺序追加同层蒙版并交回可读写的引用流。删除后失效的旧流拒绝读写，仍可释放	aegp/idle_effects.rs:397	有	量过
 接口函数	AEGP Effect Suite	4 5	AEGP_RemoveEffectMask	做了		aegp/idle_effects.rs:367	有	量过
-接口函数	AEGP Effect Suite	4 5	AEGP_SetEffectMask	一半	BAE 的效果只能限在一张蒙版里；不给那个属性的流	aegp/idle_effects.rs:379	有	量过
+接口函数	AEGP Effect Suite	4 5	AEGP_SetEffectMask	一半	按索引替换同层蒙版并交回可读写的引用流。删除后失效的旧流拒绝读写，仍可释放	aegp/idle_effects.rs:424	有	量过
 接口函数	AEGP Effect Suite	5	AEGP_GetIsInternalEffect	做了		aegp.rs:1821	有	量过
 接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavor	假装成功	收下，这种文件导入不了（日志写一句）	aegp/register.rs:213	有	量过
 接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorFileTypes	假装成功	收下，这种文件导入不了	aegp/register.rs:235		
@@ -315,7 +315,7 @@
 接口函数	AEGP Item Suite	10 11 13 14	AEGP_GetItemLabel	做了		aegp/items.rs:180		
 接口函数	AEGP Item Suite	10 11 13 14	AEGP_SetItemLabel	做了		aegp/library.rs:124	有	量过
 接口函数	AEGP Item Suite	11 13 14	AEGP_GetItemMRUView	做了		aegp/pictures.rs:407		
-接口函数	AEGP Item View Suite	1	AEGP_GetItemViewPlaybackTime	一半	播放时不问插件，所以永远答“没在播放”	aegp/pictures.rs:436		
+接口函数	AEGP Item View Suite	1	AEGP_GetItemViewPlaybackTime	一半	空闲和交互时查询指定预览的播放状态和当前画面时间；渲染回调报告所渲染帧	aegp/pictures.rs:688	有	
 接口函数	AEGP Iterate Suite	1 2	AEGP_GetNumThreads	做了		aegp/iterate.rs:8	有	
 接口函数	AEGP Iterate Suite	1 2	AEGP_IterateGeneric	做了		host.rs:4622	有	
 接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetStreamNumKFs	做了		aegp/keyframes.rs:38		量过
@@ -364,10 +364,10 @@
 接口函数	AEGP Layer Mask Suite	7	AEGP_GetMaskFeatherFalloff	做了		aegp/masks.rs:441		
 接口函数	AEGP Layer Mask Suite	7	AEGP_SetMaskFeatherFalloff	做了		aegp/masks.rs:520		
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_NewFromLayer	做了			有	
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_NewFromUpstreamOfEffect	做了				
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_NewFromUpstreamOfEffect	做了			有	
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_Duplicate	做了		aegp/pictures.rs:96	有	量过
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_Dispose	做了		aegp/pictures.rs:104	有	量过
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetTime	做了		aegp/comp.rs:548		
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetTime	做了		aegp/comp.rs:560	有	
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetTime	做了		aegp.rs:2843		
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetTimeStep	做了		aegp/pictures.rs		
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetTimeStep	做了		aegp/pictures.rs		
@@ -463,7 +463,7 @@
 接口函数	AEGP Mask Outline Suite	5	AEGP_SetMaskOutlineFeatherInfo	做了		aegp/masks.rs:833		
 接口函数	AEGP Mask Outline Suite	5	AEGP_CreateMaskOutlineFeather	做了		aegp/masks.rs:855		
 接口函数	AEGP Mask Outline Suite	5	AEGP_DeleteMaskOutlineFeather	做了		aegp/masks.rs:876		
-接口函数	AEGP Math Suite	1	AEGP_IdentityMatrix4	做了		aegp/math.rs:71		
+接口函数	AEGP Math Suite	1	AEGP_IdentityMatrix4	做了		aegp/math.rs:71	有	
 接口函数	AEGP Math Suite	1	AEGP_MultiplyMatrix4	做了		aegp/math.rs:80		
 接口函数	AEGP Math Suite	1	AEGP_Matrix3ToMatrix4	做了		aegp/math.rs:97		
 接口函数	AEGP Math Suite	1	AEGP_MultiplyMatrix4by3	做了		aegp/math.rs:108		
@@ -520,7 +520,7 @@
 接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetPrefsDirectory	做了		aegp.rs:3043	有	量过
 接口函数	AEGP Persistent Data Suite	4	AEGP_GetTime	做了		aegp.rs:3029		
 接口函数	AEGP Persistent Data Suite	4	AEGP_GetARGB	做了		aegp.rs:2873		
-接口函数	AEGP Persistent Data Suite	4	AEGP_SetTime	做了		aegp.rs:3055		
+接口函数	AEGP Persistent Data Suite	4	AEGP_SetTime	做了		aegp.rs:3118	有	
 接口函数	AEGP Persistent Data Suite	4	AEGP_SetARGB	做了		aegp.rs:3068		
 接口函数	AEGP Proj Suite	8 9	AEGP_GetNumProjects	做了		aegp/project.rs:45	有	量过
 接口函数	AEGP Proj Suite	8 9	AEGP_GetProjectByIndex	做了		aegp/project.rs:51	有	量过
@@ -554,8 +554,8 @@
 接口函数	AEGP QueryXform Suite	4	AEGP_QueryUnprepareForLineDrawing	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP QueryXform Suite	4	AEGP_QueryGetData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP QueryXform Suite	4	AEGP_QuerySetData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Register Suite	6	AEGP_RegisterCommandHook	一半	常驻通用插件和效果自有命令按优先级执行，点击效果菜单时单独启动常驻进程。借用套件的副本不重复登记	aegp/menus.rs:120	有	
-接口函数	AEGP Register Suite	6	AEGP_RegisterUpdateMenuHook	一半	效果菜单首次使用后在常驻进程更新状态，执行效果自己的命令前后也更新。渲染进程和面板不共享全局数据	aegp/menus.rs:149	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterCommandHook	一半	通用插件和已选命令的效果插件均通过各自进程执行回调，未启动的效果菜单用登记时状态	aegp/menus.rs:134	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterUpdateMenuHook	一半	通用插件和已选命令的效果插件均通过各自进程执行回调，未启动的效果菜单用登记时状态	aegp/menus.rs:163	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterDeathHook	做了		aegp/register.rs:37		
 接口函数	AEGP Register Suite	6	AEGP_RegisterVersionHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
@@ -566,31 +566,31 @@
 接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	假装成功	收下，跟踪器不出现（日志写一句）	aegp/register.rs:98		
 接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
 接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:114		
-接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/dynamic.rs:26		
-接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/render.rs:505	有	
+接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	首次取图返回空指针，重绘后交回回执，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器	aegp/later.rs:116	有	
+接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	一半	首次取图返回空指针，重绘后交回回执，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器	aegp/later.rs:141	有	
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_NewFromItem	做了		aegp/dynamic.rs:26	有	量过
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_Duplicate	做了		aegp/render.rs:505	有	量过
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_Dispose	做了		aegp/render.rs:519	有	量过
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetTime	做了		aegp/render.rs:583	有	
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetTime	做了		aegp/render.rs	有	
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetTime	做了		aegp.rs:2906		
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetTimeStep	做了		aegp/item_sound.rs:103		
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetTimeStep	做了		aegp/script.rs:562	有	
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetTimeStep	做了		aegp/pictures.rs		
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetFieldRender	一半	记得住，画的时候不看	aegp/pictures.rs:385		
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetFieldRender	一半	记得住，画的时候不看	aegp/pictures.rs:369		
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetWorldType	做了		aegp/render.rs:903		
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetWorldType	做了		aegp/pictures.rs	有	
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetWorldType	做了		aegp/pictures.rs		
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetDownsampleFactor	做了		aegp/pictures.rs:148		
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetDownsampleFactor	做了		aegp/pictures.rs:159		
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetRegionOfInterest	做了		aegp/pictures.rs:170		
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetRegionOfInterest	做了		aegp/pictures.rs:198	有	
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetRegionOfInterest	做了		aegp/pictures.rs:181		
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetMatteMode	做了		aegp/layers.rs:849		
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetMatteMode	做了		aegp/pictures.rs		
 接口函数	AEGP Render Options Suite	2 3 4	AEGP_SetChannelOrder	做了		aegp/pictures.rs		
 接口函数	AEGP Render Options Suite	2 3 4	AEGP_GetChannelOrder	做了		aegp/pictures.rs		
 接口函数	AEGP Render Options Suite	3 4	AEGP_GetRenderGuideLayers	一半	记得住，画的时候不看	aegp/pictures.rs		
-接口函数	AEGP Render Options Suite	3 4	AEGP_SetRenderGuideLayers	一半	记得住，画的时候不看	aegp/pictures.rs		
+接口函数	AEGP Render Options Suite	3 4	AEGP_SetRenderGuideLayers	一半	记得住，画的时候不看	aegp/pictures.rs	有	
 接口函数	AEGP Render Options Suite	4	AEGP_GetRenderQuality	一半	记得住，画的时候不看	aegp/pictures.rs		
-接口函数	AEGP Render Options Suite	4	AEGP_SetRenderQuality	一半	记得住，画的时候不看	aegp/layers.rs:1028		
+接口函数	AEGP Render Options Suite	4	AEGP_SetRenderQuality	一半	记得住，画的时候不看	aegp/layers.rs:1037	有	
 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetNumRQItems	做了		aegp/queue.rs:181		
 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetRQItemByIndex	做了		aegp/queue.rs:195	有	量过
 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetNextRQItem	做了		aegp/queue.rs:209		
@@ -620,7 +620,7 @@
 接口函数	AEGP Render Suite	2 3 5 8	AEGP_IsItemWorthwhileToRender	做了		aegp/render.rs:903	有	量过
 接口函数	AEGP Render Suite	2 3 5 8	AEGP_CheckinRenderedFrame	做了	不用做事：我们试的那样 AE 也拒绝	aegp/render.rs:903		
 接口函数	AEGP Render Suite	3 5 8	AEGP_GetReceiptGuid	做了				
-接口函数	AEGP Render Suite	5 8	AEGP_RenderAndCheckoutLayerFrame	一半	画帧时只能要自己合成里的图层，分辨率要和这一帧一样；不画帧时都行	aegp/render.rs:505	有	量过
+接口函数	AEGP Render Suite	5 8	AEGP_RenderAndCheckoutLayerFrame	一半	画帧可按独立横纵步长取本合成或嵌套合成的图层，使用目标合成时间。更高分辨率的原始细节待接	aegp/render.rs:681	有	量过
 接口函数	AEGP Render Suite	8	AEGP_RenderAndCheckoutLayerFrame_Async	一半	这一条命令完了就画，画好叫它；不是另外同时画	aegp/render.rs:519	有	
 接口函数	AEGP Render Suite	8	AEGP_CancelAsyncRequest	做了		aegp/render.rs:583	有	
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_RegisterListener	没做	接口给，调用时返回错误，指针清零，日志写函数名			
@@ -697,12 +697,12 @@
 接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_ShowHideAllFloaters	假装成功	面板不隐藏（日志说一次 BAE 还没有）	aegp/application.rs:247	有	
 接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalGetForeColor	做了		aegp/application.rs:77	有	量过
 接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalGetBackColor	做了		aegp/application.rs:77	有	量过
-接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalSetForeColor	一半	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）	aegp/application.rs:92	有	量过
-接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalSetBackColor	一半	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）	aegp/application.rs:92	有	量过
+接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalSetForeColor	一半	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核	aegp/application.rs:91	有	量过
+接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalSetBackColor	一半	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核	aegp/application.rs:91	有	量过
 接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalGetFillColor	做了		aegp/application.rs:104	有	量过
 接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalGetStrokeColor	做了		aegp/application.rs:104	有	量过
-接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalSetFillColor	一半	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）	aegp/application.rs:92	有	量过
-接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalSetStrokeColor	一半	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）	aegp/application.rs:92	有	量过
+接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalSetFillColor	一半	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核	aegp/application.rs:91	有	量过
+接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalSetStrokeColor	一半	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核	aegp/application.rs:91	有	量过
 接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalIsFillColorUIFrontmost	做了		aegp/application.rs:118	有	量过
 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_ConvertFpLongToHSFRatio	做了		aegp/application.rs:190	有	量过
 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_ConvertHSFRatioToFpLong	做了		aegp/application.rs:206	有	量过
@@ -732,21 +732,21 @@
 接口函数	AEGP World Suite	2 3	AEGP_NewReferenceFromPlatformWorld	做了			有	量过
 接口函数	AEGP World Suite	3	AEGP_GetBaseAddr32	做了				
 接口函数	PF AE Adv App Suite	1 2	PF_SetProjectDirty	做了	不用做事：BAE 自己知道工程变没变、窗口要不要重画	aegp/adv_app.rs:18		
-接口函数	PF AE Adv App Suite	1 2	PF_SaveProject	一半	报错；AE 存盘	aegp/adv_app.rs:23		
-接口函数	PF AE Adv App Suite	1 2	PF_SaveBackgroundState	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:34	有	
-接口函数	PF AE Adv App Suite	1 2	PF_ForceForeground	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:39	有	
-接口函数	PF AE Adv App Suite	1 2	PF_RestoreBackgroundState	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:44	有	
+接口函数	PF AE Adv App Suite	1 2	PF_SaveProject	一半	交互与空闲命令通过现有工程保存服务写当前工程，渲染期拒绝。未命名工程的行为待实测	aegp/adv_app.rs:24		
+接口函数	PF AE Adv App Suite	1 2	PF_SaveBackgroundState	一半	按线程配对保存嵌套窗口，隐藏窗口也单独占位。没有可见宿主时保留兼容答复并记名	aegp/adv_app/focus.rs:24	有	
+接口函数	PF AE Adv App Suite	1 2	PF_ForceForeground	一半	请求系统激活 BAE。系统拒绝或没有可见宿主时保留兼容答复并记名	aegp/adv_app/focus.rs:62	有	
+接口函数	PF AE Adv App Suite	1 2	PF_RestoreBackgroundState	一半	只在本次请求激活的宿主仍在前台时交还焦点，用户已切换或窗口已关闭时不动	aegp/adv_app/focus.rs:82	有	
 接口函数	PF AE Adv App Suite	1 2	PF_RefreshAllWindows	做了	不用做事：BAE 自己知道工程变没变、窗口要不要重画	aegp/adv_app.rs:40		
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText	一半	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示	aegp/adv_app.rs:47	有	
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawColor	一半	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示	aegp/adv_app.rs:51	有	
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3	一半	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示	aegp/adv_app.rs:55	有	
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3Plus	一半	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示	aegp/adv_app.rs:65	有	
-接口函数	PF AE Adv App Suite	2	PF_AppendInfoText	一半	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示	aegp/adv_app.rs:88	有	
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	aegp/adv_app.rs:45	有	
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawColor	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	aegp/adv_app.rs:49	有	
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	aegp/adv_app.rs:53	有	
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3Plus	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	aegp/adv_app.rs:63	有	
+接口函数	PF AE Adv App Suite	2	PF_AppendInfoText	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	aegp/adv_app.rs:86	有	
 接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStep	做了		host.rs:683		
 接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStepActiveItem	做了		host.rs:693		
 接口函数	PF AE Adv Item Suite	1	PF_TouchActiveItem	做了		host.rs:714		
 接口函数	PF AE Adv Item Suite	1	PF_ForceRerender	做了		host.rs:718		
-接口函数	PF AE Adv Item Suite	1	PF_EffectIsActiveOrEnabled	和 AE 不同	永远答“开着”	host.rs:727	有	
+接口函数	PF AE Adv Item Suite	1	PF_EffectIsActiveOrEnabled	一半	按存活的自绘上下文返回开关，空上下文取当前对话框，陌生句柄仍答启用。非交互时待核	host.rs:862	有	
 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimeActiveItem	做了		aegp/times.rs:117	有	量过
 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTime	做了		aegp/times.rs:134	有	量过
 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimePlus	做了		aegp/times.rs:147	有	量过
@@ -768,17 +768,17 @@
 接口函数	PF AE App Suite	1	PF_AppProgressDialogUpdate	一半	状态栏显示百分比或不定长进度，用户取消后在更新时通知插件。无界面时不取消	aegp/dialogs.rs:88	有	量过
 接口函数	PF AE App Suite	1	PF_DisposeAppProgressDialog	做了		aegp/dialogs.rs:97	有	量过
 接口函数	PF AngleParamSuite	1	PF_GetFloatingPointValueFromAngleDef	做了		param_utils.rs:560	有	
-接口函数	PF Background Frame Suite		AddSupportedBackgroundTransferMode	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Background Frame Suite		GetBackgroundFrame	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Batch Sampling Suite	1	begin_sampling	做了		paths.rs:506		
-接口函数	PF Batch Sampling Suite	1	end_sampling	做了		paths.rs:506		
-接口函数	PF Batch Sampling Suite	1	get_batch_func	做了		paths.rs:538		
-接口函数	PF Batch Sampling Suite	1	get_batch_func16	做了		paths.rs:549		
-接口函数	PF Cache On Load Suite		PF_SetNoCacheOnLoad	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
+接口函数	PF Background Frame Suite		AddSupportedBackgroundTransferMode	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Background Frame Suite		GetBackgroundFrame	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Batch Sampling Suite	1	begin_sampling	做了		sample.rs:15	有	
+接口函数	PF Batch Sampling Suite	1	end_sampling	做了		sample.rs:15	有	
+接口函数	PF Batch Sampling Suite	1	get_batch_func	没做	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件	paths.rs:528		
+接口函数	PF Batch Sampling Suite	1	get_batch_func16	没做	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件	paths.rs:539		
+接口函数	PF Cache On Load Suite		PF_SetNoCacheOnLoad	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
 接口函数	PF Color Settings Suite	1 3 4 5 6 7	AEGP_GetBlendingTables	做了	不用做事：只有三维渲染器问得着，别人问 AE 也拒绝	aegp/pictures.rs:514		
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_DoesViewHaveColorSpaceXform	做了		aegp/pictures.rs:526		
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_XformWorkingToViewColorSpace	一半	BAE 的合成面板照工作空间显示，照抄一份	aegp/pictures.rs:483		
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewWorkingSpaceColorProfile	一半	OCIO 的工程一律答 Rec. 709（AE 也这样）	aegp/profiles.rs:79	有	量过
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewWorkingSpaceColorProfile	做了		aegp/profiles.rs:79	有	量过
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewColorProfileFromICCProfile	做了		aegp/profiles.rs:216	有	量过
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewICCProfileFromColorProfile	做了		aegp/profiles.rs:197	有	量过
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewColorProfileDescription	做了		aegp/profiles.rs:181	有	量过
@@ -813,7 +813,7 @@
 接口函数	PF ColorFloat Suite	1	Saturation	做了		color.rs:316	有	量过
 接口函数	PF ColorParamSuite	1	PF_GetFloatingPointColorFromColorDef	做了		param_utils.rs:513	有	量过
 接口函数	PF Effect Custom UI Suite	1 2	PF_GetDrawingReference	做了		drawbot.rs:175	有	
-接口函数	PF Effect Custom UI Suite	2	PF_GetContextAsyncManager	做了		aegp/later.rs:99		
+接口函数	PF Effect Custom UI Suite	2	PF_GetContextAsyncManager	做了		aegp/later.rs:101	有	
 接口函数	PF Effect Sequence Data Suite	1	PF_GetConstSequenceData	做了		host.rs:3015		量过
 接口函数	PF Effect UI Suite	1	PF_SetOptionsButtonName	做了		host.rs:662		
 接口函数	PF Fill Matte Suite	2	fill	做了		host.rs:3555	有	量过
@@ -840,7 +840,7 @@
 接口函数	PF GPU Device Suite	1	GetGPUWorldDeviceIndex	做了		gpu.rs:475		
 接口函数	PF Handle Suite	2	host_new_handle	做了		host.rs:432	有	
 接口函数	PF Handle Suite	2	host_lock_handle	做了		host.rs:436	有	
-接口函数	PF Handle Suite	2	host_unlock_handle	做了		host.rs:441		
+接口函数	PF Handle Suite	2	host_unlock_handle	做了		host.rs:562	有	
 接口函数	PF Handle Suite	2	host_dispose_handle	做了		host.rs:443	有	
 接口函数	PF Handle Suite	2	host_get_handle_size	做了		host.rs:448	有	
 接口函数	PF Handle Suite	2	host_resize_handle	做了		host.rs:453	有	
@@ -875,71 +875,71 @@
 接口函数	PF Pixel Data Suite	1 2	get_pixel_data16	做了		host.rs:5002	有	量过
 接口函数	PF Pixel Data Suite	1 2	get_pixel_data_float	做了		host.rs:5011	有	
 接口函数	PF Pixel Data Suite	2	get_pixel_data_float_gpu	做了				
-接口函数	PF Pixel Format Suite		AddSupportedPixelFormat	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Pixel Format Suite		ClearSupportedPixelFormats	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Pixel Format Suite		NewWorldOfPixelFormat	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Pixel Format Suite		DisposeWorld	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Pixel Format Suite		GetPixelFormat	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Pixel Format Suite		GetBlackForPixelFormat	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Pixel Format Suite		GetWhiteForPixelFormat	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Pixel Format Suite		ConvertColorToPixelFormattedData	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Pixel Format Suite		PF_AddSupportedPixelFormat	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Pixel Format Suite		PF_ClearSupportedPixelFormats	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
+接口函数	PF Pixel Format Suite		AddSupportedPixelFormat	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Pixel Format Suite		ClearSupportedPixelFormats	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Pixel Format Suite		NewWorldOfPixelFormat	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Pixel Format Suite		DisposeWorld	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Pixel Format Suite		GetPixelFormat	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Pixel Format Suite		GetBlackForPixelFormat	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Pixel Format Suite		GetWhiteForPixelFormat	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Pixel Format Suite		ConvertColorToPixelFormattedData	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Pixel Format Suite		PF_AddSupportedPixelFormat	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Pixel Format Suite		PF_ClearSupportedPixelFormats	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
 接口函数	PF PointParamSuite	1	PF_GetFloatingPointValueFromPointDef	做了		param_utils.rs:536	有	
 接口函数	PF SamplingFloat Suite	1	nn_sample_float	做了		host.rs		量过
 接口函数	PF SamplingFloat Suite	1	subpixel_sample_float	做了		host.rs		量过
 接口函数	PF SamplingFloat Suite	1	area_sample_float	做了		host.rs		量过
-接口函数	PF Source Settings Suite		PerformSourceSettingsCommand	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Transition Suite		RegisterTransitionInputParam	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Transition Suite		RegisterTransitionStartParam	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Transition Suite		RegisterTransitionEndParam	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetFilterInstanceID	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetMediaTimecode	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetClipSpeed	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetClipDuration	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetClipStart	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetUnscaledClipDuration	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetUnscaledClipStart	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetTrackItemStart	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetMediaFieldType	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetMediaFrameRate	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetContainingTimelineID	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetClipName	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		EffectWantsCheckedOutFramesToMatchRenderPixelFormat	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		EffectDependsOnClipName	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		SetEffectInstanceName	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetFileName	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetOriginalClipFrameRate	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetSourceTrackMediaTimecode	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetSourceTrackClipName	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetSourceTrackFileName	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		EffectDependsOnClipName2	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetMediaTimecode2	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetSourceTrackMediaTimecode2	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetSourceTrackClipName2	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetSourceTrackFileName2	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetCommentString	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetLogNoteString	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetCameraRollString	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetClientMetadataString	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetDailyRollString	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetDescriptionString	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetLabRollString	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetSceneString	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetShotString	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetTapeNameString	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetVideoCodecString	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetGoodMetadataString	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetSoundRollString	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetSequenceTime	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetSoundTimecode	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetOriginalClipFrameRateForSourceTrack	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetMediaFrameRateForSourceTrack	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		GetSourceTrackMediaActualStartTime	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		IsSourceTrackMediaTrimmed	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		IsMediaTrimmed	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		IsTrackEmpty	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Utility Suite		IsTrackItemEffectAppliedToSynthetic	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
+接口函数	PF Source Settings Suite		PerformSourceSettingsCommand	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Transition Suite		RegisterTransitionInputParam	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Transition Suite		RegisterTransitionStartParam	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Transition Suite		RegisterTransitionEndParam	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetFilterInstanceID	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetMediaTimecode	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetClipSpeed	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetClipDuration	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetClipStart	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetUnscaledClipDuration	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetUnscaledClipStart	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetTrackItemStart	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetMediaFieldType	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetMediaFrameRate	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetContainingTimelineID	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetClipName	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		EffectWantsCheckedOutFramesToMatchRenderPixelFormat	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		EffectDependsOnClipName	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		SetEffectInstanceName	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetFileName	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetOriginalClipFrameRate	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetSourceTrackMediaTimecode	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetSourceTrackClipName	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetSourceTrackFileName	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		EffectDependsOnClipName2	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetMediaTimecode2	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetSourceTrackMediaTimecode2	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetSourceTrackClipName2	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetSourceTrackFileName2	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetCommentString	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetLogNoteString	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetCameraRollString	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetClientMetadataString	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetDailyRollString	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetDescriptionString	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetLabRollString	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetSceneString	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetShotString	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetTapeNameString	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetVideoCodecString	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetGoodMetadataString	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetSoundRollString	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetSequenceTime	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetSoundTimecode	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetOriginalClipFrameRateForSourceTrack	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetMediaFrameRateForSourceTrack	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		GetSourceTrackMediaActualStartTime	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		IsSourceTrackMediaTrimmed	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		IsMediaTrimmed	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		IsTrackEmpty	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
+接口函数	PF Utility Suite		IsTrackItemEffectAppliedToSynthetic	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
 接口函数	PF World Suite	1	new_world	做了		host.rs:755	有	量过
 接口函数	PF World Suite	1	dispose_world	做了		host.rs:771	有	量过
 接口函数	PF World Suite	2	PF_NewWorld	做了		host.rs:621	有	量过
@@ -974,7 +974,7 @@
 接口函数	SP Basic Suite	4	AllocateBlock	做了		host.rs:945		
 接口函数	SP Basic Suite	4	FreeBlock	做了		host.rs:951		
 接口函数	SP Basic Suite	4	ReallocateBlock	做了		host.rs:957		
-接口函数	SP Basic Suite	4	Undefined	做了		host.rs:967		
+接口函数	SP Basic Suite	4	Undefined	做了		host.rs:1112	有	
 接口函数	PF AE Channel Suite	1	PF_GetLayerChannelCount	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4443		
 接口函数	PF AE Channel Suite	1	PF_GetLayerChannelIndexedRefAndDesc	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4459		
 接口函数	PF AE Channel Suite	1	PF_GetLayerChannelTypedRefAndDesc	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4459		
@@ -1024,9 +1024,17 @@
 接口函数	PF iterateFloat Suite	1 2	iterate	做了		host.rs:3154	有	量过
 接口函数	PF iterateFloat Suite	1 2	iterate_origin	做了		host.rs	有	量过
 接口函数	PF iterateFloat Suite	1 2	iterate_origin_non_clip_src	做了		host.rs	有	量过
-接口函数	AE Plugin Helper Suite2		PF_ParseClipboard	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	AE Plugin Helper Suite2		PF_SetCurrentExtendedTool	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	AE Plugin Helper Suite2		PF_GetCurrentExtendedTool	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
+接口函数	AE Plugin Helper Suite2	2	PF_ParseClipboard	假装成功	返回成功，没有立即解析剪贴板。待核对 AE 触发时机	host/events.rs:138		
+接口函数	AE Plugin Helper Suite2	2	PF_SetCurrentExtendedTool	假装成功	工具不变（日志说一次 BAE 还没有）	host/events.rs:133		
+接口函数	AE Plugin Helper Suite2	2	PF_GetCurrentExtendedTool	和 AE 不同	永远答“选取工具”	host/events.rs:127		
+接口函数	PF Effect Custom UI Overlay Theme Suite	1	PF_GetPreferredForegroundColor	做了		drawbot.rs:823		量过
+接口函数	PF Effect Custom UI Overlay Theme Suite	1	PF_GetPreferredShadowColor	做了		drawbot.rs:827	有	量过
+接口函数	PF Effect Custom UI Overlay Theme Suite	1	PF_GetPreferredStrokeWidth	做了		drawbot.rs:831		量过
+接口函数	PF Effect Custom UI Overlay Theme Suite	1	PF_GetPreferredVertexSize	做了		drawbot.rs:835		量过
+接口函数	PF Effect Custom UI Overlay Theme Suite	1	PF_GetPreferredShadowOffset	做了		drawbot.rs:839		量过
+接口函数	PF Effect Custom UI Overlay Theme Suite	1	PF_StrokePath	做了		drawbot.rs:864		量过
+接口函数	PF Effect Custom UI Overlay Theme Suite	1	PF_FillPath	做了		drawbot.rs:888		量过
+接口函数	PF Effect Custom UI Overlay Theme Suite	1	PF_FillVertex	做了		drawbot.rs:899	有	量过
 接口函数	AEGP Mask Suite	1	PF_MaskWorldWithPath	做了		masking.rs:250	有	量过
 接口函数	AEGP Sound Data Suite	1	AEGP_NewSoundData	做了		aegp/sounds.rs:34	有	量过
 接口函数	AEGP Sound Data Suite	1	AEGP_DisposeSoundData	做了		aegp/sounds.rs:105	有	量过
@@ -1049,23 +1057,23 @@
 接口函数	DRAWBOT Supplier Suite	1	PrefersPixelLayoutARGB	做了		drawbot.rs:313		
 接口函数	DRAWBOT Supplier Suite	1	RetainObject	做了		drawbot.rs:317		
 接口函数	DRAWBOT Supplier Suite	1	ReleaseObject	做了		drawbot.rs:327	有	
-接口函数	DRAWBOT Surface Suite	1	PushStateStack	做了		drawbot.rs:494	有	
-接口函数	DRAWBOT Surface Suite	1	PopStateStack	做了		drawbot.rs:501	有	
-接口函数	DRAWBOT Surface Suite	1	PaintRect	做了		drawbot.rs:512	有	
-接口函数	DRAWBOT Surface Suite	1	FillPath	做了		drawbot.rs:528	有	
-接口函数	DRAWBOT Surface Suite	1	StrokePath	做了		drawbot.rs:549		
-接口函数	DRAWBOT Surface Suite	1	Clip	做了		drawbot.rs:612	有	
-接口函数	DRAWBOT Surface Suite	1	GetClipBounds	做了		drawbot.rs:625	有	量过
-接口函数	DRAWBOT Surface Suite	1	IsWithinClipBounds	做了		drawbot.rs:644		
-接口函数	DRAWBOT Surface Suite	1	Transform	做了		drawbot.rs:658	有	
-接口函数	DRAWBOT Surface Suite	1	DrawString	做了		drawbot.rs:679	有	
-接口函数	DRAWBOT Surface Suite	1	DrawImage	做了		drawbot.rs:719		
-接口函数	DRAWBOT Surface Suite	1	SetInterpolationPolicy	做了		drawbot.rs:741		
-接口函数	DRAWBOT Surface Suite	1	GetInterpolationPolicy	做了		drawbot.rs:749		
-接口函数	DRAWBOT Surface Suite	1	SetAntiAliasPolicy	做了		drawbot.rs:756		
-接口函数	DRAWBOT Surface Suite	1	GetAntiAliasPolicy	做了		drawbot.rs:764		
-接口函数	DRAWBOT Surface Suite	1	Flush	做了		drawbot.rs:771	有	
-接口函数	DRAWBOT Surface Suite	1	GetTransformToScreenScale	做了		drawbot.rs:775	有	量过
+接口函数	DRAWBOT Surface Suite	1 2	PushStateStack	做了		drawbot.rs:494	有	
+接口函数	DRAWBOT Surface Suite	1 2	PopStateStack	做了		drawbot.rs:501	有	
+接口函数	DRAWBOT Surface Suite	1 2	PaintRect	做了		drawbot.rs:512	有	
+接口函数	DRAWBOT Surface Suite	1 2	FillPath	做了		drawbot.rs:528	有	
+接口函数	DRAWBOT Surface Suite	1 2	StrokePath	做了		drawbot.rs:549		
+接口函数	DRAWBOT Surface Suite	1 2	Clip	做了		drawbot.rs:612	有	
+接口函数	DRAWBOT Surface Suite	1 2	GetClipBounds	做了		drawbot.rs:625	有	量过
+接口函数	DRAWBOT Surface Suite	1 2	IsWithinClipBounds	做了		drawbot.rs:644		
+接口函数	DRAWBOT Surface Suite	1 2	Transform	做了		drawbot.rs:658	有	
+接口函数	DRAWBOT Surface Suite	1 2	DrawString	做了		drawbot.rs:679	有	
+接口函数	DRAWBOT Surface Suite	1 2	DrawImage	做了		drawbot.rs:719		
+接口函数	DRAWBOT Surface Suite	1 2	SetInterpolationPolicy	做了		drawbot.rs:741		
+接口函数	DRAWBOT Surface Suite	1 2	GetInterpolationPolicy	做了		drawbot.rs:749		
+接口函数	DRAWBOT Surface Suite	1 2	SetAntiAliasPolicy	做了		drawbot.rs:756		
+接口函数	DRAWBOT Surface Suite	1 2	GetAntiAliasPolicy	做了		drawbot.rs:764		
+接口函数	DRAWBOT Surface Suite	1 2	Flush	做了		drawbot.rs:771	有	
+接口函数	DRAWBOT Surface Suite	1 2	GetTransformToScreenScale	做了		drawbot.rs:775	有	量过
 接口函数	DRAWBOT Path Suite	1	MoveTo	做了		drawbot.rs:418	有	
 接口函数	DRAWBOT Path Suite	1	LineTo	做了		drawbot.rs:422	有	
 接口函数	DRAWBOT Path Suite	1	BezierTo	做了		drawbot.rs:426		
@@ -1126,8 +1134,8 @@
 参数标志	PF_ParamFlag		PF_ParamFlag_SUPERVISE	做了			有	
 参数标志	PF_ParamFlag		PF_ParamFlag_START_COLLAPSED	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_USE_VALUE_FOR_OLD_PROJECTS	做了				
-参数标志	PF_ParamFlag		PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	一半	保留标志，指向同一纯色源的两种参数均按源返回 solid。含遮罩、效果和其他素材的组合未测		有	量过
-参数标志	PF_ParamFlag		PF_ParamFlag_EXCLUDE_FROM_HAVE_INPUTS_CHANGED	做了				
+参数标志	PF_ParamFlag		PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	不用	PF_ParamDef 文档明确仅适用 Premiere，AE 忽略。保留原始位，按普通图层取样		有	量过
+参数标志	PF_ParamFlag		PF_ParamFlag_EXCLUDE_FROM_HAVE_INPUTS_CHANGED	做了			有	
 参数标志	PF_ParamFlag		PF_ParamFlag_SKIP_REVEAL_WHEN_UNHIDDEN	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_unused1	做了				
 参数界面标志	PF_PUI		PF_PUI_TOPIC	做了			有	
@@ -1138,7 +1146,7 @@
 参数界面标志	PF_PUI		PF_PUI_DISABLED	做了				
 参数界面标志	PF_PUI		PF_PUI_DONT_ERASE_TOPIC	做了				
 参数界面标志	PF_PUI		PF_PUI_DONT_ERASE_CONTROL	做了				
-参数界面标志	PF_PUI		PF_PUI_RADIO_BUTTON	一半	认，但画成下拉菜单			
+参数界面标志	PF_PUI		PF_PUI_RADIO_BUTTON	不用	PF_ParamDef 文档明确仅适用 Premiere，AE 忽略。照常显示下拉菜单			
 参数界面标志	PF_PUI		PF_PUI_INVISIBLE	做了			有	
 参数显示标志	PF_ValueDisplayFlag		PF_ValueDisplayFlag_PERCENT	做了				
 参数显示标志	PF_ValueDisplayFlag		PF_ValueDisplayFlag_PIXEL	做了				
@@ -1157,7 +1165,7 @@
 输出标志	PF_OutFlag		PF_OutFlag_I_SHRINK_BUFFER	做了				
 输出标志	PF_OutFlag		PF_OutFlag_WORKS_IN_PLACE	做了	不看也对：BAE 总是按“要压平”处理			
 输出标志	PF_OutFlag		PF_OutFlag_CUSTOM_UI	做了			有	
-输出标志	PF_OutFlag		PF_OutFlag_REFRESH_UI	一半	点控件、按键、空闲、改参数和弹窗可请求重画。事件里已重画的控件直接用本次结果，其他控件仍刷新。画帧时不看		有	
+输出标志	PF_OutFlag		PF_OutFlag_REFRESH_UI	一半	交互命令随结果刷新，画帧时通过宿主合并刷新效果控件和画面手柄		有	
 输出标志	PF_OutFlag		PF_OutFlag_NOP_RENDER	做了				
 输出标志	PF_OutFlag		PF_OutFlag_I_USE_SHUTTER_ANGLE	做了				
 输出标志	PF_OutFlag		PF_OutFlag_I_USE_AUDIO	做了				
@@ -1193,7 +1201,7 @@
 输出标志	PF_OutFlag2		PF_OutFlag2_I_MIX_GUID_DEPENDENCIES	做了			有	
 输出标志	PF_OutFlag2		PF_OutFlag2_AE13_5_THREADSAFE	做了	停用的，或者只给 Premiere			
 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_GET_FLATTENED_SEQUENCE_DATA	做了			有	
-输出标志	PF_OutFlag2		PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	没做				
+输出标志	PF_OutFlag2		PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	一半	自绘首次请求独立帧时启动后台绘制，回调结束后取图、重绘并缓存，当前编辑器输入不递归画		有	
 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_GPU_RENDER_F32	做了				
 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_THREADED_RENDERING	做了				
 输出标志	PF_OutFlag2		PF_OutFlag2_MUTABLE_RENDER_SEQUENCE_DATA_SLOWER	做了				
@@ -1211,7 +1219,7 @@
 事件	PF_Event		PF_Event_ADJUST_CURSOR	做了				
 事件	PF_Event		PF_Event_KEYDOWN	一半	只选一个效果时，画面面板把未绑定的按键交给它。点过自绘控件或手柄后先给它，再执行未处理的快捷键。Ctrl、Cmd 由 BAE 处理		有	
 事件	PF_Event		PF_Event_MOUSE_EXITED	做了			有	
-事件	PF_EO		PF_EO_HANDLED_EVENT	一半	按键看；点画面里的手柄不看（离手柄近的都算插件的）		有	
+事件	PF_EO		PF_EO_HANDLED_EVENT	一半	按键及合成控点按处理标志分派。请求拖动、开窗口或已编辑的不重复交给选择工具		有	
 事件	PF_EO		PF_EO_ALWAYS_UPDATE	做了	拖的时候 BAE 每次都重画			
 事件	PF_EO		PF_EO_NEVER_UPDATE	做了			有	
 事件	PF_EO		PF_EO_UPDATE_NOW	做了			有	
@@ -1287,17 +1295,17 @@
 回调	in_data->inter		checkout_param	做了			有	
 回调	in_data->inter		checkin_param	做了			有	
 回调	in_data->inter		add_param	做了			有	
-回调	in_data->inter		abort	一半	渲染时可收到宿主的取消信号，其他命令仍答继续		有	量过
+回调	in_data->inter		abort	一半	渲染只查本帧的取消信号，命令只查询本线程当前进度条。无可取消操作时继续		有	量过
 回调	in_data->inter		progress	做了	BAE 没有单帧的进度条			
 回调	in_data->inter		register_ui	做了			有	
 回调	in_data->inter		checkout_layer_audio	做了			有	量过
 回调	in_data->inter		checkin_layer_audio	做了			有	量过
 回调	in_data->inter		get_audio_data	做了				量过
-回调	in_data->utils		begin_sampling	做了	不用准备	paths.rs:506		
+回调	in_data->utils		begin_sampling	一半	空参数也成功，透明边缘同步返回，待核对旧采样表	sample.rs:15	有	
 回调	in_data->utils		subpixel_sample	做了		host.rs	有	量过
 回调	in_data->utils		area_sample	做了		host.rs	有	量过
 回调	in_data->utils		get_batch_func_is_deprecated	做了	手册写明停用			
-回调	in_data->utils		end_sampling	做了	不用准备	paths.rs:506		
+回调	in_data->utils		end_sampling	一半	空参数也成功，透明边缘同步返回，待核对旧采样表	sample.rs:15	有	
 回调	in_data->utils		composite_rect	做了		host.rs:4400		
 回调	in_data->utils		blend	做了		host.rs:4145	有	量过
 回调	in_data->utils		convolve	做了		host.rs:4238	有	
@@ -1315,12 +1323,12 @@
 回调	in_data->utils		transform_world	做了		host.rs:4049	有	
 回调	in_data->utils		host_new_handle	做了		host.rs:432	有	
 回调	in_data->utils		host_lock_handle	做了		host.rs:436	有	
-回调	in_data->utils		host_unlock_handle	做了		host.rs:441		
+回调	in_data->utils		host_unlock_handle	做了		host.rs:562	有	
 回调	in_data->utils		host_dispose_handle	做了		host.rs:443	有	
 回调	in_data->utils		get_callback_addr	做了			有	量过
 回调	in_data->utils		app	没做	报错并写日志			
 回调	in_data->utils		ansi	做了			有	
-回调	in_data->utils		colorCB	做了				
+回调	in_data->utils		colorCB	做了			有	
 回调	in_data->utils		get_platform_data	做了			有	量过
 回调	in_data->utils		host_get_handle_size	做了		host.rs:448	有	
 回调	in_data->utils		iterate_origin_non_clip_src	做了		host.rs	有	量过
@@ -1374,8 +1382,8 @@
 回调	PF_EventExtra->cbs		get_layer2comp_xform	做了		host/events.rs:583	有	
 回调	PF_EventExtra->cbs		source_to_frame	做了		host/events.rs:540	有	
 回调	PF_EventExtra->cbs		frame_to_source	做了		host/events.rs:548	有	
-回调	PF_EventExtra->cbs		info_draw_color	一半	自绘控件事件期间写入信息面板，按本次交互返回，其他时段不提供事件回调	host/events.rs:662	有	
-回调	PF_EventExtra->cbs		info_draw_text	一半	自绘控件事件期间写入信息面板，按本次交互返回，其他时段不提供事件回调	host/events.rs:666	有	
+回调	PF_EventExtra->cbs		info_draw_color	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	host/events.rs:795	有	
+回调	PF_EventExtra->cbs		info_draw_text	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	host/events.rs:799	有	
 回调	AEGP Compute Cache		generate_key	做了			有	
 回调	AEGP Compute Cache		compute	做了			有	
 回调	AEGP Compute Cache		approx_size_value	做了			有	
@@ -1417,7 +1425,7 @@
 结构字段	PF_InData		pre_effect_source_origin_x	做了			有	
 结构字段	PF_InData		pre_effect_source_origin_y	做了			有	
 结构字段	PF_InData		shutter_phase	做了			有	
-结构字段	PF_OutData		my_version	做了	插件版本参与登记与磁盘帧缓存键			
+结构字段	PF_OutData		my_version	做了	插件自报版本参与同名效果选择和磁盘帧缓存键，旧缓存未保存自报版本时沿用文件版本		有	
 结构字段	PF_OutData		name	做了			有	
 结构字段	PF_OutData		global_data	做了			有	量过
 结构字段	PF_OutData		num_params	做了			有	
@@ -1553,7 +1561,7 @@
 结构字段	PF_EventExtra		u	做了			有	
 结构字段	PF_EventExtra		effect_win	做了			有	
 结构字段	PF_EventExtra		cbs	做了			有	
-结构字段	PF_EventExtra		evt_in_flags	没做	不填、不读			
+结构字段	PF_EventExtra		evt_in_flags	一半	窗口正常可见时为零，控件滚出窗口后的待处理输入带禁止绘制标志，待核对 AE		有	
 结构字段	PF_EventExtra		evt_out_flags	做了			有	
 结构字段	PF_DoClickEventInfo		when	做了			有	
 结构字段	PF_DoClickEventInfo		screen_point	做了			有	
@@ -1588,8 +1596,8 @@
 结构字段	PF_EffectWindowInfo		index	做了			有	
 结构字段	PF_EffectWindowInfo		area	做了			有	
 结构字段	PF_EffectWindowInfo		current_frame	做了			有	
-结构字段	PF_EffectWindowInfo		param_title_frame	做了				
-结构字段	PF_EffectWindowInfo		horiz_offset	没做	不填、不读			
+结构字段	PF_EffectWindowInfo		param_title_frame	做了			有	
+结构字段	PF_EffectWindowInfo		horiz_offset	一半	新建上下文为零，布局后给出控件相对标题区左侧的偏移，待核对 AE		有	
 结构字段	PF_ItemWindowInfo		port_rect	做了			有	
 结构字段	PF_UserChangedParamExtra		param_index	做了			有	
 结构字段	PF_ArbParamsExtra		which_function	做了			有	
@@ -1645,22 +1653,22 @@
 结构字段	PF_SampPB		y_radius	做了			有	
 结构字段	PF_SampPB		area	做了			有	
 结构字段	PF_SampPB		src	做了			有	
-结构字段	PF_SampPB		samp_behave	没做	不填、不读			
-结构字段	PF_SampPB		allow_asynch	没做	不填、不读			
+结构字段	PF_SampPB		samp_behave	一半	公开模式 ZERO 按图外透明采样，未公开值待实测		有	
+结构字段	PF_SampPB		allow_asynch	一半	允许异步时也在调用内算完，参数保持原值，待实测		有	
 结构字段	PF_SampPB		motion_blur	做了			有	
 结构字段	PF_SampPB		comp_mode	做了				
 结构字段	PF_SampPB		mask0	没做	不填、不读			
 结构字段	PF_SampPB		fcm_table	没做	不填、不读			
 结构字段	PF_SampPB		fcd_table	没做	不填、不读			
 结构字段	PF_CustomUIInfo		events	做了			有	
-结构字段	PF_CustomUIInfo		comp_ui_width	没做	不填、不读			
-结构字段	PF_CustomUIInfo		comp_ui_height	没做	不填、不读			
+结构字段	PF_CustomUIInfo		comp_ui_width	一半	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对		有	
+结构字段	PF_CustomUIInfo		comp_ui_height	一半	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对		有	
 结构字段	PF_CustomUIInfo		comp_ui_alignment	没做	不填、不读			
-结构字段	PF_CustomUIInfo		layer_ui_width	没做	不填、不读			
-结构字段	PF_CustomUIInfo		layer_ui_height	没做	不填、不读			
+结构字段	PF_CustomUIInfo		layer_ui_width	一半	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对		有	
+结构字段	PF_CustomUIInfo		layer_ui_height	一半	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对		有	
 结构字段	PF_CustomUIInfo		layer_ui_alignment	没做	不填、不读			
-结构字段	PF_CustomUIInfo		preview_ui_width	没做	不填、不读			
-结构字段	PF_CustomUIInfo		preview_ui_height	没做	不填、不读			
+结构字段	PF_CustomUIInfo		preview_ui_width	一半	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对		有	
+结构字段	PF_CustomUIInfo		preview_ui_height	一半	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对		有	
 结构字段	PF_CustomUIInfo		preview_ui_alignment	没做	不填、不读			
 结构字段	PF_PathVertex		x	做了			有	
 结构字段	PF_PathVertex		y	做了			有	
