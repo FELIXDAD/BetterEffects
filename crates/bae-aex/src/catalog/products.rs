@@ -180,6 +180,35 @@ impl Index {
         }
     }
 
+    /// The pre-0.2.18 cache knows only the directory stamp. Promote matching
+    /// entries once, without retrying failures or invalidating suite names.
+    pub(super) fn upgrade(&self, cache: &mut super::Cache) {
+        let files = self.files.lock();
+        for (path, file) in &files.stamps {
+            if file.root == file.at {
+                continue;
+            }
+            let mut promote = |old: &mut (u64, u64)| {
+                if *old == file.root {
+                    *old = file.at;
+                    cache.changed = true;
+                }
+            };
+            if let Some(entry) = cache.files.get_mut(path) {
+                promote(&mut entry.stamp);
+            }
+            if let Some(entry) = cache.general.get_mut(path) {
+                promote(&mut entry.stamp);
+            }
+            if let Some(entry) = cache.crashes.get_mut(path) {
+                promote(&mut entry.stamp);
+            }
+            if let Some(entry) = cache.silent.get_mut(path) {
+                promote(entry);
+            }
+        }
+    }
+
     /// Reuse the discovery snapshot for every effect in this file. The
     /// persistent cache and the live registry must agree on bundle changes.
     pub(super) fn stamp(&self, path: &Path) -> (u64, u64) {

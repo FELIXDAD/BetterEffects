@@ -761,6 +761,7 @@ fn register_known(
             }
         }
     };
+    known.products.upgrade(&mut cache);
     let fewer_or_more = general.len() != cache.general.len();
     let as_known = |path: PathBuf| {
         let stamp = known.products.stamp(&path);

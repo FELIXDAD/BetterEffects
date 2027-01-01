@@ -80,3 +80,86 @@ fn additions_do_not_consult_the_idle_probe_but_removal_does() {
     assert_eq!(known.drop_missing(&registries, &[]), 1);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
+
+fn info(name: &str) -> bae_aex_host::ipc::EffectInfo {
+    bae_aex_host::ipc::EffectInfo {
+        match_name: name.into(),
+        name: name.into(),
+        category: "Test".into(),
+        caps: Default::default(),
+        params: Vec::new(),
+        options_button: None,
+        idle: false,
+        commands: Vec::new(),
+    }
+}
+
+#[test]
+fn upgrade_reuses_all_legacy_descriptions_then_detects_inner_changes() {
+    use super::super::{CacheFile, Describe, register_known};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let cache = dir.join("plugins.json");
+    let dirs = bae_platform::AppDirs::under_root(dir.join("app"));
+    let items = (0..64)
+        .map(|k| {
+            let name = format!("Example{k}");
+            installed(dir.join(format!("{name}.plugin")), &name, 1)
+        })
+        .collect::<Vec<_>>();
+    let scan = |known: &Known, describe: Describe| {
+        let (_pending, registering) = bae_app::PendingRegistrations::start();
+        let (done, _) = register_known(
+            &registry(),
+            &bae_plugin::Notices::default(),
+            &dir.join("runner"),
+            &CacheFile::new(cache.clone()),
+            items.clone().into(),
+            registering,
+            describe,
+            known,
+            false,
+        );
+        assert_eq!(done.effects, items.len());
+    };
+    let describe: Describe =
+        Box::new(|path, _| Ok(vec![Ok(info(path.file_stem().unwrap().to_str().unwrap()))]));
+    // The old format uses only the root directory for every cache entry.
+    scan(&Known::default(), describe);
+    let load = || {
+        let mut known = Known::default();
+        known.products.attach(Discoveries::new(&dirs), &dirs);
+        for item in &items {
+            known
+                .products
+                .files
+                .lock()
+                .stamps
+                .insert(item.path.clone(), Watch::read(&item.path));
+        }
+        known
+    };
+    let known = load();
+    scan(
+        &known,
+        Box::new(|_, _| panic!("the upgrade started a runner")),
+    );
+    let persisted: super::super::Cache =
+        serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+    for item in &items {
+        assert_eq!(
+            persisted.files[&item.path].stamp,
+            known.products.stamp(&item.path)
+        );
+        assert_ne!(persisted.files[&item.path].stamp, stamp(&item.path));
+    }
+    std::fs::write(items[0].path.join("Contents/MacOS/Example0"), "new").unwrap();
+    let path = items[0].path.clone();
+    scan(
+        &load(),
+        Box::new(move |changed, _| {
+            assert_eq!(changed, path);
+            Ok(vec![Ok(info("Example0"))])
+        }),
+    );
+}

@@ -3,9 +3,9 @@
 //! directories so additions and renames also invalidate the snapshot.
 
 use super::{Path, PathBuf, stamp};
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub(super) struct Watch {
+    pub(super) root: (u64, u64),
     pub(super) at: (u64, u64),
     members: Vec<PathBuf>,
 }
@@ -31,27 +31,29 @@ impl Watch {
             }
             members.sort_unstable();
         }
-        let at = fingerprint(path, &members);
-        Self { at, members }
+        let root = stamp(path);
+        let at = fingerprint(root, &members);
+        Self { root, at, members }
     }
 
     pub(super) fn changed(&self, path: &Path) -> bool {
-        fingerprint(path, &self.members) != self.at
+        fingerprint(stamp(path), &self.members) != self.at
     }
 }
 
-fn fingerprint(path: &Path, members: &[PathBuf]) -> (u64, u64) {
-    let root = stamp(path);
+fn fingerprint(root: (u64, u64), members: &[PathBuf]) -> (u64, u64) {
     if members.is_empty() || root == (0, 0) {
         return root;
     }
-    let mut bytes = root.0;
-    let mut times = DefaultHasher::new();
-    root.1.hash(&mut times);
-    for member in members {
-        let (size, modified) = stamp(member);
+    // Fixed FNV-1a on little-endian pairs. The high bit distinguishes this
+    // persistent stamp from a legacy directory length, even for empty bundles.
+    let mut mark = 0xcbf29ce484222325_u64;
+    let mut bytes = 0_u64;
+    for (size, modified) in std::iter::once(root).chain(members.iter().map(|p| stamp(p))) {
         bytes = bytes.saturating_add(size);
-        modified.hash(&mut times);
+        for byte in size.to_le_bytes().into_iter().chain(modified.to_le_bytes()) {
+            mark = (mark ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
     }
-    (bytes, times.finish())
+    (bytes | (1 << 63), mark)
 }
