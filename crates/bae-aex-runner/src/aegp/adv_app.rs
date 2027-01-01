@@ -99,7 +99,7 @@ unsafe extern "C" fn info_text3_plus(
 
 /// PF_AppendInfoText: after what is there.
 unsafe extern "C" fn append_info_text(more: *const c_char) -> ae::PF_Err {
-    tell(|info| {
+    crate::host::events::tell_as(true, |info| {
         let more = c_str(more);
         match info.lines.last_mut() {
             Some(last) => last.push_str(&more),
