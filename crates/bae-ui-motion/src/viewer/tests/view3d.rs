@@ -2,6 +2,38 @@
 
 use super::*;
 
+/// An effect querying the active camera layer must see the same matrix as
+/// the viewer before the drag has committed any project change.
+#[test]
+fn a_camera_drag_reaches_effect_layer_queries_before_release() {
+    let mut h = H::new();
+    let path = h.layer("camera");
+    h.tools().lock().set(Tool::OrbitPoi);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let revision = h.stage.revision();
+    h.drag_to((320.0, 180.0), (370.0, 200.0), Modifiers::NONE);
+    let preview = h.viewer.camera_drag.as_ref().unwrap().project_camera();
+    let comp = h.viewer.last_comp.as_ref().unwrap();
+    let mut eval = bae_render::AnimEvaluator::new(None);
+    let rc = eval.convert(&h.stage, comp, 0).unwrap();
+    let matrix = |rc: &bae_render::RenderComp| {
+        let layers =
+            bae_render::graph::scene_layers(rc, None, bae_render::effect::LayerDetail::Placement);
+        layers.iter().find(|l| l.path == path).unwrap().world
+    };
+    let before = matrix(&rc);
+    let panel = crate::live_preview::PreviewCamera::view(preview.as_ref().unwrap().camera);
+    let other = crate::live_preview::with_camera(rc.clone(), Some(&panel));
+    assert_eq!(matrix(&other), before);
+    let shown = crate::live_preview::with_camera(rc, preview.as_ref());
+    assert_ne!(shown.view_camera().world, before);
+    assert_eq!(matrix(&shown), shown.view_camera().world);
+    assert_eq!(h.stage.revision(), revision);
+    let release = h.release((370.0, 200.0), Modifiers::NONE);
+    assert_eq!(release.invocations.len(), 1);
+    assert_eq!(release.invocations[0].id, "attr.set_many");
+}
+
 #[test]
 fn alt_camera_navigation_draws_the_chosen_pivot_indicator() {
     use bae_ui::theme::color;
