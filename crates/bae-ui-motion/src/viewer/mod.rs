@@ -745,7 +745,7 @@ impl CompositionViewer {
         let scale = self.zoom.map_or(fit, |m| m / ppp);
         let origin = area.center() - vec2(w, h) * scale / 2.0 + self.pan;
         // At native size a fractional texture edge blends adjacent texels.
-        let origin = if scale == 1.0 / ppp && (cfg!(target_os = "macos") || ppp.fract() != 0.0) {
+        let origin = if scale == 1.0 / ppp {
             use egui::emath::GuiRounding as _;
             origin.round_to_pixels(ppp)
         } else {

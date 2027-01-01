@@ -150,18 +150,20 @@ fn zoom_keys_step_by_powers_of_two_and_slash_is_100() {
 }
 
 #[test]
-fn native_magnification_starts_on_a_pixel_at_fractional_display_scales() {
+fn native_magnification_starts_on_a_pixel_in_odd_sized_viewports() {
     let mut h = H::new();
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
     h.viewer.zoom = Some(1.0);
-    h.viewer.pan = vec2(0.25, -0.5);
-    for ppp in [1.25, 1.25 * 1.1, 1.5, 1.75] {
-        h.ctx.set_pixels_per_point(ppp);
-        h.frame(Vec::new(), Modifiers::NONE);
-        let view = h.viewer.last_view.unwrap();
-        let origin = view.origin * ppp;
-        assert!((view.scale * ppp - 1.0).abs() < 1e-5);
-        for px in [origin.x, origin.y] {
-            assert!((px - px.round()).abs() < 0.001, "origin {px} at {ppp}x");
+    for ppp in [1.0, 1.25, 1.25 * 1.1, 1.5, 1.75, 2.0] {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(1281., 801.) / ppp);
+        for pan in [egui::Vec2::ZERO, vec2(0.25, -0.5)] {
+            h.viewer.pan = pan;
+            let (view, _) = h.viewer.view(area, &info, ppp);
+            let origin = view.origin * ppp;
+            assert!((view.scale * ppp - 1.0).abs() < 1e-5);
+            for px in [origin.x, origin.y] {
+                assert!((px - px.round()).abs() < 0.001, "origin {px} at {ppp}x");
+            }
         }
     }
 }
