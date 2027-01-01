@@ -1,0 +1,50 @@
+name: Check Save As and continuing a matte with unmodified 0.2.13 through 0.2.16
+on:
+  push:
+    branches: ['tmp/gaps-018-roto-mac-1']
+permissions: { contents: read, actions: read }
+jobs:
+  official:
+    timeout-minutes: 10
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixtures
+          path: probe
+          run-id: 53113495623
+          github-token: ${{ github.token }}
+      - shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/old"
+          test_one() (
+            set -eu
+            release="$1"
+            name="BAE-0.2.$release-aarch64-macos.dmg"
+            curl --retry 1 --max-time 40 -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.2.$release/$name" -o "$name" || exit 1
+            echo "$2  $name" | shasum -a 256 -c - || exit 1
+            where="$RUNNER_TEMP/old/$release"
+            mkdir -p "$where"
+            hdiutil attach -quiet -readonly -nobrowse -mountpoint "$where" "$name" || exit 1
+            trap 'hdiutil detach -quiet "$where" || true' EXIT
+            export HOME="$RUNNER_TEMP/probe-$release" BAE_HOME="$RUNNER_TEMP/probe-$release/state"
+            mkdir -p "$BAE_HOME"
+            python3 tools/collab_long/stroke_roundtrip.py "$where/BAE.app/Contents/MacOS/bae" "$release" probe
+          )
+          result=0
+          {
+            test_one 13 a9e27000f4b266406a281d074387b0b55eeb9aaa8ca540c618d48606b715307c || result=1
+            test_one 16 9d9fb8ee7c0acdfa372de5c2dd1d4bc3519f5ceae6b0fe57ae35a51e7f1e09b5 || result=1
+            test_one 14 a22954d0f892adfcdf6d86b908e1af202a49d5778fb93c2ba7e310a58b6a5fd0 || result=1
+            test_one 15 b1777c5ce2f04b0b2f061aaa40f243b6372b5a6679e3302fb5dc0147a7f34c70 || result=1
+            exit "$result"
+          } 2>&1 |tee probe/results.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: returned-strokes
+          path: probe/
