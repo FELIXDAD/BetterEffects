@@ -1,0 +1,147 @@
+name: Skin B / verify-1
+on:
+  push:
+    branches: ['tmp/skin-018-b-verify-1']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: System libraries and fonts
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libfontconfig1-dev libxkbcommon-dev libwayland-dev fonts-dejavu-core
+      - name: Shared layer with only the remaining failing cases
+        run: |
+          git fetch origin --depth=1 06219527dc698b18e0311687fb027c4779f60828
+          git checkout --detach 06219527dc698b18e0311687fb027c4779f60828
+          git show "$GITHUB_SHA:.github/old-panel.rs" >> crates/bae-ui/src/skin/background.rs
+          git show "$GITHUB_SHA:.github/old-viewer.rs" >> crates/bae-ui-motion/src/viewer/mod.rs
+          git restore --source="$GITHUB_SHA" --worktree -- crates/bae-ui-motion/src/timeline/tests/layer_bars.rs
+          git diff --stat
+      - name: Red on bae-ui
+        if: always() && !cancelled()
+        run: |
+          test "$(git rev-parse HEAD)" = 06219527dc698b18e0311687fb027c4779f60828
+          status=0
+          cargo test --locked -p bae-ui --lib -- skin::background::tests::skin_panel_uses_ --test-threads=1 > red-bae-ui.log 2>&1 || status=$?
+          tail -70 red-bae-ui.log
+          test "$status" = 101
+          grep -F 'test result: FAILED. 0 passed; 1 failed;' red-bae-ui.log
+          ! grep -F 'Dropped TexturesDelta' red-bae-ui.log
+      - name: Red on bae-ui-motion
+        if: always() && !cancelled()
+        run: |
+          test "$(git rev-parse HEAD)" = 06219527dc698b18e0311687fb027c4779f60828
+          status=0
+          cargo test --locked -p bae-ui-motion --lib -- timeline::tests::layer_bars::skin_rows_ viewer::skin_viewer_ --test-threads=1 > red-bae-ui-motion.log 2>&1 || status=$?
+          tail -70 red-bae-ui-motion.log
+          test "$status" = 101
+          grep -F 'test result: FAILED. 0 passed; 2 failed;' red-bae-ui-motion.log
+          ! grep -F 'Dropped TexturesDelta' red-bae-ui-motion.log
+      - name: Switch to the five combined changes
+        if: always() && !cancelled()
+        run: |
+          git restore --worktree -- crates/bae-ui/src/skin/background.rs crates/bae-ui-motion/src/viewer/mod.rs crates/bae-ui-motion/src/timeline/tests/layer_bars.rs
+          git checkout --detach "$GITHUB_SHA"
+      - name: Green on bae-ui
+        if: always() && !cancelled()
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo test --locked -p bae-ui --lib -- skin::background::tests::skin_panel_uses_ skin::background::tests::skin_background_uploads_ --test-threads=1 | tee green-bae-ui.log
+          grep -F 'test result: ok. 2 passed; 0 failed;' green-bae-ui.log
+      - name: Green on bae-ui-motion
+        if: always() && !cancelled()
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo test --locked -p bae-ui-motion --lib -- timeline::tests::layer_bars::skin_rows_ viewer::skin_viewer_ timeline::tests::keyframes::skin_key_ --test-threads=1 | tee green-bae-ui-motion.log
+          grep -F 'test result: ok. 4 passed; 0 failed;' green-bae-ui-motion.log
+      - name: Targeted lint
+        if: always() && !cancelled()
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo clippy --locked -p bae-ui -p bae-ui-motion --all-targets -- -D warnings
+  release:
+    needs: focused
+    if: always() && !cancelled()
+    runs-on: ${{ matrix.os }}
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, target: x86_64-pc-windows-msvc}
+          - {os: macos-latest, target: aarch64-apple-darwin}
+    timeout-minutes: 275
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Save the pixel comparator
+        run: |
+          mkdir -p samples sizes
+          cp .github/compare.py samples/
+      - name: Shipped bytes per individual change
+        run: |
+          for ref in parent=06219527dc698b18e0311687fb027c4779f60828 bars=c362d85ef8bf7f3f0471166ac563eb0467a45d7e keys=83669e3cba727f3d36f06999cd6d100629f0ca39 head=cb5a050f5bfe41024f0f9e4dc4c9403e971011a1 ruler=ecfb089e98a627b0de0756c479145b9de5992409 background=c74725188096a4ad2b56980ec5aaa80aea22c04d; do
+            tag=${ref%=*}
+            revision=${ref#*=}
+            git fetch --depth=1 origin "$revision"
+            git checkout --detach "$revision"
+            test "$(git rev-parse HEAD)" = "$revision"
+            cargo xtask size --no-breakdown --json "sizes/$tag.json"
+            bytes=$(jq -er .bytes "sizes/$tag.json")
+            if [[ "$tag" == parent ]]; then base=$bytes; fi
+            echo "BYTES $tag $revision $bytes $((bytes-base))" | tee -a sizes/bytes.txt
+          done
+      - name: Six full frames at the same time and scale
+        if: runner.os == 'Windows' && !cancelled()
+        run: |
+          git fetch origin --depth=1 4f7c480ade8a84905487adb4caec2f4d5fad3d60
+          for ref in parent=06219527dc698b18e0311687fb027c4779f60828 combined=23080c31fc6ae7d15899ba8b410544f9d1dbea92; do
+            tag=${ref%=*}
+            revision=${ref#*=}
+            git fetch --depth=1 origin "$revision"
+            git checkout --detach "$revision"
+            git restore --source=4f7c480ade8a84905487adb4caec2f4d5fad3d60 --worktree -- apps/bae/src/acceptance/responsiveness.rs apps/bae/src/headless.rs
+            cargo xtask size --no-breakdown --json "samples/$tag.json"
+            bin="$(jq -er .binary "samples/$tag.json")"
+            if command -v cygpath >/dev/null 2>&1; then bin="$(cygpath -u "$bin")"; fi
+            python samples/compare.py capture "$bin" "samples/$tag"
+            git restore --source=HEAD --worktree -- apps/bae/src/acceptance/responsiveness.rs apps/bae/src/headless.rs
+          done
+          python samples/compare.py compare samples/parent samples/combined | tee samples/comparison.txt
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: timeline-${{ matrix.target }}
+          retention-days: 10
+          path: |
+            sizes/*
+            samples/*/*.bmp
+            samples/comparison.txt
+          if-no-files-found: error
+          compression-level: 9
