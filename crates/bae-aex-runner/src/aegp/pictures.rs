@@ -237,22 +237,35 @@ pub(super) fn drawn(
     format: u32,
     effects: Option<u32>,
 ) -> Result<Drawn, E> {
-    static NUMBER: AtomicU32 = AtomicU32::new(0);
+    from_script(format, |bits, path| {
+        let effects = effects.map_or(String::new(), |n| format!(", {n}"));
+        let source = format!(
+            "(function () {{ var o = {of}; if (!o || !o.__frame) return ''; \
+         return o.__frame({time}, {}, {bits}, {}{effects}).join(' '); }})()",
+            every.max(1),
+            path
+        );
+        idle::run(&source)
+    })?
+    .ok_or_else(|| crate::gaps::refused(ae::A_Err_GENERIC as E))
+}
+
+pub(super) fn from_script(
+    format: u32,
+    request: impl FnOnce(u32, &str) -> Result<String, E>,
+) -> Result<Option<Drawn>, E> {
     let refused = || crate::gaps::refused(ae::A_Err_GENERIC as E);
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
     let bits = if format == ARGB32 { 8 } else { 32 };
     let file: PathBuf = std::env::temp_dir().join(format!(
         "bae-frame-{}-{}",
         std::process::id(),
         NUMBER.fetch_add(1, Ordering::Relaxed)
     ));
-    let effects = effects.map_or(String::new(), |n| format!(", {n}"));
-    let source = format!(
-        "(function () {{ var o = {of}; if (!o || !o.__frame) return ''; \
-         return o.__frame({time}, {}, {bits}, {}{effects}).join(' '); }})()",
-        every.max(1),
-        idle::quoted(&file.to_string_lossy())
-    );
-    let said = idle::run(&source);
+    let said = request(bits, &idle::quoted(&file.to_string_lossy()));
+    if said.as_deref() == Ok("") {
+        return Ok(None);
+    }
     let bytes = std::fs::read(&file);
     let _ = std::fs::remove_file(&file);
     let numbers: Vec<f64> = said?.split(' ').filter_map(|n| n.parse().ok()).collect();
@@ -265,12 +278,12 @@ pub(super) fn drawn(
     if size.contains(&0) || bytes.len() != size[0] as usize * size[1] as usize * each {
         return Err(refused());
     }
-    Ok(Drawn {
+    Ok(Some(Drawn {
         editor_input: false,
         size,
         corner: [x, y],
         bytes,
-    })
+    }))
 }
 
 impl Drawn {
