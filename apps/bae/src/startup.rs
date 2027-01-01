@@ -38,8 +38,8 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     let is_subcommand = matches!(invocation, Invocation::Subcommand { .. });
 
     // Sample before cache cleanup or plug-in discovery can delay startup.
-    let recover_skin =
-        matches!(invocation, Invocation::Gui(_)) && global.smoke_test.is_none() && shift_down();
+    let recover_skin = (matches!(invocation, Invocation::Gui(_)) && global.smoke_test.is_none())
+        .then(RecoverSkin::sample);
     let dirs_ok = dirs.create_all();
 
     // Subcommands print results on stdout; keep stderr quiet unless asked, and do
@@ -115,13 +115,13 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         bae_prefs::PrefsStore::default()
     } else {
         let (store, fresh) = bae_host::prefs::open_for_launch(&dirs);
-        if fresh && matches!(invocation, Invocation::Gui(_)) && !recover_skin {
+        if fresh && matches!(invocation, Invocation::Gui(_)) {
             app.insert_resource(FreshPreferences);
         }
         store
     });
-    if recover_skin {
-        app.insert_resource(RecoverSkin);
+    if let Some(sample) = &recover_skin {
+        app.insert_resource(sample.clone());
     }
     // Scripts run from the menus, `bae --headless` and MCP all write files
     // only with "Allow Scripts to Write Files and Access Network".
@@ -257,7 +257,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                     update_data();
                     if let (Some(runtime), prefs) = &skins {
                         crate::skins::from_plug_ins(runtime);
-                        if !recover_skin {
+                        if !recover_skin.as_ref().is_some_and(RecoverSkin::held) {
                             bae_ui::settings::apply(&prefs.current());
                         }
                     }
@@ -404,5 +404,83 @@ fn shift_down() -> bool {
     false
 }
 
-pub(crate) struct RecoverSkin;
+#[cfg(target_os = "macos")]
+type ShiftRead = Box<dyn FnOnce() -> bool + Send + Sync>;
+
+/// One launch sample, shared by the shell and subsequent market callbacks.
+#[derive(Clone)]
+pub(crate) struct RecoverSkin {
+    #[cfg(target_os = "macos")]
+    result: std::sync::Arc<std::sync::LazyLock<bool, ShiftRead>>,
+    #[cfg(not(target_os = "macos"))]
+    result: bool,
+}
+
+impl RecoverSkin {
+    #[cfg(target_os = "macos")]
+    fn sample() -> Self {
+        // The first CoreGraphics call connects to WindowServer. Overlap it
+        // with logging and preference loading, then join before AppKit starts.
+        let worker = std::thread::Builder::new()
+            .name("bae-shift".into())
+            .spawn(shift_down);
+        Self::from_worker(worker, shift_down)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn from_worker(
+        worker: std::io::Result<std::thread::JoinHandle<bool>>,
+        read: fn() -> bool,
+    ) -> Self {
+        let finish: ShiftRead = match worker {
+            Ok(worker) => Box::new(move || worker.join().unwrap_or_else(|_| read())),
+            Err(_) => {
+                let pressed = read();
+                Box::new(move || pressed)
+            }
+        };
+        Self {
+            result: std::sync::Arc::new(std::sync::LazyLock::new(finish)),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn sample() -> Self {
+        Self {
+            result: shift_down(),
+        }
+    }
+
+    pub(crate) fn held(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            **self.result
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.result
+        }
+    }
+}
+
 pub(crate) struct FreshPreferences;
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn launch_shift_is_shared_and_falls_back_to_an_immediate_read() {
+    let (release, wait) = std::sync::mpsc::channel();
+    let worker = std::thread::Builder::new().spawn(move || wait.recv().unwrap());
+    let shell = RecoverSkin::from_worker(worker, || false);
+    let market = shell.clone();
+    release.send(true).unwrap();
+    assert!(shell.held());
+    assert!(market.held());
+
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static PRESSED: AtomicBool = AtomicBool::new(true);
+    let fallback = RecoverSkin::from_worker(Err(std::io::Error::other("no thread")), || {
+        PRESSED.load(Ordering::Relaxed)
+    });
+    PRESSED.store(false, Ordering::Relaxed);
+    assert!(fallback.held());
+}
