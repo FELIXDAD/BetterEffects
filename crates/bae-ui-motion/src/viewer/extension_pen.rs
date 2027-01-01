@@ -213,11 +213,13 @@ impl Gesture {
     }
 
     fn collect(&mut self, ui: &Ui, resp: &Response, m: DMat3) {
+        // Response click queries also take the context's input lock.
+        let here = resp.hovered() || resp.is_pointer_button_down_on() || resp.clicked();
+        let double_clicked = resp.double_clicked();
         ui.input(|i| {
             let p = &i.pointer;
             let position = p.interact_pos().or_else(|| self.last.map(|l| l.0));
             let Some(position) = position else { return };
-            let here = resp.hovered() || resp.is_pointer_button_down_on() || resp.clicked();
             let stamp = (position, i.modifiers, m);
             let mut add = |kind, key| {
                 self.deferred.push_back(Input {
@@ -235,14 +237,7 @@ impl Gesture {
             }
             if self.pressed && p.primary_released() {
                 self.pressed = false;
-                add(
-                    if resp.double_clicked() {
-                        "doubleClick"
-                    } else {
-                        "up"
-                    },
-                    None,
-                );
+                add(if double_clicked { "doubleClick" } else { "up" }, None);
             }
             if here || self.pressed {
                 for event in &i.events {
