@@ -48,7 +48,7 @@ jobs:
           python -u "$RUNNER_TEMP/kit/build.py" transport
       - name: Alternate base and transport on startup tls
         if: '!cancelled()'
-        run: python -u "$RUNNER_TEMP/kit/compare.py" base transport startup tls
+        run: python -u "$RUNNER_TEMP/kit/compare.py" base transport startup tls desktop
       - uses: actions/upload-artifact@v4
         if: '!cancelled()'
         with:

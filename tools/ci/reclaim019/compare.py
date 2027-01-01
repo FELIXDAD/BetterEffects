@@ -1,5 +1,5 @@
 """Alternate paired release binaries. Keep every measurement even when it misses the limit."""
-import os,json,gzip,statistics,shutil,hashlib,subprocess as sp,sys,time
+import threading,os,json,gzip,statistics,shutil,hashlib,subprocess as sp,sys,time
 from pathlib import Path
 kit=Path(__file__).resolve().parent
 root=Path(os.environ['RUNNER_TEMP'])
@@ -67,8 +67,30 @@ def scene(exe):
             obj=json.loads(said[-1]['result']['content'][0]['text'])
             assert obj['output']['result']==250, str(obj)[:100]
     return project
+def desktop(exe):
+    # The window prints this line only after its first successful present.
+    # Measure from process start, including startup discovery but excluding shutdown.
+    log=data/'desktop-errors.log'
+    with log.open('wb') as err:
+        start=time.perf_counter_ns()
+        with sp.Popen([exe,'--smoke-test','1'],stdout=sp.PIPE,stderr=err,
+                      env=dict(os.environ,BAE_HOME=str(data/'user20'))) as app:
+            deadline=threading.Timer(120,app.kill)
+            deadline.start()
+            try:
+                for line in app.stdout:
+                    if b'smoke test passed: 1 frames' in line:
+                        elapsed=time.perf_counter_ns()-start
+                        assert b'(0 offscreen)' in line, line
+                        assert app.wait(timeout=45)==0
+                        return {'first_present20':elapsed}
+            finally:
+                deadline.cancel()
+                if app.poll() is None:app.kill()
+    raise RuntimeError(log.read_bytes()[-1400:])
 def trial(v,mode):
     exe=kit/f'{v}.exe'
+    if mode=='desktop':return desktop(exe)
     if mode=='startup':
         values={}
         for count in (0,20):
