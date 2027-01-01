@@ -1,0 +1,50 @@
+name: Roto targeted checks
+on:
+  push:
+    branches: [tmp/roto-018-preserve-ubuntu]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_REQUIRE_GPU: '1'
+  RUST_BACKTRACE: '1'
+jobs:
+  roto:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up software Vulkan and Rust
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers libvulkan1 >/dev/null
+          rustup show
+          mkdir -p "$RUNNER_TEMP/roto/home" "$RUNNER_TEMP/roto/bae" "$RUNNER_TEMP/roto/runtime"
+          chmod 700 "$RUNNER_TEMP/roto/runtime"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/roto/runtime" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/roto/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/roto/bae" >> "$GITHUB_ENV"
+      - name: Format and lint
+        run: |
+          crates=(-p bae-vision -p bae-motion -p bae-effects -p bae-ui-motion)
+          cargo fmt "${crates[@]}" -- --check
+          cargo clippy --locked "${crates[@]}" --all-targets -- -D warnings
+      - name: Strokes, propagation, rebasing, undo, freeze and reopen
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked --no-fail-fast -p bae-vision --lib
+          cargo test --locked --no-fail-fast -p bae-motion -p bae-effects -p bae-ui-motion --lib -- roto object_matte selection_brush --test-threads=1
+      - name: Roto render, brush corrections and fine edges
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked --no-fail-fast -p bae-effects --test matte --test time_reads -- roto refine_edge object_matte --test-threads=1
