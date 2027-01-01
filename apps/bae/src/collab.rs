@@ -2552,8 +2552,9 @@ mod tests {
         let again = question.then[0].clone().expect("Continue goes on");
         assert!(before_new_branch(&doc, &again).is_none(), "asked once");
         run_version(&mut doc, &again).unwrap();
-        pump_until(&mut doc, "the branch withheld", |d| {
-            link_status(d).branches_withheld
+        pump_until(&mut doc, "the branch withheld and its history sent", |d| {
+            let s = link_status(d);
+            s.branches_withheld && !s.unsynced
         });
         let s = link_status(&doc);
         assert_eq!(status_line(&s, true).0, "Shared · branches not synced");

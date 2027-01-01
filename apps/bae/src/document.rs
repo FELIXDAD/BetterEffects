@@ -5971,7 +5971,15 @@ mod tests {
                 .filter(|n| matches!(n, SharingNotice::SameFiles { .. }))
                 .count()
         };
-        sync_until(&mut alice, &mut bob, |a, b| told(a) > 0 && told(b) > 0);
+        // The placement records are exported independently of the sublayers.
+        let history = path.join("updates/@history");
+        sync_until(&mut alice, &mut bob, |a, b| {
+            told(a) > 0
+                && told(b) > 0
+                && ["alice.log", "bob.log"]
+                    .iter()
+                    .all(|name| history.join(name).metadata().is_ok_and(|m| m.len() > 0))
+        });
         for _ in 0..20 {
             alice.pump_sync();
             bob.pump_sync();
