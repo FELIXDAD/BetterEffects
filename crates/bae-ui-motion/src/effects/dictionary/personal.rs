@@ -147,7 +147,7 @@ impl Book {
         }
     }
 
-    fn parse(bytes: &[u8]) -> io::Result<Self> {
+    pub(super) fn parse(bytes: &[u8]) -> io::Result<Self> {
         let data: File =
             serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))?;
         if data.kind != FORMAT || data.schema_version != 1 || data.locale != "zh-CN" {
@@ -278,7 +278,13 @@ pub(super) fn caption(name: &str, key: Text, source: &str) -> Option<super::Capt
         return None;
     };
     let book = CURRENT.get()?.read();
-    let row = book.get(name, id)?;
+    let installed;
+    let row = if let Some(row) = book.get(name, id) {
+        row
+    } else {
+        installed = super::PACKAGES.get()?.read().unwrap();
+        installed.get(name, id)?
+    };
     let def = crate::effects::definition(name)?;
     if !row.matches(&def, source) {
         return None;

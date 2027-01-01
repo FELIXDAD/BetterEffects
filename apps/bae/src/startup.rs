@@ -13,6 +13,7 @@ use bae_platform::{AppDirs, console};
 pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     // Windows GUI-subsystem binary started from a terminal: reconnect stdio.
     console::attach_parent_console();
+    bae_plugin::data::set_reader(bae_ui_motion::data::read);
 
     let registry = app.registry::<CliSubcommand>();
     let invocation = match cli::parse(std::env::args_os(), &registry) {
@@ -190,6 +191,45 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                 }
             };
         update_scripts();
+        let data_runtime = runtime.clone();
+        let spaces = app.registry::<bae_ui::WorkspacePreset>();
+        let maps = app.registry::<bae_ui::Keymap>();
+        let data_prefs = prefs.clone();
+        let update_data = move || {
+            if let Some(runtime) = &data_runtime {
+                let mut entries = Vec::new();
+                runtime.with_host(|host| {
+                    for plugin in host
+                        .plugins()
+                        .filter(|p| p.scope != bae_plugin::Scope::Project)
+                    {
+                        let pkg = &plugin.package;
+                        let Some(root) = &pkg.root else { continue };
+                        for (d, payload) in pkg.manifest.data.iter().zip(&pkg.data) {
+                            entries.push(bae_ui::data::Entry {
+                                id: format!("{}{}.{}", bae_ui::data::PREFIX, pkg.id(), d.id),
+                                kind: d.kind.clone(),
+                                name: pkg
+                                    .locale
+                                    .get(&["data", &d.id, "name"])
+                                    .unwrap_or(&d.name)
+                                    .to_owned(),
+                                category: d.category.clone().unwrap_or_default(),
+                                path: root.join(&d.file),
+                                payload: payload.clone(),
+                            });
+                        }
+                    }
+                });
+                bae_ui_motion::data::publish(
+                    entries,
+                    &spaces,
+                    &maps,
+                    data_prefs.current().str(bae_prefs::keys::LANGUAGE),
+                );
+            }
+        };
+        update_data();
         let extensions = runtime.clone();
         let finder = app
             .resource::<std::sync::Arc<crate::cep::Finder>>()
@@ -214,6 +254,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                     }
                     update_extensions();
                     update_scripts();
+                    update_data();
                     if let (Some(runtime), prefs) = &skins {
                         crate::skins::from_plug_ins(runtime, prefs);
                     }

@@ -1396,6 +1396,26 @@ pub fn dropdown_sized(
     choice_dropdown(ui, id, selected, choices, size, false)
 }
 
+/// Shared search field for dropdowns and submenus. Enter belongs to the field, not the dialog.
+pub(crate) fn menu_filter(ui: &mut Ui, id: egui::Id, open: bool, width: f32) -> (String, bool) {
+    let key = id.with("search");
+    let mut filter = if open {
+        ui.data(|d| d.get_temp::<String>(key)).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let enter = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+    let field = widgets::search_field(ui, &mut filter, width);
+    if !open {
+        field.request_focus();
+    }
+    if !open || field.changed() {
+        ui.data_mut(|d| d.insert_temp(key, filter.clone()));
+    }
+    filter.make_ascii_lowercase();
+    (filter, enter)
+}
+
 /// A dropdown that filters its list without changing the original indices.
 pub fn searchable_dropdown(
     ui: &mut Ui,
@@ -1462,24 +1482,11 @@ fn choice_dropdown(
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
         &mut |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
-            let mut filter = String::new();
-            // The search field owns Enter while the menu is open. Do not OK the dialog.
-            let enter = searchable
-                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-            if searchable {
-                let key = id.with("search");
-                if open {
-                    filter = ui.data(|d| d.get_temp::<String>(key)).unwrap_or_default();
-                }
-                let field = widgets::search_field(ui, &mut filter, ui.available_width());
-                if !open {
-                    field.request_focus();
-                }
-                if !open || field.changed() {
-                    ui.data_mut(|d| d.insert_temp(key, filter.clone()));
-                }
-                filter.make_ascii_lowercase();
-            }
+            let (filter, enter) = if searchable {
+                menu_filter(ui, id, open, ui.available_width())
+            } else {
+                (String::new(), false)
+            };
             let mut index = 0;
             for choice in choices {
                 let Some(label) = choice.label() else {

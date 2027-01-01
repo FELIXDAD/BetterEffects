@@ -52,7 +52,7 @@ impl Lang {
 /// Of texts by the BCP 47 tag of their language, the one in the user's: in just that, or in
 /// another of the same (`zh-TW` for `zh-CN`).
 pub fn in_theirs<'a>(texts: impl Iterator<Item = (&'a str, &'a str)>) -> Option<&'a str> {
-    let tag = lang().tag();
+    let tag = current_tag();
     let language = |tag: &str| tag.split('-').next().unwrap_or_default().to_owned();
     let mut near = None;
     for (of, text) in texts {
@@ -74,6 +74,55 @@ type Table = HashMap<&'static str, &'static str>;
 fn tables() -> &'static RwLock<Table> {
     static TABLE: OnceLock<RwLock<Table>> = OnceLock::new();
     TABLE.get_or_init(Default::default)
+}
+
+type Extra = (&'static str, HashMap<String, &'static str>);
+static EXTRA: OnceLock<RwLock<Extra>> = OnceLock::new();
+
+pub fn current_tag() -> &'static str {
+    if LANG.load(Ordering::Relaxed) == 2
+        && let Some(table) = EXTRA.get()
+    {
+        return table.read().unwrap().0;
+    }
+    lang().tag()
+}
+
+pub fn is_english() -> bool {
+    LANG.load(Ordering::Relaxed) == 0
+}
+
+/// Translated labels may outlive the menu that requested them. Intern only selected languages,
+/// deduplicate across updates, and bound the lifetime storage in this process.
+pub fn use_pack(tag: &str, strings: &HashMap<String, String>) -> bool {
+    use std::{collections::HashSet, sync::Mutex};
+    type Pool = (usize, HashSet<&'static str>);
+    static POOL: OnceLock<Mutex<Pool>> = OnceLock::new();
+    let mut pool = POOL.get_or_init(Default::default).lock().unwrap();
+    let mut intern = |s: &str| -> Option<&'static str> {
+        if let Some(value) = pool.1.get(s) {
+            return Some(*value);
+        }
+        let next = pool.0 + s.len() + 32;
+        if next > 32 << 20 {
+            return None;
+        }
+        pool.0 = next;
+        let value: &'static str = Box::leak(s.to_owned().into_boxed_str());
+        pool.1.insert(value);
+        Some(value)
+    };
+    let Some(tag) = intern(tag) else { return false };
+    let mut words = HashMap::new();
+    for (key, value) in strings {
+        let Some(value) = intern(value) else {
+            return false;
+        };
+        words.insert(key.clone(), value);
+    }
+    *EXTRA.get_or_init(Default::default).write().unwrap() = (tag, words);
+    LANG.store(2, Ordering::Release);
+    true
 }
 
 pub fn set_lang(lang: Lang) {
@@ -127,8 +176,15 @@ pub fn register_base(pairs: impl IntoIterator<Item = (&'static str, &'static str
 
 /// Translate `en` into the current UI language. Unknown strings are returned unchanged.
 pub fn tr(en: &str) -> &str {
-    if lang() == Lang::En {
-        return en;
+    match LANG.load(Ordering::Relaxed) {
+        0 => return en,
+        2 => {
+            return EXTRA
+                .get()
+                .and_then(|table| table.read().unwrap().1.get(en).copied())
+                .unwrap_or(en);
+        }
+        _ => {}
     }
     let t = tables().read().unwrap();
     t.get(en).copied().unwrap_or(en)

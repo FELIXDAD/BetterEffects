@@ -2219,7 +2219,7 @@ impl TimelinePanel {
                     .take()
                     .filter(|(p, a, _)| p == path && a == attr)
                     .and_then(|(.., i)| i);
-                insert_expression(cx, path, attr, &expr, insert, item);
+                insert_expression(cx, path, attr, &expr, insert, &item);
             }
             mresp.on_hover_text(mtip);
             #[cfg(test)]

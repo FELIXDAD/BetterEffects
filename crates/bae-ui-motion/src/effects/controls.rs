@@ -1684,6 +1684,56 @@ fn param_row(
             }
             return;
         }
+        if def.match_name == "ADBE Apply Color LUT2" && param.id == 1 {
+            let entries = bae_ui::data::installed();
+            if entries.iter().any(|d| d.kind == "lut") {
+                let current = common::current_value(eval.get(cx.stage), stage, effect, &attr, now);
+                let label = match &current {
+                    Some(Value::Bytes(b)) => bae_color::lutfile::embedded_name(b),
+                    _ => None,
+                }
+                .unwrap_or_else(|| tr("Apply Color LUT"));
+                ui.add_enabled_ui(!disabled, |ui| {
+                    bae_ui::widgets::menu_button(ui, label, |ui| {
+                        use bae_ui::files::{OpenRequest, SharedFilePicker};
+                        let path = if ui.button(tr("Choose File...")).clicked() {
+                            ui.close();
+                            let request = OpenRequest {
+                                title: tr("Apply Color LUT").into(),
+                                filters: vec![(
+                                    "LUT".into(),
+                                    vec!["cube".into(), "spi1d".into(), "spi3d".into()],
+                                )],
+                                ..Default::default()
+                            };
+                            SharedFilePicker::open(cx.resources, &request)
+                                .into_iter()
+                                .next()
+                        } else {
+                            ui.separator();
+                            bae_ui::data::pick(ui, &entries, "lut").map(|d| d.path.clone())
+                        };
+                        if let Some(path) = path {
+                            match bae_color::lutfile::embed(&path) {
+                                Ok(bytes) => {
+                                    let value = Value::Bytes(bytes.into());
+                                    cx.invoke_with(
+                                        "attr.set",
+                                        json!({
+                                            "path": effect, "attr": attr, "value": value
+                                        }),
+                                    );
+                                }
+                                Err(e) => {
+                                    crate::dialogs::alert(cx, tr("Apply Color LUT"), e.to_string())
+                                }
+                            }
+                        }
+                    });
+                });
+                return;
+            }
+        }
         if def.match_name.starts_with("ADBE OCIO ") {
             if param.id == 1 && matches!(param.kind, ParamKind::Button) {
                 let is_cdl = def.match_name == "ADBE OCIO CDL Transform";

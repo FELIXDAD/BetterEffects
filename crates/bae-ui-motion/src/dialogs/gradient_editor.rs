@@ -423,8 +423,48 @@ impl GradientEditor {
         } else {
             "Linear Gradient"
         };
-        ui.painter().text(
-            place(71.0, 0.0, 0.0, 22.0).left_center(),
+        let title = place(71.0, 0.0, 0.0, 22.0);
+        let entries = bae_ui::data::installed();
+        let mut label = ui.painter().clone();
+        if entries.iter().any(|e| e.kind == "palette") {
+            // Share the ramp's right edge. Reserve the actual button width before laying out
+            // the translated gradient type, keeping the OK column separate at every scale.
+            let row = place(71.0, 0.0, RAMP.right() - 71.0, title.height());
+            let menu = ui
+                .scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(row)
+                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                    |ui| {
+                        bae_ui::widgets::menu_button(ui, tr("Palettes"), |ui| {
+                            if let Some(p) = bae_ui::data::pick(ui, &entries, "palette")
+                                .and_then(|e| e.payload.downcast_ref::<bae_ui::data::Palette>())
+                            {
+                                self.g = GradientColors {
+                                    colors: p
+                                        .stops
+                                        .iter()
+                                        .map(|&[t, r, g, b]| (t, [r, g, b]))
+                                        .collect(),
+                                    color_mids: vec![0.5; p.stops.len() - 1],
+                                    ..Default::default()
+                                };
+                                self.radial = p.radial;
+                                self.sel = Sel::Color(0);
+                            }
+                        })
+                        .response
+                        .rect
+                    },
+                )
+                .inner;
+            label = label.with_clip_rect(Rect::from_min_max(
+                row.min,
+                pos2(menu.left() - 8.0, row.bottom()),
+            ));
+        }
+        label.text(
+            title.left_center(),
             egui::Align2::LEFT_CENTER,
             tr(name),
             theme::body(),

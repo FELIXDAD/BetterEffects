@@ -10,7 +10,7 @@ pub(crate) mod auto_trace;
 mod camera_settings;
 pub(crate) mod collect_files;
 mod comp_from_selection;
-mod comp_settings;
+pub(crate) mod comp_settings;
 pub(crate) mod delete_items;
 pub(crate) mod fields;
 pub(crate) mod go_to_time;
@@ -67,6 +67,7 @@ use crate::why;
 /// The dialog that is open.
 #[derive(Clone, Debug)]
 pub enum Dialog {
+    ImportData(Box<crate::footage_data::Import>),
     Decoder(Box<crate::import::DecoderDialog>),
     Photoshop(Box<photoshop::PhotoshopDialog>),
     /// Analysis of the composition work area for the Keyframe Assistant.
@@ -930,6 +931,7 @@ impl bae_ui::DialogHost for MotionDialogs {
         let Some(mut open) = open else { return };
         let session = crate::common::session(cx.resources);
         let keep = match &mut open {
+            Dialog::ImportData(d) => d.ui(ctx, cx),
             Dialog::Decoder(d) => d.ui(ctx, cx),
             Dialog::Photoshop(d) => d.ui(ctx, cx),
             Dialog::AudioAnalysis(d) => d.ui(ctx, cx),

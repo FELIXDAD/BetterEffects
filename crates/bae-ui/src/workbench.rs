@@ -14,7 +14,7 @@
 //! The persistent part ([`WorkbenchState`]: active workspace, layouts, panel view
 //! state, shortcut customizations) is saved by the shell.
 
-mod shortcuts;
+pub(crate) mod shortcuts;
 mod workspaces;
 
 use bae_model::ColdSort as _;
@@ -55,6 +55,10 @@ const WORKSPACE_BAR_W: f32 = 567.0;
 pub struct WorkbenchState {
     /// Id of the active workspace.
     pub active: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_workspace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_shortcuts: Option<shortcuts::ShortcutsInUse>,
     /// Current (possibly unsaved) layout of each workspace.
     pub current: BTreeMap<String, Layout>,
     /// Layouts saved with "Save Changes to this Workspace"; "Reset" returns here.
@@ -212,6 +216,7 @@ impl Workbench {
     /// Menu items (`Registry<MenuItemSpec>`), for the Keyboard Shortcuts tree.
     pub fn with_menus(mut self, menus: Arc<Registry<crate::menu::MenuItemSpec>>) -> Self {
         self.menus = menus;
+        self.register_installed_workspaces();
         for (id, custom) in &self.state.custom {
             self.register_workspace_menu(id, &custom.title);
         }
@@ -506,6 +511,10 @@ impl Workbench {
         }
         if id != self.active {
             self.end_skin_layout();
+            if id.starts_with(crate::data::PREFIX) && !self.active.starts_with(crate::data::PREFIX)
+            {
+                self.state.previous_workspace = Some(self.active.clone());
+            }
             self.capture();
             self.load_workspace(id);
         }
@@ -607,7 +616,7 @@ impl Workbench {
         let generation = self.presets.generation();
         if generation != self.presets_gen {
             self.presets_gen = generation;
-            self.rebuild_workspaces();
+            self.refresh_installed_workspaces();
         }
         let generations = (
             self.keymaps.generation(),
@@ -615,6 +624,7 @@ impl Workbench {
         );
         if generations != (self.keymaps_gen, self.extensions_gen) {
             (self.keymaps_gen, self.extensions_gen) = generations;
+            self.refresh_installed_keys();
             self.rebuild_keymap();
         }
         let generation = self.handlers.generation();

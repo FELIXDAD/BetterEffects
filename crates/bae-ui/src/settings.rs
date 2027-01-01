@@ -50,7 +50,7 @@ const CHOICE_W: f32 = 240.0;
 /// Several AE 26 group titles stay in English in the Chinese Preferences dialog.
 fn tr(en: &str) -> &str {
     if crate::i18n::lang() == crate::Lang::En {
-        return en;
+        return crate::i18n::tr(en);
     }
     if let Some(text) = bae_prefs::i18n::zh(en) {
         return text;
@@ -443,7 +443,7 @@ pub struct SettingsDialog {
     row_buttons: &'static [&'static str],
     /// The UI language when the window opened and the Language value shown: a
     /// new choice switches the UI at once, Cancel switches it back.
-    lang_at_open: Option<(crate::i18n::Lang, String)>,
+    lang_at_open: Option<(String, String)>,
     /// Inside a line of several dropdowns: each fits its options instead of
     /// the usual 220 pt, so the line stays inside its box.
     fit_dropdowns: bool,
@@ -639,7 +639,7 @@ impl SettingsDialog {
         self.skin_edit = None;
         self.skin_hover = skins::Hover::default();
         self.lang_at_open = Some((
-            crate::i18n::lang(),
+            current.str(bae_prefs::keys::LANGUAGE).to_owned(),
             current.str(bae_prefs::keys::LANGUAGE).to_owned(),
         ));
     }
@@ -837,16 +837,15 @@ impl SettingsDialog {
     /// Shows the UI in the Language chosen in the draft right away (no restart);
     /// `cancel` goes back to the language the window opened with.
     fn preview_language(&mut self, cancel: bool) {
-        use crate::i18n;
         let Some((before, shown)) = &mut self.lang_at_open else {
             return;
         };
         let value = self.draft.str(bae_prefs::keys::LANGUAGE);
         if cancel {
-            i18n::set_lang(*before);
+            crate::data::set_language(before);
         } else if value != shown.as_str() {
             *shown = value.to_owned();
-            i18n::set_lang(i18n::lang_for_setting(value));
+            crate::data::set_language(value);
         }
     }
 
@@ -1530,6 +1529,31 @@ impl SettingsDialog {
             Kind::Choice { options, style } => {
                 let current = draft.str(p.key).to_owned();
                 match style {
+                    Style::Dropdown if p.key == bae_prefs::keys::LANGUAGE => {
+                        self.label(ui, shown);
+                        let entries = crate::data::installed();
+                        let choices: Vec<_> = options
+                            .iter()
+                            .map(|o| (o.value, tr(o.label)))
+                            .chain(
+                                entries
+                                    .iter()
+                                    .filter(|e| e.kind == "language")
+                                    .map(|e| (e.id.as_str(), e.name.as_str())),
+                            )
+                            .collect();
+                        let mut selected = choices
+                            .iter()
+                            .position(|(id, _)| *id == current)
+                            .unwrap_or(0);
+                        let names: Vec<_> = choices.iter().map(|(_, label)| *label).collect();
+                        let r = tall(ui, |ui| {
+                            widgets::dropdown(ui, p.key, &mut selected, &names, self.choice)
+                        });
+                        if r.changed() {
+                            self.set(p.key, choices[selected].0);
+                        }
+                    }
                     Style::Dropdown if p.key == bae_prefs::keys::EXPR_THEME => {
                         self.label(ui, shown);
                         let built_in = options.iter().map(|o| tr(o.label));

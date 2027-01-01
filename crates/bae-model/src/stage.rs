@@ -692,22 +692,22 @@ impl Stage {
         self.transact_inner(author, label, Some(allow), f)
     }
 
-    fn transact_inner<R, E>(
-        &mut self,
-        author: &AuthorId,
-        label: &str,
-        guard: Option<&dyn Fn(&SublayerId) -> bool>,
-        f: impl FnOnce(&mut Transaction<'_>) -> std::result::Result<R, E>,
-    ) -> std::result::Result<(R, StageEvent), E>
-    where
-        E: From<ModelError>,
-    {
+    /// Run a read-only command against the current view, including a live preview.
+    /// No copies, commits, events or undo steps. Every write target is denied.
+    pub fn query<R>(&mut self, f: impl FnOnce(&mut Transaction<'_>) -> R) -> R {
+        f(&mut self.transaction(false, Some(&|_| false)))
+    }
+
+    fn transaction<'s>(
+        &'s mut self,
+        takes_over: bool,
+        guard: Option<&'s dyn Fn(&SublayerId) -> bool>,
+    ) -> Transaction<'s> {
         let target = self.edit_target.clone();
-        self.in_step = true;
-        let mut tx = Transaction {
+        Transaction {
             stage: self,
             target,
-            takes_over: author.is_user(),
+            takes_over,
             claimed: FxHashSet::default(),
             notes: Vec::new(),
             inverse: Vec::new(),
@@ -725,7 +725,21 @@ impl Stage {
             existed: Vec::new(),
             next_ae_id: None,
             transfers: Default::default(),
-        };
+        }
+    }
+
+    fn transact_inner<R, E>(
+        &mut self,
+        author: &AuthorId,
+        label: &str,
+        guard: Option<&dyn Fn(&SublayerId) -> bool>,
+        f: impl FnOnce(&mut Transaction<'_>) -> std::result::Result<R, E>,
+    ) -> std::result::Result<(R, StageEvent), E>
+    where
+        E: From<ModelError>,
+    {
+        self.in_step = true;
+        let mut tx = self.transaction(author.is_user(), guard);
         let done = f(&mut tx).and_then(|r| {
             // The step's own work, also on a locked layer it made.
             tx.allow_locked(|tx| {

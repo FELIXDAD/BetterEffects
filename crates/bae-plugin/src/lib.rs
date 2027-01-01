@@ -36,6 +36,7 @@ pub mod advice;
 use bae_plugin_manifest::ae_plugin;
 pub use bae_plugin_manifest::{diag, expr, id, manifest};
 pub mod contents;
+pub mod data;
 pub mod declarative;
 pub mod effect_def;
 pub mod extension;

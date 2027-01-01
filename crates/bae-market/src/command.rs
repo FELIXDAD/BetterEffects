@@ -892,6 +892,14 @@ fn contents(manifest: &PluginManifest) -> Map<String, Value> {
     let inside = inside.with("presets", names(&manifest.presets, |f| &f.name));
     let inside = inside.with("templates", names(&manifest.templates, |f| &f.name));
     let mut inside = inside.with("commands", commands).0;
+    for item in &manifest.data {
+        let list = inside
+            .entry(&item.kind)
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if let Value::Array(names) = list {
+            names.push(item.name.as_str().into());
+        }
+    }
     for table in manifest.file_tables() {
         let key = format!("{}s", table.name);
         if !table.files.is_empty() && !inside.contains_key(&key) {
