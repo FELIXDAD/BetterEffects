@@ -1,0 +1,14 @@
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -101,2 +101,2 @@ AEGP Effect Suite	AEGP_SetEffectMask	part	BAE 的效果只能限在一张蒙版
+@@ -107 +107 @@ AEGP Render Options Suite	AEGP_GetRenderQuality	part	记得住，画的时候不
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -276,0 +277,16 @@ impl Drawn {
+@@ -413 +429 @@ pub(super) unsafe extern "C" fn render(
+@@ -678,0 +695,61 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -388,0 +389,80 @@ pub(super) fn world_from(
+@@ -473,6 +552,0 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -491,0 +566,6 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -1112,0 +1193,4 @@ mod tests {
+@@ -1144,0 +1229 @@ mod tests {
+@@ -1157,0 +1243,47 @@ mod tests {
