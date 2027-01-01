@@ -1,4 +1,4 @@
-import struct, tempfile, unittest
+import struct, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 import system_libraries
@@ -48,6 +48,31 @@ class SystemLibraries(unittest.TestCase):
     def test_visual_cs_runtime_is_missing_on_a_new_computer(self):
         self.assertEqual(self.missing(windows_program(["kernel32.dll", "VCRUNTIME140.dll"])), ["VCRUNTIME140.dll"])
         self.assertEqual(self.missing(windows_program(["kernel32.dll"], ["MSVCP140.dll"])), ["MSVCP140.dll"])
+
+    def test_both_mac_hosts_are_checked_in_their_own_bundles(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder) / "BAE.app"
+            programs = app / "Contents/MacOS"
+            runner = programs / "bae-aex-runner.app/Contents/MacOS/bae-aex-runner"
+            runner.parent.mkdir(parents=True)
+            (programs / "bae").write_bytes(mac_program(["/usr/lib/libSystem.B.dylib"]))
+            runner.write_bytes(mac_program(["/opt/local/needs-this.dylib"]))
+            check = [sys.executable, system_libraries.__file__, app]
+            result = subprocess.run(check, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(str(runner), result.stdout)
+            self.assertIn("/opt/local/needs-this.dylib", result.stdout)
+            runner.write_bytes(mac_program(["/usr/lib/libSystem.B.dylib"]))
+            result = subprocess.run(check, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.count("all part of the system"), 2)
+            runner.replace(programs / "bae-aex-runner")
+            self.assertNotEqual(subprocess.run(check, capture_output=True).returncode, 0)
+            runner.parent.rmdir()
+            runner.parent.parent.rmdir()
+            runner.parent.parent.parent.rmdir()
+            result = subprocess.run(check, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_mac_program_takes_only_the_systems(self):
         system = ["/usr/lib/libSystem.B.dylib", "/System/Library/Frameworks/Metal.framework/Versions/A/Metal"]
