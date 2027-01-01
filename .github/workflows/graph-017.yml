@@ -1,0 +1,62 @@
+name: Graph checks
+on:
+  push:
+    branches: ['tmp/graph-017-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-key-mac
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Check integer effects and fixed controls on macOS
+        run: |
+          cargo test --locked -p bae-script --test scripts -- integer_effect_sliders_accept_easing integer_sliders_without_a_stopwatch
+          cargo fmt -p bae-script --check
+          cargo clippy --locked -p bae-script --all-targets --no-deps -- -D warnings
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 135
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-linked-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - run: cargo xtask size --json size.json
+
+      - name: Sample three integer sliders using the Windows release
+        run: python int-ci.py crates/bae-script/tests/compat/integer-sliders.jsx measured
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integer-controls
+          path: |
+            size.json
+            measured.json
+          retention-days: 7
