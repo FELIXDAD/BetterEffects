@@ -1057,7 +1057,7 @@ mod camera;
 mod collections;
 mod comp;
 mod composite;
-mod dialogs;
+pub(crate) mod dialogs;
 mod dynamic;
 mod footage;
 mod hash;

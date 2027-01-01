@@ -927,6 +927,8 @@ pub struct Session {
     /// Modes, Shift+F4 Parent & Link, Select All Visible Keyframes …): the
     /// Timeline runs them on its next frame.
     pub timeline_toggles: Vec<&'static str>,
+    /// Per-composition column choices requested by plug-ins.
+    pub(crate) plugin_columns: Option<Box<crate::timeline::PluginColumns>>,
     /// The frame the Composition viewer shows and its key (Lumetri Scopes).
     pub scope_frame: Option<(bae_gpu::wgpu::Texture, u64)>,
     /// Working pixels before the display conversion, when a scope requests them.
@@ -1130,6 +1132,7 @@ impl Session {
             motion_sketch: _,
             info: _,
             timeline_toggles: _,
+            plugin_columns: _,
             scope_frame: _,
             scope_source: _,
             text_selection: _,
@@ -1707,6 +1710,23 @@ impl Session {
         playing.then(|| self.time(comp))
     }
 
+    /// Handle a plug-in's playback query without evaluating a script or moving
+    /// the indicator. Other items fall through to the normal item time query.
+    pub fn plugin_preview(
+        &self,
+        source: &str,
+        id: impl FnOnce(&PrimPath) -> i64,
+    ) -> Option<String> {
+        let (requested, _) = source
+            .strip_prefix("/*BAE*//*item-view:")?
+            .split_once("*/")?;
+        let comp = &self.playback.as_ref()?.comp;
+        if requested.parse::<i64>().ok()? != id(comp) {
+            return None;
+        }
+        Some(format!("playing {}", self.time(comp).as_seconds()))
+    }
+
     /// The layer opened in the Layer panel (from the Timeline), if any.
     pub fn opened_layer(&self) -> Option<&PrimPath> {
         self.layer_panel.as_ref()
@@ -1790,6 +1810,28 @@ impl Session {
     /// Timeline row at a time, on a property's row.
     pub fn my_pointer(&self) -> Option<bae_ui::pointers::PointerAt> {
         self.my_pointer.as_ref().map(|(_, at)| at.clone())
+    }
+
+    /// Change one column or read back the latest manual choice. Like the
+    /// column menu this changes panel layout, never project or undo data.
+    pub fn plugin_column(
+        &mut self,
+        comp: &PrimPath,
+        slot: usize,
+        value: Option<bool>,
+    ) -> Option<bool> {
+        if slot > 1 {
+            return None;
+        }
+        if let Some(value) = value {
+            let mut changes = [None; 2];
+            changes[slot] = Some(value);
+            self.plugin_columns
+                .get_or_insert_default()
+                .request(comp, changes);
+            self.open_comp(comp);
+        }
+        self.plugin_columns.as_ref()?.read(comp, slot)
     }
 
     pub fn open_comp(&mut self, comp: &PrimPath) {
@@ -3106,6 +3148,24 @@ mod tests {
         numpad.remove("fullscreen").unwrap();
         let read: PreviewProfiles = serde_json::from_value(state).unwrap();
         assert_eq!(read.profiles, saved.profiles);
+    }
+
+    #[test]
+    fn plugin_playback_reads_the_picture_not_the_indicator() {
+        let mut s = Session::default();
+        let info = info();
+        let query = "/*BAE*//*item-view:22*/String(0)";
+        assert!(s.plugin_preview(query, |_| 22).is_none());
+        s.play(&info);
+        s.put_time(&info.path, Time::from_seconds(1.25));
+        assert_eq!(
+            s.plugin_preview(query, |_| 22).as_deref(),
+            Some("playing 1.25")
+        );
+        assert!(s.plugin_preview(query, |_| 10).is_none());
+        assert!(s.plugin_preview("String(0)", |_| 22).is_none());
+        s.stop_preview(&info);
+        assert!(s.plugin_preview(query, |_| 22).is_none());
     }
 
     #[test]

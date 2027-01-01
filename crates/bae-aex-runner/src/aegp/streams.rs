@@ -53,6 +53,8 @@ static LIVE: LazyLock<Mutex<HashSet<usize>>> = LazyLock::new(Mutex::default);
 #[derive(Clone, Copy)]
 enum Held {
     Is(StreamRef),
+    /// The caller can still dispose of it, but the slot has moved or vanished.
+    Stale,
     /// A property of a layer while no frame is drawn, wherever it is in the layer's tree by
     /// then ([`scene::node`]).
     Node(u32),
@@ -71,12 +73,32 @@ pub(super) fn new_stream(s: StreamRef) -> ae::AEGP_StreamRefH {
     h
 }
 
-fn live(h: ae::AEGP_StreamRefH) -> bool {
-    !h.is_null()
-        && LIVE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(&(h as usize))
+fn held(h: ae::AEGP_StreamRefH) -> Option<Held> {
+    if h.is_null() {
+        return None;
+    }
+    let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: the set owns one box per entry. Copy it under the same lock
+    // that protects removal and invalidation.
+    live.contains(&(h as usize))
+        .then(|| unsafe { *h.cast::<Held>() })
+}
+
+/// Removing a reference shifts every later slot, including duplicated
+/// streams. Ordinary effect parameters are below the first mask slot.
+pub(super) fn invalidate_mask_streams(number: u32, first: u32) {
+    let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    for &address in live.iter() {
+        // SAFETY: new_stream exposed the box address on insertion. No other
+        // access to its contents is possible while we hold LIVE.
+        let entry = unsafe { &mut *std::ptr::with_exposed_provenance_mut::<Held>(address) };
+        if let Held::Is(StreamRef::Of { effect, param }) = *entry
+            && effect == number
+            && param >= first
+        {
+            *entry = Held::Stale;
+        }
+    }
 }
 
 /// What stream handle `h` reads; `None` for one that is not a live handle.
@@ -84,8 +106,8 @@ fn live(h: ae::AEGP_StreamRefH) -> bool {
 /// # Safety
 /// Called on the plug-in's handles only.
 pub(super) unsafe fn stream(h: ae::AEGP_StreamRefH) -> Option<StreamRef> {
-    // SAFETY: a live handle is a box from `new_stream`.
-    match live(h).then(|| unsafe { *h.cast::<Held>() })? {
+    match held(h)? {
+        Held::Stale => None,
         Held::Is(s) => Some(s),
         Held::Node(node) => {
             let (layer, index) = scene::found(node)?;
@@ -99,10 +121,9 @@ pub(super) unsafe fn stream(h: ae::AEGP_StreamRefH) -> Option<StreamRef> {
 /// # Safety
 /// As [`stream`].
 pub(super) unsafe fn node(h: ae::AEGP_StreamRefH) -> Option<u32> {
-    // SAFETY: a live handle is a box from `new_stream`.
-    match live(h).then(|| unsafe { *h.cast::<Held>() })? {
+    match held(h)? {
         Held::Node(node) => Some(node),
-        Held::Is(_) => None,
+        Held::Is(_) | Held::Stale => None,
     }
 }
 

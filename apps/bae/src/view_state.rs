@@ -198,6 +198,42 @@ fn first_comp(stage: &Stage) -> Option<PrimPath> {
     query::comps(stage).into_iter().next()
 }
 
+/// An idle effect saves the current file through File > Save. It cannot
+/// choose another path or consent to dropping data on the user's behalf.
+/// Never consume another save's reply or queue a second save behind it.
+#[cfg(any(test, windows, target_os = "macos"))]
+pub fn save_for_effect(
+    app: &mut App,
+    doc: &mut Document,
+    workspace: &mut crate::ui::Workspace,
+) -> Result<String, String> {
+    if doc.is_saving() {
+        return Err("save already in progress".into());
+    }
+    if doc.read_only() || doc.versions().lock().viewing.is_some() {
+        return Err("read-only project".into());
+    }
+    if doc.save_destination().is_none() {
+        return Err("no project file".into());
+    }
+    match run_file_command(
+        app,
+        doc,
+        workspace,
+        &mut files::NoDialogs,
+        &Invocation::new(bae_ui::action::ids::SAVE),
+        None,
+    ) {
+        Some(FileOutcome::Saved) => Ok(String::new()),
+        Some(FileOutcome::Saving) => {
+            let done = doc.wait_save().ok_or("no save result")?;
+            done.result.map_err(|e| e.to_string())?;
+            Ok(String::new())
+        }
+        _ => Err("project was not saved".into()),
+    }
+}
+
 /// Run a file command with the view saved into the project and, when another
 /// project is open afterwards, restored from it. A script that asked for the
 /// other project goes on.
