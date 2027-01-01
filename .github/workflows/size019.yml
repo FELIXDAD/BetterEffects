@@ -1,7 +1,7 @@
 name: Interface release size pair
 on:
   push:
-    branches: [tmp/size-019-4029-mac, tmp/size-019-4029-win]
+    branches: [tmp/size-019-4029-v15]
 permissions:
   contents: read
 defaults:
@@ -15,13 +15,13 @@ env:
   UI_HEAD: 329a08593b17a80772a053f87ad8b4e58d1880a3
 jobs:
   pair:
-    runs-on: ${{ endsWith(github.ref_name, '-mac') && 'macos-latest' || 'windows-latest' }}
+    runs-on: macos-15
     timeout-minutes: 125
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 5
       - run: |
           cp tools/ci/size019*.py "$RUNNER_TEMP/"
           git merge-base --is-ancestor "$BASE" "$UI_HEAD"
