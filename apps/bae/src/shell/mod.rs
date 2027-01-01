@@ -1390,6 +1390,20 @@ struct WindowView {
 }
 
 impl WindowView {
+    fn apply_interface_size(&mut self, prefs: &bae_prefs::Preferences) {
+        let size = self
+            .window
+            .inner_size()
+            .to_logical::<f32>(self.window.scale_factor());
+        if let Some(text) = bae_ui::settings::apply_interface_size(
+            &self.egui_ctx,
+            prefs,
+            egui::vec2(size.width, size.height),
+        ) {
+            self.status.say(text);
+        }
+    }
+
     /// The refresh rate of the window's screen in millihertz. It is asked again
     /// after a while: the window may have been moved to another one.
     fn refresh_rate(&mut self) -> Option<u32> {
@@ -1671,7 +1685,7 @@ impl Shell {
             pixels_per_point: window.scale_factor() as f32,
             ..StatusInfo::default()
         };
-        Ok(WindowView {
+        let mut view = WindowView {
             video: transmit::Video::new(&self.prefs.current()),
             #[cfg(target_os = "macos")]
             control_click: false,
@@ -1689,7 +1703,9 @@ impl Shell {
             held: numpad::Held::default(),
             native: native_floating,
             hidden: false,
-        })
+        };
+        view.apply_interface_size(&self.prefs.display());
+        Ok(view)
     }
 
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: &anyhow::Error) {
@@ -3000,6 +3016,7 @@ impl Shell {
         }
         if let Some(view) = &mut self.view {
             view.video.enabled = prefs.bool(bae_prefs::keys::TRANSMIT);
+            view.apply_interface_size(&self.prefs.display());
             view.surface.set_color(surface_color(&prefs));
             self.floats.borrow_mut().set_color(surface_color(&prefs));
             follow_displays(view, &self.floats.borrow());
@@ -6691,6 +6708,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.last_resize = Some(Instant::now());
                 }
                 view.surface.resize(size.width, size.height);
+                view.apply_interface_size(&self.prefs.display());
                 view.window.request_redraw();
             }
             WindowEvent::Occluded(covered) if view.native || view.video.running() => {
@@ -6698,6 +6716,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 view.window.request_redraw();
             }
             WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => {
+                view.apply_interface_size(&self.prefs.display());
                 view.window.request_redraw();
             }
             WindowEvent::Moved(_) => view.surface.moved(),
