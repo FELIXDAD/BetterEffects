@@ -698,7 +698,7 @@ fn sharing_violation(e: &io::Error) -> bool {
     // (Busy: a Mac, of a file that a Windows computer has open.)
     matches!(
         e.kind(),
-        io::ErrorKind::PermissionDenied | io::ErrorKind::ResourceBusy
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ResourceBusy | io::ErrorKind::WouldBlock
     ) || cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33))
 }
 
@@ -889,6 +889,7 @@ impl Writer {
                             bytes.extend(marker);
                         }
                         match self.write(bytes) {
+                            Err(e) if busy_share(&e) => {}
                             Err(e) => self.sink.send(Err(e)),
                             Ok(false) => {}
                             Ok(true) => {
@@ -911,7 +912,7 @@ impl Writer {
         let path = dir.join(format!("{}.{PRESENCE_EXT}", self.client));
         let tmp = dir.join(format!("{}.tmp-{}", self.client, new_generation()));
         require_dir(&self.root.join(UPDATES))?;
-        if let Err(e) = fs::write(&tmp, bytes) {
+        if let Err(e) = transient(&tmp, || fs::write(&tmp, &bytes)) {
             let _ = fs::remove_file(&tmp);
             return Err(SyncError::io(&path)(e));
         }

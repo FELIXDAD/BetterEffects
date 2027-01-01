@@ -37,14 +37,18 @@ use crate::transport::{LinkNotes, NotWritten, Transport};
 
 pub(crate) mod live;
 mod read;
+mod resume;
 mod single;
+
+pub(crate) use resume::Resume;
+use resume::{Previous, Proof, Tail};
 
 pub use read::{LogsRead, read_logs};
 pub(crate) use single::file_error;
 use single::{FileBase, Place, place};
 pub use single::{Folded, Kept, discard, document_of, fold, fold_with, is_open};
 
-type WriteBody<'a> = dyn FnMut(&mut File, &Path, &[u8]) -> io::Result<u64> + 'a;
+type WriteBody<'a> = dyn FnMut(&mut File, &Path, &[u8]) -> io::Result<(u64, Option<Tail>)> + 'a;
 
 /// `format` of a log header.
 pub const LOG_FORMAT: &str = "bae.sync.log";
@@ -354,6 +358,7 @@ enum Repair {
 
 #[derive(Debug)]
 struct OwnLog {
+    proof: Proof,
     path: PathBuf,
     generation: String,
     /// Bytes written (and verified) so far.
@@ -391,6 +396,7 @@ enum SourceKind {
 
 #[derive(Debug)]
 struct Source {
+    proof: Proof,
     logged: VersionVector,
     doc: DocKey,
     kind: SourceKind,
@@ -551,6 +557,8 @@ enum OwnerLock {
 /// The shared-folder [`Transport`]. Its I/O is synchronous and may be slow on a
 /// NAS: run it on a background thread with [`crate::ThreadedTransport`].
 pub struct DirTransport {
+    resume: Option<Resume>,
+    previous: Option<Box<Previous>>,
     /// Documents to start a log of once nothing else is to do
     /// ([`start_log`](Self::start_log)).
     to_start: Vec<DocKey>,
@@ -721,6 +729,7 @@ impl Drop for DirTransport {
                 .join(format!("{}.{PRESENCE_EXT}", self.client));
             let _ = fs::remove_file(path);
         }
+        self.save_positions();
     }
 }
 
@@ -910,6 +919,8 @@ impl DirTransport {
         leftovers: bool,
     ) -> Self {
         let mut t = DirTransport {
+            resume: None,
+            previous: None,
             to_start: Vec::new(),
             live: None,
             root,
@@ -1304,6 +1315,7 @@ impl DirTransport {
                 continue;
             }
             self.sources.entry(path.clone()).or_insert_with(|| Source {
+                proof: Proof::default(),
                 logged: VersionVector::new(),
                 doc,
                 kind: SourceKind::Log,
@@ -1341,6 +1353,7 @@ impl DirTransport {
             self.sources
                 .entry(history.clone())
                 .or_insert_with(|| Source {
+                    proof: Proof::default(),
                     logged: VersionVector::new(),
                     doc: DocKey::History,
                     kind: SourceKind::Base,
@@ -1360,6 +1373,7 @@ impl DirTransport {
             if let Some(live) = &self.live {
                 live.announce(self.own.keys().cloned());
             }
+            self.previous = None;
             self.scanned = true;
             self.last_cleanup = Some(Instant::now());
             self.inbox.push_back(self.hello());
@@ -1378,6 +1392,16 @@ impl DirTransport {
         let stamp = file.look()?;
         // Followed to its new name.
         let moved = file.notes != before;
+        if let Some(old) = self.previous.as_mut().and_then(|p| p.file.take())
+            && matches!(stamp, Some((_, Some(_))))
+            && old.seen == stamp
+        {
+            for (doc, version) in &old.versions {
+                self.folder.entry(doc.clone()).or_default().merge(version);
+            }
+            file.seen = stamp;
+            file.versions = old.versions;
+        }
         let docs = if stamp.is_none() || file.seen == stamp || SavingLock::is_held(&file.path) {
             // (While a save is written at its end, every look is another.)
             Vec::new()
@@ -1559,6 +1583,7 @@ impl DirTransport {
         self.sources.insert(
             path.clone(),
             Source {
+                proof: Proof::default(),
                 logged: VersionVector::new(),
                 doc,
                 kind: SourceKind::Log,
@@ -1621,8 +1646,8 @@ impl DirTransport {
         self.check_folder()?;
         let tmp = dir.join(format!("{}.tmp-{}", self.client, new_generation()));
         let write = || -> io::Result<()> {
-            fs::write(&tmp, &bytes)?;
-            fs::rename(&tmp, &path)
+            transient(&tmp, || fs::write(&tmp, &bytes))?;
+            transient(&path, || fs::rename(&tmp, &path))
         };
         write().map_err(|e| {
             let _ = fs::remove_file(&tmp);
@@ -1642,6 +1667,7 @@ impl DirTransport {
     /// Read a base snapshot of `doc` (a source from now on).
     fn read_base(&mut self, doc: DocKey, path: PathBuf, full: bool) {
         self.sources.entry(path.clone()).or_insert_with(|| Source {
+            proof: Proof::default(),
             logged: VersionVector::new(),
             doc,
             kind: SourceKind::Base,
@@ -1654,7 +1680,7 @@ impl DirTransport {
     }
 
     fn read_source(&mut self, path: &Path, full: bool) -> Result<(), SyncError> {
-        let meta = match fs::metadata(path) {
+        let meta = match transient(path, || fs::metadata(path)) {
             Ok(m) => m,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 self.sources.remove(path);
@@ -1684,9 +1710,10 @@ impl DirTransport {
                 });
             }
             SourceKind::Log => {
-                let mut f = open_log_to_read(path).map_err(SyncError::io(path))?;
+                let mut f =
+                    transient(path, || open_log_to_read(path)).map_err(SyncError::io(path))?;
                 let Some((header, header_len)) =
-                    read_header(&mut f).map_err(SyncError::io(path))?
+                    transient(path, || read_header(&mut f)).map_err(SyncError::io(path))?
                 else {
                     // Header not readable yet (or a newer format): try again later.
                     return Ok(());
@@ -1699,17 +1726,46 @@ impl DirTransport {
                         _ => return Ok(()),
                     }
                 }
-                if src.generation.as_deref() != Some(header.generation.as_str()) {
+                if let Some(old) = self.previous.as_mut().and_then(|p| p.sources.remove(path))
+                    && old.doc == src.doc
+                    && old.generation.as_ref() == Some(&header.generation)
+                    && old.offset >= header_len
+                    && stamp.0 >= old.offset
+                    && old
+                        .proof
+                        .matches(&mut f, old.offset)
+                        .map_err(SyncError::io(path))?
+                {
+                    self.folder
+                        .entry(src.doc.clone())
+                        .or_default()
+                        .merge(&old.logged);
+                    self.others
+                        .entry(src.doc.clone())
+                        .or_default()
+                        .merge(&old.logged);
+                    *src = old;
+                    src.seen = None;
+                }
+                if src.generation.as_deref() != Some(header.generation.as_str())
+                    || stamp.0 < src.offset
+                {
                     src.logged = VersionVector::new();
                     src.generation = Some(header.generation);
                     src.offset = header_len;
+                    src.proof = if self.resume.is_some() {
+                        Proof::new(&f, None)
+                    } else {
+                        Proof::default()
+                    };
                 }
                 f.seek(SeekFrom::Start(src.offset))
                     .map_err(SyncError::io(path))?;
                 let mut buf = Vec::new();
-                f.read_to_end(&mut buf).map_err(SyncError::io(path))?;
+                transient(path, || f.read_to_end(&mut buf)).map_err(SyncError::io(path))?;
                 let (payloads, consumed) = parse_records(&buf);
                 src.offset += consumed as u64;
+                src.proof.advance(&buf[..consumed]);
                 // Bytes after the last whole record: one still being written,
                 // or zeros where the length grew before the data arrived (an
                 // SMB client, #1242). Not data and not damage: read from
@@ -1729,6 +1785,9 @@ impl DirTransport {
                         && *doc == src.doc
                     {
                         src.logged.merge(version);
+                    } else {
+                        // This position cannot be justified by this document alone.
+                        src.proof = Proof::default();
                     }
                     out.push(msg);
                 }
@@ -1792,7 +1851,8 @@ impl DirTransport {
         };
         let open = transient_for(wait, path, || File::open(path));
         let mut f = open.map_err(SyncError::io(path))?;
-        let header = read_header_kind(&mut f).map_err(SyncError::io(path))?;
+        let header =
+            transient_for(wait, path, || read_header_kind(&mut f)).map_err(SyncError::io(path))?;
         let mut doc = doc.clone();
         let doc = &mut doc;
         let (header, header_len) = match header {
@@ -1825,8 +1885,32 @@ impl DirTransport {
                 return Ok(());
             }
         };
+        let mut start = header_len;
+        let mut vmax = VersionVector::new();
+        let mut compacted = None;
+        let mut proof = Proof::default();
+        if let Some(old) = self.previous.as_mut().and_then(|p| p.own.remove(doc))
+            && old.path == path
+            && header.generation == old.generation
+            && old.len >= header_len
+            && old
+                .proof
+                .matches(&mut f, old.len)
+                .map_err(SyncError::io(path))?
+        {
+            start = old.len;
+            vmax = old.vmax;
+            compacted = Some(old.compacted_len);
+            proof = old.proof;
+        } else {
+            f.seek(SeekFrom::Start(header_len))
+                .map_err(SyncError::io(path))?;
+            if self.resume.is_some() {
+                proof = Proof::new(&f, None);
+            }
+        }
         let mut buf = Vec::new();
-        f.read_to_end(&mut buf).map_err(SyncError::io(path))?;
+        transient_for(wait, path, || f.read_to_end(&mut buf)).map_err(SyncError::io(path))?;
         drop(f);
         let (payloads, consumed) = parse_records(&buf);
         let msgs: Vec<Message> = payloads
@@ -1837,14 +1921,17 @@ impl DirTransport {
             (Some(Message::Snapshot { .. }), Some(p)) => (RECORD_HEADER + p.len()) as u64,
             _ => 0,
         };
-        let good = header_len + consumed as u64;
+        let good = start + consumed as u64;
+        proof.advance(&buf[..consumed]);
         if consumed < buf.len() {
             transient(path, || OpenOptions::new().write(true).open(path))
                 .and_then(|f| f.set_len(good))
                 .map_err(SyncError::io(path))?;
             self.stats.repairs += 1;
         }
-        let mut vmax = VersionVector::new();
+        if compacted.is_some() {
+            self.folder.entry(doc.clone()).or_default().merge(&vmax);
+        }
         let mut foreign = msgs.len() < payloads.len();
         for msg in &msgs {
             match msg {
@@ -1865,7 +1952,8 @@ impl DirTransport {
                 path: path.to_owned(),
                 generation: header.generation,
                 len: good,
-                compacted_len: header_len + first_snapshot,
+                proof,
+                compacted_len: compacted.unwrap_or(header_len + first_snapshot),
                 snapshot_requested: None,
                 vmax,
                 foreign,
@@ -1885,7 +1973,7 @@ impl DirTransport {
     /// has received all of it (`SyncSession::is_caught_up`).
     fn on_hello(&mut self, versions: Vec<(DocKey, VersionVector)>) -> Result<(), SyncError> {
         if !self.scanned {
-            // The first scan delivers everything anyway.
+            self.confirm_positions(versions);
             return Ok(());
         }
         let theirs: BTreeMap<DocKey, VersionVector> = versions.into_iter().collect();
@@ -2372,7 +2460,7 @@ impl DirTransport {
     ) -> Result<(), SyncError> {
         self.write_fresh_with(doc, version, &|_| Ok(()), &mut |f, _, _| {
             f.write_all(record)?;
-            Ok(record.len() as u64)
+            Ok((record.len() as u64, Tail::of(record)))
         })
     }
 
@@ -2418,19 +2506,25 @@ impl DirTransport {
         )
         .map_err(|e| SyncError::io(&path)(io::Error::other(format!("log header: {e}"))))?;
         let tmp = dir.join(format!("{}.tmp-{generation}", self.client));
-        let mut write = || -> io::Result<u64> {
+        let mut write = || -> io::Result<(u64, Proof)> {
             let mut f = File::create(&tmp)?;
             f.write_all(&bytes)?;
-            let len = bytes.len() as u64 + body(&mut f, &tmp, &bytes)?;
+            let (size, tail) = body(&mut f, &tmp, &bytes)?;
+            let len = bytes.len() as u64 + size;
+            let proof = if self.resume.is_some() {
+                Proof::new(&f, tail)
+            } else {
+                Proof::default()
+            };
             bae_model::durable::sync_file(&f)?;
             drop(f);
             transient(&path, || {
                 check(&path)?;
                 fs::rename(&tmp, &path)
             })?;
-            Ok(len)
+            Ok((len, proof))
         };
-        let len = write().map_err(|e| {
+        let (len, proof) = write().map_err(|e| {
             let _ = fs::remove_file(&tmp);
             SyncError::io(&path)(e)
         })?;
@@ -2439,6 +2533,7 @@ impl DirTransport {
             .insert(
                 doc.clone(),
                 OwnLog {
+                    proof,
                     path,
                     generation,
                     len,
@@ -2522,6 +2617,7 @@ impl DirTransport {
             let mut expected = blake3::Hasher::new();
             expected.update(header);
             let mut size = 0;
+            let mut tail = None;
             while parts.pending() {
                 let msg = parts
                     .next(source, doc, limit)
@@ -2540,6 +2636,7 @@ impl DirTransport {
                 drop(bytes);
                 f.write_all(&record)?;
                 expected.update(&record);
+                tail = Tail::of(&record);
                 size += record.len() as u64;
                 count += 1;
             }
@@ -2549,7 +2646,7 @@ impl DirTransport {
             if actual.finalize() != expected.finalize() {
                 return Err(io::Error::other("incomplete repair log"));
             }
-            Ok(size)
+            Ok((size, tail))
         });
         if let Some(e) = rejected {
             return Err(e);
@@ -3458,6 +3555,12 @@ impl Transport for DirTransport {
                         return Ok(());
                     }
                     self.fell_behind(&doc, Repair::Soon);
+                    if r.as_ref()
+                        .is_err_and(|e| busy_share(e) && self.resume.is_some())
+                    {
+                        // The normal repair path retains the unsaved edits.
+                        return Ok(());
+                    }
                 }
                 r
             }
@@ -3504,15 +3607,28 @@ impl Transport for DirTransport {
                     return Ok(());
                 } else {
                     self.fell_behind(&doc, Repair::Soon);
+                    if r.as_ref()
+                        .is_err_and(|e| busy_share(e) && self.resume.is_some())
+                    {
+                        // The normal repair path retains the unsaved edits.
+                        return Ok(());
+                    }
                 }
                 r
             }
             Message::SnapshotRequest { .. } => Ok(()),
-            Message::Presence { .. } => self.write_presence(&msg),
+            Message::Presence { .. } => match self.write_presence(&msg) {
+                Err(e) if busy_share(&e) => Ok(()),
+                result => result,
+            },
         }
     }
 
     fn recv(&mut self) -> Result<Option<Message>, SyncError> {
+        if self.previous.as_ref().is_some_and(|p| p.waiting) {
+            // The session sends its first Hello even before it is online.
+            return Ok(None);
+        }
         for owner in self.live.iter().flat_map(live::Live::dragging) {
             self.follow_logs(&owner);
         }
@@ -3556,13 +3672,22 @@ impl Transport for DirTransport {
                 self.heard.store(false, Ordering::Relaxed);
                 self.last_poll = Some(now);
                 self.last_look = Some(now);
-                self.check_folder()?;
+                if let Err(e) = self.check_folder() {
+                    if busy_share(&e) {
+                        self.reread_at = Some(now + REREAD);
+                        return Ok(None);
+                    }
+                    return Err(e);
+                }
                 self.poll();
             } else if look && self.live.is_some() {
                 self.heard.store(false, Ordering::Relaxed);
                 self.last_look = Some(now);
-                self.check_folder()?;
-                self.poll_presence();
+                match self.check_folder() {
+                    Ok(()) => self.poll_presence(),
+                    Err(e) if busy_share(&e) => (),
+                    Err(e) => return Err(e),
+                }
             }
             self.rerequest_behind();
             self.release_deferred();
@@ -3687,7 +3812,17 @@ fn append_checked(own: &mut OwnLog, record: &[u8]) -> Result<bool, SyncError> {
     // torn tail after a crash is cut off on the next start, and the edits are
     // still in the session's documents. Rewrites (compaction) are synced because
     // a rename must never expose a file whose data is not on disk.
-    f.write_all(record).map_err(SyncError::io(&path))?;
+    // A refused write may follow a short successful write. Retry only
+    // the suffix that was not appended, never the entire record.
+    let mut rest = record;
+    while !rest.is_empty() {
+        match transient(&path, || f.write(rest)) {
+            Ok(0) => return Err(SyncError::io(&path)(io::ErrorKind::WriteZero.into())),
+            Ok(n) => rest = &rest[n..],
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(SyncError::io(&path)(e)),
+        }
+    }
     drop(f);
     // Defence in depth against a cleanup pass elsewhere (§4.7) that took us for
     // gone and deleted the log between the length check above and the write: on
@@ -3724,6 +3859,7 @@ fn append_checked(own: &mut OwnLog, record: &[u8]) -> Result<bool, SyncError> {
         _ => {}
     }
     own.len = expected;
+    own.proof.advance(record);
     Ok(true)
 }
 
@@ -3738,6 +3874,10 @@ const REREAD: Duration = Duration::from_secs(1);
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct StillRefused(String);
+
+fn busy_share(e: &SyncError) -> bool {
+    matches!(e, SyncError::Io { source, .. } if source.kind() == io::ErrorKind::WouldBlock)
+}
 
 fn still_refused(e: &SyncError) -> bool {
     matches!(e, SyncError::Io { source, .. }
@@ -3771,11 +3911,11 @@ fn transient_for<T>(
     path: &Path,
     mut op: impl FnMut() -> io::Result<T>,
 ) -> io::Result<T> {
-    let start = Instant::now();
+    let mut start = None;
     loop {
         match op() {
             Err(e) if is_transient(&e, path) => {
-                let waited = start.elapsed();
+                let waited = start.get_or_insert_with(Instant::now).elapsed();
                 if waited >= wait {
                     let message =
                         format!("{e} (still refused after {:.1} s)", waited.as_secs_f64());
@@ -3790,7 +3930,10 @@ fn transient_for<T>(
 
 #[cfg(not(windows))]
 fn is_transient(e: &io::Error, _: &Path) -> bool {
-    e.kind() == io::ErrorKind::ResourceBusy
+    matches!(
+        e.kind(),
+        io::ErrorKind::ResourceBusy | io::ErrorKind::WouldBlock
+    )
 }
 
 /// A refusal that passes: a sharing or lock violation (32, 33: another
@@ -3826,7 +3969,7 @@ fn make_dir(dir: &Path) -> Result<(), SyncError> {
 /// `dir` is there and is a directory (following links): `NotFound`,
 /// `NotADirectory` or whatever else looking at it gave otherwise.
 fn require_dir(dir: &Path) -> Result<(), SyncError> {
-    match fs::metadata(dir) {
+    match transient(dir, || fs::metadata(dir)) {
         Ok(meta) if meta.is_dir() => Ok(()),
         Ok(_) => Err(SyncError::io(dir)(io::Error::from(
             io::ErrorKind::NotADirectory,
@@ -3936,12 +4079,12 @@ fn write_probe_path(project: &Path, client: &ClientId) -> PathBuf {
 
 /// Every record of the log at `path`, decoded.
 fn read_all_records(path: &Path) -> Result<Vec<Message>, SyncError> {
-    let mut f = open_log_to_read(path).map_err(SyncError::io(path))?;
-    let Some((_, _)) = read_header(&mut f).map_err(SyncError::io(path))? else {
+    let mut f = transient(path, || open_log_to_read(path)).map_err(SyncError::io(path))?;
+    let Some((_, _)) = transient(path, || read_header(&mut f)).map_err(SyncError::io(path))? else {
         return Ok(Vec::new());
     };
     let mut buf = Vec::new();
-    f.read_to_end(&mut buf).map_err(SyncError::io(path))?;
+    transient(path, || f.read_to_end(&mut buf)).map_err(SyncError::io(path))?;
     let (payloads, _) = parse_records(&buf);
     Ok(payloads
         .into_iter()
@@ -4670,6 +4813,174 @@ mod tests {
     /// Everything the transport has for its session now, polling as needed.
     fn drain(t: &mut DirTransport) -> Vec<Message> {
         std::iter::from_fn(|| t.recv().unwrap()).collect()
+    }
+
+    #[cfg(feature = "test-nas")]
+    #[test]
+    fn five_reconnects_read_only_new_records_and_bounded_proofs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let (version, _, _, update) = two_versions();
+        let paths = ["me", "peer"].map(|id| dir.join(format!("updates/root/{id}.log")));
+        fs::create_dir_all(paths[0].parent().unwrap()).unwrap();
+        for path in &paths {
+            let mut bytes = header("root");
+            bytes.extend(record(snapshot(&version, &vec![7; 1024 * 1024])));
+            fs::write(path, bytes).unwrap();
+        }
+        let resume = Resume::default();
+        let connect = || {
+            let mut t = transport(dir, "me", quick());
+            t.resume_from(resume.clone());
+            t.on_hello(vec![(root(), version.clone())]).unwrap();
+            t.poll();
+            t
+        };
+        let mut link = connect();
+        assert_eq!(link.stats.records_read, 2);
+        let delta = record(updates(&version, &update));
+        let mut repeated = 0;
+        eprintln!("reconnect fixture {}", dir.display());
+        for cut in 1..=5 {
+            drop(link);
+            OpenOptions::new()
+                .append(true)
+                .open(&paths[1])
+                .unwrap()
+                .write_all(&delta)
+                .unwrap();
+            test_fs::READ_BYTES.set(0);
+            link = connect();
+            let read = test_fs::READ_BYTES.get();
+            let old = read - delta.len();
+            repeated += old;
+            eprintln!("cut={cut} read={read} fresh={} repeated={old}", delta.len());
+        }
+        eprintln!("five reconnects repeated={repeated}");
+        assert!(repeated < 5 * 2 * 1024);
+        assert_eq!(link.stats.records_read, 1);
+    }
+
+    #[test]
+    fn resume_rejects_replaced_rewritten_shorter_or_unimported_logs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let path = dir.join("updates/root/peer.log");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let b = blobs();
+        let snapshot = record(snapshot(&b.v1, &b.snap1));
+        let delta = record(updates(&b.v2, &b.update));
+        let original = [header("root"), snapshot.clone(), delta.clone()].concat();
+        for change in ["replace", "generation", "truncate", "tail", "pending"] {
+            fs::write(&path, &original).unwrap();
+            let resume = Resume::default();
+            let connect = |held: &VersionVector| {
+                let mut t = transport(dir, "me", quick());
+                t.resume_from(resume.clone());
+                if t.previous.is_some() {
+                    assert!(t.recv().unwrap().is_none());
+                }
+                t.on_hello(vec![(root(), held.clone())]).unwrap();
+                t.poll();
+                assert!(t.last_error().is_none(), "{:?}", t.last_error());
+                t
+            };
+            assert_eq!(connect(&b.v2).stats.records_read, 2);
+            match change {
+                "replace" => {
+                    let replacement = path.with_extension("tmp");
+                    fs::write(&replacement, &original).unwrap();
+                    fs::rename(replacement, &path).unwrap();
+                }
+                "generation" => {
+                    let bytes = [header("root"), snapshot.clone(), delta.clone()].concat();
+                    assert_eq!(bytes.len(), original.len());
+                    fs::write(&path, bytes).unwrap();
+                }
+                "truncate" => fs::write(&path, &original[..original.len() - delta.len()]).unwrap(),
+                "tail" => {
+                    let mut changed = original.clone();
+                    *changed.last_mut().unwrap() ^= 1;
+                    fs::write(&path, changed).unwrap();
+                }
+                _ => {}
+            }
+            let t = connect(if change == "pending" { &b.v1 } else { &b.v2 });
+            let expected = if matches!(change, "truncate" | "tail") {
+                1
+            } else {
+                2
+            };
+            assert_eq!(t.stats.records_read, expected, "{change}");
+            assert_eq!(
+                t.sources[&path].logged,
+                if expected == 2 {
+                    b.v2.clone()
+                } else {
+                    b.v1.clone()
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn resume_keeps_own_claims_and_repairs_only_our_torn_suffix() {
+        let tmp = tempfile::tempdir().unwrap();
+        let resume = Resume::default();
+        let b = blobs();
+        let connect = || {
+            let mut t = transport(tmp.path(), "me", quick());
+            t.resume_from(resume.clone());
+            t.on_hello(vec![(root(), b.v2.clone())]).unwrap();
+            t.poll();
+            t
+        };
+        let mut first = connect();
+        first.send(snapshot(&b.v1, &b.snap1)).unwrap();
+        first.send(updates(&b.v2, &b.update)).unwrap();
+        let path = first.log_path(&root());
+        let good = fs::read(&path).unwrap();
+        let peer = path.with_file_name("peer.log");
+        fs::write(&peer, &good).unwrap();
+        first.poll();
+        drop(first);
+        for p in [&path, &peer] {
+            OpenOptions::new()
+                .append(true)
+                .open(p)
+                .unwrap()
+                .write_all(b"torn")
+                .unwrap();
+        }
+        let mut second = connect();
+        assert_eq!(second.stats.repairs, 1);
+        assert_eq!(second.stats.records_read, 0);
+        assert_eq!(second.folder[&root()], b.v2);
+        assert_eq!(second.others[&root()], b.v2);
+        assert_eq!(second.own[&root()].vmax, b.v2);
+        assert_eq!(fs::read(path).unwrap(), good);
+        assert_eq!(fs::metadata(peer).unwrap().len(), good.len() as u64 + 4);
+        second.send(snapshot(&b.v1, &b.snap1)).unwrap();
+        assert_eq!(second.stats.snapshots_appended, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resume_retries_a_busy_share_but_propagates_real_io_errors() {
+        let path = Path::new("log");
+        let mut calls = 0;
+        transient(path, || {
+            calls += 1;
+            if calls == 1 {
+                Err(io::ErrorKind::WouldBlock.into())
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap();
+        assert_eq!(calls, 2);
+        let err = transient::<()>(path, || Err(io::ErrorKind::BrokenPipe.into())).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
     }
 
     /// The first edit of someone who just opened the project: the others have

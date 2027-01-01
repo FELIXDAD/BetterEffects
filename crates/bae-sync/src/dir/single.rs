@@ -11,13 +11,20 @@ use super::*;
 
 use bae_model::project::{
     Inode, ProjectDocs, SavingLock, TEAM_SUFFIX, WriteJob, clear_read_only, file_id, files_not_in,
-    find_project, folder_of, hide_folder, inode_of, team_folder,
+    find_project, folder_of, hide_folder, team_folder,
 };
 use bae_model::{OpenOptions as ProjectOpenOptions, Project};
 
 use crate::history::{HISTORY_FILE, History};
 use crate::lines::{BRANCHES_DIR, Lines};
 use crate::transport::FileNotes;
+
+#[cfg(not(windows))]
+use bae_model::project::inode_of;
+#[cfg(windows)]
+fn inode_of(path: &Path) -> Option<Inode> {
+    bae_model::durable::file_identity(&File::open(path).ok()?)
+}
 
 /// Names the project a team folder is of ([`file_id`]).
 const ID_FILE: &str = "project-id";
@@ -203,6 +210,17 @@ impl FileBase {
         };
         base.note_id()?;
         Ok(base)
+    }
+
+    // A reconnect still checks length and mtime in poll_file. A rename,
+    // a different project at this path, or a replacement must not inherit
+    // the versions from the last read.
+    pub(super) fn same_base(&self, old: &Self) -> bool {
+        self.path == old.path
+            && self.id.is_some()
+            && self.id == old.id
+            && self.inode.is_some()
+            && self.inode == old.inode
     }
 
     /// Notes in the team folder which project it is of.

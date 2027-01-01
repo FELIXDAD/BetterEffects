@@ -494,7 +494,7 @@ impl Reader {
     /// rewritten (a new generation: a compaction or takeover, whose
     /// snapshot holds everything the old one had).
     fn read_log(&mut self, doc: DocKey, path: &Path, pass: &mut Pass) -> Result<(), SyncError> {
-        let mut f = match super::open_log_to_read(path) {
+        let mut f = match transient(path, || super::open_log_to_read(path)) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 pass.unsettled = true;
@@ -502,7 +502,7 @@ impl Reader {
             }
             Err(e) => return Err(SyncError::io(path)(e)),
         };
-        let header = read_header_kind(&mut f).map_err(SyncError::io(path))?;
+        let header = transient(path, || read_header_kind(&mut f)).map_err(SyncError::io(path))?;
         let src = self.logs.entry(path.to_owned()).or_default();
         let (header, header_len) = match header {
             Header::Known(header, len) => (header, len),
@@ -540,7 +540,7 @@ impl Reader {
         f.seek(SeekFrom::Start(src.offset))
             .map_err(SyncError::io(path))?;
         let mut buf = Vec::new();
-        f.read_to_end(&mut buf).map_err(SyncError::io(path))?;
+        transient(path, || f.read_to_end(&mut buf)).map_err(SyncError::io(path))?;
         // Up to a record being appended (torn) or damaged, as links read.
         let (payloads, consumed) = parse_records(&buf);
         src.offset += consumed as u64;

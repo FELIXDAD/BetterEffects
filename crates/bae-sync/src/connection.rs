@@ -498,6 +498,7 @@ impl Drop for Releasing {
 
 /// What a connect worker needs (everything but the target).
 struct Worker {
+    resume: crate::dir::Resume,
     client: ClientId,
     folder: DirConfig,
     /// Shared folders: join read-only when our lock file is denied, even if
@@ -640,7 +641,7 @@ impl Worker {
                 // there either; otherwise it was the lock file (one being
                 // deleted), and a later attempt gets it. Unless it was
                 // denied a few times in a row already: then it stays so.
-                let (dir, access) = match open_folder(path, &client, &self.folder) {
+                let (mut dir, access) = match open_folder(path, &client, &self.folder) {
                     Ok(dir) => (dir, Access::Write),
                     Err(e) => {
                         let denied =
@@ -655,6 +656,7 @@ impl Worker {
                         (dir, Access::Read)
                     }
                 };
+                dir.resume_from(self.resume.clone());
                 let tick = self.io_tick.unwrap_or(FOLDER_TICK);
                 let has_updates = dir.has_updates();
                 Ok(Link {
@@ -844,6 +846,7 @@ impl Alarm {
 /// Remote changes are imported with `Stage::import_updates` and never enter
 /// an undo stack (spec §1).
 pub struct Connection {
+    resume: crate::dir::Resume,
     target: Target,
     config: ConnectionConfig,
     session: SyncSession,
@@ -936,6 +939,7 @@ impl Connection {
         let alarm = Alarm::spawn(config.wake.clone());
         let rng = RandomState::new().hash_one(config.client.as_str()) | 1;
         let mut c = Connection {
+            resume: Default::default(),
             target,
             config,
             session,
@@ -1526,6 +1530,7 @@ impl Connection {
         folder.rejoin |= self.rejoin;
         folder.first &= !self.rejoin;
         let worker = Worker {
+            resume: self.resume.clone(),
             client: self.config.client.clone(),
             folder,
             read_only_if_denied: self.lock_denied >= LOCK_DENIED_ATTEMPTS,
