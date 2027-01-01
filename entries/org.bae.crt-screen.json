@@ -20,6 +20,9 @@
     "zh-CN": "显像管屏幕"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/crt-screen",
+  "shelves": [
+    "effect/stylize"
+  ],
   "summary": {
     "en": "An old television: scanlines, phosphor dots, a curved glass.",
     "zh-CN": "老电视的画面：扫描线、荧光点、弧面玻璃。"

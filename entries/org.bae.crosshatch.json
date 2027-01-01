@@ -20,6 +20,9 @@
     "zh-CN": "素描排线"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/crosshatch",
+  "shelves": [
+    "effect/stylize"
+  ],
   "summary": {
     "en": "Draws the picture with a pen: more lines where it is darker.",
     "zh-CN": "用笔画出画面：越暗的地方线越多。"

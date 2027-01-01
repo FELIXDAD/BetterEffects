@@ -20,6 +20,9 @@
     "zh-CN": "循环关键帧"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/loop-keys",
+  "shelves": [
+    "script/keyframe"
+  ],
   "summary": {
     "en": "Repeats the keyframes of the selected layers until they end.",
     "zh-CN": "让选中图层的关键帧一直重复到图层结束。"

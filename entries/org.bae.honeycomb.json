@@ -20,6 +20,9 @@
     "zh-CN": "蜂窝马赛克"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/honeycomb",
+  "shelves": [
+    "effect/stylize"
+  ],
   "summary": {
     "en": "The picture in cells: hexagons, triangles or diamonds.",
     "zh-CN": "把画面拼成一格一格：六边形、三角形或菱形。"

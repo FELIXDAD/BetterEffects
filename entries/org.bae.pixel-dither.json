@@ -20,6 +20,9 @@
     "zh-CN": "像素抖动"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/pixel-dither",
+  "shelves": [
+    "effect/stylize"
+  ],
   "summary": {
     "en": "Big pixels and few colours, as on an old computer.",
     "zh-CN": "大像素、少颜色，像老电脑的画面。"

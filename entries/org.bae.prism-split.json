@@ -20,6 +20,9 @@
     "zh-CN": "棱镜色散"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/prism-split",
+  "shelves": [
+    "effect/stylize"
+  ],
   "summary": {
     "en": "Splits the light into its colours along a line or from a point.",
     "zh-CN": "沿一条线或从一个点把光分成七彩。"

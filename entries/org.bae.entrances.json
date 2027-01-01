@@ -20,6 +20,10 @@
     "zh-CN": "入场和出场"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/entrances",
+  "shelves": [
+    "preset/in",
+    "preset/out"
+  ],
   "summary": {
     "en": "15 presets that bring any layer in or take it out.",
     "zh-CN": "15 个预设，让任何图层进来或离开。"

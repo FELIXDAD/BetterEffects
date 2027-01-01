@@ -20,6 +20,9 @@
     "zh-CN": "控制器"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/controller",
+  "shelves": [
+    "script/layer"
+  ],
   "summary": {
     "en": "One null for all selected layers: move it and they come along.",
     "zh-CN": "给选中的图层建一个空对象，动它就一起动。"

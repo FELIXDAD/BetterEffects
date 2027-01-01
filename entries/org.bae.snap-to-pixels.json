@@ -20,6 +20,9 @@
     "zh-CN": "对齐到像素"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/snap-to-pixels",
+  "shelves": [
+    "script/organize"
+  ],
   "summary": {
     "en": "Puts layers on whole pixels, so that text and lines are sharp.",
     "zh-CN": "把图层放到整像素上，文字和线条不发虚。"

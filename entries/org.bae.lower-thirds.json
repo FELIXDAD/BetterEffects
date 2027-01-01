@@ -20,6 +20,9 @@
     "zh-CN": "人名条"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/lower-thirds",
+  "shelves": [
+    "template/lower-third"
+  ],
   "summary": {
     "en": "Three name tags for interviews and reports, ready to be written into.",
     "zh-CN": "三种采访和报道用的人名条，改字就能用。"

@@ -20,6 +20,9 @@
     "zh-CN": "动态网格"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/motion-grid",
+  "shelves": [
+    "effect/generate"
+  ],
   "summary": {
     "en": "A grid for backgrounds, flat or as a floor to the horizon.",
     "zh-CN": "做背景的网格，平铺或铺成通向地平线的地面。"

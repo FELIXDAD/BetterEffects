@@ -20,6 +20,9 @@
     "zh-CN": "循环动效"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/loops",
+  "shelves": [
+    "preset/emphasis-loop"
+  ],
   "summary": {
     "en": "9 presets that keep a layer moving for as long as it is there.",
     "zh-CN": "9 个预设，让图层一直动着，直到结束。"

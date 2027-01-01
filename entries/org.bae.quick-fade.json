@@ -20,6 +20,9 @@
     "zh-CN": "快速淡入淡出"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/quick-fade",
+  "shelves": [
+    "script/keyframe"
+  ],
   "summary": {
     "en": "Fades the selected layers in, out, or both.",
     "zh-CN": "给选中的图层加淡入、淡出，或者两头都加。"

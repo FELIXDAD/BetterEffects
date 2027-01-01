@@ -20,6 +20,9 @@
     "zh-CN": "双色调"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/duotone",
+  "shelves": [
+    "effect/color-correction"
+  ],
   "summary": {
     "en": "Maps dark, middle and light to colours of your own.",
     "zh-CN": "把暗部、中间调和亮部换成自己选的颜色。"

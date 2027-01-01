@@ -20,6 +20,9 @@
     "zh-CN": "文字动画"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/text-motion",
+  "shelves": [
+    "preset/text"
+  ],
   "summary": {
     "en": "10 presets that animate a text letter by letter.",
     "zh-CN": "10 个预设，让文字一个字一个字地动。"

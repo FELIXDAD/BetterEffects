@@ -20,6 +20,9 @@
     "zh-CN": "错开图层"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/stagger",
+  "shelves": [
+    "script/layer"
+  ],
   "summary": {
     "en": "Starts the selected layers one after the other.",
     "zh-CN": "让选中的图层一个接一个开始。"

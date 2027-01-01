@@ -20,6 +20,9 @@
     "zh-CN": "半调网点"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/halftone",
+  "shelves": [
+    "effect/stylize"
+  ],
   "summary": {
     "en": "Prints the picture as dots, like a newspaper or a comic.",
     "zh-CN": "把画面印成网点，像报纸和漫画。"

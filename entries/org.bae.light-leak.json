@@ -20,6 +20,9 @@
     "zh-CN": "漏光"
   },
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/light-leak",
+  "shelves": [
+    "effect/generate"
+  ],
   "summary": {
     "en": "Warm light that drifts over the picture, as on film.",
     "zh-CN": "暖色的光在画面上飘过，像胶片漏光。"
