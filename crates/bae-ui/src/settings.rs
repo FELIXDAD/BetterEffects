@@ -1763,6 +1763,11 @@ fn swatch(ui: &mut Ui, c: Color32) {
 
 /// A Color Theme card: a small picture of the theme above its name.
 fn theme_card(ui: &mut Ui, id: &str, name: &str, selected: bool) -> bool {
+    // The general "Light" translation names a light layer, not a brightness.
+    let name = match (id, crate::i18n::lang()) {
+        ("light", crate::Lang::Zh) => "浅色",
+        _ => name,
+    };
     let (bg, fg) = match id {
         "light" => (Color32::from_gray(0xe1), Color32::from_gray(0x50)),
         "dark" => (Color32::from_gray(0x32), Color32::from_gray(0xb8)),
