@@ -1649,7 +1649,7 @@ pub(crate) fn edit_peers(
             out.extend(
                 s.selected_props
                     .iter()
-                    .filter(|(p, a)| a == attr && same_owner(stage, path, p))
+                    .filter(|(p, a)| a == attr && p != path && same_owner(stage, path, p))
                     .map(|(p, _)| p.clone()),
             );
         }
