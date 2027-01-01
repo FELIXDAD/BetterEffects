@@ -786,6 +786,46 @@ pub fn baseline_offset(galley: &Galley) -> f32 {
         .unwrap_or(galley.size().y * 0.8)
 }
 
+/// Top of a single-line label whose visible glyphs share the control strip's
+/// center. Keep the fractional origin until epaint snaps it to device pixels.
+pub fn strip_top(galley: &Galley, center: f32) -> f32 {
+    let ink = galley.mesh_bounds;
+    center
+        - if ink.is_positive() {
+            ink.center().y
+        } else {
+            galley.size().y * 0.5
+        }
+}
+
+/// A non-interactive control-strip label with the same accessibility as `Ui::label`.
+pub fn strip_label(ui: &mut egui::Ui, text: egui::RichText) -> egui::Response {
+    let (mut at, galley, response) = egui::Label::new(text).extend().layout_in_ui(ui);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), galley.text())
+    });
+    at.y = strip_top(&galley, ui.max_rect().center().y);
+    ui.painter().galley(at, galley, ui.visuals().text_color());
+    response
+}
+
+/// Paint a control-strip label. Preserve its layout width and horizontal anchor.
+pub fn strip_text(
+    p: &egui::Painter,
+    pos: egui::Pos2,
+    anchor: egui::Align2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+) -> egui::Rect {
+    let galley = p.layout_no_wrap(text.to_owned(), font, color);
+    let mut at = anchor.anchor_size(pos, galley.size()).min;
+    at.y = strip_top(&galley, pos.y);
+    let rect = egui::Rect::from_min_size(at, galley.size());
+    p.galley(at, galley, color);
+    rect
+}
+
 pub fn body() -> FontId {
     font(skin_style().font.size)
 }

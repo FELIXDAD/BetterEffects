@@ -54,6 +54,7 @@ pub struct HotNumber<'a> {
     parse: Option<ParseText<'a>>,
     edit_now: bool,
     text_inset: f32,
+    in_strip: bool,
     /// [`HotNumber::typed_from`].
     own: Option<f64>,
 }
@@ -76,8 +77,15 @@ impl<'a> HotNumber<'a> {
             parse: None,
             edit_now: false,
             text_inset: 1.5,
+            in_strip: false,
             own: None,
         }
+    }
+
+    /// Align the painted number with the icons in a control strip.
+    pub fn in_strip(mut self) -> Self {
+        self.in_strip = true;
+        self
     }
 
     /// The number the text field opens with and typing changes, where that is
@@ -510,7 +518,11 @@ impl Widget for HotNumber<'_> {
                 }
                 let galley_pos = pos2(
                     rect.left() + self.text_inset,
-                    rect.center().y - galley.size().y / 2.0,
+                    if self.in_strip {
+                        theme::strip_top(&galley, rect.center().y)
+                    } else {
+                        rect.center().y - galley.size().y / 2.0
+                    },
                 );
                 p.galley(galley_pos, galley, color::ACCENT);
                 if self.width.is_some() {
@@ -772,6 +784,22 @@ pub fn checkbox_named(
     name: &str,
     gap: f32,
 ) -> Response {
+    checkbox_layout(ui, checked, label, name, gap, false)
+}
+
+/// A toolbar checkbox with its label centered on the surrounding icons.
+pub fn strip_checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
+    checkbox_layout(ui, checked, label, label, Toggle::GAP, true)
+}
+
+fn checkbox_layout(
+    ui: &mut Ui,
+    checked: &mut bool,
+    label: &str,
+    name: &str,
+    gap: f32,
+    in_strip: bool,
+) -> Response {
     crate::read_only::lockable(ui, |ui| {
         let (layout, mut resp) = Toggle::allocate(ui, label, gap);
         if resp.clicked() {
@@ -780,7 +808,7 @@ pub fn checkbox_named(
         }
         let resp = resp.labeled_toggle(egui::WidgetType::Checkbox, name, *checked);
         let on = *checked;
-        layout.paint(ui, &resp, |p, b, ink| {
+        layout.paint(ui, &resp, in_strip, |p, b, ink| {
             if on {
                 p.rect_filled(b, Toggle::RADIUS, ink);
                 icons::paint(
@@ -809,7 +837,7 @@ pub fn radio(ui: &mut Ui, selected: bool, label: &str) -> Response {
     crate::read_only::lockable(ui, |ui| {
         let (layout, resp) = Toggle::allocate(ui, label, Toggle::GAP);
         let resp = resp.labeled_toggle(egui::WidgetType::RadioButton, label, selected);
-        layout.paint(ui, &resp, |p, b, ink| {
+        layout.paint(ui, &resp, false, |p, b, ink| {
             // Two discs rather than a stroked circle: egui strokes a circle
             // outside its radius, which would grow the control past 12 pt.
             let ring = if selected { 3.5 } else { 2.0 };
@@ -858,7 +886,13 @@ impl Toggle {
     }
 
     /// Paints the control with `paint(painter, box, ink)` and the label.
-    fn paint(self, ui: &Ui, resp: &Response, paint: impl FnOnce(&egui::Painter, Rect, Color32)) {
+    fn paint(
+        self,
+        ui: &Ui,
+        resp: &Response,
+        in_strip: bool,
+        paint: impl FnOnce(&egui::Painter, Rect, Color32),
+    ) {
         if !ui.is_rect_visible(self.rect) {
             return;
         }
@@ -887,7 +921,11 @@ impl Toggle {
         p.galley_with_override_text_color(
             pos2(
                 b.right() + self.gap,
-                self.rect.center().y - self.galley.size().y / 2.0,
+                if in_strip {
+                    theme::strip_top(&self.galley, self.rect.center().y)
+                } else {
+                    self.rect.center().y - self.galley.size().y / 2.0
+                },
             ),
             self.galley,
             if enabled {
@@ -1812,9 +1850,21 @@ fn dropdown_field(ui: &mut Ui, field: FieldSlot, text: &str, label: &str) -> Res
     resp
 }
 
+/// Height reserved for a search field, including its frame.
+pub const SEARCH_HEIGHT: f32 = 20.0;
+
 /// Search field with the magnifier-and-chevron glyph on the left.
 pub fn search_field(ui: &mut Ui, text: &mut String, width: f32) -> Response {
-    let height = 20.0;
+    search(ui, text, width, false)
+}
+
+/// Search field aligned with the other icons in a control strip.
+pub fn strip_search(ui: &mut Ui, text: &mut String, width: f32) -> Response {
+    search(ui, text, width, true)
+}
+
+fn search(ui: &mut Ui, text: &mut String, width: f32, in_strip: bool) -> Response {
+    let height = SEARCH_HEIGHT;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let p = ui.painter();
     // Accessibility Color Contrast: a black well with a bright border (AE 26).
@@ -1834,7 +1884,14 @@ pub fn search_field(ui: &mut Ui, text: &mut String, width: f32) -> Response {
         Rect::from_center_size(pos2(rect.left() + 11.0, rect.center().y), Vec2::splat(13.0));
     icons::paint(p, glass, Icon::Search, color::ICON);
     let chev = Rect::from_center_size(
-        pos2(rect.left() + 20.0, rect.center().y + 1.0),
+        pos2(
+            rect.left() + 20.0,
+            if in_strip {
+                rect.center().y
+            } else {
+                rect.center().y + 1.0
+            },
+        ),
         Vec2::splat(9.0),
     );
     icons::paint(p, chev, Icon::ChevronDown, color::ICON);
@@ -1943,7 +2000,7 @@ pub fn workspace_bar(
     const GAP: f32 = 13.0;
     const MENU_W: f32 = 8.0;
     const SPACING: f32 = 24.0;
-    const BASELINE: f32 = 25.0;
+    let mid = rect.center().y;
     let mut event = None;
     let font = theme::body();
     let overflow_w = 30.0;
@@ -1970,18 +2027,18 @@ pub fn workspace_bar(
         } else {
             color::TAB_INACTIVE
         };
-        let top = rect.top() + BASELINE - theme::baseline_offset(&galley);
+        let top = theme::strip_top(&galley, mid);
         let text_w = galley.size().x;
         ui.painter()
             .galley_with_override_text_color(pos2(x, top), galley, tc);
         if is_active {
             let mr = Rect::from_center_size(
-                pos2(x + text_w + GAP + MENU_W / 2.0, rect.top() + BASELINE - 4.0),
+                pos2(x + text_w + GAP + MENU_W / 2.0, mid),
                 Vec2::splat(16.0),
             );
             // AE's thin menu glyph: three 8 × 1 pt lines 3 pt apart.
             let lx = (mr.center().x - MENU_W / 2.0).round();
-            let ly = (mr.center().y - 0.5).round();
+            let ly = mid - 0.5;
             for dy in [-3.0, 0.0, 3.0] {
                 ui.painter().rect_filled(
                     Rect::from_min_size(pos2(lx, ly + dy), Vec2::new(MENU_W, 1.0)),
@@ -2023,10 +2080,7 @@ pub fn workspace_bar(
         }
         x += w + SPACING;
     }
-    let r = Rect::from_center_size(
-        pos2(rect.right() - 27.0, rect.top() + BASELINE - 4.5),
-        Vec2::splat(14.0),
-    );
+    let r = Rect::from_center_size(pos2(rect.right() - 27.0, mid), Vec2::splat(14.0));
     let resp = ui
         .interact(r, ui.id().with("bae-workspace-more"), Sense::click())
         .labeled(egui::WidgetType::Button, tr("Workspace Menu"));
