@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 pub struct PluginSettings {
     /// Plug-ins that are there and are not loaded, by id (whatever the version).
     pub disabled: BTreeSet<String>,
+    /// Plug-ins the user has at the top of what is installed, by id.
+    pub pinned: BTreeSet<String>,
     /// How long their effects take ([`crate::trial::Outcome`]).
     pub tried: BTreeMap<String, String>,
 }
@@ -31,6 +33,17 @@ impl PluginSettings {
     /// card, and nobody wanted it back.
     pub fn too_slow(&self, id: &str) -> bool {
         self.disabled.contains(id) && crate::trial::failed(&self.tried, id)
+    }
+
+    /// The plug-in `id` is at the top from now on, or not any more.
+    pub fn pin(file: &SettingsFile<Self>, id: &str, pinned: bool) -> std::io::Result<()> {
+        crate::trial::change(file, |settings| {
+            if pinned {
+                settings.pinned.insert(id.to_owned());
+            } else {
+                settings.pinned.remove(id);
+            }
+        })
     }
 
     /// Whether the plug-in `id` is loaded from now on. One that was too slow is tried again when
