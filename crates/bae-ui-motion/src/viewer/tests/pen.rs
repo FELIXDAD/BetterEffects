@@ -279,3 +279,79 @@ fn command_alt_makes_the_selection_tool_the_vertex_tools() {
     assert!(h.viewer.pen.drawing.is_none());
     assert_eq!(h.tools().lock().current(), Tool::Selection);
 }
+
+#[test]
+fn viewer_tool_adds_an_ordinary_path_and_one_undo_step_per_point() {
+    use crate::tools::extensions::Replacement;
+    use bae_motion::tool_path::Pen;
+    use std::sync::Arc;
+    for mask in [true, false] {
+        let mut h = H::new();
+        if mask {
+            let layer = h.layer("solid");
+            h.select(&[&layer]);
+        }
+        let tool = Arc::new(Pen::new("org.bae.bspline", "bspline", true));
+        let reg = bae_app::Registry::default();
+        let replacement = Replacement {
+            name: "B-Spline Pen".into(),
+            command: tool.clone(),
+            code: Arc::new(
+                bae_script::tool::prepare(include_str!(
+                    "../../../../../plugins/examples/bspline/tool.js"
+                ))
+                .unwrap(),
+            ),
+        };
+        h.tools().lock().install_extensions(
+            "org.bae.bspline",
+            std::iter::once(replacement),
+            std::iter::empty(),
+            &reg,
+        );
+        h.reg.register_dyn(reg.get(tool.id()).unwrap()).unwrap();
+        h.tools().lock().choose_pen(Some(tool.id()));
+        h.tools().lock().set(Tool::Pen);
+        let place = |h: &mut H, x: f64| {
+            let mut r = h.click(x, 80., Modifiers::NONE);
+            for _ in 0..50 {
+                if !r.invocations.is_empty() {
+                    break;
+                }
+                std::thread::yield_now();
+                r = h.frame(Vec::new(), Modifiers::NONE);
+            }
+            one(&r, tool.id());
+            h.apply(&r);
+        };
+        place(&mut h, 100.);
+        let layer = query::comp_layers(&h.stage, &h.comp)[0].clone();
+        let path = if mask {
+            h.stage.children(&layer.child("masks").unwrap())[0].clone()
+        } else {
+            h.contents(&h.contents(&layer)[0])[0].clone()
+        };
+        let read = |h: &H| {
+            tool.controls(&h.stage, &path, bae_model::Time::ZERO)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        assert_eq!(read(&h), 1);
+        let point = h.bezier(&path);
+        place(&mut h, 320.);
+        assert_eq!(read(&h), 2);
+        h.stage.undo(&h.author).unwrap();
+        assert_eq!(read(&h), 1);
+        assert_eq!(h.bezier(&path), point);
+        h.tools().lock().install_extensions(
+            "org.bae.bspline",
+            std::iter::empty(),
+            std::iter::empty(),
+            &reg,
+        );
+        assert!(h.tools().lock().selected_pen().is_none());
+        assert!(reg.get(tool.id()).is_none());
+    }
+}

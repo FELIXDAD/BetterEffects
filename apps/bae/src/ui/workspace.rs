@@ -479,6 +479,7 @@ pub struct Workspace {
     /// Preferences (app resource `Arc<PrefsStore>`; in memory when absent).
     prefs: Arc<bae_prefs::PrefsStore>,
     settings: bae_ui::settings::SettingsDialog,
+    tools: bae_ui_motion::tools::SharedTools,
     /// The names of the graphics cards, and that of the one in use.
     graphics_cards: (Vec<String>, String),
     audio_page_visible: bool,
@@ -611,6 +612,7 @@ impl Workspace {
             updates: None,
             busy: None,
             prefs,
+            tools: app.resource::<bae_ui_motion::tools::SharedTools>().cloned().unwrap_or_default(),
             settings: bae_ui::settings::SettingsDialog::default()
                 .with_cache_root(
                     app.resource::<bae_platform::AppDirs>()
@@ -685,6 +687,8 @@ impl Workspace {
         });
         let (cards, used) = &self.graphics_cards;
         self.settings.set_graphics_cards(cards.clone(), used);
+        let tools = self.tools.lock();
+        self.settings.set_pens(tools.pen_choices(),tools.selected_pen());
         self.settings.open(page, &current);
         // The default app for .aep files may have changed meanwhile.
         self.aep_query = true;
@@ -1561,10 +1565,11 @@ impl Workspace {
                 }
             } else {
                 self.prefs.preview_display(None);
-                if let bae_ui::settings::Outcome::Ok(prefs) = outcome
-                    && let Err(error) = self.prefs.set(prefs)
-                {
-                    out.push(bae_ui::panel::settings_not_saved(&error));
+                if let bae_ui::settings::Outcome::Ok(prefs) = outcome {
+                    match self.prefs.set(prefs) {
+                        Ok(_) => self.tools.lock().choose_pen(self.settings.chosen_pen()),
+                        Err(error) => out.push(bae_ui::panel::settings_not_saved(&error)),
+                    }
                 }
                 bae_ui::settings::apply(&self.prefs.current());
                 ui.ctx().request_repaint();

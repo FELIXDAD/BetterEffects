@@ -213,3 +213,94 @@ fn feather_topology_is_optional_and_other_keys_keep_their_own_geometry() {
     assert_eq!(keys[0].vertices, base.vertices);
     assert_ne!(keys[0].vertices, keys[1].vertices);
 }
+
+#[test]
+fn viewer_tool_keyed_controls_undo_with_their_path_and_never_replace_an_external_edit() {
+    use bae_motion::tool_path::{Edit, Pen};
+    use std::sync::Arc;
+    let mut fx = Fx::new();
+    let mask = fx.mask();
+    let tool = Arc::new(Pen::new("org.bae.bspline", "bspline", true));
+    fx.reg.register_dyn(tool.clone()).unwrap();
+    let original = fx.path(&mask);
+    let mut changed = original.clone();
+    changed.vertices[0][0] += 15.;
+    let submit = |fx: &mut Fx, at, shape: BezierPath, controls: Json| {
+        let (ticket, done) = tool.queue(
+            &fx.stage,
+            at,
+            Edit::Replace {
+                path: mask.clone(),
+                shape,
+            },
+            Some(controls),
+        );
+        fx.run(tool.id(), ticket.clone());
+        assert_eq!(done.try_recv().unwrap(), mask);
+        assert!(fx.try_run(tool.id(), ticket).is_err());
+    };
+    submit(&mut fx, Time::ZERO, changed.clone(), json!([1]));
+    assert_eq!(tool.controls(&fx.stage, &mask, second()), Some(json!([1])));
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(fx.path(&mask), original);
+    assert_eq!(tool.controls(&fx.stage, &mask, second()), None);
+    fx.run(
+        "attr.set_animated",
+        json!({"path":mask,"attr":"path","animated":true,"time":0}),
+    );
+    submit(&mut fx, Time::ZERO, changed.clone(), json!([2]));
+    submit(&mut fx, second(), original.clone(), json!([3]));
+    assert_eq!(
+        tool.controls(&fx.stage, &mask, Time::ZERO),
+        Some(json!([2]))
+    );
+    assert_eq!(tool.controls(&fx.stage, &mask, second()), Some(json!([3])));
+    assert_eq!(
+        tool.controls(&fx.stage, &mask, Time::from_seconds(0.5)),
+        None
+    );
+    let (ticket, _done) = tool.queue(
+        &fx.stage,
+        second(),
+        Edit::Replace {
+            path: mask.clone(),
+            shape: original,
+        },
+        Some(json!([4])),
+    );
+    let mut params = serde_json::to_value(&changed).unwrap();
+    params["time"] = json!(second());
+    params["path"] = json!(mask);
+    fx.run("path.set_vertices", params);
+    assert!(fx.try_run(tool.id(), ticket).is_err());
+    assert_eq!(tool.controls(&fx.stage, &mask, second()), None);
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(tool.controls(&fx.stage, &mask, second()), Some(json!([3])));
+}
+
+#[test]
+fn viewer_tool_denied_storage_or_exhausted_quota_leaves_no_partial_path() {
+    use bae_motion::tool_path::{Edit, Pen};
+    use std::sync::Arc;
+    for allowed in [true, false] {
+        let mut fx = Fx::new();
+        let mask = fx.mask();
+        let tool = Arc::new(Pen::new("org.bae.bspline", "bspline", allowed));
+        fx.reg.register_dyn(tool.clone()).unwrap();
+        let before = fx.path(&mask);
+        let mut shape = before.clone();
+        shape.vertices[0][0] += 9.;
+        let controls = Json::String("x".repeat(bae_motion::extension_data::MAX_SCOPE));
+        let (params, _done) = tool.queue(
+            &fx.stage,
+            Time::ZERO,
+            Edit::Replace {
+                path: mask.clone(),
+                shape,
+            },
+            Some(controls),
+        );
+        assert!(fx.try_run(tool.id(), params).is_err());
+        assert_eq!(fx.path(&mask), before);
+    }
+}

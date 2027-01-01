@@ -141,6 +141,7 @@ pub mod text_outlines;
 pub mod text_paste;
 pub mod text_path;
 pub mod time;
+pub mod tool_path;
 pub mod tracker;
 pub mod unprecompose;
 mod util;

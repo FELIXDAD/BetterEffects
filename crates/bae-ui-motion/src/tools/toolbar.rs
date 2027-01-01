@@ -297,10 +297,15 @@ impl AeToolbar {
                             .size()
                             .x
                     };
+                    let (pens,chosen) = if group == Group::Pen {
+                        let tools=self.tools.lock();
+                        (tools.pen_choices(),tools.selected_pen().map(str::to_owned))
+                    } else { Default::default() };
                     let longest = group
                         .members()
                         .iter()
                         .map(|t| measure(tr(t.name())))
+                        .chain(pens.iter().map(|(_,name)|measure(tr(name))))
                         .fold(0.0, f32::max);
                     // Icon gutter, label, gap, shortcut, right inset.
                     let width = (36.0 + longest + 20.0 + measure(&key) + 8.0)
@@ -308,8 +313,18 @@ impl AeToolbar {
                         .max(220.0);
                     ui.set_width(width);
                     for &tool in group.members() {
-                        if flyout_row(ui, tool, tool == shown, &key) {
+                        let builtin = tool != Tool::Pen || chosen.is_none();
+                        if flyout_row(ui, tool, tr(tool.name()), tool == shown && builtin, &key) {
+                            if tool == Tool::Pen { self.tools.lock().choose_pen(None); }
                             picked = Some(tool);
+                        }
+                        if tool == Tool::Pen {
+                            for (id,name) in &pens {
+                                if flyout_row(ui, tool, tr(name), tool == shown && chosen.as_ref()==Some(id), "") {
+                                    self.tools.lock().choose_pen(Some(id));
+                                    picked=Some(tool);
+                                }
+                            }
                         }
                     }
                 });
@@ -779,10 +794,10 @@ fn small(text: &str) -> egui::RichText {
         .color(color::TEXT)
 }
 
-fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> bool {
+fn flyout_row(ui: &mut Ui, tool: Tool, label: &str, current: bool, key: &str) -> bool {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
-    let resp = resp.labeled_toggle(egui::WidgetType::RadioButton, tr(tool.name()), current);
+    let resp = resp.labeled_toggle(egui::WidgetType::RadioButton, label, current);
     let p = ui.painter();
     // The toolbar still owns the press. Hit-test this frame’s popup geometry
     // directly, including when a move and release arrive in the same frame.
@@ -809,7 +824,7 @@ fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> bool {
     p.text(
         rect.left_center() + vec2(36.0, 0.0),
         Align2::LEFT_CENTER,
-        tr(tool.name()),
+        label,
         theme::body(),
         color::TEXT_STRONG,
     );

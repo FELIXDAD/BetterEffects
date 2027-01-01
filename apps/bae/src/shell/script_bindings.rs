@@ -8,6 +8,8 @@ use std::sync::Arc;
 #[derive(Debug)]
 struct Bindings {
     frame: Arc<crate::cep::Frame>,
+    tools: bae_ui_motion::tools::SharedTools,
+    commands: Arc<Registry<dyn bae_model::DynCommand>>,
     panels: Arc<Registry<bae_ui::PanelKind>>,
     menu: Arc<Registry<MenuItemSpec>>,
     keys: Arc<Registry<KeymapBindings>>,
@@ -16,8 +18,15 @@ struct Bindings {
 pub(super) fn install(app: &mut AppBuilder) {
     let frame = Arc::new(crate::cep::Frame::default());
     app.insert_resource(frame.clone());
+    let tools = app.resource::<bae_ui_motion::tools::SharedTools>().cloned().unwrap_or_else(|| {
+        let tools=bae_ui_motion::tools::SharedTools::default();
+        app.insert_resource(tools.clone());
+        tools
+    });
     let bindings = Bindings {
         frame,
+        tools,
+        commands: app.registry(),
         panels: app.registry(),
         menu: app.registry(),
         keys: app.registry(),
@@ -35,6 +44,20 @@ impl ScriptBindings for Bindings {
     ) {
         let owner = Owner::plugin(id);
         let pages = self.frame.update_pages(id, plugin, &self.panels);
+        use bae_ui_motion::tools::extensions::{Replacement,Guide};
+        let package = plugin.filter(|p|p.scope!=bae_plugin::Scope::Project && p.package.root.is_some()).map(|p| &p.package);
+        let pens = package.into_iter().flat_map(|p| {
+            let storage = p.manifest.permissions.storage;
+            p.manifest.tools.iter().zip(&p.tools).map(move |(t,code)| Replacement {
+                name: t.name.clone(),
+                command: Arc::new(bae_motion::tool_path::Pen::new(id,&t.id,storage)),
+                code: code.clone(),
+            })
+        });
+        let guides = package.into_iter().flat_map(|p|p.manifest.viewer_guides.iter().map(|g| Guide {
+            name:g.name.clone(),draw:g.draw.clone(),enabled:false,
+        }));
+        self.tools.lock().install_extensions(id,pens,guides,&self.commands);
         self.menu.batch(|tx| {
             tx.unregister_owner(&owner);
             for (key, title) in pages {

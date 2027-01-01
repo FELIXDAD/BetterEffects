@@ -316,6 +316,16 @@ fn process(
             }
             if now.elapsed() >= LIMIT {
                 *consecutive += 1;
+                // Release the UI barrier even when this particular up was interrupted.
+                if *consecutive < 3
+                    && !send(Ok(Answer {
+                        serial: e.serial,
+                        kind: e.kind,
+                        reply: Reply::default(),
+                    }))
+                {
+                    return Ok(());
+                }
                 return Err(Fault::Slow);
             }
             *consecutive = 0;
@@ -330,4 +340,132 @@ fn process(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn event(serial: u64, kind: &'static str) -> Event {
+        Event {
+            serial,
+            kind,
+            data: json!({"point":[1,2],"time":70560000}),
+        }
+    }
+
+    fn start(source: &str) -> Runner {
+        Runner::start(Arc::new(prepare(source).unwrap()), || {}).unwrap()
+    }
+
+    fn next(r: &Runner) -> Result<Answer, Fault> {
+        r.answers.recv_timeout(Duration::from_secs(3)).unwrap()
+    }
+
+    #[test]
+    fn viewer_tool_merges_only_adjacent_motion() {
+        let mut inbox = Inbox::default();
+        for (i, k) in ["move", "move", "down", "drag", "drag", "up", "down", "up"]
+            .into_iter()
+            .enumerate()
+        {
+            inbox.push(event(i as u64, k)).unwrap();
+        }
+        let order: Vec<_> = inbox.events.iter().map(|e| e.serial).collect();
+        assert_eq!(order, [1, 2, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn viewer_tool_observes_flicks_and_has_no_project_or_host_services() {
+        let runner = start(
+            r#"export function onEvent(e){
+            if (e.time!==bae.SECOND/10 || typeof app!=="undefined" || bae.commands || globalThis.fetch || globalThis.require) throw 1;
+            return {cursor:"add",draw:[{kind:"point",points:[e.point],id:"pin"}]};
+        }"#,
+        );
+        runner.post(event(1, "down")).unwrap();
+        let reply = next(&runner).unwrap().reply;
+        assert_eq!(reply.cursor, Cursor::Add);
+        assert_eq!(reply.draw[0].id.as_deref(), Some("pin"));
+        for bad in [
+            r#"{"path":{"vertices":[[1,1]],"in_tangents":[],"out_tangents":[],"closed":false}}"#,
+            r#"{"draw":[{"kind":"bezier","points":[[0,0]]}]}"#,
+            r#"{"cursor":"file"}"#,
+            r#"{"command":"project.close"}"#,
+        ] {
+            assert_eq!(decode(bad).unwrap_err(), Fault::Invalid);
+        }
+        let list = vec![[1, 2]; MAX_POINTS + 1];
+        assert_eq!(decode(&json!({"path":{"vertices":list,"in_tangents":list,"out_tangents":list,"closed":false}}).to_string()).unwrap_err(),Fault::Limit);
+    }
+
+    #[test]
+    fn viewer_tool_interrupts_an_infinite_loop_and_counts_consecutive_slow_events() {
+        let r = start("export function onEvent(e){if(e.type==='up')return {}; while(true){}}");
+        for (i, k) in ["down", "down", "up", "down", "down", "down"]
+            .into_iter()
+            .enumerate()
+        {
+            r.post(event(i as u64, k)).unwrap();
+            let received = next(&r);
+            if i < 5 {
+                assert_eq!(received.unwrap().serial, i as u64);
+            } else {
+                assert!(matches!(received, Err(Fault::Slow)));
+            }
+        }
+        let r = start("export function onEvent(){throw Error('test')}");
+        r.post(event(1, "up")).unwrap();
+        assert!(matches!(next(&r), Err(Fault::Script)));
+    }
+
+    #[test]
+    fn viewer_tool_exact_uniform_bspline_and_one_event_per_drag() {
+        let r = start(include_str!("../../../plugins/examples/bspline/tool.js"));
+        let mut points = Value::Null;
+        let mut path = None;
+        for (i, p) in [[0, 0], [6, 12], [12, 0], [18, 6]].into_iter().enumerate() {
+            for k in ["down", "up"] {
+                let mut e = event(i as u64, k);
+                e.data = json!({"point":p,"controls":points,"path":path});
+                r.post(e).unwrap();
+                let reply = next(&r).unwrap().reply;
+                if k == "up" {
+                    points = reply.controls.unwrap();
+                    path = reply.path;
+                }
+            }
+        }
+        let b = path.unwrap();
+        assert_eq!(b.vertices[2], [6., 8.]);
+        assert_eq!(b.out_tangents[2], [2., 0.]);
+        // Compare an interior segment at four points with the uniform basis.
+        for t in [0., 0.25, 0.5, 1.] {
+            let at = bae_motion::path::point_at(&b, 2, t);
+            let value = [6. + 6. * t, 8. - 12. * t * t + 7. * t * t * t];
+            assert!((at[0] - value[0]).abs() < 1e-8 && (at[1] - value[1]).abs() < 1e-8);
+        }
+        let mut down = event(6, "down");
+        down.data = json!({"point":[6,12],"hit":"1","controls":points,"path":b});
+        r.post(down).unwrap();
+        next(&r).unwrap();
+        let mut elapsed = Vec::new();
+        for i in 0..110 {
+            let mut drag = event(i, "drag");
+            drag.data = json!({"point":[i,13],"controls":points,"path":b});
+            let now = Instant::now();
+            r.post(drag).unwrap();
+            let a = next(&r).unwrap();
+            if i >= 10 {
+                elapsed.push(now.elapsed())
+            }
+            assert_eq!(a.reply.controls.unwrap()[1], json!([i, 13]));
+        }
+        elapsed.sort();
+        eprintln!(
+            "PEN_ROUND_TRIP median={:?} p95={:?}",
+            elapsed[49], elapsed[94]
+        );
+    }
 }

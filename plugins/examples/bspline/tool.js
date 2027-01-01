@@ -17,7 +17,7 @@ function bezier(points, closed) {
 
 // The only transient state is the handle grabbed by this pointer.
 // On every event the host supplies the committed points, including undo.
-let grabbed;
+let grabbed, dragged;
 export function onEvent(e) {
     if (e.type === "cancel") {
         grabbed = undefined;
@@ -30,10 +30,14 @@ export function onEvent(e) {
     const hit = e.hit === undefined ? -1 : Number(e.hit);
     const closed = e.path?.closed || false;
     const closing = !plain && !closed && hit === 0 && points.length >= 3;
-    if (e.type === "down") grabbed = hit;
+    if (e.type === "down") {
+        grabbed = hit;
+        dragged = false;
+    }
+    if (e.type === "drag") dragged = true;
     const reply = {cursor: hit >= 0 ? "move" : plain || closed ? "default" : "add"};
     if (e.type === "drag" || e.type === "up") {
-        if (e.type === "up" && closing && grabbed === 0) {
+        if (e.type === "up" && closing && grabbed === 0 && !dragged) {
             reply.path = bezier(points, true);
             reply.controls = points;
         } else if (grabbed >= 0 || (!closed && !plain && grabbed === -1)) {
