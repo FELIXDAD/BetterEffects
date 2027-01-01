@@ -465,6 +465,8 @@ fn landmarks(
 struct DisplayCache {
     frames: FrameCache<Arc<Slot>>,
     ram: kept::RamFrames,
+    /// Sorted only after a time remap edit. No image references outlive eviction.
+    retimed: Vec<(u64, Time)>,
     /// What `ram` was of other views.
     kept: kept::Kept,
     /// The budget `ram` counts against with the other viewers' RAM frames:
@@ -500,6 +502,7 @@ impl Default for DisplayCache {
             // Counts against the budget every viewer's frames share.
             frames: FrameCache::shared(64 << 20),
             ram: FrameCache::shared_in(0, ram_budget),
+            retimed: Vec::new(),
             kept: kept::Kept::default(),
             ram_budget,
             prefs: None,
@@ -514,6 +517,40 @@ impl Default for DisplayCache {
 }
 
 impl DisplayCache {
+    /// The new time owns its own trace and cache charge, even if the source
+    /// is evicted. Never infer equivalence from a source frame number.
+    fn reuse_picture(
+        &mut self,
+        key: &FrameKey,
+        hash: u64,
+        deps: &[bae_render::Dependency],
+        reads: &Arc<FrameReads>,
+    ) -> bool {
+        let start = self.retimed.partition_point(|(h, _)| *h < hash);
+        for &(candidate, time) in &self.retimed[start..] {
+            if candidate != hash {
+                break;
+            }
+            let source = FrameKey {
+                time,
+                ..key.clone()
+            };
+            if let Some(frame) = self
+                .ram
+                .matching_picture(&source, hash)
+                .filter(|f| f.picture_only())
+                .cloned()
+            {
+                let bytes = frame.bytes();
+                self.ram
+                    .insert(key.clone(), frame, bytes, deps.to_vec(), hash);
+                self.ram.set_reads(key, reads.clone());
+                return self.ram.contains(key);
+            }
+        }
+        false
+    }
+
     fn sync(
         &mut self,
         stage: &Stage,
@@ -528,6 +565,7 @@ impl DisplayCache {
             return;
         }
         self.uncached.clear();
+        self.retimed.clear();
         let previous = self.scene.replace(key.clone());
         // Another view: what there is of this one waits until it is shown again.
         let left = previous.as_ref().filter(|old| !old.same_view(key));
@@ -550,10 +588,19 @@ impl DisplayCache {
         } else if let Some(old) = previous
             && let Some(changes) = stage.changes_since(old.revision)
         {
+            let mut remapped = false;
             for event in changes {
                 let span = |p: &PrimPath| new_layer_span(stage, p);
                 self.frames.suspect_with(event, span, heard);
                 self.ram.suspect_with(event, span, heard);
+                remapped |= event.changes.iter().any(|c| {
+                    matches!(c,
+                    bae_model::Change::AttrChanged { attr, .. } if attr == "time_remap")
+                });
+            }
+            if remapped && !key.scope_source {
+                self.retimed.extend(self.ram.pictures());
+                self.retimed.sort_unstable();
             }
         } else {
             self.frames.clear();
@@ -1475,6 +1522,7 @@ impl PlaybackPreview {
         let mut state = self.shared.state.lock().unwrap();
         state.cache.frames.clear();
         state.cache.ram.clear();
+        state.cache.retimed.clear();
         state.cache.kept.clear();
         state.cache.uncached.clear();
         state.cache.revision += 1;
@@ -2700,8 +2748,13 @@ fn render_worker(
             })
         };
         if let Some(kept) = kept {
-            let same =
-                engine.content_key(&job.stage, &job.rc, job.scene.key.resolution) == Some(kept);
+            let reusable = graph
+                .as_ref()
+                .and_then(|g| g.retimed_key())
+                .filter(|_| job.errors.is_empty());
+            let mut same = reusable
+                .or_else(|| engine.content_key(&job.stage, &job.rc, job.scene.key.resolution))
+                == Some(kept);
             let mut state = shared.state.lock().unwrap();
             if state.epoch == job.epoch && state.is_current(&job.scene) {
                 let cache = &mut state.cache;
@@ -2711,6 +2764,8 @@ fn render_worker(
                 } else {
                     cache.ram.remove(&frame_key);
                     cache.frames.remove(&frame_key);
+                    same = reusable
+                        .is_some_and(|hash| cache.reuse_picture(&frame_key, hash, &deps, &reads));
                 }
                 cache.revision += 1;
                 if same {
