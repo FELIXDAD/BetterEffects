@@ -623,6 +623,52 @@ fn repacking_an_opened_package_needs_no_originals() {
 }
 
 #[test]
+fn renamed_psd_relinks_only_its_missing_layers_in_one_step() {
+    let mut fx = Fixture::empty();
+    let old = fx.root.join("source.psd");
+    let other = fx.root.join("elsewhere/source.psd");
+    let new = fx.root.join("renamed.PSD");
+    for path in [&old, &other] {
+        write(path, b"one layered source");
+    }
+    for (id, name) in ["Chart", "TileA", "TileB", "Other"].into_iter().enumerate() {
+        let item = format!("/{name}");
+        fx.asset(&item, "footage", Some(if id == 3 { &other } else { &old }));
+        fx.set(&item, "psd:layer", json!({"type":"int","value":id}));
+        fx.set(
+            &item,
+            "name",
+            json!({"type":"string","value":format!("{name}/source.psd")}),
+        );
+    }
+    fs::rename(&old, &new).unwrap();
+    fs::remove_file(&other).unwrap();
+    let chosen = json!({"path":"/Chart", "file":new});
+    let out = fx.run("asset.relink", chosen);
+    assert_eq!(out["relinks"].as_array().unwrap().len(), 3);
+    let check = |fx: &Fixture, path: &Path| {
+        for (id, item) in ["/Chart", "/TileA", "/TileB", "/Other"]
+            .into_iter()
+            .enumerate()
+        {
+            let prim = fx.project.stage.prim(&p(item)).unwrap();
+            let file = AssetFile::from_prim(&prim).unwrap();
+            assert_eq!(
+                file.original,
+                bae_model::asset::to_slash(if id == 3 { &other } else { path })
+            );
+            assert_eq!(
+                prim.value("psd:layer"),
+                Some(&bae_model::Value::Int(id as i64))
+            );
+        }
+    };
+    check(&fx, &new);
+    fx.project.stage.undo(&who()).unwrap();
+    check(&fx, &old);
+}
+
+#[test]
 fn relink_finds_the_other_moved_assets() {
     let (mut fx, _) = Fixture::new();
     // The whole tree moves to another "volume".
