@@ -35,6 +35,62 @@ pub fn read(kind: &str, path: &Path, bytes: &[u8]) -> Result<Payload, String> {
         }
         "language" => bae_ui::data::language(bytes),
         "plugin-names" => crate::effects::dictionary::read_data(bytes),
+        "palette" => bae_ui::data::palette(bytes),
+        "text-style" => {
+            let value: serde_json::Value = json(bytes)?;
+            if value.as_object().is_none_or(|o| {
+                o.is_empty()
+                    || o.iter().any(|(key, v)| {
+                        v.is_null()
+                            || !matches!(
+                                key.as_str(),
+                                "font"
+                                    | "font_size"
+                                    | "tracking"
+                                    | "fill_color"
+                                    | "faux_bold"
+                                    | "faux_italic"
+                            )
+                    })
+            }) {
+                return Err("invalid text style field".into());
+            }
+            let style: bae_motion::TextStyleChange = json(bytes)?;
+            if style.font_size.is_some_and(|s| !(0.1..=1296.).contains(&s))
+                || style.tracking.is_some_and(|t| t.abs() > 10000.)
+                || style
+                    .font
+                    .as_ref()
+                    .is_some_and(|f| f.trim().is_empty() || f.len() > 256)
+                || style
+                    .fill_color
+                    .is_some_and(|c| c.iter().any(|n| !(0.0..=1.0).contains(n)))
+            {
+                return Err("invalid text style value".into());
+            }
+            Ok(Arc::new(value))
+        }
+        "easing" => {
+            let sides: [bae_model::Ease; 2] = json(bytes)?;
+            if sides
+                .iter()
+                .any(|s| !(0.1..=100.0).contains(&s.influence) || s.speed.abs() > 1e9)
+            {
+                return Err("invalid ease speed or influence".into());
+            }
+            Ok(Arc::new(sides))
+        }
+        "expression" => {
+            let source = std::str::from_utf8(bytes)
+                .map_err(|e| e.to_string())?
+                .trim();
+            if source.is_empty() || source.contains('\0') {
+                return Err("empty or invalid expression".into());
+            }
+            let module = format!("export function expression() {{\n{source}\n}}");
+            bae_script::prepare_module(&module, 64 << 20, std::iter::once("expression"))?;
+            Ok(Arc::new(source.to_owned()))
+        }
         _ => Err(format!("unsupported data kind {kind}")),
     }
 }

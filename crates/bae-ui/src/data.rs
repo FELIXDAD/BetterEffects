@@ -170,3 +170,22 @@ pub fn set_language(value: &str) {
     }
     bae_i18n::set_lang(bae_i18n::lang_for_setting(value));
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Palette {
+    pub stops: Vec<[f64; 4]>,
+    #[serde(default)]
+    pub radial: bool,
+}
+
+pub fn palette(bytes: &[u8]) -> Result<Payload, String> {
+    let p: Palette = json(bytes)?;
+    if !(2..=32).contains(&p.stops.len())
+        || p.stops.iter().flatten().any(|v| !(0.0..=1.0).contains(v))
+        || p.stops.windows(2).any(|s| s[1][0] <= s[0][0])
+    {
+        return Err("expected 2 to 32 ordered RGB stops in 0..1".into());
+    }
+    Ok(Arc::new(p))
+}

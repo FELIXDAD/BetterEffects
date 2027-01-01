@@ -51,6 +51,30 @@ pub(crate) fn of_kind(kind: Kind) -> String {
     }
 }
 
+/// Locations are host-defined, so a package cannot advertise an arbitrary action.
+pub(crate) fn data_place(kind: &str) -> Option<String> {
+    let parts: &[&str] = match kind {
+        "workspace" => &["Window", "Workspace"],
+        "keymap" => &["Keyboard Shortcuts", "Preset"],
+        "composition-preset" => &["Composition Settings", "Preset"],
+        "output-preset" => &["Render Queue", "Output Module Templates"],
+        "brush" => &["Brushes"],
+        "lut" => &["Effect Controls", "Apply Color LUT"],
+        "essential-graphics" | "graphic" | "picture" | "video" | "sound-effect" | "music"
+        | "model" => &["Effects & Presets"],
+        "tutorial" => &["File", "New", "From Template"],
+        "language" => &["Preferences", "Appearance", "Language / 语言"],
+        "plugin-names" => &["Effect Controls", "Parameter Names"],
+        "easing" => &["Keyframe Assistant", "Easing Presets"],
+        "expression" => &["Expression Language Menu", "Installed Expressions"],
+        "text-style" => &["Character", "Text Styles"],
+        "palette" => &["Color Picker", "Palettes"],
+        "agent-skill" => &["Agent", "MCP"],
+        _ => return None,
+    };
+    Some(way(parts))
+}
+
 /// Everything in `plugin` that somebody can use, in the order of its manifest.
 pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
     let manifest = &plugin.manifest;
@@ -211,6 +235,43 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
             },
         });
     }
+    for item in &manifest.data {
+        let title = name("data", &item.id, &item.name);
+        let Some(at) = data_place(&item.kind) else {
+            continue;
+        };
+        let action = match item.kind.as_str() {
+            "workspace" => Invocation::with_params(
+                bae_ui::action::ids::SWITCH_WORKSPACE,
+                json!({"id":format!("{}{}.{}",bae_ui::data::PREFIX,id,item.id)}),
+            ),
+            "keymap" => Invocation::new(bae_ui::action::ids::KEYBOARD_SHORTCUTS),
+            "language" => {
+                Invocation::with_params(bae_ui::settings::ACTION, json!({"page":"appearance"}))
+            }
+            "tutorial" => Invocation::with_params(
+                bae_ui::action::ids::NEW_PROJECT,
+                json!({"template":file(&item.file)}),
+            ),
+            "essential-graphics" | "graphic" | "picture" | "video" | "sound-effect" | "music"
+            | "model" => Invocation::search_in(EFFECTS, &title),
+            _ => continue,
+        };
+        all.push(Place {
+            name: title,
+            at,
+            shows: Some(action.clone()),
+            button: Button {
+                text: if item.kind == "tutorial" {
+                    "New Project from It"
+                } else {
+                    "Open"
+                },
+                wants_layers: false,
+                does: action,
+            },
+        });
+    }
     let commands = manifest.commands.iter().filter(|c| c.menu.is_some());
     let commands = commands.map(|c| ("command", format!("plugin.{id}.{}", c.id), &c.id, &c.name));
     let automations = manifest.automations.iter();
@@ -257,6 +318,19 @@ pub(crate) fn together(
     plugin: &Installed,
     places: &[Place],
 ) -> Option<(String, Option<Invocation>)> {
+    let kind = plugin
+        .manifest
+        .market
+        .as_ref()
+        .and_then(|m| m.kind.as_deref())
+        .or_else(|| plugin.manifest.kinds().first().copied());
+    if let Some(at) = kind.and_then(data_place) {
+        let opens = places
+            .iter()
+            .find(|p| p.at == at)
+            .and_then(|p| p.shows.clone());
+        return Some((at, opens));
+    }
     let first = places.first()?;
     let shows = match places {
         [one] => one.shows.clone(),
