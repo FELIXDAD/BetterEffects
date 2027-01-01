@@ -1,0 +1,143 @@
+name: Mercury Transmit 0.2.18
+on:
+  push:
+    branches: [tmp/transmit-018-win-2]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  BAE_GPU_VALIDATION: "0"
+  BAE_REQUIRE_GPU: "1"
+  PYTHONUTF8: "1"
+  RUST_BACKTRACE: "1"
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 85
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Build the application
+        id: app
+        run: |
+          mkdir -p reports
+          cargo build --locked -p bae 2>&1 | tee reports/build.log
+      - name: Prepare the single Windows display
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow
+      - name: Real windows, keyboard focus, minimized playback and device recovery
+        run: |
+          python -u - target/debug/bae.exe out --window <<'PY' 2>&1 | tee reports/window.log
+          import sys, ctypes as C
+          from ctypes import wintypes as W
+          sys.path.insert(0, "tools/perf")
+          import transmit as test
+          from PIL import ImageGrab
+          user = C.windll.user32
+          def windows(pid):
+              def show(hwnd, _):
+                  process = W.DWORD()
+                  user.GetWindowThreadProcessId(hwnd, C.byref(process))
+                  if process.value == pid:
+                      rect = W.RECT()
+                      user.GetWindowRect(hwnd, C.byref(rect))
+                      if rect.right > rect.left:
+                          cloaked = W.DWORD()
+                          C.windll.dwmapi.DwmGetWindowAttribute(hwnd, 14, C.byref(cloaked), 4)
+                          print("window", hwnd, (rect.left,rect.top,rect.right,rect.bottom),
+                                "visible", user.IsWindowVisible(hwnd), "cloaked", cloaked.value,
+                                "minimized", user.IsIconic(hwnd), "focused", user.GetForegroundWindow() == hwnd,
+                                "style", hex(user.GetWindowLongW(hwnd,-16) & 0xffffffff), "ex", hex(user.GetWindowLongW(hwnd,-20) & 0xffffffff))
+                  return True
+              user.EnumWindows(C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)(show),0)
+          original = test.Desktop.picture
+          def picture(self, *args, **kwargs):
+              try:
+                  return original(self,*args,**kwargs)
+              finally:
+                  windows(self.pid)
+          test.Desktop.picture = picture
+          until = test.wait
+          def wait(proc, test, what, *args, **kwargs):
+              try:
+                  return until(proc, test, what, *args, **kwargs)
+              except Exception:
+                  windows(proc.pid)
+                  ImageGrab.grab(include_layered_windows=True).save("reports/timeout.png")
+                  raise
+          test.wait = wait
+          test.main()
+          PY
+      - name: Capture the settings grid using a two-monitor fixture in the offscreen UI only
+        if: always() && !cancelled() && steps.app.outcome == 'success'
+        env:
+          BAE_SMOKE_DEMO: "1"
+          BAE_SMOKE_FIXED_TIME: "1"
+          BAE_SMOKE_SIZE: 1500x950
+          BAE_SMOKE_INVOKE: 'app.settings{"page":"video"}'
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          file = Path("apps/bae/src/headless.rs")
+          src = file.read_text(encoding="utf-8")
+          anchor = "workspace.ui(ui, &status, &document, resources)"
+          assert src.count(anchor) == 1
+          fixture = """
+          if workspace.preferences_open() && workspace.settings_dialog().video_devices.is_empty() {
+              use bae_ui::settings::VideoDevice;
+              let mut prefs = bae_prefs::Preferences::default();
+              prefs.set(bae_prefs::keys::TRANSMIT, true);
+              prefs.set_video_device("studio", true);
+              let dialog = workspace.settings_dialog();
+              let label = bae_ui::tr("Monitor");
+              dialog.video_devices = vec![
+                  VideoDevice { id: "desktop".into(), name: format!("{label} 1 · Desktop"), size: [1920,1080], main: true },
+                  VideoDevice { id: "studio".into(), name: format!("{label} 2 · Studio"), size: [3840,2160], main: false },
+              ];
+              dialog.preview_video(&prefs);
+          }
+          """
+          file.write_text(src.replace(anchor, fixture + anchor), encoding="utf-8")
+          PY
+          cargo build --locked -p bae 2>&1 | tee reports/fixture.log
+          git restore --source=HEAD --worktree -- apps/bae/src/headless.rs
+          python - <<'PY'
+          from pathlib import Path
+          import os, subprocess
+          from PIL import Image
+          for lang in ("zh","en"):
+              for scale in ("1","1.5"):
+                  name = f"settings-fixture-{lang}-{scale}x"
+                  bmp = Path("reports", name + ".bmp").resolve()
+                  home = Path("profiles", name).resolve()
+                  home.mkdir(parents=True)
+                  env = dict(os.environ, HOME=str(home), BAE_HOME=str(home), BAE_LANG=lang,
+                             BAE_SMOKE_SCALE=scale, BAE_SMOKE_SCREENSHOT=str(bmp))
+                  subprocess.run(["target/debug/bae.exe", "--headless", "--smoke-test", "10"], env=env, check=True, timeout=160)
+                  with Image.open(bmp) as image:
+                      image.save(bmp.with_suffix(".png"))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: transmit-windows
+          path: |
+            reports/*.log
+            reports/*.png
+            out/*.png
+            out/window/run.log
+          retention-days: 7
