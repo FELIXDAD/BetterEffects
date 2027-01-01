@@ -70,7 +70,7 @@ mod times;
 #[cfg(test)]
 mod transfer_test;
 
-pub use dialog::{Asks, Frames, Pick};
+pub use dialog::{Asks, Frames, Pick, Sample};
 pub use events::Editors;
 pub use kept::Around;
 pub use sounding::Sounding;

@@ -1211,6 +1211,7 @@ impl Use {
     fn controls(&mut self, base: &State) {
         let mut places: Vec<(String, UiEvent)> = Vec::new();
         let event = |param, over, [w, h]: [i32; 2]| UiEvent {
+            screen_origin: None,
             param,
             panel: 1,
             over,

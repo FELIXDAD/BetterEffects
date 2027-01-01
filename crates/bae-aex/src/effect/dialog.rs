@@ -562,7 +562,19 @@ fn ask_quietly(
         }
         let (path, pick) = (plugin.path.clone(), &mut super::drawn::pick);
         let script = &mut |asked: &PluginScript| super::scripts::run(&plugin.name, asked);
-        runner.dialog_with_frames(path, plugin.effect, dialog, &mut *input, pick, script)
+        let panel = match dialog.action {
+            DialogAction::Event(e) => Some(e.panel),
+            _ => None,
+        };
+        runner.dialog_with_area(
+            path,
+            plugin.effect,
+            dialog,
+            &mut *input,
+            pick,
+            script,
+            &mut |point| super::drawn::sample(panel?, point),
+        )
     };
     let press = match dialog.action {
         DialogAction::Event(event)

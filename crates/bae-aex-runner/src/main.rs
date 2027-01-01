@@ -20,8 +20,8 @@ use bae_aex_host::ipc::{
 use bae_aex_host::params::ParamValue;
 use bae_aex_host::pipl::PluginKind;
 use bae_aex_runner::host::{
-    Around, Asks, Editors, Frames, Instance, Module, Pick, Sounding, When, World, corner_to_world,
-    layer_corner, moved_point, read_plugin,
+    Around, Asks, Editors, Frames, Instance, Module, Pick, Sample, Sounding, When, World,
+    corner_to_world, layer_corner, moved_point, read_plugin,
 };
 use bae_aex_runner::{eprintln, general};
 use bae_ipc::shm::Mapping;
@@ -1475,7 +1475,11 @@ fn serve() -> u8 {
                             &mut editors,
                             *dialog,
                             event,
-                            Asks { frames, pick },
+                            Asks {
+                                frames,
+                                pick,
+                                sample: sample_through(line.clone()),
+                            },
                             || {
                                 #[cfg(windows)]
                                 if interactive
@@ -1527,7 +1531,11 @@ fn serve() -> u8 {
                 let pick = pick_through(line.clone());
                 let mut script = scripts_through(line.clone());
                 let frames = frames_through(line, pictures.clone());
-                let asks = Asks { frames, pick };
+                let asks = Asks {
+                    frames,
+                    pick,
+                    ..Asks::none()
+                };
                 let module = match Module::for_dialog(&plugin, effect as usize, dialog.owner) {
                     Ok(module) => module,
                     Err(e) => return u8::from(send(&mut output, &failure(e)).is_err()),
@@ -1687,18 +1695,34 @@ fn frames_through(line: Pipes, pictures: Pictures) -> Frames {
     })
 }
 
+fn color_through(line: &Pipes, question: Reply) -> Option<bae_aex_host::ui::Rgba> {
+    let mut line = line.lock().ok()?;
+    let (pipe, input) = &mut *line;
+    let _turn = general::turn();
+    write_reply(pipe, &question).ok()?;
+    match read_request(&read_message(input).ok()?).ok()? {
+        Request::Picked(color) => color,
+        _ => None,
+    }
+}
+
+fn sample_through(line: Pipes) -> Sample {
+    Box::new(move |area| {
+        std::env::var_os("BAE_AEX_AREAS")?;
+        color_through(&line, Reply::ScreenArea(area))
+    })
+}
+
 /// Asks BAE for a colour the user picks, over the pipes requests come through.
 fn pick_through(line: Pipes) -> Pick {
     Box::new(move |title, color| {
-        let mut line = line.lock().ok()?;
-        let (pipe, input) = &mut *line;
-        let title = title.to_owned();
-        let _turn = general::turn();
-        write_reply(pipe, &Reply::PickColor { title, color }).ok()?;
-        match read_request(&read_message(input).ok()?).ok()? {
-            Request::Picked(color) => color,
-            _ => None,
-        }
+        color_through(
+            &line,
+            Reply::PickColor {
+                title: title.to_owned(),
+                color,
+            },
+        )
     })
 }
 

@@ -31,10 +31,22 @@ pub struct UiEvent {
     pub interface: Interface,
     /// Where the pointer is, in the coordinates of `frame`.
     pub point: [i32; 2],
+    /// Local (0,0) in global logical points, when the window position is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_origin: Option<[i32; 2]>,
     /// Which click it is in a row (2: a double-click).
     pub clicks: u32,
     /// Keys held.
     pub modifiers: Modifiers,
+}
+
+/// A square of display pixels in the BAE window receiving the event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenArea {
+    /// Center in global logical points.
+    pub point: [i32; 2],
+    /// Side in physical pixels.
+    pub side: u16,
 }
 
 /// Colours of BAE's interface, which a control is to fit into: red, green,
