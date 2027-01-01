@@ -227,6 +227,12 @@ pub(super) struct Drawn {
     bytes: Vec<u8>,
 }
 
+/// Frame options belong to items. A layer request specifies its effect limit instead.
+pub(super) enum Settings {
+    Layer(Option<u32>),
+    Item { draft: bool, guides: bool },
+}
+
 /// Has BAE draw `of` (an ExtendScript expression of a comp, of footage, or of a layer, which
 /// is drawn in its own space with its masks and its first `effects` effects) at `time`: every
 /// `every`th pixel, for a world of `format`.
@@ -235,13 +241,18 @@ pub(super) fn drawn(
     time: f64,
     every: ae::A_short,
     format: u32,
-    effects: Option<u32>,
+    settings: Settings,
 ) -> Result<Drawn, E> {
     from_script(format, |bits, path| {
-        let effects = effects.map_or(String::new(), |n| format!(", {n}"));
+        let options = match settings {
+            Settings::Layer(effects) => effects.map_or(String::new(), |n| format!(", {n}")),
+            Settings::Item { draft, guides } => {
+                format!(", undefined, {{draft:{draft},guides:{guides}}}")
+            }
+        };
         let source = format!(
             "(function () {{ var o = {of}; if (!o || !o.__frame) return ''; \
-         return o.__frame({time}, {}, {bits}, {}{effects}).join(' '); }})()",
+         return o.__frame({time}, {}, {bits}, {}{options}).join(' '); }})()",
             every.max(1),
             path
         );
@@ -576,7 +587,11 @@ pub(super) unsafe extern "C" fn render(
         };
         Drawn::editor(size, bytes)
     } else {
-        match drawn(&idle::comp_expr(asked.item), time, every, format, None) {
+        let settings = Settings::Item {
+            draft: asked.quality == ae::AEGP_ItemQuality_DRAFT as ae::AEGP_ItemQuality,
+            guides: asked.guides != 0,
+        };
+        match drawn(&idle::comp_expr(asked.item), time, every, format, settings) {
             Ok(picture) => picture,
             Err(e) => return e,
         }
@@ -1055,6 +1070,49 @@ mod tests {
                 assert_eq!(dispose(handle), ok());
             }
         });
+    }
+
+    /// Act as an idle plug-in. Stop at the boundary with the script host instead
+    /// of requiring a GPU and a project. No file is written, so no receipt is due.
+    #[test]
+    fn requested_item_switches_reach_the_draw() {
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut draws = Vec::new();
+        let mut host = |source: &str| {
+            if source.contains("o.__frame(") {
+                draws.push(source.to_string());
+            }
+            Ok(String::new())
+        };
+        script::with_idle(None, 56, &mut host, || {
+            let mut h = std::ptr::null_mut();
+            let mut out = std::ptr::null_mut();
+            // SAFETY: this test plug-in uses the handle before returning it and
+            // supplies writable, properly typed slots for every out parameter.
+            unsafe {
+                assert_eq!(new_from_item(0, script::item_handle(919), &mut h), ok());
+                for (quality, guides) in [(0, 1), (1, 0)] {
+                    assert_eq!(set_quality(h, quality), ok());
+                    assert_eq!(set_guides(h, guides), ok());
+                    assert_ne!(render(h, None, std::ptr::null_mut(), &mut out), ok());
+                    assert!(out.is_null());
+                }
+                assert_eq!(dispose(h), ok());
+            }
+        });
+        assert_eq!(draws.len(), 2);
+        assert!(
+            draws[0].contains("{draft:true,guides:true}"),
+            "{}",
+            draws[0]
+        );
+        assert!(
+            draws[1].contains("{draft:false,guides:false}"),
+            "{}",
+            draws[1]
+        );
     }
 
     /// A part of a frame is as large as it is, and begins where it does (AE 26.2.1); one that

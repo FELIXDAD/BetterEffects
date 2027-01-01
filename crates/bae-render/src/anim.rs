@@ -320,10 +320,20 @@ impl AnimEvaluator {
 
     /// Render Settings ▸ Quality, Effects, Solo Switches and Guide Layers.
     pub fn set_layer_switches(&mut self, layers: LayerSwitchUse) {
-        self.layers = Some(layers);
+        self.replace_layer_switches(Some(layers));
+    }
+
+    /// Install a temporary override for a frame and return the previous override.
+    /// Restoring `None` lets the render purpose choose its defaults again.
+    pub fn replace_layer_switches(
+        &mut self,
+        layers: Option<LayerSwitchUse>,
+    ) -> Option<LayerSwitchUse> {
+        let old = std::mem::replace(&mut self.layers, layers);
         if self.only_seen {
             self.leave_out();
         }
+        old
     }
 
     /// For frames that are looked at: pre-comps nobody sees in them, and nothing uses, are left
