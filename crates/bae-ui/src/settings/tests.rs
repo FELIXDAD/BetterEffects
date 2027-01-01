@@ -423,3 +423,17 @@ fn skins_duplicate_export_import_and_delete() {
     assert!(draft.custom_skin(&second).is_none());
     assert!(draft.custom_skin(&id).is_some());
 }
+
+#[test]
+fn skin_import_offers_a_layout_without_opting_in() {
+    let mut dialog = SettingsDialog::default();
+    dialog.open(Some("appearance"), &Preferences::default());
+    dialog
+        .import_skin("skin_version=2\n[layout]\ncenter=['composition']")
+        .unwrap();
+    assert!(dialog.confirm_layout);
+    assert!(!dialog.use_skin_layout());
+    dialog.set(keys::SKIN, crate::skin::ADOBE);
+    assert!(!dialog.confirm_layout);
+    assert!(!dialog.use_skin_layout());
+}
