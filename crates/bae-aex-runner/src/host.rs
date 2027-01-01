@@ -5510,11 +5510,17 @@ fn draft_callbacks() -> &'static crate::padding::Padded<ae::_PF_UtilCallbacks> {
 fn normal_callbacks() -> crate::padding::Padded<ae::_PF_UtilCallbacks> {
     let mut u = util_callbacks();
     if crate::spy::on() {
-        // The last field is a reserved 32-bit value followed by alignment
-        // padding. Never read that pair as a function pointer.
-        const N: usize = std::mem::offset_of!(ae::_PF_UtilCallbacks, reserved) / size_of::<usize>();
+        // The ANSI block ends with an unused integer and alignment padding.
+        // Trace just the named prefix, all of which precedes that field.
+        const N: usize = UTILS.len();
+        const {
+            assert!(
+                N * size_of::<usize>()
+                    <= std::mem::offset_of!(ae::_PF_UtilCallbacks, ansi.unused_longA)
+            )
+        };
         let prefix = (&raw mut u).cast::<[usize; N]>();
-        // SAFETY: the prefix before reserved contains only callback slots.
+        // SAFETY: the named prefix contains only callback slots.
         unsafe { *prefix = crate::spy::callbacks("in_data.utils", &*prefix, UTILS) };
     }
     pad!(b"in_data.utils", u)
@@ -8613,8 +8619,8 @@ pub(crate) mod tests {
             _: *mut ae::PF_LayerDef,
             extra: *mut c_void,
         ) -> ae::PF_Err {
-            // SAFETY: the test host supplies each selector's data. Only the
-            // function pointers preceding the reserved integer are inspected.
+            // SAFETY: the test host supplies each selector's data. Skip both
+            // reserved integers and any padding before the color callbacks.
             unsafe {
                 if cmd as u32 == ae::PF_Cmd_GLOBAL_SETUP as u32 {
                     (*output).out_flags2 = ae::PF_OutFlag2_SUPPORTS_SMART_RENDER as _;
@@ -8622,11 +8628,16 @@ pub(crate) mod tests {
                     let input = &*input;
                     let pre = &*extra.cast::<ae::PF_PreRenderExtra>();
                     let callbacks = &*pre.cb;
+                    const ANSI_END: usize =
+                        std::mem::offset_of!(ae::_PF_UtilCallbacks, ansi.unused_longA);
+                    const COLORS: usize = std::mem::offset_of!(ae::_PF_UtilCallbacks, colorCB);
                     const END: usize = std::mem::offset_of!(ae::_PF_UtilCallbacks, reserved);
                     let mut absent = Vec::new();
-                    for i in 0..END / size_of::<usize>() {
-                        if input.utils.cast::<usize>().add(i).read_unaligned() == 0 {
-                            absent.push(i);
+                    for range in [0..ANSI_END, COLORS..END] {
+                        for i in range.step_by(size_of::<usize>()) {
+                            if input.utils.byte_add(i).cast::<usize>().read_unaligned() == 0 {
+                                absent.push(i / size_of::<usize>());
+                            }
                         }
                     }
                     if callbacks.checkout_layer.is_none() || callbacks.GuidMixInPtr.is_none() {
