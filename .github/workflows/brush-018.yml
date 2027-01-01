@@ -1,0 +1,61 @@
+name: Check paired brush appends
+on:
+  push:
+    branches: ['tmp/gaps-018-brush-*']
+permissions: { contents: read, actions: read }
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 44
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - run: |
+          rustup toolchain install || rustup show
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libfontconfig1-dev
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-brush-018
+          cache-on-failure: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: returned-strokes
+          path: ${{ runner.temp }}/probe
+          run-id: 53114208086
+          github-token: ${{ github.token }}
+      - run: |
+          set -euo pipefail
+          cargo fmt -p bae-model -p bae-motion --check
+          export STROKE_PROBE="$RUNNER_TEMP/probe"
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("crates/bae-model/src/stage.rs")
+          s=p.read_text()
+          match="self.mend(sublayer, vv, &mut changes);"
+          assert match in s
+          p.write_text(s.replace(match, """let measured=std::time::Instant::now();
+                      self.mend(sublayer, vv, &mut changes);
+                      let spent = measured.elapsed();
+                      eprintln!("MEND us={}",spent.as_micros());
+                      assert!(spent.as_micros()<50_000);"""))
+          PY
+          CARGO_PROFILE_TEST_OPT_LEVEL=3 cargo test --locked -p bae-motion --test stroke_reconcile -- --include-ignored --nocapture --test-threads=1 >stroke.log 2>&1 || { tail -30 stroke.log; exit 1; }
+          tail -10 stroke.log
+          git restore --source HEAD -- crates/bae-model/src/stage.rs
+          cargo clippy --locked -p bae-model --all-targets -- -D warnings >lint.log 2>&1 || { tail -30 lint.log; exit 1; }
+          cargo clippy --locked -p bae-motion --test stroke_reconcile -- -D warnings >lint-motion.log 2>&1 || { tail -30 lint-motion.log; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stroke-results
+          path: |
+            *.log
