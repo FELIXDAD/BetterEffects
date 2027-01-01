@@ -1,0 +1,43 @@
+name: Market final preview on the 0.2.17 base
+on:
+  push:
+    branches: [tmp/market018-rcwin018]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  preview:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: cargo build --locked -p bae
+      - name: Reject a missing skin before drawing
+        run: python -X utf8 tools/market/missing018.py
+      - name: Render a color-only skin
+        if: success() || failure()
+        run: python -X utf8 tools/market/harbor018.py
+      - name: Render the 40-icon skin
+        if: success() || failure()
+        run: python -X utf8 tools/market/preview018.py
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: preview
+          path: preview-artifact
+          if-no-files-found: warn
