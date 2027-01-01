@@ -27,8 +27,11 @@ pub(crate) const AE_SCRIPT: &str = "ae_script";
 /// The key of what an extension panel made for After Effects can do.
 pub(crate) const AE_EXTENSION: &str = "ae_extension";
 
+/// The key of what an effect plug-in made for After Effects can do.
+pub(crate) const AE_PLUGIN: &str = "ae_plugin";
+
 /// What of all that can do everything this BAE installs.
-pub(crate) const INSTALLED: [&str; 2] = [AE_SCRIPT, AE_EXTENSION];
+pub(crate) const INSTALLED: [&str; 3] = [AE_PLUGIN, AE_SCRIPT, AE_EXTENSION];
 
 /// Whether there is a library in it, which BAE would load.
 pub(crate) fn has_library(m: &PluginManifest) -> bool {
@@ -152,7 +155,12 @@ impl Ask {
 /// What of After Effects' has no list of what it needs: the key, what is said of it, and whether a
 /// plug-in has it. Nobody can hold it to one.
 type MadeForAe = (&'static str, &'static str, fn(&PluginManifest) -> bool);
-const MADE_FOR_AE: [MadeForAe; 2] = [
+const MADE_FOR_AE: [MadeForAe; 3] = [
+    (
+        AE_PLUGIN,
+        "Run native code with your account’s access to files, programs and the network",
+        |m| !m.ae_plugins.is_empty(),
+    ),
     (
         AE_SCRIPT,
         "Read files and, if enabled in Preferences, write files, use the network and start other programs",
@@ -282,6 +290,11 @@ mod tests {
         assert!(ask.level == Level::Native && !has_library(&panel));
         let keys: Vec<String> = ask.grants.iter().map(|g| g.key.clone()).collect();
         assert_eq!(keys, ["project:write", AE_EXTENSION]);
+        let plugin = "[[ae_plugin]]\nid = \"a\"\nname = \"A\"\nwindows = \"win\"";
+        let ask = Ask::of(&manifest(plugin), "f", None).unwrap();
+        let keys: Vec<String> = ask.grants.iter().map(|g| g.key.clone()).collect();
+        assert_eq!(keys, ["project:write", AE_PLUGIN]);
+        assert!(ask.level == Level::Native && ask.grants[1].serious);
     }
 
     #[test]

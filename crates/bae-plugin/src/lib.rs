@@ -33,6 +33,7 @@
 #![warn(missing_docs)]
 
 pub mod advice;
+mod ae_plugin;
 pub mod contents;
 pub mod declarative;
 pub mod diag;
