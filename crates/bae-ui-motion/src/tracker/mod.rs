@@ -192,7 +192,7 @@ struct TrackerPanel {
 }
 pub(crate) fn register(app: &mut AppBuilder) {
     app.insert_resource(stabilizer::Shared::default());
-    bae_ui::i18n::register(&[
+    bae_ui::i18n::register_table!(&[
         ("Analyzing", "正在分析"),
         ("Analyzing in background", "正在后台分析"),
         ("Analysis cancelled", "分析已取消"),

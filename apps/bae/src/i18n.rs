@@ -941,8 +941,8 @@ pub fn register_tables() {
     bae_host::register_words();
     i18n::register_table!(crate::collab::ZH);
     i18n::register_table!(crate::updates::ZH);
-    i18n::register(crate::ui::about::ZH);
-    i18n::register(crate::ui::downloads::ZH);
+    i18n::register_table!(crate::ui::about::ZH);
+    i18n::register_table!(crate::ui::downloads::ZH);
     bae_update::register_words();
     i18n::register_table!(bae_ui_collab::ZH);
 }
