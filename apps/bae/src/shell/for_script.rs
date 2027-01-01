@@ -89,7 +89,7 @@ impl Shell {
         &mut self,
         event_loop: &ActiveEventLoop,
         params: serde_json::Value,
-        panel: Option<&bae_ui::PanelId>,
+        page: Option<(&bae_ui::PanelId, bool)>,
     ) -> (bool, Result<bae_script::ScriptReport, String>) {
         let mut host = ForScript {
             shell: self,
@@ -97,6 +97,7 @@ impl Shell {
             watched: false,
         };
         let inv = Invocation::with_params(bae_script::RUN_SCRIPT, params);
+        let panel = page.map(|(panel, _)| panel);
         struct Restore(Option<bae_ui::PanelId>);
         impl Drop for Restore {
             fn drop(&mut self) {
@@ -112,9 +113,31 @@ impl Shell {
                 panel.cloned(),
             );
         }
+        // A caught exception can leave a diagnostic location too. Only an
+        // uncaught error from a visible page asks for an acknowledgement.
+        let mut failed = false;
+        if let Some((owner, true)) = page {
+            let message = match &report {
+                Ok(r) => r.error.as_ref().map(|error| {
+                    format!("{}\n{}", r.name, bae_ui_motion::scripts::error_text(error))
+                }),
+                Err(error) => Some(format!(
+                    "{}\n{}",
+                    owner.as_str(),
+                    bae_ui_motion::scripts::error_text(&error.to_string())
+                )),
+            };
+            if let Some(message) = message {
+                self.workspace.alert_from(
+                    PendingAlert::new(Alert::ok(AlertKind::Error, message)),
+                    Some(owner.clone()),
+                );
+                failed = true;
+            }
+        }
         // A page can just call alert() while the window is idle. No document
         // change (or input to the host) will ask for the frame that shows it.
-        if report.as_ref().is_ok_and(|r| !r.alerts.is_empty()) {
+        if failed || report.as_ref().is_ok_and(|r| !r.alerts.is_empty()) {
             self.request_redraw();
         }
         let changed = matches!(outcome, Outcome::Changed);
