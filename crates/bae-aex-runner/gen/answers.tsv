@@ -24,8 +24,8 @@ AEGP Utility Suite	AEGP_CharPalSetFillColor	part	非渲染命令把颜色传给�
 AEGP Utility Suite	AEGP_CharPalSetStrokeColor	part	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核
 AEGP Utility Suite	AEGP_ShowHideAllFloaters	pretends	面板不隐藏（日志说一次 BAE 还没有）
 AEGP Utility Suite	AEGP_UpdateFontList	nothing	BAE 自己会看到新装的字体
-AEGP Memory Suite	AEGP_SetMemReportingOn	nothing	不统计，数量答 0；只给调试用
-AEGP Memory Suite	AEGP_GetMemStats	nothing	不统计，数量答 0；只给调试用
+AEGP Memory Suite	AEGP_SetMemReportingOn	part	开关助手进程退出时的泄漏报告，在结束钩子之后才统计。AE 的报错时机待测
+AEGP Memory Suite	AEGP_GetMemStats	part	按插件编号统计本套件未归还的句柄数量和总字节数，包含调整后的大小。按公开说明实现，待 AE 对照
 PF AE Adv App Suite	PF_InfoDrawText	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
 PF AE Adv App Suite	PF_InfoDrawColor	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
 PF AE Adv App Suite	PF_InfoDrawText3	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对

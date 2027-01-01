@@ -33,6 +33,7 @@ pub fn over() {
         }
     }
     RENDERERS.with_borrow_mut(Vec::clear);
+    super::script::report_leaks();
 }
 
 unsafe extern "C" fn death_hook(
