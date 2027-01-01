@@ -1,0 +1,105 @@
+name: BAE 0.2.19 joint review 4023 and 4024
+'on':
+  push:
+    branches: [tmp/train-019-pair]
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+env:
+  CARGO_INCREMENTAL: '0'
+  BAE_BUILD_SHA: '1be7b6aeeb058b3fbb819905e29ec2869602bca0'
+  CARGO_TERM_COLOR: never
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.platform }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: linux, os: ubuntu-latest, target: x86_64-unknown-linux-gnu}
+          - {platform: windows, os: windows-latest, target: x86_64-pc-windows-msvc}
+          - {platform: macos, os: macos-26, target: aarch64-apple-darwin}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - run: |
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/train.yml
+        rustup toolchain install || rustup show
+    - if: runner.os == 'Linux'
+      run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev fonts-noto-cjk fonts-dejavu-core pkg-config mesa-vulkan-drivers xvfb xauth dbus-x11 ffmpeg xz-utils > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: '${{ matrix.target }}-build', save-if: false}
+    - if: runner.os == 'Linux'
+      name: Check generated preferences, formatting and the CEP bridge
+      run: |
+        set -euo pipefail
+        cargo fmt --all --check
+        python3 -I crates/bae-prefs/gen/pages.py --check
+        node --test crates/bae-cep/tests/node.test.cjs 2>&1 | tee node.log
+    - name: Compile the workspace and check all Clippy targets
+      if: ${{ !cancelled() }}
+      run: |
+        set -euo pipefail
+        args=(--locked --workspace --keep-going)
+        if [ "$RUNNER_OS" = Linux ]; then args+=(--features bae-gpu/vulkan --exclude bae-aex-runner); fi
+        failed=0
+        cargo clippy "${args[@]}" --all-targets -- -D warnings 2>&1 | tee clippy.log || failed=1
+        cargo build "${args[@]}" 2>&1 | tee build.log || failed=1
+        exit "$failed"
+    - name: Check changed behavior and the updated test cases
+      if: ${{ !cancelled() }}
+      run: |
+        set -euo pipefail
+        tests=(baes_glow_stands_in_for_the_installed_one builtin_defs_follow_the_ae_26_reference later_stroke_survives_two_concurrent_undos reconnect_uses_only_active_steps three_crossed_repairs two_and_refine_edge undo_removes_only_the_original_stroke a_skin_that_cannot_be_read_is_said official_examples_load_through_the_host text_defaults_have_chinese members_are_those_of_a_list_made_anew members_follow_undo_and_what_others_do parts_by_number_are_those_of_all held_layers_and_missing_members_read_as_before a_document_that_does_not_fit_stays_unsynced_and_closing_lists_it close_answers_every_waiting_snapshot_request closing_sends_what_flow_control_held_back_as_the_link_takes_it edits_waiting_on_a_stuck_link_are_unsynced each_snapshot_is_aged_by_its_own_clock_and_the_ones_written_after_it a_hub_that_goes_silent_is_lost edits_a_lost_link_did_not_confirm_stay_unsynced language_pack_survives_menu_refresh_and_restart language_switches_without_restart extensions_are_window_extensions_panels watcher_and_reader_share_one_resource_listing_per_scan selected_ae_release_and_measured_default extension_info_matches_cep_geometry_and_dispatch gpu_error_preserves_display_and_sources stored_json_matches_sync_readers removing_a_whole_paragraph_preserves_the_next_alignment pages_match_the_generator every_string_translated startup_choices_can_be_reopened_after_the_notice_is_gone removed_references_keep_only_their_read_only_prim_path puppet_pins_are_properties removed_references_throw_even_for_cached_fields a_document_that_cannot_be_written_does_not_keep_waking_the_app one_click_installs_and_what_carries_code_is_asked_about without_a_connection_there_is_what_bae_came_with what_comes_with_bae_says_where_it_is key_halves_follow_the_bar_without_moving_the_hit_target viewer_tool_queued_selection_never_steals_a_different_layer a_plug_in_is_listed_found_installed_and_updated the_newest_release_is_installed_and_updated_from_the_same_repository committing_a_deletion_preserves_the_final_return a_new_edit_cannot_undo_into_another_layer local_undo_redo_restores_deleted_runs_even_between_identical_letters cut_after_deleting_copies_the_visible_style ime_backspace_and_word_deletion_leave_the_neighbours_alone deleting_the_last_ink_retires_the_previous_texture seeded_mixed_text_deletions_match_fresh_layout_and_history deletion_retries_the_layout_after_the_font_lock_is_released commit_chords_are_consumed_once_on_desktop_with_or_without_preedit format_between_deletions_starts_undo_from_the_formatted_document)
+        if [ "$RUNNER_OS" != macOS ]; then
+          tests+=(history_retention_needs_confirmation_and_checks_for_a_late_sync history_retention_waits_for_the_outer_ok a_middle_drag_over_a_layer_bar_pans_and_moves_nothing)
+        else
+          tests+=(chinese_ui_names_every_command_and_panel)
+        fi
+        command=(cargo test --locked --no-fail-fast)
+        if [ "$RUNNER_OS" = Linux ]; then command=(dbus-run-session -- xvfb-run -a "${command[@]}"); fi
+        crates=(aex aex-host cep effects gpu market model motion plugin prefs script shell sync ui-market ui-motion)
+        for crate in "${crates[@]}"; do command+=(-p "bae-$crate"); done
+        command+=(--features bae-sync/hub --lib)
+        for file in registry stroke_reconcile advice host scripts connection market github; do command+=(--test "$file"); done
+        "${command[@]}" -- --test-threads=1 "${tests[@]}" 2>&1 | tee tests.log
+        for t in "${tests[@]}"; do
+          grep -F "$t ..." tests.log >/dev/null || { echo "Missing case $t"; exit 1; }
+        done
+    - name: Check the Linux AAC lead with the pinned decoder
+      if: ${{ !cancelled() && runner.os == 'Linux' }}
+      run: |
+        set -euo pipefail
+        export BAE_HOME="$RUNNER_TEMP/isolated-home"
+        work="$RUNNER_TEMP"
+        archive=ffmpeg-n8.1.3-1018-g945159fc5b-linux64-lgpl-shared-8.1.tar.xz
+        digest=179ac9ed630bb93420b17fd21a4c790cf32e10e6a171ea40decff096d103f727
+        github=https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45
+        website=https://rimlight.studio/bae/decoders
+        sites=("$github" "$website")
+        if [[ "${BAE_CHECK_DECODER_FIRST:-}" == website ]]; then sites=("$website" "$github"); fi
+        for site in "${sites[@]}"; do
+          if curl -q --proto '=https' --proto-redir '=https' -fsSL --max-time 180 "$site/$archive" -o "$work/decoder.tar.xz" &&
+             echo "$digest  $work/decoder.tar.xz" | sha256sum -c; then
+            printf 'Verified decoder from %s (%s bytes)\n' "$site" "$(stat -c %s "$work/decoder.tar.xz")"
+            break
+          fi
+        done
+        echo "$digest  $work/decoder.tar.xz" | sha256sum -c
+        decoder="$BAE_HOME/data/Decoders/ffmpeg"
+        mkdir -p "$decoder"
+        tar -xJf "$work/decoder.tar.xz" -C "$decoder" --strip-components=1 --no-same-owner --wildcards \
+          '*/lib/libavutil.so.60*' '*/lib/libswresample.so.6*' '*/lib/libavcodec.so.62*' '*/lib/libavformat.so.62*' '*/LICENSE.txt'
+        cargo test --locked --no-fail-fast -p bae-media --test low_rate_sound -- --test-threads=1 2>&1 | tee sound.log
+        cargo test --locked --no-fail-fast -p bae-media --lib -- --ignored only_he_aac_has_an_extra_lead --test-threads=1 2>&1 | tee control.log
+        grep -F 'only_he_aac_has_an_extra_lead ... ok' control.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: joint-${{ matrix.platform }}
+        path: '*.log'
+        retention-days: 7
+        if-no-files-found: warn
