@@ -1,0 +1,118 @@
+name: Panel review
+on: { push: { branches: ['tmp/feedback018-panels-review'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1 }
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 38
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - name: Script session and ordinary JSX
+        if: always() && !cancelled()
+        run: |
+          cargo fmt --check -p bae-host -p bae-shell -p bae-ui-motion -p bae-extendscript -p bae-platform -p bae-cep -p bae-script
+          cargo test --locked -p bae-script --lib a_page_can_use_accessors_without_host_privileges -- --nocapture
+          cargo test --locked -p bae-extendscript --test engine host_code
+          cargo clippy --locked -p bae-script -p bae-extendscript --all-targets -- -D warnings
+  desktop:
+    needs: logic
+    if: always() && !cancelled()
+    runs-on: windows-latest
+    timeout-minutes: 122
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Windows access denied before
+        if: always() && !cancelled()
+        run: |
+          export PYTHONUTF8=1
+          powershell -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          python -m pip install --quiet comtypes pillow psutil
+          mkdir -p screenshots
+          curl -fLsS --retry 2 -o old.zip https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.16/BAE-0.2.16-x86_64-windows.zip
+          echo '42cd8d6b54365643fd9c3b3532e6cef4396d990b363e8c9be1573c63ccf7b298  old.zip' | sha256sum --check
+          python -m zipfile -e old.zip old
+          old=$(find old -name bae.exe | head -1)
+          test -f "$old"
+          python -u tools/windows/panel_access.py "$old" baseline
+      - name: CEP size and Windows access denied after
+        if: always() && !cancelled()
+        run: |
+          git restore --source=507aa4739d6fb1f91feaeebc13f5b9308a186995 --worktree -- crates apps
+          cargo xtask size --no-breakdown --json screenshots/cep-size.json
+          python -u tools/windows/panel_access.py target/release/bae.exe fixed
+      - name: Key selection and desktop API checks
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- crates apps
+          ret=0
+          cargo test --locked -p bae-host --lib the_shortcuts_in_use_are_read || ret=$?
+          cargo test --locked -p bae-ui-motion --lib -- shortcut_preference_uses_the_host_only_until_a_script_saves_its_own a_panel_cut_with_selected_keys_leaves_the_layer_for_the_timeline --test-threads=1 || ret=$?
+          cargo test --locked -p bae-shell --lib -- a_panel_copies_and_moves_only_selected_keys a_page_can_ask_for_the_pointer_without_running_a_command a_panel_never_starts_webview_with_a_blocked_profile --test-threads=1 || ret=$?
+          cargo clippy --locked -p bae-ui-motion -p bae-shell -p bae-platform -p bae-cep -p bae-host --all-targets -- -D warnings || ret=$?
+          exit $ret
+      - name: General plug-in and ScriptUI interaction
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- crates apps
+          cargo build --locked -p bae -p bae-aex-runner
+          cargo build --locked -p bae-aex-runner --example stays
+          ret=0
+          python -u tools/windows/panel_command.py target/debug/bae.exe target/debug/examples/stays.dll || ret=$?
+          mkdir -p dist/fixed
+          cp target/debug/bae.exe dist/fixed/
+          python -u tools/windows/probe_draw.py || ret=$?
+          exit $ret
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-desktop
+          path: |
+            screenshots/**/*.png
+            screenshots/*size.json
+            screenshots/*/denied.json
+          retention-days: 2
+  native:
+    needs: desktop
+    if: always() && !cancelled()
+    runs-on: macos-latest
+    timeout-minutes: 70
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aarch64-apple-darwin-build, save-if: false }
+      - name: Native Mac panels
+        if: always() && !cancelled()
+        run: |
+          cargo build --release --locked -p bae -p bae-aex-runner
+          cargo xtask dist --no-build
+          mkdir -p screenshots
+          python3 -m venv "$RUNNER_TEMP/testenv"
+          source "$RUNNER_TEMP/testenv/bin/activate"
+          pip install -q pillow
+          exe=$(find target/dist/ -type f -path '*/Contents/MacOS/bae' |head -1)
+          test -f "$exe"
+          ret=0
+          python -u tools/windows/mouse_check.py "$exe" screenshots/pointer || ret=$?
+          python -u tools/windows/alert_check.py "$exe" screenshots/warnings || ret=$?
+          exit $ret
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-native
+          path: |
+            screenshots/**/*.png
+            screenshots/*size.json
+            screenshots/*/denied.json
+          retention-days: 2
