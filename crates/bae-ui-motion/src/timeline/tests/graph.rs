@@ -600,6 +600,7 @@ fn graph_editor_frame_cost() {
     }
     h.session().lock().selected_layers = layers.clone();
     let mut tl = TimelinePanel::default();
+    tl.graph_editor().settings.show_animated = true;
     let n = 30;
     let measure = |h: &mut H, tl: &mut TimelinePanel, label: &str, graph: bool, drag: bool| {
         h.session().lock().graph_editor = graph;

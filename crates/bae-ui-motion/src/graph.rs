@@ -83,8 +83,8 @@ impl Default for GraphSettings {
     fn default() -> Self {
         GraphSettings {
             show_selected: true,
-            show_animated: true,
-            show_set: false,
+            show_animated: false,
+            show_set: true,
             graph_type: GraphType::Auto,
             show_reference: true,
             show_waveforms: true,
