@@ -1,0 +1,23 @@
+name: Panel probe
+on: { push: { branches: ['tmp/feedback018-cep-red'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 80
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: |
+          export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=4 PYTHONUTF8=1
+          ret=0
+          cargo test --locked -p bae-script --lib a_page_can_use_accessors_without_host_privileges -- --nocapture || ret=$?
+          cargo test --locked -p bae-ui-motion --lib a_panel_cut_with_selected_keys_leaves_the_layer_for_the_timeline || ret=$?
+          cargo test --locked -p bae-shell --lib -- a_panel_copies_and_moves_only_selected_keys a_page_can_ask_for_the_pointer_without_running_a_command a_panel_never_starts_webview_with_a_blocked_profile --test-threads=1 || ret=$?
+          exit $ret
