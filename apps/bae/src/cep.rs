@@ -1935,7 +1935,7 @@ mod tests {
         let mut data = json!({"area":[0.25,0.25,0.5,0.5],"over":[[0.25,0.25,0.25,0.25]]});
         let surface = PanelSurface::parse(&mut data).unwrap();
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut output = ctx.run_ui(Default::default(), |ui| {
             let mut cuts = Vec::new();
             let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200., 100.));
             surface.paint(ui, rect, &mut cuts);
@@ -1943,6 +1943,7 @@ mod tests {
             assert!(!cuts.iter().any(|r| r.contains(egui::pos2(60., 30.))));
             assert_eq!(cuts.iter().map(|r| r.area()).sum::<f32>(), 3750.);
         });
+        output.textures_delta.clear();
         assert!(PanelSurface::parse(&mut json!({"area":[0,0,-1,1],"over":[]})).is_none());
         assert!(
             PanelSurface::parse(&mut json!({"area":[0,0,1,1],"over":vec![[0,0,1,1];17]})).is_none()

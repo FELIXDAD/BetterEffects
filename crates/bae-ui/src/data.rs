@@ -294,12 +294,13 @@ mod tests {
                     events,
                     ..Default::default()
                 };
-                let _ = ctx.run_ui(input, |ui| {
+                let mut output = ctx.run_ui(input, |ui| {
                     if let Some(entry) = pick(ui, &entries, "easing") {
                         selected = Some(entry.id.as_str());
                     }
                     assert!(ui.min_rect().height() < 360.);
                 });
+                output.textures_delta.clear();
             }
             assert_eq!(selected, Some(expected));
         }
