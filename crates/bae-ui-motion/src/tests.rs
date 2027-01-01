@@ -1483,6 +1483,7 @@ fn menu_items_grey_and_check_like_ae() {
             "motion.composition.new",
             "motion.layer.new.solid",
             "motion.composition.trim",
+            "motion.edit.duplicate",
             "menu.view.show_grid",
             "shell.file.save"
         ]
@@ -1514,7 +1515,7 @@ fn menu_items_grey_and_check_like_ae() {
     let keys = enabled(&h, None);
     assert!(keys.contains(&"motion.animation.ease"), "{keys:?}");
     assert!(keys.contains(&"menu.edit.copy"));
-    assert!(!keys.contains(&"motion.edit.duplicate"));
+    assert!(keys.contains(&"motion.edit.duplicate"));
 
     // Check marks: open panels and the active workspace.
     let open = [PanelId::new("project")];

@@ -140,8 +140,8 @@ pub fn need(path: &[&str], item: &Item) -> Need {
     match item.action {
         "edit.copy" | "edit.cut" | "motion.delete" => return LayersOrKeys,
         "edit.paste" => return Paste,
-        "motion.select_all" | "motion.deselect_all" => return Comp,
-        "motion.duplicate" | "motion.split" | "motion.order" => return Layers,
+        "motion.select_all" | "motion.deselect_all" | "motion.duplicate" => return Comp,
+        "motion.split" | "motion.order" => return Layers,
         "motion.ease"
         | "motion.toggle_hold"
         | "motion.reverse_keys"
