@@ -1,0 +1,73 @@
+name: Check 171 readers, GPU diagnostics, packed text and shared IO
+on:
+  push:
+    branches: [tmp/size-018-readers]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 145
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - run: |
+          mkdir -p results "$RUNNER_TEMP/bae"
+          echo "BAE_HOME=$RUNNER_TEMP/bae" >> "$GITHUB_ENV"
+          git rev-parse HEAD^ > results/revision
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev mesa-vulkan-drivers > /dev/null
+          echo '[profile.dev.package."*"]' > "$RUNNER_TEMP/fast.toml"
+          echo 'opt-level = 0' >> "$RUNNER_TEMP/fast.toml"
+      - name: Check the release source, errors, positional arrays and defaults
+        run: |
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked --lib -p bae-model -p bae-motion -p bae-agent -p bae-package command_readers_match_serde -- --nocapture | tee results/public
+          test "$(grep -c ' cases=' results/public)" = 171
+      - name: Compare every field on success with temporary test-only Debug
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tools/ci/readers_debug.py
+          trap 'git restore --worktree crates/bae-{model,motion,agent,package}' EXIT
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked --lib -p bae-model -p bae-motion -p bae-agent -p bae-package command_readers_match_serde -- --nocapture | tee results/fields
+          test "$(grep -c ' cases=' results/fields)" = 171
+      - name: Compare GPU error text against derived debug and check packed pairs
+        if: ${{ !cancelled() }}
+        run: |
+          cfg="$RUNNER_TEMP/fast.toml"
+          path=crates/bae-gpu/src/context.rs
+          cp "$path" "$RUNNER_TEMP/new.rs"
+          git show HEAD~3:"$path" > "$RUNNER_TEMP/old.rs"
+          python3 -c 'from pathlib import Path; import sys; p=Path(sys.argv[1]); s=p.read_text(); a=Path(sys.argv[2]).read_text(); p.write_text(a[:a.index("type LostCallback")] + s[s.index("type LostCallback"):])' "$path" "$RUNNER_TEMP/old.rs"
+          trap 'git restore --worktree crates/bae-gpu/src/context.rs' EXIT
+          cargo --config "$cfg" test --locked --lib -p bae-gpu gpu_error_debug_preserves
+          cp "$RUNNER_TEMP/new.rs" "$path"
+          cargo --config "$cfg" test --locked --lib -p bae-gpu gpu_error_debug_preserves
+          cargo --config "$cfg" test --locked -p bae-i18n --test packed
+          cargo --config "$cfg" test --locked -p bae-ui --lib packed_shell_and_shortcuts
+      - name: Check JSON and ZIP paths
+        if: ${{ !cancelled() }}
+        run: |
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-model --test shared_io --test project
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-package --test pack
+      - name: Formatting and Clippy
+        if: ${{ !cancelled() }}
+        run: |
+          git diff --exit-code
+          cargo fmt --check -p bae-agent -p bae-model -p bae-motion -p bae-package -p bae-gpu -p bae-i18n -p bae-update -p bae-ui -p bae-ui-motion -p bae-shell
+          cargo --config "$RUNNER_TEMP/fast.toml" clippy --locked -p bae-agent -p bae-model -p bae-motion -p bae-package -p bae-gpu -p bae-i18n --all-targets --no-deps -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reader-results
+          path: results/
+          retention-days: 7
