@@ -1,5 +1,5 @@
 name: Interface shortcuts and native pixels
-on: { push: { branches: ['tmp/feedback019-interface1'] } }
+on: { push: { branches: ['tmp/feedback019-interface2'] } }
 permissions: { contents: read }
 env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1, BAE_GPU_VALIDATION: 0 }
 jobs:
@@ -32,7 +32,7 @@ jobs:
               }
           }
           RS
-          git restore --source=6b18b2f5266 --worktree -- crates/bae-ui/src crates/bae-ui-motion/src/viewer/mod.rs crates/bae-actions/src crates/bae-prefs/src/lib.rs crates/bae-prefs/src/pages.rs apps/bae/src/ui apps/bae/src/shell
+          git restore --source=6b18b2f5266 --worktree -- crates/bae-ui/src crates/bae-ui-motion/src/viewer/mod.rs crates/bae-actions/src crates/bae-prefs/src/pages.rs apps/bae/src/ui apps/bae/src/shell
           trap 'git restore --worktree -- crates apps' EXIT
           cat "$RUNNER_TEMP/measure" >> apps/bae/src/acceptance/appearance_preferences.rs
           if dbus-run-session -- xvfb-run -a cargo test --locked --no-fail-fast -p bae-ui-motion -p bae-shell -p bae-prefs --lib -- --nocapture --test-threads=1 measure_automatic_frames interface_size_shortcuts_yield legacy_floating_preference native_magnification_starts > "$RUNNER_TEMP/before" 2>&1; then exit 1; fi
