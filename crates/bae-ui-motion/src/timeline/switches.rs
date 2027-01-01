@@ -480,7 +480,7 @@ impl TimelinePanel {
             vec2(SW, rect.height()),
         );
         let resp = ui
-            .interact(slot, base.with("fx"), Sense::click())
+            .interact(slot, base.with("fx"), Sense::click_and_drag())
             .labeled_toggle(
                 egui::WidgetType::Checkbox,
                 &bae_ui::a11y::context(&[label, tr("Effect")]),
@@ -497,7 +497,8 @@ impl TimelinePanel {
             let icon = Rect::from_center_size(cell.center(), vec2(12.0, 12.0));
             icons::paint(p, icon, Icon::Fx, ink);
         }
-        if resp.clicked() {
+        // AE switches the pressed effect even when the pointer leaves its row.
+        if resp.clicked() || resp.drag_started_by(egui::PointerButton::Primary) {
             let effects = session.lock().with_selected(effect);
             cx.invoke_with(
                 "effect.set_enabled",

@@ -1062,6 +1062,78 @@ fn a_row_has_the_switches_of_its_kind() {
 /// what all selected effects get; one that is not selected is switched alone, and what is
 /// selected stays so.
 #[test]
+fn dragging_fx_changes_only_the_initial_effect_in_the_timeline() {
+    let mut h = H::new();
+    let mut app = bae_app::AppBuilder::new();
+    app.add_module(bae_effects::EffectsModule);
+    bae_motion::effect::register_effect_commands(
+        &mut h.reg,
+        app.build().get_registry::<bae_model::EffectDef>().unwrap(),
+    );
+    let layer = h.layer.clone();
+    for name in ["ADBE Tint", "ADBE Fill", "ADBE Invert"] {
+        h.run("effect.apply", json!({"layers":[layer], "match_name":name}));
+    }
+    let effects = bae_motion::effect::effects_of(&h.stage, &layer);
+    h.run(
+        "effect.set_enabled",
+        json!({"effects":[effects[1]],"enabled":false}),
+    );
+    let mut tl = TimelinePanel::default();
+    tl.expanded.insert(layer.to_string());
+    tl.expanded.insert(format!("{layer}#effects"));
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let point = |n: usize| {
+        let (cols, at) = tl.last_cols.as_ref().unwrap();
+        let name = format!("{layer}#{}", effects[n]);
+        let y = tl
+            .last_groups
+            .iter()
+            .find(|(id, ..)| id == &name)
+            .unwrap()
+            .1
+            .y;
+        pos2(
+            at.x + cols.x(crate::timeline::Column::Av) + crate::timeline::SW / 2.,
+            y,
+        )
+    };
+    let (a, b) = (point(2), point(0));
+    for key in [egui::PointerButton::Secondary, egui::PointerButton::Primary] {
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: key,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mut count = 0;
+        for event in [
+            Event::PointerMoved(a),
+            button(a, true),
+            Event::PointerMoved(b),
+            button(b, false),
+        ] {
+            let frame = h.frame(&mut tl, vec![event], Modifiers::NONE);
+            count += frame.invocations.len();
+            h.apply(&frame);
+        }
+        assert_eq!(count, usize::from(key == egui::PointerButton::Primary));
+    }
+    let read = |h: &H| {
+        effects
+            .iter()
+            .map(|e| {
+                query::static_value(&h.stage.prim(e).unwrap(), "enabled")
+                    != Some(Value::Bool(false))
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read(&h), [true, false, false]);
+    h.undo();
+    assert_eq!(read(&h), [true, false, true]);
+}
+
+#[test]
 fn the_fx_switch_of_an_effects_row_switches_all_selected_ones() {
     let mut h = H::new();
     let mut builder = bae_app::AppBuilder::new();

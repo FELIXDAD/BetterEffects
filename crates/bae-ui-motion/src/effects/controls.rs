@@ -1039,7 +1039,11 @@ fn header(
         // The fx box is the effect's on/off switch (AE: 14 pt, one point
         // below the band's top, with a dark ring).
         let fx = Rect::from_min_size(pos2(left + 18.0, top + 1.0), vec2(14.0, 14.0));
-        let resp = ui.interact(fx, ui.id().with(("fx", effect.as_str())), Sense::click());
+        let resp = ui.interact(
+            fx,
+            ui.id().with(("fx", effect.as_str())),
+            Sense::click_and_drag(),
+        );
         ui.advance_cursor_after_rect(fx);
         let resp = resp.labeled_toggle(
             egui::WidgetType::Checkbox,
@@ -1062,7 +1066,8 @@ fn header(
             bae_ui::icons::paint(ui.painter(), fx.shrink(1.0), bae_ui::icons::Icon::Fx, ink);
         }
         // AE: with several effects selected, all of them get what this one has now.
-        if resp.clicked() {
+        // AE switches the pressed effect even when the pointer leaves its row.
+        if resp.clicked() || resp.drag_started_by(egui::PointerButton::Primary) {
             let effects = session.lock().with_selected(effect);
             cx.invoke_with(
                 "effect.set_enabled",
