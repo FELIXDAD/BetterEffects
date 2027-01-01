@@ -990,6 +990,10 @@ fn find_system_ui_fonts_uncached() -> Found {
         .find(|id| Some(*id) != cjk && Some(*id) != japanese)
         .or_else(|| named(&mut collection, &["Apple SD Gothic Neo", "Malgun Gothic"]))
         .filter(|id| Some(*id) != cjk && Some(*id) != japanese);
+    // Ubuntu and Noto Sans CJK lack the small triangles used in UI labels.
+    #[cfg(target_os = "linux")]
+    let symbols = named(&mut collection, &["DejaVu Sans"]).filter(|id| Some(*id) != ui);
+    #[cfg(not(target_os = "linux"))]
     let symbols = named(&mut collection, &["Apple Symbols", "Segoe UI Symbol"]);
 
     let mut out = Vec::new();
@@ -1000,6 +1004,10 @@ fn find_system_ui_fonts_uncached() -> Found {
         ("ui-ko", korean),
         ("ui-symbols", symbols),
     ] {
+        #[cfg(target_os = "linux")]
+        if name == "ui-symbols" && id.is_none() {
+            continue;
+        }
         let Some(family) = id.and_then(|id| collection.family(id)) else {
             tracing::warn!("no system font for {name}");
             continue;
