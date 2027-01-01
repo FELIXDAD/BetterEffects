@@ -394,6 +394,8 @@ pub struct SettingsDialog {
     cache_root: Option<std::path::PathBuf>,
     open: bool,
     confirm_reset: bool,
+    confirm_layout: bool,
+    suggested_for: Option<String>,
     save_theme_name: Option<String>,
     display_changed: bool,
     page: usize,
@@ -597,6 +599,8 @@ impl SettingsDialog {
         self.show_level();
         self.open = true;
         self.confirm_reset = false;
+        self.confirm_layout = false;
+        self.suggested_for = None;
         self.save_theme_name = None;
         self.display_changed = false;
         self.skin_edit = None;
@@ -616,6 +620,11 @@ impl SettingsDialog {
         PAGES[self.page].id
     }
 
+    /// A consent is for the chosen skin only and does not outlive the dialog.
+    pub fn use_skin_layout(&self) -> bool {
+        self.suggested_for.as_deref() == Some(self.draft.str(bae_prefs::keys::SKIN))
+    }
+
     /// The edited, not yet stored values.
     pub fn draft(&self) -> &Preferences {
         &self.draft
@@ -625,6 +634,17 @@ impl SettingsDialog {
     pub fn set(&mut self, key: &str, value: impl Into<Value>) {
         if self.draft.set(key, value) {
             self.display_changed |= visual_setting(key);
+            if key == bae_prefs::keys::SKIN {
+                // A newly installed skin can offer a layout. Built-in skins
+                // keep the same explicit button without an installation prompt.
+                self.suggested_for = None;
+                self.confirm_layout = crate::skin::preset(self.draft.str(key)).is_none()
+                    && crate::skin::selected(&self.draft)
+                        .and_then(|skin| skin.extension)
+                        .is_some_and(|e| {
+                            !e.layout.center.is_empty() || !e.layout.toolbar.is_empty()
+                        });
+            }
             if key == "disk.disk_cache_folder" {
                 self.request_disk_measurement();
             }
@@ -709,6 +729,23 @@ impl SettingsDialog {
             }
             if closed || matches!(shown, Some(dialog::Outcome::Ok | dialog::Outcome::Cancel)) {
                 self.save_theme_name = None;
+            }
+            return Outcome::None;
+        }
+        if self.confirm_layout {
+            let id = egui::Id::new("temporary-skin-layout");
+            let shown = dialog::window(ctx, id, tr("Suggested Layout"), |ui| {
+                ui.set_width(358.);
+                ui.label(tr("Try this panel and toolbar layout after clicking OK? Your saved workspace stays unchanged."));
+                dialog::buttons_labeled(ui, true, tr("Try Layout"), tr("Keep Current Layout"))
+            });
+            if shown == Some(dialog::Outcome::Ok) {
+                self.suggested_for = Some(self.draft.str(bae_prefs::keys::SKIN).to_owned());
+            }
+            if matches!(shown, Some(dialog::Outcome::Ok | dialog::Outcome::Cancel))
+                || (shown.is_none() && dialog::closed_by_title_bar(ctx, id))
+            {
+                self.confirm_layout = false;
             }
             return Outcome::None;
         }
