@@ -23,6 +23,7 @@ struct Editor {
     id: u64,
     instance: Instance,
     context: Box<Context>,
+    frames: Option<Box<crate::aegp::later::draw::Cache>>,
     /// The plug-in was told of it.
     begun: bool,
     /// What it wants to have again with the next drag.
@@ -67,6 +68,7 @@ impl Editor {
             id,
             instance,
             context,
+            frames: None,
             begun: false,
             refcon: [0; 4],
             before: None,
@@ -357,6 +359,7 @@ impl Module {
     ) -> Result<DialogResult, Error> {
         let mut data = self.frame_in_data(call, when);
         let frame = call.frame.as_mut().unwrap();
+        let revision = frame.document();
         let control = |d: &&ae::PF_ParamDef| d.ui_flags & OWN_CONTROL != 0;
         let def = frame.defs.get(event.param as usize).filter(control);
         let (index, area) = match def.map(|d| d.ui_flags & ae::PF_PUI_CONTROL as i32 != 0) {
@@ -547,8 +550,17 @@ impl Module {
             result.ui = Some(answer);
             return Ok(result);
         }
-        let frames = (self.out_flags2 & ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32 != 0)
-            .then(|| crate::aegp::later::draw::Draw::begin(&raw mut editor.context.pointer));
+        let frames =
+            (self.out_flags2 & ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32 != 0).then(|| {
+                use crate::aegp::later::draw::{Cache, Draw};
+                let old = editor.frames.take();
+                let cache = if matches!(event.kind, UiEventKind::Draw) {
+                    Cache::for_draw(old, revision, when)
+                } else {
+                    None
+                };
+                Draw::begin(&raw mut editor.context.pointer, cache)
+            });
         let mut paint = || -> Result<(), Error> {
             crate::drawbot::begin(event.frame, event.scale);
             let mut draw = at(extra(ae::PF_Event_DRAW as _, editor));
@@ -565,7 +577,9 @@ impl Module {
         if frames.as_ref().is_some_and(|scope| scope.redraw()) {
             paint()?;
         }
-        drop(frames);
+        if let Some(scope) = frames {
+            editor.frames = scope.completed();
+        }
         if let Some(picture) = &picture
             && (picture.took_matrix.get() || picture.took_points.get())
         {
@@ -1262,21 +1276,30 @@ pub(super) mod tests {
             };
             let mut editors = Editors::default();
             let draw = event(UiEventKind::Draw, 0, 0);
-            let request = dialog(DialogAction::Event(draw), vec![ParamValue::Float(1.0)]);
-            let asks = Asks {
-                frames: Box::new(|_, _| {
-                    STEPS.lock().unwrap().push("pixels");
-                    Some(([1, 1], vec![255; 4]))
-                }),
-                ..Asks::none()
-            };
-            plugin.event(&mut editors, request, draw, asks).unwrap();
+            for revision in [51, 51, 52] {
+                let mut request = dialog(DialogAction::Event(draw), vec![ParamValue::Float(1.0)]);
+                request.context.animation.document = revision;
+                let asks = Asks {
+                    frames: Box::new(|_, _| {
+                        STEPS.lock().unwrap().push("pixels");
+                        Some(([1, 1], vec![255; 4]))
+                    }),
+                    ..Asks::none()
+                };
+                plugin.event(&mut editors, request, draw, asks).unwrap();
+            }
             plugin.close_all(editors);
             let steps = std::mem::take(&mut *STEPS.lock().unwrap());
             if deferred {
-                assert_eq!(steps, ["draw", "empty", "pixels", "draw", "ready"]);
+                assert_eq!(
+                    steps,
+                    [
+                        "draw", "empty", "pixels", "draw", "ready", "draw", "ready", "draw",
+                        "empty", "pixels", "draw", "ready",
+                    ]
+                );
             } else {
-                assert_eq!(steps, ["draw", "pixels", "ready"]);
+                assert_eq!(steps, ["draw", "pixels", "ready"].repeat(3));
             }
         }
     }

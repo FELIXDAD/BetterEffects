@@ -62,6 +62,28 @@ impl Receipt {
     pub(super) fn give(world: ae::AEGP_WorldH, region: ae::A_LRect) -> ae::AEGP_FrameReceiptH {
         Box::into_raw(Box::new(Receipt { world, region })).cast()
     }
+
+    /// Another independent receipt for a completed, read-only frame.
+    /// # Safety
+    /// The receipt is either null or live and was produced by this suite.
+    pub(super) unsafe fn share(
+        handle: ae::AEGP_FrameReceiptH,
+        budget: &mut usize,
+    ) -> Option<ae::AEGP_FrameReceiptH> {
+        // SAFETY: the owner has not checked the receipt back in.
+        let receipt = unsafe { handle.cast::<Self>().as_ref() }?;
+        // SAFETY: the receipt owns this world. A pending render has none.
+        let world = unsafe { world_ref(receipt.world) }?;
+        if world.reserved0.is_null() || world.rowbytes <= 0 || world.height <= 0 {
+            return None;
+        }
+        let cost = (world.rowbytes as usize).checked_mul(world.height as usize)?;
+        *budget = budget.checked_sub(cost)?;
+        // SAFETY: a live world allocated by make_world. Each receipt releases
+        // its own reference, even if they are returned in reverse order.
+        let copy = Box::new(unsafe { crate::host::share_world(world) });
+        Some(Self::give(Box::into_raw(copy).cast(), receipt.region))
+    }
 }
 
 fn world_type(format: u32) -> ae::AEGP_WorldType {
@@ -1414,7 +1436,7 @@ mod tests {
             let am = later::suite(1).unwrap();
             let mut context: *mut ae::PF_Context = null_mut();
             let handle = &raw mut context;
-            let draw = later::draw::Draw::begin(handle);
+            let draw = later::draw::Draw::begin(handle, None);
             // SAFETY: the manager uses only the identity of this context.
             // Options and receipts are distinct and released once per call.
             unsafe {

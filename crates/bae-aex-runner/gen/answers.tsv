@@ -121,8 +121,8 @@ AEGP Render Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
 AEGP Item Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
 AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒绝
 AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	这一条命令完了就画，画好叫它；不是另外同时画
-AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	声明异步自绘时首轮返回空凭据，取图后重绘一次。其余即时返回，不跨事件缓存
-AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	声明异步自绘时首轮返回空凭据，取图后重绘一次。其余即时返回，不跨事件缓存
+AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	自绘按用途与取图设置缓存，工程版本或时间改变后重新取图。未并行取图
+AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	自绘按用途与取图设置缓存，工程版本或时间改变后重新取图。未并行取图
 PF AE App Suite	PF_GetColorAtGlobalPoint	part	自绘事件在所在 BAE 窗口单次读回并按物理像素方形取样；跨窗口、窗口外或无结果返回 515
 field	prefsPC	unused	只随 Premiere 源设置参数转换命令传递，AE 效果宿主不发
 field	prefs_sizeLu	unused	只随 Premiere 源设置参数转换命令传递，AE 效果宿主不发
@@ -152,7 +152,7 @@ field	layer_ui_height	part	按窗口保留登记尺寸。未给端口时用登�
 field	evt_in_flags	part	窗口正常可见时为零，控件滚出窗口后的待处理输入带禁止绘制标志，待核对 AE
 field	horiz_offset	part	新建上下文为零，布局后给出控件相对标题区左侧的偏移，待核对 AE
 field	my_version	nothing	插件自报版本参与同名效果选择和磁盘帧缓存键，旧缓存未保存自报版本时沿用文件版本
-out_flags2	PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	part	自绘回调结束再取图，请求同一控件重绘，未接跨事件缓存和并行渲染
+out_flags2	PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	part	自绘回调结束再取图，同一控件重绘并缓存已完成帧，未并行取图
 AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	part	常驻通用插件启动时登记。按批次发开始、任务、输出进度、告警、错误、完成和结束通知
 AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	part	按插件和用户数据撤销，不影响其他监听器
 AEGP RenderQueue Monitor Suite	AEGP_GetProjectName	part	本批次启动时的工程文件名，未保存时是空串
