@@ -312,6 +312,7 @@ static BAE: Mutex<Bae> = Mutex::new(Bae {
     of: None,
     now: Now {
         front: false,
+        hidden_palettes: false,
         active_comp: None,
         stamp: 0,
         selected: 0,
@@ -420,6 +421,7 @@ pub fn tell(
     bae.of = of;
     bae.now = Now {
         front,
+        hidden_palettes: bae.now.hidden_palettes,
         active_comp: active_comp.map(|c| comp_info(c, 1.0)),
         stamp,
         selected,
@@ -427,6 +429,15 @@ pub fn tell(
         kept: std::mem::take(&mut bae.now.kept),
         rests: false,
     };
+    for (.., resident) in &bae.residents {
+        resident.tell(bae.now.clone());
+    }
+}
+
+/// Keep the floating panels in resident plug-ins in step with the workbench.
+pub fn toggle_palettes() {
+    let mut bae = BAE.lock();
+    bae.now.hidden_palettes ^= true;
     for (.., resident) in &bae.residents {
         resident.tell(bae.now.clone());
     }

@@ -23,6 +23,9 @@ pub mod keys;
 pub struct Now {
     /// BAE is the program in front.
     pub front: bool,
+    /// Floating panels are temporarily hidden, not closed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden_palettes: bool,
     /// The active comp, if a comp is active.
     pub active_comp: Option<CompInfo>,
     /// Changes whenever the project changes.

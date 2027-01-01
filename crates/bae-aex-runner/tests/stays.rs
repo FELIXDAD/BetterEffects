@@ -106,6 +106,7 @@ impl Trial {
     fn is(&self, front: bool, kept: Vec<Keys>, rests: bool) {
         self.resident.tell(Now {
             front,
+            hidden_palettes: false,
             active_comp: None,
             stamp: 1,
             selected: 0,

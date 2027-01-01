@@ -885,6 +885,9 @@ impl bae_ui::DialogHost for MotionDialogs {
         if let Some(notices) = bae_aex::windows::notices() {
             if notices.floaters != [false; 2] {
                 cx.toggle_floating_panels(notices.floaters);
+                if notices.floaters[0] {
+                    bae_aex::stay::toggle_palettes();
+                }
             }
             if notices.refresh {
                 bae_aex::effect::drawn::refresh();
