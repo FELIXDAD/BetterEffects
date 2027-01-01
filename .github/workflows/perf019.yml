@@ -1,0 +1,43 @@
+name: Complete interrupted UI and runner benchmarks
+on: { push: { branches: ['tmp/perf019-desktop-*'] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+jobs:
+  compare:
+    timeout-minutes: 160
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 15 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Save identical probes outside the branch before switching revisions
+        run: |
+          set -eu
+          cp -R tools/perf019 "$RUNNER_TEMP/"
+          kit="$RUNNER_TEMP/perf019"
+          sed -i.bak 's/\r$//' "$kit/pair.tsv"
+          rustup show
+          python -m pip install -q pillow imageio-ffmpeg==0.6.0
+          while read -r name sha; do git cat-file -e "$sha^{commit}"; done < "$kit/pair.tsv"
+      - uses: Swatinem/rust-cache@v2.9.3
+        if: runner.os == 'Windows'
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Paired probes using one runner, device and generated source
+        run: bash "$RUNNER_TEMP/perf019/pair.sh"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probes-${{ runner.os }}
+          path: ${{ runner.temp }}/results/
+          retention-days: 7
