@@ -1,0 +1,64 @@
+name: Check the updated base and capture the Windows timeline
+on:
+  push:
+    branches: [checks/peer-ui-win18]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  BAE_LEVEL: high
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - name: Type-check the native fixture for Windows on the updated base
+        run: |
+          set -euo pipefail
+          python3 tools/ci/capture.py
+          for v in CC CXX AR RANLIB; do export "${v}_x86_64_pc_windows_msvc=$PWD/tools/ci/no_cc.sh"; done
+          cargo check --locked --target x86_64-pc-windows-msvc -p bae-shell --all-targets
+  window:
+    needs: integration
+    runs-on: windows-latest
+    timeout-minutes: 145
+    defaults:
+      run:
+        shell: bash
+    env:
+      BAE_LANG: zh
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Build the native window fixture
+        run: |
+          python tools/ci/capture.py
+          cargo build --locked -p bae --bin bae
+      - name: Record 180 frames after successful native presents
+        timeout-minutes: 12
+        env:
+          BAE_HOME: ${{ runner.temp }}/fixture-home
+          CAPTURE_DIR: ${{ runner.temp }}/frames
+        run: |
+          mkdir -p "$BAE_HOME" "$CAPTURE_DIR"
+          target/debug/bae.exe 2>&1 | tee "$CAPTURE_DIR/capture.log"
+          test "$(ls "$CAPTURE_DIR"/frame-*.png | wc -l)" = 180
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: timeline-window-Windows
+          path: ${{ runner.temp }}/frames
+      - name: Check shell including test targets without capture hooks
+        if: "!cancelled()"
+        run: |
+          git restore -- apps/bae/src/document.rs apps/bae/src/shell/mod.rs
+          cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings
+      - name: Notice priority and completion
+        if: "!cancelled()"
+        run: cargo test --locked -p bae-shell --lib transfer_status_yields_to_notices_and_disappears -- --nocapture
