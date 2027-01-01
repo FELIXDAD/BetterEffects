@@ -2752,6 +2752,7 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
     theme::on_skin_style_change(layer_bar::bind);
     theme::on_skin_style_change(switches::bind);
     bae_ui::i18n::register(ZH);
+    theme::on_skin_style_change(keys::bind);
     crate::register_panel(
         app,
         "timeline",
