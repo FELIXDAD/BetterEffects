@@ -32,8 +32,8 @@ pub enum PinKind {
     /// Holds its point at its Position.
     #[default]
     Position,
-    /// The Advanced engine moves it like a Position pin; in the Legacy one it
-    /// stiffens the mesh around it (Amount, Extent).
+    /// Earlier Advanced pins with authored positions, or Legacy stiffness
+    /// regions (Amount, Extent).
     Starch,
     /// Rotates and scales the mesh around it; the other pins place it.
     Bend,
@@ -42,13 +42,16 @@ pub enum PinKind {
     /// Draws the mesh around it in front of the rest or behind it (In Front,
     /// Extent).
     Overlap,
+    /// A new Advanced Starch pin has weights but no prescribed transform.
+    /// Append to keep all packed pin numbers stable.
+    AutoStarch,
 }
 
 impl PinKind {
     pub fn token(self) -> &'static str {
         match self {
             PinKind::Position => "position",
-            PinKind::Starch => "starch",
+            PinKind::Starch | PinKind::AutoStarch => "starch",
             PinKind::Bend => "bend",
             PinKind::Advanced => "advanced",
             PinKind::Overlap => "overlap",
@@ -62,6 +65,20 @@ impl PinKind {
             "advanced" => PinKind::Advanced,
             "overlap" => PinKind::Overlap,
             _ => PinKind::Position,
+        }
+    }
+
+    /// Interpret a pin without changing the saved Pin Type or animation.
+    pub fn of(pin: &EvaluatedPrim) -> Self {
+        let kind = pin
+            .get("pin_type")
+            .and_then(Value::as_str)
+            .map(Self::parse)
+            .unwrap_or_default();
+        if kind == Self::Starch && matches!(pin.get("auto_starch"), Some(Value::Bool(true))) {
+            Self::AutoStarch
+        } else {
+            kind
         }
     }
 
@@ -277,10 +294,7 @@ pub fn pins(children: &[EvaluatedPrim]) -> Vec<Pin> {
         .iter()
         .filter(|c| c.prim_type.as_ref() == Some(&PrimType::PUPPET_PIN))
         .filter_map(|c| {
-            let kind = match c.get("pin_type") {
-                Some(Value::Enum(s) | Value::String(s)) => PinKind::parse(s),
-                _ => PinKind::Position,
-            };
+            let kind = PinKind::of(c);
             (c.get("rest").is_some() || !kind.deforms()).then(|| Pin {
                 kind,
                 rest: vec2(c, "rest"),

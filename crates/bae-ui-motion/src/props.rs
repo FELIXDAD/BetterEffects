@@ -3,7 +3,7 @@
 //! reveal filters.
 
 use bae_model::schema;
-use bae_model::{PrimPath, PrimType, Stage};
+use bae_model::{PrimPath, PrimType, Stage, Value};
 use bae_motion::query;
 use bae_ui::tr;
 
@@ -1098,11 +1098,26 @@ fn puppet_mesh(
     };
     let legacy = bae_motion::puppet::is_legacy(stage, effect);
     let kind = |p: &PrimPath| {
-        stage
-            .prim(p)
-            .and_then(|v| query::static_value(&v, "pin_type"))
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_else(|| "position".to_owned())
+        let Some(v) = stage.prim(p) else {
+            return "position";
+        };
+        match query::static_value(&v, "pin_type")
+            .as_ref()
+            .and_then(Value::as_str)
+        {
+            Some("overlap") => "overlap",
+            Some("starch") if v.value("auto_starch").and_then(Value::as_bool) == Some(true) => {
+                if legacy {
+                    "position"
+                } else {
+                    "auto_starch"
+                }
+            }
+            Some("starch") => "starch",
+            Some("bend") if !legacy => "bend",
+            Some("advanced") if !legacy => "advanced",
+            _ => "position",
+        }
     };
     let pin_node = |p: &PrimPath, attrs: &[(&str, &str)]| Node::Group {
         id: format!("{layer}#{p}"),
@@ -1117,7 +1132,11 @@ fn puppet_mesh(
             .collect(),
     };
     const HELD: &[(&str, &str)] = &[("pin_type", "Pin Type"), ("position", "Position")];
-    // Bend and Advanced pins also turn and scale.
+    const BEND: &[(&str, &str)] = &[
+        ("pin_type", "Pin Type"),
+        ("scale", "Scale"),
+        ("rotation", "Rotation"),
+    ];
     const TURNED: &[(&str, &str)] = &[
         ("pin_type", "Pin Type"),
         ("position", "Position"),
@@ -1127,10 +1146,19 @@ fn puppet_mesh(
     let group = |at: &str, label: &str, kinds: &[&str], attrs: &[(&str, &str)]| {
         let children: Vec<Node> = pins
             .iter()
-            .filter(|p| kinds.contains(&kind(p).as_str()))
-            .map(|p| match kind(p).as_str() {
-                "bend" | "advanced" => pin_node(p, TURNED),
-                _ => pin_node(p, attrs),
+            .filter_map(|p| {
+                let k = kind(p);
+                kinds.contains(&k).then(|| {
+                    pin_node(
+                        p,
+                        match k {
+                            "bend" => BEND,
+                            "auto_starch" => &HELD[..1],
+                            "advanced" => TURNED,
+                            _ => attrs,
+                        },
+                    )
+                })
             })
             .collect();
         (!children.is_empty()).then(|| Node::Group {
@@ -1150,9 +1178,9 @@ fn puppet_mesh(
                 "Deform",
                 match legacy {
                     true => &["position", "bend", "advanced"][..],
-                    false => &["position", "starch", "bend", "advanced"][..],
+                    false => &["position", "starch", "auto_starch", "bend", "advanced"][..],
                 },
-                HELD,
+                if legacy { &HELD[1..] } else { HELD },
             ),
             group(
                 "overlap",

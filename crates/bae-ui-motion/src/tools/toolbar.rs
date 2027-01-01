@@ -227,7 +227,12 @@ impl AeToolbar {
             Some(k) => format!("{} ({k})", tr(shown.name())),
             None => tr(shown.name()).to_owned(),
         };
-        let resp = resp.on_hover_text(tip);
+        let resp = resp.on_hover_ui(|ui| {
+            ui.label(tip);
+            if let Some(detail) = pin_tip(shown) {
+                ui.label(tr(detail));
+            }
+        });
 
         let flyout_id = Id::new(("ae_tool_flyout", group as u8));
         let mut open_flyout = false;
@@ -627,7 +632,7 @@ fn puppet_options(
             });
         }
     }
-    if kind.is_empty() {
+    if kind.is_empty() && matches!(tool, Tool::PuppetPosition | Tool::PuppetAdvanced) {
         let tip = if cfg!(target_os = "macos") {
             "To record pin motion, Command-click and drag pins"
         } else {
@@ -820,7 +825,27 @@ fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> bool {
         theme::body(),
         color::TEXT_DIM,
     );
+    if let Some(detail) = pin_tip(tool) {
+        resp.clone().on_hover_text(tr(detail));
+    }
     resp.clicked() || (over && released)
+}
+
+fn pin_tip(tool: Tool) -> Option<&'static str> {
+    Some(match tool {
+        Tool::PuppetPosition => "Drag the pin to move a point on the mesh.",
+        Tool::PuppetStarch => {
+            "Stiffen the mesh between pins, or set Amount and Extent in the Legacy engine."
+        }
+        Tool::PuppetBend => "Rotate or scale the mesh at a point that follows the other pins.",
+        Tool::PuppetAdvanced => {
+            "Move the pin, drag the ring to rotate, or drag the square to scale."
+        }
+        Tool::PuppetOverlap => {
+            "Set which part of the original mesh appears in front when it folds."
+        }
+        _ => return None,
+    })
 }
 
 /// A toolbar separator whose left edge is at `x`: 2 × 22 pt, centered on

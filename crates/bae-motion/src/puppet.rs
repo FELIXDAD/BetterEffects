@@ -86,7 +86,8 @@ impl Command for AddPin {
         }
         let effect = puppet_effect(tx, layer, p.expansion, p.density)?;
         // The Advanced engine's Starch pins are Puppet Pins of that type.
-        let starch = p.pin_type == "starch" && is_legacy(tx.stage(), &effect);
+        let legacy = is_legacy(tx.stage(), &effect);
+        let starch = p.pin_type == "starch" && legacy;
         // AE: "Puppet Pin 1", "Overlap 1" …, numbered per kind.
         let (base, title) = match p.pin_type.as_str() {
             "overlap" => ("overlap", "Overlap"),
@@ -104,6 +105,11 @@ impl Command for AddPin {
         create(tx, &pin, PrimType::PUPPET_PIN, Some(0))?;
         set(tx, &pin, "name", Value::String(format!("{title} {n}")))?;
         set(tx, &pin, "pin_type", Value::Enum(p.pin_type.clone()))?;
+        // Pin Type can be changed later. Only newly created Advanced-engine
+        // deform pins opt in; old Starch position keys must keep pulling.
+        if !legacy && p.pin_type != "overlap" {
+            set(tx, &pin, "auto_starch", Value::Bool(true))?;
+        }
         set(tx, &pin, "rest", Value::Vec2(p.rest.unwrap_or(p.at)))?;
         set(tx, &pin, "position", Value::Vec2(p.at))?;
         let own = match p.pin_type.as_str() {

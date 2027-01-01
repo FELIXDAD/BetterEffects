@@ -1603,6 +1603,26 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Selection Brush Tool", "选择画笔工具"),
     ("Refine Edge Tool", "调整边缘工具"),
     ("Puppet Starch Pin Tool", "人偶固化控点工具"),
+    (
+        "Drag the pin to move a point on the mesh.",
+        "拖动控点来移动网格上的点。",
+    ),
+    (
+        "Stiffen the mesh between pins, or set Amount and Extent in the Legacy engine.",
+        "加固控点之间的网格，旧版引擎可调数量和范围。",
+    ),
+    (
+        "Rotate or scale the mesh at a point that follows the other pins.",
+        "旋转或缩放局部网格，控点位置跟随其他控点。",
+    ),
+    (
+        "Move the pin, drag the ring to rotate, or drag the square to scale.",
+        "拖动控点可移动，拖动圆环可旋转，拖动方块可缩放。",
+    ),
+    (
+        "Set which part of the original mesh appears in front when it folds.",
+        "在原始网格上指定折叠时哪部分显示在前。",
+    ),
     ("Puppet Bend Pin Tool", "人偶弯曲控点工具"),
     ("Puppet Advanced Pin Tool", "人偶高级控点工具"),
     ("Puppet Overlap Pin Tool", "人偶重叠控点工具"),

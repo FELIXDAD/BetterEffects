@@ -27,6 +27,7 @@ fn kind_of(code: f64) -> PinKind {
         2 => PinKind::Bend,
         3 => PinKind::Advanced,
         4 => PinKind::Overlap,
+        5 => PinKind::AutoStarch,
         _ => PinKind::Position,
     }
 }
@@ -79,6 +80,16 @@ mod tests {
     #[test]
     fn pins_round_trip() {
         let pins = [
+            Pin {
+                kind: PinKind::AutoStarch,
+                rest: DVec2::new(1.0, 2.0),
+                position: DVec2::new(3.0, 4.0),
+                scale: 100.0,
+                rotation: 0.0,
+                amount: 0.3,
+                extent: 15.0,
+                in_front: 0.0,
+            },
             Pin {
                 kind: PinKind::Starch,
                 rest: DVec2::new(1.0, 2.0),

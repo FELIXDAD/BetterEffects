@@ -19,8 +19,8 @@ own section.
   elsewhere; `L` the cotangent Laplacian, `M` the Voronoi areas; then divided
   by their sum. (BAE's agree with AE's to 0.0001.)
 - A Position pin gives `q_j`, its Position. A Bend pin gives `A_j`, its Scale
-  times its Rotation. An Advanced pin gives both. Starch pins (Pin Type 2) act
-  as Position pins. What is not given is found (Jacobson et al. 2012, fast
+  times its Rotation. An Advanced pin gives both. For Starch pins (Pin Type 2)
+  see AE-PUP-007. What is not given is found (Jacobson et al. 2012, fast
   automatic skinning transformations): least
   `sum over triangle edges of cot/2 * |edge' - R edge|^2`, the rotations `R`
   shared by groups of triangles. In turn the unknowns are solved for given
@@ -141,3 +141,9 @@ Advanced engine, Density with the Legacy one, Scale and Rotation of Position
 and Starch pins, a pin's vertex always. Pins count from the top of the
 Timeline (the latest first). A pin's name must be the one it has: AE does not
 translate it (BAE does, so that its own names work in both languages).
+
+### AE-PUP-007 · 固化控点和已有动画
+
+[Adobe 的人偶工具说明](https://helpx.adobe.com/after-effects/desktop/animate-in-after-effects/animate-with-puppet-tools/animating-puppet-tools.html)中，引擎对照表把高级引擎的固化点归为位置点，弯曲段则说固化点的位置由周围控点决定。AE 26.2.1 保存的求解数据里，位置、固化、弯曲、高级的标志分别是 1、0、2、3。新建的高级引擎变形控点写入固定属性 `auto_starch = true`。当类型为固化时，暂按 0 表示位置和旋转缩放均由网格求解，仍保留它对网格的权重。红点能否直接拖动、具体形变还待对照实测。
+
+缺少该属性的旧工程及导入控点沿用已有位置约束，保留全部属性、关键帧和表达式。旧版引擎的固化区域仍按数量和范围影响刚度。渲染参数中新增的自动固化类型编号为 5，原有编号和每个控点的字段数不变。
