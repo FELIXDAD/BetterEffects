@@ -3,7 +3,7 @@
 use crate::document::Document;
 use bae_app::Resources;
 use bae_model::{
-    PrimType, Stage,
+    PrimType,
     asset::{self, AssetResolver},
 };
 use bae_platform::{AppDirs, connections::Place};
