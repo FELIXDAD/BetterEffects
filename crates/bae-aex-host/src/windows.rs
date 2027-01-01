@@ -352,6 +352,36 @@ pub(crate) fn request_refresh() {
     }
 }
 
+type View = fn(&mut [[f32; 4]]) -> Option<u64>;
+static VIEW: OnceLock<View> = OnceLock::new();
+
+/// Use the same display transform as the viewer. An empty slice only asks
+/// whether it is enabled. No pixels are sent until a plug-in asks for them.
+pub fn install_view(transform: fn(&mut [[f32; 4]]) -> Option<u64>) {
+    let _ = VIEW.set(transform);
+}
+
+pub(crate) fn view_pixels(bits: Vec<[u32; 4]>) -> crate::general::Answer {
+    use crate::general::Answer;
+    let Some(transform) = VIEW.get() else {
+        return Answer::Noted;
+    };
+    if bits.len() > 8192 {
+        return Answer::Noted;
+    }
+    let mut pixels = bits
+        .into_iter()
+        .map(|p| p.map(f32::from_bits))
+        .collect::<Vec<_>>();
+    match transform(&mut pixels) {
+        Some(key) => Answer::View(
+            key,
+            pixels.into_iter().map(|p| p.map(f32::to_bits)).collect(),
+        ),
+        None => Answer::Noted,
+    }
+}
+
 /// Called by the first active custom control, never by an idle project.
 pub fn take_refresh() -> bool {
     use std::sync::atomic::Ordering::Relaxed;

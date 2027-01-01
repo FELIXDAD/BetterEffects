@@ -2983,6 +2983,11 @@ impl Runner {
         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
             return Ok(Some(message));
         };
+        if let Asked::View(pixels) = question {
+            let reply = crate::windows::view_pixels(pixels);
+            self.send(&Request::Answer(reply))?;
+            return Ok(None);
+        }
         if matches!(question, Asked::Refresh) {
             crate::windows::request_refresh();
             self.send(&Request::Answer(Answer::Noted))?;

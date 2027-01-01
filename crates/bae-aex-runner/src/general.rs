@@ -150,6 +150,17 @@ pub(crate) fn request_refresh() {
     }
 }
 
+/// Ask for the current view transform or apply it to a bounded pixel batch.
+pub(crate) fn view(pixels: Vec<[u32; 4]>) -> Option<(u64, Vec<[u32; 4]>)> {
+    if !render_ui() {
+        return None;
+    }
+    match ask(Question::View(pixels))? {
+        Answer::View(key, pixels) => Some((key, pixels)),
+        _ => None,
+    }
+}
+
 /// Only a host that advertises progress understands this question.
 pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

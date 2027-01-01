@@ -332,6 +332,14 @@ pub(crate) fn current() -> Current {
     cell().lock().unwrap().clone()
 }
 
+/// A plug-in inspecting the current view gets its actual display transform,
+/// including simulation and OCIO. Use the same premultiplication as playback.
+pub(crate) fn plugin_pixels(pixels: &mut [[f32; 4]]) -> Option<u64> {
+    let (key, transform) = current_extended().unwrap_or_else(current);
+    transform?.apply_premultiplied(pixels);
+    Some(key)
+}
+
 /// The viewers' colors are everybody's, also those of the tests that run at the same time:
 /// one that changes them does it alone, one that looks at pictures while they stay.
 #[cfg(test)]
@@ -388,6 +396,21 @@ mod tests {
 
     fn ws(name: &str, linearize: bool) -> WorkingSpace {
         WorkingSpace::from_ae_project(name, linearize, false)
+    }
+
+    #[test]
+    fn plugin_worlds_follow_the_viewers_premultiplied_color_conversion() {
+        let _turn = testing::changes();
+        let working = ws("sRGB IEC61966-2.1", true);
+        let display = transform(working, "", true, SimulateOutput::None, None).unwrap();
+        *cell().lock().unwrap() = (72, Some(Arc::new(display)));
+        let mut pixels = [[0.25, 0., 0., 0.5], [0., 0.5, 0., 1.]];
+        assert_eq!(plugin_pixels(&mut pixels), Some(72));
+        assert!((pixels[0][0] - 0.3677).abs() < 1e-3);
+        assert_eq!(pixels[0][3], 0.5);
+        assert!((pixels[1][1] - 0.7354).abs() < 1e-3);
+        *cell().lock().unwrap() = (73, None);
+        assert_eq!(plugin_pixels(&mut pixels), None);
     }
 
     #[test]
