@@ -688,18 +688,14 @@ fn turbulent_color(p: vec2<f32>) -> vec4<f32> {
     return c * 0.25;
 }
 
-fn draw_warp(id: vec3<u32>) {
+@compute @workgroup_size(8, 8, 1)
+fn warp(@builtin(global_invocation_id) id: vec3<u32>) {
     let t = vec2<i32>(id.xy);
     if any(t >= u.dst.zw - u.dst.xy) {
         return;
     }
     let p = vec2<f32>(t + u.dst.xy) + 0.5;
     textureStore(dst, t, fx_stored(SAMPLE_COLOR(p), u.store));
-}
-
-@compute @workgroup_size(8, 8, 1)
-fn warp(@builtin(global_invocation_id) id: vec3<u32>) {
-    draw_warp(id);
 }
 
 // For one octave, a tile spanning at most one cell needs at most nine
@@ -722,10 +718,6 @@ fn warp_turbulent(@builtin(global_invocation_id) id: vec3<u32>,
                   @builtin(local_invocation_index) lane: u32) {
     let mode = i32(val(1));
     let size = val(3) * u.scale;
-    if val(5) != 1. || (mode != 1 && mode != 5) || val(8) > 0. || val(14) == 2. || size < 4. {
-        draw_warp(id);
-        return;
-    }
     let a = vec3(14.31, 5.19, 2.07);
     let b = vec3(3.79, 41.83, 7.17);
     let corner = vec2<f32>(vec2<i32>(id.xy / 8u * 8u) + u.dst.xy) + 0.5;
