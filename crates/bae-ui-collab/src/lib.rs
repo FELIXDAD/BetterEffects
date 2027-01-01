@@ -7,6 +7,7 @@
 mod activity;
 mod conflicts;
 mod hub;
+mod invite;
 mod merge;
 mod panel;
 mod teams;
@@ -96,6 +97,7 @@ impl AppModule for CollabUiModule {
         bae_ui::i18n::register(merge::ZH);
         bae_ui::i18n::register(hub::ZH);
         bae_ui::i18n::register(teams::ZH);
+        bae_ui::i18n::register(invite::ZH);
         bae_ui::i18n::register(activity::ZH);
         app.insert_resource(Arc::new(Dialogs::default()));
         app.insert_resource(Arc::new(HubLogin::default()));
@@ -167,6 +169,17 @@ pub fn show_merge_summary(resources: &Resources) {
     }
 }
 
+/// Only one external link can wait behind a modal. A second untrusted
+/// launch must never replace a destination the user is already reviewing.
+pub fn present_invitation(
+    resources: &Resources,
+    invite: Option<bae_platform::invitation::Invitation>,
+) {
+    if let Some(login) = resources.get::<Arc<HubLogin>>() {
+        login.queue_dialog(invite::Form::review(invite));
+    }
+}
+
 impl Dialogs {
     fn open(&self, what: panel::Ask, resources: &Resources) {
         let mut open = self.0.lock().unwrap();
@@ -208,6 +221,12 @@ impl DialogHost for Host {
         }
         drop(merged);
         let mut open = dialogs.0.lock().unwrap();
+        if open.is_none()
+            && let Some(login) = cx.resources.get::<Arc<HubLogin>>()
+            && let Some(form) = login.next_dialog()
+        {
+            *open = Some(panel::OpenDialog::new(panel::Ask::Invite(form), None));
+        }
         let Some(answer) = open.as_mut().and_then(|d| d.ui(ctx, cx)) else {
             return;
         };

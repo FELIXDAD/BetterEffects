@@ -8,7 +8,55 @@ use uuid::Uuid;
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Place {
     Hub(String),
+    Secure(Peer),
     Folder(PathBuf),
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Peer {
+    pub addresses: Vec<String>,
+    pub fingerprint: String,
+    /// The current connection can change without rewriting credentials.
+    #[serde(skip)]
+    selected: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl PartialEq for Peer {
+    fn eq(&self, other: &Self) -> bool {
+        self.addresses == other.addresses && self.fingerprint == other.fingerprint
+    }
+}
+impl Eq for Peer {}
+
+impl Peer {
+    pub fn new(addresses: Vec<String>, fingerprint: String) -> Self {
+        Self {
+            addresses,
+            fingerprint,
+            selected: Arc::default(),
+        }
+    }
+
+    pub fn selected(&self) -> Option<&str> {
+        self.addresses
+            .get(self.selected.load(std::sync::atomic::Ordering::Relaxed))
+            .map(String::as_str)
+    }
+
+    pub fn connected(&self, address: &str) {
+        if let Some(i) = self.addresses.iter().position(|a| a == address) {
+            self.selected.store(i, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    pub fn valid(&self) -> bool {
+        (1..=3).contains(&self.addresses.len())
+            && self
+                .addresses
+                .iter()
+                .all(|a| crate::invitation::authority(a))
+            && crate::invitation::hex(&self.fingerprint)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -65,11 +113,25 @@ impl Book {
         for team in &list.teams {
             team.place.validate(&team.project)?;
             check_name(&team.name)?;
-            if team.key.is_some() && !matches!(team.place, Place::Hub(_)) {
+            if team.key.is_some() && matches!(team.place, Place::Folder(_)) {
                 return Err(Error::Invalid);
             }
         }
         Ok(Self { file, list, keys })
+    }
+
+    /// Check the live credential store before spending a single-use ticket.
+    pub fn check_credentials(&self) -> Result<(), Error> {
+        let id = Uuid::new_v4().simple().to_string();
+        let value = Uuid::new_v4();
+        self.keys.insert(&id, value.as_bytes())?;
+        let verified = self.keys.read(&id);
+        self.keys.delete(&id)?;
+        if verified.is_ok_and(|bytes| bytes.as_slice() == value.as_bytes()) {
+            Ok(())
+        } else {
+            Err(Error::Keychain)
+        }
     }
 
     pub fn entries(&self) -> &[Team] {
@@ -80,7 +142,8 @@ impl Book {
         Self::with_keys(dirs, Arc::new(SystemKeys))
     }
 
-    /// Call after a successful connection only. A team's address is its identity.
+    /// Invited keys are project-scoped. Legacy servers and shared folders
+    /// retain a single entry pointing at the last project.
     /// Always write the new credential under a fresh account before committing
     /// settings, so a failed save cannot overwrite a working credential.
     pub fn remember(
@@ -93,13 +156,26 @@ impl Book {
         place.validate(project)?;
         check_name(name)?;
         if let Some(value) = secret
-            && (!matches!(place, Place::Hub(_)) || value.is_empty() || value.len() > 2560)
+            && (matches!(place, Place::Folder(_)) || value.is_empty() || value.len() > 2560)
         {
             return Err(Error::Invalid);
         }
         let mut next = self.list.clone();
-        let mut team = if let Some(i) = next.teams.iter().position(|t| t.place == place) {
-            next.teams.remove(i)
+        let mut team = if let Some(i) = next.teams.iter().position(|t| {
+            t.place == place && (!matches!(place, Place::Secure(_)) || t.project == project)
+        }) {
+            let existing = next.teams.remove(i);
+            if existing.project == project
+                && self
+                    .secret(existing.id)
+                    .is_ok_and(|value| value.as_deref() == secret)
+            {
+                let id = existing.id;
+                next.teams.insert(0, existing);
+                self.commit(next, None)?;
+                return Ok(id);
+            }
+            existing
         } else {
             Team {
                 id: Uuid::new_v4(),
@@ -206,14 +282,21 @@ impl Team {
     // cause a stored credential to be sent to a different peer or project.
     fn account(&self) -> Option<String> {
         let key = self.key?;
-        let Place::Hub(address) = &self.place else {
-            return None;
-        };
         let mut h = blake3::Hasher::new();
-        h.update(key.as_bytes())
-            .update(address.as_bytes())
-            .update(&[0])
-            .update(self.project.as_bytes());
+        h.update(key.as_bytes());
+        match &self.place {
+            Place::Hub(address) => {
+                h.update(address.as_bytes());
+            }
+            Place::Secure(peer) => {
+                h.update(b"secure\0").update(peer.fingerprint.as_bytes());
+                for address in &peer.addresses {
+                    h.update(&[0]).update(address.as_bytes());
+                }
+            }
+            Place::Folder(_) => return None,
+        }
+        h.update(&[0]).update(self.project.as_bytes());
         Some(h.finalize().to_hex().to_string())
     }
 }
@@ -229,8 +312,13 @@ impl std::fmt::Debug for Team {
 impl Place {
     pub fn validate(&self, project: &str) -> Result<(), Error> {
         let valid = match self {
-            Place::Hub(address) => {
-                valid_address(address)
+            Place::Hub(_) | Place::Secure(_) => {
+                let valid = match self {
+                    Place::Hub(address) => valid_address(address),
+                    Place::Secure(peer) => peer.valid(),
+                    Place::Folder(_) => false,
+                };
+                valid
                     && (1..=64).contains(&project.len())
                     && project
                         .bytes()

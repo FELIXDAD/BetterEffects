@@ -156,3 +156,26 @@ fn system_credential_round_trip() {
     assert!(read.is_ok_and(|bytes| bytes == value.as_bytes()));
     assert_eq!(SystemKeys.read(&account), Err(Error::Keychain));
 }
+
+#[test]
+fn invitations_to_two_projects_keep_separate_credentials() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(dir.path());
+    let keys = Arc::new(Memory::default());
+    let mut book = Book::with_keys(&dirs, keys.clone()).unwrap();
+    let place = Place::Secure(Peer::new(vec!["studio.test:7341".into()], "a".repeat(64)));
+    let first = book
+        .remember("Team A", place.clone(), "A", Some("first"))
+        .unwrap();
+    let second = book
+        .remember("Team B", place.clone(), "B", Some("second"))
+        .unwrap();
+    assert_ne!(first, second);
+    let before = keys.values.lock().unwrap().clone();
+    assert_eq!(book.remember("A", place, "A", Some("first")), Ok(first));
+    assert_eq!(*keys.values.lock().unwrap(), before);
+    let book = Book::with_keys(&dirs, keys).unwrap();
+    assert_eq!(book.secret(first).unwrap().as_deref(), Some("first"));
+    assert_eq!(book.secret(second).unwrap().as_deref(), Some("second"));
+    assert_eq!(book.entries()[0].name, "Team A");
+}

@@ -490,3 +490,35 @@ fn teams_open_the_manual_connection_dialog() {
     settle(&mut h);
     assert!(find_text(&h, "Connect Manually").is_none());
 }
+
+#[test]
+fn team_invitation_review_requires_an_explicit_click() {
+    let mut h = gui();
+    assert!(h.state_mut().menu("shell.file.collaborate.teams"));
+    settle(&mut h);
+    let paste = find_text(&h, "Paste Invitation...").expect("paste button");
+    click_at(&mut h, paste.center());
+    settle(&mut h);
+    let field = find_text(&h, "Invitation link or six-digit code").expect("link entry");
+    click_at(&mut h, field.center());
+    let link = format!(
+        "https://rimlight.studio/join#v=1&project=film&fp={}&ticket={}&via=studio.test:443",
+        "a".repeat(64),
+        "b".repeat(64)
+    );
+    type_text(&mut h, &link);
+    settle(&mut h);
+    let review = find_text(&h, "Review").expect("review");
+    click_at(&mut h, review.center());
+    settle(&mut h);
+    assert!(find_text(&h, "studio.test:443").is_some());
+    assert!(find_text(&h, "film").is_some());
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    settle(&mut h);
+    assert!(find_text(&h, "Join").is_some());
+    assert!(find_text(&h, "Connecting…").is_none());
+    assert!(h.state().doc.sharing().is_none());
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    settle(&mut h);
+    assert!(find_text(&h, "Join Project").is_none());
+}

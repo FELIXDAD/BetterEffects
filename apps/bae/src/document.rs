@@ -361,6 +361,7 @@ struct Placing {
 pub struct Sharing {
     pub place: SharedPlace,
     pub remember_team: bool,
+    pub peer: Option<bae_platform::connections::Peer>,
     /// What [`Sharing::place`] is connected through (a hub's token too).
     target: Target,
     /// `None` while working offline (File ▸ Collaborate ▸ Work Offline).
@@ -493,7 +494,7 @@ fn import_budget(
 
 /// The link to a shared folder or hub; others see `author` online.
 fn connect(
-    target: &Target,
+    (target, peer): (&Target, Option<&bae_platform::connections::Peer>),
     client: ClientId,
     wake: Arc<dyn Fn() + Send + Sync>,
     author: &AuthorId,
@@ -502,6 +503,12 @@ fn connect(
     first: bool,
 ) -> Connection {
     let mut config = ConnectionConfig::new(client.clone(), wake);
+    if let Some(peer) = peer
+        && let Target::Hub { url, .. } = target
+    {
+        let project = url.rsplit('/').next().unwrap_or_default().to_owned();
+        config.hub_dialer = Some(crate::team_link::dialer(peer.clone(), project));
+    }
     if matches!(target, Target::Folder(_)) {
         config.folder.live = true;
         let mut session = target.session_config(client);
@@ -2346,7 +2353,7 @@ impl Document {
             return Ok(());
         }
         let target = Target::Folder(location.clone());
-        self.start_sharing(SharedPlace::Folder(location), target, client, wake);
+        self.start_sharing(SharedPlace::Folder(location), target, client, wake, None);
         Ok(())
     }
 
@@ -2373,7 +2380,7 @@ impl Document {
             address: address.to_owned(),
             project: project.to_owned(),
         };
-        self.start_sharing(place, target, client, wake);
+        self.start_sharing(place, target, client, wake, None);
     }
 
     /// Join the hub's project `project` at `address` from a new project
@@ -2395,15 +2402,46 @@ impl Document {
         }
     }
 
+    pub fn secure_hub(
+        &mut self,
+        peer: bae_platform::connections::Peer,
+        project: String,
+        token: Option<String>,
+        client: ClientId,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        join: bool,
+    ) {
+        if !peer.valid() {
+            return;
+        }
+        self.stop_sharing();
+        let address = peer.addresses[0].clone();
+        let target = Target::Hub {
+            url: format!("ws://{address}/projects/{project}"),
+            token,
+        };
+        self.start_sharing(
+            SharedPlace::Hub { address, project },
+            target,
+            client,
+            wake,
+            Some(peer),
+        );
+        if let Some(sharing) = &mut self.sharing {
+            sharing.layout.adopt = join;
+        }
+    }
+
     fn start_sharing(
         &mut self,
         place: SharedPlace,
         target: Target,
         client: ClientId,
         wake: Arc<dyn Fn() + Send + Sync>,
+        peer: Option<bae_platform::connections::Peer>,
     ) {
         let connection = connect(
-            &target,
+            (&target, peer.as_ref()),
             client.clone(),
             wake.clone(),
             &self.author,
@@ -2420,6 +2458,7 @@ impl Document {
             ..Placing::default()
         };
         self.sharing = Some(Sharing {
+            peer,
             remember_team: matches!(place, SharedPlace::Hub { .. }),
             place,
             target,
@@ -2498,7 +2537,7 @@ impl Document {
         {
             sharing.paused = false;
             sharing.connection = Some(connect(
-                &sharing.target,
+                (&sharing.target, sharing.peer.as_ref()),
                 sharing.client.clone(),
                 sharing.wake.clone(),
                 &author,

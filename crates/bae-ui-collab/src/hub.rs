@@ -19,19 +19,30 @@ type Details = (Place, String, Option<String>);
 #[derive(Default)]
 pub struct HubLogin {
     pending: Mutex<Option<(String, Details)>>,
+    dialog: Mutex<Option<Box<crate::invite::Form>>>,
     queue: OnceLock<Option<mpsc::Sender<Job>>>,
     notice: Arc<Mutex<Option<Error>>>,
     pub(crate) active: Mutex<Option<(Place, String)>>,
 }
 
 impl HubLogin {
+    pub(crate) fn queue_dialog(&self, form: crate::invite::Form) {
+        self.dialog
+            .lock()
+            .unwrap()
+            .get_or_insert_with(|| Box::new(form));
+    }
+    pub(crate) fn next_dialog(&self) -> Option<Box<crate::invite::Form>> {
+        self.dialog.lock().unwrap().take()
+    }
+
     pub fn is_hub_request(&self, request: &serde_json::Value) -> bool {
         self.pending
             .lock()
             .unwrap()
             .as_ref()
             .is_some_and(|(id, (place, _, _))| {
-                matches!(place, Place::Hub(_)) && Some(id.as_str()) == request.as_str()
+                !matches!(place, Place::Folder(_)) && Some(id.as_str()) == request.as_str()
             })
     }
 
@@ -84,7 +95,7 @@ impl HubLogin {
         let notice = self.notice.clone();
         let queued = self.submit(Box::new(move || {
             let name = match &place {
-                Place::Hub(_) => project.clone(),
+                Place::Hub(_) | Place::Secure(_) => project.clone(),
                 Place::Folder(path) => path
                     .file_name()
                     .and_then(|s| s.to_str())
@@ -148,9 +159,16 @@ impl HubForm {
             Some(Outcome::Ok) => {
                 let login = cx.resources.get::<Arc<HubLogin>>()?;
                 let project = self.project.trim().to_owned();
-                let place = Place::Hub(hub_address(&self.address));
+                let (address, tls) = self.endpoint();
+                let place = Place::Hub(address.clone());
                 place.validate(&project).ok()?;
                 let token = Some(self.token.trim().to_owned()).filter(|s| !s.is_empty());
+                if tls {
+                    login.queue_dialog(crate::invite::Form::server(
+                        address, project, token, self.join,
+                    ));
+                    return Some(None);
+                }
                 let what = if self.join {
                     ids::JOIN_HUB
                 } else {
@@ -162,6 +180,19 @@ impl HubForm {
             None if dialog::closed_by_title_bar(ctx, id) => Some(None),
             _ => None,
         }
+    }
+
+    fn endpoint(&self) -> (String, bool) {
+        let Some(address) = self.address.trim().strip_prefix("wss://") else {
+            return (hub_address(&self.address), false);
+        };
+        let address = address.trim_end_matches('/');
+        let authority = if address.contains(':') {
+            address.to_owned()
+        } else {
+            format!("{address}:443")
+        };
+        (authority, true)
     }
 
     fn form(&mut self, ui: &mut Ui) -> Outcome {
@@ -192,13 +223,18 @@ impl HubForm {
                             .text_color(color::TEXT_STRONG),
                     )
                     .labeled(egui::WidgetType::TextEdit, label);
-                if focus && label == tr("Address:") {
-                    r.request_focus();
+                if label == tr("Address:") {
+                    if focus {
+                        r.request_focus();
+                    }
+                    r.on_hover_text(tr(
+                        "For encrypted sharing, use wss:// and a trusted server name.",
+                    ));
                 }
             });
             ui.add_space(8.);
         }
-        let address = hub_address(&self.address);
+        let (address, tls) = self.endpoint();
         let ready = Place::Hub(address.clone())
             .validate(self.project.trim())
             .is_ok();
@@ -207,7 +243,10 @@ impl HubForm {
                 ui.visuals().warn_fg_color,
                 tr("Check the address and project ID."),
             );
-        } else if !self.address.trim().is_empty() && crate::teams::route(&address) == "My Server" {
+        } else if !tls
+            && !self.address.trim().is_empty()
+            && crate::teams::route(&address) == "My Server"
+        {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
                 tr("This legacy connection is not encrypted. Use a private network."),
@@ -235,6 +274,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Project:", "项目:"),
     ("Token:", "令牌:"),
     ("Connect", "连接"),
+    (
+        "For encrypted sharing, use wss:// and a trusted server name.",
+        "加密共享请填写 wss:// 和受信任的服务器域名。",
+    ),
     (
         "Check the address and project ID.",
         "请检查地址和工程编号。",

@@ -4,6 +4,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
+pub mod routes;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod tls;
 
@@ -26,7 +27,7 @@ impl std::fmt::Debug for Invitation {
     }
 }
 
-fn hex(s: &str) -> bool {
+pub(crate) fn hex(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
@@ -52,7 +53,7 @@ pub fn usable_ip(ip: IpAddr) -> bool {
     }
 }
 
-fn authority(s: &str) -> bool {
+pub(crate) fn authority(s: &str) -> bool {
     if let Ok(addr) = s.parse::<SocketAddr>() {
         return addr.port() != 0 && usable_ip(addr.ip()) && addr.to_string() == s;
     }

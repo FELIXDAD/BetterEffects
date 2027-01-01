@@ -734,6 +734,7 @@ pub(crate) fn change_row(
 /// A question or a name the panel asks for, in a dialog.
 pub(crate) enum Ask {
     Teams(Box<crate::teams::List>),
+    Invite(Box<crate::invite::Form>),
     /// File ▸ Save Version…: a name and a note for the current version.
     Save,
     Rename(Checkpoint),
@@ -810,7 +811,7 @@ impl OpenDialog {
                 )
             }
             Ask::RenameBranch(b) => (b.name.clone(), b.note.clone()),
-            Ask::Teams(_) | Ask::DeleteBranch(_) | Ask::Merge(_) | Ask::Hub(_) => {
+            Ask::Invite(_) | Ask::Teams(_) | Ask::DeleteBranch(_) | Ask::Merge(_) | Ask::Hub(_) => {
                 (String::new(), String::new())
             }
             Ask::Rename(c) if c.is_auto() => (
@@ -842,6 +843,7 @@ impl OpenDialog {
         match &mut self.what {
             Ask::Merge(form) => form.ui(ctx, id, cx),
             Ask::Teams(list) => list.ui(ctx, id, cx),
+            Ask::Invite(form) => form.ui(ctx, id.with("invite"), cx),
             Ask::Hub(form) => form.ui(ctx, id, cx),
             Ask::DeleteBranch(b) => {
                 let alert = Alert::new(

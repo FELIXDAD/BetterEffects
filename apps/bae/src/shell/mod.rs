@@ -313,6 +313,7 @@ enum UserEvent {
     /// see `open_documents`) or a later launch of BAE (Explorer, the command
     /// line), which hands them over and exits. Empty: just come forward.
     OpenFiles(Vec<std::path::PathBuf>),
+    Invitation(Option<bae_platform::invitation::Invitation>),
     #[cfg(target_os = "macos")]
     Render(bae_ui_motion::render_queue::RenderEvent),
     /// macOS wants BAE to quit, and there is something to ask ([`mac_quit`]).
@@ -512,7 +513,13 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
                 let forwarded = global
                     .open
                     .iter()
-                    .map(std::path::absolute)
+                    .map(|path| {
+                        if bae_platform::invitation::custom_url(path) {
+                            Ok(path.clone())
+                        } else {
+                            std::path::absolute(path)
+                        }
+                    })
                     .collect::<std::io::Result<Vec<_>>>()
                     .and_then(|paths| {
                         bae_platform::single_instance::forward(&dirs.state, INSTANCE, &paths)
@@ -588,7 +595,11 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         let proxy = std::sync::Mutex::new(proxy.clone());
         let served = instance.serve(move |paths| {
             let proxy = proxy.lock().unwrap();
-            let _ = proxy.send_event(UserEvent::OpenFiles(paths));
+            let event = match bae_platform::invitation::incoming(&paths) {
+                Some(invite) => UserEvent::Invitation(invite),
+                None => UserEvent::OpenFiles(paths),
+            };
+            let _ = proxy.send_event(event);
         });
         if let Err(error) = served {
             tracing::warn!("projects opened while BAE runs cannot reach it: {error}");
@@ -612,7 +623,11 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         let proxy = std::sync::Mutex::new(proxy.clone());
         open_documents::install(move |paths| {
             let proxy = proxy.lock().unwrap();
-            let _ = proxy.send_event(UserEvent::OpenFiles(paths));
+            let event = match bae_platform::invitation::incoming(&paths) {
+                Some(invite) => UserEvent::Invitation(invite),
+                None => UserEvent::OpenFiles(paths),
+            };
+            let _ = proxy.send_event(event);
         });
     }
 
@@ -662,19 +677,25 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     // `bae <project>`: open it now. One project at a time, like AE.
     let mut startup_error = None;
     let settings = prefs.current();
-    let startup = global.open.first().map(|p| p.as_path()).or_else(|| {
-        if global.safe_mode {
-            None
-        } else {
-            files::template_path(&settings)
-        }
-    });
+    let incoming = bae_platform::invitation::incoming(&global.open);
+    let startup = global
+        .open
+        .first()
+        .map(|p| p.as_path())
+        .or_else(|| {
+            if global.safe_mode {
+                None
+            } else {
+                files::template_path(&settings)
+            }
+        })
+        .filter(|_| incoming.is_none());
     // `bae Film.aep` (and double-clicking one): read like File > Open
     // Project, on a worker once the window is up.
     let startup_ae = global
         .open
         .first()
-        .filter(|p| files::opens_as_ae(p))
+        .filter(|p| incoming.is_none() && files::opens_as_ae(p))
         .map(|p| open_files_invocation(std::slice::from_ref(p)));
     // The smoke test needs a synchronous exit code. Normal startup presents
     // an empty project before attempting the preferred template.
@@ -776,7 +797,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         crash_copy.clone_from(&crash.copy);
         workspace.offer_crash_repair(crash.copy, crash.card);
     }
-    if startup.is_none() && global.smoke_test.is_none() && !global.safe_mode {
+    if incoming.is_none() && startup.is_none() && global.smoke_test.is_none() && !global.safe_mode {
         workspace.start_without_project();
     }
     if global.smoke_test.is_none() && !global.safe_mode && starts_for_its_user() {
@@ -929,7 +950,9 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             let autosave = std::mem::take(&mut shell.autosave);
             shell.autosave = autosave.noted_in(note, crash_copy, ended_badly);
         }
-        if let Some(path) = global.open.first() {
+        if let Some(invite) = incoming {
+            bae_ui_collab::present_invitation(shell.app.resources(), invite);
+        } else if let Some(path) = global.open.first() {
             shell.opened(path);
         }
         crate::file_association::register_open_with();
@@ -2288,7 +2311,8 @@ impl Shell {
     /// Connection details never travel through the command stream, even
     /// when the save prompt defers the New Project command.
     fn start_hub(&mut self, request: &serde_json::Value, join: bool) {
-        let Some((bae_platform::connections::Place::Hub(address), project, token)) = self
+        use bae_platform::connections::Place;
+        let Some((place, project, token)) = self
             .app
             .resource::<Arc<bae_ui_collab::HubLogin>>()
             .and_then(|l| l.take(request))
@@ -2296,12 +2320,17 @@ impl Shell {
             return;
         };
         let (client, wake) = self.link_parts();
-        if join {
-            self.document
-                .join_hub(&address, &project, token, client, wake);
-        } else {
-            self.document
-                .share_hub(&address, &project, token, client, wake);
+        match place {
+            Place::Secure(peer) => self
+                .document
+                .secure_hub(peer, project, token, client, wake, join),
+            Place::Hub(address) if join => self
+                .document
+                .join_hub(&address, &project, token, client, wake),
+            Place::Hub(address) => self
+                .document
+                .share_hub(&address, &project, token, client, wake),
+            Place::Folder(_) => return,
         }
         self.forget_presence();
         self.publish_collaborators();
@@ -2409,7 +2438,11 @@ impl Shell {
                 else {
                     return;
                 };
-                (Place::Hub(address.clone()), project.clone(), token.clone())
+                let place = shared
+                    .peer
+                    .clone()
+                    .map_or_else(|| Place::Hub(address.clone()), Place::Secure);
+                (place, project.clone(), token.clone())
             }
             SharedPlace::Folder(path) => {
                 let (Some(folder), Some(file)) =
@@ -6484,6 +6517,15 @@ impl ApplicationHandler<UserEvent> for Shell {
                     view.window.focus_window();
                 }
                 self.pending.push(Invocation::new(ids::QUIT));
+            }
+            UserEvent::Invitation(invite) => {
+                if let Some(view) = &self.view {
+                    view.window.set_minimized(false);
+                    dialogs::to_front(&view.window);
+                }
+                self.workspace.project_opening();
+                bae_ui_collab::present_invitation(self.app.resources(), invite);
+                self.request_redraw();
             }
             UserEvent::OpenFiles(paths) => {
                 if let Some(view) = &self.view {

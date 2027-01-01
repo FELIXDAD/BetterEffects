@@ -1,8 +1,11 @@
 //! OS TLS for explicitly approved team destinations.
 use native_tls::{TlsConnector, TlsStream};
-use std::io::{Read, Write};
-use std::net::TcpStream;
-use std::time::Duration;
+use sha2::{Digest, Sha256};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Unreachable,
@@ -13,11 +16,6 @@ pub enum Error {
     Forbidden,
     Unavailable,
 }
-use sha2::{Digest, Sha256};
-use std::io::{BufRead, BufReader};
-use std::net::ToSocketAddrs;
-use std::sync::mpsc;
-use std::time::Instant;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -187,6 +185,24 @@ pub fn race(addresses: &[String], pin: &str) -> Result<Verified, Error> {
     Err(failure)
 }
 
+/// Limit a whole response, including a peer that trickles individual bytes
+/// slowly enough to evade a per-read socket timeout.
+struct Response {
+    stream: TlsStream<TcpStream>,
+    deadline: Instant,
+}
+
+impl Read for Response {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.get_ref().set_read_timeout(Some(left))?;
+        self.stream.read(buf)
+    }
+}
+
 impl Verified {
     /// One request per verified socket. No redirects, retries, cookies,
     /// proxy environment variables, URL credentials or diagnostic bodies.
@@ -206,9 +222,17 @@ impl Verified {
         if body.len() > 2048 {
             return Err(Error::Malformed);
         }
-        write!(self.stream,"POST /v1/team HTTP/1.1\r\nHost: {}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",self.address,body.len()).map_err(|_|Error::Unreachable)?;
+        write!(
+            self.stream,
+            "POST /v1/team HTTP/1.1\r\nHost: {}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            self.address, body.len()
+        ).map_err(|_| Error::Unreachable)?;
         self.stream.flush().map_err(|_| Error::Unreachable)?;
-        let mut reader = BufReader::new(self.stream).take(16 * 1024);
+        let mut reader = BufReader::new(Response {
+            stream: self.stream,
+            deadline: Instant::now() + TIMEOUT,
+        })
+        .take(16 * 1024);
         let mut line = String::new();
         reader
             .read_line(&mut line)

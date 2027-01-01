@@ -119,6 +119,19 @@ fn probe(team: &Team) -> Option<u128> {
         Place::Folder(path) => {
             std::fs::metadata(path.join(&team.project)).ok()?;
         }
+        Place::Secure(peer) => {
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                let live =
+                    bae_platform::invitation::tls::race(&peer.addresses, &peer.fingerprint).ok()?;
+                peer.connected(&live.address);
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                let _ = peer;
+                return None;
+            }
+        }
         Place::Hub(address) => {
             let mut addrs = address.to_socket_addrs().ok()?;
             addrs.find_map(|a| TcpStream::connect_timeout(&a, Duration::from_secs(2)).ok())?;
@@ -191,7 +204,7 @@ impl List {
             match result {
                 Err(e) => self.error = Some(e),
                 Ok(Reply::Open(t, secret)) => {
-                    let action = if matches!(t.place, Place::Hub(_)) {
+                    let action = if !matches!(t.place, Place::Folder(_)) {
                         ids::JOIN_HUB
                     } else {
                         ids::JOIN_FOLDER
@@ -323,7 +336,11 @@ impl List {
                             .as_ref()
                             .is_some_and(|(p, s)| p == &team.place && s == &team.project);
                         let (r, _) = ui.allocate_exact_size(vec2(WIDTH, 34.), Sense::hover());
-                        let hit = Rect::from_min_max(r.min, r.max - vec2(26., 0.));
+                        let can_invite = matches!(team.place, Place::Secure(_));
+                        let hit = Rect::from_min_max(
+                            r.min,
+                            r.max - vec2(if can_invite { 92. } else { 26. }, 0.),
+                        );
                         let open = ui
                             .interact(hit, ui.id().with(team.id.as_u128()), Sense::click())
                             .labeled(egui::WidgetType::Button, &team.name);
@@ -349,7 +366,23 @@ impl List {
                         };
                         open.on_hover_text(hint);
                         let face = if current { &people[..] } else { &[] };
-                        row(ui, r, team, self.latency[i], face);
+                        let place = if current {
+                            active.as_ref().map(|(p, _)| p).unwrap_or(&team.place)
+                        } else {
+                            &team.place
+                        };
+                        row(ui, r, team, place, self.latency[i], face);
+                        if can_invite && (current || ui.rect_contains_pointer(r)) {
+                            let mut child =
+                                ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
+                                    r.right_center() - vec2(93., 12.),
+                                    vec2(70., 24.),
+                                )));
+                            if dialog::button(&mut child, tr("Invite"), 70.).clicked() && !busy {
+                                login.queue_dialog(crate::invite::Form::issue(team.clone()));
+                                answer = Some(None);
+                            }
+                        }
                         let menu =
                             Rect::from_min_size(r.right_center() - vec2(25., 12.), vec2(24., 24.));
                         let more = ui
@@ -400,6 +433,11 @@ impl List {
                 if dialog::button(ui, tr("Connect Manually..."), 0.).clicked() {
                     answer = Some(Some((ids::JOIN_HUB_DIALOG, serde_json::Value::Null)));
                 }
+                ui.add_space(8.);
+                if dialog::button(ui, tr("Paste Invitation..."), 0.).clicked() {
+                    login.queue_dialog(crate::invite::Form::paste(&self.rows));
+                    answer = Some(None);
+                }
                 match dialog::button_row(ui, true, tr("Share This Project"), tr("Close")) {
                     Outcome::Ok => {
                         answer = Some(Some((ids::SHARE_HUB_DIALOG, serde_json::Value::Null)))
@@ -425,13 +463,18 @@ fn row(
     ui: &Ui,
     r: Rect,
     team: &Team,
+    place: &Place,
     latency: Option<Option<u128>>,
     people: &[bae_ui::presence::Collaborator],
 ) {
     let p = ui.painter();
     let at = |x| r.left_center() + vec2(x, 0.);
-    let (icon, via) = match &team.place {
+    let (icon, via) = match place {
         Place::Hub(addr) => (Icon::LineMonitor, route(addr)),
+        Place::Secure(peer) => (
+            Icon::LineMonitor,
+            peer.selected().map_or("My Server", route),
+        ),
         Place::Folder(_) => (Icon::Folder, "Local Network"),
     };
     icons::paint(
