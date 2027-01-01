@@ -38,6 +38,8 @@ pub struct AppDag {
     frontiers: Frontiers,
     /// The latest known version vector
     vv: VersionVector,
+    // BAE patch (13): remember the opening version without reading the tip block.
+    snapshot_tip: Option<(ID, VersionVector)>,
     /// The earliest known frontiers
     shallow_since_frontiers: Frontiers,
     /// The deps of the shallow frontiers
@@ -128,6 +130,7 @@ impl AppDag {
             map: Mutex::new(BTreeMap::new()),
             frontiers: Frontiers::default(),
             vv: VersionVector::default(),
+            snapshot_tip: None,
             unparsed_vv: Mutex::new(VersionVector::default()),
             unhandled_dep_points: Mutex::new(BTreeSet::new()),
             shallow_since_frontiers: Default::default(),
@@ -216,6 +219,7 @@ impl AppDag {
 
         let mut unhandled_dep_points = self.unhandled_dep_points.lock();
         if checkpoint.vv.is_empty() {
+            self.snapshot_tip = None;
             unhandled_dep_points.clear();
         }
         for item in checkpoint.unhandled_dep_point_log.into_iter().rev() {
@@ -495,6 +499,16 @@ impl AppDag {
                 .range(node.id_start()..node.id_end())
                 .map(|id| (id.counter - node.cnt) as usize + 1)
                 .collect();
+            // BAE patch (13): all other snapshot ops precede its sole tip.
+            // A DAG node is a linear run. Drop the whole run, not just the
+            // last change. Any later split adjusts this cache in slice().
+            if let Some((tip, version)) = &self.snapshot_tip {
+                if node.id_last() == *tip {
+                    let mut deps = version.clone();
+                    deps.set_end(node.id_start());
+                    let _ = node.vv.set(ImVersionVector::from_vv(&deps));
+                }
+            }
             if break_point_ends.is_empty() {
                 self.record_map_entry_before_mutation(map, node.id_start());
                 map.insert(node.id_start(), node);
@@ -632,6 +646,10 @@ impl AppDag {
         *self.unparsed_vv.lock() = v.vv.clone();
         self.vv = v.vv;
         self.frontiers = v.frontiers;
+        self.snapshot_tip = self.frontiers.as_single().and_then(|tip| {
+            (self.vv.get(&tip.peer).copied()? == tip.counter.checked_add(1)?)
+                .then(|| (tip, self.vv.clone()))
+        });
         if let Some((vv, f)) = v.start_version {
             if !f.is_empty() {
                 assert!(f.len() == 1);

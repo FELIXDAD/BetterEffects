@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use bae_model::ColdCollect as _;
 use bae_platform::{SettingsFile, VersionedSettings};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -63,7 +64,7 @@ impl Startup {
             .0
             .into_iter()
             .map(|f| (f.path.clone(), f))
-            .collect();
+            .cold_map();
         *self.list.lock() = List {
             saved,
             ..List::default()
