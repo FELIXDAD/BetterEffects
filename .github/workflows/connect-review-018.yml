@@ -1,0 +1,44 @@
+name: Finish Windows invitation checks
+on:
+  push:
+    branches: [tmp/connect-review-018]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Omit optimization of debug dependencies for the focused check
+        run: |
+          echo '' >> .cargo/config.toml
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+          echo '[profile.dev.package.bae-track]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+      - name: Lint the original shell after removing the unused Stage import
+        run: cargo clippy --locked --no-deps -p bae-shell --all-targets -- -D warnings
+      - name: Review a pasted link and require a mouse click to connect
+        if: "!cancelled()"
+        run: |
+          set -euo pipefail
+          if ! cargo test --locked -p bae-shell --lib team_invitation_review_requires_an_explicit_click >"$RUNNER_TEMP/review.log" 2>&1; then
+            grep -E '^error|^ *-->|^test .* (FAILED|ok)$|^thread .*panicked at|^test result:|^assertion failed:|^review button below the invitation field|^error\[' "$RUNNER_TEMP/review.log" | tail -50
+            exit 1
+          fi
+          grep -E '^test .*team_invitation_review_requires_an_explicit_click .*ok$' "$RUNNER_TEMP/review.log"
