@@ -726,6 +726,13 @@ pub(super) mod tests {
     use bae_aex_host::ipc::Kept;
     use std::sync::atomic::AtomicUsize;
 
+    // AGAIN belongs to the whole runner. Keep each mock's request and the
+    // matching read together even when the test harness runs dialogs in parallel.
+    pub(in crate::host) fn rerender_requests() -> std::sync::MutexGuard<'static, ()> {
+        static REQUESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        REQUESTS.lock().unwrap()
+    }
+
     /// The effect `entry` as if it were a plug-in's.
     pub(in crate::host) fn set_up(name: &str, entry: EntryPoint) -> Module {
         static NUMBER: AtomicUsize = AtomicUsize::new(0);
@@ -890,10 +897,12 @@ pub(super) mod tests {
                 .unwrap()
                 .info
         };
+        let _requests = rerender_requests();
         let one = ask(DialogAction::Changed(1), 1, 0.0).unwrap();
         assert_eq!(one.lines, ["One", "Two"]);
         assert_eq!(one.color, Some([12, 24, 36, 255]));
         let two = ask(DialogAction::Changed(1), 2, 0.0).unwrap();
+        assert!(wants_frames_again());
         assert_eq!(two.lines, ["One", "One Two", "Two Three!"]);
         assert_eq!(two.color, one.color);
         let updated = ask(DialogAction::Update, 1, 1.0).unwrap();
@@ -924,6 +933,7 @@ pub(super) mod tests {
             let controls = r.controls.iter();
             controls.map(|(i, u)| (*i, u.hidden)).collect::<Vec<_>>()
         };
+        let _requests = rerender_requests();
         let first = ask(DialogAction::Changed(1), 1, Default::default()).unwrap();
         assert_eq!(first.values, [(2, Value::Float(10.0))]);
         assert_eq!(hidden(&first), [(3, true)]);

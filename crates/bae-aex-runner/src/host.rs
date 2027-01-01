@@ -8880,10 +8880,12 @@ pub(crate) mod tests {
                 .unwrap()
                 .values
         };
+        let _requests = super::dialog::tests::rerender_requests();
         assert!(edit(4.0).is_empty());
         assert_eq!(edit(5.0), [(1, Value::Bytes(flat(42.0).into()))]);
         assert_eq!(edit(6.0), [(1, Value::Bytes(flat(7.0).into()))]);
         assert!(edit(7.0).is_empty());
+        assert!(wants_frames_again());
         let [made, back] = DATA.lock().unwrap().1;
         assert_eq!(made - back, 1, "all but the default, of {made}");
         module.forget(instance);
