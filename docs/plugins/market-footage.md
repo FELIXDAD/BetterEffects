@@ -1,5 +1,7 @@
 # 用扩展提供素材和练习工程
 
+[English](market-footage.en.md) · BAE 0.2.18 · API 1.2
+
 从 BAE 0.2.18 开始，扩展可以只放素材和清单。安装后，在“效果和预设”里展开“素材”，按名称查找，拖到项目面板就能导入。拖到合成或时间轴会同时创建图层，撤销一次就能撤回这次导入。教程也可以从“文件 › 新建 › 从模板”打开。
 
 ## 写清单
@@ -45,7 +47,7 @@ name = "双色网格"
 
 ## 试用和交接
 
-[七个样例的生成脚本](../../plugins/examples/footage/make.py)需要 Python 3、可执行的 BAE 和能编码 H.264 的 ffmpeg。以下命令在仓库根目录运行，输出目录要用一个新目录。最后两条只检查和打包图片样例，其他六种换成对应的种类编号即可。
+[七个样例的生成脚本](../../plugins/examples/footage/make.py)需要 Python 3、可执行的 BAE 和支持 libx264 的 ffmpeg。以下命令在仓库根目录运行，输出目录要用一个新目录。脚本在 `samples/<kind>/` 下为上表每种素材各写一份清单、中文名称和示例文件。最后两条只检查和打包图片样例，其他六种换成对应的种类编号即可。
 
 ```sh
 python3 plugins/examples/footage/make.py samples bae
