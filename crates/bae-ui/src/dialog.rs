@@ -119,7 +119,7 @@ const WELL_BORDER: Color32 = Color32::from_rgb(0x30, 0x30, 0x30);
 /// A dropdown's border while its menu is open (the well turns black).
 const WELL_OPEN_BORDER: Color32 = Color32::from_rgb(0x6a, 0x6a, 0x6a);
 const WELL_DISABLED: Color32 = Color32::from_rgb(0x30, 0x30, 0x30);
-const WELL_RADIUS: f32 = 4.0;
+pub(crate) const WELL_RADIUS: f32 = 4.0;
 const GROUP_BORDER: Color32 = Color32::from_rgb(0x30, 0x30, 0x30);
 const GROUP_RADIUS: f32 = 4.0;
 const MENU_BORDER: Color32 = Color32::from_rgb(0x4b, 0x4b, 0x4b);
@@ -624,19 +624,33 @@ pub fn button(ui: &mut Ui, label: &str, width: f32) -> egui::Response {
 /// Paints AE's dark well (dropdowns, square buttons) in `rect`; returns the
 /// color for its text.
 fn well(p: &egui::Painter, rect: Rect, enabled: bool, hovered: bool, open: bool) -> Color32 {
+    // Keep the original well on square buttons and choice grids.
+    paint_well(
+        p,
+        rect,
+        enabled,
+        hovered,
+        open,
+        widgets::DropdownStyle::CLASSIC,
+    )
+}
+
+fn paint_well(
+    p: &egui::Painter,
+    rect: Rect,
+    enabled: bool,
+    hovered: bool,
+    open: bool,
+    style: widgets::DropdownStyle,
+) -> Color32 {
     let (fill, border) = match (enabled, open, hovered) {
         (false, ..) => (WELL_DISABLED, WELL_DISABLED),
         (true, true, _) => (Color32::BLACK, WELL_OPEN_BORDER),
         (true, false, true) => (WELL_HOVER, WELL_BORDER),
         (true, false, false) => (WELL, WELL_BORDER),
     };
-    p.rect_filled(rect, WELL_RADIUS, fill);
-    p.rect_stroke(
-        rect,
-        WELL_RADIUS,
-        Stroke::new(1.0, border),
-        egui::StrokeKind::Inside,
-    );
+    let line = Stroke::new(style.border, border);
+    (style.paint)(p, rect, style.well_radius, fill, line, open);
     match (enabled, hovered || open) {
         (false, _) => TEXT_DISABLED,
         (true, true) => color::TEXT_STRONG,
@@ -647,11 +661,12 @@ fn well(p: &egui::Painter, rect: Rect, enabled: bool, hovered: bool, open: bool)
 /// A square button with a chevron that opens a menu (AE: the frame rate
 /// presets after the Frame Rate field), named `label` for accessibility.
 pub fn chevron_button(ui: &mut Ui, label: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(CONTROL_H), Sense::click());
+    let style = widgets::DROPDOWN.get();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(style.dialog_height), Sense::click());
     let resp = resp.labeled(egui::WidgetType::Button, label);
     if ui.is_rect_visible(rect) {
         let p = widgets::unfaded(ui);
-        let ink = well(&p, rect, ui.is_enabled(), resp.hovered(), false);
+        let ink = paint_well(&p, rect, ui.is_enabled(), resp.hovered(), false, style);
         chevron(&p, rect.center(), ink);
     }
     resp
@@ -1034,7 +1049,7 @@ fn group_box_dyn(ui: &mut Ui, title: GroupTitle<'_>, add: &mut dyn FnMut(&mut Ui
     // Painted after the title and the controls are laid out, below them.
     let border = ui.painter().add(egui::Shape::Noop);
     let row_h = match title {
-        GroupTitle::Dropdown { .. } => CONTROL_H,
+        GroupTitle::Dropdown { .. } => widgets::DROPDOWN.get().dialog_height,
         _ => 18.0,
     };
     let title_rect = Rect::from_min_size(
@@ -1233,7 +1248,8 @@ pub fn dropdown(
     choices: &[Choice<'_>],
     width: f32,
 ) -> egui::Response {
-    dropdown_sized(ui, id_salt, selected, choices, vec2(width, CONTROL_H))
+    let height = widgets::DROPDOWN.get().dialog_height;
+    dropdown_sized(ui, id_salt, selected, choices, vec2(width, height))
 }
 
 /// [`dropdown`] of another height (a panel form's rows are lower than a
@@ -1258,7 +1274,8 @@ pub fn searchable_dropdown(
     width: f32,
 ) -> egui::Response {
     let id = ui.id().with(id_salt);
-    choice_dropdown(ui, id, selected, choices, vec2(width, CONTROL_H), true)
+    let height = widgets::DROPDOWN.get().dialog_height;
+    choice_dropdown(ui, id, selected, choices, vec2(width, height), true)
 }
 
 /// What every [`dropdown_sized`] does: one for them all.
@@ -1281,7 +1298,14 @@ fn choice_dropdown(
     let open = egui::Popup::is_id_open(ui.ctx(), id);
     if ui.is_rect_visible(rect) {
         let p = widgets::unfaded(ui);
-        let ink = well(&p, rect, ui.is_enabled(), resp.hovered(), open);
+        let ink = paint_well(
+            &p,
+            rect,
+            ui.is_enabled(),
+            resp.hovered(),
+            open,
+            widgets::DROPDOWN.get(),
+        );
         p.with_clip_rect(rect.with_max_x(rect.right() - 24.0)).text(
             pos2(rect.left() + 8.0, rect.center().y),
             Align2::LEFT_CENTER,
@@ -1679,6 +1703,40 @@ mod tests {
             Outcome::Ok,
             "OK at {target:?} did not get the click"
         );
+    }
+
+    #[test]
+    fn skin_dropdown_flat_fields_keep_their_full_hit_rect_without_idle_borders() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let mut style = crate::skin::SkinStyle::default();
+        style.parts.dropdown = crate::skin::Dropdown::Flat;
+        style.parts.control_height = Some(32.0);
+        style.shape.radius = Some(6);
+        theme::with_skin_style(style, || {
+            let mut rects = Vec::new();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                rects.clear();
+                rects.push(dropdown(ui, "dialog", &mut 0, &[Choice::Item("A")], 112.0).rect);
+                rects.push(widgets::dropdown(ui, "field", &mut 0, &["B"], 112.0).rect);
+                rects.push(chevron_button(ui, "More").rect);
+            });
+            out.textures_delta.clear();
+            for rect in rects {
+                assert_eq!(rect.height(), 32.0);
+                assert!(
+                    out.shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                    if r.rect == rect && r.corner_radius.nw == 6))
+                );
+                assert!(
+                    !out.shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                    if r.rect == rect && r.stroke.width > 0.0))
+                );
+            }
+        });
     }
 
     /// A dropdown's menu opens above its dialog, after a click outside too,
