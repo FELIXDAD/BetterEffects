@@ -1,0 +1,493 @@
+diff --git a/crates/bae-aex-host/src/general.rs b/crates/bae-aex-host/src/general.rs
+index 0e29ae1bd73..e048783264e 100644
+--- a/crates/bae-aex-host/src/general.rs
++++ b/crates/bae-aex-host/src/general.rs
+@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
+ /// What a runner asks while its plug-in waits for it.
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub enum Question {
++    /// Ask about or toggle a panel belonging to this runner's effect.
++    Workspace(String, bool),
+     /// Read the toolbar or choose an extended suite tool.
+     Tool(Option<u8>),
+     /// Viewer conversion of premultiplied RGBA. IEEE words preserve float
+@@ -51,6 +53,7 @@ impl Question {
+     /// The answer where nothing is known of other plug-ins.
+     pub fn unknown(&self) -> Answer {
+         match self {
++            Question::Workspace(..) => Answer::Workspace(None),
+             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
+             Question::View(_) | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
+             Question::WhoOffers { .. } => Answer::Plugin(None),
+@@ -63,6 +66,8 @@ impl Question {
+ /// The answer to a [`Question`].
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub enum Answer {
++    /// Last visibility and focus reported by the effect's resident process.
++    Workspace(Option<[bool; 2]>),
+     /// Active extended tool, if the toolbar was available.
+     Tool(Option<u8>),
+     /// Current display transform key and the corresponding converted batch.
+@@ -155,6 +160,7 @@ impl General {
+     /// Answers `question`.
+     pub fn answer(&self, question: &Question) -> Answer {
+         match question {
++            Question::Workspace(..) => Answer::Workspace(None),
+             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
+             Question::View(_) | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
+             Question::WhoOffers { from, suite, not } => {
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index c925752a51b..15e39602b20 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1789,6 +1789,8 @@ pub enum ArbitraryKeys {
+ /// A request to the runner.
+ #[derive(Debug, Serialize, Deserialize)]
+ pub enum Request {
++    /// Toggle a panel registered by this effect, on its own UI thread.
++    TogglePanel(String),
+     /// Parameter index and all its copied keyframes.
+     Arbitrary(u32, ArbitraryKeys),
+     /// Start a general plug-in in a dedicated file I/O process.
+@@ -1955,6 +1957,8 @@ pub enum Request {
+ /// The runner's answer.
+ #[derive(Debug, Serialize, Deserialize)]
+ pub enum Reply {
++    /// Open workspace panels and which has keyboard focus.
++    OpenPanels(Vec<(String, bool)>),
+     /// All values converted. A declined conversion is local to the clipboard.
+     Arbitrary(Option<ArbitraryKeys>),
+     /// The formats in this process, in registration order.
+@@ -2441,6 +2445,8 @@ pub struct Runner {
+     /// The plug-in file it was started for, if BAE looks for windows of its.
+     #[cfg_attr(not(windows), allow(dead_code))]
+     plugin: Option<PathBuf>,
++    /// The effect selected by the host. A workspace question supplies no path or index.
++    panel_effect: Option<u32>,
+     /// Nobody sees its windows.
+     unseen: bool,
+     /// [`Self::wants_idle_again`].
+@@ -2486,6 +2492,7 @@ impl Runner {
+         let mut set = vec![
+             ("BAE_AEX_PROGRESS", "2"),
+             ("BAE_AEX_PANELS", "1"),
++            ("BAE_AEX_WORKSPACE", "1"),
+             ("BAE_AEX_AREAS", "1"),
+             ("BAE_AEX_VIEW", "1"),
+             ("BAE_AEX_TOOLS", "1"),
+@@ -2590,6 +2597,7 @@ impl Runner {
+             cuda_crashed: cuda.map(|plugin| (plugin.to_owned(), cuda_crashed)),
+             starting: None,
+             plugin: plugin.map(Path::to_owned),
++            panel_effect: None,
+             unseen,
+             idle_again: false,
+             for_user: false,
+@@ -2820,6 +2828,7 @@ impl Runner {
+         let _turn = within.map(|_| self.turn());
+         let instance = dialog.instance;
+         self.serves = serves(&plugin, effect);
++        self.panel_effect = (self.plugin.as_ref() == Some(&plugin)).then_some(effect);
+         let left_out = self.leaves_out(&dialog.context.kept);
+         dialog.context = self.told(instance, &dialog.context);
+         dialog.comp = self.told_layers(&dialog.comp);
+@@ -3103,6 +3112,15 @@ impl Runner {
+         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
+             return Ok(Some(message));
+         };
++        if let Asked::Workspace(name, toggle) = question {
++            let state = self
++                .plugin
++                .as_deref()
++                .zip(self.panel_effect)
++                .and_then(|(file, index)| crate::windows::workspace(file, index, name, toggle));
++            self.send(&Request::Answer(Answer::Workspace(state)))?;
++            return Ok(None);
++        }
+         if let Asked::View(pixels) = question {
+             let reply = crate::windows::view_pixels(pixels);
+             self.send(&Request::Answer(reply))?;
+@@ -3386,6 +3404,7 @@ impl Runner {
+     /// Loads effect `effect` of `plugin` to render with.
+     pub fn load(&mut self, plugin: &Path, effect: u32) -> Result<EffectInfo, RunnerError> {
+         self.serves = serves(plugin, effect);
++        self.panel_effect = (self.plugin.as_deref() == Some(plugin)).then_some(effect);
+         let request = Request::Load {
+             plugin: plugin.to_owned(),
+             effect,
+diff --git a/crates/bae-aex-host/src/stay.rs b/crates/bae-aex-host/src/stay.rs
+index ebd77ed76f3..e283d269346 100644
+--- a/crates/bae-aex-host/src/stay.rs
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -229,6 +229,8 @@ pub trait Serves: Send + 'static {
+     fn script(&mut self, asked: &PluginScript) -> ScriptOutcome;
+     /// Its commands in the menus are others now.
+     fn commands(&mut self, all: Vec<MenuCommand>);
++    /// Visible workspace panels and their keyboard focus.
++    fn open_panels(&mut self, _panels: Vec<(String, bool)>) {}
+     /// A menu process checked its own windows between commands.
+     fn menu_window(&mut self, _open: bool) {}
+     /// On Windows: brings `window` of process `process` in front of BAE's.
+@@ -243,12 +245,19 @@ pub struct Resident {
+     process: u32,
+ }
+ 
++/// A command in the menus or a panel requested by the same installed effect.
++pub enum Choice {
++    /// A menu command identifier.
++    Command(i32),
++    /// A registered panel name.
++    Panel(String),
++}
++
+ enum Event {
+     Queue(Arc<QueueEvent>),
+     Said(std::io::Result<Vec<u8>>),
+     Now(Box<Now>),
+-    /// The user chose a command of its.
+-    Command(i32),
++    Chosen(Choice),
+     CheckMenuWindow,
+     /// [`Resident`] is gone.
+     End,
+@@ -286,7 +295,12 @@ impl Resident {
+                         Ok(Event::Said(message)) => said_by(&mut runner, message, &mut serves),
+                         Ok(Event::Now(now)) => runner.tell(&Request::Now(*now)),
+                         Ok(Event::Queue(event)) => runner.tell(&Request::Queue(event)),
+-                        Ok(Event::Command(id)) => runner.tell(&Request::Command(id)),
++                        Ok(Event::Chosen(Choice::Command(id))) => {
++                            runner.tell(&Request::Command(id))
++                        }
++                        Ok(Event::Chosen(Choice::Panel(name))) => {
++                            runner.tell(&Request::TogglePanel(name))
++                        }
+                         Ok(Event::CheckMenuWindow) => runner.tell(&Request::CheckMenuWindow),
+                         Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => return,
+                         Err(RecvTimeoutError::Timeout) => runner.looked_at(&mut watch),
+@@ -310,11 +324,13 @@ impl Resident {
+ 
+     /// The user chose its command `id`.
+     pub fn choose(&self, id: i32) {
+-        if self.tell.send(Event::Command(id)).is_err() {
+-            tracing::warn!(
+-                id,
+-                "AE plug-in command not delivered: the resident has ended"
+-            );
++        self.act(Choice::Command(id));
++    }
++
++    /// The effect and its panels share one resident.
++    pub fn act(&self, choice: Choice) {
++        if self.tell.send(Event::Chosen(choice)).is_err() {
++            tracing::warn!("AE plug-in command not delivered: the resident has ended");
+         }
+     }
+ 
+@@ -358,6 +374,10 @@ fn said_by(
+             serves.commands(all);
+             Ok(())
+         }
++        Reply::OpenPanels(panels) => {
++            serves.open_panels(panels);
++            Ok(())
++        }
+         Reply::MenuWindow(open) => {
+             serves.menu_window(open);
+             Ok(())
+diff --git a/crates/bae-aex-host/src/windows.rs b/crates/bae-aex-host/src/windows.rs
+index 653814355be..000dec49258 100644
+--- a/crates/bae-aex-host/src/windows.rs
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -572,3 +572,34 @@ pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
+     }
+     Some(current)
+ }
++
++type Workspace = fn(&Path, u32, String, bool) -> Option<[bool; 2]>;
++static WORKSPACE: OnceLock<Workspace> = OnceLock::new();
++
++/// Connect the resident menu service. No resident starts on a visibility query.
++pub fn install_workspace(service: Workspace) {
++    let _ = WORKSPACE.set(service);
++}
++
++pub(crate) fn workspace(path: &Path, effect: u32, name: String, toggle: bool) -> Option<[bool; 2]> {
++    WORKSPACE.get()?(path, effect, name, toggle)
++}
++
++#[test]
++fn workspace_routes_have_no_caller_selected_plugin_or_process() {
++    install_workspace(|path, index, name, toggle| {
++        (path == Path::new("one") && index == 2 && name == "Paint").then_some([true, toggle])
++    });
++    let wire =
++        serde_json::to_string(&crate::general::Question::Workspace("Paint".into(), true)).unwrap();
++    let crate::general::Question::Workspace(name, toggle) = serde_json::from_str(&wire).unwrap()
++    else {
++        panic!()
++    };
++    assert_eq!(
++        workspace(Path::new("one"), 2, name.clone(), toggle),
++        Some([true, true])
++    );
++    assert_eq!(workspace(Path::new("one"), 1, name.clone(), toggle), None);
++    assert_eq!(workspace(Path::new("two"), 2, name, toggle), None);
++}
+diff --git a/crates/bae-aex-runner/src/aegp.rs b/crates/bae-aex-runner/src/aegp.rs
+index cd9804eb00c..7097809a2eb 100644
+--- a/crates/bae-aex-runner/src/aegp.rs
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1067,7 +1067,7 @@ mod masks;
+ mod math;
+ mod menus;
+ pub(crate) mod monitor;
+-mod panels;
++pub(crate) mod panels;
+ mod pictures;
+ mod places;
+ mod preferences;
+diff --git a/crates/bae-aex-runner/src/aegp/panels.rs b/crates/bae-aex-runner/src/aegp/panels.rs
+index 78e8fc38ff7..7c5a8d34585 100644
+--- a/crates/bae-aex-runner/src/aegp/panels.rs
++++ b/crates/bae-aex-runner/src/aegp/panels.rs
+@@ -1,4 +1,4 @@
+-//! Panels of general plug-ins ("AEGP Workspace Panel Suite" 1, as Adobe's guide for plug-ins
++//! Panels of general and effect plug-ins ("AEGP Workspace Panel Suite" 1, as Adobe's guide for plug-ins
+ //! documents it). In AE a panel is docked in its window; here it is a window of its own that
+ //! floats over BAE's, since the plug-in has a process of its own. It is made the first time
+ //! the plug-in has it shown, which plug-ins do for a command of theirs in the Window menu.
+@@ -9,9 +9,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
+ use after_effects_sys as ae;
+ 
+ use super::{bad, ok};
+-use crate::gaps::not_yet;
+ use crate::general;
+ use crate::stay::Window;
++use std::sync::atomic::{AtomicBool, Ordering};
+ 
+ #[repr(C)]
+ #[derive(Clone, Copy)]
+@@ -64,6 +64,7 @@ struct Panel {
+     refcon: usize,
+     window: Option<Window>,
+     resume: bool,
++    last: [bool; 2],
+ }
+ 
+ static PANELS: Mutex<Vec<Panel>> = Mutex::new(Vec::new());
+@@ -93,11 +94,8 @@ unsafe extern "C" fn register(
+     let (Some(name), Some(create)) = (unsafe { name(text) }, create) else {
+         return bad();
+     };
+-    if !general::stays() {
+-        not_yet("panels of effects");
+-    }
+     let mut all = all();
+-    all.retain(|p| p.name != name);
++    forget(&mut all, &name);
+     all.push(Panel {
+         plugin,
+         name,
+@@ -105,6 +103,7 @@ unsafe extern "C" fn register(
+         refcon: refcon as usize,
+         window: None,
+         resume: false,
++        last: [false; 2],
+     });
+     ok()
+ }
+@@ -114,16 +113,60 @@ unsafe extern "C" fn unregister(text: *const c_char) -> ae::A_Err {
+     let Some(name) = (unsafe { name(text) }) else {
+         return bad();
+     };
+-    let mut all = all();
+-    if let Some(p) = all.iter().find(|p| p.name == name)
+-        && let Some(window) = p.window
+-    {
+-        window.show(false);
+-    }
+-    all.retain(|p| p.name != name);
++    forget(&mut all(), &name);
+     ok()
+ }
+ 
++static WATCH: AtomicBool = AtomicBool::new(false);
++static REMOVED: AtomicBool = AtomicBool::new(false);
++
++fn forget(panels: &mut Vec<Panel>, name: &str) {
++    if let Some(i) = panels.iter().position(|p| p.name == name) {
++        let p = panels.remove(i);
++        if let Some(window) = p.window {
++            window.show(false);
++            REMOVED.store(true, Ordering::Relaxed);
++        }
++    }
++}
++
++/// A request can only name a panel registered here. No plug-in pointers cross the pipe.
++pub(crate) fn requested(name: &str) {
++    if let Ok(name) = std::ffi::CString::new(name) {
++        // SAFETY: local NUL-terminated name.
++        unsafe { toggle(name.as_ptr()) };
++    }
++}
++
++fn state(window: Option<Window>) -> [bool; 2] {
++    let shown = window.is_some_and(|w| w.is_shown());
++    [shown, shown && window.is_some_and(|w| w.has_keys())]
++}
++
++/// Report only native state changes, including closing from the title bar.
++pub(crate) fn changes() -> Option<Vec<(String, bool)>> {
++    if !WATCH.load(Ordering::Relaxed) {
++        return None;
++    }
++    let mut panels = all();
++    let mut changed = REMOVED.swap(false, Ordering::Relaxed);
++    let mut any = false;
++    for panel in &mut *panels {
++        let now = state(panel.window);
++        changed |= now != panel.last;
++        panel.last = now;
++        any |= panel.window.is_some();
++    }
++    WATCH.store(any, Ordering::Relaxed);
++    changed.then(|| {
++        panels
++            .iter()
++            .filter(|p| p.last[0])
++            .map(|p| (p.name.clone(), p.last[1]))
++            .collect()
++    })
++}
++
+ /// (`panel` is what the plug-in was handed when it filled it: the window.)
+ unsafe extern "C" fn set_title(panel: *mut c_void, text: *const c_char) -> ae::A_Err {
+     // SAFETY: the plug-in's text.
+@@ -163,13 +206,20 @@ unsafe extern "C" fn toggle(text: *const c_char) -> ae::A_Err {
+         return ok();
+     }
+     if !general::stays() {
+-        return ok();
++        return if general::workspace(name, true).is_some() {
++            ok()
++        } else {
++            crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err)
++        };
+     }
+     let Some(window) = Window::new(&name) else {
+         return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
+     };
+     if let Some(p) = all().iter_mut().find(|p| p.name == name) {
+         p.window = Some(window);
++        if !general::is_primary(plugin) {
++            WATCH.store(true, Ordering::Relaxed);
++        }
+     }
+     let _doing = crate::crash::doing("a panel");
+     let (mut functions, mut own) = (Functions::default(), std::ptr::null_mut());
+@@ -217,8 +267,12 @@ unsafe extern "C" fn is_shown(
+         let panel = all.iter().find(|p| Some(&p.name) == name.as_ref());
+         panel.and_then(|p| p.window)
+     };
+-    let is = window.is_some_and(|w| w.is_shown());
+-    let front = is && window.is_some_and(|w| w.has_keys());
++    let [is, front] = if !general::stays() {
++        name.and_then(|name| general::workspace(name, false))
++            .unwrap_or_default()
++    } else {
++        state(window)
++    };
+     for (out, v) in [(shown, is), (in_front, front)] {
+         if !out.is_null() {
+             // SAFETY: the plug-in's out value.
+diff --git a/crates/bae-aex-runner/src/general.rs b/crates/bae-aex-runner/src/general.rs
+index dd6adfac5e5..9061f129875 100644
+--- a/crates/bae-aex-runner/src/general.rs
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -147,6 +147,18 @@ pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
+         && matches!(ask(Question::Panel(update)), Some(Answer::Noted))
+ }
+ 
++/// The menu process owns all native panel handles.
++pub(crate) fn workspace(name: String, toggle: bool) -> Option<[bool; 2]> {
++    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_WORKSPACE").is_some()) {
++        return None;
++    }
++    match ask(Question::Workspace(name, toggle))? {
++        Answer::Workspace(state) => state,
++        _ => None,
++    }
++}
++
+ /// Outside a custom control's event, go directly to the live toolbar.
+ pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
+     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+diff --git a/crates/bae-aex-runner/src/main.rs b/crates/bae-aex-runner/src/main.rs
+index 25bf8beee0b..16f4147ddcd 100644
+--- a/crates/bae-aex-runner/src/main.rs
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -1154,6 +1154,7 @@ impl State {
+             | Request::Now(_)
+             | Request::CheckMenuWindow
+             | Request::Command(_)
++            | Request::TogglePanel(_)
+             | Request::Queue(_)
+             | Request::ScriptDone { .. } => {
+                 Reply::Failed("idle time is served by the runner's loop".into())
+diff --git a/crates/bae-aex-runner/src/stay.rs b/crates/bae-aex-runner/src/stay.rs
+index 0e2c43eefe4..c229b0f1ba0 100644
+--- a/crates/bae-aex-runner/src/stay.rs
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+ use std::time::{Duration, Instant};
+ 
+ use bae_aex_host::ipc::{Reply, Request};
+-use bae_aex_host::stay::{Now, QueueEvent, Stays};
++use bae_aex_host::stay::{Choice, Now, QueueEvent, Stays};
+ use bae_ipc::read_message;
+ 
+ use crate::{aegp, general};
+@@ -74,7 +74,7 @@ const PANEL: [i32; 2] = [420, 520];
+ 
+ static NOW: Mutex<Option<Now>> = Mutex::new(None);
+ /// The commands the user chose that did not run yet.
+-static CHOSEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
++static CHOSEN: Mutex<Vec<Choice>> = Mutex::new(Vec::new());
+ static QUEUE: Mutex<Vec<Arc<QueueEvent>>> = Mutex::new(Vec::new());
+ 
+ fn enqueue(queue: &mut Vec<Arc<QueueEvent>>, event: Arc<QueueEvent>) {
+@@ -202,9 +202,16 @@ pub fn stay(
+                     );
+                     app::wake();
+                 }
++                Ok(Request::TogglePanel(name)) => {
++                    CHOSEN
++                        .lock()
++                        .unwrap_or_else(PoisonError::into_inner)
++                        .push(Choice::Panel(name));
++                    app::wake();
++                }
+                 Ok(Request::Command(id)) => {
+                     let mut chosen = CHOSEN.lock().unwrap_or_else(PoisonError::into_inner);
+-                    chosen.push(id);
++                    chosen.push(Choice::Command(id));
+                     drop(chosen);
+                     app::wake();
+                 }
+@@ -310,7 +317,13 @@ fn tick() -> Next {
+     let chosen = std::mem::take(&mut *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner));
+     for command in chosen {
+         aegp::called();
+-        aegp::chosen(command);
++        match command {
++            Choice::Command(id) => aegp::chosen(id),
++            Choice::Panel(name) => aegp::panels::requested(&name),
++        }
++    }
++    if let Some(panels) = aegp::panels::changes() {
++        general::turn().say(&Reply::OpenPanels(panels));
+     }
+     if let Some(all) = aegp::changed() {
+         general::turn().say(&Reply::Commands(all));

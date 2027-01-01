@@ -1,0 +1,101 @@
++++ b/crates/bae-aex-host/src/general.rs
+@@ -21,0 +22,2 @@ pub enum Question {
+@@ -53,0 +56 @@ impl Question {
+@@ -65,0 +69,2 @@ pub enum Answer {
+@@ -157,0 +163 @@ impl General {
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1791,0 +1792,2 @@ pub enum Request {
+@@ -1957,0 +1960,2 @@ pub enum Reply {
+@@ -2443,0 +2448,2 @@ pub struct Runner {
+@@ -2488,0 +2495 @@ impl Runner {
+@@ -2592,0 +2600 @@ impl Runner {
+@@ -2822,0 +2831 @@ impl Runner {
+@@ -3105,0 +3115,9 @@ impl Runner {
+@@ -3388,0 +3407 @@ impl Runner {
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -231,0 +232,2 @@ pub trait Serves: Send + 'static {
+@@ -245,0 +248,8 @@ pub struct Resident {
+@@ -250,2 +260 @@ enum Event {
+@@ -289 +298,6 @@ impl Resident {
+@@ -313,5 +327,7 @@ impl Resident {
+@@ -360,0 +377,4 @@ fn said_by(
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -574,0 +575,31 @@ pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -19 +19 @@ AEGP Command Suite	AEGP_InsertMenuCommand	part	效果和通用插件均按指定
+@@ -124,2 +124,2 @@ AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	常驻插件按工
+@@ -155 +155 @@ field	my_version	nothing	插件自报版本参与同名效果选择和磁盘帧
++++ b/crates/bae-aex-runner/gen/beside.tsv
+@@ -2 +2 @@
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1070 +1070 @@ pub(crate) mod monitor;
++++ b/crates/bae-aex-runner/src/aegp/later.rs
+@@ -113 +113 @@ pub(crate) fn deliver() {
++++ b/crates/bae-aex-runner/src/aegp/later/draw.rs
+@@ -18,0 +19 @@ struct Request {
+@@ -23,0 +25,12 @@ impl Request {
+@@ -40,0 +54,3 @@ impl Drop for Request {
+@@ -86,0 +103 @@ impl Cache {
+@@ -152 +169,2 @@ pub(super) fn ask(
+@@ -180,0 +199 @@ pub(super) fn ask(
+@@ -181,0 +201 @@ pub(super) fn ask(
+@@ -199 +219,67 @@ pub(super) fn ask(
++++ b/crates/bae-aex-runner/src/aegp/panels.rs
+@@ -1 +1 @@
+@@ -12 +11,0 @@ use super::{bad, ok};
+@@ -14,0 +14 @@ use crate::stay::Window;
+@@ -66,0 +67 @@ struct Panel {
+@@ -96,3 +96,0 @@ unsafe extern "C" fn register(
+@@ -100 +98 @@ unsafe extern "C" fn register(
+@@ -107,0 +106 @@ unsafe extern "C" fn register(
+@@ -117,7 +116 @@ unsafe extern "C" fn unregister(text: *const c_char) -> ae::A_Err {
+@@ -126,0 +120,50 @@ unsafe extern "C" fn unregister(text: *const c_char) -> ae::A_Err {
+@@ -166 +209,5 @@ unsafe extern "C" fn toggle(text: *const c_char) -> ae::A_Err {
+@@ -172,0 +220,3 @@ unsafe extern "C" fn toggle(text: *const c_char) -> ae::A_Err {
+@@ -220,2 +270,6 @@ unsafe extern "C" fn is_shown(
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -252,0 +253,58 @@ pub(super) fn drawn(
+@@ -442,4 +500 @@ pub(super) unsafe extern "C" fn render(
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -487,21 +487,7 @@ impl Options {
+@@ -510 +496,5 @@ impl Options {
+@@ -514,3 +504 @@ impl Options {
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -149,0 +150,12 @@ pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -1156,0 +1157 @@ impl State {
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -18 +18 @@ use bae_aex_host::ipc::{Reply, Request};
+@@ -77 +77 @@ static NOW: Mutex<Option<Now>> = Mutex::new(None);
+@@ -204,0 +205,7 @@ pub fn stay(
+@@ -207 +214 @@ pub fn stay(
+@@ -313 +320,7 @@ fn tick() -> Next {
++++ b/crates/bae-aex/src/stay.rs
+@@ -21,0 +22 @@ use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
+@@ -24 +24,0 @@ pub use bae_aex_host::stay::{Keys, MenuCommand};
+@@ -262,0 +263,26 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+@@ -265,3 +291,3 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+@@ -275 +301,2 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+@@ -279,5 +306,2 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+@@ -288 +312 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+@@ -290,0 +315 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+@@ -291,0 +317 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+@@ -354,2 +380 @@ pub fn menu_usage(used: impl FnOnce() -> std::collections::HashSet<String>) {
+@@ -613,0 +639 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+@@ -684 +710 @@ impl Starts {
+@@ -704,2 +730,2 @@ impl Starts {
+@@ -741 +767,2 @@ impl Starts {
+@@ -791,2 +818,2 @@ impl Starts {
+@@ -856,0 +884,8 @@ impl Serves for Host {
+@@ -863,0 +899 @@ impl Serves for Host {
+@@ -882,0 +919 @@ impl Serves for Host {
++++ b/crates/bae-script/src/project_services.js
+@@ -817,7 +817,15 @@
++++ b/crates/bae-ui-motion/src/script_services/frame_jobs.rs
+@@ -66 +66 @@ impl Jobs {
+@@ -73,0 +74,9 @@ impl Jobs {
+@@ -100 +109 @@ impl Desktop {
+@@ -132,2 +141,2 @@ fn layer_requests_are_bounded_cancellable_and_collected_once() {
+@@ -135 +144 @@ fn layer_requests_are_bounded_cancellable_and_collected_once() {
+@@ -138 +147 @@ fn layer_requests_are_bounded_cancellable_and_collected_once() {
+@@ -145 +154,18 @@ fn layer_requests_are_bounded_cancellable_and_collected_once() {
