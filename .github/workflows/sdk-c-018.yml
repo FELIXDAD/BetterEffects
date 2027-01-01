@@ -1,0 +1,20 @@
+name: SDK C 018 Windows LF
+on:
+  push:
+    branches: ['tmp/sdk-c-018-windows-lf']
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - name: Preserve repository line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+        shell: bash
+      - run: cargo fmt -p bae-aex-runner -p bae-aex-host -p bae-aex -p bae-render -p bae-ui-motion -- --check
+        shell: bash

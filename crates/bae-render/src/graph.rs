@@ -891,6 +891,7 @@ pub fn scene_layers(
             three_d: l.matrix_3d.is_some(),
             kind: crate::effect::LayerKind::of(&l.content),
             solid_source: matches!(l.content, LayerContent::Solid { .. }) && !l.adjustment,
+            fixed_layer: false,
             sound: l.sound,
             world: layer_world(l),
             effects: l
@@ -929,6 +930,10 @@ pub fn scene_layers(
         }
         for l in &mut layers {
             l.properties = frames.layer_properties(&l.path, comp.time);
+            l.fixed_layer = !l.effects.is_empty()
+                && !l.adjustment
+                && l.track_matte.is_none()
+                && frames.fixed_layer(&l.path, l.solid_source);
             l.ae_id = frames.ae_id(&l.path);
             if detail >= LayerDetail::Facts {
                 l.facts = layer_facts(frames, &l.path);
@@ -1100,7 +1105,7 @@ fn hash_scene_layers(layers: &[crate::effect::SceneLayer], h: &mut FxHasher) {
         }
         (l.start_time, l.in_point, l.out_point).hash(h);
         l.time_scale.to_bits().hash(h);
-        (l.adjustment, l.three_d, l.kind).hash(h);
+        (l.adjustment, l.three_d, l.kind, l.fixed_layer).hash(h);
         l.world.to_cols_array().map(f64::to_bits).hash(h);
         l.effects.hash(h);
         for p in &l.properties {
@@ -1330,6 +1335,12 @@ impl SourceResolver for NoSources {
 /// The comp evaluated at other times, for effects that read other frames
 /// ([`LayerDependency::time`]); `crate::eval::EvaluatorFrames` evaluates the stage.
 pub trait CompFrames {
+    /// Whether a plug-in may disregard time for constant controls on this layer.
+    /// A frame alone cannot establish that its parents stay put.
+    fn fixed_layer(&self, _layer: &PrimPath, _solid: bool) -> bool {
+        false
+    }
+
     /// The keyframes of an effect's animated controls `ids` (all when
     /// empty), for [`Effect::parameter_keys`].
     fn parameter_keys(
@@ -1656,10 +1667,28 @@ pub fn build_layer_image(
     region: IRect,
     room: Room,
 ) -> Result<Option<RenderGraph>, RenderError> {
+    build_layer_input(
+        comp, request, sources, effects, frames, dep, None, region, room,
+    )
+}
+
+/// Give an editor the same layer as a render-time layer checkout.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_layer_input(
+    comp: &RenderComp,
+    request: &RenderRequest,
+    sources: &mut dyn SourceResolver,
+    effects: &EffectLibrary,
+    frames: Option<&mut dyn CompFrames>,
+    dep: &LayerDependency,
+    by: Option<&PrimPath>,
+    region: IRect,
+    room: Room,
+) -> Result<Option<RenderGraph>, RenderError> {
     let scale = f64::from(request.resolution.factor());
     let mut builder = Builder::new(comp, request, sources, effects, frames);
     builder.room = room;
-    let Some((layer, _)) = builder.layer_input(comp, dep, None, None, scale, 0)? else {
+    let Some((layer, _)) = builder.layer_input(comp, dep, by, None, scale, 0)? else {
         return Ok(None);
     };
     Ok(layer_image(builder, request, dep, layer, Some(region)))

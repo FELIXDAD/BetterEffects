@@ -432,6 +432,10 @@ impl OtherFrame {
 pub struct FrameContext {
     /// The parameters over time.
     pub animation: Animation,
+    /// The layer's own properties and its parents are constant. On a solid
+    /// this includes the source colour. Unknown on a stand-alone call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed_layer: bool,
     /// The effect's comp.
     pub comp: Option<CompInfo>,
     /// The masks of the effect's layer, top first.
@@ -578,6 +582,7 @@ impl FrameContext {
     pub fn silent(&self) -> Self {
         FrameContext {
             animation: self.animation.clone(),
+            fixed_layer: self.fixed_layer,
             comp: self.comp.clone(),
             masks: self.masks.clone(),
             same: self.same.clone(),
@@ -1851,8 +1856,8 @@ pub enum Reply {
     Described(Vec<Result<EffectInfo, String>>),
     /// [`Request::Load`].
     Loaded(EffectInfo),
-    /// The editor wants its input at this comp time and downsample factor.
-    DialogFrame(LayerTime, u32),
+    /// Editor checkout by parameter (0 for input), comp time and downsample factor.
+    DialogFrame(u32, LayerTime, u32),
     /// The plug-in wants the user to pick a colour ([`PickColor`]).
     PickColor {
         /// What the picker says it is for.
@@ -2616,7 +2621,7 @@ impl Runner {
         plugin: PathBuf,
         effect: u32,
         dialog: Dialog,
-        input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
+        input: impl FnMut(u32, LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
         pick: PickColor<'_>,
         script: RunScript<'_>,
     ) -> Result<DialogResult, RunnerError> {
@@ -2635,7 +2640,7 @@ impl Runner {
         before: SoundBefore<'_>,
     ) -> Result<Vec<f32>, RunnerError> {
         let pick = &mut |_: &str, _| None;
-        let nothing = |_, _| None;
+        let nothing = |_, _, _| None;
         let done = self.dialog_with_sound(plugin, effect, dialog, nothing, pick, script, before)?;
         done.sound
             .map(|Pcm(sound)| sound)
@@ -2648,7 +2653,7 @@ impl Runner {
         plugin: PathBuf,
         effect: u32,
         mut dialog: Dialog,
-        mut input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
+        mut input: impl FnMut(u32, LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
         pick: PickColor<'_>,
         script: RunScript<'_>,
         before: SoundBefore<'_>,
@@ -2719,8 +2724,8 @@ impl Runner {
                     self.send(&Request::SoundIs(Pcm(sound)))?;
                 }
                 Reply::NeedsSounds(asks) => return Err(RunnerError::NeedsSounds(asks)),
-                Reply::DialogFrame(at, scale) => {
-                    let (size, shm) = if let Some((size, pixels)) = input(at, scale) {
+                Reply::DialogFrame(param, at, scale) => {
+                    let (size, shm) = if let Some((size, pixels)) = input(param, at, scale) {
                         self.frame_memory(pixels.len())?;
                         let buf = self.shm.as_mut().unwrap();
                         buf.map[..pixels.len()].copy_from_slice(&pixels);
@@ -3957,7 +3962,7 @@ mod tests {
                 "x.plugin".into(),
                 0,
                 dialog,
-                |_, _| None,
+                |_, _, _| None,
                 &mut |_, _| None,
                 &mut |_| (Err("no scripts".into()), 0),
             );

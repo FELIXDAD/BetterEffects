@@ -1390,6 +1390,8 @@ pub(crate) struct FrameCall {
     pub(crate) instance: u64,
     /// The parameters over time.
     pub(crate) animation: Animation,
+    /// See [`FrameContext::fixed_layer`].
+    pub(crate) fixed_layer: bool,
     /// Curves of `animation`'s parameters that have one, made when first
     /// sampled.
     pub(crate) curves: std::sync::OnceLock<Vec<(u32, bae_anim::Curve)>>,
@@ -2560,23 +2562,39 @@ unsafe fn checkout(
     time_scale: ae::A_u_long,
     param: *mut ae::PF_ParamDef,
 ) -> ae::PF_Err {
-    // The native editor may request its own input from a worker thread.
-    // SAFETY: the call and the input definition live for the entire command.
+    // A native editor can ask from a worker thread. Keep interactive layer
+    // checkouts off the mutable render path, including an explicit None.
+    // SAFETY: the call and its definitions live for the entire command.
     let current: &Call = unsafe { call(effect_ref) };
-    if index == 0
-        && let Some(dialog) = &current.dialog
+    if let Some(dialog) = &current.dialog
+        && (index == 0 || dialog.layer_checkouts)
         && let Some(frame) = &current.frame
+        && let Ok(i) = usize::try_from(index)
+        && let Some(def) = frame.defs.get(i)
+        && (i == 0 || def.param_type == ae::PF_Param_LAYER)
         // SAFETY: the plug-in supplies one writable definition.
-        && let Some(out) = unsafe {param.as_mut()}
+        && let Some(out) = unsafe { param.as_mut() }
     {
+        let own = frame.own_layer(i);
+        if i != 0 && (frame.layer_id(i) == Some(0) || (!own && frame.layer_id(i).is_none())) {
+            *out = as_checked_out(def);
+            // SAFETY: an empty layer has a zeroed world.
+            out.u.ld = unsafe { std::mem::zeroed() };
+            return ae::PF_Err_NONE as _;
+        }
+        let source = if own && !frame.apart.contains(&i) {
+            0
+        } else {
+            i as u32
+        };
         let at = LayerTime {
             time: what_time,
             scale: time_scale.max(1),
         };
-        let Some(world) = dialog.checkout(frame.when.layer, at) else {
+        let Some(world) = dialog.checkout(source, frame.when.layer, at) else {
             return ae::PF_Err_BAD_CALLBACK_PARAM as _;
         };
-        *out = frame.defs[0];
+        *out = if i == 0 { *def } else { as_checked_out(def) };
         out.u.ld = world;
         return ae::PF_Err_NONE as _;
     }
@@ -6478,6 +6496,7 @@ impl Module {
                 when,
                 instance: instance.id,
                 animation: context.animation.clone(),
+                fixed_layer: context.fixed_layer,
                 curves: std::sync::OnceLock::new(),
                 values: values.to_vec(),
                 comp_info: context.comp.clone(),
@@ -6616,7 +6635,8 @@ impl Module {
         // Parts of a turn, and of a frame; nothing without motion blur (AE's
         // plug-in guide, and AE 26.2.1).
         if let Some([angle, phase]) = shutter {
-            let part = |degrees: f64| (degrees / 360.0 * 65536.0).round() as ae::PF_Fixed;
+            // AE adds half a unit before truncating even a negative phase.
+            let part = |degrees: f64| (degrees / 360.0 * 65536.0 + 0.5) as ae::PF_Fixed;
             (in_data.shutter_angle, in_data.shutter_phase) = (part(angle), part(phase));
         }
         // Where the layer's corner is in an input that effects before made larger, also outside
@@ -8575,7 +8595,9 @@ pub(crate) mod tests {
             *SHUTTER.lock().unwrap()
         };
         assert_eq!(told(None), [0, 0]);
-        assert_eq!(told(Some([180.0, -90.0])), [32768, -16384]);
+        // AE 26.2.1: Still Lights, and the original examiner's fourth instance.
+        assert_eq!(told(Some([180.0, -90.0])), [32768, -16383]);
+        assert_eq!(told(Some([90.0, -30.0])), [16384, -5460]);
         assert_eq!(told(Some([720.0, 360.0])), [131072, 65536]);
         module.forget(instance);
     }
