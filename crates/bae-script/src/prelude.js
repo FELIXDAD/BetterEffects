@@ -682,8 +682,12 @@
     }
     Object.setPrototypeOf(o, dead);
   }
-  function removeOwner(owner) {
+  function removeOwner(owner, deleted) {
     var path = owner._p;
+    if (deleted) deleted.forEach(function (key) {
+      var layer = wrappers.get(key);
+      if (layer instanceof Layer) removeOwner(layer);
+    });
     if (owner instanceof Layer || owner instanceof FootageItem) {
       retire(owner);
       wrappers.delete(path);
@@ -703,6 +707,7 @@
   // lifetime of its parent, even if it has no path of its own.
   var generation = 0, deaths;
   function expired(o) {
+    var view = o;
     for (var depth = 0; o && "_parent" in o; depth++) {
       if (depth > 256) return true;
       var born = "_born" in o ? o._born : 0;
@@ -711,11 +716,14 @@
       } else if ("_path" in o && deaths.get(o._path) > born) return true;
       o = o._parent;
     }
-    return !!o && "_removed" in o;
+    if (o && "_removed" in o) return true;
+    // One ancestry check per edit, including on long runs of value reads.
+    hide(view, "_live", generation);
+    return false;
   }
   function checked(f) {
     return function () {
-      if (generation && expired(this)) invalid();
+      if (generation && this._live !== generation && expired(this)) invalid();
       return f.apply(this, arguments);
     };
   }
@@ -730,6 +738,7 @@
       deaths = new Map();
       [Property, PropertyGroup, MaskPropertyGroup].forEach(function (Class) {
         publicMembers(Class.prototype, function (key, d) {
+          if (Class === Property && key === "value") return;
           if (d.configurable) Object.defineProperty(Class.prototype, key, guard(d));
         });
       });
@@ -782,7 +791,7 @@
     set comment(v) { setComment(this, v); },
     get label() { return this._i().label || 0; },
     set label(v) { setLabel(this, v); },
-    remove: function () { H("deleteItem", { path: this._p }); removeOwner(this); },
+    remove: function () { removeOwner(this, H("deleteItem", { path: this._p })); },
     toJSON: function () { return { item: this._p, name: this._p === "/" ? "Root" : H("nameOf", { path: this._p }) }; },
     toString: function () { return "[object " + this.constructor.name + "]"; },
   };
@@ -1294,7 +1303,10 @@
     moveTo: function () { g.__notIndexed("moveTo"); },
     get isDropdownEffect() { return this._a === "param:0001" && !!this._parent && this._parent._m === "ADBE Dropdown Control"; },
     get enabled() { return true; },
-    get value() { return fromHost(H("sample", { path: this._p, attr: this._a })); },
+    get value() {
+      if (generation && this._live !== generation && expired(this)) invalid();
+      return fromHost(H("sample", { path: this._p, attr: this._a }));
+    },
     valueAtTime: function (t, preExpression) { return fromHost(H("sample", { path: this._p, attr: this._a, time: t, preExpression: !!preExpression })); },
     setValue: function (v) {
       writes(this, "set value");
@@ -1843,6 +1855,7 @@
     return f;
   }
 
+  hide(Property.prototype, "_live", 0);
   // AE's classes are global constructors scripts test with instanceof.
   function PropertyGroup() {}
   PropertyGroup.prototype = {
@@ -1909,6 +1922,7 @@
     moveTo: function () { g.__notIndexed("moveTo"); },
     remove: function () { g.__notIndexed("remove"); },
   };
+  hide(PropertyGroup.prototype, "_live", 0);
   __lib.missing(PropertyGroup.prototype, shortNamed);
   // The eye of a shape item, a text animator or a selector.
   function eyeOf(path) { return H("sample", { path: path, attr: "enabled" }) !== false; }
@@ -3657,7 +3671,7 @@
   function there(o) {
     var part = o instanceof Property || o instanceof PropertyGroup;
     if ("_removed" in o && o._removed === retired) return false;
-    if (part && generation && expired(o)) return false;
+    if (part && generation && o._live !== generation && expired(o)) return false;
     if (!(part || o instanceof Layer || o instanceof Item)) return true;
     var path = part && typeof o._path === "string" ? o._path : o._p;
     if (typeof path === "string" && path !== "/" && H("nameOf", { path: path }) === null) return false;
