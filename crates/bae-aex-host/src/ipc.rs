@@ -2378,7 +2378,7 @@ impl Runner {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
         drop(without);
-        let mut set = vec![("BAE_AEX_PROGRESS", "1")];
+        let mut set = vec![("BAE_AEX_PROGRESS", "1"), ("BAE_AEX_RENDER_UI", "1")];
         if plugin.is_some() && cuda.is_none() {
             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
         }
@@ -2656,6 +2656,8 @@ impl Runner {
         script: RunScript<'_>,
         before: SoundBefore<'_>,
     ) -> Result<DialogResult, RunnerError> {
+        let drawing =
+            matches!(dialog.action, DialogAction::Event(e) if e.kind == UiEventKind::Draw);
         let within = (!dialog.action.may_take_long()).then_some(self.answer_within);
         // A new instance has its own runner. Allow a normal cold start,
         // then time only its state request, even across intermediate replies.
@@ -2723,7 +2725,13 @@ impl Runner {
                 }
                 Reply::NeedsSounds(asks) => return Err(RunnerError::NeedsSounds(asks)),
                 Reply::DialogFrame(at, scale) => {
-                    let (size, shm) = if let Some((size, pixels)) = input(at, scale) {
+                    let mut read = || input(at, scale);
+                    let pixels = if drawing {
+                        crate::windows::control_input(read)
+                    } else {
+                        read()
+                    };
+                    let (size, shm) = if let Some((size, pixels)) = pixels {
                         self.frame_memory(pixels.len())?;
                         let buf = self.shm.as_mut().unwrap();
                         buf.map[..pixels.len()].copy_from_slice(&pixels);
@@ -2939,6 +2947,11 @@ impl Runner {
         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
             return Ok(Some(message));
         };
+        if matches!(question, Asked::Refresh) {
+            crate::windows::request_refresh();
+            self.send(&Request::Answer(Answer::Noted))?;
+            return Ok(None);
+        }
         if let Asked::Progress(progress) = question {
             let tick = matches!(progress, crate::windows::Progress::Tick(..));
             let reply = crate::windows::update(self.pid(), progress);

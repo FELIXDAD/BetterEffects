@@ -814,6 +814,17 @@ pub fn wants_panels_again() -> bool {
     REFRESH.swap(false, Ordering::Relaxed)
 }
 
+/// A render has no dialog result. Notify the host only for actual frame
+/// commands, never for a plug-in declaring its capabilities during setup.
+fn render_refresh(cmd: u32) -> bool {
+    [
+        ae::PF_Cmd_RENDER as u32,
+        ae::PF_Cmd_SMART_RENDER as u32,
+        ae::PF_Cmd_SMART_RENDER_GPU as u32,
+    ]
+    .contains(&cmd)
+}
+
 /// PF_TouchActiveItem: the runner has no panel to redraw.
 unsafe extern "C" fn touch_active_item() -> ae::PF_Err {
     ae::PF_Err_NONE as ae::PF_Err
@@ -6232,7 +6243,7 @@ impl Module {
                 message: c_text(&out.return_msg),
             });
         }
-        // (In what it says of itself and of a frame the flag means nothing.)
+        // Interactive calls carry the answer on their dialog result.
         let used = [
             ae::PF_Cmd_EVENT as u32,
             ae::PF_Cmd_USER_CHANGED_PARAM as u32,
@@ -6242,8 +6253,12 @@ impl Module {
         if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_FORCE_RERENDER as u32 != 0 {
             AGAIN.store(true, Ordering::Relaxed);
         }
-        if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_REFRESH_UI as u32 != 0 {
-            REFRESH.store(true, Ordering::Relaxed);
+        if out.out_flags as u32 & ae::PF_OutFlag_REFRESH_UI as u32 != 0 {
+            if used.contains(&cmd) {
+                REFRESH.store(true, Ordering::Relaxed);
+            } else if render_refresh(cmd) {
+                crate::general::request_refresh();
+            }
         }
         Ok(out)
     }
@@ -8375,6 +8390,25 @@ pub(crate) mod tests {
         assert_eq!(number(f32::INFINITY), f64::from(f32::MAX));
         assert_eq!(number(f32::NEG_INFINITY), f64::from(f32::MIN));
         assert_eq!(number(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn only_frame_commands_send_panel_refreshes_without_dialog_results() {
+        for cmd in [
+            ae::PF_Cmd_RENDER,
+            ae::PF_Cmd_SMART_RENDER,
+            ae::PF_Cmd_SMART_RENDER_GPU,
+        ] {
+            assert!(render_refresh(cmd as u32));
+        }
+        for cmd in [
+            ae::PF_Cmd_GLOBAL_SETUP,
+            ae::PF_Cmd_PARAMS_SETUP,
+            ae::PF_Cmd_EVENT,
+            ae::PF_Cmd_SMART_PRE_RENDER,
+        ] {
+            assert!(!render_refresh(cmd as u32));
+        }
     }
 
     #[test]
