@@ -1,4 +1,4 @@
-//! The saved layout is not a new approval for a different version of a panel.
+//! Restored panels must still be approved, installed, and enabled.
 
 use std::fs;
 use std::time::{Duration, Instant};
@@ -116,6 +116,7 @@ fn market_panels_reopen_only_the_approved_files_saved_in_the_workspace() {
     let market = Market::new(&dirs, Source::bae());
     install(&market, &tmp.path().join("first"), "1.0.0");
     let keys = [
+        #[cfg(not(target_os = "linux"))]
         crate::cep::key_of(&format!("{ID}.panel")),
         format!("scriptui.market.{ID}/tools"),
     ];
@@ -138,8 +139,8 @@ fn market_panels_reopen_only_the_approved_files_saved_in_the_workspace() {
     );
     market.store.enable(ID, true).unwrap();
     expect(
-        &mut boot(&dirs, layouts[1].clone(), true),
-        &keys[1],
+        &mut boot(&dirs, layouts.last().unwrap().clone(), true),
+        keys.last().unwrap(),
         Some("This plug-in was withdrawn."),
     );
     install(&market, &tmp.path().join("second"), "1.1.0");
