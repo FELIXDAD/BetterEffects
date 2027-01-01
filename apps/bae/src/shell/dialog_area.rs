@@ -38,7 +38,7 @@ pub(super) fn work_area(window: &Window) -> Option<Rect> {
 pub(super) fn work_area(window: &Window) -> Option<Rect> {
     use windows::Win32::Foundation::{HWND, POINT};
     use windows::Win32::Graphics::Gdi::{
-        ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+        ClientToScreen, MONITOR_DEFAULTTONEAREST, MonitorFromWindow,
     };
 
     let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
@@ -46,23 +46,32 @@ pub(super) fn work_area(window: &Window) -> Option<Rect> {
     };
     let hwnd = HWND(handle.hwnd.get() as _);
     let mut origin = POINT::default();
-    let mut info = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: the window owns this HWND and the output buffers live across the calls.
+    // SAFETY: the window owns this HWND.
+    let r = monitor_work(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })?;
+    // SAFETY: the live client window and output point belong to this thread.
     unsafe {
-        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        if !GetMonitorInfoW(monitor, &mut info).as_bool()
-            || !ClientToScreen(hwnd, &mut origin).as_bool()
-        {
-            return None;
-        }
+        ClientToScreen(hwnd, &mut origin).ok().ok()?;
     }
-    let r = info.rcWork;
     let point = |x, y| pos2((x - origin.x) as f32, (y - origin.y) as f32);
     Some(
         Rect::from_min_max(point(r.left, r.top), point(r.right, r.bottom))
             / window.scale_factor() as f32,
     )
+}
+
+#[cfg(windows)]
+pub(super) fn monitor_work(
+    monitor: windows::Win32::Graphics::Gdi::HMONITOR,
+) -> Option<windows::Win32::Foundation::RECT> {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the output buffer is sized and initialized for GetMonitorInfoW.
+    unsafe {
+        GetMonitorInfoW(monitor, &mut info)
+            .as_bool()
+            .then_some(info.rcWork)
+    }
 }

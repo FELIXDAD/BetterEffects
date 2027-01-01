@@ -153,6 +153,10 @@ pub mod ids {
     pub const MINIMIZE: &str = "window.minimize";
     /// Switch the UI language; params `{"id": "en" | "zh"}`.
     pub const SET_LANGUAGE: &str = "app.language";
+    /// Application commands with no default bindings. Panels own their zoom keys.
+    pub const INTERFACE_LARGER: &str = "app.interface_larger";
+    pub const INTERFACE_SMALLER: &str = "app.interface_smaller";
+    pub const INTERFACE_AUTO: &str = "app.interface_auto";
     /// Open the help documentation.
     pub const HELP: &str = "help.docs";
     /// Say `{"text": "…"}` in the status bar: why what the user just did

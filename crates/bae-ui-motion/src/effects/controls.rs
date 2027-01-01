@@ -702,6 +702,23 @@ pub(crate) fn show(
     }
     let reordering = egui::DragAndDrop::payload::<super::EffectDrag>(ui.ctx())
         .and_then(|drag| drag.moved_within(layer).map(|m| m.to_vec()));
+    // Reserve room for four full-width glyphs when possible. Share one
+    // Reset column across the panel, including rows without a GPU badge.
+    let mut reset = value_x(ui);
+    let em = theme::body().size;
+    let preferred = 56.0 + 4.0 * em + 6.0;
+    if !effects.is_empty() && reset < preferred {
+        let link = ui
+            .painter()
+            .layout_no_wrap(tr("Reset").into(), theme::body(), color::ACCENT);
+        let last = ui.available_width() - link.size().x - 2.0;
+        reset = reset.max(last.min(preferred));
+    }
+    let after_badge = if reset < 56.0 + 6.0 + 2.0 * em {
+        52.0
+    } else {
+        56.0
+    };
     let mut headers: Vec<(&PrimPath, Rect)> = Vec::new();
     for effect in &effects {
         let match_name = cx
@@ -727,6 +744,7 @@ pub(crate) fn show(
             &match_name,
             now,
             warning,
+            (after_badge, reset),
             reordering.is_some(),
         );
         if match_name == bae_motion::camera_track::MATCH_NAME {
@@ -920,6 +938,15 @@ fn effect_title(ui: &mut Ui, name: String) -> egui::Response {
         let right = row
             .glyphs
             .partition_point(|g| g.pos.x < full.size().x - half);
+        // If both ends cannot fit, keep a recognizable prefix.
+        let (left, right) = if left == 0 {
+            let prefix = row
+                .glyphs
+                .partition_point(|g| g.pos.x + g.advance_width <= half * 2.);
+            (prefix, row.glyphs.len())
+        } else {
+            (left, right)
+        };
         let mut text: String = row.glyphs[..left].iter().map(|g| g.chr).collect();
         text.push('…');
         text.extend(row.glyphs[right..].iter().map(|g| g.chr));
@@ -951,6 +978,7 @@ fn header(
     match_name: &str,
     now: Time,
     warning: Option<String>,
+    (after_badge, reset_offset): (f32, f32),
     reordering: bool,
 ) -> Rect {
     let stage = cx.stage;
@@ -1070,7 +1098,7 @@ fn header(
             )
             .labeled(egui::WidgetType::Label, &warning)
             .on_hover_text(warning);
-            goto(ui, left + 56.0);
+            goto(ui, left + after_badge);
         } else if super::gpu_accelerated(match_name, def) {
             let badge = Rect::from_min_size(pos2(left + 37.0, top + 3.0), vec2(12.0, 11.0));
             ui.painter().rect_filled(badge, 2.0, color::ICON);
@@ -1085,13 +1113,15 @@ fn header(
                 bae_ui::icons::Icon::GpuAccelerated,
                 band,
             );
-            goto(ui, left + 56.0);
+            goto(ui, left + after_badge);
         } else {
             goto(ui, left + 36.0);
         }
-        let name_w = (left + value_x(ui) - 6.0 - ui.cursor().left()).max(40.0);
+        let reset_x = left + reset_offset;
+        let name_w = (reset_x - 6.0 - ui.cursor().left()).max(0.0);
         if let Some((_, buffer)) = state.rename.as_mut().filter(|(path, _)| path == effect) {
-            let (rect, _) = ui.allocate_exact_size(vec2(name_w.min(140.0), ROW_H), Sense::hover());
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(name_w.clamp(40.0, 140.0), ROW_H), Sense::hover());
             if let Some(result) =
                 common::rename_field(ui, rect, buffer, ui.id().with(("effect-name", effect)))
             {
@@ -1148,8 +1178,8 @@ fn header(
         }
         // About... is in the effect's context menu.
         if def.is_some() {
-            let vx = left + value_x(ui);
-            goto(ui, vx);
+            ui.add_space(6.0);
+            goto(ui, reset_x);
             if widgets::link(ui, tr("Reset")).clicked() {
                 reset(cx, effect, now);
             }

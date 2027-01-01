@@ -790,10 +790,78 @@ fn a_row_too_wide_leaves_the_columns_where_they_are() {
                 .collect();
         }
         assert_eq!(resets.len(), 3, "{width}");
+        assert_eq!(resets[0], width * 0.5 + 15.0, "wide panel {width}");
         assert!(
             resets.iter().all(|x| *x == resets[0]),
             "{width}: {resets:?}"
         );
+    }
+}
+
+#[test]
+fn narrow_effect_titles_leave_space_before_reset() {
+    let mut fx = Fx::new();
+    // Use BAE's body style for the effect label, just as the real shell
+    // does. Installing only the fonts leaves egui's larger default label
+    // paired with BAE's smaller Reset link.
+    bae_ui::theme::apply(&fx.ctx);
+    let layer = fx.comp_with_layer();
+    for name in ["ADBE Fill", "ADBE Tint", "ADBE Gaussian Blur 2"] {
+        fx.apply(&layer, name);
+    }
+    let mut panel = crate::EffectControlsPanel::default();
+    let id = PanelId::new("effect_controls");
+    for ppp in [1.0, 1.5] {
+        let mut input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(116., 1200.))),
+            ..Default::default()
+        };
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(ppp);
+        let mut output = fx.ctx.run_ui(input, |ui| {
+            let mut requests = PanelRequests::default();
+            let mut cx = PanelContext::new(
+                &id,
+                "effect_controls",
+                &fx.stage,
+                &fx.author,
+                &fx.resources,
+                &mut requests,
+            );
+            panel.ui(ui, &mut cx);
+        });
+        output.textures_delta.clear();
+        let mut previous = None;
+        let mut reset = None;
+        let mut count = 0;
+        for shape in &output.shapes {
+            if let egui::Shape::Text(t) = &shape.shape {
+                if t.galley.text() == bae_ui::tr("Reset") {
+                    let (end, name) = previous.expect("missing effect title");
+                    assert_ne!(
+                        name, "…",
+                        "no visible name for effect {count} at {ppp}x, end {end}, Reset {:?}",
+                        t.pos
+                    );
+                    assert_eq!(
+                        *reset.get_or_insert(t.pos.x),
+                        t.pos.x,
+                        "uneven Reset column"
+                    );
+                    assert!(
+                        t.pos.x - end >= 6.0 - 0.01,
+                        "end {end}, reset {:?}, {ppp}x",
+                        t.pos
+                    );
+                    count += 1;
+                }
+                previous = Some((t.pos.x + t.galley.size().x, t.galley.text()));
+            }
+        }
+        assert_eq!(count, 3, "{ppp}x");
     }
 }
 

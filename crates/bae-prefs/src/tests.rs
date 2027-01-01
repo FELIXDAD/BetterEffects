@@ -94,9 +94,9 @@ fn keys_unique_and_defaults_valid() {
     // installed by themselves), whether Home offers to import After Effects' settings, the
     // graphics card BAE draws with, the performance level, whether it was asked for, and four
     // more of what a level decides (the size while playing, frames at once, a plug-in's
-    // processes, a movie's decoders), whether floating panels are windows of their own, and whether
+    // processes, a movie's decoders), and whether
     // its own Quick Search takes FX Console's place. The selected After Effects
-    // version (folders.ae_version), dictionary tips and response motion are counted.
+    // version (folders.ae_version), dictionary tips, response motion and interface size are counted.
     assert_eq!(schema::all().len(), 244);
     for p in schema::all() {
         assert!(seen.insert(p.key), "duplicate key {}", p.key);
@@ -147,6 +147,7 @@ fn ae_defaults() {
     assert!(p.bool(keys::SPLIT_LAYERS_ABOVE));
     assert!(!p.bool(keys::CENTER_SHAPE_ANCHOR));
     assert_eq!(p.str(keys::COLOR_THEME), "darkest");
+    assert_eq!(p.str(keys::INTERFACE_SIZE), "auto");
     assert_eq!(p.int(keys::GRID_SPACING), 80);
     assert_eq!(p.int(keys::GRID_SUBDIVISIONS), 4);
     assert_eq!(p.color(keys::GRID_COLOR), [0, 0x80, 0]);
@@ -166,6 +167,17 @@ fn ae_defaults() {
     assert_eq!(p.label_name(2), "Yellow");
     assert_eq!(p.label_color(1), [0xb5, 0x38, 0x38]);
     assert!(p.label_color_is_default(1));
+}
+
+#[test]
+fn legacy_floating_preference_round_trips_only_for_older_apps() {
+    let key = "appearance.floating_panels_are_windows";
+    let data = json!({ (key): false });
+    let (mut prefs, fixed) = Preferences::from_json(data.as_object().unwrap());
+    assert!(fixed.is_empty());
+    assert!(schema::find(key).is_none());
+    assert!(prefs.set(keys::INTERFACE_SIZE, "150"));
+    assert_eq!(prefs.to_json()[key], false);
 }
 
 #[test]
@@ -339,6 +351,8 @@ fn file_roundtrip_and_corrupt_fallback() {
     let mut p = (*store.current()).clone();
     p.set(keys::LEVELS_OF_UNDO, 12);
     p.set(keys::GRID_COLOR, "#123456");
+    p.set(keys::INTERFACE_SIZE, "150");
+    p.set(keys::SKIN, "bae");
     p.set(keys::EFFECT_DICTIONARY_TIPS, false);
     store.set(p.clone()).unwrap();
     // "Restart": read the file again.

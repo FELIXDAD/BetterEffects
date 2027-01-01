@@ -1,13 +1,12 @@
 """The pages of extension panels while something is dragged that changes their size (Windows).
 
-    python tools/windows/drag_edges.py path/to/bae.exe out_folder [--native] [--only word]
+    python tools/windows/drag_edges.py path/to/bae.exe out_folder [--only word]
 
 Two extension panels are docked, a green page on the left and a blue one on the right. Then, with the mouse held down the
 whole time: a corner of BAE's window, a line between two panels, the corner of a floating panel. At each stop of the
 mouse, still held, each page is where its panel is: as far from the edges of the window as before, and exactly where it
 is once the mouse is let go. (Up to 0.2.11 the pages stayed where they were as long as an edge of the window was held.)
-Then the window is maximized and restored, and the workspace changed and changed back. Says how long the pages took of each frame. `--native`: floating panels are
-windows of the system's. See bae_window.py: only for a computer nobody uses.
+Then the window is maximized and restored, and the workspace changed and changed back. Says how long the pages took of each frame. See bae_window.py: only for a computer nobody uses.
 """
 
 import argparse
@@ -99,7 +98,6 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("exe")
     a.add_argument("out")
-    a.add_argument("--native", action="store_true")
     a.add_argument("--only", default="")
     a = a.parse_args()
     results, out = Results(), os.path.abspath(a.out)
@@ -110,8 +108,6 @@ def main():
     # (A page that asks for a size each time it is loaded would have it again after another workspace.)
     make(home, {n: COLORS[n] for n in ("green", "blue")}, FIELD.replace(RESIZE, ""), cover.SIDE)
     before, shown = unsigned("1"), full_windows(True)
-    if a.native:
-        os.environ["BAE_NATIVE_FLOATING"] = "1"
     try:
         bae = Bae(os.path.abspath(a.exe), out, home=home, log="bae_shell::shell=debug,info")
         until(bae.endpoint, 90, "endpoint")
@@ -171,8 +167,8 @@ def main():
             mouse.hand.click(mouse.middle("^Undock Panel$"))
             still(3)
             first = pages()[0]["blue"]
-            corner = (first[2] + (3 if a.native else 1), first[3] + (3 if a.native else 1))
-            for window in own_windows(bae) if a.native else ():
+            corner = (first[2] + 1, first[3] + 1)
+            for window in own_windows(bae):
                 box = edges(window)
                 corner = (box[2] - 3, box[3] - 3)
 

@@ -31,19 +31,23 @@ DYNAMIC_MAX = 1024
 EXTRA_ZH = {"Setup...": "设置..."}
 # BAE's own items (not in AE), first on their page: the UI language, switched
 # without a restart. The label names the setting in both languages so it can be
-# found whatever the current one is; languages are named in themselves. Then
-# whether floating panels are windows of the system (always so in AE).
+# found whatever the current one is; languages are named in themselves.
 BAE_ITEMS = {
     "appearance": (
         'Item::P(choice("appearance.language", "Language / 语言", '
         '&[Opt::new("system", "Follow System"), Opt::new("zh-CN", "简体中文"), Opt::new("en", "English")], '
         '"system", Style::Dropdown)), '
-        'Item::P(b("appearance.floating_panels_are_windows", '
-        '"Floating Panels Are Separate Windows That Can Go to Another Screen (After Restart)", true))',
+        'Item::P(choice("appearance.interface_size", "Interface Size", '
+        '&[Opt::new("auto", "Automatic (Follow System)"), '
+        + ', '.join(f'Opt::new("{n}", "{n}%")' for n in (90, 100, 110, 125, 150, 175, 200))
+        + '], "auto", Style::Dropdown).hint("Scales the interface relative to the system. Native menus, title bars and separate plug-in windows keep their system size."))',
         {
             "Language / 语言": "语言 / Language", "Follow System": "跟随系统", "简体中文": "简体中文", "English": "English",
-            "Floating Panels Are Separate Windows That Can Go to Another Screen (After Restart)":
-                "浮动面板用单独的窗口，能拖到副屏（重启生效）",
+            "Interface Size": "界面大小", "Automatic (Follow System)": "自动（跟随系统）",
+            "Scales the interface relative to the system. Native menus, title bars and separate plug-in windows keep their system size.":
+                "在系统缩放的基础上调整界面大小。原生菜单、系统标题栏和插件独立窗口仍跟随系统。",
+            "This window fits up to {size}%. Enlarge it to use the selected size.":
+                "当前窗口最多能显示 {size}%。放大窗口后会恢复所选大小。",
         },
     ),
     # How much of the computer BAE takes (`bae_gpu::level`), and who has the graphics card's

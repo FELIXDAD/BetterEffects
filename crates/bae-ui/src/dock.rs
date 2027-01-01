@@ -3443,8 +3443,15 @@ pub const DRAGGED_WINDOW_OPACITY: f32 = ae::DRAGGED_WINDOW_OPACITY;
 /// Tells the dock where the screens are (their areas in points, on the
 /// global desktop): a native floating window saved off every screen opens
 /// beside the main window instead.
-pub fn set_screens(ctx: &egui::Context, screens: Vec<Rect>) {
-    ctx.data_mut(|d| d.insert_temp(screens_id(), screens));
+pub fn set_screens(ctx: &egui::Context, screens: Vec<Rect>) -> bool {
+    ctx.data_mut(|d| {
+        let saved = d.get_temp_mut_or_default::<Vec<Rect>>(screens_id());
+        if *saved != screens {
+            *saved = screens;
+            return true;
+        }
+        false
+    })
 }
 
 fn screens_id() -> Id {
