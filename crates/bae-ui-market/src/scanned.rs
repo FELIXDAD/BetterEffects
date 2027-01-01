@@ -12,6 +12,7 @@ use bae_ui::{Accessible as _, tr, widgets};
 use egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use crate::Service;
+use crate::installed::{ACTION_ROW, INLINE_ACTIONS};
 
 pub enum Request {
     Check,
@@ -83,11 +84,14 @@ pub(crate) fn update_ae(ui: &mut Ui, service: &Arc<Service>, p: &Product) {
         return;
     }
     if service.state().pending_ae.contains_key(&p.id) {
-        ui.label(tr(if service.busy() {
-            "Updates after playback and export stop"
-        } else {
-            "Updating…"
-        }));
+        ui.add(
+            egui::Label::new(tr(if service.busy() {
+                "Updates after playback and export stop"
+            } else {
+                "Updating…"
+            }))
+            .truncate(),
+        );
         return;
     }
     if dialog::pill(
@@ -104,6 +108,14 @@ pub(crate) fn update_ae(ui: &mut Ui, service: &Arc<Service>, p: &Product) {
     {
         service.scan(Request::Update(BTreeSet::from([p.id.clone()])));
     }
+}
+
+fn row_height(p: &Product, compact: bool) -> f32 {
+    if !compact {
+        return HEIGHT;
+    }
+    let extra = p.market.is_some() && (!p.update.is_empty() || !p.problem.is_empty());
+    HEIGHT + ACTION_ROW * if extra { 2. } else { 1. }
 }
 
 impl View {
@@ -175,19 +187,31 @@ impl View {
                 .on_hover_text(why);
         }
         let mut rows = self.filtered(which, search, false);
-        ui.horizontal(|ui| {
+        let compact = ui.available_width() - 10. < INLINE_ACTIONS;
+        let heading = |ui: &mut Ui| {
             ui.strong(tr("From After Effects"));
             ui.label(tr("{n} products").replace("{n}", &rows.len().to_string()));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if dialog::pill(ui, tr("Search Again"), false, true).clicked() {
-                    service.scan(Request::Search);
-                }
-                let has_updates = self.updates(&[]) != 0 || !service.state().updates.is_empty();
-                if has_updates && dialog::pill(ui, tr("Update All"), true, true).clicked() {
-                    self.update_all(service);
-                    service.update_all();
-                }
-            });
+        };
+        if compact {
+            ui.horizontal(heading);
+        }
+        ui.horizontal(|ui| {
+            if !compact {
+                heading(ui);
+            }
+            ui.with_layout(
+                Layout::right_to_left(Align::Center).with_main_wrap(compact),
+                |ui| {
+                    if dialog::pill(ui, tr("Search Again"), false, true).clicked() {
+                        service.scan(Request::Search);
+                    }
+                    let has_updates = self.updates(&[]) != 0 || !service.state().updates.is_empty();
+                    if has_updates && dialog::pill(ui, tr("Update All"), true, true).clicked() {
+                        self.update_all(service);
+                        service.update_all();
+                    }
+                },
+            );
         });
         let vendors: BTreeSet<_> = rows
             .iter()
@@ -211,7 +235,13 @@ impl View {
             if widgets::checkbox(ui, &mut value, tr("Select All")).changed() {
                 all = Some(value);
             }
-            widgets::dropdown(ui, "ae vendor", &mut selected, &names, 144.);
+            widgets::dropdown(
+                ui,
+                "ae vendor",
+                &mut selected,
+                &names,
+                ui.available_width().min(144.),
+            );
             self.vendor = if selected == 0 {
                 String::new()
             } else {
@@ -234,6 +264,9 @@ impl View {
                 .map(|p| p.id.clone())
                 .collect();
             if !ids.is_empty() {
+                if compact {
+                    ui.add_space(32.);
+                }
                 let mut at = ui.min_rect();
                 at.max.x = area.right();
                 at.min.y = at.max.y - 32.;
@@ -266,21 +299,24 @@ impl View {
             .auto_shrink([false, false])
             .id_salt(("ae", which))
             .show_viewport(ui, |ui, view| {
-                let h = self.height(&rows)
+                let compact = ui.available_width() - 10. < INLINE_ACTIONS;
+                let h = self.height(&rows, compact)
                     + if removed.is_empty() {
                         0.
                     } else {
                         36. + if self.removed {
-                            self.height(&removed)
+                            self.height(&removed, compact)
                         } else {
                             0.
                         }
                     };
-                let (all, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width() - 10., h), Sense::hover());
+                let (all, _) = ui.allocate_exact_size(
+                    vec2((ui.available_width() - 10.).max(0.), h),
+                    Sense::hover(),
+                );
                 self.rows(ui, service, all, view, &rows, false);
                 if !removed.is_empty() {
-                    let top = self.height(&rows);
+                    let top = self.height(&rows, compact);
                     let rect = Rect::from_min_size(
                         all.min + vec2(LEFT - 24., top),
                         vec2(all.width() - LEFT, 36.),
@@ -333,8 +369,8 @@ impl View {
         self.acknowledged |= rows.iter().any(|r| r.updated);
     }
 
-    fn item_height(&self, p: &Product) -> f32 {
-        HEIGHT
+    fn item_height(&self, p: &Product, compact: bool) -> f32 {
+        row_height(p, compact)
             + GAP
             + if self.expanded.contains(&p.id) {
                 LINE * p.effects.len().div_ceil(3) as f32 + 8.
@@ -343,8 +379,8 @@ impl View {
             }
     }
 
-    pub fn height(&self, rows: &[Arc<Product>]) -> f32 {
-        rows.iter().map(|p| self.item_height(p)).sum()
+    pub fn height(&self, rows: &[Arc<Product>], compact: bool) -> f32 {
+        rows.iter().map(|p| self.item_height(p, compact)).sum()
     }
 
     pub fn rows(
@@ -361,7 +397,7 @@ impl View {
             if top > view.bottom() {
                 break;
             }
-            let h = self.item_height(p);
+            let h = self.item_height(p, all.width() < INLINE_ACTIONS);
             if top + h >= view.top() {
                 let rect = Rect::from_min_size(all.min + vec2(0., top), vec2(all.width(), h - GAP));
                 let child = &mut ui.new_child(UiBuilder::new().max_rect(rect).id_salt(&p.id));
@@ -421,19 +457,31 @@ impl View {
                 toggle(&mut self.expanded, &p.id);
             }
         }
+        let compact = first.width() < INLINE_ACTIONS;
+        let actions = if compact {
+            Rect::from_min_size(first.left_bottom(), vec2(first.width(), dialog::CONTROL_H))
+        } else {
+            first
+        };
         let right = &mut ui.new_child(
             UiBuilder::new()
-                .max_rect(first.shrink2(vec2(12., 0.)))
-                .layout(Layout::right_to_left(Align::Center)),
+                .max_rect(actions.shrink2(vec2(12., 0.)))
+                .layout(Layout::right_to_left(Align::Center).with_main_wrap(compact)),
         );
+        if compact {
+            right.spacing_mut().item_spacing = vec2(6., 4.);
+        }
         let action = tr(if removed { "Restore" } else { "Uninstall" });
         let retiring = !removed && service.state().pending_ae.get(&p.id) == Some(&true);
         if retiring {
-            right.label(tr(if service.busy() {
-                "Removes after playback and export stop"
-            } else {
-                "Removing…"
-            }));
+            right.add(
+                egui::Label::new(tr(if service.busy() {
+                    "Removes after playback and export stop"
+                } else {
+                    "Removing…"
+                }))
+                .truncate(),
+            );
         } else if dialog::pill(right, action, false, true)
             .labeled(egui::WidgetType::Button, &format!("{action} {}", p.name))
             .clicked()
@@ -460,7 +508,11 @@ impl View {
         {
             service.scan(Request::Search);
         }
-        let end = right.min_rect().left() - 8.;
+        let end = if compact {
+            first.right() - 12.
+        } else {
+            right.min_rect().left() - 8.
+        };
         // All rows share the same column starts. Only the space for the
         // final value depends on which actions the product offers.
         let room = (first.right() - 12. - x).max(0.);
@@ -531,7 +583,11 @@ impl View {
             theme::body(),
         );
         ui.interact(first, ui.id().with("source"), Sense::hover())
-            .on_hover_text(format!("{}\n{note}", file.display()));
+            .on_hover_text(format!(
+                "{}\n{details}\n{kind}\n{}\n{note}",
+                p.name,
+                file.display()
+            ));
         if !expanded {
             return;
         }
@@ -539,7 +595,7 @@ impl View {
         for (i, (_, name)) in p.effects.iter().enumerate() {
             let at = pos2(
                 x + (i % 3) as f32 * width,
-                first.bottom() + 13. + (i / 3) as f32 * LINE,
+                first.top() + row_height(p, compact) + 13. + (i / 3) as f32 * LINE,
             );
             if painter.clip_rect().expand(LINE).contains(at) {
                 widgets::clipped_text(&painter, at, name, theme::body(), color::TEXT, width - 8.);

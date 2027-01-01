@@ -819,3 +819,180 @@ fn linux_panel_notice_on_the_card_and_details_leaves_other_installs_available() 
         assert!(h.query_by_label(notice).is_none());
     }
 }
+
+/// Check the actual painted glyph rows as well as the accessible action bounds.
+/// Harness adds an eight point outer margin on each side.
+fn assert_market_layout(h: &Harness<'_, App>, width: f32) {
+    let mut labels = Vec::new();
+    let mut card = None;
+    for shape in &h.output().shapes {
+        if let egui::Shape::Rect(r) = &shape.shape
+            && matches!(h.state().panel.page, crate::panel::Page::Found(_))
+            && [bae_ui::theme::color::TIMELINE_BG, bae_ui::theme::color::ROW].contains(&r.fill)
+            && r.rect.height() > 120.
+        {
+            card = Some(r.rect);
+        }
+        let egui::Shape::Text(t) = &shape.shape else {
+            continue;
+        };
+        let rect = t.galley.rect.translate(t.pos.to_vec2());
+        if !shape.clip_rect.intersects(rect) || !rect.is_positive() {
+            continue;
+        }
+        let text = t.galley.text();
+        assert!(
+            rect.left() >= 7. && rect.right() <= width + 9.,
+            "{width}: {text:?} {rect:?}"
+        );
+        if let Some(card) = card {
+            assert!(
+                card.expand(0.5).contains_rect(rect),
+                "{width}: {text:?} {rect:?} outside {card:?}"
+            );
+        }
+        for (r, other) in &labels {
+            assert!(
+                !rect.shrink(0.5).intersects(*r),
+                "{width}: {other:?} {r:?} overlaps {text:?} {rect:?}"
+            );
+        }
+        labels.push((rect, text));
+    }
+    let search = h.get_by_label(bae_ui::tr("Search")).rect();
+    let file = h.get_by_label(bae_ui::tr("Install from File...")).rect();
+    assert!(!search.intersects(file), "{width}: {search:?} {file:?}");
+    assert_eq!(search.bottom() < file.top(), width < 420.);
+    let filter = h.query_by_label(bae_ui::tr("Kinds"));
+    assert_eq!(filter.is_some(), width < 560.);
+    if let Some(menu) = filter {
+        assert!(menu.rect().right() <= search.left() - 27.);
+        assert!(!menu.rect().intersects(file));
+    }
+}
+
+#[test]
+fn narrow_market_keeps_search_and_actions_separate() {
+    let root = tempfile::tempdir().unwrap();
+    let mut h = open(root.path());
+    until(&mut h, "the catalog", |h| {
+        h.query_by_label("Install Halftone").is_some()
+    });
+    for scale in [1., 1.5] {
+        h.set_pixels_per_point(scale);
+        h.step();
+        for width in [320., 419., 420., 559., 560., 900.] {
+            h.set_size(egui::vec2(width + 16., 736.));
+            h.run_steps(16);
+            assert_market_layout(&h, width);
+            let card = h.get_by_label("Halftone").rect();
+            let button = h.get_by_label("Install Halftone").rect();
+            assert!(card.contains_rect(button));
+            let title = h
+                .output()
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "Halftone" => {
+                        Some(t.galley.rect.translate(t.pos.to_vec2()))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert!(card.contains_rect(title));
+            assert!(!title.intersects(button));
+            assert_eq!(title.bottom() <= button.top(), width < 420.);
+            h.state_mut().panel.open("org.bae.halftone");
+            h.step();
+            assert_market_layout(&h, width);
+            h.state_mut().panel.page = crate::panel::Page::Found(crate::shelves::On::All);
+        }
+    }
+}
+
+#[test]
+fn compact_menu_filters_installed_and_opens_the_guide() {
+    let root = tempfile::tempdir().unwrap();
+    let mut h = open(root.path());
+    until(&mut h, "the catalog", |h| {
+        h.query_by_label("Install Halftone").is_some()
+    });
+    click(&mut h, "Install Halftone");
+    until(&mut h, "installed", |h| {
+        h.state()
+            .service
+            .state()
+            .installed("org.bae.halftone")
+            .is_some()
+    });
+    h.set_size(egui::vec2(336., 536.));
+    h.run_steps(16);
+    click(&mut h, "Kinds");
+    click(&mut h, "Installed  (1)");
+    assert_market_layout(&h, 320.);
+    click(&mut h, "Uninstall... Halftone");
+    assert_market_layout(&h, 320.);
+    click(&mut h, "Keep");
+    click(&mut h, "Kinds");
+    click(&mut h, "All Plug-ins  (2)");
+    assert!(h.query_by_label("Halftone").is_some());
+    click(&mut h, "Kinds");
+    click(&mut h, "Effects  (1)");
+    assert!(h.query_by_label("Halftone").is_some());
+    assert!(h.query_by_label("Stagger Layers").is_none());
+    click(&mut h, "Kinds");
+    h.get_by_label("Submit a Plug-in").click();
+    h.step();
+    let guide = bae_platform::links::plug_in_guide("en");
+    assert!(h.output().platform_output.commands.iter().any(|command| {
+        matches!(command, egui::OutputCommand::OpenUrl(url) if url.url == guide)
+    }));
+}
+
+#[test]
+fn resizing_keeps_search_focus_and_elides_long_authors() {
+    let root = tempfile::tempdir().unwrap();
+    let mut h = open(root.path());
+    until(&mut h, "the catalog", |h| {
+        h.query_by_label("Install Halftone").is_some()
+    });
+    let author = "Long Author Name ".repeat(7);
+    {
+        let mut state = h.state().service.state();
+        let catalog = Arc::make_mut(state.catalog.as_mut().unwrap());
+        for listing in &mut catalog.plugins {
+            listing.author.name.clone_from(&author);
+        }
+    }
+    h.get_by_label("Search").click();
+    h.step();
+    for width in [560., 559., 420., 419., 320., 900., 320.] {
+        h.set_size(egui::vec2(width + 16., 736.));
+        for _ in 0..5 {
+            h.step();
+            let search = h.get_by_label("Search").rect().expand2(egui::vec2(4., 0.));
+            assert!(!search.intersects(h.get_by_label("Install from File...").rect()));
+        }
+    }
+    h.event(egui::Event::Text("Half".into()));
+    h.step();
+    assert_eq!(h.state().panel.search, "Half");
+    let by = h
+        .output()
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with(&author) && t.galley.elided => {
+                Some(t.galley.rect.translate(t.pos.to_vec2()))
+            }
+            _ => None,
+        })
+        .expect("long author should end in an ellipsis");
+    assert!(h.get_by_label("Halftone").rect().contains_rect(by));
+    h.hover_at(by.center());
+    h.run_steps(45);
+    assert!(h.output().shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text().starts_with(&author) && !t.galley.elided)
+    }));
+}

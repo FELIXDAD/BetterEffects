@@ -39,14 +39,15 @@ impl MarketPanel {
             .auto_shrink([false, false])
             .id_salt(("market details", id))
             .show(ui, |ui| {
-                ui.set_width(ui.available_width() - 10.0);
+                ui.set_width((ui.available_width() - 10.0).max(0.));
                 self.head_ui(ui, service, listing);
                 ui.add_space(18.0);
                 if let Some(release) = listing.newest() {
                     self.body_ui(ui, service, listing, release);
                 } else {
                     let width = ui.available_width().min(640.0);
-                    self.about_ui(ui, service, listing, None, width);
+                    self.pictures_ui(ui, service, listing, width);
+                    self.about_ui(ui, service, listing, None);
                 }
                 ui.add_space(24.0);
             });
@@ -56,30 +57,45 @@ impl MarketPanel {
     fn head_ui(&mut self, ui: &mut Ui, service: &Arc<Service>, listing: &Listing) {
         let name = listing.name.get();
         let offer = offer(service, &listing.id);
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.set_width((ui.available_width() - 260.0).max(120.0));
-                ui.spacing_mut().item_spacing.y = 5.0;
-                let large = theme::bold(ui.ctx(), 20.0).unwrap_or_else(|| theme::font(20.0));
-                ui.label(RichText::new(name).font(large).color(color::TEXT_STRONG));
-                let by = byline(service, listing);
-                ui.label(RichText::new(by).color(color::TEXT_DIM));
+        let title = |ui: &mut Ui| {
+            ui.spacing_mut().item_spacing.y = 5.0;
+            let large = theme::bold(ui.ctx(), 20.0).unwrap_or_else(|| theme::font(20.0));
+            ui.add(
+                egui::Label::new(RichText::new(name).font(large).color(color::TEXT_STRONG)).wrap(),
+            );
+            let by = byline(service, listing);
+            ui.add(egui::Label::new(RichText::new(by).color(color::TEXT_DIM)).wrap());
+        };
+        let buttons = |ui: &mut Ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if let Some(site) = listing.website() {
+                crate::cards::website_button(ui, site, name);
+                return;
+            }
+            if offer_button(ui, offer, name) {
+                Self::take(service, offer, &listing.id);
+            }
+            let there = service.state().installed(&listing.id).cloned();
+            if let (Some(there), false) = (there, matches!(offer, Offer::Working(_))) {
+                self.manage_ui(ui, service, &there, name);
+            }
+        };
+        if ui.available_width() < 380.0 {
+            ui.vertical(title);
+            ui.add_space(6.);
+            ui.horizontal_wrapped(buttons);
+        } else {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width() - 260.0);
+                    title(ui);
+                });
+                ui.with_layout(
+                    Layout::right_to_left(Align::TOP).with_main_wrap(true),
+                    buttons,
+                );
             });
-            ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if let Some(site) = listing.website() {
-                    crate::cards::website_button(ui, site, name);
-                    return;
-                }
-                if offer_button(ui, offer, name) {
-                    Self::take(service, offer, &listing.id);
-                }
-                let there = service.state().installed(&listing.id).cloned();
-                if let (Some(there), false) = (there, matches!(offer, Offer::Working(_))) {
-                    self.manage_ui(ui, service, &there, name);
-                }
-            });
-        });
+        }
         if let Some(job) = service.state().jobs.get(&listing.id) {
             ui.label(job.speed());
         }
@@ -89,7 +105,7 @@ impl MarketPanel {
             ui.label(RichText::new(problem).color(color::TRAFFIC_CLOSE));
         }
         if let Some(site) = listing.website() {
-            ui.label(site);
+            ui.add(egui::Label::new(site).wrap());
             if listing.sealed {
                 ui.label(tr("Source Not Public"));
             }
@@ -144,7 +160,9 @@ impl MarketPanel {
         for place in &places {
             let mut row = place_row(ui, &place.name);
             self.place_button(&mut row, place);
-            row.label(RichText::new(&place.name).color(color::TEXT_STRONG));
+            row.add(
+                egui::Label::new(RichText::new(&place.name).color(color::TEXT_STRONG)).truncate(),
+            );
         }
     }
 
@@ -207,11 +225,12 @@ impl MarketPanel {
             ui.spacing_mut().item_spacing.x = 24.0;
             ui.vertical(|ui| {
                 ui.set_width(main);
-                self.about_ui(ui, service, listing, Some(release), main);
+                self.pictures_ui(ui, service, listing, main);
                 if !wide {
-                    ui.add_space(18.0);
+                    ui.add_space(18.);
                     facts_ui(ui, listing, release, category.as_deref());
                 }
+                self.about_ui(ui, service, listing, Some(release));
             });
             if wide {
                 ui.vertical(|ui| {
@@ -222,14 +241,7 @@ impl MarketPanel {
         });
     }
 
-    fn about_ui(
-        &mut self,
-        ui: &mut Ui,
-        service: &Arc<Service>,
-        listing: &Listing,
-        release: Option<&Release>,
-        width: f32,
-    ) {
+    fn pictures_ui(&mut self, ui: &mut Ui, service: &Arc<Service>, listing: &Listing, width: f32) {
         let size = vec2(width, (width * 9.0 / 16.0).min(360.0).round());
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         self.picture(ui, service, listing.cover.as_ref(), rect, 6.0);
@@ -238,11 +250,21 @@ impl MarketPanel {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                 for picture in &listing.screenshots {
-                    let (rect, _) = ui.allocate_exact_size(SHOT, Sense::hover());
+                    let size = SHOT * (width / SHOT.x).min(1.0);
+                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                     self.picture(ui, service, Some(picture), rect, 4.0);
                 }
             });
         }
+    }
+
+    fn about_ui(
+        &mut self,
+        ui: &mut Ui,
+        service: &Arc<Service>,
+        listing: &Listing,
+        release: Option<&Release>,
+    ) {
         ui.add_space(14.0);
         let about = match listing.about.is_empty() {
             true => listing.summary.get(),
@@ -266,7 +288,7 @@ impl MarketPanel {
                     let needs = release.bae.as_ref().map(ToString::to_string);
                     let needs = needs.unwrap_or_else(|| release.platforms.join(", "));
                     let text = tr("Needs {what}").replace("{what}", &needs);
-                    ui.label(RichText::new(text).color(color::TEXT_DIM));
+                    ui.add(egui::Label::new(RichText::new(text).color(color::TEXT_DIM)).wrap());
                 }
             });
             if !release.changes.is_empty() {
