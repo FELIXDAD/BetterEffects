@@ -334,6 +334,10 @@ pub struct ConvertTextOrientationParams {
 
 impl Command for ConvertTextOrientation {
     type Params = ConvertTextOrientationParams;
+    bae_model::read_command_params!(ConvertTextOrientationParams {
+        layers,
+        orientation
+    });
     type Output = ();
     const ID: &'static str = "text.convert_orientation";
     const TITLE: &'static str = "Text Orientation";
@@ -382,6 +386,11 @@ pub struct SetTextBoxParams {
 
 impl Command for SetTextBox {
     type Params = SetTextBoxParams;
+    bae_model::read_command_params!(SetTextBoxParams {
+        layer,
+        position,
+        size
+    });
     type Output = ();
     const ID: &'static str = "text.set_box";
     const TITLE: &'static str = "Resize Text Box";
@@ -434,6 +443,13 @@ pub struct ConvertTextKindParams {
 
 impl Command for ConvertTextKind {
     type Params = ConvertTextKindParams;
+    bae_model::read_command_params!(ConvertTextKindParams {
+        layer,
+        text_box = default,
+        edits = default,
+        anchor_point = default,
+        time = default,
+    });
     type Output = ();
     const ID: &'static str = "text.convert_kind";
     const TITLE: &'static str = "Convert Text";
@@ -534,6 +550,12 @@ pub struct SetTextOutput {
 
 impl Command for SetText {
     type Params = SetTextParams;
+    bae_model::read_command_params!(SetTextParams {
+        layer,
+        text,
+        edits = default,
+        time = default,
+    });
     type Output = SetTextOutput;
     const ID: &'static str = "text.set_text";
     const TITLE: &'static str = "Edit Text";
@@ -870,6 +892,12 @@ pub struct SetTextStyleParams {
 
 impl Command for SetTextStyle {
     type Params = SetTextStyleParams;
+    bae_model::read_command_params!(SetTextStyleParams {
+        layers,
+        time = default,
+        style,
+        range = optional,
+    });
     type Output = ();
     const ID: &'static str = "text.set_style";
     const TITLE: &'static str = "Change Text Style";

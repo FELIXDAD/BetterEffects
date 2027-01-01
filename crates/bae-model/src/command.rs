@@ -29,6 +29,13 @@ pub trait Command: Send + Sync + 'static {
     type Params: DeserializeOwned + JsonSchema;
     type Output: Serialize;
 
+    /// Decode the registry's already parsed JSON. Simple commands may share
+    /// the object and positional-array reader in `command_params`.
+    #[doc(hidden)]
+    fn read_params(input: serde_json::Value) -> Result<Self::Params, serde_json::Error> {
+        serde_json::from_value(input)
+    }
+
     /// Stable ID, `<domain>.<verb>`, e.g. `prim.create`.
     const ID: &'static str;
     /// Short English title (UI strings are localized by the UI via the ID).
@@ -194,7 +201,7 @@ impl<C: Command> DynCommand for Typed<C> {
         params: serde_json::Value,
     ) -> Result<serde_json::Value, CommandError> {
         let params: C::Params =
-            serde_json::from_value(params).map_err(|e| CommandError::InvalidParams {
+            C::read_params(params).map_err(|e| CommandError::InvalidParams {
                 command: C::ID.to_owned(),
                 message: e.to_string(),
             })?;

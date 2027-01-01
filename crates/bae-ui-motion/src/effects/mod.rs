@@ -74,7 +74,7 @@ pub(crate) fn register_i18n() {
         .map(|e| (e.name, e.name_zh))
         .collect();
     i18n::register(&pairs);
-    i18n::register(&[(
+    i18n::register_table!(&[(
         "Click to add a point. Drag to adjust. Shift-drag vertically. Ctrl/Cmd-click to remove.",
         "单击添加控制点，拖动调整。按住 Shift 垂直拖动，按住 Ctrl 或 Command 单击移除。",
     )]);
@@ -1332,7 +1332,7 @@ pub(crate) use zh::ZH;
 
 /// Registers this module's Chinese strings and panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
     crate::register_panel(
         app,
         "effects",

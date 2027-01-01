@@ -1060,9 +1060,9 @@ pub(crate) fn apply(cx: &mut PanelContext<'_>, session: &SharedSession) {
 
 /// Registers the Chinese strings (`MotionUiModule::build`).
 pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
-    bae_ui::i18n::register(save::ZH);
-    bae_ui::i18n::register(builtins::ZH);
+    bae_ui::i18n::register_table!(ZH);
+    bae_ui::i18n::register_table!(save::ZH);
+    bae_ui::i18n::register_table!(builtins::ZH);
 }
 
 /// Chinese for presets (AE 26).

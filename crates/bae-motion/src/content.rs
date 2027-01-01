@@ -117,6 +117,7 @@ pub struct DuplicateContentParams {
 
 impl Command for DuplicateContent {
     type Params = DuplicateContentParams;
+    bae_model::read_command_params!(DuplicateContentParams { prims, edits = default });
     type Output = ContentOutput;
     const ID: &'static str = "content.duplicate";
     const TITLE: &'static str = "Duplicate";
@@ -229,6 +230,7 @@ pub struct PasteContentParams {
 
 impl Command for PasteContent {
     type Params = PasteContentParams;
+    bae_model::read_command_params!(PasteContentParams { parent, items, at = default });
     type Output = ContentOutput;
     const ID: &'static str = "content.paste";
     const TITLE: &'static str = "Paste";
@@ -288,6 +290,7 @@ pub struct ReorderContentParams {
 
 impl Command for ReorderContent {
     type Params = ReorderContentParams;
+    bae_model::read_command_params!(ReorderContentParams { prims, index });
     type Output = ();
     const ID: &'static str = "content.reorder";
     const TITLE: &'static str = "Arrange";
@@ -325,6 +328,7 @@ pub struct DeleteContentParams {
 
 impl Command for DeleteContent {
     type Params = DeleteContentParams;
+    bae_model::read_command_params!(DeleteContentParams { prims });
     type Output = ();
     const ID: &'static str = "content.delete";
     const TITLE: &'static str = "Delete";
@@ -440,6 +444,7 @@ pub struct GroupShapesParams {
 
 impl Command for GroupShapes {
     type Params = GroupShapesParams;
+    bae_model::read_command_params!(GroupShapesParams { items, time = default });
     type Output = ContentOutput;
     const ID: &'static str = "shape.group";
     const TITLE: &'static str = "Group Shapes";
@@ -507,6 +512,7 @@ pub struct UngroupShapesParams {
 
 impl Command for UngroupShapes {
     type Params = UngroupShapesParams;
+    bae_model::read_command_params!(UngroupShapesParams { groups });
     type Output = ContentOutput;
     const ID: &'static str = "shape.ungroup";
     const TITLE: &'static str = "Ungroup Shapes";

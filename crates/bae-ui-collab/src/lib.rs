@@ -93,13 +93,13 @@ impl AppModule for CollabUiModule {
     }
 
     fn build(&self, app: &mut AppBuilder) {
-        bae_ui::i18n::register(ZH);
-        bae_ui::i18n::register(conflicts::ZH);
-        bae_ui::i18n::register(merge::ZH);
-        bae_ui::i18n::register(hub::ZH);
-        bae_ui::i18n::register(teams::ZH);
-        bae_ui::i18n::register(invite::ZH);
-        bae_ui::i18n::register(activity::ZH);
+        bae_ui::i18n::register_table!(ZH);
+        bae_ui::i18n::register_table!(conflicts::ZH);
+        bae_ui::i18n::register_table!(merge::ZH);
+        bae_ui::i18n::register_table!(hub::ZH);
+        bae_ui::i18n::register_table!(teams::ZH);
+        bae_ui::i18n::register_table!(invite::ZH);
+        bae_ui::i18n::register_table!(activity::ZH);
         app.insert_resource(Arc::new(Dialogs::default()));
         app.insert_resource(Arc::new(HubLogin::default()));
         // A registry refuses only an id already taken: these are this

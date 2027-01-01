@@ -221,6 +221,12 @@ fn euler(q: DQuat) -> [f64; 3] {
 pub struct Attach;
 impl Command for Attach {
     type Params = Params;
+    bae_model::read_command_params!(Params {
+        effect,
+        points,
+        time,
+        action
+    });
     type Output = LayersOutput;
     const ID: &'static str = "camera_tracker.attach";
     const TITLE: &'static str = "3D Camera Tracker";

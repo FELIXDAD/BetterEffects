@@ -676,6 +676,11 @@ fn carrier(
 
 impl Command for Unprecompose {
     type Params = UnprecomposeParams;
+    bae_model::read_command_params!(UnprecomposeParams {
+        layers,
+        allow_changes = default,
+        cleanup = default,
+    });
     type Output = Expanded;
     const ID: &'static str = "layer.unprecompose";
     const TITLE: &'static str = "Un-precompose";
