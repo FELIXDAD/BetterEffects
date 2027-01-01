@@ -56,6 +56,18 @@ pub enum Mode {
     },
 }
 
+/// An optional point matcher supplied by the editor. Only the analysis
+/// thread touches it. Coordinates are in the same pixels as GPU matches.
+pub trait PointMatcher: Send {
+    fn find(
+        &mut self,
+        device: &bae_gpu::GpuContext,
+        image: &Image,
+        regions: &[Region<'_>],
+        stop: &Arc<AtomicBool>,
+    ) -> Result<Vec<[f32; 3]>, String>;
+}
+
 /// Starts to follow `tracker` (a tracker, a mask or a stabilizer) of `stage`;
 /// `wake` is called whenever there is an update.
 pub fn launch(
@@ -64,6 +76,18 @@ pub fn launch(
     tracker: &PrimPath,
     mode: Mode,
     wake: impl Fn() + Send + 'static,
+) -> Result<Job, String> {
+    launch_with_matcher(stage, input, tracker, mode, wake, None)
+}
+
+/// Start an analysis with the selected external point matcher, if any.
+pub fn launch_with_matcher(
+    stage: &Stage,
+    input: Input,
+    tracker: &PrimPath,
+    mode: Mode,
+    wake: impl Fn() + Send + 'static,
+    matcher: Option<Box<dyn PointMatcher>>,
 ) -> Result<Job, String> {
     let source = query::owning_layer(stage, tracker).ok_or("Missing motion source")?;
     let comp = query::owning_comp(stage, &source).ok_or("Missing composition")?;
@@ -143,7 +167,7 @@ pub fn launch(
                 };
                 match mode {
                     Mode::Stabilize(quality) => run.stabilize(quality, &mut picture, emit),
-                    Mode::Point { .. } => run.track(&mut picture, emit),
+                    Mode::Point { .. } => run.track(&mut picture, emit, matcher, &stop),
                     Mode::Mask { masks, method, .. } => {
                         run.track_masks(&masks, method, &mut picture, |time, paths, sure| {
                             tx.send(Update::Mask(time, paths, sure))
@@ -304,6 +328,10 @@ pub struct Image {
 }
 
 impl Image {
+    /// Identity of a picture across successive reference checkouts.
+    pub fn picture_id(&self) -> u64 {
+        self.id
+    }
     pub fn texture(&self) -> &wgpu::Texture {
         self.target.view().texture()
     }
@@ -331,6 +359,8 @@ impl Analysis<'_> {
         &self,
         picture: &mut impl FnMut(Time) -> Result<Image, String>,
         mut emit: impl FnMut(Frame) -> Result<(), String>,
+        mut external: Option<Box<dyn PointMatcher>>,
+        stop: &Arc<AtomicBool>,
     ) -> Result<(), String> {
         let stage = self.stage;
         let tracker = self.tracker;
@@ -394,7 +424,7 @@ impl Analysis<'_> {
             }
             let image = ahead.take().unwrap_or_else(|| picture(next))?;
             let mut regions = Vec::new();
-            let fallback = low == "adapt" && !adapt && t != self.start;
+            let fallback = external.is_none() && low == "adapt" && !adapt && t != self.start;
             for alternate in 0..=usize::from(fallback) {
                 for p in &pts {
                     let (reference, center) = if alternate == 1 {
@@ -443,12 +473,23 @@ impl Analysis<'_> {
             };
             let device = &*self.gpu.gpu;
             let matcher = &self.gpu.matcher;
-            let matching = matcher.begin(device, image.texture(), &regions, options)?;
-            // The next frame decodes while this one is matched.
-            if !self.single && shown(next + self.stride) {
-                ahead = Some(picture(next + self.stride));
-            }
-            let matches = matcher.finish(device, matching)?;
+            let matches = if let Some(plugin) = external.as_mut() {
+                if image.field != 0 {
+                    return Err("Point trackers require full frames".into());
+                }
+                let points = plugin.find(device, &image, &regions, stop)?;
+                if points.len() != regions.len() {
+                    return Err("Invalid tracker result".into());
+                }
+                points
+            } else {
+                let matching = matcher.begin(device, image.texture(), &regions, options)?;
+                // The next frame decodes while this one is matched.
+                if !self.single && shown(next + self.stride) {
+                    ahead = Some(picture(next + self.stride));
+                }
+                matcher.finish(device, matching)?
+            };
             let mut samples = Vec::new();
             let n = pts.len();
             for (i, p) in pts.iter_mut().enumerate() {
@@ -458,11 +499,11 @@ impl Analysis<'_> {
                     p.ref_center = p.center;
                     hit = matches[n + i];
                 }
-                let confidence = f64::from(hit[2]).clamp(0., 1.) * 100.;
-                if confidence < threshold && low == "stop" {
+                let (confidence, below) = point_confidence(hit[2], external.is_some(), threshold);
+                if below && low == "stop" {
                     return Err("Tracking stopped below the confidence threshold".into());
                 }
-                let predicted = confidence < threshold && low == "extrapolate";
+                let predicted = below && low == "extrapolate";
                 let center = if predicted {
                     p.center + p.velocity
                 } else if hit[2] < -1. {
@@ -484,7 +525,7 @@ impl Analysis<'_> {
                 });
                 p.velocity = center - p.center;
                 p.center = center;
-                if adapt {
+                if adapt || (external.is_some() && below && low == "adapt") {
                     p.reference = image.clone();
                     p.ref_center = center;
                 }
@@ -505,4 +546,18 @@ impl Analysis<'_> {
         }
         Ok(())
     }
+}
+
+// AE writes SetAccuracyByIndex verbatim. Compare normalized scores against
+// the percentage threshold separately from the value stored in the key.
+fn point_confidence(raw: f32, external: bool, threshold: f64) -> (f64, bool) {
+    let score = f64::from(raw);
+    let percent = score.clamp(0., 1.) * 100.;
+    (if external { score } else { percent }, percent < threshold)
+}
+
+#[test]
+fn external_tracker_accuracy_is_the_observed_key_value() {
+    assert_eq!(point_confidence(0.875, true, 80.), (0.875, false));
+    assert_eq!(point_confidence(0.875, false, 90.), (87.5, true));
 }

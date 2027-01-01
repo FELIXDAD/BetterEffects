@@ -9,6 +9,8 @@ pub(super) struct Target {
     point: Option<(PrimPath, String)>,
 }
 pub(super) struct Options {
+    plugin: String,
+    previous_plugin: String,
     name: String,
     channel: String,
     subpixel: bool,
@@ -40,7 +42,10 @@ impl Dialog {
         })
     }
     pub fn options(stage: &Stage, track: &PrimPath) -> Self {
+        let plugin = token(stage, track, "tracker_plugin");
         Self::Options(Options {
+            previous_plugin: plugin.clone(),
+            plugin,
             name: query::display_name_of(stage, track),
             channel: token(stage, track, "channel"),
             subpixel: flag(stage, track, "subpixel"),
@@ -280,7 +285,7 @@ impl Options {
         dialog::line(ui, dialog::CONTROL_H, |ui| {
             dialog::label_to(ui, label, labels[1]);
             dialog::at_x(ui, start);
-            dialog::fixed_dropdown(ui, "plug_in", tr("Built-in"), 120.);
+            super::plugin::choose(ui, &mut self.plugin);
         });
         dialog::group(ui, tr("Channel"), |ui| {
             ui.spacing_mut().item_spacing.y = 10.;
@@ -344,7 +349,7 @@ impl Options {
         });
     }
     fn values(&self) -> BTreeMap<String, Value> {
-        [
+        let mut values: BTreeMap<String, Value> = [
             ("name", Value::String(self.name.trim().into())),
             ("channel", Value::Enum(self.channel.clone())),
             ("enhance", Value::Enum(self.enhance.clone())),
@@ -357,7 +362,11 @@ impl Options {
         ]
         .into_iter()
         .map(|(k, v)| (k.into(), v))
-        .collect()
+        .collect();
+        if self.previous_plugin != self.plugin {
+            values.insert("tracker_plugin".into(), Value::String(self.plugin.clone()));
+        }
+        values
     }
 }
 pub(super) const ZH: &[(&str, &str)] = &[

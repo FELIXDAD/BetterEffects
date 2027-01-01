@@ -32,6 +32,7 @@ use crate::catalog::stamp;
 use crate::effect::comp_info;
 
 mod fx_console;
+pub mod point;
 
 /// What is known of a general plug-in's file from when it was started.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -82,6 +83,7 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
             stays.resident()
                 || (known.runner != runner
                     && (stays.monitors.is_none()
+                        || stays.trackers.is_none()
                         || stays
                             .formats
                             .as_ref()
@@ -625,6 +627,9 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
             && known.crashes < CRASHES_BEFORE_GIVING_UP
         {
             show(path, None, stays.commands.clone());
+            if let Some(trackers) = &stays.trackers {
+                point::show(path, trackers);
+            }
         }
         if !is_started(known, runner) {
             return false;
@@ -729,6 +734,14 @@ impl Starts {
             }
         }
         if effect.is_none() {
+            point::show(
+                &path,
+                stays
+                    .as_ref()
+                    .ok()
+                    .and_then(|s| s.trackers.as_deref())
+                    .unwrap_or_default(),
+            );
             let mut kept = kept.lock();
             let before = kept.files.get(&path).filter(|known| known.runner == runner);
             let crashes = before.map_or(0, |known| known.crashes) + u32::from(stays.is_err());
@@ -965,7 +978,7 @@ mod tests {
         let idle = |idle| {
             Ok(Stays {
                 monitors: Some(false),
-                trackers: Vec::new(),
+                trackers: Some(Vec::new()),
                 idle,
                 commands: Vec::new(),
                 formats: Some(Vec::new()),

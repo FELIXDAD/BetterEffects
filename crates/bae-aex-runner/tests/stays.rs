@@ -163,8 +163,9 @@ fn a_registered_point_tracker_does_not_need_an_idle_loop() {
     let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
     let stays = runner.stay(&plugin, 0).unwrap();
     assert!(!stays.resident());
-    assert_eq!(stays.trackers.len(), 1);
-    let tracker = &stays.trackers[0];
+    let trackers = stays.trackers.unwrap();
+    assert_eq!(trackers.len(), 1);
+    let tracker = &trackers[0];
     assert_eq!(tracker.name, "BAE Test Tracker");
     let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
     assert!(text.contains("AEGP_RegisterTracker\tv1\tstart\t0"));
