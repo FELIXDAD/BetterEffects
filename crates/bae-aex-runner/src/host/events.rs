@@ -55,6 +55,7 @@ impl Editor {
         record.w_type = match over {
             Some(Window::Comp) => ae::PF_Window_COMP as _,
             Some(Window::Layer) => ae::PF_Window_LAYER as _,
+            Some(Window::Preview) => ae::PF_Window_PREVIEW as _,
             None => ae::PF_Window_EFFECT as _,
         };
         let mut context = Box::new(Context {
@@ -115,6 +116,39 @@ pub(super) static HELPER_SUITE2: ae::PF_HelperSuite2 = ae::PF_HelperSuite2 {
 };
 
 impl Module {
+    /// A real viewport takes precedence. An explicitly unplaced port
+    /// starts at its registered size, independently for each window.
+    pub(crate) fn requested_port(&self, window: Window) -> Option<[i32; 2]> {
+        let ui = self.ui_registration.as_deref()?;
+        let (flag, width, height) = match window {
+            Window::Comp => (ae::PF_CustomEFlag_COMP, ui.comp_ui_width, ui.comp_ui_height),
+            Window::Layer => (
+                ae::PF_CustomEFlag_LAYER,
+                ui.layer_ui_width,
+                ui.layer_ui_height,
+            ),
+            Window::Preview => (
+                ae::PF_CustomEFlag_PREVIEW,
+                ui.preview_ui_width,
+                ui.preview_ui_height,
+            ),
+        };
+        (ui.events as i32 & flag as i32 != 0).then_some([width.max(0), height.max(0)])
+    }
+
+    fn place_port(&self, event: &mut UiEvent) -> bool {
+        let Some(over) = event.over else {
+            return true;
+        };
+        let Some([width, height]) = self.requested_port(over.window) else {
+            return false;
+        };
+        if event.frame == [0; 4] && width > 0 && height > 0 {
+            event.frame = [0, 0, width, height];
+        }
+        true
+    }
+
     /// An event on a control the plug-in draws itself: what it changed, and the
     /// control as it looks after that.
     pub fn event(
@@ -139,12 +173,8 @@ impl Module {
     ) -> Result<DialogResult, Error> {
         #[cfg(windows)]
         dialog::OWNER.store(dialog.owner, Ordering::Relaxed);
-        let hears = match event.over.map(|o| o.window) {
-            Some(Window::Comp) => self.ui_events & ae::PF_CustomEFlag_COMP as i32 != 0,
-            Some(Window::Layer) => self.ui_events & ae::PF_CustomEFlag_LAYER as i32 != 0,
-            None => true,
-        };
-        if !hears {
+        let mut event = event;
+        if !self.place_port(&mut event) {
             let never = UiAnswer {
                 never: true,
                 ..UiAnswer::default()
@@ -356,8 +386,10 @@ impl Module {
 
         if !editor.begun {
             editor.begun = true;
-            // (One that knows no such event may say so.)
-            let new = at(extra(ae::PF_Event_NEW_CONTEXT as _, editor));
+            // AE opens the context with an empty port, even when a draw
+            // follows immediately. Coordinate callbacks still need the panel.
+            let mut new = extra(ae::PF_Event_NEW_CONTEXT as _, editor);
+            new.cbs.refcon = refcon;
             let _ = self.send(&mut data, &mut list, new, editor);
         }
         let mut result = DialogResult::default();
@@ -860,6 +892,15 @@ pub(super) mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    // Checked outside the C callback so a mismatch cannot unwind across the ABI.
+    thread_local! {
+        static EMPTY_AT_OPEN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+
+    fn empty(rect: ae::PF_Rect) -> bool {
+        [rect.left, rect.top, rect.right, rect.bottom] == [0; 4]
+    }
+
     /// How many contexts are open.
     static OPEN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
@@ -899,6 +940,12 @@ pub(super) mod tests {
                     };
                     match e.e_type as i64 {
                         k if k == ae::PF_Event_NEW_CONTEXT as i64 => {
+                            EMPTY_AT_OPEN.set(Some(
+                                e.evt_in_flags == 0
+                                    && e.effect_win.horiz_offset == 0
+                                    && empty(e.effect_win.current_frame)
+                                    && empty(e.effect_win.param_title_frame),
+                            ));
                             context.plugin_state[0] = 7;
                             OPEN.fetch_add(1, Ordering::Relaxed);
                         }
@@ -1066,12 +1113,21 @@ pub(super) mod tests {
                 value.param_type = ae::PF_Param_FLOAT_SLIDER;
                 i.inter.add_param.unwrap()(i.effect_ref, -1, &mut value);
                 let mut ui: ae::PF_CustomUIInfo = std::mem::zeroed();
-                ui.events = (ae::PF_CustomEFlag_COMP | ae::PF_CustomEFlag_LAYER) as _;
+                (ui.comp_ui_width, ui.comp_ui_height) = (37, 19);
+                (ui.layer_ui_width, ui.layer_ui_height) = (41, 23);
+                (ui.preview_ui_width, ui.preview_ui_height) = (43, 29);
+                ui.events = (ae::PF_CustomEFlag_COMP
+                    | ae::PF_CustomEFlag_LAYER
+                    | ae::PF_CustomEFlag_PREVIEW) as _;
                 i.inter.register_ui.unwrap()(i.effect_ref, &mut ui);
                 o.num_params = 2;
             } else if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
                 let e = &mut *extra.cast::<ae::PF_EventExtra>();
                 let window = (**e.contextH).w_type;
+                if e.e_type as i64 == ae::PF_Event_NEW_CONTEXT as i64 {
+                    let port: *const ae::PF_ItemWindowInfo = (&raw const e.effect_win).cast();
+                    EMPTY_AT_OPEN.set(Some(e.evt_in_flags == 0 && empty((*port).port_rect)));
+                }
                 if e.e_type as i64 == ae::PF_Event_DO_CLICK as i64 {
                     let value = &mut **params.add(1);
                     value.u.fs_d.value = f64::from(e.u.do_click.screen_point.h);
@@ -1120,6 +1176,31 @@ pub(super) mod tests {
         0
     }
 
+    #[test]
+    fn only_a_port_without_a_view_uses_its_registered_dimensions() {
+        let _canvas = canvas();
+        let module = set_up("Mark", mark);
+        for (window, expected) in [
+            (Window::Comp, [37, 19]),
+            (Window::Layer, [41, 23]),
+            (Window::Preview, [43, 29]),
+        ] {
+            let mut request = event(UiEventKind::Draw, 0, 0);
+            request.frame = [0; 4];
+            request.over = Some(Over {
+                window,
+                to_comp: affine([1., 0., 0., 1., 0., 0.]),
+                middle: [0.; 2],
+                to_frame: [1., 0., 0., 1., 0., 0.],
+            });
+            assert!(module.place_port(&mut request));
+            assert_eq!(request.frame, [0, 0, expected[0], expected[1]]);
+            request.frame = [-12, 7, 1260, 487];
+            assert!(module.place_port(&mut request));
+            assert_eq!(request.frame, [-12, 7, 1260, 487]);
+        }
+    }
+
     /// A handle is where the picture shows its point of the layer, in the
     /// Composition panel also far from the middle of a layer that is turned away
     /// from the camera, and a press there is one on it.
@@ -1133,7 +1214,7 @@ pub(super) mod tests {
         let mut ask = |window, kind, at: [f64; 2]| {
             let to_comp = match window {
                 Window::Comp => turned,
-                Window::Layer => affine([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+                Window::Layer | Window::Preview => affine([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
             };
             let over = Over {
                 window,
@@ -1166,7 +1247,9 @@ pub(super) mod tests {
         let [x, y, w] = [0, 1, 2].map(|i| 10.0 * turned[0][i] + 20.0 * turned[1][i] + turned[2][i]);
         let there = [x / w * 2.0 + 0.5, y / w * 2.0 + 0.25];
         for (window, there) in [(Window::Comp, there), (Window::Layer, [20.5, 40.25])] {
+            EMPTY_AT_OPEN.set(None);
             let (drawn, _) = ask(window, UiEventKind::Draw, [0.0; 2]);
+            assert_eq!(EMPTY_AT_OPEN.take(), Some(true));
             let off = (drawn[0] - there[0]).hypot(drawn[1] - there[1]);
             assert!(off < 0.05, "{window:?}: {drawn:?}, not {there:?}");
         }
@@ -1395,7 +1478,9 @@ pub(super) mod tests {
             }
             other => panic!("{other:?}"),
         };
+        EMPTY_AT_OPEN.set(None);
         let (values, ui) = ask(1, UiEventKind::Draw, 0, 0, 30.0);
+        assert_eq!(EMPTY_AT_OPEN.take(), Some(true));
         assert!(values.is_empty() && !ui.drag);
         assert_eq!(wide(&ui), 30.0);
         let DrawCmd::Fill { path, even_odd, .. } = &ui.drawing[1] else {

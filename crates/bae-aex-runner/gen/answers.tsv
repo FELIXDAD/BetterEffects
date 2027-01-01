@@ -126,3 +126,9 @@ AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	par
 field	my_version	nothing	插件自报版本参与同名效果选择和磁盘帧缓存键，旧缓存未保存自报版本时沿用文件版本
 field	samp_behave	part	公开模式 ZERO 按图外透明采样，未公开值待实测
 field	allow_asynch	part	允许异步时也在调用内算完，参数保持原值，待实测
+field	preview_ui_width	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
+field	preview_ui_height	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
+field	comp_ui_width	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
+field	comp_ui_height	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
+field	layer_ui_width	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
+field	layer_ui_height	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
