@@ -36,16 +36,14 @@ pub(super) fn placeholder(
     let p = ui.painter();
     p.rect_filled(rect.shrink2(vec2(0., 0.5)), 0., color::ROW);
     if cols.on_screen(Column::Name) {
-        let cell = cols
-            .cell(Column::Name, rect)
-            .intersect(rect.with_max_x(left));
+        let field = rows::layer_name_rect(cols, rect, false, true);
         widgets::clipped_text(
-            &p.with_clip_rect(cell),
-            cell.left_center() + vec2(6., 0.),
+            &p.with_clip_rect(field.intersect(rect.with_max_x(left))),
+            rows::layer_name_origin(field),
             name,
             theme::body(),
-            color::TEXT,
-            (cell.width() - ROOM - 8.).max(0.),
+            color::TEXT_STRONG,
+            (field.width() - 3.).max(0.),
         );
     }
     let bar = rect.with_min_x(left + 2.).shrink2(vec2(0., 2.));
@@ -109,11 +107,6 @@ pub(super) fn marks(
                 (x - 8.).max(bar.left())..=x,
                 y,
                 Stroke::new(2., Color32::WHITE),
-            );
-            p.vline(
-                x,
-                bar.y_range(),
-                Stroke::new(1., Color32::from_white_alpha(160)),
             );
         }
     }
