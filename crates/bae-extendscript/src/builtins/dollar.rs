@@ -150,7 +150,7 @@ pub fn run_file(vm: &mut Vm, path: &Path) -> R {
     let script = if crate::jsxbin::is_jsxbin(&text) {
         crate::jsxbin::read(&text).map_err(|m| m.to_string())
     } else {
-        crate::parser::parse(&text).map_err(|e| e.message)
+        crate::parser::parse_script(&text, vm.page_accessors).map_err(|e| e.message)
     };
     let mut script = match script {
         Ok(s) => s,
