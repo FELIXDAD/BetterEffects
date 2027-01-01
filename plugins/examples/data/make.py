@@ -103,7 +103,13 @@ file = "studio.{ext}"
         "stops": [[0, 0.04, 0.12, 0.24], [0.4, 0.09, 0.51, 0.56], [1, 0.97, 0.89, 0.73]],
     })
     dest = root / "agent-skill"
-    dest.mkdir()
+    (dest / "locales").mkdir(parents=True)
+    (dest / "locales/zh-CN.toml").write_text('''[command.count]
+name = "统计条目数"
+
+[command.square]
+name = "新建方形合成"
+''', encoding="utf-8")
     manifest = header("agent-skill") + '''
 [permissions]
 project = "write"

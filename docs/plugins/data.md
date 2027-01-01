@@ -96,6 +96,8 @@ schema = "input.json"
 agent = "read"
 ```
 
+中文命令名放在 `locales/zh-CN.toml` 的 `[command.count]` 下，例如 `name = "统计条目数"`。
+
 在 `main.js` 里写 `export function count() { return { items: app.project.numItems }; }`，在 `input.json` 里写 `{"type":"object","properties":{},"additionalProperties":false}`。参数是一个 JSON 对象，`required` 中列的名字都要在 `properties` 中定义。Schema 最多 256 KiB。函数返回 JSON 值。
 
 BAE 命令名为 `plugin.org.example.tools.count`，MCP 工具名为 `plugin_org_example_tools_count`。含前缀的命令名最多 64 字节，技能编号里不使用下划线。
