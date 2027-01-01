@@ -46,13 +46,16 @@ impl TimelinePanel {
         if right - left <= 60.0 {
             return;
         }
-        let rect = Rect::from_min_max(pos2(left, head.top() + 4.0), pos2(right, head.top() + 22.0));
+        let rect = Rect::from_center_size(
+            pos2((left + right) * 0.5, header::control_y(head)),
+            vec2(right - left, widgets::SEARCH_HEIGHT),
+        );
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        let resp = widgets::search_field(&mut child, &mut self.search, rect.width());
+        let resp = widgets::strip_search(&mut child, &mut self.search, rect.width());
         if std::mem::take(&mut self.focus_search) {
             resp.request_focus();
         }
