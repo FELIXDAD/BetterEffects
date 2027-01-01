@@ -1481,6 +1481,17 @@ impl SettingsDialog {
                             ),
                             None => name("auto").to_owned(),
                         };
+                        // Preserve the actual level even when a wide desktop font leaves
+                        // little room between the aligned labels and the preview note.
+                        #[cfg(target_os = "linux")]
+                        let automatic = match self.levels {
+                            Some(levels)
+                                if crate::form::dropdown_width(ui, &[&automatic]) > self.choice =>
+                            {
+                                format!("{} ({})", name("auto"), name(levels.automatic))
+                            }
+                            _ => automatic,
+                        };
                         // (Custom is what it becomes, not what one chooses.)
                         let shown: Vec<_> = (options.iter())
                             .filter(|option| option.value != "custom" || current == "custom")
@@ -1496,6 +1507,13 @@ impl SettingsDialog {
                         let r = tall(ui, |ui| {
                             widgets::dropdown(ui, p.key, &mut selected, &names, self.choice)
                         });
+                        #[cfg(target_os = "linux")]
+                        if r.hovered()
+                            && crate::form::dropdown_width(ui, &names[selected..=selected])
+                                > self.choice
+                        {
+                            r.clone().on_hover_text(names[selected]);
+                        }
                         if r.changed() {
                             self.set(p.key, shown[selected].value);
                         }
