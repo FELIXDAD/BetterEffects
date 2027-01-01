@@ -284,12 +284,16 @@ fn flac_end(format: Box<dyn FormatReader>) -> Option<u64> {
 
     let params = format.tracks().first()?.codec_params.as_ref()?.audio()?;
     let info: &[u8; 34] = params.extra_data.as_deref()?.try_into().ok()?;
+    // STREAMINFO's 24-bit maximum frame size may be zero (unknown).
+    // Allow two frames for multichannel audio, but bound untrusted sizes.
+    let max_frame = u32::from_be_bytes([0, info[7], info[8], info[9]]);
+    let limit = (2 * u64::from(max_frame)).clamp(64 * 1024, 1024 * 1024);
     let mut bytes = b"fLaC\x80\0\0\x22".to_vec(); // STREAMINFO is the only metadata block.
     bytes.extend_from_slice(info);
     let mut input = format.into_inner();
     let first = input.stream_position().ok()?;
     let end = input.seek(SeekFrom::End(0)).ok()?;
-    let tail = end.checked_sub(first)?.min(64 * 1024);
+    let tail = end.checked_sub(first)?.min(limit);
     input.seek(SeekFrom::Start(end - tail)).ok()?;
     let header = bytes.len();
     bytes.resize(header + tail as usize, 0);
