@@ -41,13 +41,23 @@ fn tracker_buttons_and_choices_fit_at_desktop_scales() {
                 .unwrap()
                 .output;
             if count == 2 {
-                commands.execute(&mut stage,&author,"tracker.configure",
-                    json!({"tracker":path,"values":{"track_type": Value::Enum("perspective".into())}})).unwrap();
+                let mode = Value::Enum("perspective".into());
+                commands
+                    .execute(
+                        &mut stage,
+                        &author,
+                        "tracker.configure",
+                        json!({"tracker": path, "values": {"track_type": mode}}),
+                    )
+                    .unwrap();
             }
             state.lock().unwrap().current = Some(PrimPath::new(path.as_str().unwrap()).unwrap());
         }
         for scale in [1.0, 1.25, 1.5, 2.0] {
-            for width in [520.0, 245.0, 174.0, 35.0] {
+            // Resize in both directions. The scrollbar may come and go,
+            // but no control should disappear or change rows, even for one frame.
+            let mut rows = None;
+            for width in [35.0, 174.0, 245.0, 520.0, 245.0, 174.0, 35.0] {
                 let mut raw = egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 420.0))),
                     ..Default::default()
@@ -56,22 +66,25 @@ fn tracker_buttons_and_choices_fit_at_desktop_scales() {
                     .get_mut(&egui::ViewportId::ROOT)
                     .unwrap()
                     .native_pixels_per_point = Some(scale);
-                let mut out = ctx.run_ui(raw, |ui| {
-                    let mut requests = PanelRequests::default();
-                    let mut cx = PanelContext::new(
-                        &id,
-                        "Tracker",
-                        &stage,
-                        &author,
-                        &resources,
-                        &mut requests,
-                    );
-                    panel.ui(ui, &mut cx);
-                    assert!(
-                        ui.min_rect().width() <= width + 1.0,
-                        "{width}pt at {scale}x"
-                    );
-                });
+                let mut frame = |input| {
+                    ctx.run_ui(input, |ui| {
+                        let mut requests = PanelRequests::default();
+                        let mut cx = PanelContext::new(
+                            &id,
+                            "Tracker",
+                            &stage,
+                            &author,
+                            &resources,
+                            &mut requests,
+                        );
+                        panel.ui(ui, &mut cx);
+                        assert!(
+                            ui.min_rect().width() <= width + 1.0,
+                            "{width}pt at {scale}x"
+                        );
+                    })
+                };
+                let mut out = frame(raw.clone());
                 out.textures_delta.clear();
                 let update = out.platform_output.accesskit_update.unwrap();
                 let field = |name, role| {
@@ -89,6 +102,7 @@ fn tracker_buttons_and_choices_fit_at_desktop_scales() {
                     assert_eq!(control.bounds().unwrap().x0, source.x0);
                     assert_eq!(control.bounds().unwrap().x1, source.x1);
                 }
+                let mut tops = vec![source.y0];
                 for [left, right] in [
                     ["Track Camera", "Warp Stabilizer"],
                     ["Track Motion", "Stabilize Motion"],
@@ -99,6 +113,38 @@ fn tracker_buttons_and_choices_fit_at_desktop_scales() {
                     let b = field(right, Role::Button).bounds().unwrap();
                     assert!(a.x1 < b.x0 && a.y0 == b.y0 && a.width() == b.width());
                     assert_eq!(b.x1, source.x1);
+                    tops.push(a.y0);
+                }
+                assert_eq!(rows.get_or_insert_with(|| tops.clone()), &tops);
+                if width == 520.0 {
+                    for (label, role) in [
+                        ("Options...", Role::Button),
+                        ("Current Track:", Role::ComboBox),
+                    ] {
+                        let rect = field(label, role).bounds().unwrap();
+                        let pos = egui::pos2(
+                            ((rect.x0 + rect.x1) / 2.0) as f32,
+                            ((rect.y0 + rect.y1) / 2.0) as f32,
+                        );
+                        for pressed in [true, false] {
+                            raw.events = vec![
+                                egui::Event::PointerMoved(pos),
+                                egui::Event::PointerButton {
+                                    pos,
+                                    button: egui::PointerButton::Primary,
+                                    pressed,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ];
+                            frame(raw.clone()).drop_without_applying_deltas();
+                        }
+                        if role == Role::Button {
+                            assert_eq!(state.lock().unwrap().dialog.take().is_some(), count > 0);
+                        } else {
+                            assert_eq!(egui::Popup::is_any_open(&ctx), count > 0);
+                            egui::Popup::close_all(&ctx);
+                        }
+                    }
                 }
                 for shape in out.shapes {
                     if let egui::Shape::Text(t) = shape.shape {
