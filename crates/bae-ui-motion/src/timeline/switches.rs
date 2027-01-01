@@ -187,12 +187,31 @@ pub(super) fn fixed_switch(kind: Option<&str>, attr: &str) -> bool {
 /// AE's ink for a switch the layer cannot change.
 pub(super) const FIXED_INK: Color32 = Color32::from_rgb(0x6a, 0x6a, 0x6a);
 
-/// AE's switch box in a column slot: 13 pt, one point below the row's top.
+type WellTop = fn(Rect) -> f32;
+thread_local! {
+    static WELL_TOP: std::cell::Cell<WellTop> = const { std::cell::Cell::new(classic_top) };
+}
+
+fn classic_top(row: Rect) -> f32 {
+    row.top().round() + 1.0
+}
+
+pub(super) fn bind(style: bae_ui::skin::SkinStyle) {
+    WELL_TOP.set(if style.custom || style.timeline.row_height != ROW_H {
+        |row| row.center().y - 6.5
+    } else {
+        classic_top
+    });
+}
+
+/// Keep the entire slot interactive. The glyph and its well share the
+/// slot's vertical center except for Classic's measured one-point inset.
 pub(super) fn cell(slot: Rect) -> Rect {
-    Rect::from_min_size(
-        pos2(slot.left().round(), slot.top().round() + 1.0),
-        vec2(13.0, 13.0),
-    )
+    cell_at(slot.left().round(), slot)
+}
+
+pub(super) fn cell_at(left: f32, row: Rect) -> Rect {
+    Rect::from_min_size(pos2(left, WELL_TOP.get()(row)), vec2(13.0, 13.0))
 }
 
 /// Paints AE's switch box: a dark ring around a dark well, or around the row's
@@ -458,7 +477,7 @@ impl TimelinePanel {
             != Some(false);
         let slot = Rect::from_min_size(
             pos2(rect.left() + cols.x(Column::Av), rect.top()),
-            vec2(SW, ROW_H),
+            vec2(SW, rect.height()),
         );
         let resp = ui
             .interact(slot, base.with("fx"), Sense::click())

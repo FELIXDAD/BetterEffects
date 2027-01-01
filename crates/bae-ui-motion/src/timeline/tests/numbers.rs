@@ -231,3 +231,61 @@ fn scale_numbers_use_the_same_default_and_explicit_chain() {
         assert_eq!(scrub(false), scrub(true));
     }
 }
+
+#[test]
+fn dragging_degrees_past_a_turn_stops_with_the_pointer() {
+    for (from, dx, degrees) in [
+        (355., 20., "+15.0°"),
+        (-355., -20., "-15.0°"),
+        (380., -40., "+340.0°"),
+    ] {
+        let mut h = H::new();
+        h.session().lock().selected_layers = vec![h.layer.clone()];
+        set(&mut h, ROT, float(from));
+        let mut tl = TimelinePanel::default();
+        let at = row(&mut h, &mut tl, ROT)[1].1.center();
+        let to = at + vec2(dx, 12.);
+        let expected = Value::Float(from + f64::from(dx));
+        let mods = Modifiers::NONE;
+        h.frame(&mut tl, vec![Event::PointerMoved(at)], mods);
+        h.frame(&mut tl, vec![button(at, true, mods)], mods);
+        h.frame(&mut tl, vec![Event::PointerMoved(to)], mods);
+        for _ in 0..3 {
+            h.painted_text = Some(Vec::new());
+            assert!(h.frame(&mut tl, vec![], mods).invocations.is_empty());
+            assert_eq!(h.session().lock().scrub.as_ref().unwrap().value, expected);
+            let shown = h.painted_text.take().unwrap();
+            assert!(shown.iter().any(|(t, _)| t == degrees), "{shown:?}");
+        }
+        let r = h.frame(&mut tl, vec![button(to, false, mods)], mods);
+        h.apply(&r);
+        assert_eq!(
+            query::sample_attr(&h.stage, &h.layer, ROT, Time::ZERO),
+            Some(expected)
+        );
+        h.undo();
+        assert_eq!(
+            query::sample_attr(&h.stage, &h.layer, ROT, Time::ZERO),
+            Some(Value::Float(from))
+        );
+    }
+}
+
+#[test]
+fn the_properties_angle_crosses_a_turn_once() {
+    let mut h = H::new();
+    h.session().lock().selected_layers = vec![h.layer.clone()];
+    set(&mut h, ROT, float(355.));
+    let mut panel = crate::PropertiesPanel::default();
+    h.painted_text = Some(Vec::new());
+    h.frame(&mut panel, vec![], Modifiers::NONE);
+    h.frame(&mut panel, vec![], Modifiers::NONE);
+    let shown = h.painted_text.take().unwrap();
+    let at = shown.iter().find(|(t, _)| t == "+355°").unwrap().1.center();
+    let r = h.drag(&mut panel, at, at + vec2(30., 0.), Modifiers::NONE);
+    h.apply(&r);
+    assert_eq!(
+        query::sample_attr(&h.stage, &h.layer, ROT, Time::ZERO),
+        Some(Value::Float(385.))
+    );
+}

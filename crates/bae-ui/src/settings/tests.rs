@@ -4,6 +4,34 @@ use egui::accesskit::Toggled;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
+#[test]
+fn shift_session_never_saves_classic_for_an_unrelated_preference() {
+    let mut prefs = Preferences::default();
+    prefs.set(keys::SKIN, "bae");
+    let store = bae_prefs::PrefsStore::new(prefs);
+    let mut dialog = SettingsDialog::default();
+    dialog.recover_skin(&store.current());
+    dialog.open(Some("appearance"), &store.current());
+    assert_eq!(store.generation(), 0);
+    assert_eq!(dialog.draft().str(keys::SKIN), crate::skin::ADOBE);
+    dialog.set(keys::COLOR_THEME, "light");
+    let mut saved = dialog.draft().clone();
+    dialog.confirm_skin(&mut saved);
+    store.set(saved).unwrap();
+    assert_eq!(store.current().str(keys::SKIN), "bae");
+    assert_eq!(store.current().str(keys::COLOR_THEME), "light");
+    dialog.open(Some("appearance"), &store.current());
+    dialog.set(keys::SKIN, "bae-slate");
+    // Cancel and reopen, then explicitly choose Classic.
+    dialog.open(Some("appearance"), &store.current());
+    assert_eq!(dialog.draft().str(keys::SKIN), crate::skin::ADOBE);
+    dialog.set(keys::SKIN, crate::skin::ADOBE);
+    let mut chosen = dialog.draft().clone();
+    dialog.confirm_skin(&mut chosen);
+    assert_eq!(chosen.str(keys::SKIN), crate::skin::ADOBE);
+    assert!(dialog.recovered_skin.is_none());
+}
+
 struct State {
     dialog: SettingsDialog,
     outcomes: Vec<Outcome>,
@@ -241,6 +269,7 @@ fn dependent_controls_gray_out() {
 /// After Effects greyed when the host says so (After Effects not installed,
 /// or already the default).
 #[test]
+#[cfg(any(target_os = "macos", windows))]
 fn file_association_shows_the_default_app_and_greys_buttons() {
     let mut dialog = SettingsDialog::default().with_host_buttons(&[
         "startup_repair.aep_set_bae",
@@ -286,7 +315,7 @@ fn file_association_shows_the_default_app_and_greys_buttons() {
 
 #[test]
 fn color_theme_cards() {
-    let mut h = harness("appearance", &Preferences::default());
+    let mut h = harness_in(900., "appearance", &Preferences::default());
     h.get_by_label("Light").click();
     h.run();
     assert_eq!(h.state().dialog.draft().str(keys::COLOR_THEME), "light");
@@ -380,14 +409,72 @@ fn grid_and_safe_margins_follow_preferences() {
 }
 
 #[test]
-fn skins_duplicate_export_import_and_delete() {
+fn skin_picker_stays_on_one_line_then_opens_four_columns() {
+    let mut h = harness_in(900., "appearance", &Preferences::default());
+    let change = h.query_all_by_label("Change...").next().unwrap().rect();
+    assert!(h.query_by_label("Duplicate as Custom Skin").is_none());
+    assert!(h.query_by_label("BAE").is_none());
+    assert_eq!(
+        h.get_by_label("Darkest").rect().top(),
+        h.get_by_label("Light").rect().top()
+    );
+    assert!(h.get_by_label("Light").rect().top() > change.bottom());
+    h.query_all_by_label("Change...").next().unwrap().click();
+    h.run();
+    let cards: Vec<_> = crate::skin::presets()
+        .iter()
+        .map(|s| h.get_by_label(s.display_name()).rect())
+        .collect();
+    for row in cards.chunks(4) {
+        for (i, card) in row.iter().enumerate() {
+            assert_eq!(card.top(), row[0].top());
+            assert_eq!(card.left(), cards[i].left());
+        }
+    }
+    assert!(cards[4].top() > cards[0].bottom());
+    let actions = h.get_by_label("Duplicate as Custom Skin").rect();
+    assert_eq!(actions.left(), cards[0].left());
+    assert!(actions.top() > cards.last().unwrap().bottom());
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(h.state().dialog.is_open());
+    assert!(h.query_by_label("Duplicate as Custom Skin").is_none());
+}
+
+#[test]
+fn picker_keeps_selection_until_preferences_cancel() {
+    let prefs = Preferences::default();
+    let mut h = harness("appearance", &prefs);
+    let next = &crate::skin::presets()[1];
+    h.query_all_by_label("Change...").next().unwrap().click();
+    h.run();
+    h.get_by_label(next.display_name()).click();
+    h.run();
+    let dialog = &mut h.state_mut().dialog;
+    assert_eq!(dialog.draft().str(keys::SKIN), next.id);
+    assert_eq!(
+        dialog.take_display_preview().unwrap().str(keys::SKIN),
+        next.id
+    );
+    h.key_press(Key::Escape);
+    h.run();
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert_eq!(h.state().outcomes.last(), Some(&Outcome::Cancel));
+    assert_eq!(prefs.str(keys::SKIN), crate::skin::ADOBE);
+}
+
+#[test]
+fn picker_keeps_custom_editor_and_file_actions_inside() {
     use crate::skin::{self, Skin};
     let mut prefs = Preferences::default();
     prefs.set(keys::SKIN, "nord");
-    let mut h = harness("appearance", &prefs);
-    // Color Theme is the Adobe skin's.
+    let mut h = harness_in(900., "appearance", &prefs);
+    // Color Theme is the Classic skin's.
     assert!(h.get_by_label("Light").accesskit_node().is_disabled());
 
+    h.query_all_by_label("Change...").next().unwrap().click();
+    h.run();
     h.get_by_label("Duplicate as Custom Skin").click();
     h.run();
     let draft = h.state().dialog.draft();
@@ -411,6 +498,9 @@ fn skins_duplicate_export_import_and_delete() {
     assert!(h.state_mut().dialog.import_skin("[colors\n").is_err());
     assert_eq!(h.state().dialog.draft().str(keys::SKIN), second);
 
+    // The fourth row moves the centered dialog and all of its hit boxes.
+    h.run_steps(5);
+    h.get_by_label("⋯").click();
     h.run();
     h.get_by_label("Delete Skin").click();
     h.run();
@@ -424,21 +514,58 @@ fn skins_duplicate_export_import_and_delete() {
     assert!(draft.custom_skin(&id).is_some());
 }
 
-#[test]
-fn preference_columns_align_across_groups_and_languages() {
+fn isolated_language_test(test: &str) -> bool {
     // The language setting is process-wide. Other UI tests are in English.
     const CHILD: &str = "BAE_TEST_SETTINGS_COLUMNS";
     if std::env::var_os(CHILD).is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "settings::tests::preference_columns_align_across_groups_and_languages",
-                "--nocapture",
-            ])
+            .args(["--exact", test, "--nocapture"])
             .env(CHILD, "1")
             .status()
             .unwrap();
         assert!(status.success());
+        return false;
+    }
+    true
+}
+
+#[test]
+fn opening_appearance_first_shows_the_full_language() {
+    if !isolated_language_test("settings::tests::opening_appearance_first_shows_the_full_language")
+    {
+        return;
+    }
+    for (lang, expected) in [
+        (crate::Lang::En, "Follow System"),
+        (crate::Lang::Zh, "跟随系统"),
+    ] {
+        crate::i18n::set_lang(lang);
+        let h = harness_in(900., "appearance", &Preferences::default());
+        let field = h
+            .root()
+            .children_recursive()
+            .find(|n| {
+                n.accesskit_node().role() == egui::accesskit::Role::ComboBox
+                    && n.value().as_deref() == Some(expected)
+            })
+            .expect("language dropdown")
+            .rect();
+        assert!(field.width() >= 120., "{expected}: {field:?}");
+        assert!(
+            h.output().shapes.iter().any(|s| matches!(&s.shape,
+                egui::Shape::Text(t) if t.galley.text() == expected && !t.galley.elided
+                    && field.contains(t.pos + t.galley.size() * 0.5)
+            )),
+            "{expected}"
+        );
+    }
+}
+
+#[test]
+fn preference_columns_align_across_groups_and_languages() {
+    if !isolated_language_test(
+        "settings::tests::preference_columns_align_across_groups_and_languages",
+    ) {
         return;
     }
     use egui::accesskit::Role;
@@ -452,7 +579,7 @@ fn preference_columns_align_across_groups_and_languages() {
             dialog.open(Some("memory_cpu"), &Preferences::default());
             let mut setup = true;
             let mut h = Harness::builder()
-                .with_size(vec2(940.0, 680.0))
+                .with_size(vec2(932.0, 680.0))
                 .with_pixels_per_point(scale)
                 .build_ui_state(
                     move |ui, dialog: &mut SettingsDialog| {
@@ -495,10 +622,10 @@ fn preference_columns_align_across_groups_and_languages() {
                 .collect();
             assert_eq!(fields.len(), 2);
             let left = fields[0].left();
-            let right = text("Performance Level:").right();
+            let start = text("Performance Level:").left();
             let note = text("Previews and speed only");
             eprintln!(
-                "{lang:?} {scale}x columns: {right}, {left}, {}",
+                "{lang:?} {scale}x columns: {start}, {left}, {}",
                 note.left()
             );
             for label in [
@@ -509,7 +636,7 @@ fn preference_columns_align_across_groups_and_languages() {
                 "RAM Available for BAE:",
                 "% CPU Reserved for Other Applications:",
             ] {
-                aligned(text(label).right(), right);
+                aligned(text(label).left(), start);
             }
             for (field, label, note) in [
                 (fields[0], "Performance Level:", note),
@@ -523,14 +650,14 @@ fn preference_columns_align_across_groups_and_languages() {
                 assert!(note.right() < h.get_by_label(tr("OK")).rect().left());
             }
             aligned(text("After a restart").left(), note.left());
-            aligned(text("Details").left(), left);
+            aligned(text("Details").left(), start);
             aligned(text("32.0 GB").left(), left);
             for label in [
                 "Show Memory Usage Details...",
                 "GPU Information...",
                 "Enable Multi-Frame Rendering",
             ] {
-                aligned(h.get_by_label(tr(label)).rect().left(), left);
+                aligned(h.get_by_label(tr(label)).rect().left(), start);
             }
             for node in h
                 .root()
@@ -572,6 +699,168 @@ fn preference_columns_align_across_groups_and_languages() {
                     aligned(field.top(), fields[i].top());
                 }
             }
+
+            if scale == 1.0 || scale == 1.5 {
+                // Check the minimum dialog width, including split tables, wrapped
+                // labels and rows whose checkbox is the label for a number.
+                for page in PAGES {
+                    h.state_mut().open(Some(page.id), &Preferences::default());
+                    h.run_steps(4);
+                    if page.id == "export" {
+                        let numbers: Vec<_> = h
+                            .root()
+                            .children_recursive()
+                            .filter(|n| n.accesskit_node().role() == Role::SpinButton)
+                            .map(|n| n.rect().left())
+                            .collect();
+                        assert_eq!(numbers.len(), 2);
+                        aligned(numbers[0], numbers[1]);
+                    }
+                    // An empty editor can repeat the label as a placeholder.
+                    // Check each actual field label at its own position.
+                    let labels: Vec<_> = h
+                        .root()
+                        .children_recursive()
+                        .filter(|n| n.accesskit_node().role() == Role::Label)
+                        .filter_map(|n| {
+                            let node = n.accesskit_node();
+                            Some((node.value().or_else(|| node.label())?.to_owned(), n.rect()))
+                        })
+                        .collect();
+                    for shape in &h.output().shapes {
+                        if let egui::Shape::Text(t) = &shape.shape
+                            && labels.iter().any(|(label, rect)| {
+                                t.galley.text() == label.as_str()
+                                    && rect.expand(1.0).contains(t.pos)
+                            })
+                        {
+                            assert!(!t.galley.elided, "{}: {}", page.id, t.galley.text());
+                        }
+                    }
+                }
+            }
         }
     }
+
+    crate::i18n::set_lang(crate::Lang::En);
+    const LONG: &str =
+        "A description longer than half of this page should use the whole row if necessary";
+    const ITEMS: &[Item] = &[
+        Item::Group("One", &[Item::Info("Short", "1.2")]),
+        Item::Group(
+            "Two",
+            &[Item::Info(LONG, "2.3"), Item::Info("Medium", "3.4")],
+        ),
+    ];
+    let ctx = crate::testing::ctx_with_fonts();
+    let mut dialog = SettingsDialog::default();
+    let mut out = ctx.run_ui(Default::default(), |ui| {
+        ui.set_width(310.0);
+        dialog.page_columns(ui, ITEMS);
+        dialog.items(ui, ITEMS);
+    });
+    out.textures_delta.clear();
+    let bounds = |name| {
+        out.shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => {
+                    assert!(!t.galley.elided);
+                    Some(egui::Rect::from_min_size(t.pos, t.galley.size()))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    let label = bounds(LONG);
+    assert!(label.bottom() <= bounds("2.3").top());
+    assert!(label.width() <= 291.0);
+    for name in ["Short", "Medium"] {
+        assert!((bounds(name).left() - label.left()).abs() <= 1.0);
+    }
+    for value in ["1.2", "2.3", "3.4"] {
+        assert!((bounds(value).left() - bounds("1.2").left()).abs() <= 1.0);
+        assert!(bounds(value).left() - label.left() < 155.0);
+    }
+}
+
+#[test]
+fn editable_preference_numbers_start_at_the_hit_target() {
+    use egui::accesskit::Role;
+
+    for page in ["memory_cpu", "export"] {
+        let mut dialog = SettingsDialog::default().with_installed_ram(Some(32 << 30));
+        dialog.open(Some(page), &Preferences::default());
+        let mut h = Harness::builder()
+            .with_size(vec2(932.0, 680.0))
+            .build_ui_state(
+                |ui, dialog: &mut SettingsDialog| {
+                    if !crate::testing::first_pass_installs_fonts(ui.ctx()) {
+                        dialog.show(ui.ctx());
+                    }
+                },
+                dialog,
+            );
+        h.run_steps(6);
+        let mut count = 0;
+        for node in h
+            .root()
+            .children_recursive()
+            .filter(|n| n.accesskit_node().role() == Role::SpinButton)
+        {
+            let rect = node.rect();
+            let at = h
+                .output()
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if rect.contains(t.pos + t.galley.size() * 0.5) => {
+                        Some(t.pos.x)
+                    }
+                    _ => None,
+                })
+                .expect("visible number");
+            assert!(
+                (rect.left() - at).abs() <= 0.5,
+                "{page}: hit target {rect:?}, label x {at}"
+            );
+            count += 1;
+        }
+        assert_eq!(count, 2, "{page}");
+    }
+}
+
+#[test]
+fn picker_suggested_layout_shares_the_file_action_row() {
+    let mut prefs = Preferences::default();
+    let id = crate::skin::new_custom_id(&prefs);
+    let skin = crate::skin::Skin::from_toml(
+        &id,
+        "skin_version = 2\nname = 'Test Skin'\n[layout]\ncenter = ['composition']",
+    )
+    .unwrap();
+    assert!(prefs.set_custom_skin(&id, skin.to_json()));
+    prefs.set(keys::SKIN, id);
+    let mut h = harness_in(900., "appearance", &prefs);
+    h.query_all_by_label("Change...").next().unwrap().click();
+    h.run();
+    let actions = h.get_by_label("Duplicate as Custom Skin").rect();
+    let suggest = h.get_by_label("Suggested Layout...").rect();
+    assert_eq!(suggest.top(), actions.top());
+    assert!(suggest.left() > h.get_by_label("Import Skin...").rect().right());
+    assert!(suggest.right() < h.get_by_label("⋯").rect().left());
+}
+
+#[test]
+fn skin_import_offers_a_layout_without_opting_in() {
+    let mut dialog = SettingsDialog::default();
+    dialog.open(Some("appearance"), &Preferences::default());
+    dialog
+        .import_skin("skin_version=2\n[layout]\ncenter=['composition']")
+        .unwrap();
+    assert!(dialog.confirm_layout);
+    assert!(!dialog.use_skin_layout());
+    dialog.set(keys::SKIN, crate::skin::ADOBE);
+    assert!(!dialog.confirm_layout);
+    assert!(!dialog.use_skin_layout());
 }

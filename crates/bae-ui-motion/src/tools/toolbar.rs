@@ -126,7 +126,22 @@ impl AeToolbar {
     }
 }
 
+thread_local! {
+    static ORDER: std::cell::Cell<[Group; Group::ALL.len()]> = const { std::cell::Cell::new(Group::ALL) };
+}
+
 impl Toolbar for AeToolbar {
+    fn skin_order(&self, order: &[String]) {
+        let mut groups = Group::ALL;
+        if !order.is_empty() {
+            groups.sort_by_key(|g| {
+                let name = format!("{g:?}");
+                order.iter().position(|k| k == &name).unwrap_or(usize::MAX)
+            });
+        }
+        ORDER.set(groups);
+    }
+
     fn ui(&self, ui: &mut Ui, cx: &mut PanelContext<'_>, keymap: &Keymap) {
         // Spring-loaded tools: back to the previous tool when the key is released.
         let pointer_pressed = ui.input(|i| i.pointer.any_pressed());
@@ -159,7 +174,7 @@ impl Toolbar for AeToolbar {
             separator(ui, ui.cursor().left() - gap / 2.0 - 1.5);
         };
         divider(ui, 7.0);
-        for group in Group::ALL {
+        for group in ORDER.get() {
             if matches!(
                 group,
                 Group::Orbit
@@ -195,13 +210,22 @@ impl Toolbar for AeToolbar {
 
 impl AeToolbar {
     fn group_button(&self, ui: &mut Ui, cx: &mut PanelContext<'_>, keymap: &Keymap, group: Group) {
-        let (shown, selected) = {
+        let (shown, selected, replacement) = {
             let t = self.tools.lock();
-            (t.shown(group), t.current().group() == group)
+            let shown = t.shown(group);
+            let pen = if shown == Tool::Pen {
+                t.extensions.active.clone()
+            } else {
+                None
+            };
+            (shown, t.current().group() == group, pen)
         };
+        let name = tr(replacement
+            .as_ref()
+            .map_or_else(|| shown.name(), |pen| pen.name.as_str()));
         let resp = icons::tool_button(ui, shown.icon(), BUTTON, selected).labeled_toggle(
             egui::WidgetType::RadioButton,
-            tr(shown.name()),
+            name,
             selected,
         );
         let several = group.members().len() > 1;
@@ -224,8 +248,8 @@ impl AeToolbar {
             ));
         }
         let tip = match shortcut_text(keymap, group) {
-            Some(k) => format!("{} ({k})", tr(shown.name())),
-            None => tr(shown.name()).to_owned(),
+            Some(k) => format!("{name} ({k})"),
+            None => name.to_owned(),
         };
         let resp = resp.on_hover_text(tip);
 
@@ -297,10 +321,17 @@ impl AeToolbar {
                             .size()
                             .x
                     };
+                    let (pens, chosen) = if group == Group::Pen {
+                        let tools = self.tools.lock();
+                        (tools.pen_choices(), tools.selected_pen().map(str::to_owned))
+                    } else {
+                        Default::default()
+                    };
                     let longest = group
                         .members()
                         .iter()
                         .map(|t| measure(tr(t.name())))
+                        .chain(pens.iter().map(|(_, name)| measure(tr(name))))
                         .fold(0.0, f32::max);
                     // Icon gutter, label, gap, shortcut, right inset.
                     let width = (36.0 + longest + 20.0 + measure(&key) + 8.0)
@@ -308,8 +339,21 @@ impl AeToolbar {
                         .max(220.0);
                     ui.set_width(width);
                     for &tool in group.members() {
-                        if flyout_row(ui, tool, tool == shown, &key) {
+                        let builtin = tool != Tool::Pen || chosen.is_none();
+                        if flyout_row(ui, tool, tr(tool.name()), tool == shown && builtin, &key) {
+                            if tool == Tool::Pen {
+                                self.tools.lock().choose_pen(None);
+                            }
                             picked = Some(tool);
+                        }
+                        if tool == Tool::Pen {
+                            for (id, name) in &pens {
+                                let active = tool == shown && chosen.as_ref() == Some(id);
+                                if flyout_row(ui, tool, tr(name), active, "") {
+                                    self.tools.lock().choose_pen(Some(id));
+                                    picked = Some(tool);
+                                }
+                            }
                         }
                     }
                 });
@@ -779,10 +823,10 @@ fn small(text: &str) -> egui::RichText {
         .color(color::TEXT)
 }
 
-fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> bool {
+fn flyout_row(ui: &mut Ui, tool: Tool, label: &str, current: bool, key: &str) -> bool {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
-    let resp = resp.labeled_toggle(egui::WidgetType::RadioButton, tr(tool.name()), current);
+    let resp = resp.labeled_toggle(egui::WidgetType::RadioButton, label, current);
     let p = ui.painter();
     // The toolbar still owns the press. Hit-test this frame’s popup geometry
     // directly, including when a move and release arrive in the same frame.
@@ -809,7 +853,7 @@ fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> bool {
     p.text(
         rect.left_center() + vec2(36.0, 0.0),
         Align2::LEFT_CENTER,
-        tr(tool.name()),
+        label,
         theme::body(),
         color::TEXT_STRONG,
     );

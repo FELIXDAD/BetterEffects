@@ -14,6 +14,8 @@
 //! The shell and the acceptance harness both run file commands through
 //! [`run_file_command`] / [`confirm_quit`], so they cannot drift apart.
 
+use std::sync::Arc;
+
 use bae_app::App;
 pub use bae_host::view::{MANIFEST_KEY, OpenComp, ViewState};
 use bae_model::{PrimPath, Stage};
@@ -47,9 +49,12 @@ pub fn capture(app: &App) -> Option<ViewState> {
 /// project). The session object stays (with its open audio device).
 pub fn restore(app: &mut App, doc: &Document) {
     let stage = doc.stage();
+    // Both scans only read effect names. Share the immutable prim specs and
+    // one set of indexes, without exporting or importing the Loro history.
+    let read = || stage.shared_reading_copy();
     #[cfg(windows)]
-    prepare_project_effects(app, doc);
-    read_project_plugins_first(app, stage);
+    prepare_project_effects(app, read);
+    read_project_plugins_first(app, read);
     if let Some(dialogs) = app.resource::<bae_ui_motion::SharedDialogs>() {
         let opened = doc.location().is_some() || doc.recovered().is_some();
         let warn = (opened || doc.origin().is_some())
@@ -118,16 +123,17 @@ pub fn restore(app: &mut App, doc: &Document) {
 
 /// The installed AE plug-ins that the project uses are read before the
 /// others, also while the user plays.
-fn read_project_plugins_first(app: &App, stage: &Stage) {
+fn read_project_plugins_first(app: &App, read: impl FnOnce() -> Arc<Stage>) {
     let Some(pending) = app.resource::<bae_app::PendingRegistrations>() else {
         return;
     };
-    let (pending, read) = (pending.clone(), stage.snapshot_reader());
+    let (pending, stage) = (pending.clone(), read());
     let spawned = std::thread::Builder::new()
         .name("bae-project-plugins".into())
-        .spawn(move || match read() {
-            Ok(stage) => pending.first(effects_used(&stage)),
-            Err(error) => tracing::warn!("the project's plug-ins: {error}"),
+        .spawn(move || {
+            let names = effects_used(&stage);
+            drop(stage);
+            pending.first(names);
         });
     if let Err(error) = spawned {
         tracing::warn!("the project's plug-ins: {error}");
@@ -173,12 +179,12 @@ fn effects_used(stage: &Stage) -> Vec<String> {
 }
 
 #[cfg(windows)]
-pub(crate) fn prepare_project_effects(app: &App, doc: &Document) {
+pub(crate) fn prepare_project_effects(app: &App, read: impl FnOnce() -> Arc<Stage>) {
     use bae_gpu::{GpuContext, wgpu};
     let Some(gpu) = app.resource::<std::sync::Arc<GpuContext>>() else {
         return;
     };
-    let stage = doc.stage();
+    let stage = read();
     let path = PrimPath::new(bae_motion::project_settings::PROJECT).unwrap();
     let high_precision = stage
         .prim(&path)
@@ -196,6 +202,42 @@ pub(crate) fn prepare_project_effects(app: &App, doc: &Document) {
 
 fn first_comp(stage: &Stage) -> Option<PrimPath> {
     query::comps(stage).into_iter().next()
+}
+
+/// An idle effect saves the current file through File > Save. It cannot
+/// choose another path or consent to dropping data on the user's behalf.
+/// Never consume another save's reply or queue a second save behind it.
+#[cfg(any(test, windows, target_os = "macos"))]
+pub fn save_for_effect(
+    app: &mut App,
+    doc: &mut Document,
+    workspace: &mut crate::ui::Workspace,
+) -> Result<String, String> {
+    if doc.is_saving() {
+        return Err("save already in progress".into());
+    }
+    if doc.read_only() || doc.versions().lock().viewing.is_some() {
+        return Err("read-only project".into());
+    }
+    if doc.save_destination().is_none() {
+        return Err("no project file".into());
+    }
+    match run_file_command(
+        app,
+        doc,
+        workspace,
+        &mut files::NoDialogs,
+        &Invocation::new(bae_ui::action::ids::SAVE),
+        None,
+    ) {
+        Some(FileOutcome::Saved) => Ok(String::new()),
+        Some(FileOutcome::Saving) => {
+            let done = doc.wait_save().ok_or("no save result")?;
+            done.result.map_err(|e| e.to_string())?;
+            Ok(String::new())
+        }
+        _ => Err("project was not saved".into()),
+    }
 }
 
 /// Run a file command with the view saved into the project and, when another
@@ -389,6 +431,7 @@ fn stop_rendering(app: &App, dialogs: &mut dyn FileDialogs) -> bool {
     }
     if let Some(queue) = app.resource::<bae_ui_motion::SharedRenderQueue>() {
         queue.lock().stop();
+        tracing::info!("quitting: waiting for the render queue to close its output files");
         let deadline = std::time::Instant::now() + RENDER_STOPS;
         while queue.lock().is_running() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -499,7 +542,9 @@ mod tests {
         let far = project("Vendor Far", None);
         let near = project("Vendor Near", Some(("Far.bae", far)));
         let own = project("Vendor Own", Some(("Near.bae", near)));
-        let mut used = effects_used(&own);
+        let snapshot = own.reading_copy();
+        drop(own);
+        let mut used = effects_used(&snapshot);
         used.sort_unstable();
         assert_eq!(used, ["Vendor Far", "Vendor Near", "Vendor Own"]);
     }

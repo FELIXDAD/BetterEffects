@@ -82,6 +82,42 @@ pub(super) fn comp_switch(head: Rect, cols: &Cols, nth: usize) -> Rect {
 /// The zoom slider's track.
 const ZOOM_TRACK: egui::Color32 = egui::Color32::from_rgb(0x4b, 0x4b, 0x4b);
 
+type Handle = fn(f32, f32, f32) -> Vec<Pos2>;
+
+thread_local! {
+    static HANDLE: std::cell::Cell<Handle> = const { std::cell::Cell::new(flag) };
+}
+
+pub(super) fn bind_playhead(style: bae_ui::skin::SkinStyle) {
+    use bae_ui::skin::Playhead;
+    HANDLE.set(match style.timeline.playhead {
+        Playhead::Flag => flag,
+        Playhead::Triangle => triangle,
+    });
+}
+
+fn flag(x: f32, bottom: f32, height: f32) -> Vec<Pos2> {
+    vec![
+        pos2(x - 5.0, bottom - height),
+        pos2(x + 5.0, bottom - height),
+        pos2(x + 5.0, bottom - 6.0),
+        pos2(x, bottom),
+        pos2(x - 5.0, bottom - 6.0),
+    ]
+}
+
+fn triangle(x: f32, bottom: f32, height: f32) -> Vec<Pos2> {
+    vec![
+        pos2(x - 6.5, bottom - height),
+        pos2(x + 6.5, bottom - height),
+        pos2(x, bottom),
+    ]
+}
+
+pub(super) fn playhead_line() -> Stroke {
+    Stroke::new(theme::skin_style().timeline.line, color::PLAYHEAD)
+}
+
 /// How many points a second the time graph goes by while the time indicator is held `beyond`
 /// points past its end (AE 26.2.1: 1400 at 5 pt, 1700 at 17 pt).
 fn ruler_speed(beyond: f32) -> f32 {
@@ -137,6 +173,55 @@ pub(crate) fn ruler_label(frame: i64, rate: FrameRate, step: i64) -> String {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RulerStyle {
+    label: fn(i64, FrameRate, i64) -> String,
+    major: f32,
+    minor: f32,
+    empty_ticks: fn(f32) -> (u16, f32),
+}
+
+const CLASSIC: RulerStyle = RulerStyle {
+    label: ruler_label,
+    major: 7.,
+    minor: 5.,
+    empty_ticks: |_| (15, 6.),
+};
+
+thread_local! {
+    static RULER: std::cell::Cell<RulerStyle> = const { std::cell::Cell::new(CLASSIC) };
+}
+
+pub(super) fn bind_ruler(style: bae_ui::skin::SkinStyle) {
+    use bae_ui::skin::Ruler;
+    RULER.set(match style.timeline.ruler {
+        Ruler::Classic => CLASSIC,
+        Ruler::Compact => RulerStyle {
+            label: compact_label,
+            major: 5.,
+            minor: 3.,
+            empty_ticks: |width| {
+                let spacing = theme::skin_style().timeline.label_spacing;
+                ((width / spacing).floor().max(1.) as u16, 4.)
+            },
+        },
+    });
+}
+
+pub(super) fn empty_ticks(width: f32) -> (u16, f32) {
+    (RULER.get().empty_ticks)(width)
+}
+
+fn compact_label(frame: i64, rate: FrameRate, step: i64) -> String {
+    let fps = widgets::timecode_base(rate.as_f64());
+    let (seconds, subframe) = (frame / fps, frame % fps);
+    if step < fps && subframe != 0 {
+        format!("{seconds}:{subframe:02}f")
+    } else {
+        format!("{seconds}s")
+    }
+}
+
 impl TimeAxis {
     /// Timecode names whole seconds; between them only the frame digits
     /// are needed. Frame and footage counts use the same origin as the readout.
@@ -158,6 +243,7 @@ impl TimeAxis {
         let last = rate.time_to_frame(self.start + self.span);
         let current = rate.time_to_frame(now);
         let highlight = self.frame_width(info) >= 9. && (first..=last).contains(&current);
+        let ruler = RULER.get();
         let label = |f: i64| {
             let frame = start + f;
             let text = if style.frames {
@@ -165,16 +251,16 @@ impl TimeAxis {
             } else if step < fps && frame.saturating_abs() % fps >= step {
                 format!("{:02}f", frame.saturating_abs() % fps)
             } else if frame < 0 {
-                format!("-{}", ruler_label(frame.saturating_abs(), rate, step))
+                format!("-{}", (ruler.label)(frame.saturating_abs(), rate, step))
             } else {
-                ruler_label(frame, rate, step)
+                (ruler.label)(frame, rate, step)
             };
             let x = self.x(rate.frame_to_time(f));
             let active = highlight && f == current;
             let tint = if active { color::ACCENT } else { color::TEXT };
             let galley = p.layout_no_wrap(text, theme::small(), tint);
             let half = galley.size() * 0.5;
-            let center = if active {
+            let center = if active || f == 0 {
                 (x.max(self.left + half.x + 1.)).min(self.left + self.width - half.x - 1.)
             } else {
                 x
@@ -184,7 +270,11 @@ impl TimeAxis {
         for f in (first..=last).step_by(step as usize) {
             let x = self.x(rate.frame_to_time(f));
             if ticks {
-                let len = if (start + f) % fps == 0 { 7. } else { 5. };
+                let len = if (start + f) % fps == 0 {
+                    ruler.major
+                } else {
+                    ruler.minor
+                };
                 p.vline(x, (y + 11.5 - len)..=y + 11.5, Stroke::new(1.0, TICK));
             }
             if !highlight || (x - self.x(now)).abs() >= 40. {
@@ -228,6 +318,7 @@ impl TimelinePanel {
         };
         // AE 26: the time in blue, 15 pt, the frames under it in dark blue.
         let tc = Rect::from_min_size(head.min + vec2(13.0, 0.0), vec2(84.0, head.height() - 1.0));
+        let mut time_right = tc.right();
         // AE: a click on the time makes it a field; Enter goes to the typed
         // time ("+20" frames on, "300" = 3:00, "013417" = 1:34:17).
         if let Some(buf) = &mut self.time_edit {
@@ -248,22 +339,24 @@ impl TimelinePanel {
                 self.time_edit = None;
             }
         } else {
-            p.text(
+            let painted = p.text(
                 pos2(tc.left(), head.top() + if show_both { 7.5 } else { 15.0 }),
                 Align2::LEFT_CENTER,
                 &primary,
                 theme::font(15.0),
                 color::ACCENT,
             );
+            time_right = time_right.max(painted.right());
         }
         if show_both {
-            p.text(
+            let painted = p.text(
                 pos2(tc.left() - 2.0, head.top() + 22.0),
                 Align2::LEFT_CENTER,
                 format!("{alternate} ({:.2} fps)", info.frame_rate.as_f64()),
                 theme::small(),
                 color::ACCENT_DARK,
             );
+            time_right = time_right.max(painted.right());
         }
         // The line under the header.
         p.hline(
@@ -295,7 +388,7 @@ impl TimelinePanel {
 
         // Search field, between the current time and the comp switches
         // (AE 26: from 100 pt to 374 pt, 18 pt high).
-        self.search_ui(ui, head, cols);
+        self.search_ui(ui, head, cols, time_right);
 
         // Graph Editor switch (AE's comp button; Shift+F3).
         let ge = comp_switch(head, cols, 0);
@@ -743,21 +836,11 @@ impl TimelinePanel {
             14.
         };
         p.add(Shape::convex_polygon(
-            vec![
-                pos2(x - 5.0, handle_bottom - height),
-                pos2(x + 5.0, handle_bottom - height),
-                pos2(x + 5.0, handle_bottom - 6.0),
-                pos2(x, handle_bottom),
-                pos2(x - 5.0, handle_bottom - 6.0),
-            ],
+            HANDLE.get()(x, handle_bottom, height),
             color::PLAYHEAD,
             Stroke::NONE,
         ));
-        p.vline(
-            x,
-            handle_bottom - 6.0..=ruler.bottom(),
-            Stroke::new(1.0, color::PLAYHEAD),
-        );
+        p.vline(x, handle_bottom - 6.0..=ruler.bottom(), playhead_line());
 
         // Interaction: the ruler (CTI, `follow_ruler`), beside the work area bar too, then
         // the bar over it.
@@ -1084,16 +1167,119 @@ impl TimelinePanel {
                 },
             ),
         );
-        // Horizontal scroll when zoomed: shift+wheel / trackpad.
-        if let Some((_, axis, _)) = comp
-            && self.zoom > 0.0
-            && ui.rect_contains_pointer(Rect::from_min_max(pos2(graph_left, 0.0), foot.max))
-        {
-            let dx = ui.input(|i| i.smooth_scroll_delta.x);
+    }
+}
+
+/// The footer and Time Navigator show the same interval. Keep the hit test
+/// before the ruler and rows, but paint after the footer's background.
+pub(super) struct TimeScroll {
+    track: Rect,
+    width: f32,
+    end: Time,
+    bright: bool,
+}
+
+impl TimeScroll {
+    fn thumb(&self, start: Time) -> Rect {
+        let travel = self.track.width() - self.width;
+        let x = self.track.left() + travel * (start.0 as f64 / self.end.0 as f64) as f32;
+        Rect::from_min_size(
+            pos2(x, self.track.top()),
+            vec2(self.width, self.track.height()),
+        )
+    }
+
+    pub(super) fn paint(self, p: &egui::Painter, start: Time) {
+        let shade = if self.bright {
+            color::ICON
+        } else {
+            color::ICON_DIM
+        };
+        p.rect_filled(self.track, 3.0, color::SEPARATOR);
+        p.rect_filled(self.thumb(start), 3.0, shade);
+    }
+}
+
+impl TimelinePanel {
+    pub(super) fn scroll_time(
+        &mut self,
+        ui: &Ui,
+        graph: Rect,
+        foot: Rect,
+        duration: Time,
+        axis: &mut TimeAxis,
+    ) -> Option<TimeScroll> {
+        let end = duration - axis.span;
+        // Shift+wheel and horizontal trackpads operate over the time pane,
+        // even in a dock too narrow for the thumb.
+        if ui.rect_contains_pointer(graph) {
+            let dx = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.x));
             if dx != 0.0 {
-                self.scroll = axis.start - Time((f64::from(dx) * axis.per_point()) as i64);
+                let by = Time((f64::from(dx) * axis.per_point()) as i64);
+                axis.start = (axis.start - by).clamp(Time::ZERO, end);
+                self.scroll = axis.start;
             }
         }
+        let y = foot.center().y;
+        let track =
+            Rect::from_x_y_ranges(axis.left + 110.0..=foot.right() - 4.0, y - 4.0..=y + 4.0);
+        let width = (track.width() * (axis.span.0 as f64 / duration.0 as f64) as f32).max(16.0);
+        let travel = track.width() - width;
+        if travel <= 0.0 {
+            return None;
+        }
+        let response = ui
+            .interact(
+                track.expand2(vec2(0., 3.)),
+                ui.id().with("time_scroll"),
+                Sense::drag(),
+            )
+            .labeled(egui::WidgetType::ScrollBar, tr("Scroll Timeline"));
+        let primary = egui::PointerButton::Primary;
+        let bar = TimeScroll {
+            track,
+            width,
+            end,
+            bright: response.hovered() || response.dragged_by(primary),
+        };
+        if response.drag_started_by(primary)
+            && let Some(at) = ui
+                .input(|i| i.pointer.press_origin())
+                .or(response.interact_pointer_pos())
+        {
+            let thumb = bar.thumb(axis.start);
+            if thumb.x_range().contains(at.x) {
+                self.drag = Some(Drag::TimeScroll {
+                    origin: at.x,
+                    from: axis.start,
+                });
+            } else {
+                let page = if at.x < thumb.left() {
+                    axis.start - axis.span
+                } else {
+                    axis.start + axis.span
+                };
+                axis.start = page.clamp(Time::ZERO, end);
+                self.scroll = axis.start;
+            }
+        }
+        if let Some(Drag::TimeScroll { origin, from }) = self.drag {
+            if let Some(at) = response.interact_pointer_pos() {
+                let fraction = f64::from(at.x - origin) / f64::from(travel);
+                let by = Time((fraction * end.0 as f64).round() as i64);
+                axis.start = from.saturating_add(by).clamp(Time::ZERO, end);
+                self.scroll = axis.start;
+            }
+            if !response.dragged_by(primary) {
+                self.drag = None;
+            }
+        }
+        if response.hovered() {
+            response.on_hover_text(tr(
+                "Drag to scroll or click beside the slider to move one page.",
+            ));
+        }
+        Some(bar)
     }
 }
 

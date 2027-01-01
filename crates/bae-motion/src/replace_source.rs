@@ -70,6 +70,7 @@ fn yes() -> bool {
 
 impl Command for ReplaceSource {
     type Params = ReplaceSourceParams;
+    bae_model::read_command_params!(ReplaceSourceParams { layers, source, expressions = yes });
     type Output = LayersOutput;
     const ID: &'static str = "layer.replace_source";
     const TITLE: &'static str = "Replace Layer Source";
@@ -189,6 +190,7 @@ pub struct SetLayerNameParams {
 
 impl Command for SetLayerName {
     type Params = SetLayerNameParams;
+    bae_model::read_command_params!(SetLayerNameParams { layer, name, expressions = yes });
     type Output = ();
     const ID: &'static str = "layer.set_name";
     const TITLE: &'static str = "Rename Layer";
@@ -269,6 +271,7 @@ pub struct ReplaceUsageParams {
 
 impl Command for ReplaceUsage {
     type Params = ReplaceUsageParams;
+    bae_model::read_command_params!(ReplaceUsageParams { item, source });
     type Output = LayersOutput;
     const ID: &'static str = "item.replace_usage";
     const TITLE: &'static str = "Replace Footage Usage";
@@ -314,6 +317,7 @@ pub struct ImportReplaceUsageOutput {
 
 impl Command for ImportReplaceUsage {
     type Params = ImportReplaceUsageParams;
+    bae_model::read_command_params!(ImportReplaceUsageParams { file, item, parent = default });
     type Output = ImportReplaceUsageOutput;
     const ID: &'static str = "item.import_replace_usage";
     const FILESYSTEM: bool = true;

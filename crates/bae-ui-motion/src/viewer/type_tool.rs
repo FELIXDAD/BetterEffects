@@ -424,7 +424,6 @@ fn hit_text(
     for l in comp.layers.iter() {
         if let Some(doc) = l.text.as_deref()
             && l.visible
-            && !l.switches.guide
             && !query::is_locked(stage, &l.path)
             && let Some(layout) = crate::ae_panels::character::hit_layout(doc)
         {
@@ -940,6 +939,8 @@ pub(super) fn frame(
     let out = shown.response.response.clone();
     if !e.focused_once {
         out.request_focus();
+        #[cfg(target_os = "linux")]
+        e.start_ime(ui, view);
         e.focused_once = true;
     }
     // AE puts the insertion point where the text was clicked (otherwise at

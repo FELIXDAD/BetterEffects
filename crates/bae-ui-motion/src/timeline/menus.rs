@@ -19,7 +19,8 @@ pub(crate) fn label_popup(
     if swatch.clicked() {
         select();
     }
-    common::popup_menu(&swatch, &mut |ui| {
+    // A drag on this swatch reorders the row underneath.
+    bae_ui::native_menu::show_popup(egui::Popup::menu(&swatch), &mut |ui| {
         if let Some(Node::Submenu(sub)) = catalog_entry("Edit", "Label") {
             for node in sub.children {
                 match node {
@@ -35,10 +36,41 @@ pub(crate) fn label_popup(
 pub(crate) fn keyframe_assistant_menu(
     ui: &mut Ui,
     cx: &mut PanelContext<'_>,
-    _session: &SharedSession,
+    session: &SharedSession,
 ) {
     if let Some(n) = catalog_entry("Animation", "Keyframe Assistant") {
         catalog_node(ui, cx, n);
+    }
+    let entries = bae_ui::data::installed();
+    if entries.iter().any(|e| e.kind == "easing") {
+        common::submenu(ui, tr("Easing Presets"), &mut |ui| {
+            let keys = session.lock().selected_keys.clone();
+            easing_menu(ui, cx, &keys, &entries);
+        });
+    }
+}
+
+pub(crate) fn easing_menu(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    keys: &[bae_motion::KeyRef],
+    entries: &[bae_ui::data::Entry],
+) {
+    let chosen = ui
+        .add_enabled_ui(!keys.is_empty(), |ui| {
+            bae_ui::data::pick(ui, entries, "easing")
+        })
+        .inner;
+    if let Some(pair) = chosen.and_then(|e| e.payload.downcast_ref::<[bae_model::Ease; 2]>())
+        && let Some(mut d) = super::dialogs::VelocityDialog::new(cx.stage, keys.to_vec())
+    {
+        d.ease_in.fill(pair[0]);
+        d.ease_out.fill(pair[1]);
+        d.continuous = pair[0].speed == pair[1].speed;
+        let edits = super::dialogs::velocity_edits(cx.stage, &d);
+        if !edits.is_empty() {
+            cx.invoke_with("key.edit", serde_json::json!({"edits":edits}));
+        }
     }
 }
 
@@ -552,7 +584,7 @@ pub(super) fn modes_in(nodes: &[Node]) -> Vec<(&'static str, String)> {
 /// AE's title of a catalog item on this platform.
 pub(crate) fn menu_title(title: &'static str) -> &'static str {
     match title {
-        "Reveal in Explorer" if cfg!(target_os = "macos") => "Reveal in Finder",
+        "Reveal in Explorer" => catalog::shown_title(title),
         t => t,
     }
 }
@@ -659,7 +691,7 @@ fn catalog_item(
             bae_ui::widgets::paint_check(ui.painter(), mark, color);
         }
     }
-    if line.clicked() {
+    if bae_ui::native_menu::picked(&line) {
         let params = if it.params.is_empty() {
             json!({})
         } else {

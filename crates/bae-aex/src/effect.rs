@@ -2057,6 +2057,23 @@ impl Repeated {
 }
 
 impl AexEffect {
+    /// A frame snapshot may still own the old implementation after removal.
+    /// It must not receive idle callbacks or reappear through Preferences.
+    pub(crate) fn retire(
+        registries: &bae_plugin::AppEffectRegistries,
+        names: &std::collections::BTreeSet<String>,
+    ) {
+        PLUGINS.lock().retain(|weak| {
+            weak.upgrade().is_some_and(|effect| {
+                !names.contains(&effect.def.match_name)
+                    || effect
+                        .registries
+                        .as_ref()
+                        .is_none_or(|r| !Arc::ptr_eq(&r.effects, &registries.effects))
+            })
+        });
+    }
+
     /// Registered effects receive idle time and interactive selectors.
     pub(crate) fn track(effect: &Arc<Self>) {
         let mut plugins = PLUGINS.lock();
@@ -2111,6 +2128,15 @@ impl AexEffect {
         let Some(registries) = &self.registries else {
             return;
         };
+        let id = bae_render::effect::registry_id(&self.def.match_name);
+        if !registries.effects.get(&id).is_some_and(|current| {
+            std::ptr::eq(
+                Arc::as_ptr(&current).cast::<()>(),
+                std::ptr::from_ref(self).cast(),
+            )
+        }) {
+            return;
+        }
         let mut effect = Self::new(
             self.def.clone(),
             self.plugin.clone(),
@@ -2123,7 +2149,6 @@ impl AexEffect {
         effect.registries = Some(registries.clone());
         let effect = Arc::new(effect);
         Self::track(&effect);
-        let id = bae_render::effect::registry_id(&self.def.match_name);
         let owner = bae_app::Owner::plugin(crate::catalog::OWNER);
         if let Err(e) = registries.effects.replace(owner, id.as_ref(), effect) {
             tracing::warn!("{id}: {e}");
@@ -2249,8 +2274,10 @@ impl AexEffect {
     /// What the plug-in is told besides values and pixels: its parameters
     /// over time, its comp and its layer's masks.
     fn context(&self, params: &EffectParams<'_>) -> FrameContext {
+        let own = Self::own_place(params);
         FrameContext {
             animation: self.animation(params),
+            fixed_layer: own.is_some_and(|(layer, _)| layer.fixed_layer),
             comp: params.comp.map(|c| comp_info(c, params.scale)),
             masks: masks(params),
             same: Vec::new(),
@@ -2276,7 +2303,7 @@ impl AexEffect {
             sounds: Vec::new(),
             ahead: false,
             queue_rendering: ACTIVE_QUEUES.load(std::sync::atomic::Ordering::Relaxed) != 0,
-            place: Self::own_place(params).map(|(_, place)| place),
+            place: own.map(|(_, place)| place),
             beside: Self::beside(params),
             ocio: params.ocio.map(ocio_names),
             masks_move: params.masks_move,
@@ -2849,24 +2876,43 @@ impl AexEffect {
     /// layer with its masks and first effects at that comp time. Nothing for a
     /// collapsed comp without effects (AE 26.2.1 has no pixels for it).
     fn render_dependency(params: &EffectParams<'_>, r: LayerRender) -> Option<LayerDependency> {
-        let layer = params
-            .comp_layers
-            .iter()
-            .find(|l| l.ae_id.unwrap_or_else(|| layer_id(&l.path)) == r.layer)?;
-        let stage = match layer.effects.get(r.effects as usize) {
-            Some((effect, _)) => LayerStage::BeforeEffect {
-                effect: effect.clone(),
-                native_motion_blur: true,
-            },
-            None => {
-                let shows_comp = |f: &bae_render::effect::LayerFacts| {
-                    f.collapse && f.source.as_ref().is_some_and(|s| s.kind == "comp")
-                };
-                if layer.effects.is_empty() && layer.facts.as_deref().is_some_and(shows_comp) {
-                    return None;
-                }
-                LayerStage::Rendered
+        fn find(layers: &[SceneLayer], id: u32) -> Option<(&SceneLayer, Option<&PrimPath>)> {
+            if let Some(layer) = layers
+                .iter()
+                .find(|l| l.ae_id.unwrap_or_else(|| layer_id(&l.path)) == id)
+            {
+                return Some((layer, None));
             }
+            layers.iter().find_map(|l| {
+                let comp = l.nested.as_ref()?;
+                let (layer, inside) = find(&comp.layers, id)?;
+                Some((layer, inside.or(Some(&comp.comp.path))))
+            })
+        }
+        let (layer, nested) = find(params.comp_layers, r.layer)?;
+        if layer.effects.is_empty()
+            && layer
+                .facts
+                .as_deref()
+                .is_some_and(|f| f.collapse && f.source.as_ref().is_some_and(|s| s.kind == "comp"))
+        {
+            return None;
+        }
+        let before = layer
+            .effects
+            .get(r.effects as usize)
+            .map(|(p, _)| p.clone());
+        let stage = if nested.is_some() || r.full {
+            LayerStage::Checkout(Box::new(bae_render::effect::LayerCheckout {
+                comp: nested.cloned(),
+                before,
+                full: r.full,
+            }))
+        } else {
+            before.map_or(LayerStage::Rendered, |effect| LayerStage::BeforeEffect {
+                effect,
+                native_motion_blur: true,
+            })
         };
         Some(LayerDependency {
             layer: layer.path.clone(),
@@ -2886,6 +2932,16 @@ impl AexEffect {
             params.comp_time.as_seconds()
                 + (t.seconds() - params.time.as_seconds()) * params.layer_time_scale,
         );
+        self.layer_at_comp_time(params, param, time)
+    }
+
+    /// Editors have already mapped the checkout to the composition clock.
+    fn layer_at_comp_time(
+        &self,
+        params: &EffectParams<'_>,
+        param: u32,
+        time: Time,
+    ) -> Option<LayerDependency> {
         if param == 0 {
             let layer = params.effect.path.parent()?.parent()?;
             let effect = params.effect.path.clone();
@@ -6122,6 +6178,38 @@ mod tests {
     }
 
     #[test]
+    fn still_lights_only_the_owning_layer_can_confirm_the_state() {
+        let comp = slot_comp(2);
+        let mut layers = bae_render::graph::scene_layers(
+            &comp,
+            None,
+            bae_render::effect::LayerDetail::Placement,
+        );
+        let effect = AexEffect::new(
+            slot_def(),
+            unstartable("Slots"),
+            vec![],
+            EffectCaps::default(),
+        );
+        let context = |layers: &[SceneLayer]| {
+            let p = EffectParams {
+                comp_layers: layers,
+                document: 100,
+                ..EffectParams::new(&comp.layers[1].effects[0])
+            };
+            let bytes = serde_json::to_vec(&effect.context(&p).silent()).unwrap();
+            serde_json::from_slice::<FrameContext>(&bytes).unwrap()
+        };
+        assert!(!context(&[]).fixed_layer);
+        layers[0].fixed_layer = true;
+        assert!(!context(&layers).fixed_layer);
+        layers[1].fixed_layer = true;
+        let c = context(&layers);
+        assert_eq!(c.place, Some(0));
+        assert!(c.fixed_layer);
+    }
+
+    #[test]
     fn disabled_plugin_reuses_the_second_pass() {
         let Some(gpu) = bae_gpu::testing::shared_context() else {
             return;
@@ -6750,6 +6838,19 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(inputs(&instance), [(7, layer.clone(), LayerStage::Source)]);
+        let time = Time::from_seconds(1.2);
+        for (choice, stage) in [(2, LayerStage::Masks), (3, LayerStage::EffectsAndMasks)] {
+            instance
+                .params
+                .push((bae_model::effect::layer_stage_id(107), Value::Int(choice)));
+            let params = EffectParams::new(&instance);
+            let dep = fx.layer_at_comp_time(&params, 7, time).unwrap();
+            assert_eq!(dep.layer, layer);
+            assert_eq!(dep.stage, stage);
+            assert_eq!(dep.time, time);
+            assert!(fx.layer_at_comp_time(&params, 107, time).is_none());
+            instance.params.pop();
+        }
         instance.params = vec![(109, Value::PrimRef(layer.clone()))];
         assert_eq!(inputs(&instance), [(9, layer, LayerStage::Source)]);
     }

@@ -208,9 +208,11 @@ fn says_it_is_official(package: &Path) -> Result<()> {
     let (product, version) = file.and_then(named).unwrap_or_default();
     let version: Vec<u32> = version.split('.').flat_map(str::parse).collect();
     let before = product.starts_with("BAE") && version[..] < SAYS_SO[..];
-    // (A disk image can be looked into on a Mac only, and is made there.)
+    // Never sign a BAE disk image without checking both executables on a Mac.
     let image = package.extension().is_some_and(|e| e == "dmg");
-    if before || image && !cfg!(target_os = "macos") {
+    if image && product == "BAE" {
+        ensure!(cfg!(target_os = "macos"), "sign BAE disk images on a Mac");
+    } else if before || image && !cfg!(target_os = "macos") {
         return Ok(());
     }
     is_official(package)
@@ -222,6 +224,31 @@ pub(crate) fn is_official(package: &Path) -> Result<()> {
     let work = tempfile::tempdir()?;
     let root = match package.is_dir() {
         true => package.to_owned(),
+        false if package.extension().is_some_and(|e| e == "AppImage") => {
+            use sha2::{Digest, Sha256};
+            // Read the payload without executing the program on the signing machine.
+            let mut runtime = vec![0; 944_632];
+            std::fs::File::open(package)?.read_exact(&mut runtime)?;
+            ensure!(
+                to_hex(&Sha256::digest(&runtime))
+                    == "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d",
+                "unknown AppImage runtime"
+            );
+            let root = work.path().join("AppDir");
+            let done = std::process::Command::new("unsquashfs")
+                .arg("-offset")
+                .arg(runtime.len().to_string())
+                .arg("-d")
+                .arg(&root)
+                .arg(package)
+                .status()
+                .context("install squashfs-tools to inspect AppImages")?;
+            ensure!(
+                done.success() && root.join("AppRun").is_file() && root.join("bae").is_file(),
+                "invalid AppImage"
+            );
+            root
+        }
         false => crate::delta::unpack(package, &work.path().join("package"))?,
     };
     let at = package.display();
@@ -322,9 +349,16 @@ mod tests {
 
     #[test]
     fn packages_say_what_they_are() {
-        let of = |file| named(file).map(|(p, v)| format!("{p} {v}"));
+        let of = |file: &str| named(file).map(|(p, v)| format!("{p} {v}"));
         assert_eq!(of("BAE-0.2.7-x86_64-windows.zip").unwrap(), "BAE 0.2.7");
         assert_eq!(of("BAE-0.2.7-aarch64-macos.dmg").unwrap(), "BAE 0.2.7");
+        assert_eq!(of("BAE-0.2.18-x86_64-macos.dmg").unwrap(), "BAE 0.2.18");
+        for suffix in ["linux.tar.gz", "linux.AppImage"] {
+            assert_eq!(
+                of(&format!("BAE-0.2.18-x86_64-{suffix}")).unwrap(),
+                "BAE 0.2.18"
+            );
+        }
         assert_eq!(
             of("BAE-CLI-0.2.7-windows-x64.zip").unwrap(),
             "BAE-CLI 0.2.7"

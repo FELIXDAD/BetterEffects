@@ -89,3 +89,21 @@ fn fresh(effect: &Arc<dyn Effect>) -> Arc<dyn Effect> {
     }
     Arc::new(Again(effect.clone()))
 }
+
+/// A font that is installed while BAE runs is another picture of a text, and of nothing else.
+#[test]
+fn fonts_count_where_there_is_text() {
+    let mut h = Harness::new();
+    let (comp, ..) = h.comp_with_layers();
+    let mut used = EffectsInUse::default();
+    let first = used.fonts(&h.stage, 1);
+    assert_eq!(used.fonts(&h.stage, 2), first, "there is no text");
+    h.run(
+        "layer.create",
+        json!({"comp": comp, "kind": "text", "text": "A"}),
+    );
+    assert_eq!(used.fonts(&h.stage, 2), first, "they are the same fonts");
+    let other = used.fonts(&h.stage, 3);
+    assert_ne!(other, first);
+    assert_eq!(used.fonts(&h.stage, 3), other);
+}

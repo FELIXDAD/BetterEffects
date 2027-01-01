@@ -121,6 +121,10 @@ impl Columns {
     pub(crate) fn visible(&self, c: Column) -> bool {
         c == Column::Name || self.shown[c as usize]
     }
+    fn toggle_names(&mut self) {
+        self.layer_names = !self.layer_names;
+    }
+
     pub(super) fn toggle(&mut self, c: Column) {
         if c != Column::Name {
             self.shown[c as usize] = !self.visible(c);
@@ -378,7 +382,7 @@ impl Columns {
         if header.clicked()
             && on.is_some_and(|x| cols.x(Column::Name) <= x && x < cols.right(Column::Name))
         {
-            self.layer_names = !self.layer_names;
+            self.toggle_names();
         }
         if header.secondary_clicked() {
             ui.data_mut(|d| {
@@ -546,4 +550,92 @@ impl Cols {
         }
         clicked
     }
+}
+
+/// Allocated only once a plug-in has asked for per-composition layout.
+#[derive(Debug, Default)]
+pub(crate) struct PluginColumns {
+    active: Option<PrimPath>,
+    before: Option<[bool; 2]>,
+    saved: std::collections::HashMap<PrimPath, [bool; 2]>,
+    pending: std::collections::HashMap<PrimPath, [Option<bool>; 2]>,
+}
+
+impl PluginColumns {
+    pub(crate) fn read(&self, comp: &PrimPath, slot: usize) -> Option<bool> {
+        self.pending.get(comp).and_then(|v| v[slot]).or_else(|| {
+            self.saved
+                .get(comp)
+                .or(self.before.as_ref())
+                .map(|v| v[slot])
+        })
+    }
+
+    pub(super) fn remember(&mut self, columns: &Columns) {
+        if let Some(comp) = &self.active {
+            let now = [columns.layer_names, columns.visible(Column::Modes)];
+            if self.saved.get(comp) != Some(&now) {
+                self.saved.insert(comp.clone(), now);
+            }
+        }
+    }
+
+    pub(crate) fn request(&mut self, comp: &PrimPath, changes: [Option<bool>; 2]) {
+        let slots = self.pending.entry(comp.clone()).or_default();
+        for (slot, value) in slots.iter_mut().zip(changes) {
+            if value.is_some() {
+                *slot = value;
+            }
+        }
+    }
+
+    pub(super) fn activate(&mut self, comp: Option<&PrimPath>, columns: &mut Columns) {
+        let Some(comp) = comp else { return };
+        let now = [columns.layer_names, columns.visible(Column::Modes)];
+        let mut next = now;
+        if self.active.as_ref() != Some(comp) {
+            if let Some(previous) = self.active.replace(comp.clone()) {
+                self.saved.insert(previous, now);
+            }
+            let default = *self.before.get_or_insert(now);
+            next = self.saved.get(comp).copied().unwrap_or(default);
+        } else if self.pending.is_empty() {
+            return;
+        }
+        if let Some([names, modes]) = self.pending.remove(comp) {
+            next = [names.unwrap_or(next[0]), modes.unwrap_or(next[1])];
+        }
+        if next[0] != columns.layer_names {
+            columns.toggle_names();
+        }
+        if next[1] != columns.visible(Column::Modes) {
+            columns.toggle(Column::Modes);
+        }
+        self.remember(columns);
+    }
+}
+
+#[test]
+fn plugin_column_changes_follow_comp_tabs_and_preserve_manual_edits() {
+    let mut columns = Columns::default();
+    let mut pending = PluginColumns::default();
+    let a = PrimPath::new("/A").unwrap();
+    let b = PrimPath::new("/B").unwrap();
+    let saved = serde_json::to_value(&columns).unwrap();
+    pending.request(&a, [Some(true), None]);
+    pending.request(&a, [None, Some(true)]);
+    assert_eq!(pending.read(&a, 1), Some(true));
+    pending.activate(Some(&a), &mut columns);
+    assert!(columns.layer_names && columns.visible(Column::Modes));
+    columns.toggle(Column::Modes);
+    pending.activate(Some(&b), &mut columns);
+    assert!(!columns.layer_names && !columns.visible(Column::Modes));
+    pending.activate(Some(&a), &mut columns);
+    assert!(columns.layer_names && !columns.visible(Column::Modes));
+    assert!(columns.visible(Column::Switches));
+    columns.toggle_names();
+    pending.remember(&columns);
+    assert_eq!(pending.read(&a, 0), Some(false));
+    assert_eq!(pending.read(&a, 1), Some(false));
+    assert_eq!(serde_json::to_value(&columns).unwrap(), saved);
 }

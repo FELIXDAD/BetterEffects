@@ -40,6 +40,7 @@ mod effect_files;
 pub mod embed;
 mod error;
 pub mod fonts;
+pub mod footage;
 pub mod pack;
 mod packet;
 pub mod report;
@@ -74,3 +75,6 @@ pub use trim::{
 pub fn register_commands(registry: &mut bae_model::CommandRegistry) {
     commands::register(registry);
 }
+
+#[cfg(test)]
+mod reader_cases;

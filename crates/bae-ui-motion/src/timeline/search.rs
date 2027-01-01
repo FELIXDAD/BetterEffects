@@ -34,8 +34,14 @@ pub(super) fn matching(nodes: &[Node], needle: &str) -> Vec<Node> {
 
 impl TimelinePanel {
     /// The field in the header row.
-    pub(super) fn search_ui(&mut self, ui: &mut Ui, head: Rect, cols: &Cols) {
+    pub(super) fn search_ui(&mut self, ui: &mut Ui, head: Rect, cols: &Cols, time_right: f32) {
+        // Reuse the painted bounds, including any wide or fallback glyphs.
         let left = head.left() + 100.0;
+        let left = if cfg!(target_os = "linux") {
+            left.max(time_right.ceil() + 7.0)
+        } else {
+            left
+        };
         let right = (head.left() + 374.0).min(head.left() + cols.viewport - 6.5 * 24.0);
         if right - left <= 60.0 {
             return;

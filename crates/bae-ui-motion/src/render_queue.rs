@@ -36,6 +36,7 @@ mod chrome;
 mod claims;
 mod filenames;
 mod item_menu;
+mod output_picker;
 pub(crate) use filenames::add as add_to_queue;
 pub mod ae_templates;
 pub(crate) mod scripting;
@@ -59,9 +60,9 @@ pub const FORMATS: &[ExportFormat] = &[
     ExportFormat::Exr,
     ExportFormat::H264,
     ExportFormat::Hevc,
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     ExportFormat::QuickTimeH264,
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     ExportFormat::QuickTimeHevc,
     ExportFormat::ProRes422,
     ExportFormat::ProRes,
@@ -437,7 +438,21 @@ pub fn format_available(format: ExportFormat) -> bool {
         || format == ExportFormat::QuickTimeAnimation
         || format.is_prores()
         || format.is_image()
-        || cfg!(target_os = "macos")
+        || cfg!(any(target_os = "macos", target_os = "linux"))
+}
+
+/// What this computer lacks to write `format`, though it is offered
+/// ([`format_available`]): English, for [`tr`]. Linux writes movies with the
+/// `ffmpeg` of its distribution, which not everybody has.
+#[cfg(target_os = "linux")]
+pub(crate) fn cannot_encode(format: ExportFormat) -> Option<&'static str> {
+    use bae_media::VideoCodec;
+    let codec = match format {
+        ExportFormat::H264 | ExportFormat::QuickTimeH264 => VideoCodec::H264,
+        ExportFormat::Hevc | ExportFormat::QuickTimeHevc => VideoCodec::Hevc,
+        _ => return None,
+    };
+    bae_media::missing_encoder(codec, bae_gpu::warm_up::request_redraw)
 }
 
 #[cfg(windows)]
@@ -576,10 +591,10 @@ pub fn default_channels(format: ExportFormat) -> Channels {
 
 /// A new output module's format: AE's Movie Default, "H.264 - Match Render
 /// Settings - 15 Mbps" (systems without an H.264 encoder: PNG Sequence).
-pub(crate) const DEFAULT_FORMAT: ExportFormat = if cfg!(any(target_os = "macos", windows)) {
-    ExportFormat::H264
-} else {
+pub(crate) const DEFAULT_FORMAT: ExportFormat = if cfg!(target_os = "android") {
     ExportFormat::Png
+} else {
+    ExportFormat::H264
 };
 
 /// Target bit rate of a new H.264 / HEVC output module, in Mbps (AE 26's
@@ -2114,6 +2129,8 @@ pub(crate) fn failure_message(error: &RenderError, tr: fn(&'static str) -> &'sta
         RenderError::NoMemoryAt { frame, .. } => {
             tr(NO_MEMORY).replace("{frame}", &frame.to_string())
         }
+        #[cfg(target_os = "linux")]
+        RenderError::NoEncoder(why) => tr(why).to_owned(),
         error => error.to_string(),
     }
 }
@@ -2988,6 +3005,7 @@ pub(crate) fn run_worker(
     let mut last_percent = 0;
     let mut completed = 0usize;
     let mut succeeded = true;
+    let mut failed = false;
     let count = queue.lock().batch.len().max(1);
     report(RenderEvent::Progress(0));
     let stage = snapshot.restore();
@@ -3114,6 +3132,7 @@ pub(crate) fn run_worker(
         };
         completed += 1;
         succeeded &= matches!(status, ItemStatus::Done { .. });
+        failed |= matches!(status, ItemStatus::Failed(_));
         if let Some(cause) = &cause {
             tracing::warn!("rendering {} failed: {cause}", job.comp);
         }
@@ -3138,14 +3157,20 @@ pub(crate) fn run_worker(
     report(RenderEvent::Finished {
         succeeded: finished,
     });
-    if finished && q.sound_when_done {
-        bae_platform::alert_sound();
-    }
+    let sound = q.sound_when_done;
     q.running = false;
     q.batch.clear();
     q.preview = None;
     if let Some(ctx) = &q.repaint {
         ctx.request_repaint();
+    }
+    drop(q);
+    if sound {
+        if failed {
+            bae_platform::RenderSound::Error.play();
+        } else if finished {
+            bae_platform::RenderSound::Complete.play();
+        }
     }
 }
 
@@ -3381,39 +3406,20 @@ impl Panel for RenderQueuePanel {
             return true;
         };
         let queue = shared(cx.resources);
-        let request = queue
-            .lock()
-            .item_mut(id)
-            .and_then(|i| i.outputs.get(index))
-            .map(|module| {
-                let initial = Path::new(&module.output);
-                bae_ui::files::SaveRequest {
-                    title: tr("Output Movie To").to_owned(),
-                    filters: vec![(
-                        tr(format_label(module.format)).to_owned(),
-                        vec![module.format.extension().to_owned()],
-                    )],
-                    directory: initial
-                        .parent()
-                        .filter(|dir| !dir.as_os_str().is_empty())
-                        .map(Path::to_owned),
-                    file_name: initial
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                }
-            });
-        if let Some(request) = request
+        let request = queue.lock().item_mut(id).and_then(|item| {
+            let module = item.outputs.get(index)?;
+            Some(module.output_request(&item.comp_name))
+        });
+        if let Some((request, folder, checked)) = request
             && let Some(picker) = cx.resources.get::<bae_ui::files::SharedFilePicker>()
-            && let Some(path) = picker.0.save(&request)
+            && let Some((path, folder)) = picker.0.save_output(&request, &folder, checked)
             && let Some(module) = queue
                 .lock()
                 .item_mut(id)
                 .and_then(|i| i.outputs.get_mut(index))
+            && !module.pick_output(&path, folder.as_deref())
         {
-            module.set_picked(&path);
-            module.naming = Default::default();
+            cx.notice(tr("Enter a single valid folder name."));
         }
         true
     }
@@ -4232,6 +4238,14 @@ fn item_ui(
                             )
                         }));
                     }
+                    let entries = bae_ui::data::installed();
+                    om.extend(entries.iter().filter_map(|e| {
+                        let p = e.payload.downcast_ref::<templates::Output>()?;
+                        Some((
+                            e.name.as_str(),
+                            p.settings().is_some_and(|(f, ..)| ui_format_available(f)),
+                        ))
+                    }));
                     let selected = templates::output_name(module, library);
                     let format = tr(format_label(module.format));
                     let output_label = match selected {
@@ -4488,6 +4502,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Not yet specified", "未指定"),
     ("Output Movie To", "将影片输出到"),
     (
+        "Enter a single valid folder name.",
+        "请输入一个有效的文件夹名。",
+    ),
+    (
         "Output modules must use different files.",
         "每个输出模块需要使用不同的文件。",
     ),
@@ -4644,6 +4662,21 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "This H.265 (HEVC) video needs a decoder that this computer does not have.",
         "这台电脑没有 H.265（HEVC）的解码器。",
     ),
+    #[cfg(target_os = "linux")]
+    (
+        "Exporting H.264 and HEVC needs FFmpeg, which is not installed. Install it and render again. Ubuntu, Debian: sudo apt install ffmpeg. Fedora: sudo dnf install ffmpeg. Arch: sudo pacman -S ffmpeg.",
+        "导出 H.264 和 HEVC 要用到 FFmpeg，这台电脑还没装。装好后再渲染。Ubuntu、Debian：sudo apt install ffmpeg；Fedora：sudo dnf install ffmpeg；Arch：sudo pacman -S ffmpeg。",
+    ),
+    #[cfg(target_os = "linux")]
+    (
+        "The installed FFmpeg cannot write this format. Install a complete FFmpeg (on Fedora the one of RPM Fusion) and render again, or choose another format.",
+        "装着的 FFmpeg 写不了这种格式。请换成完整的 FFmpeg（Fedora 用 RPM Fusion 里的）再渲染，或者改用别的格式。",
+    ),
+    #[cfg(target_os = "linux")]
+    (
+        "HEVC movies written on Linux have no alpha channel. Choose ProRes 4444, or no alpha channel.",
+        "在 Linux 上导出的 HEVC 不带 Alpha 通道。请选 ProRes 4444，或者不要 Alpha 通道。",
+    ),
     (
         "The system H.264 encoder is unavailable.",
         "系统 H.264 编码器不可用。",
@@ -4745,7 +4778,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
     #[cfg(windows)]
     probe_movie_formats();
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
     templates::register(app);
     crate::register_panel(
         app,
@@ -4828,6 +4861,102 @@ mod tests {
             ),
             bg_color: [0.0, 0.0, 0.0, 1.0],
             display_start: Time::ZERO,
+        }
+    }
+
+    #[test]
+    fn output_to_edits_one_subfolder_without_changing_the_filename() {
+        use bae_ui::files::{FilePicker, OpenRequest, SaveRequest, SharedFilePicker};
+
+        struct Pick {
+            checked: bool,
+            suggested: String,
+            choice: Option<Option<String>>,
+        }
+        impl FilePicker for Pick {
+            fn open(&self, _: &OpenRequest) -> Vec<PathBuf> {
+                Vec::new()
+            }
+            fn save_output(
+                &self,
+                save: &SaveRequest,
+                name: &str,
+                checked: bool,
+            ) -> Option<(PathBuf, Option<String>)> {
+                assert_eq!(name, self.suggested);
+                assert_eq!(checked, self.checked);
+                assert_eq!(save.directory.as_deref(), Some(Path::new("out")));
+                Some((Path::new("out").join(&save.file_name), self.choice.clone()?))
+            }
+        }
+
+        let comp = comp_info("/comps/a", "Main: Shot");
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let stage = Stage::new();
+        let queue = SharedRenderQueue::default();
+        for (format, still) in [
+            (ExportFormat::H264, false),
+            (ExportFormat::Wav, false),
+            (ExportFormat::Png, false),
+            (ExportFormat::Png, true),
+        ] {
+            let id = if still {
+                queue.lock().add_frame(&comp, Path::new("out"), 5)
+            } else {
+                queue
+                    .lock()
+                    .add_with_format(&comp, Path::new("out"), format)
+            };
+            queue.lock().add_output(id);
+            let module = |index: usize| queue.lock().item_mut(id).unwrap().outputs[index].clone();
+            let other = module(1).output;
+            let file = PathBuf::from(module(0).output)
+                .file_name()
+                .unwrap()
+                .to_owned();
+            let choose = |checked, suggested: &str, choice: Option<Option<&str>>| {
+                let mut resources = Resources::new();
+                resources.insert(queue.clone());
+                resources.insert(SharedFilePicker::new(Pick {
+                    checked,
+                    suggested: suggested.to_owned(),
+                    choice: choice.map(|folder| folder.map(str::to_owned)),
+                }));
+                let panel = bae_ui::PanelId::new("render_queue");
+                let mut requests = bae_ui::PanelRequests::default();
+                let mut cx = PanelContext::new(
+                    &panel,
+                    "render_queue",
+                    &stage,
+                    &author,
+                    &resources,
+                    &mut requests,
+                );
+                let inv = bae_ui::Invocation::with_params(
+                    CHOOSE_OUTPUT,
+                    serde_json::json!({"item":id, "module":0}),
+                );
+                assert!(RenderQueuePanel::default().on_action(&inv, &mut cx));
+                module(0)
+            };
+            let sub = choose(!still, "Main_ Shot", Some(Some("Delivery")));
+            assert_eq!(
+                Path::new(&sub.output),
+                Path::new("out").join("Delivery").join(&file)
+            );
+            assert!(sub.replace_agreed.is_none());
+            assert_eq!(choose(true, "Delivery", None).output, sub.output);
+            for name in ["", "..", "a/b", r"a\b", "D:dir"] {
+                assert_eq!(
+                    choose(true, "Delivery", Some(Some(name))).output,
+                    sub.output
+                );
+            }
+            let direct = choose(true, "Delivery", Some(None));
+            assert_eq!(Path::new(&direct.output), Path::new("out").join(&file));
+            assert_eq!(direct.replace_agreed.as_ref(), Some(&direct.output));
+            assert_eq!(choose(false, "Main_ Shot", None).output, direct.output);
+            assert_eq!(module(1).output, other);
         }
     }
 
@@ -5511,7 +5640,7 @@ mod tests {
         let item = &q.items()[0];
         assert_eq!((item.start, item.end, item.frame_count()), (3, 8, 6));
         let first = &item.outputs[0];
-        if cfg!(any(target_os = "macos", windows)) {
+        if DEFAULT_FORMAT == ExportFormat::H264 {
             assert_eq!(first.format, ExportFormat::H264);
             assert_eq!(
                 PathBuf::from(&first.output),
@@ -6371,7 +6500,7 @@ mod tests {
                     || f == ExportFormat::QuickTimeAnimation
                     || f.is_prores()
                     || f.is_image()
-                    || cfg!(target_os = "macos"),
+                    || cfg!(any(target_os = "macos", target_os = "linux")),
                 "{f:?}"
             );
         }
@@ -7109,7 +7238,7 @@ mod tests {
         let mut q = RenderQueue::default();
         let id = q.add(&comp_info("/comps/a", "A"), Path::new("/r"));
         let module = &q.items().iter().find(|i| i.id == id).unwrap().outputs[0];
-        if cfg!(any(target_os = "macos", windows)) {
+        if DEFAULT_FORMAT == ExportFormat::H264 {
             assert_eq!(
                 om_template(module),
                 Some("H.264 - Match Render Settings - 15 Mbps")
@@ -7523,29 +7652,54 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
-    /// Export ▸ Play Sound When Render Finishes: the system's alert sound
-    /// once every item of the batch has rendered, none when it is off.
+    /// One system event for the whole render, including a failed item before
+    /// a successful one. Stopping a render and disabling the preference stay silent.
     #[test]
-    fn a_finished_render_plays_the_alert_sound() {
+    fn render_sound_follows_the_batch_outcome() {
         let Some(gpu) = gpu() else {
             return;
         };
+        bae_platform::record_launches();
         let (stage, comp) = project();
         let info = bae_motion::query::comp_info(&stage, &comp).unwrap();
-        for sound in [true, false] {
+        let snapshot = crate::preview_snapshot::PreviewSnapshot::take(&stage);
+        for (fail, stop, sound) in [
+            (true, false, true),
+            (false, false, true),
+            (false, true, true),
+            (true, false, false),
+            (false, false, false),
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let queue = SharedRenderQueue::default();
-            {
+            let first = {
                 let mut q = queue.lock();
-                let id = q.add_with_format(&info, dir.path(), ExportFormat::Png);
-                let item = q.item_mut(id).unwrap();
-                item.outputs[0].output = dir.path().join("f_####.png").to_string_lossy().into();
-                (item.start, item.end) = (0, 1);
+                let mut add = |name: &str| {
+                    let id = q.add_with_format(&info, dir.path(), ExportFormat::Png);
+                    let item = q.item_mut(id).unwrap();
+                    item.outputs[0].output = dir.path().join(name).to_string_lossy().into();
+                    (item.start, item.end) = (0, 1);
+                    id
+                };
+                if fail {
+                    std::fs::write(dir.path().join("blocker"), b"x").unwrap();
+                }
+                let id = add(if fail {
+                    "blocker/f_####.png"
+                } else {
+                    "f_####.png"
+                });
+                if !stop {
+                    add("next_####.png");
+                }
                 q.sound_when_done = sound;
                 assert!(q.begin());
-            }
+                if stop {
+                    q.cancel(id);
+                }
+                id
+            };
             bae_platform::take_launches();
-            let snapshot = crate::preview_snapshot::PreviewSnapshot::take(&stage);
             run_worker(
                 &queue,
                 &snapshot,
@@ -7555,8 +7709,26 @@ mod tests {
                 AnimEvaluator::new(None),
                 None,
             );
-            let played = bae_platform::take_launches().contains(&bae_platform::Launch::Sound);
-            assert_eq!(played, sound);
+            let mut q = queue.lock();
+            assert_eq!(
+                matches!(q.item_mut(first).unwrap().status, ItemStatus::Failed(_)),
+                fail
+            );
+            let launches = bae_platform::take_launches();
+            assert_eq!(
+                launches.len(),
+                usize::from(sound && !stop),
+                "render sound count, fail={fail} stop={stop} sound={sound}"
+            );
+            if sound && !stop {
+                use bae_platform::{Launch, RenderSound};
+                let expected = if fail {
+                    RenderSound::Error
+                } else {
+                    RenderSound::Complete
+                };
+                assert_eq!(launches, [Launch::Sound(expected)]);
+            }
         }
     }
 

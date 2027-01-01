@@ -406,8 +406,21 @@ fn a_guide_is_changed_from_its_menu() {
         "not beside it"
     );
     h.escape();
-    h.right_click(300.0, 200.0);
-    let r = h.choose("Edit Position...  (300.00)");
+    let pos = h.screen(300.0, 200.0);
+    h.move_to(pos, Modifiers::NONE, Vec::new());
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.frame(vec![button(true)], Modifiers::NONE);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let edit = "Edit Position...  (300.00)";
+    assert!(h.labeled(edit).is_some(), "guide menu while held");
+    h.frame(vec![button(false)], Modifiers::NONE);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let r = h.choose(edit);
     assert!(r.invocations.is_empty(), "only the dialog opens");
     edited(&mut h, |d| d.guide.at = 160.0);
     assert_eq!(

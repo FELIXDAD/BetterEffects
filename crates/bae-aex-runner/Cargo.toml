@@ -159,5 +159,13 @@ crate-type = ["cdylib"]
 name = "aeio_reader"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "sampling_answers"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "port_answers"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true

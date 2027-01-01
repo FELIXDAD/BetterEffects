@@ -65,6 +65,8 @@ mod font_axes;
 mod font_records;
 mod footage_colors;
 mod found;
+mod inventory;
+pub use inventory::Inventory;
 mod legacy;
 mod liquify;
 pub(crate) mod lumetri;
@@ -100,6 +102,7 @@ pub use lumetri::place_luts;
 pub use open_comps::{OpenComps, comp_in_file, open_comps, with_open_comps};
 pub use packet::with_packet;
 pub use pard::is_pseudo;
+pub use path_names::with_extensions;
 pub(crate) use queue::ATTR as RENDER_QUEUE;
 pub use queue::{QueueChange, reconcile_render_queue, with_original_queue};
 pub use update::{back_up_aep, mended, patch, save_aep, save_aep_copy};
@@ -940,13 +943,13 @@ pub(crate) const GENERATOR: &str = "bae-aep-reader";
 /// Whether `attr` of `/project` keeps something of AE's for its next `.aep`:
 /// an effect's definition, the working space's profile.
 pub(crate) fn is_kept(attr: &str) -> bool {
-    pard::is_kept(attr) || color::is_kept(attr)
+    pard::is_kept(attr) || color::is_kept(attr) || attr.starts_with("extension:effect:")
 }
 
 /// Whether `attr` of `/project` is a setting of AE's that BAE only keeps: a
 /// project opened has it, one that is imported into another does not.
 pub(crate) fn is_kept_setting(attr: &str) -> bool {
-    settings::is_kept(attr)
+    settings::is_kept(attr) || attr.starts_with("extension:data:")
 }
 
 /// The definitions of every effect an AE project uses, as AE wrote them into
@@ -4183,8 +4186,8 @@ impl Effects<'_> {
 
     /// Compositing Options > Masks (`ADBE Effect Mask Parade`): each
     /// `ADBE Effect Mask` refers to a mask of the layer by its id (`tdli`
-    /// of `ADBE Effect Path Stream Ref`, 0: none). The first is kept; AE
-    /// combines more, which BAE does not draw yet.
+    /// of `ADBE Effect Path Stream Ref`, 0: none). Keep the order of the
+    /// references, which may differ from that of the layer masks.
     fn effect_masks(
         &self,
         parade: &Chunk<'_>,
@@ -4193,6 +4196,7 @@ impl Effects<'_> {
         report: &mut Vec<ReportItem>,
     ) {
         let mut current: Option<String> = None;
+        let mut slot = 0;
         for c in &parade.children {
             if c.is(b"tdmn") {
                 let mn = Fields(c.data).cstr(0, c.data.len());
@@ -4221,11 +4225,13 @@ impl Effects<'_> {
                     bae_model::PrimPath::new(&format!("{}/masks/{m}", self.layer_path)).ok()
                 });
             match mask {
-                Some(mask) if !spec.attrs.contains_key(bae_model::effect::MASK_ATTR) => {
+                Some(mask) => {
+                    let key = bae_model::effect::mask_attr(slot);
                     spec.attrs.insert(
-                        bae_model::effect::MASK_ATTR.to_owned().into(),
+                        key.into_owned().into(),
                         AttrSpec::with_value(Value::PrimRef(mask)),
                     );
+                    slot += 1;
                 }
                 _ => unsupported(report, path, Some("ADBE Effect Mask"), NOT_READ_YET),
             }

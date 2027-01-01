@@ -527,6 +527,34 @@ fn picker_body(ui: &mut Ui, id: Id, st: &mut PickerState, channel: &mut Channel)
             });
             ui.add_space(4.0);
             crate::widgets::checkbox(ui, &mut st.web_only, tr("Only Web Colors"));
+            let entries = crate::data::installed();
+            if entries.iter().any(|e| e.kind == "palette") {
+                crate::widgets::menu_button(ui, tr("Palettes"), |ui| {
+                    for entry in entries.iter() {
+                        if let Some(p) = entry.payload.downcast_ref::<crate::data::Palette>() {
+                            ui.label(&entry.name);
+                            ui.horizontal_wrapped(|ui| {
+                                for &[_, r, g, b] in &p.stops {
+                                    let color = [r, g, b];
+                                    if ui
+                                        .add(
+                                            egui::Button::new("")
+                                                .fill(color32(color))
+                                                .min_size(egui::Vec2::splat(18.)),
+                                        )
+                                        .on_hover_text(to_hex(color))
+                                        .clicked()
+                                    {
+                                        st.color.set_rgb(color);
+                                        st.hex = None;
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
+                    }
+                });
+            }
         });
 
         ui.add_space(10.0);

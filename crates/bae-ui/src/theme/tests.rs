@@ -1,5 +1,6 @@
 //! Measure what epaint actually painted, including hinting and pixel snapping.
 use super::*;
+#[cfg(not(target_os = "linux"))]
 use crate::dialog;
 
 fn ink(galley: &Galley, atlas: &egui::ColorImage, scale: f32, take: impl Fn(char) -> bool) -> f32 {
@@ -25,6 +26,54 @@ fn ink(galley: &Galley, atlas: &egui::ColorImage, scale: f32, take: impl Fn(char
     (top + bottom) * 0.5
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_mixed_labels_align_to_half_a_pixel() {
+    if !system_ui_fonts().iter().any(|f| f.name == CJK_TEXT) {
+        return;
+    }
+    let ctx = crate::testing::ctx_with_fonts();
+    for scale in [1.0, 1.5] {
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let mut rows = Vec::new();
+        let mut out = ctx.run_ui(input, |ui| {
+            let group = bold(&ctx, 12.5).unwrap_or_else(|| font(12.5));
+            for (face, text) in [
+                (body(), "内存和 CPU"),
+                (body(), "用 QQ 扫这个码，或者点它。"),
+                (body(), "群号：1141870662"),
+                (group.clone(), "BAE 交流 1 群"),
+                (group, "BAE 交流 2 群"),
+            ] {
+                let original = ui
+                    .painter()
+                    .layout_no_wrap(text.into(), face, Color32::WHITE);
+                let label = mixed_label(&ctx, original.clone());
+                assert_eq!(original.rect, label.rect);
+                assert!(std::sync::Arc::ptr_eq(&label, &mixed_label(&ctx, original)));
+                rows.push(label);
+            }
+        });
+        out.textures_delta.clear();
+        let atlas = ctx.fonts(|f| f.image());
+        for label in rows {
+            let latin = ink(&label, &atlas, scale, |c| c.is_ascii_alphanumeric());
+            let han = ink(&label, &atlas, scale, |c| ('㐀'..='鿿').contains(&c));
+            eprintln!(
+                "{scale}x {}: Latin {latin:.1}, Han {han:.1} px",
+                label.text()
+            );
+            assert!((latin - han).abs() <= 0.5, "{} at {scale}x", label.text());
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn mixed_ui_text_and_single_line_controls_align_to_one_pixel() {
     let ctx = crate::testing::ctx_with_fonts();
@@ -178,4 +227,73 @@ fn bold_title_and_buttons_ignore_fallback_line_metrics() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[cfg(windows)]
+#[test]
+fn small_chinese_ui_text_has_even_physical_advances() {
+    let ctx = crate::testing::ctx_with_fonts();
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let mut out = ctx.run_ui(input, |ui| {
+            for size in [9.25, metrics::FONT_SIZE, 12.5, 20.25] {
+                for face in [font(size), bold(&ctx, size).unwrap()] {
+                    let text = "检查更新保持热爱免费图层时间轴";
+                    let galley =
+                        ui.painter()
+                            .layout_no_wrap(text.into(), face.clone(), Color32::WHITE);
+                    let glyphs = &galley.rows[0].glyphs;
+                    let em = size * scale;
+                    let snapped = em < 20.0 && scale < 2.0;
+                    let expected = if snapped { em.round() } else { em };
+                    let single = ui.fonts_mut(|f| f.glyph_width(&face, '图')) * scale;
+                    assert!(
+                        (single - expected).abs() < 0.001,
+                        "{face:?} at {scale}x: {single} vs {expected}"
+                    );
+                    if snapped {
+                        let mixed = "爱学习的LLLL　保持热爱　免费　件系查，图层。合成";
+                        let layout = || {
+                            ui.painter()
+                                .layout_no_wrap(mixed.into(), face.clone(), Color32::WHITE)
+                        };
+                        let row = layout();
+                        let count = ui.fonts(|f| f.num_galleys_in_cache());
+                        assert!(std::sync::Arc::ptr_eq(&row, &layout()));
+                        assert_eq!(ui.fonts(|f| f.num_galleys_in_cache()), count);
+                        for pair in row.rows[0].glyphs.windows(2) {
+                            if !pair[0].chr.is_ascii() && !pair[1].chr.is_ascii() {
+                                let dx = ((pair[1].pos.x - pair[0].pos.x) * scale).round();
+                                assert_eq!(
+                                    dx, expected,
+                                    "{face:?} at {scale}x: {} to {}",
+                                    pair[0].chr, pair[1].chr
+                                );
+                            }
+                        }
+                    }
+                    for pair in glyphs.windows(2) {
+                        let advance = pair[0].advance_width * scale;
+                        assert!(
+                            (advance - expected).abs() < 0.001,
+                            "{face:?} at {scale}x: {advance}"
+                        );
+                        if snapped {
+                            let delta = (pair[1].pos.x - pair[0].pos.x) * scale;
+                            assert!(
+                                (delta - expected).abs() < 0.001,
+                                "{face:?} at {scale}x: {delta}"
+                            );
+                        }
+                    }
+                }
+            }
+        });
+        out.textures_delta.clear();
+    }
 }

@@ -10,7 +10,7 @@ pub(crate) mod auto_trace;
 mod camera_settings;
 pub(crate) mod collect_files;
 mod comp_from_selection;
-mod comp_settings;
+pub(crate) mod comp_settings;
 pub(crate) mod delete_items;
 pub(crate) mod fields;
 pub(crate) mod go_to_time;
@@ -67,6 +67,7 @@ use crate::why;
 /// The dialog that is open.
 #[derive(Clone, Debug)]
 pub enum Dialog {
+    ImportData(Box<crate::footage_data::Import>),
     Decoder(Box<crate::import::DecoderDialog>),
     Photoshop(Box<photoshop::PhotoshopDialog>),
     /// Analysis of the composition work area for the Keyframe Assistant.
@@ -460,7 +461,13 @@ fn alert_ui(ctx: &egui::Context, title: &str, message: &str, logs: Option<&Resou
         let reserved = if logs.is_some() { 190.0 } else { 120.0 };
         egui::ScrollArea::vertical()
             .max_height((ctx.content_rect().height() - reserved).clamp(70.0, 400.0))
-            .show(ui, |ui| ui.label(message));
+            .show(ui, |ui| {
+                // Mixed CJK and Latin fallback faces can have dissimilar metrics.
+                // Give each line its own baseline without splitting the accessibility label.
+                #[cfg(target_os = "linux")]
+                let message = egui::RichText::new(message).line_height(Some(17.0));
+                ui.label(message)
+            });
         if let Some(resources) = logs {
             ui.add_space(8.0);
             if let Some(request) = logs::buttons(ui, message, None) {
@@ -930,6 +937,7 @@ impl bae_ui::DialogHost for MotionDialogs {
         let Some(mut open) = open else { return };
         let session = crate::common::session(cx.resources);
         let keep = match &mut open {
+            Dialog::ImportData(d) => d.ui(ctx, cx),
             Dialog::Decoder(d) => d.ui(ctx, cx),
             Dialog::Photoshop(d) => d.ui(ctx, cx),
             Dialog::AudioAnalysis(d) => d.ui(ctx, cx),
@@ -1002,17 +1010,17 @@ pub(crate) use zh::ZH;
 
 /// Registers this module's Chinese strings (`MotionUiModule::build`).
 pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
-    bae_ui::i18n::register(retention::ZH);
-    bae_ui::i18n::register(photoshop::ZH);
-    bae_ui::i18n::register(ae_import::ZH);
-    bae_ui::i18n::register(missing_footage::ZH);
-    bae_ui::i18n::register(scene_edit::ZH);
-    bae_ui::i18n::register(collect_files::ZH);
-    bae_ui::i18n::register(package_project::ZH);
-    bae_ui::i18n::register(delete_items::ZH);
-    bae_ui::i18n::register(replace_files::ZH);
-    bae_ui::i18n::register(styles_lacking::ZH);
+    bae_ui::i18n::register_table!(ZH);
+    bae_ui::i18n::register_table!(retention::ZH);
+    bae_ui::i18n::register_table!(photoshop::ZH);
+    bae_ui::i18n::register_table!(ae_import::ZH);
+    bae_ui::i18n::register_table!(missing_footage::ZH);
+    bae_ui::i18n::register_table!(scene_edit::ZH);
+    bae_ui::i18n::register_table!(collect_files::ZH);
+    bae_ui::i18n::register_table!(package_project::ZH);
+    bae_ui::i18n::register_table!(delete_items::ZH);
+    bae_ui::i18n::register_table!(replace_files::ZH);
+    bae_ui::i18n::register_table!(styles_lacking::ZH);
 }
 
 #[cfg(test)]

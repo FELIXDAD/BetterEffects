@@ -414,3 +414,37 @@ fn mode_and_matte_share_the_divider_and_survive_reopening() {
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     assert_eq!(read(&tl).3, name);
 }
+
+#[test]
+fn graph_type_and_filters_survive_reopening_switching_and_a_restart() {
+    use crate::graph::GraphType;
+    let mut h = H::new();
+    let other = path(
+        &h.run(
+            "comp.create",
+            json!({"width": 640, "height": 360, "fps": 30}),
+        )["path"],
+    );
+    let mut tl = TimelinePanel::from_state(Some(&json!({"zoom": 0.75})));
+    assert_eq!(tl.graph_editor().settings.graph_type, GraphType::Auto);
+    for kind in [GraphType::Speed, GraphType::Value, GraphType::Auto] {
+        let s = &mut tl.graph_editor().settings;
+        s.graph_type = kind;
+        s.show_selected = false;
+        s.show_animated = true;
+        s.show_set = false;
+        for comp in [&other, &h.comp.clone()] {
+            h.session().lock().graph_editor = false;
+            h.frame(&mut tl, vec![], Modifiers::NONE);
+            h.session().lock().open_comp(comp);
+            h.session().lock().graph_editor = true;
+            h.frame(&mut tl, vec![], Modifiers::NONE);
+            assert_eq!(tl.graph_editor().settings.graph_type, kind);
+        }
+        let saved = tl.save_state().unwrap();
+        tl = TimelinePanel::from_state(Some(&saved));
+        let s = &tl.graph_editor().settings;
+        assert_eq!(s.graph_type, kind);
+        assert!(s.show_animated && !s.show_selected && !s.show_set);
+    }
+}

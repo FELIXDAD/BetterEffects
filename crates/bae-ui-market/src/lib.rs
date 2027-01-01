@@ -6,8 +6,10 @@ mod ask;
 mod cards;
 mod details;
 mod installed;
+mod mine;
 mod panel;
 mod place;
+mod scanned;
 mod service;
 mod shelves;
 #[cfg(test)]
@@ -20,10 +22,14 @@ use bae_app::{AppBuilder, AppModule};
 use bae_ui::dialog::DialogHost;
 use bae_ui::{PanelContext, PanelKind};
 
+pub use scanned::{Request, Sources};
 pub use service::{Changed, Service, State};
 
 /// The panel's id.
 pub const PANEL: &str = bae_ui::PLUGIN_MARKET;
+
+/// Shown both in the market and inside a panel that needs a system WebView.
+pub const PANEL_UNAVAILABLE: &str = "Extension panels are not yet supported on Linux.";
 
 /// Registers the panel, and that a package dropped onto the window is installed. The app makes the
 /// [`Service`] with [`Service::start`] once it has its folders.
@@ -51,7 +57,7 @@ impl AppModule for MarketUiModule {
 /// Adds the panel's Chinese to the interface's table.
 pub fn register_words() {
     bae_market::register_words();
-    bae_ui::i18n::register(words::ZH);
+    bae_ui::i18n::register_table!(words::ZH);
 }
 
 fn is_package(path: &std::path::Path) -> bool {

@@ -35,3 +35,15 @@ cp ~/.config/bae-release/market-last.signed market/catalog.signed
 `cargo xtask dist` 把它和里面我们自己那些插件的安装包放进安装包的 `market` 文件夹（macOS 在 `Contents/Resources`）。改了 `plugins/market` 里的插件而没有重新发布、重新拷过来，`what_bae_comes_with_was_signed` 这条测试和 `dist` 都会说。
 
 我们自己放进市场的插件在 `plugins/market/`，目录在 `market/`，格式和规矩见 `docs/spec/plugin-market.md`。
+
+## 手动核对作者的新版本
+
+发布负责人每天日本时间 09:00、15:00 和 21:00 运行一次。用已经编译好的 `xtask` 和正式版 BAE 的可执行文件。将 `ghwait` 放在 PATH 中或用 `--ghwait` 指定位置。
+
+```sh
+python3 tools/market/review_updates.py --out "$HOME/market-reviews" --xtask "$XTASK" --bae "$BAE"
+```
+
+脚本触发 `dev` 上的 `market-follow.yml`，用 `ghwait` 等对应的任务结束。远端的 Windows 和 Mac 各自检查提交的包。在本机只用 `market --publish --look` 核对目录，用 `plugin release-entry` 在空目录重建条目，核对下载地址、大小、SHA-256、清单、指纹和权限。脚本不安装或运行插件，不读取签名私钥。已有任务加 `--run 编号`，每次使用新的输出目录。
+
+每次结果在输出目录下以运行编号命名的文件夹里。先看 `review.txt` 和 `check.txt`。纯数据通过后列出给签名负责人的命令。带代码、改了关键信息或需要预览审核的条目留给人看。每份 `.diff` 列出变动的文件、大小和摘要，小型文本再附逐行差异。二进制和大文件需单独审。没有 `follow` 的仓库会单列。脚本不会改动作者选择的跟踪方式。

@@ -8,6 +8,7 @@ use std::collections::HashSet;
 
 use bae_model::AttrSpec;
 use bae_motion::KeyEdit;
+use bae_ui::skin::{Key, SkinStyle};
 
 use super::*;
 
@@ -16,21 +17,111 @@ const SNAP_PX: f32 = 8.0;
 /// Snap indicator.
 pub(super) const SNAP: Color32 = Color32::from_rgb(0xff, 0x8c, 0x00);
 
-/// AE keyframe glyph: each half shows its side's interpolation.
+type Glyph = fn(&egui::Painter, Pos2, &Keyframe, f32, Color32, Stroke);
+
+#[derive(Clone, Copy)]
+struct Mark {
+    custom: bool,
+    paint: Glyph,
+    radius: f32,
+    roving: f32,
+    hit: egui::Vec2,
+    clip: f32,
+}
+
+impl Mark {
+    const CLASSIC: Self = Self {
+        custom: false,
+        paint: split,
+        radius: 6.5,
+        roving: 2.5,
+        hit: vec2(11., 13.),
+        clip: 7.5,
+    };
+}
+
+thread_local! {
+    static MARK: std::cell::Cell<Mark> = const { std::cell::Cell::new(Mark::CLASSIC) };
+}
+
+pub(super) fn bind(style: SkinStyle) {
+    let size = style.timeline.key_size;
+    let radius = size * 0.5;
+    let paint: Glyph = match style.timeline.key {
+        Key::Classic if size == 13. => return MARK.set(Mark::CLASSIC),
+        Key::Classic | Key::Split => split,
+        Key::Diamond => diamond,
+        Key::Dot => dot,
+    };
+    MARK.set(Mark {
+        custom: true,
+        paint,
+        radius,
+        roving: radius * (2.5 / 6.5),
+        // Small glyphs retain the stock minimum pointer target.
+        hit: if style.timeline.key == Key::Split && size == 13. {
+            Mark::CLASSIC.hit
+        } else {
+            Mark::CLASSIC.hit.max(egui::Vec2::splat(size))
+        },
+        clip: radius.max(6.),
+    });
+}
+
+pub(super) fn hit_size() -> egui::Vec2 {
+    MARK.get().hit
+}
+
+#[cfg(test)]
 pub(super) fn paint_key(p: &egui::Painter, c: Pos2, k: &Keyframe, selected: bool) {
-    let fill = if selected {
+    paint_key_with_ink(p, c, k, key_ink(selected));
+}
+
+fn key_ink(selected: bool) -> Color32 {
+    if selected {
         color::ACCENT
     } else {
         color::KEYFRAME
-    };
+    }
+}
+
+/// AE keyframe glyph: each half shows its side's interpolation.
+fn paint_key_with_ink(p: &egui::Painter, c: Pos2, k: &Keyframe, fill: Color32) {
+    let mark = MARK.get();
     let stroke = Stroke::new(1.0, Color32::from_gray(20));
     // Roving keyframes: a small dot (AE).
     if k.flags.roving {
-        p.circle(c, 2.5, fill, stroke);
+        p.circle(c, mark.roving, fill, stroke);
         return;
     }
-    // AE 26's keyframes are 13 pt tall.
-    let r = 6.5;
+    (mark.paint)(p, c, k, mark.radius, fill, stroke);
+}
+
+// Only replace linear keys. The two sides of a mixed key must remain legible.
+fn dot(p: &egui::Painter, c: Pos2, k: &Keyframe, r: f32, fill: Color32, stroke: Stroke) {
+    if k.interp_in == Interpolation::Linear && k.interp_out == Interpolation::Linear {
+        p.circle(c, r, fill, stroke);
+    } else {
+        split(p, c, k, r, fill, stroke);
+    }
+}
+
+fn diamond(p: &egui::Painter, c: Pos2, k: &Keyframe, r: f32, fill: Color32, stroke: Stroke) {
+    if k.interp_in == Interpolation::Linear && k.interp_out == Interpolation::Linear {
+        let x = vec2(r, 0.);
+        let y = vec2(0., r);
+        p.add(Shape::convex_polygon(
+            vec![c - y, c + x, c + y, c - x],
+            fill,
+            stroke,
+        ));
+    } else {
+        split(p, c, k, r, fill, stroke);
+    }
+}
+
+/// Each half shows its side's interpolation.
+fn split(p: &egui::Painter, c: Pos2, k: &Keyframe, r: f32, fill: Color32, stroke: Stroke) {
     let half = |left: bool, interp: Interpolation, auto: bool| -> Vec<Pos2> {
         let s = if left { -1.0 } else { 1.0 };
         match interp {
@@ -250,6 +341,28 @@ pub(super) fn apart(last: &mut Option<f32>, x: f32) -> bool {
     apart
 }
 
+/// AE 26.2.1: Shift toggles the key alone. The layer and property
+/// stay selected even when the last key is turned off, as in a marquee.
+fn select_key(s: &mut Session, layer: &PrimPath, key: KeyRef, shift: bool) {
+    if !shift {
+        s.deselect_all();
+    } else if let Some(i) = s.selected_keys.iter().position(|k| k == &key) {
+        s.selected_keys.remove(i);
+        return;
+    }
+    if !s.selected_layers.contains(layer) {
+        s.selected_layers.push(layer.clone());
+    }
+    if !s
+        .selected_props
+        .iter()
+        .any(|(p, a)| *p == key.path && *a == key.attr)
+    {
+        s.selected_props.push((key.path.clone(), key.attr.clone()));
+    }
+    s.selected_keys.push(key);
+}
+
 impl TimelinePanel {
     /// The keyframes of one property row in layer-bar mode.
     #[allow(clippy::too_many_arguments)]
@@ -261,6 +374,9 @@ impl TimelinePanel {
         info: &CompInfo,
         axis: &TimeAxis,
         rect: Rect,
+        layer: &PrimPath,
+        locked: bool,
+        timing: bae_anim::LayerTiming,
         path: &PrimPath,
         attr: &str,
         spec: &AttrSpec,
@@ -278,28 +394,41 @@ impl TimelinePanel {
         };
         let selected_times = own(&session.lock().selected_keys);
         let moving = self.key_plan.as_ref().map(|p| own(&p.keys.all));
-        // Keyframes of a locked layer cannot be selected or moved (AE).
-        let locked = query::locked_layer_of(stage, path).is_some();
-        let timing = query::key_timing(stage, path);
         let many = spec.keyframes.len() > MANY_KEYS;
         // A box selects all it covers, seen or not.
         let boxed = matches!(self.drag, Some(Drag::Marquee { .. }));
+        let collect = boxed || self.actor_keys;
         let pointer = ui.input(|i| i.pointer.latest_pos());
         let near = |c: Pos2| pointer.is_some_and(|p| (p - c).abs().max_elem() < 24.0);
         let menus = many && egui::Popup::is_any_open(ui.ctx());
         // Where the last one was drawn, not selected and selected.
         let mut drawn = [None; 2];
-        let mut shown: Vec<(usize, KeyRef, &Keyframe, Time, Pos2)> = Vec::new();
-        for (index, (t, k)) in spec.keyframes.iter().enumerate() {
+        let mut shown: Vec<(KeyRef, &Keyframe, Time, Pos2)> = Vec::new();
+        let audio = self
+            .bar_audio
+            .as_ref()
+            .filter(|a| a.layer == *path && attr == common::LEVELS);
+        let placement = match audio {
+            Some(a) if a.slip => [&timing, &a.timing],
+            Some(a) => [&a.timing; 2],
+            None => [&timing; 2],
+        };
+        let mark = MARK.get();
+        let visible = graph.expand(mark.clip);
+        let mut marks = glyphs::Marks::default();
+        let mut previous = None;
+        let mut keys = spec.keyframes.iter().enumerate().peekable();
+        while let Some((index, (t, k))) = keys.next() {
+            let prev = previous.replace(k);
             let selected = selected_times.contains(t);
-            let mut ct = timing.comp_time(*t);
+            let mut ct = placement[usize::from(selected)].comp_time(*t);
             if let (Some(plan), Some(moving)) = (&self.key_plan, &moving)
                 && moving.contains(t)
             {
                 ct = plan.map(ct);
             }
             let c = pos2(axis.x(ct), cy);
-            if !graph.expand(6.0).contains(c) {
+            if !visible.contains(c) {
                 continue;
             }
             let shows = !many || apart(&mut drawn[usize::from(selected)], c.x);
@@ -307,40 +436,52 @@ impl TimelinePanel {
                 continue;
             }
             let kr = KeyRef::new(path.clone(), attr, *t);
-            if boxed {
-                let hit = Rect::from_center_size(c, vec2(11.0, 13.0));
+            if collect {
+                let hit = Rect::from_center_size(c, mark.hit);
                 key_rects.push((hit, kr.clone()));
             }
             if shows {
-                shown.push((index, kr, k, ct, c));
+                let mut center = c;
+                let mut ink = key_ink(selected);
+                if let Some(motion) = &mut self.peer_motion {
+                    marks.tint = motion.key(&kr, index, shown.is_empty(), &mut center, &mut ink);
+                }
+                if self.display.indices {
+                    p.text(
+                        center,
+                        Align2::CENTER_CENTER,
+                        (index + 1).to_string(),
+                        theme::small(),
+                        ink,
+                    );
+                } else if mark.custom {
+                    paint_key_with_ink(&p, center, k, ink);
+                } else {
+                    marks.key(
+                        &p,
+                        center,
+                        k,
+                        selected,
+                        prev,
+                        keys.peek().map(|(_, (_, next))| *next),
+                    );
+                }
+                shown.push((kr, k, ct, c));
             }
         }
-        for (i, (index, kr, k, ct, c)) in shown.iter().enumerate() {
+        marks.paint(&p);
+        for (i, (kr, k, ct, c)) in shown.iter().enumerate() {
             let (kr, ct, c, t) = (kr.clone(), *ct, *c, kr.time);
             let selected = selected_times.contains(&t);
-            if self.display.indices {
-                p.text(
-                    c,
-                    Align2::CENTER_CENTER,
-                    (index + 1).to_string(),
-                    theme::small(),
-                    if selected {
-                        color::ACCENT
-                    } else {
-                        color::KEYFRAME
-                    },
-                );
-            } else {
-                paint_key(&p, c, k, selected);
-            }
             #[cfg(test)]
             self.last_keys.push((kr.clone(), c));
             // As close as they are, each answers for its own part of the row.
-            let mut hit = Rect::from_center_size(c, vec2(11.0, 13.0));
+            let mut hit = Rect::from_center_size(c, mark.hit);
             if many {
+                let limit = mark.hit.x * 0.5;
                 let half = |other: Option<usize>| {
                     let other = other.and_then(|i| shown.get(i));
-                    other.map_or(5.5, |o| ((o.4.x - c.x).abs() / 2.0).min(5.5))
+                    other.map_or(limit, |o| ((o.3.x - c.x).abs() / 2.0).min(limit))
                 };
                 hit.min.x = c.x - half(i.checked_sub(1));
                 hit.max.x = c.x + half(Some(i + 1));
@@ -358,11 +499,7 @@ impl TimelinePanel {
             };
             let resp = ui.interact(hit, id, sense).labeled_toggle(
                 egui::WidgetType::Button,
-                &bae_ui::a11y::context(&[
-                    prop_name,
-                    tr("Keyframe"),
-                    &common::timecode(info, timing.comp_time(t)),
-                ]),
+                &bae_ui::a11y::context(&[prop_name, tr("Keyframe"), &common::timecode(info, ct)]),
                 selected,
             );
             if resp.clicked() {
@@ -386,16 +523,7 @@ impl TimelinePanel {
                         ));
                     }
                 } else {
-                    let mut s = session.lock();
-                    if mods.shift {
-                        if let Some(i) = s.selected_keys.iter().position(|x| *x == kr) {
-                            s.selected_keys.remove(i);
-                        } else {
-                            s.selected_keys.push(kr.clone());
-                        }
-                    } else {
-                        s.selected_keys = vec![kr.clone()];
-                    }
+                    select_key(&mut session.lock(), layer, kr.clone(), mods.shift);
                 }
             }
             // AE: double-click a keyframe to type its value (whatever the
@@ -434,11 +562,11 @@ impl TimelinePanel {
                     .input(|i| i.pointer.press_origin())
                     .or(resp.interact_pointer_pos())
             {
-                self.begin_keys(ui, session, kr.clone(), pos);
+                self.begin_keys(ui, session, layer, kr.clone(), pos);
             }
             crate::common::context_menu(&resp, &mut |ui| {
                 if !session.lock().selected_keys.contains(&kr) {
-                    session.lock().selected_keys = vec![kr.clone()];
+                    select_key(&mut session.lock(), layer, kr.clone(), false);
                 }
                 menus::key_menu(ui, cx, session, &kr);
             });
@@ -457,15 +585,23 @@ impl TimelinePanel {
             && revision == stage.revision()
             && self.drag.is_none()
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+            && let Some(layer) = query::owning_layer(stage, &key.path)
         {
-            self.begin_keys(ui, session, key, origin);
+            self.begin_keys(ui, session, &layer, key, origin);
         }
     }
 
-    fn begin_keys(&mut self, ui: &Ui, session: &SharedSession, grabbed: KeyRef, origin: Pos2) {
+    fn begin_keys(
+        &mut self,
+        ui: &Ui,
+        session: &SharedSession,
+        layer: &PrimPath,
+        grabbed: KeyRef,
+        origin: Pos2,
+    ) {
         let mut s = session.lock();
         if !s.selected_keys.contains(&grabbed) {
-            s.selected_keys = vec![grabbed.clone()];
+            select_key(&mut s, layer, grabbed.clone(), false);
         }
         crate::drag_feedback::keys(ui, grabbed.clone(), origin, s.selected_keys.len());
         // AE decides at mouse-down: Alt pressed later still moves.

@@ -21,6 +21,8 @@ mod expr_themes;
 pub mod i18n;
 pub mod pages;
 pub mod schema;
+#[cfg(feature = "skin")]
+pub mod skin;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -93,6 +95,13 @@ fn validate(p: &Pref, v: &Value) -> Option<Value> {
             let f = v.as_f64().filter(|f| f.is_finite())?;
             Value::from(f.clamp(min, max))
         }
+        Kind::Choice { .. } if p.key == keys::LANGUAGE && v.as_str()?.starts_with("data:") => {
+            let value = v.as_str()?;
+            if value.len() > 220 || !value.is_ascii() || value.chars().any(char::is_control) {
+                return None;
+            }
+            Value::from(value)
+        }
         Kind::Choice { options, .. } => {
             let s = v.as_str()?;
             Value::from(options.iter().find(|o| o.value == s)?.value)
@@ -132,6 +141,35 @@ pub fn format_color(c: [u8; 3]) -> String {
 }
 
 impl Preferences {
+    /// Stable system IDs. Keep disconnected devices selected until explicitly removed.
+    pub fn video_devices(&self) -> impl Iterator<Item = &str> {
+        self.extra
+            .get("video.devices")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+    }
+
+    pub fn set_video_device(&mut self, id: &str, enabled: bool) {
+        if enabled == self.video_devices().any(|s| s == id) {
+            return;
+        }
+        let mut ids: Vec<_> = self
+            .video_devices()
+            .filter(|s| *s != id)
+            .map(Value::from)
+            .collect();
+        if enabled {
+            ids.push(id.into());
+        }
+        if ids.is_empty() {
+            self.extra.remove("video.devices");
+        } else {
+            self.extra.insert("video.devices".into(), Value::Array(ids));
+        }
+    }
+
     /// Values from a JSON object (the file's `data`); anything invalid falls back
     /// to its default. Returns the keys that were replaced.
     pub fn from_json(data: &Map<String, Value>) -> (Self, Vec<String>) {
@@ -465,6 +503,8 @@ impl Preferences {
 
 /// Keys features read (the schema has them all).
 pub mod keys {
+    pub const TRANSMIT: &str = "video.enable_mercury_transmit";
+    pub const TRANSMIT_BACKGROUND: &str = "video.disable_video_output_when_in_background";
     pub const CACHE_FRAMES_WHEN_IDLE: &str = "previews.cache_frames_when_idle";
     pub const TRANSPARENCY_PRESET: &str = "grids_guides.transparency_grid_colors_preset";
     pub const TRANSPARENCY_FIRST: &str = "grids_guides.transparency_grid_color_1";
@@ -524,10 +564,11 @@ pub mod keys {
     pub const EFFECT_DICTIONARY_TIPS: &str = "appearance.show_effect_dictionary_tips";
     pub const PATH_POINT_SIZE: &str = "appearance.path_point_and_handle_size";
     pub const COLOR_THEME: &str = "appearance.color_theme";
-    /// BAE: the UI skin, a preset's id (`adobe`, `bae`, `nord`, …) or a custom
+    /// BAE: the UI skin, a preset's id (`adobe`, `bae`, `bae-slate`, `nord`, …) or a custom
     /// skin's (`custom-<n>`, [`crate::Preferences::custom_skins`]); unknown
-    /// ids draw the Adobe skin.
+    /// ids draw the Classic skin.
     pub const SKIN: &str = "appearance.skin";
+    pub const MOTION_SKIN: &str = "appearance.motion_skin";
     pub const LABEL_HANDLES: &str = "appearance.use_label_color_for_handles_and_paths";
     pub const MOTION_PATH_MODE: &str = "appearance.motion_path_mode";
     // Composition

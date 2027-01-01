@@ -48,5 +48,5 @@ pub(crate) fn from_json<T: serde::de::DeserializeOwned>(text: &[u8]) -> serde_js
 
 /// Puts the Chinese of what this crate says into the table.
 pub fn register_words() {
-    bae_i18n::register(words::ZH);
+    bae_i18n::packed!(words::ZH).register();
 }

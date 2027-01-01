@@ -1,7 +1,7 @@
 //! The panel: the categories on the left, a search field above, and on the right the plug-ins
 //! there are, one of them, or those that are installed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use bae_market::Installed;
@@ -13,6 +13,8 @@ use bae_ui::theme::{self, color};
 use bae_ui::{Accessible as _, Invocation, Panel, PanelContext, dialog, tr, widgets};
 use egui::{Align, Color32, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
+use crate::installed::Entries;
+use crate::mine::{self, Mine, Order};
 use crate::service::{Picture, SMALL, Service};
 use crate::shelves::{self, On};
 
@@ -28,12 +30,14 @@ pub(crate) const PAD: f32 = 18.0;
 pub(crate) enum Page {
     /// Those of a group, a kind or a category.
     Found(On),
-    Installed,
+    /// Those that are installed.
+    Installed(Mine),
     /// One plug-in, by its id.
     One(String),
 }
 
 pub(crate) struct MarketPanel {
+    pub(crate) ae: crate::scanned::View,
     pub(crate) page: Page,
     /// Where the way back from [`Page::One`] leads.
     pub(crate) before: Page,
@@ -44,26 +48,62 @@ pub(crate) struct MarketPanel {
     pub(crate) wanted: Vec<Invocation>,
     /// A layer is selected that something can be put onto.
     pub(crate) has_layers: bool,
+    /// What of the installed ones was looked at last; `None`: they were not yet.
+    pub(crate) mine: Option<Mine>,
+    pub(crate) order: Order,
+    /// The kinds of the installed ones that are folded, by id.
+    pub(crate) closed: BTreeSet<String>,
+    pub(crate) entries: Option<Arc<Entries>>,
     /// By what is in them, and whether it is the small one.
+    opened: bool,
     textures: HashMap<(String, bool), egui::TextureHandle>,
 }
 
 impl MarketPanel {
     pub(crate) fn new(state: Option<&serde_json::Value>) -> Self {
+        let text = |key: &str| state.and_then(|s| s[key].as_str()).unwrap_or_default();
+        let mine = Mine::parse(text("mine"));
         let installed = state.and_then(|s| s["installed"].as_bool()) == Some(true);
-        let page = match installed {
-            true => Page::Installed,
-            false => Page::Found(On::All),
+        let page = match (installed, &mine) {
+            (true, Some(mine)) => Page::Installed(mine.clone()),
+            (true, None) => Page::Installed(Mine::On(On::All)),
+            (false, _) => Page::Found(On::All),
         };
+        let order = Order::ALL.into_iter().find(|o| o.id() == text("order"));
+        let closed = state
+            .and_then(|s| s["closed"].as_array())
+            .into_iter()
+            .flatten();
+        let closed = closed
+            .filter_map(|id| Some(id.as_str()?.to_owned()))
+            .collect();
         Self {
+            opened: false,
+            ae: Default::default(),
             before: page.clone(),
             page,
             search: String::new(),
             removing: None,
+            mine,
+            order: order.unwrap_or_default(),
+            closed,
+            entries: None,
             wanted: Vec::new(),
             has_layers: false,
             textures: HashMap::new(),
         }
+    }
+
+    /// What is installed, where the user was last; the first time where the most of it is.
+    pub(crate) fn show_installed(&mut self, service: &Arc<Service>) {
+        let mine = self.mine.clone().unwrap_or_else(|| {
+            let entries = self.entries(service);
+            let groups = entries.catalog.as_deref().map(shelves::groups);
+            mine::most(&groups.unwrap_or_default(), &entries.all)
+        });
+        self.mine = Some(mine.clone());
+        self.page = Page::Installed(mine);
+        self.removing = None;
     }
 
     pub(crate) fn open(&mut self, id: &str) {
@@ -135,12 +175,29 @@ impl Panel for MarketPanel {
         let Some(service) = cx.resources.get::<Arc<Service>>().cloned() else {
             return;
         };
-        service.shown();
+        if std::mem::take(&mut service.state().show_ae) {
+            self.page = Page::Installed(Mine::AfterEffects(0));
+            self.mine = Some(Mine::AfterEffects(0));
+            self.search.clear();
+        }
+        let installed = matches!(self.page, Page::Installed(_));
+        if installed && !self.ae.open {
+            service.check_ae();
+        }
+        if !matches!(self.page, Page::Installed(Mine::AfterEffects(_)))
+            && std::mem::take(&mut self.ae.acknowledged)
+            && let Some(s) = service.sources()
+        {
+            s.list.acknowledge();
+        }
+        self.ae.open = installed;
+        self.ae.snapshot = service.sources().map(|s| s.list.get()).unwrap_or_default();
+        service.shown(!std::mem::replace(&mut self.opened, true));
         if service.state().offline.is_some() {
             ui.ctx().request_repaint_after(crate::service::AGAIN);
         }
         if std::mem::take(&mut service.state().show_installed) {
-            self.page = Page::Installed;
+            self.show_installed(&service);
         }
         // (Each frame: a click in the Timeline is no event here.)
         let view = cx.resources.get::<Arc<dyn bae_script::ScriptView>>();
@@ -179,7 +236,7 @@ impl Panel for MarketPanel {
                 folders: true,
             };
             for path in SharedFilePicker::open(cx.resources, &request) {
-                self.page = Page::Installed;
+                self.show_installed(&service);
                 service.install_file(path);
             }
         }
@@ -187,10 +244,14 @@ impl Panel for MarketPanel {
         page.set_clip_rect(page.max_rect().intersect(ui.clip_rect()));
         match self.page.clone() {
             Page::Found(on) => self.cards_ui(&mut page, &service, on),
-            Page::Installed => self.installed_ui(&mut page, &service),
+            Page::Installed(Mine::AfterEffects(which)) => {
+                self.ae.show(&mut page, &service, which, &self.search)
+            }
+            Page::Installed(mine) => self.installed_ui(&mut page, &service, &mine),
             Page::One(id) => self.details_ui(&mut page, &service, &id),
         }
         ui.allocate_rect(whole, Sense::hover());
+        self.ae.confirm(ui.ctx(), cx.stage, &service);
         crate::ask::ui(ui.ctx(), &service);
         for Invocation { id, params } in self.wanted.drain(..) {
             cx.invoke_with(&id, params);
@@ -200,6 +261,11 @@ impl Panel for MarketPanel {
     fn on_close(&mut self, cx: &mut PanelContext<'_>) {
         // Nobody can answer any more.
         if let Some(service) = cx.resources.get::<Arc<Service>>() {
+            if self.ae.acknowledged
+                && let Some(s) = service.sources()
+            {
+                s.list.acknowledge();
+            }
             while !service.state().asked.is_empty() {
                 service.answer(false);
             }
@@ -207,7 +273,12 @@ impl Panel for MarketPanel {
     }
 
     fn save_state(&self) -> Option<serde_json::Value> {
-        Some(serde_json::json!({"installed": self.page == Page::Installed}))
+        Some(serde_json::json!({
+            "installed": matches!(self.page, Page::Installed(_)),
+            "mine": self.mine.as_ref().map(Mine::to_string),
+            "order": self.order.id(),
+            "closed": self.closed,
+        }))
     }
 }
 
@@ -221,14 +292,28 @@ impl MarketPanel {
             Page::Found(on) => on.clone(),
             _ => On::All,
         };
+        let mine = match &shown {
+            Page::Installed(mine) => Some(mine),
+            _ => None,
+        };
+        let entries = mine.map(|m| (m, self.entries(service)));
         let (updates, all, lines) = {
             let state = service.state();
             let catalog = state.catalog.as_ref();
             let listed = catalog.iter().flat_map(|k| &k.plugins);
-            let listed: Vec<_> = listed.filter(|p| p.newest().is_some()).collect();
-            let groups = catalog.map_or_else(Vec::new, |catalog| shelves::groups(catalog));
-            let lines = shelves::lines(&groups, &listed, &on);
-            (state.updates.len(), listed.len(), lines)
+            let listed: Vec<_> = listed.filter(|p| p.available()).collect();
+            let groups = catalog
+                .map(|catalog| shelves::groups(catalog))
+                .unwrap_or_default();
+            let lines = match &entries {
+                None => shelves::lines(&groups, &listed, &on),
+                Some((mine, entries)) => mine::lines(&groups, &entries.all, mine),
+            };
+            (
+                state.updates.len() + self.ae.updates(&state.updates),
+                listed.len(),
+                lines,
+            )
         };
         ui.spacing_mut().item_spacing.y = 1.0;
         ui.add_space(10.0);
@@ -245,14 +330,75 @@ impl MarketPanel {
             Page::Found(On::All),
         );
         let marked = (updates > 0).then_some((updates, true));
-        entry(ui, tr("Installed"), marked, Page::Installed);
+        let on = mine.is_some();
+        let installed = side_entry(ui, tr("Installed"), marked, on).clicked();
         ui.add_space(12.0);
-        side_heading(ui, tr("Kinds"));
+        side_heading(ui, tr(if on { "Installed" } else { "Kinds" }));
+        if let Some((_, entries)) = &entries {
+            entry(
+                ui,
+                tr("All"),
+                Some((
+                    entries.all.len()
+                        + self
+                            .ae
+                            .snapshot
+                            .active
+                            .iter()
+                            .filter(|p| p.market.is_none())
+                            .count(),
+                    false,
+                )),
+                Page::Installed(Mine::On(On::All)),
+            );
+            let newer = updates;
+            if newer > 0 {
+                entry(
+                    ui,
+                    tr("With Updates"),
+                    Some((newer, false)),
+                    Page::Installed(Mine::Updates),
+                );
+            }
+        }
         for line in lines {
             let title = format!("{}{}", "    ".repeat(line.depth), line.title);
-            entry(ui, &title, Some((line.count, false)), Page::Found(line.on));
+            let page = if on {
+                Page::Installed(Mine::On(line.on))
+            } else {
+                Page::Found(line.on)
+            };
+            entry(ui, &title, Some((line.count, false)), page);
         }
-        if let Some(page) = go {
+        if on {
+            for (which, title) in [
+                "From After Effects",
+                "AE Plug-ins",
+                "Scripts & Panels",
+                "CEP Extensions",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let count = self.ae.count(which as u8);
+                if which == 0 || count != 0 {
+                    let indent = if which == 0 { "" } else { "    " };
+                    let title = format!("{indent}{}", tr(title));
+                    entry(
+                        ui,
+                        &title,
+                        Some((count, false)),
+                        Page::Installed(Mine::AfterEffects(which as u8)),
+                    );
+                }
+            }
+        }
+        if installed && !on {
+            self.show_installed(service);
+        } else if let Some(page) = go {
+            if let Page::Installed(mine) = &page {
+                self.mine = Some(mine.clone());
+            }
             self.page = page;
             self.removing = None;
         }
@@ -269,8 +415,15 @@ impl MarketPanel {
         let width = (row.width() - 190.0).clamp(120.0, 380.0);
         let before = self.search.clone();
         widgets::search_field(&mut ui, &mut self.search, width);
-        // Whoever types looks for something, whatever is shown.
-        if self.search != before && !matches!(self.page, Page::Found(_)) {
+        // Whoever types looks for something, whatever is shown: among what is installed while that
+        // is, unless it is an address to install from.
+        let address = || !matches!(bae_market::Address::parse(&self.search), Ok(None));
+        let stays = match self.page {
+            Page::Found(_) => true,
+            Page::Installed(_) => !address(),
+            Page::One(_) => false,
+        };
+        if self.search != before && !stays {
             self.page = Page::Found(On::All);
         }
         let button = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

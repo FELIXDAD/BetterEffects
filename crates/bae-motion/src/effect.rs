@@ -177,6 +177,12 @@ pub struct ApplyEffectParams {
 
 impl bae_model::Command for ApplyEffect {
     type Params = ApplyEffectParams;
+    bae_model::read_command_params!(ApplyEffectParams {
+        layers = default,
+        match_name,
+        index = default,
+        new_layer = default,
+    });
     type Output = EffectsOutput;
     const ID: &'static str = "effect.apply";
     const TITLE: &'static str = "Apply Effect";
@@ -1124,6 +1130,7 @@ pub struct RemoveEffectsParams {
 
 impl bae_model::Command for RemoveEffects {
     type Params = RemoveEffectsParams;
+    bae_model::read_command_params!(RemoveEffectsParams { effects });
     type Output = ();
     const ID: &'static str = "effect.remove";
     const TITLE: &'static str = "Remove Effect";
@@ -1173,6 +1180,7 @@ pub struct RemoveAllEffectsParams {
 
 impl bae_model::Command for RemoveAllEffects {
     type Params = RemoveAllEffectsParams;
+    bae_model::read_command_params!(RemoveAllEffectsParams { layers });
     type Output = ();
     const ID: &'static str = "effect.remove_all";
     const TITLE: &'static str = "Remove All Effects";
@@ -1203,6 +1211,7 @@ pub struct ReorderEffectsParams {
 
 impl bae_model::Command for ReorderEffects {
     type Params = ReorderEffectsParams;
+    bae_model::read_command_params!(ReorderEffectsParams { effects, index });
     type Output = ();
     const ID: &'static str = "effect.reorder";
     const TITLE: &'static str = "Reorder Effects";
@@ -1237,6 +1246,57 @@ impl bae_model::Command for ReorderEffects {
 
 // ---------------------------------------------------------------------------
 
+/// Replace all references in one transaction so deletion never exposes a
+/// partially shifted parade to renderers or to an undo step.
+pub struct SetEffectMasks;
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SetEffectMasksParams {
+    pub effect: PrimPath,
+    pub masks: Vec<PrimPath>,
+}
+
+impl bae_model::Command for SetEffectMasks {
+    type Params = SetEffectMasksParams;
+    type Output = ();
+    const ID: &'static str = "effect.set_masks";
+    const TITLE: &'static str = "Effect Mask References";
+    const DESCRIPTION: &'static str = "Set the ordered masks of an effect's compositing options.";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
+        use bae_model::effect::mask_attr;
+        let layer = require_effect(tx.stage(), &p.effect)?;
+        ensure_unlocked(tx.stage(), [&layer])?;
+        let folder = child(&layer, "masks")?;
+        for mask in &p.masks {
+            if mask.parent().as_ref() != Some(&folder)
+                || !tx
+                    .stage()
+                    .prim(mask)
+                    .is_some_and(|m| m.is_a(&PrimType::MASK))
+            {
+                return Err(fail("an effect mask must belong to its own layer"));
+            }
+        }
+        let count = p.masks.len();
+        for (i, mask) in p.masks.into_iter().enumerate() {
+            set(tx, &p.effect, &mask_attr(i), Value::PrimRef(mask))?;
+        }
+        for i in count.. {
+            let attr = mask_attr(i);
+            if !tx
+                .stage()
+                .prim(&p.effect)
+                .is_some_and(|e| e.value(&attr).is_some())
+            {
+                break;
+            }
+            tx.clear_attr(&p.effect, &attr)?;
+        }
+        Ok(())
+    }
+}
+
 pub struct SetEffectsEnabled;
 
 #[derive(Deserialize, JsonSchema)]
@@ -1250,6 +1310,7 @@ pub struct SetEffectsEnabledParams {
 
 impl bae_model::Command for SetEffectsEnabled {
     type Params = SetEffectsEnabledParams;
+    bae_model::read_command_params!(SetEffectsEnabledParams { effects, enabled });
     type Output = ();
     const ID: &'static str = "effect.set_enabled";
     const TITLE: &'static str = "Effect On/Off";
@@ -1291,6 +1352,7 @@ pub struct ResetEffectsParams {
 
 impl bae_model::Command for ResetEffects {
     type Params = ResetEffectsParams;
+    bae_model::read_command_params!(ResetEffectsParams { effects, time = default });
     type Output = ();
     const ID: &'static str = "effect.reset";
     const TITLE: &'static str = "Reset";
@@ -1369,6 +1431,7 @@ pub struct DuplicateEffectsParams {
 
 impl bae_model::Command for DuplicateEffects {
     type Params = DuplicateEffectsParams;
+    bae_model::read_command_params!(DuplicateEffectsParams { effects });
     type Output = EffectsOutput;
     const ID: &'static str = "effect.duplicate";
     const TITLE: &'static str = "Duplicate";
@@ -1423,6 +1486,7 @@ pub struct PasteEffectsParams {
 
 impl bae_model::Command for PasteEffects {
     type Params = PasteEffectsParams;
+    bae_model::read_command_params!(PasteEffectsParams { layers, effects, selected = default });
     type Output = EffectsOutput;
     const ID: &'static str = "effect.paste";
     const TITLE: &'static str = "Paste";
@@ -1549,6 +1613,13 @@ pub struct AudioAmplitudeParams {
 
 impl bae_model::Command for AudioAmplitude {
     type Params = AudioAmplitudeParams;
+    bae_model::read_command_params!(AudioAmplitudeParams {
+        comp,
+        first,
+        amplitudes,
+        layer_name,
+        channel_names,
+    });
     type Output = crate::LayerOutput;
     const ID: &'static str = "audio.create_amplitude_layer";
     const TITLE: &'static str = "Convert Audio to Keyframes";
@@ -1648,6 +1719,7 @@ fn register(r: &mut CommandRegistry, defs: Arc<Registry<EffectDef>>) -> bae_inte
         r.register(RemoveAllEffects),
         r.register(ReorderEffects),
         r.register(SetEffectsEnabled),
+        r.register(SetEffectMasks),
         r.register(AudioAmplitude { defs: defs.clone() }),
         r.register(crate::point_nulls::NullControllers { defs: defs.clone() }),
         r.register(ResetEffects::new(defs.clone())),

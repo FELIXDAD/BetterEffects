@@ -589,7 +589,14 @@ fn unsaved_changes_are_back_after_a_crash() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Film.bae");
     // (Also a system that shuts down without asking.)
-    let doc = unsaved(&path);
+    let mut doc = unsaved(&path);
+    // The log can already contain /A while the worker is still encoding /B.
+    // Crash only after a separate reader can recover the edit from disk.
+    until("the unsaved edit in the log", || {
+        doc.pump_sync();
+        Document::load_with_logs(&path)
+            .is_ok_and(|opened| opened.project.stage.has_prim(&"/B".parse().unwrap()))
+    });
     drop(doc);
     assert!(!has(&opened(&path), "/B"));
     let mut doc = opened(&path);

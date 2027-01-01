@@ -67,6 +67,7 @@ pub struct TemplateEntry {
 pub struct ScriptEntry {
     /// Registry ID, English name and MCP schema.
     pub info: CommandInfo,
+    agent: Option<ProjectAccess>,
     export: String,
     /// Slash-separated English menu path ([`MENU`]).
     pub menu: Option<String>,
@@ -112,15 +113,31 @@ impl ScriptPackage {
             let text = files
                 .read_text(&c.schema)
                 .map_err(|e| Diagnostic::error(&c.schema, e.to_string()))?;
-            let schema: Value = serde_json::from_str(&text)
+            let schema = bae_model::parse_json_value(&text)
                 .map_err(|e| Diagnostic::error(&c.schema, e.to_string()))?;
-            if !schema.is_object() {
+            if !schema.is_object()
+                || (c.agent.is_some()
+                    && (text.len() > 256 << 10
+                        || schema["type"] != "object"
+                        || schema["properties"].as_object().is_none_or(|fields| {
+                            fields.values().any(|v| !v.is_object() && !v.is_boolean())
+                        })
+                        || schema.get("required").is_some_and(|r| {
+                            r.as_array().is_none_or(|a| {
+                                a.iter().any(|name| {
+                                    name.as_str()
+                                        .is_none_or(|k| schema["properties"].get(k).is_none())
+                                })
+                            })
+                        })))
+            {
                 return Err(Diagnostic::error(
                     &c.schema,
                     "expected an object describing command parameters",
                 ));
             }
             entries.push(ScriptEntry {
+                agent: c.agent,
                 info: info("plugin", &c.id, &c.name, &c.description, schema),
                 export: c.entry.clone().expect("validated script entry"),
                 menu: c.menu.as_ref().map(|_| MENU.to_owned()),
@@ -130,6 +147,7 @@ impl ScriptPackage {
         }
         for a in &m.automations {
             entries.push(ScriptEntry {
+                agent: None,
                 info: info(
                     "script",
                     &a.id,
@@ -175,7 +193,44 @@ struct ScriptCommand {
     module: Arc<bae_script::CompiledModule>,
     heap_bytes: usize,
     access: ProjectAccess,
+    agent: Option<ProjectAccess>,
     services: Arc<Services>,
+}
+
+/// Check the JSON object and simple parameter types even for local commands and batches.
+fn accepts(schema: &Value, params: &Value) -> bool {
+    let Some(fields) = params.as_object() else {
+        return false;
+    };
+    if schema["required"].as_array().is_some_and(|required| {
+        required
+            .iter()
+            .any(|k| k.as_str().is_none_or(|k| !fields.contains_key(k)))
+    }) {
+        return false;
+    }
+    fields.iter().all(|(key, value)| {
+        let Some(rule) = schema["properties"].get(key) else {
+            return schema["additionalProperties"] != false;
+        };
+        if rule.as_bool() == Some(false)
+            || rule["enum"]
+                .as_array()
+                .is_some_and(|choices| !choices.contains(value))
+        {
+            return false;
+        }
+        match rule["type"].as_str() {
+            Some("string") => value.is_string(),
+            Some("integer") => value.as_f64().is_some_and(|x| x.fract() == 0.),
+            Some("number") => value.is_number(),
+            Some("boolean") => value.is_boolean(),
+            Some("object") => value.is_object(),
+            Some("array") => value.is_array(),
+            Some("null") => value.is_null(),
+            _ => true,
+        }
+    })
 }
 
 impl DynCommand for ScriptCommand {
@@ -183,7 +238,22 @@ impl DynCommand for ScriptCommand {
         &self.info
     }
 
+    fn agent_read_only(&self) -> Option<bool> {
+        self.agent.map(|a| a == ProjectAccess::Read)
+    }
+
     fn run_json(&self, tx: &mut Transaction<'_>, params: Value) -> Result<Value, CommandError> {
+        if self.agent.is_some() {
+            if !accepts(&self.info.params_schema, &params) {
+                return Err(CommandError::InvalidParams {
+                    command: self.info.id.clone(),
+                    message: "arguments do not match the command schema".into(),
+                });
+            }
+            if self.agent == Some(ProjectAccess::Write) && self.access != ProjectAccess::Write {
+                return Err(CommandError::Failed("project write access required".into()));
+            }
+        }
         let selection = self
             .services
             .view
@@ -200,7 +270,11 @@ impl DynCommand for ScriptCommand {
             active_comp: selection.comp,
             selected_layers: selection.layers,
             time: selection.time,
-            view: self.services.view.as_deref(),
+            view: if self.agent_read_only() == Some(true) {
+                None
+            } else {
+                self.services.view.as_deref()
+            },
             time_limit: Some(Duration::from_secs(10)),
         };
         let entry = ModuleEntry {
@@ -274,7 +348,10 @@ impl ScriptCommands {
                         export: entry.export.clone(),
                         module: p.module.clone(),
                         heap_bytes: p.heap_bytes,
-                        access: if scope == crate::Scope::Project {
+                        agent: entry.agent,
+                        access: if scope == crate::Scope::Project
+                            || entry.agent == Some(ProjectAccess::Read)
+                        {
                             p.access.min(ProjectAccess::Read)
                         } else {
                             p.access

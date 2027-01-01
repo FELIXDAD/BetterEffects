@@ -46,12 +46,12 @@ fn stop(doc: &mut Document) {
     doc.wait_other_links(deadline);
 }
 
-/// A hub that takes and sends at most 256 KiB in one message.
-fn small_hub(data: &std::path::Path) -> bae_hub::RunningHub {
+/// A hub that takes up to 256 KiB and can have a smaller outgoing limit.
+fn small_hub(data: &std::path::Path, outgoing: usize) -> bae_hub::RunningHub {
     let mut config = bae_hub::HubConfig::new(data);
     config.listen = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
     config.anonymous = bae_hub::Anonymous::Write;
-    config.limits.max_message = 256 << 10;
+    config.limits.max_message = outgoing;
     config.limits.max_incoming = 256 << 10;
     bae_hub::start(config).unwrap()
 }
@@ -66,8 +66,8 @@ fn join(doc: &mut Document, hub: &bae_hub::RunningHub, client: &str) {
     );
 }
 
-/// Alice's `root` grew past the hub's message limit in smaller edits, which
-/// the hub has: a newcomer never gets it in one message (the hub skips it).
+/// One indivisible value fits on the way in but not on the way out.
+/// Separate smaller edits would now reach the newcomer in multiple frames.
 fn alice_with_a_large_root(hub: &bae_hub::RunningHub) -> Document {
     let mut alice = Document::new(None);
     run(
@@ -77,18 +77,23 @@ fn alice_with_a_large_root(hub: &bae_hub::RunningHub) -> Document {
     );
     join(&mut alice, hub, "alice");
     pump_until(&mut [&mut alice], |d| online(d[0]) && !d[0].is_dirty());
-    for i in 0..4 {
-        let text: String = (0..100 << 10)
-            .map(|n| char::from(b'a' + ((n * 7 + i) % 26) as u8))
-            .collect();
-        run(
-            &mut alice,
-            "attr.set",
-            serde_json::json!({ "path": "/Notes", "attr": format!("note{i}"),
-                "value": { "type": "string", "value": text } }),
-        );
-        pump_until(&mut [&mut alice], |d| !d[0].is_dirty());
-    }
+    // Keep the value large even when compressed.
+    let mut x = 1_u64;
+    let text: String = (0..100 << 10)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            char::from(b'a' + (x % 26) as u8)
+        })
+        .collect();
+    run(
+        &mut alice,
+        "attr.set",
+        serde_json::json!({ "path": "/Notes", "attr": "note0",
+            "value": { "type": "string", "value": text } }),
+    );
+    pump_until(&mut [&mut alice], |d| !d[0].is_dirty());
     alice
 }
 
@@ -100,7 +105,7 @@ fn alice_with_a_large_root(hub: &bae_hub::RunningHub) -> Document {
 #[test]
 fn a_reconnect_that_never_catches_up_does_not_keep_the_notices_off() {
     let data = tempfile::tempdir().unwrap();
-    let hub = small_hub(data.path());
+    let hub = small_hub(data.path(), 32 << 10);
     let mut alice = alice_with_a_large_root(&hub);
     let mut bob = Document::new(None);
     bob.set_catch_up_timeout(Duration::from_millis(500));
@@ -135,7 +140,7 @@ fn a_reconnect_that_never_catches_up_does_not_keep_the_notices_off() {
 #[test]
 fn a_selection_too_large_to_send_is_told() {
     let data = tempfile::tempdir().unwrap();
-    let hub = small_hub(data.path());
+    let hub = small_hub(data.path(), 256 << 10);
     let mut bob = Document::new(None);
     join(&mut bob, &hub, "bob");
     pump_until(&mut [&mut bob], |d| online(d[0]));

@@ -1,0 +1,87 @@
+{
+  "id": "hymbig666-debug.physics-drop",
+  "kind": "script",
+  "name": {
+    "en": "Physics Drop",
+    "zh-CN": "Physics Drop（2D 物理碰撞）"
+  },
+  "summary": {
+    "en": "Bake drops and collisions. Existing keys in that interval are erased.",
+    "zh-CN": "烘焙下落、碰撞和聚拢动画，会清掉那一段原有的关键帧。"
+  },
+  "about": {
+    "en": "Select layers to bake falling, collisions, explosions or magnetic motion. Baking replaces existing Position and Rotation keys in the interval, plus Scale when squash is on. Motion blur is on by default for the composition and selected layers. Clear removes all keys on these three properties from the playhead to the end, including keys made by hand. With under 0.3 seconds left, a negative start, or the All option, it starts at zero. Duplicate the layers first to keep the original animation.",
+    "zh-CN": "选中图层可做标签雨、重力下落、爆裂或磁吸。烘焙会清掉那一段原有的关键帧，包括位置、旋转，打开挤压回弹时也包括缩放。默认会打开合成和所选图层的运动模糊。“清除”会删除从播放头到片尾这三项的全部关键帧，手动做的也会删。距片尾不足 0.3 秒、起点为负或选择全部时，从零秒开始删。需要保留原动画请先复制图层。"
+  },
+  "author": {
+    "name": "hymbig666-debug"
+  },
+  "license": "MIT",
+  "follow": "hymbig666-debug/bae-physics-drop",
+  "repository": "https://github.com/hymbig666-debug/bae-physics-drop",
+  "category": "workflow",
+  "shelves": [
+    "script/keyframe"
+  ],
+  "tags": [
+    "physics",
+    "gravity",
+    "collision",
+    "squash",
+    "explode",
+    "magnet",
+    "物理",
+    "刚体",
+    "标签雨",
+    "爆裂",
+    "磁吸",
+    "挤压回弹"
+  ],
+  "cover": {
+    "url": "pictures/hymbig666-debug.physics-drop-0f8c71d7.jpg",
+    "size": 36648,
+    "sha256": "0f8c71d78ab7575509fc36a662aabda25a35c05ebc19b28577c346d8b186b9f6"
+  },
+  "screenshots": [
+    {
+      "url": "pictures/hymbig666-debug.physics-drop-890edc3c.jpg",
+      "size": 69474,
+      "sha256": "890edc3ca68c9010172d04939788d2c4f5401d0dcd33f87ee5c4043fe376d3e8"
+    },
+    {
+      "url": "pictures/hymbig666-debug.physics-drop-a033f729.jpg",
+      "size": 70601,
+      "sha256": "a033f729ba50e3e838e29be987f14914e2bea8ef7966be518aa68bad8ce8366d"
+    },
+    {
+      "url": "pictures/hymbig666-debug.physics-drop-e851160b.jpg",
+      "size": 69668,
+      "sha256": "e851160ba442477bda75d50a9b58a20af287d2c21e2456ea545dd38d737b8a95"
+    },
+    {
+      "url": "pictures/hymbig666-debug.physics-drop-f8a89c57.jpg",
+      "size": 63948,
+      "sha256": "f8a89c57e3544e25e4fc6fa4ea61268a73294b18db0c818cd2341c53aafbb98d"
+    }
+  ],
+  "versions": [
+    {
+      "version": "2.0.0",
+      "published": "2027-01-01",
+      "package": {
+        "url": "https://github.com/hymbig666-debug/bae-physics-drop/releases/download/v2.0.0/hymbig666-debug.physics-drop-2.0.0.baeplugin",
+        "size": 283393,
+        "sha256": "58c048e3035d2a8a72aaff34e0c46cfe714ea751aec9230c8d5471ed3d3d7161"
+      },
+      "fingerprint": "a91bf54a38105ae10c9278e08f54d9f409ecc1c6653491330f243579922bb536",
+      "level": "script",
+      "permissions": [
+        "project:write"
+      ],
+      "changes": {
+        "en": "Adds rotating rigid bodies, staggered rain, explosions, squash and collisions against layers marked [Static].",
+        "zh-CN": "加入刚体旋转、错峰标签雨、爆裂、挤压回弹和带 [Static] 标记的障碍物碰撞。"
+      }
+    }
+  ]
+}

@@ -533,6 +533,7 @@ fn live_preview_prepares_ahead_of_the_first_drag() {
             .evaluate_comp(&h.stage, &path, Time::ZERO)
             .unwrap();
         LiveJob {
+            draft_mask: None,
             scene: Arc::new(LiveScene {
                 files: Arc::default(),
                 key: (h.stage.revision(), None, None),

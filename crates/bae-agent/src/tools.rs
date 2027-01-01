@@ -291,7 +291,24 @@ pub fn input_schema(schema: &Json) -> Arc<serde_json::Map<String, Json>> {
         map.insert("type".into(), "object".into());
         map.insert("properties".into(), Json::Object(Default::default()));
     }
-    Arc::new(map)
+    let mut schema = schemars::Schema::from(map);
+    any_as_object(&mut schema);
+    Arc::new(std::mem::take(schema.ensure_object()))
+}
+
+/// Writes "any value" for a property as `{}` instead of `true`. Both mean the
+/// same in JSON Schema, but some MCP clients take only objects there
+/// (`@modelcontextprotocol/sdk`) and refuse the whole list of tools.
+fn any_as_object(schema: &mut schemars::Schema) {
+    if let Some(Json::Object(properties)) = schema.get_mut("properties") {
+        for value in properties.values_mut() {
+            if *value == Json::Bool(true) {
+                *value = Json::Object(Default::default());
+            }
+        }
+    }
+    // Visit only schemas. A default or example may contain literal "properties" data.
+    schemars::transform::transform_subschemas(&mut any_as_object, schema);
 }
 
 fn schema_of<T: JsonSchema>(id: &'static str) -> Arc<serde_json::Map<String, Json>> {
@@ -490,10 +507,16 @@ pub fn builtin_tools() -> Vec<ToolEntry> {
     ]
 }
 
-fn command_entry(info: &CommandInfo) -> ToolEntry {
+fn command_entry(registry: &CommandRegistry, info: &CommandInfo) -> ToolEntry {
+    let read_only = registry
+        .get(&info.id)
+        .is_some_and(|cmd| cmd.agent_read_only() == Some(true));
     let mut description = info.description.clone();
-    description
-        .push_str(" Writes to your edit target sublayer (agent/<you>) unless stated otherwise.");
+    if !read_only {
+        description.push_str(
+            " Writes to your edit target sublayer (agent/<you>) unless stated otherwise.",
+        );
+    }
     ToolEntry {
         name: tool_name(&info.id),
         id: info.id.clone(),
@@ -504,7 +527,7 @@ fn command_entry(info: &CommandInfo) -> ToolEntry {
             crate::timeargs::rewrite_schema(&mut schema);
             Arc::new(schema)
         },
-        read_only: false,
+        read_only,
         kind: ToolKind::Command,
     }
 }
@@ -537,7 +560,7 @@ pub fn note_project_default(schema: &mut serde_json::Map<String, Json>) {
 pub fn catalog(registry: &CommandRegistry, permission: Permission) -> Vec<ToolEntry> {
     let mut tools = BUILTINS.clone();
     for info in registry.infos() {
-        let entry = command_entry(info);
+        let entry = command_entry(registry, info);
         if tools.iter().any(|t| t.name == entry.name) {
             tracing::warn!(
                 "command {} skipped: tool name {} is already taken",
@@ -572,7 +595,7 @@ pub fn resolve(registry: &CommandRegistry, name: &str) -> Option<ToolEntry> {
             continue;
         }
         if tool == name || info.id == name {
-            return Some(command_entry(info));
+            return Some(command_entry(registry, info));
         }
         taken.insert(tool);
     }
@@ -598,6 +621,47 @@ mod tests {
         let mut r = CommandRegistry::with_builtins();
         crate::register_commands(&mut r);
         r
+    }
+
+    #[test]
+    fn every_property_is_described_by_an_object() {
+        fn look(name: &str, schema: &Json) {
+            match schema {
+                Json::Object(map) => {
+                    if let Some(Json::Object(properties)) = map.get("properties") {
+                        for (property, value) in properties {
+                            assert!(value.is_object(), "{name}: {property} is {value}");
+                        }
+                    }
+                    map.values().for_each(|v| look(name, v));
+                }
+                Json::Array(schemas) => schemas.iter().for_each(|v| look(name, v)),
+                _ => {}
+            }
+        }
+        let any = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "event": true,
+                "list": { "items": { "anyOf": [ { "properties": { "x": true } } ] } }
+            },
+            "$defs": { "nested": { "properties": { "y": true } } },
+            "additionalProperties": false,
+            "default": { "properties": { "visible": true } }
+        });
+        let result = input_schema(&any);
+        let empty = serde_json::json!({});
+        assert_eq!(result["properties"]["event"], empty);
+        assert_eq!(
+            result["properties"]["list"]["items"]["anyOf"][0]["properties"]["x"],
+            empty
+        );
+        assert_eq!(result["$defs"]["nested"]["properties"]["y"], empty);
+        assert_eq!(result["additionalProperties"], false);
+        assert_eq!(result["default"], any["default"]);
+        for tool in catalog(&registry(), Permission::AnyLayer) {
+            look(&tool.name, &Json::Object((*tool.input_schema).clone()));
+        }
     }
 
     #[test]

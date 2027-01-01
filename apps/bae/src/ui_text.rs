@@ -401,7 +401,14 @@ fn ui_text_glyphs_are_in_the_ui_fonts() {
         .iter()
         .map(|f| format!("{} = {}", f.name, f.family))
         .collect();
-    for name in ["ui-text", "ui-cjk", "ui-symbols"] {
+    // On Linux the symbol fallback can already be the primary face.
+    // Always check the actual characters below, including both small triangles.
+    for name in [
+        "ui-text",
+        "ui-cjk",
+        #[cfg(not(target_os = "linux"))]
+        "ui-symbols",
+    ] {
         assert!(
             fonts.iter().any(|f| f.name == name),
             "no system font for {name}: {names:?}"

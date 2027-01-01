@@ -2,8 +2,8 @@
 
 use std::any::{Any, TypeId};
 use std::collections::VecDeque;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -55,10 +55,12 @@ pub struct SubscriptionId(u64);
 
 // `Sync` so that `&Stage` can be shared across threads for parallel evaluation
 // (bae-anim / bae-render); callbacks are only ever called through `&mut Stage`.
-type Subscriber = Box<dyn FnMut(&StageEvent) + Send + Sync>;
+type Subscriber = Box<dyn FnMut(&Stage, &StageEvent) + Send + Sync>;
 
+mod paint;
 #[derive(Debug)]
 struct UndoEntry {
+    stroke: Option<Box<paint::Stroke>>,
     label: String,
     /// Edits that revert the step, in the order they must be applied.
     edits: Vec<(SublayerId, Revert)>,
@@ -105,6 +107,7 @@ const JOURNAL_CHANGES: usize = 4096;
 pub struct Stage {
     instance_id: u64,
     revision: u64,
+    shared_reader: OnceLock<Arc<Self>>,
     changes: OnceLock<VecDeque<(u64, StageEvent)>>,
     pub(crate) sublayers: FxHashMap<SublayerId, Sublayer>,
     /// Strongest first.
@@ -121,6 +124,7 @@ pub struct Stage {
     /// What the step under way changed of that.
     pub(crate) step: Vec<Change>,
     pub(crate) kept: std::sync::Mutex<Kept>,
+    pub(crate) stabilization: OnceLock<std::sync::Arc<crate::effect::stabilizer::saved::Cache>>,
     pub(crate) crossed: Crossed,
     /// The revision at which nothing was left to complete ([`Stage::has_parts`]).
     pub(crate) whole_at: AtomicU64,
@@ -183,7 +187,20 @@ impl Stage {
     /// Notes that this stage, built from the mirrors of one that was at `revision` (and with the
     /// same projects attached), is what that one was.
     pub fn is_copy_of(&mut self, revision: u64) {
+        self.shared_reader.take();
         self.revision = revision;
+    }
+
+    /// Share a read-only mirror between consumers of the same revision.
+    /// Dropping or editing the source releases its reference. In-progress
+    /// transactions cannot be shared because they still have the old revision.
+    pub fn shared_reading_copy(&self) -> Arc<Self> {
+        if self.in_step {
+            return Arc::new(self.reading_copy());
+        }
+        self.shared_reader
+            .get_or_init(|| Arc::new(self.reading_copy()))
+            .clone()
     }
 
     /// Pin this composed stage, including linked projects. Call the returned
@@ -228,6 +245,18 @@ impl Stage {
     /// version outside the bounded journal requires rebuilding the consumer.
     /// Tracking starts on the first read, so unopened projects pay no event-copy cost.
     pub fn changes_since(&self, revision: u64) -> Option<impl Iterator<Item = &StageEvent>> {
+        Some(
+            self.changes_with_revisions_since(revision)?
+                .map(|(_, event)| event),
+        )
+    }
+
+    /// The same journal with each event's preceding revision. A host can
+    /// recognize a batch even when an agent writes on a person's undo stack.
+    pub fn changes_with_revisions_since(
+        &self,
+        revision: u64,
+    ) -> Option<impl Iterator<Item = (u64, &StageEvent)>> {
         let entries = self.changes.get_or_init(VecDeque::new);
         let from = if revision == self.revision {
             entries.len()
@@ -236,7 +265,12 @@ impl Stage {
                 .iter()
                 .position(|(previous, _)| *previous == revision)?
         };
-        Some(entries.iter().skip(from).map(|(_, event)| event))
+        Some(
+            entries
+                .iter()
+                .skip(from)
+                .map(|(prev, event)| (*prev, event)),
+        )
     }
 
     /// Whether what was worked out at `revision` still holds: no change since
@@ -260,6 +294,9 @@ impl Stage {
         let layers = self.sublayers().map(|l| Sublayer::from_mirror(l.mirror()));
         let mut copy = Self::from_sublayers(layers.collect()).expect("they are a stage's");
         let attached = self.externals.iter();
+        if let Some(cache) = self.stabilization.get() {
+            let _ = copy.stabilization.set(cache.clone());
+        }
         copy.externals = attached
             .map(|(key, stage)| (key.clone(), stage.reading_copy()))
             .collect();
@@ -287,6 +324,7 @@ impl Stage {
         }
         let instance_id = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
         Ok(Stage {
+            shared_reader: OnceLock::new(),
             changes: OnceLock::new(),
             instance_id,
             revision: instance_id,
@@ -307,6 +345,7 @@ impl Stage {
             settled: 0,
             step: Vec::new(),
             kept: Default::default(),
+            stabilization: OnceLock::new(),
             crossed: Crossed::default(),
             whole_at: AtomicU64::new(0),
             #[cfg(test)]
@@ -482,7 +521,16 @@ impl Stage {
     /// thread that changed the stage; keep them cheap (queue work elsewhere).
     pub fn subscribe(
         &mut self,
-        f: impl FnMut(&StageEvent) + Send + Sync + 'static,
+        mut f: impl FnMut(&StageEvent) + Send + Sync + 'static,
+    ) -> SubscriptionId {
+        self.subscribe_with_stage(move |_, event| f(event))
+    }
+
+    /// Also expose the composed result, for registries derived from current
+    /// project data. No snapshot or writable transaction escapes the callback.
+    pub fn subscribe_with_stage(
+        &mut self,
+        f: impl FnMut(&Stage, &StageEvent) + Send + Sync + 'static,
     ) -> SubscriptionId {
         let id = SubscriptionId(self.next_subscription);
         self.next_subscription += 1;
@@ -526,10 +574,13 @@ impl Stage {
                 }
             }
         }
+        self.shared_reader.take();
         self.revision = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
-        for (_, f) in &mut self.subscribers {
-            f(&event);
+        let mut subscribers = std::mem::take(&mut self.subscribers);
+        for (_, f) in &mut subscribers {
+            f(self, &event);
         }
+        self.subscribers = subscribers;
         event
     }
 
@@ -681,22 +732,22 @@ impl Stage {
         self.transact_inner(author, label, Some(allow), f)
     }
 
-    fn transact_inner<R, E>(
-        &mut self,
-        author: &AuthorId,
-        label: &str,
-        guard: Option<&dyn Fn(&SublayerId) -> bool>,
-        f: impl FnOnce(&mut Transaction<'_>) -> std::result::Result<R, E>,
-    ) -> std::result::Result<(R, StageEvent), E>
-    where
-        E: From<ModelError>,
-    {
+    /// Run a read-only command against the current view, including a live preview.
+    /// No copies, commits, events or undo steps. Every write target is denied.
+    pub fn query<R>(&mut self, f: impl FnOnce(&mut Transaction<'_>) -> R) -> R {
+        f(&mut self.transaction(false, Some(&|_| false)))
+    }
+
+    fn transaction<'s>(
+        &'s mut self,
+        takes_over: bool,
+        guard: Option<&'s dyn Fn(&SublayerId) -> bool>,
+    ) -> Transaction<'s> {
         let target = self.edit_target.clone();
-        self.in_step = true;
-        let mut tx = Transaction {
+        Transaction {
             stage: self,
             target,
-            takes_over: author.is_user(),
+            takes_over,
             claimed: FxHashSet::default(),
             notes: Vec::new(),
             inverse: Vec::new(),
@@ -714,7 +765,21 @@ impl Stage {
             existed: Vec::new(),
             next_ae_id: None,
             transfers: Default::default(),
-        };
+        }
+    }
+
+    fn transact_inner<R, E>(
+        &mut self,
+        author: &AuthorId,
+        label: &str,
+        guard: Option<&dyn Fn(&SublayerId) -> bool>,
+        f: impl FnOnce(&mut Transaction<'_>) -> std::result::Result<R, E>,
+    ) -> std::result::Result<(R, StageEvent), E>
+    where
+        E: From<ModelError>,
+    {
+        self.in_step = true;
+        let mut tx = self.transaction(author.is_user(), guard);
         let done = f(&mut tx).and_then(|r| {
             // The step's own work, also on a locked layer it made.
             tx.allow_locked(|tx| {
@@ -812,6 +877,7 @@ impl Stage {
         let stack = self.undo.entry(author.clone()).or_default();
         let edits = edits.into_iter().map(|e| (e.sublayer, e.op.into()));
         stack.push(UndoEntry {
+            stroke: None,
             label: label.to_owned(),
             edits: edits.collect(),
             group: None,
@@ -851,6 +917,7 @@ impl Stage {
         if !inverse.is_empty() {
             let followed = self.note_step(&inverse);
             let entry = UndoEntry {
+                stroke: paint::remember(self, label, &inverse),
                 label: label.to_owned(),
                 edits: inverse.into_iter().rev().collect(),
                 group: group.map(|(g, _)| g),
@@ -870,6 +937,7 @@ impl Stage {
                 Some(last) if entry.group.is_some() && last.group == entry.group => {
                     // (In place: one click can be a command for each of hundreds of layers.)
                     last.edits.splice(0..0, entry.edits);
+                    last.stroke = None;
                     last.followed.extend(entry.followed);
                     if group.is_some_and(|(_, named)| named) {
                         last.label = entry.label;
@@ -924,6 +992,9 @@ impl Stage {
             format!("{:x}", h.finish())
         };
         let mut message = serde_json::json!({ "author": author, "label": label, "at": at });
+        if paint::brush(label) {
+            message["paint"] = true.into();
+        }
         // (Undo and Redo have the label of the step, which can be an agent's: this one is the
         // user's own.)
         if let Some(again) = again {
@@ -985,7 +1056,10 @@ impl Stage {
     fn replay(&mut self, author: &AuthorId, undo: bool) -> Option<StageEvent> {
         self.end_preview();
         let source = if undo { &mut self.undo } else { &mut self.redo };
-        let entry = source.get_mut(author)?.pop()?;
+        let mut entry = source.get_mut(author)?.pop()?;
+        if undo && let Some(edits) = entry.spare(self) {
+            entry.edits = edits;
+        }
         let names = self.names_given_back(&entry.edits);
         let mut inverse = Vec::new();
         let mut changes = Vec::new();
@@ -1164,8 +1238,11 @@ impl Stage {
         &mut self,
         sublayer: &SublayerId,
         before: Option<loro::VersionVector>,
-        changes: Vec<Change>,
+        mut changes: Vec<Change>,
     ) -> StageEvent {
+        if let Some(vv) = &before {
+            self.mend(sublayer, vv, &mut changes);
+        }
         let mut event = self.publish(StageEvent {
             origin: EventOrigin::Remote,
             author: None,

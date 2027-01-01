@@ -49,6 +49,52 @@ pub struct EvaluatorFrames<'a> {
 }
 
 impl crate::graph::CompFrames for EvaluatorFrames<'_> {
+    fn fixed_layer(&self, layer: &PrimPath, solid: bool) -> bool {
+        if self.stage.in_step() {
+            return false; // Its revision does not yet include the pending edits.
+        }
+        // Check the authored properties, including expressions and separated axes.
+        // Two matching samples cannot rule out motion elsewhere in the interval.
+        let fixed = |v: &PrimView<'_>| {
+            v.opinions().iter().all(|o| {
+                o.spec
+                    .attrs
+                    .values()
+                    .all(|a| !a.is_animated() && a.expression.is_none())
+            })
+        };
+        let mut path = layer;
+        for depth in 0..MAX_DEPTH {
+            let Some(view) = self.stage.prim(path) else {
+                return false;
+            };
+            if !view.is_a(&PrimType::LAYER)
+                || !fixed(&view)
+                || schema::auto_orient(|k| view.value(k).and_then(Value::as_str)) != "off"
+            {
+                return false;
+            }
+            if depth == 0 && solid {
+                let source = view.value("source").and_then(Value::as_prim_ref);
+                let Some(item) = source.and_then(|p| self.stage.prim(p)) else {
+                    return false;
+                };
+                if !item.is_a(&PrimType::ASSET)
+                    || item.value("kind").and_then(Value::as_str) != Some("solid")
+                    || !fixed(&item)
+                {
+                    return false;
+                }
+            }
+            match view.value("parent") {
+                None => return true,
+                Some(Value::PrimRef(parent)) if parent.parent() == layer.parent() => path = parent,
+                _ => return false,
+            }
+        }
+        false
+    }
+
     fn parameter_keys(&self, effect: &PrimPath, ids: &[u32]) -> Vec<crate::effect::ParameterKeys> {
         let Some(fx) = self.stage.prim(effect) else {
             return Vec::new();
@@ -697,6 +743,9 @@ impl<'a> MockPass<'a> {
             })
             .collect();
         let effect = string(&fx, "match_name", local).unwrap_or_default();
+        if effect == bae_model::effect::stabilizer::MATCH_NAME {
+            saved_stabilization(&fx, local, &mut params);
+        }
         params.sort_by_key(|(id, _)| *id);
         Some(RenderEffect {
             effect,
@@ -1342,5 +1391,21 @@ fn color(view: &PrimView<'_>, attr: &str, t: Time) -> Option<[f32; 4]> {
     match sample(view, attr, t)? {
         Value::Color(c) => Some(c.map(|v| v as f32)),
         _ => None,
+    }
+}
+
+pub(crate) fn saved_stabilization(fx: &PrimView<'_>, time: Time, params: &mut Vec<(u32, Value)>) {
+    use bae_model::effect::{
+        STATE_ATTR,
+        stabilizer::{QUALITY, saved},
+    };
+    if fx.value(saved::ORIGINAL).is_some()
+        && !params.iter().any(|(id, _)| *id == QUALITY)
+        && let Some(state @ Value::Bytes(_)) = fx.value(STATE_ATTR)
+    {
+        if let Some(frame) = fx.stage().saved_stabilization().frame(state, time) {
+            params.push((saved::STATE, frame));
+        }
+        params.push((saved::SOURCE_TIME, Value::Time(time)));
     }
 }

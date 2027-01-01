@@ -13,6 +13,7 @@ use bae_platform::{AppDirs, console};
 pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     // Windows GUI-subsystem binary started from a terminal: reconnect stdio.
     console::attach_parent_console();
+    bae_plugin::data::set_reader(bae_ui_motion::data::read);
 
     let registry = app.registry::<CliSubcommand>();
     let invocation = match cli::parse(std::env::args_os(), &registry) {
@@ -36,6 +37,9 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     let global = invocation.global().clone();
     let is_subcommand = matches!(invocation, Invocation::Subcommand { .. });
 
+    // Sample before cache cleanup or plug-in discovery can delay startup.
+    let recover_skin = (matches!(invocation, Invocation::Gui(_)) && global.smoke_test.is_none())
+        .then(RecoverSkin::sample);
     let dirs_ok = dirs.create_all();
 
     // Subcommands print results on stdout; keep stderr quiet unless asked, and do
@@ -110,14 +114,24 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     let prefs = std::sync::Arc::new(if global.smoke_test.is_some() {
         bae_prefs::PrefsStore::default()
     } else {
-        bae_host::prefs::open(&dirs)
+        let (store, fresh) = bae_host::prefs::open_for_launch(&dirs);
+        if fresh && matches!(invocation, Invocation::Gui(_)) {
+            app.insert_resource(FreshPreferences);
+        }
+        store
     });
+    if let Some(sample) = &recover_skin {
+        app.insert_resource(sample.clone());
+    }
     // Scripts run from the menus, `bae --headless` and MCP all write files
     // only with "Allow Scripts to Write Files and Access Network".
     if let Some(desktop) = app.resource::<bae_ui_motion::script_services::Desktop>() {
         desktop.use_preferences(&prefs);
     }
     bae_host::prefs::apply(&prefs);
+    if !is_subcommand {
+        crate::i18n::init_for_plugins(prefs.current().str(bae_prefs::keys::LANGUAGE));
+    }
     if global.smoke_test.is_none() {
         crate::graphics_card::choose(&mut app, &dirs, &prefs, !is_subcommand);
     }
@@ -135,8 +149,17 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         added,
         prefs.current().str(bae_prefs::keys::AE_VERSION),
     );
+    let mut withdrawn = Vec::new();
     if !global.safe_mode && cli::loads_plugins(&invocation, &registry) {
+        if let Some(runtime) = app.resource::<bae_plugin::PluginRuntime>() {
+            let market = bae_market::Market::new(&dirs, bae_market::Source::bae());
+            withdrawn = market.before_loading(runtime);
+        }
         bae_plugin::load_installed(&app);
+        if let Some(runtime) = app.resource::<bae_plugin::PluginRuntime>() {
+            bae_text::set_plugged_fonts(runtime.fonts());
+            bae_aex::set_plugged_folders(runtime.ae_plugins());
+        }
         let reading = match cli::asks_for_plugins(&invocation, &registry) {
             true => bae_aex::Reading::AsAsked,
             false if is_subcommand => bae_aex::Reading::First,
@@ -148,13 +171,116 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         let runtime = app.resource::<bae_plugin::PluginRuntime>().cloned();
         let runtime = runtime.filter(|_| !global.safe_mode);
         let presets = bae_ui_motion::presets_changed(app.resources());
+        if let Some(runtime) = &runtime {
+            crate::skins::from_plug_ins(runtime);
+        }
+        let skins = (runtime.clone(), prefs.clone());
+        let scripts = runtime.clone();
+        let menus = app
+            .resource::<bae_ui_motion::scripts::ScriptMenus>()
+            .cloned();
+        let update_scripts =
+            move || {
+                if let (Some(menus), Some(runtime)) = (&menus, &scripts) {
+                    let scripts = runtime.ae_scripts().into_iter().map(|file| {
+                        bae_ui_motion::scripts::Plugged {
+                            id: format!("{}/{}", file.plugin, file.id),
+                            name: file.name,
+                            path: file.path,
+                            panel: file.panel,
+                        }
+                    });
+                    menus.set_plugged(scripts.collect());
+                }
+            };
+        update_scripts();
+        let data_runtime = runtime.clone();
+        let spaces = app.registry::<bae_ui::WorkspacePreset>();
+        let maps = app.registry::<bae_ui::Keymap>();
+        let data_prefs = prefs.clone();
+        let update_data = move || {
+            if let Some(runtime) = &data_runtime {
+                let mut entries = Vec::new();
+                runtime.with_host(|host| {
+                    for plugin in host
+                        .plugins()
+                        .filter(|p| p.scope != bae_plugin::Scope::Project)
+                    {
+                        let pkg = &plugin.package;
+                        let Some(root) = &pkg.root else { continue };
+                        for (d, payload) in pkg.manifest.data.iter().zip(&pkg.data) {
+                            entries.push(bae_ui::data::Entry {
+                                id: format!("{}{}.{}", bae_ui::data::PREFIX, pkg.id(), d.id),
+                                kind: d.kind.clone(),
+                                name: pkg
+                                    .locale
+                                    .get(&["data", &d.id, "name"])
+                                    .unwrap_or(&d.name)
+                                    .to_owned(),
+                                category: d.category.clone().unwrap_or_default(),
+                                path: root.join(&d.file),
+                                payload: payload.clone(),
+                            });
+                        }
+                    }
+                });
+                bae_ui_motion::data::publish(
+                    entries,
+                    &spaces,
+                    &maps,
+                    data_prefs.current().str(bae_prefs::keys::LANGUAGE),
+                );
+            }
+        };
+        update_data();
+        let extensions = runtime.clone();
+        let finder = app
+            .resource::<std::sync::Arc<crate::cep::Finder>>()
+            .cloned();
+        let update_extensions = move || {
+            if let (Some(finder), Some(runtime)) = (&finder, &extensions) {
+                finder.set_plugged(runtime.ae_extensions());
+            }
+        };
+        update_extensions();
+        let fonts = runtime.clone();
+        let brought = runtime.clone();
+        let again = app.resource::<bae_aex::Again>().cloned();
         let market =
             bae_ui_market::Service::start(&dirs, bae_market::Source::bae(), runtime, move |what| {
                 if what == bae_ui_market::Changed::PlugIns {
                     presets();
+                    if let Some(runtime) = &fonts
+                        && bae_text::set_plugged_fonts(runtime.fonts())
+                    {
+                        bae_ui_motion::installed_fonts_changed();
+                    }
+                    update_extensions();
+                    update_scripts();
+                    update_data();
+                    if let (Some(runtime), prefs) = &skins {
+                        crate::skins::from_plug_ins(runtime);
+                        if !recover_skin.as_ref().is_some_and(RecoverSkin::held) {
+                            bae_ui::settings::apply(&prefs.current());
+                        }
+                    }
+                    if let Some(runtime) = &brought
+                        && bae_aex::set_plugged_folders(runtime.ae_plugins())
+                        && let Some(again) = again.clone()
+                    {
+                        let thread = std::thread::Builder::new().name("bae-plugged".into());
+                        if let Err(error) = thread.spawn(move || again.search()) {
+                            tracing::warn!("could not refresh installed AE plug-ins: {error}");
+                        }
+                    }
                 }
                 bae_gpu::warm_up::request_redraw();
             });
+        market.show_withdrawn(&withdrawn);
+        app.insert_resource(
+            market.clone() as std::sync::Arc<dyn bae_ui::panel::reopen::PanelChecks>
+        );
+        crate::folders::connect(&app, &market);
         app.insert_resource(market);
     }
     let packages = app
@@ -257,3 +383,87 @@ fn plugged_presets(app: &App) -> bae_ui_motion::FindPlugged {
         presets.collect()
     })
 }
+
+#[cfg(target_os = "macos")]
+fn shift_down() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceFlagsState(state: i32) -> u64;
+    }
+    // kCGEventSourceStateCombinedSessionState and kCGEventFlagMaskShift.
+    // SAFETY: this reads the current flags and takes no pointers.
+    unsafe { CGEventSourceFlagsState(0) & (1 << 17) != 0 }
+}
+
+#[cfg(windows)]
+fn shift_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
+    // SAFETY: VK_SHIFT is a valid virtual key. No pointers or handles.
+    unsafe { GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0 }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn shift_down() -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+type ShiftRead = Box<dyn FnOnce() -> bool + Send + Sync>;
+
+/// One launch sample, shared by the shell and subsequent market callbacks.
+#[derive(Clone)]
+pub(crate) struct RecoverSkin {
+    #[cfg(target_os = "macos")]
+    result: std::sync::Arc<std::sync::LazyLock<bool, ShiftRead>>,
+    #[cfg(not(target_os = "macos"))]
+    result: bool,
+}
+
+impl RecoverSkin {
+    #[cfg(target_os = "macos")]
+    fn sample() -> Self {
+        // The first CoreGraphics call connects to WindowServer. Overlap it
+        // with logging and preference loading, then join before AppKit starts.
+        let worker = std::thread::Builder::new()
+            .name("bae-shift".into())
+            .spawn(shift_down);
+        Self::from_worker(worker, shift_down)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn from_worker(
+        worker: std::io::Result<std::thread::JoinHandle<bool>>,
+        read: fn() -> bool,
+    ) -> Self {
+        let finish: ShiftRead = match worker {
+            Ok(worker) => Box::new(move || worker.join().unwrap_or_else(|_| read())),
+            Err(_) => {
+                let pressed = read();
+                Box::new(move || pressed)
+            }
+        };
+        Self {
+            result: std::sync::Arc::new(std::sync::LazyLock::new(finish)),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn sample() -> Self {
+        Self {
+            result: shift_down(),
+        }
+    }
+
+    pub(crate) fn held(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            **self.result
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.result
+        }
+    }
+}
+
+pub(crate) struct FreshPreferences;

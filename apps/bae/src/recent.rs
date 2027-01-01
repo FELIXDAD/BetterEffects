@@ -112,8 +112,7 @@ pub fn remove(dirs: &bae_platform::AppDirs, paths: &[PathBuf]) -> std::io::Resul
 }
 
 fn write(dirs: &bae_platform::AppDirs, list: &[RecentProject]) -> std::io::Result<()> {
-    std::fs::create_dir_all(dirs.state.as_path())?;
-    std::fs::write(file(dirs), serde_json::to_string(list)?)
+    bae_platform::settings::write_atomic(&file(dirs), &serde_json::to_vec(list)?)
 }
 
 /// Waits until what [`note_aside`] was asked for is written, but not for a

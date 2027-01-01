@@ -5,7 +5,7 @@
 <p align="center">
   <!-- 星标和下载量等数字好看了再加回来：shields.io 的 github/stars 和 github/downloads/total。 -->
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-3B6BFF?style=flat&labelColor=24292f" alt="许可证 Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows-3B6BFF?style=flat" alt="支持 macOS 和 Windows">
+  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-3B6BFF?style=flat" alt="支持 macOS、Windows 和 Linux">
   <a href="https://www.bilibili.com/video/BV1cbSGz1EgS"><img src="https://img.shields.io/badge/B%20%E7%AB%99-%E8%A7%86%E9%A2%91%E4%BB%8B%E7%BB%8D-3B6BFF?style=flat&labelColor=24292f&logo=bilibili&logoColor=white" alt="B 站上的视频介绍"></a>
   <a href="https://rimlight.studio/"><img src="https://img.shields.io/badge/%E4%B8%AA%E4%BA%BA%E4%B8%BB%E9%A1%B5-rimlight.studio-3B6BFF?style=flat&labelColor=24292f&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIj48Y2lyY2xlIGN4PSIxMiIgY3k9IjEyIiByPSIxMCIvPjxwYXRoIGQ9Ik0yIDEyaDIwTTEyIDJjMyAzIDQgNi41IDQgMTBzLTEgNy00IDEwYy0zLTMtNC02LjUtNC0xMHMxLTcgNC0xMHoiLz48L3N2Zz4%3D&logoColor=white" alt="作者的个人主页 rimlight.studio"></a>
   <a href="https://qm.qq.com/q/HYsLePH8US"><img src="https://img.shields.io/badge/QQ%202%20%E7%BE%A4-619894043-3B6BFF?style=flat&labelColor=24292f&logo=qq&logoColor=white" alt="BAE 交流 2 群，QQ 群号 619894043，点开加入"></a>
@@ -17,14 +17,14 @@
 <h2 align="center">开源、免费的动画和合成软件。</h2>
 
 <p align="center">
-  直接打开你的 .aep，AE 的插件和脚本接着用。<br>
+  直接打开你的 .aep，接着用 AE 脚本。Windows 和 macOS 还可运行兼容的 AE 插件。<br>
   几个人能一起改同一个项目，AI 也能动手帮忙。
 </p>
 
 <p align="center"><sub>BAE 是 BetterEffects 的简称。兼容 After Effects 工程。BAE 是独立的软件，与 Adobe 没有关系；After Effects 是 Adobe 的商标。</sub></p>
 
 <!-- 宣传片上线后，“看看它怎么工作”换成视频链接。 -->
-<h3 align="center"><a href="https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.17"><ins>下载 BAE</ins></a> &nbsp;·&nbsp; <a href="#能做什么"><ins>看看它怎么工作 →</ins></a> &nbsp;·&nbsp; <a href="docs/user/README.md"><ins>使用文档</ins></a> &nbsp;·&nbsp; <a href="https://github.com/FELIXDAD/bae-promo-film"><ins>宣传片工程</ins></a></h3>
+<h3 align="center"><a href="https://github.com/FELIXDAD/BetterEffects/releases/latest"><ins>下载 BAE</ins></a> &nbsp;·&nbsp; <a href="#能做什么"><ins>看看它怎么工作 →</ins></a> &nbsp;·&nbsp; <a href="docs/user/README.md"><ins>使用文档</ins></a> &nbsp;·&nbsp; <a href="https://github.com/FELIXDAD/bae-promo-film"><ins>宣传片工程</ins></a></h3>
 
 <p align="center">
   <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/bae-hero.jpg" alt="BAE 的主界面：蓝色动效工程的合成、时间轴和属性面板；右下是 Claude 通过 MCP 搭这个工程时的真实调用记录" width="960">
@@ -213,10 +213,12 @@ BAE 自带 MCP 接口。动图是 Claude 写的 MCP 调用从空工程一步步�
 
 ## 安装
 
-到 [0.2.17 发布页](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.17) 下载和你的系统对应的文件。打不开 GitHub 时，可以从 [BAE 官网](https://rimlight.studio/docs/bae/#download) 下载。
+到 [最新发布页](https://github.com/FELIXDAD/BetterEffects/releases/latest) 下载和你的系统对应的文件。打不开 GitHub 时，可以从 [BAE 官网](https://rimlight.studio/docs/bae/#download) 下载。
 
-- **Mac**：`aarch64-macos.dmg`，Apple 芯片，macOS 12 及以上。打开后把 BAE 拖进“应用程序”。
+- **Mac**（macOS 12 及以上）打开“苹果菜单 ▸ 关于本机”。写着 Apple M 系列（如 M1、M2）的下 `aarch64-macos.dmg`，写着 Intel 的下 `x86_64-macos.dmg`（从 0.2.18 起提供）。打开 DMG，把 BAE 拖进“应用程序”。
 - **Windows**：`x86_64-windows.zip`，Windows 10 / 11，64 位。完整解压后双击 `bae.exe`。
+
+Intel Mac 如果提示“无法打开应用程序‘BAE’，因为这台 Mac 不支持它”，请检查是否下成了 Apple 芯片版。Apple 芯片的 Mac 如果提示安装 Rosetta，改下 `aarch64` 版即可。
 
 <details>
 <summary>Mac 第一次打开被拦住？看这里</summary>
@@ -233,7 +235,11 @@ Windows 上如果出现“Windows 已保护你的电脑”，点“更多信息�
 
 装好以后，跟着做[第一条片子：十秒的日出](docs/user/in-app-tutorials.md)，别的都在[使用文档](docs/user/README.md)里。
 
-详细步骤见 [安装和第一次打开](docs/user/install.md)；改了什么见 [0.2.17](docs/releases/0.2.17.md)、[0.2.16](docs/releases/0.2.16.md)、[0.2.15](docs/releases/0.2.15.md)、[0.2.14](docs/releases/0.2.14.md)、[0.2.13](docs/releases/0.2.13.md)、[0.2.12](docs/releases/0.2.12.md)、[0.2.11](docs/releases/0.2.11.md)、[0.2.10](docs/releases/0.2.10.md)、[0.2.9](docs/releases/0.2.9.md)、[0.2.8](docs/releases/0.2.8.md)、[0.2.7](docs/releases/0.2.7.md)、[0.2.6](docs/releases/0.2.6.md)、[0.2.5](docs/releases/0.2.5.md)、[0.2.4](docs/releases/0.2.4.md)、[0.2.3](docs/releases/0.2.3.md)、[0.2.2](docs/releases/0.2.2.md)、[0.2.1](docs/releases/0.2.1.md)、[0.2.0](docs/releases/0.2.0.md) 的发布说明和[更新记录](CHANGELOG.md)。
+详细步骤见 [安装和第一次打开](docs/user/install.md)；改了什么见 [0.2.18](docs/releases/0.2.18.md)、[0.2.17](docs/releases/0.2.17.md)、[0.2.16](docs/releases/0.2.16.md)、[0.2.15](docs/releases/0.2.15.md)、[0.2.14](docs/releases/0.2.14.md)、[0.2.13](docs/releases/0.2.13.md)、[0.2.12](docs/releases/0.2.12.md)、[0.2.11](docs/releases/0.2.11.md)、[0.2.10](docs/releases/0.2.10.md)、[0.2.9](docs/releases/0.2.9.md)、[0.2.8](docs/releases/0.2.8.md)、[0.2.7](docs/releases/0.2.7.md)、[0.2.6](docs/releases/0.2.6.md)、[0.2.5](docs/releases/0.2.5.md)、[0.2.4](docs/releases/0.2.4.md)、[0.2.3](docs/releases/0.2.3.md)、[0.2.2](docs/releases/0.2.2.md)、[0.2.1](docs/releases/0.2.1.md)、[0.2.0](docs/releases/0.2.0.md) 的发布说明和[更新记录](CHANGELOG.md)。
+
+### Linux
+
+从 0.2.18 起提供 x86_64 版，最低 Ubuntu 22.04（glibc 2.35），显卡和驱动要支持 Vulkan。解压 `x86_64-linux.tar.gz` 后运行 `./install.sh`，或给 `x86_64-linux.AppImage` 加上执行权限后直接打开。支持 X11 和 Wayland。详见[安装和中文输入法](docs/user/install.md#linux)。
 
 ## 还不行的
 
@@ -241,7 +247,7 @@ Windows 上如果出现“Windows 已保护你的电脑”，点“更多信息�
 - 不支持 Cineware 和 mocha shape，其他第三方插件还在一款一款地试。
 - `wiggle()` 和 `random()` 晃动的幅度、快慢和 AE 一样，但同一帧的具体数值不同。
 - 浮动面板在 Windows 上还画在主窗口里，独立窗口目前只有 Mac 版。
-- 还没有 Intel Mac 和 Linux 的安装包。
+- Linux 暂不支持 AE 二进制插件和需要 WebView 的扩展面板。首次导入部分视频需另下约 49 MB 的解码组件，导出 H.264 和 HEVC 要安装系统 FFmpeg。
 
 ## 遇到问题
 

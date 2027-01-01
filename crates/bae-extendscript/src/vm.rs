@@ -408,6 +408,14 @@ impl Vm {
             .alloc(Object::new(Some(proto), Class::Object, Kind::Ordinary))
     }
 
+    /// Inherit the host marker when making a wrapper with an explicit
+    /// prototype. Object literals, arrays and function creation bypass this.
+    pub fn with_prototype(&mut self, proto: Option<Obj>) -> Obj {
+        let mut object = Object::new(proto, Class::Object, Kind::Ordinary);
+        object.host_reference = proto.is_some_and(|p| self.heap.get(p).host_reference);
+        self.heap.alloc(object)
+    }
+
     pub fn new_array(&mut self, elems: Vec<Value>) -> Obj {
         let proto = self.realm.array_proto;
         let length = elems.len() as u32;
@@ -1262,7 +1270,10 @@ impl Vm {
             self.heap.get_mut(p).props.watched = true;
         }
         crate::heap::new_shape_epoch();
-        self.heap.get_mut(o).proto = proto;
+        let host_reference = proto.is_some_and(|p| self.heap.get(p).host_reference);
+        let object = self.heap.get_mut(o);
+        object.proto = proto;
+        object.host_reference = host_reference;
         Ok(())
     }
 
@@ -1524,10 +1535,16 @@ impl Vm {
             (Undefined | Hole | Null, v) | (v, Undefined | Hole | Null) => {
                 xml::of(self, v).is_some_and(|x| x.nodes.is_empty())
             }
-            (Object(x), Object(y)) if x != y => match (xml::of(self, a), xml::of(self, b)) {
-                (Some(x), Some(y)) => xml::equal(&x, &y),
-                _ => false,
-            },
+            (Object(x), Object(y)) if x != y => {
+                let left = self.heap.get(*x);
+                match &left.kind {
+                    Kind::Xml(first) => {
+                        matches!(&self.heap.get(*y).kind, Kind::Xml(second) if xml::equal(first, second))
+                    }
+                    _ if left.host_reference => self.host_lib.same_reference(self, *x, *y),
+                    _ => false,
+                }
+            }
             (Number(x), String(_)) => *x == self.to_number(b)?,
             (String(_), Number(y)) => self.to_number(a)? == *y,
             (Bool(_), _) => {
@@ -1939,9 +1956,7 @@ impl Vm {
             Value::Object(p) => p,
             _ => self.realm.object_proto,
         };
-        Ok(self
-            .heap
-            .alloc(Object::new(Some(proto), Class::Object, Kind::Ordinary)))
+        Ok(self.with_prototype(Some(proto)))
     }
 
     fn enter_closure(

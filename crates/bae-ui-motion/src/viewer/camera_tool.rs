@@ -10,11 +10,11 @@
 //! 26.2.1). The other views' cameras are the session's. Orthographic views pan
 //! and dolly (zoom) but do not orbit.
 
+use crate::live_preview::PreviewCamera;
 use bae_anim::EvaluatedComp;
 use bae_anim::glam::{DMat3, DMat4, DVec2, DVec3};
 use bae_model::{PrimPath, Stage, Time, Value};
 use bae_motion::query;
-use bae_render::Camera;
 use egui::{PointerButton, Pos2, Response, Ui, Vec2};
 use serde_json::json;
 
@@ -281,8 +281,16 @@ impl CameraDrag {
     }
 
     /// The camera of the project's while it is dragged (the viewer shows it).
-    pub fn project_camera(&self) -> Option<Camera> {
-        (!matches!(self.target, Target::View(_))).then(|| self.now.camera(self.target.view()))
+    pub fn project_camera(&self) -> Option<PreviewCamera> {
+        let layer = match &self.target {
+            Target::View(_) => return None,
+            Target::Comp { .. } => None,
+            Target::Layer { path, .. } => Some(path.clone()),
+        };
+        Some(PreviewCamera {
+            camera: self.now.camera(self.target.view()),
+            layer,
+        })
     }
 
     pub(super) fn paint_point(

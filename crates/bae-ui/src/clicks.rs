@@ -62,8 +62,6 @@ struct Counter {
     distance_px: Option<f32>,
     /// One button event per pass ([`split_passes`]).
     split: bool,
-    /// The click duration limit set aside for a pass ([`Counter::pace`]).
-    click_duration: Option<f64>,
     /// Each window's own (a floating window's pass runs inside the main one).
     views: ViewportIdMap<Buttons>,
 }
@@ -78,8 +76,8 @@ struct Buttons {
     /// Events kept for the next pass ([`split_passes`]), and when they came.
     held: Vec<Event>,
     held_since: f64,
-    /// The button pressed in the pass before.
-    just_pressed: Option<PointerButton>,
+    /// Query the previous touch state only in viewports that saw touch input.
+    touch: bool,
 }
 
 fn index(button: PointerButton) -> usize {
@@ -142,28 +140,7 @@ impl Counter {
             view.held = events.split_off(next);
             ctx.request_repaint_of(viewport);
         }
-        let before = view.just_pressed.take();
-        let released = match events.last() {
-            Some(&Event::PointerButton {
-                button, pressed, ..
-            }) => {
-                view.just_pressed = pressed.then_some(button);
-                (!pressed).then_some(button)
-            }
-            _ => None,
-        };
         input.events = events;
-        // Released in the pass right after its press: nobody held it, however
-        // long that pass took. egui measures from pass to pass and would call
-        // it a drag.
-        if let Some(limit) = self.click_duration.take() {
-            ctx.options_mut(|o| o.input_options.max_click_duration = limit);
-        }
-        if released.is_some() && released == before {
-            self.click_duration = Some(ctx.options_mut(|o| {
-                std::mem::replace(&mut o.input_options.max_click_duration, f64::INFINITY)
-            }));
-        }
         time
     }
 
@@ -178,11 +155,15 @@ impl Counter {
                 o.input_options.max_click_duration,
             )
         });
+        // Keep the touch deadline through the release pass. A mouse press
+        // has no timeout: only movement turns it into a drag.
+        let mut touching = view.touch && ctx.input_for(input.viewport_id, |i| i.any_touches());
         let distance = self
             .distance_px
             .map_or(click_dist, |px| px / ctx.pixels_per_point().max(0.1));
         for event in &input.events {
             match *event {
+                Event::Touch { .. } => touching = true,
                 Event::PointerMoved(pos) => {
                     for press in view.press.iter_mut().flatten() {
                         press.moved_too_far |= press.pos.distance(pos) > click_dist;
@@ -212,7 +193,8 @@ impl Counter {
                     };
                     if press.moved_too_far
                         || press.pos.distance(pos) > click_dist
-                        || time - press.time >= click_duration
+                        || (touching
+                            && time - press.time > egui::InputOptions::default().max_click_duration)
                     {
                         tracing::debug!(
                             target: "bae::clicks",
@@ -251,6 +233,17 @@ impl Counter {
                 _ => {}
             }
         }
+        view.touch = touching;
+        let limit = if touching {
+            egui::InputOptions::default().max_click_duration
+        } else {
+            f64::INFINITY
+        };
+        // Input options are shared by all viewports. Set the current window's
+        // limit before egui consumes its events, writing only on transitions.
+        if click_duration != limit {
+            ctx.options_mut(|o| o.input_options.max_click_duration = limit);
+        }
     }
 
     /// The count and run of the click of `button` released in the current
@@ -270,6 +263,20 @@ fn within(d: Vec2, distance: f32) -> bool {
 impl egui::Plugin for Counter {
     fn debug_name(&self) -> &'static str {
         "bae.clicks"
+    }
+
+    fn on_begin_pass(&mut self, ui: &mut egui::Ui) {
+        // Popup memory belongs to each viewport. A menu in this window
+        // handles its own clicks, but a menu elsewhere never sees them.
+        let ctx = ui.ctx();
+        if !ctx.embed_viewports()
+            && ctx.input(|i| i.raw.viewports.len() > 1 && i.pointer.any_pressed())
+            && !egui::Popup::is_any_open(ctx)
+        {
+            egui::Popup::close_all(ctx);
+            // The other window may already have painted its menu this frame.
+            ctx.request_repaint();
+        }
     }
 
     fn input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
@@ -423,6 +430,63 @@ mod tests {
     }
 
     #[test]
+    fn pressing_in_another_window_dismisses_the_resolution_popup() {
+        let root = ViewportId::ROOT;
+        let floating = ViewportId::from_hash_of("viewer");
+        for (viewer, elsewhere) in [(root, floating), (floating, root)] {
+            let ctx = Context::default();
+            ctx.set_embed_viewports(false);
+            configure(&ctx, None);
+            let id = egui::Id::new("resolution");
+            let pass = |viewport_id, press, open| {
+                let mut raw = RawInput {
+                    viewport_id,
+                    viewports: [(root, Default::default()), (floating, Default::default())]
+                        .into_iter()
+                        .collect(),
+                    ..Default::default()
+                };
+                if press {
+                    raw.events.push(Event::PointerButton {
+                        pos: pos2(8., 8.),
+                        button: PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    });
+                }
+                let mut shown = false;
+                let mut out = ctx.run_ui(raw, |ui| {
+                    if viewport_id == viewer {
+                        let button = ui.button("Full");
+                        if open {
+                            egui::Popup::open_id(&ctx, id);
+                        }
+                        shown = egui::Popup::menu(&button)
+                            .id(id)
+                            .show(|ui| ui.label("Half"))
+                            .is_some();
+                    } else if press {
+                        assert!(ui.input(|i| i.pointer.any_pressed()));
+                    }
+                });
+                out.textures_delta.clear();
+                shown
+            };
+            assert!(pass(viewer, false, true));
+            pass(elsewhere, false, false);
+            assert!(
+                pass(viewer, false, false),
+                "a redraw should leave the menu open"
+            );
+            pass(elsewhere, true, false);
+            assert!(
+                !pass(viewer, false, false),
+                "a press in the other window closes it"
+            );
+        }
+    }
+
+    #[test]
     fn select_then_double_click_is_a_double_click() {
         let ctx = Context::default();
         ctx.options_mut(|o| o.input_options.max_double_click_delay = 0.5);
@@ -516,7 +580,7 @@ mod tests {
         );
         // Made together, however slowly they were taken in.
         assert_eq!(doubles, [false, false, false, true, false, false]);
-        // Held on purpose, passes going by: not a click, as before.
+        // A deliberate stationary mouse hold also clicks on release.
         let mut clicked = false;
         for events in [vec![button(true)], vec![], vec![button(false)]] {
             let input = RawInput {
@@ -529,7 +593,99 @@ mod tests {
             clicked |= ctx.input(|i| i.pointer.primary_clicked());
             ctx.end_pass().drop_without_applying_deltas();
         }
-        assert!(!clicked);
+        assert!(clicked);
+    }
+
+    #[test]
+    fn held_mouse_clicks_once_but_movement_drags_and_touch_opens_a_menu() {
+        let ctx = crate::testing::ctx_with_fonts();
+        configure(&ctx, None);
+        split_passes(&ctx);
+        let mut checked = false;
+        let mut frame = |time, events| {
+            let mut replies = Vec::new();
+            ctx.run_ui(
+                RawInput {
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    // ScriptUI custom buttons allocate a click-sensitive rectangle.
+                    replies = vec![
+                        ui.button("OK"),
+                        crate::widgets::checkbox(ui, &mut checked, "Enable"),
+                        ui.allocate_exact_size(egui::vec2(160., 52.), egui::Sense::click())
+                            .1,
+                        ui.allocate_exact_size(
+                            egui::vec2(160., 24.),
+                            egui::Sense::click_and_drag(),
+                        )
+                        .1,
+                    ];
+                },
+            )
+            .drop_without_applying_deltas();
+            replies
+        };
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let widgets = frame(0.0, vec![]);
+        let mut time = 0.1;
+        for (index, control) in widgets.iter().enumerate() {
+            let pos = control.rect.center();
+            for move_away in [false, true] {
+                frame(time, vec![Event::PointerMoved(pos), button(pos, true)]);
+                let held = frame(time + 1.4, vec![]);
+                assert!(!held[index].clicked() && !held[index].dragged());
+                let end = if move_away {
+                    pos + egui::vec2(240., 0.)
+                } else {
+                    pos
+                };
+                let moved = frame(time + 1.5, vec![Event::PointerMoved(end)]);
+                assert_eq!(moved[index].drag_started(), index == 3 && move_away);
+                let up = frame(time + 1.52, vec![button(end, false)]);
+                assert_eq!(up[index].clicked(), !move_away, "widget {index}");
+                assert_eq!(
+                    click_run(&ctx, PointerButton::Primary),
+                    (!move_away).then_some(1)
+                );
+                assert!(!frame(time + 1.6, vec![])[index].clicked());
+                time += 3.;
+            }
+        }
+        let pos = widgets[0].rect.center();
+        let touch = |phase| Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(42),
+            phase,
+            pos,
+            force: None,
+        };
+        frame(
+            time,
+            vec![
+                touch(egui::TouchPhase::Start),
+                Event::PointerMoved(pos),
+                button(pos, true),
+            ],
+        );
+        assert!(!frame(time + 0.7, vec![])[0].long_touched());
+        assert!(frame(time + 0.9, vec![])[0].secondary_clicked());
+        let release = frame(
+            time + 1.5,
+            vec![touch(egui::TouchPhase::End), button(pos, false)],
+        );
+        assert!(!release[0].clicked());
+        frame(time + 2., vec![button(pos, true)]);
+        frame(time + 3., vec![]);
+        assert!(frame(time + 3.5, vec![button(pos, false)])[0].clicked());
+        assert!(checked);
     }
 
     /// A quick stroke that falls into one slow pass, or its way and its end

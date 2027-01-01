@@ -59,20 +59,56 @@ unsafe fn node<'a>(h: ae::AEGP_StreamRefH) -> Option<(&'a TreeEntry, u32, u32)> 
 /// # Safety
 /// As [`node`].
 unsafe fn placed<'a>(h: ae::AEGP_StreamRefH) -> Option<(&'a TreeEntry, u32, u32)> {
-    // SAFETY: as the caller accepts.
-    let (known, s) = unsafe { (node(h), stream(h)?) };
-    let StreamRef::Param(i) = s else {
-        return known;
+    // SAFETY: resolve a live stream before borrowing its frame.
+    let source = unsafe { stream(h) }?;
+    let (layer, parameter) = match source {
+        StreamRef::CompMarkers { .. } => return None,
+        StreamRef::Tree { layer, .. } | StreamRef::Layer { layer, .. } => (layer, None),
+        StreamRef::Of { effect, param } => {
+            let (layer, place) = super::idle_effects::placed(effect)?;
+            (layer, Some((place.checked_sub(1)?, param as usize)))
+        }
+        StreamRef::Param(i) => {
+            // SAFETY: this command owns the running call.
+            let call = unsafe { running() }?;
+            let frame = call.frame.as_ref()?;
+            (
+                frame.when.layer.id,
+                super::own_place(call).map(|(_, place)| (place, i)),
+            )
+        }
+        // SAFETY: a drawn mask belongs to the effect layer.
+        StreamRef::Mask { .. } => (unsafe { frame()? }.when.layer.id, None),
     };
-    // SAFETY: as above.
-    let frame = unsafe { frame()? };
-    let layer = frame.when.layer.id;
-    if tree(frame, layer).is_none_or(<[TreeEntry]>::is_empty) {
+    // SAFETY: the previous call borrows have ended. During a render this only
+    // uses the current frame and never asks the scripting host for a tree.
+    let frame = unsafe { scene::frame_of(layer) }?;
+    if !frame.slot(layer).is_some_and(|slot| slot.tree.is_sent()) {
         frame.want_layers(LayerDetail::Trees);
         return None;
     }
-    let index = parameter_node(frame, layer, frame.place?, i)?;
-    Some((entry(frame, layer, index)?, layer, index))
+    let nodes = tree(frame, layer)?;
+    let index = match source {
+        StreamRef::Tree { index, .. } => index,
+        StreamRef::Layer { which, .. } => {
+            nodes.iter().position(|e| e.stream == Some(which))? as u32
+        }
+        StreamRef::Mask { index, which } => {
+            let name = super::streams::mask_property(which)?;
+            let parade = nodes.iter().find(|e| e.match_name == "ADBE Mask Parade")?;
+            let mask = nodes.get(*parade.children.get(index)? as usize)?;
+            *mask
+                .children
+                .iter()
+                .find(|&&i| nodes[i as usize].match_name == *name)?
+        }
+        StreamRef::Param(_) | StreamRef::Of { .. } => {
+            let (place, param) = parameter?;
+            parameter_node(frame, layer, place, param)?
+        }
+        StreamRef::CompMarkers { .. } => return None,
+    };
+    Some((nodes.get(index as usize)?, layer, index))
 }
 
 /// Parameter `i` (0 the layer it is on) of effect `effect` of `layer`, in the layer's tree.
@@ -212,7 +248,7 @@ unsafe extern "C" fn flags(h: ae::AEGP_StreamRefH, out: *mut ae::AEGP_DynStreamF
         return unsafe { put(out, flags as _) };
     }
     // SAFETY: called in a command; the plug-in's handle and out value.
-    match unsafe { node(h) } {
+    match unsafe { placed(h) } {
         // SAFETY: the plug-in's out value.
         Some((e, ..)) => unsafe { put(out, e.flags as _) },
         None => bad(),
@@ -685,11 +721,24 @@ unsafe extern "C" fn dimension(h: ae::AEGP_StreamRefH, out: *mut ae::A_short) ->
 /// The handle is live in this command. Do not retain the reference across callbacks.
 unsafe fn parameter<'a>(h: ae::AEGP_StreamRefH) -> Option<&'a mut bae_aex_host::ipc::ParamUi> {
     // SAFETY: the caller supplies the plug-in's live stream.
-    let StreamRef::Param(i) = (unsafe { stream(h) })? else {
-        return None;
-    };
+    let source = unsafe { stream(h) }?;
     // SAFETY: runs on the command thread.
-    crate::host::dialog::control(unsafe { running() }?, i)
+    let call = unsafe { running() }?;
+    call.dialog.as_ref()?;
+    let i = match source {
+        StreamRef::Param(i) => i,
+        StreamRef::Tree { layer, index } if !super::script::moved_on() => {
+            let (own, place) = super::own_place(call)?;
+            if own != layer {
+                return None;
+            }
+            let effect = effect_node(call.frame.as_ref()?, layer, place)?;
+            let params = effect.children.get(..parameter_count(effect))?;
+            params.iter().position(|&child| child == index)?
+        }
+        _ => return None,
+    };
+    crate::host::dialog::control(call, i)
 }
 
 /// Whether the layer property whose stream `h` is is a group or has no value, and
@@ -1012,8 +1061,32 @@ pub(super) mod tests {
             StreamGroup::Named,
             vec![position, opacity],
         );
-        let masks = node("ADBE Mask Parade", StreamGroup::Indexed, Vec::new());
-        let root = node("ADBE AV Layer", StreamGroup::Named, vec![masks, transform]);
+        let atom = || node("ADBE Mask Atom", StreamGroup::Named, Vec::new());
+        let masks = node(
+            "ADBE Mask Parade",
+            StreamGroup::Indexed,
+            vec![atom(), atom()],
+        );
+        let effect = || {
+            node(
+                "Example",
+                StreamGroup::Named,
+                vec![
+                    node("Input", StreamGroup::Leaf, Vec::new()),
+                    node("Text", StreamGroup::Leaf, Vec::new()),
+                ],
+            )
+        };
+        let effects = node(
+            "ADBE Effect Parade",
+            StreamGroup::Indexed,
+            vec![effect(), effect()],
+        );
+        let root = node(
+            "ADBE AV Layer",
+            StreamGroup::Named,
+            vec![masks, transform, effects],
+        );
         let comp = [layer(1, Some(root)), layer(2, None)];
         let when = When {
             at: FrameTime {
@@ -1125,11 +1198,70 @@ pub(super) mod tests {
                 // A group varies when a member does.
                 assert_eq!(varying(group, &mut on), ok());
                 assert_eq!(on, 1);
+                // Stream Suite handles must lead back to the same Dynamic Stream tree.
+                for which in [
+                    ae::AEGP_MaskStream_OUTLINE,
+                    ae::AEGP_MaskStream_OPACITY,
+                    ae::AEGP_MaskStream_FEATHER,
+                    ae::AEGP_MaskStream_EXPANSION,
+                ] {
+                    let direct = new_stream(StreamRef::Mask {
+                        index: 1,
+                        which: which as i32,
+                    });
+                    assert_eq!(parent(0, direct, &mut up), ok(), "mask parent");
+                    assert_eq!(match_name(up, name.as_mut_ptr()), ok());
+                    assert_eq!(CStr::from_ptr(name.as_ptr()), c"ADBE Mask Atom");
+                    assert_eq!(index_in_parent(up, &mut n), ok());
+                    assert_eq!(n, 1);
+                }
+                let position = |layer| {
+                    new_stream(StreamRef::Layer {
+                        layer,
+                        which: ae::AEGP_LayerStream_POSITION as i32,
+                    })
+                };
+                assert_eq!(parent(0, position(1), &mut up), ok());
+                assert_eq!(match_name(up, name.as_mut_ptr()), ok());
+                assert_eq!(CStr::from_ptr(name.as_ptr()), c"ADBE Transform Group");
+                assert_ne!(parent(0, position(2), &mut up), ok());
+                assert!(up.is_null());
+                assert_eq!(
+                    call.frame.as_ref().unwrap().layers_wanted,
+                    Some(LayerDetail::Trees)
+                );
                 let mut none = std::ptr::null_mut();
                 assert_ne!(for_layer(0, two, &mut none), ok());
             }
             let wanted = call.frame.as_ref().unwrap().layers_wanted;
             assert_eq!(wanted, Some(LayerDetail::Trees));
+        });
+        Call::running_frame(when, &mut input, &mut [], &comp, false, |call| {
+            use crate::host::dialog::{Asks, Session};
+            let frame = call.frame.as_mut().unwrap();
+            frame.place = Some(1);
+            // SAFETY: two plain parameter definitions with no strings or other payload.
+            frame.defs = unsafe { vec![std::mem::zeroed(); 2] };
+            let parameter = |place| {
+                new_stream(StreamRef::Tree {
+                    layer: 1,
+                    index: parameter_node(frame, 1, place, 1).unwrap(),
+                })
+            };
+            let (own, other) = (parameter(1), parameter(0));
+            let hidden = ae::AEGP_DynStreamFlag_HIDDEN as ae::AEGP_DynStreamFlags;
+            call.dialog = Some(Box::new(Session::new(Asks::none())));
+            // SAFETY: live handles for the current dialog and a local out value.
+            unsafe {
+                assert_ne!(set_flag(other, hidden, 1, 1), ok());
+                assert_eq!(set_flag(own, hidden, 1, 1), ok(), "own parameter");
+                let mut result = 0;
+                assert_eq!(flags(new_stream(StreamRef::Param(1)), &mut result), ok());
+                assert_ne!(result & hidden, 0);
+                assert_eq!(set_flag(own, hidden, 1, 0), ok());
+                assert_eq!(flags(own, &mut result), ok());
+                assert_eq!(result & hidden, 0);
+            }
         });
     }
 }

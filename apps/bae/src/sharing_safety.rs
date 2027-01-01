@@ -432,7 +432,9 @@ fn quitting_with_edits_the_hub_did_not_confirm_asks() {
     pump_until(&mut [&mut doc], |d| online(d[0]) && !d[0].is_dirty());
 
     create(&mut doc, "/Late");
-    doc.pump_sync();
+    // Encoding can finish on a worker. Stop pumping as soon as the link
+    // takes the edit, before a later pump could collect its acknowledgement.
+    pump_until(&mut [&mut doc], |d| online(d[0]) && !d[0].is_dirty());
     assert!(!doc.is_dirty(), "handed to the link");
     let before = woken.load(Ordering::SeqCst);
     hub.shutdown();

@@ -20,6 +20,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use after_effects_sys as ae;
 use bae_aex_host::ipc::{ParamKey, ParamKeys};
+use bae_aex_host::params::ParamValue;
 
 use crate::host::{FrameCall, call, float_color, set_value};
 
@@ -60,8 +61,9 @@ fn is_layer(frame: &FrameCall, index: usize) -> bool {
     frame.defs[index].param_type == ae::PF_Param_LAYER as ae::PF_ParamType
 }
 
-/// What parameter `index` holds over all time, into `h`.
-fn hash_param(frame: &FrameCall, index: usize, h: &mut impl Hasher) {
+/// Hash every dependency even if a previous parameter varies. Return whether
+/// this parameter permits sharing a state between different time intervals.
+fn hash_param(frame: &FrameCall, index: usize, h: &mut impl Hasher) -> bool {
     index.hash(h);
     let document = (frame.animation.document, frame.missed);
     if is_layer(frame, index) {
@@ -72,13 +74,34 @@ fn hash_param(frame: &FrameCall, index: usize, h: &mut impl Hasher) {
             .find(|(i, _)| *i == index)
             .map(|(_, id)| *id)
             .hash(h);
-        return;
+        // Only the input to the first effect on a bare solid is known here.
+        return index == 0
+            && frame.when.layer.solid
+            && frame.place == Some(0)
+            && !frame.masks_move
+            && frame.masks.is_empty();
     }
     match keys(frame, index) {
         Some(k) if k.expression.is_some() => document.hash(h),
         Some(k) => format!("{:?}", k.keys).hash(h),
-        None => format!("{:?}", frame.values.get(index - 1)).hash(h),
+        None => {
+            let value = index.checked_sub(1).and_then(|i| frame.values.get(i));
+            format!("{value:?}").hash(h);
+            return matches!(
+                value,
+                Some(
+                    ParamValue::Int(_)
+                        | ParamValue::Float(_)
+                        | ParamValue::Bool(_)
+                        | ParamValue::Color(_)
+                        | ParamValue::Point(_)
+                        | ParamValue::Point3(_)
+                        | ParamValue::Choice(_)
+                )
+            );
+        }
     }
+    false
 }
 
 /// Seconds of an optional time (`None`: all time).
@@ -99,24 +122,48 @@ fn state(
     index: ae::PF_ParamIndex,
     span: (Option<u64>, Option<u64>),
 ) -> Option<ae::PF_State> {
+    let mut h = DefaultHasher::new();
+    (frame.instance, index).hash(&mut h);
+    let mut fixed = frame.fixed_layer && frame.animation.document != 0;
+    let mut covered = false;
+    let mut input = false;
+    let mut add = |i| {
+        covered = true;
+        input |= i == 0;
+        fixed &= hash_param(frame, i, &mut h);
+    };
     let all = 0..frame.defs.len();
-    let covered: Vec<usize> = match index {
-        ae::PF_ParamIndex_CHECK_ALL => all.collect(),
+    match index {
+        ae::PF_ParamIndex_CHECK_ALL => all.for_each(add),
         ae::PF_ParamIndex_CHECK_ALL_HONOR_EXCLUDE => all
             .filter(|&i| {
                 frame.defs[i].flags & ae::PF_ParamFlag_EXCLUDE_FROM_HAVE_INPUTS_CHANGED as i32 == 0
             })
-            .collect(),
+            .for_each(add),
         ae::PF_ParamIndex_CHECK_ALL_EXCEPT_LAYER_PARAMS => {
-            all.filter(|&i| !is_layer(frame, i)).collect()
+            all.filter(|&i| !is_layer(frame, i)).for_each(add)
         }
-        i => vec![param(frame, i)?],
-    };
-    let mut h = DefaultHasher::new();
-    (frame.instance, index, span).hash(&mut h);
-    for i in covered {
-        hash_param(frame, i, &mut h);
+        i => add(param(frame, i)?),
     }
+    // AE 26.2.1: a constant control also matches the all-time query. An
+    // input has a finite life, so share only intervals wholly inside it.
+    let active = |t: f64, dt: f64| {
+        let layer = &frame.when.layer;
+        layer.stretch > 0.0
+            && layer.to_comp(t) >= layer.in_point
+            && layer.to_comp(t + dt) <= layer.out_point
+    };
+    let shared = covered
+        && fixed
+        && match span {
+            (None, None) => !input,
+            (Some(t), Some(dt)) => {
+                let dt = f64::from_bits(dt);
+                dt > 0.0 && (!input || active(f64::from_bits(t), dt))
+            }
+            _ => false,
+        };
+    (!shared).then_some(span).hash(&mut h);
     let a = h.finish();
     let b = {
         let mut h = DefaultHasher::new();
@@ -583,7 +630,6 @@ mod tests {
     use super::*;
     use crate::host::{Call, When, World};
     use bae_aex_host::ipc::{Animation, Depth, FrameTime, IDENTITY, LayerInfo, LayerKind};
-    use bae_aex_host::params::ParamValue;
 
     fn def(param_type: ae::PF_ParamType) -> ae::PF_ParamDef {
         // SAFETY: all-zero is a valid PF_ParamDef.
@@ -712,12 +758,144 @@ mod tests {
     }
 
     fn state_of(fx: ae::PF_ProgPtr, index: ae::PF_ParamIndex) -> ae::PF_State {
+        state_at(fx, index, std::ptr::null(), std::ptr::null())
+    }
+
+    fn state_at(
+        fx: ae::PF_ProgPtr,
+        index: ae::PF_ParamIndex,
+        start: *const ae::A_Time,
+        length: *const ae::A_Time,
+    ) -> ae::PF_State {
         // SAFETY: all-zero is a valid PF_State.
         let mut s: ae::PF_State = unsafe { std::mem::zeroed() };
-        // SAFETY: the call is running; the state outlives the call.
-        let err = unsafe { current_state(fx, index, std::ptr::null(), std::ptr::null(), &mut s) };
+        // SAFETY: the test supplies a running call and live times or null.
+        let err = unsafe { current_state(fx, index, start, length, &mut s) };
         assert_eq!(err, ok());
         s
+    }
+
+    /// Still Lights, AE 26.2.1: two static lights, a solid, Seed 123 and a keyed slider.
+    /// All three comp/layer blur combinations gave the same answers at 199 and 200.
+    #[test]
+    fn still_lights_state_intervals() {
+        with_frame(1, 100, 1, |fx| {
+            // SAFETY: the running test frame is only borrowed for setup.
+            let f = unsafe { frame(fx) }.unwrap();
+            f.when.layer.solid = true;
+            f.fixed_layer = true;
+            f.place = Some(0);
+            f.defs.swap(1, 2);
+            f.defs[1] = def(ae::PF_Param_FLOAT_SLIDER);
+            f.values.swap(0, 1);
+            f.values[0] = ParamValue::Float(123.0);
+            f.layer_ids.clear();
+            f.animation.params[0].param = 1;
+            f.animation.params[0].keys[0].hold = false;
+            f.animation.params[0].keys[1].time = 8.0;
+            f.animation.params[0].keys[1].value = ParamValue::Float(201.0);
+            f.animation.params[0].curve = Some(crate::host::float_curve(&[
+                (0.0, 1.0, false),
+                (8.0, 201.0, false),
+            ]));
+            let at = |i, n, factor| {
+                let time = |ticks| ae::A_Time {
+                    value: ticks * 1024 * factor,
+                    scale: (25600 * factor) as _,
+                };
+                state_at(fx, i, &time(n), &time(1))
+            };
+            let same = |a: ae::PF_State, b: ae::PF_State| {
+                let mut answer = 9;
+                // SAFETY: both returned states and the out value are live.
+                let err = unsafe { states_identical(fx, &a, &b, &mut answer) };
+                assert_eq!(err, ok());
+                answer
+            };
+            for i in [
+                0,
+                1,
+                2,
+                ae::PF_ParamIndex_CHECK_ALL,
+                ae::PF_ParamIndex_CHECK_ALL_EXCEPT_LAYER_PARAMS,
+            ] {
+                let all = state_of(fx, i);
+                for n in [199, 200] {
+                    // SAFETY: update the frame before the next suite call.
+                    let f = unsafe { frame(fx) }.unwrap();
+                    f.when.at = FrameTime {
+                        time: n * 1024,
+                        step: 1024,
+                        scale: 25600,
+                    };
+                    f.values[1] = ParamValue::Float(f64::from(n + 1));
+                    assert_eq!(same(all, state_of(fx, i)), 1, "across {i}");
+                    let now = at(i, n, 1);
+                    assert_eq!(same(now, at(i, n, 1)), 1);
+                    assert_eq!(same(now, at(i, n, 2)), 1);
+                    assert_eq!(
+                        same(now, at(i, n - 1, 1)),
+                        u8::from(matches!(i, 0 | 1)),
+                        "prev {i}"
+                    );
+                    assert_eq!(same(now, all), u8::from(i == 1), "all {i}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn still_lights_unknown_or_moving_inputs_keep_the_interval() {
+        with_frame(1, 100, 1, |fx| {
+            // SAFETY: this test is the only user of the running frame.
+            let f = unsafe { frame(fx) }.unwrap();
+            let at = |f: &FrameCall, i, t: f64| {
+                state(f, i, (Some(t.to_bits()), Some(0.04_f64.to_bits())))
+                    .unwrap()
+                    .reservedAL
+            };
+            let fixed = |f: &FrameCall, i| at(f, i, 8.0) == at(f, i, 7.96);
+            f.when.layer.solid = true;
+            f.place = Some(0);
+            assert!(!fixed(f, 0) && !fixed(f, 3)); // No proof about the parents.
+            f.fixed_layer = true;
+            assert!(fixed(f, 0) && fixed(f, 3));
+            assert!(!fixed(f, 1) && !fixed(f, 2)); // Keys and a layer parameter.
+            let honor = ae::PF_ParamIndex_CHECK_ALL_HONOR_EXCLUDE;
+            assert!(!fixed(f, honor));
+            for i in [1, 2] {
+                f.defs[i].flags |= ae::PF_ParamFlag_EXCLUDE_FROM_HAVE_INPUTS_CHANGED as i32;
+            }
+            assert!(fixed(f, honor));
+            assert!(!fixed(f, ae::PF_ParamIndex_CHECK_ALL));
+            assert_ne!(at(f, 0, 8.0), at(f, 0, 9.99));
+            assert_ne!(at(f, 0, 8.0), at(f, 0, -0.01));
+            f.when.layer.stretch = -1.0;
+            assert!(!fixed(f, 0));
+            f.when.layer.stretch = 1.0;
+            f.when.layer.solid = false;
+            assert!(!fixed(f, 0));
+            f.when.layer.solid = true;
+            f.masks_move = true;
+            assert!(!fixed(f, 0));
+            f.masks_move = false;
+            f.place = Some(1);
+            assert!(!fixed(f, 0));
+            let popup = at(f, 3, 8.0);
+            f.values[2] = ParamValue::Choice(2);
+            assert_ne!(popup, at(f, 3, 7.96));
+            let slider = &mut f.animation.params[0];
+            slider.keys.clear();
+            slider.curve = None;
+            slider.expression = Some("time".into());
+            assert!(!fixed(f, 1));
+            let controls = ae::PF_ParamIndex_CHECK_ALL_EXCEPT_LAYER_PARAMS;
+            assert!(!fixed(f, controls));
+            f.animation.params.clear();
+            assert!(fixed(f, controls));
+            f.animation.document = 0;
+            assert!(!fixed(f, controls));
+        });
     }
 
     /// States are the same while nothing changes (whatever the frame), and

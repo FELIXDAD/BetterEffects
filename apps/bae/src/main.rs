@@ -49,7 +49,12 @@ mod sharing_read_only;
 #[cfg(test)]
 mod sharing_safety;
 mod shell;
+mod skins;
 mod startup;
+#[cfg(any(windows, target_os = "macos"))]
+mod team_host;
+mod team_link;
+mod team_setup;
 mod ui;
 #[cfg(test)]
 mod ui_text;
@@ -201,6 +206,9 @@ fn app_builder() -> AppBuilder {
 }
 
 fn assemble_modules(mut builder: AppBuilder) -> AppBuilder {
+    if let Some(dirs) = builder.resource::<bae_platform::AppDirs>() {
+        builder.insert_resource(bae_platform::discovered::Discoveries::new(dirs));
+    }
     builder
         .add_module(bae_platform::PlatformModule)
         .add_module(bae_gpu::GpuModule)
@@ -226,6 +234,8 @@ fn assemble_modules(mut builder: AppBuilder) -> AppBuilder {
         .add_module(bae_ui_collab::CollabUiModule)
         // Window ▸ Plug-in Market….
         .add_module(bae_ui_market::MarketUiModule);
+    #[cfg(any(windows, target_os = "macos"))]
+    builder.insert_resource(bae_ui_collab::TeamHost(team_host::prepare));
     // Layer sources drawn by other workstreams (05: shape and text layers), used by the
     // renderer and `bae render`.
     if let Err(error) = builder.register_arc::<dyn bae_render::SourceProvider>(

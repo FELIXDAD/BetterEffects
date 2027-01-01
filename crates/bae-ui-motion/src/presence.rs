@@ -683,7 +683,19 @@ fn on_row(rows: &[(PrimPath, String, Rect)], path: &PrimPath, attr: &str) -> Opt
 /// Turns a point of a panel into where it is ([`row_pointers`]).
 pub(crate) type Locate<'a> = &'a dyn Fn(Pos2) -> Option<bae_ui::pointers::PointerAt>;
 /// Puts a pointer at a place of a panel ([`row_pointers`]).
-pub(crate) type Place<'a> = &'a dyn Fn(&bae_ui::pointers::PointerAt) -> Option<Pos2>;
+pub(crate) struct Placement<'a> {
+    pub pointers: &'a [bae_ui::pointers::Pointer],
+    pub place: &'a dyn Fn(&bae_ui::pointers::Pointer) -> Option<Pos2>,
+    pub grip: &'a dyn Fn(&bae_ui::pointers::Pointer, Pos2) -> Option<Pos2>,
+    pub blocked: &'a dyn Fn(Rect) -> bool,
+    pub row_height: f32,
+}
+
+pub(crate) fn static_pointers(ui: &Ui, session: &SharedSession) -> bool {
+    !bae_ui::motion::enabled(ui.ctx())
+        || session.lock().is_playing()
+        || bae_gpu::level::level() == bae_gpu::level::Level::Low
+}
 
 /// After a panel drew its rows ([`property_row`]): this user's pointer over
 /// one of them, for the others (`mine` turns a point into where it is; a
@@ -695,7 +707,7 @@ pub(crate) fn row_pointers(
     ui: &Ui,
     cx: &PanelContext<'_>,
     mine: Option<Locate<'_>>,
-    place: Option<Place<'_>>,
+    placement: Option<Placement<'_>>,
 ) -> Vec<(String, Pos2)> {
     use bae_ui::pointers::{PointerAt, Pointers, Trail};
     let rows = ui
@@ -729,7 +741,13 @@ pub(crate) fn row_pointers(
             }
         }
     }
-    let all = Pointers::of(cx.resources);
+    let panel_pointers;
+    let all = if let Some(view) = &placement {
+        view.pointers
+    } else {
+        panel_pointers = Pointers::of(cx.resources);
+        &panel_pointers
+    };
     let targets: Vec<(Pos2, &bae_ui::pointers::Pointer)> = all
         .iter()
         .filter_map(|p| {
@@ -737,17 +755,32 @@ pub(crate) fn row_pointers(
                 PointerAt::Property { path, attr } => on_row(&rows, path, attr),
                 _ => None,
             }
-            .or_else(|| place.and_then(|place| place(&p.at)))?;
+            .or_else(|| placement.as_ref().and_then(|view| (view.place)(p)))?;
             Some((at, p))
         })
         .collect();
     let id = egui::Id::new(("pointer_trail", cx.panel.0.as_str()));
     let mut trail: Trail = ui.ctx().data_mut(|d| d.remove_temp(id)).unwrap_or_default();
-    let (drawn, busy) = trail.update(std::time::Instant::now(), &targets);
+    let now = std::time::Instant::now();
+    let (drawn, busy) = if targets.is_empty() || !bae_ui::pointers::actors_active() {
+        trail.update(now, &targets)
+    } else {
+        trail.update_with(
+            now,
+            &targets,
+            ui.pixels_per_point(),
+            static_pointers(ui, &session),
+            |p, target| placement.as_ref().and_then(|view| (view.grip)(p, target)),
+        )
+    };
     ui.ctx().data_mut(|d| d.insert_temp(id, trail));
     let painter = ui.painter().with_clip_rect(clip);
     for d in &drawn {
-        bae_ui::pointers::paint(&painter, d);
+        if let Some(view) = &placement {
+            bae_ui::pointers::paint_in_row(&painter, d, view.row_height, view.blocked);
+        } else {
+            bae_ui::pointers::paint(&painter, d);
+        }
     }
     if busy {
         ui.ctx().request_repaint();

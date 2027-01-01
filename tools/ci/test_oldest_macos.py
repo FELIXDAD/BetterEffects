@@ -18,6 +18,16 @@ FIXUPS = """
 
 
 class OldestMacOS(unittest.TestCase):
+    def test_only_the_unused_lazy_process_tap_is_allowed_after_macos_12(self):
+        tap = "AudioHardwareDestroyProcessTap"
+        self.assertTrue(oldest_macos.allowed_late(tap, False))
+        self.assertFalse(oldest_macos.allowed_late(tap, True))
+        self.assertFalse(oldest_macos.allowed_late("UnreviewedSymbol", False))
+        self.assertFalse(oldest_macos.allowed_late("UnreviewedSymbol", True))
+        both = FIXUPS + "\n bind CoreAudio/_AudioHardwareDestroyProcessTap\n"
+        self.assertTrue(oldest_macos.needed(both)[tap])
+        self.assertNotIn(tap, oldest_macos.needed("bind CoreAudio/_" + tap + " [weak-import]"))
+
     def test_what_a_program_needs(self):
         self.assertEqual(oldest_macos.needed(FIXUPS), {
             "AVVideoCodecTypeAppleProRes4444": True, "AVVideoCodecTypeAppleProRes4444XQ": True,

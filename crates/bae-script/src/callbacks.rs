@@ -113,6 +113,29 @@ impl Desk {
     }
 }
 
+/// The interactive AE host has Array.indexOf. Like strict equality it
+/// compares the wrappers, even if loose equality compares the stream.
+#[test]
+fn property_identity_in_interactive_scripts() {
+    let mut desk = Desk::new(false);
+    let source = r#"
+        var c = app.project.items.addComp("C", 64, 64, 1, 1, 24);
+        var l = c.layers.addSolid([1,1,1], "Card", 10, 10, 1);
+        function check(a, b, same) {
+            if (!(a == b) || a != b || (a === b) !== same || [a].indexOf(b) !== (same ? 0 : -1))
+                throw Error("wrong identity for " + a.name);
+        }
+        check(c, app.project.itemByID(c.id), true);
+        check(l.source, l.source, true);
+        check(l, c.layer(1), true);
+        check(l.transform, l.transform, false);
+        check(l.opacity, l.opacity, false);
+        if ([l, c, l].indexOf(l, -2) !== 2) throw Error("wrong start");
+        1"#;
+    let result = desk.run(json!({"source": source, "interactive": true}));
+    assert_eq!(result.error, None);
+}
+
 /// As panels are written: all of it in a function's variables.
 const PANEL: &str = r#"(function (thisObj) {
     function build(host) {
@@ -207,6 +230,56 @@ fn a_panel_and_a_window_work_after_their_script_ended() {
         "100|100|message 100|false|text 99|a|99|100|150|159|39"
     );
     assert!(all.iter().all(|shown| *shown == all[0]));
+}
+
+/// A palette reads the natural image size before connecting its listeners.
+#[test]
+fn picture_controls_read_the_image_before_listening_for_clicks() {
+    let source = r#"var w = new Window("palette", "Icons"), reports = [];
+        var bytes = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\r\x00\x00\x00\x07";
+        var icon = ScriptUI.newImage(bytes);
+        var b = w.add("iconbutton", undefined, icon), im = w.add("image", undefined, bytes);
+        if (b.image !== icon || b.icon !== icon || im.image !== im.icon) throw Error("image identity");
+        function resize(c) {
+            var s = c.image.size;
+            if (!(s instanceof Dimension) || s[0] !== 13 || s.height !== 7) throw Error("dimensions");
+            if (c.image.format !== "PNG" || c.image.name || c.image.pathname) throw Error("source");
+            c.preferredSize = [s.width * 2, s[1] * 2];
+        }
+        resize(im); resize(b);
+        b.title = icon;
+        if (b.title !== icon.name || b.image !== icon) throw Error("title");
+        b.onClick = function () {
+            var k = ScriptUI.environment.keyboardState;
+            reports.push(k.ctrlKey ? "ctrl" : (k.altKey ? "alt" : (k.shiftKey ? "shift" : "plain")));
+        };
+        function heard(e) { reports.push(e.type + e.button); }
+        b.addEventListener("mousedown", heard);
+        b.addEventListener("mouseup", heard);
+        b.addEventListener("click", function (e) { heard(e); alert(reports.join()); reports = []; });
+        im.addEventListener("click", function (e) { alert(e.button + ":" + e.altKey); });
+        w.show();"#;
+    let mut desk = Desk::new(false);
+    let opened = desk.run(json!({"source": source, "interactive": true}));
+    assert_eq!(opened.error, None);
+    let window = desk.windows.windows().remove(0).id;
+    let id = desk.control("iconbutton")["id"].clone();
+    assert_eq!(desk.control("image")["size"], json!([26, 14]));
+    for key in ["plain", "alt", "shift", "ctrl"] {
+        let event = json!({"id": id, "kind": "onClick", "modifiers": {(key): true}});
+        let clicked = desk.run(json!({"window": window, "event": event}));
+        assert_eq!(clicked.alerts, [format!("{key},click0")]);
+    }
+    for kind in ["mousedown", "mouseup"] {
+        desk.event(&id, kind, json!([1, 2, 2]));
+    }
+    let right = json!({"id": id, "kind": "click", "value": [1, 2, 2]});
+    let report = desk.run(json!({"window": window, "event": right}));
+    assert_eq!(report.alerts, ["mousedown2,mouseup2,click2"]);
+    let id = desk.control("image")["id"].clone();
+    let event = json!({"id": id, "kind": "click", "value": [2, 3, 0], "modifiers":{"alt":true}});
+    let report = desk.run(json!({"window": window, "event": event}));
+    assert_eq!(report.alerts, ["0:true"]);
 }
 
 /// What `onDraw` draws goes with the control, drawn again when the pointer comes and presses;
@@ -546,6 +619,31 @@ fn tasks_wait_for_a_dialog_and_outlive_a_panel() {
     assert_eq!(desk.windows.windows().len(), 1);
     assert_eq!(desk.windows.close_panel("test", &desk.sessions).len(), 0);
     assert!(desk.windows.windows().is_empty());
+}
+
+#[test]
+fn removing_a_market_panel_stops_its_timers() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Test.jsx");
+    std::fs::write(
+        &file,
+        "this.add('group'); this.layout.layout(true); app.scheduleTask('1', 1000, true);",
+    )
+    .unwrap();
+    let mut desk = Desk::new(false);
+    desk.windows
+        .register_panel("test".into(), Arc::new(PanelProgram::new(file.clone())));
+    let opened = desk.run(json!({"source": "", "panel": "test", "interactive": true}));
+    assert_eq!(opened.error, None);
+    assert_eq!(desk.windows.windows().len(), 1);
+    desk.windows.remove_installed_script("test", &file);
+    assert!(!desk.windows.panel_uses("test", &file));
+    assert!(desk.windows.windows().is_empty());
+    assert_eq!(
+        desk.sessions
+            .due_tasks(Instant::now() + Duration::from_secs(2)),
+        (vec![], None)
+    );
 }
 
 /// An error ends a script, but not its tasks and its window (as measured in

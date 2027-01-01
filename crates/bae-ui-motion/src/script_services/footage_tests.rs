@@ -382,3 +382,57 @@ fn folder_edits_preserve_the_active_viewer_and_import_selection() {
         );
     }
 }
+
+/// Import twice, once with a late file assignment and once with explicit PROJECT.
+#[test]
+fn script_imports_two_comps_into_a_fresh_folder_each_time() {
+    use bae_interop_ae::{aep, export::export};
+    let dir = tempfile::tempdir().unwrap();
+    let source = App::new(
+        "app.project.items.addComp('Card', 64, 48, 1, 1, 25); app.project.items.addComp('Title', 64, 48, 1, 1, 25); 0",
+    );
+    let mut doc = export(&source.stage, &Default::default());
+    doc.prims.retain(|p| p.name == "comps");
+    for comp in &mut doc.prims[0].children {
+        comp.spec.attrs.remove("ae:parentFolder");
+    }
+    let bytes = aep::encode(&doc, &|_: &str| None).unwrap();
+    std::fs::write(dir.path().join("小 片段.aep"), bytes).unwrap();
+    let (mut app, names) = app(dir.path());
+    let got = app.run(&format!(
+        r#"{names}
+        c.openInViewer();
+        var p = app.project, file = f("小 片段.aep"), a = new ImportOptions(), b = new ImportOptions(file);
+        var result = [a.importAs, no(function () {{ a.canImportAs(3815); }}).indexOf("illegal type") >= 0];
+        a.file = file;
+        result.push(a.importAs, b.importAs, a.canImportAs(3815), a.canImportAs(3813), a.canImportAs(3812), a.canImportAs(3814));
+        function inspect(o) {{
+            var folder = p.importFile(o);
+            var contents = [folder.item(1).name,folder.item(2).name].sort().join(",");
+            result.push([folder instanceof FolderItem, folder.name, folder.numItems, contents, p.activeItem.name, p.numItems]);
+            return folder.id;
+        }}
+        var first = inspect(a);
+        b.importAs = ImportAsType.PROJECT;
+        result.push(first !== inspect(b));
+        result.push(no(function () {{ b.importAs = ImportAsType.FOOTAGE; }}).indexOf("FOOTAGE") >= 0);
+        result"#
+    ));
+    check(
+        &got,
+        &json!([
+            3813,
+            true,
+            3815,
+            3815,
+            true,
+            false,
+            false,
+            false,
+            [true, "小 片段.aep", 2, "Card,Title", "Main", 4],
+            [true, "小 片段.aep", 2, "Card,Title", "Main", 7],
+            true,
+            true
+        ]),
+    );
+}

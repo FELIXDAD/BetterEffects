@@ -12,29 +12,7 @@ use crate::contents;
 use crate::manifest::EffectDecl;
 use crate::package::{EffectPackage, Package};
 
-/// The categories of the Effect menu that effects of plug-ins can be in. (Those of single makers and
-/// that of what is out of date are not among them.)
-pub const EFFECT_CATEGORIES: &[&str] = &[
-    "3D Channel",
-    "Audio",
-    "Blur & Sharpen",
-    "Channel",
-    "Color Correction",
-    "Distort",
-    "Expression Controls",
-    "Generate",
-    "Immersive Video",
-    "Keying",
-    "Matte",
-    "Noise & Grain",
-    "Perspective",
-    "Simulation",
-    "Stylize",
-    "Text",
-    "Time",
-    "Transition",
-    "Utility",
-];
+pub use bae_plugin_manifest::EFFECT_CATEGORIES;
 
 /// Pictures of the market are looked at in a list of many.
 pub const LARGEST_PICTURE: u64 = 400_000;
@@ -76,6 +54,7 @@ pub fn advise(package: &Package) -> Vec<Advice> {
         others_effects(package),
     ];
     let of = of.into_iter().chain(files(package));
+    let of = of.chain(skins(package));
     of.into_iter().flatten().collect()
 }
 
@@ -227,8 +206,10 @@ fn names(package: &Package) -> Vec<(&str, String)> {
     let m = &package.manifest;
     let mut names = vec![(m.plugin.name.as_str(), "plugin".to_owned())];
     names.extend((m.effects.iter()).map(|e| (e.name.as_str(), format!("effect.{}", e.id))));
-    names.extend((m.presets.iter()).map(|f| (f.name.as_str(), format!("preset.{}", f.id))));
-    names.extend((m.templates.iter()).map(|f| (f.name.as_str(), format!("template.{}", f.id))));
+    for table in m.file_tables() {
+        let name = table.name;
+        names.extend((table.files.iter()).map(|f| (f.name.as_str(), format!("{name}.{}", f.id))));
+    }
     names.extend((m.commands.iter()).map(|c| (c.name.as_str(), format!("command.{}", c.id))));
     let automations = m.automations.iter();
     names.extend(automations.map(|a| (a.name.as_str(), format!("automation.{}", a.id))));
@@ -403,19 +384,27 @@ fn files(package: &Package) -> Vec<Option<Advice>> {
         let wrong = all.iter().filter(|(name, size)| wrong(name, *size));
         wrong.map(|(name, _)| name.clone()).collect()
     };
+    let manifest = &package.manifest;
+    let has_a_use = |name: &str| contents::has_a_use(name) || contents::names(manifest, name);
     let say = |names: Vec<String>, text: &'static str| {
         (!names.is_empty()).then(|| said(text, &[("{names}", &listed(&names))], true))?
     };
     let mut advice = vec![
         say(
-            of(&|name, _| !contents::has_a_use(name)),
+            of(&|name, _| !has_a_use(name)),
             "A plug-in may not have files of this kind, and is not packed with them: {names}. Take them out of the folder.",
         ),
         say(
-            of(&|name, _| contents::has_a_use(name) && !contents::is_plain(name)),
+            of(&|name, _| has_a_use(name) && !contents::is_plain(name)),
             "Not every system can have a file of this name: {names}. Name it differently.",
         ),
     ];
+    let names: Vec<String> = all.iter().map(|(name, _)| name.clone()).collect();
+    let empty = crate::ae_plugin::empty(manifest, &names).into_iter();
+    advice.push(say(
+        empty.map(str::to_owned).collect(),
+        "There is no plug-in for After Effects in this folder: {names}. Put the .aex files for Windows there, or the .plugin folders for the Mac.",
+    ));
     if let Some(market) = &package.manifest.market {
         let pictures: Vec<&String> = market.cover.iter().chain(&market.screenshots).collect();
         advice.push(say(
@@ -433,6 +422,26 @@ fn files(package: &Package) -> Vec<Option<Advice>> {
         }
     }
     advice
+}
+
+/// Publication checks after applying the selected base.
+fn skins(package: &Package) -> Vec<Option<Advice>> {
+    let Some(root) = &package.root else {
+        return Vec::new();
+    };
+    let of = package.manifest.skins.iter().map(|skin| {
+        let text = std::fs::read_to_string(root.join(&skin.file)).ok()?;
+        let issues = bae_prefs::skin::resolve_package(&text).ok()?.issues;
+        if issues.is_empty() {
+            return None;
+        }
+        said(
+            "Fix these issues before publishing the skin “{name}” ({issues}).",
+            &[("{name}", &skin.name), ("{issues}", &issues.join(", "))],
+            true,
+        )
+    });
+    of.collect()
 }
 
 /// Of a plug-in that says it is for the market.
@@ -481,7 +490,7 @@ fn others_effects(package: &Package) -> Option<Advice> {
     for preset in m.presets.iter().filter(|p| p.file.ends_with(".baepreset")) {
         let path = (preset.file.split('/')).fold(root.clone(), |path, part| path.join(part));
         let read = std::fs::read(path).ok();
-        let read = read.and_then(|text| bae_model::read_json::<Value>(&text).ok());
+        let read = read.and_then(|text| bae_model::read_json_value(&text).ok());
         let mut found = BTreeSet::new();
         match_names(&read.unwrap_or_default(), &mut found);
         let ids = found
@@ -563,12 +572,20 @@ const ZH: &[(&str, &str)] = &[
         "这样的文件名在有的系统上不能用：{names}。换一个名字。",
     ),
     (
+        "There is no plug-in for After Effects in this folder: {names}. Put the .aex files for Windows there, or the .plugin folders for the Mac.",
+        "这个文件夹里没有 AE 插件：{names}。Windows 的放 .aex 文件，Mac 的放 .plugin 文件夹。",
+    ),
+    (
         "The market takes pictures of up to 400 KB. Make these smaller: {names}.",
         "市场里的图每张最多 400 KB，把这几张缩小：{names}。",
     ),
     (
         "The market still needs the text of the licence: put it beside bae-plugin.toml, as a file named LICENSE.",
         "要上架还缺许可证全文：存成文件 LICENSE，和 bae-plugin.toml 放在一起。",
+    ),
+    (
+        "Fix these issues before publishing the skin “{name}” ({issues}).",
+        "皮肤“{name}”上架前请修正这些问题（{issues}）。",
     ),
     (
         "These presets use an effect of another plug-in ({others}): {names}. Whoever does not have it sees nothing of them. Name it in bae-plugin.toml: below `[dependencies]` the line `\"{first}\" = \"^1.0\"`.",

@@ -46,8 +46,10 @@ const ANY: u8 = u8::MAX;
 pub(crate) fn reveal_project_title() -> &'static str {
     if cfg!(target_os = "macos") {
         "Reveal Project in Finder"
-    } else {
+    } else if cfg!(windows) {
         "Reveal Project in Explorer"
+    } else {
+        "Show Project in Folder"
     }
 }
 
@@ -267,7 +269,7 @@ fn draw_choices(
     ui.add_enabled_ui(enabled && !choices.is_empty(), |ui| {
         common::submenu(ui, tr(title), &mut |ui| {
             for (name, inv) in choices.iter() {
-                if ui.button(name.as_str()).clicked() {
+                if bae_ui::native_menu::picked(&ui.button(name.as_str())) {
                     cx.invoke_with(&inv.id, inv.params.clone());
                     ui.close();
                 }
@@ -528,10 +530,9 @@ fn show_entries(
                     .resources
                     .get::<bae_ui::files::ProjectFile>()
                     .is_some_and(|f| f.get().is_some());
-                if ui
-                    .add_enabled(saved, egui::Button::new(tr(reveal_project_title())))
-                    .clicked()
-                {
+                if bae_ui::native_menu::picked(
+                    &ui.add_enabled(saved, egui::Button::new(tr(reveal_project_title()))),
+                ) {
                     cx.invoke(bae_ui::action::ids::REVEAL_PROJECT);
                     ui.close();
                 }
@@ -549,9 +550,9 @@ fn show_entries(
             Items(path) => catalog_nodes(ui, cx, children(path)),
             As(title, path) => {
                 if let Some(Node::Item(it)) = find(path)
-                    && ui
-                        .add_enabled(runs(cx, it), egui::Button::new(tr(title)))
-                        .clicked()
+                    && bae_ui::native_menu::picked(
+                        &ui.add_enabled(runs(cx, it), egui::Button::new(tr(title))),
+                    )
                 {
                     let params = serde_json::from_str(it.params).unwrap_or(serde_json::json!({}));
                     cx.invoke_with(it.action, params);
@@ -578,7 +579,7 @@ fn show_entries(
                     ui.painter()
                         .circle_filled(c, 2.5, ui.visuals().text_color());
                 }
-                if r.clicked() {
+                if bae_ui::native_menu::picked(&r) {
                     chosen = Some(title);
                     ui.close();
                 }
@@ -816,7 +817,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 
 /// Registers this module's Chinese strings (`MotionUiModule::build`).
 pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
 }
 
 #[cfg(test)]

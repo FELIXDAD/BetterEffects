@@ -49,10 +49,7 @@ pub(crate) fn import(cx: &mut PanelContext<'_>) {
 pub(crate) fn import_path(cx: &mut PanelContext<'_>, file: &Path) {
     // Hosts without the motion module only accept ordinary command requests.
     if cx.resources.get::<ImportAe>().is_none() {
-        cx.invoke_with(
-            "ae.import",
-            json!({"file": file, "project_dir": project_dir(cx)}),
-        );
+        cx.invoke_with("ae.import", import_params(file, project(cx)));
         return;
     }
     let dialogs = super::shared(cx.resources);
@@ -68,8 +65,12 @@ fn project(cx: &PanelContext<'_>) -> Option<PathBuf> {
     cx.resources.get::<bae_ui::files::ProjectFile>()?.get()
 }
 
-fn project_dir(cx: &PanelContext<'_>) -> Option<PathBuf> {
-    let path = project(cx)?;
+/// Script imports use the same relative footage paths as the file menu.
+pub(crate) fn import_params(file: &Path, project: Option<PathBuf>) -> serde_json::Value {
+    json!({"file": file, "project_dir": project.and_then(project_dir)})
+}
+
+fn project_dir(path: PathBuf) -> Option<PathBuf> {
     if path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("baez"))
@@ -142,7 +143,9 @@ pub(super) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
         return false;
     };
     if batch.reading.is_none() {
-        let dir = project_dir(cx).map(|p| p.to_string_lossy().into_owned());
+        let dir = project(cx)
+            .and_then(project_dir)
+            .map(|p| p.to_string_lossy().into_owned());
         let work = import.prepare(cx.stage, file.to_string_lossy().into_owned(), dir);
         // The desktop checks readability when describing a file error.
         // Keep that work off the UI thread too.
@@ -176,7 +179,9 @@ pub(super) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
             ctx.request_repaint_after(std::time::Duration::from_millis(80));
         }
         Ok(Ok(prepared)) => {
-            let dir = project_dir(cx).map(|p| p.to_string_lossy().into_owned());
+            let dir = project(cx)
+                .and_then(project_dir)
+                .map(|p| p.to_string_lossy().into_owned());
             let (params, report) = import.queue_into(prepared, dir);
             cx.invoke_with("ae.import", params);
             batch.reading = None;
@@ -274,6 +279,9 @@ fn open_warnings(report: &ImportReport) -> Option<String> {
         lines.push(format!("{} ({names})", tr(DISABLED)));
     }
     if !effects.is_empty() {
+        #[cfg(target_os = "linux")]
+        let key = "Linux cannot run AE plug-ins, so {n} effects are skipped with settings preserved ({names}).";
+        #[cfg(not(target_os = "linux"))]
         let key = match (effects.len(), effects.len() > NAMED_EFFECTS) {
             (1, _) => {
                 "This project contains {n} reference to a missing effect. Please install the following effect to restore this reference. ({names})"
@@ -455,6 +463,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "{comps} comps, {layers} layers, {keys} keyframes, {expressions} expressions and {effects} effects opened.",
         "已打开 {comps} 个合成、{layers} 个图层、{keys} 个关键帧、{expressions} 个表达式和 {effects} 个效果。",
     ),
+    #[cfg(target_os = "linux")]
+    (
+        "Linux cannot run AE plug-ins, so {n} effects are skipped with settings preserved ({names}).",
+        "有 {n} 处效果不可用（{names}），Linux 无法运行 AE 插件，已保留插件和参数。",
+    ),
     (
         "This project contains {n} reference to a missing effect. Please install the following effect to restore this reference. ({names})",
         "此项目包含 {n} 个丢失效果的参考。请安装以下效果以恢复此参考。({names})",
@@ -635,4 +648,25 @@ fn disabled_effects_are_not_reported_as_uninstalled() {
     assert!(message.contains("BAE Mint") && message.contains(tr(DISABLED)));
     assert!(!message.contains("Please install"));
     assert!(text(&report).contains(tr(DISABLED)));
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn unavailable_effect_is_named_without_asking_to_install_it() {
+    let report = ImportReport {
+        folder: bae_model::PrimPath::root(),
+        comps: vec![],
+        assets: vec![],
+        counts: Default::default(),
+        changed_footage: vec![],
+        entries: vec![bae_interop_ae::ReportEntry {
+            kind: EntryKind::Effect,
+            location: String::new(),
+            what: "Example Filter".into(),
+            detail: String::new(),
+        }],
+    };
+    let message = open_warnings(&report).unwrap();
+    assert!(message.contains("Linux") && message.contains("Example Filter"));
+    assert!(!message.contains("Please install"));
 }

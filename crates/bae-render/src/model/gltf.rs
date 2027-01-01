@@ -17,6 +17,29 @@ const GLB_MAGIC: u32 = 0x4654_6C67; // "glTF"
 const CHUNK_JSON: u32 = 0x4E4F_534A;
 const CHUNK_BIN: u32 = 0x004E_4942;
 
+/// Validate a bundled model before the reader can follow any filesystem URI.
+pub fn check_glb(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() < 12
+        || u32_at(bytes, 0) != GLB_MAGIC
+        || u32_at(bytes, 4) != 2
+        || u32_at(bytes, 8) as usize != bytes.len()
+    {
+        return Err("expected GLB 2.0".into());
+    }
+    let (json, bin) = glb_chunks(bytes)?;
+    let doc: Json = bae_model::read_json(json).map_err(|e| e.to_string())?;
+    for resource in arr(&doc, "buffers").iter().chain(arr(&doc, "images")) {
+        if resource["uri"]
+            .as_str()
+            .is_some_and(|s| !s.starts_with("data:"))
+        {
+            return Err("external GLB resource".into());
+        }
+    }
+    compression(&doc).map_err(str::to_owned)?;
+    Reader::new(&doc, Path::new(""), bin)?.model().map(|_| ())
+}
+
 pub(super) fn load(path: &Path, pictures: Option<&Path>) -> Result<Model, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let dir = path.parent().unwrap_or(Path::new("."));
@@ -25,7 +48,7 @@ pub(super) fn load(path: &Path, pictures: Option<&Path>) -> Result<Model, String
     } else {
         (bytes.as_slice(), None)
     };
-    let doc: Json = bae_model::read_json(json).map_err(|e| format!("glTF: {e}"))?;
+    let doc = bae_model::read_json_value(json).map_err(|e| format!("glTF: {e}"))?;
     compression(&doc).map_err(|codec| format!("glTF: unsupported compression: {codec}"))?;
     let mut reader = Reader::new(&doc, dir, bin)?;
     reader.pictures = pictures.map(Path::to_owned);
@@ -90,7 +113,7 @@ pub(super) fn probe(path: &Path, pictures: Option<&Path>) -> Result<Option<Quick
     } else {
         &bytes
     };
-    let Ok(doc) = bae_model::read_json(json) else {
+    let Ok(doc) = bae_model::read_json_value(json) else {
         return Ok(None);
     };
     compression(&doc)?;

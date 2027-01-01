@@ -233,6 +233,176 @@ pub fn room(ctx: &Context) -> Vec2 {
     ctx.content_rect().size() - vec2(2.0 * EDGE, 2.0 * EDGE)
 }
 
+/// A press belongs to one popup, even when the pointer leaves its opener.
+/// The last pass guards against an opener disappearing during a drag.
+#[derive(Clone, Copy)]
+struct MenuPress {
+    origin: Pos2,
+    button: egui::PointerButton,
+    pass: u64,
+}
+
+/// Open on mouse down. A tap leaves the menu up for a second click. Keep
+/// egui's activation for keyboard, assistive technology, touch and clicks
+/// whose press and release arrive in the same pass.
+pub fn on_press<'a>(resp: &Response, popup: egui::Popup<'a>) -> egui::Popup<'a> {
+    use egui::response::Flags;
+    use egui::{PointerButton, PopupAnchor, PopupCloseBehavior, SetOpenCommand};
+    // No context access on idle rows. The popup tracks the pointer once it
+    // leaves the opener, including a release that egui no longer calls a click.
+    const INPUT: Flags = Flags::IS_POINTER_BUTTON_DOWN_ON.union(Flags::CLICKED);
+    if !resp.flags.intersects(INPUT) {
+        return popup;
+    }
+    let ctx = &resp.ctx;
+    let id = popup.get_id();
+    let context = matches!(popup.get_anchor(), PopupAnchor::PointerFixed);
+    let button = if context {
+        PointerButton::Secondary
+    } else {
+        PointerButton::Primary
+    };
+    if resp.enabled()
+        && resp.is_pointer_button_down_on()
+        && resp.contains_pointer()
+        && let Some(origin) = ctx.input(|i| {
+            (i.pointer.button_pressed(button) && !i.any_touches())
+                .then(|| i.pointer.press_origin())
+                .flatten()
+        })
+        && (context || !popup.is_open())
+    {
+        // egui sets the down flag on both the click and drag targets. A
+        // click-only widget over the canvas owns the press, even if it has
+        // no menu. Read responses outside the snapshot's context lock.
+        if resp.sense.senses_drag() {
+            let hits = ctx.interaction_snapshot(|s| s.contains_pointer.clone());
+            for other in hits {
+                if other != resp.id
+                    && let Some(hit) = ctx.read_response(other)
+                    && hit.enabled()
+                    && hit.sense.senses_click()
+                    && !hit.sense.senses_drag()
+                    && hit.is_pointer_button_down_on()
+                {
+                    return popup;
+                }
+            }
+        }
+        let press = MenuPress {
+            origin,
+            button,
+            pass: ctx.cumulative_pass_nr(),
+        };
+        ctx.data_mut(|d| d.insert_temp(id, press));
+        return popup.open_memory(SetOpenCommand::Bool(true));
+    }
+    if resp.clicked_by(button) && track_press(ctx, id).is_some_and(|p| p.button == button) {
+        return popup
+            .open_memory(None)
+            .close_behavior(PopupCloseBehavior::IgnoreClicks);
+    }
+    popup
+}
+
+/// Advance the gesture only for the open popup. A short click may already
+/// have advanced it on the opener in this pass.
+fn track_press(ctx: &Context, id: Id) -> Option<MenuPress> {
+    let mut press = ctx.data(|d| d.get_temp::<MenuPress>(id))?;
+    let pass = ctx.cumulative_pass_nr();
+    if press.pass != pass {
+        if press.pass + 1 != pass
+            || ctx.input(|i| {
+                !i.focused
+                    || i.pointer.any_pressed()
+                    || i.key_pressed(egui::Key::Escape)
+                    || !(i.pointer.button_down(press.button)
+                        || i.pointer.button_released(press.button))
+            })
+        {
+            ctx.data_mut(|d| d.remove::<MenuPress>(id));
+            return None;
+        }
+        press.pass = pass;
+        ctx.data_mut(|d| d.insert_temp(id, press));
+    }
+    Some(press)
+}
+
+pub(crate) fn inherit_press(ui: &Ui, parent: Id) {
+    let pass = ui.ctx().cumulative_pass_nr();
+    if let Some(press) = ui.data(|d| d.get_temp::<MenuPress>(parent))
+        && press.pass == pass
+    {
+        let id = ui.layer_id().id;
+        ui.data_mut(|d| d.insert_temp(id, press));
+    }
+}
+
+/// While the opener owns the press, egui suppresses hover on other widgets.
+/// Paint behind the hit row, using the same clipped hit test as the menu bar.
+fn highlight_pressed(ui: &Ui) {
+    let ctx = ui.ctx();
+    let layer = ui.layer_id();
+    if track_press(ctx, layer.id).is_none() || !ui.input(|i| i.pointer.any_down()) {
+        return;
+    }
+    let hits = ctx.interaction_snapshot(|s| s.contains_pointer.clone());
+    for id in hits {
+        if id != layer.id
+            && let Some(row) = ctx.read_response(id)
+            && row.layer_id == layer
+            && row.enabled()
+            && row.sense.senses_click()
+            && ctx
+                .pointer_interact_pos()
+                .is_some_and(|p| row.interact_rect.contains(p))
+        {
+            ui.painter().rect_filled(
+                row.interact_rect,
+                2.,
+                ui.visuals().widgets.hovered.weak_bg_fill,
+            );
+            break;
+        }
+    }
+}
+
+/// Rows that also accept a slide from the opener. The release must really
+/// land in the row, not in egui's expanded hit area or within click slop.
+pub fn picked(row: &Response) -> bool {
+    if row.clicked() {
+        return true;
+    }
+    let ctx = &row.ctx;
+    row.enabled()
+        && row.contains_pointer()
+        && ctx
+            .data(|d| d.get_temp::<MenuPress>(row.layer_id.id))
+            .is_some_and(|press| {
+                press.pass == ctx.cumulative_pass_nr()
+                    && ctx.input(|i| i.pointer.button_released(press.button))
+                    && ctx.pointer_interact_pos().is_some_and(|at| {
+                        row.interact_rect.contains(at)
+                            && at.distance(press.origin)
+                                > ctx.options(|o| o.input_options.max_click_dist)
+                    })
+            })
+}
+
+/// A checkbox already toggles itself on a regular click.
+pub fn check(ui: &mut Ui, checked: &mut bool, label: &str) -> bool {
+    let row = ui.checkbox(checked, label);
+    if row.clicked() {
+        return true;
+    }
+    if picked(&row) {
+        *checked = !*checked;
+        return true;
+    }
+    false
+}
+
 /// The same height limit for context menus, submenus and dropdowns.
 /// egui shrinks the scroll area to its contents for a short menu.
 pub fn scroll_within_window<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -242,18 +412,33 @@ pub fn scroll_within_window<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R
         // An area starts at 400 points even in a tall window. Let the menu
         // use the window height before auto-shrinking to its actual rows.
         .min_scrolled_height(max)
-        .show(ui, add)
+        .show(ui, |ui| {
+            highlight_pressed(ui);
+            add(ui)
+        })
         .inner
 }
 
 /// Keep the popup and scroll area code shared across menu call sites.
 pub fn show_popup(popup: egui::Popup<'_>, add: &mut dyn FnMut(&mut Ui)) {
-    popup.show(|ui| scroll_within_window(ui, add));
+    crate::motion::show_menu(popup, |ui| scroll_within_window(ui, add));
+}
+
+/// The same widget can be right-clicked again with its menu still open.
+/// egui moves it, then treats that same click as a dismissal because the
+/// popup existed last frame. Only ignore clicks on the opening pass.
+pub(crate) fn context_popup(response: &Response) -> egui::Popup<'_> {
+    let popup = egui::Popup::context_menu(response);
+    if response.secondary_clicked() {
+        popup.close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
+    } else {
+        popup
+    }
 }
 
 /// A scrollable context menu at the pointer.
 pub fn context_menu(resp: &Response, add: &mut dyn FnMut(&mut Ui)) {
-    show_popup(egui::Popup::context_menu(resp), add);
+    show_popup(on_press(resp, context_popup(resp)), add);
 }
 
 /// About how big `items` are drawn as an egui menu in `ui`'s style.
@@ -409,13 +594,13 @@ pub fn menu(ui: &mut Ui, at: Pos2, items: Vec<Item>) -> Option<Vec<usize>> {
 /// [`menu`] below `button`, which opens it.
 pub fn below(button: &Response, id: Id, items: impl FnOnce() -> Vec<Item>) -> Option<Vec<usize>> {
     let show = |ui: &mut Ui| menu(ui, button.rect.left_bottom(), items());
-    let popup = egui::Popup::menu(button).id(id).show(show);
+    let popup = crate::motion::show_menu(on_press(button, egui::Popup::menu(button).id(id)), show);
     popup.and_then(|popup| popup.inner)
 }
 
 /// [`menu`] at the pointer, for the right button on `response`.
 pub fn context(response: &Response, items: impl FnOnce() -> Vec<Item>) -> Option<Vec<usize>> {
-    let popup = egui::Popup::context_menu(response).show(|ui| {
+    let popup = crate::motion::show_menu(on_press(response, context_popup(response)), |ui| {
         let pointer = ui.input(|i| i.pointer.interact_pos());
         menu(ui, pointer.unwrap_or(ui.min_rect().min), items())
     });
@@ -451,7 +636,7 @@ fn draw(ui: &mut Ui, items: &[Item], path: &mut Vec<usize>) -> Option<Vec<usize>
                     Some(mut on) => crate::widgets::checkbox(ui, &mut on, label),
                     None => ui.button(label),
                 });
-                if line.inner.clicked() {
+                if picked(&line.inner) {
                     chosen = Some(path.clone());
                     ui.close();
                 }
@@ -522,6 +707,245 @@ fn chosen(items: &[Item], path: Vec<usize>) -> Option<Chosen> {
 mod tests {
     use super::*;
     use egui::{RawInput, Rect};
+
+    #[test]
+    fn a_second_right_click_moves_the_context_menu_and_leaves_it_open() {
+        use egui::{Event, Modifiers, PointerButton, Sense, pos2};
+
+        let ctx = crate::testing::ctx_with_fonts();
+        let frame = |events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 500.))),
+                events,
+                ..Default::default()
+            };
+            let mut item = None;
+            let mut out = ctx.run_ui(input, |ui| {
+                let bg = ui.interact(ui.max_rect(), Id::new("blank"), Sense::click());
+                context_menu(&bg, &mut |ui| {
+                    let response = ui.button("Rename");
+                    item = Some((response.rect, response.clicked()));
+                });
+            });
+            out.textures_delta.clear();
+            item
+        };
+        let click = |pos, button| {
+            frame(vec![Event::PointerMoved(pos)]);
+            let event = |pressed| Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            frame(vec![event(true)]);
+            frame(vec![event(false)])
+        };
+        frame(vec![]);
+        let first = pos2(60., 80.);
+        let second = pos2(400., 150.);
+        for at in [first, second] {
+            click(at, PointerButton::Secondary);
+            let (rect, _) = frame(vec![]).expect("still open on the next frame");
+            assert!(rect.min.distance(at) < 30., "{at:?} {rect:?}");
+        }
+        let (rect, _) = frame(vec![]).unwrap();
+        assert!(click(rect.center(), PointerButton::Primary).unwrap().1);
+        assert!(frame(vec![]).is_none());
+        click(first, PointerButton::Secondary);
+        assert!(frame(vec![]).is_some());
+        click(second, PointerButton::Primary);
+        assert!(frame(vec![]).is_none());
+    }
+
+    fn mouse(pos: Pos2, button: egui::PointerButton, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn only_the_click_target_can_open_a_menu_on_press() {
+        use egui::{PointerButton, Sense, pos2};
+
+        for button in [PointerButton::Primary, PointerButton::Secondary] {
+            for child_first in [false, true] {
+                for (over_child, child_menu, expected) in [
+                    (true, true, [false, true]),
+                    (true, false, [false, false]),
+                    (false, true, [true, false]),
+                ] {
+                    let ctx = crate::testing::ctx_with_fonts();
+                    let at = pos2(if over_child { 30. } else { 120. }, 16.);
+                    let frame = |events| {
+                        let mut shown = [false; 2];
+                        let raw = RawInput {
+                            events,
+                            ..Default::default()
+                        };
+                        let mut out = ctx.run_ui(raw, |ui| {
+                            let mut show = |resp: &Response, index: usize| {
+                                let popup = match button {
+                                    PointerButton::Primary => egui::Popup::menu(resp),
+                                    _ => context_popup(resp),
+                                };
+                                show_popup(on_press(resp, popup), &mut |ui| {
+                                    shown[index] = true;
+                                    ui.label("Action");
+                                });
+                            };
+                            let rect = |width| Rect::from_min_size(Pos2::ZERO, vec2(width, 32.));
+                            let panel =
+                                ui.interact(rect(160.), Id::new("panel"), Sense::click_and_drag());
+                            if !child_first {
+                                show(&panel, 0);
+                            }
+                            let child = ui.interact(rect(60.), Id::new("child"), Sense::click());
+                            if child_menu {
+                                show(&child, 1);
+                            }
+                            if child_first {
+                                show(&panel, 0);
+                            }
+                        });
+                        out.textures_delta.clear();
+                        shown
+                    };
+                    assert_eq!(frame(vec![egui::Event::PointerMoved(at)]), [false; 2]);
+                    assert_eq!(
+                        frame(vec![mouse(at, button, true)]),
+                        expected,
+                        "{button:?}, child first={child_first}, over child={over_child}, child menu={child_menu}"
+                    );
+                    assert_eq!(frame(vec![mouse(at, button, false)]), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn context_menu_opens_on_press_and_waits_after_a_small_move() {
+        use egui::PointerButton::Secondary;
+        let ctx = crate::testing::ctx_with_fonts();
+        let frame = |events| {
+            let mut shown = false;
+            let mut out = ctx.run_ui(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let layer = ui.interact(
+                        Rect::from_min_size(Pos2::ZERO, vec2(160., 32.)),
+                        Id::new("layer"),
+                        egui::Sense::click_and_drag(),
+                    );
+                    context_menu(&layer, &mut |ui| {
+                        shown = true;
+                        assert!(!ui.button("Invert Selection").clicked());
+                    });
+                },
+            );
+            out.textures_delta.clear();
+            shown
+        };
+        let at = egui::pos2(45., 15.);
+        assert!(!frame(vec![egui::Event::PointerMoved(at)]));
+        assert!(frame(vec![mouse(at, Secondary, true)]));
+        assert!(frame(vec![]));
+        let near = at + vec2(2., 2.);
+        assert!(frame(vec![
+            egui::Event::PointerMoved(near),
+            mouse(near, Secondary, false)
+        ]));
+        assert!(frame(vec![]));
+    }
+
+    #[test]
+    fn slide_from_a_layer_releases_only_over_an_enabled_menu_item() {
+        use egui::PointerButton::Secondary;
+        use egui_kittest::kittest::Queryable as _;
+        for (target, expected) in [("Rename", 0), ("Invert", 1)] {
+            let mut h = egui_kittest::Harness::new_ui_state(
+                |ui, count: &mut usize| {
+                    let r = ui.add(egui::Button::new("Layer").sense(egui::Sense::click_and_drag()));
+                    if context(&r, || {
+                        vec![
+                            Item::tagged("Rename", false, "rename"),
+                            Item::tagged("Invert", true, "invert"),
+                        ]
+                    })
+                    .is_some()
+                    {
+                        *count += 1;
+                    }
+                },
+                0,
+            );
+            h.run();
+            let at = h.get_by_label("Layer").rect().center();
+            h.hover_at(at);
+            h.event(mouse(at, Secondary, true));
+            h.run();
+            let row = h.get_by_label(target).rect().center();
+            h.hover_at(row);
+            h.run();
+            assert_eq!(*h.state(), 0);
+            h.event(mouse(row, Secondary, false));
+            h.run();
+            assert_eq!(*h.state(), expected);
+        }
+    }
+
+    #[test]
+    fn grouped_menu_opens_on_press_and_keeps_keyboard_and_accessibility_clicks() {
+        use egui::PointerButton::Primary;
+        use egui_kittest::kittest::Queryable as _;
+        let mut h = egui_kittest::Harness::new_ui_state(
+            |ui, selected: &mut usize| {
+                crate::widgets::grouped_dropdown(
+                    ui,
+                    Id::new("mode"),
+                    selected,
+                    &["Normal", "(-", "Multiply"],
+                    140.,
+                );
+            },
+            0,
+        );
+        h.run();
+        let at = h.get_by_value("Normal").rect().center();
+        h.hover_at(at);
+        h.event(mouse(at, Primary, true));
+        h.run();
+        h.get_by_label("Multiply");
+        h.event(mouse(at, Primary, false));
+        h.run();
+        assert_eq!(*h.state(), 0);
+        h.get_by_label("Multiply").click();
+        h.run();
+        assert_eq!(*h.state(), 2);
+        h.get_by_value("Multiply").click_accesskit();
+        h.run();
+        h.get_by_label("Normal").focus();
+        h.run();
+        h.key_press(egui::Key::Enter);
+        h.run();
+        assert_eq!(*h.state(), 0);
+        h.hover_at(at);
+        h.event(mouse(at, Primary, true));
+        h.run();
+        let row = h.get_by_label("Multiply").rect().center();
+        h.hover_at(row);
+        h.run();
+        assert_eq!(*h.state(), 0);
+        h.event(mouse(row, Primary, false));
+        h.run();
+        assert_eq!(*h.state(), 2);
+    }
 
     fn lines(n: usize) -> Vec<Item> {
         (0..n)

@@ -29,6 +29,131 @@ const CLOSE: &str = "</bae:paths>";
 /// prim, or one renamed in AE since.)
 type Named = (String, String, String);
 
+// An '@' address in the BAE XMP list is a private string attribute at a
+// restored prim path, never a path replacement or an arbitrary model edit.
+fn extension(path: &str, name: &str) -> bool {
+    name.starts_with("extension:data:")
+        || (path == "/project" && name.starts_with("extension:effect:"))
+}
+
+#[derive(Default)]
+struct ExtensionLimits<'a> {
+    plugins: HashMap<&'a str, usize>,
+    data: usize,
+    definitions: usize,
+    count: usize,
+}
+
+impl<'a> ExtensionLimits<'a> {
+    fn add(&mut self, attr: &'a str, size: usize) -> Result<(), crate::Error> {
+        if let Some(key) = attr.strip_prefix("extension:data:") {
+            let (id, _) = key
+                .split_once(':')
+                .ok_or_else(|| super::format_error("invalid extension data key"))?;
+            let used = self.plugins.entry(id).or_default();
+            *used += size;
+            self.data += size;
+            let limit = if size > 256 << 10 {
+                "256 KiB"
+            } else if *used > 1 << 20 {
+                "1 MiB"
+            } else if self.data > 4 << 20 {
+                "4 MiB"
+            } else {
+                return Ok(());
+            };
+            // The attribute spelling escapes the dots of a reverse-DNS id.
+            return Err(super::format_error(format!(
+                "extension {} exceeds the .aep data limit ({limit})",
+                id.replace('_', ".")
+            )));
+        }
+        self.definitions += size;
+        self.count += 1;
+        if self.count > 64 || self.definitions > 1 << 20 || size > 256 << 10 {
+            return Err(super::format_error("project effect limit exceeded"));
+        }
+        Ok(())
+    }
+}
+
+/// Keep extension data alongside the existing path names, independently of
+/// whether the writer reused a body or encoded it from scratch.
+pub fn with_extensions(doc: &Interchange, file: Vec<u8>) -> Result<Vec<u8>, crate::Error> {
+    fn collect<'a>(
+        tree: &'a PrimTree,
+        path: &mut String,
+        list: &mut Vec<Named>,
+        limits: &mut ExtensionLimits<'a>,
+    ) -> Result<(), crate::Error> {
+        let at = path.len();
+        path.push('/');
+        path.push_str(&tree.name);
+        for (attr, spec) in &tree.spec.attrs {
+            if extension(path, attr)
+                && let Some(Value::String(data)) = &spec.value
+                && !data.is_empty()
+            {
+                limits.add(attr, data.len())?;
+                list.push((format!("@{path}"), attr.to_string(), data.clone()));
+            }
+        }
+        for child in &tree.children {
+            collect(child, path, list, limits)?;
+        }
+        path.truncate(at);
+        Ok(())
+    }
+    let mut list = listed(&file).unwrap_or_default();
+    let before = list.len();
+    list.retain(|(key, _, _)| !key.starts_with("@/"));
+    let old = list.len() != before;
+    let kept = list.len();
+    let mut path = String::new();
+    let mut limits = ExtensionLimits::default();
+    for tree in &doc.prims {
+        collect(tree, &mut path, &mut list, &mut limits)?;
+    }
+    if !old && kept == list.len() {
+        return Ok(file);
+    }
+    let bare = without(file);
+    if list.is_empty() {
+        return Ok(bare);
+    }
+    let bytes = put(bare, &serde_json::to_string(&list).expect("strings"));
+    if listed(&bytes).is_none() {
+        return Err(super::format_error("could not keep extension data in XMP"));
+    }
+    Ok(bytes)
+}
+
+fn restore_extensions(doc: &mut Interchange, data: Vec<Named>) {
+    for (key, attr, text) in data {
+        let Some(path) = key.strip_prefix('@') else {
+            continue;
+        };
+        if !extension(path, &attr) || attr.len() > 256 || text.len() > 256 << 10 {
+            continue;
+        }
+        let mut trees = doc.prims.as_mut_slice();
+        let mut parts = path.split('/').skip(1).peekable();
+        while let Some(name) = parts.next() {
+            let Some(tree) = trees.iter_mut().find(|t| t.name == name) else {
+                break;
+            };
+            if tree.spec.prim_type.as_ref().is_some_and(|ty| {
+                ty == &PrimType::PROJECT || ty == &PrimType::LAYER || ty == &PrimType::EFFECT
+            }) && parts.peek().is_none()
+            {
+                super::set(&mut tree.spec, &attr, Value::String(text));
+                break;
+            }
+            trees = tree.children.as_mut_slice();
+        }
+    }
+}
+
 /// `file`, an `.aep` of `doc` ([`super::with_ids`]) that `back` was read from, with
 /// the names of the paths of `doc` it would be opened without.
 pub(super) fn keep(doc: &Interchange, back: &Interchange, file: Vec<u8>) -> Vec<u8> {
@@ -145,6 +270,9 @@ pub(super) fn restore(doc: &mut Interchange, file: &[u8]) {
     let Some(list) = listed(file) else {
         return;
     };
+    let (data, list): (Vec<_>, Vec<_>) = list
+        .into_iter()
+        .partition(|(key, _, _)| key.starts_with("@/"));
     let names = list.into_iter();
     let names = names.filter(|(_, _, path)| bae_model::validate_name(path).is_ok());
     let mut names = Names {
@@ -180,6 +308,7 @@ pub(super) fn restore(doc: &mut Interchange, file: &[u8]) {
     if let Some(comps) = doc.prims.iter_mut().find(|t| t.name == "comps") {
         names.give(&mut comps.children, "/comps", "/comps", &Of::Ids("c"));
     }
+    restore_extensions(doc, data);
     let moved = names.moved;
     if moved.is_empty() {
         return;
@@ -308,20 +437,23 @@ pub(super) fn without(mut file: Vec<u8>) -> Vec<u8> {
     let Some(body) = body_end(&file) else {
         return file;
     };
-    let cut = std::str::from_utf8(&file[body..]).ok().and_then(|xmp| {
-        let (open, close) = (xmp.find(OPEN)?, xmp.find(CLOSE)? + CLOSE.len());
-        // (With what it stands in, when it is alone there, as BAE writes it.)
-        let (before, after) = (&xmp[..open], &xmp[close..]);
-        let alone = format!("<rdf:Description rdf:about=\"\" xmlns:bae=\"{NAMESPACE}\">");
-        match before.ends_with(&alone) && after.starts_with("</rdf:Description>") {
-            true => Some((open - alone.len(), close + "</rdf:Description>".len())),
-            false => Some((open, close)),
-        }
-    });
-    if let Some((from, to)) = cut {
+    if let Some((from, to)) = std::str::from_utf8(&file[body..]).ok().and_then(list_range) {
         file.drain(body + from..body + to);
     }
     file
+}
+
+/// The list in the XMP trailer, with its wrapper when BAE wrote it.
+pub(super) fn list_range(xmp: &str) -> Option<(usize, usize)> {
+    let open = xmp.find(OPEN)?;
+    let close = open + xmp[open..].find(CLOSE)? + CLOSE.len();
+    // (With what it stands in, when it is alone there, as BAE writes it.)
+    let (before, after) = (&xmp[..open], &xmp[close..]);
+    let alone = format!("<rdf:Description rdf:about=\"\" xmlns:bae=\"{NAMESPACE}\">");
+    match before.ends_with(&alone) && after.starts_with("</rdf:Description>") {
+        true => Some((open - alone.len(), close + "</rdf:Description>".len())),
+        false => Some((open, close)),
+    }
 }
 
 /// `file` with the list `json`.

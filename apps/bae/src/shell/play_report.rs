@@ -77,7 +77,17 @@ impl PlayReport {
                 None => named(document),
             };
             if let Some(comp) = comp {
-                session.lock().open_comp(&comp);
+                let mut session = session.lock();
+                session.open_comp(&comp);
+                if std::env::var_os("BAE_PLAY_FULL").is_some() {
+                    // Benchmark the requested pixel count independent of UI zoom
+                    // and the automatic performance level.
+                    session.fixed_resolution = true;
+                    for profile in &mut session.preview.profiles {
+                        profile.resolution = Some(1);
+                        profile.skip = 0;
+                    }
+                }
                 self.comp = Some(comp);
                 self.opened = Instant::now();
             }

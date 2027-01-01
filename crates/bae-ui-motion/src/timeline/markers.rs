@@ -187,7 +187,9 @@ impl TimelinePanel {
                 self.drag = Some(Drag::Marker {
                     origin: origin.x,
                     marker: m.path.clone(),
-                    tail: false,
+                    // Alt/Option extends a point marker from the first
+                    // motion, even if released before the pointer.
+                    tail: m.end == m.time && ui.input(|i| i.modifiers.alt),
                 });
                 let (x, shift) =
                     ui.input(|i| (i.pointer.interact_pos().map(|p| p.x), i.modifiers.shift));
@@ -204,7 +206,7 @@ impl TimelinePanel {
             } else {
                 marker_fill(m.label)
             };
-            let long = m.end > m.time;
+            let long = end > t;
             if long {
                 p.rect_filled(
                     Rect::from_min_max(
@@ -251,7 +253,7 @@ impl TimelinePanel {
                 &bae_ui::a11y::context(&[tr("Marker"), &m.comment, &common::timecode(info, t)]),
             );
             // Its end is dragged by itself, a protected region's too (AE 26.2.1).
-            if long {
+            if m.end > m.time {
                 let bottom = strip.bottom();
                 let hit = Rect::from_min_max(
                     pos2(xe - 1.0, bottom - 11.0),
@@ -280,6 +282,10 @@ impl TimelinePanel {
                         tail: true,
                     });
                 }
+            }
+            if !locked && !pinned && resp.clicked() && ui.input(|i| i.modifiers.command) {
+                cx.invoke_with("marker.delete", json!({"markers": [m.path]}));
+                continue;
             }
             // Keep the layer selection intact. The marker is the target of
             // the click, not a request to act on those layers.

@@ -28,8 +28,8 @@ use crate::error::RenderError;
 use crate::eval::CompEvaluator;
 use crate::graph::MAX_DEPTH;
 use crate::input::{
-    CustomContent, Dependency, EffectLimit, FootageRef, FrameBlend, LayerContent, RenderComp,
-    RenderEffect, RenderLayer, RenderMask, TrackMatte, hash_value,
+    CustomContent, Dependency, EffectLimit, FootageRef, FrameBlend, LayerContent, MaskSample,
+    RenderComp, RenderEffect, RenderLayer, RenderMask, TrackMatte, hash_value,
 };
 use crate::light::{Falloff, Light, LightKind, Material, ShadowMode};
 use crate::motion::{CompMotionBlur, LayerSample};
@@ -203,13 +203,19 @@ fn needed_for(comp: &EvaluatedComp, path: &PrimPath) -> Vec<bool> {
     needed
 }
 
-/// Bumped when the fonts text can use change ([`fonts_changed`]).
+/// Another when the fonts text can use change ([`fonts_changed`]).
 static FONT_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The installed fonts or a project's fonts changed: text layers are laid
-/// out and drawn again (their content hashes change).
-pub fn fonts_changed() {
-    FONT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+/// out and drawn again (their content hashes change). `fonts` stands for those
+/// there are now, in every run of the app the same: a frame that is on the disk
+/// is not taken for one with other fonts.
+pub fn fonts_changed(fonts: u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    // (Another file with the same names is another font.)
+    let _ = FONT_REVISION.try_update(Relaxed, Relaxed, |was| {
+        Some(fonts.wrapping_add(u64::from(was == fonts)))
+    });
 }
 
 fn assumed_rate(stage: &Stage, item: &PrimPath) -> Option<bae_model::asset::AssumedRate> {
@@ -320,10 +326,20 @@ impl AnimEvaluator {
 
     /// Render Settings ▸ Quality, Effects, Solo Switches and Guide Layers.
     pub fn set_layer_switches(&mut self, layers: LayerSwitchUse) {
-        self.layers = Some(layers);
+        self.replace_layer_switches(Some(layers));
+    }
+
+    /// Install a temporary override for a frame and return the previous override.
+    /// Restoring `None` lets the render purpose choose its defaults again.
+    pub fn replace_layer_switches(
+        &mut self,
+        layers: Option<LayerSwitchUse>,
+    ) -> Option<LayerSwitchUse> {
+        let old = std::mem::replace(&mut self.layers, layers);
         if self.only_seen {
             self.leave_out();
         }
+        old
     }
 
     /// For frames that are looked at: pre-comps nobody sees in them, and nothing uses, are left
@@ -651,11 +667,12 @@ impl AnimEvaluator {
                     _ => out.content_samples = drawn.into(),
                 }
             }
-            // Layer > Mask > Motion Blur: the mask paths across the shutter.
+            // Layer > Mask > Motion Blur: the mask geometry across the shutter.
             if let Some(masks) = mask_motion.get_mut(i) {
-                for (path, shapes) in masks.drain(..) {
-                    if let Some(m) = out.masks.iter_mut().find(|m| m.path == path) {
-                        m.motion = shapes;
+                for (index, samples) in masks.drain(..) {
+                    let path = &layer.masks[index].path;
+                    if let Some(m) = out.masks.iter_mut().find(|m| &m.path == path) {
+                        m.motion = samples;
                     }
                 }
             }
@@ -739,15 +756,16 @@ impl AnimEvaluator {
             .map(|((l, carries), used)| *carries || *used && collapsed(l).is_some_and(blurs_masks))
             .collect();
         let mut inside: Vec<Vec<Time>> = vec![Vec::new(); ec.layers.len()];
-        let mut mask_paths: Vec<Vec<(PrimPath, Vec<bae_model::BezierPath>)>> = ec
+        let mut mask_paths: Vec<Vec<(usize, Vec<MaskSample>)>> = ec
             .layers
             .iter()
             .zip(&used)
             .map(|(l, used)| {
                 l.masks
                     .iter()
-                    .filter(|m| *used && blurs_mask(l, m))
-                    .map(|m| (m.path.clone(), Vec::with_capacity(times.len())))
+                    .enumerate()
+                    .filter(|(_, m)| *used && blurs_mask(l, m))
+                    .map(|(index, _)| (index, Vec::new()))
                     .collect()
             })
             .collect();
@@ -780,7 +798,7 @@ impl AnimEvaluator {
         let mut said = vec![None; ec.layers.len()];
         let mut cameras = Vec::with_capacity(times.len());
         let mut lights = Vec::with_capacity(times.len());
-        for &t in times {
+        for (sample, &t) in times.iter().enumerate() {
             // Each child samples its own shutter when converted.
             let reads = self.frame_reads.as_mut();
             let at = (self.inner)
@@ -821,10 +839,25 @@ impl AnimEvaluator {
                 }
             }
             for (i, wanted) in mask_paths.iter_mut().enumerate() {
-                for (path, shapes) in wanted.iter_mut() {
-                    if let Some(m) = at.layers[i].masks.iter().find(|m| &m.path == path) {
-                        shapes.push(m.shape.clone());
+                for (index, samples) in wanted.iter_mut() {
+                    let frame = &ec.layers[i].masks[*index];
+                    let Some(m) = at.layers[i].masks.iter().find(|m| m.path == frame.path) else {
+                        continue;
+                    };
+                    let geometry = |m: &bae_anim::EvaluatedMask| MaskSample {
+                        shape: m.shape.clone(),
+                        expansion: m.expansion as f32,
+                    };
+                    // No sample allocation or path copies for a stationary mask.
+                    // If the motion starts late, restore its still prefix once.
+                    if samples.is_empty() {
+                        if m.expansion == frame.expansion && m.shape == frame.shape {
+                            continue;
+                        }
+                        samples.reserve_exact(times.len());
+                        samples.resize_with(sample, || geometry(frame));
                     }
+                    samples.push(geometry(m));
                 }
             }
             cameras.push(active_camera(&at, self.layer_switches()));
@@ -863,9 +896,14 @@ impl AnimEvaluator {
                 }
             }
         }
-        // Masks that do not move within the shutter draw once.
-        for wanted in &mut mask_paths {
-            wanted.retain(|(_, shapes)| shapes.len() > 1 && shapes.iter().any(|p| p != &shapes[0]));
+        // A held path elsewhere in the shutter still follows the frame
+        // rule. A different expansion must contribute even on a hold.
+        for (layer, wanted) in ec.layers.iter().zip(&mut mask_paths) {
+            wanted.retain(|(index, samples)| {
+                samples.len() > 1
+                    && (samples[0].expansion != layer.masks[*index].expansion as f32
+                        || samples[1..].iter().any(|s| s != &samples[0]))
+            });
         }
         let blur = any_layer.then_some((
             CompMotionBlur {
@@ -1024,7 +1062,12 @@ impl AnimEvaluator {
             // A mask an effect is limited to (Compositing Options > Masks) does not mask,
             // even with the effect switched off (AE 26.2.1).
             let limits = |m: &bae_anim::EvaluatedMask| {
-                l.effects.iter().any(|e| e.mask.as_ref() == Some(&m.path))
+                l.effects.iter().any(|e| {
+                    e.mask.as_ref() == Some(&m.path)
+                        || e.additional_masks
+                            .as_deref()
+                            .is_some_and(|more| more.contains(&m.path))
+                })
             };
             let render_mask = |m: &bae_anim::EvaluatedMask| RenderMask {
                 path: m.path.clone(),
@@ -1050,18 +1093,28 @@ impl AnimEvaluator {
                     mask
                 })
                 .collect();
-            out.effect_limits = l
-                .effects
-                .iter()
-                .filter_map(|e| {
-                    let mask = l.masks.iter().find(|m| Some(&m.path) == e.mask.as_ref());
-                    (mask.is_some() || e.opacity < 1.0).then(|| EffectLimit {
-                        effect: e.path.clone(),
-                        mask: mask.map(render_mask),
-                        opacity: e.opacity as f32,
-                    })
-                })
-                .collect();
+            // Keep each effect's references contiguous, in the order chosen
+            // by the user. Apply its opacity once, after combining coverage.
+            for e in &l.effects {
+                let limit = |mask| EffectLimit {
+                    effect: e.path.clone(),
+                    mask,
+                    opacity: e.opacity as f32,
+                };
+                let before = out.effect_limits.len();
+                for path in e
+                    .mask
+                    .iter()
+                    .chain(e.additional_masks.as_deref().unwrap_or_default())
+                {
+                    if let Some(mask) = l.masks.iter().find(|m| m.path == *path) {
+                        out.effect_limits.push(limit(Some(render_mask(mask))));
+                    }
+                }
+                if before == out.effect_limits.len() && e.opacity < 1.0 {
+                    out.effect_limits.push(limit(None));
+                }
+            }
             out.layer_styles =
                 l.layer_styles
                     .as_ref()
@@ -1093,6 +1146,18 @@ impl AnimEvaluator {
                         .iter()
                         .filter_map(|(id, v)| Some((id.parse().ok()?, v.clone())))
                         .collect();
+                    if e.match_name == bae_model::effect::stabilizer::MATCH_NAME {
+                        // Select by the layer's sampled source time, before proxy
+                        // and decoder frame conversion, including Time Remap.
+                        let time = match &l.source {
+                            bae_anim::LayerSource::Asset { time, .. }
+                            | bae_anim::LayerSource::Comp { time, .. } => *time,
+                            bae_anim::LayerSource::None => l.layer_time,
+                        };
+                        if let Some(fx) = stage.prim(&e.path) {
+                            crate::eval::saved_stabilization(&fx, time, &mut params);
+                        }
+                    }
                     // The Paint effect's strokes visible at this frame.
                     if e.match_name == crate::paint::PAINT_EFFECT {
                         let strokes = crate::paint::strokes(&e.children, l.layer_time);
@@ -1797,9 +1862,9 @@ struct Moving {
     /// The comp's samples and, per layer, its placement at each time (empty
     /// for layers that are not blurred).
     blur: Option<(CompMotionBlur, Vec<Vec<LayerSample>>)>,
-    /// Per layer, the paths of its masks whose own animation is blurred at
+    /// Per layer, the geometry of masks whose own animation is blurred at
     /// those times, for masks that move in the shutter.
-    masks: Vec<Vec<(PrimPath, Vec<bae_model::BezierPath>)>>,
+    masks: Vec<Vec<(usize, Vec<MaskSample>)>>,
     /// Per collapsed pre-comp layer with something blurred in it, its comp's
     /// times.
     inside: Vec<Vec<Time>>,

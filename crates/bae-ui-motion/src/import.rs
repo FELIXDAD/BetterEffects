@@ -15,7 +15,7 @@ pub(crate) mod auto_reload;
 mod decoder;
 pub(crate) mod locate;
 mod recent;
-mod svg;
+pub(crate) mod svg;
 mod verify;
 pub(crate) use decoder::Decoder;
 pub use decoder::DecoderDialog;
@@ -82,6 +82,9 @@ pub(crate) fn drop_files(
         return;
     }
     if ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
+        if crate::footage_data::drop_on(ui, cx, || None, true, empty_viewer.is_some()) {
+            return;
+        }
         let paths = ui.input(|i| {
             i.raw
                 .dropped_files
@@ -225,7 +228,7 @@ fn import_into(
     let (svgs, paths): (Vec<_>, Vec<_>) = paths
         .into_iter()
         .partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")));
-    svg::import(cx, svgs);
+    svg::import(cx, svgs, None, None);
     let paths: Vec<PathBuf> = paths.into_iter().cloned().collect();
     if paths.is_empty() {
         return;
@@ -241,6 +244,10 @@ fn import_into(
         create_comp,
         photoshop_kind,
     };
+    submit(cx, job, probed);
+}
+
+fn submit(cx: &mut PanelContext<'_>, job: decoder::ImportJob, probed: Probed) {
     if !probed.need_decoder.is_empty() {
         crate::dialogs::shared(cx.resources)
             .lock()
@@ -248,6 +255,30 @@ fn import_into(
             .push_back(DecoderDialog::new(job, probed));
     } else {
         finish_import(cx, &job, probed);
+    }
+}
+
+pub(crate) fn from_extension(
+    cx: &mut PanelContext<'_>,
+    path: PathBuf,
+    defaults: ImportDefaults,
+    probed: Probed,
+    parent: Option<PrimPath>,
+    comp: Option<PrimPath>,
+    create_comp: bool,
+) {
+    let job = decoder::ImportJob {
+        paths: vec![path],
+        defaults,
+        sequence: GIVEN,
+        parent,
+        comp,
+        create_comp,
+        photoshop_kind: Default::default(),
+    };
+    submit(cx, job, probed);
+    if create_comp {
+        open_imported_comp(cx, &crate::common::session(cx.resources));
     }
 }
 
@@ -383,7 +414,7 @@ pub(crate) fn new_comp_from_footage(cx: &mut PanelContext<'_>, session: &SharedS
 }
 
 // The queued import has not run yet. Only open a comp created by that request.
-fn open_imported_comp(cx: &mut PanelContext<'_>, session: &SharedSession) {
+pub(crate) fn open_imported_comp(cx: &mut PanelContext<'_>, session: &SharedSession) {
     session.lock().expect(crate::session::Pending::NewComps {
         before: query::comps(cx.stage),
         queue: false,
@@ -891,6 +922,13 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "The decoder is downloading. You can go on working.",
         "解码组件在后台下载，可以接着做别的。",
     ),
+    #[cfg(target_os = "linux")]
+    (
+        "Download the decoder archive from rimlight.studio",
+        "从 rimlight.studio 下载解码包",
+    ),
+    #[cfg(target_os = "linux")]
+    ("Choose downloaded file…", "选择下载好的文件…"),
     ("Retry", "重试"),
     ("Skip unavailable files", "跳过无法读取的文件"),
     ("Relink Assets", "批量重新链接素材"),
@@ -950,8 +988,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 
 /// Registers this module's Chinese strings (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
-    bae_ui::i18n::register(bae_import::ZH);
+    bae_ui::i18n::register_table!(ZH);
+    bae_ui::i18n::register_table!(bae_import::ZH);
     let watcher = Arc::new(auto_reload::FocusReload::default());
     app.insert_resource(watcher.clone());
     let _ = app.register_arc::<dyn bae_gpu::WarmUp>("bae.media/focus-reload", watcher);

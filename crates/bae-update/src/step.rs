@@ -67,6 +67,14 @@ pub(crate) fn begin(product: &Product, place: &Place, back: bool, then: &Then) -
                 program_for(place, product)?
             }
         }
+        #[cfg(target_os = "linux")]
+        Kind::AppImage => {
+            if back {
+                place.kept().join(crate::appimage::FILE)
+            } else {
+                place.new_root()
+            }
+        }
         // (After the exchange the old one is where the new one waited.)
         Kind::Bundle => program_in(place.kind, &place.new_root(), &product.program),
     };
@@ -149,7 +157,14 @@ pub fn run(product: &Product, arguments: Vec<OsString>, log: &dyn Fn(&str)) -> E
     };
     let bundle = root.extension().is_some_and(|e| e == "app");
     let kind = if bundle { Kind::Bundle } else { Kind::Folder };
-    let place = match Place::of(product, &program_in(kind, &root, &product.program)) {
+    let locate = || {
+        #[cfg(target_os = "linux")]
+        if root.is_file() && product.package.ends_with(".AppImage") {
+            return crate::appimage::place(&root);
+        }
+        Place::of(product, &program_in(kind, &root, &product.program))
+    };
+    let place = match locate() {
         Ok(place) => place,
         Err(problem) => {
             log(&format!("{}: {problem:?}", root.display()));
@@ -368,6 +383,12 @@ impl Step<'_> {
 
 /// Puts the files of the waiting version in place of the old ones.
 fn exchange(product: &Product, place: &Place, state: &mut State) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if place.kind == Kind::AppImage {
+        state.phase = Phase::Swapping;
+        place.set_state(state)?;
+        return crate::appimage::replace(place);
+    }
     if place.kind == Kind::Bundle {
         state.phase = Phase::Swapping;
         place.set_state(state)?;
@@ -429,6 +450,10 @@ pub(crate) fn sweep(place: &Place, state: &State) {
 
 /// What [`exchange`] did is undone, also when it, or this, was interrupted anywhere.
 fn restore(product: &Product, place: &Place, state: &State) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if place.kind == Kind::AppImage {
+        return crate::appimage::restore(place);
+    }
     if place.kind == Kind::Bundle {
         return match bundle_version(&place.root) {
             // It never got there, or is back already.
@@ -560,5 +585,81 @@ fn ended(pid: u32, within: Duration) -> bool {
             std::thread::sleep(Duration::from_millis(50));
         }
         true
+    }
+}
+
+/// Point BAE_RUNNER_IMAGES at the original disk images and the candidate.
+/// Everything installed and exchanged lives in a disposable directory.
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "requires released and candidate macOS disk images"]
+fn plugin_process_survives_bundle_upgrade_and_rollback() {
+    use crate::{Go, stage};
+    let images = PathBuf::from(std::env::var_os("BAE_RUNNER_IMAGES").unwrap());
+    let image = |version: &str| {
+        images.join(format!(
+            "BAE-{version}-{}-macos.dmg",
+            std::env::consts::ARCH
+        ))
+    };
+    let to = std::env::var("BAE_RUNNER_VERSION").unwrap();
+    let version = Version::parse(&to).unwrap();
+    for from in ["0.2.7", "0.2.16", "0.2.17"] {
+        let home = tempfile::tempdir().unwrap();
+        let product = Product::bae(from);
+        assert!(version > product.version);
+        let place = Place {
+            root: home.path().join("BAE.app"),
+            kind: Kind::Bundle,
+            waiting: home.path().join(".BAE-update"),
+        };
+        let go = Go::default();
+        stage::unpack(
+            &product,
+            &place,
+            (&image(from), false),
+            product.version,
+            None,
+            &go,
+        )
+        .unwrap();
+        fs::rename(place.new_root(), &place.root).unwrap();
+        let starts = |new: bool| {
+            let mac = place.root.join("Contents/MacOS");
+            let bare = mac.join("bae-aex-runner");
+            let bundle = mac.join("bae-aex-runner.app");
+            let nested = bundle.join("Contents/MacOS/bae-aex-runner");
+            assert_eq!(bare.exists(), !new);
+            assert_eq!(bundle.exists(), new);
+            assert_eq!(nested.is_file(), new);
+            let exe = if new { &nested } else { &bare };
+            let output = Command::new(exe).stdin(Stdio::null()).output().unwrap();
+            assert!(output.status.success(), "{exe:?}: {output:?}");
+            let expected = if new { version } else { product.version };
+            stage::starts(&place.program(&product), expected).unwrap();
+        };
+        let patch = home.path().join("update.zip");
+        for delta in [false, true] {
+            let full = image(&to);
+            let package = if delta {
+                // The rollback left the complete candidate beside the old version.
+                bae_delta::make((from, &place.root), (&to, &place.new_root()), &patch).unwrap();
+                &patch
+            } else {
+                &full
+            };
+            let time = Instant::now();
+            stage::unpack(&product, &place, (package, delta), version, None, &go).unwrap();
+            let mut state = place.state().unwrap().unwrap();
+            exchange(&product, &place, &mut state).unwrap();
+            starts(true);
+            restore(&product, &place, &state).unwrap();
+            starts(false);
+            eprintln!(
+                "{from} -> {to} -> {from} delta={delta}, {} bytes, {:?}",
+                package.metadata().unwrap().len(),
+                time.elapsed()
+            );
+        }
     }
 }

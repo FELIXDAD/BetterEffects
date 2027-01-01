@@ -32,6 +32,52 @@ pub struct System {
 
 pub use platform::{addresses, load, system, uptime};
 
+/// Whether this Intel process is running under Rosetta on Apple silicon.
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+pub fn translated() -> bool {
+    let mut value = 0i32;
+    let mut size = size_of_val(&value);
+    // SAFETY: the kernel writes at most `size` bytes to this integer.
+    let status = unsafe {
+        libc::sysctlbyname(
+            c"sysctl.proc_translated".as_ptr(),
+            (&raw mut value).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    status == 0 && size == size_of_val(&value) && value == 1
+}
+
+/// The desktop's current preference for reducing interface animation.
+pub fn reduced_motion() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+        // SAFETY: both NSWorkspace getters are read-only and available on our minimum OS.
+        unsafe {
+            let workspace: Option<Retained<AnyObject>> =
+                msg_send![class!(NSWorkspace), sharedWorkspace];
+            workspace.is_some_and(|w| msg_send![&*w, accessibilityDisplayShouldReduceMotion])
+        }
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+        };
+        let mut enabled = 1i32;
+        // SAFETY: this action writes a BOOL into the supplied storage.
+        unsafe {
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0);
+        }
+        enabled == 0
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    false
+}
+
 /// The system as its users call it: `Windows 11 Pro 10.0.26200`, `macOS 27.0`.
 pub fn name() -> String {
     #[cfg(target_os = "macos")]

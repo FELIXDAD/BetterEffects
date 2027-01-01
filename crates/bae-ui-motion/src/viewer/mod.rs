@@ -36,6 +36,8 @@ mod follow;
 mod gradient_points;
 pub(crate) mod plugin_handles;
 pub(crate) use follow::merged;
+mod extension_draw;
+mod extension_pen;
 mod free_transform;
 mod gizmo3d;
 mod group_edit;
@@ -298,26 +300,33 @@ pub(crate) fn middle_drag(ui: &Ui, id: egui::Id, area: Rect) -> Vec2 {
     }
 }
 
-/// Points of pixel-precise scrolling that make one wheel notch (Windows and
-/// Linux high-resolution wheels report pixels).
-const POINTS_PER_NOTCH: f32 = 50.0;
-
 /// Read this frame's wheel input. A mouse wheel zooms, twice as fast with
 /// Shift and half as fast with Cmd/Ctrl (AE 26.2); pixel-precise scrolling
 /// pans on macOS (AE 25.3+ trackpads; it zooms with Trackpad Scroll: Zoom;
 /// Shift scrolls sideways) and zooms elsewhere, where it comes from
 /// high-resolution wheels (#571).
 pub(crate) fn wheel(ui: &Ui, m: Magnification) -> Wheel {
-    ui.input(|i| {
+    let id = ui.make_persistent_id("zoom scroll");
+    let precise = cfg!(target_os = "macos")
+        && ui.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        ..
+                    }
+                )
+            })
+        });
+    let mut scroll: bae_ui::wheel::ScrollGesture = if precise {
+        ui.data(|d| d.get_temp(id)).unwrap_or_default()
+    } else {
+        Default::default()
+    };
+    let w = ui.input(|i| {
         let mut w = Wheel {
-            pinch: i
-                .events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::Zoom(f) => Some(*f),
-                    _ => None,
-                })
-                .product(),
+            pinch: crate::zoom_input::pinch(i),
             rate: 1.0,
             alt: i.modifiers.alt,
             ..Wheel::default()
@@ -327,11 +336,17 @@ pub(crate) fn wheel(ui: &Ui, m: Magnification) -> Wheel {
                 unit,
                 delta,
                 modifiers,
-                ..
+                phase,
             } = e
             {
                 // A notch: with Shift macOS turns the wheel sideways.
                 let notch = if delta.y != 0.0 { delta.y } else { delta.x };
+                let amount = if modifiers.command || modifiers.shift {
+                    notch
+                } else {
+                    delta.y
+                };
+                let steps = scroll.notches(*unit, amount, *phase, i.time);
                 match unit {
                     egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page
                         if modifiers.shift || modifiers.command =>
@@ -342,9 +357,9 @@ pub(crate) fn wheel(ui: &Ui, m: Magnification) -> Wheel {
                         } else {
                             1.0
                         };
-                        w.notches += notch * page;
+                        w.notches += steps * page;
                     }
-                    _ if modifiers.command => w.notches += notch / POINTS_PER_NOTCH,
+                    _ if modifiers.command => w.notches += steps,
                     _ if modifiers.shift => {
                         let lines = if *unit == egui::MouseWheelUnit::Point {
                             1.0
@@ -353,21 +368,24 @@ pub(crate) fn wheel(ui: &Ui, m: Magnification) -> Wheel {
                         };
                         w.pan.x += (delta.x + delta.y) * lines;
                     }
-                    egui::MouseWheelUnit::Point if cfg!(target_os = "macos") => {
-                        if m.trackpad_zooms {
-                            w.notches += delta.y / POINTS_PER_NOTCH;
-                        } else {
-                            w.pan += *delta;
-                        }
+                    egui::MouseWheelUnit::Point
+                        if cfg!(target_os = "macos") && !m.trackpad_zooms =>
+                    {
+                        w.pan += *delta;
                     }
-                    egui::MouseWheelUnit::Point => w.notches += delta.y / POINTS_PER_NOTCH,
-                    egui::MouseWheelUnit::Line => w.notches += delta.y,
+                    egui::MouseWheelUnit::Point | egui::MouseWheelUnit::Line => {
+                        w.notches += steps;
+                    }
                     egui::MouseWheelUnit::Page => w.notches += delta.y * 4.0,
                 }
             }
         }
         w
-    })
+    });
+    if precise {
+        ui.data_mut(|d| d.insert_temp(id, scroll));
+    }
+    w
 }
 /// Magnification change per mouse-wheel notch, in and out (AE 26 Smooth Zoom:
 /// ×9/8 and ×7/8, R1; Shift doubles it, Cmd/Ctrl halves it).
@@ -670,8 +688,28 @@ impl CompositionViewer {
         v
     }
 
-    /// The comp this viewer shows: the one it is locked to, else the active
-    /// comp.
+    fn transmit(
+        last: &LastPicture,
+        cx: &PanelContext<'_>,
+        info: &CompInfo,
+        view: &View,
+        image: Option<PreviewImage>,
+        wireframe: bool,
+    ) {
+        if let Some(feed) = cx.resources.get::<crate::transmit::Feed>() {
+            let draft = wireframe || display::draft_3d(cx.stage, &info.path);
+            let lease = last.as_ref().and_then(|p| p.2.as_ref());
+            feed.preview(
+                cx,
+                if draft { None } else { image },
+                [info.width, info.height],
+                view.aspect,
+                lease,
+            );
+        }
+    }
+
+    /// The comp this viewer shows: the one it is locked to, else the active comp.
     fn shown_comp(&self, stage: &bae_model::Stage, session: &SharedSession) -> Option<CompInfo> {
         self.pinned
             .as_ref()
@@ -1141,6 +1179,32 @@ pub(crate) fn checkerboard(p: &egui::Painter, r: Rect, resources: &bae_app::Reso
         pos2(r.width() / (2.0 * s), r.height() / (2.0 * s)),
     );
     p.image(texture.id(), r, uv, egui::Color32::WHITE);
+}
+
+/// The viewer and the panel editing a value share a preview, but each OS
+/// window has its own pointer. Check the other live windows only when we
+/// would otherwise discard an uncommitted preview.
+fn dragging_elsewhere(ctx: &egui::Context) -> bool {
+    let others = ctx.input(|i| {
+        i.raw
+            .viewports
+            .keys()
+            .copied()
+            .filter(|id| *id != i.raw.viewport_id)
+            .collect::<Vec<_>>()
+    });
+    for id in others {
+        let (down, released) =
+            ctx.input_for(id, |i| (i.pointer.any_down(), i.pointer.any_released()));
+        if down {
+            return true;
+        }
+        if released {
+            ctx.request_repaint();
+            return true;
+        }
+    }
+    false
 }
 
 impl Panel for CompositionViewer {
@@ -1695,7 +1759,7 @@ impl Panel for CompositionViewer {
             if let Some(gpu) = self.gpu.as_mut() {
                 gpu.playback.stop();
             }
-            ui.painter().rect_filled(area, 0.0, Color32::BLACK);
+            paint_base(ui.painter(), area, Color32::BLACK);
             bar::bottom_bar(ui, cx, bar, self, &info, time, mag, &session, None);
             return;
         }
@@ -1720,7 +1784,7 @@ impl Panel for CompositionViewer {
             }
         }
         let pasteboard = session.lock().panel_background.color();
-        painter.rect_filled(area, 0.0, pasteboard);
+        paint_base(&painter, area, pasteboard);
         let comp_rect = render::comp_rect(&view, info.width, info.height);
         // Region of interest: only it shows the comp.
         let comp_rect = match self.display.roi() {
@@ -1735,9 +1799,9 @@ impl Panel for CompositionViewer {
             checkerboard(&painter, comp_rect.intersect(area), cx.resources);
         } else {
             let c = info.bg_color;
-            painter.rect_filled(
+            paint_base(
+                &painter,
                 comp_rect,
-                0.0,
                 Color32::from_rgb(
                     (c[0] * 255.0) as u8,
                     (c[1] * 255.0) as u8,
@@ -1816,10 +1880,14 @@ impl Panel for CompositionViewer {
             && !bae_ui::color_picker::open_last_pass(ui.ctx())
         {
             let mut s = session.lock();
-            if s.scrub.as_ref().is_some_and(|s| s.committed.is_none()) {
+            if s.scrub.as_ref().is_some_and(|s| {
+                s.committed.is_none()
+                    && !(s.attr == bae_motion::text::SOURCE
+                        && crate::ae_panels::character::font_menu::preview_active(ui.ctx()))
+            }) {
                 if ui.input(|i| i.pointer.any_released()) {
                     ui.ctx().request_repaint();
-                } else {
+                } else if !dragging_elsewhere(ui.ctx()) {
                     s.scrub = None;
                 }
             }
@@ -1857,14 +1925,17 @@ impl Panel for CompositionViewer {
         }
         // The overlay and the rendered image must use the same uncommitted
         // values, even if the current time already has a cached frame.
-        let (scrub, editing) = {
+        let (scrub, editing, defer_mask) = {
             let s = session.lock();
             (
                 s.scrub.clone(),
                 s.key_preview.is_some() || s.remote_editing(),
+                s.defer_mask_preview,
             )
         };
+        let drawing_mask = !defer_mask && self.shape.as_ref().is_some_and(|d| d.previews_mask());
         let editing = editing
+            || drawing_mask
             || scrub.is_some()
             || self.nudge.is_some()
             || self.select.drag.is_some()
@@ -2018,7 +2089,13 @@ impl Panel for CompositionViewer {
                         prefs.int("previews.idle_delay_before_caching") as u64,
                     );
                     let elapsed = now.duration_since(since);
-                    let plan = if !active && elapsed >= delay {
+                    let plan = if bae_media::memory::preview_limit()
+                        != bae_media::memory::PreviewLimit::Normal
+                    {
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_secs(1));
+                        None
+                    } else if !active && elapsed >= delay {
                         crate::playback::idle::Plan::from_prefs(&prefs, &info, time)
                     } else {
                         ui.ctx()
@@ -2055,6 +2132,7 @@ impl Panel for CompositionViewer {
                 completed,
             );
             self.on_gpu = completed.is_some();
+            Self::transmit(&self.last_picture, cx, &info, &view, completed, wireframe);
             if let Some(image) = completed {
                 paint_image(&clip, &view, image, cx.resources, true);
             }
@@ -2255,12 +2333,14 @@ impl Panel for CompositionViewer {
             );
         }
         let dragged = (self.camera_drag.as_ref()).and_then(|d| d.project_camera());
-        let view_camera = dragged.or_else(|| {
+        let preview_camera = dragged.or_else(|| {
             session.lock().views3d.get(&info.path).and_then(|v| {
                 let kept = comp.default_camera.as_ref();
                 v.camera_of(panes[active], size, info.pixel_aspect, kept)
+                    .map(crate::live_preview::PreviewCamera::view)
             })
         });
+        let view_camera = preview_camera.as_ref().map(|p| p.camera);
         let view = View {
             camera: Some((
                 view_camera.unwrap_or_else(|| view3d::active_camera(&comp, size)),
@@ -2269,6 +2349,13 @@ impl Panel for CompositionViewer {
             ..view
         };
         self.last_view = Some(view);
+        // A mask drag already underway needs no hit testing. Advance it
+        // before rendering so the picture and outline use the same path.
+        // On release keep showing that picture until mask.create runs.
+        let advanced = drawing_mask && ui.input(|i| i.pointer.primary_down());
+        if advanced {
+            shape_tool::follow(&mut self.shape, ui, &resp, cx, &session, &info, &view);
+        }
         // Double-clicking a shape tool button: a layer- or comp-sized shape.
         let tools = crate::tools::shared(cx.resources);
         let fill = tools.lock().fill_request.take();
@@ -2288,7 +2375,12 @@ impl Panel for CompositionViewer {
             // thread has made the next one.
             g.never_waits = true;
             // Edits render on the live thread, never on this one.
-            g.live_edit = editing.then(|| ui.input(|i| !i.raw.events.is_empty()));
+            g.draft_mask = self
+                .shape
+                .as_ref()
+                .filter(|_| drawing_mask)
+                .and_then(|d| d.mask_preview());
+            g.live_edit = editing.then(|| !drawing_mask && ui.input(|i| !i.raw.events.is_empty()));
             g.edit_overrides = if follow { edits } else { Vec::new() };
         }
         // Display colour management for every preview (stills, playback,
@@ -2339,7 +2431,14 @@ impl Panel for CompositionViewer {
             && !(editing || wireframe || frozen || render_preview.is_some())
             && let Some(g) = self.gpu.as_mut()
         {
-            g.ask_histogram(cx.resources, cx.stage, &comp, now, resolution, view_camera);
+            g.ask_histogram(
+                cx.resources,
+                cx.stage,
+                &comp,
+                now,
+                resolution,
+                preview_camera.clone(),
+            );
         }
         let image = if wireframe || frozen {
             None
@@ -2354,7 +2453,7 @@ impl Panel for CompositionViewer {
                     cx.stage,
                     &comp,
                     resolution,
-                    view_camera,
+                    preview_camera,
                     measure,
                 )
             })
@@ -2417,6 +2516,7 @@ impl Panel for CompositionViewer {
             _ => image,
         };
         self.on_gpu = image.is_some();
+        Self::transmit(&self.last_picture, cx, &info, &view, image, wireframe);
         if let Some((of, histogram)) = self.gpu.as_mut().and_then(GpuPreview::take_histogram) {
             let mut s = session.lock();
             s.histogram_stamp = Some(of);
@@ -2630,11 +2730,16 @@ impl Panel for CompositionViewer {
 
         // Selection: bounding boxes, handles, anchor points (AE draws them in the
         // layer's label color).
-        let selected = session.lock().selected_layers.clone();
+        let (selected, key_view) = {
+            let s = session.lock();
+            (s.selected_layers.clone(), select_tool::KeyView::of(&s))
+        };
         let outer = Affine::new(DMat4::IDENTITY);
         // Editing the points of a path: AE hides the layer's box and anchor.
         let points_edited = tool == Tool::Selection
-            && (self.select.path_editing()
+            && key_view != select_tool::KeyView::Layers
+            && (key_view.editing()
+                || self.select.path_editing()
                 || !self.select.vertices.is_empty()
                 || !select_tool::targeted_paths(cx.stage, &session.lock(), &self.select.vertices)
                     .is_empty());
@@ -2729,7 +2834,7 @@ impl Panel for CompositionViewer {
         }
 
         // View Options' masks and the bar's Toggle Mask and Shape Path Visibility.
-        if controls.masks && opts.paths {
+        if controls.masks && opts.paths && key_view != select_tool::KeyView::Layers {
             overlay::masks(&painter, cx.stage, &comp, &view, &selected);
         }
         particle_guides::paint(
@@ -2811,7 +2916,11 @@ impl Panel for CompositionViewer {
             // egui-winit also reports the first finger as a mouse drag.
             // Keep it out of the editing tools during a pinch.
             Tool::Hand
-        } else if tool.is_pen() && command && !self.pen.busy() {
+        } else if tool.is_pen()
+            && command
+            && !self.pen.busy()
+            && !(tool == Tool::Pen && tools.lock().selected_pen().is_some())
+        {
             Tool::Selection
         } else if tool == Tool::Selection
             && (self.pen.busy() || command && alt && !self.select.busy() && over_path())
@@ -2898,19 +3007,26 @@ impl Panel for CompositionViewer {
                 }
             }
         }
-        shape_tool::frame(
-            &mut self.shape,
-            ui,
-            &resp,
-            cx,
-            &session,
-            &info,
-            &comp,
-            &view,
-            effective,
-            self.mask_start_color,
-            None,
-        );
+        if !advanced {
+            shape_tool::frame(
+                &mut self.shape,
+                ui,
+                &resp,
+                cx,
+                &session,
+                &info,
+                &comp,
+                &view,
+                effective,
+                self.mask_start_color,
+                None,
+            );
+            if !defer_mask && self.shape.as_ref().is_some_and(|d| d.previews_mask()) {
+                // A new drag starts after hit testing. Render its first position
+                // even if the pointer stops here.
+                ui.ctx().request_repaint();
+            }
+        }
         if let Some(d) = &self.shape {
             d.paint(&painter, &view);
         }
@@ -2920,6 +3036,7 @@ impl Panel for CompositionViewer {
             && self.pen.drawing.is_none()
             && resp.hovered()
             && ui.input(|i| i.pointer.primary_pressed())
+            && !(effective == Tool::Pen && tools.lock().selected_pen().is_some())
             && pointer.is_some_and(|pos| motion_path::add_key(&self.motion_path, cx, pos));
         let pen = pen_tool::frame(
             &mut self.pen,
@@ -3106,6 +3223,7 @@ impl Panel for CompositionViewer {
                 .or_else(|| {
                     select_tool::frame(
                         &mut self.select,
+                        self.plugin_handles.declined,
                         ui,
                         &resp,
                         cx,
@@ -3115,6 +3233,7 @@ impl Panel for CompositionViewer {
                         &view,
                         effective,
                         &painter,
+                        &key_view,
                     )
                 })
         };
@@ -3174,7 +3293,9 @@ impl Panel for CompositionViewer {
             let shown = pen.as_ref().map_or(effective, |p| p.tool);
             cursor::show(
                 ui,
-                select_cursor
+                pen.as_ref()
+                    .and_then(|p| p.cursor)
+                    .or(select_cursor)
                     .or(type_cursor.map(cursor::Cursor::System))
                     .unwrap_or_else(|| cursor::for_tool(shown, hover)),
             );
@@ -3455,7 +3576,18 @@ fn pointers(
             _ => None,
         })
         .collect();
-    let (mut drawn, busy) = trail.update(std::time::Instant::now(), &targets);
+    let now = std::time::Instant::now();
+    let (mut drawn, busy) = if targets.is_empty() || !bae_ui::pointers::actors_active() {
+        trail.update(now, &targets)
+    } else {
+        trail.update_with(
+            now,
+            &targets,
+            ui.pixels_per_point(),
+            crate::presence::static_pointers(ui, session),
+            |_, _| None,
+        )
+    };
     let painter = ui.painter().with_clip_rect(area);
     for d in &mut drawn {
         d.pos = view.to_screen(DVec2::new(f64::from(d.pos.x), f64::from(d.pos.y)));
@@ -3658,13 +3790,62 @@ fn layer_label(stage: &bae_model::Stage, layer: &PrimPath) -> usize {
 mod zh;
 pub(crate) use zh::ZH;
 
+// Preserve the viewer's own pasteboard choice and the composition color.
+// In a skin, ordinary gray rectangles are palette tokens.
+type PaintBase = fn(&egui::Painter, Rect, Color32);
+thread_local! {
+    static VIEW_BASE: std::cell::Cell<PaintBase> = const { std::cell::Cell::new(stock_base) };
+}
+
+fn stock_base(painter: &egui::Painter, rect: Rect, color: Color32) {
+    painter.rect_filled(rect, 0.0, color);
+}
+
+fn paint_base(painter: &egui::Painter, rect: Rect, color: Color32) {
+    VIEW_BASE.get()(painter, rect, color);
+}
+
+#[test]
+fn skin_viewer_keeps_an_opaque_neutral_surround_and_restores_classic() {
+    register(&mut bae_app::AppBuilder::new());
+    let ctx = bae_ui::testing::ctx_with_fonts();
+    let area = Rect::from_min_size(Pos2::ZERO, vec2(120., 96.));
+    let gray = Color32::from_gray(29);
+    let draw = || {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            paint_base(ui.painter(), area, gray)
+        });
+        out.textures_delta.clear();
+        out
+    };
+    let mut style = theme::skin_style();
+    style.custom = true;
+    style.background.opacity = 0.8;
+    theme::with_skin_style(style, || {
+        let out = draw();
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Mesh(mesh) if mesh.calc_bounds() == area
+                && mesh.texture_id == theme::true_color_texture(&ctx)
+                && mesh.vertices.iter().all(|v| v.color == gray))));
+    });
+    assert!(draw().shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::Rect(r) if r.rect == area && r.fill == gray)));
+}
+
 /// Registers this module's Chinese strings and panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
-    bae_ui::i18n::register(view_options::ZH);
-    bae_ui::i18n::register(start::ZH);
-    bae_ui::i18n::register(display::ZH);
-    bae_ui::i18n::register(navigator::ZH);
+    theme::on_skin_style_change(|style| {
+        VIEW_BASE.set(if style.custom {
+            theme::paint_true_color
+        } else {
+            stock_base
+        });
+    });
+    bae_ui::i18n::register_table!(ZH);
+    bae_ui::i18n::register_table!(view_options::ZH);
+    bae_ui::i18n::register_table!(start::ZH);
+    bae_ui::i18n::register_table!(display::ZH);
+    bae_ui::i18n::register_table!(navigator::ZH);
     crate::register_panel(
         app,
         "composition",

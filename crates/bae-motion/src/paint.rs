@@ -115,6 +115,32 @@ pub struct AddStroke;
 
 impl Command for AddStroke {
     type Params = AddStrokeParams;
+    bae_model::read_command_params!(AddStrokeParams {
+        layer,
+        tool = brush,
+        points,
+        times = default,
+        time,
+        duration = default,
+        frames = default,
+        draw_time = default,
+        color = white,
+        diameter = default,
+        angle = default,
+        hardness = hundred,
+        roundness = hundred,
+        spacing = default,
+        opacity = hundred,
+        flow = hundred,
+        channels = default,
+        mode = default,
+        erase = default,
+        clone_source = default,
+        clone_offset = default,
+        clone_time_shift = default,
+        clone_lock_time = default,
+        clone_time = default,
+    });
     type Output = AddStrokeOutput;
     const ID: &'static str = "paint.add_stroke";
     const TITLE: &'static str = "Paint Stroke";
@@ -305,6 +331,7 @@ pub struct ExtendStroke;
 
 impl Command for ExtendStroke {
     type Params = ExtendStrokeParams;
+    bae_model::read_command_params!(ExtendStrokeParams { stroke, points });
     type Output = ();
     const ID: &'static str = "paint.extend_stroke";
     const TITLE: &'static str = "Paint Stroke";
@@ -349,6 +376,11 @@ pub struct SetSpan;
 
 impl Command for SetSpan {
     type Params = SetSpanParams;
+    bae_model::read_command_params!(SetSpanParams {
+        stroke,
+        in_point = default,
+        out_point = default,
+    });
     type Output = ();
     const ID: &'static str = "paint.set_span";
     const TITLE: &'static str = "Stroke Duration";

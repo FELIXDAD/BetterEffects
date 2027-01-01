@@ -16,6 +16,7 @@ mod artwork;
 mod artwork_ahead;
 mod effects_in_use;
 mod followed_frames;
+mod footage_data;
 mod footage_loops;
 mod footage_points;
 mod frame_rates;
@@ -1483,6 +1484,7 @@ fn menu_items_grey_and_check_like_ae() {
             "motion.composition.new",
             "motion.layer.new.solid",
             "motion.composition.trim",
+            "motion.edit.duplicate",
             "menu.view.show_grid",
             "shell.file.save"
         ]
@@ -1514,7 +1516,7 @@ fn menu_items_grey_and_check_like_ae() {
     let keys = enabled(&h, None);
     assert!(keys.contains(&"motion.animation.ease"), "{keys:?}");
     assert!(keys.contains(&"menu.edit.copy"));
-    assert!(!keys.contains(&"motion.edit.duplicate"));
+    assert!(keys.contains(&"motion.edit.duplicate"));
 
     // Check marks: open panels and the active workspace.
     let open = [PanelId::new("project")];
@@ -9516,17 +9518,33 @@ fn font_picker_clicking_a_family_accepts_text_and_escape_releases_focus() {
 
 #[test]
 fn items_dropped_on_new_folder_select_just_the_folder() {
+    for (paths, parent) in [
+        (vec!["/A"], "/"),
+        (vec!["/F/D", "/F/E"], "/F"),
+        (vec!["/F/D", "/A"], "/"),
+        (vec!["/G/C", "/F/E"], "/"),
+        (vec!["/F", "/F/D"], "/"),
+    ] {
+        check_folder_drop(paths, parent);
+    }
+}
+
+fn check_folder_drop(paths: Vec<&str>, parent: &str) {
     use crate::project::ItemDrag;
     let mut h = Harness::new();
-    let item: PrimPath =
-        serde_json::from_value(h.run("folder.create", json!({"name":"Original"}))["path"].clone())
-            .unwrap();
-    h.session().lock().selected_items = vec![item.clone()];
+    for name in ["A", "F", "G"] {
+        h.run("folder.create", json!({"name":name}));
+    }
+    for (folder, name) in [("/F", "D"), ("/F", "E"), ("/G", "C")] {
+        h.run("folder.create", json!({"name":name,"parent":folder}));
+    }
+    let items: Vec<_> = paths.iter().map(|p| PrimPath::new(p).unwrap()).collect();
+    h.session().lock().selected_items = items.clone();
     let mut project = ProjectPanel::default();
     crate::drag_feedback::install(&h.ctx);
     h.frame("project", &mut project, Vec::new());
     let button = project.new_comp_button.unwrap().center() - egui::vec2(24., 0.);
-    egui::DragAndDrop::set_payload(&h.ctx, ItemDrag(vec![item]));
+    egui::DragAndDrop::set_payload(&h.ctx, ItemDrag(items.clone()));
     for state in [None, Some(false)] {
         let mut events = Vec::new();
         pointer(&mut events, button, state);
@@ -9541,10 +9559,23 @@ fn items_dropped_on_new_folder_select_just_the_folder() {
     h.frame("project", &mut project, Vec::new());
     let selected = h.session().lock().selected_items.clone();
     assert_eq!(selected.len(), 1);
-    assert_eq!(selected[0].parent(), Some(PrimPath::root()));
-    assert_eq!(h.stage.children(&selected[0]).len(), 1);
+    let folder = &selected[0];
+    assert_eq!(
+        folder.parent(),
+        Some(PrimPath::new(parent).unwrap()),
+        "{paths:?}"
+    );
+    let expected = if paths == ["/F", "/F/D"] {
+        1
+    } else {
+        items.len()
+    };
+    assert_eq!(h.stage.children(folder).len(), expected);
     h.frame("project", &mut project, Vec::new());
     assert!(project.is_renaming());
+    h.stage.undo(&h.author).unwrap();
+    assert!(h.stage.prim(folder).is_none());
+    assert!(items.iter().all(|i| h.stage.prim(i).is_some()));
 }
 
 #[test]

@@ -370,7 +370,17 @@ fn new_engine(bridge: Bridge, interrupt: Arc<AtomicBool>) -> Result<Engine, Stri
         .map_err(|err| format!("script prelude: {}", describe(&err, None)))?;
     if interactive {
         e.run_host(
+            // The desktop AE host supplies Array.indexOf. In the standalone
+            // engine it remains absent. Keep strict identity and skip holes.
             "globalThis.__interactive = true;
+             Object.defineProperty(Array.prototype, 'indexOf', { configurable: true, writable: true,
+               value: function (item) {
+                 var n = this.length >>> 0, i = Number(arguments[1]) || 0;
+                 i = i < 0 ? Math.max(0, n + Math.ceil(i)) : Math.floor(i);
+                 for (; i < n; ++i) if (i in this && this[i] === item) return i;
+                 return -1;
+               }
+             });
              globalThis.confirm = function (m, d, t) { return __scriptQuestion('confirm', m, d, t); };
              globalThis.prompt = function (m, d, t) { return __scriptQuestion('prompt', m, d, t); };",
             "bae-host.js",

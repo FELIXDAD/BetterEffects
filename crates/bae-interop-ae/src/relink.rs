@@ -180,6 +180,7 @@ pub(crate) fn relink(
     doc: &Interchange,
     found: Option<AssetFile>,
     report: &mut ImportReport,
+    tables: &mut HashMap<String, Result<String, String>>,
 ) -> bool {
     let Some((entry, original)) = recorded(old, t, doc) else {
         return false;
@@ -202,6 +203,40 @@ pub(crate) fn relink(
                 }
             }
             report.counts.footage_found += 1;
+            // AE stores a link, not the table. Read the file we actually
+            // found, before scheduling changed media for a decoder reload.
+            if kind == "footage" && is_csv(&file.original) {
+                use bae_model::data::{DataFormat, FORMAT, SOURCE};
+                // A background plan can be rebuilt in the UI transaction.
+                // Reuse even a failed read instead of touching the disk again.
+                let text = tables.entry(file.original.clone()).or_insert_with(|| {
+                    std::fs::read(&file.original)
+                        .map(bae_model::data::decode_csv)
+                        .map_err(|error| error.to_string())
+                });
+                match text {
+                    Ok(text) => {
+                        for (attr, value) in [
+                            ("kind", Value::Enum("data".into())),
+                            (FORMAT, Value::String(DataFormat::Csv.token().into())),
+                            (SOURCE, Value::String(text.clone())),
+                            ("has_video", Value::Bool(false)),
+                            ("has_audio", Value::Bool(false)),
+                        ] {
+                            t.spec
+                                .attrs
+                                .insert(attr.into(), AttrSpec::with_value(value));
+                        }
+                    }
+                    Err(reason) => report.push(
+                        EntryKind::Footage,
+                        string(t, "name").unwrap_or_else(|| t.name.clone()),
+                        original,
+                        reason.clone(),
+                    ),
+                }
+                return false;
+            }
             // A file of another length is another file: the item keeps what the
             // project knew of it, so that it is found changed and read again
             // (as AE does, which reloads no sequences by itself). Its time
@@ -288,6 +323,12 @@ fn is_vector_file(path: &str) -> bool {
     file_name(path)
         .rsplit_once('.')
         .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("ai") || ext.eq_ignore_ascii_case("pdf"))
+}
+
+pub(crate) fn is_csv(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
 }
 
 fn string(t: &PrimTree, attr: &str) -> Option<String> {

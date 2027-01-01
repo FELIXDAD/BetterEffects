@@ -3138,6 +3138,13 @@ fn go_to(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) {
 /// Handle a motion action. Returns `false` for ids it does not know.
 pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) -> bool {
     let id = inv.id.as_str();
+    if matches!(id, "viewer.zoom_in" | "viewer.zoom_out")
+        && matches!(cx.panel.kind(), "timeline" | "effect_controls")
+    {
+        crate::tools::shared(cx.resources).lock().view_request =
+            Some(crate::tools::ViewRequest::Step(id == "viewer.zoom_in"));
+        return true;
+    }
     if id == ids::PASTE {
         if crate::artwork::paste(cx, session) {
             return true;
@@ -4075,6 +4082,11 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         })
         .collect();
     if id == ids::DELETE && keys.is_empty() {
+        content.extend(s.selected_groups.iter().filter_map(|row| {
+            let path = crate::tracker::tracker_row(stage, row)?;
+            let layer = query::owning_layer(stage, &path)?;
+            layers.contains(&layer).then_some(path)
+        }));
         // Clear on a container removes its children. The container itself
         // need not have a prim, and can be selected alongside a child.
         for layer in &layers {
@@ -4312,7 +4324,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         }
         ids::DELETE if keys.is_empty() && !content.is_empty() => {
             cx.invoke_with("content.delete", json!({ "prims": content }));
-            s.selected_groups.clear();
+            // Keep the hidden tracker row selected for Undo. A second Delete
+            // must not remove its layer while the row is absent.
+            s.selected_groups
+                .retain(|row| content.iter().any(|p| p.as_str() == row));
         }
         ids::PASTE if !s.content_clipboard.is_empty() => {
             // After the selected group, else into each selected layer's
@@ -5413,6 +5428,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 && !props.is_empty() =>
         {
             s.clipboard = Some(KeyClipboard {
+                spatial: crate::path_paste::capture(stage, &props, &s.selected_props[0].0, now),
                 props,
                 values: true,
             });
@@ -5494,7 +5510,8 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     }),
                 }
             }
-            s.clipboard = (!props.is_empty()).then_some(KeyClipboard {
+            s.clipboard = (!props.is_empty()).then(|| KeyClipboard {
+                spatial: crate::path_paste::capture(stage, &props, &first.path, now),
                 props,
                 values: false,
             });
@@ -5642,6 +5659,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 before,
             });
         }
+        ids::PASTE if crate::path_paste::paste(cx, &mut s, now, &info) => {}
         ids::PASTE | ids::PASTE_REVERSED => {
             let Some(clip) = s.clipboard.clone() else {
                 if id == ids::PASTE_REVERSED {
@@ -6309,7 +6327,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 
 /// Registers this module's Chinese strings (`MotionUiModule::build`).
 pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
 }
 
 #[cfg(test)]

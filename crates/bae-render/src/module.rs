@@ -671,11 +671,10 @@ fn run(
             format.name()
         );
     }
-    // (Linux has no system encoder.)
     if matches!(
         format,
         ExportFormat::QuickTimeH264 | ExportFormat::QuickTimeHevc
-    ) && !cfg!(any(windows, target_os = "macos"))
+    ) && !cfg!(any(windows, target_os = "macos", target_os = "linux"))
     {
         anyhow::bail!("{} export needs macOS or Windows", format.name());
     }
@@ -850,7 +849,7 @@ fn run(
             .collect();
         println!(
             "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
+            bae_model::pretty_json_value(&serde_json::json!({
                 "comp": comp.as_str(),
                 "gpu": gpu.summary(),
                 "output": {

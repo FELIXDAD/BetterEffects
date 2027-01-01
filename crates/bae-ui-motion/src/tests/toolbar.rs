@@ -48,6 +48,7 @@ impl Bar {
             tools,
             time: 0.0,
         };
+        bae_ui::clicks::configure(&bar.h.ctx, None);
         bar.h.ctx.enable_accesskit();
         let frame = bar.frame(Pos2::ZERO, None);
         let tree = frame.platform_output.accesskit_update.unwrap();
@@ -128,6 +129,9 @@ fn flyout_keeps_open_after_dragging_out_or_back() {
 #[test]
 fn flyout_stationary_release_allows_a_later_click() {
     let (mut bar, start, rows) = Bar::hold(Group::Shape);
+    bar.time += 0.9;
+    bar.frame(start, None);
+    assert!(egui::Popup::is_any_open(&bar.h.ctx));
     bar.frame(start, Some(false));
     assert!(egui::Popup::is_any_open(&bar.h.ctx));
     bar.frame(rows[2], Some(true));

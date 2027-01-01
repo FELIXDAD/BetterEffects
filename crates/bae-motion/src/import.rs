@@ -187,6 +187,15 @@ pub(crate) fn folder_path(
 
 impl Command for ImportItems {
     type Params = ImportParams;
+    bae_model::read_command_params!(ImportParams {
+        files,
+        folder_label = default,
+        parent = default,
+        comp = default,
+        precompose = default,
+        create_comp = default,
+        footage_markers = default,
+    });
     type Output = ImportOutput;
     const ID: &'static str = "item.import";
     const FILESYSTEM: bool = true;
@@ -361,6 +370,18 @@ pub struct NewItemOutput {
 
 impl Command for NewItem {
     type Params = NewItemParams;
+    bae_model::read_command_params!(NewItemParams {
+        kind,
+        name,
+        width,
+        height,
+        pixel_aspect = default,
+        color = default,
+        frame_rate = default,
+        duration = default,
+        parent = default,
+        replace = default,
+    });
     type Output = NewItemOutput;
     const ID: &'static str = "item.new";
     const TITLE: &'static str = "New Item";
@@ -506,6 +527,7 @@ pub struct ReloadItem {
 
 impl Command for ReloadFiles {
     type Params = ReloadFilesParams;
+    bae_model::read_command_params!(ReloadFilesParams { items });
     type Output = ();
     const ID: &'static str = "item.reload_files";
     const TITLE: &'static str = "Reload Footage";
@@ -560,6 +582,12 @@ fn has_file_name(item: &PrimView<'_>, shown: &str) -> bool {
 
 impl Command for ReplaceFile {
     type Params = ReplaceFileParams;
+    bae_model::read_command_params!(ReplaceFileParams {
+        item,
+        file,
+        keep_name = default,
+        keep_interpretation = default,
+    });
     type Output = ();
     const ID: &'static str = "item.replace_file";
     const TITLE: &'static str = "Replace Footage";
