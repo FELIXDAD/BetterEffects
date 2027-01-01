@@ -1,0 +1,31 @@
+name: Panel probe
+on: { push: { branches: ['tmp/feedback018-joined'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 80
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: |
+          export PYTHONUTF8=1
+          powershell -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          python -m pip install --quiet comtypes pillow psutil
+          mkdir -p screenshots
+          ret=0
+          cargo xtask size --no-breakdown --json screenshots/size.json || { test -s screenshots/size.json && ret=1 || exit 1; }
+          python -u tools/windows/panel_access.py target/release/bae.exe fixed || ret=$?
+          cargo build --locked --release -p bae-aex-runner --example stays
+          python -u tools/windows/panel_command.py target/release/bae.exe target/release/examples/stays.dll || ret=$?
+          exit $ret
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: screenshots, retention-days: 2 }
