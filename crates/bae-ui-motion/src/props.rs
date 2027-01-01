@@ -318,13 +318,16 @@ fn shape_nodes(stage: &Stage, parent: &PrimPath, layer: &PrimPath, out: &mut Vec
         let Some(view) = stage.prim(&c) else {
             continue;
         };
-        let Some(ty) = view.prim_type().cloned() else {
-            continue;
-        };
-        if ty == PrimType::FOLDER {
+        let ty = view.prim_type().cloned();
+        // Containers holding a shape layer's or group's items are untyped when
+        // imported from an .aep, Folder when BAE created them, and a ShapeGroup
+        // on "contents" in some saved projects. Only the layer has a row
+        // Contents (AE 26.2.1), so walk through all of them.
+        if c.name() == query::CONTENTS || ty.is_none() || ty.as_ref() == Some(&PrimType::FOLDER) {
             shape_nodes(stage, &c, layer, out);
             continue;
         }
+        let Some(ty) = ty else { continue };
         let id = format!("{}#{}", layer, c);
         let mut children = Vec::new();
         if ty == PrimType::SHAPE_GROUP {
