@@ -1316,3 +1316,15 @@ fn answer(host: &crate::cep::PageCalls, path: &str, body: &[u8]) -> Response<Vec
         (a.to_string().into_bytes(), json)
     }))
 }
+
+#[cfg(all(test, windows))]
+#[test]
+fn a_panel_never_starts_webview_with_a_blocked_profile() {
+    let cache = tempfile::tempdir().unwrap();
+    let blocked = cache.path().join("cep");
+    std::fs::write(&blocked, b"untouched").unwrap();
+    let chosen = cep_profile(cache.path());
+    assert_ne!(chosen, blocked);
+    assert_eq!(std::fs::read(blocked).unwrap(), b"untouched");
+    assert!(chosen.is_dir());
+}
