@@ -274,6 +274,28 @@ test("address classification, async lookup and HTTP responses", async () => {
 });
 
 // What bridge.js posts goes to `posted`.
+test("a panel asks for the screen pointer only on demand", async () => {
+  const calls = [];
+  class Request {
+    open(method, url) { this.url = url; }
+    send() {
+      if (!this.url.endsWith("/util/mousePosition")) return;
+      calls.push(this.url);
+      this.status = 200;
+      this.responseText = JSON.stringify({ err: 0, data: { x: -42, y: calls.length } });
+    }
+  }
+  const ctx = { BAE_CONSTANTS: { hostOrigin: "bae-cep://localhost", extensionFolder: "/x" }, document: { addEventListener() {} }, addEventListener() {},
+    XMLHttpRequest: Request, fetch() {}, setTimeout, location: { href: "bae-cep://localhost/x", protocol: "bae-cep:" }, localStorage: {} };
+  ctx.window = ctx;
+  for (const file of ["bridge.js", "cep.js"]) vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src", file), "utf8"), ctx);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(JSON.parse(ctx.__adobe_cep__.invokeSync("getMousePosition", "")), { x: -42, y: 1 });
+  const reply = await new Promise(done => ctx.__adobe_cep__.invokeAsync("getMousePosition", "", done));
+  assert.deepEqual(JSON.parse(reply), { x: -42, y: 2 });
+  assert.equal(calls.length, 2);
+});
+
 function transport(posted = []) {
   return class {
     open() {}

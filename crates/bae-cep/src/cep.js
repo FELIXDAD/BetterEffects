@@ -178,6 +178,9 @@
       });
     },
   };
+  window.__bae_cep.mousePosition = function () {
+    return JSON.stringify(host("util/mousePosition").data || null);
+  };
   var unloadCallbacks = [];
   cep.util = {
     NO_ERROR: 0,
@@ -185,7 +188,6 @@
     ERR_INVALID_PARAMS: 2,
     ERR_INVALID_URL: 201,
     DEPRECATED_API: 202,
-    getMousePosition: function () { return host("util/mousePosition"); },
     openURLInDefaultBrowser: function (url) {
       return host("util/openURL", { url: String(url) });
     },
