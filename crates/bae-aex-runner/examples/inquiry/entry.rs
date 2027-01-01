@@ -23,3 +23,4 @@ fn record(step: &str, err: i32, value: &str) {
 mod edits;
 mod menus;
 mod panel;
+mod pictures;
