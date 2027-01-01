@@ -73,6 +73,8 @@ pub struct PluginFile {
     pub path: PathBuf,
     /// It is a script with a panel.
     pub panel: bool,
+    /// Skin and response motion picker eligibility, respectively.
+    pub skin_pickers: [bool; 2],
 }
 
 impl PluginRuntime {
@@ -160,7 +162,7 @@ impl PluginRuntime {
                 continue;
             };
             let manifest = &plugin.package.manifest;
-            files.extend(which(manifest).iter().map(|file| {
+            files.extend(which(manifest).iter().enumerate().map(|(i, file)| {
                 PluginFile {
                     plugin: manifest.plugin.id.clone(),
                     plugin_name: manifest.plugin.name.clone(),
@@ -174,6 +176,11 @@ impl PluginRuntime {
                     description: file.description.clone(),
                     path: file.file.split('/').fold(root.clone(), |p, s| p.join(s)),
                     panel: file.panel,
+                    skin_pickers: if kind == "skin" {
+                        plugin.package.skin_pickers[i]
+                    } else {
+                        [false; 2]
+                    },
                 }
             }));
         }
