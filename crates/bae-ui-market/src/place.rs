@@ -57,7 +57,7 @@ pub(crate) fn destination(listing: &bae_market::Listing) -> String {
         "tool" => way(&["Preferences", "Previews", "Built-in Replacements"]),
         "viewer-guide" => way(&["Grid and Guide Options"]),
         "skin" if listing.shelves.first().and_then(|s| s.category()) == Some("motion") => {
-            way(&["Preferences", "Appearance", "Motion Packs"])
+            skin_place(true)
         }
         _ => data_place(kind).unwrap_or_else(|| of_kind(listing.kind)),
     }
@@ -73,8 +73,16 @@ pub(crate) fn of_kind(kind: Kind) -> String {
         Kind::AeScript => way(&["File", "Scripts"]),
         Kind::AeExtension => way(&["Window", "Extensions"]),
         Kind::Font => way(&["Character", "Font List"]),
-        Kind::Skin => way(&["Preferences", "Appearance", "Skin"]),
+        Kind::Skin => skin_place(false),
     }
+}
+
+fn skin_place(motion: bool) -> String {
+    way(&[
+        "Preferences",
+        "Appearance",
+        if motion { "Response Motion" } else { "Skin" },
+    ])
 }
 
 /// Locations are host-defined, so a package cannot advertise an arbitrary action.
@@ -247,11 +255,24 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
             },
         });
     }
+    let motion = !manifest.skins.is_empty()
+        && manifest.market.as_ref().is_some_and(|m| {
+            m.category == "motion"
+                && m.kind
+                    .as_deref()
+                    .or_else(|| manifest.kinds().first().copied())
+                    == Some("skin")
+        });
+    let action = if motion {
+        bae_ui::skin::USE_MOTION
+    } else {
+        bae_ui::skin::USE
+    };
     for skin in &manifest.skins {
         let worn = format!("{}{id}/{}", bae_ui::skin::PLUGGED_PREFIX, skin.id);
         all.push(Place {
             name: name("skin", &skin.id, &skin.name),
-            at: of_kind(Kind::Skin),
+            at: skin_place(motion),
             shows: Some(Invocation::with_params(
                 bae_ui::settings::ACTION,
                 json!({ "page": "appearance" }),
@@ -259,7 +280,7 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
             button: Button {
                 text: "Wear It",
                 wants_layers: false,
-                does: Invocation::with_params(bae_ui::skin::USE, json!({ "skin": worn })),
+                does: Invocation::with_params(action, json!({ "skin": worn })),
             },
         });
     }
@@ -439,17 +460,15 @@ mod tests {
         assert!(Path::new(file).is_file(), "{file}");
     }
 
-    #[test]
-    fn a_skin_is_worn_with_one_click() {
+    fn check_skin(market: &str, blue: &str, location: &str, action: &str) {
         let root = tempfile::tempdir().unwrap();
         let folder = root.path().join("night");
         std::fs::create_dir(&folder).unwrap();
         let manifest = format!(
-            "schema_version = 1\n[plugin]\nid = \"com.example.night\"\nversion = \"1.0.0\"\napi = \"1.1\"\nhost = \">={}\"\nname = \"Night\"\n[[skin]]\nid = \"blue\"\nname = \"Blue Night\"\nfile = \"blue.toml\"\n",
+            "schema_version = 1\n[plugin]\nid = \"com.example.night\"\nversion = \"1.0.0\"\napi = \"1.1\"\nhost = \">={}\"\nname = \"Night\"\n{market}[[skin]]\nid = \"blue\"\nname = \"Blue Night\"\nfile = \"blue.toml\"\n",
             bae_platform::VERSION
         );
         std::fs::write(folder.join("bae-plugin.toml"), manifest).unwrap();
-        let blue = "[colors]\npanel = \"#141d2e\"\n";
         std::fs::write(folder.join("blue.toml"), blue).unwrap();
         let store = Store::new(&AppDirs::under_root(root.path()));
         let staged = store.stage(&folder).unwrap();
@@ -460,11 +479,31 @@ mod tests {
             panic!("{}", places.len());
         };
         assert_eq!(place.name, "Blue Night");
-        assert_eq!(place.at, "Preferences > Appearance > Skin");
+        assert_eq!(place.at, location);
         assert_eq!(place.shows.as_ref().unwrap().params["page"], "appearance");
-        assert_eq!(place.button.does.id, bae_ui::skin::USE);
+        assert_eq!(place.button.does.id, action);
         let skin = place.button.does.params["skin"].as_str().unwrap();
         assert_eq!(skin, "market:com.example.night/blue");
+    }
+
+    #[test]
+    fn a_skin_is_worn_with_one_click() {
+        check_skin(
+            "",
+            "[colors]\npanel = '#141d2e'\n",
+            "Preferences > Appearance > Skin",
+            bae_ui::skin::USE,
+        );
+    }
+
+    #[test]
+    fn motion_packs_leave_the_color_skin_alone() {
+        check_skin(
+            "[market]\ncategory = 'motion'\n",
+            "skin_version = 2\n[motion]\nmovement = 0.18\n",
+            "Preferences > Appearance > Response Motion",
+            bae_ui::skin::USE_MOTION,
+        );
     }
 
     #[test]

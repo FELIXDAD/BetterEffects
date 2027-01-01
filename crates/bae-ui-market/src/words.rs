@@ -85,7 +85,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (reopen::MISSING, "这个插件已卸载。"),
     (reopen::UNVERIFIED, "请重新安装插件以核对文件。"),
     ("Grid and Guide Options", "网格和参考线选项"),
-    ("Motion Packs", "响应动效"),
+    ("Response Motion", "响应动效"),
     ("Plug-in Market", "插件市场"),
     ("Plug-in Market...", "插件市场..."),
     ("All Plug-ins", "全部插件"),

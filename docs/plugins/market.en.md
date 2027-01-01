@@ -854,6 +854,8 @@ entry = "tool.js"
 
 ### 8.2 Panels
 
+See [panel commands and examples](panel-api.en.md) for the permissions each command requires. For file-only contributions, see [data packages](data.en.md), [footage and tutorials](market-footage.en.md) and [response motion](motion.en.md).
+
 Open a panel from Window ▸ Extensions. Its page runs in the system WebView and calls the asynchronous `bae` interface. Node and Adobe scripting objects are unavailable. Undo belongs to the text field while typing and to BAE elsewhere. Group commands into a single undo step. Preview a drag, commit on release or cancel with Esc. BAE sends selection, time and project changes at most once per frame to visible panels.
 
 ### 8.3 Preview and effects
@@ -878,7 +880,7 @@ Supply a parameter table and WGSL shader for a custom effect. Compilation errors
 
 Select the pen in the toolbar or Preferences ▸ Preview ▸ Built-in Replacements. Installing a tool leaves the active pen alone. The only supported `replaces` value is `path.pen`. The tool runs on a separate thread. It receives input in composition coordinates and the current path, and returns a regular Bézier path with guide lines and points. One drag makes one undo step. After an error or three consecutive calls over 50 ms, BAE restores its own pen. Editing the path elsewhere invalidates the saved control points.
 
-Use `[[viewer_guide]]` for static guides that appear only in the viewer. See [viewer tools](viewer-tools.en.md). [Agent skills](data.md) declare `agent = "read"` or `agent = "write"` under `[[command]]`. Project permissions still apply.
+Use `[[viewer_guide]]` for static guides that appear only in the viewer. See [viewer tools](viewer-tools.en.md). [Agent skills](data.en.md) declare `agent = "read"` or `agent = "write"` under `[[command]]`. Project permissions still apply.
 
 ### 8.6 Submission and updates
 

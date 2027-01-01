@@ -169,7 +169,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         let runtime = runtime.filter(|_| !global.safe_mode);
         let presets = bae_ui_motion::presets_changed(app.resources());
         if let Some(runtime) = &runtime {
-            crate::skins::from_plug_ins(runtime, &prefs);
+            crate::skins::from_plug_ins(runtime);
         }
         let skins = (runtime.clone(), prefs.clone());
         let scripts = runtime.clone();
@@ -256,7 +256,10 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                     update_scripts();
                     update_data();
                     if let (Some(runtime), prefs) = &skins {
-                        crate::skins::from_plug_ins(runtime, prefs);
+                        crate::skins::from_plug_ins(runtime);
+                        if !recover_skin {
+                            bae_ui::settings::apply(&prefs.current());
+                        }
                     }
                     if let Some(runtime) = &brought
                         && bae_aex::set_plugged_folders(runtime.ae_plugins())
