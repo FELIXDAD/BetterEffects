@@ -43,6 +43,7 @@ mod panel_program;
 mod script_file;
 mod sessions;
 mod text_ranges;
+pub mod tool;
 pub use interactive::{ScriptWindow, ScriptWindows, TOO_MANY_TASKS, go_on};
 #[doc(hidden)]
 pub use native::COLLECT_ALWAYS;

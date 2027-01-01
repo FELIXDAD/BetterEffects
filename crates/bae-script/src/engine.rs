@@ -211,11 +211,11 @@ pub(crate) enum Program<'a> {
 pub struct CompiledModule(Vec<u8>);
 
 impl CompiledModule {
-    fn from_module(module: &Module<'_>) -> rquickjs::Result<Self> {
+    pub(crate) fn from_module(module: &Module<'_>) -> rquickjs::Result<Self> {
         module.write(Default::default()).map(Self)
     }
 
-    fn load<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Module<'js>> {
+    pub(crate) fn load<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Module<'js>> {
         // SAFETY: only from_module constructs these bytes. They are immutable and
         // the installed package (or static host module) outlives the JS runtime.
         unsafe { Module::load(ctx.clone(), &self.0) }

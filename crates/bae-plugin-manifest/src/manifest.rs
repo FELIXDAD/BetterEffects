@@ -72,6 +72,11 @@ pub struct PluginManifest {
     /// `[[panel]]`.
     #[serde(default, rename = "panel")]
     pub panels: Vec<PanelDecl>,
+    /// Installed replacements and screen-only overlays (API 1.2).
+    #[serde(default, rename = "tool")]
+    pub tools: Vec<ToolDecl>,
+    #[serde(default, rename = "viewer_guide")]
+    pub viewer_guides: Vec<GuideDecl>,
     /// `[[workspace]]`.
     #[serde(default, rename = "workspace")]
     pub workspaces: Vec<OtherDecl>,
@@ -1092,6 +1097,32 @@ pub const FONT_EXTENSIONS: &[&str] = &["otf", "ttf", "ttc", "otc"];
 /// What the pictures of `[market]` can be.
 pub const PICTURE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
+/// A replacement for the named host slot. Each entry is an independent module.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolDecl {
+    /// Contribution id.
+    pub id: String,
+    /// Name in the tool flyout and Preferences.
+    pub name: String,
+    /// The API 1.2 slot, path.pen.
+    pub replaces: String,
+    /// Package-relative JavaScript file.
+    pub entry: String,
+}
+
+/// A named drawing in normalized composition coordinates.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuideDecl {
+    /// Contribution id.
+    pub id: String,
+    /// Name in Choose Grid and Guide Options.
+    pub name: String,
+    /// The same marks a replacement can return.
+    pub draw: Vec<bae_script::tool::Mark>,
+}
+
 /// A web page served from the package, in its own dockable panel.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1294,6 +1325,7 @@ impl PluginManifest {
         }
         files.extend(self.commands.iter().map(|c| c.schema.as_str()));
         files.extend(self.panels.iter().map(|p| p.page.as_str()));
+        files.extend(self.tools.iter().map(|t| t.entry.as_str()));
         let tables = self.file_tables();
         files.extend((tables.iter()).flat_map(|t| t.files.iter().flat_map(FileDecl::paths)));
         if let Some(market) = &self.market {
@@ -1349,6 +1381,8 @@ impl PluginManifest {
         let kinds = [
             ("script", self.commands.len() + self.automations.len()),
             ("panel", self.panels.len()),
+            ("tool", self.tools.len()),
+            ("viewer-guide", self.viewer_guides.len()),
             ("effect", effects.len()),
             ("transition", transitions.len()),
         ];
@@ -1379,6 +1413,9 @@ impl PluginManifest {
             if kind == "effect" {
                 let effects = self.effects.iter().filter(|e| e.category != TRANSITION);
                 return effects.map(|e| (kind, category_id(&e.category))).collect();
+            }
+            if kind == "tool" {
+                return vec![(kind, Some("mask-path".into()))];
             }
             match tables.iter().find(|table| table.kind == kind) {
                 Some(table) => (table.files.iter())
@@ -1517,6 +1554,46 @@ impl Validator {
                 self.err("page must be a package-relative .html file");
             }
         }
+        if !m.tools.is_empty() || !m.viewer_guides.is_empty() {
+            self.context = "[plugin]".into();
+            if m.plugin.api.major != 1 || m.plugin.api.minor < 2 {
+                self.err("tools and viewer guides require API 1.2");
+            }
+            if m.tools.len() > 16 || m.viewer_guides.len() > 16 {
+                self.err("at most 16 tools and 16 viewer guides per package");
+            }
+            if !m.tools.is_empty() && m.permissions.project != Some(ProjectAccess::Write) {
+                self.err("a path tool requires project write permission");
+            }
+            if let Some(market) = &m.market {
+                let kind = market
+                    .kind
+                    .as_deref()
+                    .or_else(|| m.kinds().first().copied());
+                if kind == Some("tool") && market.category != "mask-path" {
+                    self.err("only the mask-path tool category is available");
+                }
+            }
+        }
+        for tool in &m.tools {
+            unique(self, "tool", &tool.id);
+            self.path(&tool.entry);
+            if tool.replaces != "path.pen"
+                || !tool.entry.ends_with(".js")
+                || tool.name.trim().is_empty()
+            {
+                self.err("expected a named path.pen replacement with a .js entry");
+            }
+        }
+        for guide in &m.viewer_guides {
+            unique(self, "viewer_guide", &guide.id);
+            if guide.name.trim().is_empty()
+                || guide.draw.is_empty()
+                || !bae_script::tool::valid_draw(&guide.draw, true)
+            {
+                self.err("expected a named nonempty drawing in normalized coordinates");
+            }
+        }
         let others: [(&'static str, &Vec<OtherDecl>); 8] = [
             ("shape_operator", &m.shape_operators),
             ("text_selector", &m.text_selectors),
@@ -1611,6 +1688,8 @@ impl Validator {
             + m.commands.len()
             + m.automations.len()
             + m.panels.len()
+            + m.tools.len()
+            + m.viewer_guides.len()
             + tables.iter().map(|t| t.files.len()).sum::<usize>()
             + others.iter().map(|(_, l)| l.len()).sum::<usize>();
         if any == 0 {

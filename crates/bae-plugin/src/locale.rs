@@ -95,6 +95,12 @@ impl Locale {
         for panel in &manifest.panels {
             say(&panel.name, &["panel", &panel.id, "name"]);
         }
+        for tool in &manifest.tools {
+            say(&tool.name, &["tool", &tool.id, "name"]);
+        }
+        for guide in &manifest.viewer_guides {
+            say(&guide.name, &["viewer_guide", &guide.id, "name"]);
+        }
         for e in &manifest.effects {
             say(&e.name, &["effect", &e.id, "name"]);
             say(&e.description, &["effect", &e.id, "description"]);
