@@ -466,9 +466,8 @@ pub(super) fn stays(
     all[i].runner.clone()
 }
 
-/// The effect's input at a time and so many times smaller ([`Runner::dialog`]): plug-ins look at
-/// it in the windows they open, in their own controls and when a parameter changes.
-type Input<'a> = &'a mut dyn FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>;
+/// A parameter's image (0 for the input), composition time and downsampling factor.
+type Input<'a> = &'a mut dyn FnMut(u32, LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>;
 
 /// Asks `plugin` a quiet question in a runner of its own: not the one that renders, which may be
 /// busy with a frame. Nobody sees the windows it opens there: one it opens for something the user
@@ -724,7 +723,7 @@ pub fn try_new_state(name: &str) -> Result<Option<Vec<u8>>, RunnerError> {
     let mut ask = || {
         let mut runner = fx.plugin.start_runner()?;
         let (path, dialog) = (path.clone(), dialog.clone());
-        runner.dialog(path, effect, dialog, |_, _| None, pick, script)
+        runner.dialog(path, effect, dialog, |_, _, _| None, pick, script)
     };
     let mut asked = ask();
     if matches!(asked, Err(RunnerError::Unseen)) {
@@ -851,11 +850,14 @@ fn run_with<'r>(
     // BeforeEffect already places text and shapes in the composition. Use
     // that same space for the host bounds, point defaults and every checkout.
     let comp_size = [scene.width, scene.height];
-    let [w, h] = if bae_render::graph::comp_space_effects(l) {
-        comp_size
-    } else {
-        l.content.known_size().unwrap_or(comp_size)
+    let size = |layer: &bae_render::RenderLayer| {
+        if bae_render::graph::comp_space_effects(layer) {
+            comp_size
+        } else {
+            layer.content.known_size().unwrap_or(comp_size)
+        }
     };
+    let [w, h] = size(l);
     let mut masks = l.masks.clone();
     bae_render::graph::place_effect_masks(&scene, l, &mut masks);
     let mut params = EffectParams::new(instance);
@@ -921,18 +923,21 @@ fn run_with<'r>(
         preview_error.get_or_insert(reason);
         None
     };
-    let mut input = |at: LayerTime, scale: u32| {
+    let mut input = |param: u32, at: LayerTime, scale: u32| {
         if at.scale == 0 {
             return unavailable("invalid preview time scale".into());
         }
         let Some(renderer) = std::cell::LazyCell::force_mut(&mut renderer) else {
             return unavailable("nothing to draw it with".into());
         };
-        let dep = bae_render::effect::LayerDependency::before_effect(
-            l.path.clone(),
-            Time::from_seconds(at.seconds()),
-            effect.clone(),
-        );
+        let time = Time::from_seconds(at.seconds());
+        let dep = fx.layer_at_comp_time(&params, param, time)?;
+        let by = (param != 0).then_some(&l.path);
+        let [w, h] = if param == 0 {
+            [w, h]
+        } else {
+            size(scene.layers.iter().find(|other| other.path == dep.layer)?)
+        };
         let scale = scale.max(1);
         let width = w.div_ceil(scale);
         let height = h.div_ceil(scale);
@@ -942,7 +947,8 @@ fn run_with<'r>(
             ..Default::default()
         };
         let mut pixels = vec![0; width as usize * height as usize * 4];
-        let frame = match renderer.render_layer(&scene, &request, &mut frames, &dep, region) {
+        let frame = match renderer.render_layer_for(&scene, &request, &mut frames, &dep, by, region)
+        {
             Ok(frame) => frame,
             Err(err) => return unavailable(err.to_string()),
         };

@@ -1284,6 +1284,20 @@ impl Renderer {
         dep: &crate::effect::LayerDependency,
         region: crate::IRect,
     ) -> Result<Option<RenderedFrame>, RenderError> {
+        self.render_layer_for(comp, request, frames, dep, None, region)
+    }
+
+    /// A layer requested by an effect on `by`. The graph needs that path
+    /// for cyclic references, adjustment layers and layers outside their trim.
+    pub fn render_layer_for(
+        &mut self,
+        comp: &RenderComp,
+        request: &RenderRequest,
+        frames: &mut dyn graph::CompFrames,
+        dep: &crate::effect::LayerDependency,
+        by: Option<&PrimPath>,
+        region: crate::IRect,
+    ) -> Result<Option<RenderedFrame>, RenderError> {
         let started = Instant::now();
         let _ = crate::footage::take_footage_failures();
         let depth = self.footage_depth(request);
@@ -1297,13 +1311,14 @@ impl Renderer {
             undrawn: Vec::new(),
             stills: None,
         };
-        let Some(graph) = graph::build_layer_image(
+        let Some(graph) = graph::build_layer_input(
             comp,
             request,
             &mut resolver,
             &self.effects,
             Some(frames),
             dep,
+            by,
             region,
             room,
         )?
