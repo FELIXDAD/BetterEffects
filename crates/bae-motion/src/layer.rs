@@ -664,6 +664,7 @@ pub struct CreateLayersParams {
 
 impl Command for CreateLayers {
     type Params = CreateLayersParams;
+    bae_model::read_command_params!(CreateLayersParams { layers });
     type Output = LayersOutput;
     const ID: &'static str = "layer.create_many";
     const TITLE: &'static str = "New Layers";
@@ -792,6 +793,7 @@ pub struct ReorderLayersParams {
 
 impl Command for ReorderLayers {
     type Params = ReorderLayersParams;
+    bae_model::read_command_params!(ReorderLayersParams { layers, index });
     type Output = ();
     const ID: &'static str = "layer.reorder";
     const TITLE: &'static str = "Reorder Layers";
@@ -1065,6 +1067,12 @@ pub struct PasteLayersParams {
 
 impl Command for PasteLayers {
     type Params = PasteLayersParams;
+    bae_model::read_command_params!(PasteLayersParams {
+        comp,
+        layers,
+        above = default,
+        time = default,
+    });
     type Output = LayersOutput;
     const ID: &'static str = "layer.paste";
     const TITLE: &'static str = "Paste";
@@ -1195,6 +1203,7 @@ pub struct LayersParams {
 
 impl Command for DuplicateLayers {
     type Params = LayersParams;
+    bae_model::read_command_params!(LayersParams { layers });
     type Output = LayersOutput;
     const ID: &'static str = "layer.duplicate";
     const TITLE: &'static str = "Duplicate";
@@ -1233,6 +1242,7 @@ fn default_true() -> bool {
 
 impl Command for SplitLayers {
     type Params = SplitLayersParams;
+    bae_model::read_command_params!(SplitLayersParams { layers, time, above = default_true });
     type Output = LayersOutput;
     const ID: &'static str = "layer.split";
     const TITLE: &'static str = "Split Layer";
@@ -1285,6 +1295,11 @@ pub struct TrimLayersParams {
 
 impl Command for TrimLayers {
     type Params = TrimLayersParams;
+    bae_model::read_command_params!(TrimLayersParams {
+        layers,
+        in_point = default,
+        out_point = default,
+    });
     type Output = ();
     const ID: &'static str = "layer.trim";
     const TITLE: &'static str = "Trim Layer";
@@ -1368,6 +1383,13 @@ fn map_values(spec: &mut AttrSpec, mut f: impl FnMut(&Value) -> Option<Value>) {
 
 impl Command for SetParent {
     type Params = SetParentParams;
+    bae_model::read_command_params!(SetParentParams {
+        layers,
+        parent = default,
+        keep_transform = yes,
+        time = default,
+        move_to_parent = default,
+    });
     type Output = ();
     const ID: &'static str = "layer.set_parent";
     const TITLE: &'static str = "Set Parent";
@@ -1501,6 +1523,7 @@ pub struct ShiftLayersParams {
 
 impl Command for ShiftLayers {
     type Params = ShiftLayersParams;
+    bae_model::read_command_params!(ShiftLayersParams { layers, delta });
     type Output = ();
     const ID: &'static str = "layer.shift_time";
     const TITLE: &'static str = "Move Layer in Time";
@@ -1551,6 +1574,11 @@ pub struct SequenceLayersParams {
 
 impl Command for SequenceLayers {
     type Params = SequenceLayersParams;
+    bae_model::read_command_params!(SequenceLayersParams {
+        layers,
+        overlap = default,
+        transition = default,
+    });
     type Output = ();
     const ID: &'static str = "layer.sequence";
     const TITLE: &'static str = "Sequence Layers";
@@ -1663,6 +1691,7 @@ pub fn slip_limit(stage: &bae_model::Stage, layer: &PrimPath, delta: Time) -> Ti
 
 impl Command for SlipLayers {
     type Params = SlipLayersParams;
+    bae_model::read_command_params!(SlipLayersParams { layers, delta, keys = default });
     type Output = ();
     const ID: &'static str = "layer.slip";
     const TITLE: &'static str = "Slip Edit";
@@ -1887,6 +1916,14 @@ pub struct SetLayerAttrParams {
 
 impl Command for SetLayerAttr {
     type Params = SetLayerAttrParams;
+    bae_model::read_command_params!(SetLayerAttrParams {
+        layers,
+        attr,
+        value,
+        sampling = default,
+        enable_comp_switch = default,
+        nested = default,
+    });
     type Output = ();
     const ID: &'static str = "layer.set_attr";
     const TITLE: &'static str = "Change Layers";
@@ -2103,6 +2140,7 @@ pub struct SoloOnlyParams {
 
 impl Command for SoloOnly {
     type Params = SoloOnlyParams;
+    bae_model::read_command_params!(SoloOnlyParams { layer });
     type Output = ();
     const ID: &'static str = "layer.solo_only";
     const TITLE: &'static str = "Change Layers";
@@ -2144,6 +2182,7 @@ pub struct DeleteLayersParams {
 
 impl Command for DeleteLayers {
     type Params = DeleteLayersParams;
+    bae_model::read_command_params!(DeleteLayersParams { layers, time = default });
     type Output = ();
     const ID: &'static str = "layer.delete";
     const TITLE: &'static str = "Delete Layers";
@@ -2184,6 +2223,7 @@ pub(crate) fn layers_showing(stage: &Stage, items: &[PrimPath]) -> Vec<PrimPath>
 
 impl Command for DeleteItems {
     type Params = DeleteItemsParams;
+    bae_model::read_command_params!(DeleteItemsParams { paths });
     type Output = ();
     const ID: &'static str = "item.delete";
     const TITLE: &'static str = "Delete";

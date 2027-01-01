@@ -198,6 +198,7 @@ pub struct ItemsOutput {
 
 impl Command for DuplicateItems {
     type Params = DuplicateItemsParams;
+    bae_model::read_command_params!(DuplicateItemsParams { items });
     type Output = ItemsOutput;
     const ID: &'static str = "item.duplicate";
     const TITLE: &'static str = "Duplicate";
@@ -237,6 +238,7 @@ pub struct PasteItemsParams {
 
 impl Command for PasteItems {
     type Params = PasteItemsParams;
+    bae_model::read_command_params!(PasteItemsParams { items, folder = default });
     type Output = ItemsOutput;
     const ID: &'static str = "item.paste";
     const TITLE: &'static str = "Paste";
