@@ -130,9 +130,13 @@ impl SettingsDialog {
     fn duplicate_skin(&mut self, from: &Skin) {
         let mut copy = from.clone();
         copy.id = skin::new_custom_id(&self.draft);
-        copy.name = tr("{name} Copy").replace("{name}", from.display_name());
+        copy.name = tr("{name} Copy")
+            .replace("{name}", from.display_name())
+            .chars()
+            .take(64)
+            .collect();
         copy.name_zh = String::new();
-        if !from.is_custom() {
+        if skin::preset(&from.id).is_some() {
             copy.base = from.id.clone();
         }
         self.store_skin(&copy);
@@ -157,6 +161,105 @@ impl SettingsDialog {
             self.display_changed = true;
         }
     }
+}
+
+/// Apply only changed fields. Unrelated widget metrics, layout and the
+/// original color and label tables must survive editing a skin.
+fn tune(skin: &mut Skin, section: &str, key: &str, value: toml::Value) -> Result<(), String> {
+    let mut tables = skin
+        .extension
+        .as_ref()
+        .map(|e| e.tables.clone())
+        .unwrap_or_default();
+    let table = tables
+        .entry(section.to_owned())
+        .or_insert_with(|| toml::Value::Table(Default::default()));
+    table
+        .as_table_mut()
+        .ok_or("invalid skin table")?
+        .insert(key.to_owned(), value);
+    let extension = bae_prefs::skin::resolve_extension(tables)?;
+    if skin::preset(&skin.base).is_none() {
+        skin.base = skin::ADOBE.to_owned();
+    }
+    skin.extension = Some(std::sync::Arc::new(extension));
+    Ok(())
+}
+
+impl SettingsDialog {
+    fn tune_skin(&mut self, ui: &mut Ui, skin: &mut Skin) {
+        use skin::Density;
+        let s = skin.style();
+        let mut change = None;
+        ui.label(RichText::new(tr("Customize Skin")).color(color::TEXT_STRONG));
+        let slider = |ui: &mut Ui, label: &str, mut v: f64, range, step: f64, unit: &str| {
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                ui.add_sized(vec2(118., 20.), egui::Label::new(tr(label)));
+                let (rect, _) = ui.allocate_exact_size(vec2(176., 20.), egui::Sense::hover());
+                changed = crate::widgets::ae_slider(ui, rect, &mut v, range, tr(label)).changed();
+                v = (v / step).round() * step;
+                ui.label(RichText::new(format!("{v}{unit}")).color(color::ACCENT));
+            });
+            changed.then_some(v)
+        };
+        if let Some(radius) = slider(
+            ui,
+            "Corner Radius",
+            f64::from(s.shape.radius.unwrap_or(3)),
+            0.0..=16.0,
+            1.,
+            "",
+        ) {
+            change = Some(("shape", "radius", toml::Value::Integer(radius as i64)));
+        }
+        let mut density = match s.shape.density {
+            Density::Compact => 0,
+            Density::Standard => 1,
+            Density::Roomy => 2,
+        };
+        ui.horizontal(|ui| {
+            ui.add_sized(vec2(118., 20.), egui::Label::new(tr("Spacing")));
+            if crate::widgets::dropdown(
+                ui,
+                "skin-density",
+                &mut density,
+                &[tr("Compact"), tr("Standard"), tr("Roomy")],
+                176.,
+            )
+            .changed()
+            {
+                let key = ["compact", "standard", "roomy"][density];
+                change = Some(("shape", "density", toml::Value::String(key.to_owned())));
+            }
+        });
+        if let Some(size) = slider(
+            ui,
+            "Interface Font Size",
+            f64::from(s.font.size),
+            f64::from(s.font.small.max(11.))..=16.0,
+            0.5,
+            "",
+        ) {
+            change = Some(("font", "size", toml::Value::Float(size)));
+        }
+        if let Some(percent) = slider(
+            ui,
+            "Panel Opacity",
+            f64::from(s.background.opacity) * 100.,
+            80.0..=100.0,
+            1.,
+            "%",
+        ) {
+            change = Some(("background", "opacity", toml::Value::Float(percent / 100.)));
+        }
+        if let Some((section, key, value)) = change {
+            match tune(skin, section, key, value) {
+                Ok(()) => self.store_skin(skin),
+                Err(message) => tracing::warn!("skin edit rejected: {message}"),
+            }
+        }
+    }
 
     /// Name, key colors and the contrast of body text.
     fn custom_skin_editor(&mut self, ui: &mut Ui, mut skin: Skin) {
@@ -164,7 +267,11 @@ impl SettingsDialog {
             field_label(ui, tr("Skin Name:"));
             let mut name = skin.name.clone();
             if ui
-                .add(egui::TextEdit::singleline(&mut name).desired_width(200.0))
+                .add(
+                    egui::TextEdit::singleline(&mut name)
+                        .char_limit(64)
+                        .desired_width(200.0),
+                )
                 .changed()
                 && !name.trim().is_empty()
             {
@@ -226,6 +333,7 @@ impl SettingsDialog {
                 }
             }
         });
+        self.tune_skin(ui, &mut skin);
         let p = &skin.colors;
         let body = [p.panel, p.surface, p.field, p.row, p.selected]
             .into_iter()
@@ -382,6 +490,25 @@ fn card(ui: &mut Ui, skin: &Skin, selected: bool) -> egui::Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tuning_round_trips_without_replacing_other_metrics_or_the_base() {
+        let source = "skin_version = 2\nbase='nord'\n[parts]\nknob=9";
+        let mut custom = Skin::from_toml("custom-1", source).unwrap();
+        let colors = custom.colors;
+        tune(&mut custom, "shape", "radius", 12_i64.into()).unwrap();
+        tune(&mut custom, "font", "size", 14_f64.into()).unwrap();
+        tune(&mut custom, "background", "opacity", 0.88_f64.into()).unwrap();
+        let saved = Skin::from_json(&custom.id, &custom.to_json()).unwrap();
+        assert_eq!(saved.base, "nord");
+        assert_eq!(saved.colors, colors);
+        assert_eq!(saved.style().parts.knob, 9.);
+        assert_eq!(saved.style().shape.radius, Some(12));
+        assert_eq!(saved.style().font.size, 14.);
+        assert_eq!(saved.style().background.opacity, 0.88);
+        assert!(tune(&mut custom, "font", "size", 100_f64.into()).is_err());
+        assert_eq!(custom, saved);
+    }
+
     #[test]
     fn hovering_waits_and_does_not_save_or_notify_the_project() {
         let mut dialog = SettingsDialog::default();

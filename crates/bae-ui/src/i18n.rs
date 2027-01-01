@@ -368,6 +368,13 @@ const ZH: &[(&str, &str)] = &[
     ("Value", "值"),
     // Preferences ▸ Appearance ▸ Skin (`settings::skins`, docs/ui/skins.md).
     ("Duplicate as Custom Skin", "复制为自定义皮肤"),
+    ("Customize Skin", "自己调"),
+    ("Corner Radius", "圆角半径"),
+    ("Spacing", "间距"),
+    ("Compact", "紧凑"),
+    ("Roomy", "宽松"),
+    ("Interface Font Size", "界面字号"),
+    ("Panel Opacity", "面板不透明度"),
     ("Import Skin...", "导入皮肤..."),
     ("Export Skin...", "导出皮肤..."),
     ("Delete Skin", "删除皮肤"),
