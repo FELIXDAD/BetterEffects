@@ -1,0 +1,74 @@
+name: SDK 018 Linux save and isolated toolbar checks
+on:
+  push:
+    branches: ['tmp/sdk-018-d-second-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  PYTHONUTF8: '1'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  RUST_BACKTRACE: '0'
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 26
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          save-if: false
+      - name: Software Vulkan
+        run: |
+          sudo apt-get update -q -o Acquire::Retries=2 > "$RUNNER_TEMP/apt.log"
+          sudo apt-get install -yq --no-install-recommends -o Acquire::Retries=2 libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers libx11-dev > "$RUNNER_TEMP/install.log"
+      - name: Shell save states and Clippy
+        run: bash .github/checks.sh tests
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-018-ubuntu
+          path: results/
+          retention-days: 5
+  tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 26
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          save-if: false
+      - name: Software Vulkan
+        run: |
+          sudo apt-get update -q -o Acquire::Retries=2 > "$RUNNER_TEMP/apt.log"
+          sudo apt-get install -yq --no-install-recommends -o Acquire::Retries=2 libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers libx11-dev > "$RUNNER_TEMP/install.log"
+      - name: Separate toolbar draft and Clippy
+        run: bash .github/checks.sh tools
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-018-tools
+          path: results/
+          retention-days: 5
