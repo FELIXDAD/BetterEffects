@@ -11,6 +11,12 @@ const SLIDE: f64 = 0.18;
 const END: f64 = 0.30;
 const LIMIT: usize = 200;
 
+// A headless panel test has no desktop user. Its preference comes from
+// the egui style (zero animation time) instead of the host's login session.
+fn reduced_motion() -> bool {
+    !cfg!(test) && bae_platform::system::reduced_motion()
+}
+
 #[derive(Default)]
 pub(super) struct Motion {
     view: Option<(PrimPath, Rect, Time, Time, f32, f32)>,
@@ -203,8 +209,7 @@ impl Motion {
                 }
                 if touched.len() > LIMIT {
                     self.active.clear();
-                    self.fade =
-                        (busy.is_empty() && !bae_platform::system::reduced_motion()).then_some(now);
+                    self.fade = (busy.is_empty() && !reduced_motion()).then_some(now);
                     return;
                 }
             }
@@ -213,7 +218,7 @@ impl Motion {
         if touched.is_empty() {
             return;
         }
-        if bae_platform::system::reduced_motion() {
+        if reduced_motion() {
             self.active.clear();
             self.fade = None;
             return;
@@ -309,7 +314,7 @@ impl Motion {
             let list = g.entry(id);
             for i in 0..list.next_idx().0 {
                 list.mutate_shape(ShapeIdx(i), |s| {
-                    if !s.clip_rect.intersects(graph) || s.clip_rect.left() < graph.left() {
+                    if !s.clip_rect.intersects(graph) {
                         return;
                     }
                     match &mut s.shape {
@@ -352,6 +357,9 @@ impl Motion {
                         }
                         _ => return,
                     };
+                    if c.x < graph.left() - 7. || c.x > graph.right() + 7. {
+                        return;
+                    }
                     let Some((_, _, movement, xs)) =
                         tracks.iter_mut().find(|(y, ..)| (*y - c.y).abs() < 0.6)
                     else {
