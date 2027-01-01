@@ -16,7 +16,6 @@ bae-vision.workspace = true
 half.workspace = true
 parking_lot.workspace = true
 png.workspace = true
-image = { workspace = true, features = ["jpeg"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 bae-interop-ae.workspace = true
 bae-interop-psd.workspace = true

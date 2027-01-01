@@ -614,14 +614,8 @@ fn image(ui: &egui::Ui, window: &ScriptWindow, n: u64) -> Option<egui::TextureHa
             _ => return None,
         };
         let pixels = if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-            use image::ImageDecoder as _;
-            let jpeg = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&bytes)).ok()?;
-            let (w, h) = jpeg.dimensions();
-            if u64::from(w) * u64::from(h) > 16 * 1024 * 1024 {
-                return None;
-            }
-            let rgba = image::DynamicImage::from_decoder(jpeg).ok()?.into_rgba8();
-            egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba)
+            let jpeg = bae_media::small::Small::unpack(bytes, 16 * 1024 * 1024)?;
+            egui::ColorImage::from_rgba_premultiplied(jpeg.size.map(|n| n as usize), &jpeg.rgba)
         } else {
             decode_png(&bytes)?
         };
@@ -991,9 +985,8 @@ fn follow(
         };
         if wanted {
             tell(kind, json!([at.x, at.y, number]));
-            // A secondary click is a MouseEvent, not an activation of the
-            // button. An Image can also listen without being a push button.
-            if kind == "mouseup" && over && click {
+            // Only onClick delivers primary clicks to the script's listeners.
+            if kind == "mouseup" && button != Primary && over && click {
                 tell("click", json!([at.x, at.y, number]));
             }
         }
@@ -1185,7 +1178,9 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
             match node["type"].as_str().unwrap_or_default() {
                 // Drawn by the script (`onDraw`), a button is no less one.
                 "button" | "iconbutton" | "image" | "statictext" if !as_usual => {
-                    let presses = node["type"] == "button" || node["type"] == "iconbutton";
+                    let presses = node["type"] == "button"
+                        || node["type"] == "iconbutton"
+                        || (node["type"] == "image" && listens.0);
                     let sense = if presses {
                         egui::Sense::click()
                     } else {
@@ -1293,7 +1288,12 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                     let r = match (texture, node["type"].as_str(), fixed) {
                         (Some(t), Some("image"), _) => {
                             let s = fixed.unwrap_or_else(|| t.size_vec2());
-                            let (rect, r) = ui.allocate_exact_size(s, egui::Sense::hover());
+                            let sense = if listens.0 {
+                                egui::Sense::click()
+                            } else {
+                                egui::Sense::hover()
+                            };
+                            let (rect, r) = ui.allocate_exact_size(s, sense);
                             picture(ui, rect, &t, tint);
                             r
                         }

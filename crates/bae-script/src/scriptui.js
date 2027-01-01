@@ -1046,8 +1046,6 @@
           c._button = event.value && event.value[2] || 0;
         }
         try {
-          if (event.kind === "click" && c.type === "image" && !event.value[2] && typeof c.onClick === "function")
-            c.onClick();
           listen(c, event.kind, g.ScriptUI.environment.keyboardState, event.value);
         } catch (e) {
           if (!open()) throw e;

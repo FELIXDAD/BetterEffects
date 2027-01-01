@@ -1440,7 +1440,6 @@ dependencies = [
  "egui-wgpu",
  "flate2",
  "half",
- "image",
  "kurbo",
  "parking_lot",
  "png",

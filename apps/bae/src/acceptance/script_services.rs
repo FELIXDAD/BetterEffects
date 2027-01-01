@@ -1151,11 +1151,6 @@ fn jsx_include_and_eval_file_run_other_scripts() {
     );
 }
 
-/// As in AE, a docked panel that never calls `layout.layout()` shows its
-/// controls at their bounds and leaves out those without; a number given as
-/// a control's text shows as text; an iconbutton draws
-/// the PNG embedded in the script, its mouseover listener runs under the
-/// pointer and its click runs the callback.
 /// A real docked panel through the pointer, the event queue and the script
 /// runtime. A second click listener must not undo the first one's toggle.
 #[test]
@@ -1250,6 +1245,11 @@ fn scriptui_each_click_reaches_its_listener_once() {
     }
 }
 
+/// As in AE, a docked panel that never calls `layout.layout()` shows its
+/// controls at their bounds and leaves out those without; a number given as
+/// a control's text shows as text; an iconbutton draws
+/// the PNG embedded in the script, its mouseover listener runs under the
+/// pointer and its click runs the callback.
 #[test]
 fn scriptui_panel_controls_sit_at_their_bounds_with_icons_and_hover() {
     let mut icon = Vec::new();
