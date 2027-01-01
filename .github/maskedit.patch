@@ -1,0 +1,220 @@
+diff --git a/crates/bae-motion/src/effect.rs b/crates/bae-motion/src/effect.rs
+index 50d36b6ffd6..e30f3344463 100644
+--- a/crates/bae-motion/src/effect.rs
++++ b/crates/bae-motion/src/effect.rs
+@@ -1237,6 +1237,57 @@ impl bae_model::Command for ReorderEffects {
+ 
+ // ---------------------------------------------------------------------------
+ 
++/// Replace all references in one transaction so deletion never exposes a
++/// partially shifted parade to renderers or to an undo step.
++pub struct SetEffectMasks;
++
++#[derive(Deserialize, JsonSchema)]
++pub struct SetEffectMasksParams {
++    pub effect: PrimPath,
++    pub masks: Vec<PrimPath>,
++}
++
++impl bae_model::Command for SetEffectMasks {
++    type Params = SetEffectMasksParams;
++    type Output = ();
++    const ID: &'static str = "effect.set_masks";
++    const TITLE: &'static str = "Effect Mask References";
++    const DESCRIPTION: &'static str = "Set the ordered masks of an effect's compositing options.";
++
++    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
++        use bae_model::effect::mask_attr;
++        let layer = require_effect(tx.stage(), &p.effect)?;
++        ensure_unlocked(tx.stage(), [&layer])?;
++        let folder = child(&layer, "masks")?;
++        for mask in &p.masks {
++            if mask.parent().as_ref() != Some(&folder)
++                || !tx
++                    .stage()
++                    .prim(mask)
++                    .is_some_and(|m| m.is_a(&PrimType::MASK))
++            {
++                return Err(fail("an effect mask must belong to its own layer"));
++            }
++        }
++        let count = p.masks.len();
++        for (i, mask) in p.masks.into_iter().enumerate() {
++            set(tx, &p.effect, &mask_attr(i), Value::PrimRef(mask))?;
++        }
++        for i in count.. {
++            let attr = mask_attr(i);
++            if !tx
++                .stage()
++                .prim(&p.effect)
++                .is_some_and(|e| e.value(&attr).is_some())
++            {
++                break;
++            }
++            tx.clear_attr(&p.effect, &attr)?;
++        }
++        Ok(())
++    }
++}
++
+ pub struct SetEffectsEnabled;
+ 
+ #[derive(Deserialize, JsonSchema)]
+@@ -1648,6 +1699,7 @@ fn register(r: &mut CommandRegistry, defs: Arc<Registry<EffectDef>>) -> bae_inte
+         r.register(RemoveAllEffects),
+         r.register(ReorderEffects),
+         r.register(SetEffectsEnabled),
++        r.register(SetEffectMasks),
+         r.register(AudioAmplitude { defs: defs.clone() }),
+         r.register(crate::point_nulls::NullControllers { defs: defs.clone() }),
+         r.register(ResetEffects::new(defs.clone())),
+diff --git a/crates/bae-script/src/host.rs b/crates/bae-script/src/host.rs
+index 53bf159fa29..5705e0d327e 100644
+--- a/crates/bae-script/src/host.rs
++++ b/crates/bae-script/src/host.rs
+@@ -2646,6 +2646,16 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
+             }
+             Ok(Json::Null)
+         }
++        "effectMaskSlots" => {
++            let effect = path(args, "path")?;
++            let prim = view(s.stage(), &effect)?;
++            let slots: Vec<_> = (0..)
++                .map_while(|slot| prim.value(&bae_model::effect::mask_attr(slot))?.as_prim_ref())
++                .map(|mask| mask_index(s.stage(), mask))
++                .filter(|&place| place != 0)
++                .collect();
++            Ok(json!(slots))
++        }
+         "sample" => {
+             let (p, attr) = (path(args, "path")?, string(args, "attr")?);
+             if let Some(style) = style_value(&p, &attr).filter(|_| !s.stage().has_prim(&p)) {
+diff --git a/crates/bae-script/src/panel.rs b/crates/bae-script/src/panel.rs
+index 90dcaa33cf8..3f8122ab598 100644
+--- a/crates/bae-script/src/panel.rs
++++ b/crates/bae-script/src/panel.rs
+@@ -36,6 +36,7 @@ pub fn classify(id: &str) -> Option<Result<(), &'static str>> {
+         | "effect.remove_all"
+         | "effect.reorder"
+         | "effect.set_enabled"
++        | "effect.set_masks"
+         | "folder.create"
+         | "item.delete"
+         | "item.duplicate"
+diff --git a/crates/bae-script/src/prelude.js b/crates/bae-script/src/prelude.js
+index 9f03978a912..9297f16db96 100644
+--- a/crates/bae-script/src/prelude.js
++++ b/crates/bae-script/src/prelude.js
+@@ -2009,23 +2009,32 @@
+   var EFFECT_MASK = "compositing:mask", BUILT_IN = "ae:ADBE_Effect_Built_In_Params:";
+   function compositingOptions(layer, path, effect) {
+     // By its place among the layer's masks from 1; 0 is none.
+-    function mask() { return H("sample", { path: path, attr: EFFECT_MASK }) || 0; }
+-    function reference() {
+-      var one = group("Mask Reference 1", "ADBE Effect Mask", masks, function () {
+-        var p = keyless(new Property(path, EFFECT_MASK, "Mask Reference", "ADBE Effect Path Stream Ref", one));
++    function slots() { return H("effectMaskSlots", { path: path }); }
++    function change(slot, v) {
++      var all = layer.property("ADBE Mask Parade"), count = all.numProperties, next = slots();
++      if (typeof v !== "number" || v < 0 || v % 1 !== 0) g.__refuse("setValue", 1, v + " is not an unsigned integer.");
++      if (v > count) g.__refuse("setValue", 1, "Value " + v + " out of range 0 to " + count + ".");
++      if (slot > next.length) throw new RangeError("missing mask reference");
++      if (v) next[slot] = v;
++      else next.splice(slot, 1);
++      H("invoke", { id: "effect.set_masks", params: { effect: path, masks: next.map(function (i) { return all.property(i)._path; }) } });
++    }
++    function reference(slot) {
++      function mask() { return slots()[slot] || 0; }
++      var attr = slot ? EFFECT_MASK + ":" + (slot + 1) : EFFECT_MASK;
++      var one = group("Mask Reference " + (slot + 1), "ADBE Effect Mask", masks, function () {
++        var p = keyless(new Property(path, attr, "Mask Reference", "ADBE Effect Path Stream Ref", one));
+         return [Object.defineProperties(p, {
+           value: { get: mask }, valueAtTime: { value: mask }, numKeys: { value: 0 },
+           isModified: { get: function () { return mask() > 0; } },
+           propertyValueType: { get: function () { return g.PropertyValueType.MASK_INDEX; } },
+-          setValue: { value: function (v) {
+-            var all = layer.property("ADBE Mask Parade"), count = all.numProperties;
+-            if (typeof v !== "number" || v < 0 || v % 1 !== 0) g.__refuse("setValue", 1, v + " is not an unsigned integer.");
+-            if (v > count) g.__refuse("setValue", 1, "Value " + v + " out of range 0 to " + count + ".");
+-            if (v) H("invoke", { id: "attr.set", params: { path: path, attr: EFFECT_MASK, value: { type: "prim_ref", value: all.property(v)._path } } });
+-            else if (mask()) H("invoke", { id: "attr.clear", params: { path: path, attr: EFFECT_MASK } });
+-          } },
++          setValue: { value: function (v) { change(slot, v); } },
+         })];
+-      }, namedGroup);
++      }, {
++        get propertyType() { return g.PropertyType.NAMED_GROUP; },
++        get propertyIndex() { return slot + 1; },
++        remove: function () { change(slot, 0); },
++      });
+       return one;
+     }
+     var options = group("Compositing Options", "ADBE Effect Built In Params", effect, function () {
+@@ -2037,12 +2046,11 @@
+       });
+       return [masks, new Property(path, BUILT_IN + "ADBE_Effect_Mask_Opacity", "Effect Opacity", "ADBE Effect Mask Opacity", options), gpu];
+     }, namedGroup);
+-    var masks = group("Masks", "ADBE Effect Mask Parade", options, function () { return mask() ? [reference()] : []; }, {
+-      canAddProperty: function (name) { return name === "ADBE Effect Mask" && !mask(); },
+-      addProperty: function () {
+-        if (mask()) throw new Error("After Effects error: BAE limits an effect to one mask.");
+-        return reference();
+-      },
++    var masks = group("Masks", "ADBE Effect Mask Parade", options, function () {
++      return slots().map(function (_, slot) { return reference(slot); });
++    }, {
++      canAddProperty: function (name) { return name === "ADBE Effect Mask"; },
++      addProperty: function () { return reference(slots().length); },
+     });
+     return options;
+   }
+@@ -2082,16 +2090,11 @@
+     });
+     hide(eg, "_path", e.path);
+     hide(eg, "_also", e.also);
+-    // The mask the effect is limited to (Compositing Options), by its place on the layer, 0
+-    // for none; with `place` another. AE's plug-ins have words for it, scripts have none.
++    // The first mask, for older plug-in runners.
+     hide(eg, "__mask", function (place) {
+-      var masks = [], all = layer.property("ADBE Mask Parade"), i;
+-      for (i = 1; all && i <= all.numProperties; i++) masks.push(all.property(i)._path);
+-      if (place) {
+-        if (!masks[place - 1]) throw new RangeError("invalid mask index");
+-        H("invoke", { id: "attr.set", params: { path: e.path, attr: "compositing:mask", value: { type: "prim_ref", value: masks[place - 1] } } });
+-      } else if (place === 0) H("invoke", { id: "attr.clear", params: { path: e.path, attr: "compositing:mask" } });
+-      return H("sample", { path: e.path, attr: "compositing:mask" }) || 0;
++      var refs = eg.property("ADBE Effect Built In Params").property(1);
++      if (place !== undefined) (refs.numProperties ? refs.property(1) : refs.addProperty("ADBE Effect Mask")).property(1).setValue(place);
++      return refs.numProperties ? refs.property(1).property(1).value : 0;
+     });
+     if (puppet) __lib.puppetGroup(e.path, eg);
+     return eg;
+diff --git a/crates/bae-script/tests/scripts.rs b/crates/bae-script/tests/scripts.rs
+index 9bd3420fbc4..a5885992f9f 100644
+--- a/crates/bae-script/tests/scripts.rs
++++ b/crates/bae-script/tests/scripts.rs
+@@ -6250,3 +6250,24 @@ fn blend_mode_numbers_round_trip_without_changing_the_project_schema() {
+         Some(Value::Enum("multiply".into()))
+     );
+ }
++
++#[test]
++fn effect_mask_references_append_replace_and_close_gaps() {
++    let mut fx = Fx::new();
++    let out = fx.ok(r#"
++        var c = app.project.items.addComp('Pair',64,64,1,4,24);
++        var l = c.layers.addSolid([1,0,0],"A",64,64,1);
++        for (var i=0;i<3;i++) l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
++        var e = l.property("Effects").addProperty("ADBE Gaussian Blur 2");
++        var refs = e.property("ADBE Effect Built In Params").property(1);
++        function add(k) { refs.addProperty("ADBE Effect Mask").property(1).setValue(k); }
++        function list() { var a=[]; for (var i=1;i<=refs.numProperties;i++) a.push(refs.property(i).property(1).value); return a; }
++        add(3); add(1);
++        var out = [list(),refs.property(2).propertyIndex];
++        refs.property(1).property(1).setValue(2); out.push(list());
++        try { refs.property(2).property(1).setValue(7); } catch (error) { out.push(list()); }
++        refs.property(1).remove(); out.push(list(),e.__mask());
++        e.__mask(0); out.push(list()); out
++    "#);
++    assert_eq!(out, norm(json!([[3, 1], 2, [2, 1], [2, 1], [1], 1, []])));
++}

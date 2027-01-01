@@ -1,0 +1,52 @@
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -99,2 +99,2 @@ AEGP Comp Suite	AEGP_SetShowBlendModes	part	按合成 ID 打开时间轴并切
++++ b/crates/bae-aex-runner/src/aegp/idle_effects.rs
+@@ -178,0 +179,5 @@ fn change_effect(number: u32, body: &str) -> Result<String, ae::A_Err> {
+@@ -179,0 +185,6 @@ fn param_body(param: u32, body: &str) -> String {
+@@ -335,11 +346 @@ pub(super) fn turn(number: u32, on: bool) -> Result<(), ae::A_Err> {
+@@ -350 +351,6 @@ pub(super) unsafe extern "C" fn num_masks(
+@@ -352 +358 @@ pub(super) unsafe extern "C" fn num_masks(
+@@ -355 +361 @@ pub(super) unsafe extern "C" fn num_masks(
+@@ -361,5 +367,2 @@ pub(super) unsafe extern "C" fn mask_id(
+@@ -367 +370 @@ pub(super) unsafe extern "C" fn mask_id(
+@@ -370 +373,45 @@ pub(super) unsafe extern "C" fn mask_id(
+@@ -377,8 +424 @@ pub(super) unsafe extern "C" fn add_mask(
+@@ -392,5 +432,4 @@ pub(super) unsafe extern "C" fn remove_mask(
+@@ -407,8 +446 @@ pub(super) unsafe extern "C" fn set_mask(
+@@ -557,0 +590,58 @@ mod tests {
++++ b/crates/bae-anim/src/eval.rs
+@@ -740,0 +741 @@ pub(crate) struct CompiledEffect {
+@@ -1823,0 +1825,7 @@ fn compile_layer(
+@@ -1836 +1844,2 @@ fn compile_layer(
+@@ -3217,0 +3227 @@ fn sample_effect(e: &CompiledEffect, cx: &Cx<'_, '_>) -> EvaluatedEffect {
++++ b/crates/bae-anim/src/evaluated.rs
+@@ -510,0 +511,3 @@ pub struct EvaluatedEffect {
++++ b/crates/bae-model/src/effect.rs
+@@ -71,0 +72,10 @@ pub const MASK_ATTR: &str = "compositing:mask";
++++ b/crates/bae-motion/src/effect.rs
+@@ -1239,0 +1240,51 @@ impl bae_model::Command for ReorderEffects {
+@@ -1650,0 +1702 @@ fn register(r: &mut CommandRegistry, defs: Arc<Registry<EffectDef>>) -> bae_inte
++++ b/crates/bae-render/src/anim.rs
+@@ -1027 +1027,6 @@ impl AnimEvaluator {
+@@ -1053,12 +1058,22 @@ impl AnimEvaluator {
++++ b/crates/bae-render/src/graph.rs
+@@ -7003 +7003,2 @@ impl Builder<'_, '_> {
+@@ -7005,6 +7005,0 @@ impl Builder<'_, '_> {
+@@ -7051,3 +7046,18 @@ impl Builder<'_, '_> {
++++ b/crates/bae-render/tests/masks.rs
+@@ -1643,0 +1644,74 @@ fn masks_that_do_not_mask_stay_for_effects_to_draw_along() {
++++ b/crates/bae-script/src/host.rs
+@@ -2648,0 +2649,10 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
++++ b/crates/bae-script/src/panel.rs
+@@ -38,0 +39 @@ pub fn classify(id: &str) -> Option<Result<(), &'static str>> {
++++ b/crates/bae-script/src/prelude.js
+@@ -2012,4 +2012,15 @@
+@@ -2020,7 +2031 @@
+@@ -2028 +2033,5 @@
+@@ -2040,6 +2049,5 @@
+@@ -2085,2 +2093 @@
+@@ -2088,7 +2095,3 @@
++++ b/crates/bae-script/tests/scripts.rs
+@@ -6252,0 +6253,21 @@ fn blend_mode_numbers_round_trip_without_changing_the_project_schema() {
++++ b/crates/bae-ui-motion/src/content_aware_fill.rs
+@@ -272,0 +273 @@ impl FillPanel {

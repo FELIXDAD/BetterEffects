@@ -1,0 +1,284 @@
+diff --git a/crates/bae-anim/src/eval.rs b/crates/bae-anim/src/eval.rs
+index bf13c951109..970d1e43b0f 100644
+--- a/crates/bae-anim/src/eval.rs
++++ b/crates/bae-anim/src/eval.rs
+@@ -738,6 +738,7 @@ pub(crate) struct CompiledEffect {
+     pub(crate) children: Vec<Arc<CompiledPrim>>,
+     /// [`bae_model::effect::MASK_ATTR`].
+     pub(crate) mask: Option<PrimPath>,
++    pub(crate) additional_masks: Option<Arc<[PrimPath]>>,
+     /// [`bae_model::effect::OPACITY_ATTR`].
+     pub(crate) opacity: Prop,
+     /// What the tokens among `params` stand for stays in memory with them.
+@@ -1821,6 +1822,13 @@ fn compile_layer(
+         let name = ev.value(fx::NAME).and_then(Value::as_str);
+         let name = name.unwrap_or(ev.name()).to_owned();
+         let defaults = crate::effect_params::default_effect_names(&match_name);
++        let mask = setting_ref(&ev, bae_model::effect::MASK_ATTR);
++        let additional_masks = mask.as_ref().and_then(|_| {
++            let more: Vec<_> = (1..)
++                .map_while(|slot| setting_ref(&ev, &bae_model::effect::mask_attr(slot)))
++                .collect();
++            (!more.is_empty()).then(|| Arc::from(more))
++        });
+         Some(CompiledEffect {
+             elsewhere: bae_model::effect::names_elsewhere(&defaults, &name),
+             fixed_params: fixed_params(&params),
+@@ -1833,7 +1841,8 @@ fn compile_layer(
+             enabled: setting(&ev, et, fx::ENABLED)
+                 .and_then(|v| v.as_bool())
+                 .unwrap_or(true),
+-            mask: setting_ref(&ev, bae_model::effect::MASK_ATTR),
++            mask,
++            additional_masks,
+             opacity: Prop::read(
+                 &ev,
+                 Some(et),
+@@ -3215,6 +3224,7 @@ fn sample_effect(e: &CompiledEffect, cx: &Cx<'_, '_>) -> EvaluatedEffect {
+         params,
+         children: e.children.iter().map(|c| sample_generic(c, cx)).collect(),
+         mask: e.mask.clone(),
++        additional_masks: e.additional_masks.clone(),
+         opacity: (e.opacity.f64(cx) / 100.0).clamp(0.0, 1.0),
+     }
+ }
+diff --git a/crates/bae-anim/src/evaluated.rs b/crates/bae-anim/src/evaluated.rs
+index 90f65727214..099dead794a 100644
+--- a/crates/bae-anim/src/evaluated.rs
++++ b/crates/bae-anim/src/evaluated.rs
+@@ -508,6 +508,9 @@ pub struct EvaluatedEffect {
+     /// The mask of its layer it is limited to (Compositing Options > Masks,
+     /// [`bae_model::effect::MASK_ATTR`]).
+     pub mask: Option<PrimPath>,
++    /// Further references in the order of the effect's mask parade.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub additional_masks: Option<Arc<[PrimPath]>>,
+     /// How much of its result shows, 0 to 1 (Compositing Options > Effect Opacity,
+     /// [`bae_model::effect::OPACITY_ATTR`]).
+     pub opacity: f64,
+diff --git a/crates/bae-model/src/effect.rs b/crates/bae-model/src/effect.rs
+index 8975441f464..e541253f83c 100644
+--- a/crates/bae-model/src/effect.rs
++++ b/crates/bae-model/src/effect.rs
+@@ -69,6 +69,16 @@ pub const fn layer_stage_id(layer_id: u32) -> u32 {
+ /// limited to (Compositing Options > Masks): a reference to a `Mask` prim.
+ pub const MASK_ATTR: &str = "compositing:mask";
+ 
++/// Zero-based mask reference slot. Keep the original attribute for slot zero
++/// so a single reference round-trips through older projects unchanged.
++pub fn mask_attr(slot: usize) -> std::borrow::Cow<'static, str> {
++    if slot == 0 {
++        MASK_ATTR.into()
++    } else {
++        format!("{MASK_ATTR}:{}", slot + 1).into()
++    }
++}
++
+ /// Attribute of an effect instance: how much of its result shows, in percent (Compositing
+ /// Options > Effect Opacity; 100 when it is not there). Named as what an AE project keeps in
+ /// its `ADBE Effect Built In Params`: BAE kept it so before it drew it.
+diff --git a/crates/bae-render/src/anim.rs b/crates/bae-render/src/anim.rs
+index a482eeabca0..f5628d6b46e 100644
+--- a/crates/bae-render/src/anim.rs
++++ b/crates/bae-render/src/anim.rs
+@@ -1024,7 +1024,12 @@ impl AnimEvaluator {
+             // A mask an effect is limited to (Compositing Options > Masks) does not mask,
+             // even with the effect switched off (AE 26.2.1).
+             let limits = |m: &bae_anim::EvaluatedMask| {
+-                l.effects.iter().any(|e| e.mask.as_ref() == Some(&m.path))
++                l.effects.iter().any(|e| {
++                    e.mask.as_ref() == Some(&m.path)
++                        || e.additional_masks
++                            .as_deref()
++                            .is_some_and(|more| more.contains(&m.path))
++                })
+             };
+             let render_mask = |m: &bae_anim::EvaluatedMask| RenderMask {
+                 path: m.path.clone(),
+@@ -1050,18 +1055,28 @@ impl AnimEvaluator {
+                     mask
+                 })
+                 .collect();
+-            out.effect_limits = l
+-                .effects
+-                .iter()
+-                .filter_map(|e| {
+-                    let mask = l.masks.iter().find(|m| Some(&m.path) == e.mask.as_ref());
+-                    (mask.is_some() || e.opacity < 1.0).then(|| EffectLimit {
+-                        effect: e.path.clone(),
+-                        mask: mask.map(render_mask),
+-                        opacity: e.opacity as f32,
+-                    })
+-                })
+-                .collect();
++            // Keep each effect's references contiguous, in the order chosen
++            // by the user. Apply its opacity once, after combining coverage.
++            for e in &l.effects {
++                let limit = |mask| EffectLimit {
++                    effect: e.path.clone(),
++                    mask,
++                    opacity: e.opacity as f32,
++                };
++                let before = out.effect_limits.len();
++                for path in e
++                    .mask
++                    .iter()
++                    .chain(e.additional_masks.as_deref().unwrap_or_default())
++                {
++                    if let Some(mask) = l.masks.iter().find(|m| m.path == *path) {
++                        out.effect_limits.push(limit(Some(render_mask(mask))));
++                    }
++                }
++                if before == out.effect_limits.len() && e.opacity < 1.0 {
++                    out.effect_limits.push(limit(None));
++                }
++            }
+             out.layer_styles =
+                 l.layer_styles
+                     .as_ref()
+diff --git a/crates/bae-render/src/graph.rs b/crates/bae-render/src/graph.rs
+index 7a459f80a7a..d1df5e436b7 100644
+--- a/crates/bae-render/src/graph.rs
++++ b/crates/bae-render/src/graph.rs
+@@ -7000,14 +7000,9 @@ impl Builder<'_, '_> {
+                     starts: layers.len() - read,
+                 })
+             });
+-        let limit = (layer.effect_limits.iter()).find(|limit| limit.effect == instance.path);
++        let mut limits = layer.effect_limits.iter();
++        let limit = limits.find(|limit| limit.effect == instance.path);
+         let opacity = limit.map_or(1.0, |limit| limit.opacity);
+-        let limit = limit
+-            .and_then(|limit| limit.mask.clone())
+-            .map(|mask| RenderMask {
+-                mode: crate::blend::MaskMode::Add,
+-                ..mask
+-            });
+         let settings = h.finish();
+         rect.hash(&mut h);
+         let read = layers[..read].iter().map(|(_, n)| n);
+@@ -7048,9 +7043,24 @@ impl Builder<'_, '_> {
+         });
+         // Compositing Options > Masks: the effect's result inside the mask,
+         // its input outside (AE 26.2.1, tests/aep t30).
+-        let inside = limit.and_then(|mut limit| {
+-            let limit = std::slice::from_mut(&mut limit);
+-            self.coverage(comp, layer, limit, frame.layer_bounds, scale)
++        let inside = limit.and_then(|first| {
++            let mut first_mask = first.mask.clone()?;
++            let mut more = limits
++                .take_while(|next| next.effect == first.effect)
++                .filter_map(|next| next.mask.clone())
++                .peekable();
++            if more.peek().is_none() {
++                first_mask.mode = crate::blend::MaskMode::Add;
++                return self.coverage(
++                    comp,
++                    layer,
++                    std::slice::from_mut(&mut first_mask),
++                    frame.layer_bounds,
++                    scale,
++                );
++            }
++            let mut masks = std::iter::once(first_mask).chain(more).collect::<Vec<_>>();
++            self.coverage(comp, layer, &mut masks, frame.layer_bounds, scale)
+         });
+         let node = match inside {
+             Some(inside) => self.over_input(layer, input, node, MixCoverage::Alpha(inside)),
+diff --git a/crates/bae-render/tests/masks.rs b/crates/bae-render/tests/masks.rs
+index e5d9674d979..b97c5a9e781 100644
+--- a/crates/bae-render/tests/masks.rs
++++ b/crates/bae-render/tests/masks.rs
+@@ -1641,6 +1641,80 @@ fn masks_that_do_not_mask_stay_for_effects_to_draw_along() {
+     );
+ }
+ 
++#[test]
++fn effect_references_combine_in_parade_order_without_cutting_the_layer() {
++    let mut b = SceneBuilder::new();
++    let comp = b
++        .comp("Pair", 120, 40, FrameRate::FPS_30, Time::from_seconds(1.))
++        .unwrap();
++    let layer = b
++        .solid_layer(&comp, "Red", [1., 0., 0., 1.], [120, 40], [0., 0.])
++        .unwrap();
++    let right = b
++        .mask(&layer, "Right", rect_path(40., 0., 120., 40.), "intersect")
++        .unwrap();
++    let left = b
++        .mask(&layer, "Left", rect_path(0., 0., 80., 40.), "add")
++        .unwrap();
++    b.prim(&format!("{}/effects", layer.as_str()), "Folder")
++        .unwrap();
++    let fx = b
++        .prim(&format!("{}/effects/paint", layer.as_str()), "Effect")
++        .unwrap();
++    b.set(&fx, "match_name", Value::String("test.blue".into()))
++        .unwrap();
++    b.set(
++        &fx,
++        bae_model::effect::MASK_ATTR,
++        Value::PrimRef(left.clone()),
++    )
++    .unwrap();
++    b.set(
++        &fx,
++        &bae_model::effect::mask_attr(1),
++        Value::PrimRef(right.clone()),
++    )
++    .unwrap();
++    let stage = b.into_stage();
++    let rc = AnimEvaluator::new(None)
++        .evaluate(&stage, &comp, Time::ZERO)
++        .unwrap();
++    let red = &rc.layers[0];
++    assert_eq!(
++        red.effect_limits
++            .iter()
++            .filter_map(|l| l.mask.as_ref().map(|m| &m.path))
++            .collect::<Vec<_>>(),
++        [&left, &right]
++    );
++    assert!(red.masks.iter().all(|m| m.mode == MaskMode::None));
++    let Some(gpu) = gpu() else { return };
++    let mut r = Renderer::new(gpu);
++    r.effects_mut().register(Arc::new(Paint(
++        EffectDef {
++            match_name: "test.blue".into(),
++            name: "Blue".into(),
++            category: String::new(),
++            plugin: None,
++            params: Vec::new(),
++            thread_safe: true,
++            gpu: true,
++        },
++        wgpu::Color::BLUE,
++    )));
++    let frame = r.render_frame(&rc, &RenderRequest::full()).unwrap();
++    let image = r.read_rgba8(&frame, OutputAlpha::Straight).unwrap();
++    for (x, want) in [
++        (20, [255, 0, 0, 255]),
++        (60, [0, 0, 255, 255]),
++        (100, [255, 0, 0, 255]),
++    ] {
++        let i = ((20 * image.width + x) * 4) as usize;
++        assert_eq!(&image.data[i..i + 4], &want);
++    }
++    println!("red, blue, red at x = 20, 60, 100");
++}
++
+ /// An effect limited to a mask of its layer (Compositing Options > Masks,
+ /// `compositing:mask`): its result inside the mask, the layer as it was
+ /// before the effect outside, and the mask no longer masks the layer, also
+diff --git a/crates/bae-ui-motion/src/content_aware_fill.rs b/crates/bae-ui-motion/src/content_aware_fill.rs
+index fc217b4d7ce..1e2cc31373b 100644
+--- a/crates/bae-ui-motion/src/content_aware_fill.rs
++++ b/crates/bae-ui-motion/src/content_aware_fill.rs
+@@ -270,6 +270,7 @@ impl FillPanel {
+                 enabled: true,
+                 children: Vec::new(),
+                 mask: None,
++                additional_masks: None,
+                 opacity: 1.0,
+                 params: [
+                     ("0001", Value::Int(1)),
