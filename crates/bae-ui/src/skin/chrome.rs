@@ -8,7 +8,7 @@ pub(crate) fn apply(style: SkinStyle) {
 
     crate::dialog::bind_buttons(style);
 
-    // Dropdown
+    crate::widgets::bind_dropdown(style);
 
     // Slider
 
