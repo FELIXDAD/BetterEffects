@@ -680,7 +680,12 @@ impl Form {
                     }
                 }
                 let invite = self.entered();
-                match dialog::buttons_labeled(ui, invite.is_some(), tr("Review"), tr("Cancel")) {
+                match dialog::buttons_labeled(
+                    ui,
+                    invite.is_some(),
+                    tr("View Invitation"),
+                    tr("Cancel"),
+                ) {
                     Outcome::Ok => {
                         self.confirmed = invite;
                         self.input.clear();
@@ -820,7 +825,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Ask for a link the first time you join a team.",
         "首次加入团队请使用邀请链接。",
     ),
-    ("Review", "查看邀请"),
+    ("View Invitation", "查看邀请"),
     ("Connecting…", "正在连接…"),
     ("Automatic", "自动"),
     ("Access", "权限"),
