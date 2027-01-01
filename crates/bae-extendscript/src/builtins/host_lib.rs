@@ -191,6 +191,9 @@ pub fn install(vm: &mut Vm) {
         } else {
             Some(vm.to_key(&c.arg(3))?)
         };
+        if let Value::Object(proto) = c.arg(0) {
+            vm.heap.get_mut(proto).host_reference = true;
+        }
         vm.host_lib.identities.push(Identity {
             prototype: c.arg(0),
             member,
@@ -321,9 +324,7 @@ pub fn install(vm: &mut Vm) {
             Value::Null => None,
             _ => return vm.throw(ErrorKind::Type, "Object.create needs an object or null"),
         };
-        let o = vm
-            .heap
-            .alloc(Object::new(proto, Class::Object, Kind::Ordinary));
+        let o = vm.with_prototype(proto);
         if let Value::Object(props) = c.arg(1) {
             for k in vm.enumerable_own_keys(props) {
                 let key = vm.to_key(&k)?;
