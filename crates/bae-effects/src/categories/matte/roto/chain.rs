@@ -639,7 +639,7 @@ mod tests {
                 (STROKE_MODES, Value::FloatList(vec![0., mode, 1.])),
             ],
         };
-        let route = |effect, base, end| {
+        let route = |effect: &bae_render::RenderEffect, base, end| {
             let p = EffectParams {
                 time: at(end),
                 time_step: at(1),
