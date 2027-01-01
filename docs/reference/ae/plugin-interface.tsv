@@ -1,5 +1,5 @@
 类	属于	AE 26 给的版本	名字	BAE	怎么回应	在哪（crates/bae-aex-runner/src）	测试	和 AE 26.2.1 比过
-接口函数	AE Plugin Helper Suite	1	PF_GetCurrentTool	和 AE 不同	永远答“选取工具”	host/events.rs:83		
+接口函数	AE Plugin Helper Suite	1	PF_GetCurrentTool	一半	自绘按事件取当前工具，其他命令查询工具条。AE 已测七组映射，统一摄像机无对应工具	host/events.rs:151	有	量过
 接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalContextFromInstanceContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromRenderContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromQueryContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
@@ -608,7 +608,7 @@
 接口函数	AEGP Render Queue Item Suite	4 5	AEGP_DeleteRQItem	做了		aegp/queue.rs:348	有	
 接口函数	AEGP Render Queue Suite	1	AEGP_AddCompToRenderQueue	做了		aegp/queue.rs:107	有	量过
 接口函数	AEGP Render Queue Suite	1	AEGP_SetRenderQueueState	做了		aegp/queue.rs:123		
-接口函数	AEGP Render Queue Suite	1	AEGP_GetRenderQueueState	和 AE 不同	准备和绘制时读取本帧的队列状态。AE 26.2.1 在脚本取帧和队列输出时均返回错误 3，未写入状态	aegp/queue.rs:135	有	量过
+接口函数	AEGP Render Queue Suite	1	AEGP_GetRenderQueueState	做了		aegp/queue.rs:135	有	量过
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderAndCheckoutFrame	做了		aegp/dynamic.rs:26	有	量过
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_CheckinFrame	做了		aegp/render.rs:519	有	量过
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_GetReceiptWorld	做了		aegp/render.rs:583	有	
@@ -733,9 +733,9 @@
 接口函数	AEGP World Suite	3	AEGP_GetBaseAddr32	做了				
 接口函数	PF AE Adv App Suite	1 2	PF_SetProjectDirty	做了	不用做事：BAE 自己知道工程变没变、窗口要不要重画	aegp/adv_app.rs:18		
 接口函数	PF AE Adv App Suite	1 2	PF_SaveProject	一半	交互与空闲命令通过现有工程保存服务写当前工程，渲染期拒绝。未命名工程的行为待实测	aegp/adv_app.rs:24		
-接口函数	PF AE Adv App Suite	1 2	PF_SaveBackgroundState	一半	按线程配对保存嵌套窗口，隐藏窗口也单独占位。没有可见宿主时保留兼容答复并记名	aegp/adv_app/focus.rs:24	有	
-接口函数	PF AE Adv App Suite	1 2	PF_ForceForeground	一半	请求系统激活 BAE。系统拒绝或没有可见宿主时保留兼容答复并记名	aegp/adv_app/focus.rs:62	有	
-接口函数	PF AE Adv App Suite	1 2	PF_RestoreBackgroundState	一半	只在本次请求激活的宿主仍在前台时交还焦点，用户已切换或窗口已关闭时不动	aegp/adv_app/focus.rs:82	有	
+接口函数	PF AE Adv App Suite	1 2	PF_SaveBackgroundState	一半	按线程配对保存嵌套窗口，隐藏窗口也单独占位。没有可见宿主时保留兼容答复并记名	aegp/adv_app/focus.rs:24	有	量过
+接口函数	PF AE Adv App Suite	1 2	PF_ForceForeground	一半	请求系统激活 BAE。系统拒绝或没有可见宿主时保留兼容答复并记名	aegp/adv_app/focus.rs:62	有	量过
+接口函数	PF AE Adv App Suite	1 2	PF_RestoreBackgroundState	一半	只在本次请求激活的宿主仍在前台时交还焦点，用户已切换或窗口已关闭时不动	aegp/adv_app/focus.rs:82	有	量过
 接口函数	PF AE Adv App Suite	1 2	PF_RefreshAllWindows	一半	面板事件返回时合并刷新，绘制控件时不重复请求。其他命令通过渲染窗口通道通知，未连接界面时不刷新	aegp/adv_app.rs:37	有	
 接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	aegp/adv_app.rs:45	有	
 接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawColor	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	aegp/adv_app.rs:49	有	
@@ -746,7 +746,7 @@
 接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStepActiveItem	做了		host.rs:693		
 接口函数	PF AE Adv Item Suite	1	PF_TouchActiveItem	做了		host.rs:714		
 接口函数	PF AE Adv Item Suite	1	PF_ForceRerender	做了		host.rs:718		
-接口函数	PF AE Adv Item Suite	1	PF_EffectIsActiveOrEnabled	一半	按存活的自绘上下文返回开关，空上下文取当前对话框，陌生句柄仍答启用。非交互时待核	host.rs:862	有	
+接口函数	PF AE Adv Item Suite	1	PF_EffectIsActiveOrEnabled	一半	按存活的自绘上下文返回开关，空上下文取当前对话框，陌生句柄仍答启用。非交互时待核	host.rs:862	有	量过
 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimeActiveItem	做了		aegp/times.rs:117	有	量过
 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTime	做了		aegp/times.rs:134	有	量过
 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimePlus	做了		aegp/times.rs:147	有	量过
@@ -1025,8 +1025,8 @@
 接口函数	PF iterateFloat Suite	1 2	iterate_origin	做了		host.rs	有	量过
 接口函数	PF iterateFloat Suite	1 2	iterate_origin_non_clip_src	做了		host.rs	有	量过
 接口函数	AE Plugin Helper Suite2	2	PF_ParseClipboard	假装成功	返回成功，没有立即解析剪贴板。待核对 AE 触发时机	host/events.rs:138		
-接口函数	AE Plugin Helper Suite2	2	PF_SetCurrentExtendedTool	假装成功	工具不变（日志说一次 BAE 还没有）	host/events.rs:133		
-接口函数	AE Plugin Helper Suite2	2	PF_GetCurrentExtendedTool	和 AE 不同	永远答“选取工具”	host/events.rs:127		
+接口函数	AE Plugin Helper Suite2	2	PF_SetCurrentExtendedTool	一半	同次回读并通知工具条。NONE 保持答 0 至下一次选择，界面仍保留最近一次工具	host/events.rs:169	有	量过
+接口函数	AE Plugin Helper Suite2	2	PF_GetCurrentExtendedTool	一半	自绘按事件取当前工具，其他命令查询工具条。AE 已测七组映射，统一摄像机无对应工具	host/events.rs:160	有	量过
 接口函数	PF Effect Custom UI Overlay Theme Suite	1	PF_GetPreferredForegroundColor	做了		drawbot.rs:823		量过
 接口函数	PF Effect Custom UI Overlay Theme Suite	1	PF_GetPreferredShadowColor	做了		drawbot.rs:827	有	量过
 接口函数	PF Effect Custom UI Overlay Theme Suite	1	PF_GetPreferredStrokeWidth	做了		drawbot.rs:831		量过
@@ -1113,7 +1113,7 @@
 命令	PF_Cmd		PF_Cmd_GPU_DEVICE_SETDOWN	做了				
 参数类型	PF_Param		PF_Param_LAYER	做了			有	
 参数类型	PF_Param		PF_Param_SLIDER	做了			有	
-参数类型	PF_Param		PF_Param_FIX_SLIDER	做了				
+参数类型	PF_Param		PF_Param_FIX_SLIDER	做了			有	
 参数类型	PF_Param		PF_Param_ANGLE	做了			有	
 参数类型	PF_Param		PF_Param_CHECKBOX	做了			有	
 参数类型	PF_Param		PF_Param_COLOR	做了			有	
@@ -1397,7 +1397,7 @@
 结构字段	PF_InData		appl_id	做了				
 结构字段	PF_InData		num_params	做了			有	
 结构字段	PF_InData		what_cpu	做了			有	
-结构字段	PF_InData		what_fpu	没做	不填、不读			
+结构字段	PF_InData		what_fpu	做了			有	量过
 结构字段	PF_InData		current_time	做了			有	量过
 结构字段	PF_InData		time_step	做了			有	量过
 结构字段	PF_InData		total_time	做了			有	量过
@@ -1461,16 +1461,16 @@
 结构字段	PF_ParamDef		flags	做了			有	
 结构字段	PF_ParamDef		u	做了			有	
 结构字段	PF_SliderDef		value	做了			有	
-结构字段	PF_SliderDef		value_str	没做	不填、不读			
-结构字段	PF_SliderDef		value_desc	没做	不填、不读			
+结构字段	PF_SliderDef		value_str	做了			有	量过
+结构字段	PF_SliderDef		value_desc	做了			有	量过
 结构字段	PF_SliderDef		valid_min	做了			有	
 结构字段	PF_SliderDef		valid_max	做了			有	
 结构字段	PF_SliderDef		slider_min	做了			有	
 结构字段	PF_SliderDef		slider_max	做了			有	
 结构字段	PF_SliderDef		dephault	做了			有	
 结构字段	PF_FixedSliderDef		value	做了			有	
-结构字段	PF_FixedSliderDef		value_str	没做	不填、不读			
-结构字段	PF_FixedSliderDef		value_desc	没做	不填、不读			
+结构字段	PF_FixedSliderDef		value_str	做了			有	量过
+结构字段	PF_FixedSliderDef		value_desc	做了			有	量过
 结构字段	PF_FixedSliderDef		valid_min	做了			有	
 结构字段	PF_FixedSliderDef		valid_max	做了			有	
 结构字段	PF_FixedSliderDef		slider_min	做了			有	
@@ -1480,7 +1480,7 @@
 结构字段	PF_FixedSliderDef		display_flags	做了				
 结构字段	PF_FloatSliderDef		value	做了			有	
 结构字段	PF_FloatSliderDef		phase	做了			有	
-结构字段	PF_FloatSliderDef		value_desc	没做	不填、不读			
+结构字段	PF_FloatSliderDef		value_desc	做了			有	量过
 结构字段	PF_FloatSliderDef		valid_min	做了			有	
 结构字段	PF_FloatSliderDef		valid_max	做了			有	
 结构字段	PF_FloatSliderDef		slider_min	做了			有	
@@ -1490,8 +1490,8 @@
 结构字段	PF_FloatSliderDef		display_flags	做了				
 结构字段	PF_FloatSliderDef		fs_flags	做了				
 结构字段	PF_FloatSliderDef		curve_tolerance	做了				
-结构字段	PF_FloatSliderDef		useExponent	没做	不填、不读			
-结构字段	PF_FloatSliderDef		exponent	没做	不填、不读			
+结构字段	PF_FloatSliderDef		useExponent	做了			有	量过
+结构字段	PF_FloatSliderDef		exponent	做了			有	量过
 结构字段	PF_AngleDef		value	做了			有	
 结构字段	PF_AngleDef		dephault	做了			有	
 结构字段	PF_AngleDef		valid_min	做了			有	
