@@ -4165,6 +4165,82 @@ mod tests {
     }
 
     #[test]
+    fn tall_titles_keep_the_gap_outside_the_panel_and_its_first_control() {
+        struct Panels {
+            clicked: bool,
+        }
+
+        impl PanelHost for Panels {
+            fn tab(&mut self, panel: &PanelId) -> TabInfo {
+                let info = TabInfo::new(panel.as_str());
+                match panel.as_str() {
+                    "preview" => info.min_size(vec2(200.0, 24.0)),
+                    "properties" => info.fit_height(),
+                    "composition" | "timeline" => info.viewer(),
+                    _ => info,
+                }
+            }
+
+            fn ui(&mut self, ui: &mut Ui, _: &PanelId) {
+                let (_, response) = ui.allocate_exact_size(vec2(80.0, 24.0), Sense::click());
+                self.clicked |= response.clicked();
+            }
+        }
+
+        let ctx = crate::testing::ctx_with_fonts();
+        let check = |name: &str, top: f32| {
+            let frame = Frame::new(&[name]);
+            let frame = if name == "properties" {
+                frame.stacked(None)
+            } else {
+                frame
+            };
+            let root = Node::frame(frame);
+            let mut panels = Panels { clicked: false };
+            if name == "preview" {
+                assert_eq!(frame_mins(&root, &mut panels)[0].1.y, top + 24.0);
+            }
+            let mut dock = Dock::new(root);
+            let mut draw = |events| {
+                let mut out = ctx.run_ui(
+                    RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        dock.show(ui, &mut panels);
+                    },
+                );
+                out.textures_delta.clear();
+            };
+            draw(vec![]);
+            draw(vec![]);
+            let area = panel_areas(&ctx)
+                .into_iter()
+                .find(|a| a.panel.as_str() == name)
+                .unwrap();
+            assert_eq!(area.rect.top(), top, "{name}");
+            assert!(area.rect.height() >= 24.0, "{name}");
+            let at = pos2(20.0, top + 20.0);
+            draw(vec![Event::PointerMoved(at)]);
+            draw(vec![press(at, true)]);
+            draw(vec![press(at, false)]);
+            assert!(panels.clicked, "{name}");
+        };
+        let mut style = crate::skin::SkinStyle::CLASSIC;
+        style.parts.tab_height = 32.0;
+        theme::with_skin_style(style, || {
+            for panel in ["project", "preview", "effect_controls", "properties"] {
+                check(panel, 38.0);
+            }
+            for viewer in ["composition", "timeline"] {
+                check(viewer, 32.0);
+            }
+        });
+        check("preview", 28.0);
+    }
+
+    #[test]
     fn skin_tabs_share_their_bottom_edge_with_clicks_drops_and_the_active_line() {
         let mut style = crate::skin::SkinStyle::default();
         style.parts.tabs = crate::skin::Tabs::Accent;
