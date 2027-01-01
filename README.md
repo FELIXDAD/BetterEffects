@@ -212,7 +212,7 @@ BAE 自带 MCP 接口。动图是 Claude 写的 MCP 调用从空工程一步步�
 
 ## 安装
 
-到 [0.2.16 发布页](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.16) 下载和你的系统对应的文件。
+到 [0.2.16 发布页](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.16) 下载和你的系统对应的文件。打不开 GitHub 时，可以从 [BAE 官网](https://rimlight.studio/docs/bae/#download) 下载。
 
 - **Mac**：`aarch64-macos.dmg`，Apple 芯片，macOS 12 及以上。打开后把 BAE 拖进“应用程序”。
 - **Windows**：`x86_64-windows.zip`，Windows 10 / 11，64 位。完整解压后双击 `bae.exe`。
