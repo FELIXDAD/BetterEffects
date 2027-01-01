@@ -552,24 +552,24 @@ opt-level = "s"
 # `png` stays at opt-level 3: it is the per-frame PNG encoder of `bae render` / the render
 # queue (adaptive filtering is ~3.5× slower at "s": 13.8 vs 4.3 ms per 1080p frame) and
 # decodes PNG-sequence footage per frame. No measurable size change (docs/perf.md).
-# Only read at discovery and installation. Frame expressions and native pixel conversion stay at 3.
+# Plug-in discovery, installation and restoring effects embedded in a project.
 [profile.release.package.bae-plugin-manifest]
-opt-level = "s"
+opt-level = "z"
 # Plug-in manifest dependencies: TOML parser and semver.
 [profile.release.package.toml]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.toml_parser]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.toml_writer]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.toml_datetime]
 opt-level = "s"
 [profile.release.package.serde_spanned]
 opt-level = "s"
 [profile.release.package.winnow]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.semver]
-opt-level = "s"
+opt-level = "z"
 # Audio tag parsing when a file is opened (symphonia-metadata); not the decode loop.
 [profile.release.package.regex-lite]
 opt-level = "s"
