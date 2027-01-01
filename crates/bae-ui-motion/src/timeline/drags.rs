@@ -52,7 +52,7 @@ impl MarqueeHits {
                     let timing = query::key_timing(stage, path);
                     for &t in spec.keyframes.keys() {
                         let c = pos2(axis.x(timing.comp_time(t)), y + ROW_H * 0.5);
-                        let rect = Rect::from_center_size(c, vec2(11., 13.));
+                        let rect = Rect::from_center_size(c, keys::hit_size());
                         if hit.intersects(rect) {
                             found
                                 .keys

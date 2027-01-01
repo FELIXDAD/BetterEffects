@@ -2737,6 +2737,7 @@ pub(crate) use zh::ZH;
 /// Registers this module's Chinese strings and panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
     bae_ui::i18n::register(ZH);
+    theme::on_skin_style_change(keys::bind);
     crate::register_panel(
         app,
         "timeline",
