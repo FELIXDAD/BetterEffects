@@ -1,0 +1,72 @@
+name: Skin B / focused-1
+on:
+  push:
+    branches: ['tmp/skin-018-b-focused-1']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: System libraries and fonts
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libfontconfig1-dev libxkbcommon-dev libwayland-dev fonts-dejavu-core
+      - name: Check out the shared layer with only the failing cases
+        run: |
+          git fetch origin --depth=1 38941bb0eb511ccf7ae798f5300366185b1bdbe9
+          git checkout --detach 38941bb0eb511ccf7ae798f5300366185b1bdbe9
+      - name: Red on bae-ui
+        if: always() && !cancelled()
+        run: |
+          test "$(git rev-parse HEAD)" = 38941bb0eb511ccf7ae798f5300366185b1bdbe9
+          status=0
+          cargo test --locked -p bae-ui --lib -- skin::background::tests::skin_ --test-threads=1 > red-bae-ui.log 2>&1 || status=$?
+          tail -100 red-bae-ui.log
+          test "$status" = 101
+          grep -F 'test result: FAILED. 0 passed; 2 failed;' red-bae-ui.log
+      - name: Red on bae-ui-motion
+        if: always() && !cancelled()
+        run: |
+          test "$(git rev-parse HEAD)" = 38941bb0eb511ccf7ae798f5300366185b1bdbe9
+          status=0
+          cargo test --locked -p bae-ui-motion --lib -- timeline::tests::layer_bars::skin_ timeline::tests::keyframes::skin_ timeline::tests::input::skin_ timeline::tests::frame_cells::skin_ --test-threads=1 > red-bae-ui-motion.log 2>&1 || status=$?
+          tail -100 red-bae-ui-motion.log
+          test "$status" = 101
+          grep -F 'test result: FAILED. 0 passed; 5 failed;' red-bae-ui-motion.log
+      - name: Switch to the five combined changes
+        if: always() && !cancelled()
+        run: git checkout --detach "$GITHUB_SHA"
+      - name: Green on bae-ui
+        if: always() && !cancelled()
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo test --locked -p bae-ui --lib -- skin::background::tests::skin_  --test-threads=1 | tee green-bae-ui.log
+          grep -F 'test result: ok. 3 passed; 0 failed;' green-bae-ui.log
+      - name: Green on bae-ui-motion
+        if: always() && !cancelled()
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo test --locked -p bae-ui-motion --lib -- timeline::tests::layer_bars::skin_ timeline::tests::keyframes::skin_ timeline::tests::input::skin_ timeline::tests::frame_cells::skin_ viewer::skin_viewer layer_bar_drags_move_snap_and_trim reorder_scrolls_at_the_edges_and_drops_at_the_visible_slot a_marquee_over_layer_bars_selects_the_layers_whose_bars_it_touches shift_snaps_a_dragged_keyframe_to_the_cti a_marquee_with_keyframes_selects_them_and_their_layers_not_the_bars the_time_indicator_is_under_the_hand_that_drags_it the_band_precedes_the_alternating_rows_and_single_frame_labels the_current_frame_and_its_neighbors_use_comp_boundaries the_timeline_without_a_comp_has_its_titles_and_ruler --test-threads=1 | tee green-bae-ui-motion.log
+          grep -F 'test result: ok. 15 passed; 0 failed;' green-bae-ui-motion.log
+      - name: Targeted lint
+        if: always() && !cancelled()
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo clippy --locked -p bae-ui -p bae-ui-motion --all-targets -- -D warnings
