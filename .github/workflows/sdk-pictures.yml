@@ -1,0 +1,52 @@
+name: Compare eight renderer cases on one software adapter
+on:
+  push:
+    branches: [tmp/sdk-018-d-pictures]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: never
+      OLD: cd109e8780e57d0c29c252bfc3bcb98adc5cf316
+      NEW: 10e92330e6c6365972e9906b158fe8d5909d07f4
+      XDG_RUNTIME_DIR: ${{ runner.temp }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: |
+          test "$(git rev-parse HEAD^)" = "$NEW"
+          git fetch --no-tags --depth=1 origin "$OLD"
+          git diff --exit-code "$OLD" "$NEW" -- crates/bae-render/tests/{kept_pictures,pictures,bitrate_encoding}.rs
+          sudo apt-get -q update >/dev/null
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev pkg-config mesa-vulkan-drivers libvulkan1 vulkan-tools libfontconfig1-dev >/dev/null
+          vulkaninfo --summary 2>&1 | grep -Ei 'deviceName|deviceType|driverInfo'
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Run the release and the candidate on the same host
+        run: |
+          set -euo pipefail
+          for rev in "$OLD" "$NEW"; do
+            git checkout --detach "$rev"
+            export BAE_BUILD_SHA="$rev"
+            file="$RUNNER_TEMP/$rev.txt"
+            status=0
+            cargo test --locked -p bae-render --no-fail-fast --test kept_pictures --test pictures --test bitrate_encoding -- --exact \
+              soft_pictures_look_the_same hard_pictures_look_the_same opaque_pictures_look_the_same \
+              pictures_as_far_as_their_edges_look_the_same pictures_of_16_bits_look_the_same \
+              a_comp_that_shows_one_picture_hands_it_on pictures_beyond_the_cards_memory_are_drawn_a_few_at_a_time \
+              a_movie_that_could_not_be_cbr_says_so > "$file" 2>&1 || status=$?
+            echo "Results $rev ($status)"
+            tail -90 "$file"
+            test "$(grep -Ec '^test [a-z_0-9]+ \.\.\. (ok|FAILED)' "$file")" -eq 8
+            grep -E '^test [a-z_0-9]+ \.\.\. (ok|FAILED)|/255 off,|in 0 comps,|^  left:|^ right:|Animation movies are QuickTime' "$file" | LC_ALL=C sort > "$file.results"
+          done
+          diff -u "$RUNNER_TEMP/$OLD.txt.results" "$RUNNER_TEMP/$NEW.txt.results"
