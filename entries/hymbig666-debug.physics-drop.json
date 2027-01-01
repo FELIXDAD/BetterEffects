@@ -12,6 +12,7 @@
     "size": 36648,
     "url": "pictures/hymbig666-debug.physics-drop-0f8c71d7.jpg"
   },
+  "follow": "hymbig666-debug/bae-physics-drop",
   "id": "hymbig666-debug.physics-drop",
   "kind": "script",
   "license": "MIT",
