@@ -1744,6 +1744,12 @@ pub(super) mod tests {
                         t if t == ae::PF_Event_KEYDOWN as ae::PF_EventType => {
                             let key = e.u.key_down;
                             assert_eq!((key.screen_point.h, key.screen_point.v), (7, 10));
+                            if key.keycode == 0x8000_0042u32 as ae::PF_KeyCode {
+                                let v1: &ae::PF_AdvAppSuite1 = suite(i, ae::kPFAdvAppSuite, 1);
+                                let v2: &ae::PF_AdvAppSuite2 = suite(i, ae::kPFAdvAppSuite, 2);
+                                assert_eq!(v1.PF_RefreshAllWindows.unwrap()(), 0);
+                                assert_eq!(v2.PF_RefreshAllWindows.unwrap()(), 0);
+                            }
                             if key.keycode == 0x8000_0041u32 as ae::PF_KeyCode {
                                 assert!(key.modifiers & ae::PF_Mod_SHIFT_KEY as i32 != 0);
                                 let slider = &mut **params.add(1);
@@ -1772,6 +1778,28 @@ pub(super) mod tests {
             }
         }
         0
+    }
+
+    #[test]
+    fn both_app_suites_refresh_once_without_a_parameter_change() {
+        let _canvas = canvas();
+        let module = set_up("Keys", keys);
+        let mut editors = Editors::default();
+        for kind in [
+            UiEventKind::Draw,
+            UiEventKind::Key(0x8000_0042),
+            UiEventKind::Draw,
+        ] {
+            let _ = wants_panels_again();
+            let input = event(kind, 7, 1);
+            let question = dialog(DialogAction::Event(input), vec![ParamValue::Float(4.0)]);
+            let done = module
+                .event(&mut editors, question, input, Asks::none())
+                .unwrap();
+            assert!(done.values.is_empty());
+            assert_eq!(wants_panels_again(), matches!(kind, UiEventKind::Key(_)));
+            assert!(!wants_panels_again());
+        }
     }
 
     /// Keys go to the plug-in, which says whether they were for it; idle events and those
