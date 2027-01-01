@@ -55,6 +55,38 @@ fn bevel(p: &egui::Painter, bar: Rect, c: Color32, selected: bool, _: f32) {
     bevel_edges(p, bar, c, selected);
 }
 
+// Selected precomps and video in Classic have fine grain and darken slightly
+// from top to bottom. Tint a single repeating tile with the actual label.
+fn selected_media(p: &egui::Painter, bar: Rect, c: Color32) {
+    let ctx = p.ctx();
+    let key = egui::Id::new("timeline.media.grain");
+    let texture = ctx
+        .data(|d| d.get_temp::<egui::TextureHandle>(key))
+        .unwrap_or_else(|| {
+            let mut state = 17_u32;
+            let pixels = (0..64 * 16)
+                .map(|i| {
+                    state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let grain = ((state >> 24) % 25) as u8;
+                    Color32::from_gray(230 - 2 * (i / 64) as u8 + grain)
+                })
+                .collect();
+            let tile = ctx.load_texture(
+                "timeline.media.grain",
+                egui::ColorImage::new([64, 16], pixels),
+                egui::TextureOptions::NEAREST_REPEAT,
+            );
+            ctx.data_mut(|d| d.insert_temp(key, tile.clone()));
+            tile
+        });
+    let uv = Rect::from_min_size(
+        Pos2::ZERO,
+        vec2(bar.width() * p.pixels_per_point() / 64., 1.),
+    );
+    p.image(texture.id(), bar, uv, theme::brighten(c, 6));
+    bevel_edges(p, bar, c, true);
+}
+
 fn rounded_bevel(p: &egui::Painter, bar: Rect, c: Color32, selected: bool, radius: f32) {
     p.rect_filled(bar, radius, c);
     let inset = radius.min(bar.width() * 0.5);
@@ -356,7 +388,7 @@ impl TimelinePanel {
             timing.in_point.max(timing.out_point),
         );
         let mut source = source_bar(stage, layer);
-        let bounds = Self::trim_bounds(stage, layer);
+        let bounds = source.unwrap_or((Time::MIN, Time::MAX));
         // Live preview of a bar drag.
         if let Some(plan) = self.bar_plan {
             let d = plan.delta;
@@ -449,7 +481,13 @@ impl TimelinePanel {
                 bar
             };
             let p = ui.painter().with_clip_rect(graph.union(bar));
-            if bar.height() > 0. {
+            if selected
+                && bar.height() > 0.
+                && !theme::skin_style().custom
+                && frame_blending_switch(stage, layer).is_some()
+            {
+                selected_media(&p, bar, c);
+            } else if bar.height() > 0. {
                 let (paint, radius) = PAINT.get();
                 paint(&p, bar, c, selected, radius);
             }
