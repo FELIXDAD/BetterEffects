@@ -83,47 +83,14 @@ pub enum Target {
 
 impl std::fmt::Debug for Target {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Target::Folder(path) => f.debug_tuple("Folder").field(path).finish(),
+        // A panic report must never reveal an address, share path, query,
+        // invitation or credential.
+        f.write_str(match self {
+            Self::Folder(_) => "Folder(..)",
             #[cfg(feature = "hub")]
-            Target::Hub { url, token } => f
-                .debug_struct("Hub")
-                // Never print the secret, also not the `?token=` form.
-                .field("url", &redact_token(url))
-                .field("token", &token.as_ref().map(|_| "…"))
-                .finish(),
-        }
+            Self::Hub { .. } => "Hub(..)",
+        })
     }
-}
-
-/// `url` with the value of a `token` query parameter (the hub's alternative to
-/// the header) replaced by `…`.
-#[cfg(feature = "hub")]
-fn redact_token(url: &str) -> std::borrow::Cow<'_, str> {
-    let Some((base, rest)) = url.split_once('?') else {
-        return url.into();
-    };
-    let (query, fragment) = match rest.split_once('#') {
-        Some((q, f)) => (q, Some(f)),
-        None => (rest, None),
-    };
-    let is_token = |pair: &str| {
-        let key = pair.split_once('=').map_or(pair, |(k, _)| k);
-        key.eq_ignore_ascii_case("token")
-    };
-    if !query.split('&').any(is_token) {
-        return url.into();
-    }
-    let query: Vec<&str> = query
-        .split('&')
-        .map(|pair| if is_token(pair) { "token=…" } else { pair })
-        .collect();
-    let mut out = format!("{base}?{}", query.join("&"));
-    if let Some(f) = fragment {
-        out.push('#');
-        out.push_str(f);
-    }
-    out.into()
 }
 
 impl Target {
@@ -197,6 +164,12 @@ impl Backoff {
     }
 }
 
+/// The application supplies this for pinned invitations. It owns the
+/// platform TLS session and chooses an approved address on each attempt.
+#[cfg(feature = "hub")]
+pub type HubDialer =
+    Arc<dyn Fn(Option<&str>, HubLimits) -> Result<HubTransport, SyncError> + Send + Sync>;
+
 /// Settings of a [`Connection`]. Start from [`ConnectionConfig::new`].
 #[derive(Clone)]
 pub struct ConnectionConfig {
@@ -244,6 +217,9 @@ pub struct ConnectionConfig {
     /// Hubs: timeout of each connect step (TCP connect, handshake).
     #[cfg(feature = "hub")]
     pub hub_timeout: Duration,
+    /// Never fall back to an unpinned socket if this is set.
+    #[cfg(feature = "hub")]
+    pub hub_dialer: Option<HubDialer>,
     /// Hubs: message size, write-buffer and stall limits of the link
     /// ([`HubLimits::default`]: 256 MiB messages both ways; a hub that says
     /// in the handshake it takes less is sent at most that,
@@ -274,6 +250,8 @@ impl ConnectionConfig {
             unresponsive_after: Duration::from_secs(10),
             #[cfg(feature = "hub")]
             hub_timeout: Duration::from_secs(10),
+            #[cfg(feature = "hub")]
+            hub_dialer: None,
             #[cfg(feature = "hub")]
             hub_limits: HubLimits::default(),
             #[cfg(feature = "hub")]
@@ -508,6 +486,8 @@ struct Worker {
     #[cfg(feature = "hub")]
     hub_timeout: Duration,
     #[cfg(feature = "hub")]
+    hub_dialer: Option<HubDialer>,
+    #[cfg(feature = "hub")]
     hub_limits: HubLimits,
     #[cfg(feature = "hub")]
     hub_idle_timeout: Option<Duration>,
@@ -671,14 +651,21 @@ impl Worker {
             }
             #[cfg(feature = "hub")]
             Target::Hub { url, token } => {
-                let mut hub = HubTransport::connect_with(
-                    url,
-                    token.as_deref(),
-                    self.hub_timeout,
-                    self.hub_limits,
-                )?;
+                let mut hub = if let Some(dial) = &self.hub_dialer {
+                    dial(token.as_deref(), self.hub_limits)?
+                } else {
+                    HubTransport::connect_with(
+                        url,
+                        token.as_deref(),
+                        self.hub_timeout,
+                        self.hub_limits,
+                    )?
+                };
                 hub.set_idle_timeout(self.hub_idle_timeout);
                 let mut access = hub.access();
+                if access == Access::Unknown && self.hub_dialer.is_some() {
+                    return Err(SyncError::Hub("missing project access".into()));
+                }
                 if access == Access::Unknown {
                     // A hub that does not say in the handshake (bae-hub
                     // 0.0.1): ask its status endpoint, still on this thread.
@@ -687,7 +674,7 @@ impl Worker {
                 let tick = self.io_tick.unwrap_or(HUB_TICK);
                 Ok(Link {
                     transport: ThreadedTransport::try_spawn(hub, tick, wake)
-                        .map_err(SyncError::io(std::path::Path::new(url)))?,
+                        .map_err(SyncError::io(std::path::Path::new("hub")))?,
                     access,
                     has_updates: false,
                     _releasing: Releasing(None),
@@ -914,7 +901,7 @@ impl std::fmt::Debug for Connection {
         f.debug_struct("Connection")
             .field("target", &self.target)
             .field("client", &self.config.client)
-            .field("status", &self.status())
+            .field("online", &self.is_online())
             .finish_non_exhaustive()
     }
 }
@@ -1524,6 +1511,8 @@ impl Connection {
             io_tick: self.config.io_tick,
             #[cfg(feature = "hub")]
             hub_timeout: self.config.hub_timeout,
+            #[cfg(feature = "hub")]
+            hub_dialer: self.config.hub_dialer.clone(),
             #[cfg(feature = "hub")]
             hub_limits: self.config.hub_limits,
             #[cfg(feature = "hub")]
@@ -3657,46 +3646,25 @@ mod tests {
     }
 
     #[test]
-    fn the_token_is_not_printed() {
-        let t = Target::Folder(PathBuf::from("x"));
-        assert!(format!("{t:?}").contains('x'));
+    fn connection_debug_output_has_no_address_or_token() {
+        let folder = Target::Folder(PathBuf::from("private-share"));
+        assert!(!format!("{folder:?}").contains("private-share"));
         #[cfg(feature = "hub")]
         {
-            let t = Target::Hub {
-                url: "ws://nas/projects/a".into(),
-                token: Some("very-secret-token".into()),
+            let hub = Target::Hub {
+                url: "ws://private-host/projects/a?token=private-query#private-invite".into(),
+                token: Some("private-token".into()),
             };
-            assert!(!format!("{t:?}").contains("very-secret"));
-            // The query parameter form (spec 3.1), also in a connection.
-            for url in [
-                "ws://nas/projects/a?token=very-secret-token",
-                "ws://nas/projects/a?x=1&TOKEN=very-secret-token#top",
-                "ws://nas/projects/a?token",
-            ] {
-                let t = Target::Hub {
-                    url: url.into(),
-                    token: None,
-                };
-                let shown = format!("{t:?}");
-                assert!(!shown.contains("very-secret"), "{shown}");
-                assert!(shown.contains("token=…"), "{shown}");
-            }
-            assert!(
-                format!("{:?}", redact_token("ws://nas/projects/a?x=1&y=2#f"))
-                    .contains("x=1&y=2#f")
-            );
+            assert!(!format!("{hub:?}").contains("private"));
             let c = Connection::start(
                 Target::Hub {
-                    url: "ws://127.0.0.1:9/projects/a?token=very-secret-token&x=1".into(),
+                    url: "ws://127.0.0.1:9/projects/a?token=private-token&x=1".into(),
                     token: None,
                 },
                 ConnectionConfig::new(ClientId::new("u").unwrap(), quiet()),
             );
             let shown = format!("{c:?}");
-            assert!(
-                !shown.contains("very-secret") && shown.contains("x=1"),
-                "{shown}"
-            );
+            assert!(!shown.contains("private") && !shown.contains("127.0.0.1"));
         }
     }
 

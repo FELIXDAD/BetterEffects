@@ -1499,6 +1499,7 @@ impl Workspace {
                         serde_json::json!({ "path": path }),
                     )),
                     Choice::PluginMarket => out.push(Invocation::plugin_market()),
+                    Choice::Teams => out.push(Invocation::new(bae_ui_collab::ids::TEAMS)),
                     Choice::Close => {}
                 }
                 if !stays {

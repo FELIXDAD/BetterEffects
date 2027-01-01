@@ -678,6 +678,14 @@ pub fn info_plist(version: &str, built: u64) -> String {
             Str("public.app-category.video"),
         ),
         ("NSHumanReadableCopyright", Str("Apache-2.0")),
+        (
+            "CFBundleURLTypes",
+            Array(vec![Plist::Dict(vec![
+                ("CFBundleURLName", Str("io.github.felixdad.bae.join")),
+                ("CFBundleTypeRole", Str("Viewer")),
+                ("CFBundleURLSchemes", strings(&["bae"])),
+            ])]),
+        ),
         // A `.bae` or `.baez` project is one file. A `.bae` folder of an earlier
         // version is a package: Finder shows it as one document that opens in BAE on
         // double-click too.
@@ -939,6 +947,9 @@ mod tests {
     fn plist_has_every_required_key() {
         let xml = info_plist("0.1.0", BUILT);
         assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist"));
+        assert!(
+            xml.contains("<key>CFBundleURLSchemes</key>") && xml.contains("<string>bae</string>")
+        );
         assert!(xml.ends_with("</dict>\n</plist>\n"));
         for (key, value) in [
             ("CFBundleName", "<string>BAE</string>"),
