@@ -314,6 +314,7 @@ impl Roto {
         let mut frames = Vec::with_capacity(plan.frames.len());
         for &t in &plan.frames {
             let image = picture(cutter.target, t)?;
+            cutter.retention = route.retention(t);
             let seeds = route.seeds(t, grid);
             let selects = seeds
                 .iter()
@@ -321,12 +322,18 @@ impl Roto {
             if let Some(image) = image.filter(|_| last.is_some() || !seeds.is_empty()) {
                 let strokes = cutter.seeds(&seeds);
                 let count = seeds.len() as u32;
-                if let Some((matte, ..)) = &last {
+                if let Some((matte, _, previous)) = &last {
                     cutter.look(&image, 1)?;
                     let field = cutter.motion(matte)?;
                     if selects {
-                        // Without them first: only what they touch changes.
+                        // Decode the previous matte using its own format. A
+                        // new correction can follow a legacy or manual brush.
+                        let retention = cutter.retention;
+                        if route.retention(*previous) == 0 {
+                            cutter.retention = 0;
+                        }
                         cutter.advance(matte, &field, &strokes, 0)?;
+                        cutter.retention = retention;
                         cutter.correct(&image, &strokes, count)?;
                     } else {
                         cutter.advance(matte, &field, &strokes, count)?;
@@ -349,6 +356,7 @@ impl Roto {
         if plan.whole
             && let Some((matte, ..)) = &last
         {
+            cutter.retention = route.retention(shown);
             // The strokes with exact outlines.
             let mut seeds = route.seeds(p.time, grid);
             if seeds
