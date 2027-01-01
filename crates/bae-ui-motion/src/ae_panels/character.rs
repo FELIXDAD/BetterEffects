@@ -926,6 +926,68 @@ pub(crate) enum Gesture {
     Ended,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+struct FontScroll {
+    smoothing: bool,
+    gesture: bae_ui::wheel::ScrollGesture,
+}
+
+/// Only a closed field under the pointer takes the wheel. An open menu
+/// keeps it for scrolling through the list.
+fn font_steps(resp: &egui::Response, id: Id) -> isize {
+    use egui::{Event::MouseWheel, MouseWheelUnit::Point};
+    let ctx = &resp.ctx;
+    let hovered = resp.hovered() && !egui::Popup::is_any_open(ctx);
+    let owner = id.with("font scroll");
+    let last = ctx.data(|d| d.get_temp::<FontScroll>(owner).unwrap_or_default());
+    if !hovered && last == FontScroll::default() {
+        return 0;
+    }
+    let mut scroll = last;
+    let take = ctx.input_mut(|i| {
+        let now = i.time;
+        let mut take = scroll.smoothing;
+        let over = hovered && !i.pointer.any_down();
+        // Keep a trackpad flick's momentum out of both the field and the
+        // surrounding ScrollArea, even if the pointer has moved away.
+        i.events.retain(|e| {
+            let MouseWheel {
+                unit, phase, delta, ..
+            } = e
+            else {
+                return true;
+            };
+            let momentum = *unit == Point && !scroll.gesture.advance(*phase, now);
+            if delta.y != 0. {
+                take = over || momentum;
+            }
+            !momentum
+        });
+        if take {
+            i.smooth_scroll_delta.y = 0.;
+        }
+        scroll.smoothing = take && i.is_scrolling();
+        if let bae_ui::wheel::ScrollGesture::Released(end) = scroll.gesture
+            && now - end > 0.080
+        {
+            scroll.gesture = Default::default();
+        }
+        take
+    });
+    if scroll != last {
+        ctx.data_mut(|d| d.insert_temp(owner, scroll));
+    }
+    if !take || !hovered {
+        return 0;
+    }
+    let steps = bae_ui::dock::wheel_notches(ctx, id.with("font wheel"));
+    ctx.input_mut(|i| {
+        i.events
+            .retain(|e| !matches!(e, MouseWheel { delta, .. } if delta.y != 0.))
+    });
+    steps
+}
+
 /// The font style menu of `resp`: the faces of the current family.
 pub(crate) fn style_menu(
     resp: &egui::Response,
@@ -936,6 +998,15 @@ pub(crate) fn style_menu(
     family: &str,
     change: &mut Json,
 ) {
+    let steps = font_steps(resp, id);
+    if steps != 0
+        && let Some(i) = faces.iter().position(|f| style_name(f) == current)
+    {
+        let next = i.saturating_add_signed(steps).min(faces.len() - 1);
+        if next != i {
+            change["font"] = json!(faces[next].postscript_name);
+        }
+    }
     egui::Popup::menu(resp).id(id).show(|ui| {
         // Measure only while open, with the popup's own button font and padding.
         // Set both bounds so switching to a shorter family can shrink the same popup.
@@ -1239,6 +1310,84 @@ mod tests {
         assert_eq!(trimmed(86.4, 1), "86.4");
         assert_eq!(trimmed(-0.5, 2), "-0.5");
         assert_eq!(trimmed(100.0, 0), "100");
+    }
+
+    #[test]
+    fn short_character_panel_keeps_its_offset_while_stepping_fonts() {
+        use egui::{Event, Modifiers, MouseWheelUnit, TouchPhase};
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        let wheel = |unit, y, phase| Event::MouseWheel {
+            unit,
+            delta: vec2(0., y),
+            phase,
+            modifiers: Modifiers::NONE,
+        };
+        let frame = |x, mut events: Vec<Event>| {
+            events.insert(0, Event::PointerMoved(pos2(x, 15.)));
+            let mut steps = 0;
+            let mut offset = 0.;
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(220., 42.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let area = egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .max_height(38.)
+                        .show(ui, |ui| {
+                            // The unused space beside the field belongs to the panel.
+                            ui.set_min_width(185.);
+                            let resp = combo(ui, "Regular", 120., "Style");
+                            steps = font_steps(&resp, Id::new("style"));
+                            ui.add_space(300.);
+                        });
+                    offset = area.state.offset.y;
+                },
+            )
+            .textures_delta
+            .clear();
+            (steps, offset)
+        };
+        frame(45., vec![]);
+        assert_eq!(
+            frame(
+                45.,
+                vec![wheel(MouseWheelUnit::Line, -1., TouchPhase::Move)]
+            ),
+            (1, 0.)
+        );
+        for _ in 0..10 {
+            assert_eq!(frame(150., vec![]), (0, 0.));
+        }
+        for (dy, steps) in [(-12., 0), (-38., 1), (-5., 0), (-2., 0)] {
+            assert_eq!(
+                frame(
+                    45.,
+                    vec![wheel(MouseWheelUnit::Point, dy, TouchPhase::Move)]
+                ),
+                (steps, 0.)
+            );
+        }
+        for (x, phase, delta) in [
+            (45., TouchPhase::End, 0.),
+            (45., TouchPhase::Start, -50.),
+            (150., TouchPhase::Move, -60.),
+            (150., TouchPhase::End, 0.),
+        ] {
+            assert_eq!(
+                frame(x, vec![wheel(MouseWheelUnit::Point, delta, phase)]),
+                (0, 0.)
+            );
+        }
+        assert!(
+            frame(
+                150.,
+                vec![wheel(MouseWheelUnit::Line, -1., TouchPhase::Move)]
+            )
+            .1 > 0.
+        );
     }
 
     #[test]
