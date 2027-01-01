@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import select
 import shutil
 import subprocess
 import sys
@@ -89,7 +90,18 @@ def restart(program, env, state, project, version, out):
             if second and version in title and project.name in title:
                 time.sleep(4)
                 shot("updated")
-                x("windowfocus", second, "sleep", "0.5", "key", "ctrl+q").check_returncode()
+                # This is the updater's child. Wait for it to flush settings
+                # before the temporary home is checked and removed.
+                pid = int(x("getwindowpid", second).stdout)
+                fd = os.pidfd_open(pid)
+                try:
+                    poll = select.poll()
+                    poll.register(fd, select.POLLIN)
+                    x("windowfocus", second, "sleep", "0.5", "key", "ctrl+q").check_returncode()
+                    if not poll.poll(45_000):
+                        raise RuntimeError("The updated window did not close")
+                finally:
+                    os.close(fd)
                 return
             time.sleep(0.5)
         raise RuntimeError(f"The new version did not reopen {project.name}")
