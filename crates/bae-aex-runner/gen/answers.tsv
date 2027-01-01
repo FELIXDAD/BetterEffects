@@ -42,9 +42,9 @@ PF AE Adv Item Suite	PF_TouchActiveItem	nothing
 PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	part	按存活的自绘上下文返回开关，空上下文取当前对话框，陌生句柄仍答启用。非交互时待核
 PF AE App Suite	PF_CreateNewAppProgressDialog	part	在状态栏显示最近创建的进度及取消按钮。单独运行辅助进程时仍能创建和释放句柄
 PF AE App Suite	PF_AppProgressDialogUpdate	part	状态栏显示百分比或不定长进度，用户取消后在更新时通知插件。无界面时不取消
-AE Plugin Helper Suite	PF_GetCurrentTool	other	永远答“选取工具”
-AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	other	永远答“选取工具”
-AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	pretends	工具不变（日志说一次 BAE 还没有）
+AE Plugin Helper Suite	PF_GetCurrentTool	part	自绘事件取当前工具，事件外及旧版映射待核
+AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	part	自绘事件取当前工具，事件外及旧版映射待核
+AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	part	自绘时切换工具，同次查询立即可见，事件外和无对应项待核
 AE Plugin Helper Suite2	PF_ParseClipboard	pretends	返回成功，没有立即解析剪贴板。待核对 AE 触发时机
 PF Batch Sampling Suite	get_batch_func	none	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件
 PF Batch Sampling Suite	get_batch_func16	none	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件
