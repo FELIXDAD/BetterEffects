@@ -1524,10 +1524,18 @@ impl Vm {
             (Undefined | Hole | Null, v) | (v, Undefined | Hole | Null) => {
                 xml::of(self, v).is_some_and(|x| x.nodes.is_empty())
             }
-            (Object(x), Object(y)) if x != y => match (xml::of(self, a), xml::of(self, b)) {
-                (Some(x), Some(y)) => xml::equal(&x, &y),
-                _ => self.host_lib.same_reference(self, *x, *y),
-            },
+            (Object(x), Object(y)) if x != y => {
+                let left = self.heap.get(*x);
+                match &left.kind {
+                    Kind::Xml(first) => {
+                        matches!(&self.heap.get(*y).kind, Kind::Xml(second) if xml::equal(first, second))
+                    }
+                    // Ordinary objects, functions and arrays never need a
+                    // host lookup, or even a read of the other object.
+                    _ if self.first_registered(*x).is_none() => false,
+                    _ => self.host_lib.same_reference(self, *x, *y),
+                }
+            }
             (Number(x), String(_)) => *x == self.to_number(b)?,
             (String(_), Number(y)) => self.to_number(a)? == *y,
             (Bool(_), _) => {
