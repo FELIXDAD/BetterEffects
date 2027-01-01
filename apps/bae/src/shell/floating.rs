@@ -25,8 +25,8 @@ mod tool_window {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongW, STYLESTRUCT, SetWindowLongW, WM_NCDESTROY, WM_STYLECHANGING,
-        WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        GWL_EXSTYLE, GetWindowLongW, STYLESTRUCT, SetWindowLongW, WM_DISPLAYCHANGE, WM_NCDESTROY,
+        WM_STYLECHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
 
     const ID: usize = 1;
@@ -50,6 +50,51 @@ mod tool_window {
         Ok(())
     }
 
+    pub(super) fn fit(hwnd: HWND) {
+        use super::super::dialog_area::monitor_work;
+        use windows::Win32::Foundation::{POINT, RECT};
+        use windows::Win32::Graphics::Gdi::{
+            MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MonitorFromPoint, MonitorFromWindow,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowRect, IsIconic, IsZoomed, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        };
+        let mut r = RECT::default();
+        // SAFETY: this is our own floating HWND on its window thread. Changing
+        // the bounds must neither take focus nor change the stacking order.
+        unsafe {
+            if IsIconic(hwnd).as_bool()
+                || IsZoomed(hwnd).as_bool()
+                || GetWindowRect(hwnd, &mut r).is_err()
+            {
+                return;
+            }
+            let Some(work) = monitor_work(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)) else {
+                return;
+            };
+            let bounds = |r: RECT| [r.left, r.top, r.right, r.bottom];
+            let before = bounds(r);
+            let visible = super::super::seen::place(hwnd).map_or(before, bounds);
+            let after = super::fit_frame(before, visible, bounds(work), |x, y| {
+                let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL);
+                !monitor.0.is_null()
+                    && monitor_work(monitor).is_some_and(|r| super::contains(bounds(r), x, y))
+            });
+            if before != after {
+                let [x, y, right, bottom] = after;
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    x,
+                    y,
+                    right - x,
+                    bottom - y,
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                );
+            }
+        }
+    }
+
     // winit replaces the extended style when e.g. visibility changes.
     unsafe extern "system" fn window_proc(
         hwnd: HWND,
@@ -65,6 +110,8 @@ mod tool_window {
             if message == WM_STYLECHANGING && w.0 as i32 == GWL_EXSTYLE.0 {
                 let style = &mut *(l.0 as *mut STYLESTRUCT);
                 style.styleNew = tool_style(style.styleNew);
+            } else if message == WM_DISPLAYCHANGE {
+                fit(hwnd);
             } else if message == WM_NCDESTROY {
                 let _ = RemoveWindowSubclass(hwnd, Some(window_proc), ID);
             }
@@ -78,6 +125,166 @@ mod tool_window {
         let style = tool_style(WS_EX_WINDOWEDGE.0 | WS_EX_APPWINDOW.0);
         assert_eq!(style, WS_EX_WINDOWEDGE.0 | WS_EX_TOOLWINDOW.0);
         assert_eq!(tool_style(style), style);
+    }
+}
+
+/// The OS frame includes borders the compositor may not display. Test the
+/// visible corners in desktop pixels, then apply only the correction to the
+/// full frame. All rectangles have exclusive right and bottom coordinates.
+fn contains([left, top, right, bottom]: [i32; 4], x: i32, y: i32) -> bool {
+    (left..right).contains(&x) && (top..bottom).contains(&y)
+}
+
+fn fit_frame(
+    mut outer: [i32; 4],
+    [x, y, end_x, end_y]: [i32; 4],
+    work @ [left, top, right, bottom]: [i32; 4],
+    other_screen: impl Fn(i32, i32) -> bool,
+) -> [i32; 4] {
+    if right <= left || bottom <= top || end_x <= x || end_y <= y {
+        return outer;
+    }
+    let inside = |x, y| contains(work, x, y) || other_screen(x, y);
+    if inside(x, y) && inside(end_x - 1, y) && inside(x, end_y - 1) && inside(end_x - 1, end_y - 1)
+    {
+        return outer;
+    }
+    let w = (end_x - x).min(right - left);
+    let h = (end_y - y).min(bottom - top);
+    let new_x = x.clamp(left, right - w);
+    let new_y = y.clamp(top, bottom - h);
+    outer[0] += new_x - x;
+    outer[1] += new_y - y;
+    outer[2] += new_x + w - end_x;
+    outer[3] += new_y + h - end_y;
+    outer
+}
+
+#[test]
+fn floating_frame_preserves_flush_and_spanning_windows_but_recovers_missing_space() {
+    let main = [0, 0, 1920, 1040];
+    let left = [-1920, 0, 0, 1080];
+    let alone = |_, _| false;
+    let both = |x, y| contains(left, x, y);
+    let original = [-7, 0, 807, 607];
+    let mut outer = original;
+    for _ in 0..3 {
+        let [x, y, r, b] = outer;
+        outer = fit_frame(outer, [x + 7, y, r - 7, b - 7], main, alone);
+        assert_eq!(outer, original);
+    }
+    let across = [-840, 40, 1920, 1040];
+    assert_eq!(fit_frame(across, across, main, both), across);
+    assert_eq!(
+        fit_frame([1293, 60, 2107, 867], [1300, 60, 2100, 860], main, both),
+        [1113, 60, 1927, 867]
+    );
+    let unplugged = [-1620, 52, -520, 862];
+    assert_eq!(
+        fit_frame(unplugged, unplugged, main, alone),
+        [0, 52, 1100, 862]
+    );
+    let market = [30, 30, 1220, 840];
+    assert_eq!(
+        fit_frame(market, market, [0, 0, 1024, 720], alone),
+        [0, 0, 1024, 720]
+    );
+}
+
+#[cfg(windows)]
+fn fit(window: &Window) {
+    if let Some(hwnd) = super::dialogs::hwnd(window) {
+        tool_window::fit(hwnd);
+    }
+}
+
+#[cfg(not(windows))]
+fn fit(window: &Window) {
+    use winit::dpi::{PhysicalPosition, PhysicalSize};
+    let Ok(origin) = window.outer_position() else {
+        return;
+    };
+    let size = window.outer_size();
+    let outer = [
+        origin.x,
+        origin.y,
+        origin.x + size.width as i32,
+        origin.y + size.height as i32,
+    ];
+    #[cfg(target_os = "macos")]
+    let work = {
+        let (Some(area), Ok(client)) = (
+            super::dialog_area::work_area(window),
+            window.inner_position(),
+        ) else {
+            return;
+        };
+        let r = area * window.scale_factor() as f32;
+        [
+            client.x + r.left().round() as i32,
+            client.y + r.top().round() as i32,
+            client.x + r.right().round() as i32,
+            client.y + r.bottom().round() as i32,
+        ]
+    };
+    #[cfg(target_os = "macos")]
+    let other = |x, y| {
+        use objc2::{
+            msg_send,
+            runtime::{AnyClass, AnyObject},
+        };
+        use objc2_foundation::NSRect;
+        let Some(screen) = AnyClass::get(c"NSScreen") else {
+            return false;
+        };
+        let scale = window.scale_factor();
+        // SAFETY: AppKit screen queries are on the main thread. All screens
+        // share a point space with a bottom-left origin on the main screen.
+        unsafe {
+            let screens: *mut AnyObject = msg_send![screen, screens];
+            let count: usize = msg_send![screens, count];
+            if count == 0 {
+                return false;
+            }
+            let main: *mut AnyObject = msg_send![screens, objectAtIndex: 0usize];
+            let frame: NSRect = msg_send![main, frame];
+            let x = (f64::from(x) + 0.5) / scale;
+            let y = frame.size.height - (f64::from(y) + 0.5) / scale;
+            (0..count).any(|i| {
+                let s: *mut AnyObject = msg_send![screens, objectAtIndex: i];
+                let r: NSRect = msg_send![s, visibleFrame];
+                (r.origin.x..r.origin.x + r.size.width).contains(&x)
+                    && (r.origin.y..r.origin.y + r.size.height).contains(&y)
+            })
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (work, other) = {
+        // Compositors without desktop coordinates place their own windows.
+        let Some(monitor) = window.current_monitor() else {
+            return;
+        };
+        let bounds = |monitor: winit::monitor::MonitorHandle| {
+            let p = monitor.position();
+            let s = monitor.size();
+            [p.x, p.y, p.x + s.width as i32, p.y + s.height as i32]
+        };
+        (bounds(monitor), |x, y| {
+            window
+                .available_monitors()
+                .any(|m| contains(bounds(m), x, y))
+        })
+    };
+    let [x, y, right, bottom] = fit_frame(outer, outer, work, other);
+    let (w, h) = ((right - x) as u32, (bottom - y) as u32);
+    if w != size.width || h != size.height {
+        let inner = window.inner_size();
+        let w = inner.width.saturating_sub(size.width - w).max(1);
+        let h = inner.height.saturating_sub(size.height - h).max(1);
+        let _ = window.request_inner_size(PhysicalSize::new(w, h));
+    }
+    if x != origin.x || y != origin.y {
+        window.set_outer_position(PhysicalPosition::new(x, y));
     }
 }
 
@@ -122,6 +329,8 @@ pub(super) struct Float {
     /// stay in it (otherwise the app's shortcuts hear them too).
     pub typing: bool,
     pub held: super::numpad::Held,
+    /// The DPI event comes before winit applies the suggested rectangle.
+    pub fit_after_dpi: bool,
     #[cfg(target_os = "macos")]
     control_click: bool,
 }
@@ -156,6 +365,8 @@ pub(super) struct Floats {
     root: ViewportInfo,
     /// See [`desktop_unit`].
     unit: Option<f32>,
+    #[cfg(windows)]
+    zoom: f32,
     /// The main pass's clock: nested passes run on it too.
     time: Option<f64>,
     drawn: Vec<Drawn>,
@@ -224,9 +435,30 @@ impl Floats {
     }
 
     /// Before the main pass: the main window's info and clock.
-    pub fn begin(&mut self, ctx: &egui::Context, root: &ViewportInfo, time: Option<f64>) {
+    pub fn begin(
+        &mut self,
+        ctx: &egui::Context,
+        root: &ViewportInfo,
+        time: Option<f64>,
+        zoom: f32,
+        screens: Vec<egui::Rect>,
+    ) {
         self.root = root.clone();
-        self.unit = desktop_unit(root, ctx.zoom_factor());
+        self.unit = desktop_unit(root, zoom);
+        // Windows reports display changes directly. Elsewhere the dock's
+        // existing screen rectangles include the effective interface zoom.
+        #[cfg(windows)]
+        let changed = {
+            bae_ui::dock::set_screens(ctx, screens);
+            std::mem::replace(&mut self.zoom, zoom) != zoom
+        };
+        #[cfg(not(windows))]
+        let changed = bae_ui::dock::set_screens(ctx, screens);
+        if changed {
+            for window in self.windows() {
+                fit(window);
+            }
+        }
         bae_ui::dock::set_desktop_unit(ctx, self.unit);
         self.time = time;
         self.drawn.clear();
@@ -250,6 +482,9 @@ impl Floats {
         viewports.insert(ViewportId::ROOT, self.root.clone());
         let mut input = match self.windows.get_mut(&id) {
             Some(f) => {
+                if std::mem::take(&mut f.fit_after_dpi) {
+                    fit(&f.window);
+                }
                 look_at(&mut f.info, ctx, &f.window, self.unit, false);
                 viewports.insert(id, f.info.clone());
                 #[cfg_attr(not(target_os = "macos"), expect(unused_mut))]
@@ -591,6 +826,7 @@ fn make_window(
     );
     state.init_accesskit(event_loop, &window, new.proxy.for_window());
     window.set_visible(true);
+    fit(&window);
     let mut info = ViewportInfo::default();
     look_at(&mut info, ctx, &window, unit, true);
     Ok(Float {
@@ -601,6 +837,7 @@ fn make_window(
         builder: builder.clone(),
         typing: false,
         held: super::numpad::Held::default(),
+        fit_after_dpi: false,
         #[cfg(target_os = "macos")]
         control_click: false,
     })

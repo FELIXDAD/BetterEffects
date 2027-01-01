@@ -52,6 +52,9 @@ pub(super) fn hidden(window: &Window) -> bool {
 }
 
 #[cfg(windows)]
+pub(super) use covered::place;
+
+#[cfg(windows)]
 mod covered {
     use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::Graphics::Dwm::{
@@ -185,7 +188,7 @@ mod covered {
     }
 
     /// Where it is on the screens, without the shadow and the unseen border.
-    unsafe fn place(window: HWND) -> Option<RECT> {
+    pub(in crate::shell) unsafe fn place(window: HWND) -> Option<RECT> {
         let mut rect = RECT::default();
         // SAFETY: `rect` is what this attribute is.
         let known = unsafe { attribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &mut rect) };
