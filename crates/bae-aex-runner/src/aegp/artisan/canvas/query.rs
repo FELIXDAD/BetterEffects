@@ -27,20 +27,16 @@ impl Session {
     }
 }
 
-unsafe fn get<T>(
-    key: Query,
-    out: *mut T,
-    value: impl FnOnce(&Canvas, &Transform) -> Option<T>,
-) -> i32 {
+fn with_query(q: Query, mut visit: impl FnMut(&mut Canvas) -> i32) -> i32 {
+    super::access(q.cast(), ACTIVE.get().q.cast(), &mut visit)
+}
+
+unsafe fn get<T>(key: Query, out: *mut T, value: impl Fn(&Canvas, &Transform) -> Option<T>) -> i32 {
     // SAFETY: the suite caller supplies a single result of the declared type.
     let Some(out) = (unsafe { fresh(out) }) else {
         return bad();
     };
-    if key.is_null() || ACTIVE.get().q != key {
-        return bad();
-    }
-    CURRENT.with_borrow(|state| {
-        let Some(c) = state else { return bad() };
+    with_query(key, |c| {
         let Some(found) = c.query.as_deref().and_then(|q| value(c, q)) else {
             return bad();
         };
@@ -103,21 +99,18 @@ unsafe extern "C" fn query_matrix(q: Query, out: *mut Matrix) -> i32 {
 }
 
 unsafe extern "C" fn set_matrix(q: Query, matrix: *mut Matrix) -> i32 {
-    if q.is_null() || ACTIVE.get().q != q {
-        return bad();
-    }
-    // SAFETY: copy the input while it is borrowed. Never store the pointer.
-    let Some(matrix) = (unsafe { matrix.as_ref() }) else {
-        return bad();
-    };
-    let values = matrix.mat;
-    if !values.iter().flatten().all(|v| v.is_finite()) {
-        return bad();
-    }
-    CURRENT.with_borrow_mut(|state| {
-        let Some(t) = state.as_mut().and_then(|c| c.query.as_mut()) else {
+    with_query(q, |c| {
+        let Some(t) = c.query.as_mut() else {
             return bad();
         };
+        // SAFETY: copy the borrowed matrix. Never store its address.
+        let Some(matrix) = (unsafe { matrix.as_ref() }) else {
+            return bad();
+        };
+        let values = matrix.mat;
+        if !values.iter().flatten().all(|v| v.is_finite()) {
+            return bad();
+        }
         t.matrix = values;
         ok()
     })

@@ -116,7 +116,7 @@ unsafe fn sample<T>(
     key: Key,
     at: *const Time,
     out: *mut T,
-    get: impl FnOnce(&Layer, Time) -> Option<T>,
+    get: impl Fn(&Layer, Time) -> Option<T>,
 ) -> i32 {
     // SAFETY: copy first, allowing in-place time conversion.
     let Some(t) = (unsafe { at.as_ref() }).copied() else {

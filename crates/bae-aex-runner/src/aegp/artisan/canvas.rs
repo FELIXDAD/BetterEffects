@@ -58,8 +58,15 @@ impl Drop for Scope {
     }
 }
 
-fn with(r: Render, visit: impl FnOnce(&mut Canvas) -> i32) -> i32 {
-    if r.is_null() || ACTIVE.get().r != r {
+// Keep one copy of the token and borrow checks for every suite entry.
+// The callback only visits this thread's canvas, never a pointer from a guest.
+#[inline(never)]
+fn access(
+    key: *mut c_void,
+    expected: *mut c_void,
+    visit: &mut dyn FnMut(&mut Canvas) -> i32,
+) -> i32 {
+    if key.is_null() || key != expected {
         return bad();
     }
     CURRENT.with(|state| {
@@ -70,7 +77,11 @@ fn with(r: Render, visit: impl FnOnce(&mut Canvas) -> i32) -> i32 {
     })
 }
 
-unsafe fn output<T>(r: Render, out: *mut T, get: impl FnOnce(&Canvas) -> Option<T>) -> i32 {
+fn with(r: Render, mut visit: impl FnMut(&mut Canvas) -> i32) -> i32 {
+    access(r.cast(), ACTIVE.get().r.cast(), &mut visit)
+}
+
+unsafe fn output<T>(r: Render, out: *mut T, get: impl Fn(&Canvas) -> Option<T>) -> i32 {
     // SAFETY: caller supplies a single writable C result or null.
     let Some(out) = (unsafe { fresh(out) }) else {
         return bad();
