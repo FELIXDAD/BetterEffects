@@ -3559,6 +3559,13 @@
     MarkerValue: MarkerValue, Viewer: Viewer, Layer: Layer,
   };
   for (var c in classes) __lib.named(classes[c].prototype, c);
+  // ExtendScript compares the stream for ==, the wrapper for ===.
+  // Match names and attribute keys survive renaming and reordering.
+  if (__lib.identity) {
+    __lib.identity(Property.prototype, "_a", "_p");
+    __lib.identity(PropertyGroup.prototype, "_m", "_path", "_parent");
+    __lib.identity(MaskPropertyGroup.prototype, "_m", "_path", "_parent");
+  }
   // Whether an object is still in the project. AE has two of them (26.2.1): `isValid` is
   // about its own objects, and says yes to numbers and texts; `Object.isValid` says yes to
   // any object and no to those.

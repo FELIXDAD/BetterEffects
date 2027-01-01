@@ -45,6 +45,8 @@
 
 - 2027-01-01（#3897）曲线面板可识别时间重映射的选中键。用 AE 26.2.1 的 23 项脚本结果核对属性、关键帧和缓动，另用 Windows 自制脚本面板和扩展面板核对焦点切换后的选择。
 
+- 2027-01-01 ExtendScript 的属性和属性组按 AE 26.2.1 比较，同一属性再次取出时 `==` 为真，`===` 为假。交互脚本的 `indexOf` 使用严格相等，查找时不访问工程。
+
 - 2026-12-16 Windows 脚本与 CEP（#984）。脚本和 CEP 共用界面语言。扩展可以在导入时检查 Node 模块，尚未实现的方法在调用时报告 ERR_METHOD_NOT_IMPLEMENTED。本地 TCP 仅允许回环地址，句柄随 WebView 关闭。HTTP 和 HTTPS 客户端使用系统 WebView 的网络策略。zlib 通过宿主处理二进制数据，流在结束时输出。未实现多进程集群和独立 JavaScript 上下文。
 
 - 2026-12-15 Windows 脚本和面板。用应用验收和 WebView2 复测了实装脚本。两套引擎可解码 JSXBIN 2.1，ScriptUI 支持选项卡、命名控件资源和列表子项。Motion Tools 2 可以添加父级空对象。Windows 的 File 和 Folder 增加了盘符 URI、UNC、中文编码和换行回归用例。Overlord 的两个页面都可以加载相对路径的共享模块。主面板仍有重新加载现象，Flow 需要 zlib.DeflateRaw，Soundly 需要网络服务，Kease 仍有菜单命令无法执行。没有向仓库加入第三方脚本。

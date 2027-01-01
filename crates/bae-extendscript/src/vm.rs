@@ -1526,7 +1526,7 @@ impl Vm {
             }
             (Object(x), Object(y)) if x != y => match (xml::of(self, a), xml::of(self, b)) {
                 (Some(x), Some(y)) => xml::equal(&x, &y),
-                _ => false,
+                _ => self.host_lib.same_reference(self, *x, *y),
             },
             (Number(x), String(_)) => *x == self.to_number(b)?,
             (String(_), Number(y)) => self.to_number(a)? == *y,
