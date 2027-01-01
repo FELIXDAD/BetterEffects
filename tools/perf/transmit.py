@@ -79,8 +79,9 @@ def run_window(exe, folder, project, enabled=False, devices=None, visual_test=Fa
     if visual_test:
         # A recoverable loss, never ID3D12Device5::RemoveDevice.
         env["BAE_DEBUG_LOSE_CARD"] = str(folder / "reset.simulate")
+    level = "info,bae_frame=debug" if visual_test else "info"
     with (folder / "run.log").open("wb") as log:
-        return subprocess.Popen([exe, "--log", "info", project], env=env, stdout=log,
+        return subprocess.Popen([exe, "--log", level, project], env=env, stdout=log,
                                 stderr=subprocess.STDOUT)
 
 
@@ -210,6 +211,19 @@ class Desktop:
         return sum(red) / len(red)
 
 
+def recover(proc, desk, home):
+    before = log(home)
+    (home / "reset.simulate").touch()
+    wait(proc, lambda: "simulated device loss" in log(home), "loss marker")
+    wait(proc, lambda: log(home).count(ENDED) > before.count(ENDED), "old presenter did not exit")
+    wait(proc, lambda: log(home).count(SENT) > before.count(SENT), "new device did not present", 90)
+    desk.picture("03_recovered", opening=True)
+    # A new video HWND can already be visible while DXGI still refuses the
+    # editor's original HWND. Only successful editor presents emit bae_frame.
+    wait(proc, lambda: " bae_frame: " in log(home).partition("GPU device lost (")[2],
+         "the editor did not present on its replacement device", 30)
+
+
 def visual(exe, folder):
     project = make(exe, folder, 640, 360, 30)
     home = folder / "window"
@@ -241,11 +255,7 @@ def visual(exe, folder):
         wait(proc, lambda: log(home).count(ENDED) == 2, "shortcut did not stop output")
         desk.send(True)
         wait(proc, lambda: log(home).count(SENT) == 3, "second restart")
-        (home / "reset.simulate").touch()
-        wait(proc, lambda: "simulated device loss" in log(home), "loss marker")
-        wait(proc, lambda: log(home).count(ENDED) >= 3, "old presenter did not exit")
-        wait(proc, lambda: log(home).count(SENT) >= 4, "new device did not present", 90)
-        desk.picture("03_recovered", opening=True)
+        recover(proc, desk, home)
         print("PASS real half-screen window, focus, Esc, minimized playback and recoverable loss", positions)
     finally:
         if proc.poll() is None:
