@@ -439,12 +439,22 @@ impl Command for RecordTrack {
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
         require_tracker(tx.stage(), &p.tracker)?;
         let pts = points(tx.stage(), &p.tracker);
+        let disabled = match setting(tx.stage(), &p.tracker, "tracker_plugin") {
+            Some(Value::String(key)) if !key.is_empty() => pts
+                .iter()
+                .filter(|pt| setting(tx.stage(), pt, "enabled") == Some(Value::Bool(false)))
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
         for f in p.frames {
             if pts.len() != f.points.len() {
                 return Err(fail("track point count changed"));
             }
             let t = query::to_key_time(tx.stage(), &p.tracker, f.time);
             for (pt, s) in pts.iter().zip(f.points) {
+                if disabled.contains(&pt) {
+                    continue;
+                }
                 key(tx, pt, "feature_center", t, Value::Vec2(s.center))?;
                 key(tx, pt, "confidence", t, Value::Float(s.confidence))?;
                 if let Some(a) = s.attach {

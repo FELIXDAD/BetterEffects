@@ -275,7 +275,6 @@ pub(crate) fn register(app: &mut AppBuilder) {
             "BAE reanalyzed this effect. Results may differ from After Effects.",
             "这个效果重新跟踪过，可能和 AE 不完全一样。",
         ),
-        ("Point trackers require full frames", "插件点跟踪不支持分场"),
         ("Missing tracker plug-in", "未找到跟踪器增效工具"),
         ("Invalid tracker result", "跟踪器结果无效"),
         ("Missing tracker reference", "缺少跟踪参考图"),
