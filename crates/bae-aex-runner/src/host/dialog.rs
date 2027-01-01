@@ -10,8 +10,8 @@ pub type Frames = Box<dyn FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)> +
 /// See `bae_aex_host::ipc::PickColor`.
 pub type Pick = Box<dyn FnMut(&str, Rgba) -> Option<Rgba> + Send>;
 
-/// One point in the BAE window receiving the event.
-pub type Sample = Box<dyn FnMut([i32; 2]) -> Option<Rgba> + Send>;
+/// One sample from the BAE window receiving the event.
+pub type Sample = Box<dyn FnMut(bae_aex_host::ui::ScreenArea) -> Option<Rgba> + Send>;
 
 /// What a plug-in may ask BAE for while the user does something with it.
 pub struct Asks {
@@ -125,13 +125,13 @@ pub(crate) fn global(at: ae::PF_Point) -> ae::PF_Point {
     }
 }
 
-pub(crate) fn sample(at: [i32; 2]) -> Option<Rgba> {
+pub(crate) fn sample(at: [i32; 2], side: u16) -> Option<Rgba> {
     // SAFETY: as in `pick`. Only actual window events have an origin.
     let session = unsafe { running() }?.dialog.as_deref()?;
     session.origin?;
     // A plug-in looping over pixels must not stall the editor queue.
     let mut read = session.sample.lock().ok()?.take()?;
-    read(at)
+    read(bae_aex_host::ui::ScreenArea { point: at, side })
 }
 
 /// Where the pointer is during an event.

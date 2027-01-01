@@ -123,7 +123,7 @@ AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒
 AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	这一条命令完了就画，画好叫它；不是另外同时画
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	声明异步自绘时首轮返回空凭据，取图后重绘一次。其余即时返回，不跨事件缓存
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	声明异步自绘时首轮返回空凭据，取图后重绘一次。其余即时返回，不跨事件缓存
-PF AE App Suite	PF_GetColorAtGlobalPoint	part	自绘事件中取所在 BAE 窗口一个像素，窗口外、多点或无结果返回 515
+PF AE App Suite	PF_GetColorAtGlobalPoint	part	自绘事件在所在 BAE 窗口单次读回并按物理像素方形取样；跨窗口、窗口外或无结果返回 515
 field	prefsPC	unused	只随 Premiere 源设置参数转换命令传递，AE 效果宿主不发
 field	prefs_sizeLu	unused	只随 Premiere 源设置参数转换命令传递，AE 效果宿主不发
 field	flat_sdata_size	unused	AE 用自身分配器记录的句柄大小，手册注明不使用该字段
