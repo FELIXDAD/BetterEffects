@@ -199,7 +199,7 @@ const OUT_OF_MEMORY: &str = "The script uses more memory than a script may (2 GB
 
 /// How AE words an error that stopped a script: "Unable to execute script at
 /// line 3. <message>" (the engine reports `TypeError at line 3: <message>`).
-fn error_text(error: &str) -> String {
+pub fn error_text(error: &str) -> String {
     let error = &error.replace(bae_script::TOO_MANY_TASKS, tr(bae_script::TOO_MANY_TASKS));
     let at_line = error.split_once(": ").and_then(|(head, message)| {
         let (_, line) = head.rsplit_once(" at line ")?;

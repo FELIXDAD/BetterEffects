@@ -325,6 +325,9 @@ impl Panel for Dock {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
+        if bae_ui::modal_open(ui.ctx()) {
+            crate::dialogs::script_warning(ui.ctx(), cx.resources, &self.file);
+        }
         if !self.started {
             if !self.program.ready() {
                 ui.spinner();
@@ -333,7 +336,7 @@ impl Panel for Dock {
             self.started = true;
             cx.invoke_with(
                 RUN_SCRIPT,
-                json!({"interactive":true, "by_user":true, "name":cx.kind_title, "panel":self.panel, "file":self.file}),
+                json!({"interactive":true, "by_user":true, "name":self.file.file_name().unwrap_or_default().to_string_lossy(), "panel":self.panel, "file":self.file}),
             );
             cx.invoke(super::scripts::REPORT);
         }
@@ -570,7 +573,7 @@ fn draw_window(
 fn send(cx: &mut PanelContext<'_>, w: &ScriptWindow, event: Value) {
     cx.invoke_with(
         RUN_SCRIPT,
-        json!({"window":w.id,"event": event,"name": w.tree["text"],"by_user":true}),
+        json!({"window":w.id,"event": event,"name": &*w.script,"by_user":true}),
     );
     cx.invoke(super::scripts::REPORT);
 }
