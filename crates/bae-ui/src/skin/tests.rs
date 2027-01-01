@@ -5,6 +5,28 @@ fn skin(id: &str) -> &'static Skin {
     preset(id).unwrap_or_else(|| panic!("no preset {id}"))
 }
 
+#[test]
+fn v2_skins_use_classic_defaults_and_validate_before_activation() {
+    let read = |s: &str| Skin::from_toml("custom-1", s);
+    let classic = read("skin_version = 2").unwrap();
+    assert_eq!(classic.colors.panel, color::PANEL);
+    assert_eq!(classic.labels, crate::theme::default_labels());
+    assert!(read("skin_version = 3").is_err());
+    for bad in [
+        "[parts]\nknob = 0",
+        "[shape]\nradius = 17",
+        "[timeline]\nbar_mix = nan",
+        "[icons]\nEye = '../Eye.svg'",
+        "[motion]\nspeed = 3",
+        "[layout]\nleft = ['project']",
+        "[background]\nfile = 'other.png'",
+        "[colors]\nunknown = '#ffffff'",
+        "[script]\nrun = 'test'",
+    ] {
+        assert!(read(&format!("skin_version = 2\n{bad}")).is_err(), "{bad}");
+    }
+}
+
 /// Every preset but Adobe (AE's measured look, kept as it is).
 fn designed() -> impl Iterator<Item = &'static Skin> {
     presets().iter().filter(|s| s.id != ADOBE)
@@ -470,3 +492,24 @@ fn color_math_matches_known_values() {
         assert_eq!(from_oklab(l, a, b), c);
     }
 }
+
+#[test]
+fn skin_ids_survive_the_name_change() {
+    let classic = skin(ADOBE);
+    assert_eq!(classic.name, "Classic");
+    assert_eq!(classic.name_zh, "经典");
+    let night = skin("indigo-night");
+    assert_eq!(night.name, "Indigo Night");
+    assert_eq!(night.name_zh, "靛夜");
+    let mut prefs = bae_prefs::Preferences::default();
+    prefs.set(bae_prefs::keys::SKIN, "bae");
+    assert_eq!(selected(&prefs).as_ref(), Some(night));
+    assert_eq!(prefs.str(bae_prefs::keys::SKIN), "bae");
+    assert!(preset("bae").is_none());
+    for text in ["", "base = 'bae'", "base = 'missing'"] {
+        let custom = Skin::from_toml("custom-1", text).unwrap();
+        assert_eq!(custom.colors, night.colors);
+        assert_eq!(custom.labels, night.labels);
+    }
+}
+

@@ -1,0 +1,35 @@
+name: Skin red-base
+on:
+  push:
+    branches: [tmp/skin-018-red-base]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Confirm the two regressions
+        run: |
+          set +e
+          cargo test --locked -p bae-ui --lib -- skin::tests::v2_skins_use_classic_defaults skin::tests::skin_ids_survive > result.log 2>&1
+          rc=$?
+          set -e
+          tail -70 result.log
+          test "$rc" = 101
+          grep -F 'v2_skins_use_classic_defaults_and_validate_before_activation ... FAILED' result.log
+          grep -F 'skin_ids_survive_the_name_change ... FAILED' result.log
