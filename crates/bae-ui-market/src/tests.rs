@@ -307,10 +307,10 @@ fn one_click_installs_and_what_carries_code_is_asked_about() {
 
     // Details and the list share the confirmation. Keeping it must leave it installed.
     click(&mut h, "Halftone");
-    click(&mut h, "Remove... Halftone");
-    assert!(h.query_by_label("Remove Halftone?").is_some());
+    click(&mut h, "Uninstall... Halftone");
+    assert!(h.query_by_label("Uninstall Halftone?").is_some());
     click(&mut h, "Keep");
-    assert!(h.query_by_label("Remove... Halftone").is_some());
+    assert!(h.query_by_label("Uninstall... Halftone").is_some());
     assert!(h.state().store().get("org.bae.halftone").is_ok());
     click(&mut h, "Back");
 
@@ -375,9 +375,9 @@ fn one_click_installs_and_what_carries_code_is_asked_about() {
         let there = h.state().store().get("org.bae.halftone");
         there.is_ok_and(|p| !p.enabled)
     });
-    click(&mut h, "Remove... Halftone");
+    click(&mut h, "Uninstall... Halftone");
     assert!(h.state().store().get("org.bae.halftone").is_ok());
-    click(&mut h, "Remove Halftone");
+    click(&mut h, "Uninstall Halftone");
     until(&mut h, "removed", |h| {
         h.state().store().get("org.bae.halftone").is_err()
     });
@@ -417,8 +417,8 @@ fn without_a_connection_there_is_what_bae_came_with() {
         let there = h.state().store().get("org.bae.halftone");
         there.is_ok_and(|p| !p.enabled)
     });
-    click(&mut h, "Remove... Halftone");
-    click(&mut h, "Remove Halftone");
+    click(&mut h, "Uninstall... Halftone");
+    click(&mut h, "Uninstall Halftone");
     until(&mut h, "removed", |h| {
         h.state().store().get("org.bae.halftone").is_err()
     });
@@ -478,7 +478,7 @@ fn what_comes_with_bae_says_where_it_is() {
     until(&mut h, "its page", |h| {
         h.query_by_label("Report a Problem").is_some()
     });
-    assert!(h.query_by_label("Remove... Halftone").is_none());
+    assert!(h.query_by_label("Uninstall... Halftone").is_none());
     click(&mut h, "Disable Halftone");
     until(&mut h, "switched off", |h| {
         h.query_by_label("Effect > Stylize").is_none()

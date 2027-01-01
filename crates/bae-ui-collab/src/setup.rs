@@ -375,7 +375,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Release Page", "查看该版本"),
     ("Fonts", "字体"),
     ("Plug-ins", "插件"),
-    ("Missing Fonts", "缺少字体"),
+    ("Missing Fonts", "缺失字体"),
     ("Missing Plug-ins", "缺少插件"),
     ("Ready", "已就绪"),
     ("Install", "安装"),
@@ -390,7 +390,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("No transfer needed", "无需传输"),
     ("Too little data to estimate", "数据不足，暂时无法估算"),
     ("Check Again", "重新检查"),
-    ("Open Project", "打开工程"),
+    ("Open Project", "打开项目"),
     ("Skip and Open", "跳过并打开"),
 ];
 

@@ -453,7 +453,11 @@ impl View {
                 service.install(id);
             }
         }
-        if !removed && !retiring && !p.problem.is_empty() && right.link(tr("Retry")).clicked() {
+        if !removed
+            && !retiring
+            && !p.problem.is_empty()
+            && right.link(tr("Search Again")).clicked()
+        {
             service.scan(Request::Search);
         }
         let end = right.min_rect().left() - 8.;
