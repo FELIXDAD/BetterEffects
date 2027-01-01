@@ -1,8 +1,8 @@
-# BAE: BAE's own skin, after the app icon: a deep blue-slate ground (#1b1f2e),
+# Indigo Night, after the app icon: a deep blue-slate ground (#1b1f2e),
 # the curve's warm white, and its two keyframes, teal (#2fd2b8) and orange
 # (#ff8a3d), kept for selection and the playhead. See docs/ui/skins.md.
-name = "BAE"
-name_zh = "BAE"
+name = "Indigo Night"
+name_zh = "靛夜"
 light = false
 
 [colors]

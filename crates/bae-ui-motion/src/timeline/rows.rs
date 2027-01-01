@@ -210,7 +210,7 @@ impl TimelinePanel {
                 let av = |i: usize| {
                     Rect::from_min_size(
                         pos2(l + cols.x(Column::Av) + SW * i as f32, rect.top()),
-                        vec2(SW, ROW_H),
+                        vec2(SW, rect.height()),
                     )
                 };
                 let locked = query::is_locked(stage, layer);
@@ -304,7 +304,7 @@ impl TimelinePanel {
                 // (Its whole cell: beside it is an empty place.)
                 let cell = Rect::from_min_size(
                     pos2(l + cols.right(Column::Av), rect.top()),
-                    vec2(15.0, ROW_H),
+                    vec2(15.0, rect.height()),
                 );
                 if ui
                     .interact(cell, rid("twirl"), Sense::click())
@@ -340,7 +340,7 @@ impl TimelinePanel {
                 if guide {
                     let mark = Rect::from_center_size(
                         pos2(icon_c.x + GUIDE_MARK_W + 1.0, cy),
-                        vec2(GUIDE_MARK_W, ROW_H),
+                        vec2(GUIDE_MARK_W, rect.height()),
                     );
                     paint_guide_mark(ui.painter(), mark.center());
                     let tip = tr("Guide Layer");
@@ -470,7 +470,7 @@ impl TimelinePanel {
                                 l + cols.x(Column::Switches) + 2.0 + SW * i as f32,
                                 rect.top(),
                             ),
-                            vec2(SW, ROW_H),
+                            vec2(SW, rect.height()),
                         )
                     };
                     let mut cell = |rect: Rect, attr, icon, on| {
@@ -626,12 +626,12 @@ impl TimelinePanel {
                             .id_salt(rid("parent")),
                     );
                     let current = parent_items[sel];
-                    let dresp = widgets::dropdown(
+                    let dresp = widgets::dropdown_in_row(
                         &mut child,
                         rid("parent_dd"),
                         &mut sel,
                         parent_items,
-                        drop_rect.width(),
+                        drop_rect,
                     )
                     .labeled_value(
                         egui::WidgetType::ComboBox,
@@ -767,10 +767,10 @@ impl TimelinePanel {
                 if line + 1 < WAVEFORM_ROWS && !last_visible {
                     return;
                 }
-                let top = rect.top() - *line as f32 * ROW_H;
+                let top = rect.top() - *line as f32 * rect.height();
                 let area = Rect::from_min_size(
                     pos2(graph.left(), top),
-                    vec2(graph.width(), WAVEFORM_ROWS as f32 * ROW_H),
+                    vec2(graph.width(), WAVEFORM_ROWS as f32 * rect.height()),
                 );
                 ui.painter().text(
                     pos2(
@@ -1123,7 +1123,7 @@ impl TimelinePanel {
                 if id.strip_prefix(layer.as_str()) == Some("#transform") {
                     let b = Rect::from_min_size(
                         pos2(l + cols.x(Column::Switches) + 4.0, rect.top()),
-                        vec2(52.0, ROW_H),
+                        vec2(52.0, rect.height()),
                     );
                     let locked = query::is_locked(stage, layer) || bae_ui::read_only::locked(ui);
                     let reset = ui
@@ -1183,7 +1183,7 @@ impl TimelinePanel {
                     {
                         let b = Rect::from_min_size(
                             pos2(left + 18.0 * i as f32, rect.top()),
-                            vec2(18.0, ROW_H),
+                            vec2(18.0, rect.height()),
                         );
                         let sense = if on { Sense::click() } else { Sense::hover() };
                         let bresp = ui
@@ -1227,7 +1227,7 @@ impl TimelinePanel {
                     };
                     let b = Rect::from_min_size(
                         pos2(l + cols.x(Column::Switches) + 4.0, rect.top()),
-                        vec2(72.0, ROW_H),
+                        vec2(72.0, rect.height()),
                     );
                     let bresp = ui.interact(b, rid("animate"), Sense::click()).labeled(
                         egui::WidgetType::Button,
@@ -1343,9 +1343,10 @@ impl TimelinePanel {
             false => Column::Av,
         };
         if animated && (cols.visible(Column::Keys) || cols.visible(Column::Av)) {
+            let layout = ROW_LAYOUT.get();
             let nav = Rect::from_min_size(
-                pos2(l + cols.x(nav_column), rect.top() + 1.0),
-                vec2(3.0 * 13.0, ROW_H - 2.0),
+                pos2(l + cols.x(nav_column), rect.top() + layout.nav_top),
+                vec2(3.0 * 13.0, layout.nav_height),
             );
             // (One less than half a frame away is this frame's, the arrows go past it.)
             let here = query::key_near(stage, path, &spec.keyframes, key_now);
@@ -1720,7 +1721,13 @@ impl TimelinePanel {
                 child.set_max_width(vr.width());
                 child.shrink_clip_rect(Rect::EVERYTHING.with_max_x(vr.right()));
             }
-            let menu_width = vr.width().min(160.);
+            let menu_slot = |width| {
+                Rect::from_min_size(
+                    pos2(vr.left(), vr.top() + 1.),
+                    vec2(width, vr.height() - 2.),
+                )
+            };
+            let menu_rect = menu_slot(vr.width().min(160.));
             let dims = if common::is_3d(stage, layer) { 3 } else { 2 };
             // Choices (a text selector's Units, Based On, Mode, Shape): a dropdown.
             let options = match &value {
@@ -1749,12 +1756,12 @@ impl TimelinePanel {
                     .iter()
                     .map(|i| (!i.starts_with("(-")).then_some(i.as_str()))
                     .collect();
-                match widgets::menu_dropdown(
+                match widgets::menu_dropdown_in_row(
                     &mut child,
                     id.with("fx_popup"),
                     shown,
                     &menu,
-                    menu_width,
+                    menu_rect,
                     &prop_name,
                 ) {
                     Some(i) if i + 1 != cur => {
@@ -1777,25 +1784,26 @@ impl TimelinePanel {
                     .chain(layers.iter().map(|(_, name)| Some(name.as_str())))
                     .collect();
                 let width = ((vr.width() - child.spacing().item_spacing.x) * 0.5).clamp(0., 78.);
-                let picked = widgets::list_dropdown(
+                let slot = menu_slot(width);
+                let picked = widgets::list_dropdown_in_row(
                     &mut child,
                     id.with("fx_layer"),
                     at.map_or(none, |i| layers[i].1.as_str()),
                     Some(at.map_or(0, |i| i + 2)),
                     &items,
-                    width,
+                    slot,
                     &prop_name,
                 );
                 let set = common::current_value(self.eval.get(cx.stage), stage, path, &menu, now);
                 let read = set.map_or(first, |v| crate::effects::stage_number(Some(v))) as usize;
                 let stages = bae_model::effect::LAYER_STAGES.map(|s| Some(tr(s)));
-                let how = widgets::list_dropdown(
+                let how = widgets::list_dropdown_in_row(
                     &mut child,
                     id.with("fx_layer_stage"),
                     stages[read - 1].unwrap_or_default(),
                     Some(read - 1),
                     &stages,
-                    width,
+                    slot,
                     &prop_name,
                 );
                 if let Some(i) = how.filter(|i| i + 1 != read) {
@@ -1820,7 +1828,7 @@ impl TimelinePanel {
                 let mut sel =
                     (clips.iter().position(|c| playing.as_ref() == Some(c))).map_or(0, |i| i + 1);
                 let before = sel;
-                widgets::dropdown(&mut child, id.with("clip"), &mut sel, &names, menu_width)
+                widgets::dropdown_in_row(&mut child, id.with("clip"), &mut sel, &names, menu_rect)
                     .labeled_value(egui::WidgetType::ComboBox, &prop_name, names[sel]);
                 if sel != before {
                     // The layer becomes as long as the animation (AE).
@@ -1842,12 +1850,12 @@ impl TimelinePanel {
                 let names: Vec<&str> = choices.iter().map(|(_, n)| tr(n)).collect();
                 let mut sel = choices.iter().position(|(v, _)| *v == cur).unwrap_or(0);
                 let before = sel;
-                widgets::dropdown(
+                widgets::dropdown_in_row(
                     &mut child,
                     id.with("int_choice"),
                     &mut sel,
                     &names,
-                    menu_width,
+                    menu_rect,
                 )
                 .labeled_value(egui::WidgetType::ComboBox, &prop_name, names[sel]);
                 if sel != before {
@@ -1870,8 +1878,14 @@ impl TimelinePanel {
                 let names: Vec<&str> = options.iter().map(|o| option_label(attr, o)).collect();
                 let mut sel = options.iter().position(|o| o == cur).unwrap_or(0);
                 let before = sel;
-                widgets::dropdown(&mut child, id.with("choice"), &mut sel, &names, menu_width)
-                    .labeled_value(egui::WidgetType::ComboBox, &prop_name, names[sel]);
+                widgets::dropdown_in_row(
+                    &mut child,
+                    id.with("choice"),
+                    &mut sel,
+                    &names,
+                    menu_rect,
+                )
+                .labeled_value(egui::WidgetType::ComboBox, &prop_name, names[sel]);
                 if sel != before {
                     common::Edit::Commit(bae_model::Value::Enum(options[sel].into()))
                 } else {
@@ -2148,10 +2162,10 @@ impl TimelinePanel {
         }
         let ui = graph_ui;
         // The field, in the graph area over the rows of all the lines.
-        let top = rect.top() - line as f32 * ROW_H;
+        let top = rect.top() - line as f32 * rect.height();
         let field = Rect::from_min_max(
             pos2(axis.left + 4.0, top),
-            pos2(rect.right() - 4.0, top + lines as f32 * ROW_H),
+            pos2(rect.right() - 4.0, top + lines as f32 * rect.height()),
         );
         let mut buf = match &self.expr_edit {
             Some((p, a, b, base)) if p == path && a == attr && *base == expr.source => b.clone(),
