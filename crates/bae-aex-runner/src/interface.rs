@@ -11,7 +11,8 @@ use crate::ae_suites;
 use crate::suite_table::{FUNS, SUITES};
 
 /// Suites `suite_table.rs` has no functions of.
-const OTHER_SUITES: [&[u8]; 18] = [
+const OTHER_SUITES: [&[u8]; 19] = [
+    crate::host::premiere::NAME,
     ae::kPFChannelSuite1,
     ae::kPFANSISuite,
     ae::kPFColorCallbacks16Suite,
@@ -66,7 +67,13 @@ fn rows() -> Vec<(String, i32, Option<&'static str>, Has)> {
                     // SAFETY: every suite has a function.
                     !stubs.contains(&unsafe { *table.cast::<usize>() })
                 });
-                if given {
+                if given && name == crate::host::premiere::NAME {
+                    rows.extend(
+                        crate::host::premiere::NAMES
+                            .iter()
+                            .map(|&f| (printable.clone(), version, Some(f), Has::Yes)),
+                    );
+                } else if given {
                     rows.push((printable.clone(), version, None, Has::Yes));
                 }
                 continue;

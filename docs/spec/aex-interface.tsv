@@ -3746,6 +3746,22 @@ suite	PF World Transform Suite	1	copy
 suite	PF World Transform Suite	1	copy_hq
 suite	PF World Transform Suite	1	transfer_rect
 suite	PF World Transform Suite	1	transform_world
+suite	Premiere Memory Manager Suite	4	ReserveMemory
+suite	Premiere Memory Manager Suite	4	GetMemoryManagerSize
+suite	Premiere Memory Manager Suite	4	AddBlock
+suite	Premiere Memory Manager Suite	4	TouchBlock
+suite	Premiere Memory Manager Suite	4	RemoveBlock
+suite	Premiere Memory Manager Suite	4	NewPtrClear
+suite	Premiere Memory Manager Suite	4	NewPtr
+suite	Premiere Memory Manager Suite	4	GetPtrSize
+suite	Premiere Memory Manager Suite	4	SetPtrSize
+suite	Premiere Memory Manager Suite	4	NewHandle
+suite	Premiere Memory Manager Suite	4	NewHandleClear
+suite	Premiere Memory Manager Suite	4	PrDisposePtr
+suite	Premiere Memory Manager Suite	4	DisposeHandle
+suite	Premiere Memory Manager Suite	4	SetHandleSize
+suite	Premiere Memory Manager Suite	4	GetHandleSize
+suite	Premiere Memory Manager Suite	4	AdjustReservedMemorySize
 suite	SP Basic Suite	4	AcquireSuite
 suite	SP Basic Suite	4	ReleaseSuite
 suite	SP Basic Suite	4	IsEqual

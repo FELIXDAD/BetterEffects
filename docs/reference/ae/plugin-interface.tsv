@@ -952,6 +952,22 @@
 接口函数	PF World Transform Suite	1	copy_hq	做了		host.rs:3501	有	量过
 接口函数	PF World Transform Suite	1	transfer_rect	做了		host.rs:4357	有	量过
 接口函数	PF World Transform Suite	1	transform_world	做了		host.rs:4049	有	
+接口函数	Premiere Memory Manager Suite	4	ReserveMemory	做了	AE 也返回未实现，不预留内存	host/premiere.rs:49	有	量过
+接口函数	Premiere Memory Manager Suite	4	GetMemoryManagerSize	做了	AE 也返回未实现，不写输出	host/premiere.rs:52	有	量过
+接口函数	Premiere Memory Manager Suite	4	AddBlock	做了	AE 也返回未实现，不登记回调，不写输出	host/premiere.rs:55	有	量过
+接口函数	Premiere Memory Manager Suite	4	TouchBlock	没做	没有登记的缓存块，返回未实现	host/premiere.rs:58	有	未实测
+接口函数	Premiere Memory Manager Suite	4	RemoveBlock	没做	没有登记的缓存块，返回未实现	host/premiere.rs:58	有	未实测
+接口函数	Premiere Memory Manager Suite	4	NewPtrClear	做了		host/premiere.rs:69	有	未实测
+接口函数	Premiere Memory Manager Suite	4	NewPtr	做了		host/premiere.rs:69	有	未实测
+接口函数	Premiere Memory Manager Suite	4	GetPtrSize	做了		host/premiere.rs:80	有	未实测
+接口函数	Premiere Memory Manager Suite	4	SetPtrSize	做了		host/premiere.rs:96	有	未实测
+接口函数	Premiere Memory Manager Suite	4	NewHandle	做了		host/premiere.rs:122	有	未实测
+接口函数	Premiere Memory Manager Suite	4	NewHandleClear	做了		host/premiere.rs:122	有	未实测
+接口函数	Premiere Memory Manager Suite	4	PrDisposePtr	做了		host/premiere.rs:89	有	未实测
+接口函数	Premiere Memory Manager Suite	4	DisposeHandle	做了		host.rs:564	有	未实测
+接口函数	Premiere Memory Manager Suite	4	SetHandleSize	做了		host/premiere.rs:126	有	未实测
+接口函数	Premiere Memory Manager Suite	4	GetHandleSize	做了		host/premiere.rs:131	有	未实测
+接口函数	Premiere Memory Manager Suite	4	AdjustReservedMemorySize	没做	没有预留的内存，返回未实现	host/premiere.rs:61	有	未实测
 接口函数	SP Basic Suite	4	AcquireSuite	做了		host.rs:892	有	
 接口函数	SP Basic Suite	4	ReleaseSuite	做了		host.rs:931	有	
 接口函数	SP Basic Suite	4	IsEqual	做了		host.rs:940		

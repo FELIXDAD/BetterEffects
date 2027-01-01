@@ -57,6 +57,8 @@ for file, text in code.items():
         given[name].append((file, function))
     for name, function in re.findall(r"^\s*(\w+):\s*(?:Some\()?\s*(?:\w+::)*([a-z_0-9]+)(?:::<[^>]*>)?\)?,\s*$", text, re.M):
         given[name].append((file, function))
+    for name, function in re.findall(r'^\s*(\w+): (?:unsafe )?extern "C" fn\([^\n]* = (\w+),$', text, re.M):
+        given[name].append((file, function))
 # Tables by number: the suite's functions in their order.
 order = {}
 table = (crate / "src/suite_table.rs").read_text(encoding="utf-8")
@@ -131,7 +133,10 @@ for (owner, name), versions in suites.items():
             how = "旧版本 " + " ".join(map(str, sorted(older))) + " 没有"
         at, function = place(owner, name)
         test = tested(owner, name, function)
-    out.append(["接口函数", owner, " ".join(map(str, sorted(asked))), name, state, how, at, test, "量过" if (owner, name) in compared else ""])
+    checked = "量过" if (owner, name) in compared else ""
+    if not checked and owner == "Premiere Memory Manager Suite":
+        checked = "未实测"
+    out.append(["接口函数", owner, " ".join(map(str, sorted(asked))), name, state, how, at, test, checked])
 for group, owner, version, name, has, where in rows:
     if group in ("suite", "group"):
         continue
@@ -148,7 +153,7 @@ assert not stale, f"in answers.tsv, but not there: {stale}"
 head = ["类", "属于", "AE 26 给的版本", "名字", "BAE", "怎么回应", "在哪（crates/bae-aex-runner/src）", "测试", "和 AE 26.2.1 比过"]
 OUT.write_text("\n".join("\t".join(o) for o in [head, *out]) + "\n", encoding="utf-8")
 count = collections.Counter(o[4] for o in out)
-print(len(out), "条", dict(count), "量过", sum(1 for o in out if o[8]))
+print(len(out), "条", dict(count), "量过", sum(1 for o in out if o[8] == "量过"))
 kinds = collections.OrderedDict()
 for o in out:
     kinds.setdefault(o[0], collections.Counter())[o[4]] += 1
