@@ -4,6 +4,65 @@
 
 use super::*;
 
+#[test]
+fn skin_navigator_and_values_follow_the_row_and_header() {
+    use crate::timeline::Column;
+    use bae_ui::theme;
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let classic = H::new().bars().last_work_area.unwrap().top();
+    let mut style = theme::skin_style();
+    style.custom = true;
+    style.parts.control_height = Some(25.);
+    for pitch in [17., 25., 32.] {
+        style.timeline.row_height = pitch;
+        theme::with_skin_style(style, || {
+            let mut h = H::new();
+            h.ctx.all_styles_mut(|s| s.spacing.interact_size.y = 25.);
+            h.painted_text = Some(Vec::new());
+            h.keys(ROT, &[(1., float(10.)), (3., float(90.))]);
+            let mut tl = h.bars();
+            let center = tl.last_swept[0].2.center();
+            let (cols, at) = tl.last_cols.as_ref().unwrap();
+            let values = at.x + cols.x(Column::Switches)..at.x + cols.x(Column::Parent);
+            for dx in [-13., 0., 13.] {
+                let icon = h.painted_shapes.iter().find_map(|s| {
+                    let egui::Shape::Mesh(mesh) = &s.shape else {
+                        return None;
+                    };
+                    let rect = mesh.calc_bounds();
+                    let delta = rect.center() - center;
+                    (rect.height() == 15.
+                        && (delta.x - dx).abs() <= 1.
+                        && delta.y.abs() < pitch / 2.)
+                        .then_some(rect)
+                });
+                let icon = icon.expect("navigator arrow or diamond");
+                assert!(
+                    (icon.center().y - center.y).abs() <= 1.,
+                    "{pitch}: {icon:?} at {center:?}"
+                );
+            }
+            let mut count = 0;
+            for (_, rect) in h.painted_text.as_ref().unwrap() {
+                let delta = (rect.center().y - center.y).abs();
+                if values.contains(&rect.center().x) && delta < pitch / 2. {
+                    count += 1;
+                    assert!(delta <= 1., "{pitch}: {rect:?} at {center:?}");
+                }
+            }
+            assert!(count > 0, "missing rotation value");
+            h.click(&mut tl, center + vec2(13., 0.), Modifiers::NONE);
+            assert_eq!(h.session().lock().time(&h.comp), Time(SEC));
+            let work = tl.last_work_area.unwrap().top();
+            assert_eq!(work, classic + 4.);
+            let ruler = pos2(x_of(&tl, 3.01), work - 10.);
+            h.click(&mut tl, ruler, Modifiers::NONE);
+            assert_eq!(h.session().lock().time(&h.comp), Time(3 * SEC));
+        });
+    }
+    assert_eq!(H::new().bars().last_work_area.unwrap().top(), classic);
+}
+
 fn alt() -> Modifiers {
     Modifiers {
         alt: true,
