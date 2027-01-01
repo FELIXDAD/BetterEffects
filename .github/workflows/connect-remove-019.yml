@@ -1,0 +1,119 @@
+name: Check collaborator removal and measure the application
+on:
+  push:
+    branches: [tmp/connect-remove-019-3]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: 0
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            cache: aarch64-apple-darwin-build
+            flags: '--no-default-features --features team'
+            py: python3
+          - os: windows-latest
+            cache: x86_64-pc-windows-msvc-build
+            flags: ''
+            py: python
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 139
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          cp tools/ci/remove019*.py "$RUNNER_TEMP/"
+          echo "BASE=$(git rev-parse HEAD~3)" >> "$GITHUB_ENV"
+          echo "PRODUCT=$(git rev-parse HEAD~1)" >> "$GITHUB_ENV"
+          git switch --detach HEAD~1
+          rustup show
+          printf '[profile.dev.package."*"]\nopt-level=0\n[profile.dev.package.bae-track]\nopt-level=0\n' > "$RUNNER_TEMP/fast.toml"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: '${{ matrix.cache }}', save-if: false }
+      - name: Confirm the old server leaves a ticket live
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          git restore --source "$BASE" --worktree -- services/bae-hub/src
+          trap 'git restore --worktree -- services/bae-hub/src' EXIT
+          if cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-hub ${{ matrix.flags }} --test invitations removal_expires_all_forms_for_one_project_only 2>&1 | tee "$RUNNER_TEMP/red.log"; then exit 1; fi
+          grep -q 'left: 200' "$RUNNER_TEMP/red.log"
+          grep -q 'right: 410' "$RUNNER_TEMP/red.log"
+      - name: Test project scoping, live identity and invitation invalidation
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-hub ${{ matrix.flags }} --test invitations -- removal_ shared_counter_survives
+      - name: Connect the real v0.2.18 sender to the new service
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin refs/tags/v0.2.18
+          OLD=$(git rev-parse 'FETCH_HEAD^{commit}')
+          test "$OLD" = 10e92330e6c6365972e9906b158fe8d5909d07f4
+          mkdir crates/bae-sync-018
+          trap 'git restore --worktree -- Cargo.lock services/bae-hub/Cargo.toml services/bae-hub/tests/invitations.rs; rm -rf crates/bae-sync-018' EXIT
+          git archive "$OLD:crates/bae-sync" | tar -xf - -C crates/bae-sync-018
+          diff -qr crates/bae-sync-018/src crates/bae-sync/src || true
+          sed -i.bak 's/^name = "bae-sync"/name = "bae-sync-018"/' crates/bae-sync-018/Cargo.toml
+          printf '\nbae-sync-018 = { path = "../../crates/bae-sync-018", features = ["hub"] }\n' >> services/bae-hub/Cargo.toml
+          sed -i.bak 's/use bae_sync as sender;/use bae_sync_018 as sender;/' services/bae-hub/tests/invitations.rs
+          grep 'use bae_sync_018 as sender;' services/bae-hub/tests/invitations.rs
+          cargo --config "$RUNNER_TEMP/fast.toml" test --offline -p bae-hub ${{ matrix.flags }} --test invitations -- an_older_sender_announces_the_person_agent_and_leave --exact
+      - name: Check legacy Hub warning, selection and member identity
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-ui-collab --lib -- removal_ membership_is_by_device
+      - name: Check both panel menus and local edits after removal
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-shell --lib -- removal_ --test-threads=1
+      - name: Check changed crates with Clippy
+        if: '!cancelled()'
+        run: |
+          set -o pipefail
+          cargo --config "$RUNNER_TEMP/fast.toml" clippy --locked -p bae-hub -p bae-ui-collab -p bae-ui-motion -p bae-ui -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/clippy.log"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: lint-${{ runner.os }}
+          path: ${{ runner.temp }}/clippy.log
+          retention-days: 1
+      - name: Open real BAE windows in Chinese at 100 and 150 percent
+        if: '!cancelled()'
+        run: |
+          set -euo pipefail
+          trap 'git restore --worktree -- apps/bae/src/shell/mod.rs crates/bae-ui-collab/src/{invite,members}.rs crates/bae-ui-motion/src/presence.rs' EXIT
+          ${{ matrix.py }} -u "$RUNNER_TEMP/remove019capture.py" install
+          cargo --config "$RUNNER_TEMP/fast.toml" build --locked -p bae
+          ${{ matrix.py }} -u "$RUNNER_TEMP/remove019capture.py" capture
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with:
+          name: panel-${{ runner.os }}
+          path: ${{ runner.temp }}/proof/*.png
+          retention-days: 4
+          if-no-files-found: warn
+      - name: Measure both production builds on the same runner
+        if: '!cancelled()'
+        run: |
+          set -euo pipefail
+          git diff --exit-code --stat HEAD
+          git switch --detach "$BASE"
+          ${{ matrix.py }} -u "$RUNNER_TEMP/remove019size.py" base "$BASE"
+          git switch --detach "$PRODUCT"
+          ${{ matrix.py }} -u "$RUNNER_TEMP/remove019size.py" product "$PRODUCT"
+          ${{ matrix.py }} -c 'import json,os,pathlib; a,b=[json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"reports"/n/"xtask.json").read_text())["bytes"] for n in ("base","product")];print("MAIN_BYTES",a,b,b-a)'
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with:
+          name: bytes-${{ runner.os }}
+          path: ${{ runner.temp }}/reports/
+          retention-days: 4
+          if-no-files-found: error
