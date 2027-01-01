@@ -45,6 +45,7 @@ impl Drag {
 }
 
 impl Document {
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn panel_effect(
         &mut self,
         label: &str,

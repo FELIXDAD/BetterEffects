@@ -78,11 +78,52 @@
             : new Uint8Array(bytes), 4 + file.length);
         return binary("/__save", body);
     }
+    let detach;
+    async function preview(element, spec = {}, over = []) {
+        if (!element) {
+            detach?.();
+            detach = null;
+            return request({op: "preview", spec: null});
+        }
+        const bounds = node => {
+            const r = node.getBoundingClientRect();
+            const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
+            return [r.left/w, r.top/h, r.width/w, r.height/h];
+        };
+        const geometry = () => ({area: bounds(element), over: over.map(bounds)});
+        const start = geometry();
+        await request({op: "preview", spec, geometry: start});
+        detach?.();
+        let previous = JSON.stringify(start);
+        const update = () => {
+            const next = geometry();
+            const key = JSON.stringify(next);
+            if (previous !== key) {
+                previous = key;
+                request({op: "geometry", geometry: next}).catch(() => {});
+            }
+        };
+        const observer = new ResizeObserver(update);
+        [element, ...over].forEach(node => observer.observe(node));
+        addEventListener("scroll", update, true);
+        addEventListener("resize", update);
+        detach = () => {
+            observer.disconnect();
+            removeEventListener("scroll", update, true);
+            removeEventListener("resize", update);
+        };
+    }
+    async function frame(spec = {}) {
+        const bytes = await request({op: "frame", spec});
+        const size = new DataView(bytes);
+        return new ImageData(new Uint8ClampedArray(bytes, 8),
+            size.getUint32(0, true), size.getUint32(4, true));
+    }
     window.bae = Object.freeze({
         SECOND: 705600000,
         query: (name, params = {}) => request({op: "query", name, params}),
         run: steps => request({op: "run", steps}),
-        drag, on, openFile, saveFile,
+        drag, on, openFile, saveFile, preview, frame,
         play: () => request({op: "play"}),
         pause: () => request({op: "pause"}),
         seek: time => request({op: "seek", time}),

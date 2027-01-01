@@ -31,6 +31,22 @@ fn author() -> AuthorId {
     AuthorId::new("user:test").unwrap()
 }
 
+#[test]
+fn project_effects_port_uses_the_same_checks_without_a_public_definition() {
+    let (regs, _) = registries();
+    let port = bae_plugin::project_effects::port;
+    assert!(port(PLUGIN, definition()["wgsl"].as_str().unwrap()).is_err());
+    assert!(
+        port(
+            PLUGIN,
+            "fn pixel(c: vec4<f32>, p: BaePixel) -> vec4<f32> { return c; }"
+        )
+        .is_ok()
+    );
+    assert!(regs.definitions.get("BAE.Panel.Port").is_none());
+    assert!(regs.effects.get("BAE.Panel.Port").is_none());
+}
+
 fn install(stage: &mut Stage, effects: &ProjectEffects, spec: Json) -> String {
     let d = effects.prepare(stage, PLUGIN, spec).unwrap();
     stage

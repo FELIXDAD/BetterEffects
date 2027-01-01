@@ -28,6 +28,7 @@
 mod aep;
 pub(crate) use aep::AeRefused;
 mod links;
+#[cfg(any(test, windows, target_os = "macos"))]
 pub(crate) mod panels;
 use bae_model::ColdSort as _;
 use links::HowToLeave;

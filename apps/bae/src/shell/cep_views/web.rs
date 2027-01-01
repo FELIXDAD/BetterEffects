@@ -12,6 +12,7 @@ use wry::http::{Request, Response};
 use wry::{RequestAsyncResponder, WebView};
 
 mod events;
+mod preview;
 mod storage;
 
 type Call = (bool, Vec<u8>, RequestAsyncResponder);
@@ -21,6 +22,7 @@ pub(super) struct Bridge {
     text: Arc<AtomicBool>,
     id: u64,
     events: events::Events,
+    pictures: preview::Pictures,
     #[cfg(windows)]
     keys: Receiver<&'static str>,
 }
@@ -256,6 +258,7 @@ pub(super) fn create(
             text,
             id,
             events: events::Events::default(),
+            pictures: preview::Pictures::default(),
             #[cfg(windows)]
             keys,
         },
@@ -414,6 +417,8 @@ impl super::super::Shell {
                 continue;
             };
             if p.revoked() {
+                p.pictures = preview::Pictures::default();
+                *p.page.surface.lock().unwrap() = None;
                 continue;
             }
             if p.text.load(Ordering::Acquire) {
@@ -425,7 +430,8 @@ impl super::super::Shell {
             }
             #[cfg(windows)]
             keys.extend(p.keys.try_iter());
-            let visible = view.drawn && view.shown.as_ref().is_some_and(|s| s.visible);
+            let visible = view.drawn
+                && (p.pictures.showing() || view.shown.as_ref().is_some_and(|s| s.visible));
             for _ in 0..32 {
                 let Ok((save, bytes, answer)) = p.calls.try_recv() else {
                     break;
@@ -445,6 +451,17 @@ impl super::super::Shell {
                     continue;
                 }
                 let mut request: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                if matches!(
+                    request["op"].as_str(),
+                    Some("preview" | "geometry" | "frame")
+                ) {
+                    if visible {
+                        p.pictures.request(&p.page, &mut request, answer);
+                    } else {
+                        respond(answer, Err("cancelled".into()));
+                    }
+                    continue;
+                }
                 if request["op"] == "defineEffect" {
                     if !p.page.permissions.effects
                         || p.page.permissions.project != Some(ProjectAccess::Write)
@@ -505,6 +522,15 @@ impl super::super::Shell {
                 );
             }
             if drawn {
+                if let Some(window) = &self.view {
+                    redraw |= p.pictures.update(
+                        &p.page,
+                        self.app.resources(),
+                        self.document.stage(),
+                        &window.egui_ctx,
+                        visible,
+                    );
+                }
                 p.events
                     .observe(&view.webview, self.document.stage(), &self.app, visible);
             }

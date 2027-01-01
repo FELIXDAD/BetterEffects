@@ -57,6 +57,17 @@ fn first(problems: Vec<Diagnostic>) -> Diagnostic {
 }
 
 fn checked(encoded: &str) -> Result<Checked, Diagnostic> {
+    load(encoded, false)
+}
+
+/// A checked, transient final node. Only the requesting preview renderer
+/// sees this implementation. It never enters the project's effect library.
+pub fn port(plugin: &str, wgsl: &str) -> Result<Arc<DeclarativeEffect>, Diagnostic> {
+    let data = json!({"plugin":plugin,"id":"port","name":"Port","wgsl":wgsl,"param":[]});
+    Ok(load(&data.to_string(), true)?.effect)
+}
+
+fn load(encoded: &str, port: bool) -> Result<Checked, Diagnostic> {
     if encoded.len() > SINGLE {
         return Err(error("definition size limit exceeded"));
     }
@@ -113,7 +124,11 @@ fn checked(encoded: &str) -> Result<Checked, Diagnostic> {
             "parameter id or name exceeds the project format limit",
         ));
     }
-    def.match_name = match_name(plugin, id);
+    def.match_name = if port {
+        "BAE.Panel.Port".into()
+    } else {
+        match_name(plugin, id)
+    };
     // The effect is complete in the project, even without the authoring plug-in.
     def.plugin = None;
     let definition = Definition {

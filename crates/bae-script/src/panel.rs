@@ -513,13 +513,15 @@ pub fn dispatch(
                         .map_err(|e| e.to_string())?;
                     let attr = params["attr"]
                         .as_str()
-                        .filter(|a| !a.starts_with("extension:"))
+                        .filter(|a| !a.starts_with("extension:") && *a != "ae:xmpPacket")
                         .ok_or("property unavailable to panels")?;
                     let stage = host.stage();
                     let view = stage.prim(&path).ok_or("unknown prim")?;
-                    let value = bae_anim::evaluate_attribute(stage, &path, attr, at(&params)?)
+                    let time = at(&params)?;
+                    let value = bae_anim::evaluate_attribute(stage, &path, attr, time)
                         .map_err(|e| e.to_string())?;
-                    let mut answer = json!({"value":value, "raw":view.attr(attr)});
+                    let mut answer = json!({"value":value, "raw":view.attr(attr),
+                        "key_time":query::to_key_time(stage, &path, time)});
                     filenames(&mut answer, file_attribute(attr));
                     Ok(answer)
                 }
