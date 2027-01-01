@@ -1,0 +1,65 @@
+name: Check data menus on a native desktop
+on:
+  push:
+    branches: [tmp/ext-data-mac018]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  BAE_LEVEL: high
+  PYTHONUTF8: 1
+jobs:
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: macOS
+            runner: macos-latest
+            key: aarch64-apple-darwin-build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.key }}
+          save-if: false
+      - name: Trace actions and save the native window after presentation
+        run: |
+          python3 tools/ci/capture_data.py
+          cargo build --locked -p bae --bin bae
+      - name: Select a workspace, saved keyboard layout and installed language
+        timeout-minutes: 14
+        env:
+          CAPTURE_DIR: ${{ runner.temp }}/frames
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            bash tools/ci/guard.sh --wait 120 --max-hold 600 -- python3 tools/ci/verify_window.py
+          else
+            python tools/ci/verify_window.py
+          fi
+      - name: Drag a real installed item into a comp, change desktop scaling and save
+        if: runner.os == 'Windows' && !cancelled()
+        env:
+          CHECK_DIR: ${{ runner.temp }}/browser
+        run: |
+          python -m pip install --quiet pillow comtypes
+          python tools/windows/check_market_footage.py target/debug/bae.exe "$CHECK_DIR"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows' && !cancelled()
+        with:
+          name: data-browser
+          path: |
+            ${{ runner.temp }}/browser/**/*.png
+            ${{ runner.temp }}/browser/**/*.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: data-window-${{ matrix.system }}
+          path: ${{ runner.temp }}/frames
