@@ -210,7 +210,7 @@ impl TimelinePanel {
                 let av = |i: usize| {
                     Rect::from_min_size(
                         pos2(l + cols.x(Column::Av) + SW * i as f32, rect.top()),
-                        vec2(SW, ROW_H),
+                        vec2(SW, rect.height()),
                     )
                 };
                 let locked = query::is_locked(stage, layer);
@@ -304,7 +304,7 @@ impl TimelinePanel {
                 // (Its whole cell: beside it is an empty place.)
                 let cell = Rect::from_min_size(
                     pos2(l + cols.right(Column::Av), rect.top()),
-                    vec2(15.0, ROW_H),
+                    vec2(15.0, rect.height()),
                 );
                 if ui
                     .interact(cell, rid("twirl"), Sense::click())
@@ -339,7 +339,7 @@ impl TimelinePanel {
                 if guide {
                     let mark = Rect::from_center_size(
                         pos2(icon_c.x + GUIDE_MARK_W + 1.0, cy),
-                        vec2(GUIDE_MARK_W, ROW_H),
+                        vec2(GUIDE_MARK_W, rect.height()),
                     );
                     paint_guide_mark(ui.painter(), mark.center());
                     let tip = tr("Guide Layer");
@@ -469,7 +469,7 @@ impl TimelinePanel {
                                 l + cols.x(Column::Switches) + 2.0 + SW * i as f32,
                                 rect.top(),
                             ),
-                            vec2(SW, ROW_H),
+                            vec2(SW, rect.height()),
                         )
                     };
                     let mut cell = |rect: Rect, attr, icon, on| {
@@ -766,10 +766,10 @@ impl TimelinePanel {
                 if line + 1 < WAVEFORM_ROWS && !last_visible {
                     return;
                 }
-                let top = rect.top() - *line as f32 * ROW_H;
+                let top = rect.top() - *line as f32 * rect.height();
                 let area = Rect::from_min_size(
                     pos2(graph.left(), top),
-                    vec2(graph.width(), WAVEFORM_ROWS as f32 * ROW_H),
+                    vec2(graph.width(), WAVEFORM_ROWS as f32 * rect.height()),
                 );
                 ui.painter().text(
                     pos2(
@@ -1121,7 +1121,7 @@ impl TimelinePanel {
                 if id.strip_prefix(layer.as_str()) == Some("#transform") {
                     let b = Rect::from_min_size(
                         pos2(l + cols.x(Column::Switches) + 4.0, rect.top()),
-                        vec2(52.0, ROW_H),
+                        vec2(52.0, rect.height()),
                     );
                     let locked = query::is_locked(stage, layer) || bae_ui::read_only::locked(ui);
                     let reset = ui
@@ -1181,7 +1181,7 @@ impl TimelinePanel {
                     {
                         let b = Rect::from_min_size(
                             pos2(left + 18.0 * i as f32, rect.top()),
-                            vec2(18.0, ROW_H),
+                            vec2(18.0, rect.height()),
                         );
                         let sense = if on { Sense::click() } else { Sense::hover() };
                         let bresp = ui
@@ -1225,7 +1225,7 @@ impl TimelinePanel {
                     };
                     let b = Rect::from_min_size(
                         pos2(l + cols.x(Column::Switches) + 4.0, rect.top()),
-                        vec2(72.0, ROW_H),
+                        vec2(72.0, rect.height()),
                     );
                     let bresp = ui.interact(b, rid("animate"), Sense::click()).labeled(
                         egui::WidgetType::Button,
@@ -1341,9 +1341,10 @@ impl TimelinePanel {
             false => Column::Av,
         };
         if animated && (cols.visible(Column::Keys) || cols.visible(Column::Av)) {
+            let layout = ROW_LAYOUT.get();
             let nav = Rect::from_min_size(
-                pos2(l + cols.x(nav_column), rect.top() + 1.0),
-                vec2(3.0 * 13.0, ROW_H - 2.0),
+                pos2(l + cols.x(nav_column), rect.top() + layout.nav_top),
+                vec2(3.0 * 13.0, layout.nav_height),
             );
             // (One less than half a frame away is this frame's, the arrows go past it.)
             let here = query::key_near(stage, path, &spec.keyframes, key_now);
@@ -2146,10 +2147,10 @@ impl TimelinePanel {
         }
         let ui = graph_ui;
         // The field, in the graph area over the rows of all the lines.
-        let top = rect.top() - line as f32 * ROW_H;
+        let top = rect.top() - line as f32 * rect.height();
         let field = Rect::from_min_max(
             pos2(axis.left + 4.0, top),
-            pos2(rect.right() - 4.0, top + lines as f32 * ROW_H),
+            pos2(rect.right() - 4.0, top + lines as f32 * rect.height()),
         );
         let mut buf = match &self.expr_edit {
             Some((p, a, b, base)) if p == path && a == attr && *base == expr.source => b.clone(),
