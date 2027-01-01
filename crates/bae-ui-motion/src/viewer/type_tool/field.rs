@@ -15,7 +15,7 @@ const OWNER: &str = "type";
 impl Editing {
     /// The text as typed in `template`'s formatting (the layer's stored
     /// Source Text, or the Character panel's settings for new text).
-    fn document(&self, template: Option<&TextDocument>) -> TextDocument {
+    pub(super) fn document(&self, template: Option<&TextDocument>) -> TextDocument {
         let new = || bae_motion::text::new_document("", self.font_size);
         let mut doc = template.cloned().unwrap_or_else(new);
         if doc.text == self.original {
@@ -52,7 +52,6 @@ impl Editing {
         {
             return;
         }
-        self.preview_key = Some((template.cloned(), self.buffer.clone(), scale));
         let doc = self.document(template);
         let id = text_id().with("glyphs");
         if self.preview.is_none() {
@@ -63,6 +62,13 @@ impl Editing {
                 .data_mut(|d| d.remove::<std::sync::Arc<Preview>>(id));
         }
         self.preview = Preview::get(painter, id, &doc, scale, self.layer.is_none());
+        // While the fonts are busy get() can return the previous layout. Do
+        // not cache that fallback as the result of the new edit.
+        self.preview_key = self
+            .preview
+            .as_ref()
+            .filter(|preview| preview.document() == &doc)
+            .map(|_| (template.cloned(), self.buffer.clone(), scale));
         if let Some(layer) = &self.layer {
             let mut s = session.lock();
             if Some(&doc) == template {

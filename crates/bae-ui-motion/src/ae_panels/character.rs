@@ -26,6 +26,11 @@ static FONTS: std::sync::OnceLock<std::sync::Mutex<bae_text::FontSystem>> =
     std::sync::OnceLock::new();
 
 #[cfg(test)]
+pub(crate) fn hold_fonts() -> std::sync::MutexGuard<'static, bae_text::FontSystem> {
+    FONTS.get().expect("prewarmed fonts").lock().unwrap()
+}
+
+#[cfg(test)]
 pub(crate) fn register_fixture_font(data: Vec<u8>) {
     FONTS
         .get_or_init(|| std::sync::Mutex::new(bae_text::FontSystem::new()))
