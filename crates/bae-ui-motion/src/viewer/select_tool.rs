@@ -136,6 +136,8 @@ pub(crate) struct SelectState {
     marquee: Option<Marquee>,
     points_marquee: Option<PointMarquee>,
     path_drag: Option<PathDrag>,
+    /// Frame in which the physical button came up ahead of the event queue.
+    path_up: Option<u64>,
     /// Free Transform Points box.
     pub(crate) free: Option<FreeTransform>,
     /// The shape groups selected (their Timeline rows) and the last one
@@ -155,7 +157,33 @@ pub(crate) struct SelectState {
 
 impl SelectState {
     pub(super) fn check_capture(&mut self, ui: &Ui, session: &SharedSession) {
-        if (self.busy() || self.press.is_some()) && bae_ui::dock::gesture::interrupted(ui.ctx()) {
+        let interrupted =
+            (self.busy() || self.press.is_some()) && bae_ui::dock::gesture::interrupted(ui.ctx());
+        let waiting = self.path_up.take();
+        if self.path_drag.is_some() && (interrupted || waiting.is_some()) {
+            let frame = ui.ctx().cumulative_frame_nr();
+            // The desktop sample is asynchronous. Let the source viewport deliver
+            // the actual release on its next frame. Never synthesize a drop.
+            if waiting.is_none_or(|f| f == frame)
+                && ui.input(|i| {
+                    i.focused
+                        && i.pointer.primary_down()
+                        && !i
+                            .events
+                            .iter()
+                            .any(|e| matches!(e, egui::Event::WindowFocused(false)))
+                })
+            {
+                self.path_up = Some(frame);
+                ui.ctx().request_repaint();
+                return;
+            }
+            if !ui.input(|i| i.pointer.primary_released()) {
+                self.path_drag = None;
+                self.press = None;
+            }
+        }
+        if interrupted {
             self.press = None;
             self.drag = None;
             self.marquee = None;
