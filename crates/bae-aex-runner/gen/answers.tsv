@@ -46,6 +46,8 @@ AE Plugin Helper Suite	PF_GetCurrentTool	part	自绘按事件取当前工具，�
 AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	part	自绘按事件取当前工具，其他命令查询宿主工具条。旧版映射待核
 AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	part	命令期间操作宿主当前工具条，自绘时同次回读。无对应工具待核
 AE Plugin Helper Suite2	PF_ParseClipboard	nothing	
+PF Batch Sampling Suite	get_batch_func	none	当前只接普通取样，批取样函数指针清空并报告不支持。尚无可核验的调用约定
+PF Batch Sampling Suite	get_batch_func16	none	当前只接普通取样，16 位批取样函数指针清空并报告不支持。尚无可核验的调用约定
 PF AE Channel Suite	PF_GetLayerChannelCount	part	画帧时按需枚举平面 EXR，其他素材不提供附加通道
 PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	part	先列原始通道，再列组合。已量的 EXR 越界返回 9997，无通道的纯色返回 9985
 PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	part	实测平面 EXR 按类型只命中深度，法线、运动和整数编号按索引读取
