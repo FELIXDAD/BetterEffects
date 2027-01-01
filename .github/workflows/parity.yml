@@ -1,0 +1,75 @@
+name: AE parity focused Ubuntu checks
+on:
+  push:
+    branches: ['tmp/ae-parity0218-linux01']
+permissions:
+  contents: read
+env:
+  BAE_REQUIRE_GPU: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  RUSTUP_TOOLCHAIN: '1.100'
+  BASE: 'ddb41aa5c63fb27274900f215d94f821eb348d2d'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+      - name: Toolchain and software Vulkan
+        run: |
+          set -eo pipefail
+          {
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers
+            rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c clippy,rustfmt --no-self-update
+            mkdir -m700 "$RUNNER_TEMP/xdg"
+            echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+            printf '\n[profile.dev.package."*"]\nopt-level = 0\n[profile.test.package.bae-render]\nopt-level = 2\n' >> .cargo/config.toml
+          } 2>&1 | tee "$RUNNER_TEMP/setup.log"
+      - name: Baseline with new probes
+        run: |
+          set -eo pipefail
+          git restore --source="$BASE" --worktree -- crates/
+          git apply --unidiff-zero tools/ci/parity-old.patch
+          bash tools/ci/parity.sh old 2>&1 | tee "$RUNNER_TEMP/baseline.log"
+      - name: Candidate, including a speed snap correction only if confirmed
+        if: always() && hashFiles('tools/ci/parity.sh') != ''
+        run: |
+          set -eo pipefail
+          git restore --source=HEAD --worktree -- crates/
+          if grep -Fq '    timeline::tests::graph::rotation_speed_snap_with_the_other_selected_key_at_zero' "$RUNNER_TEMP/baseline.log" || grep -q '^    .*rotation_speed_snap_with_the_other_selected_key_at_zero$' "$RUNNER_TEMP/baseline.log"; then
+            if python3 - <<'PY'
+          import ast, os, pathlib
+          p = pathlib.Path(os.environ['RUNNER_TEMP']) / 'baseline.log'
+          rows = [ast.literal_eval(line.split('AE: ',1)[1]) for line in p.read_text().splitlines() if 'snap, handle, zero, offset, shown, speed, AE: ' in line]
+          if not rows or not all(a and b and abs(delta) == 8 and y == 0 and speed == 0 and want == delta for a,b,_,delta,y,speed,want in rows[0]):
+              raise SystemExit('Inspect other speed differences before changing the code.')
+          p = pathlib.Path('crates/bae-ui-motion/src/graph.rs')
+          src = p.read_text()
+          old = 'p.speed && snapping && (pointer.y - va.y(0.0)).abs() <= SNAP_PX'
+          assert src.count(old) == 1
+          p.write_text(src.replace(old, 'p.speed && snapping && (pointer.y.round() - va.y(0.0).round()).abs() < SNAP_PX'))
+          PY
+            then
+              rustfmt --edition 2024 --config skip_children=true crates/bae-ui-motion/src/graph.rs
+              git diff -- crates/bae-ui-motion/src/graph.rs > "$RUNNER_TEMP/snap.diff"
+              export RECHECK_29=1
+            else
+              differences=1
+            fi
+          fi
+          bash tools/ci/parity.sh new 2>&1 | tee "$RUNNER_TEMP/candidate.log"
+          exit "${differences:-0}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-linux
+          path: |
+            ${{ runner.temp }}/*.log
+            ${{ runner.temp }}/snap.diff
+          retention-days: 5

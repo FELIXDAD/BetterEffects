@@ -1,0 +1,606 @@
+diff --git a/crates/bae-render/src/mask.rs b/crates/bae-render/src/mask.rs
+index 763343cf328..239d6299c66 100644
+--- a/crates/bae-render/src/mask.rs
++++ b/crates/bae-render/src/mask.rs
+@@ -1963,0 +1964,54 @@ mod tests {
++    /// Compare the same scene on both sides of changes to mask sampling.
++    #[test]
++    #[ignore = "benchmark"]
++    fn fixed_expansion_shutter_cost() {
++        use crate::fixture::{SceneBuilder, ellipse_path};
++        use crate::{AnimEvaluator, CompEvaluator};
++        use bae_model::{FrameRate, Time, Value};
++        let fps = FrameRate::from_fps(25.);
++        let region = IRect::new(0, 0, 1920, 1080);
++        for (moving, expansion) in [(false, 0.), (true, 0.), (true, 16.)] {
++            let mut b = SceneBuilder::new();
++            let comp = b
++                .comp("main", 1920, 1080, fps, Time::from_seconds(5.))
++                .unwrap();
++            b.set(&comp, "motion_blur", Value::Bool(true)).unwrap();
++            let layer = b
++                .solid_layer(&comp, "l", [1.; 4], [1920, 1080], [0., 0.])
++                .unwrap();
++            b.set(&layer, "motion_blur", Value::Bool(true)).unwrap();
++            let circle = |x| ellipse_path(x, 100., x + 880., 980.);
++            let mask = b.mask(&layer, "mask", circle(0.), "add").unwrap();
++            b.set(&mask, "expansion", Value::Float(expansion)).unwrap();
++            if moving {
++                for (frame, x) in [(0, 0.), (120, 900.)] {
++                    b.key(
++                        &mask,
++                        "path",
++                        fps.frame_to_time(frame),
++                        Value::Bezier(circle(x).into()),
++                    )
++                    .unwrap();
++                }
++            }
++            let stage = b.into_stage();
++            let mut eval = AnimEvaluator::new(None);
++            let mut times = Vec::new();
++            for frame in 1..=100 {
++                let start = std::time::Instant::now();
++                let rc = eval
++                    .evaluate(&stage, &comp, fps.frame_to_time(frame))
++                    .unwrap();
++                let m = &rc.layers[0].masks[0];
++                assert_eq!(!m.motion.is_empty(), moving);
++                std::hint::black_box(plan_raster(m, region, 1., 1.));
++                times.push(start.elapsed());
++            }
++            times.sort_unstable();
++            eprintln!(
++                "motion={moving} fixed expansion={expansion}: median {:?}, p95 {:?}",
++                times[50], times[94]
++            );
++        }
++    }
++
+diff --git a/crates/bae-render/tests/masks.rs b/crates/bae-render/tests/masks.rs
+index e5d9674d979..2229457e2ac 100644
+--- a/crates/bae-render/tests/masks.rs
++++ b/crates/bae-render/tests/masks.rs
+@@ -1109,0 +1110,116 @@ fn mask_motion_blur_matches_ae() {
++/// The first half of the shutter is still. Once expansion starts, those
++/// earlier samples must still count, including with the layer switch off.
++#[test]
++fn mask_motion_blur_keeps_a_still_prefix_when_only_expansion_changes() {
++    let mut b = SceneBuilder::new();
++    let fps = FrameRate::from_fps(25.);
++    let comp = b
++        .comp("main", 320, 240, fps, Time::from_seconds(2.))
++        .unwrap();
++    b.set(&comp, "motion_blur", Value::Bool(true)).unwrap();
++    let l = b
++        .solid_layer(&comp, "l", [1.; 4], [320, 240], [0., 0.])
++        .unwrap();
++    b.set(&l, "motion_blur", Value::Bool(false)).unwrap();
++    let mask = b
++        .mask(&l, "mask", rect_path(40., 40., 280., 200.), "add")
++        .unwrap();
++    b.set(&mask, "motion_blur", Value::Enum("on".into()))
++        .unwrap();
++    for (frame, value) in [(12, 0.), (13, 16.)] {
++        b.key(
++            &mask,
++            "expansion",
++            fps.frame_to_time(frame),
++            Value::Float(value),
++        )
++        .unwrap();
++    }
++    let stage = b.into_stage();
++    let mut eval = AnimEvaluator::new(None);
++    for (frame, count) in [(11, 0), (12, 16), (14, 0)] {
++        let rc = eval
++            .evaluate(&stage, &comp, fps.frame_to_time(frame))
++            .unwrap();
++        assert_eq!(rc.layers[0].masks[0].motion.len(), count, "frame {frame}");
++    }
++}
++
++/// Mask Expansion and an equivalent animated radius in AE 26.2.1, frame 12.
++/// The right-hand ramp is eight pixels wide and reverses with the shutter.
++#[test]
++fn mask_motion_blur_samples_expansion_like_a_moving_path() {
++    let Some(gpu) = gpu() else { return };
++    let mut r = Renderer::new(gpu);
++    let fps = FrameRate::from_fps(25.0);
++    let circle = |d: f64| ellipse_path(88. - d, 48. - d, 232. + d, 192. + d);
++    let mut picture = |from: f64, to: f64, offset: bool, mode: &str| {
++        let mut b = SceneBuilder::new();
++        let comp = b
++            .comp("main", 320, 240, fps, Time::from_seconds(2.))
++            .unwrap();
++        b.set(&comp, "motion_blur", Value::Bool(true)).unwrap();
++        b.set(&comp, "motion_blur_adaptive_limit", Value::Int(64))
++            .unwrap();
++        let l = b
++            .solid_layer(&comp, "l", [1.; 4], [320, 240], [0., 0.])
++            .unwrap();
++        b.set(&l, "motion_blur", Value::Bool(true)).unwrap();
++        let m = b.mask(&l, "m", circle(0.), "add").unwrap();
++        b.set(&m, "motion_blur", Value::Enum(mode.into())).unwrap();
++        for (frame, d) in [(11, from), (13, to)] {
++            let (name, value) = if offset {
++                ("expansion", Value::Float(d))
++            } else {
++                ("path", Value::Bezier(circle(d).into()))
++            };
++            b.key(&m, name, fps.frame_to_time(frame), value).unwrap();
++        }
++        let stage = b.into_stage();
++        let rc = AnimEvaluator::new(None)
++            .evaluate(&stage, &comp, fps.frame_to_time(12))
++            .unwrap();
++        let n = rc.layers[0].masks[0].motion.len();
++        assert_eq!(n, if mode == "off" || from == to { 0 } else { 16 });
++        render(&mut r, &rc, &RenderRequest::default())
++    };
++    let forward = [231, 199, 167, 136, 104, 72, 40, 8];
++    let backward = [247, 215, 183, 152, 120, 88, 56, 24];
++    for (from, to, start, reference) in [
++        (0., 32., 244, forward),
++        (32., 0., 244, backward),
++        (0., -32., 212, backward),
++    ] {
++        let expanded = picture(from, to, true, "same_as_layer");
++        let animated = picture(from, to, false, "same_as_layer");
++        for img in [&expanded, &animated] {
++            let ramp: Vec<_> = (160..320)
++                .filter(|&x| (1..255).contains(&img.alpha(x, 120)))
++                .collect();
++            assert_eq!(
++                ramp,
++                (start..start + 8).collect::<Vec<_>>(),
++                "{from} to {to}"
++            );
++            for (x, expected) in ramp.into_iter().zip(reference) {
++                let got = i32::from(img.alpha(x, 120));
++                assert!(
++                    (got - expected).abs() <= 4,
++                    "{from} to {to} at {x}: {got} vs AE {expected}"
++                );
++            }
++        }
++        let max = expanded
++            .data
++            .chunks_exact(4)
++            .zip(animated.data.chunks_exact(4))
++            .map(|(a, b)| a[3].abs_diff(b[3]))
++            .max()
++            .unwrap();
++        assert!(max <= 6, "{from} to {to}: max alpha difference {max}");
++    }
++    let off = picture(0., 32., true, "off");
++    let still = picture(16., 16., true, "same_as_layer");
++    assert_eq!(off.data, still.data);
++}
++
+diff --git a/crates/bae-ui-motion/src/ae_panels/character/font_menu/picker.rs b/crates/bae-ui-motion/src/ae_panels/character/font_menu/picker.rs
+index 4652583fca2..8061cd99662 100644
+--- a/crates/bae-ui-motion/src/ae_panels/character/font_menu/picker.rs
++++ b/crates/bae-ui-motion/src/ae_panels/character/font_menu/picker.rs
+@@ -621,0 +622,120 @@ mod tests {
++    #[test]
++    fn font_picker_wheel_changes_one_family_or_style_and_undo_restores_the_text() {
++        let fonts = fixture(3);
++        let mut regular = fonts.families[0].faces()[0].clone();
++        regular.postscript_name = "SourceHanSans0-Regular".into();
++        regular.weight = 400.;
++        let faces = [regular, fonts.families[0].faces()[0].clone()];
++        let ctx = bae_ui::testing::ctx_with_fonts();
++        let panel = bae_ui::PanelId::new("character");
++        let author = bae_model::AuthorId::new("user:test").unwrap();
++        let mut stage = bae_model::Stage::new();
++        let mut commands = bae_model::CommandRegistry::with_builtins();
++        bae_motion::register_commands(&mut commands);
++        let comp = commands
++            .execute(&mut stage, &author, "comp.create", json!({}))
++            .unwrap()
++            .output;
++        let result = commands
++            .execute(
++                &mut stage,
++                &author,
++                "text.create",
++                json!({"comp":comp["path"], "text":"Aa", "position":[10., 50.]}),
++            )
++            .unwrap();
++        let layer: bae_model::PrimPath =
++            serde_json::from_value(result.output["path"].clone()).unwrap();
++        let mut resources = bae_app::Resources::new();
++        let session = crate::SharedSession::default();
++        resources.insert(session.clone());
++        resources.insert(crate::SharedDialogs::default());
++        let family = fonts.families[0].name.as_str();
++        commands
++            .execute(
++                &mut stage,
++                &author,
++                "text.set_style",
++                json!({"layers":[layer], "style":{"font":family}}),
++            )
++            .unwrap();
++        session.lock().selected_layers = vec![layer.clone()];
++        let field_frame = |stage: &bae_model::Stage, style: bool, delta: f32| {
++            let mut requests = bae_ui::PanelRequests::default();
++            let mut cx = PanelContext::new(
++                &panel,
++                "character",
++                stage,
++                &author,
++                &resources,
++                &mut requests,
++            );
++            let selected = Selection::read(&cx);
++            let font = selected.doc.style_at(0).font.clone();
++            let mut events = vec![egui::Event::PointerMoved(pos2(45., 15.))];
++            if delta != 0. {
++                events.push(egui::Event::MouseWheel {
++                    unit: egui::MouseWheelUnit::Line,
++                    delta: vec2(0., delta),
++                    modifiers: Modifiers::NONE,
++                    phase: egui::TouchPhase::Move,
++                });
++            }
++            let _ = ctx.run_ui(
++                egui::RawInput {
++                    events,
++                    ..Default::default()
++                },
++                |ui| {
++                    let id = Id::new(("font wheel", style));
++                    if style {
++                        let resp = character::combo(ui, "Regular", 122., "Font style");
++                        let mut change = json!({});
++                        character::style_menu(
++                            &resp,
++                            id,
++                            &cx,
++                            &faces,
++                            "Regular",
++                            family,
++                            &mut change,
++                        );
++                        if change["font"].is_string() {
++                            selected.apply(&mut cx, change);
++                        }
++                    } else {
++                        field(ui, id, &mut cx, &font, 122., Some(&fonts));
++                    }
++                },
++            );
++            (font, requests.invocations)
++        };
++        for (style, expected) in [
++            (false, fonts.families[1].default_face()),
++            (true, "SourceHanSans0-Bold"),
++        ] {
++            assert_eq!(field_frame(&stage, style, 0.).0, family);
++            let (_, asked) = field_frame(&stage, style, -1.);
++            assert_eq!(asked.len(), 1);
++            assert_eq!(asked[0].id, "text.set_style");
++            commands
++                .execute(&mut stage, &author, &asked[0].id, asked[0].params.clone())
++                .unwrap();
++            assert_eq!(field_frame(&stage, style, 0.).0, expected);
++            stage.undo(&author).unwrap();
++            assert_eq!(field_frame(&stage, style, 0.).0, family);
++        }
++        session.lock().selected_layers.clear();
++        session.lock().text_defaults = Some(bae_model::TextDocument::new("Aa", family, 24.));
++        field_frame(&stage, false, 0.);
++        assert!(field_frame(&stage, false, -1.).1.is_empty());
++        assert_eq!(
++            field_frame(&stage, false, 0.).0,
++            fonts.families[1].default_face()
++        );
++        assert!(field_frame(&stage, false, 1.).1.is_empty());
++        assert_eq!(field_frame(&stage, false, 0.).0, family);
++        session.lock().selected_layers = vec![layer];
++        assert_eq!(field_frame(&stage, false, 0.).0, family);
++    }
++
+diff --git a/crates/bae-ui-motion/src/tests.rs b/crates/bae-ui-motion/src/tests.rs
+index 832f8b2bbab..04d2edce283 100644
+--- a/crates/bae-ui-motion/src/tests.rs
++++ b/crates/bae-ui-motion/src/tests.rs
+@@ -1485,0 +1486 @@ fn menu_items_grey_and_check_like_ae() {
++            "motion.edit.duplicate",
+@@ -1517 +1518 @@ fn menu_items_grey_and_check_like_ae() {
+-    assert!(!keys.contains(&"motion.edit.duplicate"));
++    assert!(keys.contains(&"motion.edit.duplicate"));
+@@ -9518,0 +9520,12 @@ fn items_dropped_on_new_folder_select_just_the_folder() {
++    for (paths, parent) in [
++        (vec!["/A"], "/"),
++        (vec!["/F/D", "/F/E"], "/F"),
++        (vec!["/F/D", "/A"], "/"),
++        (vec!["/G/C", "/F/E"], "/"),
++        (vec!["/F", "/F/D"], "/"),
++    ] {
++        check_folder_drop(paths, parent);
++    }
++}
++
++fn check_folder_drop(paths: Vec<&str>, parent: &str) {
+@@ -9521,4 +9534,8 @@ fn items_dropped_on_new_folder_select_just_the_folder() {
+-    let item: PrimPath =
+-        serde_json::from_value(h.run("folder.create", json!({"name":"Original"}))["path"].clone())
+-            .unwrap();
+-    h.session().lock().selected_items = vec![item.clone()];
++    for name in ["A", "F", "G"] {
++        h.run("folder.create", json!({"name":name}));
++    }
++    for (folder, name) in [("/F", "D"), ("/F", "E"), ("/G", "C")] {
++        h.run("folder.create", json!({"name":name,"parent":folder}));
++    }
++    let items: Vec<_> = paths.iter().map(|p| PrimPath::new(*p).unwrap()).collect();
++    h.session().lock().selected_items = items.clone();
+@@ -9529 +9546 @@ fn items_dropped_on_new_folder_select_just_the_folder() {
+-    egui::DragAndDrop::set_payload(&h.ctx, ItemDrag(vec![item]));
++    egui::DragAndDrop::set_payload(&h.ctx, ItemDrag(items.clone()));
+@@ -9544,2 +9561,12 @@ fn items_dropped_on_new_folder_select_just_the_folder() {
+-    assert_eq!(selected[0].parent(), Some(PrimPath::root()));
+-    assert_eq!(h.stage.children(&selected[0]).len(), 1);
++    let folder = &selected[0];
++    assert_eq!(
++        folder.parent(),
++        Some(PrimPath::new(parent).unwrap()),
++        "{paths:?}"
++    );
++    let expected = if paths == ["/F", "/F/D"] {
++        1
++    } else {
++        items.len()
++    };
++    assert_eq!(h.stage.children(folder).len(), expected);
+@@ -9547,0 +9575,3 @@ fn items_dropped_on_new_folder_select_just_the_folder() {
++    h.stage.undo(&h.author).unwrap();
++    assert!(h.stage.prim(folder).is_none());
++    assert!(items.iter().all(|i| h.stage.prim(i).is_some()));
+diff --git a/crates/bae-ui-motion/src/timeline/tests/expressions.rs b/crates/bae-ui-motion/src/timeline/tests/expressions.rs
+index 7a10fe4bbe3..4a5c74e5c84 100644
+--- a/crates/bae-ui-motion/src/timeline/tests/expressions.rs
++++ b/crates/bae-ui-motion/src/timeline/tests/expressions.rs
+@@ -402,0 +403,69 @@ fn an_emptied_expression_is_gone_and_cmd_d_repeats_a_line() {
++#[test]
++fn edit_menu_duplicate_ends_expression_editing_before_copying_the_layer() {
++    for selected in [false, true] {
++        let mut h = H::new();
++        let layer = h.layer.clone();
++        let source = "var b=17;\nb+2";
++        h.run(
++            "attr.set_expression",
++            json!({"path":layer, "attr":ROT, "source":if selected { "value" } else { source }}),
++        );
++        let mut tl = h.bars();
++        h.session()
++            .lock()
++            .open_expressions
++            .insert((layer.clone(), ROT.into()));
++        h.frame(&mut tl, vec![], Modifiers::NONE);
++        let row = tl.last_expr.iter().find(|e| e.1 == ROT).unwrap().2;
++        let at = pos2(tl.last_axis.unwrap().left + 50., row.y);
++        h.click(&mut tl, at, Modifiers::NONE);
++        h.frame(&mut tl, vec![], Modifiers::NONE);
++        assert!(h.ctx.text_edit_focused());
++        if selected {
++            let all = Event::Key {
++                key: egui::Key::A,
++                physical_key: None,
++                pressed: true,
++                repeat: false,
++                modifiers: cmd(),
++            };
++            h.frame(
++                &mut tl,
++                vec![all, Event::Text(source.into())],
++                Modifiers::NONE,
++            );
++        }
++        {
++            let session = h.session();
++            let mut s = session.lock();
++            s.selected_props.clear();
++            s.selected_layers = if selected {
++                vec![layer.clone()]
++            } else {
++                Vec::new()
++            };
++        }
++        let rev = h.stage.revision();
++        let action = Invocation::with_params("motion.duplicate", json!({"from_menu":true}));
++        let r = h.action(&mut tl, action);
++        assert!(r.invocations.is_empty());
++        let r = h.frame(&mut tl, vec![], Modifiers::NONE);
++        assert!(!h.ctx.text_edit_focused());
++        assert!(tl.expr_edit.is_none());
++        assert_eq!(r.invocations.len(), 2 * usize::from(selected));
++        if selected {
++            assert_eq!(r.invocations[0].id, "attr.set_expression");
++            assert_eq!(r.invocations[1].id, "layer.duplicate");
++            h.apply(&r);
++        } else {
++            assert_eq!(h.stage.revision(), rev);
++        }
++        let layers = query::comp_layers(&h.stage, &h.comp);
++        assert_eq!(layers.len(), 1 + usize::from(selected));
++        for layer in layers {
++            let spec = query::attr_spec(&h.stage, &layer, ROT).unwrap();
++            assert_eq!(spec.expression.as_ref().unwrap().source, source);
++        }
++    }
++}
++
+diff --git a/crates/bae-ui-motion/src/timeline/tests/graph.rs b/crates/bae-ui-motion/src/timeline/tests/graph.rs
+index ac383ebb88f..6cc297c7bce 100644
+--- a/crates/bae-ui-motion/src/timeline/tests/graph.rs
++++ b/crates/bae-ui-motion/src/timeline/tests/graph.rs
+@@ -213,0 +214,92 @@ fn speed_graph_handle_snaps_to_zero_speed() {
++/// AE 26.2.1: one continuous drag down through zero and back up. Both
++/// endpoints are selected for the handle, the last one at zero speed.
++/// Measure displayed pixels as well as the unrounded speed in the preview.
++#[test]
++fn rotation_speed_snap_with_the_other_selected_key_at_zero() {
++    let offsets: [i32; 30] = [
++        20, 14, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, -1, -3, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12,
++        14, 20,
++    ];
++    let mut differences = Vec::new();
++    for (snap, handle) in [(true, true), (true, false), (false, true), (false, false)] {
++        let mut h = H::new();
++        h.run("comp.set_settings", json!({"comp":h.comp, "fps":25}));
++        h.keys(ROT, &[(1., float(0.)), (4., float(300.))]);
++        let keys = [h.key(ROT, 1.), h.key(ROT, 4.)];
++        h.run("key.ease", json!({"keys":keys}));
++        h.run(
++            "key.edit",
++            json!({"edits":[{
++                "key": keys[0], "ease_out":[{"speed":200., "influence":100./3.}]
++            }]}),
++        );
++        let selection = if snap && !handle {
++            &keys[..1]
++        } else {
++            &keys[..]
++        };
++        h.session().lock().selected_keys = selection.to_vec();
++        let mut tl = h.graph();
++        tl.graph_editor().settings.graph_type = crate::graph::GraphType::Speed;
++        tl.graph_editor().settings.snap = snap;
++        h.frame(&mut tl, vec![], Modifiers::NONE);
++        let va = vaxis(&mut tl, ROT);
++        let zero = va.y(0.);
++        let from = if handle {
++            handle_pos(&mut tl, &keys[0], true)
++        } else {
++            key_pos(&mut tl, &keys[0], 0)
++        };
++        assert!((from.y - va.y(200.)).abs() < 0.1);
++        assert!((key_pos(&mut tl, &keys[1], 0).y - zero).abs() < 0.1);
++        h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
++        h.frame(
++            &mut tl,
++            vec![button(from, true, Modifiers::NONE)],
++            Modifiers::NONE,
++        );
++        let move_to = |h: &mut H, tl: &mut TimelinePanel, y| {
++            h.frame(
++                tl,
++                vec![Event::PointerMoved(pos2(from.x, y))],
++                Modifiers::NONE,
++            )
++        };
++        move_to(&mut h, &mut tl, from.y + 15.);
++        for offset in offsets {
++            let at = zero.round() - offset as f32;
++            assert!(move_to(&mut h, &mut tl, at).invocations.is_empty());
++            let session = h.session();
++            let s = session.lock();
++            assert_eq!(s.selected_keys, selection);
++            let preview = s
++                .key_preview
++                .as_ref()
++                .expect("held drag")
++                .specs
++                .first()
++                .unwrap();
++            let frames = &preview.spec.keyframes;
++            assert_eq!(frames[&keys[1].time].ease_in[0].speed, 0.);
++            let speed = frames[&keys[0].time].ease_out[0].speed;
++            let shown = zero.round() - handle_pos(&mut tl, &keys[0], true).y.round();
++            let snapped = snap && handle && offset.abs() < 8;
++            let want = if snapped { 0. } else { offset as f32 };
++            if shown != want || (snapped && speed != 0.) {
++                differences.push((snap, handle, zero, offset, shown, speed, want));
++            }
++        }
++        let release = pos2(from.x, zero.round() - 20.);
++        let r = h.frame(
++            &mut tl,
++            vec![button(release, false, Modifiers::NONE)],
++            Modifiers::NONE,
++        );
++        assert_eq!(r.invocations.len(), 1);
++    }
++    assert!(
++        differences.is_empty(),
++        "snap, handle, zero, offset, shown, speed, AE: {differences:?}"
++    );
++}
++
+diff --git a/crates/bae-ui-motion/src/viewer/tests/continuity.rs b/crates/bae-ui-motion/src/viewer/tests/continuity.rs
+index 83142b2fc2f..b4b91c82b89 100644
+--- a/crates/bae-ui-motion/src/viewer/tests/continuity.rs
++++ b/crates/bae-ui-motion/src/viewer/tests/continuity.rs
+@@ -261,0 +262,68 @@ fn live_update_replaces_the_cached_picture_while_dragging_a_graph_handle() {
++
++#[test]
++fn live_update_crops_a_new_mask_while_the_pointer_is_still_down() {
++    let Some(gpu) = shared_context() else { return };
++    for (tool, live) in [
++        (Tool::Rectangle, true),
++        (Tool::Ellipse, true),
++        (Tool::Rectangle, false),
++        (Tool::Ellipse, false),
++    ] {
++        let mut h = H::new();
++        let registry = Arc::new(ViewportTextureRegistry::new());
++        h.resources.insert(gpu.clone());
++        h.resources.insert(registry.clone());
++        h.resources
++            .insert(Arc::new(bae_prefs::PrefsStore::default()));
++        h.viewer = CompositionViewer::new(None);
++        h.side = Some(Box::new(crate::TimelinePanel::from_state(Some(
++            &json!({"display": {"live": live}}),
++        ))));
++        let solid = h.layer("solid");
++        h.select(&[&solid]);
++        let revision = h.stage.revision();
++        let alpha = |h: &mut H, point: [f64; 2], expected: u8| {
++            let until = if shows_picture(h, &registry) {
++                Instant::now() + Duration::from_secs(8)
++            } else {
++                crate::tests::hang_deadline()
++            };
++            loop {
++                register(&registry);
++                h.frame(Vec::new(), Modifiers::NONE);
++                if shows_picture(h, &registry)
++                    && let Some(pixel) = h.viewer.gpu.as_mut().unwrap().sample(point, 1, &h.ctx)
++                    && pixel[3] == expected
++                {
++                    break;
++                }
++                assert!(
++                    Instant::now() < until,
++                    "{tool:?} live={live} at {point:?}: wanted {expected}"
++                );
++                std::thread::sleep(Duration::from_millis(4));
++            }
++        };
++        let middle = [230., 140.];
++        alpha(&mut h, middle, 255);
++        let before = h.viewer.gpu.as_ref().unwrap().live_frames();
++        h.tools().lock().set(tool);
++        h.drag_to((40., 40.), (140., 100.), Modifiers::NONE);
++        assert!(h.viewer.shape.as_ref().unwrap().geometry().is_some());
++        alpha(&mut h, middle, if live { 0 } else { 255 });
++        h.move_to(h.screen(420., 240.), Modifiers::NONE, vec![]);
++        alpha(&mut h, middle, 255);
++        alpha(&mut h, [550., 140.], if live { 0 } else { 255 });
++        if !live {
++            assert_eq!(h.viewer.gpu.as_ref().unwrap().live_frames(), before);
++        }
++        assert_eq!(h.stage.revision(), revision);
++        let r = h.release((420., 240.), Modifiers::NONE);
++        assert_eq!(one(&r, "mask.create")["layer"], json!(solid));
++        h.apply(&r);
++        let folder = solid.child("masks").unwrap();
++        assert_eq!(h.children(&folder).len(), 1);
++        h.stage.undo(&h.author).unwrap();
++        assert!(h.children(&folder).is_empty());
++    }
++}
