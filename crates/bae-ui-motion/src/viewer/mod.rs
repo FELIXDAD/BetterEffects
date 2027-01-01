@@ -412,6 +412,7 @@ struct SpaceHold {
 
 #[derive(Default)]
 pub struct CompositionViewer {
+    showing: Option<(PrimPath, usize)>,
     eval: EvalCache,
     /// Whether expressions follow what is dragged here.
     followers: follow::Followers,
@@ -1427,8 +1428,26 @@ impl Panel for CompositionViewer {
             return;
         };
         crate::import::drop_on_panel(ui, cx);
-        // The shell ticks the clock; this keeps the audio mix current.
-        session.lock().update_preview(cx, &info);
+        // A locked viewer has its own magnification, independent of the tabs.
+        {
+            let mut s = session.lock();
+            if !self.locked
+                && self
+                    .showing
+                    .as_ref()
+                    .is_none_or(|(p, e)| p != &info.path || *e != s.project_epoch)
+            {
+                let saved = s.tabs.get(&info.path).and_then(|v| v.viewer);
+                if self.showing.is_some() || saved.is_some() {
+                    let (zoom, pan, fit) = saved.unwrap_or_default();
+                    self.zoom = zoom.filter(|z| *z > 0.);
+                    self.pan = vec2(pan[0], pan[1]);
+                    self.fit_all = fit;
+                }
+                self.showing = Some((info.path.clone(), s.project_epoch));
+            }
+            s.update_preview(cx, &info);
+        }
         let time = {
             let mut s = session.lock();
             if !ui.input(|i| i.pointer.primary_down()) {
@@ -1833,6 +1852,14 @@ impl Panel for CompositionViewer {
                 .is_some()
         {
             session.lock().stop();
+        }
+        if !self.locked {
+            session
+                .lock()
+                .tabs
+                .entry(info.path.clone())
+                .or_default()
+                .viewer = Some((self.zoom, [self.pan.x, self.pan.y], self.fit_all));
         }
         // A value drag that ended without a commit (e.g. cancelled) must not leave
         // its preview behind (a committed one stays until its command has run;

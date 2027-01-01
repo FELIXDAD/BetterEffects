@@ -217,3 +217,39 @@ fn the_zoom_slider_answers_the_press() {
         assert_eq!(tl.zoom, zoom, "beside it, at {x} {y}");
     }
 }
+
+#[test]
+fn feedback019_timeline_restores_scroll_zoom_and_outline_by_comp() {
+    let a = PrimPath::new("/comps/A").unwrap();
+    let b = PrimPath::new("/comps/B").unwrap();
+    let session = SharedSession::default();
+    let mut s = session.lock();
+    let mut tl = TimelinePanel::default();
+    s.open_comp(&a);
+    tl.switch_tab(&s);
+    tl.zoom = 0.6;
+    tl.scroll = Time(SEC);
+    tl.rows_offset = 100.0;
+    tl.expanded.insert("/comps/A/layer".into());
+    tl.remember_tab(&mut s);
+    s.open_from(&a, &b);
+    tl.switch_tab(&s);
+    assert_eq!((tl.zoom, tl.scroll, tl.rows_offset), (0., Time::ZERO, 0.));
+    assert!(tl.expanded.is_empty());
+    tl.zoom = 0.2;
+    tl.remember_tab(&mut s);
+    s.open_comp(&a);
+    tl.switch_tab(&s);
+    assert_eq!(
+        (tl.zoom, tl.scroll, tl.pan_rows),
+        (0.6, Time(SEC), Some(100.))
+    );
+    assert!(tl.expanded.contains("/comps/A/layer"));
+    drop(s);
+    session.replace_project();
+    let mut s = session.lock();
+    s.open_comp(&a);
+    tl.switch_tab(&s);
+    assert!(tl.expanded.is_empty());
+    assert_eq!(tl.zoom, 0.);
+}

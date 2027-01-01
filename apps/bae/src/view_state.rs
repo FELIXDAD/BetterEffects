@@ -118,6 +118,12 @@ pub fn restore(app: &mut App, doc: &Document) {
                 }
             }
         }
+        if let Some(tabs) = doc
+            .manifest_field(MANIFEST_KEY)
+            .and_then(|v| v.get("timelines"))
+        {
+            s.restore_tabs(stage, tabs);
+        }
     }
 }
 
@@ -442,7 +448,11 @@ fn stop_rendering(app: &App, dialogs: &mut dyn FileDialogs) -> bool {
 
 fn remember(app: &App, doc: &mut Document) {
     if let Some(view) = capture(app) {
-        doc.set_manifest_field(MANIFEST_KEY, Some(serde_json::to_value(view).unwrap()));
+        let mut view = serde_json::to_value(view).unwrap();
+        if let Some(session) = app.resource::<SharedSession>() {
+            view["timelines"] = session.lock().tab_state();
+        }
+        doc.set_manifest_field(MANIFEST_KEY, Some(view));
     }
 }
 
@@ -595,6 +605,7 @@ mod tests {
             let info = query::comp_info(doc.stage(), &b).unwrap();
             s.open_comp(&b);
             s.set_time(&info, Time(Time::FLICKS_PER_SECOND));
+            s.graph_editor = true;
             s.open_comp(&a);
         }
         remember(&app, &mut doc);
@@ -608,6 +619,11 @@ mod tests {
         assert_eq!(s.open_comps, [b.clone(), a.clone()]);
         assert_eq!(s.active_comp.as_ref(), Some(&a));
         assert_eq!(s.time(&b), Time(Time::FLICKS_PER_SECOND));
+        assert!(!s.graph_editor);
+        drop(s);
+        let mut s = app2.resource::<SharedSession>().unwrap().lock();
+        s.open_comp(&b);
+        assert!(s.graph_editor);
     }
 
     /// The comps that were open and their times come back from an `.aep`, too, new or saved

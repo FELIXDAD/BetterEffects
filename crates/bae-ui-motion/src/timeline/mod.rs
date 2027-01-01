@@ -199,7 +199,7 @@ struct RowsCache {
     revision: u64,
     comp: PrimPath,
     reveal: HashMap<PrimPath, Reveal>,
-    expanded: HashSet<String>,
+    expanded: Arc<HashSet<String>>,
     closed: HashMap<String, Reveal>,
     texts: HashSet<(PrimPath, String)>,
     folded: HashMap<PrimPath, Reveal>,
@@ -571,6 +571,7 @@ impl MarqueeBase {
 
 #[derive(Default)]
 pub struct TimelinePanel {
+    showing: Option<(PrimPath, usize)>,
     eval: EvalCache,
     pub(crate) expanded: HashSet<String>,
     /// The items that moved up to here ([`crate::session::Session::items_moved`]).
@@ -940,12 +941,72 @@ impl TimelinePanel {
         }
     }
 
+    fn switch_tab(&mut self, s: &Session) {
+        let Some(comp) = &s.active_comp else { return };
+        if self
+            .showing
+            .as_ref()
+            .is_some_and(|(path, epoch)| path == comp && *epoch == s.project_epoch)
+        {
+            return;
+        }
+        let tab = s.tabs.get(comp);
+        if self.showing.is_some() || tab.is_some_and(|v| v.timeline.is_some()) {
+            let (zoom, start, y) = tab.and_then(|v| v.timeline).unwrap_or_default();
+            self.zoom = zoom.clamp(0., 1.);
+            self.scroll = start.max(Time::ZERO);
+            self.zoom_back = None;
+            self.rows_offset = y.max(0.);
+            self.pan_rows = Some(self.rows_offset);
+            self.expanded.clear();
+            if let Some(tab) = tab {
+                self.expanded.clone_from(&tab.expanded);
+            }
+            self.scroll_to_selected = false;
+            self.drag = None;
+            self.pressed_key = None;
+            self.empty_press = None;
+        }
+        if self
+            .showing
+            .as_ref()
+            .is_some_and(|(_, e)| *e != s.project_epoch)
+        {
+            self.closed.clear();
+            self.folded.clear();
+            self.rows = None;
+        }
+        self.showing = Some((comp.clone(), s.project_epoch));
+    }
+
+    fn remember_tab(&self, s: &mut Session) {
+        let Some((path, epoch)) = &self.showing else {
+            return;
+        };
+        if *epoch != s.project_epoch {
+            return;
+        }
+        let tab = s.tabs.entry(path.clone()).or_default();
+        tab.timeline = Some((self.zoom, self.scroll, self.rows_offset));
+        // A disclosure click can change the outline after this frame's rows were built.
+        if let Some(rows) = self
+            .rows
+            .as_ref()
+            .filter(|r| r.comp == *path && *r.expanded == self.expanded)
+        {
+            tab.expanded = rows.expanded.clone();
+        } else if *tab.expanded != self.expanded {
+            tab.expanded = Arc::new(self.expanded.clone());
+        }
+    }
+
     /// The view and outline actions the Timeline runs itself (queued when
     /// another panel has focus).
     fn run_queued(&mut self, id: &str, stage: &Stage, session: &SharedSession) {
         let Some(info) = common::active_comp(stage, session) else {
             return;
         };
+        self.switch_tab(&session.lock());
         let now = session.lock().indicator(&info.path);
         match id {
             actions::ids::SELECT_VISIBLE_KEYS | VISIBLE_SELECTED | VISIBLE_ALL => {
@@ -1257,7 +1318,7 @@ impl TimelinePanel {
             c.revision == stage.revision()
                 && c.comp == layers.comp
                 && c.reveal == s.reveal
-                && c.expanded == self.expanded
+                && *c.expanded == self.expanded
                 && c.closed == self.closed
                 && c.seen_shy.as_ref() == s.seen_shy()
                 && c.texts == s.open_expressions
@@ -1273,7 +1334,7 @@ impl TimelinePanel {
                 revision: stage.revision(),
                 comp: layers.comp.clone(),
                 reveal: s.reveal.clone(),
-                expanded: self.expanded.clone(),
+                expanded: Arc::new(self.expanded.clone()),
                 closed: self.closed.clone(),
                 seen_shy: s.seen_shy().cloned(),
                 texts: s.open_expressions.clone(),
@@ -1966,6 +2027,7 @@ impl TimelinePanel {
         let session = common::session(cx.resources);
         let (front, track_columns) = {
             let mut s = session.lock();
+            self.switch_tab(&s);
             if let Some(mut pending) = s.plugin_columns.take() {
                 pending.activate(s.active_comp.as_ref(), &mut self.columns);
                 s.plugin_columns = Some(pending);
@@ -2003,6 +2065,7 @@ impl TimelinePanel {
             let cols = self.columns.layout(ui, full, cx.stage);
             self.contents(ui, cx, &cols);
         }
+        self.remember_tab(&mut session.lock());
         if track_columns && let Some(pending) = session.lock().plugin_columns.as_mut() {
             pending.remember(&self.columns);
         }

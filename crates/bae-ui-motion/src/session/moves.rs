@@ -119,6 +119,22 @@ impl Session {
         self.controls_views.values_mut().flatten().for_each(go);
         self.moments.follow_items(now);
         rekey(&mut self.times, now);
+        rekey(&mut self.tabs, now);
+        for tab in self.tabs.values_mut() {
+            tab.layers.iter_mut().for_each(go);
+            for (p, _) in tab.props.iter_mut().chain(&mut tab.curves) {
+                go(p);
+            }
+            for key in &mut tab.keys {
+                go(&mut key.path);
+            }
+            tab.expanded = std::sync::Arc::new(
+                tab.expanded
+                    .iter()
+                    .map(|id| moved_id(&moves, id).unwrap_or_else(|| id.clone()))
+                    .collect(),
+            );
+        }
         rekey(&mut self.reveal, now);
         rekey(&mut self.views3d, now);
         let opened = std::mem::take(&mut self.open_expressions).into_iter();

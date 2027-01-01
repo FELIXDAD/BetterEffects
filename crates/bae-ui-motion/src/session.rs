@@ -2,7 +2,7 @@
 //! time of every open comp, selections, playback and live drag previews.
 //!
 //! This is view state (what AE keeps per session: CTI, selection, open comps), not
-//! project data; nothing here is saved in the project or synchronized. Project data
+//! project data. The shell saves a subset in the local view record. Project data
 //! changes only through commands ([`bae_ui::PanelContext::invoke_with`]).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 mod moments;
 pub(crate) mod moves;
 mod sound;
+pub(crate) mod tabs;
 use sound::Sound;
 
 use bae_model::{FrameRate, PrimPath, Stage, Time, TimeRange, Value};
@@ -19,7 +20,7 @@ use bae_motion::KeyRef;
 use bae_motion::query::{self, CompInfo};
 
 /// What the timeline reveals under a layer (AE U / UU / P S R T A).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Reveal {
     /// U: properties with keyframes.
     Keyframed,
@@ -698,6 +699,8 @@ pub struct Session {
     /// The comp active before it (AE's Switch Between Current and Last
     /// Accessed Composition, Shift+Esc).
     pub(crate) last_comp: Option<PrimPath>,
+    pub(crate) tabs: HashMap<PrimPath, tabs::Tab>,
+    pub(crate) project_epoch: usize,
     /// Comps opened in the timeline (tabs), in opening order or as they were dragged.
     pub open_comps: Vec<PrimPath>,
     /// The Composition Navigator's path: the active comp and the comps it was
@@ -1061,6 +1064,8 @@ impl Session {
             frame_render_time: _,
             active_comp: _,
             last_comp: _,
+            tabs: _,
+            project_epoch: _,
             open_comps: _,
             comp_flow: _,
             mini_flow: _,
@@ -1207,7 +1212,9 @@ impl SharedSession {
     pub fn replace_project(&self) {
         let mut s = self.lock();
         s.stop();
-        let next = std::mem::take(&mut *s).for_another_project();
+        let epoch = s.project_epoch.wrapping_add(1);
+        let mut next = std::mem::take(&mut *s).for_another_project();
+        next.project_epoch = epoch;
         *s = next;
     }
 
@@ -1889,9 +1896,7 @@ impl Session {
         if self.active_comp.as_ref() != Some(comp) {
             self.last_comp = self.active_comp.clone();
             self.mini_flow = None;
-            self.selected_layers.clear();
-            self.selected_keys.clear();
-            self.selected_props.clear();
+            self.change_tab(Some(comp));
             self.stop();
         }
         if !self.open_comps.contains(comp) {
@@ -1936,10 +1941,9 @@ impl Session {
         if self.active_comp.as_ref() == Some(comp) {
             self.mini_flow = None;
             let next = at.and_then(|at| self.open_comps.get(at));
-            self.active_comp = next.or(self.open_comps.last()).cloned();
-            self.selected_layers.clear();
-            self.selected_keys.clear();
-            self.selected_props.clear();
+            let next = next.or(self.open_comps.last()).cloned();
+            self.change_tab(next.as_ref());
+            self.active_comp = next;
             self.stop();
         }
     }
@@ -2241,7 +2245,12 @@ impl Session {
             .as_ref()
             .is_some_and(|c| query::comp_info(stage, c).is_none())
         {
-            self.active_comp = self.open_comps.last().cloned();
+            let next = self.open_comps.last().cloned();
+            self.change_tab(next.as_ref());
+            if let Some(old) = &self.active_comp {
+                self.tabs.remove(old);
+            }
+            self.active_comp = next;
             self.stop();
         }
         // AE: a locked layer cannot be selected, so locking one deselects it.
