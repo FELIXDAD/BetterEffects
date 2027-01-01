@@ -1,0 +1,68 @@
+diff --git a/crates/bae-aex-runner/src/aegp/adv_app.rs b/crates/bae-aex-runner/src/aegp/adv_app.rs
+index f523ecff727..76b5ffee300 100644
+--- a/crates/bae-aex-runner/src/aegp/adv_app.rs
++++ b/crates/bae-aex-runner/src/aegp/adv_app.rs
+@@ -6,8 +6,8 @@ use std::ffi::c_char;
+ 
+ use after_effects_sys as ae;
+ 
++use crate::host::c_str;
+ use crate::host::events::{tell, tell_color, tell_lines};
+-use crate::host::{c_str, running, unsupported};
+ 
+ fn none() -> ae::PF_Err {
+     ae::PF_Err_NONE as ae::PF_Err
+@@ -19,12 +19,15 @@ unsafe extern "C" fn set_project_dirty() -> ae::PF_Err {
+     none()
+ }
+ 
+-/// PF_SaveProject: reported (saving is the user's in BAE).
++/// PF_SaveProject: save through the same command and desktop service as
++/// the Project suite, without choosing a different destination.
+ unsafe extern "C" fn save_project() -> ae::PF_Err {
+-    // SAFETY: called while the plug-in runs a command, or outside one.
+-    match unsafe { running() } {
+-        Some(call) => unsupported(call, "saving the project"),
+-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
++    if super::draws() {
++        return super::locked() as ae::PF_Err;
++    }
++    match super::idle::run("app.project.save()") {
++        Ok(_) => none(),
++        Err(e) => e as ae::PF_Err,
+     }
+ }
+ 
+@@ -131,3 +134,32 @@ pub(super) static ADV_APP_SUITE2: ae::PF_AdvAppSuite2 = ae::PF_AdvAppSuite2 {
+     PF_InfoDrawText3Plus: Some(info_text3_plus),
+     PF_AppendInfoText: Some(append_info_text),
+ };
++
++#[test]
++fn save_uses_the_current_project_and_reports_the_host_error() {
++    let _one = crate::host::ONE_CALL
++        .lock()
++        .unwrap_or_else(|e| e.into_inner());
++    let mut scripts = Vec::new();
++    let mut service = |source: &str| {
++        scripts.push(source.to_string());
++        if scripts.len() == 1 {
++            Ok(String::new())
++        } else {
++            Err("save failed".into())
++        }
++    };
++    super::script::with_idle(None, 7, &mut service, || {
++        // SAFETY: no arguments. The examiner uses the live script scope.
++        unsafe {
++            assert_eq!(ADV_APP_SUITE1.PF_SaveProject.unwrap()(), 0);
++            assert_ne!(ADV_APP_SUITE2.PF_SaveProject.unwrap()(), 0);
++        }
++    });
++    assert_eq!(scripts.len(), 2);
++    assert!(scripts.iter().all(|s| s.ends_with("app.project.save()")));
++    // SAFETY: no arguments. Without a project service no save is accepted.
++    unsafe {
++        assert_ne!(save_project(), 0);
++    }
++}

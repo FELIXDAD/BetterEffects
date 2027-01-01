@@ -1,0 +1,79 @@
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1960,0 +1961,2 @@ pub enum Reply {
+@@ -2459 +2461,5 @@ impl Runner {
+@@ -2715,0 +2722,21 @@ impl Runner {
+@@ -2758 +2785 @@ impl Runner {
+@@ -2814 +2841,5 @@ impl Runner {
++++ b/crates/bae-aex-host/src/ui.rs
+@@ -42,0 +43,9 @@ pub struct UiEvent {
++++ b/crates/bae-aex-runner/Cargo.toml
+@@ -181,0 +182,4 @@ crate-type = ["cdylib"]
++++ b/crates/bae-aex-runner/examples/arbitrary_answers.rs
+@@ -0,0 +1,253 @@
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -126 +126 @@ AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	par
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -3671 +3671 @@ unsafe extern "C" fn mouse(out: *mut ae::PF_Point) -> ae::PF_Err {
+@@ -3683 +3683 @@ unsafe extern "C" fn screen_color(
+@@ -3685 +3685,2 @@ unsafe extern "C" fn screen_color(
++++ b/crates/bae-aex-runner/src/host/dialog.rs
+@@ -13,2 +13,2 @@ pub type Pick = Box<dyn FnMut(&str, Rgba) -> Option<Rgba> + Send>;
+@@ -128 +128 @@ pub(crate) fn global(at: ae::PF_Point) -> ae::PF_Point {
+@@ -134 +134 @@ pub(crate) fn sample(at: [i32; 2]) -> Option<Rgba> {
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -1293 +1293,3 @@ pub(super) mod tests {
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -1568 +1568,8 @@ fn sample_through(
+@@ -1572 +1579 @@ fn sample_through(
++++ b/crates/bae-aex/src/effect/dialog.rs
+@@ -556 +556 @@ fn ask_quietly(
++++ b/crates/bae-aex/src/effect/drawn.rs
+@@ -11,2 +11,2 @@ pub use bae_aex_host::ui::{
+@@ -116 +116 @@ struct Sampling {
+@@ -124 +124 @@ static SAMPLE: Mutex<Option<Sampling>> = Mutex::new(None);
+@@ -136 +136 @@ pub(super) fn sample(panel: u64, point: [i32; 2]) -> Option<Rgba> {
+@@ -150 +150 @@ pub(super) fn sample(panel: u64, point: [i32; 2]) -> Option<Rgba> {
+@@ -155 +155 @@ pub fn sampling(panel: u64) -> Option<(u64, [i32; 2], bool)> {
+@@ -235 +235,4 @@ mod tests {
+@@ -240,2 +243,22 @@ mod tests {
++++ b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+@@ -991,0 +992,36 @@ impl ScreenPixel {
+@@ -1006 +1042 @@ fn screen_sample(ui: &Ui, panel: u64) {
+@@ -1008,0 +1045 @@ fn screen_sample(ui: &Ui, panel: u64) {
+@@ -1046 +1083 @@ fn screen_sample(ui: &Ui, panel: u64) {
+@@ -1345,0 +1383,18 @@ mod tests {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -40 +40 @@ PF AE Adv App Suite	PF_RestoreBackgroundState	pretends	不把 BAE 带到前面
+@@ -115 +115 @@ out_flags	PF_OutFlag_AUDIO_IIR	nothing	和别的声音效果一样给，AE 也
++++ b/crates/bae-aex-runner/src/aegp/adv_app.rs
+@@ -8,0 +9 @@ use after_effects_sys as ae;
+@@ -10 +10,0 @@ use crate::host::events::{tell, tell_color, tell_lines};
+@@ -22 +22,2 @@ unsafe extern "C" fn set_project_dirty() -> ae::PF_Err {
+@@ -24,4 +25,6 @@ unsafe extern "C" fn save_project() -> ae::PF_Err {
+@@ -133,0 +137,29 @@ pub(super) static ADV_APP_SUITE2: ae::PF_AdvAppSuite2 = ae::PF_AdvAppSuite2 {
++++ b/crates/bae-aex-runner/src/aegp/camera.rs
+@@ -309 +309 @@ unsafe extern "C" fn camera_type(
+@@ -329 +329,11 @@ unsafe extern "C" fn set_film_size(
+@@ -360,0 +371,12 @@ unsafe extern "C" fn film_size(
+@@ -486,0 +509,30 @@ mod tests {
++++ b/crates/bae-model/src/schema.rs
+@@ -483,0 +484,2 @@ const LAYER: &[AttrDef] = &[
++++ b/crates/bae-motion/src/camera.rs
+@@ -17,2 +17,2 @@ use crate::util::{fail, set};
+@@ -94,0 +95,6 @@ pub struct CameraSettings {
+@@ -154,0 +161,10 @@ impl CameraSettings {
+@@ -415,0 +432,22 @@ mod tests {
++++ b/crates/bae-script/src/prelude.js
+@@ -3156,0 +3157,14 @@
++++ b/crates/bae-ui-motion/src/dialogs/camera_settings.rs
+@@ -4,2 +4,2 @@
+@@ -62,0 +63 @@ enum Target {
+@@ -138,0 +140,14 @@ impl CameraSettings {
+@@ -156,0 +172 @@ impl CameraSettings {
+@@ -162 +178 @@ impl CameraSettings {
+@@ -164 +180 @@ impl CameraSettings {
+@@ -214,0 +231 @@ impl CameraSettings {
+@@ -221,0 +239,3 @@ impl CameraSettings {
+@@ -233,0 +254,11 @@ impl CameraSettings {
+@@ -254,0 +286,4 @@ impl CameraSettings {
+@@ -259 +294 @@ impl CameraSettings {

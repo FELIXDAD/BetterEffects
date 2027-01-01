@@ -1,0 +1,354 @@
+diff --git a/crates/bae-aex-host/src/ui.rs b/crates/bae-aex-host/src/ui.rs
+index b504f46f3a4..db33fb948f2 100644
+--- a/crates/bae-aex-host/src/ui.rs
++++ b/crates/bae-aex-host/src/ui.rs
+@@ -47,6 +47,12 @@ pub struct Interface {
+     /// Current extended tool ID as of the input event.
+     #[serde(default = "arrow")]
+     pub tool: u8,
++    /// Left inset and height of a custom parameter title in panel coordinates.
++    #[serde(default)]
++    pub title: [i32; 2],
++    /// Pending input for a control that scrolled out of view.
++    #[serde(default)]
++    pub dont_draw: bool,
+     /// Behind the controls.
+     pub panel: [u8; 3],
+     /// Text.
+@@ -71,6 +77,8 @@ impl Interface {
+     /// As it is without a skin.
+     pub const DARK: Self = Interface {
+         tool: arrow(),
++        title: [0; 2],
++        dont_draw: false,
+         panel: [0x1d; 3],
+         text: [0xb1; 3],
+         disabled: [0x5a; 3],
+diff --git a/crates/bae-aex-host/src/windows.rs b/crates/bae-aex-host/src/windows.rs
+index 1fbfe3ee53c..0fee745be5a 100644
+--- a/crates/bae-aex-host/src/windows.rs
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -237,6 +237,8 @@ fn changed() {
+ /// Host UI changes. Runners send only the part that changed.
+ #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+ pub enum Panel {
++    /// Redraw the open effect controls and picture overlays after rendering.
++    Refresh,
+     /// Replace the lines in Info.
+     Lines(Vec<String>),
+     /// Continue the last line, including text from a preceding command.
+@@ -252,6 +254,8 @@ pub enum Panel {
+ /// Coalesce writes from different callbacks before a panel's next frame.
+ #[derive(Default)]
+ pub struct Notices {
++    /// One or more renderers requested a redraw.
++    pub refresh: bool,
+     /// Replacement text, if any.
+     pub lines: Option<Vec<String>>,
+     /// Text following the previous message.
+@@ -267,6 +271,7 @@ pub struct Notices {
+ impl Notices {
+     fn record(&mut self, update: Panel) {
+         match update {
++            Panel::Refresh => self.refresh = true,
+             Panel::Lines(lines) => {
+                 self.lines = Some(lines);
+                 self.suffix.clear();
+@@ -318,6 +323,17 @@ pub fn notices() -> Option<Notices> {
+     pending.take()
+ }
+ 
++#[test]
++fn refresh_coalesces_without_clearing_an_info_message() {
++    let mut pending = Notices::default();
++    assert!(!pending.refresh);
++    pending.record(Panel::Refresh);
++    pending.record(Panel::Append("kept".into()));
++    pending.record(Panel::Refresh);
++    assert!(pending.refresh);
++    assert_eq!(pending.suffix, "kept");
++}
++
+ #[test]
+ fn info_messages_cross_the_wire_in_command_order() {
+     let mut state = Notices::default();
+diff --git a/crates/bae-aex-runner/src/aegp/pictures.rs b/crates/bae-aex-runner/src/aegp/pictures.rs
+index bb1da39127c..211c8f95f4a 100644
+--- a/crates/bae-aex-runner/src/aegp/pictures.rs
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -516,8 +516,8 @@ fn viewed(view: ae::AEGP_ItemViewP) -> Option<u32> {
+     Some(**known)
+ }
+ 
+-/// AEGP_GetItemViewPlaybackTime: where the item is. BAE asks no plug-in anything while it
+-/// plays, so it never does.
++/// AEGP_GetItemViewPlaybackTime. The session can answer from a running preview.
++/// Keep the script executable for hosts that only report the current time.
+ unsafe extern "C" fn playback_time(
+     view: ae::AEGP_ItemViewP,
+     plays: *mut ae::A_Boolean,
+@@ -530,9 +530,9 @@ unsafe extern "C" fn playback_time(
+     let Some(id) = viewed(view) else {
+         return bad();
+     };
+-    if let Some(plays) = plays {
+-        *plays = 0;
+-    }
++    let mut fallback = 0;
++    let plays = plays.unwrap_or(&mut fallback);
++    *plays = 0;
+     // SAFETY: called while the plug-in runs a command or an idle hook.
+     let frame = unsafe { crate::host::running() }.and_then(|c| c.frame.as_ref());
+     let frame = frame.filter(|f| f.comp_info.as_ref().is_some_and(|c| c.id == id));
+@@ -540,12 +540,26 @@ unsafe extern "C" fn playback_time(
+         *out = frame.when.time(frame.when.comp_seconds());
+         return ok();
+     }
+-    let time = idle::run(&format!("String({}.time || 0)", idle::comp_expr(id)));
+-    let seconds = match time.map(|t| t.trim().parse::<f64>()) {
+-        Ok(Ok(seconds)) => seconds,
+-        Ok(Err(_)) => 0.0,
++    let time = match idle::run(&format!(
++        "/*item-view:{id}*/String({}.time || 0)",
++        idle::comp_expr(id)
++    )) {
++        Ok(time) => time,
+         Err(e) => return e,
+     };
++    let time = time.trim();
++    let seconds = if let Some(preview) = time.strip_prefix("playing ") {
++        *plays = 1;
++        preview
++    } else {
++        time
++    };
++    let Ok(seconds) = seconds.parse::<f64>() else {
++        return bad();
++    };
++    if !seconds.is_finite() {
++        return bad();
++    }
+     let scale = idle::comp(id).map_or(600, |c| c.frame_rate[0]).max(1);
+     *out = ae::A_Time {
+         value: (seconds * f64::from(scale)).round() as ae::A_long,
+@@ -691,6 +705,37 @@ pub(super) fn options_suite(version: i32) -> Option<*const std::ffi::c_void> {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    #[test]
++    fn playback_reports_the_preview_frame_only_for_the_view_that_plays() {
++        let _one = crate::host::ONE_CALL
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut service = |source: &str| {
++            Ok(if source.starts_with("/*BAE*//*item-view:214*/") {
++                "playing 1.25"
++            } else if source.contains("item-view:") {
++                "0.5"
++            } else {
++                ""
++            }
++            .to_owned())
++        };
++        script::with_idle(None, 91310, &mut service, || {
++            for (id, running, seconds) in [(214, 1, 1.25), (215, 0, 0.5)] {
++                let mut handle = std::ptr::null_mut();
++                let mut plays = 9;
++                let mut at = ae::A_Time { value: 0, scale: 0 };
++                // SAFETY: both items belong to this runner and the outputs stay live.
++                unsafe {
++                    assert_eq!(view(script::item_handle(id), &mut handle), ok());
++                    assert_eq!(playback_time(handle, &mut plays, &mut at), ok());
++                    assert_eq!(plays, running);
++                    assert_eq!(f64::from(at.value) / f64::from(at.scale), seconds);
++                    assert_eq!(playback_time(handle, std::ptr::null_mut(), &mut at), ok());
++                }
++            }
++        });
++    }
+ 
+     #[test]
+     fn requested_fields_keep_their_phase_when_the_region_moves() {
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index a02573fee10..ade2eb19df4 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -814,6 +814,18 @@ pub fn wants_panels_again() -> bool {
+     REFRESH.swap(false, Ordering::Relaxed)
+ }
+ 
++/// A render has no dialog result. Notify the host only for actual frame
++/// commands, never for a plug-in declaring its capabilities during setup.
++fn render_refresh(cmd: u32) -> Option<bae_aex_host::windows::Panel> {
++    [
++        ae::PF_Cmd_RENDER as u32,
++        ae::PF_Cmd_SMART_RENDER as u32,
++        ae::PF_Cmd_SMART_RENDER_GPU as u32,
++    ]
++    .contains(&cmd)
++    .then_some(bae_aex_host::windows::Panel::Refresh)
++}
++
+ /// PF_TouchActiveItem: the runner has no panel to redraw.
+ unsafe extern "C" fn touch_active_item() -> ae::PF_Err {
+     ae::PF_Err_NONE as ae::PF_Err
+@@ -6243,7 +6255,7 @@ impl Module {
+                 message: c_text(&out.return_msg),
+             });
+         }
+-        // (In what it says of itself and of a frame the flag means nothing.)
++        // Interactive calls carry the answer on their dialog result.
+         let used = [
+             ae::PF_Cmd_EVENT as u32,
+             ae::PF_Cmd_USER_CHANGED_PARAM as u32,
+@@ -6253,8 +6265,12 @@ impl Module {
+         if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_FORCE_RERENDER as u32 != 0 {
+             AGAIN.store(true, Ordering::Relaxed);
+         }
+-        if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_REFRESH_UI as u32 != 0 {
+-            REFRESH.store(true, Ordering::Relaxed);
++        if out.out_flags as u32 & ae::PF_OutFlag_REFRESH_UI as u32 != 0 {
++            if used.contains(&cmd) {
++                REFRESH.store(true, Ordering::Relaxed);
++            } else if let Some(update) = render_refresh(cmd) {
++                crate::general::panel(update);
++            }
+         }
+         Ok(out)
+     }
+@@ -8406,6 +8422,28 @@ mod arbitrary;
+ pub(crate) mod tests {
+     use super::*;
+ 
++    #[test]
++    fn only_frame_commands_send_panel_refreshes_without_dialog_results() {
++        for cmd in [
++            ae::PF_Cmd_RENDER,
++            ae::PF_Cmd_SMART_RENDER,
++            ae::PF_Cmd_SMART_RENDER_GPU,
++        ] {
++            assert_eq!(
++                render_refresh(cmd as u32),
++                Some(bae_aex_host::windows::Panel::Refresh)
++            );
++        }
++        for cmd in [
++            ae::PF_Cmd_GLOBAL_SETUP,
++            ae::PF_Cmd_PARAMS_SETUP,
++            ae::PF_Cmd_EVENT,
++            ae::PF_Cmd_SMART_PRE_RENDER,
++        ] {
++            assert!(render_refresh(cmd as u32).is_none());
++        }
++    }
++
+     #[test]
+     fn slider_display_survives_registration_and_wire_round_trip() {
+         // SAFETY: zero-initialized parameters, one active slider arm at a time.
+diff --git a/crates/bae-aex-runner/src/host/events.rs b/crates/bae-aex-runner/src/host/events.rs
+index 5e16d1c700b..9dd97bde0fc 100644
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -397,6 +397,9 @@ impl Module {
+         };
+         let at = |mut extra: ae::PF_EventExtra| {
+             extra.cbs.refcon = refcon;
++            if event.interface.dont_draw {
++                extra.evt_in_flags = ae::PF_EI_DONT_DRAW as _;
++            }
+             if event.over.is_some() {
+                 // In a panel with a picture AE 26.2.1 has a PF_ItemWindowInfo in
+                 // the same place.
+@@ -408,8 +411,20 @@ impl Module {
+             extra.effect_win.index = index as _;
+             extra.effect_win.area = area as _;
+             extra.effect_win.current_frame = rect;
++            let [inset, height] = event.interface.title;
++            extra.effect_win.horiz_offset = inset;
+             extra.effect_win.param_title_frame = ae::PF_Rect {
+-                bottom: top,
++                left: left.saturating_sub(inset),
++                top: if area == ae::PF_EA_PARAM_TITLE {
++                    top
++                } else {
++                    top.saturating_sub(height)
++                },
++                bottom: if area == ae::PF_EA_PARAM_TITLE {
++                    bottom
++                } else {
++                    top
++                },
+                 ..rect
+             };
+             extra
+@@ -526,6 +541,12 @@ impl Module {
+                 return Ok(result);
+             }
+         }
++        if event.interface.dont_draw {
++            answer.same = true;
++            during.end(&mut answer);
++            result.ui = Some(answer);
++            return Ok(result);
++        }
+         let frames = (self.out_flags2 & ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32 != 0)
+             .then(|| crate::aegp::later::draw::Draw::begin(&raw mut editor.context.pointer));
+         let mut paint = || -> Result<(), Error> {
+@@ -1122,6 +1143,57 @@ pub(super) mod tests {
+         0
+     }
+ 
++    #[test]
++    fn clipped_controls_finish_input_with_a_title_and_without_painting() {
++        type Record = (i64, i64, i32, i32, i32);
++        static SEEN: std::sync::Mutex<Vec<Record>> = std::sync::Mutex::new(Vec::new());
++        unsafe extern "C" fn examine(
++            cmd: ae::PF_Cmd,
++            input: *mut ae::PF_InData,
++            output: *mut ae::PF_OutData,
++            params: ae::PF_ParamList,
++            layer: *mut ae::PF_LayerDef,
++            extra: *mut c_void,
++        ) -> ae::PF_Err {
++            // SAFETY: the event data is live for this callback. The bar owns its context.
++            unsafe {
++                if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
++                    let e = &*extra.cast::<ae::PF_EventExtra>();
++                    let t = &e.effect_win;
++                    SEEN.lock().unwrap().push((
++                        e.e_type as i64,
++                        e.evt_in_flags as i64,
++                        t.horiz_offset,
++                        t.param_title_frame.left,
++                        t.param_title_frame.top,
++                    ));
++                }
++                bar(cmd, input, output, params, layer, extra)
++            }
++        }
++        let _canvas = canvas();
++        let plugin = set_up("Scrolled", examine);
++        let mut editors = Editors::default();
++        let mut press = event(UiEventKind::Click, 15, 1);
++        press.interface.title = [47, 16];
++        press.interface.dont_draw = true;
++        let request = dialog(DialogAction::Event(press), vec![ParamValue::Float(1.)]);
++        let result = plugin
++            .event(&mut editors, request, press, Asks::none())
++            .unwrap();
++        plugin.close_all(editors);
++        assert!(result.ui.unwrap().same);
++        let events = std::mem::take(&mut *SEEN.lock().unwrap());
++        assert!(events.contains(&(
++            ae::PF_Event_DO_CLICK as i64,
++            ae::PF_EI_DONT_DRAW as i64,
++            47,
++            -47,
++            -16
++        )));
++        assert!(!events.iter().any(|e| e.0 == ae::PF_Event_DRAW as i64));
++    }
++
+     #[test]
+     fn only_a_control_requesting_async_frames_gets_a_second_draw() {
+         static STEPS: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
