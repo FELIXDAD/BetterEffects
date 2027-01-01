@@ -531,6 +531,9 @@ pub struct KeyPreview {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct KeyClipboard {
     pub props: Vec<CopiedProp>,
+    /// Copy-time geometry for conversion between a path and Position.
+    #[serde(skip)]
+    pub(crate) spatial: Option<crate::path_paste::Source>,
     /// Values (one key at offset 0 each), not keyframes: Paste sets them, or
     /// keys them at the current time on animated properties.
     pub values: bool,
@@ -3603,6 +3606,7 @@ mod tests {
             // Copied.
             s.clipboard = Some(KeyClipboard {
                 props: vec![],
+                spatial: None,
                 values: true,
             });
             s.content_clipboard = vec![bae_motion::CopiedContent {

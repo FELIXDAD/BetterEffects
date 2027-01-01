@@ -1233,3 +1233,322 @@ fn preset_drag_from_the_transform_heading_has_a_named_group() {
     let write = bae_motion::preset_save::to_write(&h.stage, &what.layer, &what.selected).unwrap();
     assert_eq!(write.parts[0].path[0].0, "ADBE Transform Group");
 }
+
+fn paste_property(h: &mut H, tl: &mut TimelinePanel, owner: &PrimPath, attr: &str, action: &str) {
+    {
+        let session = h.session();
+        let mut s = session.lock();
+        s.selected_layers = vec![query::owning_layer(&h.stage, owner).unwrap()];
+        s.selected_props = vec![(owner.clone(), attr.into())];
+        s.selected_groups.clear();
+        if action == crate::actions::ids::PASTE {
+            s.selected_keys.clear();
+        }
+    }
+    let requests = h.action(tl, Invocation::new(action));
+    h.apply(&requests);
+}
+
+#[test]
+fn path_clipboard_traces_curves_and_selects_retimed_keys() {
+    use crate::actions::ids::{COPY, PASTE};
+    for (shape, closed) in [(false, false), (true, false), (false, true)] {
+        let mut h = H::new();
+        let mut tl = h.bars();
+        let route = bae_model::BezierPath {
+            vertices: vec![[10., 20.], [70., 20.], [370., 20.]],
+            in_tangents: vec![[0., -9.], [0., 40.], [0.; 2]],
+            out_tangents: vec![[0., 40.], [0.; 2], [0., -30.]],
+            closed,
+            ..Default::default()
+        };
+        let source = if shape {
+            let group = path(
+                &h.run(
+                    "shape.add",
+                    json!({"comp":h.comp, "kind":"path", "path":route}),
+                )["group"],
+            );
+            h.stage.children(&group.child("contents").unwrap())[0].clone()
+        } else {
+            let layer = h.layer("solid");
+            path(
+                &h.run(
+                    "mask.create",
+                    json!({"layer":layer, "kind":"path","path":route}),
+                )["mask"],
+            )
+        };
+        let target = h.layer.clone();
+        let info = query::comp_info(&h.stage, &h.comp).unwrap();
+        paste_property(&mut h, &mut tl, &source, "path", COPY);
+        h.session().lock().set_time(&info, Time(3 * SEC));
+        paste_property(&mut h, &mut tl, &target, POS, PASTE);
+        let spec = h.spec(POS);
+        let keys: Vec<_> = spec.keyframes.values().collect();
+        let times = h.times(POS);
+        assert_eq!(keys.len(), if closed { 4 } else { 3 });
+        assert_eq!((times[0], times[keys.len() - 1]), (3 * SEC, 5 * SEC));
+        let origin = if shape { [320., 180.] } else { [0.; 2] };
+        for (i, key) in keys.iter().enumerate() {
+            let [x, y] = route.vertices[i % 3];
+            assert_eq!(key.value, Value::Vec3([x + origin[0], y + origin[1], 0.]));
+            assert_eq!(key.flags.roving, i > 0 && i + 1 < keys.len());
+            assert_eq!(key.interp_out, Interpolation::Linear);
+        }
+        assert_eq!(keys[0].spatial_out, Some([0., 40., 0.]));
+        assert_eq!(keys[1].spatial_in, Some([0., 40., 0.]));
+        if closed {
+            assert_eq!(keys[3].spatial_in, Some([0., -9., 0.]));
+        }
+        assert!(times[1] < 4 * SEC);
+        let mid = Time((times[0] + times[1]) / 2);
+        let Some(Value::Vec3([_, y, _])) = query::sample_attr(&h.stage, &target, POS, mid) else {
+            panic!()
+        };
+        assert!(
+            (y - origin[1] - 50.).abs() < 0.01,
+            "point on the cubic: {y}"
+        );
+        let selected: Vec<_> = h
+            .session()
+            .lock()
+            .selected_keys
+            .iter()
+            .map(|k| k.time.0)
+            .collect();
+        assert_eq!(selected, times);
+        assert_eq!(
+            query::sample_attr(&h.stage, &source, "path", Time::ZERO),
+            Some(Value::Bezier(route.into()))
+        );
+        h.undo();
+        assert!(h.times(POS).is_empty());
+    }
+}
+
+#[test]
+fn path_clipboard_turns_only_selected_position_keys_into_one_mask() {
+    use crate::actions::ids::{COPY, PASTE};
+    let mut h = H::new();
+    h.keys(
+        POS,
+        &[
+            (0., vec3(3., 4.)),
+            (1., vec3(12., 34.)),
+            (4., vec3(100., 50.)),
+        ],
+    );
+    let mut tl = h.bars();
+    let from = h.layer.clone();
+    let layer = h.layer("solid");
+    let mask = path(
+        &h.run(
+            "mask.create",
+            json!({"layer":layer,"kind":"rect","size":[90.,80.]}),
+        )["mask"],
+    );
+    let original = query::sample_attr(&h.stage, &mask, "path", Time::ZERO);
+    h.session().lock().selected_keys = vec![h.key(POS, 4.), h.key(POS, 1.)];
+    paste_property(&mut h, &mut tl, &from, POS, COPY);
+    paste_property(&mut h, &mut tl, &mask, "path", PASTE);
+    let Some(Value::Bezier(p)) = query::sample_attr(&h.stage, &mask, "path", Time::ZERO) else {
+        panic!()
+    };
+    assert_eq!(p.vertices, [[12., 34.], [100., 50.]]);
+    assert!(!p.closed);
+    assert!(
+        !query::attr_spec(&h.stage, &mask, "path")
+            .unwrap()
+            .is_animated()
+    );
+    assert!(
+        !query::attr_spec(&h.stage, &layer, POS)
+            .unwrap()
+            .is_animated()
+    );
+    h.undo();
+    assert_eq!(
+        query::sample_attr(&h.stage, &mask, "path", Time::ZERO),
+        original
+    );
+}
+
+#[test]
+fn path_clipboard_ae_group_translation_ignores_layer_and_parent_transforms() {
+    use crate::actions::ids::{COPY, PASTE};
+    let mut h = H::new();
+    let mut tl = h.bars();
+    let target = h.layer.clone();
+    let parent = h.layer("null");
+    let outline = bae_model::BezierPath {
+        vertices: vec![[31., 46.], [70., 111.], [318., 73.]],
+        in_tangents: vec![[-13., 19.], [-6., -11.], [-52., -23.]],
+        out_tangents: vec![[21., 12.], [44., 6.], [24., 35.]],
+        ..Default::default()
+    };
+    let shape = h.run(
+        "shape.add",
+        json!({"comp":h.comp,"kind":"path","path":outline}),
+    );
+    let group = path(&shape["group"]);
+    let owner = path(&shape["layer"]);
+    let source = h.stage.children(&group.child("contents").unwrap())[0].clone();
+    for (p, attr, value) in [
+        (&owner, POS, Value::Vec3([401., 177., 0.])),
+        (&owner, ROT, Value::Float(30.)),
+        (&group, POS, Value::Vec2([77., 32.])),
+        (&group, ROT, Value::Float(36.)),
+        (&group, "transform:scale", Value::Vec2([55., 123.])),
+        (&parent, POS, Value::Vec3([30., 40., 0.])),
+    ] {
+        h.run("attr.set", json!({"path":p,"attr":attr,"value":value}));
+    }
+    h.run(
+        "layer.set_parent",
+        json!({"layers":[target],"parent":parent,"keep_transform":false}),
+    );
+    paste_property(&mut h, &mut tl, &source, "path", COPY);
+    h.run(
+        "attr.set",
+        json!({"path":group,"attr":POS,"value":Value::Vec2([0.,0.])}),
+    );
+    paste_property(&mut h, &mut tl, &target, POS, PASTE);
+    let keys = h.spec(POS).keyframes;
+    let first = &keys[&Time::ZERO];
+    assert_eq!(first.value, Value::Vec3([428., 258., 0.]));
+    assert_eq!(first.spatial_out, Some([21., 12., 0.]));
+    assert_eq!(keys[&Time(2 * SEC)].value, Value::Vec3([715., 285., 0.]));
+    assert!((keys.keys().nth(1).unwrap().as_seconds() - 0.4658).abs() < 0.001);
+    h.undo();
+    assert!(h.times(POS).is_empty());
+}
+
+#[test]
+fn path_clipboard_ae_mask_retains_intervening_keys_and_retimes_only_the_new_selection() {
+    use crate::actions::ids::{COPY, PASTE};
+    let mut h = H::new();
+    let mut tl = h.bars();
+    let target = h.layer.clone();
+    let owner = path(
+        &h.run(
+            "layer.create",
+            json!({"comp":h.comp,"kind":"solid","size":[60,36]}),
+        )["path"],
+    );
+    let route = bae_model::BezierPath {
+        vertices: vec![[31., 46.], [70., 111.], [318., 73.]],
+        in_tangents: vec![[-13., 19.], [-6., -11.], [-52., -23.]],
+        out_tangents: vec![[21., 12.], [44., 6.], [24., 35.]],
+        ..Default::default()
+    };
+    let mask = path(
+        &h.run(
+            "mask.create",
+            json!({"layer":owner,"kind":"path","path":route}),
+        )["mask"],
+    );
+    for (p, attr, value) in [
+        (&owner, POS, Value::Vec3([401., 177., 0.])),
+        (&owner, ROT, Value::Float(30.)),
+        (&target, "three_d", Value::Bool(true)),
+        (&target, POS, Value::Vec3([270., 127., 37.])),
+    ] {
+        h.run("attr.set", json!({"path":p,"attr":attr,"value":value}));
+    }
+    h.keys(
+        POS,
+        &[
+            (0., vec3(211., 9.)),
+            (1.75, vec3(222., 17.)),
+            (5., vec3(233., 25.)),
+        ],
+    );
+    h.run(
+        "key.edit",
+        json!({"edits":[{"key":h.key(POS,1.75),"spatial_in":[0.,0.,0.],"spatial_out":[0.,0.,0.]}]}),
+    );
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session().lock().set_time(&info, Time(SEC));
+    paste_property(&mut h, &mut tl, &mask, "path", COPY);
+    paste_property(&mut h, &mut tl, &target, POS, PASTE);
+    let keys = h.spec(POS).keyframes;
+    assert_eq!(keys.len(), 6);
+    let selected = h.session().lock().selected_keys.clone();
+    assert_eq!(selected.len(), 3);
+    assert_eq!(keys[&Time(SEC)].value, Value::Vec3([321., 208., 0.]));
+    assert_eq!(keys[&Time(3 * SEC)].value, Value::Vec3([608., 235., 0.]));
+    assert_eq!(
+        keys[&Time::from_seconds(1.75)].value,
+        Value::Vec3([222., 17., 0.])
+    );
+    let mid = selected[1].time;
+    assert!((mid.as_seconds() - 1.1527).abs() < 0.001, "{mid:?}");
+    assert!(keys[&mid].flags.roving);
+    assert_eq!(keys[&mid].value, Value::Vec3([360., 273., 0.]));
+    h.undo();
+    assert_eq!(h.times(POS), [0, SEC * 7 / 4, 5 * SEC]);
+}
+
+#[test]
+fn path_clipboard_ae_keeps_coincident_ends_open_and_discards_feather_on_reverse_paste() {
+    use crate::actions::ids::{COPY, PASTE};
+    let mut h = H::new();
+    let mut tl = h.bars();
+    let target = h.layer.clone();
+    let owner = h.layer("solid");
+    let route = bae_model::BezierPath {
+        vertices: vec![[31., 46.], [70., 111.], [318., 73.]],
+        in_tangents: vec![[-13., 19.], [-6., -11.], [-52., -23.]],
+        out_tangents: vec![[21., 12.], [44., 6.], [24., 35.]],
+        closed: true,
+        feather: vec![serde_json::from_value(json!({"segment":0,"t":0.25,"radius":7.})).unwrap()],
+    };
+    let mask = path(
+        &h.run(
+            "mask.create",
+            json!({"layer":owner,"kind":"path","path":route}),
+        )["mask"],
+    );
+    paste_property(&mut h, &mut tl, &mask, "path", COPY);
+    paste_property(&mut h, &mut tl, &target, POS, PASTE);
+    let forward = h.spec(POS);
+    assert_eq!(forward.keyframes.len(), 4);
+    let end = h.key(POS, 2.);
+    h.run(
+        "key.edit",
+        json!({"edits":[{"key":end,"spatial_in":[-14.,7.,0.],"spatial_out":[9.,-21.,0.]}]}),
+    );
+    h.run(
+        "attr.set",
+        json!({"path":owner,"attr":ROT,"value":float(30.)}),
+    );
+    h.session().lock().selected_keys = h
+        .spec(POS)
+        .keyframes
+        .keys()
+        .map(|&t| KeyRef::new(target.clone(), POS, t))
+        .collect();
+    paste_property(&mut h, &mut tl, &target, POS, COPY);
+    paste_property(&mut h, &mut tl, &mask, "path", PASTE);
+    let Some(Value::Bezier(p)) = query::sample_attr(&h.stage, &mask, "path", Time::ZERO) else {
+        panic!()
+    };
+    assert_eq!(
+        p.vertices,
+        [[31., 46.], [70., 111.], [318., 73.], [31., 46.]]
+    );
+    assert!(!p.closed && p.feather.is_empty());
+    assert_eq!(p.in_tangents[3], [-14., 7.]);
+    assert_eq!(p.out_tangents[3], [9., -21.]);
+    assert!(
+        !query::attr_spec(&h.stage, &mask, "path")
+            .unwrap()
+            .is_animated()
+    );
+    h.undo();
+    assert_eq!(
+        query::sample_attr(&h.stage, &mask, "path", Time::ZERO),
+        Some(Value::Bezier(route.into()))
+    );
+}
