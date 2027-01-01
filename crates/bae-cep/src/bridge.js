@@ -405,7 +405,7 @@
       var s;
       switch (command) {
         case "getMousePosition":
-          return JSON.stringify(window.cep.util.getMousePosition().data || null);
+          return window.__bae_cep.mousePosition();
         case "vulcanGetSelfEndPoint":
           return selfEndpoint();
         case "vulcanGetEndPoints":
@@ -460,6 +460,13 @@
       }
     },
     invokeAsync: function (command, data, callback, obj) {
+      if (command === "getMousePosition") {
+        if (typeof callback === "function") {
+          var point = window.__bae_cep.mousePosition();
+          setTimeout(function () { callback.call(obj, point); }, 0);
+        }
+        return;
+      }
       // A listener is a subscription, not a one-shot completion. An
       // unsolicited empty message can make a panel restart on every load.
       if (command === "vulcanAddMessageListener" || command === "vulcanRemoveMessageListener") {
