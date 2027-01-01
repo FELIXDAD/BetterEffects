@@ -1,0 +1,60 @@
+name: Check both edges after the Windows shell lays out the reopened field
+on:
+  push:
+    branches: ['tmp/ae-parity0218-win05']
+permissions:
+  contents: read
+env:
+  BAE_GPU_VALIDATION: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+jobs:
+  folder:
+    runs-on: windows-latest
+    timeout-minutes: 46
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p results
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          echo "RUSTUP_TOOLCHAIN=1.100" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Desktop
+        if: success() || failure()
+        id: build
+        run: |
+          set -eo pipefail
+          cargo --config 'profile.dev.package."*".opt-level=0' build --locked -p bae --bin bae 2>&1 | tee results/desktop.log
+      - name: Check both edges in each locale and scale, including reopening without rendering
+        if: (success() || failure()) && steps.build.outcome == 'success'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install pillow comtypes --quiet
+          python -u tools/ci/check_edges.py target/debug/bae.exe results/review folder 2>&1 | Tee-Object results/review.log
+          exit $LASTEXITCODE
+      - name: Windows host lint
+        if: (success() || failure()) && steps.build.outcome == 'success'
+        run: |
+          set -eo pipefail
+          cargo fmt -p bae-shell -- --check --config newline_style=Auto 2>&1 | tee results/format.log
+          cargo --config 'profile.dev.package."*".opt-level=0' clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee results/clippy.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: parity-windows
+          path: |
+            results/*.log
+            results/review/*/*.png
+            results/review/*/bae.txt
+            results/review/*/OutputParent/Delivery/*.gif
+          retention-days: 7
