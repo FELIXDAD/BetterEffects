@@ -3566,7 +3566,13 @@ impl RenderQueuePanel {
         let mut q = queue.lock();
         let panel_width = ui.available_width();
         let visible: Vec<&Column> = COLUMNS.iter().filter(|c| self.columns.visible(c)).collect();
-        egui::ScrollArea::horizontal()
+        // Current Render and its controls stay outside the item viewport.
+        // Leave the footer its own space so the dock need not scroll the panel.
+        ui.spacing_mut().item_spacing.y = 0.;
+        let room = (ui.available_height() - chrome::FOOTER_H - 1.).max(0.);
+        let items = egui::ScrollArea::both()
+            .min_scrolled_height(0.)
+            .max_height(room)
             .id_salt("queue_columns")
             .auto_shrink([false, true])
             .show(ui, |ui| {
@@ -3583,12 +3589,10 @@ impl RenderQueuePanel {
                     ui.weak(tr(
                         "Add a composition with Composition > Add to Render Queue.",
                     ));
-                    return;
+                    return ui.unique_id();
                 }
                 let mut command = None;
                 let mut select = None;
-                // No scroll area of its own: the dock scrolls a panel that does not fit
-                // (AE opens the Render Queue in the short Timeline frame).
                 for (i, item) in q.items.iter_mut().enumerate() {
                     let comp = bae_motion::query::comp_info(cx.stage, &item.comp);
                     if let Some(comp) = &comp {
@@ -3642,7 +3646,18 @@ impl RenderQueuePanel {
                         ),
                     }
                 }
+                ui.unique_id()
             });
+        ui.ctx().accesskit_node_builder(items.inner, |node| {
+            node.set_role(egui::accesskit::Role::ScrollView);
+            node.set_scroll_y(items.state.offset.y.into());
+            node.set_scroll_y_min(0.);
+            node.set_scroll_y_max(
+                (items.content_size.y - items.inner_rect.height())
+                    .max(0.)
+                    .into(),
+            );
+        });
         let live: std::collections::HashSet<u64> = q.items.iter().map(|i| i.id).collect();
         self.views.retain(|id, _| live.contains(id));
         if q.running {
