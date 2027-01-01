@@ -1,0 +1,365 @@
++++ b/crates/bae-aex-host/src/binary.rs
+@@ -171 +171,2 @@ fn c_string(data: &[u8]) -> String {
+@@ -173 +174 @@ fn version(v: u32) -> EffectVersion {
+@@ -889,0 +891,11 @@ pub(crate) mod tests {
++++ b/crates/bae-aex-host/src/general.rs
+@@ -21,0 +22,2 @@ pub enum Question {
+@@ -47 +49 @@ impl Question {
+@@ -146 +148 @@ impl General {
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -434,0 +435,4 @@ pub struct FrameContext {
+@@ -580,0 +585 @@ impl FrameContext {
+@@ -1253,0 +1259,3 @@ pub struct LayerRender {
+@@ -1416,0 +1425,3 @@ pub struct EffectInfo {
+@@ -1433 +1444 @@ pub struct EffectInfo {
+@@ -1840,0 +1852,14 @@ pub enum Request {
+@@ -1855,0 +1881,2 @@ pub enum Reply {
+@@ -2378 +2405,5 @@ impl Runner {
+@@ -2619 +2650,25 @@ impl Runner {
+@@ -2638 +2693 @@ impl Runner {
+@@ -2651 +2706 @@ impl Runner {
+@@ -2655,0 +2711,2 @@ impl Runner {
+@@ -2722,2 +2779,13 @@ impl Runner {
+@@ -2938,0 +3007,5 @@ impl Runner {
++++ b/crates/bae-aex-host/src/pipl.rs
+@@ -67 +67,3 @@ pub enum PluginKind {
+@@ -83 +85,3 @@ pub enum VersionStage {
++++ b/crates/bae-aex-host/src/ui.rs
+@@ -57,0 +58,6 @@ pub struct Interface {
+@@ -69,0 +76,2 @@ impl Interface {
+@@ -82,0 +91,2 @@ pub enum Window {
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -345,0 +346,58 @@ pub(crate) fn update(pid: u32, op: Progress) -> crate::general::Answer {
++++ b/crates/bae-aex-runner/examples/port_answers.rs
+@@ -0,0 +1,104 @@
++++ b/crates/bae-aex-runner/examples/sampling_answers.rs
+@@ -0,0 +1,135 @@
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1088 +1087,0 @@ pub(crate) use idle_effects::answers_for_several;
+@@ -1089,0 +1089 @@ pub(crate) use menus::{asked, changed, chosen};
++++ b/crates/bae-aex-runner/src/aegp/later.rs
+@@ -4 +4 @@
+@@ -8,0 +9,2 @@
+@@ -116 +118 @@ unsafe extern "C" fn item_frame(
+@@ -122,0 +125,12 @@ unsafe extern "C" fn item_frame(
+@@ -129 +143 @@ unsafe extern "C" fn layer_frame(
+@@ -135,0 +150,12 @@ unsafe extern "C" fn layer_frame(
++++ b/crates/bae-aex-runner/src/aegp/later/draw.rs
+@@ -0,0 +1,290 @@
++++ b/crates/bae-aex-runner/src/aegp/menus.rs
+@@ -53,0 +54,14 @@ pub fn commands() -> Vec<MenuCommand> {
+@@ -166 +180,2 @@ pub(super) unsafe extern "C" fn menu_hook(
+@@ -311,0 +327,21 @@ mod tests {
+@@ -315,0 +352 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -25 +25 @@ type E = ae::A_Err;
+@@ -39,0 +40,21 @@ struct Asked {
+@@ -219 +240,74 @@ pub(super) fn drawn(
+@@ -220,0 +315 @@ pub(super) fn drawn(
+@@ -227,8 +322,4 @@ pub(super) fn drawn(
+@@ -247 +338 @@ pub(super) fn drawn(
+@@ -252 +343,7 @@ pub(super) fn drawn(
+@@ -255,0 +353,71 @@ impl Drawn {
+@@ -257,0 +426 @@ impl Drawn {
+@@ -259 +428,5 @@ impl Drawn {
+@@ -261 +434 @@ impl Drawn {
+@@ -266 +439 @@ impl Drawn {
+@@ -268 +441,6 @@ impl Drawn {
+@@ -280 +458 @@ impl Drawn {
+@@ -290 +468 @@ impl Drawn {
+@@ -329,3 +507,3 @@ impl Drawn {
+@@ -360 +538 @@ pub(super) unsafe extern "C" fn render(
+@@ -362 +540 @@ pub(super) unsafe extern "C" fn render(
+@@ -377 +555,5 @@ pub(super) unsafe extern "C" fn render(
+@@ -380,6 +562 @@ pub(super) unsafe extern "C" fn render(
+@@ -392,4 +569 @@ pub(super) unsafe extern "C" fn render(
+@@ -655,0 +830,37 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -21 +21 @@ use crate::host::{
+@@ -34,0 +35,16 @@ struct Options {
+@@ -48,0 +65,22 @@ impl Receipt {
+@@ -118,0 +157,9 @@ fn alone(when: &When, layer: u32, effects: u32) -> Options {
+@@ -140 +187 @@ unsafe extern "C" fn new_from_layer(
+@@ -203 +250 @@ unsafe extern "C" fn new_from_effect<const DOWN: bool>(
+@@ -372,0 +420,111 @@ pub(super) fn world_from(
+@@ -410 +568 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -412,0 +571,7 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -439 +604 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -444 +609,3 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -457,6 +624,2 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -463,0 +627 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -475,0 +640,6 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -505 +675 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -1092,0 +1263,33 @@ mod tests {
+@@ -1096,0 +1300,4 @@ mod tests {
+@@ -1128,0 +1336 @@ mod tests {
+@@ -1141,0 +1350,102 @@ mod tests {
+@@ -1177 +1487 @@ mod tests {
+@@ -1193,3 +1503,10 @@ mod tests {
+@@ -1216,0 +1534,5 @@ mod tests {
+@@ -1243,0 +1566,65 @@ mod tests {
+@@ -1261 +1648,2 @@ mod tests {
+@@ -1329,0 +1718 @@ mod tests {
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -141,0 +142,11 @@ fn ask(question: Question) -> Option<Answer> {
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -816,0 +817,11 @@ pub fn wants_panels_again() -> bool {
+@@ -1392,0 +1404,2 @@ pub(crate) struct FrameCall {
+@@ -1963 +1976,4 @@ impl FrameCall {
+@@ -2563,2 +2579,3 @@ unsafe fn checkout(
+@@ -2566,2 +2583,2 @@ unsafe fn checkout(
+@@ -2568,0 +2586,3 @@ unsafe fn checkout(
+@@ -2570 +2590 @@ unsafe fn checkout(
+@@ -2571,0 +2592,12 @@ unsafe fn checkout(
+@@ -2576 +2608 @@ unsafe fn checkout(
+@@ -2579 +2611 @@ unsafe fn checkout(
+@@ -4900,10 +4931,0 @@ sampler!(area_sample_premul16, ae::PF_Pixel16, Sampling::AreaPremul);
+@@ -5521 +5543 @@ fn util_callbacks() -> ae::_PF_UtilCallbacks {
+@@ -5524 +5546 @@ fn util_callbacks() -> ae::_PF_UtilCallbacks {
+@@ -5747,2 +5769,2 @@ pub struct Module {
+@@ -5816 +5838 @@ impl Module {
+@@ -5832,0 +5855,3 @@ impl Module {
+@@ -5843 +5868 @@ impl Module {
+@@ -6223,0 +6249,11 @@ impl Module {
+@@ -6242 +6278 @@ impl Module {
+@@ -6252,2 +6288,6 @@ impl Module {
+@@ -6480,0 +6521 @@ impl Module {
+@@ -6619 +6660,2 @@ impl Module {
+@@ -6802 +6844 @@ impl Module {
+@@ -6805,0 +6848 @@ impl Module {
+@@ -6916 +6959 @@ impl Module {
+@@ -7966 +8009 @@ pub struct Instance {
+@@ -8386,0 +8430,19 @@ pub(crate) mod tests {
+@@ -8578 +8640,3 @@ pub(crate) mod tests {
+@@ -11940,0 +12005,40 @@ pub(crate) mod tests {
++++ b/crates/bae-aex-runner/src/host/dialog.rs
+@@ -4 +4 @@ use super::*;
+@@ -8 +8,2 @@ use bae_model::Value;
+@@ -25 +26 @@ impl Asks {
+@@ -33,0 +35,2 @@ pub(crate) struct Session {
+@@ -51,0 +55 @@ impl Session {
+@@ -60 +64,10 @@ impl Session {
+@@ -66 +79,6 @@ impl Session {
+@@ -71 +89,2 @@ impl Session {
+@@ -523,0 +543 @@ impl Module {
+@@ -561,0 +582 @@ impl Module {
+@@ -728,0 +750,77 @@ pub(super) mod tests {
+@@ -780,0 +879,23 @@ pub(super) mod tests {
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -25,0 +26 @@ struct Editor {
+@@ -57,0 +59 @@ impl Editor {
+@@ -68,0 +71 @@ impl Editor {
+@@ -117,0 +121,33 @@ impl Module {
+@@ -142,6 +178,2 @@ impl Module {
+@@ -298,0 +331 @@ impl Module {
+@@ -338,0 +372,3 @@ impl Module {
+@@ -349,0 +386,2 @@ impl Module {
+@@ -351 +389,11 @@ impl Module {
+@@ -359,2 +407,4 @@ impl Module {
+@@ -430,0 +481,2 @@ impl Module {
+@@ -465,5 +517,28 @@ impl Module {
+@@ -471,3 +546,7 @@ impl Module {
+@@ -862,0 +942,9 @@ pub(super) mod tests {
+@@ -901,0 +990,6 @@ pub(super) mod tests {
+@@ -1069 +1163,6 @@ pub(super) mod tests {
+@@ -1074,0 +1174,4 @@ pub(super) mod tests {
+@@ -1122,0 +1226,182 @@ pub(super) mod tests {
+@@ -1136 +1421 @@ pub(super) mod tests {
+@@ -1168,0 +1454 @@ pub(super) mod tests {
+@@ -1169,0 +1456 @@ pub(super) mod tests {
+@@ -1397,0 +1685 @@ pub(super) mod tests {
+@@ -1398,0 +1687 @@ pub(super) mod tests {
++++ b/crates/bae-aex-runner/src/host/scene.rs
+@@ -38,0 +39 @@ impl FrameCall {
++++ b/crates/bae-aex-runner/src/lib.rs
+@@ -88,2 +88,2 @@ pub use aegp::{
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -209,0 +210 @@ fn info(module: &Module) -> EffectInfo {
+@@ -236,3 +237,6 @@ fn describe(path: &Path) -> Result<Vec<Result<EffectInfo, String>>, String> {
+@@ -1489 +1493 @@ fn frames_through(
+@@ -1493 +1497,8 @@ fn frames_through(
++++ b/crates/bae-aex-runner/src/param_utils.rs
+@@ -22,0 +23 @@ use bae_aex_host::ipc::{ParamKey, ParamKeys};
+@@ -63,2 +64,3 @@ fn is_layer(frame: &FrameCall, index: usize) -> bool {
+@@ -75 +77,6 @@ fn hash_param(frame: &FrameCall, index: usize, h: &mut impl Hasher) {
+@@ -80 +87,16 @@ fn hash_param(frame: &FrameCall, index: usize, h: &mut impl Hasher) {
+@@ -81,0 +104 @@ fn hash_param(frame: &FrameCall, index: usize, h: &mut impl Hasher) {
+@@ -101,0 +125,10 @@ fn state(
+@@ -103,2 +136,2 @@ fn state(
+@@ -109 +142 @@ fn state(
+@@ -111 +144 @@ fn state(
+@@ -113,6 +146 @@ fn state(
+@@ -119,0 +148,19 @@ fn state(
+@@ -586 +632,0 @@ mod tests {
+@@ -714,0 +761,9 @@ mod tests {
+@@ -717,2 +772,2 @@ mod tests {
+@@ -722,0 +778,123 @@ mod tests {
++++ b/crates/bae-aex-runner/src/paths.rs
+@@ -505,10 +504,0 @@ pub(crate) static PATH_DATA_SUITE: ae::PF_PathDataSuite1 = ae::PF_PathDataSuite1
+@@ -561,2 +551,2 @@ pub(crate) static BATCH_SAMPLING_SUITE: ae::PF_BatchSamplingSuite1 = ae::PF_Batc
++++ b/crates/bae-aex-runner/src/sample.rs
+@@ -9,0 +10,26 @@ use crate::host::unfixed;
++++ b/crates/bae-aex-runner/src/using.rs
+@@ -1239,0 +1240,13 @@ impl Use {
++++ b/crates/bae-aex/src/catalog.rs
+@@ -696 +696 @@ fn register_known(
+@@ -776 +776,5 @@ fn register_known(
+@@ -963,0 +968,6 @@ fn says_itself(
+@@ -967,5 +977 @@ fn says_itself(
+@@ -977,0 +984,24 @@ fn says_itself(
+@@ -1319,0 +1350,17 @@ pub(crate) fn drawn_by_bae(
+@@ -1330,3 +1377 @@ fn register(
+@@ -1381,0 +1427,10 @@ fn register(
+@@ -1458,0 +1514 @@ mod tests {
+@@ -1536,0 +1593 @@ mod tests {
+@@ -1631,0 +1689 @@ mod tests {
+@@ -1706,0 +1765 @@ mod tests {
+@@ -2020,0 +2080,57 @@ mod tests {
+@@ -2022,0 +2139 @@ mod tests {
+@@ -2126,0 +2244 @@ mod tests {
+@@ -2246,0 +2365 @@ mod tests {
++++ b/crates/bae-aex/src/effect.rs
+@@ -2251,0 +2252 @@ impl AexEffect {
+@@ -2253,0 +2255 @@ impl AexEffect {
+@@ -2279 +2281 @@ impl AexEffect {
+@@ -2852,17 +2854,6 @@ impl AexEffect {
+@@ -2869,0 +2861,30 @@ impl AexEffect {
+@@ -2888,0 +2910,10 @@ impl AexEffect {
+@@ -6123,0 +6155,32 @@ mod tests {
+@@ -6752,0 +6816,13 @@ mod tests {
++++ b/crates/bae-aex/src/effect/dialog.rs
+@@ -5 +5 @@ use super::*;
+@@ -471 +471 @@ pub(super) fn stays(
+@@ -501 +501 @@ fn ask_quietly(
+@@ -836 +836 @@ fn run_with<'r>(
+@@ -854,4 +854,6 @@ fn run_with<'r>(
+@@ -858,0 +861 @@ fn run_with<'r>(
+@@ -924 +927 @@ fn run_with<'r>(
+@@ -931,5 +933,0 @@ fn run_with<'r>(
+@@ -937,3 +934,0 @@ fn run_with<'r>(
+@@ -943,0 +939,61 @@ fn run_with<'r>(
+@@ -945 +1001,2 @@ fn run_with<'r>(
+@@ -995 +1052 @@ fn run_with<'r>(
++++ b/crates/bae-aex/src/effect/drawn.rs
+@@ -107,0 +108,3 @@ pub fn refreshed() -> u64 {
++++ b/crates/bae-anim/src/eval.rs
+@@ -783,0 +784 @@ pub(crate) struct CompiledEffect {
+@@ -1866,0 +1868,7 @@ fn compile_layer(
+@@ -1879 +1887,2 @@ fn compile_layer(
+@@ -3260,0 +3270 @@ fn sample_effect(e: &CompiledEffect, cx: &Cx<'_, '_>) -> EvaluatedEffect {
++++ b/crates/bae-anim/src/evaluated.rs
+@@ -510,0 +511,3 @@ pub struct EvaluatedEffect {
++++ b/crates/bae-model/src/effect.rs
+@@ -71,0 +72,10 @@ pub const MASK_ATTR: &str = "compositing:mask";
++++ b/crates/bae-render/src/anim.rs
+@@ -323 +323,10 @@ impl AnimEvaluator {
+@@ -326,0 +336 @@ impl AnimEvaluator {
+@@ -1027 +1037,6 @@ impl AnimEvaluator {
+@@ -1053,12 +1068,22 @@ impl AnimEvaluator {
++++ b/crates/bae-render/src/effect.rs
+@@ -69,0 +70,3 @@ pub struct SceneLayer {
+@@ -1123 +1126 @@ pub struct LayerDependency {
+@@ -1189,0 +1193,11 @@ pub enum Colors {
+@@ -1205,0 +1220,2 @@ pub enum LayerStage {
++++ b/crates/bae-render/src/eval.rs
+@@ -51,0 +52,46 @@ impl crate::graph::CompFrames for EvaluatorFrames<'_> {
++++ b/crates/bae-render/src/export.rs
+@@ -3223,0 +3224,4 @@ impl crate::graph::CompFrames for Ahead<'_> {
++++ b/crates/bae-render/src/graph.rs
+@@ -893,0 +894 @@ pub fn scene_layers(
+@@ -931,0 +933,4 @@ pub fn scene_layers(
+@@ -1103 +1108 @@ fn hash_scene_layers(layers: &[crate::effect::SceneLayer], h: &mut FxHasher) {
+@@ -1332,0 +1338,6 @@ pub trait CompFrames {
+@@ -1657,0 +1669,18 @@ pub fn build_layer_image(
+@@ -1662 +1691 @@ pub fn build_layer_image(
+@@ -7003 +7032,2 @@ impl Builder<'_, '_> {
+@@ -7005,6 +7034,0 @@ impl Builder<'_, '_> {
+@@ -7051,3 +7075,18 @@ impl Builder<'_, '_> {
+@@ -7241,0 +7281,31 @@ impl Builder<'_, '_> {
+@@ -7402 +7472,3 @@ impl Builder<'_, '_> {
++++ b/crates/bae-render/src/input.rs
+@@ -1449,0 +1450,49 @@ mod tests {
++++ b/crates/bae-render/src/renderer.rs
+@@ -1285,0 +1286,14 @@ impl Renderer {
+@@ -1300 +1314 @@ impl Renderer {
+@@ -1306,0 +1321 @@ impl Renderer {
++++ b/crates/bae-render/tests/effect_inputs.rs
+@@ -26,0 +27,67 @@ fn p(s: &str) -> PrimPath {
+@@ -50,0 +118,10 @@ fn dependency(params: &EffectParams<'_>) -> Option<LayerDependency> {
+@@ -385,0 +463,58 @@ fn a_shape_is_read_where_it_is_in_the_comp() {
++++ b/crates/bae-render/tests/masks.rs
+@@ -1643,0 +1644,74 @@ fn masks_that_do_not_mask_stay_for_effects_to_draw_along() {
++++ b/crates/bae-ui-motion/src/content_aware_fill.rs
+@@ -272,0 +273 @@ impl FillPanel {
++++ b/crates/bae-ui-motion/src/effects/controls.rs
+@@ -545 +545 @@ fn recursive_click(ui: &Ui) -> bool {
++++ b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+@@ -184,0 +185 @@ pub(crate) fn interface() -> Interface {
+@@ -265 +266,11 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
+@@ -270 +281 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
+@@ -357,0 +369,23 @@ impl Own {
+@@ -366 +400,2 @@ impl Own {
+@@ -375,0 +411,9 @@ impl Own {
+@@ -447 +491 @@ impl Own {
+@@ -448,0 +493,5 @@ impl Own {
+@@ -457 +506,2 @@ impl Own {
+@@ -461 +511 @@ impl Own {
+@@ -479,0 +530 @@ impl Own {
+@@ -556,0 +608,4 @@ impl Own {
+@@ -1354,0 +1410,35 @@ mod tests {
++++ b/crates/bae-ui-motion/src/gpu_preview.rs
+@@ -12,0 +13 @@ use crate::comp_effects::{self, CompEffects};
+@@ -410,0 +412,4 @@ impl bae_render::graph::CompFrames for SampledFrames<'_> {
+@@ -674 +679 @@ struct LiveRequest {
+@@ -979 +984 @@ impl GpuPreview {
+@@ -1008 +1013 @@ impl GpuPreview {
+@@ -1027 +1032 @@ impl GpuPreview {
+@@ -1097 +1102 @@ impl GpuPreview {
+@@ -1238 +1243 @@ impl GpuPreview {
+@@ -1327 +1332 @@ impl GpuPreview {
+@@ -1857 +1862 @@ impl GpuPreview {
++++ b/crates/bae-ui-motion/src/live_preview.rs
+@@ -29,0 +30,17 @@ pub(crate) struct LiveScene {
+@@ -36,2 +53,2 @@ pub(crate) struct LiveJob {
+@@ -314 +331 @@ fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
+@@ -536,4 +553,10 @@ fn prepare(
++++ b/crates/bae-ui-motion/src/script_services.rs
+@@ -6,0 +7 @@ mod footage_tests;
+@@ -251,0 +253 @@ struct State {
+@@ -350,0 +353 @@ impl Desktop {
+@@ -486 +489 @@ impl Desktop {
+@@ -488 +491 @@ impl Desktop {
+@@ -519 +521,0 @@ impl Desktop {
+@@ -551 +552,0 @@ impl Desktop {
+@@ -553 +554 @@ impl Desktop {
+@@ -1245 +1246 @@ impl bae_script::ScriptApplication for Desktop {
++++ b/crates/bae-ui-motion/src/script_services/frame_jobs.rs
+@@ -0,0 +1,191 @@
++++ b/crates/bae-ui-motion/src/viewer/camera_tool.rs
+@@ -12,0 +13 @@
+@@ -17 +17,0 @@ use bae_motion::query;
+@@ -284,2 +284,10 @@ impl CameraDrag {
++++ b/crates/bae-ui-motion/src/viewer/layer_masks.rs
+@@ -158,0 +159 @@ impl LayerMasks {
++++ b/crates/bae-ui-motion/src/viewer/layout.rs
+@@ -122 +122 @@ impl CompositionViewer {
++++ b/crates/bae-ui-motion/src/viewer/mod.rs
+@@ -2258 +2258 @@ impl Panel for CompositionViewer {
+@@ -2261,0 +2262 @@ impl Panel for CompositionViewer {
+@@ -2263,0 +2265 @@ impl Panel for CompositionViewer {
+@@ -2342 +2344,8 @@ impl Panel for CompositionViewer {
+@@ -2357 +2366 @@ impl Panel for CompositionViewer {
+@@ -3108,0 +3118 @@ impl Panel for CompositionViewer {
++++ b/crates/bae-ui-motion/src/viewer/plugin_handles.rs
+@@ -4 +4 @@
+@@ -26,0 +27,2 @@ pub(crate) struct PluginHandles {
+@@ -161,0 +164,9 @@ pub(crate) fn frame(
+@@ -233 +244,8 @@ pub(crate) fn frame(
+@@ -240 +258 @@ pub(crate) fn frame(
++++ b/crates/bae-ui-motion/src/viewer/select_tool.rs
+@@ -709,0 +710 @@ pub(super) fn frame(
+@@ -737,0 +739,3 @@ pub(super) fn frame(
+@@ -1067,3 +1071,3 @@ pub(super) fn frame(
+@@ -1245 +1249,2 @@ pub(super) fn frame(
++++ b/crates/bae-ui-motion/src/viewer/tests/view3d.rs
+@@ -4,0 +5,32 @@ use super::*;

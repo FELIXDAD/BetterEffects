@@ -1,0 +1,100 @@
+name: SDK 018 combined release deltas and regressions
+on:
+  push:
+    branches: ['tmp/sdk-018-d-batch-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  PYTHONUTF8: '1'
+  RUST_BACKTRACE: '0'
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 210
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 26
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          save-if: false
+      - name: Software Vulkan
+        run: |
+          sudo apt-get update -q -o Acquire::Retries=2 > "$RUNNER_TEMP/apt.log"
+          sudo apt-get install -yq --no-install-recommends -o Acquire::Retries=2 libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers libx11-dev > "$RUNNER_TEMP/install.log"
+      - name: Measure base, D fifteen and complete batch
+        id: release
+        run: bash .github/checks.sh size
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-018-ubuntu-sizes
+          path: |
+            results/bytes.txt
+            results/growth.txt
+            results/release-*.log
+          retention-days: 5
+      - name: Open a project and render 30 frames without external plug-ins
+        if: steps.release.outcome == 'success'
+        run: bash .github/checks.sh bench
+      - name: Paired controls, targeted tests and Clippy
+        if: ${{ !cancelled() }}
+        run: bash .github/checks.sh tests
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-018-ubuntu
+          path: results/
+          retention-days: 5
+  windows:
+    needs: ubuntu
+    runs-on: windows-latest
+    timeout-minutes: 210
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 26
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          save-if: false
+      - name: Measure base, D fifteen and complete batch
+        id: release
+        run: bash .github/checks.sh size
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-018-windows-sizes
+          path: |
+            results/bytes.txt
+            results/growth.txt
+            results/release-*.log
+          retention-days: 5
+      - name: Open a project and render 30 frames without external plug-ins
+        if: steps.release.outcome == 'success'
+        run: bash .github/checks.sh bench
+      - name: Paired controls, targeted tests and Clippy
+        if: ${{ !cancelled() }}
+        run: bash .github/checks.sh tests
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-018-windows
+          path: results/
+          retention-days: 5

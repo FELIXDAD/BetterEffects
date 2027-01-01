@@ -1,0 +1,54 @@
+--- a/crates/bae-aex-runner/src/sample.rs
++++ b/crates/bae-aex-runner/src/sample.rs
+@@ -20,8 +20,7 @@
+ ) -> ae::PF_Err {
+     // SAFETY: the sampling block, if present, is readable for this call.
+     let Some(p) = (unsafe { params.as_ref() }) else {
+-        crate::trace::trace!("sampling without a parameter block");
+-        return ae::PF_Err_NONE as ae::PF_Err;
++        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+     };
+     // Keep the existing transparent fallback for old callers that pass
+     // unknown edge flags. A permission to defer never requires deferral.
+--- a/crates/bae-aex-runner/src/aegp/later/draw.rs
++++ b/crates/bae-aex-runner/src/aegp/later/draw.rs
+@@ -11,10 +11,6 @@
+     Item(pictures::Asked),
+     Layer(render::Options),
+ }
+-
+-// AE 26.2.1 returned pending receipts for five distinct purposes and
+-// a repeated first purpose in the same DRAW. Keep the byte limit below.
+-const MAX_PURPOSES: usize = 5;
+ 
+ struct Request {
+     purpose: u32,
+@@ -95,7 +91,7 @@
+     }
+ 
+     fn keep(&mut self, q: &Request) {
+-        if self.entries.len() >= MAX_PURPOSES || q.error != ok() {
++        if self.entries.len() >= 4 || q.error != ok() {
+             return;
+         }
+         // SAFETY: the pending request still owns the render's receipt.
+@@ -197,7 +193,7 @@
+         if !batch.requests.iter().any(same) {
+             // Bound the number of full worlds held at once. Serve overflow
+             // with the pre-existing immediate checkout.
+-            if batch.requests.len() >= MAX_PURPOSES {
++            if batch.requests.len() >= 4 {
+                 return None;
+             }
+             begin = true;
+--- a/crates/bae-aex-host/src/windows.rs
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -365,7 +365,7 @@
+ 
+ /// Several frames may finish before the next panel draw. Wake the UI once.
+ pub(crate) fn request_refresh() {
+-    if !CONTROL_INPUT.get() && !REFRESH.swap(true, std::sync::atomic::Ordering::Relaxed) {
++    if !REFRESH.swap(true, std::sync::atomic::Ordering::Relaxed) {
+         changed();
+     }
+ }
