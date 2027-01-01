@@ -47,6 +47,12 @@ pub struct Interface {
     /// Current extended tool ID as of the input event.
     #[serde(default = "arrow")]
     pub tool: u8,
+    /// Left inset and height of a custom parameter title in panel coordinates.
+    #[serde(default)]
+    pub title: [i32; 2],
+    /// Pending input for a control that scrolled out of view.
+    #[serde(default)]
+    pub dont_draw: bool,
     /// Behind the controls.
     pub panel: [u8; 3],
     /// Text.
@@ -71,6 +77,8 @@ impl Interface {
     /// As it is without a skin.
     pub const DARK: Self = Interface {
         tool: arrow(),
+        title: [0; 2],
+        dont_draw: false,
         panel: [0x1d; 3],
         text: [0xb1; 3],
         disabled: [0x5a; 3],

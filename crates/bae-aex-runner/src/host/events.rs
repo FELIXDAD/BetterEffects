@@ -397,6 +397,9 @@ impl Module {
         };
         let at = |mut extra: ae::PF_EventExtra| {
             extra.cbs.refcon = refcon;
+            if event.interface.dont_draw {
+                extra.evt_in_flags = ae::PF_EI_DONT_DRAW as _;
+            }
             if event.over.is_some() {
                 // In a panel with a picture AE 26.2.1 has a PF_ItemWindowInfo in
                 // the same place.
@@ -408,8 +411,20 @@ impl Module {
             extra.effect_win.index = index as _;
             extra.effect_win.area = area as _;
             extra.effect_win.current_frame = rect;
+            let [inset, height] = event.interface.title;
+            extra.effect_win.horiz_offset = inset;
             extra.effect_win.param_title_frame = ae::PF_Rect {
-                bottom: top,
+                left: left.saturating_sub(inset),
+                top: if area == ae::PF_EA_PARAM_TITLE {
+                    top
+                } else {
+                    top.saturating_sub(height)
+                },
+                bottom: if area == ae::PF_EA_PARAM_TITLE {
+                    bottom
+                } else {
+                    top
+                },
                 ..rect
             };
             extra
@@ -525,6 +540,12 @@ impl Module {
                 result.ui = Some(answer);
                 return Ok(result);
             }
+        }
+        if event.interface.dont_draw {
+            answer.same = true;
+            during.end(&mut answer);
+            result.ui = Some(answer);
+            return Ok(result);
         }
         let frames = (self.out_flags2 & ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32 != 0)
             .then(|| crate::aegp::later::draw::Draw::begin(&raw mut editor.context.pointer));
@@ -1120,6 +1141,57 @@ pub(super) mod tests {
             }
         }
         0
+    }
+
+    #[test]
+    fn clipped_controls_finish_input_with_a_title_and_without_painting() {
+        type Record = (i64, i64, i32, i32, i32);
+        static SEEN: std::sync::Mutex<Vec<Record>> = std::sync::Mutex::new(Vec::new());
+        unsafe extern "C" fn examine(
+            cmd: ae::PF_Cmd,
+            input: *mut ae::PF_InData,
+            output: *mut ae::PF_OutData,
+            params: ae::PF_ParamList,
+            layer: *mut ae::PF_LayerDef,
+            extra: *mut c_void,
+        ) -> ae::PF_Err {
+            // SAFETY: the event data is live for this callback. The bar owns its context.
+            unsafe {
+                if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
+                    let e = &*extra.cast::<ae::PF_EventExtra>();
+                    let t = &e.effect_win;
+                    SEEN.lock().unwrap().push((
+                        e.e_type as i64,
+                        e.evt_in_flags as i64,
+                        t.horiz_offset,
+                        t.param_title_frame.left,
+                        t.param_title_frame.top,
+                    ));
+                }
+                bar(cmd, input, output, params, layer, extra)
+            }
+        }
+        let _canvas = canvas();
+        let plugin = set_up("Scrolled", examine);
+        let mut editors = Editors::default();
+        let mut press = event(UiEventKind::Click, 15, 1);
+        press.interface.title = [47, 16];
+        press.interface.dont_draw = true;
+        let request = dialog(DialogAction::Event(press), vec![ParamValue::Float(1.)]);
+        let result = plugin
+            .event(&mut editors, request, press, Asks::none())
+            .unwrap();
+        plugin.close_all(editors);
+        assert!(result.ui.unwrap().same);
+        let events = std::mem::take(&mut *SEEN.lock().unwrap());
+        assert!(events.contains(&(
+            ae::PF_Event_DO_CLICK as i64,
+            ae::PF_EI_DONT_DRAW as i64,
+            47,
+            -47,
+            -16
+        )));
+        assert!(!events.iter().any(|e| e.0 == ae::PF_Event_DRAW as i64));
     }
 
     #[test]

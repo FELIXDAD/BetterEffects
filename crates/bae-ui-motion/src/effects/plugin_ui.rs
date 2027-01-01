@@ -251,6 +251,8 @@ pub(crate) fn interface(tool: crate::tools::Tool) -> Interface {
     };
     Interface {
         tool: tool_id(tool),
+        title: [0; 2],
+        dont_draw: false,
         panel: now(color::PANEL),
         text: now(color::TEXT),
         disabled: now(color::TEXT_DISABLED),
@@ -338,7 +340,17 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
             values: control.values,
             frame: [0.0, 0.0, rect.width(), control.height].map(|v| v.round() as i32),
             scale: ui.pixels_per_point(),
-            interface: interface(crate::tools::shared(cx.resources).current()),
+            interface: Interface {
+                title: [
+                    (rect.left() - area.left()).max(0.0).round() as i32,
+                    if control.label.trim().is_empty() {
+                        0
+                    } else {
+                        super::controls::ROW_H as i32
+                    },
+                ],
+                ..interface(crate::tools::shared(cx.resources).current())
+            },
             over: None,
             refreshed: drawn::refreshed(),
         },
@@ -538,8 +550,13 @@ impl Own {
         {
             *pass = Pass::now(ui.ctx());
             cx.invoke_with(ACTION, json!(request));
-        } else if self.waiting.is_none() && asked.visible {
+        } else if self.waiting.is_none() && (asked.visible || !self.events.is_empty()) {
             let next = self.next_event();
+            // Finish a pending gesture even when the row has scrolled out.
+            // Never schedule a key, idle event or repaint just for a hidden row.
+            if !asked.visible && next.is_none() {
+                return;
+            }
             // (What the user pressed comes before a drawing that is due.)
             let next = next.or_else(|| self.next_key(now, event));
             let next = next.or_else(|| {
@@ -548,11 +565,12 @@ impl Own {
             });
             let next = next.or_else(|| self.hover(ui, asked.hover, event));
             let next = next.or_else(|| self.nothing_happened(ui, &asked, now, event));
-            if let Some(event) = next {
+            if let Some(mut event) = next {
+                event.interface.dont_draw = !asked.visible;
                 self.is_told(event.kind);
                 self.waiting = Some((ui.input(|i| i.time), event.kind));
                 if !event.kind.is_quiet() {
-                    self.look = Some(asked.look);
+                    self.look = asked.visible.then_some(asked.look);
                 }
                 let request = Request {
                     effect: asked.effect.clone(),
@@ -648,6 +666,10 @@ impl Own {
         }
         self.holds = answer.holds_picture && self.held;
         if answer.same {
+            if matches!(asked, Some(DialogAction::Event(e)) if e.kind.is_press() && e.interface.dont_draw)
+            {
+                self.follows = answer.drag;
+            }
             return;
         }
         // EVENT supplied a drawing after the request. Do not lose an
