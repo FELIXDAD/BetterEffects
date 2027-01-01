@@ -656,6 +656,54 @@ test("path variants preserve drive roots, UNC shares and POSIX literals on both 
   }
 });
 
+test("CEP text skips one BOM while Base64 and Node keep the bytes", () => {
+  const file = "/panel/清单 1.json", text = '\ufeff\ufeff{"v":"你好"}\r\n';
+  const load = page("darwin", "/panel", {
+    reads: { [file]: text }, location: { href: "file:///panel/index.html" }, __bae_cep: {},
+    document: { addEventListener() {} }, fetch() {}, addEventListener() {},
+  });
+  const ctx = load.window;
+  ctx.BAE_CONSTANTS.hostOrigin = "bae-cep://localhost/own";
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/cep.js"), "utf8"), ctx);
+  const cep = ctx.cep;
+  assert.equal(cep.fs.readFile(file).data, text.slice(1));
+  assert.equal(cep.fs.readFile(file, cep.encoding.UTF8).data, text.slice(1));
+  assert.equal(cep.fs.readFile(file, cep.encoding.Base64).data, Buffer.from(text).toString("base64"));
+  assert.equal(load("fs").readFileSync(file, "utf8"), text);
+  assert.equal(cep.fs.readFile("/missing").err, 3);
+});
+
+test("local CSP page URLs map only this bundle to native paths", () => {
+  for (const [platform, root, origin] of [
+    ["win32", "c:\\测试 扩展\\自查 1", "http://bae-cep.localhost/own"],
+    ["darwin", "/测试 扩展/自查 1", "bae-cep://localhost/own"],
+  ]) {
+    const native = platform === "win32" ? path.win32 : path.posix;
+    const rel = "网页 1/图 #1%20.html";
+    const file = native.join(root, rel);
+    const load = page(platform, root, { reads: { [file]: "body" } });
+    load.window.BAE_CONSTANTS.hostOrigin = origin;
+    const url = load("url");
+    const pageUrl = new URL(origin + "/" + rel.split("/").map(encodeURIComponent).join("/") + "?x=1#id");
+    assert.equal(url.fileURLToPath(pageUrl.href), file);
+    assert.equal(url.fileURLToPath(pageUrl), file);
+    assert.equal(load("fs").readFileSync(pageUrl, "utf8"), "body");
+    assert.equal(url.fileURLToPath(new URL("../data%201.json", pageUrl)), native.join(root, "data 1.json"));
+    assert.equal(url.fileURLToPath(url.pathToFileURL(file)), file);
+    for (const other of [origin + "2/a", origin + "/%2e%2e/a", "https://example.com/own/a"]) {
+      assert.throws(() => url.fileURLToPath(other), { code: "ERR_INVALID_URL_SCHEME" });
+    }
+    for (const other of ["a%2fb", "__host/call", "__file/a", "__post", "/abs", "a%00b"]) {
+      assert.throws(() => url.fileURLToPath(origin + "/" + other), { code: "ERR_INVALID_FILE_URL_PATH" });
+    }
+    if (platform === "win32") {
+      for (const other of ["c:/outside", "a%5cb"]) {
+        assert.throws(() => url.fileURLToPath(origin + "/" + other), { code: "ERR_INVALID_FILE_URL_PATH" });
+      }
+    }
+  }
+});
+
 test("file URLs keep Windows hosts and POSIX backslashes", () => {
   const win = page("win32", "C:\\插件")("url");
   const share = "\\\\files\\共享\\A #%?.bin";

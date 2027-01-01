@@ -911,8 +911,21 @@
 
   function fileURLToPath(url) {
     var u = typeof url === "string" ? new URL(url) : url;
+    // A CSP page is served under a private per-session URL. Only map
+    // bundle resources from that exact prefix, never general HTTP URLs.
     if (u.protocol !== "file:") {
-      throw Object.assign(new TypeError("Expected a file URL"), { code: "ERR_INVALID_URL_SCHEME" });
+      const prefix = BAE.hostOrigin + "/";
+      if (!BAE.hostOrigin || !u.href || !u.href.startsWith(prefix)) {
+        throw Object.assign(new TypeError("Expected a file URL"), { code: "ERR_INVALID_URL_SCHEME" });
+      }
+      const raw = u.href.slice(prefix.length).split(/[?#]/, 1)[0];
+      const relative = decodeURIComponent(raw);
+      if (/%2f/i.test(raw) || relative.includes("\0") || relative.startsWith("/") ||
+          (windows && /[\\:]/.test(relative)) || /(^|\/)\.{1,2}(\/|$)/.test(relative) ||
+          /^__(host|file|post|stored)(\/|$)/.test(relative)) {
+        throw Object.assign(new TypeError("Expected a bundle path"), { code: "ERR_INVALID_FILE_URL_PATH" });
+      }
+      return nodePath.join(BAE.extensionFolder, relative);
     }
     if (/%2f/i.test(u.pathname) || (windows && /%5c/i.test(u.pathname))) {
       throw Object.assign(new TypeError("Encoded path separator"), { code: "ERR_INVALID_FILE_URL_PATH" });

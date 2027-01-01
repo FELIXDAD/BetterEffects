@@ -352,7 +352,7 @@
       return extensionsMatching(ids);
     },
     getSystemPath: function (type) {
-      return BAE.systemPaths[type] || "";
+      return Object.prototype.hasOwnProperty.call(BAE.systemPaths, type) ? BAE.systemPaths[type] : "Invalid Input Params";
     },
     getCurrentApiVersion: function () {
       return BAE.apiVersion;

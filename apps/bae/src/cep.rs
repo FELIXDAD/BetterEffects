@@ -1338,7 +1338,7 @@ impl PageInfo {
 
     /// The constants of `loaded`'s page.
     pub fn constants(&self, loaded: &Loaded) -> bae_cep::bridge::PageConstants {
-        let application = self.executable.parent().unwrap_or(&self.executable);
+        use bae_cep::files::plain;
         let page = loaded
             .extension
             .main_path
@@ -1353,7 +1353,6 @@ impl PageInfo {
                     user_data: &self.user_data,
                     common_files: &self.common_files,
                     my_documents: &self.documents,
-                    application,
                     host_application: &self.executable,
                 },
                 &loaded.bundle.folder,
@@ -1378,13 +1377,9 @@ impl PageInfo {
                 .to_string_lossy()
                 .into_owned(),
             temp: std::env::temp_dir().to_string_lossy().into_owned(),
-            extension_folder: loaded.bundle.folder.to_string_lossy().into_owned(),
-            page_file: page.to_string_lossy().into_owned(),
-            page_folder: page
-                .parent()
-                .unwrap_or(&loaded.bundle.folder)
-                .to_string_lossy()
-                .into_owned(),
+            extension_folder: plain(&loaded.bundle.folder),
+            page_file: plain(&page),
+            page_folder: plain(page.parent().unwrap_or(&loaded.bundle.folder)),
             arch: match std::env::consts::ARCH {
                 "aarch64" => "arm64",
                 "x86_64" => "x64",
@@ -1392,7 +1387,7 @@ impl PageInfo {
             }
             .to_owned(),
             pid: std::process::id(),
-            exec_path: self.executable.to_string_lossy().into_owned(),
+            exec_path: plain(&self.executable),
             cwd: std::env::current_dir()
                 .unwrap_or_default()
                 .to_string_lossy()
@@ -1463,7 +1458,7 @@ pub fn encoded(path: &str) -> String {
 
 /// The address of `file` as in CEP: a `file:` URL. Pages cut their folder out of it.
 fn file_url(file: &std::path::Path) -> String {
-    let text = file.to_string_lossy().replace('\\', "/");
+    let text = bae_cep::files::plain(file).replace('\\', "/");
     let text = text.strip_prefix("//?/").unwrap_or(&text);
     let start = match text {
         t if t.starts_with("//") => "file:",
@@ -2039,6 +2034,11 @@ mod tests {
             "file:///C:/Program%20Files/a/b.html"
         );
         assert_eq!(of(r"\\nas\share\b.html"), "file://nas/share/b.html");
+        assert_eq!(of(r"\\?\UNC\nas\share\b.html"), "file://nas/share/b.html");
+        assert_eq!(
+            of(r"\\?\c:\示例 1\a.html"),
+            "file:///c:/%E7%A4%BA%E4%BE%8B%201/a.html"
+        );
 
         // One that may reach only its own origin stays at BAE's.
         let dir = tempfile::tempdir().unwrap();

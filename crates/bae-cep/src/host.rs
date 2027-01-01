@@ -95,8 +95,10 @@ pub fn api_version() -> String {
 /// `path` as the `file:` URI `getSystemPath` returns (CSInterface decodes
 /// it and strips `file:///` on Windows, `file://` on macOS).
 pub fn file_uri(path: &Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
-    let mut out = String::from(if text.starts_with('/') {
+    let text = crate::files::plain(path).replace('\\', "/");
+    let mut out = String::from(if text.starts_with("//") {
+        "file:"
+    } else if text.starts_with('/') {
         "file://"
     } else {
         "file:///"
@@ -119,8 +121,6 @@ pub struct SystemPaths<'a> {
     pub user_data: &'a Path,
     pub common_files: &'a Path,
     pub my_documents: &'a Path,
-    /// The BAE executable's folder (AE's `application`).
-    pub application: &'a Path,
     /// The BAE executable (AE's `hostApplication`).
     pub host_application: &'a Path,
 }
@@ -132,7 +132,8 @@ pub fn system_paths(paths: &SystemPaths<'_>, extension_folder: &Path) -> Value {
         "userData": file_uri(paths.user_data),
         "commonFiles": file_uri(paths.common_files),
         "myDocuments": file_uri(paths.my_documents),
-        "application": file_uri(paths.application),
+        // CEP 12 maps the deprecated application alias to the bundle.
+        "application": file_uri(extension_folder),
         "extension": file_uri(extension_folder),
         "hostApplication": file_uri(paths.host_application),
     })
@@ -157,44 +158,51 @@ fn runtime_bound(bound: &crate::version::Bound) -> Value {
             .unwrap_or(0)
     };
     let (major, minor, micro) = (number(), number(), number());
-    json!({
-        "version": {"major": major, "minor": minor, "micro": micro, "special": parts.next().unwrap_or_default()},
-        "inclusive": bound.inclusive,
-    })
+    let mut version = json!({"major": major, "minor": minor, "micro": micro});
+    if let Some(special) = parts.next().filter(|s| !s.is_empty()) {
+        version["special"] = special.into();
+    }
+    json!({"version": version, "inclusive": bound.inclusive})
 }
 
-/// One entry of `getExtensions()` (CSInterface's `Extension`).
+/// One entry of getExtensions. CEP 12 stops serializing at the first
+/// missing geometry pair, even if a later one is present.
 pub fn extension_info(bundle: &Bundle, extension: &Extension) -> Value {
-    let runtimes: Vec<_> = bundle
+    let mut info = json!({
+        "id": extension.id,
+        "name": extension.menu.as_ref().unwrap_or(&extension.id),
+        "mainPath": extension.main_path.as_deref().map(crate::files::plain),
+        "basePath": crate::files::plain(&bundle.folder),
+        "windowType": kind_name(extension.kind),
+    });
+    for (width, height, size) in [
+        ("width", "height", extension.size),
+        ("minWidth", "minHeight", extension.min_size),
+        ("maxWidth", "maxHeight", extension.max_size),
+    ] {
+        let Some([w, h]) = size else { return info };
+        info[width] = w.into();
+        info[height] = h.into();
+    }
+    info["defaultExtensionDataXML"] = extension.default_data_xml.as_str().into();
+    info["specialExtensionDataXML"] = extension.special_data_xml.as_str().into();
+    info["requiredRuntimeList"] = bundle
         .required_runtimes
         .iter()
         .map(|(name, range)| {
-            json!({"name": name, "versionRange":{
-                "lowerBound": range.min.as_ref().map(runtime_bound),
-                "upperBound": range.max.as_ref().map(runtime_bound),
-            }})
+            let mut runtime = json!({"name": name, "versionRange": {}});
+            if let Some(min) = &range.min {
+                runtime["versionRange"]["lowerBound"] = runtime_bound(min);
+            }
+            if let Some(max) = &range.max {
+                runtime["versionRange"]["upperBound"] = runtime_bound(max);
+            }
+            runtime
         })
         .collect();
-    let size = |s: Option<[u32; 2]>| s.map(|[w, h]| json!({"width": w, "height": h}));
-    json!({
-        "id": extension.id,
-        "name": extension.menu.clone().unwrap_or_else(|| extension.id.clone()),
-        "mainPath": extension.main_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
-        "basePath": bundle.folder.to_string_lossy(),
-        "windowType": kind_name(extension.kind),
-        "width": extension.size.map(|s| s[0]),
-        "height": extension.size.map(|s| s[1]),
-        "minWidth": extension.min_size.map(|s| s[0]),
-        "minHeight": extension.min_size.map(|s| s[1]),
-        "maxWidth": extension.max_size.map(|s| s[0]),
-        "maxHeight": extension.max_size.map(|s| s[1]),
-        "defaultExtensionDataXml": extension.default_data_xml,
-        "specialExtensionDataXml": extension.special_data_xml,
-        "requiredRuntimeList": runtimes,
-        "isAutoVisible": extension.auto_visible,
-        "isPluginExtension": false,
-        "size": size(extension.size),
-    })
+    info["isAutoVisible"] = extension.auto_visible.into();
+    info["isPluginExtension"] = false.into();
+    info
 }
 
 #[cfg(test)]
@@ -230,6 +238,23 @@ mod tests {
             file_uri(Path::new(r"C:\Program Files\Adobe")),
             "file:///C:/Program%20Files/Adobe"
         );
+        let folder = Path::new(r"\\?\c:\示例 1");
+        let paths = system_paths(
+            &SystemPaths {
+                user_data: folder,
+                common_files: folder,
+                my_documents: folder,
+                host_application: Path::new(r"\\?\C:\App 1\bae.exe"),
+            },
+            folder,
+        );
+        assert_eq!(paths["application"], paths["extension"]);
+        assert_eq!(paths["extension"], "file:///c:/%E7%A4%BA%E4%BE%8B%201");
+        assert_eq!(paths["hostApplication"], "file:///C:/App%201/bae.exe");
+        assert_eq!(
+            file_uri(Path::new(r"\\?\UNC\nas\share\a")),
+            "file://nas/share/a"
+        );
         let api: Value = serde_json::from_str(&api_version()).unwrap();
         assert_eq!(api, json!({"major":"12", "minor":"0", "micro":"1"}));
     }
@@ -246,48 +271,68 @@ mod tests {
     }
 
     #[test]
-    fn extension_info_reports_manifest_runtimes_and_only_this_hosts_data() {
+    fn extension_info_matches_cep_geometry_and_dispatch() {
         let xml = r#"<ExtensionManifest>
-          <ExtensionList><Extension Id="one"/><Extension Id="two"/></ExtensionList>
+          <ExtensionList><Extension Id="one"/><Extension Id="two"/><Extension Id="three"/></ExtensionList>
           <ExecutionEnvironment><RequiredRuntimeList>
             <RequiredRuntime Name="CSXS" Version="9.0"/>
-            <RequiredRuntime Name="Other" Version="(1.2.3.rc,4]"/>
+            <RequiredRuntime Name="Other" Version="[9.2,15.1)"/>
           </RequiredRuntimeList></ExecutionEnvironment>
           <DispatchInfoList>
             <Extension Id="one">
               <DispatchInfo><ExtensionData><Title>A &amp; B</Title></ExtensionData></DispatchInfo>
-              <DispatchInfo Host="AEFT"><ExtensionData><![CDATA[<a/>]]></ExtensionData></DispatchInfo>
+              <DispatchInfo Host="AEFT"><ExtensionData><Flag/></ExtensionData></DispatchInfo>
               <DispatchInfo Host="PPRO"><ExtensionData>elsewhere</ExtensionData></DispatchInfo>
             </Extension>
-            <Extension Id="two"><DispatchInfo/></Extension>
+            <Extension Id="two"><DispatchInfo><ExtensionData><Title>Common</Title></ExtensionData></DispatchInfo></Extension>
+            <Extension Id="three"><DispatchInfo Host="AEFT"><ExtensionData><![CDATA[<a/>]]></ExtensionData></DispatchInfo></Extension>
           </DispatchInfoList>
         </ExtensionManifest>"#;
         let bundle =
             crate::manifest::parse(Path::new("/x"), xml, &Default::default(), "AEFT").unwrap();
-        let info = extension_info(&bundle, &bundle.extensions[0]);
+        let describe = |i: usize, min, max| {
+            let mut item = bundle.extensions[i].clone();
+            item.size = Some([202, 203]);
+            item.min_size = min;
+            item.max_size = max;
+            extension_info(&bundle, &item)
+        };
+        let min = Some([102, 103]);
+        let max = Some([402, 403]);
+        assert_eq!(describe(0, None, max).as_object().unwrap().len(), 7);
+        let short = describe(0, min, None);
+        assert_eq!(short.as_object().unwrap().len(), 9);
+        assert_eq!(short["minWidth"], 102);
+        assert!(short.get("requiredRuntimeList").is_none());
+        let info = describe(0, min, max);
+        assert_eq!(info["defaultExtensionDataXML"], "");
         assert_eq!(
-            info["defaultExtensionDataXml"],
+            info["specialExtensionDataXML"],
             "<ExtensionData><Title>A &amp; B</Title></ExtensionData>"
-        );
-        assert_eq!(
-            info["specialExtensionDataXml"],
-            "<ExtensionData><![CDATA[<a/>]]></ExtensionData>"
         );
         let list = &info["requiredRuntimeList"];
         assert_eq!(
             list[0],
             json!({"name":"CSXS", "versionRange":{
-                "lowerBound":{"version":{"major":9,"minor":0,"micro":0,"special":""},"inclusive":true},
-                "upperBound":null
+                "lowerBound":{"version":{"major":9,"minor":0,"micro":0},"inclusive":true}
             }})
         );
         let other = &list[1]["versionRange"];
-        assert_eq!(other["lowerBound"]["version"]["special"], "rc");
-        assert_eq!(other["lowerBound"]["inclusive"], false);
-        assert_eq!(other["upperBound"]["version"]["major"], 4);
-        assert_eq!(other["upperBound"]["inclusive"], true);
-        let empty = extension_info(&bundle, &bundle.extensions[1]);
-        assert_eq!(empty["defaultExtensionDataXml"], "");
-        assert_eq!(empty["specialExtensionDataXml"], "");
+        assert_eq!(other["lowerBound"]["version"]["minor"], 2);
+        assert_eq!(other["lowerBound"]["inclusive"], true);
+        assert_eq!(other["upperBound"]["version"]["major"], 15);
+        assert_eq!(other["upperBound"]["inclusive"], false);
+        let shared = describe(1, min, max);
+        assert_eq!(
+            shared["defaultExtensionDataXML"],
+            "<ExtensionData><Title>Common</Title></ExtensionData>"
+        );
+        assert_eq!(shared["specialExtensionDataXML"], "");
+        let specific = describe(2, min, max);
+        assert_eq!(specific["defaultExtensionDataXML"], "");
+        assert_eq!(
+            specific["specialExtensionDataXML"],
+            "<ExtensionData><![CDATA[<a/>]]></ExtensionData>"
+        );
     }
 }

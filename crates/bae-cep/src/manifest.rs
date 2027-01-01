@@ -60,7 +60,7 @@ pub struct Extension {
     pub main_path: Option<PathBuf>,
     /// Query and fragment for navigation only, never part of a disk path.
     pub main_suffix: String,
-    /// The two unmerged ExtensionData elements, including markup and CDATA.
+    /// The default and host-specific slots reported by getExtensions.
     pub default_data_xml: String,
     pub special_data_xml: String,
     /// The host script evaluated in ExtendScript (`<ScriptPath>`), absolute.
@@ -266,10 +266,18 @@ pub fn parse(
             Some("Custom") => UiKind::Custom,
             _ => UiKind::Invisible,
         };
-        let data_xml = |info| {
-            child(info, "ExtensionData")
-                .map(|node| xml[node.range()].to_owned())
-                .unwrap_or_default()
+        // CEP chooses shared data first, but reports it in the special
+        // slot whenever a dispatch for this host exists.
+        let data = shared
+            .into_iter()
+            .chain(specific)
+            .find_map(|info| child(info, "ExtensionData"))
+            .map(|node| xml[node.range()].to_owned())
+            .unwrap_or_default();
+        let (default_data_xml, special_data_xml) = if specific.is_some() {
+            (String::new(), data)
+        } else {
+            (data, String::new())
         };
         extensions.push(Extension {
             id,
@@ -280,8 +288,8 @@ pub fn parse(
                 .filter(|m| !m.is_empty()),
             main_path: resolve(page),
             main_suffix: suffix.to_owned(),
-            default_data_xml: shared.map(data_xml).unwrap_or_default(),
-            special_data_xml: specific.map(data_xml).unwrap_or_default(),
+            default_data_xml,
+            special_data_xml,
             script_path: text(&["Resources", "ScriptPath"]).and_then(|p| resolve(&p)),
             size: size("Size"),
             min_size: size("MinSize"),
