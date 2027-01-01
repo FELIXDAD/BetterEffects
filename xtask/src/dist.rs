@@ -28,12 +28,15 @@ use crate::util::{
 
 const USAGE: &str = "\
 Usage: cargo xtask dist [--target <triple>] [--no-build] [--official] [--for-trying-updates]
+                        [--baked-fxc <directory>]
 
 Builds `bae` in release mode and packages it into <target-dir>/dist/:
   macOS    BAE.app (ad-hoc signed, not notarized) and BAE-<version>-<arch>-macos.dmg
   Windows  BAE-<version>-<arch>-windows.zip (bae.exe, LICENSE, README.md)
   Linux    BAE-<version>-<arch>-linux.tar.gz (bae, install.sh, icon, list entry, file types)
 All include ThirdPartyNotices/ (licenses of bundled third-party assets).
+For a Windows --no-build package, --baked-fxc uses the output directory of this
+binary's earlier `bae.exe --bake-fxc <directory>` without launching it again.
 What is packed is written into files.json. --official says there that it is BAE's own, for whoever
 publishes it: such a copy brings itself up to date. Without it, or where somebody changed a file
 later, BAE asks first and keeps that copy.
@@ -165,9 +168,17 @@ fn takes_other_releases(binary: &[u8]) -> bool {
 pub fn run(args: Vec<String>) -> Result<()> {
     let mut build = BuildArgs::default();
     let (mut trying, mut official) = (false, false);
+    let mut baked = None;
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         if build.accept(&arg, &mut it)? {
+            continue;
+        }
+        if let Some(dir) = util::option_value(&arg, "--baked-fxc", &mut it)? {
+            if baked.is_some() || dir.is_empty() || dir.starts_with("--") {
+                bail!("--baked-fxc needs exactly one directory");
+            }
+            baked = Some(PathBuf::from(dir));
             continue;
         }
         if arg == "--for-trying-updates" {
@@ -188,6 +199,12 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let ws = Workspace::load()?;
     let budgets = Budgets::load(&ws)?;
     let target = Target::resolve(build.target)?;
+    if let Some(dir) = &baked {
+        if !build.no_build || !target.is_windows() {
+            bail!("--baked-fxc requires --no-build and a Windows target");
+        }
+        check_baked_fxc(dir)?;
+    }
     if !target.is_macos() && !target.is_windows() && !target.is_linux() {
         bail!(
             "`dist` packages macOS, Windows and Linux targets only, not `{}`",
@@ -267,7 +284,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             app: &binary,
             runner: &runner,
         };
-        let shaders = if cfg!(windows) {
+        let fresh = if cfg!(windows) && baked.is_none() {
             let dir = tempfile::tempdir_in(&dist)?;
             util::run(
                 Command::new(&binary)
@@ -279,6 +296,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
         } else {
             None
         };
+        let shaders = baked
+            .as_deref()
+            .or_else(|| fresh.as_ref().map(tempfile::TempDir::path));
         package_windows(
             &ws,
             binaries,
@@ -286,7 +306,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             &target,
             &dist,
             dos_datetime(build_time()),
-            (shaders.as_ref().map(|dir| dir.path()), official),
+            (shaders, official),
         )?
     };
 
@@ -413,6 +433,36 @@ fn assemble_macos_bundle(
     Ok(app)
 }
 
+/// Check the v1 envelope before replacing any previous staging directory.
+/// A release record has a 32-byte checksum before its DXBC payload (fxc_cache.rs).
+fn check_baked_fxc(root: &Path) -> Result<()> {
+    let dir = root.join("v1");
+    let mut found = false;
+    for entry in fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "dxbc") {
+            continue;
+        }
+        let mut header = [0; 36];
+        if !path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            || !entry.file_type()?.is_file()
+            || File::open(&path)?.read_exact(&mut header).is_err()
+            || &header[32..] != b"DXBC"
+        {
+            bail!("invalid baked FXC record: {}", path.display());
+        }
+        found = true;
+    }
+    if !found {
+        bail!("no baked FXC records in {}", dir.display());
+    }
+    Ok(())
+}
+
 /// Builds `dist/BAE-<version>-<arch>-windows/` and zips its contents (at the archive root).
 fn package_windows(
     ws: &Workspace,
@@ -425,6 +475,15 @@ fn package_windows(
 ) -> Result<(PathBuf, PathBuf)> {
     let name = format!("{BUNDLE_NAME}-{version}-{}-windows", target.arch());
     let stage = dist.join(&name);
+    if let Some(dir) = shaders
+        && stage.try_exists()?
+        && dir
+            .join("v1")
+            .canonicalize()?
+            .starts_with(stage.canonicalize()?)
+    {
+        bail!("baked FXC input must be outside {}", stage.display());
+    }
     recreate_dir(&stage)?;
     copy_file(binaries.app, &stage.join(target.exe_name(APP_BIN)))?;
     copy_file(
@@ -1454,6 +1513,22 @@ int main(void) {
         fs::write(from.join("packages/ours-1.0.0.baeplugin"), b"mine").unwrap();
         assert!(copy_market(&ws, &to).is_err());
         fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn prebuilt_shaders_require_v1_records() {
+        let tmp = tempfile::tempdir().unwrap();
+        let v1 = tmp.path().join("v1");
+        fs::create_dir(&v1).unwrap();
+        fs::write(v1.join("writer.lock"), []).unwrap();
+        assert!(check_baked_fxc(tmp.path()).is_err());
+        let shader = v1.join(format!("{}.dxbc", "a".repeat(64)));
+        fs::write(&shader, b"DXBC").unwrap();
+        assert!(check_baked_fxc(tmp.path()).is_err());
+        fs::write(&shader, [[0; 32].as_slice(), b"DXBC"].concat()).unwrap();
+        check_baked_fxc(tmp.path()).unwrap();
+        fs::write(v1.join(format!("{}.dxbc", "b".repeat(64))), [0; 36]).unwrap();
+        assert!(check_baked_fxc(tmp.path()).is_err());
     }
 
     #[test]
