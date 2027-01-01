@@ -734,3 +734,49 @@ fn skin_import_offers_a_layout_without_opting_in() {
     assert!(!dialog.confirm_layout);
     assert!(!dialog.use_skin_layout());
 }
+
+#[test]
+fn editable_preference_numbers_start_at_the_hit_target() {
+    use egui::accesskit::Role;
+
+    for page in ["memory_cpu", "export"] {
+        let mut dialog = SettingsDialog::default().with_installed_ram(Some(32 << 30));
+        dialog.open(Some(page), &Preferences::default());
+        let mut h = Harness::builder()
+            .with_size(vec2(932.0, 680.0))
+            .build_ui_state(
+                |ui, dialog: &mut SettingsDialog| {
+                    if !crate::testing::first_pass_installs_fonts(ui.ctx()) {
+                        dialog.show(ui.ctx());
+                    }
+                },
+                dialog,
+            );
+        h.run_steps(6);
+        let mut count = 0;
+        for node in h
+            .root()
+            .children_recursive()
+            .filter(|n| n.accesskit_node().role() == Role::SpinButton)
+        {
+            let rect = node.rect();
+            let at = h
+                .output()
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if rect.contains(t.pos + t.galley.size() * 0.5) => {
+                        Some(t.pos.x)
+                    }
+                    _ => None,
+                })
+                .expect("visible number");
+            assert!(
+                (rect.left() - at).abs() <= 0.5,
+                "{page}: hit target {rect:?}, label x {at}"
+            );
+            count += 1;
+        }
+        assert_eq!(count, 2, "{page}");
+    }
+}
