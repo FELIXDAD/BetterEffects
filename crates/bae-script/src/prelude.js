@@ -3682,6 +3682,8 @@
     if (!arguments.length)
       throw new Error("After Effects error: Unable to call \u201cisValid\u201d because the call requires 1 parameter.");
     if (!isObject(o)) return o !== null && o !== undefined;
+    // keyValue returns a plain record, valid independently of its key.
+    if (Object.getPrototypeOf(o) === markerRecord) return true;
     var own = /^\[object (Object|Array|Function|Error|Date|RegExp|Math|Boolean|Number|String|global)\]$/;
     return !own.test(Object.prototype.toString.call(o)) && there(o);
   };
