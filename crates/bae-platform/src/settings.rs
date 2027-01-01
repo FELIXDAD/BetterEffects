@@ -150,6 +150,12 @@ fn read_data(
     }
 }
 
+// Keep a single concrete parser for settings and UTF-8 team replies.
+#[inline(never)]
+pub(crate) fn parse_value(text: &str) -> serde_json::Result<Value> {
+    serde_json::from_str(text)
+}
+
 fn decode(
     path: &Path,
     text: &str,
@@ -157,7 +163,7 @@ fn decode(
     version: u32,
     migrate: &dyn Fn(u32, Value) -> Result<Value, String>,
 ) -> Result<(Value, LoadStatus), String> {
-    let envelope: Value = serde_json::from_str(text).map_err(|e| format!("invalid JSON: {e}"))?;
+    let envelope = parse_value(text).map_err(|e| format!("invalid JSON: {e}"))?;
     let found = envelope.get("kind").and_then(Value::as_str);
     if found != Some(kind) {
         return Err(format!("expected kind {kind:?}, found {found:?}"));
@@ -253,6 +259,14 @@ mod tests {
 
     fn file(dir: &tempfile::TempDir) -> SettingsFile<Prefs> {
         SettingsFile::new(dir.path().join("prefs.json"))
+    }
+
+    #[test]
+    fn settings_and_team_replies_parse_exactly_one_value() {
+        let value = super::parse_value(r#"{"ok":true}"#).unwrap();
+        assert_eq!(value["ok"], true);
+        assert!(super::parse_value("{} {}").is_err());
+        assert!(super::parse_value("[").is_err());
     }
 
     #[test]

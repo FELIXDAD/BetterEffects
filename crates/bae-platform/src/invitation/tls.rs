@@ -281,7 +281,7 @@ impl Verified {
         // Share the Value parser used by settings instead of a second
         // monomorphization over a byte slice.
         let text = std::str::from_utf8(&body).map_err(|_| Error::Malformed)?;
-        serde_json::from_str(text).map_err(|_| Error::Malformed)
+        crate::settings::parse_value(text).map_err(|_| Error::Malformed)
     }
 }
 
