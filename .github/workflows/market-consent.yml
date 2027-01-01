@@ -1,0 +1,16 @@
+name: Check consent and checkpoint handling
+on:
+  push:
+    branches: [tmp/market018-consent]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/market
+          persist-credentials: false
+      - run: python tools/market/consent.py verify
