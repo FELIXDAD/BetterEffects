@@ -1833,6 +1833,59 @@ impl Workspace {
         }
     }
 
+    /// Discovery runs off the UI thread. Only an actual withdrawal needs a
+    /// window event, including for a tab hidden behind another one.
+    pub fn watch_ae_panels(&mut self, app: &App, close: impl Fn(Arc<str>) + Send + Sync + 'static) {
+        use bae_platform::discovered::{CEP, Discoveries, PANEL};
+
+        let Some(kinds) = app.get_registry::<PanelKind>() else {
+            return;
+        };
+        kinds.subscribe(move |event| {
+            for change in &event.changes {
+                if let bae_app::RegistryChange::Unregistered { id, .. } = change
+                    && (id.starts_with("cep.")
+                        || (id.starts_with("scriptui.") && !id.starts_with("scriptui.market.")))
+                {
+                    close(id.clone());
+                }
+            }
+        });
+
+        // A saved layout might predate the removal. Added script folders
+        // arrive asynchronously, so never discard a merely late script.
+        let Some(list) = app.resource::<Discoveries>() else {
+            return;
+        };
+        let products = list.get();
+        if !products.removed.is_empty() {
+            for panel in self.open_panels() {
+                let key = panel.kind();
+                if (key.starts_with("cep.") || key.starts_with("scriptui."))
+                    && !kinds.contains(key)
+                    && products.removed.iter().any(|p| match p.kind {
+                        CEP => key.starts_with("cep."),
+                        PANEL => p
+                            .files
+                            .iter()
+                            .any(|f| bae_ui_motion::script_panel_id(f) == key),
+                        _ => false,
+                    })
+                {
+                    self.workbench.take_out_panel(&panel);
+                }
+            }
+        }
+    }
+
+    /// The scanner has already stopped the script or revoked its page.
+    /// Drop the cached instance as well so Restore starts a new one.
+    pub fn retire_ae_panel(&mut self, key: &str) {
+        for id in self.open_panels().into_iter().filter(|id| id.kind() == key) {
+            self.workbench.take_out_panel(&id);
+        }
+    }
+
     /// Brings a panel to the front, open or not.
     pub fn show_panel(&mut self, id: &str) {
         self.workbench.open_panel(bae_ui::PanelId::new(id));

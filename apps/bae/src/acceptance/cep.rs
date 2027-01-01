@@ -36,6 +36,263 @@ pub(super) fn write_extension(home: &Path, id: &str, name: &str) {
     bae_cep::signature::sign(&dir).unwrap();
 }
 
+fn scanned_app(home: &Path) -> App {
+    let mut builder = AppBuilder::new();
+    builder.insert_resource(bae_platform::AppDirs::under_root(home));
+    crate::assemble_modules(builder).build()
+}
+
+#[test]
+fn removed_ae_scripts_follow_the_menu_identity_not_the_scan_root() {
+    use bae_platform::discovered::{Discoveries, PANEL, SCRIPT};
+    use bae_ui_motion::scripts::{ScriptMenus, Whose};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = bae_platform::AppDirs::under_root(tmp.path());
+    dirs.create_all().unwrap();
+    let ae = tmp.path().join("26/Scripts");
+    let file = ae.join("Tools/Probe.jsx");
+    let panel = ae.join("ScriptUI Panels/Probe.jsx");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::create_dir_all(panel.parent().unwrap()).unwrap();
+    fs::write(&file, "1").unwrap();
+    fs::write(&panel, "this.add('button', undefined, 'Live probe');").unwrap();
+    let recent = dirs.config_file("recent-scripts.json");
+    fs::write(&recent, serde_json::to_vec(&[&file]).unwrap()).unwrap();
+
+    let app = scanned_app(tmp.path());
+    let scripts = app.resource::<ScriptMenus>().unwrap();
+    let windows = app.resource::<bae_script::ScriptWindows>().unwrap();
+    let list = app.resource::<Discoveries>().unwrap();
+    let menu = app.get_registry::<bae_ui::MenuItemSpec>().unwrap();
+    let scan = || scripts.search(|| vec![(Whose::AfterEffects, ae.clone())]);
+    assert_eq!(scan(), 2);
+    let ids = |kind| {
+        list.get()
+            .active
+            .iter()
+            .filter(|p| p.kind == kind)
+            .map(|p| p.id.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let plain = ids(SCRIPT);
+    let panels = ids(PANEL);
+    let key = menu
+        .snapshot()
+        .iter()
+        .find(|e| e.item().title == "Probe.jsx" && e.id().starts_with("menu.window."))
+        .unwrap()
+        .item()
+        .params["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(windows.panel_uses(&key, &panel));
+    assert!(list.set_removed(&plain, true));
+    assert_eq!(scan(), 1);
+    assert!(!menu.contains("motion.file.recent_script.0"));
+    assert!(windows.panel_uses(&key, &panel));
+    assert!(list.set_removed(&panels, true));
+    assert_eq!(scan(), 0);
+    assert!(!windows.panel_uses(&key, &panel));
+    assert!(!menu.contains(&format!("menu.window.{key}")));
+    assert_eq!(fs::read(&file).unwrap(), b"1");
+    assert_eq!(
+        fs::read_to_string(&panel).unwrap(),
+        "this.add('button', undefined, 'Live probe');"
+    );
+
+    let root = tmp.path().join("27/Scripts");
+    fs::create_dir_all(root.join("ScriptUI Panels")).unwrap();
+    fs::copy(&file, root.join("Probe.jsx")).unwrap();
+    let moved = root.join("ScriptUI Panels/Probe.jsx");
+    fs::copy(&panel, &moved).unwrap();
+    let again = scanned_app(tmp.path());
+    let menu = again.get_registry::<bae_ui::MenuItemSpec>().unwrap();
+    let scripts = again.resource::<ScriptMenus>().unwrap();
+    let scan = || scripts.search(|| vec![(Whose::Added, root.clone())]);
+    assert_eq!(scan(), 0);
+    assert_eq!(scan(), 0);
+    assert!(!menu.contains("motion.file.recent_script.0"));
+    assert!(
+        again
+            .resource::<Discoveries>()
+            .unwrap()
+            .set_removed(&(&plain | &panels), false)
+    );
+    assert_eq!(scan(), 2);
+    assert!(menu.contains(&format!("menu.window.{key}")));
+    assert!(
+        again
+            .resource::<bae_script::ScriptWindows>()
+            .unwrap()
+            .panel_uses(&key, &moved)
+    );
+    assert!(menu.contains("motion.file.recent_script.0"));
+}
+
+#[test]
+fn removed_ae_cep_bundle_stays_removed_when_signed_upgraded_and_renamed() {
+    use bae_platform::discovered::{CEP, Discoveries};
+
+    let tmp = tempfile::tempdir().unwrap();
+    write_extension(tmp.path(), "sample", "Sample");
+    let parent = tmp.path().join("data/CEP/extensions");
+    let original = parent.join("sample.panel");
+    fs::remove_file(original.join(bae_cep::signature::SIGNATURES)).unwrap();
+    let app = scanned_app(tmp.path());
+    let list = app.resource::<Discoveries>().unwrap();
+    let ids = list
+        .get()
+        .active
+        .iter()
+        .filter(|p| p.kind == CEP)
+        .map(|p| p.id.clone())
+        .collect();
+    assert!(list.set_removed(&ids, true));
+    let moved = parent.join("Another name");
+    fs::rename(original, &moved).unwrap();
+    let xml = moved.join("CSXS/manifest.xml");
+    let version = fs::read_to_string(&xml).unwrap().replace("1.0", "2.0");
+    fs::write(&xml, &version).unwrap();
+    bae_cep::signature::sign(&moved).unwrap();
+    let signature = fs::read(moved.join(bae_cep::signature::SIGNATURES)).unwrap();
+    let key = crate::cep::key_of("sample.panel");
+    let item = format!("menu.window.{key}");
+    let again = scanned_app(tmp.path());
+    let list = again.resource::<Discoveries>().unwrap();
+    let finder = again.resource::<Arc<crate::cep::Finder>>().unwrap();
+    let extensions = again.resource::<Arc<crate::cep::Extensions>>().unwrap();
+    let menu = again.get_registry::<bae_ui::MenuItemSpec>().unwrap();
+    finder.search();
+    assert!(!menu.contains(&item));
+    assert!(extensions.by_key(&key).is_none());
+    assert!(list.set_removed(&ids, false));
+    finder.search();
+    let loaded = extensions.by_key(&key).unwrap();
+    assert_eq!(loaded.bundle.version, "2.0");
+    assert!(menu.contains(&item));
+    assert!(list.set_removed(&ids, true));
+    finder.search();
+    assert!(extensions.by_key(&key).is_none());
+    assert!(!menu.contains(&item));
+    assert_eq!(fs::read_to_string(&xml).unwrap(), version);
+    assert_eq!(fs::read(moved.join("index.html")).unwrap(), b"<p>panel</p>");
+    assert_eq!(
+        fs::read(moved.join(bae_cep::signature::SIGNATURES)).unwrap(),
+        signature
+    );
+}
+
+#[test]
+fn removed_ae_panels_close_live_tabs_and_return_with_fresh_instances() {
+    use bae_platform::discovered::{CEP, Discoveries, PANEL, SCRIPT};
+    use bae_ui_motion::scripts::{RUN_INSTALLED, RUN_SCRIPT_FILE, ScriptMenus, Whose};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("Scripts");
+    let file = root.join("Manual.jsx");
+    let panel = root.join("ScriptUI Panels/Counter.jsx");
+    fs::create_dir_all(panel.parent().unwrap()).unwrap();
+    fs::write(
+        &file,
+        "app.project.items.addComp('Manual', 64, 64, 1, 1, 24);",
+    )
+    .unwrap();
+    fs::write(
+        &panel,
+        include_str!("../../../../crates/bae-script/tests/compat/scriptui-panel.jsx"),
+    )
+    .unwrap();
+    write_extension(tmp.path(), "sample", "Sample");
+    let app = scanned_app(tmp.path());
+    let scripts = app.resource::<ScriptMenus>().unwrap().clone();
+    let windows = app.resource::<bae_script::ScriptWindows>().unwrap().clone();
+    let finder = app.resource::<Arc<crate::cep::Finder>>().unwrap().clone();
+    let list = app.resource::<Discoveries>().unwrap().clone();
+    let scan = || scripts.search(|| vec![(Whose::Added, root.clone())]);
+    assert_eq!(scan(), 2);
+    let ids = list
+        .get()
+        .active
+        .iter()
+        .filter(|p| matches!(p.kind, SCRIPT | PANEL | CEP))
+        .map(|p| p.id.clone())
+        .collect();
+    let script = bae_ui_motion::script_panel_id(&panel);
+    let cep = crate::cep::key_of("sample.panel");
+    let mut gui = Gui::with_app(app);
+    let (closed, receive) = std::sync::mpsc::channel();
+    gui.workspace
+        .watch_ae_panels(&gui.app, move |key| closed.send(key).unwrap());
+    let mut h = gui_with(gui);
+    let open = |h: &mut Ui| {
+        assert!(h.state_mut().menu(&format!("menu.window.{script}")));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while h.query_by_label("Add numbered comp").is_none() {
+            assert!(std::time::Instant::now() < until, "script did not start");
+            settle(h);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(h.state_mut().menu(&format!("menu.window.{cep}")));
+        settle(h);
+        for key in [&script, &cep] {
+            assert!(
+                h.state()
+                    .workspace
+                    .open_panels()
+                    .iter()
+                    .any(|id| id.kind() == key)
+            );
+        }
+    };
+    open(&mut h);
+    assert!(list.set_removed(&ids, true));
+    assert_eq!(scan(), 0);
+    finder.search();
+    assert!(windows.windows().is_empty());
+    for key in receive.try_iter() {
+        h.state_mut().workspace.retire_ae_panel(&key);
+    }
+    for key in [&script, &cep] {
+        assert!(
+            !h.state()
+                .workspace
+                .open_panels()
+                .iter()
+                .any(|id| id.kind() == key)
+        );
+        assert!(
+            !h.state_mut()
+                .workspace
+                .workbench()
+                .has_instance(&bae_ui::PanelId::new(key.as_str()))
+        );
+    }
+    // A queued menu click and Repeat cannot run it. An explicit file pick can.
+    h.state_mut().dispatch(Invocation::with_params(
+        RUN_INSTALLED,
+        serde_json::json!({"path": file}),
+    ));
+    settle(&mut h);
+    assert!(bae_motion::query::comps(h.state().stage()).is_empty());
+    h.state_mut()
+        .app
+        .insert_resource(bae_ui::files::SharedFilePicker::new(PickOnce(
+            vec![file].into(),
+        )));
+    h.state_mut().dispatch(Invocation::new(RUN_SCRIPT_FILE));
+    settle(&mut h);
+    h.state_mut()
+        .dispatch(Invocation::new("motion.file.recent_script"));
+    settle(&mut h);
+    assert_eq!(bae_motion::query::comps(h.state().stage()).len(), 1);
+    assert!(list.set_removed(&ids, false));
+    assert_eq!(scan(), 2);
+    finder.search();
+    open(&mut h);
+}
+
 #[test]
 fn third_party_panel_names_in_chinese() {
     if !in_child(
