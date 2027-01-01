@@ -1089,7 +1089,7 @@ pub(crate) use comp::step;
 pub(crate) use idle_effects::answers_for_several;
 pub use menus::commands;
 pub(crate) use menus::{asked, changed, chosen};
-pub(crate) use panels::float;
+pub(crate) use panels::{float, has_hidden_panels, hide_palettes};
 pub use register::over;
 pub(crate) use scene::scene_at;
 pub use script::{Script, has_idle_hooks, idle, set_idle_stamp, with_scripts};
