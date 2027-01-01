@@ -40,6 +40,7 @@ mod cep;
 mod classic_effects;
 mod collab_faces;
 mod comp_navigation;
+mod control_centers;
 mod corpus;
 #[cfg(target_os = "macos")]
 mod dialogs;
