@@ -555,7 +555,7 @@ impl RecentScripts {
             .filter(|entry| !self.blocked.contains(&entry.path))
     }
 
-    fn publish(&self, menu: &Registry<MenuItemSpec>, owner: &Owner) {
+    pub(crate) fn publish(&self, menu: &Registry<MenuItemSpec>, owner: &Owner) {
         let mut visible = self.visible();
         menu.batch(|tx| {
             for i in 0..RECENT_LIMIT {
