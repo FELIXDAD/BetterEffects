@@ -27,7 +27,7 @@ pub(crate) fn register(app: &mut AppBuilder) {
             })
         }),
     );
-    bae_ui::i18n::register(&[
+    bae_ui::i18n::register_table!(&[
         // AE's Chinese UI keeps script names.
         (TITLE, TITLE),
         ("Add 2D Edit", "添加 2D 编辑"),
