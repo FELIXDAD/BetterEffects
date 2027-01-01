@@ -171,6 +171,8 @@ struct Table {
     shown: Vec<usize>,
     query: String,
     edits: HashMap<Key, bool>,
+    // Keep the metadata even if a folder is removed from this draft.
+    ae_edits: HashMap<PathBuf, Failure>,
     reset_scroll: bool,
     loaded: bool,
 }
@@ -199,8 +201,15 @@ impl Table {
         let row = &self.rows[i];
         if row.enabled == enabled {
             self.edits.remove(&row.key);
+            if let Key::Ae(path) = &row.key {
+                self.ae_edits.remove(path);
+            }
         } else {
             self.edits.insert(row.key.clone(), enabled);
+            if let Some(mut choice) = row.ae.clone() {
+                choice.enabled = enabled;
+                self.ae_edits.insert(choice.path.clone(), choice);
+            }
         }
     }
 
@@ -211,15 +220,7 @@ impl Table {
         let Some(dirs) = resources.get::<AppDirs>() else {
             return Ok(());
         };
-        let mut ae = Vec::new();
-        for row in &mut self.rows {
-            if let Some(&enabled) = self.edits.get(&row.key)
-                && let Some(mut choice) = row.ae.take()
-            {
-                choice.enabled = enabled;
-                ae.push(choice);
-            }
-        }
+        let ae: Vec<_> = self.ae_edits.drain().map(|(_, choice)| choice).collect();
         if !ae.is_empty() {
             let startup = resources
                 .get::<Arc<Startup>>()
@@ -437,6 +438,29 @@ mod tests {
                 .scripts
                 .contains(Path::new("Folder 4999/Script 4999.jsx"))
         );
+    }
+
+    #[test]
+    fn startup_choices_keep_ae_edits_after_the_folder_disappears() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under_root(tmp.path());
+        let startup = Arc::new(Startup::for_app(&dirs));
+        let path = tmp.path().join("Effect.aex");
+        let files = BTreeMap::from([(path.clone(), vec!["Example".into()])]);
+        let mut row = Row::new(Key::Ae(path.clone()), file_name(&path), &path, true, "");
+        row.ae = startup.choices(files).pop();
+        let mut table = Table::default();
+        table.rows.push(row);
+        table.set(0, false);
+        table.replace(Inventory::default());
+        let mut resources = bae_app::Resources::new();
+        resources.insert(dirs);
+        resources.insert(startup.clone());
+        table.save(&resources).unwrap();
+        let saved = startup.choices(BTreeMap::new());
+        assert_eq!(saved.len(), 1);
+        assert!(!saved[0].enabled);
+        assert_eq!(saved[0].effects(), ["Example"]);
     }
 
     #[test]

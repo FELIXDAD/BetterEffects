@@ -3354,6 +3354,72 @@ fn an_effect_that_leaves_particles_out_is_marked() {
     assert_eq!(warning(30_000.0), None);
 }
 
+/// The startup snapshot and the registry used by timeline labels are global.
+#[test]
+fn startup_choices_keep_layer_parameters_when_a_definition_returns() {
+    const CHILD: &str = "BAE_TEST_DISABLED_PACKAGE";
+    if std::env::var_os(CHILD).is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "effects::tests::startup_choices_keep_layer_parameters_when_a_definition_returns",
+                "--exact",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let regs = fx.resources.get::<EffectRegistries>().unwrap().clone();
+    let package = "org.example.test";
+    let key = "org.example.test/blur";
+    let mut def = (*regs.def("ADBE Gaussian Blur 2").unwrap()).clone();
+    def.match_name = key.into();
+    def.name = "Example Blur".into();
+    let register = || {
+        regs.defs
+            .register(bae_app::Owner::plugin(package), key, def.clone())
+            .unwrap()
+    };
+    register();
+    let effect = fx.apply(&layer, key);
+    fx.run(
+        "attr.set",
+        json!({"path": effect, "attr": "param:0001", "value": {"type": "float", "value": 25.0}}),
+    );
+    let before = fx.stage.revision();
+    let title = shown_name(&fx.stage, &effect);
+    regs.defs.unregister(key).unwrap();
+    manager::startup_choices(&AppBuilder::new().build(), [package.to_owned()].into());
+    let off = shown_name(&fx.stage, &effect);
+    assert!(
+        off.starts_with("Disabled: ") || off.starts_with("已停用: "),
+        "{off}"
+    );
+    let texts = drawn_texts(&fx, &mut crate::EffectControlsPanel::default());
+    assert!(
+        texts
+            .iter()
+            .any(|t| t == "Plug-in disabled" || t == "插件已停用"),
+        "{texts:?}"
+    );
+    register();
+    assert_eq!(shown_name(&fx.stage, &effect), title);
+    assert_eq!(fx.stage.revision(), before);
+    assert_eq!(
+        bae_motion::query::static_value(&fx.stage.prim(&effect).unwrap(), "param:0001"),
+        Some(Value::Float(25.0))
+    );
+}
+
 /// AE 26.2: an effect whose plug-in is not loaded shows as "Missing: <name>"
 /// in Effect Controls and the Timeline; FF reveals the missing effects.
 #[test]
