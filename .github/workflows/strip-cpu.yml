@@ -1,0 +1,66 @@
+name: Isolate UI thread CPU in the five control strip functions
+on:
+  push:
+    branches: [tmp/skin-019-cpu1]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_LANG: en
+  XDG_RUNTIME_DIR: /tmp/bae-skin-runtime
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 48
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          echo "BAE_HOME=$RUNNER_TEMP/empty" >> "$GITHUB_ENV"
+          sudo apt-get -q update
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth xdotool fonts-noto-cjk fonts-dejavu-core dbus-x11 ffmpeg > /dev/null
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Build three versions with the same UI optimizations
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/strips"
+          candidate=$(git rev-parse HEAD^)
+          cp tools/ci/strip_scopes.py "$RUNNER_TEMP/"
+          for name in old loaded aligned; do
+            ref="$candidate"
+            if [[ "$name" == old ]]; then ref=329a08593b1; fi
+            if [[ "$name" == loaded ]]; then ref=$(git rev-parse "$candidate^"); fi
+            git switch --detach "$ref"
+            python3 "$RUNNER_TEMP/strip_scopes.py" inject
+            cargo test --locked --config 'profile.test.package.bae-ui-motion.opt-level="s"' --config 'profile.test.package.bae-ui.opt-level="s"' --config 'profile.test.package.bae-shell.opt-level="z"' --config 'profile.test.package.bae-motion.opt-level="s"' -p bae-shell --lib --no-run --message-format=json > "$RUNNER_TEMP/build"
+            path=$(jq -r 'select(.target.name=="bae_shell" and .executable != null) |.executable' "$RUNNER_TEMP/build")
+            test -x "$path"
+            cp "$path" "$RUNNER_TEMP/$name"
+            git restore -- apps/bae/src/acceptance/mod.rs crates/bae-ui/src/{lib,widgets}.rs crates/bae-ui-motion/src/{viewer/bar,timeline/header,timeline/search,tools/toolbar}.rs
+            "$RUNNER_TEMP/$name" --list | grep 'profile_strip_paint_scopes'
+          done
+          find target -name skins.z -printf '%p %s bytes\n'
+      - name: Profile the five strip functions with a single static composition
+        env:
+          BAE_LEVEL: high
+          RAYON_NUM_THREADS: '1'
+        run: python3 "$RUNNER_TEMP/strip_scopes.py" run
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: strip-cpu
+          path: ${{ runner.temp }}/strips
+          retention-days: 7
+          if-no-files-found: warn
