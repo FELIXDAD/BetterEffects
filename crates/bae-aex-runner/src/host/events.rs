@@ -55,6 +55,7 @@ impl Editor {
         record.w_type = match over {
             Some(Window::Comp) => ae::PF_Window_COMP as _,
             Some(Window::Layer) => ae::PF_Window_LAYER as _,
+            Some(Window::Preview) => ae::PF_Window_PREVIEW as _,
             None => ae::PF_Window_EFFECT as _,
         };
         let mut context = Box::new(Context {
@@ -146,6 +147,39 @@ pub(super) static HELPER_SUITE2: ae::PF_HelperSuite2 = ae::PF_HelperSuite2 {
 };
 
 impl Module {
+    /// A real viewport takes precedence. An explicitly unplaced port
+    /// starts at its registered size, independently for each window.
+    pub(crate) fn requested_port(&self, window: Window) -> Option<[i32; 2]> {
+        let ui = self.ui_registration.as_deref()?;
+        let (flag, width, height) = match window {
+            Window::Comp => (ae::PF_CustomEFlag_COMP, ui.comp_ui_width, ui.comp_ui_height),
+            Window::Layer => (
+                ae::PF_CustomEFlag_LAYER,
+                ui.layer_ui_width,
+                ui.layer_ui_height,
+            ),
+            Window::Preview => (
+                ae::PF_CustomEFlag_PREVIEW,
+                ui.preview_ui_width,
+                ui.preview_ui_height,
+            ),
+        };
+        (ui.events as i32 & flag as i32 != 0).then_some([width.max(0), height.max(0)])
+    }
+
+    fn place_port(&self, event: &mut UiEvent) -> bool {
+        let Some(over) = event.over else {
+            return true;
+        };
+        let Some([width, height]) = self.requested_port(over.window) else {
+            return false;
+        };
+        if event.frame == [0; 4] && width > 0 && height > 0 {
+            event.frame = [0, 0, width, height];
+        }
+        true
+    }
+
     /// An event on a control the plug-in draws itself: what it changed, and the
     /// control as it looks after that.
     pub fn event(
@@ -170,12 +204,8 @@ impl Module {
     ) -> Result<DialogResult, Error> {
         #[cfg(windows)]
         dialog::OWNER.store(dialog.owner, Ordering::Relaxed);
-        let hears = match event.over.map(|o| o.window) {
-            Some(Window::Comp) => self.ui_events & ae::PF_CustomEFlag_COMP as i32 != 0,
-            Some(Window::Layer) => self.ui_events & ae::PF_CustomEFlag_LAYER as i32 != 0,
-            None => true,
-        };
-        if !hears {
+        let mut event = event;
+        if !self.place_port(&mut event) {
             let never = UiAnswer {
                 never: true,
                 ..UiAnswer::default()
@@ -1288,7 +1318,10 @@ pub(super) mod tests {
                 let mut ui: ae::PF_CustomUIInfo = std::mem::zeroed();
                 (ui.comp_ui_width, ui.comp_ui_height) = (37, 19);
                 (ui.layer_ui_width, ui.layer_ui_height) = (41, 23);
-                ui.events = (ae::PF_CustomEFlag_COMP | ae::PF_CustomEFlag_LAYER) as _;
+                (ui.preview_ui_width, ui.preview_ui_height) = (43, 29);
+                ui.events = (ae::PF_CustomEFlag_COMP
+                    | ae::PF_CustomEFlag_LAYER
+                    | ae::PF_CustomEFlag_PREVIEW) as _;
                 // PF_REGISTER_UI ignores alignment. The port and hit test must agree.
                 ui.comp_ui_alignment = ae::PF_UIAlignment_RIGHT as _;
                 ui.layer_ui_alignment = ae::PF_UIAlignment_TOP as _;
@@ -1350,6 +1383,31 @@ pub(super) mod tests {
         0
     }
 
+    #[test]
+    fn only_a_port_without_a_view_uses_its_registered_dimensions() {
+        let _canvas = canvas();
+        let module = set_up("Mark", mark);
+        for (window, expected) in [
+            (Window::Comp, [37, 19]),
+            (Window::Layer, [41, 23]),
+            (Window::Preview, [43, 29]),
+        ] {
+            let mut request = event(UiEventKind::Draw, 0, 0);
+            request.frame = [0; 4];
+            request.over = Some(Over {
+                window,
+                to_comp: affine([1., 0., 0., 1., 0., 0.]),
+                middle: [0.; 2],
+                to_frame: [1., 0., 0., 1., 0., 0.],
+            });
+            assert!(module.place_port(&mut request));
+            assert_eq!(request.frame, [0, 0, expected[0], expected[1]]);
+            request.frame = [-12, 7, 1260, 487];
+            assert!(module.place_port(&mut request));
+            assert_eq!(request.frame, [-12, 7, 1260, 487]);
+        }
+    }
+
     /// A handle is where the picture shows its point of the layer, in the
     /// Composition panel also far from the middle of a layer that is turned away
     /// from the camera, and a press there is one on it.
@@ -1363,7 +1421,7 @@ pub(super) mod tests {
         let mut ask = |window, kind, at: [f64; 2]| {
             let to_comp = match window {
                 Window::Comp => turned,
-                Window::Layer => affine([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+                Window::Layer | Window::Preview => affine([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
             };
             let over = Over {
                 window,
