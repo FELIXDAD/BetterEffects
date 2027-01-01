@@ -278,7 +278,10 @@ impl Verified {
             .into_inner()
             .read_exact(&mut body)
             .map_err(|_| Error::Unreachable)?;
-        serde_json::from_slice(&body).map_err(|_| Error::Malformed)
+        // Share the Value parser used by settings instead of a second
+        // monomorphization over a byte slice.
+        let text = std::str::from_utf8(&body).map_err(|_| Error::Malformed)?;
+        serde_json::from_str(text).map_err(|_| Error::Malformed)
     }
 }
 
