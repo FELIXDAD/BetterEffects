@@ -298,7 +298,7 @@ fn puppet_effect(
     set(tx, &path, "name", Value::String("Puppet".to_owned()))?;
     // Each engine remembers its own mesh control when switching engines.
     for (id, v) in [
-        (4, expansion),
+        (4, expansion.map(|n| n.clamp(-2000., 2000.))),
         (5, Some(density.unwrap_or(10.).clamp(0., 12.))),
         (8, Some(50.)),
     ] {
