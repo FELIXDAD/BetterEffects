@@ -926,6 +926,16 @@ pub(crate) enum Gesture {
     Ended,
 }
 
+/// Only a closed field under the pointer takes the wheel. An open menu
+/// keeps it for scrolling through the list.
+fn font_steps(resp: &egui::Response, id: Id) -> isize {
+    if resp.hovered() && !egui::Popup::is_any_open(&resp.ctx) {
+        bae_ui::dock::wheel_notches(&resp.ctx, id.with("font wheel"))
+    } else {
+        0
+    }
+}
+
 /// The font style menu of `resp`: the faces of the current family.
 pub(crate) fn style_menu(
     resp: &egui::Response,
@@ -936,6 +946,16 @@ pub(crate) fn style_menu(
     family: &str,
     change: &mut Json,
 ) {
+    let steps = font_steps(resp, id);
+    if steps != 0
+        && let Some(i) = faces.iter().position(|f| style_name(f) == current)
+    {
+        let next = i.saturating_add_signed(steps).min(faces.len() - 1);
+        if next != i {
+            change["font"] = json!(faces[next].postscript_name);
+            crate::dialogs::project_fonts::selected(cx.resources, family);
+        }
+    }
     egui::Popup::menu(resp).id(id).show(|ui| {
         // Measure only while open, with the popup's own button font and padding.
         // Set both bounds so switching to a shorter family can shrink the same popup.
