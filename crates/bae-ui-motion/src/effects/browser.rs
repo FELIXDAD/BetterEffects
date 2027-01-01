@@ -996,12 +996,16 @@ impl Panel for EffectsPanel {
                                 return;
                             }
                             let selected = matches!(&self.selection, Some(Selection::Effect(m)) if *m == e.match_name);
-                            let resp = ui.add(
+                            let available = ui.available_width();
+                            let mut resp = ui.add(
                                 egui::Button::selectable(selected, text)
                                     .truncate()
                                     .frame_when_inactive(false)
                                     .sense(Sense::click_and_drag()),
                             );
+                            if resp.rect.width() >= available {
+                                resp = resp.on_hover_text(e.name.as_str());
+                            }
                             self.reveal_if(selected, &resp);
                             let folder = (self.options.grouping != Grouping::Alphabetical)
                                 .then(|| category.clone());
