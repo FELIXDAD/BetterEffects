@@ -216,6 +216,8 @@ Download the file for your system from the [latest release](https://github.com/F
 - **Mac** (macOS 12 or later) — Open Apple menu ▸ About This Mac. For an Apple M-series chip, download `aarch64-macos.dmg`. For an Intel processor, download `x86_64-macos.dmg` (available from 0.2.18). Open the DMG and drag BAE into Applications.
 - **Windows**: `x86_64-windows.zip`, Windows 10 / 11, 64-bit. Unzip everything and run `bae.exe`.
 
+See the [0.2.17 release notes](docs/releases/0.2.17.md) for the previous release. Intel Mac support starts with 0.2.18.
+
 If your Intel Mac says “You can’t open the application ‘BAE’ because this application is not supported on this Mac,” check that you downloaded the Intel build. If your Apple silicon Mac asks for Rosetta, download the `aarch64` build.
 
 <details>

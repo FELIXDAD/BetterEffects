@@ -235,7 +235,7 @@ Windows 上如果出现“Windows 已保护你的电脑”，点“更多信息�
 
 装好以后，跟着做[第一条片子：十秒的日出](docs/user/in-app-tutorials.md)，别的都在[使用文档](docs/user/README.md)里。
 
-详细步骤见 [安装和第一次打开](docs/user/install.md)；改了什么见 [0.2.16](docs/releases/0.2.16.md)、[0.2.15](docs/releases/0.2.15.md)、[0.2.14](docs/releases/0.2.14.md)、[0.2.13](docs/releases/0.2.13.md)、[0.2.12](docs/releases/0.2.12.md)、[0.2.11](docs/releases/0.2.11.md)、[0.2.10](docs/releases/0.2.10.md)、[0.2.9](docs/releases/0.2.9.md)、[0.2.8](docs/releases/0.2.8.md)、[0.2.7](docs/releases/0.2.7.md)、[0.2.6](docs/releases/0.2.6.md)、[0.2.5](docs/releases/0.2.5.md)、[0.2.4](docs/releases/0.2.4.md)、[0.2.3](docs/releases/0.2.3.md)、[0.2.2](docs/releases/0.2.2.md)、[0.2.1](docs/releases/0.2.1.md)、[0.2.0](docs/releases/0.2.0.md) 的发布说明和[更新记录](CHANGELOG.md)。
+详细步骤见 [安装和第一次打开](docs/user/install.md)；改了什么见 [0.2.17](docs/releases/0.2.17.md)、[0.2.16](docs/releases/0.2.16.md)、[0.2.15](docs/releases/0.2.15.md)、[0.2.14](docs/releases/0.2.14.md)、[0.2.13](docs/releases/0.2.13.md)、[0.2.12](docs/releases/0.2.12.md)、[0.2.11](docs/releases/0.2.11.md)、[0.2.10](docs/releases/0.2.10.md)、[0.2.9](docs/releases/0.2.9.md)、[0.2.8](docs/releases/0.2.8.md)、[0.2.7](docs/releases/0.2.7.md)、[0.2.6](docs/releases/0.2.6.md)、[0.2.5](docs/releases/0.2.5.md)、[0.2.4](docs/releases/0.2.4.md)、[0.2.3](docs/releases/0.2.3.md)、[0.2.2](docs/releases/0.2.2.md)、[0.2.1](docs/releases/0.2.1.md)、[0.2.0](docs/releases/0.2.0.md) 的发布说明和[更新记录](CHANGELOG.md)。
 
 ## 还不行的
 
