@@ -272,6 +272,7 @@ pub fn count_scripts(dir: &Path) -> usize {
 #[derive(Clone)]
 pub struct ScriptMenus {
     pub(crate) discovered: bae_platform::discovered::Discoveries,
+    pub(crate) recent: Arc<Mutex<RecentScripts>>,
     pub(crate) menu: Arc<Registry<MenuItemSpec>>,
     pub(crate) panels: Arc<Registry<bae_ui::PanelKind>>,
     pub(crate) owner: Owner,
@@ -335,38 +336,52 @@ impl ScriptMenus {
     /// have what they had until all is read.
     pub fn search(&self, folders: impl FnOnce() -> Vec<(Whose, PathBuf)>) -> usize {
         let _turn = self.turn.lock();
-        let folders = folders();
         use bae_platform::discovered::{PANEL, Product, SCRIPT};
         let current = self.discovered.get();
+        let mut hidden = std::collections::HashSet::new();
+        let mut blocked = std::collections::HashSet::new();
+        // End the old instance before I/O, even if its folder is no longer reachable.
+        for product in current
+            .removed
+            .iter()
+            .filter(|p| matches!(p.kind, SCRIPT | PANEL))
+        {
+            for path in &product.files {
+                hidden.insert((product.kind, path.file_name()));
+                blocked.insert(path.clone());
+                let key = (product.kind == PANEL).then(|| crate::scriptui::key(path));
+                let panel = key.as_deref().filter(|k| self.windows.panel_uses(k, path));
+                self.windows
+                    .remove_installed_script(panel.unwrap_or_default(), path);
+                if let Some(key) = panel {
+                    crate::scriptui::remove_panel(self, key);
+                }
+            }
+        }
+        let folders = folders();
         let mut rows = Vec::new();
-        let mut keep = |kind, path: &Path| {
-            let Some((whose, root)) = folders.iter().find(|(_, root)| path.starts_with(root))
-            else {
-                return true;
-            };
-            if *whose == Whose::Bae {
+        // Both menus resolve duplicate names first. A different AE version, root
+        // or subfolder must not change the identity of that same menu item.
+        let mut keep = |kind, whose, path: &Path| {
+            if whose == Whose::Bae {
                 return true;
             }
-            let mut row = Product::file(kind, path);
-            if let Ok(rel) = path.strip_prefix(root) {
-                row.id = format!("{kind}:{whose:?}:{}", rel.display());
-            }
-            if current.excluded(&row.id) || current.skip(kind, path) {
-                let key = crate::scriptui::key(path);
-                self.windows.remove_installed_script(&key, path);
+            if hidden.contains(&(kind, path.file_name())) {
+                blocked.insert(path.to_owned());
                 return false;
             }
-            rows.push(row);
+            rows.push(Product::file(kind, path));
             true
         };
-        let mut items = menu_items(&folders);
-        items.retain(|(_, item)| {
-            item.params["path"]
-                .as_str()
-                .is_none_or(|p| keep(SCRIPT, Path::new(p)))
-        });
-        let mut panels = crate::scriptui::panel_files(&folders);
-        panels.retain(|p| keep(PANEL, &p.path));
+        let items = menu_items(&folders, |whose, p| keep(SCRIPT, whose, p));
+        let panels = crate::scriptui::panel_files(&folders, |whose, p| keep(PANEL, whose, p));
+        {
+            let mut recent = self.recent.lock().unwrap();
+            recent.blocked = blocked;
+            if !recent.entries.is_empty() {
+                recent.publish(&self.menu, &self.owner);
+            }
+        }
         self.discovered.publish(&[SCRIPT, PANEL], rows);
         let old = self.menu.snapshot();
         let old = old.iter().map(|e| e.id()).filter(|id| id.starts_with(ITEM));
@@ -450,7 +465,7 @@ fn menu_item(whose: Whose, path: &Path, order: i32) -> (String, MenuItemSpec) {
 
 /// Registers the scripts in `folders` under File ▸ Scripts.
 pub fn register_menu(menu: &Registry<MenuItemSpec>, owner: &Owner, folders: &[(Whose, PathBuf)]) {
-    let items = menu_items(folders);
+    let items = menu_items(folders, |_, _| true);
     menu.batch(|tx| {
         for (id, spec) in items {
             if !tx.contains(&id) {
@@ -461,18 +476,25 @@ pub fn register_menu(menu: &Registry<MenuItemSpec>, owner: &Owner, folders: &[(W
 }
 
 /// The menu items of the scripts in `folders`, of each name the first. Reads the disk.
-fn menu_items(folders: &[(Whose, PathBuf)]) -> Vec<(String, MenuItemSpec)> {
+fn menu_items(
+    folders: &[(Whose, PathBuf)],
+    mut keep: impl FnMut(Whose, &Path) -> bool,
+) -> Vec<(String, MenuItemSpec)> {
     let all = (folders.iter())
         .flat_map(|(whose, dir)| scripts_below(dir).into_iter().map(|path| (*whose, path)));
     let mut seen = std::collections::HashSet::new();
-    let items = all.enumerate();
-    let items = items.map(|(i, (whose, path))| menu_item(whose, &path, i as i32));
-    items.filter(|(id, _)| seen.insert(id.clone())).collect()
+    all.enumerate()
+        .filter_map(|(i, (whose, path))| {
+            let item = menu_item(whose, &path, i as i32);
+            (seen.insert(item.0.clone()) && keep(whose, &path)).then_some(item)
+        })
+        .collect()
 }
 
 #[derive(Default)]
 pub(crate) struct RecentScripts {
     entries: Vec<RecentScript>,
+    blocked: std::collections::HashSet<PathBuf>,
     file: Option<PathBuf>,
 }
 
@@ -502,15 +524,16 @@ impl RecentScripts {
         paths.truncate(RECENT_LIMIT);
         Self {
             entries: paths.into_iter().map(RecentScript::new).collect(),
+            blocked: Default::default(),
             file,
         }
     }
 
     pub(crate) fn check_files(&self) {
-        if self.entries.is_empty() {
+        let entries: Vec<_> = self.visible().cloned().collect();
+        if entries.is_empty() {
             return;
         }
-        let entries = self.entries.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("bae-recent-scripts".into())
             .spawn(move || {
@@ -526,11 +549,18 @@ impl RecentScripts {
         }
     }
 
+    fn visible(&self) -> impl Iterator<Item = &RecentScript> {
+        self.entries
+            .iter()
+            .filter(|entry| !self.blocked.contains(&entry.path))
+    }
+
     pub(crate) fn publish(&self, menu: &Registry<MenuItemSpec>, owner: &Owner) {
+        let mut visible = self.visible();
         menu.batch(|tx| {
             for i in 0..RECENT_LIMIT {
                 let id = format!("{REPEAT_SCRIPT}.{i}");
-                if let Some(entry) = self.entries.get(i) {
+                if let Some(entry) = visible.next() {
                     let path = &entry.path;
                     let available = entry.available.clone();
                     let spec = MenuItemSpec::new(
@@ -631,7 +661,7 @@ fn run_source(cx: &mut PanelContext<'_>, source: &str, name: &str, file: Option<
 
 /// The File ▸ Scripts actions.
 pub struct ScriptActions {
-    pub(crate) recent: Mutex<RecentScripts>,
+    pub(crate) recent: Arc<Mutex<RecentScripts>>,
     /// `<app data>/Scripts`, when known.
     pub dir: Option<PathBuf>,
     /// For scripts installed while the app runs.
@@ -643,6 +673,13 @@ pub struct ScriptActions {
 }
 
 impl ScriptActions {
+    fn run_from_menu(&self, cx: &mut PanelContext<'_>, path: &Path) {
+        // A native command may already be queued. Explicit file picks still run.
+        if !self.recent.lock().unwrap().blocked.contains(path) {
+            self.run_file(cx, path);
+        }
+    }
+
     fn run_file(&self, cx: &mut PanelContext<'_>, path: &Path) {
         let source = match bae_script::read_file(path) {
             Ok(s) => s,
@@ -774,12 +811,12 @@ impl ActionHandler for ScriptActions {
                     .filter(|entry| entry.available.load(Ordering::Relaxed))
                     .map(|entry| entry.path.clone());
                 if let Some(path) = path {
-                    self.run_file(cx, &path);
+                    self.run_from_menu(cx, &path);
                 }
             }
             RUN_INSTALLED => {
                 if let Some(path) = inv.params.get("path").and_then(|p| p.as_str()) {
-                    self.run_file(cx, Path::new(path));
+                    self.run_from_menu(cx, Path::new(path));
                 }
             }
             INSTALL_SCRIPT_FILE => {
@@ -948,6 +985,7 @@ mod tests {
         };
         let menus = ScriptMenus {
             discovered: Default::default(),
+            recent: Default::default(),
             menu: Arc::new(Registry::new()),
             panels: Arc::new(Registry::new()),
             owner: Owner::Core,

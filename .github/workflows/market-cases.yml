@@ -1,0 +1,66 @@
+name: Market checks assemblytests1
+on:
+  push:
+    branches: [tmp/market018-assemblytests1]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_LANG: en
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libgtk-3-dev libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libvulkan1 >/dev/null
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - name: Check oldscripts
+        if: always()
+        run: |
+          git checkout -q d2d545a81273c88cc8fbc81deb6fd83a54e17344
+          failed=0
+          (cargo test --locked -p bae-shell --lib acceptance::cep::removed_ae_ 2>&1 | tee /tmp/red.log || true; test "$(grep -cE '^test .*removed_ae_.* FAILED$' /tmp/red.log)" -eq 2) || failed=1
+          exit $failed
+      - name: Check newscripts
+        if: always()
+        run: |
+          git checkout -q 166c65e2acfa524a9f6fa4c2db978ff5c4db0141
+          failed=0
+          cargo test --locked -p bae-shell --lib acceptance::cep::removed_ae_ || failed=1
+          cargo test --locked -p bae-cep --lib ae_rules_decide_what_loads || failed=1
+          cargo test --locked -p bae-aex --lib catalog::products -- --test-threads=1 --nocapture || failed=1
+          cargo test --locked -p bae-prefs --features skin --lib -- skin::actors accepts_named_actors || failed=1
+          cargo test --locked -p bae-ui --lib -- actor_archive_keeps motion_import_leaves data_json_keeps_field_and_encoding_errors || failed=1
+          cargo test --locked -p bae-ui-market --lib -- one_click_installs_and_what_carries_code_is_asked_about motion_packs_leave_the_color_skin_alone || failed=1
+          cargo test --locked -p xtask --features market-skin-review review_skin::tests::motion_preview || failed=1
+          cargo clippy --locked -p xtask --features market-skin-review --all-targets --no-deps --message-format short -- -D warnings || failed=1
+          cargo test --locked -p bae-update --lib team_versions:: || failed=1
+          cargo test --locked -p bae-update --test updating intel_mac_and_apple_silicon_reject_each_others_signatures || failed=1
+          exit $failed
+      - name: Capture the integrated timeline renderer at both scales
+        if: always()
+        run: |
+          set -euxo pipefail
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+          export GLYPH_OUTPUT="$GITHUB_WORKSPACE/keys" XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          target=crates/bae-ui-motion/src/timeline/tests/glyphs.rs
+          trap 'git restore -- "$target"' EXIT
+          git show "$GITHUB_SHA:glyph-capture.rs" >> "$target"
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- timeline::tests::glyphs:: classic_marks_at_both_display_scales skin_key_ key_halves_follow_the_bar recent_script_is_found_by_either_action_name actors_point_at_bar_edges pointers_show_on_rows scripts_are_found_again_while_the_app_runs --nocapture --test-threads=1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: key-pixels
+          path: 'keys-*.rgba'

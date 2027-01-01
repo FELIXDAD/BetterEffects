@@ -321,6 +321,8 @@ enum UserEvent {
     /// Control+Space was pressed, and the system kept it ([`quick_keys::taken`]).
     #[cfg(target_os = "macos")]
     ControlSpace,
+    /// A discovered ScriptUI or CEP panel has just been unregistered.
+    RetireAePanel(Arc<str>),
     /// The GPU device was lost (not destroyed on purpose).
     DeviceLost,
     /// A screen reader or UI automation client asked for the accessibility
@@ -835,6 +837,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         session.lock().use_system_clipboard();
     }
     workspace.restore_project_workspace(&document);
+    let panels = Proxy::new(proxy.clone());
+    workspace.watch_ae_panels(&app, move |key| {
+        let _ = panels.send_event(UserEvent::RetireAePanel(key));
+    });
     #[cfg(target_os = "macos")]
     workspace.set_standard_system_shortcuts(
         prefs.current().bool("composition.use_system_shortcut_keys"),
@@ -6868,6 +6874,10 @@ impl ApplicationHandler<UserEvent> for Shell {
             }
             UserEvent::AexDialog(result) => self.finish_aex_dialog(event_loop, *result),
             UserEvent::AexAnswer(result, step) => self.apply_aex_answer(*result, step),
+            UserEvent::RetireAePanel(key) => {
+                self.workspace.retire_ae_panel(&key);
+                self.request_redraw();
+            }
             UserEvent::Invoke(inv) => {
                 self.pending.push(inv);
                 self.request_redraw();

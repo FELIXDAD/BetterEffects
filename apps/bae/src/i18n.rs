@@ -498,6 +498,19 @@ const ZH: &[(&str, &str)] = &[
     ),
     ("Checking the extension’s signature…", "正在检查扩展的签名…"),
     (
+        "The extension manifest could not be read.",
+        "无法读取扩展清单。",
+    ),
+    ("This extension is unsigned.", "此扩展没有签名。"),
+    (
+        "This extension requires another version of After Effects.",
+        "此扩展需要其他版本的 After Effects。",
+    ),
+    (
+        "The extension’s signature does not match.",
+        "此扩展的签名不符。",
+    ),
+    (
         "This extension’s signature does not match ({}), so it is not loaded. After Effects loads it only when PlayerDebugMode is on.",
         "此扩展的签名不符（{}），因此未加载。After Effects 只在打开 PlayerDebugMode 时加载它。",
     ),
