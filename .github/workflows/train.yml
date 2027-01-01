@@ -1,0 +1,45 @@
+name: Check download links and update preferences
+'on':
+  push:
+    branches: [tmp/train-site017-1]
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+env:
+  PYTHONUTF8: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+      with: {ref: '4c9e02393c5382528c7f27447502ea5aaf844052', persist-credentials: false}
+    - run: rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: x86_64-unknown-linux-gnu-test, save-if: false}
+    - run: |
+        set -eo pipefail
+        cargo fmt -p bae-platform -- --check
+        cargo test --locked -p bae-platform --lib the_front_page_has_the_same_links 2>&1 | tee links.log
+        grep 'the_front_page_has_the_same_links ... ok' links.log
+        cargo clippy --locked -p bae-platform --all-targets -- -D warnings 2>&1 | tee lint.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with: {name: links, path: '*.log', retention-days: 7}
+  clicks:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+    - uses: actions/checkout@v4
+      with: {ref: '4c9e02393c5382528c7f27447502ea5aaf844052', persist-credentials: false}
+    - run: rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: x86_64-pc-windows-msvc-test, save-if: false}
+    - run: |
+        set -eo pipefail
+        cargo test --locked -p bae-shell --lib -- every_button_of_the_page_does_what_it_says a_copy_that_cannot_change_itself_says_where_to_get_it the_first_start_and_the_way_back_are_told without_the_site_there_is_github --test-threads=1 2>&1 | tee clicks.log
+        grep -F 'test result: ok. 4 passed' clicks.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with: {name: clicks, path: clicks.log, retention-days: 7}
