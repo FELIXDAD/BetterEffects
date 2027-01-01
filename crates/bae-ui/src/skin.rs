@@ -26,6 +26,7 @@ use std::sync::{Arc, OnceLock};
 
 mod archive;
 mod assets;
+mod builtin;
 pub use assets::Resources;
 pub mod background;
 pub(crate) mod chrome;
@@ -266,7 +267,7 @@ impl Skin {
             let [r, g, b] = data.labels[key];
             rgb(r, g, b)
         });
-        Ok(Self {
+        let mut skin = Self {
             id: id.to_owned(),
             name: data.name,
             name_zh: data.name_zh,
@@ -276,7 +277,12 @@ impl Skin {
             labels,
             resources: Arc::default(),
             extension: (data.version == 2).then(|| Arc::new(data.extension)),
-        })
+        };
+        if id == "bae" {
+            skin.load_resources(builtin::read)
+                .map_err(SkinError::Syntax)?;
+        }
+        Ok(skin)
     }
 
     /// The resolved metrics for immediate-mode widgets.
@@ -624,18 +630,10 @@ fn legacy_preset(id: &str) -> Option<&'static Skin> {
     preset(base).or_else(|| preset(LEGACY_BASE))
 }
 
-/// Resolve an old selection without rewriting the saved preference.
-pub(crate) fn selection_id(prefs: &bae_prefs::Preferences) -> &str {
-    match prefs.str(bae_prefs::keys::SKIN) {
-        "bae" => LEGACY_BASE,
-        id => id,
-    }
-}
-
 /// The skin Preferences selects: `None` for the Classic skin (drawn by Color
 /// Theme as AE draws it), or when the selected custom skin is gone.
 pub fn selected(prefs: &bae_prefs::Preferences) -> Option<Skin> {
-    let id = selection_id(prefs);
+    let id = prefs.str(bae_prefs::keys::SKIN);
     if id == ADOBE {
         return None;
     }

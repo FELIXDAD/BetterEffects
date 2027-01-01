@@ -73,7 +73,7 @@ impl SettingsDialog {
             .cards
             .get_or_insert_with(|| skin::all(&self.draft).into())
             .clone();
-        let current = skin::selection_id(&self.draft).to_owned();
+        let current = self.draft.str(keys::SKIN).to_owned();
         let mut index = skins.iter().position(|s| s.id == current).unwrap_or(0);
         ui.label(tr("Skin"));
         // The page already scrolls vertically. Keep each thumbnail and its
@@ -416,7 +416,7 @@ impl SettingsDialog {
 
     /// The selected skin including its optional package resources.
     pub fn skin_and_stem(&self) -> Option<(String, Skin)> {
-        let id = skin::selection_id(&self.draft);
+        let id = self.draft.str(keys::SKIN);
         let skin = skin::all(&self.draft).into_iter().find(|s| s.id == id)?;
         let stem: String = skin
             .display_name()

@@ -1,6 +1,6 @@
 # 界面皮肤
 
-首选项 ▸ 外观 ▸ 主题 ▸ **皮肤**（macOS：设置 ▸ 外观）。选了马上生效，不用重启；在首选项里点“取消”会回到原来的皮肤，点“确定”才保存。皮肤只改界面的颜色，不改布局、快捷键和操作；查看器里的画面、色块、拾色器里的颜色都不受皮肤影响（见 `docs/VISION.md` 第 11 条）。
+首选项 ▸ 外观 ▸ 主题 ▸ **皮肤**（macOS：设置 ▸ 外观）。选了马上生效，不用重启；在首选项里点“取消”会回到原来的皮肤，点“确定”才保存。皮肤能改变界面的配色、部件和图标，保留快捷键和操作；查看器里的画面、色块、拾色器里的颜色都不受皮肤影响（见 `docs/VISION.md` 第 11 条）。
 
 皮肤卡片按可用宽度自动换行，往下滚动可以看到更多皮肤。把指针停在卡片上 0.15 秒，整个界面会临时切换。移开恢复原样，点击卡片才选中。预览期间工程和预览缓存保持原样。
 
@@ -17,6 +17,7 @@
 | 皮肤 | id | 说明 | 颜色来源 |
 |---|---|---|---|
 | 经典 / Classic（默认） | `adobe` | 就是原来的样子：AE 26 实测的颜色。只有这一套能选“颜色主题”（最暗 / 暗 / 亮）。 | AE 26 实测（`crates/bae-ui/src/theme.rs`） |
+| BAE | `bae` | 炭灰色面板、蓝色活动标签和播放头。时间轴每行高 25 点，图层条用平面圆角。工具栏和常用面板使用自绘图标。 | BetterEffects 原创，见 `assets/skins/bae.toml` 和 `assets/skins/icons/` |
 | 靛夜 / Indigo Night | `indigo-night` | BAE 自己的一套，取自应用图标：深蓝灰底（`#1b1f2e`），曲线的暖白，两个关键帧的青色 `#2fd2b8`（选中、焦点、可拖动的数值）和橙色 `#ff8a3d`（只用在当前时间指示器）。 | `assets/icons/app/bae.svg` |
 | VS Code 深色+ 风格 | `vscode-dark` | 侧栏 `#252526`、编辑器 `#1e1e1e`、输入框 `#3c3c3c`、选中 `#04395e`、按钮 `#0e639c`。 | microsoft/vscode（MIT）：`src/vs/platform/theme/common/colors/*.ts`、`src/vs/workbench/common/theme.ts`、`extensions/theme-defaults/themes/dark_vs.json` |
 | VS Code 浅色+ 风格 | `vscode-light` | 侧栏 `#f3f3f3`、编辑器白、选中 `#0060c0`、文字 `#616161` 加深到 `#3b3b3b`（`#616161` 在悬停底色上不到 4.5:1）。 | 同上，`light_vs.json` 和浅色默认值 |
@@ -27,9 +28,46 @@
 | Nord 风格 | `nord` | Polar Night 底（nord0–nord3），Snow Storm 文字，Frost `#88c0d0` 做强调和选中，Aurora 黄 `#ebcb8b` 做当前时间指示器。 | nordtheme/visual-studio-code（MIT） |
 | GitHub 深色风格 | `github-dark` | Primer 深色：`#0d1117`、`#151b23`、强调 `#4493f8` / `#1f6feb`，下划线导航的珊瑚色 `#f78166` 做当前时间指示器；图层标签用 Primer 的 display 颜色。 | primer/primitives 11.10.1（MIT）`dist/css/functional/themes/dark.css` |
 
-旧设置里保存的 `bae` 目前仍显示靛夜，原设置值保留。想一直用这套深蓝灰配色，可以选择“靛夜”。
+以前选过 BAE 的用户会看到新版 BAE。要用原来的深蓝灰配色，选择“靛夜”。
 
 参考其他产品配色的预设名字都写“××风格 / ×× style”，只用颜色，不用这些产品的标志、图标和字体。许可说明见 `assets/skins/NOTICE`（随安装包发在 `ThirdPartyNotices/UI-Skins/`）。
+
+## 写一份自己的皮肤
+
+把下面的内容存成 UTF-8 的 `skin.toml`，然后在首选项里点“导入皮肤…”。它沿用靛夜的颜色，改用更宽松的控件、蓝色活动标签线和圆角图层条。文件里只写数据。
+
+```toml
+skin_version = 2
+name = "Studio"
+name_zh = "工作室"
+base = "indigo-night"
+
+[shape]
+density = "roomy"
+radius = 3
+
+[parts]
+tabs = "accent"
+tab_ink = "#8cbcf2"
+tab_line = 2
+control_height = 24
+
+[timeline]
+row_height = 25
+bar = "flat"
+bar_radius = 2
+```
+
+要换图标，在同一目录下建 `icons` 文件夹，把自己画的眼睛图标存为 `icons/Eye.svg`，再在文件末尾加上以下两行。
+
+```toml
+[icons]
+Eye = "icons/Eye.svg"
+```
+
+[图标格式和示例](../spec/skin-format.md#图标)列出支持的路径和颜色。可以参考[内置 BAE 的完整文件](../../assets/skins/bae.toml)。将背景图放在 TOML 旁边，在 `[background]` 中设置 `file = "background.png"` 和 `opacity = 0.9` 即可透出背景。低性能档自动使用不透明面板，查看器四周也始终不透背景。
+
+旧版 BAE 只读取颜色。要把新配色给旧版使用，导出皮肤并发送其中写全了颜色的 TOML。旧版不用附带的图标和背景。
 
 ## 工作方式
 
@@ -103,4 +141,4 @@ BAE_SMOKE_SKIN=nord BAE_SMOKE_SCALE=2 BAE_SMOKE_DEMO=1 \
 
 - 查看器上的叠加（控制点、运动路径、参考线）是界面的一部分，灰色的部分会跟着皮肤变；彩色的（标签色、手柄蓝）不变。
 - 少数代码里自己算的混合色（动画中间帧、悬停渐变）不一定精确落在皮肤的颜色上。
-- 皮肤暂时只管颜色；字体字号、面板样式、图标风格以后再加。
+- 旧版颜色文件继续有效。新版文件的字段和图标限制见 [皮肤格式](../spec/skin-format.md)。

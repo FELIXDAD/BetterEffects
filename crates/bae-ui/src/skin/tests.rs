@@ -552,9 +552,21 @@ fn skin_ids_survive_the_name_change() {
     assert_eq!(night.name_zh, "靛夜");
     let mut prefs = bae_prefs::Preferences::default();
     prefs.set(bae_prefs::keys::SKIN, "bae");
-    assert_eq!(selected(&prefs).as_ref(), Some(night));
+    let motion = skin("bae");
+    assert_eq!(selected(&prefs).as_ref(), Some(motion));
+    assert_ne!(night.colors, motion.colors);
+    assert_eq!(motion.colors.panel, rgb(32, 32, 34));
+    assert_eq!(motion.style().parts.tab_height, 32.);
+    assert_eq!(motion.style().timeline.row_height, 25.);
+    assert_eq!(motion.resources.icons.len(), 40);
+    let layout = &motion.extension.as_ref().unwrap().layout;
+    assert_eq!(layout.center, ["composition"]);
+    assert_eq!(layout.bottom[0], "timeline");
+    assert_eq!(layout.left_pct, 18);
+    assert_eq!(layout.toolbar[3], "Rotation");
     assert_eq!(prefs.str(bae_prefs::keys::SKIN), "bae");
-    assert!(preset("bae").is_none());
+    prefs.set(bae_prefs::keys::SKIN, "indigo-night");
+    assert_eq!(selected(&prefs).as_ref(), Some(night));
     for text in ["", "base = 'bae'", "base = 'missing'"] {
         let custom = Skin::from_toml("custom-1", text).unwrap();
         assert_eq!(custom.colors, night.colors);
