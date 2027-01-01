@@ -571,6 +571,16 @@ impl bae_ui::DialogHost for Modals {
         let id = egui::Id::new(("cep.modal", panel.as_str()));
         bae_ui::dialog::page_window(ctx, id, title.as_deref().unwrap_or(&info.title), |ui| {
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            if cfg!(target_os = "linux") {
+                ui.put(
+                    rect.shrink(12.0),
+                    egui::Label::new(tr(
+                        "This panel needs a WebView, which BAE for Linux does not support yet.",
+                    ))
+                    .wrap(),
+                );
+                return;
+            }
             match info.trust.get() {
                 Some(Ok(())) => {}
                 Some(Err(why)) => {
@@ -653,6 +663,12 @@ impl Panel for CepPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
+        if cfg!(target_os = "linux") {
+            ui.label(tr(
+                "This panel needs a WebView, which BAE for Linux does not support yet.",
+            ));
+            return;
+        }
         match self.trust.get() {
             Some(Ok(())) => {}
             Some(Err(why)) => {

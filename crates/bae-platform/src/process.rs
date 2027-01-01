@@ -450,7 +450,35 @@ pub fn run_from(folder: &std::path::Path) -> Vec<(u32, std::path::PathBuf)> {
         }
         found
     };
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    let found: Vec<_> = {
+        use std::os::unix::ffi::OsStrExt as _;
+        let image = folder.is_file();
+        std::fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
+                if pid == me {
+                    return None;
+                }
+                let exe = std::fs::read_link(entry.path().join("exe")).ok()?;
+                if !image {
+                    return exe.starts_with(folder).then_some((pid, exe));
+                }
+                // Each AppImage launch mounts a different directory. Ignore the mount helper.
+                if exe.file_name()? != "bae" {
+                    return None;
+                }
+                let env = std::fs::read(entry.path().join("environ")).ok()?;
+                env.split(|&v| v == 0)
+                    .any(|s| s.strip_prefix(b"APPIMAGE=") == Some(folder.as_os_str().as_bytes()))
+                    .then(|| (pid, folder.to_owned()))
+            })
+            .collect()
+    };
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     let found: Vec<(u32, std::path::PathBuf)> = {
         let _ = folder;
         Vec::new()
@@ -549,7 +577,19 @@ pub fn arguments(pid: u32) -> Option<Vec<String>> {
                 .collect(),
         )
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let words = bytes.strip_suffix(&[0])?;
+        Some(
+            words
+                .split(|&b| b == 0)
+                .skip(1)
+                .map(|arg| String::from_utf8_lossy(arg).into_owned())
+                .collect(),
+        )
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = pid;
         None
@@ -858,7 +898,7 @@ pub fn thread_cpu_time() -> Option<std::time::Duration> {
     }
 }
 
-#[cfg(all(test, any(windows, target_os = "macos")))]
+#[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
 mod arguments_tests {
     #[test]
     fn a_process_says_what_it_was_started_with() {

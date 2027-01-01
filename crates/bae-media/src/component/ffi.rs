@@ -200,13 +200,18 @@ const _: () = {
     assert!(offset_of!(Codec, threads) == 656);
 };
 
-/// `dir`: the component's; `None`: the system's own library, where it has one.
-unsafe fn library(dir: Option<&Path>, name: &str, major: u32) -> Option<Library> {
+#[cfg(any(windows, target_vendor = "apple"))]
+type Directory<'a> = &'a Path;
+/// None selects the distribution's own library with the pinned ABI.
+#[cfg(not(any(windows, target_vendor = "apple")))]
+type Directory<'a> = Option<&'a Path>;
+
+unsafe fn library(dir: Directory<'_>, name: &str, major: u32) -> Option<Library> {
     #[cfg(windows)]
     {
         use libloading::os::windows::Library as WinLibrary;
         // Resolve dependencies only next to the DLL and in System32.
-        let path = dir?.join("bin").join(format!("{name}-{major}.dll"));
+        let path = dir.join("bin").join(format!("{name}-{major}.dll"));
         // SAFETY: the trusted component path is absolute and excludes ambient search directories.
         unsafe { WinLibrary::load_with_flags(path, 0x100 | 0x800) }
             .ok()
@@ -215,7 +220,7 @@ unsafe fn library(dir: Option<&Path>, name: &str, major: u32) -> Option<Library>
     #[cfg(target_vendor = "apple")]
     {
         // SAFETY: the trusted component uses an absolute path and loader-relative install names.
-        unsafe { Library::new(dir?.join("lib").join(format!("lib{name}.{major}.dylib"))) }.ok()
+        unsafe { Library::new(dir.join("lib").join(format!("lib{name}.{major}.dylib"))) }.ok()
     }
     #[cfg(not(any(windows, target_vendor = "apple")))]
     {
@@ -237,8 +242,12 @@ macro_rules! api {
             _libraries: Vec<Library>,
         }
         impl Api {
-            fn load(dir: Option<&Path>) -> Option<Self> {
-                if dir.is_some_and(|d| !d.is_absolute()) {
+            fn load(dir: Directory<'_>) -> Option<Self> {
+                #[cfg(any(windows, target_vendor = "apple"))]
+                let relative = !dir.is_absolute();
+                #[cfg(not(any(windows, target_vendor = "apple")))]
+                let relative = dir.is_some_and(|d| !d.is_absolute());
+                if relative {
                     return None;
                 }
                 // SAFETY: only use the stable version query until every major
@@ -316,6 +325,9 @@ pub fn api() -> Option<&'static Api> {
     if let Some(api) = INSTANCE.get() {
         return Some(api);
     }
+    #[cfg(any(windows, target_vendor = "apple"))]
+    let api = Api::load(&super::directory()?);
+    #[cfg(not(any(windows, target_vendor = "apple")))]
     let api = super::directory().and_then(|dir| Api::load(Some(&dir)));
     // Distributions that have this very version need no download. Some leave out
     // the codecs that cost licences.

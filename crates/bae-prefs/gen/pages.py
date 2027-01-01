@@ -245,14 +245,14 @@ BAE_GROUPS = {
         },
     ),
     "startup_repair": (
-        'Item::Only(Os::WithAe, &Item::Group("File Association", &['
+        '#[cfg(any(windows, target_os = "macos"))] Item::Group("File Association", &['
         'Item::Info("Opens After Effects Projects (.aep):", "<AepDefaultApp>"), '
         'Item::Row(&[Item::Button("startup_repair.aep_set_bae", "Set to BAE"), '
         'Item::Button("startup_repair.aep_restore_ae", "Restore to After Effects")]), '
         'Item::Only(Os::Windows, &Item::Info("Windows requires changing default apps in the '
         'system settings.", "")), '
         'Item::Only(Os::Windows, &Item::Info("In the page that opens, click .aep and choose an '
-        'app.", ""))]))',
+        'app.", ""))])',
         {
             "File Association": "文件关联",
             "Opens After Effects Projects (.aep):": "打开 After Effects 项目 (.aep) 的应用:",
@@ -459,7 +459,7 @@ def item(page, c):
             folder = f"Item::Button({s(bid)}, {s('Show Preferences in Folder')})"
             return (
                 f"Item::Only(Os::Windows, &{b}), Item::Only(Os::Mac, &{mac}), "
-                f"Item::Only(Os::WithoutAe, &{folder})"
+                f'#[cfg(target_os = "linux")] {folder}'
             )
         return b
     if t == "readonly_text":
@@ -593,7 +593,11 @@ def main():
         "",
         "/// Chinese text of every English label in [`PAGES`] (AE's zh_CN UI).",
         "pub const ZH: &[(&str, &str)] = &[",
-        *[f"    ({s(en)}, {s(cn)})," for en, cn in sorted(zh.items())],
+        *[
+            ('    #[cfg(target_os = "linux")]\n' if en == "Show Preferences in Folder" else "")
+            + f"    ({s(en)}, {s(cn)}),"
+            for en, cn in sorted(zh.items())
+        ],
         "];",
         "",
         "/// Labels AE's Chinese UI shows in English (theme names, units, a few titles).",

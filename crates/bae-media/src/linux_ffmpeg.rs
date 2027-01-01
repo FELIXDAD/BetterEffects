@@ -38,7 +38,7 @@ fn ffmpeg() -> Command {
     // Its messages are looked at.
     command
         .env("LC_ALL", "C")
-        .args(["-hide_banner", "-v", "error", "-y"]);
+        .args(["-hide_banner", "-v", "error", "-nostdin", "-n"]);
     command
 }
 
@@ -657,7 +657,27 @@ impl Trimmer for FfmpegTrimmer {
             .ok_or_else(|| MediaError::Unsupported("movie without a frame rate".into()))?;
         let sync = source.sync_frames();
         let mut plan = plan_trim(&info, sync.as_deref(), request)?;
-        prepare_output(&request.source, &request.output)?;
+        let output = &request.output;
+        let parent = output
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        std::fs::create_dir_all(parent).map_err(|e| MediaError::write(parent, e))?;
+        if output.exists() && output.canonicalize().ok() == request.source.canonicalize().ok() {
+            return Err(MediaError::Unsupported(format!(
+                "trimming {} would overwrite it",
+                output.display()
+            )));
+        }
+        let temp = tempfile::tempdir_in(parent).map_err(|e| MediaError::write(parent, e))?;
+        let request = &TrimRequest {
+            output: temp.path().join(
+                output
+                    .file_name()
+                    .ok_or_else(|| MediaError::Unsupported("missing output name".into()))?,
+            ),
+            ..request.clone()
+        };
         if plan.passthrough
             && let Err(error) = copy(&info, request, &plan, rate)
         {
@@ -675,30 +695,15 @@ impl Trimmer for FfmpegTrimmer {
         if !plan.passthrough {
             encode_again(source.as_mut(), request, &plan, rate)?;
         }
+        std::fs::rename(&request.output, output).map_err(|e| MediaError::write(output, e))?;
         Ok(TrimResult {
-            files: vec![request.output.clone()],
+            files: vec![output.clone()],
             source_range: plan.source_range(rate),
             first_frame: plan.first_frame,
             frame_count: plan.frame_count(),
             passthrough: plan.passthrough,
         })
     }
-}
-
-fn prepare_output(source: &Path, output: &Path) -> Result<(), MediaError> {
-    if let Some(folder) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(folder).map_err(|e| MediaError::write(folder, e))?;
-    }
-    if output.exists() {
-        if std::fs::canonicalize(output).ok() == std::fs::canonicalize(source).ok() {
-            return Err(MediaError::Unsupported(format!(
-                "trimming {} would overwrite it",
-                source.display()
-            )));
-        }
-        std::fs::remove_file(output).map_err(|e| MediaError::write(output, e))?;
-    }
-    Ok(())
 }
 
 /// Copies the frames of `plan`, which begin at a keyframe and end before one.
