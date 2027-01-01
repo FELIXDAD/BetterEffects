@@ -391,3 +391,22 @@ pub fn resolve_table(values: Table) -> Result<ResolvedSkin, String> {
     checks::readability(&mut skin);
     Ok(skin)
 }
+
+#[cfg(test)]
+#[test]
+fn accepts_named_actors_and_a_shared_response_profile() {
+    let source = r#"skin_version=2
+[motion]
+movement=0.11
+[[actor]]
+who="agent:sample"
+idle={file="actors/rest.png"}
+move={file="actors/walk-{n}.png",frames=2,fps=12}
+"#;
+    let skin = resolve_toml(source).expect("a motion skin with numbered PNG frames");
+    assert_eq!(
+        skin.assets,
+        ["actors/rest.png", "actors/walk-0.png", "actors/walk-1.png"]
+    );
+    assert!(skin.issues.is_empty());
+}
