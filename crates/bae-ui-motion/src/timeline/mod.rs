@@ -2010,8 +2010,12 @@ impl TimelinePanel {
         let Some(info) = common::active_comp(stage, &session) else {
             return self.without_comp(ui, cx, full, cols, graph_left, graph_left + graph_w);
         };
-        session.lock().update_preview(cx, &info);
-        self.graph_mode = session.lock().graph_editor;
+        {
+            let mut s = session.lock();
+            s.defer_mask_preview = !self.display.live;
+            s.update_preview(cx, &info);
+            self.graph_mode = s.graph_editor;
+        }
         let mut axis = self.axis(&info, graph_left, graph_w);
         // Zoom time: Alt + mouse wheel anywhere over the timeline (AE, every
         // platform; the rows do not scroll), and on macOS a pinch or smart
