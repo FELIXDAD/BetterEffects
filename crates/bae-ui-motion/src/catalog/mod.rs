@@ -192,9 +192,9 @@ pub fn live_by_handler(
 }
 
 /// Panel actions (`viewer.*`, `timeline.*`) only run in their own panel: AE
-/// also lists them in other contexts (zoom in the Effect Controls, Layer and
-/// Footage panels, `=` application-wide), but there the key would only be
-/// swallowed. Their bindings stay in the panel they act on.
+/// also lists them elsewhere (Layer, Footage, `=` application-wide). The
+/// few keys routed to Composition from another panel are added explicitly
+/// in [`ae_bindings`].
 pub fn in_own_panel(k: &Key) -> bool {
     let own = match k.action.split('.').next() {
         Some("viewer") => "composition",
@@ -235,9 +235,12 @@ pub fn ae_bindings(keys: &[Key], live: &dyn Fn(&Key) -> bool) -> Vec<bae_ui::Bin
                     && o.action == b.action
                     && o.params == b.params
             }) {
-                // AE routes the three quote keys to the Composition viewer from
-                // either editing panel. Effect Controls already declares slash.
-                if k.context == "CItem" && k.command.starts_with("TitleAction") {
+                // Both editing panels can send the quote keys and the two
+                // plain zoom keys to the viewer. Effect Controls already has slash.
+                let zoom = k.context == "CPanoProjItem"
+                    && matches!(k.action, "viewer.zoom_in" | "viewer.zoom_out")
+                    && matches!(chord.as_str(), "Period" | "Comma");
+                if zoom || k.context == "CItem" && k.command.starts_with("TitleAction") {
                     out.push(b.clone().when("timeline"));
                     out.push(b.clone().when("effect_controls"));
                 } else if k.context == "CPanoProjItem" && k.action == crate::viewer::ZOOM_100 {
