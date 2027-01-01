@@ -18,6 +18,8 @@ bae-i18n.workspace = true
 bae-model.workspace = true
 bae-platform.workspace = true
 bae-plugin.workspace = true
+bae-prefs = { workspace = true, features = ["skin"] }
+image = { workspace = true, features = ["png", "jpeg"] }
 # Fetching, signatures, unpacking.
 bae-update.workspace = true
 clap.workspace = true

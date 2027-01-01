@@ -113,6 +113,9 @@ impl Staged {
             tracing::info!("{}: {error}", manifest.display());
         }
         let package = Package::load(&source).map_err(Problem::unloadable)?;
+        if !package.skin_files.is_empty() {
+            crate::skin::review(&package, &files)?;
+        }
         // (Loading does not look for them: it is asked once, here.)
         let loops = package.check_loops();
         if !loops.is_empty() {

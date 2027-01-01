@@ -62,98 +62,81 @@ pub const LABELS: &[&str] = &[
     "dark_green",
 ];
 
-/// Text and what is behind it, where a skin that gives both has to be readable.
-const READ: &[(&str, &[&str])] = &[
-    (
-        "text",
-        &["panel", "surface", "field", "row", "hover", "selected"],
-    ),
-    (
-        "text_dim",
-        &["panel", "surface", "field", "row", "hover", "selected"],
-    ),
-    ("name_text", &["name_field"]),
-    ("on_accent", &["accent_fill", "accent_fill_hover"]),
-    ("title_text", &["title_bar"]),
-];
+/// Only the package-relative asset names and the completed palette's diagnostics survive loading.
+#[derive(Clone, Debug)]
+pub struct Checked {
+    /// Issues prevent installation and listing, but the author can inspect the package.
+    pub issues: Vec<String>,
+    /// Resolved relative to the skin file, never to the current directory.
+    pub assets: Vec<String>,
+}
 
-/// What WCAG asks of small text.
-const READABLE: f64 = 4.5;
-
-/// What is wrong with the skins of `manifest`. (That their files are there is looked at before.)
-pub(crate) fn check(manifest: &PluginManifest, source: &dyn PackageSource) -> Vec<Diagnostic> {
-    let mut found = Vec::new();
-    for skin in &manifest.skins {
-        let Ok(text) = source.read_text(&skin.file) else {
-            continue;
-        };
-        let mut wrong = |what: String| found.push(Diagnostic::error(&skin.file, what));
-        let table: toml::Table = match toml::from_str(&text) {
-            Ok(table) => table,
-            Err(e) => {
-                wrong(e.message().to_owned());
-                continue;
-            }
-        };
-        let colors = |name: &str| table.get(name).and_then(toml::Value::as_table);
+fn read(text: &str, file: &str) -> Result<Checked, String> {
+    let table = bae_prefs::skin::parse_table(text)?;
+    if table
+        .get("skin_version")
+        .and_then(toml::Value::as_integer)
+        .unwrap_or(1)
+        == 1
+    {
+        // The local legacy importer tolerates unknown names; published v1 files never did.
+        let colors = |key: &str| table.get(key).and_then(toml::Value::as_table);
         if colors("colors").is_none_or(toml::Table::is_empty) {
-            wrong("a skin needs [colors] (docs/ui/skins.md)".to_owned());
+            return Err("a skin needs [colors] (docs/ui/skins.md)".into());
         }
         for (part, known) in [("colors", COLORS), ("labels", LABELS)] {
-            for (name, color) in colors(part).into_iter().flatten() {
+            for (name, value) in colors(part).into_iter().flatten() {
                 if !known.contains(&name.as_str()) {
-                    let known = known.join(", ");
-                    wrong(format!("[{part}]: there is no `{name}`, only {known}"));
-                } else if color.as_str().and_then(rgb).is_none() {
-                    wrong(format!(
+                    return Err(format!("[{part}]: there is no `{name}`"));
+                }
+                let hex = value.as_str().and_then(|s| s.strip_prefix('#'));
+                if !hex.is_some_and(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit())) {
+                    return Err(format!(
                         "[{part}]: `{name}` must be a color, as \"#1d2738\""
                     ));
                 }
             }
         }
     }
-    found
+    let skin = bae_prefs::skin::resolve_table(table)?;
+    let dir = file.rsplit_once('/').map(|(dir, _)| dir);
+    let mut assets = Vec::new();
+    for relative in skin.assets {
+        let path = match dir {
+            Some(dir) => format!("{dir}/{relative}"),
+            None => relative,
+        };
+        crate::id::check_package_path(&path)?;
+        assets.push(path);
+    }
+    Ok(Checked {
+        issues: skin.issues,
+        assets,
+    })
 }
 
-/// The text of the skin file `text` that is hard to read, with what is behind it and the contrast.
-pub(crate) fn hard_to_read(text: &str) -> Vec<(&'static str, &'static str, f64)> {
-    let table: toml::Table = toml::from_str(text).unwrap_or_default();
-    let color = |name: &str| rgb(table.get("colors")?.get(name)?.as_str()?);
-    let mut hard = Vec::new();
-    for (text, grounds) in READ {
-        for ground in *grounds {
-            if let (Some(a), Some(b)) = (color(text), color(ground)) {
-                let contrast = contrast(a, b);
-                if contrast < READABLE {
-                    hard.push((*text, *ground, contrast));
-                }
+pub(crate) fn check(
+    manifest: &PluginManifest,
+    source: &dyn PackageSource,
+) -> Result<Vec<Checked>, Diagnostic> {
+    let mut skins = Vec::new();
+    for skin in &manifest.skins {
+        let err = |message| Diagnostic::error(&skin.file, message);
+        if let Some(root) = source.root() {
+            let size =
+                std::fs::symlink_metadata(root.join(&skin.file)).map_err(|e| err(e.to_string()))?;
+            if !size.is_file() || size.len() > 256 * 1024 {
+                return Err(err(
+                    "a skin must be a regular TOML file of at most 256 KiB".into()
+                ));
             }
         }
+        let text = source
+            .read_text(&skin.file)
+            .map_err(|e| err(e.to_string()))?;
+        skins.push(read(&text, &skin.file).map_err(err)?);
     }
-    hard
-}
-
-fn rgb(text: &str) -> Option<[u8; 3]> {
-    let digits = text.strip_prefix('#').filter(|digits| digits.len() == 6)?;
-    let part = |at: usize| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok();
-    let hex = digits.bytes().all(|b| b.is_ascii_hexdigit());
-    hex.then_some([part(0)?, part(2)?, part(4)?])
-}
-
-/// WCAG 2: 1 to 21.
-fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
-    let luminance = |color: [u8; 3]| {
-        let [r, g, b] = color.map(|c| {
-            let c = f64::from(c) / 255.0;
-            match c <= 0.040_45 {
-                true => c / 12.92,
-                false => ((c + 0.055) / 1.055).powf(2.4),
-            }
-        });
-        0.2126 * r + 0.7152 * g + 0.0722 * b
-    };
-    let (a, b) = (luminance(a), luminance(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    Ok(skins)
 }
 
 #[cfg(test)]
@@ -195,24 +178,25 @@ mod tests {
     }
 
     #[test]
-    fn secondary_text_on_a_selected_row_must_be_readable() {
+    fn resolved_skins_check_inherited_colors_and_relative_assets() {
         let night = include_str!("../../../plugins/market/night-harbor/skins/night-harbor.toml");
-        assert!(hard_to_read(night).is_empty());
+        assert!(read(night, "night.toml").unwrap().issues.is_empty());
         let dim = "[colors]\ntext_dim = \"#8b9bb8\"\nselected = \"#2d4468\"\n";
-        assert!(matches!(
-            hard_to_read(dim)[..],
-            [("text_dim", "selected", _)]
-        ));
-    }
-
-    #[test]
-    fn text_nobody_can_read_is_found() {
-        assert_eq!(hard_to_read(NIGHT), []);
-        let grey = "[colors]\npanel = \"#777777\"\nfield = \"#000000\"\ntext = \"#888888\"\n";
-        let found = hard_to_read(grey);
-        let [("text", "panel", contrast)] = found[..] else {
-            panic!("{found:?}");
-        };
-        assert!((1.2..1.3).contains(&contrast), "{contrast}");
+        let issues = read(dim, "night.toml").unwrap().issues;
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.contains("text_dim on selected"))
+        );
+        let v2 = "skin_version = 2\n[shape]\nradius=12\n[icons]\nSelection='icons/Selection.svg'\n";
+        let checked = read(v2, "blue/sky.toml").unwrap();
+        assert_eq!(checked.assets, ["blue/icons/Selection.svg"]);
+        for invalid in ["radius=17", "typo=1", "radius=nan", "radius=inf"] {
+            assert!(read(&v2.replace("radius=12", invalid), "sky.toml").is_err());
+        }
+        assert!(read(&v2.replace("icons/", "../"), "sky.toml").is_err());
+        assert!(read(&v2.replace("Selection", "Unknown"), "sky.toml").is_err());
+        let hidden = read("skin_version = 2\n[colors]\ntext='#141414'\n", "x.toml").unwrap();
+        assert!(!hidden.issues.is_empty());
     }
 }
