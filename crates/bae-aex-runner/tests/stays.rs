@@ -314,6 +314,7 @@ fn a_queue_listener_stays_without_an_idle_hook() {
             item: 93,
             done: 1,
             total: 1,
+            thumbnail: Some((2, 1, vec![255, 77, 128, 179, 128, 4, 8, 16])),
         },
         QueueEvent::Finished {
             item: 93,
@@ -355,6 +356,10 @@ fn a_queue_listener_stays_without_an_idle_hook() {
         ("GetNumJobItemOutputModuleWarnings", "1"),
         ("GetJobItemOutputModuleWarning", "Missing"),
         ("GetJobItemFrameProperty", "Frame"),
+        (
+            "GetJobItemFrameThumbnail",
+            "2 1 8 [ff, 4d, 80, b3, 80, 04, 08, 10]",
+        ),
     ] {
         assert!(
             text.lines()

@@ -25,7 +25,7 @@ thread_local! {
     static STARTING: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     static ALL: RefCell<Rc<[Listener]>> = RefCell::default();
     static BATCH: RefCell<Option<Arc<QueueEvent>>> = const { RefCell::new(None) };
-    static FRAME: std::cell::Cell<Option<(Id,Id,usize)>> = const {std::cell::Cell::new(None)};
+    static FRAME: RefCell<Option<Arc<QueueEvent>>> = const {RefCell::new(None)};
 }
 
 pub(crate) fn starting<T>(f: impl FnOnce() -> T) -> T {
@@ -101,7 +101,7 @@ pub(crate) fn notify(event: Arc<QueueEvent>) {
                 return;
             }
         }
-        QueueEvent::Frame { item, done, total } => FRAME.set(Some((*item, *done as Id, *total))),
+        QueueEvent::Frame { .. } => FRAME.set(Some(event.clone())),
         _ => {}
     }
     let Some(session) = batch(|s, _, _| s) else {
@@ -309,8 +309,15 @@ unsafe extern "C" fn warning(s: Id, i: Id, m: N, n: N, out: *mut Mem) -> E {
     })
 }
 fn frame(i: Id, f: Id) -> Option<usize> {
-    let (item, current, total) = FRAME.get()?;
-    (item == i && f == current).then_some(total)
+    FRAME.with_borrow(|slot| {
+        let QueueEvent::Frame {
+            item, done, total, ..
+        } = slot.as_deref()?
+        else {
+            return None;
+        };
+        (*item == i && f == *done as Id).then_some(*total)
+    })
 }
 unsafe extern "C" fn frame_count(s: Id, i: Id, f: Id, out: *mut N) -> E {
     get(s, out, |_, _| frame(i, f).map(|_| 2))
@@ -348,6 +355,98 @@ unsafe extern "C" fn frame_value(s: Id, i: Id, f: Id, n: N, k: *mut Mem, v: *mut
     ok()
 }
 
+unsafe extern "C" fn thumbnail(
+    s: Id,
+    i: Id,
+    f: Id,
+    width: *mut N,
+    height: *mut N,
+    out: *mut Mem,
+) -> E {
+    // SAFETY: width and height are required. A caller may ask for the
+    // dimensions alone, without taking ownership of a memory handle.
+    unsafe {
+        if !out.is_null() {
+            out.write(std::ptr::null_mut());
+        }
+        if !width.is_null() {
+            width.write(0);
+        }
+        if !height.is_null() {
+            height.write(0);
+        }
+    }
+    if width.is_null()
+        || height.is_null()
+        || width == height
+        || batch(|id, _, _| id) != Some(s)
+        || frame(i, f).is_none()
+    {
+        return bad();
+    }
+    FRAME.with_borrow(|slot| {
+        let Some(QueueEvent::Frame {
+            thumbnail: Some((w, h, pixels)),
+            ..
+        }) = slot.as_deref()
+        else {
+            return crate::gaps::refused_for(
+                ae::PF_Err_INVALID_CALLBACK as _,
+                "queue frame has no image",
+            );
+        };
+        if !(1..=128).contains(w)
+            || !(1..=128).contains(h)
+            || pixels.len() != (*w * *h * 4) as usize
+        {
+            return bad();
+        }
+        // SAFETY: checked above. The plug-in owns a fresh block independent
+        // of the listener and of any later callback for the same frame.
+        unsafe {
+            width.write(*w as N);
+            height.write(*h as N);
+            if !out.is_null() {
+                out.write(super::script::new_block(pixels.clone()));
+            }
+        }
+        ok()
+    })
+}
+
+#[test]
+fn thumbnails_are_scoped_to_the_current_frame_and_can_be_queried_without_copying() {
+    BATCH.set(Some(Arc::new(QueueEvent::Begin {
+        session: 7,
+        project: String::new(),
+        items: vec![],
+    })));
+    FRAME.set(Some(Arc::new(QueueEvent::Frame {
+        item: 9,
+        done: 2,
+        total: 3,
+        thumbnail: Some((2, 1, vec![4; 8])),
+    })));
+    let (mut w, mut h) = (0, 0);
+    // SAFETY: valid dimensions, no pixel allocation requested.
+    unsafe {
+        assert_eq!(
+            thumbnail(7, 9, 2, &mut w, &mut h, std::ptr::null_mut()),
+            ok()
+        );
+        assert_eq!((w, h), (2, 1));
+        for (s, i, f) in [(0, 9, 2), (7, 8, 2), (7, 9, 1)] {
+            assert_ne!(
+                thumbnail(s, i, f, &mut w, &mut h, std::ptr::null_mut()),
+                ok()
+            );
+            assert_eq!((w, h), (0, 0));
+        }
+    }
+    FRAME.set(None);
+    BATCH.set(None);
+}
+
 pub(super) static SUITE: ae::AEGP_RenderQueueMonitorSuite1 = ae::AEGP_RenderQueueMonitorSuite1 {
     AEGP_RegisterListener: Some(register),
     AEGP_DeregisterListener: Some(remove),
@@ -366,7 +465,5 @@ pub(super) static SUITE: ae::AEGP_RenderQueueMonitorSuite1 = ae::AEGP_RenderQueu
     AEGP_GetJobItemFrameProperty: Some(frame_value),
     AEGP_GetNumJobItemOutputModuleProperties: Some(module_count::<true>),
     AEGP_GetJobItemOutputModuleProperty: Some(module_value::<true>),
-    AEGP_GetJobItemFrameThumbnail: missing!(
-        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemFrameThumbnail
-    ),
+    AEGP_GetJobItemFrameThumbnail: Some(thumbnail),
 };
