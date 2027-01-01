@@ -244,7 +244,7 @@ impl SettingsDialog {
                     self.confirm_layout = true;
                 }
             }
-            ui.menu_button("⋯", |ui| {
+            crate::widgets::menu_button(ui, "⋯", |ui| {
                 if ui
                     .add_enabled(
                         self.handles(EXPORT_SKIN),

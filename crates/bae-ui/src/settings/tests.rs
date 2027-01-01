@@ -497,7 +497,8 @@ fn picker_keeps_custom_editor_and_file_actions_inside() {
     assert!(h.state_mut().dialog.import_skin("[colors\n").is_err());
     assert_eq!(h.state().dialog.draft().str(keys::SKIN), second);
 
-    h.run();
+    // The fourth row moves the centered dialog and all of its hit boxes.
+    h.run_steps(5);
     h.get_by_label("⋯").click();
     h.run();
     h.get_by_label("Delete Skin").click();
