@@ -8,6 +8,8 @@
 
 ### 新增
 
+- Linux 来了。0.2.18 起提供 x86_64 安装包和 AppImage，最低 Ubuntu 22.04，需要 Vulkan 显卡。详见[安装说明](docs/user/install.md#linux)。
+
 ### 变更
 
 ### 修复

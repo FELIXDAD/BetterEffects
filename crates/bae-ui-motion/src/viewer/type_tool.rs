@@ -940,6 +940,8 @@ pub(super) fn frame(
     let out = shown.response.response.clone();
     if !e.focused_once {
         out.request_focus();
+        #[cfg(target_os = "linux")]
+        e.start_ime(ui, view);
         e.focused_once = true;
     }
     // AE puts the insertion point where the text was clicked (otherwise at

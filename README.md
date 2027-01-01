@@ -5,7 +5,7 @@
 <p align="center">
   <!-- 星标和下载量等数字好看了再加回来：shields.io 的 github/stars 和 github/downloads/total。 -->
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-3B6BFF?style=flat&labelColor=24292f" alt="许可证 Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows-3B6BFF?style=flat" alt="支持 macOS 和 Windows">
+  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-3B6BFF?style=flat" alt="支持 macOS、Windows 和 Linux">
   <a href="https://www.bilibili.com/video/BV1cbSGz1EgS"><img src="https://img.shields.io/badge/B%20%E7%AB%99-%E8%A7%86%E9%A2%91%E4%BB%8B%E7%BB%8D-3B6BFF?style=flat&labelColor=24292f&logo=bilibili&logoColor=white" alt="B 站上的视频介绍"></a>
   <a href="https://rimlight.studio/"><img src="https://img.shields.io/badge/%E4%B8%AA%E4%BA%BA%E4%B8%BB%E9%A1%B5-rimlight.studio-3B6BFF?style=flat&labelColor=24292f&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIj48Y2lyY2xlIGN4PSIxMiIgY3k9IjEyIiByPSIxMCIvPjxwYXRoIGQ9Ik0yIDEyaDIwTTEyIDJjMyAzIDQgNi41IDQgMTBzLTEgNy00IDEwYy0zLTMtNC02LjUtNC0xMHMxLTcgNC0xMHoiLz48L3N2Zz4%3D&logoColor=white" alt="作者的个人主页 rimlight.studio"></a>
   <a href="https://qm.qq.com/q/HYsLePH8US"><img src="https://img.shields.io/badge/QQ%202%20%E7%BE%A4-619894043-3B6BFF?style=flat&labelColor=24292f&logo=qq&logoColor=white" alt="BAE 交流 2 群，QQ 群号 619894043，点开加入"></a>
@@ -17,7 +17,7 @@
 <h2 align="center">开源、免费的动画和合成软件。</h2>
 
 <p align="center">
-  直接打开你的 .aep，AE 的插件和脚本接着用。<br>
+  直接打开你的 .aep，接着用 AE 脚本。Windows 和 macOS 还可运行兼容的 AE 插件。<br>
   几个人能一起改同一个项目，AI 也能动手帮忙。
 </p>
 
@@ -235,13 +235,17 @@ Windows 上如果出现“Windows 已保护你的电脑”，点“更多信息�
 
 详细步骤见 [安装和第一次打开](docs/user/install.md)；改了什么见 [0.2.17](docs/releases/0.2.17.md)、[0.2.16](docs/releases/0.2.16.md)、[0.2.15](docs/releases/0.2.15.md)、[0.2.14](docs/releases/0.2.14.md)、[0.2.13](docs/releases/0.2.13.md)、[0.2.12](docs/releases/0.2.12.md)、[0.2.11](docs/releases/0.2.11.md)、[0.2.10](docs/releases/0.2.10.md)、[0.2.9](docs/releases/0.2.9.md)、[0.2.8](docs/releases/0.2.8.md)、[0.2.7](docs/releases/0.2.7.md)、[0.2.6](docs/releases/0.2.6.md)、[0.2.5](docs/releases/0.2.5.md)、[0.2.4](docs/releases/0.2.4.md)、[0.2.3](docs/releases/0.2.3.md)、[0.2.2](docs/releases/0.2.2.md)、[0.2.1](docs/releases/0.2.1.md)、[0.2.0](docs/releases/0.2.0.md) 的发布说明和[更新记录](CHANGELOG.md)。
 
+### Linux
+
+从 0.2.18 起提供 x86_64 版，最低 Ubuntu 22.04（glibc 2.35），显卡和驱动要支持 Vulkan。解压 `x86_64-linux.tar.gz` 后运行 `./install.sh`，或给 `x86_64-linux.AppImage` 加上执行权限后直接打开。支持 X11 和 Wayland。详见[安装和中文输入法](docs/user/install.md#linux)。
+
 ## 还不行的
 
 - 存回 `.aep` 只在 AE 2026 上验证过：159 个真实工程由 BAE 重新写出，全部能打开。还写不进去的不多：在 BAE 里新加的编号、应用颜色 LUT、旧版对象遮罩这三个效果，胶片和对数的颜色配置文件，`.spi1d`、`.spi3d` 格式的 LUT。保存之前会列出来。
 - 不支持 Cineware 和 mocha shape，其他第三方插件还在一款一款地试。
 - `wiggle()` 和 `random()` 晃动的幅度、快慢和 AE 一样，但同一帧的具体数值不同。
 - 浮动面板在 Windows 上还画在主窗口里，独立窗口目前只有 Mac 版。
-- 还没有 Intel Mac 和 Linux 的安装包。
+- 还没有 Intel Mac 的安装包。Linux 暂不支持 AE 二进制插件和需要 WebView 的扩展面板。首次导入部分视频需另下约 49 MB 的解码组件，导出 H.264 和 HEVC 要安装系统 FFmpeg。
 
 ## 遇到问题
 

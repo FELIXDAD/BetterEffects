@@ -671,11 +671,10 @@ fn run(
             format.name()
         );
     }
-    // (Linux has no system encoder.)
     if matches!(
         format,
         ExportFormat::QuickTimeH264 | ExportFormat::QuickTimeHevc
-    ) && !cfg!(any(windows, target_os = "macos"))
+    ) && !cfg!(any(windows, target_os = "macos", target_os = "linux"))
     {
         anyhow::bail!("{} export needs macOS or Windows", format.name());
     }

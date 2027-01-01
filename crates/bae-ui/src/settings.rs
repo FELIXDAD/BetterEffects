@@ -852,7 +852,17 @@ impl SettingsDialog {
             child.set_clip_rect(rect.expand(1.0).intersect(ui.clip_rect()));
             child
         };
-        let list = egui::Rect::from_min_size(all.min, vec2(LIST_W, height));
+        let list_w = LIST_W;
+        #[cfg(target_os = "linux")]
+        let list_w = PAGES.iter().fold(list_w, |width, page| {
+            let title = ui.painter().layout_no_wrap(
+                tr(page.title).to_owned(),
+                crate::theme::body(),
+                color::TEXT,
+            );
+            width.max(title.size().x.ceil() + 22.0)
+        });
+        let list = egui::Rect::from_min_size(all.min, vec2(list_w, height));
         ui.painter().rect(
             list,
             4.0,
@@ -860,15 +870,16 @@ impl SettingsDialog {
             egui::Stroke::new(1.0, color::FIELD_BORDER),
             egui::StrokeKind::Inside,
         );
-        let mut pages = part(ui, 1.0, LIST_W - 2.0);
+        let mut pages = part(ui, 1.0, list_w - 2.0);
         pages.spacing_mut().item_spacing.y = 0.0;
         pages.add_space(2.0);
         egui::ScrollArea::vertical()
             .id_salt("pages")
             .auto_shrink([false, false])
             .show(&mut pages, |ui| self.page_list(ui));
-        let content_w = SIZE.x - CONTENT_X - CONTENT_GAP - button_w;
-        let mut page = part(ui, CONTENT_X, content_w);
+        let content_x = CONTENT_X + (list_w - LIST_W);
+        let content_w = SIZE.x - content_x - CONTENT_GAP - button_w;
+        let mut page = part(ui, content_x, content_w);
         egui::ScrollArea::vertical()
             .id_salt(PAGES[self.page].id)
             .auto_shrink([false, false])
@@ -915,17 +926,25 @@ impl SettingsDialog {
             if let Some(fill) = fill {
                 ui.painter().rect_filled(rect, 0.0, fill);
             }
-            ui.painter().text(
-                rect.left_center() + vec2(6.0, 0.0),
-                egui::Align2::LEFT_CENTER,
-                title,
-                crate::theme::body(),
-                if selected {
-                    color::TEXT_STRONG
-                } else {
-                    color::TEXT
-                },
-            );
+            let ink = if selected {
+                color::TEXT_STRONG
+            } else {
+                color::TEXT
+            };
+            let at = rect.left_center() + vec2(6.0, 0.0);
+            let anchor = egui::Align2::LEFT_CENTER;
+            #[cfg(target_os = "linux")]
+            {
+                let label =
+                    ui.painter()
+                        .layout_no_wrap(title.to_owned(), crate::theme::body(), ink);
+                let label = crate::theme::mixed_label(ui.ctx(), label);
+                ui.painter()
+                    .galley(anchor.anchor_size(at, label.size()).min, label, ink);
+            }
+            #[cfg(not(target_os = "linux"))]
+            ui.painter()
+                .text(at, anchor, title, crate::theme::body(), ink);
             // In a low window the list is longer than its room.
             if selected && self.listed != Some(i) {
                 self.listed = Some(i);
@@ -1464,9 +1483,12 @@ impl SettingsDialog {
             Kind::GraphicsCard => {
                 self.label(ui, shown);
                 let current = draft.str(p.key);
-                let automatic = match current.is_empty() {
-                    true => format!("{} - {}", tr("Automatic"), self.graphics_card),
-                    false => tr("Automatic").to_owned(),
+                let automatic = if current.is_empty()
+                    && (!cfg!(target_os = "linux") || !self.graphics_card.is_empty())
+                {
+                    format!("{} - {}", tr("Automatic"), self.graphics_card)
+                } else {
+                    tr("Automatic").to_owned()
                 };
                 let mut names = vec![""];
                 names.extend(self.graphics_cards.iter().map(String::as_str));
@@ -1536,6 +1558,17 @@ impl SettingsDialog {
                             ),
                             None => name("auto").to_owned(),
                         };
+                        // Preserve the actual level even when a wide desktop font leaves
+                        // little room between the aligned labels and the preview note.
+                        #[cfg(target_os = "linux")]
+                        let automatic = match self.levels {
+                            Some(levels)
+                                if crate::form::dropdown_width(ui, &[&automatic]) > self.choice =>
+                            {
+                                format!("{} ({})", name("auto"), name(levels.automatic))
+                            }
+                            _ => automatic,
+                        };
                         // (Custom is what it becomes, not what one chooses.)
                         let shown: Vec<_> = (options.iter())
                             .filter(|option| option.value != "custom" || current == "custom")
@@ -1551,6 +1584,13 @@ impl SettingsDialog {
                         let r = tall(ui, |ui| {
                             widgets::dropdown(ui, p.key, &mut selected, &names, self.choice)
                         });
+                        #[cfg(target_os = "linux")]
+                        if r.hovered()
+                            && crate::form::dropdown_width(ui, &names[selected..=selected])
+                                > self.choice
+                        {
+                            r.clone().on_hover_text(names[selected]);
+                        }
                         if r.changed() {
                             self.set(p.key, shown[selected].value);
                         }
