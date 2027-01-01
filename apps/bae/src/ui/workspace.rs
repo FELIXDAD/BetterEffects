@@ -479,6 +479,7 @@ pub struct Workspace {
     /// Preferences (app resource `Arc<PrefsStore>`; in memory when absent).
     prefs: Arc<bae_prefs::PrefsStore>,
     settings: bae_ui::settings::SettingsDialog,
+    settings_in_market: bool,
     /// The names of the graphics cards, and that of the one in use.
     graphics_cards: (Vec<String>, String),
     audio_page_visible: bool,
@@ -609,6 +610,7 @@ impl Workspace {
             updates: None,
             busy: None,
             prefs,
+            settings_in_market: false,
             settings: bae_ui::settings::SettingsDialog::default()
                 .with_cache_root(
                     app.resource::<bae_platform::AppDirs>()
@@ -683,6 +685,7 @@ impl Workspace {
         });
         let (cards, used) = &self.graphics_cards;
         self.settings.set_graphics_cards(cards.clone(), used);
+        self.settings_in_market = false;
         self.settings.open(page, &current);
         // The default app for .aep files may have changed meanwhile.
         self.aep_query = true;
@@ -704,11 +707,7 @@ impl Workspace {
     }
 
     /// The folders of Preferences ▸ Plug-in & Script Folders, as the shell listed them.
-    pub fn set_folders(
-        &mut self,
-        folders: &[crate::folders::Folder],
-        _unused: &[bae_aex::catalog::Unused],
-    ) {
+    pub fn set_folders(&mut self, folders: &[crate::folders::Folder]) {
         let rows = crate::folders::rows(folders);
         self.settings.set_table(crate::folders::TABLE, rows);
     }
@@ -738,6 +737,13 @@ impl Workspace {
     pub fn take_settings_requests(&mut self) -> Vec<String> {
         let mut requests = std::mem::take(&mut self.host_requests);
         requests.extend(self.settings.take_requests());
+        if requests
+            .iter()
+            .any(|id| id == crate::plugin_failures::MANAGE)
+        {
+            // Keep the draft and resume the dialog after closing the market.
+            self.settings_in_market = true;
+        }
         requests.retain(|id| {
             if id == "appearance.reset_coachmarks" {
                 self.workbench.reset_coachmarks();
@@ -1533,7 +1539,15 @@ impl Workspace {
                 }
             }
         }
-        if self.settings.is_open() {
+        if self.settings.is_open()
+            && !(self.settings.page() == crate::folders::PAGE
+                && self
+                    .workbench
+                    .dock()
+                    .contains(&bae_ui::PanelId::new(bae_ui::PLUGIN_MARKET))
+                && self.settings_in_market)
+        {
+            self.settings_in_market = false;
             let outcome = self.settings.show(ui.ctx());
             if outcome == bae_ui::settings::Outcome::None {
                 if let Some(draft) = self.settings.take_display_preview() {

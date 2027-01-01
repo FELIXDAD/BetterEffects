@@ -109,22 +109,10 @@ fn folders_are_listed_and_buttons_are_for_the_row_chosen() {
         folder("/ae", Whose::AfterEffects, Some(12)),
         folder("/mine", Whose::Added, Some(3)),
     ];
-    h.state_mut().workspace.set_folders(&folders, &[]);
+    h.state_mut().workspace.set_folders(&folders);
     settle(&mut h);
-    // (There is nothing below the folders while every plug-in is used.)
-    assert!(h.query_by_label(crate::folders::UNUSED).is_none());
-    let unused = |why: &str| bae_aex::catalog::Unused {
-        path: "/ae/Glow.aex".into(),
-        why: format!("{}{why}", bae_aex::catalog::NOT_HERE),
-        effects: Vec::new(),
-    };
-    let unused = [unused("beside.dll"), unused("once is enough")];
-    h.state_mut().workspace.set_folders(&folders, &unused);
-    settle(&mut h);
-    h.get_by_label(crate::folders::UNUSED);
-    h.get_by_label("Glow.aex");
-    h.get_by_label_contains("Missing files: beside.dll");
-    assert!(h.query_by_label_contains("once is enough").is_none());
+    h.get_by_label("Manage Installed Plug-ins...");
+    assert!(h.query_by_label("Plug-ins Not Loaded").is_none());
     let greyed = |h: &Ui, label: &str| h.get_by_label(label).accesskit_node().is_disabled();
     assert!(greyed(&h, "Remove") && greyed(&h, "Open Folder"));
     h.get_by_label_contains("/ae, ").click();

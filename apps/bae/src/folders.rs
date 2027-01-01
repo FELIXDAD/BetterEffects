@@ -1,12 +1,11 @@
 //! Preferences ▸ Plug-in & Script Folders: where BAE looks for plug-ins and scripts and how many
-//! are in each folder, the folders the user adds, the plug-ins found that are not used and why,
+//! are in each folder, the folders the user adds,
 //! and searching again while BAE runs.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bae_aex::Whose;
-use bae_aex::catalog::Unused;
 use bae_platform::AppDirs;
 use bae_prefs::{Preferences, keys};
 use bae_ui::settings::TableRow;
@@ -263,7 +262,7 @@ pub fn connect(app: &bae_app::App, market: &Arc<bae_ui_market::Service>) {
 /// What a worker says.
 #[derive(Debug)]
 pub enum Told {
-    List(Vec<Folder>, Vec<Unused>),
+    List(Vec<Folder>),
     /// A search is over: a notice.
     Searched(String),
 }
@@ -302,12 +301,7 @@ impl Searcher {
 
     /// Tells the folders there are with those `added`.
     pub fn list(&self, added: Vec<PathBuf>) {
-        self.run("bae-folders", move |me| {
-            Told::List(
-                list(&me.dirs, &added),
-                bae_aex::unused(me.plug_ins.as_ref()),
-            )
-        });
+        self.run("bae-folders", move |me| Told::List(list(&me.dirs, &added)));
     }
 
     /// Looks for plug-ins and scripts again, from now on also in those `added`.
