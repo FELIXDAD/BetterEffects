@@ -1635,6 +1635,10 @@ impl Workspace {
             }
             return None;
         }
+        if inv.id == super::about::JOIN {
+            bae_platform::open(std::path::Path::new(bae_platform::links::QQ_GROUPS[0].join));
+            return None;
+        }
         if inv.id == super::performance::LOWER {
             let mut prefs = (*self.prefs.current()).clone();
             super::performance::lower(&mut prefs);

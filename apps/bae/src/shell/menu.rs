@@ -248,6 +248,12 @@ pub fn extra_items() -> Vec<(&'static str, MenuItemSpec)> {
             .group(10)
             .order(2),
         ),
+        (
+            "shell.help.join_qq_group",
+            MenuItemSpec::new(&["Help"], "Join the QQ Group", crate::ui::about::JOIN)
+                .group(10)
+                .order(3),
+        ),
         // File ▸ Collaborate: whoever opens a project folder edits it with
         // the others; what is left here is to look at who and what.
         (
