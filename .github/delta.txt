@@ -1,0 +1,44 @@
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -179,0 +180,3 @@ pub enum QueueEvent {
++++ b/crates/bae-aex-runner/examples/monitor_answers.rs
+@@ -44,0 +45,9 @@ unsafe fn observe(
+@@ -67,0 +77,5 @@ unsafe fn inspect(m: &ae::AEGP_MemorySuite1, h: Mem, text: bool) -> String {
+@@ -97,0 +112,8 @@ unsafe fn inspect(m: &ae::AEGP_MemorySuite1, h: Mem, text: bool) -> String {
+@@ -248 +270 @@ unsafe extern "C" fn frame(p: Data, s: Id, i: Id, f: Id) -> E {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -154 +154 @@ out_flags2	PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	part	自绘回调结束再取图
+@@ -160,2 +160,2 @@ AEGP RenderQueue Monitor Suite	AEGP_GetJobItemID	part	以本批次原始顺序
+@@ -163,2 +163,2 @@ AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModules	part	当前任务
+@@ -167,2 +167,2 @@ AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleWarning	part	只读指
+@@ -170 +170 @@ AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleProperties	part	指
++++ b/crates/bae-aex-runner/src/aegp/monitor.rs
+@@ -147,0 +148,15 @@ pub(crate) fn notify(event: Arc<QueueEvent>) {
+@@ -311 +326,6 @@ unsafe extern "C" fn warning(s: Id, i: Id, m: N, n: N, out: *mut Mem) -> E {
+@@ -314 +334,5 @@ fn frame(i: Id, f: Id) -> Option<usize> {
+@@ -319 +343,4 @@ fn frame(i: Id, f: Id) -> Option<usize> {
+@@ -323 +350,3 @@ unsafe extern "C" fn frame_count(s: Id, i: Id, f: Id, out: *mut N) -> E {
+@@ -335 +364 @@ unsafe extern "C" fn frame_value(s: Id, i: Id, f: Id, n: N, k: *mut Mem, v: *mut
+@@ -341,3 +370,5 @@ unsafe extern "C" fn frame_value(s: Id, i: Id, f: Id, n: N, k: *mut Mem, v: *mut
+@@ -352 +383 @@ unsafe extern "C" fn frame_value(s: Id, i: Id, f: Id, n: N, k: *mut Mem, v: *mut
+@@ -427,0 +459 @@ fn thumbnails_are_scoped_to_the_current_frame_and_can_be_queried_without_copying
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -96,0 +97 @@ fn only_consecutive_updates_of_the_same_job_are_coalesced() {
++++ b/crates/bae-aex-runner/tests/stays.rs
+@@ -248,0 +249,77 @@ fn point_tracking_uses_the_selected_world_and_keeps_context_between_frames() {
+@@ -316,0 +394 @@ fn a_queue_listener_stays_without_an_idle_hook() {
++++ b/crates/bae-ui-motion/src/render_queue.rs
+@@ -909,0 +910,10 @@ impl Frames {
+@@ -914,6 +924,2 @@ impl Frames {
+@@ -3126,0 +3133 @@ pub(crate) fn run_worker(
+@@ -3146,29 +3153,5 @@ pub(crate) fn run_worker(
+@@ -3180 +3162,0 @@ pub(crate) fn run_worker(
+@@ -3226,0 +3209,5 @@ pub(crate) fn run_worker(
+@@ -3235,0 +3223,4 @@ pub(crate) fn run_worker(
+@@ -3269,6 +3260,2 @@ pub(crate) fn run_worker(
+@@ -3279 +3266 @@ pub(crate) fn run_worker(
++++ b/crates/bae-ui-motion/src/render_queue/scripting.rs
+@@ -231,0 +232,77 @@ fn output_settings(item: &QueueItem, o: &QueueOutput, comp: Option<&CompInfo>) -
++++ b/crates/bae-ui-motion/src/render_queue/scripting/tests.rs
+@@ -402,0 +403,48 @@ fn queue_depth_is_per_item_and_independent_of_output() {
++++ b/docs/spec/aex-compat.md
+@@ -515 +515,2 @@ AEGP RenderQueue Monitor 的监听器可以在通用插件启动时登记。即

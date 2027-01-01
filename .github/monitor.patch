@@ -1,0 +1,103 @@
+diff --git a/crates/bae-aex-runner/src/aegp/monitor.rs b/crates/bae-aex-runner/src/aegp/monitor.rs
+index 3033f0992f6..583952b072c 100644
+--- a/crates/bae-aex-runner/src/aegp/monitor.rs
++++ b/crates/bae-aex-runner/src/aegp/monitor.rs
+@@ -145,6 +145,21 @@ pub(crate) fn notify(event: Arc<QueueEvent>) {
+                     .AEGP_RQM_RenderJobItemUpdated
+                     .map(|f| f(&mut data, session, *item, *done as Id)),
+                 QueueEvent::Finished { item, status } => {
++                    if let End::Failed(message) = status
++                        && let Some(report) = h.AEGP_RQM_RenderJobItemReportLog
++                    {
++                        let handle = utf16_handle(message);
++                        let code = report(&mut data, session, *item, 1, handle);
++                        super::script::free_mem(handle);
++                        if code != 0 {
++                            eprintln!("bae-aex-runner: queue error listener failed ({code})");
++                        }
++                        if !ALL.with_borrow(|all| {
++                            all.iter().any(|x| (x.plugin, x.data) == (l.plugin, l.data))
++                        }) {
++                            continue;
++                        }
++                    }
+                     let end = match status {
+                         End::Done => ae::AEGP_RQM_FinishedStatus_AEGP_RQM_FinishedStatus_SUCCEEDED,
+                         End::Stopped => ae::AEGP_RQM_FinishedStatus_AEGP_RQM_FinishedStatus_ABORTED,
+@@ -308,19 +323,33 @@ unsafe extern "C" fn warning(s: Id, i: Id, m: N, n: N, out: *mut Mem) -> E {
+         Some(utf16_handle(module(all, i, m)?.warnings.get(n as usize)?))
+     })
+ }
+-fn frame(i: Id, f: Id) -> Option<usize> {
++struct Progress {
++    total: usize,
++    at: Option<(i64, bae_model::Time)>,
++}
++
++fn frame(i: Id, f: Id) -> Option<Progress> {
+     FRAME.with_borrow(|slot| {
+         let QueueEvent::Frame {
+-            item, done, total, ..
++            item,
++            done,
++            total,
++            at,
++            ..
+         } = slot.as_deref()?
+         else {
+             return None;
+         };
+-        (*item == i && f == *done as Id).then_some(*total)
++        (*item == i && f == *done as Id).then_some(Progress {
++            total: *total,
++            at: *at,
++        })
+     })
+ }
+ unsafe extern "C" fn frame_count(s: Id, i: Id, f: Id, out: *mut N) -> E {
+-    get(s, out, |_, _| frame(i, f).map(|_| 2))
++    get(s, out, |_, _| {
++        frame(i, f).map(|frame| if frame.at.is_some() { 4 } else { 2 })
++    })
+ }
+ unsafe extern "C" fn frame_value(s: Id, i: Id, f: Id, n: N, k: *mut Mem, v: *mut Mem) -> E {
+     // SAFETY: the two optional outputs are the plug-in's.
+@@ -332,15 +361,17 @@ unsafe extern "C" fn frame_value(s: Id, i: Id, f: Id, n: N, k: *mut Mem, v: *mut
+             v.write(std::ptr::null_mut());
+         }
+     }
+-    let Some(total) = frame(i, f) else {
++    let Some(frame) = frame(i, f) else {
+         return bad();
+     };
+     if k == v || batch(|id, _, _| id) != Some(s) {
+         return bad();
+     }
+-    let (name, value) = match n {
+-        0 => ("Frame", f),
+-        1 => ("Total Frames", total as Id),
++    let (name, value) = match (n, frame.at) {
++        (0, _) => ("Frame", f.to_string()),
++        (1, _) => ("Total Frames", frame.total.to_string()),
++        (2, Some((number, _))) => ("Frame Number", number.to_string()),
++        (3, Some((_, time))) => ("Time", time.as_seconds().to_string()),
+         _ => return bad(),
+     };
+     // SAFETY: distinct outputs, checked above.
+@@ -349,7 +380,7 @@ unsafe extern "C" fn frame_value(s: Id, i: Id, f: Id, n: N, k: *mut Mem, v: *mut
+             k.write(utf16_handle(name));
+         }
+         if !v.is_null() {
+-            v.write(utf16_handle(&value.to_string()));
++            v.write(utf16_handle(&value));
+         }
+     }
+     ok()
+@@ -425,6 +456,7 @@ fn thumbnails_are_scoped_to_the_current_frame_and_can_be_queried_without_copying
+         item: 9,
+         done: 2,
+         total: 3,
++        at: None,
+         thumbnail: Some((2, 1, vec![4; 8])),
+     })));
+     let (mut w, mut h) = (0, 0);
