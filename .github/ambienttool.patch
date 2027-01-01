@@ -1,0 +1,149 @@
+diff --git a/crates/bae-aex-host/src/general.rs b/crates/bae-aex-host/src/general.rs
+index a9f89ff557c..0e29ae1bd73 100644
+--- a/crates/bae-aex-host/src/general.rs
++++ b/crates/bae-aex-host/src/general.rs
+@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
+ /// What a runner asks while its plug-in waits for it.
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub enum Question {
++    /// Read the toolbar or choose an extended suite tool.
++    Tool(Option<u8>),
+     /// Viewer conversion of premultiplied RGBA. IEEE words preserve float
+     /// channels verbatim across the JSON command channel.
+     View(Vec<[u32; 4]>),
+@@ -49,6 +51,7 @@ impl Question {
+     /// The answer where nothing is known of other plug-ins.
+     pub fn unknown(&self) -> Answer {
+         match self {
++            Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
+             Question::View(_) | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
+             Question::WhoOffers { .. } => Answer::Plugin(None),
+             Question::Offered => Answer::Noted,
+@@ -60,6 +63,8 @@ impl Question {
+ /// The answer to a [`Question`].
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub enum Answer {
++    /// Active extended tool, if the toolbar was available.
++    Tool(Option<u8>),
+     /// Current display transform key and the corresponding converted batch.
+     View(u64, Vec<[u32; 4]>),
+     /// The user asked this particular operation to stop.
+@@ -150,6 +155,7 @@ impl General {
+     /// Answers `question`.
+     pub fn answer(&self, question: &Question) -> Answer {
+         match question {
++            Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
+             Question::View(_) | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
+             Question::WhoOffers { from, suite, not } => {
+                 Answer::Plugin(self.who_offers(from, suite, not.as_deref()))
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 0ca19892594..c925752a51b 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -2488,6 +2488,7 @@ impl Runner {
+             ("BAE_AEX_PANELS", "1"),
+             ("BAE_AEX_AREAS", "1"),
+             ("BAE_AEX_VIEW", "1"),
++            ("BAE_AEX_TOOLS", "1"),
+         ];
+         if plugin.is_some() && cuda.is_none() {
+             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
+diff --git a/crates/bae-aex-host/src/windows.rs b/crates/bae-aex-host/src/windows.rs
+index 9b4412a1b50..653814355be 100644
+--- a/crates/bae-aex-host/src/windows.rs
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -556,3 +556,19 @@ pub(crate) fn view_pixels(bits: Vec<[u32; 4]>) -> crate::general::Answer {
+         None => Answer::Noted,
+     }
+ }
++
++type Toolbar = Box<dyn Fn(Option<u8>) -> Option<u8> + Send + Sync>;
++static TOOLBAR: Mutex<Option<Toolbar>> = Mutex::new(None);
++
++/// Connect the active toolbar without polling it on every frame.
++pub fn install_toolbar(toolbar: impl Fn(Option<u8>) -> Option<u8> + Send + Sync + 'static) {
++    *lock(&TOOLBAR) = Some(Box::new(toolbar));
++}
++
++pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
++    let current = lock(&TOOLBAR).as_ref()?(id)?;
++    if id.is_some() {
++        changed();
++    }
++    Some(current)
++}
+diff --git a/crates/bae-aex-runner/src/general.rs b/crates/bae-aex-runner/src/general.rs
+index a7dfa453fb3..dd6adfac5e5 100644
+--- a/crates/bae-aex-runner/src/general.rs
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -147,6 +147,18 @@ pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
+         && matches!(ask(Question::Panel(update)), Some(Answer::Noted))
+ }
+ 
++/// Outside a custom control's event, go directly to the live toolbar.
++pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
++    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_TOOLS").is_some()) {
++        return None;
++    }
++    match ask(Question::Tool(id))? {
++        Answer::Tool(current) => current,
++        _ => None,
++    }
++}
++
+ /// Ask for the current view transform or apply it to a bounded pixel batch.
+ pub(crate) fn view(pixels: Vec<[u32; 4]>) -> Option<(u64, Vec<[u32; 4]>)> {
+     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+diff --git a/crates/bae-aex-runner/src/host/events.rs b/crates/bae-aex-runner/src/host/events.rs
+index cbef02d9b77..841b8399695 100644
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -106,12 +106,21 @@ fn legacy_tool(id: i32) -> ae::PF_SuiteTool {
+     choice as _
+ }
+ 
++fn active_tool() -> i32 {
++    if !CAPTURING.load(Ordering::Relaxed)
++        && let Some(id) = crate::general::tool(None)
++    {
++        return id.into();
++    }
++    TOOL.load(Ordering::Relaxed)
++}
++
+ unsafe extern "C" fn tool(out: *mut ae::PF_SuiteTool) -> ae::PF_Err {
+     // SAFETY: the plug-in's output for this call.
+     let Some(out) = (unsafe { out.as_mut() }) else {
+         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+     };
+-    *out = legacy_tool(TOOL.load(Ordering::Relaxed));
++    *out = legacy_tool(active_tool());
+     0
+ }
+ 
+@@ -120,17 +129,21 @@ unsafe extern "C" fn extended_tool(out: *mut ae::PF_ExtendedSuiteTool) -> ae::PF
+     let Some(out) = (unsafe { out.as_mut() }) else {
+         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+     };
+-    *out = TOOL.load(Ordering::Relaxed) as _;
++    *out = active_tool() as _;
+     0
+ }
+ 
+ unsafe extern "C" fn set_tool(id: ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
+     let id = id as i32;
+-    if !matches!(id, 1..=15 | 17..=27 | 29..=44) || !CAPTURING.load(Ordering::Relaxed) {
++    if !matches!(id, 1..=15 | 17..=27 | 29..=44) {
++        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
++    }
++    if CAPTURING.load(Ordering::Relaxed) {
++        CHOSEN_TOOL.store(id, Ordering::Relaxed);
++    } else if crate::general::tool(Some(id as u8)) != Some(id as u8) {
+         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+     }
+     TOOL.store(id, Ordering::Relaxed);
+-    CHOSEN_TOOL.store(id, Ordering::Relaxed);
+     0
+ }
+ 

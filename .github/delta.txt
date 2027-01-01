@@ -1,0 +1,47 @@
++++ b/crates/bae-aex-host/src/general.rs
+@@ -21,0 +22,5 @@ pub enum Question {
+@@ -49 +54,2 @@ impl Question {
+@@ -59,0 +66,4 @@ pub enum Answer {
+@@ -148 +158,2 @@ impl General {
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -2489,0 +2490,2 @@ impl Runner {
+@@ -3103,0 +3106,5 @@ impl Runner {
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -528,0 +529,46 @@ fn palette_slots_coalesce_without_overwriting_other_colors() {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -45,3 +45,3 @@ PF AE App Suite	PF_AppProgressDialogUpdate	part	更新百分比或不定长进
+@@ -118 +118 @@ PF Color Settings Suite	AEGP_GetBlendingTables	nothing	只有三维渲染器问
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -580,2 +580 @@ pub(super) fn view_suite(version: i32) -> Option<*const std::ffi::c_void> {
+@@ -602,4 +601,45 @@ pub(super) unsafe extern "C" fn to_view_colors(
+@@ -624 +664 @@ pub(super) unsafe extern "C" fn blending_tables(
+@@ -632 +672 @@ pub(super) unsafe extern "C" fn view_changes_colors(
+@@ -707,0 +748,30 @@ mod tests {
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -149,0 +150,24 @@ pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -108,0 +109,9 @@ fn legacy_tool(id: i32) -> ae::PF_SuiteTool {
+@@ -114 +123 @@ unsafe extern "C" fn tool(out: *mut ae::PF_SuiteTool) -> ae::PF_Err {
+@@ -123 +132 @@ unsafe extern "C" fn extended_tool(out: *mut ae::PF_ExtendedSuiteTool) -> ae::PF
+@@ -129 +138,6 @@ unsafe extern "C" fn set_tool(id: ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
+@@ -133 +146,0 @@ unsafe extern "C" fn set_tool(id: ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
++++ b/crates/bae-ui-motion/src/display_color.rs
+@@ -334,0 +335,8 @@ pub(crate) fn current() -> Current {
+@@ -392,0 +401,15 @@ mod tests {
++++ b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+@@ -172 +172 @@ pub(crate) struct Asked<'a> {
+@@ -221 +221 @@ fn tool_id(tool: crate::tools::Tool) -> u8 {
++++ b/crates/bae-ui-motion/src/lib.rs
+@@ -250,0 +251 @@ impl AppModule for MotionUiModule {
+@@ -349,0 +351 @@ impl AppModule for MotionUiModule {
++++ b/crates/bae-ui-motion/src/tools/mod.rs
+@@ -1425,0 +1426,11 @@ impl SharedTools {
+@@ -1435,0 +1447,19 @@ impl SharedTools {
++++ b/crates/bae-aex-runner/src/aegp/later/draw.rs
+@@ -47,0 +48,45 @@ impl Drop for Request {
+@@ -50,0 +96 @@ struct Batch {
+@@ -62 +108 @@ impl Draw {
+@@ -64,0 +111 @@ impl Draw {
+@@ -69,0 +117,4 @@ impl Draw {
+@@ -106,0 +158,8 @@ pub(super) fn ask(
+@@ -109,0 +169,3 @@ pub(super) fn ask(
