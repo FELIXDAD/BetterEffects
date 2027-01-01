@@ -373,11 +373,11 @@
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetTimeStep	做了		aegp/pictures.rs		
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetWorldType	做了		aegp/pictures.rs	有	
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetWorldType	做了		aegp/pictures.rs		
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetDownsampleFactor	做了		aegp/pictures.rs:148		
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetDownsampleFactor	做了		aegp/render.rs:347	有	
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetDownsampleFactor	做了		aegp/pictures.rs:159		
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetMatteMode	做了		aegp/layers.rs:849		
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetMatteMode	做了		aegp/pictures.rs		
-接口函数	AEGP Layer Render Options Suite	2	AEGP_NewFromDownstreamOfEffect	做了				
+接口函数	AEGP Layer Render Options Suite	2	AEGP_NewFromDownstreamOfEffect	做了		aegp/render.rs:201	有	
 接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetCompNumLayers	做了		aegp.rs:821	有	量过
 接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetCompLayerByIndex	做了		aegp.rs:848	有	量过
 接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetActiveLayer	做了		aegp/layers.rs:203	有	量过
@@ -468,12 +468,12 @@
 接口函数	AEGP Math Suite	1	AEGP_Matrix3ToMatrix4	做了		aegp/math.rs:97		
 接口函数	AEGP Math Suite	1	AEGP_MultiplyMatrix4by3	做了		aegp/math.rs:108		
 接口函数	AEGP Math Suite	1	AEGP_MatrixDecompose4	做了		aegp/math.rs:125	有	
-接口函数	AEGP Memory Suite	1	AEGP_NewMemHandle	做了		aegp/script.rs:272		
+接口函数	AEGP Memory Suite	1	AEGP_NewMemHandle	做了		aegp/script.rs:294	有	
 接口函数	AEGP Memory Suite	1	AEGP_FreeMemHandle	做了		aegp/script.rs:290	有	
 接口函数	AEGP Memory Suite	1	AEGP_LockMemHandle	做了		aegp/script.rs:301	有	
 接口函数	AEGP Memory Suite	1	AEGP_UnlockMemHandle	做了		aegp/script.rs:313		
 接口函数	AEGP Memory Suite	1	AEGP_GetMemHandleSize	做了		aegp/script.rs:318		
-接口函数	AEGP Memory Suite	1	AEGP_ResizeMemHandle	做了		aegp/script.rs:333		
+接口函数	AEGP Memory Suite	1	AEGP_ResizeMemHandle	做了		aegp/script.rs:355	有	
 接口函数	AEGP Memory Suite	1	AEGP_SetMemReportingOn	一半	开关助手进程退出时的泄漏报告，在结束钩子之后才统计。AE 的报错时机待测	aegp/script.rs:374		
 接口函数	AEGP Memory Suite	1	AEGP_GetMemStats	一半	按插件编号统计本套件未归还的句柄数量和总字节数，包含调整后的大小。按公开说明实现，待 AE 对照	aegp/script.rs:399	有	
 接口函数	AEGP Output Module Suite	4	AEGP_GetOutputModuleByIndex	做了		aegp/queue.rs:354	有	
@@ -579,7 +579,7 @@
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetFieldRender	一半	读取保存的场选择，逐行素材设置三种场的出图已对照，读回值待测	aegp/pictures.rs:169		
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetWorldType	做了		aegp/pictures.rs	有	
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetWorldType	做了		aegp/pictures.rs		
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetDownsampleFactor	做了		aegp/pictures.rs:148		
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetDownsampleFactor	做了		aegp/pictures.rs:176	有	
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetDownsampleFactor	做了		aegp/pictures.rs:159		
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetRegionOfInterest	做了		aegp/pictures.rs:198	有	
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetRegionOfInterest	做了		aegp/pictures.rs:181		
@@ -614,12 +614,12 @@
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_GetReceiptWorld	做了		aegp/render.rs:583	有	
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_GetRenderedRegion	做了		aegp/render.rs	有	
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_IsRenderedFrameSufficient	做了		aegp/item_sound.rs:103	有	量过
-接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderNewItemSoundData	一半	画帧时不给	aegp/script.rs:562	有	
+接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderNewItemSoundData	一半	画帧时不给	aegp/item_sound.rs:78		
 接口函数	AEGP Render Suite	2 3 5 8	AEGP_GetCurrentTimestamp	做了		aegp/pictures.rs:385	有	量过
 接口函数	AEGP Render Suite	2 3 5 8	AEGP_HasItemChangedSinceTimestamp	做了		aegp/pictures.rs:369	有	量过
 接口函数	AEGP Render Suite	2 3 5 8	AEGP_IsItemWorthwhileToRender	做了		aegp/render.rs:903	有	量过
 接口函数	AEGP Render Suite	2 3 5 8	AEGP_CheckinRenderedFrame	做了	不用做事：我们试的那样 AE 也拒绝	aegp/render.rs:903		
-接口函数	AEGP Render Suite	3 5 8	AEGP_GetReceiptGuid	做了				
+接口函数	AEGP Render Suite	3 5 8	AEGP_GetReceiptGuid	做了		aegp/render.rs:700	有	
 接口函数	AEGP Render Suite	5 8	AEGP_RenderAndCheckoutLayerFrame	一半	画帧可按独立横纵步长取本合成或嵌套合成的图层，使用目标合成时间。更高分辨率的原始细节待接	aegp/render.rs:681	有	量过
 接口函数	AEGP Render Suite	8	AEGP_RenderAndCheckoutLayerFrame_Async	一半	常驻插件按工程快照启动后台取图，回到发起线程交还。取消时返回 517 与仍需归还的回执	aegp/later.rs:48	有	量过
 接口函数	AEGP Render Suite	8	AEGP_CancelAsyncRequest	做了		aegp/later.rs:86	有	量过
@@ -762,8 +762,8 @@
 接口函数	PF AE App Suite	1 6 7	PF_AppColorPickerDialog	做了		aegp.rs:3563	有	
 接口函数	PF AE App Suite	1 6 7	PF_GetMouse	做了		aegp.rs:3605		
 接口函数	PF AE App Suite	1 6 7	PF_InvalidateRect	做了		aegp.rs:3594		
-接口函数	PF AE App Suite	1 6 7	PF_ConvertLocalToGlobal	做了		aegp.rs:3614		
-接口函数	PF AE App Suite	1 6 7	PF_GetColorAtGlobalPoint	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	PF AE App Suite	1 6 7	PF_ConvertLocalToGlobal	做了		aegp.rs:3708	有	
+接口函数	PF AE App Suite	1 6 7	PF_GetColorAtGlobalPoint	一半	自绘事件在所在 BAE 窗口单次读回并按物理像素方形取样；跨窗口、窗口外或无结果返回 515	aegp.rs:3682	有	量过
 接口函数	PF AE App Suite	1	PF_CreateNewAppProgressDialog	一半	在状态栏显示最近创建的进度及取消按钮。单独运行辅助进程时仍能创建和释放句柄	aegp/dialogs.rs:61	有	量过
 接口函数	PF AE App Suite	1	PF_AppProgressDialogUpdate	一半	状态栏显示百分比或不定长进度，用户取消后在更新时通知插件。无界面时不取消	aegp/dialogs.rs:88	有	量过
 接口函数	PF AE App Suite	1	PF_DisposeAppProgressDialog	做了		aegp/dialogs.rs:97	有	量过
