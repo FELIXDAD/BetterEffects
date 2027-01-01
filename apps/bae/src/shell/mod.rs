@@ -4581,7 +4581,8 @@ impl Shell {
             "file": loaded.extension.script_path,
             "time_limit": crate::cep::EVAL_TIME_LIMIT,
         });
-        let (changed, report) = self.run_session_script(event_loop, params, Some(panel));
+        let (changed, report) =
+            self.run_session_script(event_loop, params, Some((panel, !loaded.is_background())));
         if changed {
             if let Some(menu) = &mut self.menu {
                 menu.set_undo_state(self.document.undo_state());
@@ -4664,7 +4665,8 @@ impl Shell {
                 "file": path,
                 "time_limit": crate::cep::EVAL_TIME_LIMIT,
             });
-            let (_, report) = self.run_session_script(event_loop, params, Some(panel));
+            let (_, report) =
+                self.run_session_script(event_loop, params, Some((panel, !loaded.is_background())));
             if let Some(error) = report.ok().and_then(said_where) {
                 let error = bae_cep::quiet::quiet(&error);
                 tracing::warn!("CEP panel {}: host script: {error}", loaded.extension.id);
