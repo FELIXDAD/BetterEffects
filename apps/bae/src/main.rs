@@ -50,6 +50,10 @@ mod sharing_read_only;
 mod sharing_safety;
 mod shell;
 mod startup;
+#[cfg(any(windows, target_os = "macos"))]
+mod team_host;
+mod team_link;
+mod team_setup;
 mod ui;
 #[cfg(test)]
 mod ui_text;
@@ -225,6 +229,8 @@ fn assemble_modules(mut builder: AppBuilder) -> AppBuilder {
         .add_module(bae_ui_collab::CollabUiModule)
         // Window ▸ Plug-in Market….
         .add_module(bae_ui_market::MarketUiModule);
+    #[cfg(any(windows, target_os = "macos"))]
+    builder.insert_resource(bae_ui_collab::TeamHost(team_host::prepare));
     // Layer sources drawn by other workstreams (05: shape and text layers), used by the
     // renderer and `bae render`.
     if let Err(error) = builder.register_arc::<dyn bae_render::SourceProvider>(

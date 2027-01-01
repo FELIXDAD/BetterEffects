@@ -313,6 +313,7 @@ enum UserEvent {
     /// see `open_documents`) or a later launch of BAE (Explorer, the command
     /// line), which hands them over and exits. Empty: just come forward.
     OpenFiles(Vec<std::path::PathBuf>),
+    Invitation(Option<bae_platform::invitation::Invitation>),
     #[cfg(target_os = "macos")]
     Render(bae_ui_motion::render_queue::RenderEvent),
     /// macOS wants BAE to quit, and there is something to ask ([`mac_quit`]).
@@ -512,7 +513,13 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
                 let forwarded = global
                     .open
                     .iter()
-                    .map(std::path::absolute)
+                    .map(|path| {
+                        if bae_platform::invitation::custom_url(path) {
+                            Ok(path.clone())
+                        } else {
+                            std::path::absolute(path)
+                        }
+                    })
                     .collect::<std::io::Result<Vec<_>>>()
                     .and_then(|paths| {
                         bae_platform::single_instance::forward(&dirs.state, INSTANCE, &paths)
@@ -588,7 +595,11 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         let proxy = std::sync::Mutex::new(proxy.clone());
         let served = instance.serve(move |paths| {
             let proxy = proxy.lock().unwrap();
-            let _ = proxy.send_event(UserEvent::OpenFiles(paths));
+            let event = match bae_platform::invitation::incoming(&paths) {
+                Some(invite) => UserEvent::Invitation(invite),
+                None => UserEvent::OpenFiles(paths),
+            };
+            let _ = proxy.send_event(event);
         });
         if let Err(error) = served {
             tracing::warn!("projects opened while BAE runs cannot reach it: {error}");
@@ -612,7 +623,11 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         let proxy = std::sync::Mutex::new(proxy.clone());
         open_documents::install(move |paths| {
             let proxy = proxy.lock().unwrap();
-            let _ = proxy.send_event(UserEvent::OpenFiles(paths));
+            let event = match bae_platform::invitation::incoming(&paths) {
+                Some(invite) => UserEvent::Invitation(invite),
+                None => UserEvent::OpenFiles(paths),
+            };
+            let _ = proxy.send_event(event);
         });
     }
 
@@ -662,19 +677,25 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     // `bae <project>`: open it now. One project at a time, like AE.
     let mut startup_error = None;
     let settings = prefs.current();
-    let startup = global.open.first().map(|p| p.as_path()).or_else(|| {
-        if global.safe_mode {
-            None
-        } else {
-            files::template_path(&settings)
-        }
-    });
+    let incoming = bae_platform::invitation::incoming(&global.open);
+    let startup = global
+        .open
+        .first()
+        .map(|p| p.as_path())
+        .or_else(|| {
+            if global.safe_mode {
+                None
+            } else {
+                files::template_path(&settings)
+            }
+        })
+        .filter(|_| incoming.is_none());
     // `bae Film.aep` (and double-clicking one): read like File > Open
     // Project, on a worker once the window is up.
     let startup_ae = global
         .open
         .first()
-        .filter(|p| files::opens_as_ae(p))
+        .filter(|p| incoming.is_none() && files::opens_as_ae(p))
         .map(|p| open_files_invocation(std::slice::from_ref(p)));
     // The smoke test needs a synchronous exit code. Normal startup presents
     // an empty project before attempting the preferred template.
@@ -776,7 +797,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         crash_copy.clone_from(&crash.copy);
         workspace.offer_crash_repair(crash.copy, crash.card);
     }
-    if startup.is_none() && global.smoke_test.is_none() && !global.safe_mode {
+    if incoming.is_none() && startup.is_none() && global.smoke_test.is_none() && !global.safe_mode {
         workspace.start_without_project();
     }
     if global.smoke_test.is_none() && !global.safe_mode && starts_for_its_user() {
@@ -929,7 +950,9 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             let autosave = std::mem::take(&mut shell.autosave);
             shell.autosave = autosave.noted_in(note, crash_copy, ended_badly);
         }
-        if let Some(path) = global.open.first() {
+        if let Some(invite) = incoming {
+            bae_ui_collab::present_invitation(shell.app.resources(), invite);
+        } else if let Some(path) = global.open.first() {
             shell.opened(path);
         }
         crate::file_association::register_open_with();
@@ -1845,6 +1868,7 @@ impl Shell {
         let preferred = files::template_path(&prefs);
         let defer = inv.id == ids::NEW_PROJECT
             && inv.params.get("script_window").is_none()
+            && inv.params.get("join_hub").is_none()
             && inv.params.get("template").is_none();
         // Saves record the open comps; another project restores its own.
         let outcome = self.with_dialogs(inv, |shell, dialogs| {
@@ -1854,7 +1878,7 @@ impl Shell {
                 &mut shell.workspace,
                 dialogs,
                 inv,
-                preferred.filter(|_| !defer),
+                preferred.filter(|_| !defer && inv.params.get("join_hub").is_none()),
             )
         });
         if outcome == Some(files::FileOutcome::Replaced) {
@@ -1872,8 +1896,7 @@ impl Shell {
         if let (Some(files::FileOutcome::Replaced), Some(hub)) =
             (&outcome, inv.params.get("join_hub"))
         {
-            let text = |key: &str| hub[key].as_str().unwrap_or("").to_owned();
-            self.start_hub(&text("address"), &text("project"), true);
+            self.start_hub(hub, true);
         }
         // A cancelled or failed save, or Save a Copy, changes nothing.
         let placed = inv.id != ids::SAVE_A_COPY
@@ -2206,10 +2229,18 @@ impl Shell {
             // Open Project, then sharing once the project is read (the
             // parameter survives the unsaved-changes question's rerun).
             crate::collab::ids::JOIN => {
-                self.run_file_command(&Invocation::with_params(
-                    ids::OPEN_PROJECT,
-                    serde_json::json!({ "join": true }),
-                ));
+                let mut params = serde_json::json!({"join":true});
+                if !inv.params.is_null() {
+                    let Some((bae_platform::connections::Place::Folder(folder), project, _)) = self
+                        .app
+                        .resource::<Arc<bae_ui_collab::HubLogin>>()
+                        .and_then(|l| l.take(&inv.params))
+                    else {
+                        return;
+                    };
+                    params["path"] = serde_json::json!(folder.join(project));
+                }
+                self.run_file_command(&Invocation::with_params(ids::OPEN_PROJECT, params));
             }
             crate::collab::ids::STOP => {
                 let shared = self.document.sharing().is_some();
@@ -2232,12 +2263,18 @@ impl Shell {
                 }
             }
             bae_ui_collab::ids::SHARE_HUB => {
-                let text = |key: &str| inv.params[key].as_str().unwrap_or("").to_owned();
-                self.start_hub(&text("address"), &text("project"), false);
+                self.start_hub(&inv.params, false);
             }
             // A new project first (after the unsaved-changes question),
             // which joins the hub's once it is open (`run_file_command`).
             bae_ui_collab::ids::JOIN_HUB => {
+                if !self
+                    .app
+                    .resource::<Arc<bae_ui_collab::HubLogin>>()
+                    .is_some_and(|l| l.is_hub_request(&inv.params))
+                {
+                    return;
+                }
                 self.run_file_command(&Invocation::with_params(
                     ids::NEW_PROJECT,
                     serde_json::json!({ "join_hub": inv.params }),
@@ -2271,22 +2308,29 @@ impl Shell {
         (client, wake)
     }
 
-    /// Share the open project as `project` on the hub at `address`, or
-    /// (`join`: in the new project of Join Hub Project…) join it, taking the
-    /// stack the hub's project was published with; with the token the
-    /// dialog left.
-    fn start_hub(&mut self, address: &str, project: &str, join: bool) {
-        let (client, wake) = self.link_parts();
-        let token = self
+    /// Connection details never travel through the command stream, even
+    /// when the save prompt defers the New Project command.
+    fn start_hub(&mut self, request: &serde_json::Value, join: bool) {
+        use bae_platform::connections::Place;
+        let Some((place, project, token)) = self
             .app
             .resource::<Arc<bae_ui_collab::HubLogin>>()
-            .and_then(|l| l.take_token());
-        if join {
-            self.document
-                .join_hub(address, project, token, client, wake);
-        } else {
-            self.document
-                .share_hub(address, project, token, client, wake);
+            .and_then(|l| l.take(request))
+        else {
+            return;
+        };
+        let (client, wake) = self.link_parts();
+        match place {
+            Place::Secure(peer) => self
+                .document
+                .secure_hub(peer, project, token, client, wake, join),
+            Place::Hub(address) if join => self
+                .document
+                .join_hub(&address, &project, token, client, wake),
+            Place::Hub(address) => self
+                .document
+                .share_hub(&address, &project, token, client, wake),
+            Place::Folder(_) => return,
         }
         self.forget_presence();
         self.publish_collaborators();
@@ -2312,7 +2356,7 @@ impl Shell {
     fn start_sharing(&mut self) {
         let (client, wake) = self.link_parts();
         if let Err(error) = self.document.share(client, wake) {
-            tracing::warn!("editing together: {error:#}");
+            tracing::warn!("could not share the open project");
             self.set_notice(format!("{error:#}"));
         }
         self.forget_presence();
@@ -2335,7 +2379,7 @@ impl Shell {
                 self.publish_collaborators();
             }
             Ok(false) => {}
-            Err(error) => tracing::warn!("editing together: {error:#}"),
+            Err(_) => tracing::warn!("could not join the shared folder"),
         }
         self.publish_sync();
     }
@@ -2356,7 +2400,7 @@ impl Shell {
         let notices = self.document.take_sharing_notices();
         for notice in &notices {
             let text = crate::collab::notice_text(notice, &self.document.display_name());
-            tracing::info!("editing together: {text}");
+            tracing::info!("shared project changed");
             if let crate::document::SharingNotice::Renamed { .. } = notice {
                 self.project_renamed();
             }
@@ -2372,6 +2416,59 @@ impl Shell {
             self.publish_collaborators();
             self.publish_sync();
             self.request_redraw();
+        }
+    }
+
+    /// Only a live session earns a place in Teams. In particular a rejected
+    /// token must not replace the last known working one.
+    fn remember_team(&mut self) {
+        use crate::document::SharedPlace;
+        use bae_platform::connections::Place;
+        let Some(shared) = self.document.sharing_mut() else {
+            return;
+        };
+        if !shared.remember_team || !shared.connection().is_some_and(|link| link.is_online()) {
+            return;
+        }
+        shared.remember_team = false;
+        let (place, project, token) = match &shared.place {
+            SharedPlace::Hub { address, project } => {
+                let Some(bae_sync::Target::Hub { token, .. }) =
+                    shared.connection().map(|link| link.target())
+                else {
+                    return;
+                };
+                let place = shared
+                    .peer
+                    .clone()
+                    .map_or_else(|| Place::Hub(address.clone()), Place::Secure);
+                (place, project.clone(), token.clone())
+            }
+            SharedPlace::Folder(path) => {
+                let (Some(folder), Some(file)) =
+                    (path.parent(), path.file_name().and_then(|n| n.to_str()))
+                else {
+                    return;
+                };
+                (Place::Folder(folder.to_owned()), file.to_owned(), None)
+            }
+        };
+        if let (Some(login), Some(dirs)) = (
+            self.app.resource::<Arc<bae_ui_collab::HubLogin>>(),
+            self.app.resource::<AppDirs>(),
+        ) {
+            let proxy = self.proxy.clone();
+            login.remember(
+                dirs.clone(),
+                place,
+                project,
+                token,
+                Arc::new(move || {
+                    let _ = proxy.send_event(UserEvent::Repaint {
+                        delay: Duration::ZERO,
+                    });
+                }),
+            );
         }
     }
 
@@ -2393,6 +2490,16 @@ impl Shell {
         let Some(pumped) = self.document.pump_sync() else {
             return;
         };
+        self.remember_team();
+        if self.document.sharing().is_some_and(|s| s.ready_for_setup())
+            && let Some(setup) = crate::team_setup::for_join(self.app.resources(), &self.document)
+            && bae_ui_collab::present_setup(self.app.resources(), setup)
+        {
+            if let Some(sharing) = self.document.sharing_mut() {
+                sharing.setup_pending = false;
+            }
+            self.request_redraw();
+        }
         if !pumped.outcome.events.is_empty() {
             self.to_show = Some((Instant::now(), Duration::ZERO));
         }
@@ -2440,7 +2547,7 @@ impl Shell {
             if matches!(error, bae_sync::SyncError::MessageTooLarge { .. }) {
                 tracing::warn!("sync: {error}");
             } else {
-                tracing::debug!("sync: {error}");
+                tracing::debug!("sync link error");
             }
         }
         if !outcome.events.is_empty()
@@ -2691,6 +2798,11 @@ impl Shell {
     /// project edited alone.
     fn publish_sync(&self) {
         let read_only = self.document.read_only();
+        if self.document.sharing().is_none()
+            && let Some(login) = self.app.resource::<Arc<bae_ui_collab::HubLogin>>()
+        {
+            login.disconnected();
+        }
         if let Some(flag) = self.app.resource::<bae_ui::ProjectReadOnly>() {
             flag.set(read_only);
         }
@@ -4334,6 +4446,11 @@ impl Shell {
                     self.start_sharing();
                 } else {
                     self.join_team();
+                }
+                if (join || self.solo_on_network)
+                    && let Some(shared) = self.document.sharing_mut()
+                {
+                    shared.remember_team = true;
                 }
                 if self
                     .document
@@ -6409,6 +6526,15 @@ impl ApplicationHandler<UserEvent> for Shell {
                     view.window.focus_window();
                 }
                 self.pending.push(Invocation::new(ids::QUIT));
+            }
+            UserEvent::Invitation(invite) => {
+                if let Some(view) = &self.view {
+                    view.window.set_minimized(false);
+                    dialogs::to_front(&view.window);
+                }
+                self.workspace.project_opening();
+                bae_ui_collab::present_invitation(self.app.resources(), invite);
+                self.request_redraw();
             }
             UserEvent::OpenFiles(paths) => {
                 if let Some(view) = &self.view {

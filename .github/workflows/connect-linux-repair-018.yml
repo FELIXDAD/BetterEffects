@@ -1,0 +1,101 @@
+name: Team and MCP checks with service lifecycle
+on:
+  push:
+    branches: [tmp/connect-linux-repair-018]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Install Linux development dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev
+          pkg-config --modversion fontconfig
+      - name: Confirm outstanding failures on the old implementation
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD^ --staged --worktree -- crates services/bae-hub Cargo.toml Cargo.lock
+          git apply --index --unidiff-zero tools/ci/team-before.patch
+          expect_failure() {
+            local pattern="$1"
+            shift
+            if cargo test --locked "$@" >"$RUNNER_TEMP/red" 2>&1; then
+              echo 'Test unexpectedly passed'
+              exit 1
+            fi
+            if ! grep -E "$pattern.*FAILED" "$RUNNER_TEMP/red"; then
+              tail -80 "$RUNNER_TEMP/red"
+              exit 1
+            fi
+          }
+          if cargo test --locked -p bae-ui-collab --lib -- members::tests setup::tests >"$RUNNER_TEMP/ui" 2>&1; then
+            exit 1
+          fi
+          grep -E 'error.*(undeclared|cannot find|failed to resolve|unresolved).*(Report|List|Missing)' "$RUNNER_TEMP/ui" || { tail -70 "$RUNNER_TEMP/ui"; exit 1; }
+          if cargo test --locked -p bae-model --lib temporary_matches_end_with_the_document >"$RUNNER_TEMP/model" 2>&1; then
+            exit 1
+          fi
+          grep -E 'error.*(undeclared|cannot find|failed to resolve|unresolved).*LocalMedia' "$RUNNER_TEMP/model" || { tail -50 "$RUNNER_TEMP/model"; exit 1; }
+          expect_failure 'header_limit_applies_before_reading_the_next_line' -p bae-agent --lib -- header_limit_applies_before_reading_the_next_line ambiguous_mcp_headers_are_rejected_before_authorization
+          grep -E 'ambiguous_mcp_headers_are_rejected_before_authorization.*FAILED' "$RUNNER_TEMP/red"
+          before_version=9b3610a26a844a31fea072dfa56e9f09745b8747
+          before_host=c15cb885be080dadb73f4dab21c4c081a984e7e8
+          git fetch --no-tags --depth=1 origin "$before_version" "$before_host"
+          git restore --source="$before_version" --staged --worktree -- crates services/bae-hub Cargo.toml Cargo.lock
+          cp tools/ci/team-previous.rs crates/bae-platform/src/connections.rs
+          expect_failure 'renewed_invitation_updates_the_setup_version' -p bae-platform --lib renewed_invitation_updates_the_setup_version
+      - name: Verify that the previous API cannot serve private routes or reopen an owner
+        if: "!cancelled()"
+        run: |
+          set -euo pipefail
+          before_host=c15cb885be080dadb73f4dab21c4c081a984e7e8
+          git fetch --no-tags --depth=1 origin "$before_host"
+          git restore --source="$before_host" --staged --worktree -- crates services/bae-hub Cargo.toml Cargo.lock
+          git apply --index --unidiff-zero tools/ci/secure-red.patch tools/ci/host-book-red.patch
+          if cargo test --locked -p bae-hub --no-default-features --features team --test hub desktop_services_share >"$RUNNER_TEMP/secure" 2>&1; then exit 1; fi
+          grep -E 'error.*cannot find function.*start_secure' "$RUNNER_TEMP/secure" || { tail -40 "$RUNNER_TEMP/secure"; exit 1; }
+          if cargo test --locked -p bae-platform --lib a_local_service_can_move_adapters >"$RUNNER_TEMP/owner" 2>&1; then exit 1; fi
+          grep -E 'error.*no field.*hosted' "$RUNNER_TEMP/owner" || { tail -40 "$RUNNER_TEMP/owner"; exit 1; }
+      - name: Restore the draft implementations
+        if: always()
+        run: git restore --source=HEAD --staged --worktree -- crates services/bae-hub Cargo.toml Cargo.lock
+      - name: Check only outstanding cases
+        if: "!cancelled()"
+        run: |
+          set -euo pipefail
+          failed=0
+          check() {
+            "$@" || failed=1
+          }
+          check cargo test --locked -p bae-ui-collab --lib -- members::tests setup::tests
+          check cargo test --locked -p bae-model --lib temporary_matches_end_with_the_document
+          check cargo test --locked -p bae-agent --lib -- header_limit_applies_before_reading_the_next_line ambiguous_mcp_headers_are_rejected_before_authorization loopback_hosts_only
+          check cargo test --locked -p bae-agent --test mcp_http endpoint_sessions_auth_and_relay
+          check cargo test --locked -p bae-platform --lib renewed_invitation_updates_the_setup_version
+          check cargo test --locked -p bae-platform --lib a_local_service_can_move_adapters
+          check cargo test --locked -p bae-hub --no-default-features --features team --test hub -- desktop_services_share clients_converge_and_the_hub_keeps_the_project
+          check cargo test --locked -p bae-hub --no-default-features --features team --test invitations shared_counter_survives_restart
+          check cargo test --locked -p bae-hub --test hub http_endpoints_and_tokens
+          exit "$failed"
+      - name: Lint remaining code
+        if: "!cancelled()"
+        run: cargo clippy --locked --keep-going -p bae-platform -p bae-agent -p bae-ui-collab -p bae-hub -p bae-sync --features bae-sync/hub --all-targets -- -D warnings

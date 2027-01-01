@@ -1,0 +1,662 @@
+//! Invitation review and pairing. A link never starts a job by itself.
+use crate::{HubLogin, hub::Answer, ids, members, teams};
+use bae_platform::{
+    AppDirs,
+    connections::{Peer, Place, Team},
+    invitation::Invitation,
+};
+use bae_ui::{
+    PanelContext,
+    dialog::{self, Choice, Outcome},
+    tr, widgets,
+};
+use egui::{Context, Id, Ui};
+use std::sync::{Arc, mpsc};
+
+const INVALID: &str = "This invitation is invalid. Ask for a new one.";
+const UNAVAILABLE: &str = "Cannot connect. Install Tailscale or specify a server.";
+const KEYCHAIN: &str = "Cannot access the system credential store. The key was not saved.";
+
+#[cfg(any(windows, target_os = "macos"))]
+fn describe(error: bae_platform::invitation::tls::Error) -> &'static str {
+    use bae_platform::invitation::tls::Error;
+    match error {
+        Error::Fingerprint => "Server key mismatch. Connection stopped.",
+        Error::Locked => "Five failed attempts. Wait ten minutes.",
+        Error::Expired => INVALID,
+        Error::Forbidden => "Only the project owner can invite or remove members.",
+        _ => UNAVAILABLE,
+    }
+}
+
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+enum Work {
+    Members(Team, Option<uuid::Uuid>),
+    Issue(Team, usize, bool, u16, u16),
+    Redeem(Invitation, String),
+    Server(String, String, Option<String>, bool),
+}
+
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+enum Done {
+    Members(members::List),
+    Removed(uuid::Uuid),
+    Open(Peer, String, Option<String>, bool),
+    Created(String, String),
+}
+
+type Response = Result<Done, &'static str>;
+
+#[cfg(any(windows, target_os = "macos"))]
+fn owner(dirs: &AppDirs, team: &Team) -> Result<(Peer, String), &'static str> {
+    let book = bae_platform::connections::Book::open(dirs).map_err(teams::message)?;
+    let saved = book
+        .entries()
+        .iter()
+        .find(|t| t.id == team.id && t.place == team.place && t.project == team.project)
+        .ok_or(INVALID)?;
+    let Place::Secure(peer) = &saved.place else {
+        return Err(UNAVAILABLE);
+    };
+    let key = book
+        .secret(team.id)
+        .map_err(teams::message)?
+        .ok_or(KEYCHAIN)?;
+    Ok((peer.clone(), key))
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn run(work: Work, dirs: &AppDirs) -> Response {
+    use bae_platform::connections::Book;
+    use bae_platform::invitation::tls::{race, server};
+    use serde_json::json;
+    match work {
+        Work::Server(address, project, token, join) => {
+            let channel = server(address).map_err(describe)?;
+            let mut peer = Peer::new(vec![channel.address], channel.fingerprint);
+            if !join {
+                peer.share_name = Some(project.clone());
+            }
+            Ok(Done::Open(peer, project, token, join))
+        }
+        Work::Members(team, remove) => {
+            let (peer, key) = owner(dirs, &team)?;
+            let request = match remove {
+                Some(id) => json!({"op":"remove","project":team.project,"id":id}),
+                None => json!({"op":"members","project":team.project}),
+            };
+            let response = race(&peer.addresses, &peer.fingerprint)
+                .map_err(describe)?
+                .request(Some(&key), request)
+                .map_err(describe)?;
+            if let Some(id) = remove {
+                return if response["removed"] == true {
+                    Ok(Done::Removed(id))
+                } else {
+                    Err("Could not remove this device. Refresh the list and try again.")
+                };
+            }
+            members::List::from_response(&response)
+                .map(Done::Members)
+                .ok_or("Could not read the member list. Try again.")
+        }
+        Work::Issue(team, route, write, hours, uses) => {
+            let (peer, key) = owner(dirs, &team)?;
+            let addresses = if route == 0 {
+                peer.addresses.clone()
+            } else {
+                vec![peer.addresses.get(route - 1).ok_or(UNAVAILABLE)?.clone()]
+            };
+            let request = json!({
+                "op": "invite",
+                "version": bae_platform::VERSION,
+                "access": if write { "write" } else { "read" },
+                "project": team.project,
+                "hours": hours,
+                "uses": uses,
+            });
+            let response = race(&addresses, &peer.fingerprint)
+                .map_err(describe)?
+                .request(Some(&key), request)
+                .map_err(describe)?;
+            let code = response["code"]
+                .as_str()
+                .filter(|s| is_code(s))
+                .ok_or(INVALID)?;
+            let invite = Invitation {
+                addresses,
+                project: team.project,
+                fingerprint: peer.fingerprint.clone(),
+                ticket: response["ticket"].as_str().ok_or(INVALID)?.to_owned(),
+            };
+            let link = invite.web_link();
+            Invitation::parse(&link).ok_or(INVALID)?;
+            Ok(Done::Created(link, code.into()))
+        }
+        Work::Redeem(invitation, name) => {
+            // Detect a locked credential store before spending a one-use ticket.
+            let mut book = Book::open(dirs).map_err(teams::message)?;
+            book.check_credentials().map_err(|_| KEYCHAIN)?;
+            let Invitation {
+                project,
+                addresses,
+                fingerprint,
+                ticket,
+            } = invitation;
+            let response = race(&addresses, &fingerprint)
+                .map_err(describe)?
+                .request(
+                    None,
+                    json!({
+                        "op":"redeem","project":project,"ticket":ticket,"name":name,
+                    }),
+                )
+                .map_err(describe)?;
+            let key = response["key"]
+                .as_str()
+                .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or(INVALID)?;
+            let mut peer = Peer::new(addresses, fingerprint);
+            peer.version = response["version"]
+                .as_str()
+                .filter(|s| bae_platform::connections::valid_version(s))
+                .map(str::to_owned);
+            // Save now: cancelling a subsequent save prompt cannot lose the
+            // sole copy of a redeemed credential.
+            book.remember(&project, Place::Secure(peer.clone()), &project, Some(key))
+                .map_err(teams::message)?;
+            Ok(Done::Open(peer, project, Some(key.to_owned()), true))
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn run(_: Work, _: &AppDirs) -> Response {
+    Err(UNAVAILABLE)
+}
+
+fn is_code(s: &str) -> bool {
+    s.len() == 6 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+#[derive(Default)]
+pub(crate) struct Form {
+    input: String,
+    choices: Vec<Team>,
+    selected: usize,
+    confirmed: Option<Invitation>,
+    issue: Option<Team>,
+    members: Option<members::List>,
+    settings: Options,
+    routes: Vec<(usize, String)>,
+    probing: Option<mpsc::Receiver<Vec<(usize, String)>>>,
+    generated: Option<(String, String)>,
+    pending: Option<Work>,
+    task: Option<mpsc::Receiver<Response>>,
+    error: Option<&'static str>,
+}
+
+#[derive(Default, PartialEq, Copy, Clone)]
+struct Options {
+    route: usize,
+    read_only: bool,
+    duration: usize,
+    uses: usize,
+}
+
+impl Form {
+    pub(crate) fn review(invite: Option<Invitation>) -> Self {
+        let invite = invite.filter(|i| Invitation::parse(&i.web_link()).is_some());
+        Self {
+            error: invite.is_none().then_some(INVALID),
+            confirmed: invite,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn issue(team: Team) -> Self {
+        Self {
+            issue: Some(team),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn server(
+        address: String,
+        project: String,
+        token: Option<String>,
+        join: bool,
+    ) -> Self {
+        Self {
+            pending: Some(Work::Server(address, project, token, join)),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn paste(teams: &[Team]) -> Self {
+        let text = bae_platform::clipboard::text().unwrap_or_default();
+        if let Some(invite) = Invitation::parse(text.trim()) {
+            return Self::review(Some(invite));
+        }
+        let code = text.trim().replace(' ', "");
+        let choices = teams
+            .iter()
+            .filter(|t| matches!(t.place, Place::Secure(_)))
+            .cloned()
+            .collect();
+        Self {
+            input: if is_code(&code) { code } else { String::new() },
+            choices,
+            ..Self::default()
+        }
+    }
+
+    fn probe(&mut self, ctx: &Context) {
+        let Some(Team {
+            place: Place::Secure(peer),
+            ..
+        }) = &self.issue
+        else {
+            return;
+        };
+        if let Some(rx) = &self.probing {
+            if let Ok(rows) = rx.try_recv() {
+                self.routes = rows;
+            }
+            return;
+        }
+        let peer = peer.clone();
+        let wake = ctx.clone();
+        let (tx, rx) = mpsc::channel();
+        self.probing = Some(rx);
+        let _ = std::thread::Builder::new()
+            .name("bae-invite-routes".into())
+            .spawn(move || {
+                let (_, vpn) = bae_platform::invitation::routes::interfaces(
+                    &bae_platform::system::addresses(),
+                );
+                let mut rows = Vec::new();
+                for (i, address) in peer.addresses.iter().enumerate() {
+                    let name = teams::route(address);
+                    if name == "Tailscale" && vpn.is_empty() {
+                        continue;
+                    }
+                    #[cfg(any(windows, target_os = "macos"))]
+                    let latency = bae_platform::invitation::tls::race(
+                        std::slice::from_ref(address),
+                        &peer.fingerprint,
+                    )
+                    .ok()
+                    .map(|v| v.latency.as_millis().max(1));
+                    #[cfg(not(any(windows, target_os = "macos")))]
+                    let latency = None::<u128>;
+                    let status = latency.map_or_else(
+                        || tr("Offline").to_owned(),
+                        |ms| tr("{n} ms").replace("{n}", &ms.to_string()),
+                    );
+                    rows.push((i + 1, format!("{}   {status}", tr(name))));
+                    if tx.send(rows.clone()).is_err() {
+                        break;
+                    }
+                    wake.request_repaint();
+                }
+            });
+    }
+
+    fn entered(&self) -> Option<Invitation> {
+        if let Some(invite) = Invitation::parse(self.input.trim()) {
+            return Some(invite);
+        }
+        let code = self.input.trim().replace(' ', "");
+        if !is_code(&code) {
+            return None;
+        }
+        let team = self.choices.get(self.selected)?;
+        let Place::Secure(peer) = &team.place else {
+            return None;
+        };
+        Some(Invitation {
+            project: team.project.clone(),
+            addresses: peer.addresses.clone(),
+            fingerprint: peer.fingerprint.clone(),
+            ticket: code,
+        })
+    }
+
+    fn start(&mut self, ctx: &Context, cx: &PanelContext<'_>, work: Work) {
+        let Some(login) = cx.resources.get::<Arc<HubLogin>>() else {
+            return;
+        };
+        let Some(dirs) = cx.resources.get::<AppDirs>().cloned() else {
+            self.error = Some(UNAVAILABLE);
+            return;
+        };
+        self.error = None;
+        let (send, recv) = mpsc::channel();
+        let wake = ctx.clone();
+        if let Err(e) = login.submit(Box::new(move || {
+            let _ = send.send(run(work, &dirs));
+            wake.request_repaint();
+        })) {
+            self.error = Some(teams::message(e));
+        } else {
+            self.task = Some(recv);
+        }
+    }
+
+    pub(crate) fn ui(&mut self, ctx: &Context, id: Id, cx: &PanelContext<'_>) -> Answer {
+        if let Some(work) = self.pending.take() {
+            self.start(ctx, cx, work);
+        }
+        if let Some(result) = self.task.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.task = None;
+            match result {
+                Err(error) => self.error = Some(error),
+                Ok(Done::Members(list)) => self.members = Some(list),
+                Ok(Done::Removed(id)) => {
+                    if let Some(list) = &mut self.members {
+                        list.removed(id);
+                    }
+                }
+                Ok(Done::Created(link, code)) => self.generated = Some((link, code)),
+                Ok(Done::Open(peer, project, token, join)) => {
+                    let login = cx.resources.get::<Arc<HubLogin>>()?;
+                    let action = if join { ids::JOIN_HUB } else { ids::SHARE_HUB };
+                    return Some(Some((
+                        action,
+                        login.prepare((Place::Secure(peer), project, token)),
+                    )));
+                }
+            }
+        }
+        self.probe(ctx);
+        let busy = self.task.is_some();
+        let title = if self.members.is_some() {
+            tr("Manage Members")
+        } else if self.issue.is_some() {
+            tr("Invite a Colleague")
+        } else {
+            tr("Join Project")
+        };
+        let mut close = false;
+        let mut work = None;
+        let shown = dialog::window(ctx, id, title, |ui| {
+            ui.set_width(484.);
+            ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
+            if let (Some(list), Some(team)) = (&mut self.members, &self.issue) {
+                ui.strong(&team.project);
+                ui.separator();
+                match ui.add_enabled_ui(!busy, |ui| list.ui(ui)).inner {
+                    Some(members::Action::Back) => {
+                        self.members = None;
+                        self.error = None;
+                    }
+                    Some(members::Action::Refresh) => {
+                        work = Some(Work::Members(team.clone(), None))
+                    }
+                    Some(members::Action::Remove(id)) => {
+                        work = Some(Work::Members(team.clone(), Some(id)))
+                    }
+                    None => {}
+                }
+            } else if let Some(team) = &self.issue {
+                let before = self.settings;
+                ui.add_enabled_ui(!busy, |ui| self.settings.controls(ui, team, &self.routes));
+                if before != self.settings {
+                    self.generated = None;
+                    self.error = None;
+                }
+                ui.separator();
+                if let Some((link, code)) = &self.generated {
+                    dialog::line(ui, 24., |ui| {
+                        ui.label(tr("Invitation Link"));
+                        dialog::at_x(ui, 67.);
+                        ui.label("https://rimlight.studio/join#…");
+                        dialog::at_x(ui, 389.);
+                        if dialog::button(ui, tr("Copy Link"), 95.).clicked() {
+                            ctx.copy_text(link.clone());
+                        }
+                    });
+                    dialog::line(ui, 24., |ui| {
+                        ui.label(tr("Pairing Code"));
+                        dialog::at_x(ui, 67.);
+                        ui.strong(format!("{} {}", &code[..3], &code[3..]));
+                        dialog::at_x(ui, 389.);
+                        if dialog::button(ui, tr("Copy Code"), 95.).clicked() {
+                            ctx.copy_text(code.clone());
+                        }
+                    });
+                    dialog::line(ui, 24., |ui| {
+                        if ui
+                            .add_enabled_ui(!busy, |ui| {
+                                dialog::button(ui, tr("Manage Members"), 0.)
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            work = Some(Work::Members(team.clone(), None));
+                        }
+                        dialog::at_x(ui, 402.);
+                        close = dialog::pill(ui, tr("Done"), true, true).clicked();
+                    });
+                } else if !busy {
+                    if dialog::button(ui, tr("Manage Members"), 0.).clicked() {
+                        work = Some(Work::Members(team.clone(), None));
+                    }
+                    match dialog::buttons_labeled(ui, true, tr("Create Invitation"), tr("Cancel")) {
+                        Outcome::Ok => {
+                            work = Some(self.settings.request(team.clone(), &self.routes))
+                        }
+                        Outcome::Cancel => close = true,
+                        Outcome::None => {}
+                    }
+                }
+            } else if let Some(invite) = &self.confirmed {
+                ui.strong(&invite.project);
+                for addr in &invite.addresses {
+                    ui.label(addr);
+                }
+                let fingerprint = &invite.fingerprint;
+                ui.label(format!(
+                    "{}  {}…{}",
+                    tr("Server Key"),
+                    &fingerprint[..12],
+                    &fingerprint[52..]
+                ))
+                .on_hover_text(fingerprint);
+                ui.label(tr(
+                    "Only join if you know the sender and these destinations.",
+                ));
+                if !busy {
+                    dialog::line(ui, 24., |ui| {
+                        dialog::at_x(ui, 308.);
+                        close = dialog::pill(ui, tr("Cancel"), false, true).clicked();
+                        // A key press queued for a different window must not
+                        // authorize a network connection.
+                        if dialog::pill(ui, tr("Join"), true, true)
+                            .clicked_by(egui::PointerButton::Primary)
+                        {
+                            let name = cx
+                                .author
+                                .as_str()
+                                .trim_start_matches("user:")
+                                .chars()
+                                .take(24)
+                                .collect::<String>();
+                            work = Some(Work::Redeem(
+                                invite.clone(),
+                                if name.trim().is_empty() {
+                                    "BAE".into()
+                                } else {
+                                    name
+                                },
+                            ));
+                        }
+                    });
+                }
+            } else if !busy {
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut self.input)
+                        .desired_width(470.)
+                        .char_limit(1024)
+                        .hint_text(tr("Invitation link or six-digit code"))
+                        .password(true),
+                );
+                if response.changed() {
+                    self.error = None;
+                }
+                if is_code(&self.input.trim().replace(' ', "")) {
+                    if self.choices.is_empty() {
+                        ui.label(tr("Ask for a link the first time you join a team."));
+                    } else {
+                        let names: Vec<_> = self
+                            .choices
+                            .iter()
+                            .map(|t| Choice::Item(t.name.as_str()))
+                            .collect();
+                        dialog::dropdown(ui, "team", &mut self.selected, &names, 250.);
+                    }
+                }
+                let invite = self.entered();
+                match dialog::buttons_labeled(ui, invite.is_some(), tr("Review"), tr("Cancel")) {
+                    Outcome::Ok => {
+                        self.confirmed = invite;
+                        self.input.clear();
+                    }
+                    Outcome::Cancel => close = true,
+                    Outcome::None => {}
+                }
+            }
+            if busy {
+                ui.label(tr("Connecting…"));
+            }
+            if let Some(error) = self.error {
+                ui.colored_label(ui.visuals().warn_fg_color, tr(error));
+            }
+        });
+        if close
+            || shown.is_none() && dialog::closed_by_title_bar(ctx, id)
+            || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            return Some(None);
+        }
+        if let Some(work) = work {
+            self.start(ctx, cx, work)
+        }
+        None
+    }
+}
+
+impl Options {
+    fn request(self, team: Team, routes: &[(usize, String)]) -> Work {
+        Work::Issue(
+            team,
+            self.route
+                .checked_sub(1)
+                .and_then(|i| routes.get(i))
+                .map_or(0, |r| r.0),
+            !self.read_only,
+            [24, 1, 8, 72, 168][self.duration],
+            [1, 2, 5, 10][self.uses],
+        )
+    }
+
+    fn controls(&mut self, ui: &mut Ui, team: &Team, routes: &[(usize, String)]) {
+        let mut choices = vec![Choice::Item(tr("Automatic"))];
+        choices.extend(routes.iter().map(|(_, label)| Choice::Item(label.as_str())));
+        dialog::line(ui, 24., |ui| {
+            ui.strong(&team.name);
+            ui.label(&team.project);
+            dialog::at_x(ui, 251.);
+            ui.label(tr("Connection"));
+            dialog::at_x(ui, 307.);
+            dialog::dropdown(ui, "route", &mut self.route, &choices, 177.);
+        });
+        dialog::line(ui, 24., |ui| {
+            dialog::label_to(ui, 58., tr("Access"));
+            dialog::at_x(ui, 66.);
+            widgets::radio_value(ui, &mut self.read_only, true, tr("View Only"));
+            widgets::radio_value(ui, &mut self.read_only, false, tr("Can Edit"));
+        });
+        for (label, id, selected, options) in [
+            (
+                "Expires In",
+                "hours",
+                &mut self.duration,
+                &["24 hours", "1 hour", "8 hours", "3 days", "7 days"][..],
+            ),
+            (
+                "Uses",
+                "uses",
+                &mut self.uses,
+                &["Once", "Twice", "5 times", "10 times"][..],
+            ),
+        ] {
+            let choices = options
+                .iter()
+                .map(|s| Choice::Item(tr(s)))
+                .collect::<Vec<_>>();
+            dialog::line(ui, 24., |ui| {
+                dialog::label_to(ui, 58., tr(label));
+                dialog::at_x(ui, 66.);
+                dialog::dropdown(ui, id, selected, &choices, 148.);
+            });
+        }
+    }
+}
+
+pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Invite", "邀请同事"),
+    ("Invite a Colleague", "邀请同事"),
+    ("Join Project", "加入工程"),
+    ("Paste Invitation...", "粘贴邀请…"),
+    ("Invitation Link", "邀请链接"),
+    ("Copy Link", "复制链接"),
+    ("Pairing Code", "配对码"),
+    ("Copy Code", "复制配对码"),
+    ("Create Invitation", "生成邀请"),
+    ("Done", "完成"),
+    ("Server Key", "公钥指纹"),
+    (
+        "Only join if you know the sender and these destinations.",
+        "请核对邀请人和连接地址再加入。",
+    ),
+    ("Join", "加入"),
+    ("Invitation link or six-digit code", "邀请链接或六位配对码"),
+    (
+        "Ask for a link the first time you join a team.",
+        "首次加入团队请使用邀请链接。",
+    ),
+    ("Review", "查看邀请"),
+    ("Connecting…", "正在连接…"),
+    ("Automatic", "自动"),
+    ("Access", "权限"),
+    ("View Only", "仅查看"),
+    ("Can Edit", "可编辑"),
+    ("Expires In", "有效期"),
+    ("Uses", "可用次数"),
+    ("24 hours", "24 小时"),
+    ("1 hour", "1 小时"),
+    ("8 hours", "8 小时"),
+    ("3 days", "3 天"),
+    ("7 days", "7 天"),
+    ("Once", "1 次"),
+    ("Twice", "2 次"),
+    ("5 times", "5 次"),
+    ("10 times", "10 次"),
+    (INVALID, "邀请已失效，请重新邀请。"),
+    (UNAVAILABLE, "连不上。请安装 Tailscale 或填写服务器地址。"),
+    (KEYCHAIN, "系统钥匙串不可用，未保存密钥。"),
+    (
+        "Server key mismatch. Connection stopped.",
+        "指纹不符，已停止连接。",
+    ),
+    (
+        "Five failed attempts. Wait ten minutes.",
+        "配对码输错 5 次，请等 10 分钟。",
+    ),
+    (
+        "Only the project owner can invite or remove members.",
+        "只有工程所有者能邀请或移除成员。",
+    ),
+];
