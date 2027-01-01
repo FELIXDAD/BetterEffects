@@ -59,10 +59,10 @@ pub(crate) fn editing(ty: &str, name: &str, a: &AttrSpec) -> bool {
         | ("Layer", "vision:reference_frame", Value::Bool(_))
         | ("Layer", "roto:owner", Value::PrimRef(_))
         | ("Comp" | "Layer", "vr:role", Value::String(_))
-        | ("Comp", "vr:master" | "vr:atlas", Value::PrimRef(_))
+        | ("Comp", "vr:master" | "vr:atlas" | "vr:scene", Value::PrimRef(_))
         | ("Layer", "vr:master", Value::PrimRef(_))
         | ("Comp", "vr:face", Value::String(_))
-        | ("Comp", "vr:format" | "vr:aspect", Value::Int(_))
+        | ("Comp", "vr:format" | "vr:aspect" | "vr:width" | "vr:order", Value::Int(_))
         | ("Comp", "vr:pan" | "vr:tilt", Value::Float(_))
         | ("Effect", "tracker:camera", Value::PrimRef(_))
         | ("Effect", "tracker:solution", Value::Bytes(_))
@@ -73,6 +73,12 @@ pub(crate) fn editing(ty: &str, name: &str, a: &AttrSpec) -> bool {
             true
         }
         ("Effect", key, Value::Bytes(_)) => key.starts_with("tracker:measured:"),
+        ("Effect", key, Value::Vec2([low, high])) => {
+            low < high
+                && key
+                    .strip_prefix("slider_range:")
+                    .is_some_and(|s| s.parse::<u32>().is_ok())
+        }
         _ => false,
     }
 }
@@ -85,6 +91,7 @@ fn item_key(t: &PrimTree) -> Option<String> {
 }
 
 fn restore_edit(t: &mut PrimTree, name: &str, text: &str) {
+    // Never let a foreign XMP entry overwrite a native value.
     // A fill can be offered for deletion. Only BAE's generated PNGs qualify.
     if name == "vision:fill_footage" {
         let Some(file) = string(t, "file:original") else {
@@ -99,7 +106,7 @@ fn restore_edit(t: &mut PrimTree, name: &str, text: &str) {
         }
     }
     if let Some(ty) = &t.spec.prim_type
-        && text.len() <= 64 << 20
+        && !t.spec.attrs.contains_key(name)
         && let Ok(a) = serde_json::from_str(text)
         && editing(ty.as_str(), name, &a)
     {
@@ -616,6 +623,12 @@ mod tests {
                 Value::Bytes(vec![0, 1, 255].into()),
             ),
             (PrimType::COMP, "vr:role", Value::String("edit2d".into())),
+            (PrimType::COMP, "vr:order", Value::Int(3)),
+            (
+                PrimType::EFFECT,
+                "slider_range:0102",
+                Value::Vec2([-3., 57.]),
+            ),
             (PrimType::ASSET, "timecode:start_frame", Value::Int(1800)),
         ] {
             let mut item = PrimTree {
