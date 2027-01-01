@@ -5001,6 +5001,10 @@ impl Effect for AexEffect {
         self.mix.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    fn audio_items(&self, instance: &PrimPath) -> Vec<Option<u32>> {
+        self.listening.lock().items(instance)
+    }
+
     fn listens(&self) -> bool {
         self.listens.load(std::sync::atomic::Ordering::Relaxed)
     }

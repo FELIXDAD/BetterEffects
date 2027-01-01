@@ -338,6 +338,16 @@ pub struct FootageFacts {
 
 pub use crate::source_sound::{CompSound, SourceSound};
 
+/// Audio of a project item, independent of any layer's time mapping.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ItemAudio {
+    Comp(Arc<CompSound>),
+    Footage(SourceSound),
+    Missing,
+}
+
+pub type ItemMixes = std::collections::BTreeMap<Option<u32>, ItemAudio>;
+
 /// A marker of a comp or of a layer.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MarkerFacts {
@@ -652,8 +662,8 @@ impl ParameterKeys {
 /// ([`Effect::uses_comp_layers`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompFacts {
-    /// The enclosing comp's mix, only for effects that requested it.
-    pub mix: Option<Arc<CompSound>>,
+    /// Only for effects that requested audio. None as an item key means this comp.
+    pub mix: Option<Arc<ItemMixes>>,
     /// The comp prim.
     pub path: PrimPath,
     /// Its AE item id (`Item.id`, AEGP's).
@@ -712,8 +722,16 @@ impl CompFacts {
         // (Frames stay when the project is saved somewhere else.)
         // An audio-driven effect must miss even when only the soundtrack changed.
         // Keep this independent of how CompSound is formatted for diagnostics.
-        if let Some(sound) = &self.mix {
-            sound.content.hash(h);
+        if let Some(sounds) = &self.mix {
+            for (id, sound) in sounds.iter() {
+                id.hash(h);
+                std::mem::discriminant(sound).hash(h);
+                match sound {
+                    ItemAudio::Comp(c) => c.content.hash(h),
+                    ItemAudio::Footage(f) => f.hash_into(h),
+                    ItemAudio::Missing => {}
+                }
+            }
         }
         let facts = CompFacts {
             mix: None,
@@ -1361,6 +1379,11 @@ pub trait Effect: Send + Sync {
     /// Reads audio at composition time, independent of the effect layer's stretch.
     fn listens_to_mix(&self) -> bool {
         false
+    }
+
+    /// Only consulted for instances that read a mix. None is the enclosing comp.
+    fn audio_items(&self, _instance: &PrimPath) -> Vec<Option<u32>> {
+        vec![None]
     }
 
     /// Reads what layers sound like ([`SceneLayer::comp_sound`]).
