@@ -1579,6 +1579,10 @@ fn new_cameras_and_lights_take_their_settings() {
         Some(Value::Enum("point".into()))
     );
     assert_eq!(
+        fx.value(&light, "transform:position"),
+        Some(Value::Vec3([1040.0, 460.0, -2000.0 / 3.0]))
+    );
+    assert_eq!(
         fx.value(&light, "light:intensity"),
         Some(Value::Float(150.0))
     );

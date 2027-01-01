@@ -1085,6 +1085,17 @@ impl Stage {
         })
     }
 
+    /// Install a decoded snapshot only if the live layer still needs its
+    /// baseline. Otherwise the caller imports the original normally.
+    pub fn import_baseline(&mut self, next: Sublayer) -> Result<Option<StageEvent>> {
+        let id = next.id().clone();
+        let Some(layer) = self.sublayers.get_mut(&id) else {
+            return Ok(None);
+        };
+        let changes = layer.install(next)?;
+        Ok(changes.map(|c| self.imported(&id, None, c)))
+    }
+
     /// Import updates (or a snapshot) for one sublayer from a collaborator.
     /// Import several update blobs for one sublayer in one go: the mirror is rebuilt
     /// once and one event is emitted (use this for bursts of small hub updates).
@@ -1093,6 +1104,13 @@ impl Stage {
         sublayer: &SublayerId,
         blobs: &[Vec<u8>],
     ) -> Result<StageEvent> {
+        if self.previewing
+            && let Some(layer) = self.sublayers.get_mut(sublayer)
+            && layer.preview_edition().is_some()
+            && let Some(changes) = layer.replace_baseline(blobs)?
+        {
+            return Ok(self.imported(sublayer, None, changes));
+        }
         self.end_preview();
         let before = self.before_import(sublayer);
         let layer = self
@@ -1124,6 +1142,13 @@ impl Stage {
     }
 
     pub fn import_updates(&mut self, sublayer: &SublayerId, bytes: &[u8]) -> Result<StageEvent> {
+        if self.previewing
+            && let Some(layer) = self.sublayers.get_mut(sublayer)
+            && layer.preview_edition().is_some()
+            && let Some(changes) = layer.replace_baseline(&[bytes])?
+        {
+            return Ok(self.imported(sublayer, None, changes));
+        }
         self.end_preview();
         let before = self.before_import(sublayer);
         let layer = self
