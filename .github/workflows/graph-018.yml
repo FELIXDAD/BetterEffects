@@ -1,0 +1,36 @@
+name: Graph checks
+on:
+  push:
+    branches: ['tmp/graph-018-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-linked
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: Measure the evaluated speed graph with 600 keys
+        run: |
+          cat perf.rs >> crates/bae-ui-motion/src/timeline/tests/graph.rs
+          cargo test --release --locked -p bae-ui-motion --lib graph_cost_with_expression_600 -- --ignored --nocapture
