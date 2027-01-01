@@ -12,7 +12,7 @@ use std::{
 use bae_gpu::{GpuContext, wgpu};
 use bae_model::{PrimPath, Time, Value};
 use bae_render::{EffectParams, GpuImage, RenderPurpose};
-use bae_vision::{SEGMENT_LEN, STROKES, Span, segments};
+use bae_vision::{KEEPS_MANUAL, KEEPS_NEAR, KEEPS_QUICK, SEGMENT_LEN, STROKES, Span, segments};
 use parking_lot::Mutex;
 use rustc_hash::FxHasher;
 
@@ -49,7 +49,7 @@ struct Group<'a> {
     strokes: Vec<(&'a [f64; SEGMENT_LEN], f64, bool)>,
     /// Of all strokes up to here.
     hash: u64,
-    /// The prefix contains a versioned Object Matte stroke.
+    /// The prefix contains a stroke that carries its corrections.
     persistent: bool,
 }
 
@@ -89,7 +89,7 @@ impl<'a> Route<'a> {
             .chunk_by(|a, b| a.0[0] == b.0[0])
             .map(|group| {
                 for (s, mode, edge) in group {
-                    persistent |= *mode == bae_vision::KEEPS_NEAR;
+                    persistent |= [KEEPS_NEAR, KEEPS_QUICK, KEEPS_MANUAL].contains(mode);
                     s.map(f64::to_bits).hash(&mut h);
                     (mode.to_bits(), edge).hash(&mut h);
                 }
@@ -166,7 +166,8 @@ impl<'a> Route<'a> {
         for g in &self.groups[before..self.reach(t)] {
             for (s, mode, edge) in &g.strokes {
                 let adds = s[1] > 0.;
-                let mark = match (*edge, *mode == 1., adds) {
+                let manual = *mode == 1. || *mode == KEEPS_MANUAL;
+                let mark = match (*edge, manual, adds) {
                     (true, _, true) => Mark::Refined,
                     (true, _, false) => Mark::Smoothed,
                     (_, true, true) => Mark::Painted,
@@ -178,8 +179,8 @@ impl<'a> Route<'a> {
                     ends: [s[2], s[3], s[4], s[5]].map(|v| (v / grid) as f32),
                     radius: (s[1].abs() / grid) as f32,
                     mark,
-                    quick: *mode == 2.,
-                    near: *mode == bae_vision::KEEPS_NEAR,
+                    quick: *mode == 2. || *mode == KEEPS_QUICK,
+                    near: *mode == KEEPS_NEAR,
                 });
             }
         }
@@ -623,7 +624,7 @@ mod tests {
 
     #[test]
     fn new_corrections_leave_earlier_frames_and_the_other_arrow_unchanged() {
-        use bae_vision::{KEEPS_NEAR, STROKE_MODES, append_stroke};
+        use bae_vision::{STROKE_MODES, append_stroke};
         let at = |i: i64| Time(i * 100);
         let mut strokes = Vec::new();
         for (frame, radius) in [(0, 3.), (3, -2.), (5, 1.)] {
@@ -638,7 +639,6 @@ mod tests {
                 (STROKE_MODES, Value::FloatList(vec![0., mode, 1.])),
             ],
         };
-        let (old, new) = (instance(0.), instance(KEEPS_NEAR));
         let route = |effect, base, end| {
             let p = EffectParams {
                 time: at(end),
@@ -654,21 +654,33 @@ mod tests {
             let r = Route::new(&p, span);
             r.frames
                 .iter()
-                .map(|&t| (r.hash(t), r.retention(t)))
+                .map(|&t| (r.hash(t), r.retention(t), r.seeds(t, 1.)))
                 .collect::<Vec<_>>()
         };
-        let before = route(&old, 0, 9);
-        let forward = route(&new, 0, 9);
-        assert_eq!(before[..3], forward[..3]);
-        assert_ne!(before[3].0, forward[3].0);
-        assert_eq!(forward[3].1, 1);
-        assert_eq!(forward[8].1, 2);
-        assert_eq!(forward[9].1, 1);
-        assert_eq!(route(&old, 0, -9), route(&new, 0, -9));
-        let reverse = route(&new, 5, -4);
-        assert_eq!(reverse[1].1, 0);
-        assert_eq!(reverse[2].1, 1);
-        assert_eq!(reverse[8].1, 2);
+        for (legacy, current, mark, quick) in [
+            (0., KEEPS_NEAR, Mark::Background, false),
+            (1., KEEPS_MANUAL, Mark::Erased, false),
+            (2., KEEPS_QUICK, Mark::Background, true),
+        ] {
+            let (old, new) = (instance(legacy), instance(current));
+            let before = route(&old, 0, 9);
+            assert!(before.iter().all(|(_, retention, _)| *retention == 0));
+            let forward = route(&new, 0, 9);
+            assert_eq!(before[..3], forward[..3]);
+            for cut in [&before[3], &forward[3]] {
+                let s = &cut.2[0];
+                assert_eq!((s.mark, s.quick), (mark, quick));
+            }
+            assert_ne!(before[3].0, forward[3].0);
+            assert_eq!(forward[3].1, 1);
+            assert_eq!(forward[8].1, 2);
+            assert_eq!(forward[9].1, 1);
+            assert_eq!(route(&old, 0, -9), route(&new, 0, -9));
+            let reverse = route(&new, 5, -4);
+            assert_eq!(reverse[1].1, 0);
+            assert_eq!(reverse[2].1, 1);
+            assert_eq!(reverse[8].1, 2);
+        }
     }
 
     /// A span longer than there is room for: the frames gone through last
