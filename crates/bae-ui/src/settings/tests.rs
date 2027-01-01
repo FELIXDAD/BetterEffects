@@ -534,6 +534,39 @@ fn preference_columns_align_across_groups_and_languages() {
             {
                 aligned(node.rect().left(), left);
             }
+            let bar = h
+                .output()
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r)
+                        if r.fill == color::FIELD
+                            && r.rect.height() == 12.0
+                            && r.rect.width() > 200.0 =>
+                    {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .expect("graphics memory bar");
+            aligned(bar.left(), left);
+            aligned(bar.center().y, text("GPU Memory:").center().y);
+            h.get_by_label(tr("Details")).click();
+            h.run_steps(6);
+            let expanded: Vec<_> = h
+                .root()
+                .children_recursive()
+                .filter(|n| n.accesskit_node().role() == Role::ComboBox)
+                .map(|n| n.rect())
+                .collect();
+            assert_eq!(expanded.len(), 3);
+            for (i, field) in expanded.iter().enumerate() {
+                aligned(field.left(), left);
+                aligned(field.right(), fields[0].right());
+                if i < 2 {
+                    aligned(field.top(), fields[i].top());
+                }
+            }
         }
     }
 }
