@@ -177,6 +177,24 @@ fn collection_loops_ask_the_host_a_few_times_and_refresh_after_edits() {
     );
 }
 
+/// Distinct placeholders in the same effect do not share an attribute.
+#[test]
+fn property_identity_needs_a_member_key() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 2, 25);
+        var l = c.layers.addSolid([1,1,1], "Card", 10, 10, 1);
+        var e = l.effect.addProperty("ADBE Gaussian Blur 2");
+        function placeholder(key, name) { return new Property(e._path, key, name, name, e); }
+        var a = placeholder(undefined, "A"), b = placeholder(undefined, "B");
+        var x = placeholder(null, "X"), y = placeholder(null, "Y");
+        var p = e.property(1), q = e.property(1);
+        var u = l.transform, v = l.transform, w = c.layers.addNull().transform;
+        u._path = undefined; v._path = null; w._path = null;
+        [a != b, x != y, a != x, p == q, p !== q, u == v, v != w]
+    "#);
+    assert_eq!(out, json!(vec![true; 7]));
+}
+
 /// AE 26.2.1: a property read twice denotes the same stream but is a new
 /// wrapper. Renaming or moving it does not change the stream.
 #[test]
@@ -1905,7 +1923,7 @@ fn effect_loops_read_each_snapshot_once() {
     assert_eq!(out, norm(json!([true, 2, true])));
 }
 
-/// The parameters of an effect are made once until an edit, however often a script asks for
+/// Parameter descriptions are made once until an edit, however often a script asks for
 /// them (LaForge Editor has 2042: going through them took half a minute), and say what is true
 /// after it.
 #[test]
@@ -1915,7 +1933,7 @@ fn an_effects_parameters_are_made_once_until_an_edit() {
         var c = app.project.items.addComp('FX', 64, 64, 1, 4, 24);
         var fxs = c.layers.addSolid([1, 0, 0], "S", 64, 64, 1).property("Effects");
         var e = fxs.addProperty("ADBE Gaussian Blur 2"), other = fxs.addProperty("ADBE Gaussian Blur 2");
-        var first = e.property(1), out = [first === e.property(1), first === e("Blurriness"), first === other.property(1)];
+        var first = e.property(1), out = [first == e.property(1), first == e("Blurriness"), first == other.property(1), first === e.property(1)];
         first.setValue(7);
         out.push(first.value, e.property(1).value, other.property(1).value, e.property(1).propertyIndex, first.propertyIndex);
         e.name = "Mine"; out.push(e.property(1).parentProperty.name, e.property(1).value, e.numProperties === other.numProperties);
@@ -1923,7 +1941,7 @@ fn an_effects_parameters_are_made_once_until_an_edit() {
         out
     "#);
     let expected = json!([
-        true, true, false, 7, 7, 0, 1, 1, "Mine", 7, true, "Mine", 7, 0
+        true, true, false, false, 7, 7, 0, 1, 1, "Mine", 7, true, "Mine", 7, 0
     ]);
     assert_eq!(out, norm(expected));
 }
