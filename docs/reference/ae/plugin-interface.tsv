@@ -1,46 +1,46 @@
 类	属于	AE 26 给的版本	名字	BAE	怎么回应	在哪（crates/bae-aex-runner/src）	测试	和 AE 26.2.1 比过
 接口函数	AE Plugin Helper Suite	1	PF_GetCurrentTool	和 AE 不同	永远答“选取工具”	host/events.rs:83		
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalContextFromInstanceContext	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:73	有	
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromRenderContext	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:78	有	
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromQueryContext	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:83	有	
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalData	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:88	有	
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceData	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:93	有	
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetRenderData	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:98	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalContextFromInstanceContext	一半	可在渲染器回调内查父级上下文和插件私有数据。帧、查询结束后拒绝旧上下文。待 AE 对照。	aegp/artisan.rs:73	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromRenderContext	一半	可在渲染器回调内查父级上下文和插件私有数据。帧、查询结束后拒绝旧上下文。待 AE 对照。	aegp/artisan.rs:78	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromQueryContext	一半	可在渲染器回调内查父级上下文和插件私有数据。帧、查询结束后拒绝旧上下文。待 AE 对照。	aegp/artisan.rs:83	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalData	一半	可在渲染器回调内查父级上下文和插件私有数据。帧、查询结束后拒绝旧上下文。待 AE 对照。	aegp/artisan.rs:88	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceData	一半	可在渲染器回调内查父级上下文和插件私有数据。帧、查询结束后拒绝旧上下文。待 AE 对照。	aegp/artisan.rs:93	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetRenderData	一半	可在渲染器回调内查父级上下文和插件私有数据。帧、查询结束后拒绝旧上下文。待 AE 对照。	aegp/artisan.rs:98	有	
 接口函数	AEGP Camera Suite	1 2	AEGP_GetCamera	做了	不用做事：只有三维渲染器问得着，别人问 AE 也拒绝	aegp/camera.rs:338		
 接口函数	AEGP Camera Suite	1 2	AEGP_GetCameraType	做了		aegp/camera.rs:291		量过
 接口函数	AEGP Camera Suite	1 2	AEGP_GetDefaultCameraDistanceToImagePlane	做了		aegp/camera.rs:377		量过
 接口函数	AEGP Camera Suite	2	AEGP_GetCameraFilmSize	做了		aegp/camera.rs:352	有	量过
 接口函数	AEGP Camera Suite	2	AEGP_SetCameraFilmSize	一半	插件自己记得住，BAE 的摄像机没有这一项（日志说一次）	aegp/camera.rs:313		
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetCompToRender	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:180	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetNumLayersToRender	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:189	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetCompToRender	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。	aegp/artisan/canvas.rs:180	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetNumLayersToRender	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。	aegp/artisan/canvas.rs:189	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetNthLayerContextToRender	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:52	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetLayerFromLayerContext	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:62	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetCompRenderTime	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:204	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetCompRenderTime	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。	aegp/artisan/canvas.rs:204	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetCompDestinationBuffer	一半	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。	aegp/artisan/canvas/pictures.rs:138	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetROI	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:242	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetROI	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。	aegp/artisan/canvas.rs:242	有	
 接口函数	AEGP Canvas Suite		AEGP_RenderLayer	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_RenderTexture	一半	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。	aegp/artisan/canvas/pictures.rs:182	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_DisposeTexture	一半	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。	aegp/artisan/canvas/pictures.rs:201	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetFieldRender	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:257	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_ReportArtisanProgress	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:137	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetRenderDownsampleFactor	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:276	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_IsBlankCanvas	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:271	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetFieldRender	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。	aegp/artisan/canvas.rs:257	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_ReportArtisanProgress	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。已接绘制，待 AE 对照。	aegp/artisan/canvas.rs:137	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetRenderDownsampleFactor	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。	aegp/artisan/canvas.rs:276	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_IsBlankCanvas	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。	aegp/artisan/canvas.rs:271	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetRenderLayerToWorldXform	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:142	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetRenderLayerBounds	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:169	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetRenderOpacity	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:192	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_IsRenderLayerActive	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:197	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_SetArtisanLayerProgress	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:137	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_SetArtisanLayerProgress	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。已接绘制，待 AE 对照。	aegp/artisan/canvas.rs:137	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetTopLayerFromLayerContext	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:62	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_RenderLayerPlus	一半	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。	aegp/artisan/canvas/pictures.rs:217	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetTrackMatteContext	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:104	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_SetRenderDownsampleFactor	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:276	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_SetRenderDownsampleFactor	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。	aegp/artisan/canvas.rs:276	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_RenderTextureWithReceipt	一半	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。	aegp/artisan/canvas/receipts.rs:172	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_RenderLayerPlusWithReceipt	一半	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。	aegp/artisan/canvas/receipts.rs:191	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_DisposeRenderReceipt	一半	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。	aegp/artisan/canvas/receipts.rs:122	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_CheckRenderReceipt	一半	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。	aegp/artisan/canvas/receipts.rs:79	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetNumBinsToRender	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:107	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_SetNthBin	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:112	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetBinType	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:123	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetNumBinsToRender	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。已接绘制，待 AE 对照。	aegp/artisan/canvas.rs:107	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_SetNthBin	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。已接绘制，待 AE 对照。	aegp/artisan/canvas.rs:112	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetBinType	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。已接绘制，待 AE 对照。	aegp/artisan/canvas.rs:123	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetRenderLayerToWorldXform2D3D	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:152	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetPlatformWindowRef	一半	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。	aegp/artisan/canvas/view.rs:51	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetViewportScale	一半	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。	aegp/artisan/canvas/view.rs:72	有	
@@ -51,15 +51,15 @@
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetInteractiveCheckerboard	一半	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。	aegp/artisan/canvas/view.rs:112	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetInteractiveCheckerboardColors	一半	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。	aegp/artisan/canvas/view.rs:117	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetInteractiveCheckerboardSize	一半	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。	aegp/artisan/canvas/view.rs:126	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetInteractiveCachedBuffer	一半	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。	aegp/artisan/canvas/pictures.rs:50	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetInteractiveCachedBuffer	一半	同实例中借用上次成功的预览像素，首帧或视口、大小、深度变化返回空。待核对 AE 失效条件。	aegp/artisan/canvas/pictures.rs:50	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_ArtisanMustRenderAsLayer	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:220	有	
 接口函数	AEGP Canvas Suite	10 11 13 14	AEGP_GetInteractiveDisplayChannel	一半	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。	aegp/artisan/canvas/view.rs:131	有	
 接口函数	AEGP Canvas Suite	11 13 14	AEGP_GetNumberOfSoftwareEffects	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:215	有	
 接口函数	AEGP Canvas Suite	11 13 14	AEGP_GenerateRenderReceipt	一半	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。	aegp/artisan/canvas/receipts.rs:62	有	
 接口函数	AEGP Canvas Suite	13 14	AEGP_GetLayerAndSubLayerFromLayerContext	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:80	有	
 接口函数	AEGP Canvas Suite	13 14	AEGP_GetInteractiveExposure	一半	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。	aegp/artisan/canvas/view.rs:136	有	
-接口函数	AEGP Canvas Suite	13 14	AEGP_GetColorTransform	一半	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。	aegp/artisan/canvas/view.rs:145	有	
-接口函数	AEGP Canvas Suite	13 14	AEGP_GetCompShutterTime	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:204	有	
+接口函数	AEGP Canvas Suite	13 14	AEGP_GetColorTransform	一半	显示变换由查看器执行。提供开关和键，启用时索取原生变换对象返回 515，待 AE 对照。	aegp/artisan/canvas/view.rs:145	有	
+接口函数	AEGP Canvas Suite	13 14	AEGP_GetCompShutterTime	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。	aegp/artisan/canvas.rs:204	有	
 接口函数	AEGP Canvas Suite	14	AEGP_MapCompToLayerTime	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:202	有	
 接口函数	AEGP Collection Suite	1 2	AEGP_NewCollection	做了		aegp/collections.rs:59	有	量过
 接口函数	AEGP Collection Suite	1 2	AEGP_DisposeCollection	做了		aegp/collections.rs:71	有	量过
@@ -547,24 +547,24 @@
 接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformSetXform	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:151	有	
 接口函数	AEGP QueryXform Suite	4	AEGP_QueryWindowRef	一半	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。	aegp/artisan/canvas/query.rs:169	有	
 接口函数	AEGP QueryXform Suite	4	AEGP_QueryWindowClear	一半	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。	aegp/artisan/canvas/query.rs:183	有	
-接口函数	AEGP QueryXform Suite	4	AEGP_QueryFrozenProxy	一半	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。	aegp/artisan/canvas/query.rs:206	有	
+接口函数	AEGP QueryXform Suite	4	AEGP_QueryFrozenProxy	一半	按交互中的自适应预览状态返回。待核对 AE 冻结代理的触发条件。	aegp/artisan/canvas/query.rs:206	有	
 接口函数	AEGP QueryXform Suite	4	AEGP_QuerySwapBuffer	一半	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。	aegp/artisan/canvas/query.rs:221	有	
-接口函数	AEGP QueryXform Suite	4	AEGP_QueryDrawProcs	一半	将查看器相机和灯光控件投影交给插件画线，准备和结束配对。待核对 AE 画笔和窗口顺序。	aegp/artisan/canvas/query/lines.rs:9	有	
+接口函数	AEGP QueryXform Suite	4	AEGP_QueryDrawProcs	一半	在查询期间复制插件提供的绘制函数表，用于本次相机和灯光控件。待 AE 对照。	aegp/artisan/canvas/query/lines.rs:9	有	
 接口函数	AEGP QueryXform Suite	4	AEGP_QueryPrepareForLineDrawing	一半	将查看器相机和灯光控件投影交给插件画线，准备和结束配对。待核对 AE 画笔和窗口顺序。	aegp/artisan/canvas/query/lines.rs:24	有	
 接口函数	AEGP QueryXform Suite	4	AEGP_QueryUnprepareForLineDrawing	一半	将查看器相机和灯光控件投影交给插件画线，准备和结束配对。待核对 AE 画笔和窗口顺序。	aegp/artisan/canvas/query/lines.rs:63	有	
-接口函数	AEGP QueryXform Suite	4	AEGP_QueryGetData	一半	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。	aegp/artisan/canvas/query.rs:242	有	
-接口函数	AEGP QueryXform Suite	4	AEGP_QuerySetData	一半	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。	aegp/artisan/canvas/query.rs:259	有	
+接口函数	AEGP QueryXform Suite	4	AEGP_QueryGetData	一半	按实例和非负索引取回插件私有指针，未设时为空。待 AE 对照。	aegp/artisan/canvas/query.rs:242	有	
+接口函数	AEGP QueryXform Suite	4	AEGP_QuerySetData	一半	只在进程内按实例和非负索引保存插件私有指针，空值清除。待 AE 对照。	aegp/artisan/canvas/query.rs:259	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterCommandHook	一半	通用插件的会叫；效果自己登记的不叫（日志说一次）	aegp/menus.rs:130	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterUpdateMenuHook	一半	通用插件的会叫；效果自己登记的不叫（日志说一次）	aegp/menus.rs:153	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterDeathHook	做了		aegp/register.rs:37		
 接口函数	AEGP Register Suite	6	AEGP_RegisterVersionHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
-接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	一半	独立通用插件可登记普通三维渲染器，保存名称、版本和回调。尚不能选择和渲染。	aegp/register.rs:104	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	一半	可在合成设置和脚本选择，分组绘制三维层，错误会中止导出。登记顺序和同名版本待 AE 对照。	aegp/register.rs:104	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterIO	一半	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。	aegp/register.rs:80	有	量过
 接口函数	AEGP Register Suite	6	AEGP_RegisterIdleHook	一半	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑	aegp/script.rs:191	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	假装成功	收下，跟踪器不出现（日志写一句）	aegp/register.rs:98		
-接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	一半	独立通用插件可登记交互三维渲染器，保存名称、版本和回调。尚未接入查看器。	aegp/register.rs:104	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	一半	查看器可选同插件的交互入口或独立交互渲染器。配对规则和平台窗口待 AE 对照。	aegp/register.rs:104	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:114		
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/dynamic.rs:26		
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/render.rs:505	有	
