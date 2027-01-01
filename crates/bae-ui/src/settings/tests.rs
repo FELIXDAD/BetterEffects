@@ -540,7 +540,7 @@ fn preference_columns_align_across_groups_and_languages() {
             dialog.open(Some("memory_cpu"), &Preferences::default());
             let mut setup = true;
             let mut h = Harness::builder()
-                .with_size(vec2(940.0, 680.0))
+                .with_size(vec2(932.0, 680.0))
                 .with_pixels_per_point(scale)
                 .build_ui_state(
                     move |ui, dialog: &mut SettingsDialog| {
@@ -583,10 +583,10 @@ fn preference_columns_align_across_groups_and_languages() {
                 .collect();
             assert_eq!(fields.len(), 2);
             let left = fields[0].left();
-            let right = text("Performance Level:").right();
+            let start = text("Performance Level:").left();
             let note = text("Previews and speed only");
             eprintln!(
-                "{lang:?} {scale}x columns: {right}, {left}, {}",
+                "{lang:?} {scale}x columns: {start}, {left}, {}",
                 note.left()
             );
             for label in [
@@ -597,7 +597,7 @@ fn preference_columns_align_across_groups_and_languages() {
                 "RAM Available for BAE:",
                 "% CPU Reserved for Other Applications:",
             ] {
-                aligned(text(label).right(), right);
+                aligned(text(label).left(), start);
             }
             for (field, label, note) in [
                 (fields[0], "Performance Level:", note),
@@ -611,14 +611,14 @@ fn preference_columns_align_across_groups_and_languages() {
                 assert!(note.right() < h.get_by_label(tr("OK")).rect().left());
             }
             aligned(text("After a restart").left(), note.left());
-            aligned(text("Details").left(), left);
+            aligned(text("Details").left(), start);
             aligned(text("32.0 GB").left(), left);
             for label in [
                 "Show Memory Usage Details...",
                 "GPU Information...",
                 "Enable Multi-Frame Rendering",
             ] {
-                aligned(h.get_by_label(tr(label)).rect().left(), left);
+                aligned(h.get_by_label(tr(label)).rect().left(), start);
             }
             for node in h
                 .root()
@@ -660,7 +660,88 @@ fn preference_columns_align_across_groups_and_languages() {
                     aligned(field.top(), fields[i].top());
                 }
             }
+
+            if scale == 1.0 || scale == 1.5 {
+                // Check the minimum dialog width, including split tables, wrapped
+                // labels and rows whose checkbox is the label for a number.
+                for page in PAGES {
+                    h.state_mut().open(Some(page.id), &Preferences::default());
+                    h.run_steps(4);
+                    if page.id == "export" {
+                        let numbers: Vec<_> = h
+                            .root()
+                            .children_recursive()
+                            .filter(|n| n.accesskit_node().role() == Role::SpinButton)
+                            .map(|n| n.rect().left())
+                            .collect();
+                        assert_eq!(numbers.len(), 2);
+                        aligned(numbers[0], numbers[1]);
+                    }
+                    // An empty editor can repeat the label as a placeholder.
+                    // Check each actual field label at its own position.
+                    let labels: Vec<_> = h
+                        .root()
+                        .children_recursive()
+                        .filter(|n| n.accesskit_node().role() == Role::Label)
+                        .filter_map(|n| {
+                            let node = n.accesskit_node();
+                            Some((node.value().or_else(|| node.label())?.to_owned(), n.rect()))
+                        })
+                        .collect();
+                    for shape in &h.output().shapes {
+                        if let egui::Shape::Text(t) = &shape.shape
+                            && labels.iter().any(|(label, rect)| {
+                                t.galley.text() == label.as_str()
+                                    && rect.expand(1.0).contains(t.pos)
+                            })
+                        {
+                            assert!(!t.galley.elided, "{}: {}", page.id, t.galley.text());
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    crate::i18n::set_lang(crate::Lang::En);
+    const LONG: &str =
+        "A description longer than half of this page should use the whole row if necessary";
+    const ITEMS: &[Item] = &[
+        Item::Group("One", &[Item::Info("Short", "1.2")]),
+        Item::Group(
+            "Two",
+            &[Item::Info(LONG, "2.3"), Item::Info("Medium", "3.4")],
+        ),
+    ];
+    let ctx = crate::testing::ctx_with_fonts();
+    let mut dialog = SettingsDialog::default();
+    let mut out = ctx.run_ui(Default::default(), |ui| {
+        ui.set_width(310.0);
+        dialog.page_columns(ui, ITEMS);
+        dialog.items(ui, ITEMS);
+    });
+    out.textures_delta.clear();
+    let bounds = |name| {
+        out.shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => {
+                    assert!(!t.galley.elided);
+                    Some(egui::Rect::from_min_size(t.pos, t.galley.size()))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    let label = bounds(LONG);
+    assert!(label.bottom() <= bounds("2.3").top());
+    assert!(label.width() <= 291.0);
+    for name in ["Short", "Medium"] {
+        assert!((bounds(name).left() - label.left()).abs() <= 1.0);
+    }
+    for value in ["1.2", "2.3", "3.4"] {
+        assert!((bounds(value).left() - bounds("1.2").left()).abs() <= 1.0);
+        assert!(bounds(value).left() - label.left() < 155.0);
     }
 }
 
