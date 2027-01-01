@@ -1903,6 +1903,8 @@ pub struct MovieSpec {
     pub fps: i32,
     /// Time queries on both the settings and render copies.
     pub timing: MovieTiming,
+    /// Number of pictures in the current export range, when known.
+    pub frames: Option<u64>,
     /// Display metadata shared by both specs.
     #[serde(default)]
     pub picture: MoviePicture,

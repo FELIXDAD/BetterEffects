@@ -2311,6 +2311,11 @@ pub fn writer_picture(stage: &Stage, path: &PrimPath, settings: &mut bae_media::
     let (Some(writer), Some(comp)) = (&mut settings.writer, stage.prim(path)) else {
         return;
     };
+    if let Some(start) = comp.value("display_start_time").and_then(|v| v.as_time()) {
+        settings.start_number = settings
+            .start_number
+            .saturating_add(settings.frame_rate.time_to_frame(start));
+    }
     writer.poster = comp
         .value("poster_time")
         .and_then(|v| v.as_time())

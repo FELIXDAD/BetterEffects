@@ -177,6 +177,7 @@ impl Formats {
         if movie.alpha != MovieAlpha::Rgb {
             movie.check_depth()?;
         }
+        movie.spec.start(setup.frames)?;
         let module = &movie.module;
         let start = module
             .calls

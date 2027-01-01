@@ -97,6 +97,7 @@ impl Writer {
                 poster: s.writer.as_ref().map(|w| w.poster).unwrap_or_default(),
                 drop_frame: s.writer.as_ref().is_some_and(|w| w.drop_frame),
             },
+            frames: s.frames,
             timing: bae_aex_host::ipc::MovieTiming {
                 first: s.start_number,
                 rate: s.frame_rate,

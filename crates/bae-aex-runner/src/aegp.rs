@@ -1087,7 +1087,7 @@ pub(crate) mod output;
 
 fn progressive() -> ae::FIEL_Label {
     ae::FIEL_Label {
-        signature: 0,
+        signature: u32::from_be_bytes(*b"FIEL"),
         version: ae::FIEL_Label_VERSION as _,
         type_: ae::FIEL_Type_FRAME_RENDERED as _,
         order: ae::FIEL_Order_UPPER_FIRST as _,

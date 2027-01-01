@@ -48,6 +48,7 @@ impl From<bae_aex_host::ipc::MovieSound> for Sound {
 #[derive(Clone)]
 struct State {
     duration: ae::A_Time,
+    adding: bool,
     depth: i16,
     label: ae::AEIO_AlphaLabel,
     sound: Sound,
@@ -81,7 +82,8 @@ impl Spec {
     ) -> Self {
         Self::insert(State {
             // B3ow sees 0/0 until a duration has been supplied.
-            duration: ae::A_Time { value: 0, scale: 0 },
+            duration: ZERO,
+            adding: false,
             sound: Sound::default(),
             depth: 24,
             label: alpha_label(MovieAlpha::Rgb),
@@ -111,6 +113,23 @@ impl Spec {
         let mut state = live()[&self.0].clone();
         state.options = options as usize;
         Self::insert(state)
+    }
+
+    /// Settings callbacks and the render copy's Init see a still. Only
+    /// StartAdding and subsequent callbacks see the actual movie clock.
+    pub(crate) fn start(&self, frames: Option<u64>) -> Result<(), &'static str> {
+        let mut specs = live();
+        let s = specs.get_mut(&self.0).unwrap();
+        if s.duration.scale == 0
+            && let Some(n) = frames
+        {
+            s.duration = i64::try_from(n)
+                .ok()
+                .and_then(|n| movie_time(s.timing, n))
+                .ok_or("AEIO movie duration overflow")?;
+        }
+        s.adding = true;
+        Ok(())
     }
 
     pub(crate) fn set_sound(&self, s: bae_aex_host::ipc::MovieSound) {
@@ -330,7 +349,11 @@ unsafe extern "C" fn set_field(h: Handle, v: *const ae::FIEL_Label) -> Err {
     };
     access(h, |s| s.field = v)
 }
-getter!(checked poster,ae::A_Time,|s|spec_time(i128::from(s.poster.0),bae_model::Time::FLICKS_PER_SECOND as u32));
+getter!(checked poster, ae::A_Time, |s| if s.poster == bae_model::Time::ZERO {
+    Some(ae::A_Time { value: 0, scale: 600 })
+} else {
+    spec_time(i128::from(s.poster.0),bae_model::Time::FLICKS_PER_SECOND as u32)
+});
 getter!(drop_frame, ae::A_Boolean, |s| s.drop_frame.into());
 // The queue currently exports progressive frames with pulldown disabled.
 getter!(pull, ae::AEIO_Pulldown, |_s| ae::AEIO_Phase_NO_PULLDOWN
@@ -346,16 +369,42 @@ unsafe extern "C" fn missing(h: Handle, out: *mut ae::A_Boolean) -> Err {
     }
     access(h, |_| *out = 0)
 }
-// Only movie writers receive an OutSpec, including for a one-frame movie.
-getter!(movie_is_still, ae::A_Boolean, |_s| 0);
-getter!(checked movie_first, i32, |s| i32::try_from(s.timing.first).ok());
-getter!(checked movie_start, ae::A_Time, |s| movie_time(s.timing, s.timing.first));
-getter!(checked movie_step, ae::A_Time, |s| movie_time(s.timing, 1));
+const ZERO: ae::A_Time = ae::A_Time { value: 0, scale: 0 };
+// AE gives a one-based frame number, a zero-based start and no per-frame time.
+getter!(movie_is_still, ae::A_Boolean, |s| (!s.adding).into());
+getter!(checked movie_first, i32, |s| i32::try_from(s.timing.first.checked_add(1)?).ok());
+getter!(checked movie_start, ae::A_Time, |s| if s.adding {
+    movie_time(s.timing, s.timing.first)
+} else {
+    Some(ZERO)
+});
+getter!(movie_step, ae::A_Time, |_s| ZERO);
+
+unsafe extern "C" fn output_module(
+    h: Handle,
+    item: *mut ae::AEGP_RQItemRefH,
+    module: *mut ae::AEGP_OutputModuleRefH,
+) -> Err {
+    if item.is_null() || module.is_null() || !live().contains_key(&(h as usize)) {
+        return bad();
+    }
+    // SAFETY: the two output arguments are writable handle slots. The
+    // measured IO Out callback returns 1 even during a queued movie write.
+    unsafe {
+        item.write(std::ptr::null_mut());
+        module.write(std::ptr::null_mut());
+    }
+    1
+}
 
 fn movie_time(timing: MovieTiming, frame: i64) -> Option<ae::A_Time> {
     let rate = timing.rate;
     if rate.num == 0 || rate.den == 0 {
         return None;
+    }
+    // Cells (24000/1001 fps) exposes ticks of 1000/23976 to AEIO.
+    if rate == bae_model::FrameRate::FPS_23_976 {
+        return spec_time(i128::from(frame) * 1000, 23_976);
     }
     spec_time(i128::from(frame) * i128::from(rate.den), rate.num)
 }
@@ -491,6 +540,7 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_SetOutSpecDuration", set_duration, *const ae::A_Time),
         f!("AEGP_GetOutSpecDimensions", dimensions, *mut i32, *mut i32),
         f!("AEGP_GetOutSpecIsStill", movie_is_still, *mut ae::A_Boolean),
+        f!("AEGP_GetOutSpecOutputModule", output_module, *mut ae::AEGP_RQItemRefH, *mut ae::AEGP_OutputModuleRefH),
         f!("AEGP_GetOutSpecStartFrame", movie_first, *mut i32),
         f!("AEGP_GetOutSpecStartTime", movie_start, *mut ae::A_Time),
         f!("AEGP_GetOutSpecFrameTime", movie_step, *mut ae::A_Time),
@@ -561,11 +611,18 @@ mod tests {
             let mut frame = 0;
             let mut flag = 1;
             assert_eq!(first(id, &mut frame), 0);
-            assert_eq!(frame, -24);
+            assert_eq!(frame, -23);
             assert_eq!(start(id, &mut value), 0);
-            assert_eq!((value.value, value.scale), (-24_024, 24_000));
+            assert_eq!((value.value, value.scale), (0, 0));
+            assert_eq!(still(id, &mut flag), 0);
+            assert_eq!(flag, 1);
+            movie.start(Some(3)).unwrap();
+            assert_eq!(io.AEGP_GetOutSpecDuration.unwrap()(id, &mut value), 0);
+            assert_eq!((value.value, value.scale), (3000, 23_976));
+            assert_eq!(start(id, &mut value), 0);
+            assert_eq!((value.value, value.scale), (-24_000, 23_976));
             assert_eq!(step(id, &mut value), 0);
-            assert_eq!((value.value, value.scale), (1001, 24_000));
+            assert_eq!((value.value, value.scale), (0, 0));
             assert_eq!(still(id, &mut flag), 0);
             assert_eq!(flag, 0);
             movie
@@ -597,15 +654,17 @@ mod tests {
             assert_eq!(flag, 1);
             assert_ne!(first(id, null_mut()), 0);
             let long = open(MovieTiming {
-                first: 2_400_000,
+                first: 2_397_600,
                 ..timing
             });
+            long.start(None).unwrap();
             assert_eq!(start(long.handle(), &mut value), 0);
-            assert_eq!((value.value, value.scale), (100_100, 1));
+            assert_eq!((value.value, value.scale), (100_000, 1));
             let huge = open(MovieTiming {
                 first: i64::MAX,
                 ..timing
             });
+            huge.start(None).unwrap();
             assert_ne!(first(huge.handle(), &mut frame), 0);
             assert_eq!(frame, 0);
             assert_ne!(start(huge.handle(), &mut value), 0);
@@ -646,7 +705,7 @@ mod tests {
                 .cast::<ae::AEGP_IOOutSuite6>();
             let mut frame = 0;
             assert_eq!(v7.AEGP_GetOutSpecStartFrame.unwrap()(h, &mut frame), 0);
-            assert_eq!(frame, 37);
+            assert_eq!(frame, 38);
             assert_eq!(v8.AEGP_SetOutSpecSoundRate.unwrap()(h, 44100.), 0);
             let mut hz = 0.;
             assert_eq!(v7.AEGP_GetOutSpecSoundRate.unwrap()(h, &mut hz), 0);
