@@ -243,6 +243,8 @@ pub enum Panel {
     Append(String),
     /// Straight RGBA sample.
     Sample([u8; 4]),
+    /// Paint front/back (0,1), Character fill/stroke (2,3) as RGBA.
+    Palette(u8, [f64; 4]),
 }
 
 /// Coalesce writes from different callbacks before a panel's next frame.
@@ -254,6 +256,8 @@ pub struct Notices {
     pub suffix: String,
     /// Last change to the swatch.
     pub sample: Option<[u8; 4]>,
+    /// Latest change to each of the four swatches, independently.
+    pub palette: [Option<[f64; 4]>; 4],
 }
 
 impl Notices {
@@ -265,6 +269,13 @@ impl Notices {
             }
             Panel::Append(text) => self.suffix.push_str(&text),
             Panel::Sample(sample) => self.sample = Some(sample),
+            Panel::Palette(slot, rgba) => {
+                if let Some(value) = self.palette.get_mut(usize::from(slot))
+                    && rgba.iter().all(|n| n.is_finite())
+                {
+                    *value = Some(rgba);
+                }
+            }
         }
     }
 }
@@ -435,4 +446,18 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
     assert_eq!(work().unwrap().id, first.id);
     update(41, Progress::End(1));
     assert!(work().is_none());
+}
+
+#[test]
+fn palette_slots_coalesce_without_overwriting_other_colors() {
+    let mut pending = Notices::default();
+    for slot in 0..4 {
+        pending.record(Panel::Palette(slot, [0., 0., 0., 0.]));
+        pending.record(Panel::Palette(slot, [f64::from(slot), 0.2, 0.3, 1.]));
+    }
+    pending.record(Panel::Palette(4, [1.; 4]));
+    pending.record(Panel::Palette(3, [f64::NAN; 4]));
+    for (i, color) in pending.palette.into_iter().enumerate() {
+        assert_eq!(color, Some([i as f64, 0.2, 0.3, 1.]));
+    }
 }

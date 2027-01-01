@@ -65,8 +65,7 @@ unsafe extern "C" fn last_error(
     ok()
 }
 
-/// The colours of the Paint panel (front, back) and of the Character panel (fill, stroke):
-/// BAE's own are not told to plug-ins, these are what plug-ins set.
+/// Immediate readback in the runner while the host applies a palette change.
 static COLORS: Mutex<[[f64; 4]; 4]> = Mutex::new([
     [1.0, 0.0, 0.0, 0.0],
     [1.0, 1.0, 1.0, 1.0],
@@ -94,9 +93,15 @@ unsafe extern "C" fn set_color<const WHICH: usize>(to: *const ae::AEGP_ColorVal)
     let Some(c) = (unsafe { to.as_ref() }) else {
         return bad();
     };
-    crate::gaps::not_yet("colours in the Paint and Character panels");
-    let mut colors = COLORS.lock().unwrap_or_else(PoisonError::into_inner);
-    colors[WHICH] = [c.alphaF, c.redF, c.greenF, c.blueF];
+    let rgba = [c.redF, c.greenF, c.blueF, c.alphaF];
+    if !rgba.iter().all(|v| v.is_finite()) {
+        return bad();
+    }
+    COLORS.lock().unwrap_or_else(PoisonError::into_inner)[WHICH] =
+        [c.alphaF, c.redF, c.greenF, c.blueF];
+    if !super::draws() {
+        crate::general::panel(bae_aex_host::windows::Panel::Palette(WHICH as u8, rgba));
+    }
     ok()
 }
 

@@ -841,6 +841,33 @@ pub(crate) fn strings() -> Vec<&'static str> {
 #[derive(Debug, Default)]
 pub struct MotionDialogs;
 
+/// Use the same command as the Character panel for selected text. With
+/// no text selected this sets the defaults for the next text layer.
+fn apply_swatches(cx: &mut PanelContext<'_>, [front, back, fill, stroke]: [Option<[f64; 4]>; 4]) {
+    if front.is_some() || back.is_some() {
+        let tools = crate::tools::shared(cx.resources);
+        let mut state = tools.lock();
+        if let Some([r, g, b, _]) = front {
+            state.options.paint.foreground = [r, g, b];
+        }
+        if let Some([r, g, b, _]) = back {
+            state.options.paint.background = [r, g, b];
+        }
+    }
+    if fill.is_some() || stroke.is_some() {
+        let mut change = serde_json::json!({});
+        if let Some(color) = fill {
+            change["fill_color"] = serde_json::json!(color);
+        }
+        if let Some(color) = stroke {
+            change["stroke_color"] = serde_json::json!(color);
+            change["stroke"] = serde_json::json!(true);
+        }
+        let selection = crate::ae_panels::text_menu::Selection::read(cx);
+        selection.apply(cx, change);
+    }
+}
+
 impl bae_ui::DialogHost for MotionDialogs {
     fn is_open(&self, resources: &Resources) -> bool {
         let session = crate::common::session(resources);
@@ -856,6 +883,7 @@ impl bae_ui::DialogHost for MotionDialogs {
 
     fn ui(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) {
         if let Some(notices) = bae_aex::windows::notices() {
+            apply_swatches(cx, notices.palette);
             let session = crate::common::session(cx.resources);
             let mut s = session.lock();
             if let Some(color) = notices.sample {

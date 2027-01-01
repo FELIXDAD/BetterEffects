@@ -19,10 +19,10 @@ AEGP Command Suite	AEGP_InsertMenuCommand	part	通用插件的命令在 BAE 同�
 AEGP Workspace Panel Suite	AEGP_RegisterCreatePanelHook	part	通用插件的面板是浮在 BAE 上面的窗口，不能停靠；效果自己登记的不显示（日志说一次）
 AEGP Utility Suite	AEGP_StartQuietErrors	nothing	插件进程本来就不弹错误框
 AEGP Utility Suite	AEGP_EndQuietErrors	nothing	插件进程本来就不弹错误框
-AEGP Utility Suite	AEGP_PaintPalSetForeColor	part	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）
-AEGP Utility Suite	AEGP_PaintPalSetBackColor	part	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）
-AEGP Utility Suite	AEGP_CharPalSetFillColor	part	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）
-AEGP Utility Suite	AEGP_CharPalSetStrokeColor	part	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）
+AEGP Utility Suite	AEGP_PaintPalSetForeColor	part	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核
+AEGP Utility Suite	AEGP_PaintPalSetBackColor	part	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核
+AEGP Utility Suite	AEGP_CharPalSetFillColor	part	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核
+AEGP Utility Suite	AEGP_CharPalSetStrokeColor	part	非渲染命令把颜色传给绘画与字符面板。文字走现有样式命令，插件内立即读回。多进程读回待核
 AEGP Utility Suite	AEGP_ShowHideAllFloaters	pretends	面板不隐藏（日志说一次 BAE 还没有）
 AEGP Utility Suite	AEGP_UpdateFontList	nothing	BAE 自己会看到新装的字体
 AEGP Memory Suite	AEGP_SetMemReportingOn	nothing	不统计，数量答 0；只给调试用
