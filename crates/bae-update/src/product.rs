@@ -40,6 +40,8 @@ impl Product {
         let system = match std::env::consts::OS {
             "windows" => "windows.zip",
             "macos" => "macos.dmg",
+            #[cfg(target_os = "linux")]
+            "linux" if crate::appimage::running().is_some() => "linux.AppImage",
             _ => "linux.tar.gz",
         };
         let package = format!("BAE-{{version}}-{}-{system}", std::env::consts::ARCH);
@@ -73,6 +75,15 @@ impl Product {
     pub(crate) fn delta_to(&self, version: Version) -> String {
         let named = format!("{version}-from-{}", self.version);
         let name = self.package.replace("{version}", &named);
+        #[cfg(target_os = "linux")]
+        {
+            if let Some(base) = name.strip_suffix(".tar.gz") {
+                return format!("{base}.zip");
+            }
+            if let Some(base) = name.strip_suffix(".AppImage") {
+                return format!("{base}-AppImage.zip");
+            }
+        }
         match name.rsplit_once('.') {
             Some((name, _)) => format!("{name}.zip"),
             None => name,
@@ -87,4 +98,21 @@ impl Product {
             None => format!("{releases}/latest"),
         }
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn the_two_linux_packages_never_use_each_others_delta() {
+    let mut product = Product::bae("0.2.18");
+    let to = Version(0, 2, 19);
+    product.package = "BAE-{version}-x86_64-linux.tar.gz".into();
+    assert_eq!(
+        product.delta_to(to),
+        "BAE-0.2.19-from-0.2.18-x86_64-linux.zip"
+    );
+    product.package = "BAE-{version}-x86_64-linux.AppImage".into();
+    assert_eq!(
+        product.delta_to(to),
+        "BAE-0.2.19-from-0.2.18-x86_64-linux-AppImage.zip"
+    );
 }

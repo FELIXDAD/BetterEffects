@@ -16,6 +16,11 @@
 //!
 //! See `docs/spec/app-shell.md`.
 
+#[cfg(target_os = "linux")]
+use bae_update::restart_program;
+#[cfg(not(target_os = "linux"))]
+use std::env::current_exe as restart_program;
+
 mod aex_dialog;
 pub(crate) mod builtin_scripts;
 mod caps_lock;
@@ -981,7 +986,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             tracing::error!("the new version is not installed: {problem:?}");
             leaving::step(OTHER_STARTS, TAKEN_DOWN_WITHIN);
             drop(instance);
-            let again = std::env::current_exe()
+            let again = restart_program()
                 .and_then(|exe| std::process::Command::new(exe).args(project).spawn());
             if let Err(error) = again {
                 tracing::error!("cannot start again: {error}");
@@ -997,7 +1002,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         drop(shell);
         leaving::step(OTHER_STARTS, TAKEN_DOWN_WITHIN);
         drop(instance);
-        let launched = std::env::current_exe().and_then(|exe| {
+        let launched = restart_program().and_then(|exe| {
             let mut command = std::process::Command::new(exe);
             if safe {
                 command.arg("--safe-mode");
@@ -6077,6 +6082,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                         .bool("startup_repair.show_system_compatibility_issues")
                 {
                     self.set_notice(tr("BAE found no graphics card it can use: the processor draws, which is much slower. If this computer has one, update its driver.").to_owned());
+                }
+                #[cfg(target_os = "linux")]
+                if self.smoke.is_none() && !crate::i18n::chinese_fonts() {
+                    self.set_notice(tr("Chinese fonts are missing. Install Noto Sans CJK (Ubuntu: fonts-noto-cjk) and restart BAE.").to_owned());
                 }
                 if self.menu.is_none() {
                     self.menu_lang = bae_ui::i18n::lang();
