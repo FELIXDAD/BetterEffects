@@ -631,7 +631,7 @@ fn providers(
     known: &BTreeMap<PathBuf, Known>,
 ) -> (Vec<(PathBuf, FileFormat)>, Renderers) {
     let mut found = Vec::new();
-    let mut registered = Vec::new();
+    let mut registered: Vec<(usize, &PathBuf, &Vec<Artisan>)> = Vec::new();
     for (path, k) in known {
         if k.crashes < CRASHES_BEFORE_GIVING_UP
             && let Ok(stays) = &k.stays
