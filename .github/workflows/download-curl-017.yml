@@ -1,0 +1,81 @@
+name: Download tests 017
+on:
+  push:
+    branches: [platform/two-places-017]
+permissions:
+  contents: read
+concurrency:
+  group: two-places-017
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  NO_PROXY: 127.0.0.1,localhost
+jobs:
+  downloads:
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+      - run: |
+          rustup toolchain install || rustup show
+          rustc --version
+          if [[ "$RUNNER_OS" == Windows ]]; then "$SYSTEMROOT/System32/curl.exe" -V; else /usr/bin/curl -V; fi
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Shared policy and system curl
+        run: cargo test -p bae-platform --locked --lib -- download::tests curl::tests
+      - name: Windows small-file revocation recovery in a clean process
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: cargo test -p bae-update --locked --test mirrors windows_revocation -- --nocapture
+      - name: Mirror timing, offset and byte comparison
+        if: ${{ !cancelled() }}
+        run: cargo test -p bae-update --locked --test mirrors -- --skip windows_revocation --nocapture --test-threads=1
+      - name: Notifications and update signatures
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p bae-update --lib -- updater::tests fetch::tests
+          cargo test --locked -p bae-update --test updating -- only_what_bae_signed_is_installed another_place_goes_on_where_one_stopped it_makes_room_while_bae_is_busy a_place_that_says_nothing_is_left_soon
+      - name: Windows decoder revocation recovery in a clean process
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: cargo test --locked -p bae-media --lib decoder_alone_enters
+      - name: Decoder resume, busy response and cancel
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p bae-media --lib -- two_broken_lines a_busy_decoder_server a_cancel_keeps a_broken_line_goes truncated_component
+      - name: Signed catalog and package
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p bae-market --test market -- a_package_its_author a_second_address what_is_not_what_was_listed
+      - name: Download UI
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p bae-ui-market --lib -- one_click_installs
+          cargo test --locked -p bae-shell --lib -- updates::tests::a_new_version_is_offered_downloaded_and_installed
+      - name: Clippy on changed crates
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked -p bae-platform -p bae-update -p bae-media -p bae-market -p bae-shell -p bae-ui -p bae-ui-motion -p bae-ui-market --all-targets -- -D warnings
+      - name: Signed size compared with the site downloads base
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          cargo xtask size --json "$RUNNER_TEMP/after.json"
+          git switch --detach 4c9e02393c5382528c7f27447502ea5aaf844052
+          cargo xtask size --json "$RUNNER_TEMP/before.json"
+          after=$(jq -r .bytes "$RUNNER_TEMP/after.json")
+          before=$(jq -r .bytes "$RUNNER_TEMP/before.json")
+          echo "signed bytes $before -> $after, change $((after-before))" | tee -a "$GITHUB_STEP_SUMMARY"
+          test $((after-before)) -le 15000
