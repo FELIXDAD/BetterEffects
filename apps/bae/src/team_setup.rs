@@ -120,7 +120,7 @@ pub fn for_join(resources: &Resources, document: &Document) -> Option<Setup> {
                 if !missing.is_empty()
                     && let Some(service) = &catalog
                 {
-                    service.shown();
+                    service.check_now();
                 }
                 report.plugins = missing.into_iter().map(|name| Missing { name }).collect();
             }
