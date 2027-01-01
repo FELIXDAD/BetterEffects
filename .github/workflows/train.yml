@@ -1,0 +1,56 @@
+name: Windows effect bounds with and without cropping
+'on':
+  push:
+    branches: [tmp/train-019-fx-rect]
+permissions: {contents: read}
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run: {shell: bash}
+    env:
+      BAE_GPU_VALIDATION: '0'
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_ADAPTER: software
+      BAE_GPU_BACKEND: dx12
+      CARGO_TERM_COLOR: never
+    steps:
+    - uses: actions/checkout@v4
+      with: {fetch-depth: 3}
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: x86_64-pc-windows-msvc-build, save-if: false}
+    - name: Compare original and corrected pixels in the same two scenes
+      run: |
+        set -euo pipefail
+        inputs=(crates/bae-effects/src/ink.rs crates/bae-effects/src/categories/blur_sharpen/optics/mod.rs)
+        cases=(smart_blur_keeps_the_soft_edge_outside_the_ink a_matte_does_not_change_the_viewport_of_a_folded_bezier_patch)
+        for version in old new; do
+          if [ "$version" = old ]; then src=HEAD^^; else src=HEAD; fi
+          git restore --source="$src" -- "${inputs[@]}"
+          rc=0
+          cargo test --locked -p bae-effects --no-fail-fast --test ink --test whole_layers -- --exact --nocapture "${cases[@]}" 2>&1 | tee "$version.log" || rc=$?
+          for t in "${cases[@]}"; do grep -F "$t ..." "$version.log"; done
+          grep -F 'Smart Blur IRect' "$version.log"
+          grep -F 'Bezier Warp ' "$version.log"
+          if [ "$version" = new ]; then test "$rc" = 0; fi
+        done
+    - name: Check formatting, Clippy, and both original cases
+      if: ${{ !cancelled() }}
+      run: |
+        set -euo pipefail
+        git restore --source=HEAD -- crates/bae-effects/src
+        cargo fmt -p bae-effects --check
+        cargo clippy --locked -p bae-effects --all-targets -- -D warnings 2>&1 | tee lint.log
+        cargo test --locked -p bae-effects --no-fail-fast --test ink --test distort --test blur_sharpen -- \
+          --exact a_part_is_that_part_of_the_whole an_input_cropped_to_the_ink_draws_the_same_3 \
+          ae_bezier_warp_draws_the_folded_sheet_over_the_front bezier_warp_resolves_partial_coverage_outside_the_pixel_center \
+          ae_smart_blur_threshold_is_per_channel_and_edges_face_right_and_down \
+          smart_blur_edge_only_keeps_full_resolution_edges_at_wide_radii wide_smart_blur_does_not_repeat_a_thin_line \
+          2>&1 | tee cases.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: crop
+        path: '*.log'
+        retention-days: 7
