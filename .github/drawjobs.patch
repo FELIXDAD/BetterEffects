@@ -1,0 +1,288 @@
+diff --git a/crates/bae-aex-runner/src/aegp/later.rs b/crates/bae-aex-runner/src/aegp/later.rs
+index 4d9a0a393ba..d0be53db01b 100644
+--- a/crates/bae-aex-runner/src/aegp/later.rs
++++ b/crates/bae-aex-runner/src/aegp/later.rs
+@@ -110,7 +110,7 @@ pub(crate) fn deliver() {
+             if request.cancelled {
+                 let _ = super::idle::run(&format!("app.__takeFrame({job}, null)"));
+             } else {
+-                match request.options.collect(job) {
++                match request.options.collect(job, false) {
+                     Ok(Some(frame)) => receipt = frame,
+                     Err(e) => err = e,
+                     Ok(None) => {
+diff --git a/crates/bae-aex-runner/src/aegp/later/draw.rs b/crates/bae-aex-runner/src/aegp/later/draw.rs
+index 3f95cbe74ce..b1c9d3166de 100644
+--- a/crates/bae-aex-runner/src/aegp/later/draw.rs
++++ b/crates/bae-aex-runner/src/aegp/later/draw.rs
+@@ -16,11 +16,24 @@ struct Request {
+     purpose: u32,
+     frame: Frame,
+     receipt: ae::AEGP_FrameReceiptH,
++    job: Option<u32>,
+     error: E,
+ }
+ 
+ impl Request {
+     fn render(&mut self) {
++        if let Some(job) = self.job.take() {
++            let result = match &self.frame {
++                Frame::Item(o) => o.collect(job),
++                Frame::Layer(o) => o.collect(job, true),
++            };
++            match result {
++                Ok(Some(frame)) => self.receipt = frame,
++                Ok(None) => self.error = bad(),
++                Err(e) => self.error = e,
++            }
++            return;
++        }
+         // SAFETY: private copies of the host's options, valid until the
+         // render returns. Neither render retains or frees the options.
+         unsafe {
+@@ -38,6 +51,9 @@ impl Request {
+ 
+ impl Drop for Request {
+     fn drop(&mut self) {
++        if let Some(id) = self.job.take() {
++            let _ = crate::aegp::idle::run(&format!("app.__takeFrame({id}, null)"));
++        }
+         if !self.receipt.is_null() {
+             // SAFETY: no redraw took ownership of this receipt.
+             unsafe { render::checkin(self.receipt) };
+@@ -84,6 +100,7 @@ impl Cache {
+                 purpose: q.purpose,
+                 frame: q.frame,
+                 receipt,
++                job: None,
+                 error: ok(),
+             });
+         }
+@@ -149,7 +166,8 @@ pub(super) fn ask(
+     frame: Frame,
+     out: &mut ae::AEGP_FrameReceiptH,
+ ) -> Option<E> {
+-    DRAW.with_borrow_mut(|slot| {
++    let mut begin = false;
++    let answer = DRAW.with_borrow_mut(|slot| {
+         let batch = slot.as_mut()?;
+         if batch.context.cast() != manager {
+             return Some(bad());
+@@ -178,7 +196,9 @@ pub(super) fn ask(
+             if batch.requests.len() >= 4 {
+                 return None;
+             }
++            begin = true;
+             batch.requests.push(Request {
++                job: None,
+                 purpose,
+                 frame,
+                 receipt: null_mut(),
+@@ -196,5 +216,71 @@ pub(super) fn ask(
+             },
+         );
+         Some(ok())
+-    })
++    });
++    if begin {
++        // Starting the job can run host code. Do not retain the thread-local borrow.
++        let job = match &frame {
++            Frame::Item(o) => o.begin(),
++            Frame::Layer(o) => o.begin(),
++        };
++        DRAW.with_borrow_mut(|slot| {
++            if let Some(batch) = slot
++                && let Some(request) = batch
++                    .requests
++                    .iter_mut()
++                    .find(|r| r.frame == frame && r.purpose == purpose)
++            {
++                request.job = job;
++            }
++        });
++    }
++    answer
++}
++
++#[test]
++fn the_first_checkout_starts_one_job_before_the_control_returns() {
++    use crate::aegp::script;
++    use std::cell::Cell;
++    let _guard = crate::host::ONE_CALL
++        .lock()
++        .unwrap_or_else(|e| e.into_inner());
++    let phase = Cell::new(0);
++    let mut service = |source: &str| {
++        if source.contains("o.__beginFrame(0, 1, 8)") {
++            assert_eq!(phase.replace(1), 0);
++            return Ok("7".into());
++        }
++        let path = source
++            .split_once("__takeFrame(7, ")
++            .unwrap()
++            .1
++            .strip_suffix(", true)")
++            .unwrap();
++        assert_eq!(phase.replace(2), 1);
++        let path: String = serde_json::from_str(path).unwrap();
++        std::fs::write(path, [0, 0, 255, 255]).unwrap();
++        Ok("1 1 0 0".into())
++    };
++    script::with_idle(None, 2345, &mut service, || {
++        let options = render::some_options();
++        // SAFETY: sole owner of these private options.
++        let frame = Frame::Layer(unsafe { *Box::from_raw(options.cast::<render::Options>()) });
++        let mut token = 0u8;
++        let context = std::ptr::from_mut(&mut token).cast();
++        let scoped = Draw::begin(context, None);
++        let checkout = || {
++            let mut receipt = null_mut();
++            assert_eq!(ask(context.cast(), 44, frame, &mut receipt), Some(ok()));
++            assert!(!receipt.is_null());
++            // SAFETY: each pending or delivered receipt belongs to this caller.
++            unsafe { render::checkin(receipt) };
++        };
++        checkout();
++        checkout();
++        assert_eq!(phase.get(), 1);
++        finish(context);
++        assert!(scoped.redraw());
++        checkout();
++        assert_eq!(phase.get(), 2);
++    });
+ }
+diff --git a/crates/bae-aex-runner/src/aegp/pictures.rs b/crates/bae-aex-runner/src/aegp/pictures.rs
+index 0717366dd5d..df9f7976bd6 100644
+--- a/crates/bae-aex-runner/src/aegp/pictures.rs
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -250,6 +250,64 @@ pub(super) fn drawn(
+     .ok_or_else(|| crate::gaps::refused(ae::A_Err_GENERIC as E))
+ }
+ 
++pub(super) fn begin(
++    of: &str,
++    world: ae::AEGP_WorldType,
++    at: ae::A_Time,
++    down: [ae::A_short; 2],
++    effects: Option<u32>,
++) -> Option<u32> {
++    let bits = if format_of(world)? == ARGB32 { 8 } else { 32 };
++    let time = f64::from(at.value) / f64::from(at.scale.max(1));
++    let every = down[0].max(down[1]).max(1);
++    let effects = effects.map_or(String::new(), |n| format!(", {n}"));
++    let source = format!(
++        "(function(){{var o={of};return o && o.__beginFrame ? o.__beginFrame({time}, {every}, {bits}{effects}) : 0;}})()"
++    );
++    idle::run(&source).ok()?.parse().ok().filter(|n| *n != 0)
++}
++
++pub(super) fn collect(format: u32, id: u32, wait: bool) -> Result<Option<Drawn>, E> {
++    let wait = if wait { ", true" } else { "" };
++    from_script(format, |_, path| {
++        idle::run(&format!("app.__takeFrame({id}, {path}{wait})"))
++    })
++}
++
++impl Asked {
++    pub(super) fn begin(&self) -> Option<u32> {
++        // Never re-enter the comp that is showing this editor.
++        // SAFETY: the draw callback holds no reference into the frame.
++        let current = unsafe { crate::host::running() }.and_then(|call| {
++            call.dialog.as_ref()?;
++            Some(call.frame.as_ref()?.comp_info.as_ref()?.id)
++        });
++        if draws() || current == Some(self.item) {
++            return None;
++        }
++        begin(
++            &idle::comp_expr(self.item),
++            self.world,
++            self.time,
++            self.down,
++            None,
++        )
++    }
++
++    pub(super) fn collect(&self, id: u32) -> Result<Option<ae::AEGP_FrameReceiptH>, E> {
++        let format = format_of(self.world).ok_or_else(bad)?;
++        Ok(collect(format, id, true)?.map(|p| self.receipt(p, format)))
++    }
++
++    fn receipt(&self, picture: Drawn, format: u32) -> ae::AEGP_FrameReceiptH {
++        let every = self.down[0].max(self.down[1]).max(1);
++        let picture = picture.keep_field(self.field).cut(&self.region, every);
++        let straight = self.matte as u32 == ae::AEGP_MatteMode_STRAIGHT as u32;
++        let turned = self.order as u32 == ae::AEGP_ChannelOrder_BGRA as u32;
++        picture.receipt(format, every, straight, turned)
++    }
++}
++
+ pub(super) fn from_script(
+     format: u32,
+     request: impl FnOnce(u32, &str) -> Result<String, E>,
+@@ -439,10 +497,7 @@ pub(super) unsafe extern "C" fn render(
+             Err(e) => return e,
+         }
+     };
+-    let picture = picture.keep_field(asked.field).cut(&asked.region, every);
+-    let straight = asked.matte as u32 == ae::AEGP_MatteMode_STRAIGHT as u32;
+-    let turned = asked.order as u32 == ae::AEGP_ChannelOrder_BGRA as u32;
+-    *out = picture.receipt(format, every, straight, turned);
++    *out = asked.receipt(picture, format);
+     ok()
+ }
+ 
+diff --git a/crates/bae-aex-runner/src/aegp/render.rs b/crates/bae-aex-runner/src/aegp/render.rs
+index cdf07bc79bc..3d2d22dabe0 100644
+--- a/crates/bae-aex-runner/src/aegp/render.rs
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -484,36 +484,24 @@ impl Options {
+         if !self.alone || self.upstream || super::draws() {
+             return None;
+         }
+-        let bits = if format_of(self.world)? == ARGB32 {
+-            8
+-        } else {
+-            32
+-        };
+-        let time = f64::from(self.time.value) / f64::from(self.time.scale.max(1));
+-        let every = self.downsample[0].max(self.downsample[1]).max(1);
+-        let effects = if self.effects == ALL {
+-            String::new()
+-        } else {
+-            format!(", {}", self.effects)
+-        };
+-        let source = format!(
+-            "(function(){{var o=app.project.layerByID({});return o && o.__beginFrame ? o.__beginFrame({time}, {every}, {bits}{effects}) : 0;}})()",
+-            self.layer
+-        );
+-        super::idle::run(&source)
+-            .ok()?
+-            .parse()
+-            .ok()
+-            .filter(|n| *n != 0)
++        super::pictures::begin(
++            &format!("app.project.layerByID({})", self.layer),
++            self.world,
++            self.time,
++            self.downsample,
++            (self.effects != ALL).then_some(self.effects),
++        )
+     }
+ 
+-    pub(super) fn collect(&self, id: u32) -> Result<Option<ae::AEGP_FrameReceiptH>, ae::A_Err> {
++    pub(super) fn collect(
++        &self,
++        id: u32,
++        wait: bool,
++    ) -> Result<Option<ae::AEGP_FrameReceiptH>, ae::A_Err> {
+         let format = format_of(self.world).ok_or_else(bad)?;
+         let every = self.downsample[0].max(self.downsample[1]).max(1);
+         let straight = self.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
+-        let frame = super::pictures::from_script(format, |_, path| {
+-            super::idle::run(&format!("app.__takeFrame({id}, {path})"))
+-        })?;
++        let frame = super::pictures::collect(format, id, wait)?;
+         Ok(frame.map(|f| f.receipt(format, every, straight, false)))
+     }
+ }

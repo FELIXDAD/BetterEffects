@@ -1,0 +1,162 @@
++++ b/crates/bae-aex-host/src/general.rs
+@@ -21,0 +22,2 @@ pub enum Question {
+@@ -53,0 +56 @@ impl Question {
+@@ -65,0 +69,2 @@ pub enum Answer {
+@@ -157,0 +163 @@ impl General {
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1144,0 +1145,3 @@ pub struct LayerFacts {
+@@ -1791,0 +1795,2 @@ pub enum Request {
+@@ -1957,0 +1963,2 @@ pub enum Reply {
+@@ -2443,0 +2451,2 @@ pub struct Runner {
+@@ -2488,0 +2498 @@ impl Runner {
+@@ -2592,0 +2603 @@ impl Runner {
+@@ -2822,0 +2834 @@ impl Runner {
+@@ -3105,0 +3118,9 @@ impl Runner {
+@@ -3388,0 +3410 @@ impl Runner {
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -116,0 +117,3 @@ pub struct Stays {
+@@ -127 +130 @@ impl Stays {
+@@ -129 +132 @@ impl Stays {
+@@ -231,0 +235,2 @@ pub trait Serves: Send + 'static {
+@@ -245,0 +251,8 @@ pub struct Resident {
+@@ -250,2 +263 @@ enum Event {
+@@ -289 +301,6 @@ impl Resident {
+@@ -313,5 +330,7 @@ impl Resident {
+@@ -360,0 +380,4 @@ fn said_by(
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -574,0 +575,31 @@ pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -4 +4 @@ AEGP Register Suite	AEGP_RegisterCommandHook	part	通用插件和已选命令的
+@@ -19 +19 @@ AEGP Command Suite	AEGP_InsertMenuCommand	part	效果和通用插件均按指定
+@@ -57 +56,0 @@ AEGP Layer Suite	AEGP_SetLayerFlag	part	可改空对象和文字逐字三维。
+@@ -107 +106 @@ AEGP Render Options Suite	AEGP_GetRenderQuality	part	记得住，画的时候不
+@@ -115 +114 @@ out_flags	PF_OutFlag_AUDIO_IIR	nothing	和别的声音效果一样给，AE 也
+@@ -123,3 +122,3 @@ AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒
+@@ -155 +154 @@ field	my_version	nothing	插件自报版本参与同名效果选择和磁盘帧
++++ b/crates/bae-aex-runner/gen/beside.tsv
+@@ -2 +2 @@
+@@ -10 +10 @@
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1070 +1070 @@ pub(crate) mod monitor;
+@@ -1090 +1090 @@ pub(crate) use idle_effects::answers_for_several;
++++ b/crates/bae-aex-runner/src/aegp/camera.rs
+@@ -309,3 +308,0 @@ unsafe extern "C" fn camera_type(
+@@ -340,3 +336,0 @@ unsafe extern "C" fn set_film_size(
+@@ -383,9 +377,13 @@ unsafe extern "C" fn film_size(
+@@ -702,0 +701,25 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/later.rs
+@@ -3,2 +3,2 @@
+@@ -25,0 +26 @@ struct Request {
+@@ -63,0 +65,5 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -67,0 +74 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -102 +109,16 @@ pub(crate) fn deliver() {
+@@ -227,0 +250,64 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/later/draw.rs
+@@ -18,0 +19 @@ struct Request {
+@@ -23,0 +25,12 @@ impl Request {
+@@ -40,0 +54,3 @@ impl Drop for Request {
+@@ -86,0 +103 @@ impl Cache {
+@@ -152 +169,2 @@ pub(super) fn ask(
+@@ -180,0 +199 @@ pub(super) fn ask(
+@@ -181,0 +201 @@ pub(super) fn ask(
+@@ -199 +219,67 @@ pub(super) fn ask(
++++ b/crates/bae-aex-runner/src/aegp/menus.rs
+@@ -72,0 +73,8 @@ pub(crate) fn changed() -> Option<Vec<MenuCommand>> {
+@@ -349,0 +358,12 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/panels.rs
+@@ -1 +1 @@
+@@ -12 +11,0 @@ use super::{bad, ok};
+@@ -14,0 +14 @@ use crate::stay::Window;
+@@ -66,0 +67 @@ struct Panel {
+@@ -96,3 +96,0 @@ unsafe extern "C" fn register(
+@@ -100 +98 @@ unsafe extern "C" fn register(
+@@ -107,0 +106 @@ unsafe extern "C" fn register(
+@@ -117,7 +116 @@ unsafe extern "C" fn unregister(text: *const c_char) -> ae::A_Err {
+@@ -126,0 +120,50 @@ unsafe extern "C" fn unregister(text: *const c_char) -> ae::A_Err {
+@@ -166 +209,5 @@ unsafe extern "C" fn toggle(text: *const c_char) -> ae::A_Err {
+@@ -172,0 +220,3 @@ unsafe extern "C" fn toggle(text: *const c_char) -> ae::A_Err {
+@@ -220,2 +270,6 @@ unsafe extern "C" fn is_shown(
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -240 +240,75 @@ pub(super) fn drawn(
+@@ -241,0 +316 @@ pub(super) fn drawn(
+@@ -248,8 +323,4 @@ pub(super) fn drawn(
+@@ -268 +339 @@ pub(super) fn drawn(
+@@ -273 +344 @@ pub(super) fn drawn(
+@@ -429,4 +500 @@ pub(super) unsafe extern "C" fn render(
++++ b/crates/bae-aex-runner/src/aegp/profiles.rs
+@@ -100 +100,3 @@ pub(super) unsafe extern "C" fn working(
+@@ -377,0 +380,43 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -156,0 +157,9 @@ fn alone(when: &When, layer: u32, effects: u32) -> Options {
+@@ -178 +187 @@ unsafe extern "C" fn new_from_layer(
+@@ -241 +250 @@ unsafe extern "C" fn new_from_effect<const DOWN: bool>(
+@@ -479,0 +489,29 @@ fn scaled_layer(
+@@ -1199,0 +1238,33 @@ mod tests {
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -149,0 +150,12 @@ pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -1156,0 +1157 @@ impl State {
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -18 +18 @@ use bae_aex_host::ipc::{Reply, Request};
+@@ -77 +77 @@ static NOW: Mutex<Option<Now>> = Mutex::new(None);
+@@ -204,0 +205,7 @@ pub fn stay(
+@@ -207 +214 @@ pub fn stay(
+@@ -251,0 +259 @@ pub fn stay(
+@@ -313 +321,7 @@ fn tick() -> Next {
+@@ -351,0 +366,2 @@ fn tick() -> Next {
++++ b/crates/bae-aex/src/effect.rs
+@@ -2839,7 +2839,30 @@ impl AexEffect {
+@@ -2848,9 +2871 @@ impl AexEffect {
+@@ -4526,0 +4542 @@ fn layer_facts(
++++ b/crates/bae-aex/src/stay.rs
+@@ -2 +2 @@
+@@ -4 +3,0 @@
+@@ -9 +8 @@
+@@ -21,0 +21 @@ use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
+@@ -24 +23,0 @@ pub use bae_aex_host::stay::{Keys, MenuCommand};
+@@ -85 +84,2 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
+@@ -262,0 +263,26 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+@@ -265,3 +291,3 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+@@ -275 +301,2 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+@@ -279,5 +306,2 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+@@ -288 +312 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+@@ -290,0 +315 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+@@ -291,0 +317 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+@@ -354,2 +380 @@ pub fn menu_usage(used: impl FnOnce() -> std::collections::HashSet<String>) {
+@@ -613,0 +639 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+@@ -684 +710 @@ impl Starts {
+@@ -704,2 +730,2 @@ impl Starts {
+@@ -741 +767,2 @@ impl Starts {
+@@ -791,2 +818,2 @@ impl Starts {
+@@ -856,0 +884,8 @@ impl Serves for Host {
+@@ -863,0 +899 @@ impl Serves for Host {
+@@ -882,0 +919 @@ impl Serves for Host {
+@@ -977,0 +1015,24 @@ mod tests {
+@@ -992,0 +1054 @@ mod tests {
++++ b/crates/bae-render/src/effect.rs
+@@ -220,0 +221,2 @@ pub struct LayerFacts {
+@@ -266,0 +269,3 @@ impl LayerFacts {
+@@ -1129 +1134 @@ pub struct LayerDependency {
+@@ -1211,0 +1217,3 @@ pub enum LayerStage {
++++ b/crates/bae-render/src/eval.rs
+@@ -1270,0 +1271,14 @@ pub fn layer_facts(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::Lay
++++ b/crates/bae-render/src/graph.rs
+@@ -7251,0 +7252,28 @@ impl Builder<'_, '_> {
+@@ -7412 +7440 @@ impl Builder<'_, '_> {
++++ b/crates/bae-render/tests/effect_inputs.rs
+@@ -50,0 +51 @@ fn dependency(params: &EffectParams<'_>) -> Option<LayerDependency> {
+@@ -385,0 +387,19 @@ fn a_shape_is_read_where_it_is_in_the_comp() {
++++ b/crates/bae-script/src/project_services.js
+@@ -815,0 +816,18 @@
++++ b/crates/bae-ui-motion/src/script_services.rs
+@@ -6,0 +7 @@ mod footage_tests;
+@@ -251,0 +253 @@ struct State {
+@@ -350,0 +353 @@ impl Desktop {
+@@ -486 +489 @@ impl Desktop {
+@@ -488 +491 @@ impl Desktop {
+@@ -519 +521,0 @@ impl Desktop {
+@@ -551 +552,0 @@ impl Desktop {
+@@ -553 +554 @@ impl Desktop {
+@@ -1250 +1251 @@ impl bae_script::ScriptApplication for Desktop {
++++ b/crates/bae-ui-motion/src/script_services/frame_jobs.rs
+@@ -0,0 +1,172 @@
