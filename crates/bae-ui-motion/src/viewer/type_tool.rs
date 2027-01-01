@@ -931,6 +931,12 @@ pub(super) fn frame(
         .desired_rows(1)
         .margin(egui::Margin::ZERO)
         .min_size(rect.size());
+    // Wayland sends the very first letter to the application as plain text
+    // unless TextEdit has already requested the IME on the click frame.
+    #[cfg(target_os = "linux")]
+    if !e.focused_once {
+        ui.memory_mut(|m| m.request_focus(text_id()));
+    }
     let shown = ui
         .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             ui.set_opacity(0.);
@@ -939,6 +945,7 @@ pub(super) fn frame(
         .inner;
     let out = shown.response.response.clone();
     if !e.focused_once {
+        #[cfg(not(target_os = "linux"))]
         out.request_focus();
         e.focused_once = true;
     }

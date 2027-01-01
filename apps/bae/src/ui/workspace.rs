@@ -804,7 +804,7 @@ impl Workspace {
         self.settings.set(key, value);
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(test, windows, target_os = "macos"))]
     pub fn dock_mut(&mut self) -> &mut bae_ui::dock::Dock {
         self.workbench.dock_mut()
     }
@@ -1463,7 +1463,11 @@ impl Workspace {
             let rows = rows.get().map_or(&[][..], Vec::as_slice);
             let screen = ui.ctx().content_rect();
             let area = egui::Rect::from_min_max(
-                egui::pos2(screen.left(), screen.top() + bae_ui::titlebar::height()),
+                // (Below a menu bar drawn in the window.)
+                egui::pos2(
+                    screen.left(),
+                    ui.max_rect().top() + bae_ui::titlebar::height(),
+                ),
                 screen.max,
             );
             let now = std::time::SystemTime::now()

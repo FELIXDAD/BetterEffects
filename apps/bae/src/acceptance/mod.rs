@@ -1363,3 +1363,5 @@ pub(crate) fn tricky_dir(root: &Path) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
+
+mod project_memory;

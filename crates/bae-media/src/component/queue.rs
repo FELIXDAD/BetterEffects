@@ -62,6 +62,9 @@ pub(super) struct Queue {
 /// reader has it).
 struct Decoder {
     reader: Reader,
+    /// Extra time on the first frame of a fragmented recording, in seconds.
+    #[cfg(target_os = "linux")]
+    wait: f64,
     /// The frame after the one that was asked for last: only that is read on to.
     next: Option<i64>,
     rate: FrameRate,
@@ -87,6 +90,8 @@ impl Decoder {
         Self {
             uneven: stream.guessed.valid() && !even(stream.guessed.seconds()),
             reader,
+            #[cfg(target_os = "linux")]
+            wait: 0.0,
             next: Some(0),
             rate,
             last: None,
@@ -116,7 +121,10 @@ impl Decoder {
         loop {
             let from = (index - back).max(0);
             (self.last, self.ahead, self.ended) = (None, None, false);
-            self.reader.seek(from as f64 * self.frame_seconds())?;
+            let at = from as f64 * self.frame_seconds();
+            #[cfg(target_os = "linux")]
+            let at = at + self.wait;
+            self.reader.seek(at)?;
             let decoded = self.read_on(index)?;
             if self.last.is_some() || from == 0 {
                 return Ok(decoded);
@@ -138,6 +146,14 @@ impl Decoder {
             }
             decoded = true;
             let seconds = self.reader.seconds();
+            #[cfg(target_os = "linux")]
+            let seconds = seconds.map(|pts| {
+                if pts >= 0.0 {
+                    (pts - self.wait).max(0.0)
+                } else {
+                    pts
+                }
+            });
             #[cfg(test)]
             let seconds = seconds.filter(|_| !self.timeless);
             let frame = match seconds {
@@ -241,6 +257,11 @@ impl Queue {
             decoder: Some(decoder),
             count,
         }
+    }
+    #[cfg(target_os = "linux")]
+    pub fn with_wait(mut self, wait: f64) -> Self {
+        self.decoder.as_mut().expect("worker has not started").wait = wait;
+        self
     }
     pub fn cancel(&self) -> Arc<AtomicBool> {
         self.shared.cancel.clone()
