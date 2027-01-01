@@ -1,0 +1,141 @@
+name: AE project memory 3751
+on:
+  push:
+    branches: ['tmp/memory-3751-*']
+permissions: { contents: read }
+concurrency:
+  group: memory-3751
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  RUST_BACKTRACE: '1'
+  PYTHONUTF8: '1'
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p results
+          rustup toolchain install || rustup show
+          sudo apt-get update -qq
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev fonts-dejavu-core mesa-vulkan-drivers libvulkan1 ffmpeg libgtk-3-dev > /dev/null
+          df -h .
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: linux-3751
+          cache-on-failure: true
+      - name: Measure
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          export BAE_HOME="$RUNNER_TEMP/bae-data"
+          export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo"
+          export HOME="$RUNNER_TEMP/bae-home"
+          mkdir -p "$BAE_HOME" "$HOME"
+          cargo test --locked -p bae-shell --features bae-gpu/vulkan --lib --no-run --message-format=json > "$RUNNER_TEMP/test.json" 2>results/build.log || { python3 -c 'import json,sys; [print(j["message"]["rendered"]) for j in map(json.loads,open(sys.argv[1])) if j["reason"]=="compiler-message" and j["message"]["level"]=="error"]' "$RUNNER_TEMP/test.json" |tee results/errors.log; tail -35 results/build.log; exit 1; }
+          exe="$(python3 -c 'import json,sys; print(next(j["executable"] for j in map(json.loads,open(sys.argv[1])) if j.get("executable") and j["target"]["name"]=="bae_shell"))' "$RUNNER_TEMP/test.json")"
+          ffmpeg -loglevel error -f lavfi -i color=c=orange:s=320x180:r=25 -t 600 -c:v libx264 -preset ultrafast -crf 28 -pix_fmt yuv420p "$RUNNER_TEMP/sample.mov"
+          bad=0
+          for name in opaque small keys paint layers movies large state; do
+            export BAE_MEMORY_PROJECT="$RUNNER_TEMP/$name.aep"
+            { timeout 120 "$exe" project_memory::generate_case --ignored --nocapture && timeout 200 "$exe" project_memory::profile_case --ignored --nocapture; } 2>&1 |tee "results/$name.log" || bad=1
+            if [ "$name" = "small" ]; then cp "$BAE_MEMORY_PROJECT" small.aep; fi
+          done
+          exit "$bad"
+      - name: Targeted checks
+        if: always()
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo"
+          export BAE_HOME="$RUNNER_TEMP/bae-tests" HOME="$RUNNER_TEMP/test-home"
+          mkdir -p "$BAE_HOME" "$HOME"
+          bad=0
+          check() {
+            local name="$1"
+            shift
+            cargo test --locked "$@" 2>&1 | tee "results/$name.log" | tail -24 || bad=1
+          }
+          check gui -p bae-shell --features bae-gpu/vulkan --lib -- shell::leaving::tests:: quitting_waits_for_the_auto_save the_plugins_a_project_uses_are_read_first effects_of_referenced_projects_are_used an_ae_project_opens_with_the_comps_that_were_open a_due_auto_save_does_not_start --test-threads=1
+          check media -p bae-media --features bae-gpu/vulkan --lib system_ram_limits_work
+          check motion -p bae-ui-motion --features bae-gpu/vulkan --lib -- thumbnail_comp_writes_only a_composition_preview_uses_its_poster one_frame_applies_to_the_queue the_ram_budget_holds_through_swings --test-threads=1
+          check host -p bae-host --lib -- the_open_comps_of_an_ae_project_are_read_and_written footage_found_beside_the_project_is_known_in_another_folder
+          check ae -p bae-interop-ae --lib -- packet::tests:: path_names::tests::
+          check instance -p bae-platform --lib later_launches_forward_their_paths
+          check stats -p bae --test size
+          check steps -p bae-render --features bae-gpu/vulkan --lib -- a_card_with_its_own_memory_draws_more_in_one_go final_output_keeps_large_textures
+          check frames -p bae-effects --features bae-gpu/vulkan --test frame_parts -- masks_have_the_same_bits_in_parts parts_only_where_they_save_memory --test-threads=1
+          exit "$bad"
+      - name: Lint
+        if: always()
+        run: |
+          set -euo pipefail
+          cargo fmt --check -p bae -p bae-shell -p bae-effects -p bae-host -p bae-interop-ae -p bae-media -p bae-render -p bae-ui-motion
+          cargo clippy --locked -p bae -p bae-shell -p bae-effects -p bae-host -p bae-interop-ae -p bae-media -p bae-render -p bae-ui-motion --features bae-gpu/vulkan --all-targets -- -D warnings 2>&1 | tee results/clippy.log |tail -65
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: small-synthetic
+          path: small.aep
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: memory-ubuntu
+          path: results/*.log
+          retention-days: 3
+  windows:
+    needs: ubuntu
+    runs-on: windows-latest
+    timeout-minutes: 220
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 18
+          persist-credentials: false
+      - run: |
+          mkdir -p results
+          rustup toolchain install || rustup show
+          python -m pip install pillow
+      - uses: actions/download-artifact@v4
+        with:
+          name: small-synthetic
+          path: cases
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Size and native window
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          git switch --detach f677264c172
+          cargo xtask size --no-breakdown --json results/before.json 2>&1 |tee results/before.log|tail -16 || test -s results/before.json
+          if BAE_HOME="$RUNNER_TEMP/old-cli" target/release/bae.exe size cases/small.aep >results/old-size.log 2>&1; then echo 'Baseline unexpectedly read the AE inventory'; exit 1; fi
+          git switch --detach "$head"
+          cargo xtask size --no-breakdown --json results/after.json 2>&1 |tee results/after.log|tail -16 || test -s results/after.json
+          mkdir -p "$RUNNER_TEMP/desktop"
+          export HOME="$RUNNER_TEMP/desktop"
+          export BAE_HOME="$RUNNER_TEMP/desktop/preferences"
+          target/release/bae.exe size cases/small.aep >results/size.json
+          python -u tools/windows/memory3751.py target/release/bae.exe cases/small.aep results/gui 2>&1 |tee results/native.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: memory-windows
+          path: |
+            results/*.log
+            results/*.json
+            results/gui/*/*.png
+            results/gui/*/bae.txt
+          retention-days: 3
