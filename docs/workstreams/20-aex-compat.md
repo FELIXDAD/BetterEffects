@@ -75,7 +75,7 @@
   - `AexEffect`：渲染时 GPU 读回 → 转成 AE 的 8/16 位 ARGB（预乘）→ 经辅助进程渲染 → 转回工作格式并上传。传入下采样比例和点参数的换算；工程是 16/32 位时，支持深色彩的插件拿到 16 位。
   - 崩溃处理：辅助进程崩溃或超时，这一帧原样透出，状态栏提示（沿用 19 的 Notices），下一帧重启辅助进程；一分钟内崩溃三次就停用该效果；载入失败也提示并停用。
   - 「效果」菜单：AE 目录里已有的效果，注册后自动变成可用；目录里没有的插件效果（BAE 插件、AE 插件都算）按它的分类加进对应子菜单，跟着效果注册表实时更新。「效果和预设」面板本来就列注册表里的插件效果。
-  - 打包：`cargo xtask dist` 一起构建 `bae-aex-runner`，macOS 放在 `BAE.app/Contents/MacOS/`（一起签名），Windows 放在 zip 里 `bae.exe` 旁边；BAE 在自己旁边找它（或用 `BAE_AEX_RUNNER` 指定）。
+  - 打包：`cargo xtask dist` 一起构建 `bae-aex-runner`，macOS 放在 `BAE.app/Contents/MacOS/bae-aex-runner.app`（单独签名，允许显示对话框，程序坞只显示主程序），Windows 放在 zip 里 `bae.exe` 旁边；BAE 在自己旁边找它（或用 `BAE_AEX_RUNNER` 指定）。
   - 辅助进程补齐了 ANSI 回调（数学函数、sprintf/strcpy）、`get_platform_data`、`register_ui`、Effect UI Suite，从 Info.plist 读可执行文件名；其他回调都换成"未提供"的占位并记日志，不再是空指针。
   - 实测：
     - AE 26 自带的第三方插件（CycoreFX、Keylight、Mocha shape，共 78 个）全部能通过全局设置和参数设置。

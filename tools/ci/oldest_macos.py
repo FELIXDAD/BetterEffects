@@ -13,6 +13,8 @@ called is listed, too: the program starts without it, and the code has to ask be
 import os, plistlib, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
+from system_libraries import mac_programs
+
 BIND = re.compile(r"\b(lazy-)?bind\s+([^/\s]+)/_(\S+)(.*)$")
 # The first system in `API_AVAILABLE(macos(15.0), …)` and its older spellings.
 SINCE = re.compile(r"\bmac(?:os|osx)\s*\(\s*(\d+)(?:[._](\d+))?", re.I)
@@ -56,10 +58,10 @@ def main():
     app = sys.argv[1]
     with open(os.path.join(app, "Contents/Info.plist"), "rb") as file:
         oldest = tuple(int(n) for n in plistlib.load(file)["LSMinimumSystemVersion"].split("."))[:2]
-    folder, need, bad = os.path.join(app, "Contents/MacOS"), {}, False
+    need, bad = {}, False
     said = lambda *command: subprocess.run(command, capture_output=True, text=True).stdout
-    for program in sorted(os.listdir(folder)):
-        path = os.path.join(folder, program)
+    for path in mac_programs(app):
+        program = path.name
         for name, start in needed(said("dyld_info", "-fixups", path)).items(): need.setdefault(name, {})[program] = start
         system = built_for(said("otool", "-l", path))
         if not system or system > oldest:
