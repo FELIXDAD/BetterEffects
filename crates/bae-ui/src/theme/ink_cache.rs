@@ -69,7 +69,7 @@ impl InkCache {
             h.write(value);
             h.finish().to_le_bytes()
         };
-        for record in self.previous.chunks_exact(RECORD) {
+        for record in self.previous.as_chunks::<RECORD>().0 {
             let (value, check) = record.split_first_chunk::<4>().unwrap();
             if check == fingerprint(value) {
                 self.current.extend_from_slice(record);
