@@ -5,10 +5,7 @@ use bae_gpu::{
     transfer::{TextureReadback, TextureRegion},
     wgpu,
 };
-use bae_track::{
-    gpu::Region,
-    worker::{Image, PointMatcher},
-};
+use bae_track::worker::{Image, PointMatcher, PointRegion};
 use bae_ui::{
     dialog::{self, Choice},
     tr,
@@ -156,18 +153,12 @@ struct Analysis {
     staging: Vec<wgpu::Buffer>,
 }
 
-fn rectangle([x, y]: [i32; 2], [w, h]: [u32; 2]) -> [f64; 4] {
-    let (x, y) = (f64::from(x), f64::from(y));
-    let (w, h) = (f64::from(w) * 0.5, f64::from(h) * 0.5);
-    [x - w, y - h, x + w, y + h]
-}
-
 impl PointMatcher for Analysis {
     fn find(
         &mut self,
         device: &GpuContext,
         image: &Image,
-        regions: &[Region<'_>],
+        regions: &[PointRegion<'_>],
         stop: &Arc<AtomicBool>,
     ) -> Result<Vec<[f32; 3]>, String> {
         if self.runner.is_none() {
@@ -186,9 +177,9 @@ impl PointMatcher for Analysis {
             self.runner = Some(runner);
         }
 
-        let mut pictures = vec![(image.picture_id(), image.texture())];
+        let mut pictures = vec![(image.picture_id(), image)];
         for r in regions {
-            let id = r.picture.ok_or("Missing tracker reference")?;
+            let id = r.reference.picture_id();
             if !pictures.iter().any(|&(number, _)| number == id) {
                 pictures.push((id, r.reference));
             }
@@ -203,16 +194,16 @@ impl PointMatcher for Analysis {
         let frame = TrackFrame {
             pictures: pictures
                 .iter()
-                .map(|(_, t)| [t.width(), t.height()])
+                .map(|(_, t)| [t.texture().width(), t.texture().height()])
                 .collect(),
             current: index(image.picture_id()),
             points: regions
                 .iter()
                 .map(|r| TrackPoint {
-                    reference: index(r.picture.unwrap()),
-                    feature: rectangle(r.center, r.feature),
-                    search: rectangle(r.search_center, r.search),
-                    enabled: true,
+                    reference: index(r.reference.picture_id()),
+                    feature: r.feature,
+                    search: r.search,
+                    enabled: r.enabled,
                 })
                 .collect(),
         };
@@ -224,7 +215,8 @@ impl PointMatcher for Analysis {
             .track(frame, |memory, ranges, reused| {
                 let mut encoder = device.device().create_command_encoder(&Default::default());
                 let mut copies = Vec::new();
-                for (i, &(id, texture)) in pictures.iter().enumerate() {
+                for (i, &(id, picture)) in pictures.iter().enumerate() {
+                    let texture = picture.texture();
                     if reused && slots.get(i) == Some(&(id, ranges[i].start)) {
                         continue;
                     }
@@ -248,15 +240,12 @@ impl PointMatcher for Analysis {
                     .collect();
                 for (i, copy) in pending {
                     let ready = copy.wait_mapped(device).map_err(|e| e.to_string())?;
-                    let row = pictures[i].1.width() as usize * 4;
+                    let picture = pictures[i].1;
+                    let row = picture.texture().width() as usize * 4;
                     let output = &mut memory[ranges[i].clone()];
                     ready
                         .with_rows(|bytes, stride| {
-                            for (src, dst) in
-                                bytes.chunks_exact(stride).zip(output.chunks_exact_mut(row))
-                            {
-                                argb(&src[..row], dst);
-                            }
+                            convert(bytes, stride, row, output, picture.field());
                         })
                         .map_err(|e| e.to_string())?;
                     staging.push(ready.into_buffer());
@@ -272,6 +261,50 @@ impl PointMatcher for Analysis {
             })
             .map_err(|e| e.to_string())
     }
+}
+
+// Use the same field reconstruction as the built-in point matcher.
+// Fill missing lines from the nearest two lines of the requested field.
+fn convert(bytes: &[u8], stride: usize, row: usize, output: &mut [u8], field: u32) {
+    let height = output.len() / row;
+    for (y, dst) in output.chunks_exact_mut(row).enumerate() {
+        if field == 0 || height == 1 || y % 2 + 1 == field as usize {
+            argb(&bytes[y * stride..][..row], dst);
+        } else {
+            let before = if y == 0 { 1 } else { y - 1 };
+            let after = if y + 1 == height { y - 1 } else { y + 1 };
+            let a = &bytes[before * stride..][..row];
+            let b = &bytes[after * stride..][..row];
+            for ((p, q), pixel) in a
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(b.as_chunks::<4>().0)
+                .zip(dst.as_chunks_mut::<4>().0)
+            {
+                let avg = |n: usize| (u16::from(p[n]) + u16::from(q[n])).div_ceil(2) as u8;
+                argb(&[avg(0), avg(1), avg(2), avg(3)], pixel);
+            }
+        }
+    }
+}
+
+#[test]
+fn external_tracker_fields_use_matching_rows_at_both_edges() {
+    let raw = [
+        0, 0, 0, 255, 1, 1, 50, 0, 0, 255, 1, 1, 80, 0, 0, 255, 1, 1, 90, 0, 0, 255,
+    ];
+    let mut dst = [0; 16];
+    for (field, expected) in [
+        (1, [0, 40, 80, 80]),
+        (2, [50, 50, 70, 90]),
+        (0, [0, 50, 80, 90]),
+    ] {
+        convert(&raw, 6, 4, &mut dst, field);
+        assert_eq!([dst[1], dst[5], dst[9], dst[13]], expected);
+    }
+    convert(&raw, 6, 4, &mut dst[..4], 2);
+    assert_eq!(&dst[..4], &[255, 0, 0, 0]);
 }
 
 // The display target is straight RGBA. Convert directly into shared memory.

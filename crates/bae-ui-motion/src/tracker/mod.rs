@@ -197,7 +197,6 @@ pub(crate) fn register(app: &mut AppBuilder) {
         ("Analyzing", "正在分析"),
         ("Analyzing in background", "正在后台分析"),
         ("Analysis cancelled", "分析已取消"),
-        ("Point trackers require full frames", "插件点跟踪不支持分场"),
         ("Missing tracker plug-in", "未找到跟踪器增效工具"),
         ("Invalid tracker result", "跟踪器结果无效"),
         ("Missing tracker reference", "缺少跟踪参考图"),
