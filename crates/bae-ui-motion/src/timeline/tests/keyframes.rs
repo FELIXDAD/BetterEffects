@@ -1233,3 +1233,72 @@ fn preset_drag_from_the_transform_heading_has_a_named_group() {
     let write = bae_motion::preset_save::to_write(&h.stage, &what.layer, &what.selected).unwrap();
     assert_eq!(write.parts[0].path[0].0, "ADBE Transform Group");
 }
+
+#[test]
+fn skin_key_shapes_keep_their_centers_and_drag_targets() {
+    use bae_ui::{skin::Key, theme};
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let mut h = H::new();
+    h.keys(ROT, &[(2., float(10.)), (4., float(90.))]);
+    h.painted_text = Some(Vec::new());
+    let mut tl = h.bars();
+    let key = h.key(ROT, 2.);
+    let c = bar_key(&tl, &key);
+    let mut style = theme::skin_style();
+    style.timeline.key_size = 15.;
+    style.timeline.key = Key::Dot;
+    theme::with_skin_style(style, || {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        assert!(h.painted_shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Circle(dot) if dot.center == c && dot.radius == 7.5
+        )));
+        let from = c + vec2(7., 0.);
+        let to = pos2(x_of(&tl, 3.) + 7., c.y);
+        let moved = h.drag(&mut tl, from, to, Modifiers::NONE);
+        assert_eq!(moved.invocations[0].id, "key.move");
+        h.apply(&moved);
+        assert_eq!(h.times(ROT), [3 * SEC, 4 * SEC]);
+        h.undo();
+        h.session().lock().selected_keys.clear();
+        let from = c + vec2(25., 35.);
+        let to = c + vec2(7., 0.);
+        h.drag(&mut tl, from, to, Modifiers::NONE);
+        assert_eq!(h.session().lock().selected_keys, [key.clone()]);
+    });
+    style.timeline.key = Key::Diamond;
+    style.timeline.key_size = 7.;
+    theme::with_skin_style(style, || {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        assert!(h.painted_shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Path(path) if path.closed && path.points.len() == 4
+                && path.points.contains(&(c - vec2(0., 3.5)))
+        )));
+    });
+}
+
+#[test]
+fn skin_key_styles_preserve_mixed_interpolation_and_roving() {
+    use crate::timeline::keys::paint_key;
+    use bae_ui::{skin::Key, theme};
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let ctx = bae_ui::testing::ctx_with_fonts();
+    let mut style = theme::skin_style();
+    style.timeline.key = Key::Dot;
+    style.timeline.key_size = 15.;
+    theme::with_skin_style(style, || {
+        let center = pos2(50., 30.);
+        let mut k = bae_model::Keyframe::hold(1.);
+        let out = ctx.run_ui(Default::default(), |ui| {
+            paint_key(ui.painter(), center, &k, false);
+            k.flags.roving = true;
+            paint_key(ui.painter(), center + vec2(50., 0.), &k, true);
+        });
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Path(path) if path.points.contains(&(center + vec2(6., 7.5)))
+        )));
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Circle(dot) if dot.center.x == 100. && dot.radius > 2.5
+                && dot.radius < 4. && dot.fill == theme::color::ACCENT
+        )));
+    });
+}
