@@ -132,6 +132,21 @@ pub struct Artisan {
     pub about: bool,
 }
 
+impl Artisan {
+    /// Exact discovery key for reopening a renderer. The prefix has fixed
+    /// width, so even names containing punctuation are unambiguous. Neither
+    /// localized labels nor dialog capabilities participate in matching.
+    pub fn identity(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(9 + self.match_name.len());
+        bytes.push(u8::from(self.interactive));
+        for part in self.api.into_iter().chain(self.version) {
+            bytes.extend_from_slice(&part.to_le_bytes());
+        }
+        bytes.extend_from_slice(self.match_name.as_bytes());
+        bytes
+    }
+}
+
 /// What a general plug-in asked for when it was started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stays {

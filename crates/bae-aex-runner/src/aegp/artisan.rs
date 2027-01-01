@@ -9,6 +9,7 @@ use std::ptr::null_mut;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use after_effects_sys as ae;
+#[cfg(test)]
 use bae_aex_host::stay::Artisan;
 
 use super::register::{Renderer, load_renderer};
@@ -128,10 +129,9 @@ pub struct Session {
 
 impl Session {
     /// Start the selected renderer again and verify its current registration.
-    pub fn open(path: &Path, expected: &Artisan, flat: Vec<u8>) -> Result<Self, String> {
+    pub fn open(path: &Path, expected: &[u8], flat: Vec<u8>) -> Result<Self, String> {
         let renderer = load_renderer(path, expected)?;
-        Self::start(renderer, flat)
-            .map_err(|code| format!("{} setup failed ({code})", expected.match_name))
+        Self::start(renderer, flat).map_err(|code| format!("renderer setup failed ({code})"))
     }
 
     fn start(renderer: Renderer, flat: Vec<u8>) -> Result<Self, i32> {

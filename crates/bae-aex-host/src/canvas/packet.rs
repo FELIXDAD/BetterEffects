@@ -200,6 +200,21 @@ macro_rules! packet {
 packet!(Draw);
 packet!(Transform);
 
+impl Transform {
+    /// Use the same binary representation in both directions. Returning
+    /// the matrix through JSON numbers would lose non-canonical float bits.
+    pub fn matrix_bytes(matrix: [[f64; 4]; 4]) -> bae_model::Bytes {
+        let mut bytes = Vec::with_capacity(128);
+        matrix.put(&mut bytes);
+        bytes.into()
+    }
+
+    pub(crate) fn read_matrix(mut bytes: &[u8]) -> Option<[[f64; 4]; 4]> {
+        let matrix = Wire::get(&mut bytes)?;
+        bytes.is_empty().then_some(matrix)
+    }
+}
+
 #[test]
 fn scene_packet_preserves_bits_and_rejects_partial_messages() {
     let mut scene = Scene::default();

@@ -81,24 +81,15 @@ pub(crate) fn artisans() -> Vec<Artisan> {
 }
 
 /// Revalidate the cached key and version in a fresh renderer process.
-pub(super) fn load_renderer(
-    path: &std::path::Path,
-    expected: &Artisan,
-) -> Result<Renderer, String> {
+pub(super) fn load_renderer(path: &std::path::Path, expected: &[u8]) -> Result<Renderer, String> {
     RENDERERS.with_borrow_mut(Vec::clear);
     let result = general::started_as(path, false);
     let registered = RENDERERS.with_borrow_mut(std::mem::take);
     result?;
     registered
         .into_iter()
-        .find(|r| {
-            let d = &r.description;
-            d.match_name == expected.match_name
-                && d.interactive == expected.interactive
-                && d.api == expected.api
-                && d.version == expected.version
-        })
-        .ok_or_else(|| format!("renderer {} missing or changed", expected.match_name))
+        .find(|r| r.description.identity() == expected)
+        .ok_or_else(|| "renderer missing or changed".into())
 }
 
 unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
@@ -109,6 +100,22 @@ unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
     key: *const c_char,
     name: *const c_char,
     entries: *mut ae::PR_ArtisanEntryPoints,
+) -> ae::A_Err {
+    // SAFETY: both registration slots have the same signature.
+    unsafe { register_renderer(api, version, id, refcon, key, name, entries, INTERACTIVE) }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn register_renderer(
+    api: ae::A_Version,
+    version: ae::A_Version,
+    id: ae::AEGP_PluginID,
+    refcon: *mut c_void,
+    key: *const c_char,
+    name: *const c_char,
+    entries: *mut ae::PR_ArtisanEntryPoints,
+    interactive: bool,
 ) -> ae::A_Err {
     if entries.is_null() {
         return bad();
@@ -121,7 +128,7 @@ unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
         || (!guest && !general::is_primary(id))
     {
         let code = ae::PF_Err_INVALID_CALLBACK as ae::A_Err;
-        return if INTERACTIVE {
+        return if interactive {
             crate::gaps::refused_for(
                 code,
                 "AEGP_RegisterInteractiveArtisan: unsupported owner or API",
@@ -160,7 +167,7 @@ unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
     let description = Artisan {
         match_name: key.to_owned(),
         name: crate::host::text(name.to_bytes()),
-        interactive: INTERACTIVE,
+        interactive,
         api: [api.majorS, api.minorS],
         version: [version.majorS, version.minorS],
         query: query.is_some(),

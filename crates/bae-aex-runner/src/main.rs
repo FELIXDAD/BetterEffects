@@ -900,7 +900,9 @@ impl State {
                     return Reply::Failed("invalid renderer query".into());
                 };
                 match session.transform(query) {
-                    Ok(matrix) => Reply::ArtisanTransform(Box::new(matrix)),
+                    Ok(matrix) => Reply::ArtisanTransform(
+                        bae_aex_host::canvas::Transform::matrix_bytes(matrix),
+                    ),
                     Err(code) => Reply::Failed(format!("renderer transform failed ({code})")),
                 }
             }

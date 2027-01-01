@@ -1818,7 +1818,7 @@ pub struct FileImport {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
     /// Start one renderer in its own process after rechecking discovery.
-    OpenArtisan(PathBuf, Box<Artisan>, bae_model::Bytes),
+    OpenArtisan(PathBuf, bae_model::Bytes, bae_model::Bytes),
     /// Show About (true) or Options (false) for the loaded renderer.
     ArtisanDialog(bool),
     /// A coordinate conversion for the active composition.
@@ -1993,7 +1993,7 @@ pub enum Reply {
     /// A changed, flat copy of the settings. Done means no change.
     PluginOptions(#[serde(with = "bae_model::base64_bytes")] Vec<u8>),
     /// Replacement or original transform from a renderer query.
-    ArtisanTransform(Box<[[f64; 4]; 4]>),
+    ArtisanTransform(bae_model::Bytes),
     /// The result of file verification, distinct from a failed call.
     Verified(bool),
     /// The process-local input number and its description, never any pointers.
@@ -3258,7 +3258,7 @@ impl Runner {
         renderer: &Artisan,
         flat: bae_model::Bytes,
     ) -> Result<(), RunnerError> {
-        let request = Request::OpenArtisan(plugin.to_owned(), Box::new(renderer.clone()), flat);
+        let request = Request::OpenArtisan(plugin.to_owned(), renderer.identity().into(), flat);
         let reply = self.exchange_frame(&request).map_err(|e| match e {
             RunnerError::Crashed(why) => {
                 RunnerError::Crashed(format!("{}: {why}", renderer.match_name))
@@ -3353,7 +3353,8 @@ impl Runner {
         query: crate::canvas::Transform,
     ) -> Result<[[f64; 4]; 4], RunnerError> {
         match self.exchange_frame(&Request::ArtisanTransform(query.pack()))? {
-            Reply::ArtisanTransform(matrix) => Ok(*matrix),
+            Reply::ArtisanTransform(matrix) => crate::canvas::Transform::read_matrix(&matrix)
+                .ok_or_else(|| RunnerError::Failed("invalid renderer matrix".into())),
             other => Err(RunnerError::Failed(format!(
                 "unexpected renderer reply {other:?}"
             ))),
