@@ -42,6 +42,15 @@ unsafe fn observe(
 ) -> E {
     // SAFETY: host-owned callback data and suite names.
     unsafe {
+        static ORDER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+        let index = ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        log::note(
+            "entered",
+            title,
+            "callback",
+            0,
+            &format!("{index} {:?}", std::thread::current().id()),
+        );
         log::at(title);
         let Some(data) = data.as_ref() else {
             log::note("missing data", title, "callback", 1, "");
@@ -65,6 +74,11 @@ unsafe fn observe(
 /// A fresh output belongs to the caller. Report the first bytes even if
 /// the text was not UTF-16. Do not copy pixels or full output paths.
 unsafe fn inspect(m: &ae::AEGP_MemorySuite1, h: Mem, text: bool) -> String {
+    // SAFETY: the caller passes a fresh memory handle or null.
+    unsafe { inspect_rows(m, h, text, 0) }
+}
+
+unsafe fn inspect_rows(m: &ae::AEGP_MemorySuite1, h: Mem, text: bool, width: usize) -> String {
     if h.is_null() {
         return "none".into();
     }
@@ -95,6 +109,14 @@ unsafe fn inspect(m: &ae::AEGP_MemorySuite1, h: Mem, text: bool) -> String {
                     }
                 }
                 out.push_str(&format!(" {:02x?}", &b[..b.len().min(8)]));
+                if !text && (9..=16_777_216).contains(&size) {
+                    let image = std::slice::from_raw_parts(p.cast::<u8>(), size as usize);
+                    let stride = width.saturating_mul(4);
+                    if stride >= 4 && stride <= image.len() - 4 {
+                        out.push_str(&format!(" row={:02x?}", &image[stride - 4..stride + 4]));
+                    }
+                    out.push_str(&format!(" end={:02x?}", &image[image.len() - 8..]));
+                }
             }
             m.AEGP_UnlockMemHandle.unwrap()(h);
         }
@@ -245,7 +267,7 @@ unsafe extern "C" fn frame(p: Data, s: Id, i: Id, f: Id) -> E {
                 AEGP_GetJobItemFrameThumbnail,
                 "frame",
                 (s, i, f, &mut w, &mut h, &mut thumb),
-                format!("{w} {h} {}", inspect(m, thumb, false))
+                format!("{w} {h} {}", inspect_rows(m, thumb, false, w as usize))
             );
         })
     }

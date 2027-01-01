@@ -907,16 +907,22 @@ impl Frames {
         }
     }
 
+    fn at(&self, index: i64) -> (i64, Time) {
+        let number = self.first + index;
+        let time = if self.own {
+            self.rate.frame_to_time(number)
+        } else {
+            self.from + self.rate.frame_to_time(index)
+        };
+        (number, time)
+    }
+
     /// Number and comp time of each.
     fn times(&self) -> Vec<(Option<i64>, Time)> {
         (0..self.count)
             .map(|i| {
-                let time = if self.own {
-                    self.rate.frame_to_time(self.first + i)
-                } else {
-                    self.from + self.rate.frame_to_time(i)
-                };
-                (Some(self.first + i), time)
+                let (number, time) = self.at(i);
+                (Some(number), time)
             })
             .collect()
     }
@@ -3200,6 +3206,11 @@ pub(crate) fn run_worker(
                 )
             }
             Ok(stage) => {
+                let source = bae_motion::query::comp_info(stage, &job.comp).and_then(|info| {
+                    let range = limited_range(job.start, job.end, info.frame_count())?;
+                    let frames = Frames::of(job.rate, job.frame_rate, range);
+                    Some((info.name, frames.skipping(job.skip)))
+                });
                 let thumbnail = std::cell::Cell::new(None);
                 let capture =
                     |picture: &bae_render::export::MappedFrame| thumbnail.set(picture.thumbnail());
@@ -3209,6 +3220,10 @@ pub(crate) fn run_worker(
                             item: job.id,
                             done,
                             total,
+                            at: source.as_ref().and_then(|(_, frames)| {
+                                let index = i64::try_from(done - 1).ok()?;
+                                (index < frames.count).then(|| frames.at(index))
+                            }),
                             thumbnail: thumbnail.take(),
                         });
                     }
@@ -3242,17 +3257,13 @@ pub(crate) fn run_worker(
                 let preview = job
                     .preview_output
                     .then_some(&show as &bae_render::export::ExportPreview<'_>);
-                let writes: Vec<Written> = bae_motion::query::comp_info(stage, &job.comp)
-                    .and_then(|info| {
-                        let range = limited_range(job.start, job.end, info.frame_count())?;
-                        let frames = Frames::of(job.rate, job.frame_rate, range);
-                        Some((info.name, frames.skipping(job.skip)))
-                    })
+                let writes: Vec<Written> = source
+                    .as_ref()
                     .into_iter()
                     .flat_map(|(name, frames)| {
                         job.outputs
                             .iter()
-                            .filter_map(move |o| Written::of(o, &name, frames))
+                            .filter_map(move |o| Written::of(o, name, *frames))
                     })
                     .collect();
                 if let Some(item) = queue.lock().worker_item(job.id) {

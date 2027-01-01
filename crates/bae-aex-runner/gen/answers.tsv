@@ -151,7 +151,7 @@ field	evt_in_flags	part	实测新建、激活、绘制、调整光标均为零�
 field	horiz_offset	part	效果控件新建上下文时为零，未核对实际标题区偏移
 field	my_version	part	启动时读取插件自报版本，同名效果按版本选用，未接磁盘帧缓存
 out_flags2	PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	part	自绘回调结束再取图，请求同一控件重绘，未接跨事件缓存和并行渲染
-AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	part	常驻通用插件启动时登记。按批次发开始、任务、输出进度、告警、完成和结束通知
+AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	part	常驻通用插件启动时登记。按批次发开始、任务、输出进度、告警、错误、完成和结束通知
 AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	part	按插件和用户数据撤销，不影响其他监听器
 AEGP RenderQueue Monitor Suite	AEGP_GetProjectName	part	本批次启动时的工程文件名，未保存时是空串
 AEGP RenderQueue Monitor Suite	AEGP_GetAppVersion	part	提供实际宿主版本
@@ -164,8 +164,8 @@ AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleSettings	part	按�
 AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleSetting	part	含裁切、缩放、音频、颜色和压缩设置，AE 监视器字段待核
 AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleWarnings	part	指定输出模块已经报告的不同告警数
 AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleWarning	part	只读指定输出模块的告警，其他模块独立
-AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemFrameProperties	part	进度通知中可查当前进度和总帧数
-AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameProperty	part	当前进度和总帧数来自输出队列，跳过已有输出时可跳号
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemFrameProperties	part	进度与总帧数，有输出时间时另给输出帧号、合成时间
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameProperty	part	按实际输出帧率、范围、跳帧计算帧号和时间，AE 字段待核
 AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleProperties	part	指定模块的文件属性条数
 AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleProperty	part	本批次文件全路径、目录、子目录、文件名和模板，AE 监视器字段待核
 AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameThumbnail	part	进度回调提供当前输出的 ARGB 缩略图或尺寸，无图返回错误。AE 缩放与字节顺序待核

@@ -177,6 +177,9 @@ pub enum QueueEvent {
         done: usize,
         /// Number of frames expected by the renderer.
         total: usize,
+        /// Output frame number and comp time, including range and rate overrides.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<(i64, bae_model::Time)>,
         /// Bounded ARGB preview of this exact output, absent for audio or skipped files.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thumbnail: Option<(u32, u32, Vec<u8>)>,
