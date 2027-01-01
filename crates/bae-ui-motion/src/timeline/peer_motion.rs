@@ -31,7 +31,10 @@ struct Move {
 
 impl Move {
     fn phase(&self, now: f64) -> (f32, f32) {
-        let age = now - self.start.unwrap_or(now);
+        let Some(start) = self.start else {
+            return (0., 0.);
+        };
+        let age = now - start;
         let t = (age / SLIDE).clamp(0., 1.) as f32;
         let tint = ((END - age) / (END - SLIDE)).clamp(0., 1.) as f32;
         (t * t * (3. - 2. * t), 0.35 * tint)
@@ -63,7 +66,7 @@ impl Motion {
         offset: f32,
         bars: &[(Rect, PrimPath)],
         props: &[(Rect, PrimPath, String)],
-        busy: bool,
+        busy: &[PrimPath],
         skip: bool,
     ) {
         let stage = cx.stage;
@@ -89,8 +92,11 @@ impl Motion {
             self.revision = stage.revision();
         } else if self.active.is_empty()
             && self.fade.is_none()
-            && props.is_empty()
-            && self.keys.is_empty()
+            && busy.is_empty()
+            && self.keys.len() == props.len()
+            && props
+                .iter()
+                .all(|(_, p, a)| self.keys.contains_key(&(p.clone(), a.clone())))
             && self.bars.len() == bars.len()
             && bars.iter().all(|(r, l)| self.bars.get(l) == Some(r))
         {
@@ -99,8 +105,17 @@ impl Motion {
 
         let graph = body.with_min_x(axis.left);
         let painter = ui.painter().with_clip_rect(graph);
-        self.active.retain(|_, m| {
-            if !busy {
+        self.active.retain(|layer, m| {
+            if busy.iter().any(|target| layer.is_prefix_of(target)) {
+                if m.start.take().is_some() {
+                    m.from = self.bars.get(layer).copied();
+                    for (id, xs) in &mut m.keys {
+                        if let Some(current) = self.keys.get(id) {
+                            xs.clone_from(current);
+                        }
+                    }
+                }
+            } else {
                 m.start.get_or_insert(now);
             }
             m.start.is_none_or(|t| now - t < END)
@@ -152,7 +167,7 @@ impl Motion {
         bars: &[(Rect, PrimPath)],
         props: &[(Rect, PrimPath, String)],
         now: f64,
-        busy: bool,
+        busy: &[PrimPath],
     ) {
         let Some(events) = cx.stage.changes_since(self.revision) else {
             self.active.clear();
@@ -188,7 +203,8 @@ impl Motion {
                 }
                 if touched.len() > LIMIT {
                     self.active.clear();
-                    self.fade = (!busy && !bae_platform::system::reduced_motion()).then_some(now);
+                    self.fade =
+                        (busy.is_empty() && !bae_platform::system::reduced_motion()).then_some(now);
                     return;
                 }
             }
@@ -255,7 +271,7 @@ impl Motion {
             self.active.insert(
                 path,
                 Move {
-                    start: (!busy).then_some(now),
+                    start: None,
                     tint,
                     from,
                     removed: removed && after.is_none(),
