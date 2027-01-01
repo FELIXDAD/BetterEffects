@@ -1,0 +1,75 @@
+name: Panel API 1.2 integrated type checks
+on:
+  push:
+    branches: [tmp/ext-panel-018-api4]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: |
+          mkdir -p reports
+          git log -2 --oneline | tee reports/revision.log
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ext-panel-018
+          cache-on-failure: true
+      - name: System libraries and package list
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libasound2-dev libudev-dev pkg-config >/dev/null
+          cat > "$RUNNER_TEMP/panel-check.sh" <<'SCRIPT'
+          function panel_cargo() {
+            cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' "$@"
+          }
+          crates=(-p bae-model -p bae-motion -p bae-plugin-manifest -p bae-script -p bae-plugin -p bae-host -p bae-interop-ae -p bae-market -p bae-ui -p bae-ui-motion -p bae-shell)
+          SCRIPT
+      - name: Check panel libraries and tests through the desktop shell
+        run: |
+          source "$RUNNER_TEMP/panel-check.sh"
+          panel_cargo check --locked --keep-going --message-format short --lib --tests "${crates[@]}" 2>&1 | tee reports/linux.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-linux-types
+          path: reports
+          retention-days: 2
+      - name: Check the Windows WebView host from Ubuntu
+        if: always()
+        run: |
+          source "$RUNNER_TEMP/panel-check.sh"
+          rustup target add x86_64-pc-windows-gnu
+          sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix >/dev/null
+          panel_cargo check --locked --keep-going --message-format short --target x86_64-pc-windows-gnu --lib --tests -p bae-shell 2>&1 | tee reports/windows.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-windows-types
+          path: reports/windows.log
+          retention-days: 2
+      - name: Lint panel crates and tests
+        if: always()
+        run: |
+          source "$RUNNER_TEMP/panel-check.sh"
+          panel_cargo clippy --locked --keep-going --no-deps --message-format short --lib --tests "${crates[@]}" -- -D warnings 2>&1 | tee reports/clippy.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-types
+          path: reports
+          retention-days: 2
