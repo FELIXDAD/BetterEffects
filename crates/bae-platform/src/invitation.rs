@@ -4,6 +4,9 @@
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
+#[cfg(any(windows, target_os = "macos"))]
+pub mod tls;
+
 const WEB: &str = "https://rimlight.studio/join#";
 const APP: &str = "bae://join#";
 const LIMIT: usize = 1024;
