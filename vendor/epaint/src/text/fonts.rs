@@ -113,6 +113,11 @@ pub struct FontData {
     /// The content of a `.ttf` or `.otf` file.
     pub font: Cow<'static, [u8]>,
 
+    /// Fit small full-width UI glyphs and their advances to the same pixel grid.
+    #[cfg(windows)]
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub snap_small_glyphs: bool,
+
     /// Which font face in the file to use.
     /// When in doubt, use `0`.
     pub index: u32,
@@ -130,6 +135,8 @@ pub struct FontData {
 impl FontData {
     pub fn from_static(font: &'static [u8]) -> Self {
         Self {
+            #[cfg(windows)]
+            snap_small_glyphs: false,
             font: Cow::Borrowed(font),
             index: 0,
             #[cfg(windows)]
@@ -140,6 +147,8 @@ impl FontData {
 
     pub fn from_owned(font: Vec<u8>) -> Self {
         Self {
+            #[cfg(windows)]
+            snap_small_glyphs: false,
             font: Cow::Owned(font),
             index: 0,
             #[cfg(windows)]
@@ -853,9 +862,14 @@ impl FontsView<'_> {
     ///
     /// If the font doesn't exist, this will return `0.0`.
     pub fn glyph_width(&mut self, font_id: &FontId, c: char) -> f32 {
+        let scale = if cfg!(windows) {
+            self.pixels_per_point
+        } else {
+            1.0
+        };
         self.fonts
             .font(&font_id.family)
-            .glyph_width(c, font_id.size)
+            .glyph_width_at_scale(c, font_id.size, scale)
     }
 
     /// Can we display this glyph?

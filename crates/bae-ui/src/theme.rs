@@ -1040,6 +1040,10 @@ fn ui_fonts(faces: &[SystemFont]) -> FontDefinitions {
             data.tweak.y_offset_factor = latin_origin / metrics::FONT_SIZE;
             data.baseline_shift_factor = font.y_offset_factor - data.tweak.y_offset_factor;
         }
+        #[cfg(windows)]
+        if matches!(font.name, CJK_TEXT | BOLD_CJK) {
+            data.snap_small_glyphs = true;
+        }
         if let Some(w) = font.weight {
             data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", w)]);
         }
