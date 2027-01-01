@@ -1,0 +1,59 @@
+name: Check the Linux invitation fallback
+on:
+  push:
+    branches: [tmp/connect-linux-folder-018]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Install Linux development dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libssl-dev libdbus-1-dev
+          pkg-config --modversion fontconfig
+      - name: Omit optimization of debug dependencies for the focused check
+        run: |
+          echo '' >> .cargo/config.toml
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+          echo '[profile.dev.package.bae-track]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+      - name: Check that the old Linux UI still tries to open a link
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD~2 --staged --worktree -- crates/bae-ui-collab/src/teams.rs crates/bae-ui-collab/src/invite.rs
+          if cargo test --locked -p bae-shell --lib linux_links_offer_the_shared_folder_without_a_network_attempt >"$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E '^test .*linux_links_offer_the_shared_folder_without_a_network_attempt .*FAILED' "$RUNNER_TEMP/old" || { grep -E '^error|^ *-->|^thread |^test result:' "$RUNNER_TEMP/old" | tail -40; exit 1; }
+          grep -F 'Link sharing is not available on Linux yet.' "$RUNNER_TEMP/old"
+      - name: Verify the new dialog and the command sent to the picker
+        if: "!cancelled()"
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD --staged --worktree -- crates/bae-ui-collab/src/teams.rs crates/bae-ui-collab/src/invite.rs
+          if ! cargo test --locked -p bae-shell --lib linux_links_offer_the_shared_folder_without_a_network_attempt >"$RUNNER_TEMP/new" 2>&1; then
+            grep -E '^error|^ *-->|^test .* (FAILED|ok)$|^thread .*panicked at|^test result:|^assertion|^ *left:|^ *right:|^folder button|^team link action' "$RUNNER_TEMP/new" | tail -50
+            exit 1
+          fi
+          grep -E '^test .*linux_links_offer_the_shared_folder_without_a_network_attempt .*ok$' "$RUNNER_TEMP/new"
+      - name: Lint the changed UI and test harness
+        if: "!cancelled()"
+        run: cargo clippy --locked --no-deps --keep-going -p bae-ui-collab -p bae-shell --all-targets -- -D warnings
