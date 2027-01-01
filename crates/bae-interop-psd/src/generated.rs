@@ -16,6 +16,45 @@ pub(super) enum Generated {
 }
 
 impl Generated {
+    // Vector stroke content prefixes its descriptor with the fill key.
+    // Prefer a standalone fill when both representations are present.
+    fn solid_data(layer: &LayerRecord) -> Option<&[u8]> {
+        let mut wrapped = None;
+        let mut style = None;
+        for block in &layer.blocks {
+            match &block.key {
+                b"SoCo" => return Some(&block.data),
+                b"vscg" if wrapped.is_none() => wrapped = block.data.strip_prefix(b"SoCo"),
+                b"vstk" if style.is_none() => style = Some(block.data.as_slice()),
+                _ => {}
+            }
+        }
+        let fill = wrapped?;
+        // AE 26.2.1 retains a stroke even after removing the layer mask.
+        // A flat source would lose the outline or paint a hollow center.
+        if let Some(data) = style {
+            let (style, _) = VersionedDescriptor::parse_prefix(data).ok()?;
+            if !matches!(style.descriptor.get("fillEnabled"), Some(D::Boolean(true)))
+                || !matches!(
+                    style.descriptor.get("strokeEnabled"),
+                    Some(D::Boolean(false))
+                )
+            {
+                return None;
+            }
+        }
+        Some(fill)
+    }
+
+    // AE-PRJ-343: both layered AEP import modes use the full solid fill,
+    // with or without a vector mask. The saved raster can be only a small
+    // preview. Fall back to it if the fill descriptor cannot be read.
+    fn solid(data: &[u8]) -> Option<Self> {
+        let (fill, _) = VersionedDescriptor::parse_prefix(data).ok()?;
+        let color = rgb(obj(fill.descriptor.get("Clr ")?)?)?;
+        Some(Self::Flat(color.map(|v| v as f32)))
+    }
+
     pub(super) fn read(
         layer: &LayerRecord,
         mask: PixelMask,
@@ -25,12 +64,8 @@ impl Generated {
         if mask != PixelMask::AfterEffects {
             return None;
         }
-        // AE-PRJ-343: both layered AEP import modes generate fills across
-        // the document. The saved pixels may be only a cropped preview.
-        if let Some(block) = layer.block(b"SoCo") {
-            let (fill, _) = VersionedDescriptor::parse_prefix(&block.data).ok()?;
-            let color = rgb(obj(fill.descriptor.get("Clr ")?)?)?;
-            return Some(Self::Flat(color.map(|v| v as f32)));
+        if let Some(data) = Self::solid_data(layer) {
+            return Self::solid(data);
         }
         if let Some(block) = layer.block(b"GdFl") {
             return Self::linear(layer, &block.data, width, height);

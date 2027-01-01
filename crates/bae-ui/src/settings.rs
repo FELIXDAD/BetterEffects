@@ -1248,9 +1248,11 @@ impl SettingsDialog {
                     max
                 };
                 self.label(ui, shown);
-                let mut v = draft.int(p.key) as f64;
+                let mut v = draft.float(p.key);
+                let digits = if v.fract() == 0. { 0 } else { 2 };
                 let r = ui.add(
                     widgets::HotNumber::new(&mut v)
+                        .decimals(digits)
                         .range(min as f64..=max as f64)
                         .label(a11y_name(p))
                         .speed(if max - min > 1000 { 10.0 } else { 1.0 }),
@@ -1511,7 +1513,9 @@ impl SettingsDialog {
                 let names: Vec<String> = (0..17).map(|i| label_name(draft, i)).collect();
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 let mut i = index;
-                let r = tall(ui, |ui| widgets::dropdown(ui, p.key, &mut i, &names, 120.0));
+                let r = tall(ui, |ui| {
+                    widgets::label_dropdown(ui, p.key, &mut i, &names, 120.0)
+                });
                 if r.changed() {
                     self.set(p.key, i as i64);
                 }

@@ -262,10 +262,28 @@ pub fn only_first_frames(file: &[u8], doc: &Interchange) -> Vec<(String, bool)> 
     };
     assets.filter_map(look).collect()
 }
-/// How many frames the numbered sequence `t` has.
-fn sequence_length(t: &PrimTree) -> i64 {
-    let (_, rate) = timing_of(t);
-    (time(t, "duration", 0.) * rate.3).round() as i64
+/// One pass, in pictures. The stored duration belongs to the original rate,
+/// even though AE records a sequence at its interpreted rate (t23).
+fn pictures(t: &PrimTree, seconds: f64, fps: f64) -> i64 {
+    let rate = match value(t, settings::FILE_RATE) {
+        Some(Value::FrameRate(r))
+            if string(t, "kind") == Some("sequence") && r.num > 0 && r.den > 0 =>
+        {
+            r.as_f64()
+        }
+        _ => fps,
+    };
+    (seconds * rate).round() as i64
+}
+
+pub(super) fn sequence_length(t: &PrimTree) -> i64 {
+    pictures(t, time(t, "duration", 0.), playback_rate(t).as_f64())
+}
+
+fn playback_rate(t: &PrimTree) -> FrameRate {
+    settings::file_rate(t)
+        .filter(|r| (1.0..=65535.).contains(&r.as_f64()))
+        .unwrap_or(FrameRate::FPS_30)
 }
 fn time(t: &PrimTree, k: &str, d: f64) -> f64 {
     value(t, k)
@@ -1978,11 +1996,9 @@ fn length_of(t: &PrimTree) -> f64 {
 
 /// A footage item's timing as AE keeps it: its length in frames (times the
 /// rate's denominator) and its rate — numerator and denominator (29.97 is
-/// 2997/100), 16.16 fixed point, and frames per second.
-fn timing_of(t: &PrimTree) -> (u32, (u32, u32, u32, f64)) {
-    let rate = settings::file_rate(t)
-        .filter(|r| (1.0..=65535.).contains(&r.as_f64()))
-        .unwrap_or(FrameRate::from_fps(30.));
+/// 2997/100), and 16.16 fixed point.
+fn timing_of(t: &PrimTree) -> (u32, u32, u32) {
+    let rate = playback_rate(t);
     let fps = rate.as_f64();
     let duration = length_of(t);
     // AE's decimal rates: 30000/1001 is 2997/100, 24000/1001 is 2997/125.
@@ -1998,11 +2014,21 @@ fn timing_of(t: &PrimTree) -> (u32, (u32, u32, u32, f64)) {
         }
         (n / a, 1000 / a)
     };
-    let frames = (duration * fps).round() as u32;
+    let frames = pictures(t, duration, fps).clamp(0, i64::from(u32::MAX)) as u32;
     (
         frames.saturating_mul(den),
-        (num, den, (fps * 65536.).round() as u32, fps),
+        num,
+        (fps * 65536.).round() as u32,
     )
+}
+
+fn write_timing(t: &PrimTree, fields: &mut [u8]) -> u32 {
+    let (frames, base, rate) = timing_of(t);
+    word(fields, 38, frames);
+    word(fields, 42, base);
+    word(fields, 58, rate);
+    word(fields, 152, rate);
+    base
 }
 
 /// A file path's folder and file name. Split at `/` and `\` on every
@@ -2163,6 +2189,10 @@ fn asset(
         size(t)
     };
     let file = string(t, "file:original").filter(|f| !f.is_empty());
+    let loops = match value(t, "loop") {
+        Some(Value::Int(n)) => u32::try_from(*n).unwrap_or(1).clamp(1, 9999),
+        _ => 1,
+    };
     let after = |out: &mut Chunks| {
         let mut ftgi = [0; 16];
         word(&mut ftgi, 4, 1);
@@ -2178,7 +2208,16 @@ fn asset(
         if first > 0. {
             time_pair(&mut ftgi, 0, first, base);
         }
-        if end > first && end < time(t, "duration", f64::MAX) {
+        // The panel's points are on the interpreted, looped item.
+        let span = match (value(t, settings::FILE_RATE), value(t, "frame_rate")) {
+            (Some(Value::FrameRate(file)), Some(Value::FrameRate(shown)))
+                if file.den > 0 && shown.num > 0 =>
+            {
+                file.as_f64() / shown.as_f64()
+            }
+            _ => 1.,
+        };
+        if end > first && end < time(t, "duration", f64::MAX) * span * f64::from(loops) {
             time_pair(&mut ftgi, 8, end, base);
         }
         out.leaf(b"ftgi", &ftgi);
@@ -2187,10 +2226,22 @@ fn asset(
     if let Some(Value::Bytes(kept)) = value(t, super::KEPT_SOURCE)
         && let Some(source) = super::kept_source(kept, file)
     {
-        let source = value(t, "preserve_rgb")
+        let mut source = value(t, "preserve_rgb")
             .and_then(Value::as_bool)
             .and_then(|keep| footage_colors::with_preserve(&source, keep))
             .unwrap_or(source);
+        // An alphabetical sequence keeps AE's explicit list of filenames.
+        if is_in_order(t)
+            && let Ok(parts) = super::parse_chunks(&source, 0)
+            && let Some(part) = parts.iter().find(|c| c.is(b"sspc") && c.data.len() >= 156)
+        {
+            let at = part.data.as_ptr() as usize - source.as_ptr() as usize;
+            let fields = &mut source[at..];
+            word(fields, 126, loops);
+            if value(t, settings::FILE_RATE).is_some() {
+                write_timing(t, fields);
+            }
+        }
         out.list(b"Pin ", Chunks(source));
         after(out);
         return Ok(());
@@ -2226,7 +2277,7 @@ fn asset(
         fixed(&mut opt[10..], name(t));
         s[73] = 3;
         // Its length in seconds (as a fraction), its rate in 16.16.
-        let (_, rate) = timing_of(t);
+        let (_, _, rate) = timing_of(t);
         let duration = length_of(t);
         let (length, base) = if duration.fract() == 0. {
             (duration as u32, 1)
@@ -2235,8 +2286,8 @@ fn asset(
         };
         word(&mut s, 38, length);
         word(&mut s, 42, base);
-        word(&mut s, 58, rate.2);
-        word(&mut s, 152, rate.2);
+        word(&mut s, 58, rate);
+        word(&mut s, 152, rate);
     } else if let Some(path) = file {
         let (folder, file_name) = split_path(path);
         let importer = Importer::of_asset(t, file_name);
@@ -2364,13 +2415,9 @@ fn asset(
             put(&mut s, 100, channels.to_be_bytes());
             double(&mut s, 160, f64::from(rate));
         } else if importer.movie || sequence {
-            let (frames, rate) = timing_of(t);
-            word(&mut s, 38, frames);
-            word(&mut s, 42, rate.0);
+            let base = write_timing(t, &mut s);
             let still = sequence || &codec == b"LDOM";
-            word(&mut s, 50, if still { 600 } else { rate.0 });
-            word(&mut s, 58, rate.2);
-            word(&mut s, 152, rate.2);
+            word(&mut s, 50, if still { 600 } else { base });
             // A movie's sound (AE reads its rate and channels from the file).
             if importer.movie && flag(t, "has_audio", false) {
                 s[97] = 3;
@@ -2455,13 +2502,8 @@ fn asset(
     if word_at(&s, 50) == 0 {
         word(&mut s, 50, 600);
     }
-    let loops = match value(t, "loop") {
-        Some(Value::Int(n)) => u32::try_from(*n).unwrap_or(1).clamp(1, 9999),
-        _ => 1,
-    };
-    for (offset, n) in [(122, 12), (126, loops)] {
-        word(&mut s, offset, n);
-    }
+    word(&mut s, 122, 12);
+    word(&mut s, 126, loops);
     aspect(&mut s, 136, t);
     s[188..196].fill(255);
     // One layer of a PSD: Photoshop's id (when known) and the index, and
@@ -2646,8 +2688,9 @@ fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
         .and_then(|p| string(p, "bit_depth"))
     {
         Some("32") => 2,
-        Some("16") => 1,
-        _ => 0,
+        Some("8") => 0,
+        // Also where nobody has set it (`bae_motion::project_settings::bit_depth`).
+        _ => 1,
     };
     let frames = doc
         .root("project")

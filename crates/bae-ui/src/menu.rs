@@ -195,6 +195,10 @@ pub struct MenuItemSpec {
     pub path: Vec<String>,
     /// English title of the item.
     pub title: String,
+    /// Supplied by a user, file or plug-in, not a key in the UI dictionary.
+    pub literal_title: bool,
+    /// The containing submenu is itself a contributed category.
+    pub literal_parent: bool,
     /// Optional package-supplied Simplified Chinese title.
     pub title_zh: Option<String>,
     /// Command id run when the item is chosen.
@@ -249,7 +253,23 @@ impl MenuItemSpec {
         {
             return title;
         }
-        crate::i18n::tr(&self.title)
+        if self.literal_title {
+            &self.title
+        } else {
+            crate::i18n::tr(&self.title)
+        }
+    }
+
+    /// Keep a contributed name verbatim unless its owner supplied a translation.
+    pub fn literal(mut self) -> Self {
+        self.literal_title = true;
+        self
+    }
+
+    /// The item and, unless already in a built-in group, its category.
+    pub fn literal_in_group(mut self, builtin_group: bool) -> Self {
+        self.literal_parent = !builtin_group;
+        self.literal()
     }
 
     /// An item in `path` (English menu titles) running `action`.
@@ -258,6 +278,8 @@ impl MenuItemSpec {
             path: path.iter().map(|s| (*s).to_owned()).collect(),
             title: title.into(),
             title_zh: None,
+            literal_title: false,
+            literal_parent: false,
             action: action.into(),
             params: serde_json::Value::Null,
             group: 0,
@@ -456,6 +478,15 @@ pub struct MenuTree {
     pub conflicts: Vec<String>,
 }
 
+impl MenuEntry {
+    /// A contributed category can share its spelling with an unrelated UI label.
+    pub fn literal_submenu(entries: &[Self]) -> bool {
+        entries
+            .iter()
+            .any(|e| matches!(e, Self::Item { spec, .. } if spec.literal_parent))
+    }
+}
+
 impl MenuTree {
     /// All items, depth first.
     pub fn items(&self) -> Vec<(&str, &Arc<MenuItemSpec>)> {
@@ -530,11 +561,23 @@ impl Level {
     /// alphabetically in English, by code point in Chinese).
     fn finish(mut self, localize: &dyn Fn(&str) -> String) -> Vec<MenuEntry> {
         self.entries.cold_sort_by_cached_key(|(pos, index, node)| {
-            let title = match node {
-                Node::Item(_, spec) if pos.sorted => localize(&spec.title),
-                Node::Sub(title, _) if pos.sorted => localize(title),
-                _ => String::new(),
-            };
+            let title =
+                match node {
+                    Node::Item(_, spec) if pos.sorted && spec.literal_title => {
+                        spec.display_title().to_owned()
+                    }
+                    Node::Item(_, spec) if pos.sorted => localize(&spec.title),
+                    Node::Sub(title, level) if pos.sorted => {
+                        if level.entries.iter().any(
+                            |(_, _, n)| matches!(n, Node::Item(_, spec) if spec.literal_parent),
+                        ) {
+                            title.clone()
+                        } else {
+                            localize(title)
+                        }
+                    }
+                    _ => String::new(),
+                };
             let title = pos.collate.map_or(title.clone(), |key| key(&title));
             let unsorted = (!pos.sorted).then_some((pos.order, *index));
             (pos.group, unsorted, title)

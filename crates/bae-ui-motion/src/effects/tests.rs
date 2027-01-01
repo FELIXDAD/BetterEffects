@@ -798,6 +798,35 @@ fn a_row_too_wide_leaves_the_columns_where_they_are() {
 }
 
 #[test]
+fn long_effect_header_keeps_both_ends_on_one_line() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let effect = fx.apply(&layer, "ADBE Fill");
+    let name = "Long Effect Name ".repeat(10) + "结尾 17";
+    fx.run(
+        "attr.set",
+        json!({"path":effect,"attr":"name","value": Value::String(name)}),
+    );
+    let mut panel = crate::EffectControlsPanel::default();
+    fx.frame("effect_controls", &mut panel);
+    let (_, out) = fx.frame_with_input("effect_controls", &mut panel, vec![]);
+    let title = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with("Long Effect") => Some(&t.galley),
+            _ => None,
+        })
+        .expect("effect name");
+    assert_eq!(title.rows.len(), 1);
+    assert!(
+        !title.elided && title.text().contains('…') && title.text().ends_with("结尾 17"),
+        "missing effect suffix: {}",
+        title.text()
+    );
+}
+
+#[test]
 fn effect_controls_show_definition_controls() {
     let mut fx = Fx::new();
     let layer = fx.comp_with_layer();
@@ -1699,6 +1728,7 @@ fn panel_menus_match_chinese_and_selection() {
             false,
             false,
         ),
+        ("添加预设文件夹…", true, false),
         ("刷新列表", true, false),
         ("管理效果...", true, false),
         // BAE's own.
@@ -3821,6 +3851,201 @@ fn click(at: Pos2) -> [Vec<egui::Event>; 2] {
     [down, vec![press(false)]]
 }
 
+// Exercise the writers, script API and pick whip while the display text changes.
+fn external_names(fx: &Fx, layer: &PrimPath, effect: &PrimPath) -> Vec<String> {
+    use bae_interop_ae::{aep, export};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("names.bae");
+    let mut project = bae_model::Project::from_stage(fx.stage.snapshot_reader()().unwrap());
+    project.save_as_folder(&path).unwrap();
+    let mut stage = bae_model::Project::open(path).unwrap().stage;
+    let doc = export::export(&stage, &Default::default());
+    let defs = registries(&fx.resources).unwrap().defs;
+    let bytes = aep::encode(&doc, &|mn: &str| {
+        bae_script::find_effect(&defs, mn).as_deref().cloned()
+    })
+    .unwrap();
+    let ae = aep::read_aep(&bytes, "names.aep").unwrap();
+    let whip = crate::expr::reference(&stage, layer, effect, Some("param:0004")).unwrap();
+    let env = bae_script::ScriptEnv {
+        commands: &|id| fx.reg.get(id).cloned(),
+        effects: &|mn| bae_script::find_effect(&defs, mn),
+        active_comp: bae_motion::query::owning_comp(&stage, layer),
+        selected_layers: vec![layer.clone()],
+        time: bae_model::Time::ZERO,
+        view: None,
+        time_limit: None,
+    };
+    let report = bae_script::run(&mut stage, &fx.author, &env, "names.jsx",
+        "app.project.activeItem.layer(1).property('ADBE Effect Parade').property(1).property(4).name").unwrap().0;
+    let script = report.result.as_str().expect("script must read the name");
+    let names = |d: &bae_interop_ae::Interchange| {
+        let text = d.to_json(false);
+        assert!(text.contains("CC Light Sweep"));
+        assert!(!text.contains("个人宽度"));
+        text.split('"')
+            .filter(|s| s.contains("CC Light Sweep") || s.contains("Width"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    vec![names(&doc), names(&ae), whip, script.to_owned()]
+}
+
+// A marketplace plug-in owns its translations. No AEX defaults or general
+// UI strings may replace those labels or fill in the missing ones.
+fn marketplace_labels(fx: &Fx) {
+    let regs = registries(&fx.resources).unwrap();
+    let mut def = (*regs.def("ADBE Fill").unwrap()).clone();
+    let mut info = (*regs.info("ADBE Fill").unwrap()).clone();
+    let name = "Test Market";
+    def.match_name = name.into();
+    def.plugin = Some(serde_json::from_value(json!({"id":"test.market","version":"1.0"})).unwrap());
+    def.params[0].name = "Opacity".into();
+    def.params[1].name = "Flow".into();
+    info.match_name = name.into();
+    info.param_names_zh = vec![(def.params[0].id, "自带译文".into())];
+    let key = bae_render::effect::registry_id(name);
+    let owner = bae_app::Owner::plugin("test.market");
+    regs.infos
+        .register(owner.clone(), key.clone(), info)
+        .unwrap();
+    regs.defs.register(owner, key, def.clone()).unwrap();
+    assert_eq!(param_label(name, &def.params[0]), "自带译文");
+    assert_eq!(param_label(name, &def.params[1]), "Flow");
+}
+
+/// Isolate process-wide language and dictionary preferences from other tests.
+#[test]
+fn effect_translation_switch_and_tooltip() {
+    use dictionary::Category;
+    const CHILD: &str = "BAE_TEST_EFFECT_TRANSLATIONS";
+    if std::env::var_os(CHILD).is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "effects::tests::effect_translation_switch_and_tooltip",
+                "--exact",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env_remove("BAE_AEX_PARAMETER_DICTIONARY")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let effect = fx.apply(&layer, "CC Light Sweep");
+    let source = crate::expr::reference(&fx.stage, &layer, &effect, Some("param:0004")).unwrap();
+    fx.run(
+        "attr.set_expressions",
+        json!({"items":[{"path":layer,"attr":"transform:rotation","source":source}]}),
+    );
+    let store = std::sync::Arc::new(bae_prefs::PrefsStore::default());
+    fx.resources.insert(store.clone());
+    let mut panel = crate::EffectControlsPanel::default();
+    bae_ui::i18n::set_lang(bae_ui::Lang::Zh);
+    dictionary::check_translation_defaults();
+    marketplace_labels(&fx);
+    assert!(dictionary::can_switch());
+    let names = external_names(&fx, &layer, &effect);
+    dictionary::set_enabled("cc", Category::ParameterName, true);
+    let revision = fx.stage.revision();
+    seen(&fx, &mut panel, Vec::new());
+    let (_, widgets) = seen(&fx, &mut panel, Vec::new());
+    let switch = widgets
+        .iter()
+        .find(|w| w.1 == bae_ui::tr("Use effect translations"))
+        .expect("switch")
+        .3
+        .center();
+    // Width's name is just to the right of its stopwatch.
+    let watch = widgets
+        .iter()
+        .find(|w| w.1.contains("宽度") && w.1.contains(bae_ui::tr("Time-Vary Stopwatch")))
+        .expect("width stopwatch")
+        .3;
+    let at = pos2(watch.right() + 10.0, watch.center().y);
+    for (general, dictionary, expected) in [
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
+        (true, true, true),
+    ] {
+        let mut prefs = (*store.current()).clone();
+        prefs.set("appearance.show_tool_tips", general);
+        prefs.set(bae_prefs::keys::EFFECT_DICTIONARY_TIPS, dictionary);
+        store.set(prefs).unwrap();
+        seen(&fx, &mut panel, vec![egui::Event::PointerMoved(at)]);
+        let mut tip = false;
+        for _ in 0..60 {
+            tip = drawn_texts(&fx, &mut panel)
+                .iter()
+                .any(|s| s.contains("Width\n") && s.contains("亮带"));
+        }
+        assert_eq!(tip, expected, "general {general}, dictionary {dictionary}");
+        assert_eq!(param_label_of("CC Light Sweep", 4).as_deref(), Some("宽度"));
+    }
+    for (label, on) in [("Width", false), ("宽度", true)] {
+        for events in click(switch) {
+            seen(&fx, &mut panel, events);
+        }
+        assert_eq!(dictionary::showing_translations(), on);
+        assert_eq!(param_label_of("CC Light Sweep", 4).as_deref(), Some(label));
+        let texts = drawn_texts(&fx, &mut panel);
+        assert!(texts.iter().any(|s| s == label), "{texts:?}");
+        assert!(dictionary::enabled("cc", Category::ParameterName));
+        assert!(!dictionary::enabled("cc", Category::EffectName));
+        assert_eq!(fx.stage.revision(), revision);
+    }
+    // The entry is available through the normal property menu. A personal
+    // translation must survive reload, but leave the effect and its keys alone.
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = bae_platform::AppDirs::under_root(dir.path());
+    dictionary::install(&dirs);
+    fx.resources.insert(dirs);
+    seen(&fx, &mut panel, vec![egui::Event::PointerMoved(at)]);
+    for pressed in [true, false] {
+        seen(
+            &fx,
+            &mut panel,
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Default::default(),
+            }],
+        );
+    }
+    let (_, menu) = seen(&fx, &mut panel, vec![]);
+    let edit = menu
+        .iter()
+        .find(|w| w.1 == bae_ui::tr("Edit Parameter Translation..."))
+        .expect("Edit Parameter Translation")
+        .3
+        .center();
+    for events in click(edit) {
+        seen(&fx, &mut panel, events);
+    }
+    let dialogs = crate::dialogs::shared(&fx.resources);
+    let Some(crate::dialogs::Dialog::ParameterTranslation(mut editor)) = dialogs.lock().open.take()
+    else {
+        panic!("editor did not open")
+    };
+    editor.test_edit_and_restore(fx.resources.get::<bae_platform::AppDirs>().unwrap(), || {
+        assert_eq!(names, external_names(&fx, &layer, &effect));
+    });
+    dictionary::check_cached_labels(fx.resources.get::<bae_platform::AppDirs>().unwrap());
+    assert_eq!(fx.stage.revision(), revision);
+    bae_ui::i18n::set_lang(bae_ui::Lang::En);
+    assert!(!dictionary::can_switch());
+}
+
 /// Alt+click on a stopwatch in Effect Controls: an expression, not a keyframe, and
 /// the Timeline is open for it to be written (AE); again takes it away.
 #[test]
@@ -4086,6 +4311,7 @@ fn what_is_selected_or_dragged_onto_the_panel_is_saved() {
         let cx = PanelContext::new(&id, "", &fx.stage, &fx.author, resources, &mut requests);
         crate::presets::save(&cx, &session);
         let request = asked.lock().unwrap().pop().expect("a file is asked for");
+        assert_eq!(request.file_name, "Untitled.ffx");
         let path = request.directory.unwrap().join(&request.file_name);
         crate::presets::read(&path).unwrap_or_else(|| panic!("{}", path.display()))
     };
@@ -4122,6 +4348,13 @@ fn what_is_selected_or_dragged_onto_the_panel_is_saved() {
     assert!(alone.properties.is_empty());
     let selected = drop_on_panel(&fx, Part::Property(rotation.0, rotation.1));
     assert_eq!((selected.effects.len(), selected.properties.len()), (1, 1));
+    index.scan();
+    let texts = drawn_texts(&fx, &mut panel);
+    assert!(texts.iter().any(|t| t == "Untitled"), "{texts:?}");
+    assert!(
+        index.saved_entry().is_none(),
+        "the panel consumed the requested reveal"
+    );
 }
 
 #[test]
@@ -4768,4 +5001,19 @@ fn lumetri_auto_waits_for_the_input_and_sets_six_sliders_together() {
             > 0.
     );
     assert!(commands(seen(&fx, &mut panel, Vec::new()).0).is_empty());
+}
+
+#[test]
+fn expression_diagnostic_names_the_effect_and_parameter() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let effect = fx.apply(&layer, "ADBE Slider Control");
+    let error = bae_anim::AttrError {
+        prim: effect,
+        attr: bae_model::effect::param_attr(1),
+        message: "Bad argument".into(),
+        line: Some(1),
+    };
+    let text = crate::viewer::errors::describe(&fx.stage, &error);
+    assert!(text.contains("Slider Control ▸ Slider"), "{text}");
 }

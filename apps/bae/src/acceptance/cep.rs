@@ -8,8 +8,8 @@ use super::*;
 use egui_kittest::kittest::Queryable as _;
 
 /// A signed AE extension with a panel, in `<home>/data/CEP/extensions`.
-fn write_extension(home: &Path) {
-    let dir = home.join("data/CEP/extensions/bae.test.panel");
+fn write_extension(home: &Path, id: &str, name: &str) {
+    let dir = home.join("data/CEP/extensions").join(format!("{id}.panel"));
     fs::create_dir_all(dir.join("CSXS")).unwrap();
     fs::write(dir.join("index.html"), "<p>panel</p>").unwrap();
     fs::write(
@@ -21,16 +21,84 @@ fn write_extension(home: &Path) {
     <Resources><MainPath>./index.html</MainPath></Resources>
     <UI><Type>Panel</Type><Menu>测试面板</Menu></UI>
   </DispatchInfo></Extension></DispatchInfoList>
-</ExtensionManifest>"#,
+</ExtensionManifest>"#.replace("bae.test", id).replace("测试面板", name),
     )
     .unwrap();
     bae_cep::signature::sign(&dir).unwrap();
 }
 
 #[test]
+fn third_party_panel_names_in_chinese() {
+    if !in_child(
+        "acceptance::cep::third_party_panel_names_in_chinese",
+        &[("BAE_LANG", "zh")],
+    ) {
+        return;
+    }
+    crate::i18n::init_from_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = bae_platform::AppDirs::under_root(tmp.path());
+    let scripts = dirs.data.join("Scripts/ScriptUI Panels");
+    fs::create_dir_all(&scripts).unwrap();
+    let names = [
+        "Flow",
+        "Motion",
+        "Colors",
+        "Text",
+        "Render",
+        "Saber",
+        "Deep Glow",
+        "Optical Flares",
+    ];
+    for (i, name) in names.iter().enumerate() {
+        write_extension(tmp.path(), &format!("bae.panel{i}"), name);
+        fs::write(
+            scripts.join(format!("{name}.jsx")),
+            "this.add('statictext', undefined, 'Demo');",
+        )
+        .unwrap();
+    }
+    let mut builder = AppBuilder::new();
+    builder.insert_resource(dirs);
+    let mut h = gui_with(Gui::with_app(crate::assemble_modules(builder).build()));
+    assert_eq!(bae_ui::tr("Flow"), "流量");
+    assert_eq!(bae_ui::tr("Text"), "文本");
+    let tree = h.state().workspace.contributed_menus(&h.state().app);
+    let items = tree.items();
+    for name in names {
+        for title in [name.to_owned(), format!("{name}.jsx")] {
+            let (_, spec) = items
+                .iter()
+                .find(|(id, s)| {
+                    id.starts_with("menu.window.")
+                        && s.title == title
+                        && s.params["id"]
+                            .as_str()
+                            .is_some_and(|p| p.starts_with("cep.") || p.starts_with("script"))
+                })
+                .unwrap();
+            assert_eq!(spec.display_title(), title);
+            let panel = bae_ui::PanelId::new(spec.params["id"].as_str().unwrap());
+            h.state_mut()
+                .workspace
+                .dock_mut()
+                .open_floating(panel.clone(), egui::vec2(380., 240.));
+            settle(&mut h);
+            assert!(!find_texts(&h, |t| t == name).is_empty(), "{title}");
+            for action in ["Close", "Panel Menu"] {
+                let label = bae_ui::a11y::context(&[name, bae_ui::tr(action)]);
+                assert!(h.query_by_label(&label).is_some(), "{label}");
+            }
+            h.state_mut().workspace.dock_mut().close(&panel);
+            settle(&mut h);
+        }
+    }
+}
+
+#[test]
 fn extensions_are_window_extensions_panels() {
     let tmp = tempfile::tempdir().unwrap();
-    write_extension(tmp.path());
+    write_extension(tmp.path(), "bae.test", "测试面板");
     let key = format!(
         "cep.{}",
         "bae.test.panel"

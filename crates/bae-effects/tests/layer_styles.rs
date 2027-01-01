@@ -717,6 +717,73 @@ fn an_overlay_leaves_no_rim_of_the_layers_own_colour() {
     }
 }
 
+// These tests construct RenderComp directly, bypassing the application's old-WARP
+// fallback. This specific WARP returns zeros or NaNs for the full style shader
+// even when run serially. Keep the controls and test every other driver normally.
+fn check_outer_glow(gpu: &bae_gpu::GpuContext) -> bool {
+    #[cfg(windows)]
+    if gpu.adapter_info().backend == bae_gpu::wgpu::Backend::Dx12
+        && gpu.adapter_info().vendor == 0x1414
+        && gpu.is_software()
+        && bae_gpu::software_card::system_version() == Some([10, 0, 26100, 33648])
+    {
+        eprintln!("Skipping outer glow pixels on system WARP 10.0.26100.33648 (invalid readback)");
+        return false;
+    }
+    #[cfg(not(windows))]
+    let _ = gpu;
+    true
+}
+
+#[test]
+fn outer_glow_at_a_partial_edge_is_concealed_only_once() {
+    use bae_model::Value;
+    use bae_render::BlendMode;
+
+    let Some(gpu) = context() else { return };
+    if !check_outer_glow(&gpu) {
+        return;
+    }
+    // AE 26.2.1: input alpha (8-bit) and premultiplied alpha (16-bit)
+    // at 100% and 50% fill. Sample far enough from any change in coverage
+    // to isolate compositing from the shape of the blur kernel.
+    for (alpha, full, half) in [
+        (0., 0., 0.),
+        (64., 37335., 29143.),
+        (128., 60671., 44287.),
+        (191., 63083., 38635.),
+        (255., 65535., 32895.),
+    ] {
+        for (fill, expected, group) in [(100., full, false), (50., half, false), (50., half, true)]
+        {
+            let style = [
+                (3, Value::Float(fill)),
+                (7, Value::Bool(group)),
+                (300, Value::Bool(true)),
+                (302, Value::Float(85.)),
+                (305, Value::Color([1.; 4])),
+                (310, Value::Float(5.)),
+                (311, Value::Float(50.)),
+            ];
+            let pixel = styled(
+                &gpu,
+                [1., 1., 1., alpha / 255.],
+                None,
+                &style,
+                BlendMode::Normal,
+                16,
+            );
+            for channel in pixel {
+                let error = (channel * 65535. - expected).abs() / 257.;
+                assert!(
+                    error < 1.5,
+                    "alpha {alpha}, fill {fill}, group {group}: {pixel:?} for {expected}"
+                );
+            }
+        }
+    }
+}
+
 /// The pixel at `x` in the middle row of a layer 32 pixels wide with styles, in
 /// a comp of 64 over `back`; its colour times its alpha.
 fn styled(
@@ -763,4 +830,82 @@ fn styled(
         .unwrap();
     let px = bae_render::testing::read_pixels(renderer.gpu(), &frame.image).unwrap();
     px[16 * 64 + x]
+}
+
+#[test]
+fn styled_3d_layer_with_offset_track_matte() {
+    use bae_model::{PrimPath, Value, layer_styles::RENDER_ID};
+    use bae_render::{
+        LayerContent, OutputAlpha, RenderComp, RenderEffect, RenderLayer, RenderRequest, Renderer,
+        TrackMatte, TrackMatteMode,
+    };
+    use glam::{DAffine2, DMat4, DVec2};
+    let Some(gpu) = context() else { return };
+    let check_glow = check_outer_glow(&gpu);
+    let mut renderer = Renderer::new(gpu);
+    renderer
+        .effects_mut()
+        .register(get(RENDER_ID).unwrap().effect());
+    let path = PrimPath::new("/comps/C").unwrap();
+    let mut comp = RenderComp::new(path.clone(), 128, 64);
+    let solid = |name, x| {
+        let mut layer = RenderLayer::new(
+            path.child(name).unwrap(),
+            LayerContent::Solid {
+                color: [1.; 4],
+                width: 16,
+                height: 16,
+            },
+        );
+        layer.transform = DAffine2::from_translation(DVec2::new(x, 24.));
+        layer
+    };
+    let mut matte = solid("matte", 100.);
+    matte.visible = false;
+    let mut target = solid("target", 56.);
+    target.layer_styles = Some(RenderEffect {
+        path: target.path.child("layer_styles").unwrap(),
+        effect: RENDER_ID.into(),
+        enabled: true,
+        params: vec![(300, Value::Bool(true))],
+    });
+    comp.layers = vec![matte, target];
+    let mut draw = |three_d: bool, master: bool, glow: bool, mode: Option<TrackMatteMode>, x| {
+        comp.layers[0].transform.translation.x = x;
+        let layer = &mut comp.layers[1];
+        layer.matrix_3d =
+            three_d.then(|| DMat4::from_translation(layer.transform.translation.extend(0.)));
+        let styles = layer.layer_styles.as_mut().unwrap();
+        styles.enabled = master;
+        styles.params[0].1 = Value::Bool(glow);
+        layer.track_matte = mode.map(|mode| TrackMatte { layer: 0, mode });
+        let frame = renderer
+            .render_frame(&comp, &RenderRequest::full())
+            .unwrap();
+        renderer
+            .read_rgba8(&frame, OutputAlpha::Premultiplied)
+            .unwrap()
+            .data
+    };
+    use TrackMatteMode::{Alpha, AlphaInverted, Luma, LumaInverted};
+    for (three_d, master) in [(false, true), (true, false)] {
+        let hidden = draw(three_d, master, true, Some(Luma), 100.);
+        assert!(hidden.iter().all(|&v| v == 0));
+    }
+    for glow in [false, true] {
+        if glow && !check_glow {
+            continue;
+        }
+        let original = draw(true, true, glow, None, 100.);
+        assert_eq!(original[4 * (128 * 32 + 64) + 3], 255);
+        for mode in [Alpha, Luma, AlphaInverted, LumaInverted] {
+            // Disjoint bounds and a matte covering half the source.
+            for x in [100., 48.] {
+                assert!(
+                    draw(true, true, glow, Some(mode), x) == original,
+                    "glow {glow}, {mode:?}, matte at {x}"
+                );
+            }
+        }
+    }
 }

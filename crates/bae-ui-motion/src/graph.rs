@@ -221,6 +221,8 @@ pub(crate) struct Prop {
     pub spatial: bool,
     /// Dimensions drawn (2 for Position / Scale of 2D layers).
     pub dims: usize,
+    /// Constrain Proportions, or None for properties without a chain.
+    chain: Option<bool>,
     /// Colours: one shared ease, no per-channel handles.
     pub shared: bool,
     /// Orientation: one ease of a turn, no handles; its speed graph is the
@@ -438,7 +440,8 @@ fn make_prop(
     let spatial = kind == CurveKind::Spatial;
     let shared = matches!(first.value, Value::Color(_));
     let three_d = crate::common::is_3d(stage, layer);
-    let dims = if n == 3 && !three_d && attr.starts_with("transform:") {
+    let dims = if n == 3 && !three_d && (attr.starts_with("transform:") || attr == "animator:scale")
+    {
         2
     } else {
         n
@@ -454,6 +457,11 @@ fn make_prop(
         layer: layer.clone(),
         spatial,
         dims,
+        chain: if n > 1 && kind == CurveKind::PerDimension && !shared {
+            query::chain_attr(stage, path, attr).map(|_| query::constrained(stage, path, attr))
+        } else {
+            None
+        },
         shared,
         turn: kind == CurveKind::Turn && n == 3,
         speed,
@@ -868,7 +876,14 @@ fn speed_edit(
         Side::Out => (k.interp_out, &k.ease_out),
     };
     let mut eases = Vec::new();
-    for dim in (0..p.ease_dims()).filter(|d| moves(*d)) {
+    for dim in 0..p.curves() {
+        // Interpolation is shared. Keep untouched axes straight when a speed
+        // drag turns just one axis of a linear side into a Bezier.
+        let moving = moves(dim);
+        let keep_linear = p.chain == Some(false) && interp == Interpolation::Linear;
+        if !moving && !keep_linear {
+            continue;
+        }
         let mut ease = ease_of(k, side, dim);
         if stored.is_empty() {
             ease.influence = LINEAR_INFLUENCE;
@@ -878,7 +893,7 @@ fn speed_edit(
             Interpolation::Linear => segment_speed(p, key, dim, side)?,
             Interpolation::Bezier => ease.speed,
         };
-        let speed = now + by / p.rate();
+        let speed = if moving { now + by / p.rate() } else { now };
         // (Along a path there is no way back.)
         let speed = if p.one_ease() { speed.max(0.0) } else { speed };
         eases.push((dim, Ease { speed, ..ease }));
@@ -974,6 +989,31 @@ pub(crate) fn handle_ease(
         }
     };
     Some(Ease { speed, influence })
+}
+
+/// AE 26.2.1: speed handles move by the same amount. Value handles turn and
+/// extend together in screen space, so two different slopes can end up with
+/// slightly different influences. The horizontal span of a segment cancels
+/// out for handles on the same side of one key.
+fn linked_handle(from: Ease, to: Ease, peer: Ease, speed: bool, slope: f64) -> Ease {
+    if peer == from {
+        return to;
+    }
+    if speed {
+        return Ease {
+            speed: peer.speed + (to.speed - from.speed),
+            influence: (peer.influence + (to.influence - from.influence)).clamp(0.1, 100.0),
+        };
+    }
+    let angle = |e: Ease| (e.speed * slope).atan();
+    let length = |e: Ease| e.influence * (e.speed * slope).hypot(1.0);
+    let limit = std::f64::consts::FRAC_PI_2 - 1e-6;
+    let a = (angle(peer) + angle(to) - angle(from)).clamp(-limit, limit);
+    let r = length(peer) + length(to) - length(from);
+    Ease {
+        speed: a.tan() / slope,
+        influence: (r * a.cos()).clamp(0.1, 100.0),
+    }
 }
 
 /// The key at `key` and the neighbouring key time on `side`.
@@ -1249,7 +1289,12 @@ struct Frame {
 impl GraphEditor {
     /// Is `(key, dim)` picked? Keys selected elsewhere (layer bar mode) count as
     /// picked in every dimension.
-    fn picked(&self, key: &KeyRef, dim: usize) -> bool {
+    fn picked(&self, p: &Prop, key: &KeyRef, dim: usize) -> bool {
+        // Keep the original pick, so flipping the chain takes effect immediately
+        // in either direction without having to select the key again.
+        if p.chain == Some(true) {
+            return true;
+        }
         let any = self.sel_dims.iter().any(|(k, _)| k == key);
         !any || self.sel_dims.contains(&(key.clone(), dim))
     }
@@ -1358,7 +1403,9 @@ impl GraphEditor {
                     };
                     let picked = |j: usize| {
                         j == *dim
-                            || (self.sel_dims.contains(&(k.clone(), j))
+                            || p.chain == Some(true)
+                            || (p.chain.is_none()
+                                && self.sel_dims.contains(&(k.clone(), j))
                                 && self.sel_dims.contains(&(k.clone(), *dim)))
                     };
                     // AE: the speed of the grabbed point alone; the others only go along
@@ -1384,7 +1431,7 @@ impl GraphEditor {
                                 let move_it = if k == grabbed {
                                     picked(j)
                                 } else {
-                                    self.picked(k, j)
+                                    self.picked(p, k, j)
                                 };
                                 if move_it {
                                     let (min, max) = p.clamp.unwrap_or((f64::MIN, f64::MAX));
@@ -1430,8 +1477,10 @@ impl GraphEditor {
                         hline = Some(va.y(0.0));
                     }
                     if let Some(ease) = handle_ease(p, key.time, *dim, *side, tp, vp) {
+                        let slope = axis.per_point() / Time::FLICKS_PER_SECOND as f64 * p.rate()
+                            / va.per_point();
                         edits.extend(
-                            self.follow_handle(props, key, *dim, *side, *split, ease, keys),
+                            self.follow_handle(props, key, *dim, *side, *split, ease, slope, keys),
                         );
                     }
                 }
@@ -1550,7 +1599,7 @@ impl GraphEditor {
                         && let Some(mut c) = comps(&kf.value)
                     {
                         for kp in &pts {
-                            if self.picked(k, kp.dim) {
+                            if self.picked(p, k, kp.dim) {
                                 let ny = special(kp.pos).map_or(fy + (kp.pos.y - fy) * sy, |q| q.y);
                                 if let Some(cj) = c.get_mut(kp.dim) {
                                     *cj = vaxes[pi].v(ny);
@@ -1570,8 +1619,8 @@ impl GraphEditor {
     }
 
     /// Edits for a handle drag that gives `ease` to the `side` handle of `key` in
-    /// `dim`: the same handle of every other selected key (and the key's other
-    /// selected dimensions) takes the same influence and the same speed relative
+    /// `dim`: linked axes follow the grab. The same handle of every other
+    /// selected key takes the same influence and the same speed relative
     /// to its segment's average speed, so all the curves keep one shape.
     #[allow(clippy::too_many_arguments)]
     fn follow_handle(
@@ -1582,6 +1631,7 @@ impl GraphEditor {
         side: Side,
         split: bool,
         ease: Ease,
+        slope: f64,
         selected: &[KeyRef],
     ) -> Vec<KeyEdit> {
         let find = |k: &KeyRef| props.iter().find(|p| p.path == k.path && p.attr == k.attr);
@@ -1609,10 +1659,16 @@ impl GraphEditor {
                 Side::Out => kf.interp_out,
             };
             let mut eases = Vec::new();
-            for d in 0..p.ease_dims() {
+            for d in 0..p.curves() {
                 if k == key && d == dim {
                     eases.push((d, ease));
-                } else if interp == Interpolation::Bezier && self.picked(k, d) {
+                } else if k == key && p.chain.is_some() {
+                    if p.chain == Some(true) {
+                        let from = ease_of(kf, side, dim);
+                        let peer = ease_of(kf, side, d);
+                        eases.push((d, linked_handle(from, ease, peer, p.speed, slope)));
+                    }
+                } else if interp == Interpolation::Bezier && self.picked(p, k, d) {
                     let mut e = ease_of(kf, side, d);
                     e.influence = ease.influence;
                     if let Some(r) = ratio
@@ -1694,19 +1750,30 @@ impl GraphEditor {
         axis: &TimeAxis,
         rect: Rect,
         now: Time,
+        live: bool,
         waveform: &mut dyn FnMut(&Ui, &PrimPath, Rect),
     ) -> GraphOut {
+        if self.drag.is_some()
+            && bae_ui::dock::gesture::interrupted(ui.ctx())
+            && let Some(GDrag::Marquee {
+                base, base_dims, ..
+            }) = self.drag.take()
+        {
+            session.lock().selected_keys = base;
+            self.sel_dims = base_dims;
+        }
         let mut out = GraphOut::default();
         let stage = cx.stage;
         let bar = Rect::from_min_max(pos2(rect.left(), rect.bottom() - BAR_H), rect.max);
         let mut area = Rect::from_min_max(rect.min, pos2(rect.right(), bar.top()));
-        let mut props = shown_props(stage, &info.path, session, &self.settings);
+        let props = shown_props(stage, &info.path, session, &self.settings);
         // Keys of locked layers cannot be selected or edited (AE).
         let editable = |p: &Prop| query::locked_layer_of(stage, &p.path).is_none();
         if self.settings.show_expression_editor {
             area.max.y = self.expression_editor(ui, cx, session, &props, area);
         }
         ui.painter().rect_filled(area, 0.0, color::TIMELINE_BG);
+        axis.graph_rules(ui.painter(), info, area);
         let selected = session.lock().selected_keys.clone();
         self.sel_dims.retain(|(k, _)| selected.contains(k));
         if self
@@ -1722,7 +1789,7 @@ impl GraphEditor {
             .labeled(egui::WidgetType::Other, tr("Graph Editor"));
         let pointer = ui.input(|i| i.pointer.interact_pos());
         let mods = ui.input(|i| i.modifiers);
-        let released = ui.input(|i| i.pointer.any_released());
+        let released = ui.input(|i| i.pointer.primary_released());
 
         // Snap targets (comp times): CTI, comp start / end, work area, In / Out points,
         // other keyframes.
@@ -1758,7 +1825,7 @@ impl GraphEditor {
             e.used = false;
         }
         let fit = self.settings.auto_zoom && self.drag.is_none();
-        let mut frame = self.geometry(&props, axis, area, &selected, fit);
+        let mut frame = self.geometry(props, axis, area, &selected, fit);
 
         // The transform box's anchor point follows the pointer (no edit).
         if let (Some(GDrag::Anchor { bounds, keys }), Some(ptr)) = (&self.drag, pointer) {
@@ -1784,26 +1851,30 @@ impl GraphEditor {
             (edits, vline, hline) = (e, v, h);
             if !edits.is_empty() {
                 let mut specs = Vec::new();
-                for p in &mut props {
+                for p in &mut frame.props {
                     let mine: Vec<&KeyEdit> = edits
                         .iter()
                         .filter(|e| e.key.path == p.path && e.key.attr == p.attr)
                         .collect();
                     if !mine.is_empty() {
                         p.spec = bae_motion::apply_key_edits(&p.attr, &p.spec, &mine).0;
-                        specs.push(bae_anim::AttrOverride {
-                            prim: p.path.clone(),
-                            attr: p.attr.clone(),
-                            spec: p.spec.clone(),
-                        });
+                        if live {
+                            specs.push(bae_anim::AttrOverride {
+                                prim: p.path.clone(),
+                                attr: p.attr.clone(),
+                                spec: p.spec.clone(),
+                            });
+                        }
                     }
                 }
                 // The comp follows the drag (#593).
-                session.lock().key_preview = Some(crate::session::KeyPreview {
-                    owner: "graph",
-                    specs,
-                    committed: None,
-                });
+                if live {
+                    session.lock().key_preview = Some(crate::session::KeyPreview {
+                        owner: "graph",
+                        specs,
+                        committed: None,
+                    });
+                }
                 let moved: Vec<KeyRef> = selected
                     .iter()
                     .map(|k| {
@@ -1816,7 +1887,7 @@ impl GraphEditor {
                             })
                     })
                     .collect();
-                frame = self.geometry(&props, axis, area, &moved, false);
+                frame = self.geometry(frame.props, axis, area, &moved, false);
             }
         }
         // Remember the ranges (frozen while dragging and with Auto-Zoom off).
@@ -2131,7 +2202,18 @@ impl GraphEditor {
                 base_dims.clone()
             };
             dims.retain(|(k, _)| selected.contains(k));
-            for k in inside {
+            for (i, k) in inside.iter().enumerate() {
+                // A marquee picks coincident axes in click order (X first).
+                // Keep that raw pick even while linked, for a later unlink.
+                if frame.props[k.prop].chain.is_some()
+                    && inside[..i]
+                        .iter()
+                        .rev()
+                        .take_while(|prev| prev.key == k.key)
+                        .any(|prev| prev.pos.distance(k.pos) <= 0.5)
+                {
+                    continue;
+                }
                 // A key the box toggled off stays off; the others get the
                 // dimensions it covers, unless all of a key's dimensions
                 // were selected already (no entries).
@@ -2144,6 +2226,9 @@ impl GraphEditor {
             }
             session.lock().selected_keys = selected;
             self.sel_dims = dims;
+        }
+        if !released && self.drag.is_some() {
+            bae_ui::dock::gesture::watch(ui.ctx());
         }
         // Release: one key.edit for the whole drag.
         if released
@@ -2182,7 +2267,7 @@ impl GraphEditor {
         }
 
         // A drag that ended without an edit (or was cancelled) shows nothing.
-        if self.drag.is_none() {
+        if self.drag.is_none() || !live || edits.is_empty() {
             let mut s = session.lock();
             if s.key_preview
                 .as_ref()
@@ -2270,23 +2355,23 @@ impl GraphEditor {
     /// Sampled curves, vertical axes, key points, handles and the transform box.
     fn geometry(
         &mut self,
-        props: &[Prop],
+        props: Vec<Prop>,
         axis: &TimeAxis,
         area: Rect,
         selected: &[KeyRef],
         fit: bool,
     ) -> Frame {
         let mut f = Frame {
-            props: props.to_vec(),
             vaxes: Vec::with_capacity(props.len()),
             pieces: Vec::with_capacity(props.len()),
             reference: Vec::with_capacity(props.len()),
+            props,
             keys: Vec::new(),
             handles: Vec::new(),
             selection_box: None,
             box_anchor: Pos2::ZERO,
         };
-        for (pi, p) in props.iter().enumerate() {
+        for (pi, p) in f.props.iter().enumerate() {
             let Some(data) = self.sampled(p, axis, area, p.speed) else {
                 f.vaxes.push(VAxis::new((0.0, 1.0), area));
                 f.pieces.push(Default::default());
@@ -2315,18 +2400,21 @@ impl GraphEditor {
             f.pieces.push(data);
             f.reference.push(reference);
         }
-        if self.settings.transform_box {
+        if self.settings.transform_box && selected.len() > 1 {
             let pts: Vec<Pos2> = f
                 .keys
                 .iter()
-                .filter(|k| selected.contains(&k.key) && self.picked(&k.key, k.dim))
+                .filter(|k| {
+                    selected.contains(&k.key) && self.picked(&f.props[k.prop], &k.key, k.dim)
+                })
                 .map(|k| k.pos)
                 .collect();
             // (The two speeds of one key make no box.)
-            let mut main = f
-                .keys
-                .iter()
-                .filter(|k| !k.arrives && selected.contains(&k.key) && self.picked(&k.key, k.dim));
+            let mut main = f.keys.iter().filter(|k| {
+                !k.arrives
+                    && selected.contains(&k.key)
+                    && self.picked(&f.props[k.prop], &k.key, k.dim)
+            });
             let distinct = main.any(|k| k.pos.distance(pts[0]) > 0.5);
             if pts.len() >= 2 && distinct {
                 let r = Rect::from_points(&pts);
@@ -2482,7 +2570,7 @@ impl GraphEditor {
         for k in &f.keys {
             let r = Rect::from_center_size(k.pos, vec2(6.0, 6.0));
             let sel = selected.contains(&k.key);
-            if sel && self.picked(&k.key, k.dim) {
+            if sel && self.picked(&f.props[k.prop], &k.key, k.dim) {
                 p.rect_filled(r, 0.0, KEY_SELECTED);
             } else if sel {
                 p.rect_stroke(
@@ -3242,11 +3330,19 @@ impl GraphEditor {
         let error = expr
             .enabled
             .then(|| {
-                crate::expr_menu::inline_error(ui, cx.resources, &path, &attr, &buf, &expr.source)
+                crate::expr_menu::inline_error(
+                    ui,
+                    cx.resources,
+                    stage,
+                    &path,
+                    &attr,
+                    &buf,
+                    &expr.source,
+                )
             })
             .flatten();
         let field = if let Some(error) = error {
-            crate::expr_menu::error_line(ui, strip, &error);
+            crate::expr_menu::error_line(ui, strip, &error.label());
             let editor = strip.translate(vec2(0.0, -strip.height()));
             ui.painter().rect_filled(editor, 0.0, color::PANEL);
             editor
@@ -3260,6 +3356,7 @@ impl GraphEditor {
             field.shrink2(vec2(4.0, 1.0)),
             field_id,
             &mut buf,
+            None,
             None,
         );
         let r = shown
@@ -3347,6 +3444,27 @@ pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn linked_value_handles_track_the_measured_3d_scale_drag() {
+        // AE 26.2.1: on a two-second segment, 25 points vertically spanned
+        // 30 percent scale. Moving the X handle 30 points right took its
+        // influence from 35 to 44.18541 percent. Allow for pixel rounding.
+        let slope = 2.0 * 0.0918541 / 30.0 / (30.0 / 25.0);
+        let old = |speed| Ease {
+            speed,
+            influence: 35.0,
+        };
+        let x = Ease {
+            speed: 32.51708,
+            influence: 44.18541,
+        };
+        for (speed, expected, influence) in [(12., 36.64233, 44.05397), (16., 40.79027, 43.91834)] {
+            let peer = linked_handle(old(8.), x, old(speed), false, slope);
+            assert!((peer.speed - expected).abs() < 0.03);
+            assert!((peer.influence - influence).abs() < 0.02);
+        }
+    }
+
     fn prop(attr: &str, keys: Vec<(f64, Keyframe)>, spatial: bool, speed: bool) -> Prop {
         let mut spec = AttrSpec::default();
         for (t, k) in keys {
@@ -3365,6 +3483,7 @@ mod tests {
             spec,
             spatial,
             dims,
+            chain: None,
             shared: false,
             turn: false,
             speed,

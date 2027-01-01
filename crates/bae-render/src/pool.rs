@@ -55,7 +55,7 @@ struct Slot {
     format: wgpu::TextureFormat,
     usage: wgpu::TextureUsages,
     size: [u32; 2],
-    token: Arc<()>,
+    token: Arc<u64>,
     last_used: u64,
     bytes: u64,
     /// In the computer's memory: slow, so the next frame looks for room on the card again.
@@ -86,6 +86,9 @@ pub struct PoolStats {
 
 /// The pool.
 pub struct TexturePool {
+    /// Commands recorded here are submitted in order. Other renderers have
+    /// independent submission order, even when they use the same GPU.
+    id: u64,
     slots: Vec<Slot>,
     frame: u64,
     idle_budget: u64,
@@ -128,7 +131,10 @@ fn bytes_per_texel(format: wgpu::TextureFormat) -> u64 {
 impl TexturePool {
     /// A pool keeping at most `idle_budget` bytes of unused textures.
     pub fn new(idle_budget: u64) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             slots: Vec::new(),
             frame: 0,
             idle_budget,
@@ -141,6 +147,17 @@ impl TexturePool {
             most: None,
             dropped: 0,
             peak: 0,
+        }
+    }
+
+    /// A texture borrowed through the shared layer cache belongs to another
+    /// renderer. Even if its cache entry goes away it cannot be overwritten
+    /// there until this batch is on the queue. Same-pool uses are ordered.
+    pub(crate) fn hold_read(&self, image: &GpuImage, batch: &mut Vec<Arc<u64>>) {
+        if let Some(lease) = &image.lease
+            && **lease != self.id
+        {
+            batch.push(lease.clone());
         }
     }
 
@@ -331,7 +348,7 @@ impl TexturePool {
                     format,
                     usage,
                     size,
-                    token: Arc::new(()),
+                    token: Arc::new(self.id),
                     last_used: frame,
                     idle_charge: None,
                     bytes,

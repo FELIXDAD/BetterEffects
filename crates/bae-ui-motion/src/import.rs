@@ -552,6 +552,7 @@ pub(crate) fn reload_footage(cx: &mut PanelContext<'_>, session: &SharedSession)
             model_pictures: crate::model_layers::pictures(&view),
             ..defaults.clone()
         };
+        bae_media::MediaFormats::retry_readers(&path);
         let mut probed = probe_selected(&[path], &defaults, sequence);
         if let Some(file) = probed.files.pop() {
             reloads.push(bae_motion::ReloadItem { item, file });
@@ -758,7 +759,7 @@ fn replace_individual(
         {
             let why = tr("Matching layer could not be identified.");
             let text = format!("{}\n{why}", file.path);
-            crate::dialogs::alert(cx, tr("Replace Footage File"), text);
+            crate::dialogs::file_error(cx, tr("Replace Footage File"), text);
             return;
         }
         auto_reload::invalidate(cx.resources, &file.path);

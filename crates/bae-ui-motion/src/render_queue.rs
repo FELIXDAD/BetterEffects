@@ -290,7 +290,7 @@ pub(crate) fn output_summary(module: &QueueOutput) -> Vec<(&'static str, String)
     {
         lines.push(("Size:", format!("{w} x {h}")));
     }
-    if !module.format.is_image() && module.format != ExportFormat::Gif {
+    if module.format.carries_audio() {
         let audio = module.audio;
         lines.push(("Audio:", format!("{} kHz", f64::from(audio.rate) / 1000.0)));
     }
@@ -431,7 +431,8 @@ pub fn format_available(format: ExportFormat) -> bool {
     }
     // Animation movies are written by BAE itself on every platform, ProRes where the system
     // has no encoder.
-    format.is_audio()
+    matches!(format, ExportFormat::Installed(_))
+        || format.is_audio()
         || format == ExportFormat::Gif
         || format == ExportFormat::QuickTimeAnimation
         || format.is_prores()
@@ -902,6 +903,8 @@ pub struct QueueOutput {
     template: Option<String>,
     /// Output format.
     pub format: ExportFormat,
+    /// Flattened settings for the selected movie module.
+    pub(crate) writer_options: Vec<u8>,
     /// Output file; for sequences a pattern (`name_[####].png`).
     pub output: String,
     /// Channels written.
@@ -1057,6 +1060,7 @@ impl QueueOutput {
             naming,
             template: None,
             format,
+            writer_options: Vec::new(),
             output,
             channels: default_channels(format),
             bit_rate_mbps: DEFAULT_BIT_RATE_MBPS,
@@ -1117,6 +1121,9 @@ impl QueueOutput {
     /// channels to the format's default.
     pub fn set_format(&mut self, format: ExportFormat) {
         let from = self.format;
+        if from != format {
+            self.writer_options.clear();
+        }
         self.format = format;
         self.channels = default_channels(format);
         self.bits = default_bits(format);
@@ -1137,9 +1144,10 @@ impl QueueOutput {
             self.audio.rate = 48_000;
         }
         let path = Path::new(&self.output);
-        if !path.extension().is_some_and(|e| {
-            ExportFormat::parse(&e.to_string_lossy().to_ascii_lowercase()).is_some()
-        }) {
+        if !path
+            .extension()
+            .is_some_and(|e| known_extension(e).is_some())
+        {
             return;
         }
         let stem = path
@@ -1942,6 +1950,7 @@ fn export_settings(
     audio_block: Option<Time>,
 ) -> ExportSettings {
     let mut settings = ExportSettings::new(job.format, output);
+    settings.writer_options.clone_from(&job.writer_options);
     // Colour bars nobody asked for do not belong in the movie.
     settings.stop_at_unreadable = true;
     if let Some(duration) = audio_block {
@@ -1952,7 +1961,7 @@ fn export_settings(
         settings.frames_in_flight = threads.min(bae_render::export::READBACK_DEPTH);
     }
     settings.pcm_audio = job.pcm_audio && job.format.is_quicktime();
-    if !job.format.is_image() && job.format != ExportFormat::Gif {
+    if job.format.carries_audio() {
         settings.audio = job.audio.export();
         if job.format.is_audio() {
             settings.audio.output = bae_render::export::AudioOutput::On;
@@ -2073,6 +2082,9 @@ pub(crate) fn failure_message(error: &RenderError, tr: fn(&'static str) -> &'sta
             "The system's video encoder stopped answering. What was rendered is in “{file}”, but the end of the movie is missing. Restart BAE before you render again.",
         )
         .replace("{file}", &path.display().to_string()),
+        RenderError::UnverifiedMovie { path } => tr(UNVERIFIED_MOVIE)
+            .replace("{file}", &path.display().to_string()),
+        RenderError::RejectedBitRate => tr(REJECTED_BIT_RATE).to_owned(),
         RenderError::EncodeSize { codec, size } => tr(if *codec == "HEVC" {
             "{codec} could not be encoded at {size}. Choose ProRes, or a smaller size in the output module."
         } else {
@@ -2382,12 +2394,20 @@ fn report_warnings(stage: &Stage, report: &bae_render::ExportReport) -> Vec<Stri
         .chain(text.map(|t| undrawn_text(stage, t)))
         .chain(
             report
+                .bit_rate_limit
+                .map(|limit| limit.message(tr(bae_render::export::BitRateLimit::WARNING.0))),
+        )
+        .chain(
+            report
                 .no_constant_bit_rate
                 .then(|| tr(NO_CONSTANT_BIT_RATE).to_owned()),
         )
         .collect()
 }
 
+const UNVERIFIED_MOVIE: &str =
+    "The movie header could not be verified. The file was kept at “{file}”.";
+const REJECTED_BIT_RATE: &str = "The encoder could not write a movie at this bit rate. Choose a lower bit rate or another codec.";
 const NO_CONSTANT_BIT_RATE: &str =
     "This computer's encoder has no constant bit rate: the movie was exported as VBR";
 
@@ -2559,6 +2579,13 @@ const LAYER_TOO_LARGE: &str = "The render stopped at frame {frame}: layer “{la
 const NO_MEMORY: &str = "There is not enough graphics memory for frame {frame}, so the render stopped there. Close other programs that use the graphics card, render at a lower resolution, or turn off Enable Multi-Frame Rendering in Preferences > Memory & CPU, then render again.";
 const GPU_STOPPED: &str = "The GPU stopped drawing, so the frames would come out black. Save the project and restart BAE, then render again.";
 
+// Only for replacing a suffix. A matching extension never chooses a module.
+fn known_extension(ext: &std::ffi::OsStr) -> Option<ExportFormat> {
+    let ext = ext.to_str()?;
+    ExportFormat::parse(&ext.to_ascii_lowercase())
+        .or_else(|| ExportFormat::writers().find(|f| ext.eq_ignore_ascii_case(f.extension())))
+}
+
 /// The output file to write (AE rules):
 /// - an empty one is refused (it would land in the process's working
 ///   directory, `/` for an app started from Finder);
@@ -2596,11 +2623,15 @@ fn output_path_if(
     if is_folder || output.file_name().is_none() || is_folder_there(output) {
         return Ok(output.join(default_file_name(comp, format)));
     }
-    let known = output
-        .extension()
-        .and_then(|e| ExportFormat::parse(&e.to_string_lossy().to_ascii_lowercase()));
+    let known = output.extension().and_then(known_extension);
     Ok(match known {
-        Some(f) if f == format => output.to_owned(),
+        Some(f)
+            if f == format
+                || (matches!(format, ExportFormat::Installed(_))
+                    && f.extension() == format.extension()) =>
+        {
+            output.to_owned()
+        }
         Some(_) => output.with_extension(format.extension()),
         None => {
             let mut name = output.file_name().unwrap_or_default().to_os_string();
@@ -2707,7 +2738,7 @@ impl Place {
 /// format (`None` when it matches or there is none yet).
 fn extension_follows_format(output: &str, format: ExportFormat) -> Option<&'static str> {
     let ext = Path::new(output.trim()).extension()?;
-    let typed = ExportFormat::parse(&ext.to_string_lossy().to_ascii_lowercase())?;
+    let typed = known_extension(ext)?;
     (typed.extension() != format.extension()).then(|| format.extension())
 }
 
@@ -3520,7 +3551,10 @@ impl RenderQueuePanel {
         }
         let error = queue.lock().error.clone();
         if let Some(error) = error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+            ui.colored_label(ui.visuals().error_fg_color, &error);
+            if let Some(request) = crate::dialogs::logs::buttons(ui, &error, None) {
+                request.run(ui.ctx(), cx.resources);
+            }
         }
         let mut open = None;
         let mut q = queue.lock();
@@ -3628,6 +3662,7 @@ impl RenderQueuePanel {
         drop(q);
         // The item's settings links (the dialogs read the queue themselves).
         match open {
+            Some((_, QueueLink::Logs(request))) => request.run(ui.ctx(), cx.resources),
             Some((id, QueueLink::RenderSettings)) => crate::dialogs::render_settings(cx, id),
             Some((id, QueueLink::Output(module))) => crate::dialogs::output_module(cx, id, module),
             Some((_, QueueLink::NameFile(editor))) => self.file_editor = Some(editor),
@@ -3651,6 +3686,7 @@ impl RenderQueuePanel {
 }
 
 enum QueueLink {
+    Logs(crate::dialogs::logs::LogRequest),
     RenderSettings,
     Output(usize),
     File(usize),
@@ -3909,10 +3945,15 @@ fn item_ui(
                 );
                 bae_ui::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
                     for i in 0..bae_ui::theme::LABELS.len() {
-                        if ui
-                            .selectable_value(&mut item.label, i, bae_ui::theme::label_name(i))
-                            .clicked()
+                        if bae_ui::widgets::label_choice(
+                            ui,
+                            i,
+                            Some(item.label),
+                            &bae_ui::theme::label_name(i),
+                        )
+                        .clicked()
                         {
+                            item.label = i;
                             ui.close();
                         }
                     }
@@ -4017,6 +4058,10 @@ fn item_ui(
     });
     if let ItemStatus::Failed(message) = &item.status {
         ui.colored_label(ui.visuals().error_fg_color, message);
+        if let Some(request) = crate::dialogs::logs::buttons(ui, message, item.log_file.as_deref())
+        {
+            *open = Some((item.id, QueueLink::Logs(request)));
+        }
         if let Some(path) = item.written.first() {
             whole_path(ui, tr("Not written:"), path);
         }
@@ -4365,6 +4410,7 @@ fn item_ui(
 /// The format's name in AE's output module (translated with `tr`).
 pub(crate) fn format_label(format: ExportFormat) -> &'static str {
     match format {
+        ExportFormat::Installed(key) => key.writer().name(),
         ExportFormat::Png => "PNG Sequence",
         ExportFormat::Tiff => "TIFF Sequence",
         ExportFormat::Jpeg => "JPEG Sequence",
@@ -4405,6 +4451,7 @@ pub(crate) fn channels_label(channels: Channels) -> &'static str {
 /// Chinese strings of this module (keys are the English text, see
 /// `bae_ui::i18n`).
 pub(crate) const ZH: &[(&str, &str)] = &[
+    bae_render::export::BitRateLimit::WARNING,
     (
         BARS_MISSING,
         "“{file}”的文件丢失，渲染成了彩条（图层 {layers}，第 {frames} 帧）",
@@ -4412,6 +4459,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         BARS_UNREADABLE,
         "“{file}”读不出来，渲染成了彩条（图层 {layers}，第 {frames} 帧）：{why}",
+    ),
+    (
+        UNVERIFIED_MOVIE,
+        "无法确认影片的文件头是否有效。文件已保留在“{file}”。",
+    ),
+    (
+        REJECTED_BIT_RATE,
+        "编码器不接受这个码率。请降低码率或换一个编码器。",
     ),
     (
         NO_CONSTANT_BIT_RATE,
@@ -4972,6 +5027,17 @@ mod tests {
             ..Default::default()
         };
         assert!(report_warnings(&stage, &report(false)).is_empty());
+        let limit = bae_render::export::BitRateLimit {
+            rate: bae_model::FrameRate::FPS_59_94,
+            target: 199_000_000,
+        };
+        let limited = bae_render::ExportReport {
+            bit_rate_limit: Some(limit),
+            ..report(true)
+        };
+        let warnings = report_warnings(&stage, &limited);
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings[0].contains("59.94") && warnings[0].contains("199 Mbps"));
         assert_eq!(
             report_warnings(&stage, &report(true)),
             [tr(NO_CONSTANT_BIT_RATE)]
@@ -5008,6 +5074,152 @@ mod tests {
 
     /// Bitrate Encoding is part of an output module template; templates
     /// saved before it are VBR, 1 pass.
+    #[test]
+    #[ignore = "owns the one-time startup list of movie modules"]
+    fn installed_movie_module_round_trips_its_id_suffix_and_private_options() {
+        use bae_media::export::MovieWriter;
+        use bae_media::{EncodeSettings, Encoder, EncoderFormat, MediaEncoders, MediaError};
+
+        struct TestWriter(&'static str, &'static str);
+        impl EncoderFormat for TestWriter {
+            fn id(&self) -> &str {
+                self.0
+            }
+            fn supports(&self, _: &EncodeSettings) -> bool {
+                true
+            }
+            fn create(&self, _: &EncodeSettings) -> Result<Box<dyn Encoder>, MediaError> {
+                panic!("choosing a format must not create a file")
+            }
+        }
+
+        impl MovieWriter for TestWriter {
+            fn name(&self) -> &str {
+                "Shared name"
+            }
+            fn extension(&self) -> &str {
+                self.1
+            }
+            fn carries_alpha(&self) -> bool {
+                self.1 == "b3o"
+            }
+        }
+
+        let before = ExportFormat::parse("mov");
+        let mut out = QueueOutput::new(
+            ExportFormat::Png,
+            "clip_[####].png".into(),
+            Default::default(),
+        );
+        MediaEncoders::install_writers(vec![
+            Arc::new(TestWriter("test/2", "b3o")),
+            Arc::new(TestWriter("test/1", "mov")),
+        ]);
+        let a = ExportFormat::writers()
+            .find(|f| f.name() == "test/1")
+            .unwrap();
+        let b = ExportFormat::writers()
+            .find(|f| f.name() == "test/2")
+            .unwrap();
+        assert_eq!(ExportFormat::parse("test/2"), None);
+        assert_eq!(ExportFormat::parse("mov"), before);
+        assert_eq!(ExportFormat::parse("b3o"), None);
+        assert_eq!(format_label(a), format_label(b));
+        assert!(format_available(a) && format_available(b));
+        assert!(!a.is_quicktime() && !a.carries_audio() && !a.carries_alpha());
+        assert!(b.carries_alpha() && !b.carries_audio());
+        out.set_format(b);
+        assert_eq!(out.output, "clip.b3o");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(&out.output);
+        assert_eq!(output_path(&path, b, "comp").unwrap(), path);
+        out.writer_options = vec![255, 0, 7];
+        out.preserve_rgb = true;
+        out.embed_profile = true;
+        out.output_profile = "Test: RGB".into();
+        out.linear_light = Some(false);
+        check_writer_library(&out);
+        let saved = serde_json::to_string(&templates::Output::capture(&out)).unwrap();
+        let template: templates::Output = serde_json::from_str(&saved).unwrap();
+        assert!(template.matches(&out));
+        out.set_format(a);
+        assert_eq!(out.output, "clip.mov");
+        assert!(out.writer_options.is_empty());
+        assert!(!template.matches(&out));
+        template.apply(&mut out);
+        assert_eq!(out.format, b);
+        assert_eq!(out.output, "clip.b3o");
+        let job = export_settings(&out, path, None, None);
+        assert_eq!(job.writer_options, [255, 0, 7]);
+        out.writer_options[2] = 8;
+        assert!(!template.matches(&out));
+        let missing: templates::Output =
+            serde_json::from_str(&saved.replace("test/2", "gone")).unwrap();
+        missing.apply(&mut out);
+        assert_eq!(out.writer_options[2], 8);
+        assert!(!missing.matches(&out));
+        out.set_format(ExportFormat::Png);
+        assert_eq!(out.output, "clip_[####].png");
+        assert!(out.writer_options.is_empty());
+    }
+
+    fn check_writer_library(out: &QueueOutput) {
+        let native = QueueOutput::new(ExportFormat::Png, "frame.png".into(), Default::default());
+        let mut library = Library::default();
+        library
+            .outputs
+            .insert("Probe".into(), templates::Output::capture(out));
+        library
+            .outputs
+            .insert("Still".into(), templates::Output::capture(&native));
+        library
+            .output_defaults
+            .insert(Purpose::Movie, "Probe".into());
+        library
+            .output_defaults
+            .insert(Purpose::Frame, "Still".into());
+        let check = |lib: &Library| {
+            assert_eq!(lib.output_defaults, library.output_defaults);
+            assert_eq!(lib.outputs.len(), 2);
+            assert!(lib.outputs["Still"].matches(&native));
+            let mut restored = native.clone();
+            assert!(templates::apply_output(&mut restored, Some(lib), "Probe"));
+            assert_eq!(restored.format, out.format);
+            assert_eq!(restored.writer_options, out.writer_options);
+            assert!(templates::Output::capture(out).matches(&restored));
+        };
+        let mut legacy = serde_json::to_value(&library).unwrap();
+        let format = legacy["outputs"]["Probe"]["format"].as_str().unwrap();
+        assert!(format.starts_with("aeio:1:"));
+        assert_eq!(legacy["outputs"]["Still"]["format"], "png");
+        let entry = legacy["outputs"]["Probe"].as_object_mut().unwrap();
+        for field in [
+            "preserve_rgb",
+            "embed_profile",
+            "output_profile",
+            "linear_light",
+        ] {
+            entry.remove(field);
+        }
+        check(&serde_json::from_value(legacy.clone()).unwrap());
+        // A damaged or newer format must survive, without hiding other templates.
+        legacy["outputs"]["Probe"]["format"] = "aeio:1:{".into();
+        let unknown: Library = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(unknown.outputs["Probe"].settings().is_none());
+        assert!(unknown.outputs["Still"].matches(&native));
+        assert_eq!(serde_json::to_value(unknown).unwrap(), legacy);
+
+        // Interchange with the actual older releases when run in the compatibility job.
+        if let Some(path) = std::env::var_os("BAE_TEST_WRITE_WRITER_LIBRARY") {
+            library.write(Path::new(&path)).unwrap();
+        }
+        if let Some(files) = std::env::var_os("BAE_TEST_READ_WRITER_LIBRARIES") {
+            for path in std::env::split_paths(&files) {
+                check(&Library::read(&path).unwrap());
+            }
+        }
+    }
+
     #[test]
     fn output_templates_keep_the_bitrate_encoding() {
         let module = |constant| QueueOutput {
@@ -5484,6 +5696,17 @@ mod tests {
             path: movie.clone(),
         };
         assert!(failure_message(&error, zh).contains(&format!("已经渲染的部分在“{file}”里")));
+        let error = RenderError::UnverifiedMovie {
+            path: movie.clone(),
+        };
+        assert_eq!(
+            failure_message(&error, zh),
+            format!("无法确认影片的文件头是否有效。文件已保留在“{file}”。")
+        );
+        assert_eq!(
+            failure_message(&RenderError::RejectedBitRate, zh),
+            "编码器不接受这个码率。请降低码率或换一个编码器。"
+        );
         let error = RenderError::EncodeSize {
             codec: "H.264",
             size: [9000, 9000],

@@ -149,7 +149,7 @@ pub(super) unsafe extern "system" fn key_state(key: i32) -> i16 {
 
 /// Whether the plug-in has a window that is seen and can have the keyboard: an input method's
 /// bar, which lives in the thread it types for, cannot.
-fn has_window() -> bool {
+pub(super) fn has_window() -> bool {
     unsafe extern "system" fn seen(window: HWND, found: LPARAM) -> i32 {
         // SAFETY: a window of this thread, and `found` below.
         unsafe {

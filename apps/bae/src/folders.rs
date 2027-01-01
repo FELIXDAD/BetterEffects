@@ -131,8 +131,10 @@ pub fn begin(
     menus: Option<ScriptMenus>,
     dirs: AppDirs,
     added: Vec<PathBuf>,
+    version: &str,
 ) -> Option<std::thread::JoinHandle<()>> {
-    if added.is_empty() {
+    let changed = bae_aex::prefer_ae(version);
+    if !changed && added.is_empty() {
         return None;
     }
     bae_aex::set_added_folders(added.clone());
@@ -187,7 +189,11 @@ pub fn notes(unused: &[Unused]) -> Vec<Note> {
         if notes.iter().all(|n| n.path != path) {
             notes.push(Note {
                 name: unused.name(),
-                text: crate::plugin_failures::reason(&unused.why),
+                text: if unused.why == bae_aex::startup::DISABLED {
+                    tr("You disabled it.").into()
+                } else {
+                    crate::plugin_failures::reason(&unused.why)
+                },
                 path,
             });
         }

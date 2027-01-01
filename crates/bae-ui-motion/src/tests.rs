@@ -37,6 +37,7 @@ mod project_drops;
 mod project_list;
 mod project_rows;
 mod says_why;
+mod toolbar;
 mod track_survey;
 mod unprecompose;
 mod unread_sounds;
@@ -822,6 +823,7 @@ fn every_english_ui_string_has_chinese() {
         assert!(
             zh.iter()
                 .chain(crate::catalog::menu_zh())
+                .chain(crate::presets::ZH)
                 .any(|(e, _)| e == en),
             "missing zh for {en}"
         );
@@ -2946,6 +2948,67 @@ impl Paints {
 
 const GREEN: [f64; 4] = [0.0, 1.0, 0.0, 1.0];
 
+#[test]
+fn toolbar_color_drag_previews_both_shapes_before_ok() {
+    use egui::{Key, Modifiers as M};
+    for stroke in [false, true] {
+        let mut p = Paints::new([GREEN; 2]);
+        let paths = p
+            .contents
+            .each_ref()
+            .map(|c| p.h.stage.children(c)[if stroke { 1 } else { 2 }].clone());
+        let values = |p: &Paints| {
+            paths.each_ref().map(|path| {
+                p.h.stage
+                    .prim(path)
+                    .unwrap()
+                    .value("color")
+                    .cloned()
+                    .unwrap()
+            })
+        };
+        let original = values(&p);
+        for answer in [Key::Escape, Key::Enter] {
+            p.click(false, stroke, M::NONE);
+            let name = if stroke { "stroke" } else { "fill" };
+            let window = egui::Id::new(("paint_color", name))
+                .with("picker")
+                .with("window");
+            let field = p.h.ctx.memory(|m| m.area_rect(window)).unwrap().min + vec2(80., 110.);
+            let end = field + vec2(30., 30.);
+            for (at, pressed) in [(field, None), (field, Some(true)), (end, None)] {
+                let mut events = Vec::new();
+                pointer(&mut events, at, pressed);
+                assert!(p.frame(events, M::NONE).invocations.is_empty());
+            }
+            let live = paths.each_ref().map(|path| {
+                p.h.session()
+                    .lock()
+                    .preview_value(path, "color")
+                    .cloned()
+                    .expect("preview while held")
+            });
+            assert_eq!(live[0], live[1]);
+            assert_ne!(live, original);
+            assert_eq!(values(&p), original);
+            let mut up = Vec::new();
+            pointer(&mut up, end, Some(false));
+            assert!(p.frame(up, M::NONE).invocations.is_empty());
+            let request = p.frame(vec![key(answer)], M::NONE);
+            if answer == Key::Escape {
+                assert!(request.invocations.is_empty());
+                assert!(p.h.session().lock().scrub.is_none());
+            } else {
+                assert_eq!(request.invocations.len(), 1);
+                p.h.apply(request);
+                assert_eq!(values(&p), live);
+                p.undo();
+            }
+            assert_eq!(values(&p), original);
+        }
+    }
+}
+
 /// Alt/Option on the fill's swatch goes through the types, for all that is selected and as one
 /// undo step each; solid again, the color is the one it was (AE 26.2.1).
 #[test]
@@ -3970,7 +4033,10 @@ fn import_file_and_files_dropped_on_the_project_panel() {
     assert!(r.invocations.is_empty());
     assert!(matches!(
         h.dialogs().lock().open,
-        Some(crate::dialogs::Dialog::Alert { .. })
+        Some(crate::dialogs::Dialog::Alert {
+            diagnostics: true,
+            ..
+        })
     ));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -9371,6 +9437,30 @@ fn a_render_with_failed_footage_is_done_with_warnings() {
         "{texts:?}"
     );
     assert!(texts.contains(&warning), "{texts:?}");
+}
+
+#[test]
+fn failed_script_export_offers_diagnostics() {
+    let h = Harness::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut viewer = CompositionViewer::new(None);
+    h.action(
+        &mut viewer,
+        Invocation::with_params(
+            crate::actions::ids::EXPORT_AE_SCRIPT,
+            json!({"path": dir.path()}),
+        ),
+    );
+    assert!(matches!(
+        h.dialogs().lock().open,
+        Some(crate::dialogs::Dialog::Alert {
+            diagnostics: true,
+            ..
+        })
+    ));
+    h.dialog_frame(Vec::new());
+    h.dialog_frame(vec![key(egui::Key::Escape)]);
+    assert!(!h.dialogs().is_open());
 }
 
 /// An error that comes while a dialog is open is shown once that is closed, each once.

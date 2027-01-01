@@ -3,6 +3,7 @@
 arbitrary data function	PF_Arbitrary	PF_Arbitrary_INTERP_FUNC	bae-anim curve.rs: AE's answers
 callback	PF_PreRenderExtra->cb	checkout_layer	20-aex-compat: the part asked for; a layer parameter at none
 callback	PF_SmartRenderExtra->cb	checkout_layer_pixels	20-aex-compat: the part asked for; a layer parameter at none
+callback	in_data->inter	abort	aex-compat 3.16: normal SMART_RENDER, no cancellation
 callback	in_data->inter	checkin_layer_audio	20-aex-compat: what a layer sounds like
 callback	in_data->inter	checkout_layer_audio	20-aex-compat: what a layer sounds like
 callback	in_data->inter	get_audio_data	20-aex-compat: what a layer sounds like
@@ -96,6 +97,22 @@ suite	AEGP Effect Suite	AEGP_GetEffectMatchName	20-aex-compat: what plug-ins got
 suite	AEGP Effect Suite	AEGP_GetInstalledKeyFromLayerEffect	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Effect Suite	AEGP_GetLayerEffectByIndex	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Effect Suite	AEGP_GetLayerNumEffects	20-aex-compat: what the comp, its layers and saved values answer
+suite	AEGP IO In Suite	AEGP_GetInSpecFilePath	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_GetInSpecOptionsHandle	tests/aeio_open.rs: BAE Three v3, AE 26.2.1 / IO In v8 during FlattenOptions and DrawSparseFrame
+suite	AEGP IO In Suite	AEGP_GetInSpecSoundChannels	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_GetInSpecSoundEncoding	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_GetInSpecSoundRate	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 48000
+suite	AEGP IO In Suite	AEGP_GetInSpecSoundSampleSize	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_SetInSpecAlphaLabel	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecDepth	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecDimensions	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecDuration	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecNativeFPS	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecOptionsHandle	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecSoundChannels	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_SetInSpecSoundEncoding	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_SetInSpecSoundRate	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 48000
+suite	AEGP IO In Suite	AEGP_SetInSpecSoundSampleSize	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
 suite	AEGP Item Suite	AEGP_GetItemComment	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Item Suite	AEGP_GetItemDimensions	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Item Suite	AEGP_GetItemFlags	20-aex-compat: what the comp, its layers and saved values answer
@@ -165,6 +182,7 @@ suite	AEGP Proj Suite	AEGP_GetNumProjects	20-aex-compat: where the project is
 suite	AEGP Proj Suite	AEGP_GetProjectName	20-aex-compat: where the project is
 suite	AEGP Proj Suite	AEGP_GetProjectPath	20-aex-compat: where the project is
 suite	AEGP Proj Suite	AEGP_ProjectIsDirty	20-aex-compat: where the project is
+suite	AEGP Register Suite	AEGP_RegisterIO	tests/aeio.rs: v6 registration result only, not file dispatch
 suite	AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame	20-aex-compat: layers rendered for plug-ins
 suite	AEGP Stream Suite	AEGP_CanVaryOverTime	20-aex-compat: which streams a layer has
 suite	AEGP Stream Suite	AEGP_DisposeStream	20-aex-compat: what the comp, its layers and saved values answer
@@ -228,3 +246,4 @@ suite	PF iterate16 Suite	iterate_origin_non_clip_src	20-aex-compat: samples and 
 suite	PF iterateFloat Suite	iterate	20-aex-compat: samples and iterate origins
 suite	PF iterateFloat Suite	iterate_origin	20-aex-compat: samples and iterate origins
 suite	PF iterateFloat Suite	iterate_origin_non_clip_src	20-aex-compat: samples and iterate origins
+parameter flag	PF_ParamFlag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	aex-compat 3.16: two parameters set to the same solid

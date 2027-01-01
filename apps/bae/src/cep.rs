@@ -427,6 +427,7 @@ pub fn install(app: &mut AppBuilder) {
                 &title,
                 open_action(&extension),
             )
+            .literal()
             .params(open_params(&key, &extension))
             .order(order as i32)
             .workspace(bae_ui_motion::menus::WORKSPACE);

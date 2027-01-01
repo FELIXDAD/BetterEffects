@@ -440,7 +440,7 @@ impl CollectFilesDialog {
             // Cancelled: the worker removed what it wrote.
             Some(Ok(Err(_))) if progress.stop.load(Ordering::Acquire) => return false,
             Some(Ok(Err(message))) => {
-                super::alert(cx, tr(TITLE), format!("{}\n\n{message}", tr(FAILED)));
+                super::file_error(cx, tr(TITLE), format!("{}\n\n{message}", tr(FAILED)));
                 return false;
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) | None => return false,

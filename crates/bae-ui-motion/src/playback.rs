@@ -129,6 +129,7 @@ impl SceneKey {
 }
 
 struct Scene {
+    disk_marks: Arc<crate::disk_marks::Marks>,
     reads: std::sync::OnceLock<Arc<Reads>>,
     key: SceneKey,
     files: Arc<crate::footage_status::Snapshot>,
@@ -913,6 +914,17 @@ impl Mailbox {
         demand.is_some_and(|d| d.scene.key == scene.key)
     }
 
+    // A seek retires the display request, not the picture. The exact
+    // snapshot must still be in use: purge and reopen can reuse a scene key.
+    fn can_finish_copy(&self, scene: &Scene, bytes: u64) -> bool {
+        self.demand.as_ref().is_some_and(|d| {
+            std::ptr::eq(d.scene.as_ref(), scene)
+                && (d.stands_still() && bytes <= self.cache.ram.capacity()
+                    || self.cache.ram.stats().bytes.saturating_add(bytes)
+                        <= self.cache.ram.capacity())
+        })
+    }
+
     /// The next picture the viewer asked for that is in RAM.
     fn next_upload(&mut self) -> Option<(Arc<Scene>, Time, Arc<RamFrame>)> {
         let d = self.demand.as_ref()?;
@@ -1144,7 +1156,18 @@ impl Mailbox {
             0
         };
         let frames = frames.max(reach.at_once);
-        let may = |n: i64, t: Time| n < frames || ram.suspect(&d.scene.key.frame(t)).is_some();
+        // Keep half a second ahead on disk hits, without enlarging the
+        // render queue or evicting earlier frames for a speculative read.
+        let disk = if beyond || reach.room {
+            (0.5 * d.preview_fps / stride as f64).ceil() as i64 + 1
+        } else {
+            0
+        };
+        let may = |n: i64, t: Time| {
+            n < frames
+                || (n < disk && d.scene.disk_marks.contains(t))
+                || ram.suspect(&d.scene.key.frame(t)).is_some()
+        };
         let mut passed = d.passed.filter(|n| beyond || *n >= frames);
         let again = d.passed.filter(|_| passed.is_none() || beyond);
         let mut index = again.unwrap_or(d.fill_index);
@@ -1209,6 +1232,9 @@ struct Shared {
     /// Tests: and how much longer to prepare.
     #[cfg(test)]
     slower_cpu: std::sync::atomic::AtomicU64,
+    /// Tests can hold the next RAM copy after presentation.
+    #[cfg(test)]
+    readback_gate: Mutex<Option<Arc<Mutex<()>>>>,
     /// Tests: frames evaluated.
     #[cfg(test)]
     prepared: std::sync::atomic::AtomicU64,
@@ -1306,7 +1332,13 @@ impl PlaybackPreview {
                 spans.push(TimeRange::new(time, end));
             }
         }
-        session.lock().cached_preview = Some((scene.path.clone(), scene.revision, spans));
+        let mut s = session.lock();
+        s.disk_marks = state
+            .demand
+            .as_ref()
+            .filter(|_| other.is_none())
+            .map(|d| d.scene.disk_marks.clone());
+        s.cached_preview = Some((scene.path.clone(), scene.revision, spans));
     }
 
     /// Changes the idle range and order, or pauses speculative rendering.
@@ -1427,6 +1459,13 @@ impl PlaybackPreview {
     #[cfg(test)]
     pub(crate) fn kept_frames(&self) -> u64 {
         self.shared.kept.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn readback_gate(&self) -> Arc<Mutex<()>> {
+        let gate = Arc::new(Mutex::new(()));
+        *self.shared.readback_gate.lock().unwrap() = Some(gate.clone());
+        gate
     }
 
     /// Frames drawn so far (not taken from a cache).
@@ -1613,6 +1652,16 @@ impl PlaybackPreview {
             .map_or(0, |s| state.cache.ram.cached_times(&s.path).len())
     }
 
+    #[cfg(test)]
+    pub(crate) fn ram_has(&self, time: Time) -> bool {
+        let state = self.shared.state.lock().unwrap();
+        state
+            .cache
+            .scene
+            .as_ref()
+            .is_some_and(|s| state.cache.ram.contains(&s.frame(time)))
+    }
+
     /// The green bar: how many frames are in RAM, and in how many pieces.
     #[cfg(test)]
     pub(crate) fn cached_runs(&self) -> (usize, usize) {
@@ -1642,6 +1691,18 @@ impl PlaybackPreview {
         // Uploaded from RAM: as current as what was drawn.
         let ready = |r: &Ready| r.current && r.time == time && is_shown(&r.slot);
         state.ready.iter().any(ready) || state.cache.frames.get(&key).is_some_and(is_shown)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn saved_on_gpu_or_pending_display(&self, time: Time) -> bool {
+        let state = self.shared.state.lock().unwrap();
+        state.late.as_ref().is_some_and(|s| s.time == time)
+            || state.ready.iter().any(|r| r.time == time)
+            || state
+                .cache
+                .scene
+                .as_ref()
+                .is_some_and(|s| state.cache.frames.contains(&s.frame(time)))
     }
 
     #[cfg(test)]
@@ -1901,6 +1962,7 @@ impl PlaybackPreview {
                 }
             }
             let scene = Arc::new(Scene {
+                disk_marks: crate::disk_marks::Marks::new(rate, repaint),
                 reads: Default::default(),
                 key,
                 files,
@@ -1931,6 +1993,7 @@ impl PlaybackPreview {
             state.demand = Some(Demand {
                 preview_fps,
                 scene: Arc::new(Scene {
+                    disk_marks: crate::disk_marks::Marks::new(rate, repaint),
                     reads: Default::default(),
                     key,
                     files,
@@ -2454,7 +2517,9 @@ fn disk_key(job: &Job, engine: &RenderEngine, binary_stamp: u64) -> Option<u64> 
     job.disk_revision.hash(&mut state);
     job.scene.key.resolution.hash(&mut state);
     job.scene.key.sources.hash(&mut state);
-    job.scene.key.effects.hash(&mut state);
+    // content_hash includes the implementations used in this picture.
+    // The generation of the entire registry can change on every startup.
+    job.scene.key.display.hash(&mut state);
     job.time.hash(&mut state);
     engine.renderer.content_hash(&job.rc).hash(&mut state);
     media_versions(&job.rc, &job.scene.files, &mut state)?;
@@ -2550,6 +2615,8 @@ fn render_worker(
             job,
             graph,
             disk_key,
+            from_disk,
+            frame,
         }) = coming.wait(&shared)
         else {
             continue;
@@ -2637,10 +2704,9 @@ fn render_worker(
         }
         let (epoch, time) = (job.epoch, job.time);
         let scene = job.scene.clone();
-        // A stored frame that reads back faster than it renders: the disk thread
-        // reads it while this one goes on with the next frame.
+        // While the disk thread reads it, go on with the next frame.
         if let (Some(d), Some(key)) = (&disk, disk_key)
-            && d.worth_reading(key)
+            && from_disk
         {
             let target = {
                 let (spares, gpu) = (spares.clone(), gpu.clone());
@@ -2655,11 +2721,16 @@ fn render_worker(
             let errors = job.errors;
             d.read_async(
                 key,
+                scene.disk_marks.frame(time),
                 target,
                 Box::new(move |frame| {
                     let Some((target, rect, pixels)) = frame else {
                         // Unreadable: render it after all.
-                        shared.state.lock().unwrap().queued.retain(|t| *t != time);
+                        let mut state = shared.state.lock().unwrap();
+                        if state.epoch == epoch && state.is_current(&scene) {
+                            state.queued.retain(|t| *t != time);
+                        }
+                        drop(state);
                         shared.changed.notify_all();
                         return;
                     };
@@ -2849,14 +2920,25 @@ fn render_worker(
                 if let Some(drawing) = drawing {
                     drawing.end(&scene.key.path, time);
                 }
+                if same.is_none() && engine.effect_failed {
+                    // Show the fallback once, without reusing it for the next
+                    // time, marking it green or writing it to RAM or disk.
+                    last = None;
+                    let mut state = shared.state.lock().unwrap();
+                    if state.epoch == epoch && !state.shutdown {
+                        let current = state.is_current(&scene);
+                        if current && !state.cache.uncached.contains(&time) {
+                            state.cache.uncached.push(time);
+                        }
+                        publish(&shared, state, Ready { slot, current }, true);
+                    }
+                    continue;
+                }
                 let reads = if temporal {
                     Arc::new(FrameReads::untracked())
                 } else {
                     reads
                 };
-                let frame =
-                    Duration::try_from_secs_f64(job.rc.frame_rate.frame_duration().as_seconds())
-                        .unwrap_or_default();
                 let store = disk
                     .clone()
                     .zip(disk_key)
@@ -2875,14 +2957,20 @@ fn render_worker(
                 }
                 {
                     let (cost, last_done) = (cost.clone(), last_done.clone());
-                    let (shared, slot) = (shared.clone(), slot.clone());
+                    let slot = slot.clone();
                     let (scene, deps, reads) = (scene.clone(), deps.clone(), reads.clone());
                     let eager = {
                         let state = shared.state.lock().unwrap();
                         state.epoch == epoch
                             && state.demand.as_ref().is_some_and(|d| d.present_on_submit)
                     };
+                    // A final GPU callback can wait until the next device poll.
+                    // It must not keep a closed viewer and its caches alive.
+                    let viewer = Arc::downgrade(&shared);
                     let publish_frame = move || {
+                        let Some(shared) = viewer.upgrade() else {
+                            return;
+                        };
                         // The UI may show this texture while the cache worker
                         // maps and copies it. Keep the request queued until
                         // its RAM entry exists so a cache pass cannot repeat it.
@@ -2948,7 +3036,12 @@ fn render_worker(
                 }
                 let capture = {
                     let state = shared.state.lock().unwrap();
-                    state.epoch == epoch && !state.shutdown && slot.bytes <= state.cache.room()
+                    !state.shutdown
+                        && if state.epoch == epoch {
+                            slot.bytes <= state.cache.room()
+                        } else {
+                            state.can_finish_copy(&scene, slot.bytes)
+                        }
                 };
                 let (copy, ram) = match same {
                     Some((_, ram)) => (Copy::Same, ram),
@@ -3039,10 +3132,21 @@ fn cache_worker(
         // Drop the receiver lock before mapping or copying any pixels.
         let received = rx.lock().unwrap().recv();
         let Ok(write) = received else { return };
+        #[cfg(test)]
+        let gate = shared.readback_gate.lock().unwrap().take();
+        #[cfg(test)]
+        if let Some(lock) = &gate {
+            drop(lock.lock().unwrap());
+        }
         bae_gpu::warm_up::raise_priority(write.urgent);
-        let (shutdown, stale) = {
+        let (shutdown, stale, budget) = {
             let state = shared.state.lock().unwrap();
-            (state.shutdown, state.epoch != write.epoch)
+            (
+                state.shutdown,
+                state.epoch != write.epoch
+                    && !state.can_finish_copy(&write.scene, write.slot.bytes),
+                state.cache.ram_budget.budget(),
+            )
         };
         let ram = match write.copy {
             // Written before this one was: another thread has it in hand.
@@ -3072,15 +3176,23 @@ fn cache_worker(
         if stale {
             continue;
         }
+        deliver(
+            &shared,
+            write.epoch,
+            &write.scene,
+            write.slot.clone(),
+            write.deps,
+            write.reads,
+            ram.clone(),
+        );
         // The render's cost decides whether the frame is worth storing.
         // Without a RAM copy (no RAM to spare) nothing has waited for the
         // frame's GPU work yet.
         if let Some((disk, key)) = write.store
-            && gpu.wait_until(|| write.cost.get().is_some()).is_ok()
             && whole()
         {
             let image = match &ram {
-                Some(frame) => SaveImage::Pixels(frame.pixels.share()),
+                Some(frame) => SaveImage::Pixels(frame.pixels.share(), budget),
                 None => SaveImage::Texture {
                     texture: write.slot.texture.clone(),
                     _hold: write.slot.clone(),
@@ -3090,19 +3202,11 @@ fn cache_worker(
                 key,
                 image,
                 write.slot.rect,
-                *write.cost.get().expect("waited for"),
+                write.cost,
                 write.frame,
+                Some(write.scene.disk_marks.frame(write.slot.time)),
             );
         }
-        deliver(
-            &shared,
-            write.epoch,
-            &write.scene,
-            write.slot,
-            write.deps,
-            write.reads,
-            ram,
-        );
     }
 }
 
@@ -3117,10 +3221,42 @@ fn deliver(
     ram: Option<Arc<RamFrame>>,
 ) {
     let mut state = shared.state.lock().unwrap();
-    if state.epoch != epoch || state.shutdown {
+    if state.shutdown {
         return;
     }
     let time = slot.time;
+    if state.epoch != epoch {
+        // Never retire the new request or change the picture on screen.
+        // At rest prefer nearer frames, and at a tie the earlier one.
+        if let Some(frame) = ram
+            && state.can_finish_copy(scene, frame.bytes())
+        {
+            let key = scene.key.frame(time);
+            let d = state.demand.as_ref().unwrap();
+            let rate = d.rate;
+            let at = rate.time_to_frame(d.at);
+            let parked = d.stands_still();
+            let cache = &mut state.cache;
+            let bytes = frame.bytes();
+            let rank = |t| {
+                let f = rate.time_to_frame(t);
+                (f.abs_diff(at), f > at)
+            };
+            if cache.ram.content_hash(&key).is_none()
+                && (!parked || cache.ram.make_room_near(&key, bytes, rank))
+            {
+                cache
+                    .ram
+                    .insert(key.clone(), frame, bytes, deps, slot.content_key);
+                cache.ram.set_reads(&key, reads);
+                cache.revision += 1;
+                if let Some(d) = &state.demand {
+                    d.repaint.request_repaint();
+                }
+            }
+        }
+        return;
+    }
     state.one_done(time, Instant::now());
     if !state.is_current(scene) {
         // Drawn before an edit: shown in its turn, not kept.

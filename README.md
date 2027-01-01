@@ -8,12 +8,13 @@
   <img src="https://img.shields.io/badge/macOS%20%7C%20Windows-3B6BFF?style=flat" alt="支持 macOS 和 Windows">
   <a href="https://www.bilibili.com/video/BV1cbSGz1EgS"><img src="https://img.shields.io/badge/B%20%E7%AB%99-%E8%A7%86%E9%A2%91%E4%BB%8B%E7%BB%8D-3B6BFF?style=flat&labelColor=24292f&logo=bilibili&logoColor=white" alt="B 站上的视频介绍"></a>
   <a href="https://rimlight.studio/"><img src="https://img.shields.io/badge/%E4%B8%AA%E4%BA%BA%E4%B8%BB%E9%A1%B5-rimlight.studio-3B6BFF?style=flat&labelColor=24292f&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIj48Y2lyY2xlIGN4PSIxMiIgY3k9IjEyIiByPSIxMCIvPjxwYXRoIGQ9Ik0yIDEyaDIwTTEyIDJjMyAzIDQgNi41IDQgMTBzLTEgNy00IDEwYy0zLTMtNC02LjUtNC0xMHMxLTcgNC0xMHoiLz48L3N2Zz4%3D&logoColor=white" alt="作者的个人主页 rimlight.studio"></a>
-  <a href="https://qm.qq.com/q/wgpptdayJM"><img src="https://img.shields.io/badge/QQ%20%E7%BE%A4-1141870662-3B6BFF?style=flat&labelColor=24292f&logo=qq&logoColor=white" alt="BAE 交流 1 群，QQ 群号 1141870662，点开加入"></a>
+  <a href="https://qm.qq.com/q/HYsLePH8US"><img src="https://img.shields.io/badge/QQ%202%20%E7%BE%A4-619894043-3B6BFF?style=flat&labelColor=24292f&logo=qq&logoColor=white" alt="BAE 交流 2 群，QQ 群号 619894043，点开加入"></a>
+  <a href="https://qm.qq.com/q/wgpptdayJM"><img src="https://img.shields.io/badge/QQ%201%20%E7%BE%A4-1141870662%EF%BC%88%E5%BF%AB%E6%BB%A1%E4%BA%86%EF%BC%89-57606A?style=flat&labelColor=24292f&logo=qq&logoColor=white" alt="BAE 交流 1 群（快满了），QQ 群号 1141870662，点开加入"></a>
 </p>
 
 <p align="center"><sub>中文 · <a href="README.en.md">English</a></sub></p>
 
-<h2 align="center">开源、免费的 AE 替代品。</h2>
+<h2 align="center">开源、免费的动画和合成软件。</h2>
 
 <p align="center">
   直接打开你的 .aep，AE 的插件和脚本接着用。<br>
@@ -23,7 +24,7 @@
 <p align="center"><sub>BAE 是 BetterEffects 的简称。兼容 After Effects 工程。BAE 是独立的软件，与 Adobe 没有关系；After Effects 是 Adobe 的商标。</sub></p>
 
 <!-- 宣传片上线后，“看看它怎么工作”换成视频链接。 -->
-<h3 align="center"><a href="https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.14"><ins>下载 BAE</ins></a> &nbsp;·&nbsp; <a href="#能做什么"><ins>看看它怎么工作 →</ins></a> &nbsp;·&nbsp; <a href="docs/user/README.md"><ins>使用文档</ins></a> &nbsp;·&nbsp; <a href="https://github.com/FELIXDAD/bae-promo-film"><ins>宣传片工程</ins></a></h3>
+<h3 align="center"><a href="https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.16"><ins>下载 BAE</ins></a> &nbsp;·&nbsp; <a href="#能做什么"><ins>看看它怎么工作 →</ins></a> &nbsp;·&nbsp; <a href="docs/user/README.md"><ins>使用文档</ins></a> &nbsp;·&nbsp; <a href="https://github.com/FELIXDAD/bae-promo-film"><ins>宣传片工程</ins></a></h3>
 
 <p align="center">
   <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/bae-hero.jpg" alt="BAE 的主界面：蓝色动效工程的合成、时间轴和属性面板；右下是 Claude 通过 MCP 搭这个工程时的真实调用记录" width="960">
@@ -212,7 +213,7 @@ BAE 自带 MCP 接口。动图是 Claude 写的 MCP 调用从空工程一步步�
 
 ## 安装
 
-到 [0.2.14 发布页](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.14) 下载和你的系统对应的文件。
+到 [0.2.16 发布页](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.16) 下载和你的系统对应的文件。
 
 - **Mac**：`aarch64-macos.dmg`，Apple 芯片，macOS 12 及以上。打开后把 BAE 拖进“应用程序”。
 - **Windows**：`x86_64-windows.zip`，Windows 10 / 11，64 位。完整解压后双击 `bae.exe`。
@@ -232,7 +233,7 @@ Windows 上如果出现“Windows 已保护你的电脑”，点“更多信息�
 
 装好以后，跟着做[第一条片子：十秒的日出](docs/user/in-app-tutorials.md)，别的都在[使用文档](docs/user/README.md)里。
 
-详细步骤见 [安装和第一次打开](docs/user/install.md)；改了什么见 [0.2.14](docs/releases/0.2.14.md)、[0.2.13](docs/releases/0.2.13.md)、[0.2.12](docs/releases/0.2.12.md)、[0.2.11](docs/releases/0.2.11.md)、[0.2.10](docs/releases/0.2.10.md)、[0.2.9](docs/releases/0.2.9.md)、[0.2.8](docs/releases/0.2.8.md)、[0.2.7](docs/releases/0.2.7.md)、[0.2.6](docs/releases/0.2.6.md)、[0.2.5](docs/releases/0.2.5.md)、[0.2.4](docs/releases/0.2.4.md)、[0.2.3](docs/releases/0.2.3.md)、[0.2.2](docs/releases/0.2.2.md)、[0.2.1](docs/releases/0.2.1.md)、[0.2.0](docs/releases/0.2.0.md) 的发布说明和[更新记录](CHANGELOG.md)。
+详细步骤见 [安装和第一次打开](docs/user/install.md)；改了什么见 [0.2.16](docs/releases/0.2.16.md)、[0.2.15](docs/releases/0.2.15.md)、[0.2.14](docs/releases/0.2.14.md)、[0.2.13](docs/releases/0.2.13.md)、[0.2.12](docs/releases/0.2.12.md)、[0.2.11](docs/releases/0.2.11.md)、[0.2.10](docs/releases/0.2.10.md)、[0.2.9](docs/releases/0.2.9.md)、[0.2.8](docs/releases/0.2.8.md)、[0.2.7](docs/releases/0.2.7.md)、[0.2.6](docs/releases/0.2.6.md)、[0.2.5](docs/releases/0.2.5.md)、[0.2.4](docs/releases/0.2.4.md)、[0.2.3](docs/releases/0.2.3.md)、[0.2.2](docs/releases/0.2.2.md)、[0.2.1](docs/releases/0.2.1.md)、[0.2.0](docs/releases/0.2.0.md) 的发布说明和[更新记录](CHANGELOG.md)。
 
 ## 还不行的
 

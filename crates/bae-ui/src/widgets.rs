@@ -999,7 +999,7 @@ pub(crate) fn dropdown_with_source(
     source: impl Fn(usize) -> Option<&'static str>,
 ) -> Response {
     let id = |ui: &Ui| ui.id().with(&id_salt);
-    choice_dropdown(ui, &id, selected, items, width, &source, false)
+    choice_dropdown(ui, &id, selected, items, width, &source, Choices::Plain)
 }
 
 /// Like [`dropdown`], but a menu taller than the window breaks at a divider
@@ -1018,7 +1018,62 @@ pub fn grouped_dropdown(
         items,
         width,
         &|_| None,
-        true,
+        Choices::Grouped,
+    )
+}
+
+enum Choices {
+    Plain,
+    Grouped,
+    Labels,
+}
+
+/// The dot and the color are part of the button, so either can be clicked.
+pub fn label_choice(ui: &mut Ui, index: usize, current: Option<usize>, text: &str) -> Response {
+    let id = ui.next_auto_id();
+    let space = egui::Atom::custom(id, vec2(if index == 0 { 10. } else { 31. }, 14.));
+    let line = egui::Button::new((space, text))
+        .gap(7.)
+        .min_size(vec2(0., 24.))
+        .atom_ui(ui);
+    if let Some(r) = line.rect(id) {
+        if index != 0 {
+            icons::swatch(
+                ui.painter(),
+                r.right_center() - vec2(7., 0.),
+                14.,
+                theme::label_color(index),
+            );
+        }
+        if current == Some(index) {
+            ui.painter()
+                .circle_filled(r.left_center() + vec2(7., 0.), 3., color::TEXT);
+        }
+    }
+    match current {
+        Some(i) => line
+            .response
+            .labeled_toggle(egui::WidgetType::RadioButton, text, i == index),
+        None => line.response,
+    }
+}
+
+/// A label field with the same swatches as the layer menu.
+pub fn label_dropdown(
+    ui: &mut Ui,
+    salt: &str,
+    selected: &mut usize,
+    names: &[&str],
+    width: f32,
+) -> Response {
+    choice_dropdown(
+        ui,
+        &|ui| ui.id().with(salt),
+        selected,
+        names,
+        width,
+        &|_| None,
+        Choices::Labels,
     )
 }
 
@@ -1030,7 +1085,7 @@ fn choice_dropdown(
     items: &[&str],
     width: f32,
     source: &dyn Fn(usize) -> Option<&'static str>,
-    columns: bool,
+    style: Choices,
 ) -> Response {
     crate::read_only::lockable(ui, |ui| {
         let current = items.get(*selected).copied().unwrap_or("");
@@ -1059,7 +1114,9 @@ fn choice_dropdown(
                         return;
                     }
                 }
-                let split = columns.then(|| column_break(ui, items)).flatten();
+                let split = matches!(style, Choices::Grouped)
+                    .then(|| column_break(ui, items))
+                    .flatten();
                 // The scroll area's clip is fixed when it opens. Give it both columns.
                 if split.is_some() {
                     ui.set_width(
@@ -1075,7 +1132,11 @@ fn choice_dropdown(
                                 ui.separator();
                                 continue;
                             }
-                            let response = ui.selectable_label(i == *selected, item);
+                            let response = if matches!(style, Choices::Labels) {
+                                label_choice(ui, i, Some(*selected), item)
+                            } else {
+                                ui.selectable_label(i == *selected, item)
+                            };
                             if let Some(class) = source(i) {
                                 crate::a11y::value_source(&response, class);
                             }
@@ -1522,7 +1583,7 @@ pub enum WorkspaceEvent {
 }
 
 /// The workspace switcher at the right of the toolbar ("Default ☰  Review  …").
-/// Names are translated with [`crate::i18n::tr`]. Items that do not fit go
+/// Names are display strings, including user names. Items that do not fit go
 /// into the » menu.
 pub fn workspace_bar(
     ui: &mut Ui,
@@ -1541,7 +1602,7 @@ pub fn workspace_bar(
     let mut x = rect.left() + LEFT;
     let mut hidden = Vec::new();
     for (i, name) in names.iter().enumerate() {
-        let text = crate::i18n::tr(name);
+        let text = *name;
         let galley = ui
             .painter()
             .layout_no_wrap(text.to_owned(), font.clone(), color::TEXT);
@@ -1624,7 +1685,7 @@ pub fn workspace_bar(
     icons::paint(ui.painter(), r, Icon::ChevronDoubleRight, c);
     crate::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
         for &i in &hidden {
-            if ui.button(crate::i18n::tr(names[i])).clicked() {
+            if ui.button(names[i]).clicked() {
                 event = Some(WorkspaceEvent::Switch(i));
             }
         }

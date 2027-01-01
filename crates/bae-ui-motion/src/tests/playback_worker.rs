@@ -1659,6 +1659,47 @@ impl Playing {
     }
 }
 
+#[test]
+fn disk_hits_are_in_ram_half_a_second_ahead_without_redrawing() {
+    use bae_gpu::WarmUp;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 96);
+    let _colors = stay_as_in(&p.h.stage);
+    p.resolution = [8; 2];
+    let dir = tempfile::tempdir().unwrap();
+    let mut prefs = bae_prefs::Preferences::default();
+    prefs.set(bae_prefs::keys::DISK_LIMIT_GB, 1);
+    let store = bae_prefs::PrefsStore::new(prefs);
+    let disk = crate::disk_frames::DiskFrames::new(dir.path().into(), &store);
+    disk.assume_slow_renders();
+    disk.run(&gpu).unwrap();
+    p.h.resources.insert(disk.clone());
+    let deadline = crate::tests::hang_deadline();
+    while !disk.enabled() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let range = TimeRange::new(Time::ZERO, p.rate.frame_to_time(p.frames));
+    p.settles(0, range);
+    while disk.stored() != 96 {
+        assert!(Instant::now() < deadline, "stored {}", disk.stored());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let drawn = p.worker.frames_rendered();
+    p.worker.set_pace(Duration::from_millis(1));
+    p.worker.set_ram_budget(p.worker.ram_bytes() / 96 * 64);
+    for f in 0..96 {
+        p.settles(f, range);
+        if f == 50 {
+            assert!(p.worker.ram_has(p.rate.frame_to_time(80)));
+        }
+    }
+    assert!(disk.reads() > 0);
+    assert_eq!(p.worker.frames_rendered(), drawn);
+}
+
 /// A comp whose frames take longer to draw than to play: all of them are
 /// drawn, once, and the next time over they play from RAM.
 #[test]
@@ -2077,6 +2118,116 @@ fn frames_passed_over_do_not_hold_up_the_lanes() {
     }
 }
 
+/// A late, complete picture can show during a scrub. A cancelled effect
+/// must not publish the unprocessed input as that picture.
+#[test]
+fn a_cancelled_scrub_frame_is_never_shown_or_cached_and_renders_again() {
+    use bae_app::{Owner, Registry};
+    use bae_model::EffectDef;
+    use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Paused {
+        def: EffectDef,
+        at: Time,
+        attempts: AtomicUsize,
+    }
+    impl Effect for Paused {
+        fn def(&self) -> &EffectDef {
+            &self.def
+        }
+        fn varies_with_time(&self, _: &EffectParams<'_>) -> bool {
+            true
+        }
+        fn render(
+            &self,
+            _: &mut EncodeContext<'_>,
+            params: &EffectParams<'_>,
+            input: &GpuImage,
+            _: IRect,
+        ) -> Result<GpuImage, RenderError> {
+            if params.comp_time == self.at && self.attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                let wanted = bae_render::effect::frame_wanted().unwrap();
+                let deadline = crate::tests::hang_deadline();
+                while wanted() {
+                    assert!(Instant::now() < deadline);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                return Err(RenderError::Unfinished("cancelled preview".into()));
+            }
+            Ok(input.clone())
+        }
+    }
+
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 120);
+    let _colors = stay_as_in(&p.h.stage);
+    let at = p.rate.frame_to_time(12);
+    let fx = Arc::new(Paused {
+        def: EffectDef {
+            match_name: "test.paused".into(),
+            name: "Paused".into(),
+            category: String::new(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: true,
+            gpu: true,
+        },
+        at,
+        attempts: AtomicUsize::new(0),
+    });
+    let id = bae_render::effect::registry_id(&fx.def.match_name);
+    let defs = Arc::new(Registry::<EffectDef>::default());
+    defs.replace(Owner::Core, id.as_ref(), Arc::new(fx.def.clone()))
+        .unwrap();
+    let effects = Arc::new(Registry::<dyn Effect>::default());
+    effects
+        .replace(Owner::Core, id.as_ref(), fx.clone())
+        .unwrap();
+    p.h.resources
+        .insert(crate::gpu_preview::PreviewEffects(effects));
+    bae_motion::effect::register_effect_commands(&mut p.h.reg, defs);
+    p.h.run(
+        "effect.apply",
+        serde_json::json!({"layers": [p.solid], "match_name": fx.def.match_name}),
+    );
+    // A seek from another panel advances the epoch while the old frame
+    // is in flight. A ruler drag waits for that frame before advancing.
+    p.h.session().lock().dragging_time = false;
+    let deadline = crate::tests::hang_deadline();
+    let wait = |frame, worker: &PlaybackPreview| {
+        assert!(
+            Instant::now() < deadline,
+            "frame {frame}: {}",
+            worker.debug_state()
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    while !p.shows_parked(0) {
+        wait(0, &p.worker);
+    }
+    while fx.attempts.load(Ordering::SeqCst) == 0 {
+        assert!(!p.shows_parked(12));
+        wait(12, &p.worker);
+    }
+    let epoch = p.worker.scene_generation().0;
+    while !p.shows_parked(24) {
+        assert_ne!(p.worker.shown_time(), Some(at));
+        assert!(!p.worker.saved_on_gpu_or_pending_display(at));
+        wait(24, &p.worker);
+    }
+    assert!(p.worker.scene_generation().0 > epoch);
+    assert!(!p.worker.saved_on_gpu_or_pending_display(at));
+    assert!(!p.worker.saved_in_ram(at));
+    assert_eq!(fx.attempts.load(Ordering::SeqCst), 1);
+    while !p.shows_parked(12) {
+        wait(12, &p.worker);
+    }
+    assert!(fx.attempts.load(Ordering::SeqCst) >= 2);
+}
+
 /// Moving the playhead during CPU evaluation must not starve the viewer.
 /// Exercise both directions, including a change of mind before release.
 #[test]
@@ -2287,4 +2438,232 @@ fn frames_that_show_the_same_picture_are_drawn_once() {
     let first = picture(12);
     assert!((13..18).all(|frame| picture(frame) == first));
     assert!(picture(18) != first && picture(11) != first);
+}
+
+#[test]
+fn scrubbing_past_a_shown_picture_keeps_its_pending_ram_copy() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 120);
+    let _colors = stay_as_in(&p.h.stage);
+    p.resolution = [2, 2];
+    p.h.session().lock().dragging_time = true;
+    let at = |f| FrameRate::FPS_60.frame_to_time(f);
+    let deadline = crate::tests::hang_deadline();
+    for (from, to, purge) in [(0, 12, false), (24, 36, true)] {
+        let gate = p.worker.readback_gate();
+        let hold = gate.lock().unwrap();
+        while !p.shows_parked(from) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!p.worker.saved_in_ram(at(from)));
+        if purge {
+            p.worker.purge();
+        }
+        p.shows_parked(to);
+        drop(hold);
+        p.settles(to, TimeRange::new(at(to), at(to + 1)));
+        // Each transfer goes through one of two workers. Wait for the
+        // earlier one too even if the second worker finished first.
+        while Arc::strong_count(&gate) != 1 {
+            assert!(Instant::now() < deadline, "shown frame lost on seek");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(
+            p.worker.saved_in_ram(at(from)),
+            !purge,
+            "RAM copy after seek"
+        );
+        assert!(p.worker.saved_in_ram(at(to)));
+        assert_eq!(p.worker.shown_time(), Some(at(to)));
+    }
+}
+
+#[test]
+fn a_late_copy_only_displaces_a_more_distant_frame() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 120);
+    let _colors = stay_as_in(&p.h.stage);
+    p.resolution = [2, 2];
+    let at = |f| FrameRate::FPS_60.frame_to_time(f);
+    let range = |f| TimeRange::new(at(f), at(f + 1));
+    p.worker.set_ram_budget(2 * 320 * 180 * 4);
+    for f in [60, 61] {
+        p.settles(f, range(f));
+    }
+    assert_eq!(p.worker.ram_bytes(), p.worker.ram_budget());
+    p.h.session().lock().dragging_time = true;
+    let deadline = crate::tests::hang_deadline();
+    for (from, to) in [(0, 1), (119, 0)] {
+        let gate = p.worker.readback_gate();
+        let hold = gate.lock().unwrap();
+        while !p.shows_parked(from) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        p.shows_parked(to);
+        drop(hold);
+        p.settles(to, range(to));
+        while Arc::strong_count(&gate) != 1 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(p.worker.saved_in_ram(at(0)), "near copy lost at capacity");
+        assert!(p.worker.saved_in_ram(at(1)));
+        assert_eq!(p.worker.cached_in_ram(), 2);
+        assert_eq!(p.worker.shown_time(), Some(at(to)));
+    }
+}
+
+/// Only the first half has the effect. Each pass opens the saved project
+/// with a new player, a fresh disk index and a different registry.
+#[test]
+fn disk_frames_follow_the_effects_in_each_picture_after_reopen() {
+    use bae_gpu::WarmUp;
+    use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
+    use serde_json::json;
+    struct Revision(bae_model::EffectDef, u64);
+    impl Effect for Revision {
+        fn def(&self) -> &bae_model::EffectDef {
+            &self.0
+        }
+        fn variant(&self) -> u64 {
+            self.1
+        }
+        fn render(
+            &self,
+            _: &mut EncodeContext<'_>,
+            _: &EffectParams<'_>,
+            input: &GpuImage,
+            _: IRect,
+        ) -> Result<GpuImage, RenderError> {
+            Ok(input.clone())
+        }
+    }
+
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 8);
+    let _colors = stay_as_in(&p.h.stage);
+    p.resolution = [4; 2];
+    let mut builder = bae_app::AppBuilder::new();
+    builder
+        .add_module(bae_render::RenderModule)
+        .add_module(bae_effects::EffectsModule);
+    let mut app = builder.build();
+    bae_motion::effect::register_effect_commands(&mut p.h.reg, app.registry());
+    let effects = app.registry::<dyn Effect>();
+    p.h.resources
+        .insert(crate::gpu_preview::PreviewEffects(effects.clone()));
+    let name = "ADBE Gaussian Blur 2";
+    let id = bae_render::effect::registry_id(name);
+    let def = effects.get(&id).unwrap().def().clone();
+    let top = p.h.run(
+        "layer.create",
+        json!({"comp":p.path,"kind":"solid","color":[0.,1.,0.,1.]}),
+    )["path"]
+        .clone();
+    p.h.run(
+        "layer.trim",
+        json!({"layers":[top],"in_point":Time::ZERO,"out_point":p.rate.frame_to_time(4)}),
+    );
+    // Keep all four pictures distinct even without the plug-in. An opaque,
+    // static solid can otherwise stand in for all four after removal.
+    p.h.run(
+        "attr.set_expression",
+        json!({"path":top,"attr":"transform:opacity","source":"30 + time * 600"}),
+    );
+    p.h.run("effect.apply", json!({"layers":[top],"match_name":name}));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("test.bae");
+    let mut project = bae_model::Project::from_stage(std::mem::take(&mut p.h.stage));
+    project.save_as(&file).unwrap();
+    let mut prefs = bae_prefs::Preferences::default();
+    prefs.set(bae_prefs::keys::DISK_LIMIT_GB, 1);
+    let prefs = bae_prefs::PrefsStore::new(prefs);
+    let range = TimeRange::new(Time::ZERO, p.rate.frame_to_time(p.frames));
+    let mut results = Vec::new();
+    let mut saved = 0;
+    for (case, version, revision) in [
+        ("initial", Some("1"), 1),
+        ("unrelated", Some("1"), 1),
+        ("updated", Some("2"), 1),
+        ("replaced", Some("2"), 2),
+        ("removed", None, 0),
+        ("built-in", None, 1),
+        ("same app", None, 1),
+        ("new app", None, 1),
+    ] {
+        p.worker.stop();
+        if case == "unrelated" {
+            let mut other = def.clone();
+            other.match_name = "unused".into();
+            effects
+                .replace(
+                    bae_app::Owner::plugin("vendor"),
+                    "vendor.unused",
+                    Arc::new(Revision(other, 1)),
+                )
+                .unwrap();
+        }
+        let mut current = def.clone();
+        current.plugin = version.map(|v| bae_model::effect::PluginRef {
+            id: "vendor".into(),
+            version: v.into(),
+        });
+        if revision == 0 {
+            effects.unregister(&id).unwrap();
+        } else {
+            effects
+                .replace(
+                    bae_app::Owner::plugin("vendor"),
+                    id.clone(),
+                    Arc::new(Revision(current, revision)),
+                )
+                .unwrap();
+        }
+        p.h.stage = bae_model::Project::open(&file).unwrap().stage;
+        p.worker = PlaybackPreview::new(gpu.clone(), p.registry.clone());
+        p.worker.set_ram_budget(4 << 30);
+        let disk = crate::disk_frames::DiskFrames::new(dir.path().join("cache"), &prefs);
+        disk.set_test_binary_stamp(if case == "new app" { 2 } else { 1 });
+        disk.assume_slow_renders();
+        disk.run(&gpu).unwrap();
+        p.h.resources.insert(disk.clone());
+        let deadline = crate::tests::hang_deadline();
+        while !disk.enabled() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        p.settles(0, range);
+        let drawn = p.worker.frames_rendered();
+        results.push((case, drawn, disk.reads()));
+        saved += drawn as usize;
+        while disk.stored() < saved {
+            assert!(
+                Instant::now() < deadline,
+                "{results:?}, saved {}",
+                disk.stored()
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    assert_eq!(
+        results,
+        [
+            ("initial", 8, 0),
+            ("unrelated", 0, 8),
+            ("updated", 4, 4),
+            ("replaced", 4, 4),
+            ("removed", 4, 4),
+            ("built-in", 4, 4),
+            ("same app", 0, 8),
+            ("new app", 8, 0)
+        ]
+    );
 }

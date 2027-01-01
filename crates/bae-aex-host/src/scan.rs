@@ -51,6 +51,58 @@ struct AfterEffects {
     app: PathBuf,
 }
 
+/// The local release chosen in Import from After Effects. Only the order
+/// of AE's folders changes, not which plug-ins qualify or their version rank.
+static PREFERRED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Set the preferred installation and report whether the search order needs refreshing.
+pub fn prefer_ae(version: &str) -> bool {
+    let mut current = PREFERRED.lock().unwrap();
+    if current.as_str() == version {
+        return false;
+    }
+    version.clone_into(&mut current);
+    true
+}
+
+/// Installations that may not have a settings file yet.
+pub fn installed_ae_years() -> Vec<u32> {
+    installed_ae()
+        .into_iter()
+        .filter(AfterEffects::is_there)
+        .map(|a| a.year)
+        .collect()
+}
+
+fn preferred_year(version: &str) -> Option<u32> {
+    let major = version.split('.').next()?.parse::<u16>().ok()? as u32;
+    Some(year_of(major))
+}
+
+/// A removed installation can still have scripts and plug-ins on disk. Keep
+/// them as fallbacks, behind the remaining installation. Never hold the
+/// preferences lock during a disk lookup.
+fn available_year(apps: &[AfterEffects], version: &str) -> Option<u32> {
+    let selected = preferred_year(version)?;
+    let mut live = apps.iter().rev().filter(|a| a.is_there());
+    if let Some(newest) = live.next()
+        && newest.year != selected
+        && !live.any(|a| a.year == selected)
+    {
+        return Some(newest.year);
+    }
+    Some(selected)
+}
+
+/// Preserve the existing newest-first fallback order.
+fn preferred_first(apps: &mut [AfterEffects], version: &str) {
+    let year = available_year(apps, version);
+    apps.reverse();
+    if let Some(year) = year {
+        apps.cold_sort_by_key(|app| app.year != year);
+    }
+}
+
 /// Where AE keeps plug-ins on this machine: the Plug-ins folder of every After Effects,
 /// the newest first (some plug-ins are installed for one version only, and an uninstalled
 /// one leaves them behind), then those for all of Adobe's programs.
@@ -64,7 +116,9 @@ pub fn ae_folders() -> Vec<PathBuf> {
         found.cold_sort();
         found.dedup();
     }
-    let own = found.into_iter().rev().map(|ae| ae.plug_ins());
+    let version = PREFERRED.lock().unwrap().clone();
+    preferred_first(&mut found, &version);
+    let own = found.into_iter().map(|ae| ae.plug_ins());
     own.filter(|f| f.is_dir()).chain(common_folders()).collect()
 }
 
@@ -96,8 +150,7 @@ pub fn count(folder: &Path) -> usize {
 /// Where After Effects finds scripts, the newest first: with the program, then the user's own
 /// (tried with AE 26.2.1 on macOS: next to its preferences, by version).
 pub fn ae_script_folders() -> Vec<PathBuf> {
-    let with_program = installed_ae().into_iter().rev();
-    let with_program = with_program.map(|ae| ae.program().join("Scripts"));
+    let apps = installed_ae();
     let settings = if cfg!(windows) {
         std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join(r"Adobe\After Effects"))
     } else {
@@ -105,7 +158,37 @@ pub fn ae_script_folders() -> Vec<PathBuf> {
         home.map(|h| h.join("Library/Preferences/Adobe/After Effects"))
     };
     let own = settings.map(|d| scripts_by_version(&d)).unwrap_or_default();
-    with_program.chain(own).filter(|f| f.is_dir()).collect()
+    let version = PREFERRED.lock().unwrap().clone();
+    script_paths(apps, own, &version)
+        .into_iter()
+        .filter(|f| f.is_dir())
+        .collect()
+}
+
+fn script_paths(mut apps: Vec<AfterEffects>, own: Vec<PathBuf>, version: &str) -> Vec<PathBuf> {
+    let year = available_year(&apps, version);
+    let fallback = year != preferred_year(version);
+    apps.reverse();
+    let bundled = apps
+        .into_iter()
+        .map(|ae| (Some(ae.year) != year, ae.program().join("Scripts")));
+    let user = own.into_iter().map(|path| {
+        let selected = path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|v| v.to_str())
+            .is_some_and(|v| {
+                if fallback {
+                    preferred_year(v) == year
+                } else {
+                    v == version
+                }
+            });
+        (!selected, path)
+    });
+    let mut paths: Vec<_> = bundled.chain(user).collect();
+    paths.cold_sort_by_key(|(fallback, _)| *fallback);
+    paths.into_iter().map(|(_, path)| path).collect()
 }
 
 /// `<settings>/26.2/Scripts` and those of other versions, the newest first.
@@ -413,7 +496,19 @@ pub fn ae_preset_folders() -> Vec<PresetFolder> {
     let mut own: Vec<_> = own.flat_map(|d| user_presets_in(&d)).collect();
     own.cold_sort();
     let own = own.into_iter().rev().map(|(_, folder)| folder);
-    own.chain(presets_of(installed_ae())).collect()
+    let apps = installed_ae();
+    let version = PREFERRED.lock().unwrap().clone();
+    let year = available_year(&apps, &version);
+    let mut folders: Vec<_> = own.chain(presets_of(apps)).collect();
+    prefer_presets(&mut folders, year);
+    folders
+}
+
+fn prefer_presets(folders: &mut [PresetFolder], year: Option<u32>) {
+    if let Some(year) = year {
+        let release = year.to_string();
+        folders.cold_sort_by_key(|f| (!f.own, !f.app.ends_with(&release)));
+    }
 }
 
 /// The `Presets` folders of `installed`, the newest first (an uninstalled one
@@ -450,20 +545,47 @@ fn user_presets_in(adobe: &Path) -> Vec<(Vec<u32>, PresetFolder)> {
         order.extend(number.split('.').filter_map(|n| n.parse::<u32>().ok()));
         Some((order, app, e.path()))
     });
-    let folders = versions.flat_map(|(order, app, path)| {
-        USER_PRESETS.map(|name| {
-            let (app, path) = (app.clone(), path.join(name));
-            (
-                order.clone(),
-                PresetFolder {
-                    app,
-                    path,
-                    own: true,
-                },
-            )
+    // The on-disk name is localized. Keep known empty save destinations,
+    // but do not assume every folder beside them (logs, etc.) is a library.
+    fn has_ffx(dir: &Path, depth: usize) -> bool {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| {
+                let path = e.path();
+                path.extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("ffx"))
+                    || (depth < 8
+                        && e.file_type().is_ok_and(|t| t.is_dir())
+                        && has_ffx(&path, depth + 1))
+            })
+    }
+    versions
+        .flat_map(|(order, app, path)| {
+            std::fs::read_dir(path)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(move |e| {
+                    let path = e.path();
+                    let known = USER_PRESETS.iter().any(|name| {
+                        e.file_name()
+                            .eq_ignore_ascii_case(std::ffi::OsStr::new(name))
+                    });
+                    (path.is_dir() && (known || has_ffx(&path, 0))).then(|| {
+                        (
+                            order.clone(),
+                            PresetFolder {
+                                app: app.clone(),
+                                path,
+                                own: true,
+                            },
+                        )
+                    })
+                })
         })
-    });
-    folders.filter(|(_, f)| f.path.is_dir()).collect()
+        .collect()
 }
 
 /// The user's documents: where the system says they are, and on Windows where
@@ -614,6 +736,11 @@ fn leads_back(path: &Path) -> bool {
 /// The plug-in files in `folders`, each once, in the folders' order. Of an After Effects
 /// that is not the newest, only what the newest does not come with too.
 fn files_in(folders: &[PathBuf], installed: &[AfterEffects]) -> Walked {
+    let compare = !PREFERRED.lock().unwrap().is_empty();
+    collect_files(folders, installed, compare)
+}
+
+fn collect_files(folders: &[PathBuf], installed: &[AfterEffects], compare: bool) -> Walked {
     let newest = installed.last();
     let mut seen = std::collections::HashSet::new();
     let real = |path: &PathBuf| path.canonicalize().unwrap_or_else(|_| path.clone());
@@ -630,7 +757,8 @@ fn files_in(folders: &[PathBuf], installed: &[AfterEffects]) -> Walked {
         if let Some(newest) = newest.filter(|_| older).map(AfterEffects::plug_ins) {
             let again = |file: &PathBuf| {
                 let of = file.strip_prefix(folder);
-                of.is_ok_and(|of| newest.join(of).exists())
+                // After a choice, compare third-party versions even at identical relative paths.
+                of.is_ok_and(|of| newest.join(of).exists()) && (!compare || is_adobes(file))
             };
             found.retain(|file| !again(file));
         }
@@ -738,6 +866,11 @@ pub fn is_adobes(path: &Path) -> bool {
 
 /// The effects in `folders`, without running any.
 pub fn scan(folders: &[PathBuf]) -> Found {
+    scan_if(folders, |_| true)
+}
+
+/// Exclude disabled files before resolving duplicate effects and discovering general plug-ins.
+pub fn scan_if(folders: &[PathBuf], mut enabled: impl FnMut(&Path) -> bool) -> Found {
     let installed = installed_ae();
     let Walked { files, shut, .. } = files_in(folders, &installed);
     // (One that was copied here has its plug-ins in a folder like the installed ones.)
@@ -756,7 +889,7 @@ pub fn scan(folders: &[PathBuf]) -> Found {
     let (mut skipped, mut unread, mut general) = (shut, Vec::new(), Vec::new());
     let mut fx_console = None;
     let mut by_name: BTreeMap<String, Vec<Installed>> = BTreeMap::new();
-    for path in files {
+    for path in files.into_iter().filter(|path| enabled(path)) {
         if is_cineware(&path) {
             tracing::debug!("{}: BAE does not support Cineware", path.display());
             continue;
@@ -795,6 +928,15 @@ pub fn scan(folders: &[PathBuf]) -> Found {
             let name = d.match_name.as_str().to_owned();
             if is_fx_console(&d) {
                 fx_console = Some(path.clone());
+                continue;
+            }
+            if d.kind == PluginKind::Aeio {
+                let why = "FXIF file plug-ins are not supported yet";
+                tracing::warn!("{}: {why}", path.display());
+                skipped.push(Skipped {
+                    path: path.clone(),
+                    why: why.into(),
+                });
                 continue;
             }
             if d.kind == PluginKind::Aegp
@@ -926,6 +1068,34 @@ mod preset_tests {
                 "After Effects CS6"
             ]
         );
+    }
+
+    #[test]
+    fn preset_roots_in_redirected_documents_are_identified_by_files() {
+        let home = tempfile::tempdir().unwrap();
+        for base in ["Documents", "OneDrive/文档", "Moved/文档"] {
+            let adobe = home.path().join("用户甲").join(base).join("Adobe");
+            for name in [
+                "After Effects (Beta)/User Presets",
+                "After Effects 2023/用户预设",
+                "After Effects 2026/資料庫",
+                "After Effects 2025/テスト",
+                "After Effects 2024/테스트",
+                "Premiere Pro/Other",
+            ] {
+                let folder = adobe.join(name).join("Inside");
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join("Example.FFX"), []).unwrap();
+            }
+            std::fs::create_dir_all(adobe.join("After Effects 2026/Logs")).unwrap();
+            let found = user_presets_in(&adobe);
+            assert_eq!(found.len(), 5, "{found:?}");
+            assert!(
+                found
+                    .iter()
+                    .all(|(_, f)| f.own && f.path.join("Inside/Example.FFX").is_file())
+            );
+        }
     }
 
     /// Older ones have "CC" before the year; one without any comes before all others.
@@ -1107,8 +1277,70 @@ mod folder_tests {
         let mine = root.path().join("mine");
         let own = put(mine.join("Own"));
         let folders = [mine.clone(), new.plug_ins(), old.plug_ins(), mine];
-        let found = files_in(&folders, &[old, new]).files;
-        assert_eq!(found, [own, levels, alone]);
+        let found = files_in(&folders, &[old.clone(), new.clone()]).files;
+        assert_eq!(found, [own, levels, alone.clone()]);
+        let a = alone;
+        let b = put(new.plug_ins().join("Vendor/Glow"));
+        let folders = [old.plug_ins(), new.plug_ins()];
+        let both = collect_files(&folders, &[old, new], true).files;
+        let copies: Vec<_> = both.into_iter().filter(|p| p == &a || p == &b).collect();
+        assert_eq!(copies, [a, b]);
+    }
+
+    #[test]
+    fn choose_ae_version_prioritizes_its_own_folders_without_losing_fallbacks() {
+        let mut apps = [2025, 2026].map(|year| AfterEffects {
+            year,
+            app: PathBuf::from(format!("Adobe After Effects {year}")),
+        });
+        let own = ["26.2/Scripts", "25.6/Scripts"].map(PathBuf::from);
+        let scripts = script_paths(apps.to_vec(), own.to_vec(), "25.6");
+        assert_eq!(
+            scripts,
+            [
+                apps[0].program().join("Scripts"),
+                own[1].clone(),
+                apps[1].program().join("Scripts"),
+                own[0].clone()
+            ]
+        );
+        preferred_first(&mut apps, "25.6");
+        assert_eq!(apps[0].year, 2025);
+        let mut presets = [2026, 2025].map(|year| PresetFolder {
+            app: format!("After Effects {year}"),
+            path: PathBuf::new(),
+            own: true,
+        });
+        prefer_presets(&mut presets, Some(2025));
+        assert_eq!(presets[0].app, "After Effects 2025");
+    }
+
+    #[test]
+    fn choose_ae_version_falls_back_when_its_program_was_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let mut apps = [2025, 2026].map(|year| AfterEffects {
+            year,
+            app: root.path().join(format!("Adobe After Effects {year}")),
+        });
+        let programs = apps.each_ref().map(|app| {
+            let path = if cfg!(windows) {
+                app.program().join(PROGRAM)
+            } else {
+                app.app.join("Test.app")
+            };
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "").unwrap();
+            path
+        });
+        assert_eq!(available_year(&apps, "25.6"), Some(2025));
+        std::fs::remove_file(&programs[0]).unwrap();
+        assert_eq!(available_year(&apps, "25.6"), Some(2026));
+        let own = ["25.6/Scripts", "26.2/Scripts"].map(PathBuf::from);
+        let scripts = script_paths(apps.to_vec(), own.to_vec(), "25.6");
+        assert_eq!(scripts[0], apps[1].program().join("Scripts"));
+        assert_eq!(scripts[1], own[1]);
+        preferred_first(&mut apps, "25.6");
+        assert_eq!(apps[0].year, 2026);
     }
 
     #[test]
@@ -1377,6 +1609,13 @@ mod tests {
             &root.join("Vendor/Cineware Look.plugin"),
             &effect("Vendor Look", 1),
         );
+        bundle(
+            &root.join("Vendor/Standalone.plugin"),
+            &pipl_props(&[
+                (b"kind", b"FXIF".to_vec()),
+                (b"name", b"\x05Files".to_vec()),
+            ]),
+        );
         let Found {
             effects: found,
             others,
@@ -1406,7 +1645,8 @@ mod tests {
                 ("Vendor Look", "Cineware Look.plugin")
             ]
         );
-        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(skipped.len(), 1, "{skipped:?}");
+        assert!(skipped[0].why.contains("FXIF"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

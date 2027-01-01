@@ -62,15 +62,20 @@ fn windows_has_an_old_one() -> bool {
 fn windows_has_an_old_one() -> bool {
     /// The build of the last one that was looked at. (Of later ones nobody knows; 1.0.23, which
     /// Microsoft gives out by itself, is newer.)
-    const OLD_UNTIL: u32 = 26_299;
-    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let file = std::path::Path::new(&system).join(r"System32\d3d10warp.dll");
-    build(&file).is_some_and(|build| build <= OLD_UNTIL)
+    const OLD_UNTIL: u16 = 26_299;
+    system_version().is_some_and(|[_, _, build, _]| build <= OLD_UNTIL)
 }
 
-/// The build in a file's version: the third number of 10.0.26100.1.
+/// The full version of Windows' own WARP, for tests of specific driver regressions.
 #[cfg(windows)]
-fn build(file: &std::path::Path) -> Option<u32> {
+pub fn system_version() -> Option<[u16; 4]> {
+    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let file = std::path::Path::new(&system).join(r"System32\d3d10warp.dll");
+    version(&file)
+}
+
+#[cfg(windows)]
+fn version(file: &std::path::Path) -> Option<[u16; 4]> {
     use std::os::windows::ffi::OsStrExt as _;
     use windows::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
@@ -90,7 +95,8 @@ fn build(file: &std::path::Path) -> Option<u32> {
             return None;
         }
         let info = at.cast::<VS_FIXEDFILEINFO>().read_unaligned();
-        Some(info.dwFileVersionLS >> 16)
+        let (ms, ls) = (info.dwFileVersionMS, info.dwFileVersionLS);
+        Some([(ms >> 16) as u16, ms as u16, (ls >> 16) as u16, ls as u16])
     }
 }
 
@@ -100,8 +106,7 @@ mod tests {
 
     #[test]
     fn the_build_of_windows_own_is_read() {
-        let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap());
-        assert!(build(&system.join(r"System32\d3d10warp.dll")).unwrap() > 10_000);
-        assert_eq!(build(std::path::Path::new("no such file")), None);
+        assert!(system_version().unwrap()[2] > 10_000);
+        assert_eq!(version(std::path::Path::new("no such file")), None);
     }
 }

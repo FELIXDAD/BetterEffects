@@ -248,8 +248,12 @@ fn puppet_effect(
     create(tx, &path, PrimType::EFFECT, None)?;
     set(tx, &path, "match_name", Value::String(PUPPET.to_owned()))?;
     set(tx, &path, "name", Value::String("Puppet".to_owned()))?;
-    // Expansion and Density (parameters 4 and 5).
-    for (id, v) in [(4, expansion), (5, density)] {
+    // Each engine remembers its own mesh control when switching engines.
+    for (id, v) in [
+        (4, expansion),
+        (5, Some(density.unwrap_or(10.).clamp(0., 12.))),
+        (8, Some(50.)),
+    ] {
         if let Some(v) = v {
             set(
                 tx,

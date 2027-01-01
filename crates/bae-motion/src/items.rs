@@ -46,14 +46,19 @@ fn is_folder(stage: &Stage, path: &PrimPath) -> bool {
 
 /// `items` without those in a folder that is one of them, too: they go with it.
 pub(crate) fn outermost(items: &[PrimPath]) -> Vec<PrimPath> {
-    let with_its_folder = |i: &PrimPath| i.ancestors().any(|a| a != *i && items.contains(&a));
-    let mut out: Vec<PrimPath> = Vec::new();
-    for i in items {
-        if !with_its_folder(i) && !out.contains(i) {
-            out.push(i.clone());
-        }
-    }
-    out
+    let selected: HashSet<_> = items.iter().map(PrimPath::as_str).collect();
+    let mut seen = HashSet::new();
+    items
+        .iter()
+        .filter(|item| {
+            seen.insert(item.as_str())
+                && !item
+                    .self_and_ancestors()
+                    .skip(1)
+                    .any(|p| selected.contains(p))
+        })
+        .cloned()
+        .collect()
 }
 
 /// An item on the clipboard: where it was and everything it holds, composed.

@@ -213,18 +213,37 @@ jobs:
         run: cargo xtask size --json size-report.json
 
       - name: Collect the symbols (not shipped)
-        # The release binary is stripped; bae.dSYM / bae.pdb of this exact build let
-        # tools/crash/symbolize.py name a crash report's frames (the report's `build:`
-        # line is this commit). Kept before the later steps can fail.
+        # Keep symbols for both processes from this build so crashes can be traced.
         run: |
           bin="$(jq -r .binary size-report.json)"
           if command -v cygpath >/dev/null 2>&1; then bin="$(cygpath -u "$bin")"; fi
           dir="$(dirname "$bin")"
           rm -rf target/symbols && mkdir -p target/symbols
           if [[ "$RUNNER_OS" == macOS ]]; then
-            cp -RL "$dir/bae.dSYM" target/symbols/
+            for name in bae bae-aex-runner; do
+              uuid=$(dwarfdump --uuid "$dir/$name" | awk 'NR == 1 {print $2}')
+              if [[ -n "$uuid" ]] && dwarfdump --uuid "$dir/$name.dSYM" 2>/dev/null | grep -Fq "$uuid"; then
+                cp -RL "$dir/$name.dSYM" target/symbols/
+              elif [[ "$name" == bae ]]; then
+                echo "::error::Missing or mismatched bae.dSYM"
+                exit 1
+              else
+                echo "::error::Missing or mismatched bae-aex-runner.dSYM"
+                exit 1
+              fi
+            done
           else
+            test -s "$dir/bae.pdb"
             cp "$dir/bae.pdb" "$bin" target/symbols/
+            # Cargo may use the Rust crate name for the runner PDB.
+            pdb="$dir/bae-aex-runner.pdb"
+            if [[ ! -s "$pdb" ]]; then pdb="$dir/bae_aex_runner.pdb"; fi
+            if [[ -s "$pdb" ]]; then
+              cp "$pdb" target/symbols/bae-aex-runner.pdb
+            else
+              echo "::error::Missing bae-aex-runner.pdb"
+              exit 1
+            fi
           fi
           du -sh target/symbols/*
 

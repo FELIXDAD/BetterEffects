@@ -14,6 +14,7 @@ mod columns;
 mod dialogs;
 mod drags;
 mod empty;
+mod frame_cells;
 pub(crate) mod header;
 mod keys;
 mod layer_bar;
@@ -129,6 +130,8 @@ enum RowKind {
         attr: String,
         line: usize,
         lines: usize,
+        label: Arc<str>,
+        error: Option<Arc<crate::viewer::errors::Diagnostic>>,
     },
 }
 
@@ -230,6 +233,7 @@ enum Drag {
         base: MarqueeBase,
     },
     PickWhip {
+        layer: PrimPath,
         layers: Vec<PrimPath>,
         origin: Pos2,
     },
@@ -244,6 +248,7 @@ enum Drag {
     /// The Track Matte pick whip of a layer.
     MatteWhip {
         layer: PrimPath,
+        targets: Vec<PrimPath>,
         origin: Pos2,
     },
     /// A comp or layer marker, or only its end (`tail`).
@@ -579,7 +584,7 @@ pub struct TimelinePanel {
     /// modes such as Alt time-scaling at mouse-down).
     press_mods: egui::Modifiers,
     /// The empty place (`empty.rs`) the button last went down on.
-    empty_press: Option<&'static str>,
+    empty_press: Option<(&'static str, MarqueeBase)>,
     /// The keyframe last Alt/Option-clicked (comp time): the next one's
     /// distance goes to the Info panel (AE).
     alt_clicked_key: Option<Time>,
@@ -832,6 +837,8 @@ impl Outline<'_> {
                 attr: attr.to_owned(),
                 line: 0,
                 lines: 1,
+                label: Arc::from(label),
+                error: None,
             };
             self.push(kind, depth + 1);
         }
@@ -1383,7 +1390,10 @@ impl TimelinePanel {
         }
         let mut out = Vec::with_capacity(rows.len());
         for row in rows.iter() {
-            let RowKind::Expression { path, attr, .. } = &row.kind else {
+            let RowKind::Expression {
+                path, attr, label, ..
+            } = &row.kind
+            else {
                 out.push(row.clone());
                 continue;
             };
@@ -1396,17 +1406,21 @@ impl TimelinePanel {
                 }
                 _ => stored.map_or("", |e| e.source.as_str()),
             };
+            let error = stored
+                .filter(|e| e.enabled)
+                .and_then(|e| {
+                    crate::expr_menu::inline_error(
+                        ui, resources, stage, path, attr, source, &e.source,
+                    )
+                })
+                .map(Arc::new);
+            let width = if error.is_some() { width - 12.0 } else { width };
             let height = crate::expr_menu::field_height(ui, resources, source, width);
             let hard_lines = source.bytes().filter(|c| *c == b'\n').count() + 1;
             let lines = ((height / ROW_H).ceil() as usize)
                 .max(hard_lines)
                 .min(MAX_EXPR_LINES);
-            let error_line = stored.is_some_and(|e| {
-                e.enabled
-                    && crate::expr_menu::inline_error(ui, resources, path, attr, source, &e.source)
-                        .is_some()
-            });
-            let lines = lines + usize::from(error_line);
+            let lines = lines + usize::from(error.is_some());
             for line in 0..lines {
                 out.push(Row {
                     kind: RowKind::Expression {
@@ -1414,6 +1428,8 @@ impl TimelinePanel {
                         attr: attr.clone(),
                         line,
                         lines,
+                        label: label.clone(),
+                        error: error.clone(),
                     },
                     layer_index: row.layer_index,
                     depth: row.depth,
@@ -1880,12 +1896,32 @@ impl TimelinePanel {
 
     fn contents(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, cols: &Cols) {
         let session = common::session(cx.resources);
+        if (self.drag.is_some() || self.pressed_key.is_some() || self.empty_press.is_some())
+            && bae_ui::dock::gesture::interrupted(ui.ctx())
+        {
+            if let Some(Drag::Marquee { base, .. } | Drag::LayerMarquee { base, .. }) =
+                self.drag.take()
+            {
+                let mut s = session.lock();
+                s.selected_layers = base.layers;
+                s.selected_keys = base.keys;
+                s.selected_props = base.props;
+                s.selected_groups = base.groups;
+                s.selected_effects = base.effects;
+            }
+            self.empty_press = None;
+            self.pressed_key = None;
+            self.expr_press = None;
+            self.bar_plan = None;
+            self.key_plan = None;
+        }
         for id in session.lock().close_groups.drain(..) {
             self.expanded.remove(&id);
         }
         self.expanded.extend(session.lock().open_groups.drain(..));
         self.unfold_error(cx.stage, &session.lock());
         common::sync_session(cx, &session);
+        crate::expr_menu::check_committed(ui.ctx(), cx.stage, &session);
         let moves = session.lock().items_moved(&mut self.moves_seen).to_vec();
         if !moves.is_empty() {
             let rows = std::mem::take(&mut self.expanded).into_iter();
@@ -2066,23 +2102,33 @@ impl TimelinePanel {
             self.press_mods = m;
         }
         self.start_key_drag(ui, stage, &session);
-        self.key_plan = self.plan_key_drag(
-            stage,
-            &info,
-            &axis,
-            &rows,
-            &layers.paths,
-            now,
-            pointer_x,
-            shift,
-        );
+        // Esc, or a target drawn earlier in the frame taking the keys.
+        if matches!(self.drag, Some(Drag::Keys { .. }))
+            && !egui::DragAndDrop::has_payload_of_type::<KeyRef>(ui.ctx())
+        {
+            self.drag = None;
+        }
+        self.key_plan = self
+            .plan_key_drag(
+                stage,
+                &info,
+                &axis,
+                &rows,
+                &layers.paths,
+                now,
+                pointer_x,
+                shift,
+            )
+            .filter(|_| ui.rect_contains_pointer(ui.clip_rect()));
         // The comp follows a keyframe drag (#593).
         {
-            let preview = self
-                .key_plan
-                .as_ref()
-                .map(|p| p.preview(stage))
-                .unwrap_or_default();
+            let preview = if !self.display.live {
+                Vec::new()
+            } else if let Some(keys) = &self.key_plan {
+                keys.preview(stage)
+            } else {
+                self.bar_preview(stage, &info, &session)
+            };
             let mut s = session.lock();
             let mine = |s: &crate::session::Session| {
                 s.key_preview
@@ -2163,6 +2209,12 @@ impl TimelinePanel {
             let mut clip = ui.clip_rect();
             clip.max.x = clip.max.x.min(graph_left - LINE);
             outline.set_clip_rect(clip);
+            let current = if self.graph_mode {
+                None
+            } else {
+                let bottom = ui.next_widget_position().y + range.len() as f32 * ROW_H;
+                axis.cells(ui.painter(), &info, graph_body, bottom, indicator)
+            };
             let visible_end = range.end;
             for i in range {
                 let row = &rows[i];
@@ -2200,6 +2252,7 @@ impl TimelinePanel {
                     &axis,
                     row,
                     rect,
+                    current,
                     i + 1 == visible_end,
                     switch_input,
                     &layers,
@@ -2349,6 +2402,12 @@ impl TimelinePanel {
             comp_layers,
         );
 
+        if ui.input(|i| i.pointer.primary_released()) {
+            self.empty_press = None;
+        } else if self.drag.is_some() && ui.input(|i| i.pointer.primary_down()) {
+            bae_ui::dock::gesture::watch(ui.ctx());
+        }
+
         // Pointers (others', agents') on the rows at a time, and this user's
         // for them: the row under it and the time there.
         {
@@ -2426,6 +2485,7 @@ impl TimelinePanel {
                 &axis,
                 graph_body,
                 now,
+                self.display.live,
                 &mut |ui, layer, area| {
                     waveforms.draw(
                         ui,
