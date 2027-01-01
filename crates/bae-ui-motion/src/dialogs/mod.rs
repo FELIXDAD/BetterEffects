@@ -633,11 +633,16 @@ pub(crate) fn interpret_footage(cx: &PanelContext<'_>, session: &SharedSession, 
 }
 
 /// Open Time Stretch for `layers`.
-pub(crate) fn time_stretch(cx: &PanelContext<'_>, session: &SharedSession, layers: &[PrimPath]) {
+pub(crate) fn time_stretch(
+    cx: &PanelContext<'_>,
+    session: &SharedSession,
+    layers: &[PrimPath],
+    duration: bool,
+) {
     let dialogs = shared(cx.resources);
     let mut d = dialogs.lock();
     if d.open.is_none()
-        && let Some(t) = layer_time::TimeStretch::new(cx.stage, session, layers)
+        && let Some(t) = layer_time::TimeStretch::new(cx.stage, session, layers, duration)
     {
         d.open = Some(Dialog::TimeStretch(Box::new(t)));
     }

@@ -175,6 +175,24 @@ fn clamp_stretch(tx: &mut Transaction<'_>, layer: &PrimPath, given: f64) -> f64 
     tx.within(layer, "stretch", s, least)
 }
 
+/// Timing shared by the timeline preview and the command. The source instant
+/// shown at `hold` stays in place, including when a drag crosses zero.
+pub fn stretched(t: bae_anim::LayerTiming, new: f64, hold: Time) -> bae_anim::LayerTiming {
+    let old = if t.stretch.abs() < 1.0 {
+        100.0
+    } else {
+        t.stretch
+    };
+    let scale = |c: Time| hold + Time(((c - hold).0 as f64 * (new / old)).round() as i64);
+    let (a, b) = (scale(t.in_point), scale(t.out_point));
+    bae_anim::LayerTiming {
+        start_time: hold - Time((t.layer_time(hold).0 as f64 * new / 100.0).round() as i64),
+        in_point: a.min(b),
+        out_point: a.max(b),
+        stretch: new,
+    }
+}
+
 impl Command for TimeStretch {
     type Params = TimeStretchParams;
     bae_model::read_command_params!(TimeStretchParams {
@@ -223,17 +241,12 @@ impl Command for TimeStretch {
                     .time
                     .ok_or_else(|| fail("`time` is needed to hold the current frame"))?,
             };
-            // The layer-time instant shown at h stays at h; in and out points scale
-            // about h.
-            let lh = t.layer_time(h);
-            let start = h - Time((lh.0 as f64 * new / 100.0).round() as i64);
+            let timing = stretched(t, new, h);
             let ratio = new / old;
-            let scale = |c: Time| h + Time(((c - h).0 as f64 * ratio).round() as i64);
-            let (a, b) = (scale(t.in_point), scale(t.out_point));
             set(tx, l, "stretch", Value::Float(new))?;
-            set(tx, l, "start_time", Value::Time(start))?;
-            set(tx, l, "in_point", Value::Time(a.min(b)))?;
-            set(tx, l, "out_point", Value::Time(a.max(b)))?;
+            set(tx, l, "start_time", Value::Time(timing.start_time))?;
+            set(tx, l, "in_point", Value::Time(timing.in_point))?;
+            set(tx, l, "out_point", Value::Time(timing.out_point))?;
             // A marker of the layer stays as long as it is in the comp (AE).
             for (marker, _) in crate::markers::markers_of(tx.stage(), l) {
                 let view = tx.stage().prim(&marker);

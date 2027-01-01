@@ -446,6 +446,7 @@ pub(crate) struct Cols {
 }
 /// What a click on one of a layer's times asks for.
 pub(super) enum TimeClick {
+    Drag(Column, f32),
     /// The edge goes to the current time (Alt: moved, Cmd/Ctrl: stretched).
     ToNow(&'static str),
     /// The dialog of this column.
@@ -483,13 +484,14 @@ impl Cols {
         info: &CompInfo,
         layer: &PrimPath,
         row: Rect,
+        timeline: &TimelinePanel,
     ) -> Option<TimeClick> {
         let times = [Column::In, Column::Out, Column::Duration, Column::Stretch];
         if !times.iter().any(|&c| self.visible(c)) {
             return None;
         }
         let mut clicked = None;
-        let timing = query::layer_timing(stage, layer);
+        let timing = timeline.cell_timing(stage, info, layer);
         let first = timing.in_point.min(timing.out_point);
         let end = timing.in_point.max(timing.out_point);
         let style = self.time_style;
@@ -502,7 +504,8 @@ impl Cols {
                 false,
             )
         };
-        for c in times.into_iter().filter(|&c| self.visible(c)) {
+        let name = query::display_name_of(stage, layer);
+        for c in times.into_iter().filter(|&c| self.on_screen(c)) {
             let text = match c {
                 Column::In => format(first, Some(start)),
                 Column::Out => format((end - info.frame_duration()).max(first), Some(start)),
@@ -511,7 +514,6 @@ impl Cols {
                 _ => unreachable!(),
             };
             let cell = self.cell(c, row);
-            let name = query::display_name_of(stage, layer);
             let column = tr(match c {
                 Column::In => "In",
                 Column::Out => "Out",
@@ -519,7 +521,12 @@ impl Cols {
                 _ => "Stretch",
             });
             let resp = ui
-                .interact(cell, ui.id().with((layer, c as u8)), Sense::click())
+                .interact(
+                    cell,
+                    ui.id().with((layer, c as u8)),
+                    Sense::click_and_drag(),
+                )
+                .on_hover_cursor(CursorIcon::ResizeHorizontal)
                 .labeled_value(
                     egui::WidgetType::Button,
                     &bae_ui::a11y::context(&[&name, column]),
@@ -536,7 +543,11 @@ impl Cols {
                 },
                 self.width(c) - 6.0,
             );
-            if resp.clicked() {
+            if resp.drag_started_by(egui::PointerButton::Primary)
+                && let Some(p) = ui.input(|i| i.pointer.press_origin())
+            {
+                clicked = Some(TimeClick::Drag(c, p.x));
+            } else if resp.clicked() {
                 use crate::actions::ids;
                 let mods = ui.input(|i| i.modifiers);
                 clicked = Some(match (c, mods.command, mods.alt) {

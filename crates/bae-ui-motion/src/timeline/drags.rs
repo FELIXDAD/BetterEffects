@@ -258,6 +258,7 @@ impl TimelinePanel {
             }
             Some(
                 drag @ (Drag::Move { .. }
+                | Drag::TimeCell { .. }
                 | Drag::TrimIn { .. }
                 | Drag::TrimOut { .. }
                 | Drag::Slip { .. }),

@@ -149,6 +149,69 @@ pub(super) fn bar_targets(
 }
 
 impl TimelinePanel {
+    /// One horizontal point means one frame or one percentage point, independent
+    /// of timeline zoom. The two edges use the same source limits as a bar trim.
+    fn scrubbed(
+        stage: &Stage,
+        info: &CompInfo,
+        layer: &PrimPath,
+        column: Column,
+        d: Time,
+        mut t: bae_anim::LayerTiming,
+    ) -> bae_anim::LayerTiming {
+        let frame = info.frame_duration();
+        let (a, b) = (t.in_point, t.out_point);
+        match column {
+            Column::In | Column::Out => {
+                let end = column == Column::Out;
+                let to = Self::trimmed(info, (a, b), Self::trim_bounds(stage, layer), end, d);
+                if end {
+                    t.out_point = to
+                } else {
+                    t.in_point = to
+                }
+                t
+            }
+            Column::Duration | Column::Stretch if b > a => {
+                let old = t.stretch_percent();
+                let s = if column == Column::Duration {
+                    // AE counts the landing frame in either direction.
+                    // An eight-second span at 25 fps becomes 181 or 221 frames at +/-20.
+                    let span = b - a;
+                    let length =
+                        (span + d + if d != Time::ZERO { frame } else { Time::ZERO }).max(frame);
+                    old * length.0 as f64 / span.0 as f64
+                } else {
+                    old + (d.0 / frame.0) as f64
+                };
+                let factor = if s == 0.0 {
+                    old.signum()
+                } else {
+                    s.signum() * s.abs().clamp(1.0, 9900.0)
+                };
+                bae_motion::time::stretched(t, factor, a)
+            }
+            _ => t,
+        }
+    }
+
+    pub(super) fn cell_timing(
+        &self,
+        stage: &Stage,
+        info: &CompInfo,
+        layer: &PrimPath,
+    ) -> bae_anim::LayerTiming {
+        let t = query::layer_timing(stage, layer);
+        if let (Some(Drag::TimeCell { column, layers, .. }), Some(plan)) =
+            (&self.drag, self.bar_plan)
+            && plan.delta != Time::ZERO
+            && layers.contains(layer)
+        {
+            return Self::scrubbed(stage, info, layer, *column, plan.delta, t);
+        }
+        t
+    }
+
     /// The comp-time span a trim may reach: the untrimmed source of a
     /// time-based layer, unlimited once Time Remap is on (AE).
     fn trim_bounds(stage: &Stage, layer: &PrimPath) -> (Time, Time) {
@@ -187,6 +250,13 @@ impl TimelinePanel {
     ) -> Option<BarPlan> {
         let timing = |l: &PrimPath| query::layer_timing(stage, l);
         let (origin, layers, edges): (f32, Vec<PrimPath>, Vec<Time>) = match &self.drag {
+            Some(Drag::TimeCell { origin, .. }) => {
+                let steps = (pointer_x.unwrap_or(*origin) - origin).round() as i64;
+                return Some(BarPlan {
+                    delta: Time(steps * info.frame_duration().0),
+                    snap_x: None,
+                });
+            }
             Some(Drag::Move { origin, layers }) => (
                 *origin,
                 layers.clone(),
@@ -255,20 +325,43 @@ impl TimelinePanel {
         let Some(plan) = self.bar_plan.filter(|p| p.delta != Time::ZERO) else {
             return out;
         };
-        let mut put = |layer: &PrimPath, attr: &str, time: Time| {
+        use bae_model::Value;
+        let mut put = |layer: &PrimPath, attr: &str, value: Value| {
             out.push(bae_anim::AttrOverride {
                 prim: layer.clone(),
                 attr: attr.into(),
-                spec: bae_model::AttrSpec::with_value(bae_model::Value::Time(time)),
+                spec: bae_model::AttrSpec::with_value(value),
             });
         };
         match &self.drag {
+            Some(Drag::TimeCell { column, layers, .. }) => {
+                for layer in layers {
+                    let t = Self::scrubbed(
+                        stage,
+                        info,
+                        layer,
+                        *column,
+                        plan.delta,
+                        query::layer_timing(stage, layer),
+                    );
+                    if *column != Column::Out {
+                        put(layer, "in_point", Value::Time(t.in_point));
+                    }
+                    if *column != Column::In {
+                        put(layer, "out_point", Value::Time(t.out_point));
+                    }
+                    if matches!(column, Column::Duration | Column::Stretch) {
+                        put(layer, "start_time", Value::Time(t.start_time));
+                        put(layer, "stretch", Value::Float(t.stretch));
+                    }
+                }
+            }
             Some(Drag::Move { layers, .. }) => {
                 for layer in layers {
                     let t = query::stored_timing(stage, layer);
-                    put(layer, "start_time", t.start_time + plan.delta);
-                    put(layer, "in_point", t.in_point + plan.delta);
-                    put(layer, "out_point", t.out_point + plan.delta);
+                    put(layer, "start_time", Value::Time(t.start_time + plan.delta));
+                    put(layer, "in_point", Value::Time(t.in_point + plan.delta));
+                    put(layer, "out_point", Value::Time(t.out_point + plan.delta));
                 }
             }
             Some(Drag::TrimIn { layers, .. } | Drag::TrimOut { layers, .. }) => {
@@ -278,7 +371,11 @@ impl TimelinePanel {
                     let span = (t.in_point.min(t.out_point), t.in_point.max(t.out_point));
                     let to =
                         Self::trimmed(info, span, Self::trim_bounds(stage, layer), end, plan.delta);
-                    put(layer, if end { "out_point" } else { "in_point" }, to);
+                    put(
+                        layer,
+                        if end { "out_point" } else { "in_point" },
+                        Value::Time(to),
+                    );
                 }
             }
             Some(Drag::Slip { layers, .. }) => {
@@ -303,7 +400,7 @@ impl TimelinePanel {
         out
     }
 
-    /// Release of a bar drag: one `layer.shift_time`, `layer.trim` or `layer.slip`.
+    /// Commit a bar or time cell drag in one undo step.
     pub(super) fn commit_bar_drag(
         &self,
         cx: &mut PanelContext<'_>,
@@ -326,6 +423,29 @@ impl TimelinePanel {
             k.committed = Some((stage.revision(), std::time::Instant::now()));
         }
         match drag {
+            Drag::TimeCell { column, layers, .. } => cx.one_step(|cx| {
+                for layer in layers {
+                    let old = query::layer_timing(stage, layer);
+                    let t = Self::scrubbed(stage, info, layer, *column, d, old);
+                    if t == old {
+                        continue;
+                    }
+                    match column {
+                        Column::In => cx.invoke_with(
+                            "layer.trim",
+                            json!({"layers":[layer], "in_point":t.in_point}),
+                        ),
+                        Column::Out => cx.invoke_with(
+                            "layer.trim",
+                            json!({"layers":[layer], "out_point":t.out_point}),
+                        ),
+                        _ => cx.invoke_with(
+                            "layer.time_stretch",
+                            json!({"layers":[layer], "stretch":t.stretch}),
+                        ),
+                    }
+                }
+            }),
             Drag::Move { layers, .. } => {
                 cx.invoke_with("layer.shift_time", json!({"layers": layers, "delta": d}));
             }
@@ -382,7 +502,7 @@ impl TimelinePanel {
         selected: bool,
     ) {
         let stage = cx.stage;
-        let timing = query::layer_timing(stage, layer);
+        let timing = self.cell_timing(stage, info, layer);
         let (mut a, mut b) = (
             timing.in_point.min(timing.out_point),
             timing.in_point.max(timing.out_point),
