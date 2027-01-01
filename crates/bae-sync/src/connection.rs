@@ -164,6 +164,12 @@ impl Backoff {
     }
 }
 
+/// The application supplies this for pinned invitations. It owns the
+/// platform TLS session and chooses an approved address on each attempt.
+#[cfg(feature = "hub")]
+pub type HubDialer =
+    Arc<dyn Fn(Option<&str>, HubLimits) -> Result<HubTransport, SyncError> + Send + Sync>;
+
 /// Settings of a [`Connection`]. Start from [`ConnectionConfig::new`].
 #[derive(Clone)]
 pub struct ConnectionConfig {
@@ -211,6 +217,9 @@ pub struct ConnectionConfig {
     /// Hubs: timeout of each connect step (TCP connect, handshake).
     #[cfg(feature = "hub")]
     pub hub_timeout: Duration,
+    /// Never fall back to an unpinned socket if this is set.
+    #[cfg(feature = "hub")]
+    pub hub_dialer: Option<HubDialer>,
     /// Hubs: message size, write-buffer and stall limits of the link
     /// ([`HubLimits::default`]: 256 MiB messages both ways; a hub that says
     /// in the handshake it takes less is sent at most that,
@@ -241,6 +250,8 @@ impl ConnectionConfig {
             unresponsive_after: Duration::from_secs(10),
             #[cfg(feature = "hub")]
             hub_timeout: Duration::from_secs(10),
+            #[cfg(feature = "hub")]
+            hub_dialer: None,
             #[cfg(feature = "hub")]
             hub_limits: HubLimits::default(),
             #[cfg(feature = "hub")]
@@ -475,6 +486,8 @@ struct Worker {
     #[cfg(feature = "hub")]
     hub_timeout: Duration,
     #[cfg(feature = "hub")]
+    hub_dialer: Option<HubDialer>,
+    #[cfg(feature = "hub")]
     hub_limits: HubLimits,
     #[cfg(feature = "hub")]
     hub_idle_timeout: Option<Duration>,
@@ -638,14 +651,21 @@ impl Worker {
             }
             #[cfg(feature = "hub")]
             Target::Hub { url, token } => {
-                let mut hub = HubTransport::connect_with(
-                    url,
-                    token.as_deref(),
-                    self.hub_timeout,
-                    self.hub_limits,
-                )?;
+                let mut hub = if let Some(dial) = &self.hub_dialer {
+                    dial(token.as_deref(), self.hub_limits)?
+                } else {
+                    HubTransport::connect_with(
+                        url,
+                        token.as_deref(),
+                        self.hub_timeout,
+                        self.hub_limits,
+                    )?
+                };
                 hub.set_idle_timeout(self.hub_idle_timeout);
                 let mut access = hub.access();
+                if access == Access::Unknown && self.hub_dialer.is_some() {
+                    return Err(SyncError::Hub("missing project access".into()));
+                }
                 if access == Access::Unknown {
                     // A hub that does not say in the handshake (bae-hub
                     // 0.0.1): ask its status endpoint, still on this thread.
@@ -654,7 +674,7 @@ impl Worker {
                 let tick = self.io_tick.unwrap_or(HUB_TICK);
                 Ok(Link {
                     transport: ThreadedTransport::try_spawn(hub, tick, wake)
-                        .map_err(SyncError::io(std::path::Path::new(url)))?,
+                        .map_err(SyncError::io(std::path::Path::new("hub")))?,
                     access,
                     has_updates: false,
                     _releasing: Releasing(None),
@@ -1491,6 +1511,8 @@ impl Connection {
             io_tick: self.config.io_tick,
             #[cfg(feature = "hub")]
             hub_timeout: self.config.hub_timeout,
+            #[cfg(feature = "hub")]
+            hub_dialer: self.config.hub_dialer.clone(),
             #[cfg(feature = "hub")]
             hub_limits: self.config.hub_limits,
             #[cfg(feature = "hub")]

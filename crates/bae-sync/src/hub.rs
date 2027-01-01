@@ -145,17 +145,33 @@ impl Default for HubLimits {
 /// [`HubTransport`] tells a slow peer (bytes keep leaving) from one that
 /// stopped reading, and a peer sending a large message (bytes keep arriving)
 /// from one that went silent.
-#[derive(Debug)]
 struct Counted {
-    stream: TcpStream,
+    stream: Box<dyn HubStream>,
     written: u64,
     read: u64,
 }
 
+impl std::fmt::Debug for Counted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Counted").finish_non_exhaustive()
+    }
+}
+
+/// A plain connection or an authenticated TLS channel supplied by the
+/// platform. Use the socket only to change blocking and timeout modes.
+pub trait HubStream: Read + Write + Send {
+    fn socket(&self) -> &TcpStream;
+}
+impl HubStream for TcpStream {
+    fn socket(&self) -> &TcpStream {
+        self
+    }
+}
+
 impl Counted {
-    fn new(stream: TcpStream) -> Self {
+    fn new(stream: impl HubStream + 'static) -> Self {
         Counted {
-            stream,
+            stream: Box::new(stream),
             written: 0,
             read: 0,
         }
@@ -407,10 +423,7 @@ impl HubTransport {
         timeout: Duration,
         limits: HubLimits,
     ) -> Result<Self, SyncError> {
-        let (mut request, host, port) = client_request(url, token)?;
-        request
-            .headers_mut()
-            .insert(MAX_INCOMING_HEADER, max_incoming_value(&limits));
+        let (request, host, port) = client_request(url, token)?;
         let addrs: Vec<SocketAddr> = (host.as_str(), port)
             .to_socket_addrs()
             .map_err(hub_err)?
@@ -422,6 +435,31 @@ impl HubTransport {
         stream.set_nodelay(true).map_err(hub_err)?;
         stream.set_read_timeout(Some(timeout)).map_err(hub_err)?;
         stream.set_write_timeout(Some(timeout)).map_err(hub_err)?;
+        Self::handshake(stream, request, limits)
+    }
+
+    /// The socket is already authenticated. Constructing the upgrade request
+    /// here keeps credentials off every other route, including the fallback
+    /// status request used by old unencrypted hubs.
+    pub fn connect_over(
+        stream: impl HubStream + 'static,
+        address: &str,
+        project: &str,
+        token: Option<&str>,
+        limits: HubLimits,
+    ) -> Result<Self, SyncError> {
+        let (request, _, _) = client_request(&format!("ws://{address}/projects/{project}"), token)?;
+        Self::handshake(stream, request, limits)
+    }
+
+    fn handshake(
+        stream: impl HubStream + 'static,
+        mut request: ClientRequest,
+        limits: HubLimits,
+    ) -> Result<Self, SyncError> {
+        request
+            .headers_mut()
+            .insert(MAX_INCOMING_HEADER, max_incoming_value(&limits));
         let (ws, response) =
             tungstenite::client::client(request, Counted::new(stream)).map_err(|e| match e {
                 tungstenite::HandshakeError::Failure(WsError::Http(resp)) => refused(&resp),
@@ -506,7 +544,7 @@ impl HubTransport {
         access: Access,
         peer_max_incoming: Option<usize>,
     ) -> Result<Self, SyncError> {
-        let s = &ws.get_ref().stream;
+        let s = ws.get_ref().stream.socket();
         s.set_read_timeout(None).map_err(hub_err)?;
         s.set_write_timeout(None).map_err(hub_err)?;
         s.set_nonblocking(true).map_err(hub_err)?;
