@@ -218,6 +218,15 @@ pub fn paint_of(stage: &bae_model::Stage, item: &PrimPath) -> Option<Paint> {
 
 impl Command for SetShapePaint {
     type Params = SetShapePaintParams;
+    bae_model::read_command_params!(SetShapePaintParams {
+        items,
+        paint = default,
+        color = default,
+        gradient = default,
+        opacity = default,
+        blend_mode = default,
+        time = default,
+    });
     type Output = SetShapePaintOutput;
     const ID: &'static str = "shape.set_paint";
     const TITLE: &'static str = "Change Color Type";

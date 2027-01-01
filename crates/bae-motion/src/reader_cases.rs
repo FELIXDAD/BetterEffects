@@ -395,4 +395,205 @@ fn command_readers_match_serde() {
     });
     reader::case!(crate::layer_instance::Create3dInstance { layers: [] });
     reader::case!(crate::light_background::CreateEnvironmentBackground { light: "/a" });
+    reader::case!(crate::markers::DeleteMarkers { markers: [] });
+    reader::case!(crate::markers::LockMarkers {
+        owners: [],
+        locked: true
+    });
+    reader::case!(crate::markers::MoveMarkers {
+        markers: [],
+        delta: 1
+    });
+    reader::case!(crate::markers::UpdateMarkersFromSource { layers: [] });
+    reader::case!(crate::orient::AutoOrient {
+        layers: [],
+        mode: "example"
+    });
+    reader::case!(crate::paint::AddStroke {
+        layer: "/a",
+        tool: "example",
+        points: [],
+        times: [],
+        time: 1,
+        duration: "constant",
+        frames: 1,
+        draw_time: 1,
+        color: [1, 1, 1, 1],
+        diameter: null,
+        angle: 1,
+        hardness: 1,
+        roundness: 1,
+        spacing: null,
+        opacity: 1,
+        flow: 1,
+        channels: null,
+        mode: null,
+        erase: null,
+        clone_source: null,
+        clone_offset: [1, 1],
+        clone_time_shift: 1,
+        clone_lock_time: true,
+        clone_time: 1,
+    });
+    reader::case!(crate::paint::ExtendStroke {
+        stroke: "/a",
+        points: []
+    });
+    reader::case!(crate::paint::SetSpan {
+        stroke: "/a",
+        in_point: null,
+        out_point: null
+    });
+    reader::case!(crate::path::DeleteVertex {
+        path: "/a",
+        index: 1
+    });
+    reader::case!(crate::path::InsertVertex {
+        path: "/a",
+        segment: 1,
+        t: null
+    });
+    reader::case!(crate::photoshop::ImportPhotoshop {
+        file: "example",
+        document: {"size": [1, 1], "merged": false, "layers": []},
+        kind: "footage",
+        selection: null,
+        parent: null,
+        comp: null,
+        folder: null,
+        replace: null,
+        keep_name: true,
+        keep_interpretation: true,
+        editable: true,
+        ignore_styles: true,
+        fps: 1,
+        duration: null,
+        comp_duration: null,
+        label: null,
+        folder_label: null,
+    });
+    reader::case!(crate::photoshop::ReloadPhotoshop {
+        file: "example",
+        document: {"size": [1, 1], "merged": false, "layers": []},
+        items: [],
+    });
+    reader::case!(crate::point_nulls::NullControllers { points: [] });
+    reader::case!(crate::precompose::Precompose {
+        layers: [],
+        name: null,
+        mode: "move",
+        adjust_duration: true,
+        time: null,
+    });
+    reader::case!(crate::precompose::ReplaceWithPrecomp { item: "/a" });
+    reader::case!(crate::project_settings::SetMetadata {
+        items: [],
+        field: "example",
+        text: "example",
+    });
+    reader::case!(crate::proxy::SetProxy {
+        items: [],
+        file: null
+    });
+    reader::case!(crate::proxy::SetProxyEnabled {
+        items: [],
+        enabled: null
+    });
+    reader::case!(crate::puppet::AddPin {
+        layer: "/a",
+        pin_type: "example",
+        at: [1, 1],
+        rest: null,
+        time: 1,
+        expansion: null,
+        density: null,
+        in_front: null,
+        amount: null,
+        extent: null,
+    });
+    reader::case!(crate::puppet::DeletePins { pins: [] });
+    reader::case!(crate::puppet::SetMesh {
+        effect: "/a",
+        outlines: {"type": "float", "value": 42.0},
+    });
+    reader::case!(crate::replace_source::ImportReplaceUsage {
+        file: {"path": "sample.png"},
+        item: "/a",
+        parent: null,
+    });
+    reader::case!(crate::replace_source::ReplaceSource {
+        layers: [],
+        source: "/a",
+        expressions: true,
+    });
+    reader::case!(crate::replace_source::ReplaceUsage {
+        item: "/a",
+        source: "/a"
+    });
+    reader::case!(crate::replace_source::SetLayerName {
+        layer: "/a",
+        name: "example",
+        expressions: true,
+    });
+    reader::case!(crate::roto::EditSpan {
+        effect: "/a",
+        base: 1,
+        range: null
+    });
+    reader::case!(crate::roto::Freeze {
+        effect: "/a",
+        file: null,
+        start: 1,
+        duration: 1
+    });
+    reader::case!(crate::roto::Stroke {
+        layer: "/a",
+        time: 1,
+        points: [],
+        radius: 1,
+        background: true,
+        refine: true,
+        manual: true,
+        quick: true,
+        new_base: true,
+    });
+    reader::case!(crate::scene_edit::ApplySceneEdits {
+        layer: "/a",
+        times: [],
+        markers: true,
+        split: true,
+        precomps: true,
+        folder_name: null,
+    });
+    reader::case!(crate::shape::AddShapeItem {
+        targets: [],
+        item: "example",
+        color: null,
+        width: null,
+    });
+    reader::case!(crate::shape::ConvertToPath {
+        items: [],
+        time: null
+    });
+    reader::case!(crate::shape_dash::AddDash { strokes: [] });
+    reader::case!(crate::shape_dash::RemoveDash { strokes: [] });
+    reader::case!(crate::shape_paint::SetShapePaint {
+        items: [],
+        paint: null,
+        color: null,
+        gradient: null,
+        opacity: null,
+        blend_mode: null,
+        time: 1,
+    });
+    reader::case!(crate::solid::SetSolidSettings {
+        target: "/a",
+        name: null,
+        width: null,
+        height: null,
+        pixel_aspect: null,
+        color: null,
+        affect_all: true,
+    });
+    reader::case!(crate::stereo_rig::CreateStereoRig { camera: "/a" });
 }
