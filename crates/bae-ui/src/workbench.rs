@@ -1293,15 +1293,6 @@ impl Workbench {
         opened
     }
 
-    /// A registration ended. Keep the tab in place if its replacement
-    /// already arrived while the window event was in flight.
-    pub fn retire_panel(&mut self, id: &PanelId) {
-        if !self.kinds.contains(id.kind()) {
-            self.dock.close(id);
-        }
-        self.panels.remove(id);
-    }
-
     /// Takes the panel `id` out of the dock.
     pub fn take_out_panel(&mut self, id: &PanelId) {
         self.dock.close(id);

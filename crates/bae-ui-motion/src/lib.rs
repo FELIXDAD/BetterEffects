@@ -430,12 +430,12 @@ impl AppModule for MotionUiModule {
             app.resource::<bae_platform::AppDirs>()
                 .map(|d| d.config_file("recent-scripts.json")),
         );
-        let recent = std::sync::Arc::new(std::sync::Mutex::new(recent));
+        recent.publish(&menu, &owner);
+        recent.check_files();
         let windows = app.resource::<bae_script::ScriptWindows>();
         let windows = windows.cloned().unwrap_or_default();
         let panels = app.registry::<PanelKind>();
         let scripts = scripts::ScriptMenus {
-            recent: recent.clone(),
             discovered: app
                 .resource::<bae_platform::discovered::Discoveries>()
                 .cloned()
@@ -448,11 +448,10 @@ impl AppModule for MotionUiModule {
             plugged: Default::default(),
         };
         scripts.search(|| folders);
-        recent.lock().unwrap().check_files();
         app.insert_resource(scripts);
         let script_actions: std::sync::Arc<dyn ActionHandler> =
             std::sync::Arc::new(scripts::ScriptActions {
-                recent,
+                recent: std::sync::Mutex::new(recent),
                 dir: scripts_dir,
                 menu,
                 owner: owner.clone(),

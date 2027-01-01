@@ -568,46 +568,15 @@ impl Finder {
             locale: locale(),
         };
         let current = self.discovered.get();
-        let removed = current.removed.iter().filter(|p| p.kind == CEP);
-        let ids: HashSet<_> = removed
-            .clone()
-            .filter_map(|p| p.id.strip_prefix("cep:"))
-            .collect();
-        let paths: HashSet<_> = removed
-            .clone()
-            .flat_map(|p| p.files.iter().map(PathBuf::as_path))
-            .collect();
-        let unnamed: HashSet<_> = removed
-            .filter(|p| !p.id.starts_with("cep:"))
-            .flat_map(|p| p.files.iter().filter_map(|f| f.file_name()))
-            .collect();
-
-        // Revoke the running instance before a potentially slow search. The
-        // market has a separate lifetime and permission check for its copies.
-        let mut before = self.extensions.all();
-        if !ids.is_empty() {
-            let removed: Vec<_> = before
-                .extract_if(.., |page| {
-                    !page.installed && ids.contains(page.bundle.id.as_str())
-                })
-                .collect();
-            if !removed.is_empty() {
-                self.extensions.set(before.clone());
-                for old in removed {
-                    self.unregister(&old);
-                }
-            }
-        }
-        let mut found = bae_cep::discover::scan_if(&self.folders, &rules, |path| {
-            !paths.contains(path) && !path.file_name().is_some_and(|name| unnamed.contains(name))
-        });
+        let mut found =
+            bae_cep::discover::scan_if(&self.folders, &rules, |path| !current.skip(CEP, path));
         let mut rows = Vec::new();
         found.bundles.retain(|bundle| {
-            if ids.contains(bundle.id.as_str()) {
-                return false;
-            }
             let mut row = Product::file(CEP, &bundle.folder);
             row.id = format!("cep:{}", bundle.id);
+            if current.excluded(&row.id) {
+                return false;
+            }
             row.version.clone_from(&bundle.version);
             if let Some(title) = bundle.extensions.iter().find_map(|e| e.menu.as_deref()) {
                 row.name = title.to_owned();
@@ -616,31 +585,11 @@ impl Finder {
             true
         });
         for skipped in &found.skipped {
-            if skipped.reason == "not an After Effects extension" {
-                continue;
+            if skipped.reason != "not an After Effects extension" {
+                let mut row = Product::file(CEP, &skipped.folder);
+                row.problem.clone_from(&skipped.reason);
+                rows.push(row);
             }
-            let mut row = Product::file(CEP, &skipped.folder);
-            if let Some((id, version)) = &skipped.identity {
-                if ids.contains(id.as_str()) {
-                    continue;
-                }
-                row.id = format!("cep:{id}");
-                row.version.clone_from(version);
-            }
-            // Prefer a usable copy over a duplicate that failed to load.
-            if let Some(product) = rows.iter_mut().find(|p| p.id == row.id) {
-                product.files.push(skipped.folder.clone());
-                continue;
-            }
-            row.problem = tr(if skipped.reason.starts_with("manifest.xml:") {
-                "The extension manifest could not be read."
-            } else if skipped.reason.starts_with("unsigned") {
-                "This extension is unsigned."
-            } else {
-                "This extension requires another version of After Effects."
-            })
-            .to_owned();
-            rows.push(row);
         }
         self.discovered.publish(&[CEP], rows);
         // (What the market has was looked at when it was installed: the signature is Adobe's
@@ -660,6 +609,7 @@ impl Finder {
             )
         }));
 
+        let before = self.extensions.all();
         let mut to_check = Vec::new();
         let mut pages: Vec<Arc<Loaded>> = Vec::new();
         for bundle in found.bundles {
@@ -709,27 +659,12 @@ impl Finder {
         discovery
     }
 
-    fn unregister(&self, old: &Loaded) {
-        if old.extension.kind == UiKind::ModalDialog {
-            let mut dialogs = self.modals.dialogs.lock().unwrap();
-            dialogs.remove(&old.key);
-            if self
-                .frame
-                .modal_panel()
-                .is_some_and(|panel| panel.kind() == old.key)
-            {
-                self.frame.close_modal();
-            }
-        }
-        self.panels.unregister(&old.key);
-        self.menu.unregister(&format!("menu.window.{}", old.key));
-    }
-
     /// The menu items and panels of `pages`, in place of those `before`.
     fn register(&self, before: &[Arc<Loaded>], pages: &mut [Arc<Loaded>]) {
         for old in before {
             if !pages.iter().any(|l| l.key == old.key) {
-                self.unregister(old);
+                self.menu.unregister(&format!("menu.window.{}", old.key));
+                self.panels.unregister(&old.key);
             }
         }
         let mut modals = HashMap::new();
@@ -934,7 +869,7 @@ fn check_signatures(
                     "CEP extension {} is not loaded: its signature does not match ({why})",
                     bundle.folder.display()
                 );
-                discovered.issue(&bundle.folder, tr("The extension’s signature does not match."));
+                discovered.issue(&bundle.folder, &why);
                 let _ = trust.set(Err(tr("This extension’s signature does not match ({}), so it is not loaded. After Effects loads it only when PlayerDebugMode is on.")
                     .replace("{}", &why)));
             }

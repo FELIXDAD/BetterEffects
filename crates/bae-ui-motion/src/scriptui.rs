@@ -40,10 +40,7 @@ impl PanelFile {
 }
 
 /// The panels in `folders`, of each name the first.
-pub(crate) fn panel_files(
-    folders: &[(Whose, PathBuf)],
-    mut keep: impl FnMut(Whose, &Path) -> bool,
-) -> Vec<PanelFile> {
+pub(crate) fn panel_files(folders: &[(Whose, PathBuf)]) -> Vec<PanelFile> {
     let mut names = std::collections::HashSet::new();
     let all = folders.iter().flat_map(|(whose, dir)| {
         let files = super::scripts::installed_scripts(&dir.join(PANELS_FOLDER));
@@ -56,7 +53,7 @@ pub(crate) fn panel_files(
     all.filter_map(|(whose, with_ae, path)| {
         let name = path.file_name()?.to_string_lossy().into_owned();
         let own = whose == Whose::AfterEffects && BAES_OWN.contains(&name.as_str());
-        (!own && names.insert(name) && keep(whose, &path)).then(|| PanelFile::new(path, with_ae))
+        (!own && names.insert(name)).then(|| PanelFile::new(path, with_ae))
     })
     .collect()
 }
