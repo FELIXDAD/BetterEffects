@@ -3680,9 +3680,11 @@ fn skin_viewer_keeps_an_opaque_neutral_surround_and_restores_classic() {
     let area = Rect::from_min_size(Pos2::ZERO, vec2(120., 96.));
     let gray = Color32::from_gray(29);
     let draw = || {
-        ctx.run_ui(Default::default(), |ui| {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
             paint_base(ui.painter(), area, gray)
-        })
+        });
+        out.textures_delta.clear();
+        out
     };
     let mut style = theme::skin_style();
     style.custom = true;
