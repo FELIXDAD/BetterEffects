@@ -1,0 +1,64 @@
+name: Check AE renderers, trackers, queue and tools
+on:
+  push:
+    branches: ['tmp/aex-019-reclaim-linux*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          bash tools/ci/aex_linux.sh
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - name: Check both Canvas ABIs, importer slots and measured names
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          timeout --kill-after=8s 10m cargo test --locked --no-fail-fast -p bae-aex-runner --lib -- --test-threads=1 a_versions_functions_take_what_they_take_in_ae the_list_has_what_the_runner_knows what_was_compared_is_there texture_and_whole_layer_are_separate_and_only_the_owner_can_return_them import_slots_reject_stale_options_and_keep_distinct_comp_callbacks 2>&1 |tee results/lib.log
+          grep -F 'test result: ok. 5 passed' results/lib.log
+      - name: Prepare the tracker and native renderer probes
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo build --locked --keep-going -p bae-aex-runner --bin bae-aex-runner --example artisan --example tracker_answers 2>&1 |tee results/build.log
+      - name: Verify the tracked point and three view interactions
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          timeout --kill-after=8s 10m cargo test --locked --no-fail-fast -p bae-aex-runner --test artisan --test stays -- --test-threads=1 interactive_renderer_writes_blue_through_the_viewport_buffer interactive_draws_controls_between_prepare_and_swap isolated_artisan_stops_on_lost_or_wedged_draw_and_reopens_cleanly point_tracking_uses_the_selected_world_and_keeps_context_between_frames 2>&1 |tee results/process.log
+          grep -F 'test result: ok. 3 passed' results/process.log
+          grep -F 'test result: ok. 1 passed' results/process.log
+      - name: Lint the changed runner and its probes
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner --all-targets --no-deps --message-format short 2>&1 |tee results/lint.log
+          if grep -E 'src/aegp/(artisan|fim|script)|tests/(stays|artisan)' results/lint.log; then exit 1; fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reclaim-linux
+          path: results
+          retention-days: 3
+          if-no-files-found: error
