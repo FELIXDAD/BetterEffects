@@ -51,7 +51,8 @@ const VPAD: f32 = 14.0;
 pub(crate) const BOX_MARGIN: f32 = PICK + 2.0;
 
 /// Graph Type and Options ▸ the graph type radio group.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum GraphType {
     /// Speed graph for spatial properties, value graph for the others.
     Auto,
