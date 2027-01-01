@@ -116,6 +116,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     // only with "Allow Scripts to Write Files and Access Network".
     if let Some(desktop) = app.resource::<bae_ui_motion::script_services::Desktop>() {
         desktop.use_preferences(&prefs);
+        desktop.use_shortcut_file(|| bae_host::ae_prefs::shortcut_file(crate::cep::HOST_VERSION));
     }
     bae_host::prefs::apply(&prefs);
     if global.smoke_test.is_none() {

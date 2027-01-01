@@ -185,6 +185,7 @@
     ERR_INVALID_PARAMS: 2,
     ERR_INVALID_URL: 201,
     DEPRECATED_API: 202,
+    getMousePosition: function () { return host("util/mousePosition"); },
     openURLInDefaultBrowser: function (url) {
       return host("util/openURL", { url: String(url) });
     },
