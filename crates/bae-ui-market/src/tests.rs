@@ -146,6 +146,9 @@ fn open_with(root: &Path, shipped: bool, built_in: bool) -> Harness<'static, App
         keys: vec![bae_update::signature::public_key(SEED)],
         github: site,
     };
+    from_signed_fixture(dirs,source)
+}
+fn from_signed_fixture(dirs:AppDirs,source:Source)->Harness<'static,App> {
     let service = Service::start(&dirs, source, None, |_| {});
     let mut resources = Resources::default();
     resources.insert(service.clone());
@@ -818,4 +821,50 @@ fn linux_panel_notice_on_the_card_and_details_leaves_other_installs_available() 
         assert!(h.query_by_label(&format!("Install {name}")).is_some());
         assert!(h.query_by_label(notice).is_none());
     }
+}
+
+#[test]
+fn signed_local_release_reaches_the_market() {
+    let dir = tempfile::tempdir().unwrap();
+    let market = dir.path().join("market");
+    let fixtures = PathBuf::from(std::env::var_os("BAE_MOCK_FIXTURES").unwrap());
+    fs::create_dir_all(&market).unwrap();
+    for folder in ["packages","pictures"] {
+        let target = market.join(folder);
+        fs::create_dir_all(&target).unwrap();
+        for file in fs::read_dir(fixtures.join(folder)).unwrap().flatten() {
+            if file.path().is_file() {fs::copy(file.path(),target.join(file.file_name())).unwrap();}
+        }
+    }
+    let publish = |n| {fs::copy(fixtures.join(format!("catalog-{n}")),market.join("catalog.signed")).unwrap();};
+    publish(1);
+    let site=serve(market.clone());
+    let source=Source{name:"test".into(),addresses:vec![format!("{site}/catalog.signed")],keys:vec![[231,113,217,70,152,67,234,175,156,95,49,137,37,106,116,162,168,39,36,226,170,49,88,195,174,181,102,203,248,191,95,59]],github:site};
+    let mut h=from_signed_fixture(AppDirs::under_root(dir.path().join("home")),source);
+    let service=h.state().service.clone();
+    service.set(false,true);
+    let version = |h: &Harness<'static,App>, id: &str| h.state().store().get(id).ok().map(|there|there.record.version.to_string());
+    let tidy="com.example.tidy";
+    let soft="com.example.soft";
+    for (name,id) in [("Tidy",tidy),("Soft",soft)] {
+        let label=format!("Install {name}");
+        until(&mut h,"published", |h| h.query_by_label(label.as_str()).is_some());
+        click(&mut h,&label);
+        if id==tidy {
+            until(&mut h,"permission",|h| h.query_by_label("Allow and Install").is_some());
+            click(&mut h,"Allow and Install");
+        }
+        until(&mut h,"installed",|h|version(h,id).as_deref()==Some("1.0.0") && !service.state().looking);
+    }
+    let start=Instant::now();
+    publish(2);
+    service.check_now();
+    until(&mut h,"script update visible",|h|h.query_by_label("Update Tidy").is_some());
+    println!("UPDATE Tidy appeared after {:?} from signed catalog 2",start.elapsed());
+    assert_eq!(version(&h,tidy).as_deref(),Some("1.0.0"));
+    until(&mut h,"automatic preset",|h|version(h,soft).as_deref()==Some("1.1.0"));
+    assert_eq!(version(&h,tidy).as_deref(),Some("1.0.0"));
+    click(&mut h,"Update Tidy");
+    until(&mut h,"approved script",|h|version(h,tidy).as_deref()==Some("1.1.0"));
+    println!("Soft automatic and Tidy after click both at 1.1.0");
 }

@@ -1,0 +1,75 @@
+name: Market desktop on Mac tmp/market018-realmac1
+on:
+  push:
+    branches: [tmp/market018-realmac1]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_LANG: en
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  desktop:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Make a disposable test identity
+        run: |
+          cargo build --locked -p xtask --features market-skin-review
+          python3 flow.py init rehearsal target/debug/xtask
+      - name: Build the real host with the ephemeral catalog public key
+        run: |
+          cargo build --locked -p bae
+          clang -fobjc-arc -framework AppKit -framework Carbon -framework ApplicationServices mt.m -o mt
+          clang -fobjc-arc -framework AppKit -framework ApplicationServices mbar.m -o mbar
+      - name: Compile a standalone client for the loopback release fixtures
+        if: always() && !cancelled()
+        run: |
+          cargo test --locked --no-run --lib -p bae-ui-market --message-format json > "$RUNNER_TEMP/fixture.jsonl" || { tail -5 "$RUNNER_TEMP/fixture.jsonl"; exit 1; }
+          python3 - <<'PY'
+          import json,os,shutil
+          rows=[json.loads(line) for line in open(os.environ["RUNNER_TEMP"]+'/fixture.jsonl')]
+          test,=[r["executable"] for r in rows if r.get("executable") and r["target"]["name"]=="bae_ui_market" and r["profile"]["test"]]
+          shutil.copyfile(test,"local-fixture")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: isolated-client
+          path: |
+            local-fixture
+            target/debug/xtask
+          retention-days: 1
+      - name: Create signed catalogs, run real panel workflow and inspect scanned items
+        if: always() && !cancelled()
+        run: |
+          python3 flow.py prepare rehearsal target/debug/bae
+          python3 -m venv "$RUNNER_TEMP/window-python"
+          "$RUNNER_TEMP/window-python/bin/python" -m pip install -q Pillow
+          "$RUNNER_TEMP/window-python/bin/python" -u windows-mac.py
+      - name: Check the four examples from both submission guides
+        if: always() && !cancelled()
+        run: python3 doc-examples.py
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: market-desktop
+          path: |
+            evidence/*.json
+            evidence/*.png
+            evidence/serve.log
+          retention-days: 2
