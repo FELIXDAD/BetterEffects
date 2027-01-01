@@ -2862,13 +2862,17 @@ impl AexEffect {
             .effects
             .get(r.effects as usize)
             .map(|(p, _)| p.clone());
-        let stage = match (nested, before) {
-            (Some(comp), before) => LayerStage::Nested(Box::new((comp.clone(), before))),
-            (None, Some(effect)) => LayerStage::BeforeEffect {
+        let stage = if nested.is_some() || r.full {
+            LayerStage::Checkout(Box::new(bae_render::effect::LayerCheckout {
+                comp: nested.cloned(),
+                before,
+                full: r.full,
+            }))
+        } else {
+            before.map_or(LayerStage::Rendered, |effect| LayerStage::BeforeEffect {
                 effect,
                 native_motion_blur: true,
-            },
-            (None, None) => LayerStage::Rendered,
+            })
         };
         Some(LayerDependency {
             layer: layer.path.clone(),

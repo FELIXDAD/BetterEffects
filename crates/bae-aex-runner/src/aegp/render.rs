@@ -599,7 +599,10 @@ pub(super) unsafe extern "C" fn render_layer(
         return bad();
     };
     let factor = (1.0 / frame.when.scale).round() as ae::A_short;
+    let full = factor > 1 && o.downsample.iter().any(|step| step % factor != 0);
+    let factor = if full { 1 } else { factor };
     let r = LayerRender {
+        full,
         layer: o.layer,
         effects: o.effects,
         time: LayerTime {
@@ -1323,12 +1326,67 @@ mod tests {
     }
 
     #[test]
+    fn a_full_checkout_cannot_reuse_the_half_preview_of_the_same_layer() {
+        let comp = [
+            layer(7, &["BAE Layer Tap"]),
+            layer(9, &["FMT Tap", "ADBE Invert"]),
+        ];
+        let half = LayerRender {
+            layer: 9,
+            effects: 0,
+            full: false,
+            time: LayerTime { time: 0, scale: 30 },
+        };
+        let full = LayerRender { full: true, ..half };
+        let mut owned = [0; 4];
+        let mut input = World {
+            width: 1,
+            height: 1,
+            depth: Depth::Eight,
+            origin: [0, 0],
+            pixels: &mut owned,
+        };
+        let mut blue = [255, 0, 0, 255];
+        let mut red = [255, 255, 0, 0, 255, 0, 255, 0];
+        let mut sent = [
+            (
+                half,
+                World {
+                    width: 1,
+                    height: 1,
+                    depth: Depth::Eight,
+                    origin: [0, 0],
+                    pixels: &mut blue,
+                },
+            ),
+            (
+                full,
+                World {
+                    width: 2,
+                    height: 1,
+                    depth: Depth::Eight,
+                    origin: [0, 0],
+                    pixels: &mut red,
+                },
+            ),
+        ];
+        let small = When { scale: 0.5, ..WHEN };
+        Call::running_frame(small, &mut input, &mut sent, &comp, true, |call| {
+            assert_eq!(capture_at(call, [2, 2]).0, Some([1., 0., 0., 1.]));
+            let (pixel, region) = capture_at(call, [1, 1]);
+            assert_eq!((pixel, region.right), (Some([1., 1., 0., 0.]), 2));
+            assert_eq!(call.frame.as_ref().unwrap().renders_read, [half, full]);
+        });
+    }
+
+    #[test]
     fn layer_checkout_resamples_the_requested_grid_with_signed_origin() {
         let comp = [
             layer(7, &["BAE Layer Tap"]),
             layer(9, &["FMT Tap", "ADBE Invert"]),
         ];
         let asked = LayerRender {
+            full: false,
             layer: 9,
             effects: 0,
             time: LayerTime { time: 0, scale: 30 },
@@ -1622,6 +1680,7 @@ mod tests {
             }
         }
         let asked = LayerRender {
+            full: false,
             layer: 9,
             effects: 0,
             time: LayerTime { time: 0, scale: 30 },

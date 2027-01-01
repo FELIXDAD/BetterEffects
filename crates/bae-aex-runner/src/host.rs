@@ -1973,7 +1973,10 @@ impl FrameCall {
         self.renders
             .iter()
             .find(|(k, _)| {
-                k.layer == r.layer && k.effects == r.effects && k.time.is(r.time.time, r.time.scale)
+                k.layer == r.layer
+                    && k.effects == r.effects
+                    && k.full == r.full
+                    && k.time.is(r.time.time, r.time.scale)
             })
             .map(|(_, w)| w)
     }
@@ -6821,10 +6824,11 @@ impl Module {
                 rendered.times.push(read);
             }
         }
-        for ((layer, effects), time) in instance.renders.of(when.at) {
+        for ((layer, effects, full), time) in instance.renders.of(when.at) {
             let r = LayerRender {
                 layer,
                 effects,
+                full,
                 time,
             };
             if !rendered.renders.contains(&r) {
@@ -6935,7 +6939,7 @@ impl Module {
         // SAFETY: as above.
         let (renders, unsent) = unsafe {
             let read = std::mem::take(&mut (*frame).renders_read);
-            let read = read.iter().map(|r| ((r.layer, r.effects), r.time));
+            let read = read.iter().map(|r| ((r.layer, r.effects, r.full), r.time));
             (read.collect(), !(*frame).renders_wanted.is_empty())
         };
         let missing = matches!(rendered, Err(Error::NeedsTimes));
@@ -7985,7 +7989,7 @@ pub struct Instance {
     /// The layers at other times it reads when it draws.
     times: times::TimesRead,
     /// The layers it has rendered when it draws: which, and how many of its effects.
-    renders: times::TimesRead<(u32, u32)>,
+    renders: times::TimesRead<(u32, u32, bool)>,
     /// How many frames it drew without something it asked for. What a plug-in keeps of
     /// such a frame it keeps under the states it was told
     /// ([`crate::param_utils`]): no later frame has the same.
