@@ -343,7 +343,7 @@ type BindStyle = fn(SkinStyle);
 thread_local! {
     // The workbench and its floating windows draw on the UI thread. A Copy
     // snapshot lets a widget read one field without locking the palette.
-    static LOW_MEMORY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LOW_END: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static STYLE: std::cell::Cell<SkinStyle> = const { std::cell::Cell::new(SkinStyle::CLASSIC) };
     static BINDINGS: std::cell::RefCell<Vec<BindStyle>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -369,7 +369,7 @@ fn bind_style(style: SkinStyle) {
     STYLE.set(style);
     crate::skin::chrome::apply(style);
     let image = active_skin().and_then(|s| s.skin.resources.background.clone());
-    crate::skin::background::apply(style, image, LOW_MEMORY.get());
+    crate::skin::background::apply(style, image, LOW_END.get());
     BINDINGS.with_borrow(|bindings| {
         for bind in bindings {
             bind(style);
@@ -391,10 +391,10 @@ pub fn with_skin_style<T>(style: SkinStyle, draw: impl FnOnce() -> T) -> T {
     draw()
 }
 
-/// Machines with at most 8 GiB use opaque panels without a texture. The
-/// shell refreshes capacity before applying preferences, never during paint.
-pub(crate) fn set_low_memory(low: bool) {
-    if LOW_MEMORY.replace(low) != low {
+/// Use opaque panels without a texture on the low performance tier.
+/// Called at device creation and on preference changes, never during paint.
+pub fn set_skin_low_end(low: bool) {
+    if LOW_END.replace(low) != low {
         bind_style(skin_style());
     }
 }

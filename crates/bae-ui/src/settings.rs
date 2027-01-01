@@ -148,8 +148,6 @@ pub fn label_color(prefs: &Preferences, index: usize) -> Color32 {
 /// changed one is drawn as chosen.
 pub fn apply(prefs: &Preferences) {
     use bae_prefs::keys;
-    // The reserve ceiling leaves two GiB for BAE.
-    crate::theme::set_low_memory(prefs.ram_reserve_max() <= 6);
     crate::theme::set_skin(crate::skin::selected(prefs));
     crate::theme::set_label_colors(std::array::from_fn(|i| label_color(prefs, i)));
     crate::theme::set_label_names(std::array::from_fn(|i| {

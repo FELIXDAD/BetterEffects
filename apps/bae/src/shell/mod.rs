@@ -1360,6 +1360,7 @@ impl Shell {
             }
             made => made?,
         };
+        crate::graphics_card::sync_skin_level();
         self.workspace.set_graphics_cards(&gpu);
         let size = window.inner_size();
         let options = SurfaceOptions {
@@ -2747,6 +2748,7 @@ impl Shell {
         self.prefs_generation = generation;
         let prefs = self.prefs.current();
         crate::i18n::apply_setting(prefs.str(bae_prefs::keys::LANGUAGE));
+        crate::graphics_card::sync_skin_level();
         bae_ui::settings::apply(&prefs);
         #[cfg(target_os = "macos")]
         {
