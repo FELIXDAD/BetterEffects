@@ -181,8 +181,10 @@ jobs:
           fi
 
       - name: Release size budget
-        # Release build of bae + check against tools/size-budget/budget.toml; fails when over.
-        run: cargo xtask size --json size-report.json
+        # Use the per-version limits from tools/size-budget/budget.toml.
+        run: |
+          cargo xtask size --json size-report.json
+          jq -e '.enforced and .pass and .within_budget and (.bytes <= .budget_bytes)' size-report.json
 
       - name: Collect the symbols (not shipped)
         # Keep symbols for both processes from this build so crashes can be traced.
