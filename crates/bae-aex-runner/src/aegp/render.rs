@@ -154,6 +154,15 @@ fn alone(when: &When, layer: u32, effects: u32) -> Options {
     }
 }
 
+/// A precomp's clock can differ from the requesting comp because of stretch and remapping.
+fn frame_options(f: &crate::host::FrameCall, layer: u32, effects: u32) -> Options {
+    let mut o = options(&f.when, &f.input, layer, effects);
+    if let Some(slot) = f.slot(layer).filter(|_| f.nested_around(layer).is_some()) {
+        o.time = f.when.time(slot.when.comp_seconds());
+    }
+    o
+}
+
 /// AEGP_NewFromLayer: the layer with its masks and effects.
 unsafe extern "C" fn new_from_layer(
     _: ae::AEGP_PluginID,
@@ -175,7 +184,7 @@ unsafe extern "C" fn new_from_layer(
     };
     let made = call.frame.as_ref().map(|f| {
         f.layer_effects(id)
-            .map(|e| options(&f.when, &f.input, id, e.len() as u32))
+            .map(|e| frame_options(f, id, e.len() as u32))
     });
     match made {
         Some(Some(o)) => {
@@ -238,7 +247,7 @@ unsafe extern "C" fn new_from_effect<const DOWN: bool>(
         call.other_effects
             .iter()
             .find(|e| std::ptr::eq(&***e, effect.cast::<OtherEffect>()))
-            .map(|e| options(&f.when, &f.input, e.layer, e.index + u32::from(DOWN)))
+            .map(|e| frame_options(f, e.layer, e.index + u32::from(DOWN)))
     });
     match made {
         Some(Some(o)) => {
@@ -1224,6 +1233,39 @@ mod tests {
             definitions: Vec::new(),
             keys: None,
         }
+    }
+
+    #[test]
+    fn layer_checkout_defaults_to_the_precomps_own_remapped_time() {
+        let mut container = layer(12, &[]);
+        let mut inside = layer(18, &["first", "second"]);
+        inside.start = 0.2;
+        inside.stretch = 2.;
+        container.nested = Some(bae_aex_host::ipc::NestedComp {
+            info: super::super::comp::alone(&WHEN),
+            time: 1.2,
+            layers: vec![inside],
+        });
+        let mut pixels = [0; 16];
+        let mut input = World {
+            width: 2,
+            height: 2,
+            depth: Depth::Eight,
+            origin: [0, 0],
+            pixels: &mut pixels,
+        };
+        Call::running_frame(WHEN, &mut input, &mut [], &[container], true, |call| {
+            let handle = call.frame.as_mut().unwrap().layer_handle(18).unwrap();
+            let mut out = std::ptr::null_mut();
+            // SAFETY: this frame owns the layer. The test owns the resulting options.
+            let err = unsafe { new_from_layer(1, handle, &mut out) };
+            assert_eq!(err, ok());
+            assert!(!out.is_null());
+            // SAFETY: take back sole ownership of the successful result.
+            let o = unsafe { Box::from_raw(out.cast::<Options>()) };
+            assert_eq!(o.effects, 2);
+            assert_eq!(o.time.value, 36);
+        });
     }
 
     /// FMT Liquid Glass's capture in a running frame: the layer below
