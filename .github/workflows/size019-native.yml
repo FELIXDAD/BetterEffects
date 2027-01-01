@@ -1,0 +1,35 @@
+name: Time MSVC folding on identical release objects
+on:
+  push:
+    branches: [tmp/size-019-native-link]
+permissions: { contents: read }
+defaults:
+  run: { shell: bash }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  PYTHONUTF8: '1'
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 105
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: |
+          cp -R tools/ci/reclaim019 "$RUNNER_TEMP/kit"
+          git switch --detach 75c4ee01d30
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Alternate native links with and without extra folding passes
+        run: |
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          python -u "$RUNNER_TEMP/kit/link-time.py"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-link
+          path: ${{ runner.temp }}/link-times.txt
+          retention-days: 3
+          if-no-files-found: error
