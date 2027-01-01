@@ -1,0 +1,86 @@
+name: Automatic size on one CPU
+on: { push: { branches: ['tmp/feedback019-speed2'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1, BAE_GPU_VALIDATION: 0 }
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 16 }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth xdotool fonts-noto-cjk dbus-x11 ffmpeg > /dev/null
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Build both runners with the same automatic-size probe
+        run: |
+          cat > "$RUNNER_TEMP/measure" <<'RS'
+          #[test]
+          fn measure_automatic_frames() {
+              let mut h = gui();
+              new_comp(&mut h);
+              for page in [false, true] {
+                  if page { h.state_mut().workspace.show_settings(Some("appearance")); }
+                  for _ in 0..160 { frame(&mut h); }
+                  let mut cost=Vec::new();
+                  for _ in 0..31 {
+                      let start = bae_platform::process::thread_cpu_time().unwrap();
+                      for _ in 0..30 { frame(&mut h); }
+                      cost.push((bae_platform::process::thread_cpu_time().unwrap()-start).as_secs_f64()*1e6/30.);
+                  }
+                  cost.sort_by(f64::total_cmp);
+                  eprintln!("AUTO preferences={page} median {:.3} us/frame p25={:.3} p75={:.3}", cost[15],cost[7],cost[23]);
+              }
+          }
+          RS
+          trap 'git restore --worktree -- crates apps' EXIT
+          for variant in old new; do
+            if [[ "$variant" = old ]]; then
+              git restore --source=7ce9150cd4f --worktree -- apps crates
+            else
+              git restore --worktree -- apps crates
+            fi
+            cat "$RUNNER_TEMP/measure" >> apps/bae/src/acceptance/appearance_preferences.rs
+            cargo test --locked -p bae-shell --lib --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/compiled"
+            binary=$(jq -r 'select(.reason=="compiler-artifact" and .executable!=null and .profile.test==true) | .executable' "$RUNNER_TEMP/compiled" | tail -1)
+            cp "$binary" "$RUNNER_TEMP/$variant"
+          done
+      - name: Old vs old followed by three alternating pairs
+        run: |
+          cat > "$RUNNER_TEMP/pairs.py" <<'PY'
+          import os,subprocess,re,statistics as st
+          core=min(os.sched_getaffinity(0))
+          os.sched_setaffinity(0,[core])
+          print("fixed logical CPU",core,flush=True)
+          def bench(which):
+              cmd=[os.path.join(os.environ['RUNNER_TEMP'],which),'measure_automatic_frames','--nocapture','--test-threads=1']
+              run=subprocess.run(cmd,stdout=subprocess.PIPE, stderr=subprocess.STDOUT,text=True)
+              print(which,run.stdout,flush=True)
+              run.check_returncode()
+              medians=[float(v) for v in re.findall(r'AUTO preferences=\w+ median ([\d.]+)',run.stdout)]
+              assert len(medians)==2
+              return medians
+          def delta(a,b):
+              return [(y-x)*100/x for x,y in zip(a,b)]
+          noise=delta(bench('old'),bench('old'))
+          print("OLD vs OLD",noise,flush=True)
+          pairs=[]
+          for order in [('new','old'),('old','new'),('new','old')]:
+              data={k:bench(k) for k in order}
+              pairs.append(delta(data['old'],data['new']))
+              print("PAIR",order,data,pairs[-1],flush=True)
+          print("MEDIAN PAIRED DELTA",[st.median(v) for v in zip(*pairs)])
+          PY
+          dbus-run-session -- xvfb-run -a python3 "$RUNNER_TEMP/pairs.py"
+      - name: Check window edges independently
+        if: '!cancelled()'
+        run: |
+          cargo fmt -p bae-shell -p bae-ui -p bae-ui-motion --check
+          cargo test --locked -p bae-shell -p bae-ui -p bae-ui-motion --lib --no-fail-fast -- --test-threads=1 floating_frame_preserves_flush interface_size_is_ready_before_loading_saved_floating_positions a_row_too_wide_leaves_the_columns_where_they_are narrow_effect_titles_leave_space_before_reset
+      - name: Clippy on the shell and dock
+        if: '!cancelled()'
+        run: cargo clippy --locked -p bae-shell -p bae-ui -p bae-ui-motion --all-targets --no-deps -- -D warnings
