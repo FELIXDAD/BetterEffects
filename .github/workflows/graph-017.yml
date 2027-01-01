@@ -1,0 +1,83 @@
+name: Graph checks
+on:
+  push:
+    branches: ['tmp/graph-017-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-linked
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Check formatting and lints
+        run: |
+          cargo fmt -p bae-ui-motion --check
+          cargo clippy --release --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings
+      - name: Test graph editing
+        if: always()
+        run: cargo test --release --locked -p bae-ui-motion --lib -- tests::graph:: graph::tests:: graph_editor_marquee_shift_toggles_and_cmd_adds
+      - name: Compare 600 key speed graph
+        shell: bash
+        run: |
+          set -eo pipefail
+          for rev in before speed; do
+            if [ "$rev" = "before" ]; then ref=9ee8b4c2556; else ref=HEAD; fi
+            git restore --source=$ref -- crates/bae-ui-motion/src/graph.rs
+            sed -i 's/^const BOX_MARGIN:/pub(crate) const BOX_MARGIN:/' crates/bae-ui-motion/src/graph.rs
+            cargo test --release --locked -p bae-ui-motion --lib graph_speed_frame_cost_600 -- --ignored --nocapture 2>&1 | tee "$rev.log"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graph-cost
+          path: '*.log'
+          retention-days: 7
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 135
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-linked-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - run: cargo xtask size --json size.json
+      - name: SendInput and readback
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          python tools/windows/graph_endpoint.py (Get-Content size.json | ConvertFrom-Json).binary shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graph-window
+          path: |
+            shots/*.png
+            size.json
+          retention-days: 7
