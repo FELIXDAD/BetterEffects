@@ -109,7 +109,7 @@ pub(crate) fn enabled(cx: &MenuContext<'_>, action: &str) -> Option<bool> {
     let session = common::session(cx.resources);
     let s = session.lock();
     Some(match action {
-        ids::PASTE => !s.item_clipboard.is_empty() || s.artwork.is_last(),
+        ids::PASTE => !s.item_clipboard.is_empty() || s.artwork.external(),
         ids::SELECT_ALL => true,
         ids::LAYER_SETTINGS => solid(cx.stage, &s.selected_items).is_some(),
         _ => !s.selected_items.is_empty(),
@@ -180,7 +180,7 @@ pub(crate) fn run(
             }
         }
         // (What Illustrator copied goes into the open comp, whichever panel is in front.)
-        ids::PASTE if session.lock().artwork.is_last() => {
+        ids::PASTE if session.lock().artwork.external() => {
             return actions::handle(action, cx, session);
         }
         ids::PASTE => {
