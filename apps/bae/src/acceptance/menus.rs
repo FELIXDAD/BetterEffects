@@ -117,7 +117,8 @@ const BAE_ONLY: &[&str] = &[
     "shell.help.report_a_problem",
     // File ▸ Scripts ▸ Open Script Editor... (#763).
     "motion.file.script_editor",
-    "shell.file.collaborate.teams",
+    // File ▸ Collaborate: who and what (a project folder is edited together
+    // by whoever opens it).
     "shell.file.collaborate.collaborators",
     "shell.file.collaborate.activity_log",
     "shell.file.collaborate.version_history",
@@ -1267,7 +1268,6 @@ fn collaborate_has_no_sharing_or_disconnecting() {
         );
     }
     for here in [
-        "shell.file.collaborate.teams",
         "shell.file.collaborate.collaborators",
         "shell.file.collaborate.activity_log",
         "shell.file.collaborate.version_history",

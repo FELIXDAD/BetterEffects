@@ -27,7 +27,7 @@ use crate::value::Value;
 mod look;
 mod places;
 pub use look::FolderLook;
-pub use places::{LocalMedia, Place, keep_in, known, named, project_is_at, recorded, shown};
+pub use places::{Place, keep_in, known, named, project_is_at, shown};
 
 /// Attribute names on `Asset` prims.
 pub mod attrs {

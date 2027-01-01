@@ -50,10 +50,6 @@ mod sharing_read_only;
 mod sharing_safety;
 mod shell;
 mod startup;
-#[cfg(any(windows, target_os = "macos"))]
-mod team_host;
-mod team_link;
-mod team_setup;
 mod ui;
 #[cfg(test)]
 mod ui_text;
@@ -67,7 +63,16 @@ use std::process::ExitCode;
 use bae_app::AppBuilder;
 use bae_host::file_error;
 
+mod team_host;
+mod team_link;
+
 pub fn main() -> ExitCode {
+    use bae_platform::{AppDirs, connections::{Error, Peer}, invitation as links};
+    std::hint::black_box(team_host::prepare as fn(&AppDirs, Option<&Peer>) -> Result<Peer, Error>);
+    std::hint::black_box(team_link::dialer as fn(Peer, String) -> bae_sync::HubDialer);
+    std::hint::black_box(links::incoming as fn(&[std::path::PathBuf]) -> Option<Option<links::Invitation>>);
+    std::hint::black_box(links::server_addresses as fn(&str) -> Option<Vec<String>>);
+    bae_ui_collab::team_measure::keep();
     #[cfg(windows)]
     if let [flag, directory] = std::env::args_os().skip(1).collect::<Vec<_>>().as_slice()
         && flag == "--bake-fxc"
@@ -229,8 +234,6 @@ fn assemble_modules(mut builder: AppBuilder) -> AppBuilder {
         .add_module(bae_ui_collab::CollabUiModule)
         // Window ▸ Plug-in Market….
         .add_module(bae_ui_market::MarketUiModule);
-    #[cfg(any(windows, target_os = "macos"))]
-    builder.insert_resource(bae_ui_collab::TeamHost(team_host::prepare));
     // Layer sources drawn by other workstreams (05: shape and text layers), used by the
     // renderer and `bae render`.
     if let Err(error) = builder.register_arc::<dyn bae_render::SourceProvider>(

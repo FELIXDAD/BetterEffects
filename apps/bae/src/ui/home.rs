@@ -1,7 +1,8 @@
 //! AE 26's Home screen at startup (Preferences ▸ Startup & Repair ▸ Enable
 //! Home Screen), drawn over the window below the title bar until a project or
 //! a command takes its place:
-//! - left: New Project (the blue button), Open Project, Home, Teams;
+//! - left: New Project (the blue button), Open Project, Home; New / Open Team
+//!   Project at the bottom (greyed: BAE has no team projects yet);
 //! - right: the welcome title, a card with an illustration and New file, and
 //!   the recent projects.
 //!
@@ -38,7 +39,6 @@ pub(super) enum Choice {
     OpenProject,
     Open(PathBuf),
     PluginMarket,
-    Teams,
     ImportFromAe,
     /// The offer to do that is not to come again.
     NoAeOffer,
@@ -198,15 +198,10 @@ fn contents(
     if market.clicked() {
         choice = Some(Choice::PluginMarket);
     }
-    let teams = text_button(ui, pos2(x0 + 26.0, home + 60.0), tr("Teams"), true);
-    icons::paint(
-        &p,
-        Rect::from_center_size(pos2(x0 + 21.0, home + 75.5), Vec2::splat(16.0)),
-        Icon::LineMonitor,
-        TEXT,
-    );
-    if teams.clicked() {
-        choice = Some(Choice::Teams);
+    // AE's team projects (Creative Cloud): none in BAE yet.
+    for (label, from_bottom) in [("New Team Project", 104.0), ("Open Team Project", 62.0)] {
+        text_button(ui, pos2(x0, r.bottom() - from_bottom), tr(label), false)
+            .on_hover_text(tr("BAE has no team projects yet."));
     }
 
     // Right: the title, the card, the recent projects.

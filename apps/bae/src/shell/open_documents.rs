@@ -158,19 +158,13 @@ unsafe extern "C-unwind" fn application_open_urls(
     }
 }
 
-/// Forward file paths and opaque invitation URLs. Ignore other schemes.
+/// The local file paths among `urls` (Finder only sends file URLs; others are skipped).
 fn file_paths(urls: &NSArray<NSURL>) -> Vec<PathBuf> {
     (0..urls.count())
         .map(|i| urls.objectAtIndex(i))
-        .filter_map(|url| {
-            if url.isFileURL() {
-                return url.path().map(|path| PathBuf::from(path.to_string()));
-            }
-            if url.scheme()?.to_string().eq_ignore_ascii_case("bae") {
-                return url.absoluteString().map(|s| PathBuf::from(s.to_string()));
-            }
-            None
-        })
+        .filter(|url| url.isFileURL())
+        .filter_map(|url| url.path())
+        .map(|path| PathBuf::from(path.to_string()))
         .collect()
 }
 
@@ -213,7 +207,6 @@ mod tests {
             .iter()
             .map(|p| NSURL::fileURLWithPath(&NSString::from_str(p)))
             .chain([
-                NSURL::URLWithString(&NSString::from_str("bae://join#v=1")).expect("custom URL"),
                 NSURL::URLWithString(&NSString::from_str("https://example.com/x.bae"))
                     .expect("valid URL"),
             ])
@@ -231,8 +224,6 @@ mod tests {
         };
 
         let got = rx.try_recv().expect("the sink was called");
-        let mut expected = paths.map(PathBuf::from).to_vec();
-        expected.push("bae://join#v=1".into());
-        assert_eq!(got, expected, "only file and BAE URLs are accepted");
+        assert_eq!(got, paths.map(PathBuf::from), "web URLs are dropped");
     }
 }
