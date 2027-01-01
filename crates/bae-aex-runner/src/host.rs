@@ -4897,16 +4897,6 @@ sampler!(
 );
 sampler!(area_sample_premul16, ae::PF_Pixel16, Sampling::AreaPremul);
 
-/// PF_BEGIN_SAMPLING / PF_END_SAMPLING: nothing to set up.
-unsafe extern "C" fn sampling_bracket(
-    _: ae::PF_ProgPtr,
-    _: ae::PF_Quality,
-    _: ae::PF_ModeFlags,
-    _: *mut ae::PF_SampPB,
-) -> ae::PF_Err {
-    ae::PF_Err_NONE as ae::PF_Err
-}
-
 /// PF_PREMULTIPLY: colour times alpha (`forward`), or divided by it.
 unsafe extern "C" fn premultiply(
     _: ae::PF_ProgPtr,
@@ -5518,10 +5508,10 @@ fn util_callbacks() -> ae::_PF_UtilCallbacks {
     // SAFETY: an all-null callback table is a valid value; every slot is
     // filled in below.
     let mut u: ae::_PF_UtilCallbacks = unsafe { std::mem::zeroed() };
-    u.begin_sampling = Some(sampling_bracket);
+    u.begin_sampling = Some(crate::sample::bracket);
     u.subpixel_sample = Some(subpixel_sample8);
     u.area_sample = Some(area_sample8);
-    u.end_sampling = Some(sampling_bracket);
+    u.end_sampling = Some(crate::sample::bracket);
     u.composite_rect = Some(composite_rect);
     u.blend = Some(blend);
     u.convolve = Some(convolve);
@@ -12007,6 +11997,45 @@ pub(crate) mod tests {
             unsafe { store_pixel(&w, x, y, pixel) };
         }
         w
+    }
+
+    #[test]
+    fn both_sampling_interfaces_finish_zero_edge_samples_before_returning() {
+        let mut world = asked_picture(5, 4, ARGB32);
+        let table = util_callbacks();
+        let suite = &crate::paths::BATCH_SAMPLING_SUITE;
+        let instance = std::ptr::null_mut();
+        // SAFETY: the sampler only uses the live world and writable block.
+        // Both interfaces accept the same sampling parameters.
+        unsafe {
+            for (begin, end) in [
+                (table.begin_sampling, table.end_sampling),
+                (suite.begin_sampling, suite.end_sampling),
+            ] {
+                let (begin, end) = (begin.unwrap(), end.unwrap());
+                assert_ne!(begin(instance, 1, 0, std::ptr::null_mut()), 0);
+                for allow in [0, 1] {
+                    let mut p: ae::PF_SampPB = std::mem::zeroed();
+                    p.src = &raw mut world;
+                    p.samp_behave = ae::PF_SampleEdgeBehav_ZERO as _;
+                    p.allow_asynch = allow;
+                    assert_eq!(begin(instance, 1, 0, &mut p), 0);
+                    let mut result: ae::PF_Pixel = std::mem::zeroed();
+                    for (x, alpha) in [(0, 255), (-1, 0), (5, 0)] {
+                        assert_eq!(
+                            table.subpixel_sample.unwrap()(instance, x * 65536, 0, &p, &mut result),
+                            0
+                        );
+                        assert_eq!(result.alpha, alpha);
+                    }
+                    assert_eq!(end(instance, 1, 0, &mut p), 0);
+                    assert_eq!(p.allow_asynch, allow);
+                    assert_eq!(p.src, &raw mut world);
+                    assert!(p.mask0.is_null() && p.fcm_table.is_null() && p.fcd_table.is_null());
+                }
+            }
+            free_world(&mut world);
+        }
     }
 
     #[test]

@@ -91,8 +91,8 @@ callback	app	none	旧可变参数回调，保留明确报错和日志，未核�
 callback	get_batch_func_is_deprecated	nothing	手册写明停用
 callback	info_draw_color	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
 callback	info_draw_text	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
-callback	begin_sampling	nothing	不用准备
-callback	end_sampling	nothing	不用准备
+callback	begin_sampling	part	校验参数块，透明边缘同步返回，待核对旧采样表
+callback	end_sampling	part	校验参数块，透明边缘同步返回，待核对旧采样表
 callback	checkin_layer_pixels	nothing	
 AEGP Comp Suite	AEGP_SetShowLayerNameOrSourceName	part	插件自己记得住，合成面板的栏不变（日志说一次）
 AEGP Comp Suite	AEGP_SetShowBlendModes	part	插件自己记得住，合成面板的栏不变（日志说一次）
@@ -133,6 +133,8 @@ field	offscreen_opengl_contextPV	none	现有 GPU 后端未提供离屏 OpenGL �
 field	platformPV	part	OpenCL 返回所选设备的真实平台，其余后端保持空，AE 实测待核
 field	preview_ui_width	none	未收到独立预览自绘事件，不把合成或图层区域当预览区域
 field	preview_ui_height	none	未收到独立预览自绘事件，不把合成或图层区域当预览区域
+field	samp_behave	part	公开模式 ZERO 按图外透明采样，未公开值待实测
+field	allow_asynch	part	允许异步时也在调用内算完，参数保持原值，待实测
 field	mask0	none	现有采样直接计算，不生成旧取样表，缺 AE 返回值对照
 field	fcm_table	none	现有采样直接计算，不生成旧取样表，缺 AE 返回值对照
 field	fcd_table	none	现有采样直接计算，不生成旧取样表，缺 AE 返回值对照
