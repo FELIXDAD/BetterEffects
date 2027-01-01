@@ -1,0 +1,30 @@
+name: Check concurrent render notification test in isolation
+on:
+  push:
+    branches: [tmp/connect-remove-019-4]
+permissions: { contents: read }
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults: { run: { shell: bash } }
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      BAE_GPU_VALIDATION: 0
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - name: Build exactly the PR head
+        run: |
+          git switch --detach HEAD~1
+          test "$(git rev-parse HEAD)" = 8e12f80a974c7df83d733c6f6d33e4a1fd8fc132
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Check the render notification count without other concurrent tests
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-ui-motion --lib -- render_queue::tests::render_sound_follows_the_batch_outcome --exact --test-threads=1 2>&1 | tee "$RUNNER_TEMP/only.log"
+          grep 'test render_queue::tests::render_sound_follows_the_batch_outcome ... ok' "$RUNNER_TEMP/only.log"
