@@ -1,0 +1,190 @@
+diff --git a/crates/bae-aex-host/src/ui.rs b/crates/bae-aex-host/src/ui.rs
+index 16ed4641564..b504f46f3a4 100644
+--- a/crates/bae-aex-host/src/ui.rs
++++ b/crates/bae-aex-host/src/ui.rs
+@@ -91,6 +91,8 @@ pub enum Window {
+     Comp,
+     /// The layer on its own.
+     Layer,
++    /// A separate preview port, when opened by a client.
++    Preview,
+ }
+ 
+ /// How the panel shows the layer.
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 42017c47c54..a02573fee10 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -5734,8 +5734,8 @@ pub struct Module {
+     _strings: Vec<CString>,
+     /// The plug-in's set-up GPU (GPU_DEVICE_SETUP), once asked.
+     gpu: std::sync::OnceLock<Option<GpuSetup>>,
+-    /// Where it wants to hear of events (`PF_CustomEFlag_*`).
+-    ui_events: i32,
++    /// The registered picture windows and their requested port sizes.
++    ui_registration: Option<Box<ae::PF_CustomUIInfo>>,
+     /// Its global setup succeeded: only then is there one to set down.
+     set_up: bool,
+     /// What each instance is handed (0: commands of none), kept while the
+@@ -5803,7 +5803,7 @@ impl Module {
+             params: Vec::new(),
+             _strings: Vec::new(),
+             gpu: std::sync::OnceLock::new(),
+-            ui_events: 0,
++            ui_registration: None,
+             set_up: false,
+             handed: std::sync::Mutex::new(Vec::new()),
+             _library: std::mem::ManuallyDrop::new(library),
+@@ -5833,7 +5833,7 @@ impl Module {
+             .command(ae::PF_Cmd_PARAMS_SETUP as u32, "PARAMS_SETUP", &mut setup)
+             .map_err(lacks)?;
+         module.options_button = setup.options_button;
+-        module.ui_events = setup.custom_ui.map_or(0, |info| info.events as i32);
++        module.ui_registration = setup.custom_ui.map(Box::new);
+         module.params = setup.added;
+         module._strings = setup.strings;
+         Ok(module)
+diff --git a/crates/bae-aex-runner/src/host/events.rs b/crates/bae-aex-runner/src/host/events.rs
+index b848c37d471..9911fab7e42 100644
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -55,6 +55,7 @@ impl Editor {
+         record.w_type = match over {
+             Some(Window::Comp) => ae::PF_Window_COMP as _,
+             Some(Window::Layer) => ae::PF_Window_LAYER as _,
++            Some(Window::Preview) => ae::PF_Window_PREVIEW as _,
+             None => ae::PF_Window_EFFECT as _,
+         };
+         let mut context = Box::new(Context {
+@@ -146,6 +147,39 @@ pub(super) static HELPER_SUITE2: ae::PF_HelperSuite2 = ae::PF_HelperSuite2 {
+ };
+ 
+ impl Module {
++    /// A real viewport takes precedence. An explicitly unplaced port
++    /// starts at its registered size, independently for each window.
++    pub(crate) fn requested_port(&self, window: Window) -> Option<[i32; 2]> {
++        let ui = self.ui_registration.as_deref()?;
++        let (flag, width, height) = match window {
++            Window::Comp => (ae::PF_CustomEFlag_COMP, ui.comp_ui_width, ui.comp_ui_height),
++            Window::Layer => (
++                ae::PF_CustomEFlag_LAYER,
++                ui.layer_ui_width,
++                ui.layer_ui_height,
++            ),
++            Window::Preview => (
++                ae::PF_CustomEFlag_PREVIEW,
++                ui.preview_ui_width,
++                ui.preview_ui_height,
++            ),
++        };
++        (ui.events as i32 & flag as i32 != 0).then_some([width.max(0), height.max(0)])
++    }
++
++    fn place_port(&self, event: &mut UiEvent) -> bool {
++        let Some(over) = event.over else {
++            return true;
++        };
++        let Some([width, height]) = self.requested_port(over.window) else {
++            return false;
++        };
++        if event.frame == [0; 4] && width > 0 && height > 0 {
++            event.frame = [0, 0, width, height];
++        }
++        true
++    }
++
+     /// An event on a control the plug-in draws itself: what it changed, and the
+     /// control as it looks after that.
+     pub fn event(
+@@ -170,12 +204,8 @@ impl Module {
+     ) -> Result<DialogResult, Error> {
+         #[cfg(windows)]
+         dialog::OWNER.store(dialog.owner, Ordering::Relaxed);
+-        let hears = match event.over.map(|o| o.window) {
+-            Some(Window::Comp) => self.ui_events & ae::PF_CustomEFlag_COMP as i32 != 0,
+-            Some(Window::Layer) => self.ui_events & ae::PF_CustomEFlag_LAYER as i32 != 0,
+-            None => true,
+-        };
+-        if !hears {
++        let mut event = event;
++        if !self.place_port(&mut event) {
+             let never = UiAnswer {
+                 never: true,
+                 ..UiAnswer::default()
+@@ -1288,7 +1318,10 @@ pub(super) mod tests {
+                 let mut ui: ae::PF_CustomUIInfo = std::mem::zeroed();
+                 (ui.comp_ui_width, ui.comp_ui_height) = (37, 19);
+                 (ui.layer_ui_width, ui.layer_ui_height) = (41, 23);
+-                ui.events = (ae::PF_CustomEFlag_COMP | ae::PF_CustomEFlag_LAYER) as _;
++                (ui.preview_ui_width, ui.preview_ui_height) = (43, 29);
++                ui.events = (ae::PF_CustomEFlag_COMP
++                    | ae::PF_CustomEFlag_LAYER
++                    | ae::PF_CustomEFlag_PREVIEW) as _;
+                 // PF_REGISTER_UI ignores alignment. The port and hit test must agree.
+                 ui.comp_ui_alignment = ae::PF_UIAlignment_RIGHT as _;
+                 ui.layer_ui_alignment = ae::PF_UIAlignment_TOP as _;
+@@ -1350,6 +1383,31 @@ pub(super) mod tests {
+         0
+     }
+ 
++    #[test]
++    fn only_a_port_without_a_view_uses_its_registered_dimensions() {
++        let _canvas = canvas();
++        let module = set_up("Mark", mark);
++        for (window, expected) in [
++            (Window::Comp, [37, 19]),
++            (Window::Layer, [41, 23]),
++            (Window::Preview, [43, 29]),
++        ] {
++            let mut request = event(UiEventKind::Draw, 0, 0);
++            request.frame = [0; 4];
++            request.over = Some(Over {
++                window,
++                to_comp: affine([1., 0., 0., 1., 0., 0.]),
++                middle: [0.; 2],
++                to_frame: [1., 0., 0., 1., 0., 0.],
++            });
++            assert!(module.place_port(&mut request));
++            assert_eq!(request.frame, [0, 0, expected[0], expected[1]]);
++            request.frame = [-12, 7, 1260, 487];
++            assert!(module.place_port(&mut request));
++            assert_eq!(request.frame, [-12, 7, 1260, 487]);
++        }
++    }
++
+     /// A handle is where the picture shows its point of the layer, in the
+     /// Composition panel also far from the middle of a layer that is turned away
+     /// from the camera, and a press there is one on it.
+@@ -1363,7 +1421,7 @@ pub(super) mod tests {
+         let mut ask = |window, kind, at: [f64; 2]| {
+             let to_comp = match window {
+                 Window::Comp => turned,
+-                Window::Layer => affine([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
++                Window::Layer | Window::Preview => affine([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+             };
+             let over = Over {
+                 window,
+diff --git a/crates/bae-aex-runner/src/using.rs b/crates/bae-aex-runner/src/using.rs
+index bd0fad641b0..585ac3aaf66 100644
+--- a/crates/bae-aex-runner/src/using.rs
++++ b/crates/bae-aex-runner/src/using.rs
+@@ -1238,6 +1238,19 @@ impl Use {
+                 to_frame: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+             };
+             places.push(("over the picture".into(), event(HANDLES, Some(over), size)));
++            for (window, name) in [
++                (Window::Layer, "over the layer"),
++                (Window::Preview, "in a preview"),
++            ] {
++                if let Some(request) = self.module.requested_port(window) {
++                    let dimensions =
++                        std::array::from_fn(|i| if request[i] > 0 { request[i] } else { size[i] });
++                    places.push((
++                        name.into(),
++                        event(HANDLES, Some(Over { window, ..over }), dimensions),
++                    ));
++                }
++            }
+         }
+         for (name, event) in places {
+             let mut editors = Editors::default();

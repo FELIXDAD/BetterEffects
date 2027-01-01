@@ -1,0 +1,198 @@
++++ b/crates/bae-aex-host/src/ui.rs
+@@ -46,0 +47,3 @@ pub struct Interface {
+@@ -62,0 +66,4 @@ pub struct Interface {
+@@ -65,0 +73 @@ impl Interface {
+@@ -85,0 +94,2 @@ pub enum Window {
+@@ -191,0 +202,3 @@ pub struct UiAnswer {
++++ b/crates/bae-aex-runner/Cargo.toml
+@@ -177,0 +178,4 @@ crate-type = ["cdylib"]
++++ b/crates/bae-aex-runner/examples/port_answers.rs
+@@ -0,0 +1,104 @@
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -45,3 +45,3 @@ PF AE App Suite	PF_AppProgressDialogUpdate	pretends	进度窗口不出现，永
+@@ -134,2 +134,2 @@ field	platformPV	part	OpenCL 返回所选设备的真实平台，其余后端保
+@@ -148,4 +148,4 @@ field	motion_dB	part	读取分场素材的高质量分场设置，未接写入
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -5737,2 +5737,2 @@ pub struct Module {
+@@ -5806 +5806 @@ impl Module {
+@@ -5836 +5836 @@ impl Module {
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -57,0 +58 @@ impl Editor {
+@@ -81,2 +82,25 @@ pub(super) static CUSTOM_UI_SUITE: ae::PF_EffectCustomUISuite2 = ae::PF_EffectCu
+@@ -84 +108,2 @@ unsafe extern "C" fn tool(out: *mut ae::PF_SuiteTool) -> ae::PF_Err {
+@@ -86,4 +111,3 @@ unsafe extern "C" fn tool(out: *mut ae::PF_SuiteTool) -> ae::PF_Err {
+@@ -93,3 +117,6 @@ unsafe extern "C" fn extended_tool(out: *mut ae::PF_ExtendedSuiteTool) -> ae::PF
+@@ -98,3 +125,8 @@ unsafe extern "C" fn extended_tool(out: *mut ae::PF_ExtendedSuiteTool) -> ae::PF
+@@ -117,0 +150,33 @@ impl Module {
+@@ -142,6 +207,2 @@ impl Module {
+@@ -356,0 +418,2 @@ impl Module {
+@@ -367 +429,0 @@ impl Module {
+@@ -709,0 +772 @@ impl During {
+@@ -726,0 +790,4 @@ impl During {
+@@ -874,0 +942,35 @@ pub(super) mod tests {
+@@ -1216 +1318,4 @@ pub(super) mod tests {
+@@ -1277,0 +1383,25 @@ pub(super) mod tests {
+@@ -1291 +1421 @@ pub(super) mod tests {
++++ b/crates/bae-aex-runner/src/using.rs
+@@ -1240,0 +1241,13 @@ impl Use {
++++ b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+@@ -170,0 +171,75 @@ pub(crate) struct Asked<'a> {
+@@ -172 +247 @@ pub(crate) struct Asked<'a> {
+@@ -177,0 +253 @@ pub(crate) fn interface() -> Interface {
+@@ -265 +341 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
+@@ -383,0 +460,4 @@ impl Own {
+@@ -1409 +1489 @@ mod tests {
++++ b/crates/bae-ui-motion/src/viewer/plugin_handles.rs
+@@ -225 +225 @@ pub(crate) fn frame(
++++ b/crates/bae-ui-motion/src/actions.rs
+@@ -3127 +3127 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &Shar
+@@ -5459,0 +5460,5 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
+@@ -5463,0 +5469,5 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
+@@ -5773,0 +5784,4 @@ pub(crate) const ZH: &[(&str, &str)] = &[
++++ b/crates/bae-ui-motion/src/arbitrary_keys.rs
+@@ -0,0 +1,294 @@
++++ b/crates/bae-ui-motion/src/artwork.rs
+@@ -205,0 +206,8 @@ impl Clipboard {
++++ b/crates/bae-ui-motion/src/lib.rs
+@@ -26,0 +27 @@ mod ae_shells;
++++ b/crates/bae-ui-motion/src/menus.rs
+@@ -99 +99 @@ impl Facts {
++++ b/crates/bae-ui-motion/src/effects/controls.rs
+@@ -1310,0 +1311 @@ fn params(
+@@ -1315,0 +1317 @@ fn params(
+@@ -1335,0 +1338 @@ fn param_row(
+@@ -1336,0 +1340,3 @@ fn param_row(
+@@ -1523,0 +1530,12 @@ fn param_row(
+@@ -2002,3 +2020,10 @@ fn param_row(
+@@ -2443,0 +2469,20 @@ fn text_field(ui: &mut Ui, id: egui::Id, model: &str) -> Edit {
+@@ -2447,0 +2493 @@ fn text_field(ui: &mut Ui, id: egui::Id, model: &str) -> Edit {
+@@ -2455,0 +2502 @@ fn slider_area(
+@@ -2488 +2535,11 @@ fn slider_area(
+@@ -3068,2 +3125,11 @@ mod tests {
++++ b/crates/bae-aex-host/src/gpu.rs
+@@ -17 +17 @@
+@@ -28 +28 @@ pub enum GpuFramework {
++++ b/crates/bae-aex-host/src/model.rs
+@@ -318 +317,0 @@ pub fn param_def(p: &ParamDescriptor) -> ModelParam {
+@@ -440,0 +440,17 @@ mod tests {
+@@ -450,0 +467 @@ mod tests {
++++ b/crates/bae-aex-host/src/params.rs
+@@ -268,0 +269,12 @@ pub enum ParamKind {
+@@ -287,0 +300,3 @@ pub struct ParamDescriptor {
+@@ -598,0 +614 @@ mod tests {
++++ b/crates/bae-aex-host/src/ui.rs
+@@ -46,0 +47,3 @@ pub struct Interface {
+@@ -62,0 +66,4 @@ pub struct Interface {
+@@ -65,0 +73 @@ impl Interface {
+@@ -85,0 +94,2 @@ pub enum Window {
+@@ -191,0 +202,3 @@ pub struct UiAnswer {
++++ b/crates/bae-aex-runner/Cargo.toml
+@@ -165,0 +166,16 @@ crate-type = ["cdylib"]
++++ b/crates/bae-aex-runner/examples/device_answers.rs
+@@ -0,0 +1,86 @@
++++ b/crates/bae-aex-runner/examples/port_answers.rs
+@@ -0,0 +1,104 @@
++++ b/crates/bae-aex-runner/examples/sampling_answers.rs
+@@ -0,0 +1,135 @@
++++ b/crates/bae-aex-runner/examples/slider_answers.rs
+@@ -0,0 +1,127 @@
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -45,3 +45,3 @@ PF AE App Suite	PF_AppProgressDialogUpdate	pretends	进度窗口不出现，永
+@@ -61 +61 @@ command	PF_Cmd_COMPLETELY_GENERAL	part	同一个图层上的 AE 插件之间能
+@@ -79 +79 @@ arbitrary data function	PF_Arbitrary_SCAN_FUNC	part	粘贴到选中的对应属
+@@ -82 +82 @@ parameter type	PF_Param_CUSTOM	unused	已停用的类型，现有自绘和自定
+@@ -94,2 +94,2 @@ callback	info_draw_text	part	点、拖、悬停自绘控件时显示在信息面
+@@ -133,3 +133,5 @@ field	offscreen_opengl_contextPV	none	现有 GPU 后端未提供离屏 OpenGL 
+@@ -139,4 +141,4 @@ field	fcd_table	none	现有采样直接计算，不生成旧取样表，缺 AE 
+@@ -146,4 +148,4 @@ field	motion_dB	part	读取分场素材的高质量分场设置，未接写入
++++ b/crates/bae-aex-runner/gen/beside.tsv
+@@ -14 +14 @@ GPU	框架		DirectX 12	一半	Windows 已接声明支持的效果，未接受设
++++ b/crates/bae-aex-runner/src/gpu.rs
+@@ -3 +3 @@
+@@ -17,0 +18,2 @@ mod directx;
+@@ -25 +27 @@ pub(crate) fn device() -> Option<&'static Device> {
+@@ -71,3 +73,23 @@ pub(crate) fn offered(directx: bool) -> impl Iterator<Item = &'static Device> {
+@@ -94,0 +117,2 @@ enum Backend {
+@@ -120,0 +145,2 @@ impl Device {
+@@ -136,0 +163,7 @@ impl Device {
+@@ -164,0 +198,2 @@ impl Device {
+@@ -175,0 +211,2 @@ impl Device {
+@@ -187,0 +225,2 @@ impl Device {
+@@ -200,0 +240,2 @@ impl Device {
+@@ -243,2 +284,3 @@ pub(crate) fn new_world(
++++ b/crates/bae-aex-runner/src/gpu/opencl.rs
+@@ -0,0 +1,329 @@
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -4900,10 +4899,0 @@ sampler!(area_sample_premul16, ae::PF_Pixel16, Sampling::AreaPremul);
+@@ -5521 +5511 @@ fn util_callbacks() -> ae::_PF_UtilCallbacks {
+@@ -5524 +5514 @@ fn util_callbacks() -> ae::_PF_UtilCallbacks {
+@@ -5747,2 +5737,2 @@ pub struct Module {
+@@ -5816 +5806 @@ impl Module {
+@@ -5846 +5836 @@ impl Module {
+@@ -8258,0 +8249,28 @@ fn number(v: f32) -> f64 {
+@@ -8378,0 +8397 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
+@@ -8389,0 +8409,32 @@ pub(crate) mod tests {
+@@ -12011,0 +12063,39 @@ pub(crate) mod tests {
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -57,0 +58 @@ impl Editor {
+@@ -81,2 +82,25 @@ pub(super) static CUSTOM_UI_SUITE: ae::PF_EffectCustomUISuite2 = ae::PF_EffectCu
+@@ -84 +108,2 @@ unsafe extern "C" fn tool(out: *mut ae::PF_SuiteTool) -> ae::PF_Err {
+@@ -86,4 +111,3 @@ unsafe extern "C" fn tool(out: *mut ae::PF_SuiteTool) -> ae::PF_Err {
+@@ -93,3 +117,6 @@ unsafe extern "C" fn extended_tool(out: *mut ae::PF_ExtendedSuiteTool) -> ae::PF
+@@ -98,3 +125,8 @@ unsafe extern "C" fn extended_tool(out: *mut ae::PF_ExtendedSuiteTool) -> ae::PF
+@@ -117,0 +150,33 @@ impl Module {
+@@ -142,6 +207,2 @@ impl Module {
+@@ -356,0 +418,2 @@ impl Module {
+@@ -367 +429,0 @@ impl Module {
+@@ -709,0 +772 @@ impl During {
+@@ -726,0 +790,4 @@ impl During {
+@@ -874,0 +942,38 @@ pub(super) mod tests {
+@@ -1216 +1321,4 @@ pub(super) mod tests {
+@@ -1277,0 +1386,25 @@ pub(super) mod tests {
+@@ -1291 +1424 @@ pub(super) mod tests {
++++ b/crates/bae-aex-runner/src/paths.rs
+@@ -505,10 +504,0 @@ pub(crate) static PATH_DATA_SUITE: ae::PF_PathDataSuite1 = ae::PF_PathDataSuite1
+@@ -561,2 +551,2 @@ pub(crate) static BATCH_SAMPLING_SUITE: ae::PF_BatchSamplingSuite1 = ae::PF_Batc
++++ b/crates/bae-aex-runner/src/sample.rs
+@@ -9,0 +10,25 @@ use crate::host::unfixed;
++++ b/crates/bae-aex-runner/src/using.rs
+@@ -1240,0 +1241,13 @@ impl Use {
++++ b/crates/bae-aex/src/effect.rs
+@@ -6112,0 +6113 @@ mod tests {
+@@ -6158,0 +6160 @@ mod tests {
+@@ -6309,0 +6312 @@ mod tests {
+@@ -6361,0 +6365 @@ mod tests {
++++ b/crates/bae-aex/src/effect/dialog.rs
+@@ -659,0 +660,10 @@ impl AexEffect {
+@@ -1391,0 +1402 @@ mod tests {
++++ b/crates/bae-aex/tests/point_defaults.rs
+@@ -33,0 +34 @@ fn param(index: u32, kind: ParamKind) -> ParamDescriptor {
++++ b/crates/bae-ui-motion/src/effects/controls.rs
+@@ -1310,0 +1311 @@ fn params(
+@@ -1315,0 +1317 @@ fn params(
+@@ -1335,0 +1338 @@ fn param_row(
+@@ -1336,0 +1340,3 @@ fn param_row(
+@@ -1523,0 +1530,12 @@ fn param_row(
+@@ -2002,3 +2020,10 @@ fn param_row(
+@@ -2443,0 +2469,20 @@ fn text_field(ui: &mut Ui, id: egui::Id, model: &str) -> Edit {
+@@ -2447,0 +2493 @@ fn text_field(ui: &mut Ui, id: egui::Id, model: &str) -> Edit {
+@@ -2455,0 +2502 @@ fn slider_area(
+@@ -2488 +2535,11 @@ fn slider_area(
+@@ -3068,2 +3125,11 @@ mod tests {
++++ b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+@@ -170,0 +171,75 @@ pub(crate) struct Asked<'a> {
+@@ -172 +247 @@ pub(crate) struct Asked<'a> {
+@@ -177,0 +253 @@ pub(crate) fn interface() -> Interface {
+@@ -265 +341 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
+@@ -383,0 +460,4 @@ impl Own {
+@@ -1409 +1489 @@ mod tests {
++++ b/crates/bae-ui-motion/src/viewer/plugin_handles.rs
+@@ -225 +225 @@ pub(crate) fn frame(
++++ b/docs/reference/ae/plugin-interface.tsv
+@@ -1113 +1113 @@
+@@ -1125 +1125 @@
++++ b/docs/spec/aex-compat.md
+@@ -405,2 +405,3 @@ BAE 对应：19 的三级线程（`SERIAL_GLOBAL` / `SERIAL_INSTANCE` / `CONCURR
+@@ -411 +412 @@ BAE 对应：19 的三级线程（`SERIAL_GLOBAL` / `SERIAL_INSTANCE` / `CONCURR
+@@ -522,0 +524,2 @@ AEGP RenderQueue Monitor 的监听器可以在通用插件启动时登记。即
+@@ -698 +701 @@ AEGP RenderQueue Monitor 的监听器可以在通用插件启动时登记。即
