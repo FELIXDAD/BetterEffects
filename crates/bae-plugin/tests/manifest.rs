@@ -23,6 +23,20 @@ fn load(dir: &str) -> Package {
 }
 
 #[test]
+fn panel_api_examples_use_only_requested_permissions() {
+    for (name, graph) in [("panel-align", false), ("node-graph", true)] {
+        let package = load(&format!("plugins/examples/{name}"));
+        let permissions = &package.manifest.permissions;
+        assert_eq!(package.manifest.panels.len(), 1);
+        assert_eq!(package.manifest.panels[0].id, name);
+        assert!(permissions.network.is_empty() && permissions.filesystem.is_empty());
+        assert_eq!(permissions.storage, graph);
+        assert_eq!(permissions.effects, graph);
+        assert_eq!(permissions.render, graph);
+    }
+}
+
+#[test]
 fn vignette_example() {
     let p = load("plugins/examples/vignette");
     assert_eq!(p.id(), "com.example.vignette");
