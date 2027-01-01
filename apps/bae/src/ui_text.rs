@@ -358,9 +358,14 @@ fn ui_source_lines() -> Vec<(String, String)> {
 }
 
 /// String literals of the UI crates' non-test code, with their location.
-fn ui_source_literals() -> Vec<(String, String)> {
+fn ui_source_literals(lines: impl IntoIterator<Item = (String, String)>) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for (at, line) in ui_source_lines() {
+    for (at, line) in lines {
+        // Like tests.rs, split test modules contain document text that the
+        // editor must handle, not labels drawn in the UI fonts.
+        if at.contains("/tests/") {
+            continue;
+        }
         let mut rest = line.as_str();
         while let Some(start) = rest.find('"') {
             let after = &rest[start + 1..];
@@ -370,6 +375,20 @@ fn ui_source_literals() -> Vec<(String, String)> {
         }
     }
     out
+}
+
+#[test]
+fn glyph_scan_keeps_the_type_tool_but_excludes_its_editing_samples() {
+    let source = ("viewer/type_tool.rs:1".to_owned(), "\"Label\"".to_owned());
+    let fixture = (
+        "viewer/tests/type_tool/deletion.rs:1".to_owned(),
+        "\"Sample\"".to_owned(),
+    );
+    let literals = ui_source_literals([source, fixture]);
+    assert_eq!(
+        literals,
+        [("viewer/type_tool.rs:1".to_owned(), "Label".to_owned())]
+    );
 }
 
 #[test]
@@ -391,7 +410,7 @@ fn ui_text_glyphs_are_in_the_ui_fonts() {
             }
         }
     }
-    texts.extend(ui_source_literals());
+    texts.extend(ui_source_literals(ui_source_lines()));
     texts.push(("egui's own glyphs".into(), EGUI_GLYPHS.into()));
     texts.push(("Japanese".into(), japanese_sample()));
     // Korean: every Hangul syllable (the Korean system font has them all).
