@@ -9,7 +9,7 @@ move.onclick = async () => {
         if (layers.length < 2) throw Error(zh ? "请至少选两层" : "Select two or more layers");
         await bae.run(layers.slice(1).map((layer, i) => ({
             id: "layer.shift_time",
-            params: {layers: [layer], delta: 70560000 * (i + 1)}
+            params: {layers: [layer], delta: bae.SECOND / 10 * (i + 1)}
         })));
     } catch (e) {
         statusLine.textContent = e.message;
