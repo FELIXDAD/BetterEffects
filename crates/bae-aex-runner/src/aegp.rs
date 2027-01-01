@@ -1240,6 +1240,7 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         n if n == ae::kAEGPItemSuite => items::suite(version)?,
         n if n == ae::kAEGPRenderQueueSuite => queue::queue_suite(version)?,
         n if n == ae::kAEGPTrackerUtilitySuite && v(1) => (&raw const tracker::UTILITY).cast(),
+        n if n == ae::kAEGPTrackerSuite && v(1) => (&raw const tracker::SUITE).cast(),
         n if n == ae::kAEGPRQItemSuite => queue::item_suite(version)?,
         n if n == ae::kAEGPOutputModuleSuite => queue::module_suite(version)?,
         n if n == ae::kAEGPFootageSuite => footage::suite(version)?,
