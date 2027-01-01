@@ -17,12 +17,12 @@ pub enum Level {
     Content,
     /// A script: it does what BAE lets it do.
     Script,
-    /// A program, or an AE extension: it can do everything the user can.
+    /// A program, or a script made for After Effects: it can do everything the user can.
     Native,
 }
 
-/// The key of what an AE extension can do ([`Grant::key`]).
-pub(crate) const AE_EXTENSION: &str = "ae_extension";
+/// The key of what a script made for After Effects can do ([`Grant::key`]).
+pub(crate) const AE_SCRIPT: &str = "ae_script";
 
 /// Whether there is a library in it, which BAE would load.
 pub(crate) fn has_library(m: &PluginManifest) -> bool {
@@ -35,7 +35,7 @@ pub(crate) fn has_library(m: &PluginManifest) -> bool {
 impl Level {
     pub fn of(manifest: &PluginManifest) -> Self {
         let m = manifest;
-        if has_library(m) || !m.ae_extensions.is_empty() {
+        if has_library(m) || !m.ae_scripts.is_empty() {
             return Level::Native;
         }
         match m.script.is_some()
@@ -76,9 +76,9 @@ impl Grant {
             project: Some(ProjectAccess::None),
             ..Default::default()
         };
-        let mut ae_extension = false;
+        let mut ae_script = false;
         for key in keys {
-            ae_extension |= key == AE_EXTENSION;
+            ae_script |= key == AE_SCRIPT;
             match key.split_once(':').unwrap_or((key, "")) {
                 ("project", "write") => asked.project = Some(ProjectAccess::Write),
                 ("project", "read") => asked.project = Some(ProjectAccess::Read),
@@ -91,7 +91,7 @@ impl Grant {
                 _ => {}
             }
         }
-        grants(&asked, ae_extension)
+        grants(&asked, ae_script)
     }
 
     pub fn sentence(&self) -> String {
@@ -120,7 +120,7 @@ impl Ask {
         if level == Level::Content {
             return None;
         }
-        let grants = grants(&manifest.permissions, !manifest.ae_extensions.is_empty());
+        let grants = grants(&manifest.permissions, !manifest.ae_scripts.is_empty());
         let mut hasher = Sha256::new();
         let (id, version) = (&manifest.plugin.id, &manifest.plugin.version);
         hasher.update(format!("{id}\n{version}\n{fingerprint}\n"));
@@ -141,11 +141,11 @@ impl Ask {
 
 /// Everything a manifest asks for. (That a script runs is said by [`Level`].) A script made for
 /// After Effects has no list of what it needs: nobody can hold it to one.
-fn grants(p: &bae_plugin::manifest::Permissions, ae_extension: bool) -> Vec<Grant> {
+fn grants(p: &bae_plugin::manifest::Permissions, ae_script: bool) -> Vec<Grant> {
     let mut all = Vec::new();
     let project = p.project.unwrap_or(ProjectAccess::Read);
     all.push(
-        match if ae_extension {
+        match if ae_script {
             ProjectAccess::Write
         } else {
             project
@@ -158,10 +158,10 @@ fn grants(p: &bae_plugin::manifest::Permissions, ae_extension: bool) -> Vec<Gran
             ),
         },
     );
-    if ae_extension {
+    if ae_script {
         let mut grant = Grant::new(
-            AE_EXTENSION,
-            "Open a page that can use the network and read files and, if enabled in Preferences, write files and start other programs",
+            AE_SCRIPT,
+            "Read files and, if enabled in Preferences, write files, use the network and start other programs",
         );
         grant.serious = true;
         all.push(grant);
@@ -251,11 +251,11 @@ mod tests {
         assert!(has_library(&native));
 
         // What After Effects runs asks for all of it, whatever its author says.
-        let script = manifest("[[ae_extension]]\nid = \"a\"\nname = \"A\"\nfolder = \"panel\"");
+        let script = manifest("[[ae_script]]\nid = \"a\"\nname = \"A\"\nfile = \"a.jsx\"");
         let ask = Ask::of(&script, "f", None).unwrap();
         assert!(ask.level == Level::Native && !has_library(&script));
         let keys: Vec<String> = ask.grants.iter().map(|g| g.key.clone()).collect();
-        assert_eq!(keys, ["project:write", AE_EXTENSION]);
+        assert_eq!(keys, ["project:write", AE_SCRIPT]);
         assert_eq!(Grant::of_keys(&keys), ask.grants);
     }
 

@@ -698,10 +698,9 @@ fn approve(about: &str, ask: &Ask, again: &str) -> Answer {
 
 /// How what it asks for begins.
 fn asks(ask: &Ask) -> &'static str {
-    let script = ask.grants.iter().any(|g| g.key == crate::ask::AE_EXTENSION);
+    let script = ask.grants.iter().any(|g| g.key == crate::ask::AE_SCRIPT);
     match ask.level {
-        _ if script => "It is an extension panel, which could:",
-        Level::Native => {
+        Level::Native if !script => {
             "It is a program of its own and can do everything you can. It says that it will:"
         }
         _ => "It carries a script, which could:",

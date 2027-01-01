@@ -87,9 +87,9 @@ pub struct PluginManifest {
     /// `[[template]]`: projects to begin a new one from.
     #[serde(default, rename = "template")]
     pub templates: Vec<FileDecl>,
-    /// `[[ae_extension]]`: extensions made for After Effects (API 1.1).
-    #[serde(default, rename = "ae_extension")]
-    pub ae_extensions: Vec<FileDecl>,
+    /// `[[ae_script]]`: scripts made for After Effects (API 1.1).
+    #[serde(default, rename = "ae_script")]
+    pub ae_scripts: Vec<FileDecl>,
     /// `[market]`: what the plug-in market shows beside `[plugin]`.
     #[serde(default)]
     pub market: Option<MarketInfo>,
@@ -183,7 +183,7 @@ pub const MARKET_CATEGORIES: &[&str] = &[
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MarketInfo {
-    /// What it mainly is, of what is in it (API 1.1): `ae-extension`.
+    /// What it mainly is, of what is in it (API 1.1): `ae-script`.
     #[serde(default)]
     pub kind: Option<String>,
     /// One of [`MARKET_CATEGORIES`]; with API 1.1 one of its main kind.
@@ -1012,7 +1012,6 @@ pub struct FileDecl {
     /// Default display name.
     pub name: String,
     /// The file (package-relative).
-    #[serde(default)]
     pub file: String,
     /// Where the market lists it, of the categories of its kind (API 1.1).
     #[serde(default)]
@@ -1020,9 +1019,9 @@ pub struct FileDecl {
     /// Description.
     #[serde(default)]
     pub description: String,
-    /// Package relative path to the extension or plug-in bundle.
+    /// `[[ae_script]]`: it draws a panel, which is in the Window menu.
     #[serde(default)]
-    pub folder: String,
+    pub panel: bool,
 }
 
 /// A table of files: `[[preset]]` and the like ([`PluginManifest::file_tables`]).
@@ -1042,6 +1041,8 @@ pub struct FileTable<'a> {
 pub const PRESET_EXTENSIONS: &[&str] = &["baepreset", "ffx"];
 /// What a `[[template]]` can be.
 pub const TEMPLATE_EXTENSIONS: &[&str] = &["bae", "baez"];
+/// What an `[[ae_script]]` can be: one that nobody can read (`.jsxbin`) is not among them.
+pub const AE_SCRIPT_EXTENSIONS: &[&str] = &["jsx", "js"];
 /// What the pictures of `[market]` can be.
 pub const PICTURE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
@@ -1248,12 +1249,7 @@ impl PluginManifest {
         files.extend(self.commands.iter().map(|c| c.schema.as_str()));
         files.extend(self.panels.iter().map(|p| p.page.as_str()));
         let tables = self.file_tables();
-        files.extend((tables.iter()).flat_map(|t| {
-            t.files
-                .iter()
-                .filter(|f| !f.file.is_empty())
-                .map(|f| f.file.as_str())
-        }));
+        files.extend((tables.iter()).flat_map(|t| t.files.iter().map(|f| f.file.as_str())));
         if let Some(market) = &self.market {
             files.extend(market.cover.as_deref());
             files.extend(market.screenshots.iter().map(String::as_str));
@@ -1272,10 +1268,10 @@ impl PluginManifest {
         };
         [
             table(
-                "ae_extension",
-                "ae-extension",
-                &self.ae_extensions[..],
-                &[],
+                "ae_script",
+                "ae-script",
+                &self.ae_scripts[..],
+                AE_SCRIPT_EXTENSIONS,
                 true,
             ),
             table(
@@ -1487,17 +1483,10 @@ impl Validator {
                 if f.name.trim().is_empty() {
                     self.err("name must not be empty");
                 }
-                if table.name == "ae_extension" {
-                    if f.folder.is_empty() || !f.file.is_empty() {
-                        self.err("an extension needs its `folder` and nothing else");
-                    }
-                    self.path(&f.folder);
-                } else {
-                    if !f.folder.is_empty() {
-                        self.err("only an [[ae_extension]] has a folder");
-                    }
-                    self.path(&f.file);
-                    self.extension(&f.file, table.extensions);
+                self.path(&f.file);
+                self.extension(&f.file, table.extensions);
+                if f.panel && table.name != "ae_script" {
+                    self.err("only an [[ae_script]] can be a `panel`");
                 }
             }
         }

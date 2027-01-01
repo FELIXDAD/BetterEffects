@@ -28,7 +28,7 @@ pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
             asked.ask.grants.clone(),
             asked.staged.repository().map(ToString::to_string),
             !asked.staged.manifest().effects.is_empty(),
-            !asked.staged.manifest().ae_extensions.is_empty(),
+            !asked.staged.manifest().ae_scripts.is_empty(),
         )
     };
     let window = egui::Id::new("market ask");
@@ -36,11 +36,7 @@ pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
     let shown = dialog::window(ctx, window, title, |ui| {
         ui.set_width(WIDTH);
         ui.spacing_mut().item_spacing.y = 8.0;
-        let question = tr(if script {
-            "{name} {version} can:"
-        } else {
-            "{name} {version} carries a script. It could:"
-        });
+        let question = tr("{name} {version} carries a script. It could:");
         let question = question.replace("{name}", &name);
         let question = question.replace("{version}", &version);
         ui.label(RichText::new(question).color(color::TEXT_STRONG));
