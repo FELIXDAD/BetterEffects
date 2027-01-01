@@ -28,7 +28,16 @@
   <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/bae-hero.jpg" alt="BAE with the blue motion project: composition, timeline and Properties panel; bottom right, the real record of Claude's MCP calls that built this project" width="960">
 </p>
 
-## How fast it renders
+## Eleven times After Effects' score
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/score-en-dark.svg">
+  <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/score-en-light.svg" alt="Overall score: BAE 0.2.4 302,976, After Effects 26.2.1 28,090. 2D: 3,408 against 409; 3D: 4,172 against 404; tracking: 1,956 against 134" width="960">
+</picture>
+
+<sub>Calculated with PugetBench's published formula, on scenes of our own, on the same Mac mini M6; higher is better. [Every test and how it is calculated](docs/performance.md#跑分) (in Chinese)</sub>
+
+## Renders 4 to 14 times as fast
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/speed-en-dark.svg">
