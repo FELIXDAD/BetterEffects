@@ -1,0 +1,37 @@
+name: Market checks combinedwin4
+on:
+  push:
+    branches: [tmp/market018-combinedwin4]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_LANG: en
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-windows
+          save-if: false
+      - name: Check combinedwin4
+        if: always()
+        run: |
+          git checkout -q b922f17ad03efbb3e514853fbad7323d379f2ce4
+          failed=0
+          cargo clippy --locked --keep-going -p bae -p bae-shell -p bae-ui -p bae-ui-market -p bae-ui-motion -p bae-ui-collab -p bae-aex --all-targets --no-deps --message-format short -- -D warnings || failed=1
+          exit $failed
