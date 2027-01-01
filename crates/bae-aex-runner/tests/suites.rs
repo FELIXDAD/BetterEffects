@@ -75,7 +75,13 @@ fn optional_windows_keep_working_without_a_desktop_host() {
     ] {
         let reply = format!("answer {name} 0");
         assert_eq!(log.matches(&reply).count(), 2, "{name}\n{log}");
-        if !name.contains("ProgressDialog") {
+        // A matched restore just pops the hidden editor's save slot.
+        if name == "PF_RestoreBackgroundState" {
+            assert!(
+                !log.contains("PF_RestoreBackgroundState: no visible host"),
+                "{log}"
+            );
+        } else if !name.contains("ProgressDialog") {
             let warning = if name == "AEGP_ShowHideAllFloaters" {
                 format!("BAE has no {name} of plug-ins yet")
             } else {
