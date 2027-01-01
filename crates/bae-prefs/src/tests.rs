@@ -96,8 +96,8 @@ fn keys_unique_and_defaults_valid() {
     // more of what a level decides (the size while playing, frames at once, a plug-in's
     // processes, a movie's decoders), whether floating panels are windows of their own, and whether
     // its own Quick Search takes FX Console's place. The selected After Effects
-    // version (folders.ae_version), dictionary tips and response motion are counted.
-    assert_eq!(schema::all().len(), 244);
+    // version (folders.ae_version), dictionary tips, response motion and interface size are counted.
+    assert_eq!(schema::all().len(), 245);
     for p in schema::all() {
         assert!(seen.insert(p.key), "duplicate key {}", p.key);
         let v = defaults.get(p.key).unwrap();
@@ -147,6 +147,7 @@ fn ae_defaults() {
     assert!(p.bool(keys::SPLIT_LAYERS_ABOVE));
     assert!(!p.bool(keys::CENTER_SHAPE_ANCHOR));
     assert_eq!(p.str(keys::COLOR_THEME), "darkest");
+    assert_eq!(p.str(keys::INTERFACE_SIZE), "auto");
     assert_eq!(p.int(keys::GRID_SPACING), 80);
     assert_eq!(p.int(keys::GRID_SUBDIVISIONS), 4);
     assert_eq!(p.color(keys::GRID_COLOR), [0, 0x80, 0]);

@@ -53,7 +53,7 @@ impl VersionedSettings for WindowState {
 
 impl WindowState {
     /// Smallest window we restore (anything smaller is treated as corrupt).
-    const MIN_SIZE: [f64; 2] = [640.0, 400.0];
+    const MIN_SIZE: [f64; 2] = bae_ui::settings::MIN_WINDOW;
 
     /// Window attributes restoring this state. A saved position is only used if
     /// it is still on a connected monitor (displays change between sessions).
