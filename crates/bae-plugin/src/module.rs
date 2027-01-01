@@ -16,6 +16,7 @@
 //! entries.
 
 use bae_model::ColdSort as _;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -46,6 +47,7 @@ type PackageProblems = Vec<(PathBuf, Vec<Diagnostic>)>;
 /// The running plugin host (an app resource).
 #[derive(Clone, Debug)]
 pub struct PluginRuntime {
+    withdrawn: Arc<Mutex<BTreeSet<String>>>,
     host: Arc<Mutex<PluginHost>>,
     registries: AppEffectRegistries,
     problems: Arc<Mutex<PackageProblems>>,
@@ -60,6 +62,8 @@ pub struct PluginFile {
     pub plugin: String,
     /// The plug-in's name.
     pub plugin_name: String,
+    /// Its id in the plug-in.
+    pub id: String,
     /// The name of what is in the file.
     pub name: String,
     /// What the plug-in says of it.
@@ -80,6 +84,7 @@ impl PluginRuntime {
             host.set_trials(Trials::new(settings.clone(), notices.clone()));
         }
         Self {
+            withdrawn: Arc::default(),
             settings,
             host: Arc::new(Mutex::new(host)),
             registries,
@@ -98,20 +103,38 @@ impl PluginRuntime {
         f(&self.host.lock())
     }
 
+    /// Honor withdrawals for the session even when preferences cannot be written.
+    pub fn withdraw(&self, id: &str) -> bool {
+        self.withdrawn.lock().insert(id.to_owned())
+    }
+
+    /// Whether this session is blocking the installed version, even with read-only settings.
+    pub fn is_withdrawn(&self, id: &str) -> bool {
+        self.withdrawn.lock().contains(id)
+    }
+
+    /// The installed version has been checked and is no longer withdrawn.
+    pub fn clear_withdrawal(&self, id: &str) {
+        self.withdrawn.lock().remove(id);
+    }
+
     /// The host, with what the user decided about plug-ins as it is on the disk now.
     fn host_as_set(&self) -> parking_lot::MutexGuard<'_, PluginHost> {
         let settings = self.settings.as_ref().map(|file| file.load().value);
         let mut host = self.host.lock();
-        if let Some(settings) = settings {
-            let slow = settings.disabled.iter().filter(|id| settings.too_slow(id));
-            host.set_slow(slow.cloned().collect());
-            host.set_disabled(settings.disabled);
-        }
+        let mut settings = settings.unwrap_or_default();
+        let slow = settings.disabled.iter().filter(|id| settings.too_slow(id));
+        host.set_slow(slow.cloned().collect());
+        settings
+            .disabled
+            .extend(self.withdrawn.lock().iter().cloned());
+        host.set_disabled(settings.disabled);
         host
     }
 
     fn files(
         &self,
+        kind: &str,
         which: impl Fn(&crate::PluginManifest) -> &[crate::manifest::FileDecl],
     ) -> Vec<PluginFile> {
         let host = self.host.lock();
@@ -121,25 +144,56 @@ impl PluginRuntime {
                 continue;
             };
             let manifest = &plugin.package.manifest;
-            files.extend(which(manifest).iter().map(|file| PluginFile {
-                plugin: manifest.plugin.id.clone(),
-                plugin_name: manifest.plugin.name.clone(),
-                name: file.name.clone(),
-                description: file.description.clone(),
-                path: file.file.split('/').fold(root.clone(), |p, s| p.join(s)),
+            files.extend(which(manifest).iter().map(|file| {
+                PluginFile {
+                    plugin: manifest.plugin.id.clone(),
+                    plugin_name: manifest.plugin.name.clone(),
+                    id: file.id.clone(),
+                    name: plugin
+                        .package
+                        .locale
+                        .get(&[kind, &file.id, "name"])
+                        .unwrap_or(&file.name)
+                        .to_owned(),
+                    description: file.description.clone(),
+                    path: file.file.split('/').fold(root.clone(), |p, s| p.join(s)),
+                }
             }));
         }
         files
     }
 
+    /// The folders of the effect plug-ins made for After Effects in the loaded plug-ins, for this
+    /// system.
+    pub fn ae_plugins(&self) -> Vec<PathBuf> {
+        let os = std::env::consts::OS;
+        self.folders(|m| {
+            (m.ae_plugins.iter())
+                .filter_map(|one| one.for_system(os))
+                .collect()
+        })
+    }
+
+    fn folders(&self, which: impl Fn(&crate::PluginManifest) -> Vec<&str>) -> Vec<PathBuf> {
+        let host = self.host.lock();
+        let mut folders = Vec::new();
+        for plugin in host.plugins() {
+            if let Some(root) = &plugin.package.root {
+                let below = |folder: &str| folder.split('/').fold(root.clone(), |p, s| p.join(s));
+                folders.extend(which(&plugin.package.manifest).into_iter().map(below));
+            }
+        }
+        folders
+    }
+
     /// The animation presets of the loaded plug-ins.
     pub fn presets(&self) -> Vec<PluginFile> {
-        self.files(|m| &m.presets)
+        self.files("preset", |m| &m.presets)
     }
 
     /// Their project templates.
     pub fn templates(&self) -> Vec<PluginFile> {
-        self.files(|m| &m.templates)
+        self.files("template", |m| &m.templates)
     }
 
     /// The scripts of the loaded plug-ins that are in a menu.
@@ -448,11 +502,9 @@ struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     isolation: Option<&'static str>,
     effects: Vec<String>,
-    /// Animation presets and project templates, by name.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    presets: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    templates: Vec<String>,
+    /// Animation presets, project templates and the like, by name: `presets`, `ae_scripts`.
+    #[serde(flatten)]
+    files: BTreeMap<String, Vec<String>>,
     problems: Vec<String>,
 }
 
@@ -537,11 +589,12 @@ fn list(
                     .iter()
                     .map(|e| c.manifest.effect_full_id(e))
                     .collect(),
-                presets: (c.manifest.presets.iter())
-                    .map(|f| f.name.clone())
-                    .collect(),
-                templates: (c.manifest.templates.iter())
-                    .map(|f| f.name.clone())
+                files: (c.manifest.file_tables().iter())
+                    .filter(|table| !table.files.is_empty())
+                    .map(|table| {
+                        let names = table.files.iter().map(|f| f.name.clone());
+                        (format!("{}s", table.name), names.collect())
+                    })
                     .collect(),
                 problems,
             }
@@ -555,8 +608,7 @@ fn list(
         status: "failed",
         isolation: None,
         effects: Vec::new(),
-        presets: Vec::new(),
-        templates: Vec::new(),
+        files: BTreeMap::new(),
         problems: diags.iter().map(ToString::to_string).collect(),
     }));
     rows.cold_sort_by(|a, b| (&a.id, &a.version).cmp(&(&b.id, &b.version)));
@@ -600,9 +652,9 @@ fn list(
         for e in &r.effects {
             println!("            effect {e}");
         }
-        for (what, names) in [("preset", &r.presets), ("template", &r.templates)] {
+        for (what, names) in &r.files {
             for name in names {
-                println!("            {what} {name}");
+                println!("            {} {name}", what.trim_end_matches('s'));
             }
         }
         for p in &r.problems {
