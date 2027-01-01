@@ -339,7 +339,7 @@ fn continuous_edits_make_progress_without_restarting_or_repainting_forever() {
             "layer.shift_time",
             json!({"layers":[layer],"delta":SEC/4}),
         );
-        h.frame(&mut tl, vec![], Modifiers::NONE);
+        h.raw_frame(&mut tl, vec![]);
         let target = tl.last_bars[0].1.center();
         let grip = tl.motion_anchor(&layer, None, target).unwrap();
         assert!(grip.x > previous && grip.x < target.x);
@@ -347,13 +347,17 @@ fn continuous_edits_make_progress_without_restarting_or_repainting_forever() {
         previous = grip.x;
     }
     for _ in 0..24 {
-        h.frame(&mut tl, vec![], Modifiers::NONE);
+        h.raw_frame(&mut tl, vec![]);
     }
     assert!(
         tl.motion_anchor(&layer, None, tl.last_bars[0].1.center())
             .is_none()
     );
-    assert!(!h.ctx.has_requested_repaint());
+    assert!(
+        !h.ctx.has_requested_repaint(),
+        "{:?}",
+        h.ctx.repaint_causes()
+    );
 }
 
 #[test]
