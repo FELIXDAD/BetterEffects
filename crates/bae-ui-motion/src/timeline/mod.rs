@@ -2301,15 +2301,23 @@ impl TimelinePanel {
         let people = crate::presence::others(cx.resources);
         if !people.is_empty() {
             let p = ui.painter().with_clip_rect(body);
-            let busy = self.drag.is_some()
+            // Hold just the local gesture's targets. Independent remote edits
+            // should still arrive while a field remains focused.
+            let busy = if let Some((path, _)) = self.rename.as_ref().or(self.comment_edit.as_ref())
+            {
+                vec![path.clone()]
+            } else if let Some((path, ..)) = &self.expr_edit {
+                vec![path.clone()]
+            } else if self.drag.is_some()
                 || self.switch_drag.is_some()
-                || self.rename.is_some()
                 || self.rename_group.is_some()
-                || self.expr_edit.is_some()
-                || self.comment_edit.is_some()
-                || self.time_edit.is_some()
                 || ui.ctx().egui_is_using_pointer()
-                || ui.ctx().text_edit_focused();
+                || ui.ctx().text_edit_focused()
+            {
+                session.lock().selected_layers.clone()
+            } else {
+                Vec::new()
+            };
             self.peer_motion.get_or_insert_with(Default::default).paint(
                 ui,
                 cx,
@@ -2320,7 +2328,7 @@ impl TimelinePanel {
                 self.rows_offset,
                 &self.bars,
                 &prop_rows,
-                busy,
+                &busy,
                 self.graph_mode || session.lock().is_playing(),
             );
             for (rect, layer) in &layer_rows {
