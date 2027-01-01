@@ -1,0 +1,57 @@
+name: Isolate the ScriptUI control change against the measured plug-in executable
+on:
+  push:
+    branches: ['tmp/aex-019-reclaim-windows*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          rustup toolchain install || rustup show
+          cp tools/ci/measure.py "$RUNNER_TEMP/"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+          git rev-parse HEAD^^ >results/with-controls.txt
+          git diff --stat HEAD^ HEAD^^ |tee results/changes.txt
+          test "$(git rev-parse HEAD^^)" == 23a58cc8f1a18c20925fcb74e8e1a127eeff653e
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure without the four ScriptUI files
+        run: |
+          set -euo pipefail
+          python -u "$RUNNER_TEMP/measure.py" without "$(git rev-parse HEAD^)"
+          python - <<'PY'
+          import json, pathlib
+          measured=json.loads(pathlib.Path("results/without-sizes.json").read_text())
+          print("control change in bytes",55576064-measured["bae.exe"][0])
+          print("runner difference in bytes",3255808-measured["bae-aex-runner.exe"][0])
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: no-controls-executables
+          path: dist/
+          retention-days: 3
+          if-no-files-found: warn
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: no-controls-sizes
+          path: results
+          retention-days: 3
+          if-no-files-found: error
