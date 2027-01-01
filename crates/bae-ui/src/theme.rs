@@ -745,12 +745,31 @@ fn find_system_ui_fonts_uncached() -> Found {
         .first()
         .copied()
         .or_else(|| named(&mut collection, &["SF Pro", "Helvetica Neue", "Segoe UI"]));
+    #[cfg(target_os = "linux")]
+    let ui = ui.or_else(|| {
+        named(
+            &mut collection,
+            &["Noto Sans", "DejaVu Sans", "Liberation Sans"],
+        )
+    });
     let cjk = cjk.first().copied().or_else(|| {
         named(
             &mut collection,
             &["PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei"],
         )
     });
+    #[cfg(target_os = "linux")]
+    let cjk = named(
+        &mut collection,
+        &[
+            "Noto Sans CJK SC",
+            "Noto Sans SC",
+            "Source Han Sans SC",
+            "WenQuanYi Micro Hei",
+            "WenQuanYi Zen Hei",
+        ],
+    )
+    .or(cjk);
     let ja_locale = Language::parse("ja").ok();
     let japanese: Vec<FamilyId> = collection
         .fallback_families(FallbackKey::new(
