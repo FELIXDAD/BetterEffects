@@ -991,13 +991,14 @@ impl Panel for EffectsPanel {
                             }
                             let text = egui::RichText::new(&e.name).color(tint);
                             if !can {
-                                ui.add(egui::Label::new(text).sense(Sense::hover()))
+                                ui.add(egui::Label::new(text).truncate().sense(Sense::hover()))
                                     .on_hover_text(tr("Not available in BAE yet"));
                                 return;
                             }
                             let selected = matches!(&self.selection, Some(Selection::Effect(m)) if *m == e.match_name);
                             let resp = ui.add(
                                 egui::Button::selectable(selected, text)
+                                    .truncate()
                                     .frame_when_inactive(false)
                                     .sense(Sense::click_and_drag()),
                             );
