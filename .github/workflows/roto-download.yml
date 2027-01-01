@@ -1,0 +1,76 @@
+name: Roto model loopback, UI and incremental size
+on:
+  push:
+    branches: [tmp/roto-net-019-download]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  RUST_BACKTRACE: '1'
+jobs:
+  loopback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev libgtk-3-dev libvulkan1 >/dev/null
+          rustup show
+      - name: Test consent, lock, bad signature identity, resume, digest and removal
+        run: |
+          export BAE_HOME="$RUNNER_TEMP/roto"
+          cargo test --locked -p bae-update --test updating roto_model_is_optional -- --test-threads=1
+      - name: Check changed crates
+        run: cargo clippy --locked -p bae-vision -p bae-effects -p bae-prefs -p bae-update -p bae-shell --all-targets -- -D warnings
+  delta:
+    needs: loopback
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 170
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ runner.os == 'Windows' && 'x86_64-pc-windows-msvc-build' || 'aarch64-apple-darwin-build' }}
+          save-if: false
+      - name: Measure the main executable before and after the download change only
+        run: |
+          set -eu
+          base=$(git rev-parse HEAD~2)
+          file=target/release/bae
+          if test "$RUNNER_OS" = Windows; then file=$file.exe; fi
+          git switch --detach "$base"
+          cargo build --release --locked -p bae
+          before=$(wc -c < "$file")
+          git switch --detach "$GITHUB_SHA"
+          cargo build --release --locked -p bae
+          after=$(wc -c < "$file")
+          echo "Roto download $RUNNER_OS before $before after $after delta $((after-before)) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Verify the real preferences window
+        if: runner.os == 'Windows'
+        run: |
+          pip install pillow comtypes --quiet
+          python -B tools/windows/roto_model_prefs.py target/release/bae.exe shots
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
+        with:
+          name: roto-preferences
+          path: shots/*/*_roto-pref.png
+          retention-days: 2
