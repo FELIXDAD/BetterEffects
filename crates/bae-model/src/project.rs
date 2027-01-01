@@ -50,11 +50,13 @@ pub fn audio_rate(stage: &Stage) -> u32 {
         .map_or(48_000, |rate| rate.round() as u32)
 }
 
+mod compact;
 mod container;
+pub use compact::HistoryRewrite;
 mod contents;
 mod tail;
 
-pub use container::{CopyProgress, ProjectDocs, file_id, project_zip, tidy};
+pub use container::{CopyProgress, ProjectDocs, file_id, project_entry, project_zip, tidy};
 use contents::Origin;
 pub use contents::{
     ProjectContents, Saved, SideDocs, SideFolder, Upgrade, WriteJob, files_not_in, write_side_docs,
@@ -351,6 +353,10 @@ impl Project {
                 .map(|l| (l.id().clone(), l.doc().clone()))
                 .collect(),
             skipped: self.skipped.clone(),
+            archive_of: stage
+                .sublayers()
+                .find_map(Sublayer::checkpoint_archive)
+                .map(Path::to_owned),
             files_of: self.location().map(Path::to_owned),
             holds_files: self.origin.as_ref().is_some_and(|o| o.holds_files),
             origin: self.origin.clone(),
@@ -440,10 +446,20 @@ impl Project {
             origin.stamp = None;
         }
         self.origin = Some(origin);
+        self.follow_archive(&saved.path);
+    }
+
+    fn follow_archive(&mut self, path: &Path) {
+        for layer in self.stage.sublayers.values_mut() {
+            if layer.doc().is_shallow() {
+                layer.use_checkpoint_archive(path);
+            }
+        }
     }
 
     /// The project's file has another name or place now, and is the same one.
     pub fn moved_to(&mut self, path: &Path) {
+        self.follow_archive(path);
         if let Some(origin) = &mut self.origin {
             origin.path = path.to_owned();
         }
@@ -683,6 +699,123 @@ fn restore_white_mattes(stage: &mut Stage) {
     }
 }
 
+// Native Numbers effects used panel order through 0.2.16. AE imports already
+// stored the suffix of each match name, even on a type mismatch. A file with
+// a retained AE definition can also contain native instances. In that case
+// require positive evidence per instance. Always reject mixed layouts.
+fn restore_numbers(stage: &mut Stage) {
+    use crate::effect::param_attr;
+    use crate::{AuthorId, Op, PrimType, Value};
+
+    let has_definition = PrimPath::new("/project")
+        .ok()
+        .and_then(|path| stage.prim(&path))
+        .is_some_and(|p| p.attr("ae:effect_definition:ADBE_Numbers2").is_some());
+    let ids = [
+        (6, 7),
+        (7, 12),
+        (9, 14),
+        (10, 13),
+        (11, 6),
+        (12, 10),
+        (13, 11),
+        (14, 9),
+    ];
+    let mut fixes = Vec::new();
+    for layer in stage.sublayers() {
+        'effect: for path in layer.paths_with("match_name") {
+            if layer
+                .attr(path, "match_name")
+                .and_then(|a| a.value.as_ref())
+                .and_then(Value::as_str)
+                != Some("ADBE Numbers2")
+            {
+                continue;
+            }
+            let Some(prim) = stage.prim(path) else {
+                continue;
+            };
+            if !prim.is_a(&PrimType::EFFECT) || prim.attr_source("match_name") != Some(layer.id()) {
+                continue;
+            }
+            // New native effects store typed defaults at the new IDs. An old
+            // native effect might only have, for example, size at 0011.
+            let mut legacy = !has_definition;
+            for l in stage.sublayers() {
+                for (id, _) in ids {
+                    let Some(a) = l.attr(path, &param_attr(id)) else {
+                        continue;
+                    };
+                    for v in a.value.iter().chain(a.keyframes.values().map(|k| &k.value)) {
+                        match (id, v) {
+                            (6, Value::Vec2(_)) | (9, Value::Color(_)) | (14, Value::Bool(_)) => {
+                                legacy = true
+                            }
+                            (7, Value::Int(_))
+                            | (10..=12, Value::Float(_))
+                            | (13, Value::Bool(_)) => (),
+                            _ => continue 'effect,
+                        }
+                    }
+                }
+            }
+            if !legacy {
+                continue;
+            }
+            let old_defaults = [
+                (4, Value::Int(0)),
+                (8, Value::Color([1.; 4])),
+                (9, Value::Bool(true)),
+                (11, Value::Bool(false)),
+                (13, Value::Float(1.)),
+                (14, Value::Color([0., 0., 0., 1.])),
+            ];
+            let mut replace = |l: &crate::SublayerId, attr, spec| {
+                fixes.push((
+                    l.clone(),
+                    Op::SetAttr {
+                        path: path.clone(),
+                        attr,
+                        spec,
+                    },
+                ));
+            };
+            // Snapshot the whole permutation before replacing any opinion.
+            for l in stage.sublayers() {
+                for (from, to) in ids {
+                    let spec = l.attr(path, &param_attr(from));
+                    let attr = param_attr(to);
+                    if spec != l.attr(path, &attr) {
+                        replace(l.id(), attr, spec.cloned());
+                    }
+                }
+            }
+            for (to, default) in old_defaults {
+                let from = ids.iter().find(|(_, id)| *id == to).map_or(to, |p| p.0);
+                if prim.attr(&param_attr(from)).is_none() {
+                    replace(
+                        layer.id(),
+                        param_attr(to),
+                        Some(crate::AttrSpec::with_value(default)),
+                    );
+                }
+            }
+        }
+    }
+    if fixes.is_empty() {
+        return;
+    }
+    if let Err(error) = stage.transact(&AuthorId::system(), "Restore Numbers parameters", |tx| {
+        tx.allow_locked(|tx| {
+            fixes
+                .into_iter()
+                .try_for_each(|(layer, op)| tx.apply_to(&layer, op))
+        })
+    }) {
+        tracing::warn!("Restoring saved Numbers parameters: {error}");
+    }
+}
+
 fn open_inner(
     path: &Path,
     options: &OpenOptions,
@@ -729,7 +862,11 @@ fn open_inner(
         let bytes = blobs
             .get(id)
             .ok_or_else(|| ProjectError::MissingSublayer(id.clone()))?;
-        sublayers.push(Sublayer::from_snapshot(id.clone(), bytes)?);
+        let mut layer = Sublayer::from_snapshot(id.clone(), bytes)?;
+        if layer.doc().is_shallow() {
+            layer.use_checkpoint_archive(path);
+        }
+        sublayers.push(layer);
     }
     let mut project = Project {
         stage: Stage::from_sublayers(sublayers)?,
@@ -746,6 +883,7 @@ fn open_inner(
         unfinished,
     };
     restore_white_mattes(&mut project.stage);
+    restore_numbers(&mut project.stage);
     if options.load_references && chain.len() < MAX_PROJECT_DEPTH {
         chain.push(fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));
         let base = project.base_dir().map(Path::to_owned).unwrap_or_default();

@@ -34,8 +34,24 @@ struct Shown {
     label: usize,
 }
 
-fn shown(stage: &Stage, owner: &PrimPath) -> Vec<Shown> {
-    markers_of(stage, owner)
+fn shown(stage: &Stage, owner: &PrimPath, panel: &TimelinePanel) -> Vec<Shown> {
+    let markers = markers_of(stage, owner);
+    if markers.is_empty() {
+        return Vec::new();
+    }
+    // Both ends are in the owner's time. Moving or slipping shifts its
+    // origin, while trimming either edge leaves the origin alone.
+    let mut timing = query::key_timing(stage, owner);
+    if let Some(plan) = panel.bar_plan {
+        timing.start_time += match &panel.drag {
+            Some(Drag::Move { layers, .. }) if layers.contains(owner) => plan.delta,
+            Some(Drag::Slip { layers, .. }) if layers.contains(owner) => {
+                bae_motion::layer::slip_limit(stage, owner, plan.delta)
+            }
+            _ => Time::ZERO,
+        };
+    }
+    markers
         .into_iter()
         .map(|(path, t)| {
             let view = stage.prim(&path);
@@ -43,10 +59,9 @@ fn shown(stage: &Stage, owner: &PrimPath) -> Vec<Shown> {
             let duration = get("duration")
                 .and_then(|v| v.as_time())
                 .unwrap_or_default();
-            let time = query::to_comp_time(stage, &path, t);
             Shown {
-                end: query::to_comp_time(stage, &path, t + duration),
-                time,
+                end: timing.comp_time(t + duration),
+                time: timing.comp_time(t),
                 comment: get("comment")
                     .and_then(|v| v.as_str().map(str::to_owned))
                     .unwrap_or_default(),
@@ -147,7 +162,7 @@ impl TimelinePanel {
         layer_selected: Option<bool>,
     ) {
         let stage = cx.stage;
-        let markers = shown(stage, owner);
+        let markers = shown(stage, owner, self);
         if markers.is_empty() {
             return;
         }
@@ -158,7 +173,27 @@ impl TimelinePanel {
         let locked = query::locked_layer_of(stage, owner).is_some();
         // Lock Markers: still a menu (to unlock), no drag or dialog.
         let pinned = bae_motion::markers::markers_locked(stage, owner);
+        let started = ui.ctx().drag_started_id();
         for m in markers {
+            let id = ui.id().with(("marker", m.path.as_str()));
+            // The head is clickable, so egui starts its drag on the first
+            // motion, after the frame's regular marker plan was computed.
+            if started == Some(id)
+                && !locked
+                && !pinned
+                && ui.input(|i| i.pointer.primary_down())
+                && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+            {
+                self.drag = Some(Drag::Marker {
+                    origin: origin.x,
+                    marker: m.path.clone(),
+                    tail: false,
+                });
+                let (x, shift) =
+                    ui.input(|i| (i.pointer.interact_pos().map(|p| p.x), i.modifiers.shift));
+                let now = session.lock().indicator(&info.path);
+                self.marker_plan = self.plan_marker_drag(stage, info, axis, now, x, shift);
+            }
             let (t, end) = self.marker_preview(&m);
             let (x, xe) = (axis.x(t), axis.x(end));
             if x.max(xe) < strip.left() - 200.0 || x > strip.right() + MARK_W {
@@ -211,27 +246,10 @@ impl TimelinePanel {
             } else {
                 Sense::click_and_drag()
             };
-            let resp = ui
-                .interact(hit, ui.id().with(("marker", m.path.as_str())), sense)
-                .labeled(
-                    egui::WidgetType::Button,
-                    &bae_ui::a11y::context(&[
-                        tr("Marker"),
-                        &m.comment,
-                        &common::timecode(info, m.time),
-                    ]),
-                );
-            if resp.drag_started_by(egui::PointerButton::Primary)
-                && let Some(pos) = ui
-                    .input(|i| i.pointer.press_origin())
-                    .or(resp.interact_pointer_pos())
-            {
-                self.drag = Some(Drag::Marker {
-                    origin: pos.x,
-                    marker: m.path.clone(),
-                    tail: false,
-                });
-            }
+            let resp = ui.interact(hit, id, sense).labeled(
+                egui::WidgetType::Button,
+                &bae_ui::a11y::context(&[tr("Marker"), &m.comment, &common::timecode(info, t)]),
+            );
             // Its end is dragged by itself, a protected region's too (AE 26.2.1).
             if long {
                 let bottom = strip.bottom();

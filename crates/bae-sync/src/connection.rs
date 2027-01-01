@@ -180,7 +180,7 @@ impl Default for Backoff {
     fn default() -> Self {
         Backoff {
             first: Duration::from_millis(500),
-            max: Duration::from_secs(30),
+            max: Duration::from_secs(8),
             jitter: 0.25,
             stable_after: Duration::from_secs(10),
             failed_retry: Some(Duration::from_secs(60)),
@@ -929,6 +929,7 @@ impl Connection {
         session_config.client = config.client.clone();
         let send_data = session_config.send_data;
         let mut session = SyncSession::new(session_config);
+        session.export_in_background(config.wake.clone());
         if let Some(p) = config.presence.clone() {
             session.set_presence(p);
         }
@@ -1082,6 +1083,13 @@ impl Connection {
     /// deleted branch listed either.
     fn show_notes(&mut self, held: &BTreeSet<DocKey>) {
         let shown = LinkNotes {
+            missing_logs: self
+                .raw_notes
+                .missing_logs
+                .iter()
+                .filter(|(doc, _, _)| held.contains(doc))
+                .cloned()
+                .collect(),
             last_error: self.raw_notes.last_error.clone(),
             not_written: (self.raw_notes.not_written.iter())
                 .filter(|(doc, _)| held.contains(doc))
@@ -1218,7 +1226,7 @@ impl Connection {
                         *since = Some(now);
                     }
                     if o.received >= self.session.config().max_messages_per_pump
-                        || self.session.pending_snapshot_requests() > 0
+                        || self.session.snapshot_needs_pump()
                         || self.session.is_importing()
                     {
                         // More may be waiting (messages, or snapshot requests
@@ -1950,6 +1958,7 @@ fn classify(e: &SyncError) -> Option<Failure> {
 struct Collect {
     msgs: Vec<Collected>,
     max_message: Option<usize>,
+    max_update: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -1964,6 +1973,7 @@ impl Collect {
         Collect {
             msgs: Vec::new(),
             max_message: link.max_message_size(),
+            max_update: link.max_update_size(),
         }
     }
 }
@@ -1990,6 +2000,10 @@ impl Transport for Collect {
 
     fn max_message_size(&self) -> Option<usize> {
         self.max_message
+    }
+
+    fn max_update_size(&self) -> Option<usize> {
+        self.max_update
     }
 }
 
@@ -3490,7 +3504,7 @@ mod tests {
     fn backoff_doubles_up_to_the_cap() {
         let b = Backoff::default();
         let d: Vec<u128> = (0..9).map(|n| b.delay(n).as_millis()).collect();
-        assert_eq!(d, [500, 1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+        assert_eq!(d, [500, 1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000]);
         assert_eq!(b.delay(u32::MAX), b.max);
     }
 

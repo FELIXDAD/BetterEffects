@@ -324,3 +324,132 @@ mod tests {
         assert!(failed.is_err());
     }
 }
+
+/// Publish a synced sibling without ever overwriting an existing file.
+/// SMB and exFAT cannot be assumed to support hard links. An exclusive
+/// rename also avoids a check-then-replace race between concurrent savers.
+pub fn publish_new(from: &Path, to: &Path) -> io::Result<()> {
+    publish_with(from, to, rename_exclusive, |a, b| std::fs::hard_link(a, b))
+}
+
+fn publish_with(
+    from: &Path,
+    to: &Path,
+    rename: fn(&Path, &Path) -> io::Result<()>,
+    link: fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    match rename(from, to) {
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => {}
+        other => return other,
+    }
+    match link(from, to) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(from);
+            return Ok(());
+        }
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::Unsupported
+                    | io::ErrorKind::PermissionDenied
+                    | io::ErrorKind::InvalidInput
+            ) => {}
+        Err(e) => return Err(e),
+    }
+    // Some shares implement neither exclusive rename nor hard links.
+    // Only replace the name we just reserved. A crash leaves an empty
+    // reservation, never a partial project.
+    drop(std::fs::File::create_new(to)?);
+    std::fs::rename(from, to)
+}
+
+fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        let old = CString::new(from.as_os_str().as_bytes())?;
+        let new = CString::new(to.as_os_str().as_bytes())?;
+        // SAFETY: both null-terminated native paths outlive the syscall.
+        #[cfg(target_os = "linux")]
+        let rc = unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                old.as_ptr(),
+                libc::AT_FDCWD,
+                new.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        // SAFETY: identical path lifetimes on Darwin.
+        #[cfg(target_os = "macos")]
+        let rc = unsafe { libc::renamex_np(old.as_ptr(), new.as_ptr(), libc::RENAME_EXCL) };
+        if rc == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Unsupported
+            && !matches!(error.raw_os_error(), Some(libc::ENOSYS | libc::EINVAL))
+        {
+            return Err(error);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn MoveFileW(old: *const u16, new: *const u16) -> i32;
+        }
+        let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+        let old = wide(from);
+        let new = wide(to);
+        if old[..old.len() - 1].contains(&0) || new[..new.len() - 1].contains(&0) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        // SAFETY: both paths are NUL-terminated UTF-16. MoveFileW does not
+        // accept a replacement flag, unlike std::fs::rename on Windows.
+        if unsafe { MoveFileW(old.as_ptr(), new.as_ptr()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(test)]
+#[test]
+fn exclusive_publish_needs_no_link_and_never_replaces_a_namesake() {
+    let dir = tempfile::tempdir().unwrap();
+    let from = dir.path().join("work");
+    let to = dir.path().join("result");
+    std::fs::write(&from, b"first").unwrap();
+    publish_new(&from, &to).unwrap();
+    assert!(!from.exists());
+    std::fs::write(&from, b"second").unwrap();
+    assert_eq!(
+        publish_new(&from, &to).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read(&to).unwrap(), b"first");
+    assert_eq!(std::fs::read(&from).unwrap(), b"second");
+}
+
+#[test]
+fn exclusive_publish_reserves_the_name_if_rename_and_links_are_unsupported() {
+    let dir = tempfile::tempdir().unwrap();
+    let from = dir.path().join("tmp");
+    let to = dir.path().join("result");
+    let unsupported = |_: &Path, _: &Path| Err(io::Error::from(io::ErrorKind::Unsupported));
+    std::fs::write(&from, b"backup").unwrap();
+    publish_with(&from, &to, unsupported, unsupported).unwrap();
+    assert_eq!(std::fs::read(&to).unwrap(), b"backup");
+    std::fs::write(&from, b"another").unwrap();
+    assert_eq!(
+        publish_with(&from, &to, unsupported, unsupported)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read(&to).unwrap(), b"backup");
+}
