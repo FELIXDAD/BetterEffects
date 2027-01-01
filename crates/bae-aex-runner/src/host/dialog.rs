@@ -778,6 +778,29 @@ pub(super) mod tests {
         }
     }
 
+    #[test]
+    fn global_setup_reports_the_running_effect_version() {
+        unsafe extern "C" fn report(
+            cmd: ae::PF_Cmd,
+            _: *mut ae::PF_InData,
+            output: *mut ae::PF_OutData,
+            _: ae::PF_ParamList,
+            _: *mut ae::PF_LayerDef,
+            _: *mut c_void,
+        ) -> ae::PF_Err {
+            if cmd as u32 == ae::PF_Cmd_GLOBAL_SETUP as u32 {
+                // SAFETY: the host supplies the output for this command.
+                unsafe { (*output).my_version = (2 << 26) | (3 << 19) | (4 << 15) | 9 };
+            }
+            0
+        }
+        let module = set_up("Reported", report);
+        let v = module.descriptor.version;
+        assert_eq!((v.major, v.minor, v.build), (19, 4, 9));
+        let silent = set_up("Silent", presets);
+        assert_eq!(silent.descriptor.version.major, 1);
+    }
+
     /// An effect with a preset menu (1, watched) that sets slider 2 to ten times
     /// its choice, and shows slider 3 only with the second preset.
     unsafe extern "C" fn presets(

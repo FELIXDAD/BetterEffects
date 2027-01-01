@@ -168,9 +168,10 @@ fn c_string(data: &[u8]) -> String {
 }
 
 /// `vers` / `eVER`: major (7 bits), minor (4), bug (4), stage (2), build (9).
-fn version(v: u32) -> EffectVersion {
+/// The three low major bits and the four added in AE 13.5 are not contiguous.
+pub fn version(v: u32) -> EffectVersion {
     EffectVersion {
-        major: ((v >> 19) & 0x7f) as u16,
+        major: (((v >> 19) & 7) | (((v >> 26) & 15) << 3)) as u16,
         minor: ((v >> 15) & 0xf) as u16,
         bug: ((v >> 11) & 0xf) as u16,
         stage: match (v >> 9) & 0x3 {
@@ -885,6 +886,17 @@ pub(crate) mod tests {
             assert_eq!(file.by_adobe, adobe, "{company:?}");
             assert_eq!(made_by_adobe(&path), adobe, "{company:?}");
         }
+    }
+
+    #[test]
+    fn large_major_versions_sort_above_seven() {
+        let seven = version((7 << 19) | 0x7ffff);
+        let eight = version(1 << 26);
+        assert!(eight > seven);
+        assert_eq!(eight.major, 8);
+        let last = version((15 << 26) | (7 << 19) | (3 << 15) | (9 << 11) | (2 << 9) | 45);
+        assert_eq!((last.major, last.minor, last.bug), (127, 3, 9));
+        assert_eq!((last.stage, last.build), (VersionStage::Beta, 45));
     }
 
     #[test]
