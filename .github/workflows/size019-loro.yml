@@ -1,0 +1,54 @@
+name: Paired release timers for imports and full Loro
+on:
+  push:
+    branches: [tmp/size-019-timers]
+permissions: { contents: read }
+defaults:
+  run: { shell: bash }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: 0
+  BAE_BUILD_SHA: 7ce9150cd4fcee86e3b65501d95e495d7cbdb9df
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 145
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 4 }
+      - run: |
+          cp -R tools/ci/reclaim019 "$RUNNER_TEMP/kit"
+          git switch --detach "$BAE_BUILD_SHA"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Time the two optimization levels in alternating pairs
+        run: |
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          python "$RUNNER_TEMP/kit/build.py" check
+          cp Cargo.toml "$RUNNER_TEMP/base.toml"
+          for level in base inputs loro; do
+            cp "$RUNNER_TEMP/base.toml" Cargo.toml
+            if [[ "$level" == loro ]]; then
+              for crate in loro-internal generic-btree loro-common loro-delta loro loro-kv-store loro-rle loro-thunderdome loro_fractional_index serde_columnar; do
+                printf '\n[profile.release.package.%s]\nopt-level = "s"\n' "$crate" >> Cargo.toml
+              done
+            elif [[ "$level" == inputs ]]; then
+              for crate in rust-motion-psd ruzstd keyboard-types; do
+                printf '\n[profile.release.package.%s]\nopt-level = "s"\n' "$crate" >> Cargo.toml
+              done
+            fi
+            cargo build --offline --release -p bae --bin reclaim
+            cp target/release/reclaim.exe "$RUNNER_TEMP/kit/$level-probe.exe"
+          done
+          python -u "$RUNNER_TEMP/kit/compare.py" base inputs imports
+          python -u "$RUNNER_TEMP/kit/compare.py" base loro loro
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: loro-alternating-release
+          path: ${{ runner.temp }}/first/
+          retention-days: 3
+          if-no-files-found: error
