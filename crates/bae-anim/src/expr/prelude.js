@@ -602,6 +602,54 @@ function __call(fn, c, l, prim, attr, t, seed, v) {
     __offset = saveOffset; __timeless = saveTl;
   }
 }
+function __callSelector(fn, c, l, prim, attr, t, baseSeed, v, total, sv, from, end, out) {
+  var saveNow = __now, saveC = __env_c, saveRng = __rng, saveGauss = __gauss, saveBase = __rngBase,
+    saveOffset = __offset, saveTl = __timeless;
+  var vArr = Array.isArray(v);
+  globalThis.textTotal = total;
+  try {
+    for (var i = from; i < end; i++) {
+      globalThis.textIndex = i + 1;
+      var b = i * 3;
+      globalThis.selectorValue = sv ? [sv[b], sv[b + 1], sv[b + 2]] : [100, 100, 100];
+      __now = t;
+      __env_c = c;
+      __resetRandom(__hash(baseSeed, i));
+      var r;
+      try {
+        r = __deepVal(fn(c, l, prim, attr, t, vArr ? v.slice() : v));
+      } catch (_e) {
+        return i;
+      }
+      if (typeof r === "number") {
+        if (!isFinite(r)) return i;
+        out[b] = r; out[b + 1] = r; out[b + 2] = r;
+      } else if (typeof r === "boolean") {
+        var n = r ? 1 : 0;
+        out[b] = n; out[b + 1] = n; out[b + 2] = n;
+      } else if (Array.isArray(r) && r.length > 0) {
+        var len = r.length;
+        for (var k = 0; k < len; k++) {
+          var x = r[k];
+          if (typeof x !== "number" || !isFinite(x)) return i;
+        }
+        var last = r[len - 1];
+        out[b] = r[0];
+        out[b + 1] = len > 1 ? r[1] : last;
+        out[b + 2] = len > 2 ? r[2] : last;
+      } else {
+        return i;
+      }
+    }
+    return end;
+  } finally {
+    delete globalThis.textIndex;
+    delete globalThis.textTotal;
+    delete globalThis.selectorValue;
+    __now = saveNow; __env_c = saveC; __rng = saveRng; __gauss = saveGauss; __rngBase = saveBase;
+    __offset = saveOffset; __timeless = saveTl;
+  }
+}
 
 // ---- object model ----
 // A keyframe (AE's Key) stands for its value in arithmetic and String(key).
