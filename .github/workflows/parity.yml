@@ -1,0 +1,27 @@
+name: Check native file dialog layout
+on:
+  push:
+    branches: ['tmp/ae-parity0218-winlayout']
+permissions:
+  contents: read
+jobs:
+  layout:
+    runs-on: windows-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/ci
+      - run: |
+          New-Item -ItemType Directory -Path results
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install -q pillow comtypes
+          python -u tools/ci/inspect_save.py 2>&1 | Tee-Object results/layout.log
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: parity-layout
+          path: results
+          retention-days: 2
