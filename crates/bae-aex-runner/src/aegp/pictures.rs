@@ -227,6 +227,23 @@ pub(super) struct Drawn {
     bytes: Vec<u8>,
 }
 
+/// Frame options belong to items. A layer request specifies its effect limit instead.
+pub(super) enum Settings {
+    Layer(Option<u32>),
+    Item { draft: bool, guides: bool },
+}
+
+impl Settings {
+    fn arguments(self) -> String {
+        match self {
+            Settings::Layer(effects) => effects.map_or(String::new(), |n| format!(", {n}")),
+            Settings::Item { draft, guides } => {
+                format!(", undefined, {{draft:{draft},guides:{guides}}}")
+            }
+        }
+    }
+}
+
 /// Has BAE draw `of` (an ExtendScript expression of a comp, of footage, or of a layer, which
 /// is drawn in its own space with its masks and its first `effects` effects) at `time`: every
 /// `every`th pixel, for a world of `format`.
@@ -235,13 +252,13 @@ pub(super) fn drawn(
     time: f64,
     every: ae::A_short,
     format: u32,
-    effects: Option<u32>,
+    settings: Settings,
 ) -> Result<Drawn, E> {
     from_script(format, |bits, path| {
-        let effects = effects.map_or(String::new(), |n| format!(", {n}"));
+        let options = settings.arguments();
         let source = format!(
             "(function () {{ var o = {of}; if (!o || !o.__frame) return ''; \
-         return o.__frame({time}, {}, {bits}, {}{effects}).join(' '); }})()",
+         return o.__frame({time}, {}, {bits}, {}{options}).join(' '); }})()",
             every.max(1),
             path
         );
@@ -255,14 +272,14 @@ pub(super) fn begin(
     world: ae::AEGP_WorldType,
     at: ae::A_Time,
     down: [ae::A_short; 2],
-    effects: Option<u32>,
+    settings: Settings,
 ) -> Option<u32> {
     let bits = if format_of(world)? == ARGB32 { 8 } else { 32 };
     let time = f64::from(at.value) / f64::from(at.scale.max(1));
     let every = factor(down);
-    let effects = effects.map_or(String::new(), |n| format!(", {n}"));
+    let options = settings.arguments();
     let source = format!(
-        "(function(){{var o={of};return o && o.__beginFrame ? o.__beginFrame({time}, {every}, {bits}{effects}) : 0;}})()"
+        "(function(){{var o={of};return o && o.__beginFrame ? o.__beginFrame({time}, {every}, {bits}{options}) : 0;}})()"
     );
     idle::run(&source).ok()?.parse().ok().filter(|n| *n != 0)
 }
@@ -275,6 +292,13 @@ pub(super) fn collect(format: u32, id: u32, wait: bool) -> Result<Option<Drawn>,
 }
 
 impl Asked {
+    fn settings(&self) -> Settings {
+        Settings::Item {
+            draft: self.quality == ae::AEGP_ItemQuality_DRAFT as ae::AEGP_ItemQuality,
+            guides: self.guides != 0,
+        }
+    }
+
     pub(super) fn begin(&self) -> Option<u32> {
         // Never re-enter the comp that is showing this editor.
         // SAFETY: the draw callback holds no reference into the frame.
@@ -290,7 +314,7 @@ impl Asked {
             self.world,
             self.time,
             self.down,
-            None,
+            self.settings(),
         )
     }
 
@@ -561,7 +585,13 @@ pub(super) unsafe extern "C" fn render(
         };
         Drawn::editor(size, bytes)
     } else {
-        match drawn(&idle::comp_expr(asked.item), time, every, format, None) {
+        match drawn(
+            &idle::comp_expr(asked.item),
+            time,
+            every,
+            format,
+            asked.settings(),
+        ) {
             Ok(picture) => picture,
             Err(e) => return e,
         }
@@ -841,6 +871,81 @@ pub(super) fn options_suite(version: i32) -> Option<*const std::ffi::c_void> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn background_items_preserve_both_switches_without_limiting_effects() {
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut jobs = Vec::new();
+        let mut host = |source: &str| {
+            if source.contains("o.__beginFrame(") {
+                jobs.push(source.to_string());
+                return Ok("119".into());
+            }
+            Ok(String::new())
+        };
+        script::with_idle(None, 56, &mut host, || {
+            let mut h = std::ptr::null_mut();
+            // SAFETY: this test owns the options until dispose.
+            unsafe {
+                assert_eq!(new_from_item(0, script::item_handle(919), &mut h), ok());
+                for (quality, guides) in [(0, 1), (1, 0)] {
+                    assert_eq!(set_quality(h, quality), ok());
+                    assert_eq!(set_guides(h, guides), ok());
+                    assert_eq!(asked(h).unwrap().begin(), Some(119));
+                }
+                assert_eq!(dispose(h), ok());
+            }
+        });
+        assert_eq!(jobs.len(), 2);
+        assert!(jobs[0].contains("undefined, {draft:true,guides:true}"));
+        assert!(jobs[1].contains("undefined, {draft:false,guides:false}"));
+        assert_eq!(Settings::Layer(Some(2)).arguments(), ", 2");
+    }
+
+    /// Act as an idle plug-in. Stop at the boundary with the script host instead
+    /// of requiring a GPU and a project. No file is written, so no receipt is due.
+    #[test]
+    fn requested_item_switches_reach_the_draw() {
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut draws = Vec::new();
+        let mut host = |source: &str| {
+            if source.contains("o.__frame(") {
+                draws.push(source.to_string());
+            }
+            Ok(String::new())
+        };
+        script::with_idle(None, 56, &mut host, || {
+            let mut h = std::ptr::null_mut();
+            let mut out = std::ptr::null_mut();
+            // SAFETY: this test plug-in uses the handle before returning it and
+            // supplies writable, properly typed slots for every out parameter.
+            unsafe {
+                assert_eq!(new_from_item(0, script::item_handle(919), &mut h), ok());
+                for (quality, guides) in [(0, 1), (1, 0)] {
+                    assert_eq!(set_quality(h, quality), ok());
+                    assert_eq!(set_guides(h, guides), ok());
+                    assert_ne!(render(h, None, std::ptr::null_mut(), &mut out), ok());
+                    assert!(out.is_null());
+                }
+                assert_eq!(dispose(h), ok());
+            }
+        });
+        assert_eq!(draws.len(), 2);
+        assert!(
+            draws[0].contains("{draft:true,guides:true}"),
+            "{}",
+            draws[0]
+        );
+        assert!(
+            draws[1].contains("{draft:false,guides:false}"),
+            "{}",
+            draws[1]
+        );
+    }
+
     #[test]
     fn playback_reports_the_preview_frame_only_for_the_view_that_plays() {
         let _one = crate::host::ONE_CALL
