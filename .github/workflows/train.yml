@@ -1,0 +1,72 @@
+name: Windows font alignment and native dialog captures
+'on':
+  push:
+    branches: [tmp/train-019-title1]
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+  BAE_BUILD_SHA: '4fea14be1aeacb49e7b096c5f0c97b68ef221158'
+jobs:
+  fonts:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 3}
+    - run: |
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        test "$(git rev-parse HEAD^^)" = 7ce9150cd4fcee86e3b65501d95e495d7cbdb9df
+        rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: x86_64-pc-windows-msvc-build, save-if: false}
+    - name: Measure body and buttons before and after the Windows change
+      run: |
+        set -euo pipefail
+        opts=(--config 'profile.dev.package."*".opt-level=0')
+        git restore --source HEAD^^ --worktree -- crates/bae-ui/src/theme.rs
+        cargo "${opts[@]}" test --locked -p bae-ui --lib -- --exact theme::tests::mixed_ui_text_and_single_line_controls_align_to_one_pixel --nocapture --test-threads=1 2>&1 | tee before.log || code=$?
+        git restore --worktree -- crates/bae-ui/src/theme.rs
+        git diff --exit-code
+        cargo "${opts[@]}" test --locked -p bae-ui --lib -- theme::tests:: --test-threads=1 --nocapture 2>&1 | tee after.log
+        python .github/font_compare.py
+        test "${code:-0}" = 0
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: font-measurements
+        path: |
+          before.log
+          after.log
+        retention-days: 7
+    - name: Check the uninstrumented UI crate
+      if: ${{ !cancelled() }}
+      run: |
+        git restore --worktree -- crates/bae-ui/src/theme.rs
+        cargo fmt -p bae-ui --check
+        cargo --config 'profile.dev.package."*".opt-level=0' clippy --locked -p bae-ui --all-targets -- -D warnings
+    - name: Build the native application with the ready state selected
+      if: ${{ !cancelled() }}
+      id: desktop
+      run: |
+        python .github/font_fixtures.py
+        cargo --config 'profile.dev.package."*".opt-level=0' build --locked -p bae --bin bae
+    - name: Capture the update notification and 3D cache dialog on the desktop
+      if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
+      shell: pwsh
+      run: |
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        python -m pip install pillow comtypes
+        python -X utf8 -u .github/font_native.py
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: title-native
+        path: proof/
+        retention-days: 7
+        if-no-files-found: warn
