@@ -8,8 +8,8 @@ use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 pub use bae_aex_host::ui::{
-    Align, DrawCmd, HANDLES, Info, Interface, Modifiers, Over, PathEl, Rgba, UiAnswer, UiEvent,
-    UiEventKind, Window,
+    Align, DrawCmd, HANDLES, Info, Interface, Modifiers, Over, PathEl, Rgba, ScreenArea, UiAnswer,
+    UiEvent, UiEventKind, Window,
 };
 use bae_model::PrimPath;
 use parking_lot::Mutex;
@@ -111,6 +111,61 @@ pub fn refreshed() -> u64 {
     REFRESHED.load(Ordering::Relaxed)
 }
 
+/// A single pixel for the plug-in handling an event. A busy sampler declines
+/// another request. A late reply cannot reach the next request.
+struct Sampling {
+    number: u64,
+    panel: u64,
+    area: ScreenArea,
+    sent: bool,
+    answer: Sender<Option<Rgba>>,
+}
+
+static SAMPLE: Mutex<Option<Sampling>> = Mutex::new(None);
+
+/// Only the thread servicing the runner waits, never the panel.
+pub(super) fn sample(panel: u64, area: ScreenArea) -> Option<Rgba> {
+    static NUMBER: AtomicU64 = AtomicU64::new(1);
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    let (answer, pixel) = channel();
+    {
+        let mut slot = SAMPLE.lock();
+        if slot.is_some() {
+            return None;
+        }
+        *slot = Some(Sampling {
+            number,
+            panel,
+            area,
+            sent: false,
+            answer,
+        });
+    }
+    // A viewport readback needs two UI passes and may span a slow GPU
+    // submission. Use the same absence limit as the interactive picker.
+    let result = pixel.recv_timeout(AWAY).ok().flatten();
+    SAMPLE.lock().take_if(|s| s.number == number);
+    result
+}
+
+/// A request for this panel, its global point and whether to issue a fresh readback.
+pub fn sampling(panel: u64) -> Option<(u64, ScreenArea, bool)> {
+    let mut slot = SAMPLE.lock();
+    let pending = slot.as_mut().filter(|s| s.panel == panel)?;
+    Some((
+        pending.number,
+        pending.area,
+        !std::mem::replace(&mut pending.sent, true),
+    ))
+}
+
+/// The panel has a pixel or could not read one.
+pub fn sampled(number: u64, value: Option<Rgba>) {
+    if let Some(pending) = SAMPLE.lock().take_if(|s| s.number == number) {
+        let _ = pending.answer.send(value);
+    }
+}
+
 /// A colour a plug-in waits for.
 struct Picking {
     title: String,
@@ -172,6 +227,78 @@ pub fn picked(color: Option<Rgba>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static READBACK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn a_slow_viewport_can_still_return_the_requested_pixel() {
+        let _guard = READBACK.lock();
+        let area = ScreenArea {
+            point: [23, 8],
+            side: 1,
+        };
+        let request = std::thread::spawn(move || sample(7, area));
+        let start = Instant::now();
+        let number = loop {
+            if let Some((number, requested, first)) = sampling(7) {
+                assert!(first);
+                assert_eq!(requested, area);
+                break number;
+            }
+            assert!(start.elapsed() < AWAY);
+            std::thread::yield_now();
+        };
+        // The reply arrives after a slow readback and the next UI pass.
+        std::thread::sleep(Duration::from_millis(240));
+        let orange = Some([1.0, 0.5, 0.0, 1.0]);
+        sampled(number, orange);
+        assert_eq!(request.join().unwrap(), orange);
+        assert!(sampling(7).is_none());
+    }
+
+    #[test]
+    fn only_the_asking_panel_can_supply_a_window_pixel() {
+        let _guard = READBACK.lock();
+        let (answer, reader) = channel();
+        *SAMPLE.lock() = Some(Sampling {
+            number: 44,
+            panel: 8,
+            area: ScreenArea {
+                point: [-18, 19],
+                side: 1,
+            },
+            sent: false,
+            answer,
+        });
+        assert!(sampling(9).is_none());
+        assert_eq!(
+            sampling(8),
+            Some((
+                44,
+                ScreenArea {
+                    point: [-18, 19],
+                    side: 1
+                },
+                true
+            ))
+        );
+        assert_eq!(
+            sampling(8),
+            Some((
+                44,
+                ScreenArea {
+                    point: [-18, 19],
+                    side: 1
+                },
+                false
+            ))
+        );
+        sampled(43, None);
+        let green = Some([0., 1., 0., 1.]);
+        sampled(44, green);
+        assert_eq!(reader.try_recv().unwrap(), green);
+        assert!(sampling(8).is_none());
+    }
 
     #[test]
     fn a_panel_gets_its_last_answer_once() {

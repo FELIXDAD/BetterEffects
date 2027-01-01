@@ -94,6 +94,8 @@ suite	AEGP Comp Suite	AEGP_GetCompShutterFrameRange	20-aex-compat: what the comp
 suite	AEGP Comp Suite	AEGP_GetCompSuggestedMotionBlurSamples	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Comp Suite	AEGP_GetCompWorkAreaStart	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Comp Suite	AEGP_GetItemFromComp	20-aex-compat: what the comp, its layers and saved values answer
+suite	AEGP Comp Suite	AEGP_SetShowBlendModes	tests/examiner/ae-26.2.1.tsv:987-994, 1 and 0 read back
+suite	AEGP Comp Suite	AEGP_SetShowLayerNameOrSourceName	tests/examiner/ae-26.2.1.tsv:987-994, 1 and 0 read back
 suite	AEGP Compute Cache	AEGP_CheckinComputeReceipt	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Compute Cache	AEGP_CheckoutCached	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Compute Cache	AEGP_ClassRegister	20-aex-compat: what the comp, its layers and saved values answer
@@ -212,8 +214,12 @@ suite	AEGP Stream Suite	AEGP_GetNewLayerStream	20-aex-compat: which streams a la
 suite	AEGP Stream Suite	AEGP_IsStreamLegal	20-aex-compat: which streams a layer has
 suite	AEGP Stream Suite	AEGP_IsStreamTimevarying	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Text Layer Suite	AEGP_GetNewTextOutlines	20-aex-compat: layers rendered for plug-ins
+suite	AEGP Utility Suite	AEGP_CharPalSetFillColor	tests/examiner/ae-26.2.1.tsv:951-959, no window, status only
+suite	AEGP Utility Suite	AEGP_CharPalSetStrokeColor	tests/examiner/ae-26.2.1.tsv:951-959, no window, status only
 suite	AEGP Utility Suite	AEGP_GetDriverImplementationVersion	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Utility Suite	AEGP_GetDriverPluginInitFuncVersion	20-aex-compat: what the comp, its layers and saved values answer
+suite	AEGP Utility Suite	AEGP_PaintPalSetBackColor	tests/examiner/ae-26.2.1.tsv:951-959, no window, status only
+suite	AEGP Utility Suite	AEGP_PaintPalSetForeColor	tests/examiner/ae-26.2.1.tsv:951-959, no window, status only
 suite	AEGP Utility Suite	AEGP_RegisterWithAEGP	20-aex-compat: what the comp, its layers and saved values answer
 suite	DRAWBOT Supplier Suite	GetDefaultFontSize	aex-runner drawbot.rs: AE's answers
 suite	DRAWBOT Supplier Suite	NewDefaultFont	aex-runner drawbot.rs: AE's answers
@@ -225,6 +231,7 @@ suite	PF AE Adv App Suite	PF_SaveBackgroundState	aex-compat 3.16: foreground res
 suite	PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	aex-compat 3.16: two open panels
 suite	PF AE App Suite	PF_AppGetBgColor	aex-runner drawbot.rs: AE's answers
 suite	PF AE App Suite	PF_AppGetColor	aex-runner drawbot.rs: AE's answers
+suite	PF AE App Suite	PF_GetColorAtGlobalPoint	tests/examiner/ae-26.2.1.tsv:961-964, four sample sizes, status and alpha only
 suite	PF Color Settings Suite	AEGP_GetColorProfileApproximateGamma	aex-runner aegp.rs, param_utils.rs: AE's answers
 suite	PF Color Suite	*	aex-runner color.rs: AE's answers
 suite	PF Color16 Suite	*	aex-runner color.rs: AE's answers

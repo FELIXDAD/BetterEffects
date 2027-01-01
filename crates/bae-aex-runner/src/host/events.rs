@@ -1269,6 +1269,22 @@ pub(super) mod tests {
                         k if k == ae::PF_Event_DO_CLICK as i64 => {
                             assert_eq!(context.plugin_state[0], 7);
                             let click = &mut e.u.do_click;
+                            if (3..=6).contains(&click.num_clicks) {
+                                let (side, mode) = SAMPLES[click.num_clicks as usize - 3];
+                                let app: &ae::PFAppSuite4 =
+                                    suite(i, ae::kPFAppSuite, ae::kPFAppSuiteVersion4 as i32);
+                                let mut global = ae::PF_Point { h: 0, v: 0 };
+                                let mut pixel: ae::PF_PixelFloat = std::mem::zeroed();
+                                let convert = app.PF_ConvertLocalToGlobal.unwrap();
+                                let sample = app.PF_GetColorAtGlobalPoint.unwrap();
+                                if convert(&click.screen_point, &mut global) == 0
+                                    && sample(&global, side, mode, &mut pixel) == 0
+                                    && pixel.alpha == 1.0
+                                {
+                                    set(f64::from(pixel.green));
+                                }
+                                return 0;
+                            }
                             if click.num_clicks == 2 {
                                 let app: &ae::PFAppSuite4 =
                                     suite(i, ae::kPFAppSuite, ae::kPFAppSuiteVersion4 as i32);
@@ -1318,6 +1334,32 @@ pub(super) mod tests {
             }
         }
         0
+    }
+
+    // Examiner on AE 26.2.1, PF AE App Suite. Only status and alpha were recorded.
+    const SAMPLES: [(ae::A_short, ae::PF_EyeDropperSampleMode); 4] =
+        [(1, 0), (3, 1), (5, 2), (0, 0)];
+
+    #[test]
+    fn a_control_samples_a_pixel_at_its_global_position() {
+        let _canvas = canvas();
+        let module = set_up("Sample", bar);
+        let mut editors = Editors::default();
+        for (index, (size, _)) in SAMPLES.into_iter().enumerate() {
+            let mut click = event(UiEventKind::Click, 12, 3 + index as u32);
+            click.screen_origin = Some([-250, 18]);
+            let request = dialog(DialogAction::Event(click), vec![ParamValue::Float(3.)]);
+            let asks = Asks {
+                sample: Box::new(move |at| {
+                    (at.point == [-238, 28] && at.side == size.max(1) as u16)
+                        .then_some([0., 0.75, 0., 1.])
+                }),
+                ..Asks::none()
+            };
+            let done = module.event(&mut editors, request, click, asks).unwrap();
+            assert_eq!(done.values, [(1, Value::Float(0.75))], "side {size}");
+        }
+        module.close_all(editors);
     }
 
     pub(in crate::host) unsafe fn suite<'a, T>(
@@ -1746,6 +1788,7 @@ pub(super) mod tests {
 
     pub(in crate::host) fn event(kind: UiEventKind, x: i32, clicks: u32) -> UiEvent {
         UiEvent {
+            screen_origin: None,
             param: 1,
             panel: 1,
             over: None,
