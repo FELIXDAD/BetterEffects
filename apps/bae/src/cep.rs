@@ -374,6 +374,8 @@ pub fn locale() -> &'static str {
 /// Puts the extensions that are found into the menus and the registry of panels (an app
 /// resource). Those of plug-ins come and go while BAE runs.
 pub struct Finder {
+    discovered: bae_platform::discovered::Discoveries,
+    turn: Mutex<()>,
     folders: Vec<PathBuf>,
     panels: Arc<Registry<PanelKind>>,
     menu: Arc<Registry<bae_ui::MenuItemSpec>>,
@@ -397,6 +399,11 @@ pub fn install(app: &mut AppBuilder) {
         dialogs: Mutex::default(),
     });
     let finder = Finder {
+        discovered: app
+            .resource::<bae_platform::discovered::Discoveries>()
+            .cloned()
+            .unwrap_or_default(),
+        turn: Mutex::default(),
         folders: folders(&dirs),
         panels: app.registry::<PanelKind>(),
         menu: app.registry::<bae_ui::MenuItemSpec>(),
@@ -428,14 +435,40 @@ impl Finder {
 
     /// Looks for them, and registers those there are, and no others. One that is as it was goes
     /// on, its page too. What was found, for the log.
-    fn search(&self) -> Vec<String> {
+    pub(crate) fn search(&self) -> Vec<String> {
+        use bae_platform::discovered::{CEP, Product};
+        let _turn = self.turn.lock().unwrap();
         let debug_mode = debug_mode();
         let rules = Rules {
             host_version: HOST_VERSION,
             debug_mode,
             locale: locale(),
         };
-        let mut found = bae_cep::discover::scan(&self.folders, &rules);
+        let current = self.discovered.get();
+        let mut found =
+            bae_cep::discover::scan_if(&self.folders, &rules, |path| !current.skip(CEP, path));
+        let mut rows = Vec::new();
+        found.bundles.retain(|bundle| {
+            let mut row = Product::file(CEP, &bundle.folder);
+            row.id = format!("cep:{}", bundle.id);
+            if current.excluded(&row.id) {
+                return false;
+            }
+            row.version.clone_from(&bundle.version);
+            if let Some(title) = bundle.extensions.iter().find_map(|e| e.menu.as_deref()) {
+                row.name = title.to_owned();
+            }
+            rows.push(row);
+            true
+        });
+        for skipped in &found.skipped {
+            if skipped.reason != "not an After Effects extension" {
+                let mut row = Product::file(CEP, &skipped.folder);
+                row.problem.clone_from(&skipped.reason);
+                rows.push(row);
+            }
+        }
+        self.discovered.publish(&[CEP], rows);
         // (What the market has was looked at when it was installed: the signature is Adobe's
         // affair.)
         let plugged = self.plugged.lock().unwrap().clone();
@@ -484,7 +517,7 @@ impl Finder {
             }
         }
         if !to_check.is_empty() {
-            check_signatures(to_check);
+            check_signatures(to_check, self.discovered.clone());
         }
         for loaded in &pages {
             let window = if loaded.is_background() {
@@ -694,7 +727,10 @@ impl bae_ui::DialogHost for Modals {
 
 /// Checks the bundles' signatures and files on a thread of its own (it
 /// reads every file) and sets their trust.
-fn check_signatures(bundles: Vec<(Arc<Bundle>, Trust)>) {
+fn check_signatures(
+    bundles: Vec<(Arc<Bundle>, Trust)>,
+    discovered: bae_platform::discovered::Discoveries,
+) {
     let spawned = std::thread::Builder::new()
         .name("bae-cep-signatures".into())
         .spawn(move || {
@@ -712,6 +748,7 @@ fn check_signatures(bundles: Vec<(Arc<Bundle>, Trust)>) {
                     "CEP extension {} is not loaded: its signature does not match ({why})",
                     bundle.folder.display()
                 );
+                discovered.issue(&bundle.folder, &why);
                 let _ = trust.set(Err(tr("This extension’s signature does not match ({}), so it is not loaded. After Effects loads it only when PlayerDebugMode is on.")
                     .replace("{}", &why)));
             }

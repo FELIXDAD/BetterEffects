@@ -10,18 +10,11 @@ use crate::scripts::Whose;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// `folders`: those with scripts, the first first.
-pub(crate) fn install(app: &mut AppBuilder, folders: &[(Whose, PathBuf)]) {
+pub(crate) fn install(app: &mut AppBuilder) {
     let windows = ScriptWindows::default();
     app.insert_resource(windows.clone());
     let dialogs: Arc<dyn bae_ui::DialogHost> = Arc::new(Host(windows.clone()));
     let _ = app.register_arc("bae.scriptui", dialogs);
-    let owner = app.current_owner();
-    let panels = app.registry::<PanelKind>();
-    let menu = app.registry::<bae_ui::MenuItemSpec>();
-    for file in panel_files(folders) {
-        register_panel(&panels, &menu, &owner, &windows, &file);
-    }
 }
 
 /// Panels that come with After Effects and that BAE has itself (Window menu).
@@ -378,6 +371,9 @@ impl Panel for Dock {
             {
                 return;
             }
+        } else if !self.windows.panel_uses(&self.panel, &self.file) {
+            ui.label(tr("This script was removed."));
+            return;
         }
         if !self.started {
             if !self.program.ready() {

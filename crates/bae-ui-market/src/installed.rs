@@ -116,7 +116,12 @@ impl MarketPanel {
         let snapshot = self.entries(service);
         let entries = &snapshot.all;
         let installed = &snapshot.installed;
-        let updates = snapshot.updates.iter().filter(|u| !u.is_major()).count();
+        let updates = snapshot.updates.iter().filter(|u| !u.is_major()).count() + self.ae.updates();
+        let scanned = match mine {
+            Mine::Updates => self.ae.filtered(0, &self.search, true),
+            Mine::On(crate::shelves::On::All) => self.ae.filtered(0, &self.search, false),
+            _ => Vec::new(),
+        };
         let (notice, looking) = {
             let state = service.state();
             (state.notice.clone(), state.looking)
@@ -140,7 +145,7 @@ impl MarketPanel {
                 return;
             }
         }
-        if installed.is_empty() {
+        if installed.is_empty() && scanned.is_empty() {
             empty(
                 ui,
                 tr("Nothing is installed yet. A .baeplugin file can be dropped here, too."),
@@ -159,7 +164,7 @@ impl MarketPanel {
             Row::Kind(..) => 0,
             Row::One(_) => 1,
         });
-        let shown: usize = shown.sum();
+        let shown: usize = shown.sum::<usize>() + scanned.len();
         ui.horizontal(|ui| {
             let count = tr("{n} plug-ins").replace("{n}", &shown.to_string());
             ui.label(egui::RichText::new(count).color(color::TEXT_DIM));
@@ -168,11 +173,13 @@ impl MarketPanel {
                 let text = if looking { "Checking..." } else { "Check Now" };
                 if dialog::pill(ui, tr(text), false, !looking).clicked() {
                     service.check_now();
+                    service.check_ae();
                 }
                 if updates > 0 {
                     let text = tr("Update All ({n})").replace("{n}", &updates.to_string());
                     if dialog::pill(ui, &text, true, true).clicked() {
                         service.update_all();
+                        self.ae.update_all(service);
                     }
                 }
                 let titles = Order::ALL.map(|order| tr(order.title()));
@@ -183,7 +190,7 @@ impl MarketPanel {
             });
         });
         ui.add_space(8.0);
-        if rows.is_empty() {
+        if rows.is_empty() && scanned.is_empty() {
             empty(ui, tr("Nothing that is installed is called like that."));
             return;
         }
@@ -195,7 +202,10 @@ impl MarketPanel {
             .auto_shrink([false, false])
             .id_salt(("market installed", mine.to_string()))
             .show_viewport(ui, |ui, view| {
-                let size = vec2(ui.available_width() - 10.0, rows.iter().map(height).sum());
+                let size = vec2(
+                    ui.available_width() - 10.0,
+                    rows.iter().map(height).sum::<f32>() + self.ae.height(&scanned),
+                );
                 let (all, _) = ui.allocate_exact_size(size, Sense::hover());
                 let mut top = 0.0;
                 for row in &rows {
@@ -220,6 +230,15 @@ impl MarketPanel {
                         }
                     }
                 }
+                let offset = vec2(0., top);
+                self.ae.rows(
+                    ui,
+                    service,
+                    all.translate(offset),
+                    view.translate(-offset),
+                    &scanned,
+                    false,
+                );
             });
     }
 

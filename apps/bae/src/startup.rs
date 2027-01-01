@@ -233,6 +233,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         app.insert_resource(
             market.clone() as std::sync::Arc<dyn bae_ui::panel::reopen::PanelChecks>
         );
+        crate::folders::connect(&app, &market);
         app.insert_resource(market);
     }
     let packages = app
