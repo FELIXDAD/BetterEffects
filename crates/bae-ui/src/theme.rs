@@ -915,17 +915,7 @@ fn ink_offset(face: &SystemFont) -> Option<f32> {
         return None;
     }
     let baseline = m.ascent + m.descent - m.leading;
-    let shift = (ink.y_max + ink.y_min - baseline) / (2.0 * f32::from(m.units_per_em));
-    // Preserve a body face already within one pixel at 1x. Leave the
-    // subpixel correction in place for larger sizes and higher DPI.
-    let limit = (0.5 - egui::emath::GUI_ROUNDING) / metrics::FONT_SIZE;
-    Some(
-        if !matches!(face.name, BOLD_TEXT | BOLD_CJK) && shift.abs() * metrics::FONT_SIZE <= 1.0 {
-            shift.clamp(-limit, limit)
-        } else {
-            shift
-        },
-    )
+    Some((ink.y_max + ink.y_min - baseline) / (2.0 * f32::from(m.units_per_em)))
 }
 
 const BOLD_TEXT: &str = "ui-text-bold";
@@ -1012,7 +1002,17 @@ pub fn ui_font_definitions() -> FontDefinitions {
     for font in system_ui_fonts() {
         let mut data = FontData::from_static(font.data);
         data.index = font.index;
+        // Keep the full measured slope at every weight. epaint snaps the
+        // baseline and the glyph origin separately. When the body face is
+        // already within one pixel at 1x, align that origin just inside the
+        // half-pixel boundary. This bias is in points, so it never grows
+        // with the font size or erases a large title's correction.
         data.tweak.y_offset_factor = font.y_offset_factor;
+        let body = font.y_offset_factor * metrics::FONT_SIZE;
+        if body.abs() < 1.0 {
+            let edge = 0.5 - egui::emath::GUI_ROUNDING;
+            data.tweak.y_offset = body.clamp(-edge, edge) - body;
+        }
         if let Some(w) = font.weight {
             data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", w)]);
         }
