@@ -4,11 +4,12 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bae_aex::startup::{Failure, Startup};
 use bae_platform::AppDirs;
 use bae_plugin::{PluginHost, PluginSettings};
-use bae_ui::{dialog, theme::color, tr, widgets};
+use bae_ui::{a11y::Accessible as _, dialog, theme::color, tr, widgets};
 use egui::{Ui, vec2};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -166,7 +167,74 @@ fn file_name(path: &Path) -> String {
 }
 
 #[derive(Default)]
+struct Timing {
+    source: Option<Arc<Startup>>,
+    copied: usize,
+    totals: HashMap<PathBuf, Duration>,
+    descending: Option<bool>,
+}
+
+impl Timing {
+    fn refresh(&mut self) -> bool {
+        let Some(source) = &self.source else {
+            return false;
+        };
+        let copied = source.copy_times(self.copied, &mut self.totals);
+        std::mem::replace(&mut self.copied, copied) != copied
+    }
+
+    fn elapsed(&self, row: &Row) -> Option<Duration> {
+        match &row.key {
+            Key::Ae(path) => self.totals.get(path).copied(),
+            _ => None,
+        }
+    }
+
+    fn sort(&self, rows: &[Row], shown: &mut [usize]) {
+        let Some(descending) = self.descending else {
+            return;
+        };
+        // One lookup per match. Untimed files always follow timed ones.
+        shown.sort_by_cached_key(|&i| {
+            let time = self.elapsed(&rows[i]);
+            let key = time.map(|t| if descending { Duration::MAX - t } else { t });
+            (time.is_none(), key, &rows[i].search)
+        });
+    }
+
+    fn header(&mut self, ui: &mut Ui, width: f32) -> bool {
+        let title = tr("Startup Time");
+        let arrow = match self.descending {
+            None => "",
+            Some(true) => " ↓",
+            Some(false) => " ↑",
+        };
+        let clicked = cell(ui, width, &format!("{title}{arrow}"))
+            .labeled(egui::WidgetType::Button, title)
+            .on_hover_text(tr(
+                "Sort by time in this startup log. A dash means no time was logged.",
+            ))
+            .clicked();
+        if clicked {
+            self.descending = Some(!self.descending.unwrap_or(false));
+        }
+        clicked
+    }
+
+    fn show(&self, ui: &mut Ui, width: f32, row: &Row) {
+        if let Some(time) = self.elapsed(row) {
+            let ms = time.as_secs_f64() * 1000.0;
+            cell(ui, width, &format!("{ms:.2} ms"));
+        } else {
+            cell(ui, width, "—")
+                .on_hover_text(tr("No time was logged for this plug-in at startup."));
+        }
+    }
+}
+
+#[derive(Default)]
 struct Table {
+    timing: Timing,
     rows: Vec<Row>,
     shown: Vec<usize>,
     query: String,
@@ -194,6 +262,7 @@ impl Table {
                 .filter(|(_, row)| query.is_empty() || row.search.contains(&query))
                 .map(|(i, _)| i),
         );
+        self.timing.sort(&self.rows, &mut self.shown);
         self.reset_scroll = true;
     }
 
@@ -272,11 +341,22 @@ impl Table {
             }
         });
         ui.spacing_mut().item_spacing.y = 0.0;
-        let widths = [64.0, (ui.available_width() - 166.0) * 0.56, 100.0];
+        let widths = [
+            62.0,
+            (ui.available_width() - 265.0).max(130.0) * 0.53,
+            94.0,
+            106.0,
+        ];
+        let changed = self.timing.refresh();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             for (width, title) in widths.into_iter().zip(["Enabled", "Name", "Type"]) {
                 cell(ui, width, tr(title));
+            }
+            let clicked = self.timing.header(ui, widths[3]);
+            if clicked || changed {
+                self.timing.sort(&self.rows, &mut self.shown);
+                self.reset_scroll |= clicked;
             }
             cell(ui, ui.available_width(), tr("File Path"));
         });
@@ -321,6 +401,7 @@ impl Table {
                                 enabled = !enabled;
                             }
                             cell(ui, widths[2], row.kind());
+                            self.timing.show(ui, widths[3], row);
                             let label = if row.issue.is_empty() {
                                 &row.path
                             } else {
@@ -388,6 +469,10 @@ impl Manager {
         self.0.lock().unwrap().replace(inventory);
     }
 
+    pub fn use_times(&self, source: Option<Arc<Startup>>) {
+        self.0.lock().unwrap().timing.source = source;
+    }
+
     pub fn close(&self, save: bool, resources: &bae_app::Resources) -> std::io::Result<()> {
         let mut table = std::mem::take(&mut *self.0.lock().unwrap());
         if save {
@@ -438,6 +523,47 @@ mod tests {
                 .scripts
                 .contains(Path::new("Folder 4999/Script 4999.jsx"))
         );
+    }
+
+    #[test]
+    fn startup_times_sort_both_ways_with_unknown_last_and_keep_search() {
+        use egui_kittest::{Harness, kittest::Queryable as _};
+        let mut table = Table::default();
+        for (dir, ms) in [
+            ("First", Some(9)),
+            ("Second", None),
+            ("Third", Some(100)),
+            ("Fourth", Some(9)),
+        ] {
+            let path = PathBuf::from(dir).join("Effect");
+            if let Some(ms) = ms {
+                table
+                    .timing
+                    .totals
+                    .insert(path.clone(), Duration::from_millis(ms));
+            }
+            table.rows.push(Row::new(
+                Key::Ae(path.clone()),
+                "Effect".into(),
+                &path,
+                true,
+                "",
+            ));
+        }
+        table.filter();
+        let mut h = Harness::builder()
+            .with_size(vec2(570.0, 360.0))
+            .build_ui_state(|ui, table: &mut Table| table.show(ui), table);
+        h.run_steps(3);
+        h.get_by_label("Startup Time").click();
+        h.run_steps(3);
+        assert_eq!(h.state().shown, [2, 0, 3, 1]);
+        h.get_by_label("Startup Time").click();
+        h.run_steps(3);
+        assert_eq!(h.state().shown, [0, 3, 2, 1]);
+        h.state_mut().query = "th".into();
+        h.state_mut().filter();
+        assert_eq!(h.state().shown, [3, 2]);
     }
 
     #[test]

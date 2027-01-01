@@ -6259,6 +6259,11 @@ impl ApplicationHandler<UserEvent> for Shell {
             UserEvent::Folders(crate::folders::Told::List(folders, unused, inventory)) => {
                 if self.workspace.preferences_open() {
                     self.workspace.set_folders(&folders, &unused);
+                    self.workspace.plugin_choices.use_times(
+                        self.app
+                            .resource::<Arc<bae_aex::startup::Startup>>()
+                            .cloned(),
+                    );
                     self.workspace.plugin_choices.replace(inventory);
                     self.request_redraw();
                 }

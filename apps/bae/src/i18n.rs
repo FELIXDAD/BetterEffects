@@ -708,6 +708,15 @@ const ZH: &[(&str, &str)] = &[
     ("Extension", "扩展"),
     ("Enabled", "启用"),
     ("File Path", "文件路径"),
+    ("Startup Time", "启动耗时"),
+    (
+        "Sort by time in this startup log. A dash means no time was logged.",
+        "按本次启动日志里的耗时排序，横线表示没有记录。",
+    ),
+    (
+        "No time was logged for this plug-in at startup.",
+        "本次启动日志没有记录这个插件的耗时。",
+    ),
     ("Could not load", "载入失败"),
     ("Applies to the search results.", "只改搜索结果里的项目。"),
     (

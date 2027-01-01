@@ -555,7 +555,7 @@ pub(crate) fn search_again(
     if let Some(installed) = installed {
         installed.read_by(pending);
     }
-    let describe = describer(runner_exe, false);
+    let describe = describer(runner_exe, false, None);
     let (done, gone) = register_known(
         registries,
         notices,
@@ -619,7 +619,11 @@ pub(crate) fn register_first(
     background: bool,
     known: &Known,
 ) -> Registered {
-    let describe = describer(runner_exe, background);
+    let describe = describer(
+        runner_exe,
+        background,
+        known.startup.clone().filter(|_| background),
+    );
     register_known(
         registries,
         notices,
@@ -636,7 +640,11 @@ pub(crate) fn register_first(
 
 /// Reads files' effects with `runner_exe`; with little priority in the `background`, where
 /// nobody waits for them.
-fn describer(runner_exe: &Path, background: bool) -> Describe {
+fn describer(
+    runner_exe: &Path,
+    background: bool,
+    startup: Option<Arc<crate::startup::Startup>>,
+) -> Describe {
     let runner = runner_exe.to_owned();
     Box::new(move |path, wanted| {
         let start = std::time::Instant::now();
@@ -655,7 +663,11 @@ fn describer(runner_exe: &Path, background: bool) -> Describe {
                 result => break result,
             }
         };
-        tracing::debug!(file = ?path.file_name(), elapsed = ?start.elapsed(), "AE plug-in describe");
+        tracing::debug!(
+            file = ?path.file_name(),
+            elapsed = ?crate::startup::Startup::logged(startup.as_deref(), path, start.elapsed()),
+            "AE plug-in describe"
+        );
         result
     })
 }

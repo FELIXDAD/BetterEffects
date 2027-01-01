@@ -281,7 +281,7 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
     let path = plugin.to_owned();
     let started = std::thread::Builder::new()
         .name("bae-aex-command".into())
-        .spawn(move || starts.start(path, effect, Some(id)));
+        .spawn(move || starts.start(path, effect, Some(id), None));
     if let Err(e) = started {
         tracing::warn!("an AE plug-in cannot start: {e}");
     }
@@ -471,7 +471,7 @@ pub fn use_quick_search(on: bool) {
     }
     let started = std::thread::Builder::new()
         .name("bae-aex-fx-console".into())
-        .spawn(move || starts.start(path, None, None));
+        .spawn(move || starts.start(path, None, None, None));
     if let Err(e) = started {
         tracing::warn!("FX Console cannot start: {e}");
     }
@@ -642,7 +642,7 @@ pub(crate) fn start(
     // On the scan thread, after the window and the usual resident starts.
     // TURN and Runner::drop limit extra discovery processes to one at a time.
     for path in files.into_iter().chain(probes) {
-        starts.start(path, None, None);
+        starts.start(path, None, None, Some(startup));
     }
     readers(runner_exe, &kept.lock().files);
     starts.report(startup, |_| true, any);
@@ -654,7 +654,7 @@ pub(crate) fn retry(files: &[PathBuf], startup: &crate::startup::Startup) {
     let mut any = false;
     for path in startup.take_retries() {
         if files.contains(&path) {
-            starts.start(path, None, None);
+            starts.start(path, None, None, None);
             any = true;
         }
     }
@@ -684,7 +684,13 @@ impl Starts {
 
     /// Starts the plug-in file `path`, for its `command` if there is one: it stays if it asks
     /// for idle time, or for its command.
-    fn start(&self, path: PathBuf, effect: Option<u32>, command: Option<i32>) {
+    fn start(
+        &self,
+        path: PathBuf,
+        effect: Option<u32>,
+        command: Option<i32>,
+        startup: Option<&crate::startup::Startup>,
+    ) {
         /// One at a time: chosen twice, a command starts its plug-in once.
         static TURN: Mutex<()> = Mutex::new(());
         let _turn = TURN.lock();
@@ -730,7 +736,7 @@ impl Starts {
         match &stays {
             Ok(stays) => tracing::info!(
                 "AE plug-in {name} started in {:?}: idle time {}, commands {:?}",
-                began.elapsed(),
+                crate::startup::Startup::logged(startup, &path, began.elapsed()),
                 stays.idle,
                 stays.commands.iter().map(|c| &c.name).collect::<Vec<_>>()
             ),

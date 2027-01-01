@@ -1,8 +1,9 @@
 //! Startup choices are keyed by file, independently of the disposable description cache.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use bae_model::ColdCollect as _;
 use bae_platform::{SettingsFile, VersionedSettings};
@@ -52,6 +53,8 @@ pub struct Startup {
     writes: Mutex<()>,
     pending: AtomicUsize,
     retry: Mutex<Vec<PathBuf>>,
+    // Append-only for the session, independent of rescans and saved settings.
+    times: Mutex<Vec<(PathBuf, Duration)>>,
 }
 
 impl Startup {
@@ -62,11 +65,31 @@ impl Startup {
             writes: Mutex::default(),
             pending: AtomicUsize::new(0),
             retry: Mutex::default(),
+            times: Mutex::default(),
         }
     }
 
     pub fn for_app(dirs: &bae_platform::AppDirs) -> Self {
         Self::new(dirs.config_file("plug-in-startup.json"))
+    }
+
+    /// Used as a tracing field expression. When the event is filtered out,
+    /// neither the elapsed clock read nor this copy takes place.
+    pub(crate) fn logged(source: Option<&Self>, path: &Path, elapsed: Duration) -> Duration {
+        if let Some(source) = source {
+            source.times.lock().push((path.to_owned(), elapsed));
+        }
+        elapsed
+    }
+
+    /// The open Preferences page copies only new records. A file can have
+    /// both an effect description and a general plug-in entry point.
+    pub fn copy_times(&self, from: usize, totals: &mut HashMap<PathBuf, Duration>) -> usize {
+        let times = self.times.lock();
+        for (path, elapsed) in &times[from.min(times.len())..] {
+            *totals.entry(path.clone()).or_default() += *elapsed;
+        }
+        times.len()
     }
 
     pub(crate) fn begin(&self) {
@@ -299,6 +322,27 @@ mod tests {
         next.begin();
         assert!(next.enabled(&path));
         assert!(!next.disabled_effect("One"));
+    }
+
+    #[test]
+    fn startup_times_only_include_logged_phases_and_survive_rescans() {
+        let dir = tempfile::tempdir().unwrap();
+        let startup = Startup::new(dir.path().join("settings.json"));
+        let a = Path::new("one/Plugin");
+        let b = Path::new("two/Plugin");
+        let ms = Duration::from_millis;
+        assert_eq!(Startup::logged(Some(&startup), a, ms(2)), ms(2));
+        let mut totals = HashMap::new();
+        let next = startup.copy_times(0, &mut totals);
+        assert_eq!(next, 1);
+        startup.begin();
+        Startup::logged(None, a, ms(999));
+        Startup::logged(Some(&startup), a, ms(7));
+        Startup::logged(Some(&startup), b, ms(11));
+        let end = startup.copy_times(next, &mut totals);
+        assert_eq!(startup.copy_times(end, &mut totals), 3);
+        assert_eq!(totals[a], ms(9));
+        assert_eq!(totals[b], ms(11));
     }
 
     #[test]

@@ -379,6 +379,14 @@ fn transparency_settings_change_the_checkerboard_cells() {
 }
 
 #[test]
+fn startup_choices_time_column() {
+    let mut h = gui();
+    h.state_mut().workspace.show_settings(Some("folders"));
+    settle(&mut h);
+    h.get_by_label("Startup Time");
+}
+
+#[test]
 fn startup_choices_inline_in_folders() {
     let mut h = gui();
     h.state_mut().workspace.show_settings(Some("folders"));
