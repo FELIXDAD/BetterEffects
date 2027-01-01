@@ -45,7 +45,9 @@ PF AE App Suite	PF_AppProgressDialogUpdate	part	状态栏显示百分比或不�
 AE Plugin Helper Suite	PF_GetCurrentTool	other	永远答“选取工具”
 AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	other	永远答“选取工具”
 AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	pretends	工具不变（日志说一次 BAE 还没有）
-AE Plugin Helper Suite2	PF_ParseClipboard	nothing	
+AE Plugin Helper Suite2	PF_ParseClipboard	pretends	返回成功，没有立即解析剪贴板。待核对 AE 触发时机
+PF Batch Sampling Suite	get_batch_func	none	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件
+PF Batch Sampling Suite	get_batch_func16	none	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件
 PF AE Channel Suite	PF_GetLayerChannelCount	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
 PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
 PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
