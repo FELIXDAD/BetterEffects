@@ -37,3 +37,19 @@ python3 tools/perf/transmit.py "$BAE" "$OUT/window" --window
 python3 tools/perf/transmit.py "$BAE" "$OUT/dual" --bench --profile "$PREFS" --baseline "$BASE"
 python3 tools/perf/transmit.py "$BAE" "$OUT/mixed" --bench --profile "$PREFS" --mixed-hdr
 ```
+
+## Windows 双屏一次性验收
+
+主屏 3840 × 2160、144 Hz、10 位 HDR，右侧副屏竖放 2160 × 3840、60 Hz、8 位 SDR。用 64 位 Python 和 Pillow，保留 `tools/perf` 下三个 `transmit*.py` 在同一个目录。单屏演练仅限 GitHub 托管的 Windows 桌面。
+
+```powershell
+python -B tools/perf/transmit_dual.py $exe --dry-run --out evidence
+python -B tools/perf/transmit_dual.py $exe --start $startUtc --ops-clear --out $newZip
+```
+
+两条命令分别用于单屏和实机。实机开始前由运维确认没有其他工作组、渲染任务和用户使用的剪辑或合成软件。只在已约好的 20 分钟内启动，开始时间用 `YYYY-MM-DDTHH:MMZ` 格式。程序和新证据包放在同一专用临时目录。脚本只读检查桌面、屏幕模式、进程和过去十分钟的输入。有人操作、切到安全桌面或时间用尽时立即终止测试进程。全程不用键鼠模拟，不操作授权或登录窗口，不修改显示设置。窗口遮挡和后台切换只用自建测试窗口完成。
+
+- 画面由临时工程生成。4K60、1080p120 各开关一次，共四组。两组都启动同一观察器。主窗按播放报告去掉头两秒，副屏按报告结束时刻向前取 18 秒，保留逐秒值和总数。报告时间戳在主窗最后绘制后写入，两个时间段的边缘可能相差一帧。
+- 独占副屏时，以 [DXGI 桌面复制的图像更新](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/ns-dxgi1_2-dxgi_outdupl_frame_info)统计副屏出画。跳过只有鼠标变化的事件，按累计更新数计入最后一次更新时间所在秒，另记合并批次。性能段不逐帧读回像素。桌面叠加也可能产生更新，需结合关输出时的桌面计数判断。单屏演练中两窗共享桌面，开输出时的独立副屏计数留空。
+- 测完帧率再取白条。主屏截取一个浮点 scRGB 像素，按 [Windows HDR 亮度约定](https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range)换算信号亮度，与系统的 SDR 白色参考值比较。副屏记录 8 位 RGB 和对应的相对白色亮度。面板实际亮度需要亮度计。缺少浮点数据时标明未测。
+- `results.json` 记录帧数、白条、红条位置和显示模式。逐张核对正面、遮挡、最小化、后台各两张图和恢复图。检查开启“在后台时关闭视频输出”后，切走时窗口和线程消失，回前台后出画恢复。脚本删除临时工程、设置和缓存，保留证据包。取回核对后清理本次测试目录。本次实机时段不做拔插、睡眠或更改 HDR 开关的测试。
