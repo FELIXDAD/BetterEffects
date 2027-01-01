@@ -19,3 +19,6 @@ Copyright (c) Meta Platforms, Inc. and affiliates.
 BAE 将权重转换成半精度并重排，预计算位置表，编制适用于混合精度及 FP32 的 WGSL 着色器和调度表。没有重新训练模型。本包不包含上游 Python 运行环境。
 
 据[论文第 4.1 节](https://arxiv.org/html/2411.18933v1#S4.SS1)，图像分割预训练使用 SA-1B，视频阶段使用 SA-V 和 10% 的 SA-1B。训练数据由各自的许可约束。本包不包含训练数据或评测素材。
+- Source is [EfficientTAM Ti 512](https://huggingface.co/yunyangx/efficient-track-anything/blob/main/efficienttam_ti_512x512.pt) by Yunyang Xiong and colleagues.
+- The [authors](https://github.com/yformer/EfficientTAM/blob/abcd061ebd3cc6e7527d152d75b890126aaa53f6/README.md#L98) license the checkpoints and code under [Apache 2.0](LICENSE).
+- BAE converted and reordered the weights in half precision, precomputed position tables and added WGSL shaders and schedules. The model was not retrained.
