@@ -39,6 +39,10 @@ enforced = true
 [app.targets."aarch64-apple-darwin"]
 max_mib = 42.0
 
+# Intel Mac 首包先沿用默认值，拿到签名后实测值再留 1 MiB 余量。
+[app.targets."x86_64-apple-darwin"]
+max_mib = 50.0
+
 # 2026-12-31 经用户同意，0.2.16 将 Windows 主程序上限从 51 调到 52 MiB。
 # 批量设置轨道遮罩、复制图层样式等四项改动合测后，旧上限只剩 17,920 字节。
 [app.targets."x86_64-pc-windows-msvc"]
@@ -56,6 +60,9 @@ enforced = false
 
 [app-bundle.targets."aarch64-apple-darwin"]
 max_mib = 44.0
+
+[app-bundle.targets."x86_64-apple-darwin"]
+max_mib = 52.0
 
 [app-bundle.targets."x86_64-pc-windows-msvc"]
 max_mib = 53.0

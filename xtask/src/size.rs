@@ -285,7 +285,7 @@ fn file_bytes(path: &Path) -> Result<u64> {
 
 /// How large `binary` is as users get it.
 ///
-/// The linker signs a Mac program by pages of 4 KiB. `cargo xtask dist` signs it again, by pages
+/// The linker signs an arm64 Mac program by pages of 4 KiB. `cargo xtask dist` signs it again, by pages
 /// of 16 KiB, and the signature is a quarter as long: 0.24 MiB less for `bae`. So a copy in
 /// `scratch` is signed the same way and measured. Where there is no `codesign` (built on another
 /// system), the program counts as the linker left it.
@@ -297,7 +297,7 @@ fn shipped_bytes(binary: &Path, target: &Target, scratch: &Path) -> Result<u64> 
         .with_context(|| format!("failed to make a folder in {}", scratch.display()))?;
     let copy = dir.path().join(APP_BIN);
     fs::copy(binary, &copy).with_context(|| format!("failed to copy {}", binary.display()))?;
-    dist::sign_ad_hoc(&copy)?;
+    dist::sign_ad_hoc(&copy, target)?;
     file_bytes(&copy)
 }
 
@@ -360,7 +360,11 @@ mod tests {
         // Invariant instead of a hard-coded number, so budget PRs only touch
         // budget.toml: the executable fits inside the unpacked app bundle.
         let bundle = budgets.get("app-bundle").unwrap();
-        for target in ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"] {
+        for target in [
+            "aarch64-apple-darwin",
+            "x86_64-apple-darwin",
+            "x86_64-pc-windows-msvc",
+        ] {
             let exe = app.max_mib_for(target);
             assert!(exe > 0.0, "{target}: app budget must be positive");
             assert!(

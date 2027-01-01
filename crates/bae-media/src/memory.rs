@@ -10,7 +10,7 @@
 //! and over. While the scale is below 1 ([`under_pressure`]), media libraries
 //! close idle movie decoders and open no extra ones.
 //!
-//! Where the GPU's memory is the system's (a Mac), the system may have nothing left
+//! Where the GPU's memory is the system's, the system may have nothing left
 //! before BAE is over its limit. Then BAE gives way in steps, and takes them back as soon
 //! as there is some again: what is only kept for later goes ([`tight`]), exports have
 //! fewer frames under way ([`still_tight`]), and only then the caches shrink.
@@ -32,7 +32,7 @@ pub struct GpuMemory {
     /// the GPU (and everything slows down).
     pub budget: u64,
     /// The graphics card's own memory (Windows: dedicated video memory;
-    /// macOS, memory shared with the CPU: the budget).
+    /// macOS: the Metal working set).
     pub total: u64,
     /// Where the GPU shares the system's memory (macOS): what else this
     /// process has of it. `None`: a graphics card's own memory.
@@ -64,7 +64,7 @@ impl GpuMemory {
     /// `small`: [`bae_gpu::small_card`].
     fn limit_with(&self, percent: u32, room: u64, small: bool) -> u64 {
         let limit = self.share(percent, small);
-        // (What else BAE has is of the same memory on a Mac, and beside it otherwise.)
+        // On a shared GPU the rest of BAE uses this same memory.
         let limit = match MOST.load(Ordering::Relaxed) {
             0 => limit,
             most => most
@@ -816,6 +816,10 @@ pub fn room_for_pictures(held: u64, uploading: u64) -> Option<u64> {
     let mut card = lately().filter(|m| m.budget > 0)?;
     card.used = card.used.saturating_sub(uploading) + room_for_uploads();
     let room = share_for_pictures(card, held);
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    if card.beside.is_none() {
+        return Some(room);
+    }
     // Memory the card shares with the system: that has to have it, too.
     let system = system::available_bytes().filter(|_| cfg!(target_vendor = "apple"));
     let reserve = system::reserve(system::total_bytes(), 0);
