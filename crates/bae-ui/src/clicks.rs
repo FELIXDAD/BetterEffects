@@ -62,8 +62,6 @@ struct Counter {
     distance_px: Option<f32>,
     /// One button event per pass ([`split_passes`]).
     split: bool,
-    /// The click duration limit set aside for a pass ([`Counter::pace`]).
-    click_duration: Option<f64>,
     /// Each window's own (a floating window's pass runs inside the main one).
     views: ViewportIdMap<Buttons>,
 }
@@ -78,8 +76,8 @@ struct Buttons {
     /// Events kept for the next pass ([`split_passes`]), and when they came.
     held: Vec<Event>,
     held_since: f64,
-    /// The button pressed in the pass before.
-    just_pressed: Option<PointerButton>,
+    /// Query the previous touch state only in viewports that saw touch input.
+    touch: bool,
 }
 
 fn index(button: PointerButton) -> usize {
@@ -142,28 +140,7 @@ impl Counter {
             view.held = events.split_off(next);
             ctx.request_repaint_of(viewport);
         }
-        let before = view.just_pressed.take();
-        let released = match events.last() {
-            Some(&Event::PointerButton {
-                button, pressed, ..
-            }) => {
-                view.just_pressed = pressed.then_some(button);
-                (!pressed).then_some(button)
-            }
-            _ => None,
-        };
         input.events = events;
-        // Released in the pass right after its press: nobody held it, however
-        // long that pass took. egui measures from pass to pass and would call
-        // it a drag.
-        if let Some(limit) = self.click_duration.take() {
-            ctx.options_mut(|o| o.input_options.max_click_duration = limit);
-        }
-        if released.is_some() && released == before {
-            self.click_duration = Some(ctx.options_mut(|o| {
-                std::mem::replace(&mut o.input_options.max_click_duration, f64::INFINITY)
-            }));
-        }
         time
     }
 
@@ -178,11 +155,15 @@ impl Counter {
                 o.input_options.max_click_duration,
             )
         });
+        // Keep the touch deadline through the release pass. A mouse press
+        // has no timeout: only movement turns it into a drag.
+        let mut touching = view.touch && ctx.input_for(input.viewport_id, |i| i.any_touches());
         let distance = self
             .distance_px
             .map_or(click_dist, |px| px / ctx.pixels_per_point().max(0.1));
         for event in &input.events {
             match *event {
+                Event::Touch { .. } => touching = true,
                 Event::PointerMoved(pos) => {
                     for press in view.press.iter_mut().flatten() {
                         press.moved_too_far |= press.pos.distance(pos) > click_dist;
@@ -212,7 +193,8 @@ impl Counter {
                     };
                     if press.moved_too_far
                         || press.pos.distance(pos) > click_dist
-                        || time - press.time >= click_duration
+                        || (touching
+                            && time - press.time > egui::InputOptions::default().max_click_duration)
                     {
                         tracing::debug!(
                             target: "bae::clicks",
@@ -250,6 +232,17 @@ impl Counter {
                 Event::PointerGone => view.press = [None; 5],
                 _ => {}
             }
+        }
+        view.touch = touching;
+        let limit = if touching {
+            egui::InputOptions::default().max_click_duration
+        } else {
+            f64::INFINITY
+        };
+        // Input options are shared by all viewports. Set the current window's
+        // limit before egui consumes its events, writing only on transitions.
+        if click_duration != limit {
+            ctx.options_mut(|o| o.input_options.max_click_duration = limit);
         }
     }
 
