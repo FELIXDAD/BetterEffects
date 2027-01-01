@@ -157,17 +157,17 @@ AEGP RenderQueue Monitor Suite	AEGP_GetProjectName	part	本批次启动时的工
 AEGP RenderQueue Monitor Suite	AEGP_GetAppVersion	part	提供实际宿主版本
 AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItems	part	本批次排队的任务数，后加入的留到下一批
 AEGP RenderQueue Monitor Suite	AEGP_GetJobItemID	part	以本批次原始顺序查队列任务号
-AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemRenderSettings	part	当前批次保留的渲染摘要条数
-AEGP RenderQueue Monitor Suite	AEGP_GetJobItemRenderSetting	part	读取本批次渲染设置摘要，键和值各给独立的 UTF-16 句柄
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemRenderSettings	part	本批次面板和脚本设置合并去重后的条数，AE 监视器顺序待核
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemRenderSetting	part	读取面板和脚本渲染设置，另给合成名和跳帧数，AE 监视器字段待核
 AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModules	part	当前任务实际输出模块数
-AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleSettings	part	指定输出模块的设置摘要条数
-AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleSetting	part	当前批次中的输出模块设置摘要
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleSettings	part	按输出模块统计设置，文件属性另列
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleSetting	part	含裁切、缩放、音频、颜色和压缩设置，AE 监视器字段待核
 AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleWarnings	part	指定输出模块已经报告的不同告警数
 AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleWarning	part	只读指定输出模块的告警，其他模块独立
 AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemFrameProperties	part	进度通知中可查当前进度和总帧数
 AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameProperty	part	当前进度和总帧数来自输出队列，跳过已有输出时可跳号
 AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleProperties	part	指定模块的文件属性条数
-AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleProperty	part	本批次输出模板的完整路径和文件名
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleProperty	part	本批次文件全路径、目录、子目录、文件名和模板，AE 监视器字段待核
 AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameThumbnail	part	进度回调提供当前输出的 ARGB 缩略图或尺寸，无图返回错误。AE 缩放与字节顺序待核
 field	comp_ui_alignment	unused	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，保持合成视图原位
 field	layer_ui_alignment	unused	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，保持图层视图原位

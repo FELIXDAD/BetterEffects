@@ -3124,6 +3124,7 @@ pub(crate) fn run_worker(
     let mut succeeded = true;
     let count = queue.lock().batch.len().max(1);
     use bae_aex::stay::{self, End, QueueEvent};
+    let stage = snapshot.restore();
     let listeners = stay::listeners();
     let notify = |new: QueueEvent| {
         let event = Arc::new(new);
@@ -3143,41 +3144,16 @@ pub(crate) fn run_worker(
                 .iter()
                 .filter(|item| batch.contains(&item.id))
                 .map(|item| {
-                    let settings = |rows: Vec<(&str, String)>| {
-                        rows.into_iter()
-                            .map(|(key, value)| (key.trim_end_matches(':').to_owned(), value))
-                            .collect::<Vec<_>>()
-                    };
-                    stay::QueueTask {
-                        id: item.id,
-                        settings: settings(render_summary(item)),
-                        outputs: item
-                            .outputs
-                            .iter()
-                            .filter(|output| output.available())
-                            .map(|output| stay::QueueModule {
-                                settings: settings(output_summary(output)),
-                                properties: vec![
-                                    ("Full Flat Path".into(), output.output.clone()),
-                                    (
-                                        "File Name".into(),
-                                        Path::new(&output.output)
-                                            .file_name()
-                                            .unwrap_or_default()
-                                            .to_string_lossy()
-                                            .into_owned(),
-                                    ),
-                                ],
-                                warnings: Vec::new(),
-                            })
-                            .collect(),
-                    }
+                    let info = stage
+                        .as_ref()
+                        .ok()
+                        .and_then(|stage| bae_motion::query::comp_info(stage, &item.comp));
+                    scripting::monitor_task(item, info.as_ref())
                 })
                 .collect(),
         });
     }
     report(RenderEvent::Progress(0));
-    let stage = snapshot.restore();
     let mut renderer = Renderer::with_config(
         gpu,
         RendererConfig {
