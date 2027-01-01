@@ -55,14 +55,14 @@ impl DirTransport {
 }
 
 /// A short witness from the last successful read or write. No extra reads
-/// to maintain it. Only a reconnect reads these bytes back from the share.
-#[derive(Debug, Default)]
+/// to maintain it. Reconnection and idle compaction verify it before reuse.
+#[derive(Clone, Debug, Default)]
 pub(super) struct Proof {
     id: Option<(u64, u64)>,
     tail: Option<Tail>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Tail(usize, [u8; 8]);
 
 impl Tail {
