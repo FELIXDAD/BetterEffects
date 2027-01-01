@@ -300,8 +300,35 @@ pub struct Listing {
 }
 
 impl Listing {
+    /// A website is the sole destination. It must not be mixed with installable packages.
+    pub fn website(&self) -> Option<&str> {
+        let url = self.site.as_deref()?;
+        let rest = url.strip_prefix("https://")?;
+        let host = rest.split(['/', '?', '#']).next()?;
+        (self.versions.is_empty()
+            && self.follow.is_none()
+            && host
+                .split('.')
+                .all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-'))
+            && host
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+            && !rest.contains('\\')
+            && !rest.contains(char::is_whitespace)
+            && !rest.contains(char::is_control))
+        .then_some(url)
+    }
+
+    /// Can be installed here or has a link to the author.
+    pub fn available(&self) -> bool {
+        self.newest().is_some() || self.website().is_some()
+    }
+
     /// The newest version for this BAE.
     pub fn newest(&self) -> Option<&Release> {
+        if self.site.is_some() {
+            return None;
+        }
         (self.versions.iter().filter(|r| r.fits())).max_by(|a, b| a.version.cmp(&b.version))
     }
 
@@ -514,7 +541,7 @@ impl Catalog {
         let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
         let mut found: Vec<_> = (self.plugins.iter())
             .filter(|p| category.is_none_or(|c| p.category == c))
-            .filter(|p| p.newest().is_some())
+            .filter(|p| p.available())
             .map(|p| (p.found_by(&words), p))
             .filter(|(score, _)| *score > 0)
             .collect();
@@ -686,6 +713,26 @@ pub(crate) mod tests {
         );
         let bad = &catalog.withdrawn["org.test.bad"];
         assert!(bad.is(&semver::Version::new(1, 9, 0)) && !bad.is(&semver::Version::new(2, 0, 0)));
+    }
+
+    #[test]
+    fn only_a_valid_website_can_replace_downloads() {
+        let data = listing("org.test.site", "Visit", "Website", &["1.0.0"]);
+        let mut item: Listing = serde_json::from_value(data).unwrap();
+        item.site = Some("https://example.org".into());
+        assert!(!item.available() && item.newest().is_none());
+        item.versions.clear();
+        assert_eq!(item.website(), Some("https://example.org"));
+        for url in [
+            "http://example.org",
+            "https://a@b",
+            "https://.",
+            "https://a\\b",
+            "https://a/\0",
+        ] {
+            item.site = Some(url.into());
+            assert!(!item.available(), "{url:?}");
+        }
     }
 
     #[test]

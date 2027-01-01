@@ -20,6 +20,9 @@ fn what_bae_comes_with_was_signed() {
     let catalog = bae_market::Catalog::read(&text, &keys).expect("signed by whom BAE believes");
     let mut ours = 0;
     for plugin in &catalog.plugins {
+        if plugin.website().is_some() {
+            continue;
+        }
         let package = &plugin.versions[0].package;
         if package.url.starts_with("https://") {
             continue;
