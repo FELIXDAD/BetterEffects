@@ -1364,6 +1364,7 @@ dependencies = [
  "egui_kittest",
  "flate2",
  "fontique",
+ "image",
  "serde",
  "serde_json",
  "skrifa 0.49.0",
