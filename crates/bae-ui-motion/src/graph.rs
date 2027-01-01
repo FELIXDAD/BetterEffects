@@ -849,8 +849,13 @@ fn key_points(p: &Prop, pi: usize, axis: &TimeAxis, va: &VAxis, data: &Sampled) 
     let dims = p.curves();
     for (i, v) in data.arriving.iter().enumerate() {
         for a in points(v, true) {
-            let b = &out[(i + 1) * dims + a.dim];
-            if (a.pos.y - b.pos.y).abs() > 0.5 {
+            // A partial drag preview can omit a key or a dimension.
+            let same = |b: &&KeyPt| !b.arrives && b.key == a.key && b.dim == a.dim;
+            let outgoing = out
+                .get((i + 1) * dims + a.dim)
+                .filter(same)
+                .or_else(|| out.iter().find(same));
+            if outgoing.is_some_and(|b| (a.pos.y - b.pos.y).abs() > 0.5) {
                 out.push(a);
             }
         }
@@ -1975,9 +1980,8 @@ impl GraphEditor {
         {
             let hit = self.hit(&frame, hp, mods);
             match &hit {
-                Hit::Handle(_) | Hit::Key(_) | Hit::InBox => {
-                    ui.ctx().set_cursor_icon(CursorIcon::Move)
-                }
+                Hit::Handle(_) | Hit::Key(_) => ui.ctx().set_cursor_icon(CursorIcon::PointingHand),
+                Hit::InBox => ui.ctx().set_cursor_icon(CursorIcon::Move),
                 Hit::BoxHandle(h) => ui.ctx().set_cursor_icon(match (h.hx, h.hy) {
                     (0, _) => CursorIcon::ResizeVertical,
                     (_, 0) => CursorIcon::ResizeHorizontal,
