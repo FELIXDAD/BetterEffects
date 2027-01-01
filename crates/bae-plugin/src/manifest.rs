@@ -87,9 +87,9 @@ pub struct PluginManifest {
     /// `[[template]]`: projects to begin a new one from.
     #[serde(default, rename = "template")]
     pub templates: Vec<FileDecl>,
-    /// `[[skin]]`: colors of the interface (API 1.1).
-    #[serde(default, rename = "skin")]
-    pub skins: Vec<FileDecl>,
+    /// `[[font]]`: font files (API 1.1).
+    #[serde(default, rename = "font")]
+    pub fonts: Vec<FileDecl>,
     /// `[market]`: what the plug-in market shows beside `[plugin]`.
     #[serde(default)]
     pub market: Option<MarketInfo>,
@@ -1003,7 +1003,7 @@ pub struct AutomationDecl {
     pub description: String,
 }
 
-/// `[[preset]]`, `[[template]]`, `[[skin]]`: a file that is there to be used as it is.
+/// `[[preset]]`, `[[template]]`, `[[font]]`: a file that is there to be used as it is.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileDecl {
@@ -1012,7 +1012,14 @@ pub struct FileDecl {
     /// Default display name.
     pub name: String,
     /// The file (package-relative).
+    #[serde(default)]
     pub file: String,
+    /// `[[font]]`, in place of `file`: one for each weight and style.
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// `[[font]]`: the languages it is for, by their BCP 47 codes.
+    #[serde(default)]
+    pub languages: Vec<String>,
     /// Where the market lists it, of the categories of its kind (API 1.1).
     #[serde(default)]
     pub category: Option<String>,
@@ -1021,12 +1028,20 @@ pub struct FileDecl {
     pub description: String,
 }
 
+impl FileDecl {
+    /// Its file, or files.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        let one = Some(self.file.as_str()).filter(|file| !file.is_empty());
+        one.into_iter().chain(self.files.iter().map(String::as_str))
+    }
+}
+
 /// What a `[[preset]]` can be: BAE's own and After Effects'.
 pub const PRESET_EXTENSIONS: &[&str] = &["baepreset", "ffx"];
 /// What a `[[template]]` can be.
 pub const TEMPLATE_EXTENSIONS: &[&str] = &["bae", "baez"];
-/// What a `[[skin]]` can be (docs/ui/skins.md).
-pub const SKIN_EXTENSIONS: &[&str] = &["toml"];
+/// What the files of a `[[font]]` can be.
+pub const FONT_EXTENSIONS: &[&str] = &["otf", "ttf", "ttc", "otc"];
 /// What the pictures of `[market]` can be.
 pub const PICTURE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
@@ -1232,12 +1247,9 @@ impl PluginManifest {
         }
         files.extend(self.commands.iter().map(|c| c.schema.as_str()));
         files.extend(self.panels.iter().map(|p| p.page.as_str()));
-        let own = self
-            .presets
-            .iter()
-            .chain(&self.templates)
-            .chain(&self.skins);
+        let own = self.presets.iter().chain(&self.templates);
         files.extend(own.map(|f| f.file.as_str()));
+        files.extend(self.fonts.iter().flat_map(FileDecl::paths));
         if let Some(market) = &self.market {
             files.extend(market.cover.as_deref());
             files.extend(market.screenshots.iter().map(String::as_str));
@@ -1257,7 +1269,7 @@ impl PluginManifest {
             ("transition", transitions.len()),
             ("template", self.templates.len()),
             ("preset", self.presets.len()),
-            ("skin", self.skins.len()),
+            ("font", self.fonts.len()),
         ];
         let there = kinds.into_iter().filter(|(_, n)| *n > 0);
         there.map(|(kind, _)| kind).collect()
@@ -1283,7 +1295,7 @@ impl PluginManifest {
                 }
                 "preset" => &self.presets,
                 "template" => &self.templates,
-                "skin" => &self.skins,
+                "font" => &self.fonts,
                 _ => return vec![(kind, None)],
             };
             files.iter().map(|f| (kind, f.category.clone())).collect()
@@ -1441,7 +1453,7 @@ impl Validator {
         let files = [
             ("preset", &m.presets, PRESET_EXTENSIONS),
             ("template", &m.templates, TEMPLATE_EXTENSIONS),
-            ("skin", &m.skins, SKIN_EXTENSIONS),
+            ("font", &m.fonts, FONT_EXTENSIONS),
         ];
         for (table, list, extensions) in files {
             for f in list {
@@ -1449,8 +1461,27 @@ impl Validator {
                 if f.name.trim().is_empty() {
                     self.err("name must not be empty");
                 }
-                self.path(&f.file);
-                self.extension(&f.file, extensions);
+                for path in f.paths() {
+                    self.path(path);
+                    self.extension(path, extensions);
+                }
+                match table {
+                    "font" if f.files.is_empty() || !f.file.is_empty() => {
+                        self.err("a font lists its files: `files = [\"fonts/a.otf\"]`");
+                    }
+                    "font" if f.languages.is_empty() => self.err("a font needs languages"),
+                    "font" => {}
+                    _ if f.file.is_empty() => self.err("`file` is missing"),
+                    _ if !f.files.is_empty() || !f.languages.is_empty() => {
+                        self.err("only a [[font]] has `files` and `languages`");
+                    }
+                    _ => {}
+                }
+                for tag in f.languages.iter().filter(|tag| !crate::locale::is_tag(tag)) {
+                    self.err(format!(
+                        "`{tag}` is no code of a language, as \"en\", \"zh-CN\" or \"ja\""
+                    ));
+                }
             }
         }
         if let Some(market) = &m.market {
@@ -1464,7 +1495,7 @@ impl Validator {
             + m.panels.len()
             + m.presets.len()
             + m.templates.len()
-            + m.skins.len()
+            + m.fonts.len()
             + others.iter().map(|(_, l)| l.len()).sum::<usize>();
         if any == 0 {
             self.warn("the plugin declares no contributions");
@@ -1483,7 +1514,7 @@ impl Validator {
         let files = [
             ("preset", &m.presets),
             ("template", &m.templates),
-            ("skin", &m.skins),
+            ("font", &m.fonts),
         ];
         let categories = files.iter().flat_map(|(table, list)| {
             let with = list.iter().filter_map(|f| f.category.as_deref());
@@ -1501,8 +1532,8 @@ impl Validator {
                 self.err("`kind` needs api = \"1.1\" in [plugin]");
             }
             self.context.clear();
-            if !m.skins.is_empty() {
-                self.err("[[skin]] needs api = \"1.1\" in [plugin]");
+            if !m.fonts.is_empty() {
+                self.err("[[font]] needs api = \"1.1\" in [plugin]");
             }
             for (table, _) in &categories {
                 self.err(format!(
@@ -1514,7 +1545,9 @@ impl Validator {
         self.context = "[plugin]".into();
         // (A build from before that release is one of the older ones by its number.)
         let here = semver::Version::parse(bae_platform::VERSION).expect("BAE's own version");
-        let files = !m.skins.is_empty();
+        // 0.2.14–0.2.17 know API 1.1 but not the new file tables. Check every contribution,
+        // including those outside the main market category.
+        let files = !m.fonts.is_empty();
         let older = |host: &semver::VersionReq| {
             let accepts = |last: semver::Version| here > last && host.matches(&last);
             accepts(LAST_WITHOUT_1_1)

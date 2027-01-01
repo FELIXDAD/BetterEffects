@@ -48,7 +48,6 @@ pub mod native;
 pub mod package;
 pub mod scripts;
 pub mod settings;
-pub mod skins;
 pub mod trial;
 pub mod wgsl;
 
