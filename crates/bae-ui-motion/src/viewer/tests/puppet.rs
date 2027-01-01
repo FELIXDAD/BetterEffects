@@ -224,6 +224,71 @@ fn puppet_pins_are_added_on_a_click_and_dragged_in_one_step() {
     assert_eq!(bae_motion::effect::effects_of(&h.stage, &solid).len(), 1);
 }
 
+#[test]
+fn puppet_control_roles_follow_the_deformed_mesh_and_preserve_old_keys() {
+    let mut h = H::new();
+    let solid = h.solid([200., 100.], [320., 180.]);
+    h.select(&[&solid]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    for (tool, x) in [
+        (Tool::PuppetPosition, 250.),
+        (Tool::PuppetStarch, 320.),
+        (Tool::PuppetBend, 390.),
+    ] {
+        h.tools().lock().set(tool);
+        let add = h.click(x, 180., Modifiers::NONE);
+        h.apply(&add);
+    }
+    let effect = bae_motion::puppet::effect_on(&h.stage, &solid).unwrap();
+    let pins = bae_motion::puppet::pins_of(&h.stage, &effect);
+    assert_eq!(pins.len(), 3);
+    h.tools().lock().set(Tool::PuppetPosition);
+    h.drag_to((250., 180.), (250., 200.), Modifiers::NONE);
+    let move_pin = h.release((250., 200.), Modifiers::NONE);
+    h.apply(&move_pin);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let dot = |h: &H, x, y, color| {
+        let p = h.screen(x, y);
+        h.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Circle(c)
+            if c.center.distance(p) < 1. && c.stroke.color == color)
+        })
+    };
+    assert!(
+        dot(&h, 320., 200., egui::Color32::RED),
+        "starch should travel with the mesh"
+    );
+    assert!(dot(&h, 390., 200., egui::Color32::from_rgb(159, 103, 20)));
+    // Neither of the two follower pins has a user-controlled position.
+    for x in [320., 390.] {
+        h.drag_to((x, 200.), (x, 210.), Modifiers::NONE);
+        let r = h.release((x, 210.), Modifiers::NONE);
+        assert!(r.invocations.is_empty(), "unexpected position edit at {x}");
+    }
+    // A pre-existing keyed Starch pin stays a constraint, even after reload.
+    h.run("attr.clear", json!({"path":pins[1],"attr":"auto_starch"}));
+    h.run(
+        "attr.set_at",
+        json!({"path":pins[1],"attr":"position","time":0,"value":Value::Vec2([100., 40.])}),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("pins.bae");
+    bae_model::Project::from_stage(h.stage)
+        .save_as(&file)
+        .unwrap();
+    h.stage = bae_model::Project::open(&file).unwrap().stage;
+    let c = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
+    let pins = bae_render::puppet::pins(&c.layer(&solid).unwrap().effects[0].children);
+    let packed = bae_render::puppet::pack(&pins);
+    let pins = bae_render::puppet::unpack(&packed);
+    let rig = bae_anim::puppet::Rig::new(
+        bae_anim::puppet::grid(DVec2::ZERO, DVec2::new(200., 100.), 3.),
+        &pins,
+    );
+    let at = rig.mesh.nearest(pins[1].rest).unwrap();
+    assert!(rig.pose(&pins, 20.)[at].distance(DVec2::new(100., 40.)) < 1e-5);
+}
+
 /// A selected Advanced pin's ring rotates it, its square scales it (live,
 /// one undo step each).
 #[test]
@@ -237,7 +302,7 @@ fn advanced_pins_turn_on_their_ring_and_scale_on_its_square() {
     h.apply(&r);
     let effects = bae_motion::effect::effects_of(&h.stage, &solid);
     let pin = bae_motion::puppet::pins_of(&h.stage, &effects[0])[0].clone();
-    // Select it: the ring appears (radius 24 points).
+    // Select it: the ring appears (radius 45 points).
     h.click(320.0, 180.0, Modifiers::NONE);
     let centre = h.screen(320.0, 180.0);
     let value = |h: &H, attr: &str| {
@@ -264,8 +329,8 @@ fn advanced_pins_turn_on_their_ring_and_scale_on_its_square() {
     // The ring below the pin, dragged a quarter turn back: −90°.
     let r = drag(
         &mut h,
-        centre + egui::vec2(0.0, 24.0),
-        centre + egui::vec2(24.0, 0.0),
+        centre + egui::vec2(0.0, 45.0),
+        centre + egui::vec2(45.0, 0.0),
     );
     assert_eq!(r.invocations.len(), 1, "one undo step");
     h.apply(&r);
@@ -274,12 +339,12 @@ fn advanced_pins_turn_on_their_ring_and_scale_on_its_square() {
         "{}",
         value(&h, "rotation")
     );
-    // The square now sits at −90° (above the pin): dragged out to twice the
+    // The square now sits at −90° (left of the pin): dragged out to twice the
     // radius, 200 %.
     let r = drag(
         &mut h,
-        centre + egui::vec2(0.0, -24.0),
-        centre + egui::vec2(0.0, -48.0),
+        centre + egui::vec2(-45.0, 0.0),
+        centre + egui::vec2(-90.0, 0.0),
     );
     h.apply(&r);
     assert!(
@@ -501,7 +566,8 @@ fn pins_are_selected_with_alt_and_select_all() {
     h.move_to(b, Modifiers::ALT, Vec::new());
     h.pointer_button(b, false, Modifiers::ALT);
     let rows = |h: &H| h.session().lock().selected_groups.clone();
-    assert_eq!(rows(&h), [row(&pins[0]), row(&pins[2]), row(&pins[3])]);
+    // The hidden Overlap pin is not a target for this marquee.
+    assert_eq!(rows(&h), [row(&pins[2]), row(&pins[3])]);
     // One pin, then all like it.
     h.click(250.0, 160.0, Modifiers::NONE);
     assert_eq!(rows(&h), [row(&pins[3])]);
