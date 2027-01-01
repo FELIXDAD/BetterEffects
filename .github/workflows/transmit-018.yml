@@ -1,0 +1,81 @@
+name: Mercury Transmit 0.2.18
+on:
+  push:
+    branches: [tmp/transmit-018-recovery]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  BAE_GPU_VALIDATION: "0"
+  BAE_REQUIRE_GPU: "1"
+  PYTHONUTF8: "1"
+  RUST_BACKTRACE: "1"
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 85
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Build the application
+        id: app
+        run: |
+          mkdir -p reports
+          cargo build --locked -p bae 2>&1 | tee reports/build.log
+      - name: Prepare the single Windows display
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow
+      - name: Recover both the editor HWND and the independent presenter after device loss
+        run: |
+          python -u - <<'PY' 2>&1 | tee reports/window.log
+          from pathlib import Path
+          import sys, time
+          sys.path.insert(0, "tools/perf")
+          import transmit as t
+          from PIL import ImageGrab
+          exe = Path("target/debug/bae.exe").resolve()
+          folder = Path("out").resolve()
+          folder.mkdir()
+          project = t.make(exe, folder, 640, 360, 30)
+          home = folder / "window"
+          proc = t.run_window(exe, home, project, visual_test=True)
+          try:
+              t.wait(proc, lambda: "window surface:" in t.log(home), "main surface", 120)
+              time.sleep(8)
+              desk = t.Desktop(proc, folder)
+              desk.send(True)
+              t.wait(proc, lambda: t.SENT in t.log(home), "no initial preview")
+              t.recover(proc, desk, home)
+              time.sleep(2)
+              assert desk.focus()
+              print("PASS video and editor both presented after device loss")
+          finally:
+              ImageGrab.grab(include_layered_windows=True).save(folder / "04_editor.png")
+              if proc.poll() is None:
+                  proc.kill()
+              proc.wait(timeout=30)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: transmit-windows
+          path: |
+            reports/*.log
+            reports/*.png
+            out/*.png
+            out/window/run.log
+          retention-days: 7
