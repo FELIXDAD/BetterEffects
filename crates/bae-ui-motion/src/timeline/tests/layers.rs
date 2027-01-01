@@ -983,7 +983,7 @@ fn zoom_twirl_and_paste_at_time_shortcuts() {
     twirl(&mut h, &mut tl, false, false);
     assert!(h.session().lock().reveal.is_empty());
     assert_eq!(
-        tl.expanded,
+        *tl.expanded,
         std::collections::HashSet::from([solid.to_string()])
     );
     // Copy, then Ctrl+Alt+V at 2 s: the copy starts at 2 s.
