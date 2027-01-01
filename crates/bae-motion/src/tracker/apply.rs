@@ -44,6 +44,7 @@ pub struct ApplyParams {
 }
 impl Command for ApplyTrack {
     type Params = ApplyParams;
+    bae_model::read_command_params!(ApplyParams { tracker, axes = default });
     type Output = ();
     const ID: &'static str = "tracker.apply";
     const TITLE: &'static str = "Apply Motion Tracker";

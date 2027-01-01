@@ -179,6 +179,12 @@ pub struct SetAnimatedParams {
 
 impl Command for SetAnimated {
     type Params = SetAnimatedParams;
+    bae_model::read_command_params!(SetAnimatedParams {
+        path,
+        attr,
+        animated,
+        time
+    });
     type Output = ();
     const ID: &'static str = "attr.set_animated";
     const TITLE: &'static str = "Time-Vary Stopwatch";
@@ -230,6 +236,14 @@ pub struct SetAtParams {
 
 impl Command for SetAt {
     type Params = SetAtParams;
+    bae_model::read_command_params!(SetAtParams {
+        auto_key = default,
+        path,
+        attr,
+        time,
+        value,
+        exact = default,
+    });
     type Output = ();
     const ID: &'static str = "attr.set_at";
     const TITLE: &'static str = "Change Value";
@@ -533,6 +547,7 @@ pub struct SetManyParams {
 
 impl Command for SetMany {
     type Params = SetManyParams;
+    bae_model::read_command_params!(SetManyParams { auto_key = default, exact = default, edits });
     type Output = ();
     const ID: &'static str = "attr.set_many";
     const TITLE: &'static str = "Change Values";
@@ -579,6 +594,13 @@ pub struct ConstrainParams {
 
 impl Command for Constrain {
     type Params = ConstrainParams;
+    bae_model::read_command_params!(ConstrainParams {
+        paths,
+        attr,
+        on,
+        match_dimensions = default,
+        time = default,
+    });
     type Output = ();
     const ID: &'static str = "attr.constrain";
     const TITLE: &'static str = "Constrain Proportions";
@@ -657,6 +679,7 @@ fn easy() -> EaseMode {
 
 impl Command for EaseKeys {
     type Params = EaseKeysParams;
+    bae_model::read_command_params!(EaseKeysParams { keys, mode = easy, influence = default });
     type Output = ();
     const ID: &'static str = "key.ease";
     const TITLE: &'static str = "Easy Ease";
@@ -721,6 +744,12 @@ pub struct SetInterpolationParams {
 
 impl Command for SetInterpolation {
     type Params = SetInterpolationParams;
+    bae_model::read_command_params!(SetInterpolationParams {
+        keys,
+        interp_in = default,
+        interp_out = default,
+        keep_curve = default,
+    });
     type Output = ();
     const ID: &'static str = "key.set_interpolation";
     const TITLE: &'static str = "Keyframe Interpolation";
@@ -775,6 +804,7 @@ pub struct MoveKeysParams {
 
 impl Command for MoveKeys {
     type Params = MoveKeysParams;
+    bae_model::read_command_params!(MoveKeysParams { keys, delta });
     type Output = KeysOutput;
     const ID: &'static str = "key.move";
     const TITLE: &'static str = "Move Keyframes";
@@ -816,6 +846,7 @@ pub struct DeleteKeysParams {
 
 impl Command for DeleteKeys {
     type Params = DeleteKeysParams;
+    bae_model::read_command_params!(DeleteKeysParams { keys });
     type Output = ();
     const ID: &'static str = "key.delete";
     const TITLE: &'static str = "Delete Keyframes";
@@ -860,6 +891,7 @@ fn swap_sides(k: &mut Keyframe) {
 
 impl Command for ReverseKeys {
     type Params = ReverseKeysParams;
+    bae_model::read_command_params!(ReverseKeysParams { keys });
     type Output = KeysOutput;
     const ID: &'static str = "key.reverse";
     const TITLE: &'static str = "Time-Reverse Keyframes";
@@ -947,6 +979,7 @@ fn scale_parts(v: &Value) -> Option<Vec<f64>> {
 
 impl Command for ExponentialScale {
     type Params = ExponentialScaleParams;
+    bae_model::read_command_params!(ExponentialScaleParams { keys });
     type Output = KeysOutput;
     const ID: &'static str = "key.exponential_scale";
     const TITLE: &'static str = "Exponential Scale";
@@ -1032,6 +1065,13 @@ pub struct PasteKeysParams {
 
 impl Command for PasteKeys {
     type Params = PasteKeysParams;
+    bae_model::read_command_params!(PasteKeysParams {
+        path,
+        attr,
+        time,
+        keys,
+        reversed = default,
+    });
     type Output = KeysOutput;
     const ID: &'static str = "key.paste";
     const TITLE: &'static str = "Paste Keyframes";
@@ -1135,6 +1175,11 @@ pub struct PasteKeysManyParams {
 
 impl Command for PasteKeysMany {
     type Params = PasteKeysManyParams;
+    bae_model::read_command_params!(PasteKeysManyParams {
+        items,
+        reversed = default,
+        values = default,
+    });
     type Output = KeysOutput;
     const ID: &'static str = "key.paste_many";
     const TITLE: &'static str = "Paste Keyframes";
@@ -1327,6 +1372,7 @@ pub struct EditKeysParams {
 
 impl Command for EditKeys {
     type Params = EditKeysParams;
+    bae_model::read_command_params!(EditKeysParams { edits });
     type Output = KeysOutput;
     const ID: &'static str = "key.edit";
     const TITLE: &'static str = "Edit Keyframes";

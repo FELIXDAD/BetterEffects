@@ -66,6 +66,18 @@ pub struct AddPin;
 
 impl Command for AddPin {
     type Params = AddPinParams;
+    bae_model::read_command_params!(AddPinParams {
+        layer,
+        pin_type = position,
+        at,
+        rest = default,
+        time = default,
+        expansion = default,
+        density = default,
+        in_front = default,
+        amount = default,
+        extent = default,
+    });
     type Output = AddPinOutput;
     const ID: &'static str = "puppet.add_pin";
     const TITLE: &'static str = "Add Puppet Pin";
@@ -156,6 +168,7 @@ pub struct DeletePins;
 
 impl Command for DeletePins {
     type Params = DeletePinsParams;
+    bae_model::read_command_params!(DeletePinsParams { pins });
     type Output = ();
     const ID: &'static str = "puppet.delete_pins";
     const TITLE: &'static str = "Remove Selected Puppet Parameters";
@@ -190,6 +203,7 @@ pub struct SetMesh;
 
 impl Command for SetMesh {
     type Params = SetMeshParams;
+    bae_model::read_command_params!(SetMeshParams { effect, outlines });
     type Output = ();
     const ID: &'static str = "puppet.set_mesh";
     const TITLE: &'static str = "Create Puppet Mesh";
