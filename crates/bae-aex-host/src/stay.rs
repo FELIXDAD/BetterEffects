@@ -229,6 +229,8 @@ pub trait Serves: Send + 'static {
     fn script(&mut self, asked: &PluginScript) -> ScriptOutcome;
     /// Its commands in the menus are others now.
     fn commands(&mut self, all: Vec<MenuCommand>);
+    /// Visible workspace panels and their keyboard focus.
+    fn open_panels(&mut self, _panels: Vec<(String, bool)>) {}
     /// A menu process checked its own windows between commands.
     fn menu_window(&mut self, _open: bool) {}
     /// On Windows: brings `window` of process `process` in front of BAE's.
@@ -243,12 +245,19 @@ pub struct Resident {
     process: u32,
 }
 
+/// A command in the menus or a panel requested by the same installed effect.
+pub enum Choice {
+    /// A menu command identifier.
+    Command(i32),
+    /// A registered panel name.
+    Panel(String),
+}
+
 enum Event {
     Queue(Arc<QueueEvent>),
     Said(std::io::Result<Vec<u8>>),
     Now(Box<Now>),
-    /// The user chose a command of its.
-    Command(i32),
+    Chosen(Choice),
     CheckMenuWindow,
     /// [`Resident`] is gone.
     End,
@@ -286,7 +295,12 @@ impl Resident {
                         Ok(Event::Said(message)) => said_by(&mut runner, message, &mut serves),
                         Ok(Event::Now(now)) => runner.tell(&Request::Now(*now)),
                         Ok(Event::Queue(event)) => runner.tell(&Request::Queue(event)),
-                        Ok(Event::Command(id)) => runner.tell(&Request::Command(id)),
+                        Ok(Event::Chosen(Choice::Command(id))) => {
+                            runner.tell(&Request::Command(id))
+                        }
+                        Ok(Event::Chosen(Choice::Panel(name))) => {
+                            runner.tell(&Request::TogglePanel(name))
+                        }
                         Ok(Event::CheckMenuWindow) => runner.tell(&Request::CheckMenuWindow),
                         Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => return,
                         Err(RecvTimeoutError::Timeout) => runner.looked_at(&mut watch),
@@ -310,11 +324,13 @@ impl Resident {
 
     /// The user chose its command `id`.
     pub fn choose(&self, id: i32) {
-        if self.tell.send(Event::Command(id)).is_err() {
-            tracing::warn!(
-                id,
-                "AE plug-in command not delivered: the resident has ended"
-            );
+        self.act(Choice::Command(id));
+    }
+
+    /// The effect and its panels share one resident.
+    pub fn act(&self, choice: Choice) {
+        if self.tell.send(Event::Chosen(choice)).is_err() {
+            tracing::warn!("AE plug-in command not delivered: the resident has ended");
         }
     }
 
@@ -356,6 +372,10 @@ fn said_by(
         }
         Reply::Commands(all) => {
             serves.commands(all);
+            Ok(())
+        }
+        Reply::OpenPanels(panels) => {
+            serves.open_panels(panels);
             Ok(())
         }
         Reply::MenuWindow(open) => {

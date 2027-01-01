@@ -572,3 +572,34 @@ pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
     }
     Some(current)
 }
+
+type Workspace = fn(&Path, u32, String, bool) -> Option<[bool; 2]>;
+static WORKSPACE: OnceLock<Workspace> = OnceLock::new();
+
+/// Connect the resident menu service. No resident starts on a visibility query.
+pub fn install_workspace(service: Workspace) {
+    let _ = WORKSPACE.set(service);
+}
+
+pub(crate) fn workspace(path: &Path, effect: u32, name: String, toggle: bool) -> Option<[bool; 2]> {
+    WORKSPACE.get()?(path, effect, name, toggle)
+}
+
+#[test]
+fn workspace_routes_have_no_caller_selected_plugin_or_process() {
+    install_workspace(|path, index, name, toggle| {
+        (path == Path::new("one") && index == 2 && name == "Paint").then_some([true, toggle])
+    });
+    let wire =
+        serde_json::to_string(&crate::general::Question::Workspace("Paint".into(), true)).unwrap();
+    let crate::general::Question::Workspace(name, toggle) = serde_json::from_str(&wire).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        workspace(Path::new("one"), 2, name.clone(), toggle),
+        Some([true, true])
+    );
+    assert_eq!(workspace(Path::new("one"), 1, name.clone(), toggle), None);
+    assert_eq!(workspace(Path::new("two"), 2, name, toggle), None);
+}

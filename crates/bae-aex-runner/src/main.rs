@@ -1154,6 +1154,7 @@ impl State {
             | Request::Now(_)
             | Request::CheckMenuWindow
             | Request::Command(_)
+            | Request::TogglePanel(_)
             | Request::Queue(_)
             | Request::ScriptDone { .. } => {
                 Reply::Failed("idle time is served by the runner's loop".into())

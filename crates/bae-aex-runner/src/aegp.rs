@@ -1067,7 +1067,7 @@ mod masks;
 mod math;
 mod menus;
 pub(crate) mod monitor;
-mod panels;
+pub(crate) mod panels;
 mod pictures;
 mod places;
 mod preferences;
