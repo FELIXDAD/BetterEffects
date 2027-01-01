@@ -1450,6 +1450,7 @@ fn graph_key_exposes_its_property_and_keeps_the_clicked_layer() {
     let mut h = H::new();
     h.keys(ROT, &[(1.0, float(0.0)), (3.0, float(90.0))]);
     let mut tl = TimelinePanel::default();
+    tl.graph_editor().settings.show_animated = true;
     h.frame(&mut tl, vec![], Modifiers::NONE);
     let bar = bar_rect(&tl, &h.layer).center();
     h.click(&mut tl, bar, Modifiers::NONE);
