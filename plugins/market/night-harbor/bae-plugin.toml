@@ -1,0 +1,24 @@
+schema_version = 1
+
+[plugin]
+id = "org.bae.night-harbor"
+version = "1.0.0"
+api = "1.1"
+host = ">=0.2.18"
+name = "Night Harbor"
+description = "A dark skin in the blue of a harbor at night."
+authors = ["BAE"]
+license = "Apache-2.0"
+
+[market]
+category = "dark"
+tags = ["dark", "blue", "calm"]
+cover = "images/cover.jpg"
+about = "Changes the colors of BAE's interface, and nothing else. The picture in the viewer keeps its colors."
+changes = "First version."
+repository = "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/night-harbor"
+
+[[skin]]
+id = "night-harbor"
+name = "Night Harbor"
+file = "skins/night-harbor.toml"
