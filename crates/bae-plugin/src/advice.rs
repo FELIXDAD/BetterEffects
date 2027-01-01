@@ -424,24 +424,22 @@ fn files(package: &Package) -> Vec<Option<Advice>> {
     advice
 }
 
-/// Colors of its skins that make text hard to read.
+/// Publication checks after applying the selected base.
 fn skins(package: &Package) -> Vec<Option<Advice>> {
     let Some(root) = &package.root else {
         return Vec::new();
     };
     let of = package.manifest.skins.iter().map(|skin| {
         let text = std::fs::read_to_string(root.join(&skin.file)).ok()?;
-        let hard = crate::skins::hard_to_read(&text);
-        let pairs = (hard.iter())
-            .map(|(text, ground, contrast)| format!("`{text}` / `{ground}` {contrast:.1}"));
-        let pairs = pairs.collect::<Vec<_>>().join(", ");
-        (!hard.is_empty()).then(|| {
-            said(
-                "Text of the skin “{name}” is hard to read. Its contrast must be 4.5 or more: {pairs}. Make one of the two colors lighter or darker.",
-                &[("{name}", &skin.name), ("{pairs}", &pairs)],
-                true,
-            )
-        })?
+        let issues = bae_prefs::skin::resolve_package(&text).ok()?.issues;
+        if issues.is_empty() {
+            return None;
+        }
+        said(
+            "Fix these issues before publishing the skin “{name}” ({issues}).",
+            &[("{name}", &skin.name), ("{issues}", &issues.join(", "))],
+            true,
+        )
     });
     of.collect()
 }
@@ -586,8 +584,8 @@ const ZH: &[(&str, &str)] = &[
         "要上架还缺许可证全文：存成文件 LICENSE，和 bae-plugin.toml 放在一起。",
     ),
     (
-        "Text of the skin “{name}” is hard to read. Its contrast must be 4.5 or more: {pairs}. Make one of the two colors lighter or darker.",
-        "皮肤“{name}”里有文字看不清，对比度至少要 4.5：{pairs}。把两个颜色里的一个调亮或调暗。",
+        "Fix these issues before publishing the skin “{name}” ({issues}).",
+        "皮肤“{name}”上架前请修正这些问题（{issues}）。",
     ),
     (
         "These presets use an effect of another plug-in ({others}): {names}. Whoever does not have it sees nothing of them. Name it in bae-plugin.toml: below `[dependencies]` the line `\"{first}\" = \"^1.0\"`.",

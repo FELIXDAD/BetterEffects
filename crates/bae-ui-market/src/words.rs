@@ -1,5 +1,7 @@
 //! The Chinese.
 
+use bae_ui::panel::reopen;
+
 pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "{name} {version} requests these permissions",
@@ -13,6 +15,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Enable it in Installed to use it.",
         "要使用它，请在“已安装”中启用。",
     ),
+    (reopen::DISABLED, "这个插件已停用。"),
+    (reopen::WITHDRAWN, "这个插件已撤下。"),
+    (reopen::MISSING, "这个插件已卸载。"),
+    (reopen::UNVERIFIED, "请重新安装插件以核对文件。"),
     ("Plug-in Market", "插件市场"),
     ("Plug-in Market...", "插件市场..."),
     ("All Plug-ins", "全部插件"),

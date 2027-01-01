@@ -328,6 +328,15 @@ pub fn parse_table(text: &str) -> Result<Table, String> {
 }
 
 pub fn resolve_table(values: Table) -> Result<ResolvedSkin, String> {
+    resolve(values, false)
+}
+
+/// Plug-ins must not silently ignore mistyped colors even in legacy files.
+pub fn resolve_package(text: &str) -> Result<ResolvedSkin, String> {
+    resolve(parse_table(text)?, true)
+}
+
+fn resolve(values: Table, package: bool) -> Result<ResolvedSkin, String> {
     let mut root = Section {
         name: "skin",
         values,
@@ -351,8 +360,11 @@ pub fn resolve_table(values: Table) -> Result<ResolvedSkin, String> {
     let palette = text.parse::<Table>().map_err(|e| e.message().to_owned())?;
     let overrides = root.take("colors")?;
     let explicit_panel = overrides.values.contains_key("panel");
-    let colors = colors(&palette, overrides, strict)?;
-    let labels = self::colors(&palette, root.take("labels")?, strict)?;
+    if package && !strict && overrides.values.is_empty() {
+        return Err("a skin needs [colors] (docs/ui/skins.md)".into());
+    }
+    let colors = colors(&palette, overrides, strict || package)?;
+    let labels = self::colors(&palette, root.take("labels")?, strict || package)?;
     let light = root.get("light", Value::as_bool)?.unwrap_or_else(|| {
         if explicit_panel {
             checks::luminance(colors["panel"]) > 0.4

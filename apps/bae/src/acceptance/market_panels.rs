@@ -50,7 +50,7 @@ panel = true
 fn boot(dirs: &AppDirs, layout: WorkbenchState, withdrawn: bool) -> Ui {
     let mut builder = AppBuilder::new();
     builder.insert_resource(dirs.clone());
-    let app = crate::assemble_modules(builder).build();
+    let mut app = crate::assemble_modules(builder).build();
     let runtime = app.resource::<bae_plugin::PluginRuntime>().unwrap().clone();
     Market::new(dirs, Source::bae()).before_loading(&runtime);
     if withdrawn {
@@ -69,6 +69,8 @@ fn boot(dirs: &AppDirs, layout: WorkbenchState, withdrawn: bool) -> Ui {
     app.resource::<Arc<crate::cep::Finder>>()
         .unwrap()
         .set_plugged(runtime.ae_extensions());
+    let service = bae_ui_market::Service::start(dirs, Source::bae(), Some(runtime), |_| {});
+    app.insert_resource(service as Arc<dyn bae_ui::panel::reopen::PanelChecks>);
     let mut gui = Gui::with_app(app);
     gui.workspace = Workspace::new(&mut gui.app, layout);
     gui_with(gui)

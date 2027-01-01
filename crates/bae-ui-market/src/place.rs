@@ -437,11 +437,4 @@ mod tests {
         assert_eq!(opens.params["id"], "cep.612e62");
         assert_eq!(opens.params["float"], json!([200, 300]));
     }
-
-    /// `bae plugin check` knows the colors the interface has.
-    #[test]
-    fn a_skin_is_checked_for_the_colors_there_are() {
-        assert_eq!(bae_plugin::skins::COLORS, bae_ui::skin::Palette::NAMES);
-        assert_eq!(bae_plugin::skins::LABELS, bae_ui::skin::LABEL_KEYS);
-    }
 }
