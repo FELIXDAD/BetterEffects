@@ -190,6 +190,7 @@ impl<'a> ExtensionLimits<'a> {
 pub fn with_extensions(doc: &Interchange, file: Vec<u8>) -> Result<Vec<u8>, crate::Error> {
     fn collect<'a>(
         tree: &'a PrimTree,
+        index: usize,
         path: &mut String,
         list: &mut Vec<Named>,
         limits: &mut ExtensionLimits<'a>,
@@ -210,6 +211,12 @@ pub fn with_extensions(doc: &Interchange, file: Vec<u8>) -> Result<Vec<u8>, crat
                 let key = if ty == &PrimType::ASSET {
                     let Some(key) = item_key(tree) else { continue };
                     key
+                } else if ty == &PrimType::EFFECT
+                    && let Some(mn) = string(tree, "match_name")
+                {
+                    // AE localizes the display name on save. As in the
+                    // native effect list, require the slot and match name.
+                    format!("@{}/#{index}:{mn}", &path[..at])
                 } else {
                     format!("@{path}")
                 };
@@ -217,8 +224,8 @@ pub fn with_extensions(doc: &Interchange, file: Vec<u8>) -> Result<Vec<u8>, crat
                 list.push((key, attr.to_string(), text));
             }
         }
-        for child in &tree.children {
-            collect(child, path, list, limits)?;
+        for (i, child) in tree.children.iter().enumerate() {
+            collect(child, i, path, list, limits)?;
         }
         path.truncate(at);
         Ok(())
@@ -230,8 +237,8 @@ pub fn with_extensions(doc: &Interchange, file: Vec<u8>) -> Result<Vec<u8>, crat
     let kept = list.len();
     let mut path = String::new();
     let mut limits = ExtensionLimits::default();
-    for tree in &doc.prims {
-        collect(tree, &mut path, &mut list, &mut limits)?;
+    for (i, tree) in doc.prims.iter().enumerate() {
+        collect(tree, i, &mut path, &mut list, &mut limits)?;
     }
     if !old && kept == list.len() {
         return Ok(file);
@@ -255,6 +262,10 @@ fn restore_extensions(doc: &mut Interchange, data: Vec<Named>) {
         if attr.len() > 256 || (extension(path, &attr) && text.len() > 256 << 10) {
             continue;
         }
+        let (path, effect) = match path.split_once("/#") {
+            Some((group, slot)) => (group, Some(slot)),
+            None => (path, None),
+        };
         let mut trees = doc.prims.as_mut_slice();
         let mut parts = path.split('/').skip(1).peekable();
         while let Some(name) = parts.next() {
@@ -262,7 +273,16 @@ fn restore_extensions(doc: &mut Interchange, data: Vec<Named>) {
                 break;
             };
             if parts.peek().is_none() {
-                if extension(path, &attr) {
+                if let Some(slot) = effect {
+                    if let Some((index, mn)) = slot.split_once(':')
+                        && let Ok(i) = index.parse::<usize>()
+                        && let Some(fx) = tree.children.get_mut(i)
+                        && fx.spec.prim_type.as_ref() == Some(&PrimType::EFFECT)
+                        && string(fx, "match_name") == Some(mn)
+                    {
+                        restore_edit(fx, &attr, &text);
+                    }
+                } else if extension(path, &attr) {
                     if tree.spec.prim_type.as_ref().is_some_and(|ty| {
                         ty == &PrimType::PROJECT
                             || ty == &PrimType::LAYER
@@ -639,6 +659,48 @@ mod tests {
         let mut file = b"RIFX\0\0\0\x04Egg!".to_vec();
         file.extend(xmp.as_bytes());
         file
+    }
+
+    #[test]
+    fn editing_state_survives_localization_but_not_a_replacement_effect() {
+        let mut doc = Interchange::new(crate::format::Generator {
+            name: "test".into(),
+            version: "1".into(),
+        });
+        let mut spec = bae_model::PrimSpec::def(PrimType::EFFECT);
+        let set = super::super::set;
+        set(
+            &mut spec,
+            "match_name",
+            Value::String("Test/Tracker".into()),
+        );
+        let mut effects = PrimTree {
+            name: "effects".into(),
+            spec: Default::default(),
+            children: vec![PrimTree {
+                name: "Tracker".into(),
+                spec,
+                children: Vec::new(),
+            }],
+        };
+        let key = "tracker:solution";
+        let solution = Value::Bytes(vec![3, 4, 5].into());
+        set(&mut effects.children[0].spec, key, solution.clone());
+        doc.prims.push(effects);
+        let bytes = with_extensions(&doc, file("")).unwrap();
+        let fx = &mut doc.prims[0].children[0];
+        fx.name = "Localized".into();
+        fx.spec.attrs.remove(key);
+        let mut replaced = doc.clone();
+        set(
+            &mut replaced.prims[0].children[0].spec,
+            "match_name",
+            Value::String("Other".into()),
+        );
+        restore(&mut doc, &bytes);
+        restore(&mut replaced, &bytes);
+        assert_eq!(value(&doc.prims[0].children[0], key), Some(&solution));
+        assert!(value(&replaced.prims[0].children[0], key).is_none());
     }
 
     #[test]

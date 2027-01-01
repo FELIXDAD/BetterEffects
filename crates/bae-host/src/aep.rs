@@ -720,7 +720,8 @@ fn made(
             // project anew: without what BAE does not know of the file, but
             // saved.
             let put_in = |prev: &AepSource, model: &Interchange| {
-                let edited = aep::encode_edits(&prev.bytes, &prev.model, model, effects);
+                let edited =
+                    aep::encode_edits_at(&prev.bytes, &prev.model, model, effects, path.parent());
                 let whole = edited.map_err(|e| e.to_string()).and_then(|bytes| {
                     let read = aep::ReadBack::of(&bytes);
                     let read = read.and_then(|back| match back.missing(model, true) {
@@ -787,7 +788,7 @@ fn made(
                         written = Some(aep::without_unwritable(&model, effects));
                     }
                     let model = written.as_ref().unwrap_or(&model);
-                    let bytes = aep::encode(model, effects)?;
+                    let bytes = aep::encode_at(model, effects, path.parent())?;
                     // Nothing is replaced by a file that lacks a comp, a
                     // layer, an effect, a mask or a shape.
                     let read = aep::ReadBack::of(&bytes);

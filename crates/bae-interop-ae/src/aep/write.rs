@@ -9,6 +9,7 @@ use crate::mapping::mesh;
 use crate::{Error, Interchange, names};
 use bae_model::{AttrSpec, FrameRate, Interpolation, Keyframe, PrimTree, PrimType, Time, Value};
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 mod ae_params;
 mod check;
@@ -436,6 +437,8 @@ struct Index<'a> {
     ocio: Option<std::sync::Arc<bae_color::ocio::Config>>,
     /// The sequences in alphabetical order the file has only the first frame of.
     one_frame: std::collections::HashSet<u32>,
+    /// Where the AE file will live, for folders of image sequences beside it.
+    output_dir: Option<&'a Path>,
 }
 /// The items and layers of `doc` by path: what has an id of AE's.
 fn numbered_prims(doc: &Interchange) -> Vec<(String, &PrimTree)> {
@@ -667,6 +670,7 @@ impl<'a> Index<'a> {
             salt: 0,
             ocio: super::color::configuration(doc.root("project")).flatten(),
             one_frame: std::collections::HashSet::new(),
+            output_dir: None,
         };
         let mut paths = numbered_prims(doc);
         for (path, t) in paths.iter().filter(|(p, _)| !p.contains("/layers/")) {
@@ -834,7 +838,15 @@ impl<'a> Index<'a> {
                 4 => self.comp(&p, t, &mut item)?,
                 _ => {
                     let one_frame = self.one_frame.contains(&id);
-                    asset(t, id, self.ocio.as_deref(), one_frame, psd, &mut item)?;
+                    asset(
+                        t,
+                        id,
+                        self.ocio.as_deref(),
+                        one_frame,
+                        psd,
+                        self.output_dir,
+                        &mut item,
+                    )?;
                 }
             }
             // AE does not save a project whose footage items and comps
@@ -2031,6 +2043,22 @@ fn write_timing(t: &PrimTree, fields: &mut [u8]) -> u32 {
     base
 }
 
+fn sequence_folder(output_dir: Option<&Path>, target: &str) -> (usize, usize) {
+    // One up from the project file, then the path below its directory.
+    // AE does not try the absolute folder when given an incorrect relative
+    // path. Leave both counts at zero for sequences elsewhere.
+    if let Some(dir) = output_dir
+        && let Ok(relative) = Path::new(target).strip_prefix(dir)
+        && !relative.as_os_str().is_empty()
+        && relative
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return (1, relative.components().count());
+    }
+    (0, 0)
+}
+
 /// A file path's folder and file name. Split at `/` and `\` on every
 /// system, so the file is written the same wherever BAE runs (on macOS
 /// `Path` takes `C:\clips\a.mov` for one name).
@@ -2180,6 +2208,7 @@ fn asset(
     ocio: Option<&bae_color::ocio::Config>,
     one_frame: bool,
     psd: Option<PsdLayer>,
+    output_dir: Option<&Path>,
     out: &mut Chunks,
 ) -> Result<()> {
     // Sound and data files have none.
@@ -2482,13 +2511,19 @@ fn asset(
         } else {
             path
         };
-        // The ascend counts give a path relative to the project's folder,
-        // unknown here. A folder's (a sequence's) is not looked up by its
-        // full path when they are wrong; 0 means there is none (as AE writes
-        // for a file it cannot find).
-        let ascend = u32::from(!sequence);
+        let (up, down) = if sequence {
+            sequence_folder(output_dir, target)
+        } else {
+            (1, 1)
+        };
         let mut file = Chunks::default();
-        file.leaf(b"alas",serde_json::json!({"ascendcount_base":ascend,"ascendcount_target":ascend,"fullpath":if windows{target.replace('/',"\\")}else{target.to_owned()},"platform":if windows{1}else{0},"server_name":"","server_volume_name":"","target_is_folder":sequence}).to_string().as_bytes());
+        let record = serde_json::json!({
+            "ascendcount_base":up, "ascendcount_target":down,
+            "fullpath":if windows {target.replace('/',"\\")} else {target.to_owned()},
+            "platform":if windows {1} else {0},
+            "server_name":"", "server_volume_name":"", "target_is_folder":sequence
+        });
+        file.leaf(b"alas", record.to_string().as_bytes());
         alias = Some((file, after));
     } else {
         unreachable!("a placeholder without a file");
@@ -2565,6 +2600,15 @@ fn asset(
 /// What it cannot carry yet is found first, all of it, before anything is
 /// encoded ([`unwritable`]): the error lists each with where it is.
 pub fn encode(doc: &Interchange, defs: &dyn EffectDefs) -> Result<Vec<u8>> {
+    encode_at(doc, defs, None)
+}
+
+/// As [`encode`], with the destination folder for relative footage links.
+pub fn encode_at(
+    doc: &Interchange,
+    defs: &dyn EffectDefs,
+    output_dir: Option<&Path>,
+) -> Result<Vec<u8>> {
     let problems = unwritable(doc, defs);
     if !problems.is_empty() {
         return Err(Error::NotWritable(problems));
@@ -2572,7 +2616,8 @@ pub fn encode(doc: &Interchange, defs: &dyn EffectDefs) -> Result<Vec<u8>> {
     let doc = &*param_names::numbered(doc, defs);
     let defs = Definitions::new(doc, defs);
     let missing = missing_footage();
-    let index = Index::new(doc, &defs, &missing, &HashMap::new(), 1);
+    let mut index = Index::new(doc, &defs, &missing, &HashMap::new(), 1);
+    index.output_dir = output_dir;
     let effects = index.effect_definitions()?;
     let mut bytes = essential::define_effects(encode_index(doc, index)?, effects)?;
     super::queue::reconcile_render_queue(None, doc, &mut bytes)?;
@@ -2588,6 +2633,17 @@ pub fn encode_edits(
     before: &Interchange,
     after: &Interchange,
     defs: &dyn EffectDefs,
+) -> Result<Vec<u8>> {
+    encode_edits_at(original, before, after, defs, None)
+}
+
+/// As [`encode_edits`], with the destination folder for relative footage links.
+pub fn encode_edits_at(
+    original: &[u8],
+    before: &Interchange,
+    after: &Interchange,
+    defs: &dyn EffectDefs,
+    output_dir: Option<&Path>,
 ) -> Result<Vec<u8>> {
     let current = versions::current(original);
     if let Some(version) = versions::older(original).filter(|_| current.is_none()) {
@@ -2608,6 +2664,7 @@ pub fn encode_edits(
     let free = super::update::last_id(original).saturating_add(1);
     let mut old = Index::new(before, &was, &missing, &HashMap::new(), 1);
     let mut new = Index::new(after, &is, &missing, &old.ids, free);
+    (old.output_dir, new.output_dir) = (output_dir, output_dir);
     (old.marks, new.marks) = (true, true);
     (old.defaults, new.defaults) = (true, true);
     // Ids of published properties the file does not have yet. Those it has are
@@ -2849,6 +2906,17 @@ mod tests {
         assert_eq!(extension("f_0001.tar.exr"), Some("exr"));
         assert_eq!(extension(".hidden"), None);
         assert_eq!(extension("plain"), None);
+    }
+
+    #[test]
+    fn only_a_sequence_below_the_export_folder_has_a_relative_alias() {
+        use super::{Path, sequence_folder};
+        let dir = Some(Path::new("Film"));
+        assert_eq!(sequence_folder(dir, "Film/Fills/Take"), (1, 2));
+        for other in ["Film", "Elsewhere/Take", "Film/../Take", "Film2/Fills/Take"] {
+            assert_eq!(sequence_folder(dir, other), (0, 0));
+        }
+        assert_eq!(sequence_folder(None, "Film/Fills/Take"), (0, 0));
     }
 
     #[test]
