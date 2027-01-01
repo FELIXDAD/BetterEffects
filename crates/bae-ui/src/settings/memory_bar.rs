@@ -113,10 +113,7 @@ pub(super) fn row(ui: &mut Ui, column: f32, bar: &MemoryBar) {
     let size = vec2(column, ui.spacing().interact_size.y);
     let place = Rect::from_min_size(pos2(ui.max_rect().left(), y), size);
     let galley = (ui.painter()).layout_no_wrap(label.to_owned(), theme::body(), color::TEXT);
-    let at = pos2(
-        place.right() - galley.size().x,
-        place.center().y - galley.size().y / 2.0,
-    );
+    let at = pos2(place.left(), place.center().y - galley.size().y / 2.0);
     ui.painter().galley(at, galley, color::TEXT);
     ui.interact(place, ui.id().with("bae.memory-bar"), Sense::hover())
         .labeled(egui::WidgetType::Label, label);
