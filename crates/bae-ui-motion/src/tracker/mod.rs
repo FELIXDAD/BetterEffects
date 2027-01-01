@@ -435,16 +435,13 @@ fn create_for(
     cx.open_panel("tracker");
 }
 
-/// The Tracker panel's labels and side-by-side buttons (AE 26: labels end 86 pt
-/// from the panel's edge, dropdowns are 113 wide).
-fn form_spec<'a>(labels: &'a [&'a str], buttons: &'a [&'a str]) -> Spec<'a> {
-    Spec {
-        labels,
-        label_width: 76.0,
-        control_width: 113.0,
-        buttons,
-    }
-}
+const TRACK_TYPES: [(&str, &str); 5] = [
+    ("stabilize", "Stabilize"),
+    ("transform", "Transform"),
+    ("parallel", "Parallel corner pin"),
+    ("perspective", "Perspective corner pin"),
+    ("raw", "Raw"),
+];
 
 /// The Analyze buttons of the panel's two modes: icon, direction, one frame.
 const ANALYZE: [(Icon, i32, bool); 4] = [
@@ -511,15 +508,36 @@ impl Panel for TrackerPanel {
             tr("Reset"),
             tr("Apply"),
         ];
-        let spec = form_spec(&labels, &buttons);
-        self.width = Form::panel_width(ui, spec);
-        Form::show(ui, spec, |ui, form| controls(ui, cx, form));
+        // AE 26's 113 pt field fits the Chinese choices. Allow for longer
+        // translations without moving the column when the selection changes.
+        let session = common::session(cx.resources);
+        let masks = selected_masks(cx.stage, &session.lock());
+        let choices = if masks.is_empty() {
+            form::dropdown_width(ui, &TRACK_TYPES.map(|(_, name)| tr(name)))
+        } else {
+            let names = worker::mask::MaskMethod::ALL.map(|(_, name)| tr(name));
+            form::dropdown_width(ui, &names)
+        };
+        let spec = Spec {
+            labels: &labels,
+            label_width: 76.0,
+            control_width: choices.max(113.0),
+            buttons: &buttons,
+        };
+        self.width = Form::show_full(ui, spec, |ui, form| {
+            controls(ui, cx, form, &session, &masks)
+        });
     }
 }
 /// The panel's rows.
-fn controls(ui: &mut Ui, cx: &mut PanelContext<'_>, form: &Form) {
-    let session = common::session(cx.resources);
-    let info = common::active_comp(cx.stage, &session);
+fn controls(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    form: &Form,
+    session: &crate::SharedSession,
+    masks: &[PrimPath],
+) {
+    let info = common::active_comp(cx.stage, session);
     let layers = info
         .as_ref()
         .map(|c| source_layers(cx.stage, &c.path))
@@ -564,7 +582,6 @@ fn controls(ui: &mut Ui, cx: &mut PanelContext<'_>, form: &Form) {
         return;
     }
     // A selected mask turns the panel to mask tracking (AE).
-    let masks = selected_masks(cx.stage, &session.lock());
     if !masks.is_empty() {
         let mut s = shared.lock().unwrap();
         form.row(ui, tr("Method:"), |ui| {
@@ -589,7 +606,7 @@ fn controls(ui: &mut Ui, cx: &mut PanelContext<'_>, form: &Form) {
             s.live_masks.clear();
             session.lock().stop();
             let method = s.mask_method;
-            match start_mask_track(cx, ui.ctx(), &masks, method, dir, single) {
+            match start_mask_track(cx, ui.ctx(), masks, method, dir, single) {
                 Ok(job) => s.job = Some(job),
                 Err(e) => s.message = e,
             }
@@ -642,13 +659,7 @@ fn controls(ui: &mut Ui, cx: &mut PanelContext<'_>, form: &Form) {
                 "track_type",
                 "Track Type:",
                 &mut mode,
-                &[
-                    ("stabilize", "Stabilize"),
-                    ("transform", "Transform"),
-                    ("parallel", "Parallel corner pin"),
-                    ("perspective", "Perspective corner pin"),
-                    ("raw", "Raw"),
-                ],
+                &TRACK_TYPES,
                 form.control,
             ) {
                 set(cx, &track, "track_type", Value::Enum(mode.clone()));
