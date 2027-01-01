@@ -1,6 +1,7 @@
 //! Graph Editor: value and speed graphs, key and handle drags, the transform box, snapping, its bottom buttons and frame cost.
 
 use super::*;
+use crate::graph::BOX_MARGIN;
 
 #[test]
 fn shift_f3_and_the_switch_toggle_the_graph_editor() {
@@ -293,8 +294,8 @@ fn transform_box_scales_times_about_the_opposite_edge() {
         .last
         .selection_box
         .expect("box around 3 keys");
-    // Right edge handle (drawn 4 pt outside the keys): double the width.
-    let handle = pos2(b.right() + 4.0, b.center().y);
+    // Right edge handle (drawn outside the keys): double the width.
+    let handle = pos2(b.right() + BOX_MARGIN, b.center().y);
     let r = h.drag(
         &mut tl,
         handle,
@@ -788,7 +789,7 @@ fn transform_box_corner_modifiers_and_anchor() {
     h.session().lock().selected_keys = vec![k1.clone(), k2.clone()];
     let mut tl = h.graph();
     let b = tl.graph_editor().last.selection_box.expect("box");
-    let corner = pos2(b.right() + 4.0, b.bottom() + 4.0);
+    let corner = pos2(b.right() + BOX_MARGIN, b.bottom() + BOX_MARGIN);
     let val = |h: &H, secs: f64| {
         h.spec(ROT).keyframes[&Time::from_seconds(secs)]
             .value
@@ -1011,5 +1012,109 @@ fn speed_box_yields_to_one_sided_rotation_endpoints() {
         assert_eq!(k.value, before.keyframes[&key.time].value);
         h.undo();
         assert_eq!(h.spec(ROT), before);
+    }
+}
+
+#[test]
+fn speed_box_leaves_room_for_flat_and_short_handles() {
+    let mut h = H::new();
+    h.keys(ROT, &[(1., float(0.)), (3., float(45.))]);
+    let keys = [h.key(ROT, 1.), h.key(ROT, 3.)];
+    h.run("key.ease", json!({"keys":keys,"influence":0.1}));
+    h.session().lock().selected_keys = keys.to_vec();
+    let mut tl = h.graph();
+    tl.graph_editor().settings.graph_type = crate::graph::GraphType::Speed;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    for (i, key) in keys.iter().enumerate() {
+        let handle = handle_pos(&mut tl, key, i == 0);
+        let point = key_pos(&mut tl, key, 0);
+        assert!(handle.distance(point) > 6.);
+        let r = h.drag(&mut tl, handle, handle - vec2(0., 25.), Modifiers::NONE);
+        h.apply(&r);
+        let spec = h.spec(ROT);
+        let k = &spec.keyframes[&key.time];
+        let e = if i == 0 { k.ease_out[0] } else { k.ease_in[0] };
+        assert!(e.speed > 0.);
+        assert!((e.influence - 0.1).abs() < 0.01);
+        h.undo();
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+}
+
+#[test]
+fn speed_box_linear_handle_drag_converts_only_that_side() {
+    let mut h = H::new();
+    h.keys(ROT, &[(1., float(20.)), (3., float(20.))]);
+    let keys = [h.key(ROT, 1.), h.key(ROT, 3.)];
+    h.session().lock().selected_keys = keys.to_vec();
+    let mut tl = h.graph();
+    tl.graph_editor().settings.graph_type = crate::graph::GraphType::Speed;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let before = h.spec(ROT);
+    let from = handle_pos(&mut tl, &keys[1], false);
+    let r = h.drag(&mut tl, from, from - vec2(15., 25.), Modifiers::NONE);
+    h.apply(&r);
+    let spec = h.spec(ROT);
+    assert_eq!(
+        spec.keyframes[&keys[0].time],
+        before.keyframes[&keys[0].time]
+    );
+    let k = &spec.keyframes[&keys[1].time];
+    assert_eq!(k.interp_in, Interpolation::Bezier);
+    assert_eq!(k.interp_out, Interpolation::Linear);
+    assert!(k.ease_in[0].speed > 0. && k.ease_in[0].influence > 17.);
+    h.undo();
+    assert_eq!(h.spec(ROT), before);
+}
+
+/// Dense scalar speed graph including sampling, picking, the live preview and tessellation.
+#[test]
+#[ignore = "benchmark"]
+fn graph_speed_frame_cost_600() {
+    let mut h = H::new();
+    h.tessellate = true;
+    let keys: Vec<_> = (0..600)
+        .map(|i| (f64::from(i) / 60., float(f64::from(i % 90))))
+        .collect();
+    h.keys(ROT, &keys);
+    let mut tl = h.graph();
+    tl.graph_editor().settings.graph_type = crate::graph::GraphType::Speed;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert_eq!(h.spec(ROT).keyframes.len(), 600);
+    let from = key_pos(&mut tl, &h.key(ROT, 4.), 0);
+    h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
+    for drag in [false, true] {
+        if drag {
+            h.frame(
+                &mut tl,
+                vec![button(from, true, Modifiers::NONE)],
+                Modifiers::NONE,
+            );
+        }
+        let mut frames = Vec::new();
+        for i in 0..210 {
+            let at = from + vec2(0., -10. - (i % 30) as f32);
+            let start = std::time::Instant::now();
+            h.frame(&mut tl, vec![Event::PointerMoved(at)], Modifiers::NONE);
+            if i >= 30 {
+                frames.push(start.elapsed());
+            }
+        }
+        if drag {
+            assert!(h.session().lock().key_preview.is_some());
+            let r = h.frame(
+                &mut tl,
+                vec![button(from - vec2(0., 39.), false, Modifiers::NONE)],
+                Modifiers::NONE,
+            );
+            assert_eq!(r.invocations.len(), 1);
+        }
+        frames.sort_unstable();
+        let ms = |i: usize| frames[i].as_secs_f64() * 1000.;
+        eprintln!(
+            "PERF 600 drag={drag} p50={:.3} p95={:.3} ms/frame",
+            ms(90),
+            ms(171)
+        );
     }
 }

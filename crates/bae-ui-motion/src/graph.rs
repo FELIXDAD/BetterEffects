@@ -47,7 +47,7 @@ const SNAP_PX: f32 = 8.0;
 /// Vertical padding of the plot inside the graph area.
 const VPAD: f32 = 14.0;
 /// Gap between the selected keys and the transform box.
-const BOX_MARGIN: f32 = 4.0;
+pub(crate) const BOX_MARGIN: f32 = PICK + 2.0;
 
 /// Graph Type and Options ▸ the graph type radio group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +141,8 @@ enum GDrag {
         dim: usize,
         side: Side,
         split: bool,
+        /// Pulling a short arm out of the key must not change its influence.
+        offset_x: f32,
         /// The other selected keys: their handles on the same side follow.
         keys: Vec<KeyRef>,
     },
@@ -760,6 +762,7 @@ struct HandlePt {
     side: Side,
     anchor: Pos2,
     pos: Pos2,
+    offset_x: f32,
 }
 
 /// Ease of side `side`, dimension `d` (falling back to the first entry / default).
@@ -841,16 +844,16 @@ fn key_points(p: &Prop, pi: usize, axis: &TimeAxis, va: &VAxis, data: &Sampled) 
         .iter()
         .flat_map(|v| points(v, false))
         .collect();
-    for v in &data.arriving {
-        // Only where it is seen beside the other.
-        let beside = |a: &KeyPt| {
-            let same = |b: &&KeyPt| b.key == a.key && b.dim == a.dim;
-            out.iter()
-                .find(same)
-                .is_some_and(|b| (a.pos.y - b.pos.y).abs() > 0.5)
-        };
-        let more: Vec<KeyPt> = points(v, true).into_iter().filter(beside).collect();
-        out.extend(more);
+    // The arriving samples correspond to the interior keys, in order.
+    // Compare each against its outgoing point without searching all the keys.
+    let dims = p.curves();
+    for (i, v) in data.arriving.iter().enumerate() {
+        for a in points(v, true) {
+            let b = &out[(i + 1) * dims + a.dim];
+            if (a.pos.y - b.pos.y).abs() > 0.5 {
+                out.push(a);
+            }
+        }
     }
     out
 }
@@ -901,7 +904,7 @@ fn speed_edit(
     set_handle(p, key, side, false, &eases)
 }
 
-/// Bezier handles of the selected keys of `p` (AE-ANI-060 / AE-ANI-061).
+/// Direction handles of the selected keys of `p` (AE-ANI-060 / AE-ANI-061).
 fn handle_points(
     p: &Prop,
     pi: usize,
@@ -912,36 +915,53 @@ fn handle_points(
     if !p.has_handles() {
         return Vec::new();
     }
-    let keys: Vec<(Time, &Keyframe)> = p.spec.keyframes.iter().map(|(t, k)| (*t, k)).collect();
     let rate = p.rate();
     let mut out = Vec::new();
-    for (i, (t, k)) in keys.iter().enumerate() {
-        let kr = KeyRef::new(p.path.clone(), p.attr.clone(), *t);
-        if !selected.contains(&kr) {
-            continue;
-        }
-        let vals = comps(&k.value).unwrap_or_default();
-        for (side, neighbour) in [
-            (Side::Out, keys.get(i + 1)),
-            (Side::In, i.checked_sub(1).and_then(|j| keys.get(j))),
-        ] {
+    for kr in selected
+        .iter()
+        .filter(|k| k.path == p.path && k.attr == p.attr)
+    {
+        let t = kr.time;
+        for side in [Side::Out, Side::In] {
+            let Some((_, k, tn)) = handle_segment(p, t, side) else {
+                continue;
+            };
             let interp = match side {
                 Side::In => k.interp_in,
                 Side::Out => k.interp_out,
             };
-            let Some((tn, _)) = neighbour else {
-                continue;
-            };
-            if interp != Interpolation::Bezier {
+            let linear = interp == Interpolation::Linear && p.speed && p.dims == 1;
+            if interp != Interpolation::Bezier && !linear {
                 continue;
             }
-            let dt = (*tn - *t).as_seconds().abs();
+            let dt = (tn - t).as_seconds().abs();
             let sign = if side == Side::Out { 1.0 } else { -1.0 };
+            let anchor_x = axis.x(p.comp(t));
+            let span = axis.x(p.comp(tn)) - anchor_x;
+            let vals = if p.speed {
+                Vec::new()
+            } else {
+                comps(&k.value).unwrap_or_default()
+            };
             for d in 0..p.curves() {
-                let e = ease_of(k, side, d);
+                let e = if linear {
+                    // Show the same tangent as Keyframe Velocity. Only a drag
+                    // turns this side into a Bezier.
+                    Ease {
+                        speed: segment_speed(p, t, d, side).unwrap_or_default(),
+                        influence: LINEAR_INFLUENCE,
+                    }
+                } else {
+                    ease_of(k, side, d)
+                };
                 let inf = (e.influence / 100.0).clamp(0.0, 1.0);
-                let ht = *t + Time::from_seconds(sign * inf * dt);
-                let x = axis.x(p.comp(ht));
+                let dx = span * inf as f32;
+                // Keep a near-zero influence easy to pick separately from its key.
+                let arm = if p.speed && dx.abs() < 10.0 {
+                    10.0_f32.copysign(span)
+                } else {
+                    dx
+                };
                 let (anchor_y, y) = if p.speed {
                     (va.y(e.speed * rate), va.y(e.speed * rate))
                 } else {
@@ -953,8 +973,9 @@ fn handle_points(
                     prop: pi,
                     dim: d,
                     side,
-                    anchor: pos2(axis.x(p.comp(*t)), anchor_y),
-                    pos: pos2(x, y),
+                    anchor: pos2(anchor_x, anchor_y),
+                    pos: pos2(anchor_x + arm, y),
+                    offset_x: arm - dx,
                 });
             }
         }
@@ -1454,12 +1475,13 @@ impl GraphEditor {
                 dim,
                 side,
                 split,
+                offset_x,
                 keys,
             }) => {
                 if let Some(pi) = find(key) {
                     let p = &props[pi];
                     let va = &vaxes[pi];
-                    let tp = p.key_time(axis.t(pointer.x));
+                    let tp = p.key_time(axis.t(pointer.x - offset_x));
                     let mut vp = va.v(pointer.y);
                     if mods.shift {
                         // Shift keeps the handle level: at the value (speed 0), in the
@@ -1467,7 +1489,19 @@ impl GraphEditor {
                         // not AE's, where Shift does nothing there; users asked for it.)
                         let k = p.spec.keyframes.get(&key.time);
                         let level = match p.speed {
-                            true => k.map(|k| ease_of(k, *side, *dim).speed * p.rate()),
+                            true => k.map(|k| {
+                                let i = if *side == Side::In {
+                                    k.interp_in
+                                } else {
+                                    k.interp_out
+                                };
+                                let speed = if i == Interpolation::Linear {
+                                    segment_speed(p, key.time, *dim, *side).unwrap_or_default()
+                                } else {
+                                    ease_of(k, *side, *dim).speed
+                                };
+                                speed * p.rate()
+                            }),
                             false => k.and_then(|k| comps(&k.value)?.get(*dim).copied()),
                         };
                         vp = level.unwrap_or(vp);
@@ -1699,6 +1733,14 @@ impl GraphEditor {
         {
             return Hit::Handle(h.clone());
         }
+        if let Some(k) = f
+            .keys
+            .iter()
+            .filter(|k| k.pos.distance(pos) <= PICK)
+            .min_by(|a, b| a.pos.distance(pos).total_cmp(&b.pos.distance(pos)))
+        {
+            return Hit::Key(k.clone());
+        }
         if let Some(r) = f.selection_box.map(|r| r.expand(BOX_MARGIN)) {
             for (hp, which) in box_handles(r) {
                 if (hp - pos).abs().max_elem() <= 4.0 {
@@ -1708,14 +1750,6 @@ impl GraphEditor {
             if f.box_anchor.distance(pos) <= 5.0 {
                 return Hit::BoxAnchor;
             }
-        }
-        if let Some(k) = f
-            .keys
-            .iter()
-            .filter(|k| k.pos.distance(pos) <= PICK)
-            .min_by(|a, b| a.pos.distance(pos).total_cmp(&b.pos.distance(pos)))
-        {
-            return Hit::Key(k.clone());
         }
         if f.selection_box
             .is_some_and(|r| r.expand(BOX_MARGIN).contains(pos))
@@ -1936,9 +1970,11 @@ impl GraphEditor {
         if self.drag.is_none()
             && let Some(hp) = resp.hover_pos()
         {
-            match self.hit(&frame, hp, mods) {
-                Hit::Handle(_) | Hit::Key(_) => ui.ctx().set_cursor_icon(CursorIcon::PointingHand),
-                Hit::InBox => ui.ctx().set_cursor_icon(CursorIcon::Move),
+            let hit = self.hit(&frame, hp, mods);
+            match &hit {
+                Hit::Handle(_) | Hit::Key(_) | Hit::InBox => {
+                    ui.ctx().set_cursor_icon(CursorIcon::Move)
+                }
                 Hit::BoxHandle(h) => ui.ctx().set_cursor_icon(match (h.hx, h.hy) {
                     (0, _) => CursorIcon::ResizeVertical,
                     (_, 0) => CursorIcon::ResizeHorizontal,
@@ -1948,7 +1984,7 @@ impl GraphEditor {
                 _ => {}
             }
             if self.settings.show_tooltips
-                && let Hit::Key(k) = self.hit(&frame, hp, egui::Modifiers::NONE)
+                && let Hit::Key(k) = hit
             {
                 let p = &frame.props[k.prop];
                 let text = key_tooltip(stage, info, p, &k);
@@ -2094,6 +2130,7 @@ impl GraphEditor {
                         dim: h.dim,
                         side: h.side,
                         split: mods.alt,
+                        offset_x: h.offset_x,
                         keys: shown_selected.clone(),
                     })
                 }
@@ -2560,6 +2597,28 @@ impl GraphEditor {
                 );
             }
         }
+        // Transform box.
+        if let Some(r) = f.selection_box.map(|r| r.expand(BOX_MARGIN)) {
+            p.rect_stroke(
+                r,
+                0.0,
+                Stroke::new(1.0, color::TEXT_STRONG),
+                egui::StrokeKind::Middle,
+            );
+            for (hp, _) in box_handles(r) {
+                p.rect_filled(
+                    Rect::from_center_size(hp, vec2(5.0, 5.0)),
+                    0.0,
+                    color::TEXT_STRONG,
+                );
+            }
+            // Anchor point: a small crosshair circle (AE).
+            let a = f.box_anchor;
+            let stroke = Stroke::new(1.0, color::TEXT_STRONG);
+            p.circle_stroke(a, 3.5, stroke);
+            p.line_segment([a - vec2(6.0, 0.0), a + vec2(6.0, 0.0)], stroke);
+            p.line_segment([a - vec2(0.0, 6.0), a + vec2(0.0, 6.0)], stroke);
+        }
         // Handles.
         for h in &f.handles {
             p.line_segment([h.anchor, h.pos], Stroke::new(1.0, KEY_SELECTED));
@@ -2582,28 +2641,6 @@ impl GraphEditor {
             } else {
                 p.rect_filled(r, 0.0, curve_color(&f.props[k.prop], k.dim));
             }
-        }
-        // Transform box.
-        if let Some(r) = f.selection_box.map(|r| r.expand(BOX_MARGIN)) {
-            p.rect_stroke(
-                r,
-                0.0,
-                Stroke::new(1.0, color::TEXT_STRONG),
-                egui::StrokeKind::Middle,
-            );
-            for (hp, _) in box_handles(r) {
-                p.rect_filled(
-                    Rect::from_center_size(hp, vec2(5.0, 5.0)),
-                    0.0,
-                    color::TEXT_STRONG,
-                );
-            }
-            // Anchor point: a small crosshair circle (AE).
-            let a = f.box_anchor;
-            let stroke = Stroke::new(1.0, color::TEXT_STRONG);
-            p.circle_stroke(a, 3.5, stroke);
-            p.line_segment([a - vec2(6.0, 0.0), a + vec2(6.0, 0.0)], stroke);
-            p.line_segment([a - vec2(0.0, 6.0), a + vec2(0.0, 6.0)], stroke);
         }
         if f.props.is_empty() {
             p.text(
