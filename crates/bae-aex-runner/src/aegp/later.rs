@@ -199,6 +199,10 @@ mod tests {
     /// A request is answered later, once: with what became of it, or that it was cancelled.
     #[test]
     fn frames_nobody_waits_for_come_later() {
+        let _guard = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        static SECOND: AtomicU64 = AtomicU64::new(0);
         static SAID: Mutex<Vec<(u64, bool, bool, usize)>> = Mutex::new(Vec::new());
         unsafe extern "C" fn ready(
             id: ae::AEGP_AsyncRequestId,
@@ -207,8 +211,22 @@ mod tests {
             receipt: ae::AEGP_FrameReceiptH,
             refcon: ae::AEGP_AsyncFrameRequestRefcon,
         ) -> E {
-            assert!(receipt.is_null());
-            let said = (id as u64, cancelled != 0, err != ok(), refcon as usize);
+            if refcon as usize == 5 {
+                // SAFETY: the number of the next outstanding request from this test.
+                unsafe { cancel(SECOND.load(Ordering::Relaxed) as _) };
+                deliver();
+            }
+            // Case 108: AE returns a checkable receipt and 517 even for
+            // cancellations. Check in here, and assert outside the FFI call.
+            let checked = !receipt.is_null()
+                // SAFETY: this callback owns the single delivered receipt.
+                && unsafe { super::super::render::checkin(receipt) } == ok();
+            let matches = if cancelled != 0 {
+                checked && err == 517
+            } else {
+                !checked && err != ok()
+            };
+            let said = (id as u64, cancelled != 0, matches, refcon as usize);
             SAID.lock().unwrap().push(said);
             ok()
         }
@@ -222,14 +240,19 @@ mod tests {
             unsafe { super::super::render::dispose_options(options) };
             id
         };
-        let (one, two) = (ask(5), ask(6));
+        let (one, two, three) = (ask(5), ask(6), ask(7));
+        SECOND.store(two as u64, Ordering::Relaxed);
         assert!(one != 0 && one != two && SAID.lock().unwrap().is_empty());
         // SAFETY: a number.
-        assert_eq!(unsafe { cancel(two) }, ok());
+        assert_eq!(unsafe { cancel(three) }, ok());
         deliver();
         deliver();
         // (There is no project here to draw the first one of.)
-        let said = [(one as u64, false, true, 5), (two as u64, true, false, 6)];
+        let said = [
+            (one as u64, false, true, 5),
+            (two as u64, true, true, 6),
+            (three as u64, true, true, 7),
+        ];
         assert_eq!(*SAID.lock().unwrap(), said);
     }
 }
