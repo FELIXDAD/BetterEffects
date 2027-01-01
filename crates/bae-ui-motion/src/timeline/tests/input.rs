@@ -425,6 +425,67 @@ fn marquees_select_layers_from_the_empty_outline_and_keys_in_the_graph() {
 /// the current time); this user's over a row goes out as that row and the
 /// time under it.
 #[test]
+fn actors_point_at_bar_edges_and_visible_key_centers() {
+    use bae_ui::pointers::{Pointer, PointerAt, PointerKind, Pointers};
+    let mut h = H::new();
+    h.keys(ROT, &[(1.0, float(0.0)), (6.0, float(90.0))]);
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session().lock().set_time(&info, Time::from_seconds(2.));
+    let pointers = Pointers::default();
+    h.resources.insert(pointers.clone());
+    let mut skin = bae_ui::skin::Skin::from_toml(
+        "custom-1",
+        "skin_version=2\n[[actor]]\nwho='agent:*'\nidle={file='actors/rest.png'}",
+    )
+    .unwrap();
+    // A one-pixel RGBA fixture. The checker accepts only bounded static PNGs.
+    skin.load_resources(|_, _| {
+        Ok(vec![
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+            8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 208, 49,
+            119, 250, 15, 0, 2, 221, 1, 165, 99, 138, 194, 106, 0, 0, 0, 0, 73, 69, 78, 68, 174,
+            66, 96, 130,
+        ])
+    })
+    .unwrap();
+    let mut prefs = bae_prefs::Preferences::default();
+    prefs.set_custom_skin("custom-1", skin.to_json());
+    prefs.set(bae_prefs::keys::MOTION_SKIN, "custom-1");
+    bae_ui::settings::apply(&prefs);
+    assert!(bae_ui::pointers::actors_active());
+    pointers.set(
+        "test",
+        ["in_point", "out_point", ROT]
+            .into_iter()
+            .map(|attr| Pointer {
+                id: attr.into(),
+                name: "Example".into(),
+                kind: PointerKind::Agent,
+                color: egui::Color32::WHITE,
+                at: PointerAt::Property {
+                    path: h.layer.clone(),
+                    attr: attr.into(),
+                },
+                doing: None,
+            })
+            .collect(),
+    );
+    let mut tl = h.bars();
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    bae_ui::settings::apply(&bae_prefs::Preferences::default());
+    let bar = bar_rect(&tl, &h.layer);
+    let at = |name: &str| {
+        tl.last_pointers
+            .iter()
+            .find(|(id, _)| id == name)
+            .map(|(_, p)| *p)
+    };
+    assert_eq!(at("in_point"), Some(bar.left_top()));
+    assert_eq!(at("out_point"), Some(bar.right_top()));
+    assert_eq!(at(ROT), Some(bar_key(&tl, &h.key(ROT, 1.))));
+}
+
+#[test]
 fn pointers_show_on_rows_at_their_time() {
     use bae_ui::pointers::{Pointer, PointerAt, PointerKind, Pointers};
     let mut h = H::new();
