@@ -1709,8 +1709,9 @@ impl SettingsDialog {
                             .position(|(id, _)| *id == current)
                             .unwrap_or(0);
                         let names: Vec<_> = choices.iter().map(|(_, label)| *label).collect();
+                        let width = crate::form::dropdown_width(ui, &names).clamp(120.0, 300.0);
                         let r = tall(ui, |ui| {
-                            widgets::dropdown(ui, p.key, &mut selected, &names, self.choice)
+                            widgets::dropdown(ui, p.key, &mut selected, &names, width)
                         });
                         if r.changed() {
                             self.set(p.key, choices[selected].0);

@@ -514,21 +514,58 @@ fn picker_keeps_custom_editor_and_file_actions_inside() {
     assert!(draft.custom_skin(&id).is_some());
 }
 
-#[test]
-fn preference_columns_align_across_groups_and_languages() {
+fn isolated_language_test(test: &str) -> bool {
     // The language setting is process-wide. Other UI tests are in English.
     const CHILD: &str = "BAE_TEST_SETTINGS_COLUMNS";
     if std::env::var_os(CHILD).is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "settings::tests::preference_columns_align_across_groups_and_languages",
-                "--nocapture",
-            ])
+            .args(["--exact", test, "--nocapture"])
             .env(CHILD, "1")
             .status()
             .unwrap();
         assert!(status.success());
+        return false;
+    }
+    true
+}
+
+#[test]
+fn opening_appearance_first_shows_the_full_language() {
+    if !isolated_language_test("settings::tests::opening_appearance_first_shows_the_full_language")
+    {
+        return;
+    }
+    for (lang, expected) in [
+        (crate::Lang::En, "Follow System"),
+        (crate::Lang::Zh, "跟随系统"),
+    ] {
+        crate::i18n::set_lang(lang);
+        let h = harness_in(900., "appearance", &Preferences::default());
+        let field = h
+            .root()
+            .children_recursive()
+            .find(|n| {
+                n.accesskit_node().role() == egui::accesskit::Role::ComboBox
+                    && n.value().as_deref() == Some(expected)
+            })
+            .expect("language dropdown")
+            .rect();
+        assert!(field.width() >= 120., "{expected}: {field:?}");
+        assert!(
+            h.output().shapes.iter().any(|s| matches!(&s.shape,
+                egui::Shape::Text(t) if t.galley.text() == expected && !t.galley.elided
+                    && field.contains(t.pos + t.galley.size() * 0.5)
+            )),
+            "{expected}"
+        );
+    }
+}
+
+#[test]
+fn preference_columns_align_across_groups_and_languages() {
+    if !isolated_language_test(
+        "settings::tests::preference_columns_align_across_groups_and_languages",
+    ) {
         return;
     }
     use egui::accesskit::Role;
