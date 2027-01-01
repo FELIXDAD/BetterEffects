@@ -993,11 +993,58 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     })
 }
 
+type AllocateField = fn(&mut Ui, Rect, f32) -> (Rect, Response);
+
+#[derive(Clone, Copy)]
+struct FieldSlot {
+    bounds: Rect,
+    allocate: AllocateField,
+}
+
+impl FieldSlot {
+    fn normal(width: f32) -> Self {
+        Self {
+            bounds: Rect::from_min_size(Pos2::ZERO, vec2(width, 0.0)),
+            allocate: DROPDOWN.get().allocate,
+        }
+    }
+
+    fn in_row(bounds: Rect) -> Self {
+        Self {
+            bounds,
+            allocate: DROPDOWN.get().in_row,
+        }
+    }
+}
+
+fn regular_field<const CUSTOM: bool>(ui: &mut Ui, bounds: Rect, minimum: f32) -> (Rect, Response) {
+    let height = ui.spacing().interact_size.y.clamp(18.0, 24.0);
+    let height = if CUSTOM { height.max(minimum) } else { height };
+    ui.allocate_exact_size(vec2(bounds.width(), height), Sense::click())
+}
+
+fn inline_field(ui: &mut Ui, bounds: Rect, minimum: f32) -> (Rect, Response) {
+    let height = ui
+        .spacing()
+        .interact_size
+        .y
+        .clamp(18.0, 24.0)
+        .max(minimum)
+        .min(bounds.height().max(0.0));
+    // Two fields may share the same horizontal child and row bounds.
+    let x = bounds.left().max(ui.cursor().left());
+    let at = pos2(x, bounds.center().y - height * 0.5);
+    let rect = Rect::from_min_size(at, vec2(bounds.width(), height));
+    let resp = ui.allocate_rect(rect, Sense::click());
+    (resp.rect, resp)
+}
+
 /// One painter for panel fields, dialog choices and their chevrons.
 #[derive(Clone, Copy)]
 pub(crate) struct DropdownStyle {
     min_height: f32,
-    height: fn(f32, f32) -> f32,
+    allocate: AllocateField,
+    in_row: AllocateField,
     pub dialog_height: f32,
     field_radius: f32,
     pub well_radius: f32,
@@ -1008,7 +1055,8 @@ pub(crate) struct DropdownStyle {
 impl DropdownStyle {
     pub const CLASSIC: Self = Self {
         min_height: 18.0,
-        height: |y, _| y.clamp(18.0, 24.0),
+        allocate: regular_field::<false>,
+        in_row: regular_field::<false>,
         dialog_height: crate::dialog::CONTROL_H,
         field_radius: 3.0,
         well_radius: crate::dialog::WELL_RADIUS,
@@ -1026,10 +1074,18 @@ pub(crate) fn bind_dropdown(style: crate::skin::SkinStyle) {
     let min_height = style.parts.control_height.unwrap_or(18.0);
     DROPDOWN.set(DropdownStyle {
         min_height,
-        height: if style.parts.control_height.is_some() {
-            |y, min| y.clamp(18.0, 24.0).max(min)
+        allocate: if style.parts.control_height.is_some() {
+            regular_field::<true>
         } else {
-            DropdownStyle::CLASSIC.height
+            DropdownStyle::CLASSIC.allocate
+        },
+        in_row: if style.parts.control_height.is_some()
+            || style.parts.dropdown != crate::skin::Dropdown::Classic
+            || style.timeline.row_height != crate::skin::SkinStyle::CLASSIC.timeline.row_height
+        {
+            inline_field
+        } else {
+            DropdownStyle::CLASSIC.in_row
         },
         dialog_height: min_height.max(crate::dialog::CONTROL_H),
         field_radius: style.shape.radius.map_or(3.0, f32::from),
@@ -1105,6 +1161,26 @@ pub fn dropdown(
     dropdown_with_source(ui, id_salt, selected, items, width, |_| None)
 }
 
+/// Like [`dropdown`] in a row's field bounds (one point inside each edge
+/// vertically). The classic skin keeps the original child layout.
+pub fn dropdown_in_row(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    selected: &mut usize,
+    items: &[&str],
+    bounds: Rect,
+) -> Response {
+    choice_dropdown(
+        ui,
+        &|ui| ui.id().with(&id_salt),
+        selected,
+        items,
+        FieldSlot::in_row(bounds),
+        &|_| None,
+        Choices::Plain,
+    )
+}
+
 /// The width of a [`dropdown`] that just fits its longest item and the
 /// arrow.
 pub fn dropdown_fit_width(ui: &Ui, items: &[&str]) -> f32 {
@@ -1130,7 +1206,15 @@ pub(crate) fn dropdown_with_source(
     source: impl Fn(usize) -> Option<&'static str>,
 ) -> Response {
     let id = |ui: &Ui| ui.id().with(&id_salt);
-    choice_dropdown(ui, &id, selected, items, width, &source, Choices::Plain)
+    choice_dropdown(
+        ui,
+        &id,
+        selected,
+        items,
+        FieldSlot::normal(width),
+        &source,
+        Choices::Plain,
+    )
 }
 
 /// Like [`dropdown`], but a menu taller than the window breaks at a divider
@@ -1147,7 +1231,26 @@ pub fn grouped_dropdown(
         &|ui| ui.id().with(id),
         selected,
         items,
-        width,
+        FieldSlot::normal(width),
+        &|_| None,
+        Choices::Grouped,
+    )
+}
+
+/// [`grouped_dropdown`] with the same field bounds as [`dropdown_in_row`].
+pub fn grouped_dropdown_in_row(
+    ui: &mut Ui,
+    id: Id,
+    selected: &mut usize,
+    items: &[&str],
+    bounds: Rect,
+) -> Response {
+    choice_dropdown(
+        ui,
+        &|ui| ui.id().with(id),
+        selected,
+        items,
+        FieldSlot::in_row(bounds),
         &|_| None,
         Choices::Grouped,
     )
@@ -1202,7 +1305,7 @@ pub fn label_dropdown(
         &|ui| ui.id().with(salt),
         selected,
         names,
-        width,
+        FieldSlot::normal(width),
         &|_| None,
         Choices::Labels,
     )
@@ -1214,13 +1317,13 @@ fn choice_dropdown(
     id: &dyn Fn(&Ui) -> Id,
     selected: &mut usize,
     items: &[&str],
-    width: f32,
+    field: FieldSlot,
     source: &dyn Fn(usize) -> Option<&'static str>,
     style: Choices,
 ) -> Response {
     crate::read_only::lockable(ui, |ui| {
         let current = items.get(*selected).copied().unwrap_or("");
-        let mut resp = dropdown_field(ui, width, current, current);
+        let mut resp = dropdown_field(ui, field, current, current);
         if let Some(class) = source(*selected) {
             crate::a11y::value_source(&resp, class);
         }
@@ -1229,7 +1332,7 @@ fn choice_dropdown(
         let below = resp.rect.left_bottom();
         egui::Popup::menu(&resp)
             .id(id)
-            .width(width.max(DROPDOWN_MENU_WIDTH))
+            .width(field.bounds.width().max(DROPDOWN_MENU_WIDTH))
             .show(|ui| {
                 let lines = || {
                     let lines: Vec<Option<&str>> = items
@@ -1487,6 +1590,44 @@ pub fn menu_dropdown<S: AsRef<str>>(
     list_dropdown(ui, id, current, None, items, width, label)
 }
 
+/// [`menu_dropdown`] with the same field bounds as [`dropdown_in_row`].
+pub fn menu_dropdown_in_row<S: AsRef<str>>(
+    ui: &mut Ui,
+    id: Id,
+    current: &str,
+    items: &[Option<S>],
+    bounds: Rect,
+    label: &str,
+) -> Option<usize> {
+    list_dropdown_in_row(ui, id, current, None, items, bounds, label)
+}
+
+/// [`list_dropdown`] with the same field bounds as [`dropdown_in_row`].
+pub fn list_dropdown_in_row<S: AsRef<str>>(
+    ui: &mut Ui,
+    id: Id,
+    current: &str,
+    selected: Option<usize>,
+    items: &[Option<S>],
+    bounds: Rect,
+    label: &str,
+) -> Option<usize> {
+    let lines = Lines {
+        count: items.len(),
+        text: &|i| items[i].as_ref().map(AsRef::as_ref),
+        enabled: &|_| true,
+    };
+    line_dropdown(
+        ui,
+        id,
+        current,
+        selected,
+        lines,
+        FieldSlot::in_row(bounds),
+        label,
+    )
+}
+
 /// [`menu_dropdown`] with the item it shows, `selected`, marked in its menu.
 pub fn list_dropdown<S: AsRef<str>>(
     ui: &mut Ui,
@@ -1517,7 +1658,15 @@ pub fn long_dropdown<S: AsRef<str>>(
         text: &|i| items[i].as_ref().map(AsRef::as_ref),
         enabled: &enabled,
     };
-    line_dropdown(ui, id, current, selected, lines, width, label)
+    line_dropdown(
+        ui,
+        id,
+        current,
+        selected,
+        lines,
+        FieldSlot::normal(width),
+        label,
+    )
 }
 
 /// What every [`long_dropdown`] does: one for them all.
@@ -1527,16 +1676,16 @@ fn line_dropdown(
     current: &str,
     selected: Option<usize>,
     items: Lines<'_>,
-    width: f32,
+    field: FieldSlot,
     label: &str,
 ) -> Option<usize> {
     crate::read_only::lockable(ui, |ui| {
-        let resp = dropdown_field(ui, width, current, label);
+        let resp = dropdown_field(ui, field, current, label);
         let mut picked = None;
         let below = resp.rect.left_bottom();
         egui::Popup::menu(&resp)
             .id(id)
-            .width(width.max(DROPDOWN_MENU_WIDTH))
+            .width(field.bounds.width().max(DROPDOWN_MENU_WIDTH))
             .show(|ui| picked = line_menu(ui, id, below, items, selected));
         picked
     })
@@ -1607,10 +1756,9 @@ fn line_menu(
 /// AE's closed dropdown: the field box with `text` and a chevron, 18 points
 /// tall, or as tall as the other controls where `ui` makes them taller (a
 /// form's rows).
-fn dropdown_field(ui: &mut Ui, width: f32, text: &str, label: &str) -> Response {
-    let style = DROPDOWN.get();
-    let height = (style.height)(ui.spacing().interact_size.y, style.min_height);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+fn dropdown_field(ui: &mut Ui, field: FieldSlot, text: &str, label: &str) -> Response {
+    let (rect, resp) = (field.allocate)(ui, field.bounds, DROPDOWN.get().min_height);
+    let height = rect.height();
     let resp = resp.labeled_value(egui::WidgetType::ComboBox, label, text);
     if ui.is_rect_visible(rect) {
         let p = &unfaded(ui);
@@ -2225,7 +2373,7 @@ mod tests {
                 let slot = Rect::from_min_size(pos2(20.0, 31.0), vec2(80.0, h - 2.0));
                 let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                     let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(slot));
-                    let parent = dropdown(&mut cell, "parent", &mut 0, &["None"], slot.width());
+                    let parent = dropdown_in_row(&mut cell, "parent", &mut 0, &["None"], slot);
                     assert_eq!(parent.rect.height(), slot.height().min(25.0));
                     assert_eq!(parent.rect.center(), slot.center());
                     assert_eq!(parent.interact_rect, parent.rect);
@@ -2237,33 +2385,33 @@ mod tests {
                     );
                     let gaps = child.spacing().item_spacing.x;
                     let first =
-                        grouped_dropdown(&mut child, Id::new("group"), &mut 0, &["A"], row.width());
+                        grouped_dropdown_in_row(&mut child, Id::new("group"), &mut 0, &["A"], row);
                     assert_eq!(first.rect, parent.rect.translate(vec2(0.0, 50.0)));
                     let items = [Some("B")];
-                    let _ = menu_dropdown(
+                    let _ = menu_dropdown_in_row(
                         &mut child,
                         Id::new("menu"),
                         "B",
                         &items,
-                        row.width(),
+                        row,
                         "Entry",
                     );
-                    let _ = list_dropdown(
+                    let _ = list_dropdown_in_row(
                         &mut child,
                         Id::new("one"),
                         "B",
                         Some(0),
                         &items,
-                        row.width(),
+                        row,
                         "First",
                     );
-                    let _ = list_dropdown(
+                    let _ = list_dropdown_in_row(
                         &mut child,
                         Id::new("two"),
                         "B",
                         Some(0),
                         &items,
-                        row.width(),
+                        row,
                         "Second",
                     );
                     assert_eq!(
@@ -2284,7 +2432,7 @@ mod tests {
             let mut first = ui.new_child(egui::UiBuilder::new().max_rect(slot));
             let mut second = ui.new_child(egui::UiBuilder::new().max_rect(slot));
             let old = dropdown(&mut first, "classic", &mut 0, &["A"], slot.width());
-            let row = dropdown(&mut second, "row", &mut 0, &["A"], slot.width());
+            let row = dropdown_in_row(&mut second, "row", &mut 0, &["A"], slot);
             assert_eq!(row.rect, old.rect);
             assert_eq!(row.interact_rect, old.interact_rect);
         });
