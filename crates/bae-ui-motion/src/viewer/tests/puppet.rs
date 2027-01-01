@@ -337,6 +337,7 @@ fn a_marquee_selects_puppet_pins() {
 #[test]
 fn command_dragging_a_pin_records_its_motion() {
     let mut h = H::new();
+    h.tools().lock().options.puppet_record.show_mesh = true;
     let solid = h.solid([200.0, 100.0], [320.0, 180.0]);
     h.select(&[&solid]);
     h.frame(Vec::new(), Modifiers::NONE);
@@ -354,6 +355,12 @@ fn command_dragging_a_pin_records_its_motion() {
         let r = h.move_to(b, m, Vec::new());
         assert!(r.invocations.is_empty(), "nothing written while recording");
     }
+    let color = super::super::layer_label_color(&h.stage, &solid);
+    let count = h.shapes.iter().filter(|s| {
+        matches!(&s.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == color)
+    }).count();
+    assert!(count > 100, "recording has its own Show Mesh option");
+    assert!(!h.tools().lock().options.puppet_show_mesh);
     let comp = h.comp.clone();
     let now = h.session().lock().time(&comp);
     assert!(
@@ -733,4 +740,87 @@ fn selection_tool_drags_visible_puppet_pins_without_moving_layer() {
     let ev = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
     let pos = ev.layer(&solid).unwrap().transform.position;
     assert!(close([pos.x, pos.y], [340.0, 180.0]), "{pos:?}");
+}
+
+#[test]
+fn puppet_mesh_follows_show_layer_label_and_mesh_controls() {
+    let mut builder = bae_app::AppBuilder::new();
+    builder.add_module(bae_effects::EffectsModule);
+    let _app = builder.build();
+    let mut h = H::new();
+    let solid = h.solid([200., 200.], [320., 180.]);
+    h.select(&[&solid]);
+    h.tools().lock().set(Tool::PuppetPosition);
+    // AE 26.2.1: Show starts unchecked. Turning it on before placing a pin
+    // should display the mesh as soon as the first pin appears.
+    assert!(!h.tools().lock().options.puppet_show_mesh);
+    h.tools().lock().options.puppet_show_mesh = true;
+    let edges = |h: &H| {
+        let color = super::super::layer_label_color(&h.stage, &solid);
+        let mut lines = Vec::new();
+        for s in &h.shapes {
+            if let egui::Shape::LineSegment { points, stroke } = &s.shape
+                && stroke.color == color
+                && points[0].distance(points[1]) > 8.
+            {
+                lines.push(*points);
+            }
+        }
+        lines
+    };
+    h.frame(Vec::new(), Modifiers::NONE);
+    let bare = edges(&h).len();
+    let add = h.click(320., 180., Modifiers::NONE);
+    h.apply(&add);
+    let effect = bae_motion::puppet::effect_on(&h.stage, &solid).unwrap();
+    let original = edges(&h);
+    assert!(original.len() > bare + 100, "missing layer-colored mesh");
+    let edit = |h: &mut H, attr: &str, value: Value| {
+        // A toolbar drag holds the pointer outside the viewer. Otherwise
+        // the viewer discards an uncommitted preview as a cancelled drag.
+        let toolbar = pos2(-10., -10.);
+        h.pointer_button(toolbar, true, Modifiers::NONE);
+        h.session().lock().scrub = Some(crate::session::Scrub {
+            auto_key: false,
+            path: effect.clone(),
+            attr: attr.into(),
+            value: value.clone(),
+            peers: vec![],
+            time: bae_model::Time::ZERO,
+            committed: None,
+        });
+        h.frame(Vec::new(), Modifiers::NONE);
+        let preview = edges(h);
+        h.session().lock().scrub = None;
+        h.pointer_button(toolbar, false, Modifiers::NONE);
+        h.run("attr.set", json!({"path":effect,"attr":attr,"value":value}));
+        h.frame(Vec::new(), Modifiers::NONE);
+        assert_eq!(preview, edges(h), "{attr} during drag");
+        edges(h)
+    };
+    let left = |lines: &[[Pos2; 2]]| {
+        lines
+            .iter()
+            .flatten()
+            .map(|p| p.x)
+            .fold(f32::INFINITY, f32::min)
+    };
+    let expanded = edit(&mut h, "param:0004", Value::Float(18.));
+    assert!(left(&expanded) < left(&original));
+    assert!(edit(&mut h, "param:0005", Value::Float(6.)).len() < original.len());
+    h.run(
+        "attr.set",
+        json!({"path":effect,"attr":"param:0001","value":Value::Int(1)}),
+    );
+    h.frame(Vec::new(), Modifiers::NONE);
+    let legacy = edges(&h);
+    let more = edit(&mut h, "param:0008", Value::Float(300.));
+    assert!(more.len() > legacy.len());
+    h.tools().lock().options.puppet_show_mesh = false;
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(edges(&h).len() <= bare + 4);
+    h.tools().lock().options.puppet_show_mesh = true;
+    h.tools().lock().set(Tool::Selection);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(edges(&h).len() <= bare + 4);
 }

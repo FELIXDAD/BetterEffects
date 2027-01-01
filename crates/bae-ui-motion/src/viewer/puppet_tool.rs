@@ -113,6 +113,31 @@ pub(crate) struct PuppetState {
     /// selected before it (kept while Shift is down).
     marquee: Option<(Pos2, Vec<PrimPath>)>,
     record: Option<Record>,
+    /// One topology per visible mesh, independent of the current pose.
+    edges: Vec<MeshEdges>,
+}
+
+#[derive(Default)]
+struct MeshEdges {
+    rig: std::sync::Weak<Rig>,
+    lines: Vec<[u32; 2]>,
+}
+
+impl MeshEdges {
+    fn of(&mut self, rig: &std::sync::Arc<Rig>) -> &[[u32; 2]] {
+        if self.rig.as_ptr() != std::sync::Arc::as_ptr(rig) {
+            self.rig = std::sync::Arc::downgrade(rig);
+            self.lines.clear();
+            self.lines.reserve(rig.mesh.tris.len() * 3);
+            for &[a, b, c] in &rig.mesh.tris {
+                self.lines
+                    .extend([(a, b), (b, c), (c, a)].map(|(i, j)| [i.min(j), i.max(j)]));
+            }
+            self.lines.sort_unstable();
+            self.lines.dedup();
+        }
+        &self.lines
+    }
 }
 
 fn is_pin(stage: &Stage, p: &PrimPath) -> bool {
@@ -379,26 +404,42 @@ fn meshes(comp: &EvaluatedComp, layer: &EvaluatedLayer) -> Vec<Posed> {
 }
 
 /// Mesh ▸ Show: the `selected` layers' Puppet meshes, deformed by their pins.
-fn paint_meshes(selected: &[PrimPath], comp: &EvaluatedComp, view: &View, painter: &Painter) {
-    let stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(250, 215, 40, 150));
+fn paint_meshes(
+    edges: &mut Vec<MeshEdges>,
+    stage: &Stage,
+    selected: &[PrimPath],
+    comp: &EvaluatedComp,
+    view: &View,
+    painter: &Painter,
+) {
+    let mut visible = 0;
     for layer in crate::common::layers_in(comp, selected) {
         for mesh in meshes(comp, layer) {
+            if mesh.pins.is_empty() {
+                continue;
+            }
+            let stroke = Stroke::new(1.0, super::layer_label_color(stage, &layer.path));
+            let world = layer.effect_to_comp();
             let at: Vec<Pos2> = mesh
                 .to
                 .into_iter()
                 .map(|p| {
-                    let w = layer.effect_to_comp().transform_point3(p.extend(0.0));
+                    let w = world.transform_point3(p.extend(0.0));
                     view.to_screen(DVec2::new(w.x, w.y))
                 })
                 .collect();
-            for t in &mesh.rig.mesh.tris {
-                let [a, b, c] = t.map(|i| at[i as usize]);
-                painter.line_segment([a, b], stroke);
-                painter.line_segment([b, c], stroke);
-                painter.line_segment([c, a], stroke);
+            // Draw shared edges once. Double strokes make the diagonal edges
+            // heavier than the outline, particularly on a high-density mesh.
+            if visible == edges.len() {
+                edges.push(MeshEdges::default());
             }
+            for &[a, b] in edges[visible].of(&mesh.rig) {
+                painter.line_segment([at[a as usize], at[b as usize]], stroke);
+            }
+            visible += 1;
         }
     }
+    edges.truncate(visible);
 }
 
 /// With the Overlap tool, and the Starch tool on a Legacy effect (AE): the
@@ -412,6 +453,9 @@ fn paint_reach(
     painter: &Painter,
     kind: &str,
 ) {
+    if !matches!(kind, "starch" | "overlap") {
+        return;
+    }
     let grey = Stroke::new(1.0, Color32::from_gray(170));
     for layer in crate::common::layers_in(comp, selected) {
         for posed in meshes(comp, layer) {
@@ -521,7 +565,10 @@ pub(crate) fn frame(
         .options
         .puppet_show_mesh;
     if show_mesh && pin_type(tool).is_some() {
-        paint_meshes(selected, comp, view, painter);
+        paint_meshes(&mut state.edges, cx.stage, selected, comp, view, painter);
+    } else if !state.edges.is_empty() && !state.record.as_ref().is_some_and(|r| r.options.show_mesh)
+    {
+        state.edges.clear();
     }
     if let Some(kind) = pin_type(tool) {
         paint_reach(selected, comp, view, painter, kind);
@@ -788,7 +835,7 @@ pub(crate) fn frame(
             session.lock().set_time(&info, t);
         }
         if r.options.show_mesh && !show_mesh {
-            paint_meshes(selected, comp, view, painter);
+            paint_meshes(&mut state.edges, cx.stage, selected, comp, view, painter);
         }
         ui.ctx().request_repaint();
         if !down || t >= r.end {
