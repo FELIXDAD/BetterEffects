@@ -459,7 +459,7 @@ fn card(ui: &mut Ui, skin: &Skin, selected: bool) -> egui::Response {
     let p = &skin.colors;
     let style = skin.style();
     let mut mesh = crate::theme::true_color_mesh(ui.ctx());
-    let mut tile = |x, y, w, h, color| {
+    let mut tile = |x: f32, y: f32, w: f32, h: f32, color: Color32| {
         let area = Rect::from_min_size(rect.min + vec2(5. + x, 5. + y), vec2(w, h));
         mesh.add_rect_with_uv(
             area,
