@@ -331,13 +331,13 @@ fn process(
             *consecutive = 0;
             let text = response.map_err(|_| Fault::Script)?.ok_or(Fault::Invalid)?;
             let reply = decode(&text)?;
-            if !send(Ok(Answer {
+            // A dropped receiver also closes the inbox. Loop once more to
+            // deliver cancel even when the previous reply raced a tool switch.
+            send(Ok(Answer {
                 serial: e.serial,
                 kind: e.kind,
                 reply,
-            })) {
-                return Ok(());
-            }
+            }));
         }
     })
 }

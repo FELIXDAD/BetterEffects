@@ -612,7 +612,10 @@ impl Workspace {
             updates: None,
             busy: None,
             prefs,
-            tools: app.resource::<bae_ui_motion::tools::SharedTools>().cloned().unwrap_or_default(),
+            tools: app
+                .resource::<bae_ui_motion::tools::SharedTools>()
+                .cloned()
+                .unwrap_or_default(),
             settings: bae_ui::settings::SettingsDialog::default()
                 .with_cache_root(
                     app.resource::<bae_platform::AppDirs>()
@@ -688,7 +691,8 @@ impl Workspace {
         let (cards, used) = &self.graphics_cards;
         self.settings.set_graphics_cards(cards.clone(), used);
         let tools = self.tools.lock();
-        self.settings.set_pens(tools.pen_choices(),tools.selected_pen());
+        self.settings
+            .set_pens(tools.pen_choices(), tools.selected_pen());
         self.settings.open(page, &current);
         // The default app for .aep files may have changed meanwhile.
         self.aep_query = true;

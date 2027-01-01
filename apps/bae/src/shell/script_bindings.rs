@@ -18,11 +18,14 @@ struct Bindings {
 pub(super) fn install(app: &mut AppBuilder) {
     let frame = Arc::new(crate::cep::Frame::default());
     app.insert_resource(frame.clone());
-    let tools = app.resource::<bae_ui_motion::tools::SharedTools>().cloned().unwrap_or_else(|| {
-        let tools=bae_ui_motion::tools::SharedTools::default();
-        app.insert_resource(tools.clone());
-        tools
-    });
+    let tools = app
+        .resource::<bae_ui_motion::tools::SharedTools>()
+        .cloned()
+        .unwrap_or_else(|| {
+            let tools = bae_ui_motion::tools::SharedTools::default();
+            app.insert_resource(tools.clone());
+            tools
+        });
     let bindings = Bindings {
         frame,
         tools,
@@ -44,20 +47,32 @@ impl ScriptBindings for Bindings {
     ) {
         let owner = Owner::plugin(id);
         let pages = self.frame.update_pages(id, plugin, &self.panels);
-        use bae_ui_motion::tools::extensions::{Replacement,Guide};
-        let package = plugin.filter(|p|p.scope!=bae_plugin::Scope::Project && p.package.root.is_some()).map(|p| &p.package);
+        use bae_ui_motion::tools::extensions::{Guide, Replacement};
+        let package = plugin
+            .filter(|p| p.scope != bae_plugin::Scope::Project && p.package.root.is_some())
+            .map(|p| &p.package);
         let pens = package.into_iter().flat_map(|p| {
             let storage = p.manifest.permissions.storage;
-            p.manifest.tools.iter().zip(&p.tools).map(move |(t,code)| Replacement {
-                name: t.name.clone(),
-                command: Arc::new(bae_motion::tool_path::Pen::new(id,&t.id,storage)),
-                code: code.clone(),
+            p.manifest
+                .tools
+                .iter()
+                .zip(&p.tools)
+                .map(move |(t, code)| Replacement {
+                    name: t.name.clone(),
+                    command: Arc::new(bae_motion::tool_path::Pen::new(id, &t.id, storage)),
+                    code: code.clone(),
+                })
+        });
+        let guides = package.into_iter().flat_map(|p| {
+            p.manifest.viewer_guides.iter().map(|g| Guide {
+                name: g.name.clone(),
+                draw: g.draw.clone(),
+                enabled: false,
             })
         });
-        let guides = package.into_iter().flat_map(|p|p.manifest.viewer_guides.iter().map(|g| Guide {
-            name:g.name.clone(),draw:g.draw.clone(),enabled:false,
-        }));
-        self.tools.lock().install_extensions(id,pens,guides,&self.commands);
+        self.tools
+            .lock()
+            .install_extensions(id, pens, guides, &self.commands);
         self.menu.batch(|tx| {
             tx.unregister_owner(&owner);
             for (key, title) in pages {
@@ -159,6 +174,36 @@ mod tests {
     use super::*;
     use crate::document::Document;
     use bae_plugin::{DirSource, PluginModule, PluginRuntime, Scope};
+
+    #[test]
+    fn viewer_tool_install_replace_and_disable_follow_package_scope() {
+        let mut builder = AppBuilder::new();
+        install(&mut builder);
+        builder.add_module(PluginModule);
+        let app = builder.build();
+        let runtime = app.resource::<PluginRuntime>().unwrap();
+        let tools = app.resource::<bae_ui_motion::tools::SharedTools>().unwrap();
+        let commands = app.get_registry::<dyn bae_model::DynCommand>().unwrap();
+        let package = DirSource::new(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples/bspline"),
+        );
+        let id = runtime.load(&package, Scope::Project).unwrap();
+        assert!(tools.lock().pen_choices().is_empty());
+        runtime.unload(&id).unwrap();
+        runtime.load(&package, Scope::User).unwrap();
+        assert!(tools.lock().selected_pen().is_none());
+        let choices = tools.lock().pen_choices();
+        assert_eq!(choices.len(), 1);
+        let (key, _) = &choices[0];
+        let first = commands.get(key).unwrap();
+        tools.lock().choose_pen(Some(key));
+        runtime.load(&package, Scope::User).unwrap();
+        assert!(!Arc::ptr_eq(&first, &commands.get(key).unwrap()));
+        assert_eq!(tools.lock().selected_pen(), Some(key.as_str()));
+        runtime.unload(&id).unwrap();
+        assert!(commands.get(key).is_none());
+        assert!(tools.lock().selected_pen().is_none());
+    }
 
     #[test]
     fn panel_install_update_and_unload_revoke_old_pages() {

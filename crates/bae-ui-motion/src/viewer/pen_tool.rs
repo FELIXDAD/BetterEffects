@@ -238,7 +238,9 @@ pub(super) fn frame(
             on,
         );
     }
-    state.replacement = None;
+    if let Some(pen) = state.replacement.take() {
+        pen.cancel(session);
+    }
     let selected = match on {
         Some(layer) => vec![layer.clone()],
         None => session.lock().selected_layers.clone(),

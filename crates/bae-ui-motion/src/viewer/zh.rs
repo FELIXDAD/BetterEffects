@@ -3,23 +3,23 @@
 
 pub(crate) const ZH: &[(&str, &str)] = &[
     (
-        "The tool exceeded 50 ms three times in a row. BAE switched back to its Pen.",
+        "BAE switched back to its Pen after the tool exceeded 50 ms three times in a row.",
         "工具连续三次超过 50 毫秒，已切回 BAE 的钢笔。",
     ),
     (
-        "The tool returned an invalid drawing. BAE switched back to its Pen.",
+        "BAE switched back to its Pen because the tool returned an invalid drawing.",
         "工具返回的图形无效，已切回 BAE 的钢笔。",
     ),
     (
-        "The tool stopped responding. BAE switched back to its Pen.",
+        "BAE switched back to its Pen because the tool stopped responding.",
         "工具没有响应，已切回 BAE 的钢笔。",
     ),
     (
-        "The tool failed. BAE switched back to its Pen.",
+        "BAE switched back to its Pen because the tool failed.",
         "工具运行出错，已切回 BAE 的钢笔。",
     ),
     (
-        "The path exceeds 4096 points or the reply exceeds 1 MiB. The last edit was kept.",
+        "BAE kept the preceding edit because the path exceeds 4096 points or the reply exceeds 1 MiB.",
         "路径超过 4096 点或返回数据超过 1 MiB，已保留上次编辑。",
     ),
     // The layer menu's Select ▸ (the layers under the pointer).

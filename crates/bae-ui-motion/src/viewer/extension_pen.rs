@@ -142,6 +142,7 @@ pub(super) struct Gesture {
     scope: Scope,
     runner: Runner,
     pub pressed: bool,
+    new_path: bool,
     last: Option<(Pos2, Modifiers, DMat3)>,
     serial: u64,
     barrier: Option<u64>,
@@ -176,11 +177,13 @@ impl Gesture {
             .path
             .as_ref()
             .and_then(|path| pen.command.controls(stage, path, scope.time));
+        let new_path = scope.path.is_none();
         Ok(Self {
             pen,
             scope,
             runner,
             pressed: false,
+            new_path,
             last: None,
             serial: 0,
             barrier: None,
@@ -191,6 +194,22 @@ impl Gesture {
             cursor: Cursor::Default,
             controls,
         })
+    }
+
+    fn finish(&self, session: &SharedSession) {
+        if let Some(path) = &self.scope.path {
+            let mut s = session.lock();
+            s.selected_groups
+                .retain(|id| crate::session::group_prim(id).as_ref() != Some(path));
+            s.selected_props
+                .retain(|(prim, attr)| prim != path || attr != PATH_ATTR);
+        }
+    }
+
+    pub(super) fn cancel(&self, session: &SharedSession) {
+        if self.new_path {
+            self.finish(session);
+        }
     }
 
     fn collect(&mut self, ui: &Ui, resp: &Response, m: DMat3) {
@@ -311,9 +330,7 @@ impl Gesture {
             self.barrier = None;
             let Some(mut shape) = self.preview.take() else {
                 if kind == "doubleClick" || kind == "key" {
-                    let mut s = session.lock();
-                    s.selected_groups.clear();
-                    s.selected_props.clear();
+                    self.finish(session);
                     self.marks.clear();
                     self.last = None;
                 }
@@ -385,7 +402,9 @@ pub(super) fn frame(
     let tools = tools::shared(cx.resources);
     let mask = tools.lock().options.creates_mask;
     if ui.input(|i| i.key_pressed(Key::Escape)) {
-        *active = None;
+        if let Some(g) = active.take() {
+            g.cancel(session);
+        }
         return None;
     }
     let mut run = || -> Result<Option<cursor::Cursor>, Fault> {
@@ -413,11 +432,19 @@ pub(super) fn frame(
                 }
             }
         }
-        let scope = Scope::current(cx.stage, session, info, on, mask);
-        if active
-            .as_ref()
-            .is_some_and(|g| g.scope != scope || !Arc::ptr_eq(&g.pen, &pen))
+        let mut scope = Scope::current(cx.stage, session, info, on, mask);
+        if let Some(g) = active.as_ref()
+            && (g.scope != scope || !Arc::ptr_eq(&g.pen, &pen))
         {
+            if g.scope.stage == scope.stage
+                && g.scope.comp == scope.comp
+                && (g.scope.time != scope.time
+                    || g.scope.selection != scope.selection
+                    || !Arc::ptr_eq(&g.pen, &pen))
+            {
+                g.cancel(session);
+                scope = Scope::current(cx.stage, session, info, on, mask);
+            }
             *active = None;
         }
         let Some(plane) = Plane::new(cx, session, info, comp, view, &scope) else {
@@ -466,15 +493,15 @@ pub(super) fn frame(
             tools.lock().choose_pen(None);
             let reason = match fault {
                 Fault::Slow => {
-                    "The tool exceeded 50 ms three times in a row. BAE switched back to its Pen."
+                    "BAE switched back to its Pen after the tool exceeded 50 ms three times in a row."
                 }
-                Fault::Busy => "The tool stopped responding. BAE switched back to its Pen.",
+                Fault::Busy => "BAE switched back to its Pen because the tool stopped responding.",
                 Fault::Invalid => {
-                    "The tool returned an invalid drawing. BAE switched back to its Pen."
+                    "BAE switched back to its Pen because the tool returned an invalid drawing."
                 }
-                Fault::Script => "The tool failed. BAE switched back to its Pen.",
+                Fault::Script => "BAE switched back to its Pen because the tool failed.",
                 Fault::Limit => {
-                    "The path exceeds 4096 points or the reply exceeds 1 MiB. The last edit was kept."
+                    "BAE kept the preceding edit because the path exceeds 4096 points or the reply exceeds 1 MiB."
                 }
             };
             crate::dialogs::alert(cx, tr("Pen Tool"), tr(reason).into());
