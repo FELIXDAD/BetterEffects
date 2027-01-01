@@ -137,6 +137,54 @@ pub(crate) fn new_key(attr: &str, spec: &AttrSpec, value: Value) -> Keyframe {
     k
 }
 
+/// New key between neighbours of an animated attribute: each side takes the
+/// interpolation of the segment it joins (`prev.interp_out` -> `interp_in`,
+/// `next.interp_in` -> `interp_out`). Bezier sides get default ease (speed 0,
+/// influence 33.33%); Linear and Hold sides stay Linear and Hold.
+pub(crate) fn new_key_inheriting(
+    attr: &str,
+    spec: &AttrSpec,
+    time: Time,
+    value: Value,
+) -> Keyframe {
+    use std::ops::Bound::{Excluded, Unbounded};
+    let mut k = new_key(attr, spec, value);
+    if matches!(k.interp_out, Interpolation::Hold) || spec.keyframes.is_empty() {
+        return k;
+    }
+    let prev = spec.keyframes.range(..time).next_back().map(|(_, v)| v);
+    let next = spec
+        .keyframes
+        .range((Excluded(time), Unbounded))
+        .next()
+        .map(|(_, v)| v);
+    let side = |i: Option<Interpolation>| match i {
+        Some(Interpolation::Bezier) => Interpolation::Bezier,
+        Some(Interpolation::Hold) => Interpolation::Hold,
+        _ => Interpolation::Linear,
+    };
+    k.interp_in = side(prev.map(|p| p.interp_out));
+    k.interp_out = side(next.map(|n| n.interp_in));
+    let dims = query::ease_dimensions(attr, spec, &k.value).max(1);
+    k.ease_in = if k.interp_in == Interpolation::Bezier {
+        vec![Ease::default(); dims]
+    } else {
+        Vec::new()
+    };
+    k.ease_out = if k.interp_out == Interpolation::Bezier {
+        vec![Ease::default(); dims]
+    } else {
+        Vec::new()
+    };
+    // Auto Bezier flags are not inherited: there is no evidence AE copies the
+    // flag onto a newly inserted keyframe, so it stays a plain Bezier.
+    k.flags.temporal_auto_bezier = false;
+    k.flags.temporal_continuous = k.interp_in == Interpolation::Bezier
+        && k.interp_out == Interpolation::Bezier
+        && k.ease_in.first().map(|e| e.speed) == k.ease_out.first().map(|e| e.speed);
+    k
+}
+
 pub(crate) fn refresh_auto(attr: &str, spec: &mut AttrSpec) {
     if spec.keyframes.len() < 2 {
         return;
@@ -337,7 +385,7 @@ fn changed_keys(
             value: value.clone(),
             ..k.clone()
         },
-        None => new_key(attr, spec, value.clone()),
+        None => new_key_inheriting(attr, spec, time, value.clone()),
     };
     near.insert(time, key);
     let auto = |k: &Keyframe| k.flags.temporal_auto_bezier || k.flags.spatial_auto_bezier;
@@ -508,7 +556,7 @@ fn set_value_at(
         match spec.keyframes.get_mut(&time) {
             Some(k) => k.value = value,
             None => {
-                let k = new_key(attr, spec, value);
+                let k = new_key_inheriting(attr, spec, time, value);
                 spec.keyframes.insert(time, k);
             }
         }
