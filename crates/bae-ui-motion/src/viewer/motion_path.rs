@@ -312,12 +312,18 @@ fn selected_points(
             Some(Point { layer, prim, attr })
         })?
     };
-    let pins = super::puppet_tool::selected_pins(stage, s).into_iter();
-    let mut out: Vec<Point> = pins
-        .filter_map(|p| point(p, "position".to_owned(), 2))
-        .collect();
+    // AE draws one pin's trajectory, but hides it when multiple pins
+    // are selected. Other effect points keep their own paths.
+    let pins = super::puppet_tool::highlighted_pins(stage, s);
+    let mut out = Vec::new();
+    if let [pin] = pins.as_slice()
+        && let Some(p) = point(pin.clone(), "position".to_owned(), 2)
+    {
+        out.push(p);
+    }
     for (prim, attr) in &s.selected_props {
-        let below_effect = attr.starts_with("param:") || attr == "position";
+        let below_effect =
+            attr.starts_with("param:") || (attr == "position" && !pins.contains(prim));
         if below_effect
             && prim
                 .layer_and_rest()
@@ -993,6 +999,34 @@ mod tests {
     use crate::viewer::CompositionViewer;
 
     const SEC: i64 = Time::FLICKS_PER_SECOND;
+
+    #[test]
+    fn shift_releases_pin_keys_without_showing_two_motion_paths() {
+        let mut h = H::new();
+        let pins = [4., 16.].map(|x| {
+            let out = h.run(
+                "puppet.add_pin",
+                json!({"layer":h.layer,"at":[x,10.],"time":0}),
+            );
+            let pin = PrimPath::new(out["pin"].as_str().unwrap()).unwrap();
+            h.run(
+                "attr.set_at",
+                json!({"path":pin,"attr":"position","time":SEC,"value":{"type":"vec2","value":[x,12.]}}),
+            );
+            pin
+        });
+        let session = h.session();
+        let mut s = session.lock();
+        let points = |s: &crate::session::Session| selected_points(&h.stage, s, &[]);
+        for (i, pin) in pins.iter().enumerate() {
+            s.selected_props.push((pin.clone(), "position".to_owned()));
+            s.selected_keys
+                .push(KeyRef::new(pin.clone(), "position", Time::ZERO));
+            assert_eq!(points(&s).len(), 1 - i);
+        }
+        s.selected_keys.clear();
+        assert!(points(&s).is_empty());
+    }
 
     struct H {
         stage: Stage,

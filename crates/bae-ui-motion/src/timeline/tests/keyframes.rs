@@ -1031,8 +1031,131 @@ fn gaps_visible_label_groups_ignore_closed_rows() {
     }
 }
 
+#[test]
+fn clicking_a_key_selects_the_layer_and_property_from_expanded_and_revealed_rows() {
+    use crate::actions::ids;
+    let mut h = H::new();
+    let solid = h.layer.clone();
+    let mask = path(
+        &h.run(
+            "mask.create",
+            json!({"layer":solid,"kind":"rect","size":[120.,80.]}),
+        )["mask"],
+    );
+    let shape = h.run(
+        "shape.add",
+        json!({"comp":h.comp,"kind":"rect","bezier":true,"size":[100.,80.]}),
+    );
+    let layer = path(&shape["layer"]);
+    let group = path(&shape["group"]);
+    let outline = h.stage.children(&group.child("contents").unwrap())[0].clone();
+    for (p, attr) in [
+        (&mask, "path"),
+        (&mask, "feather"),
+        (&solid, POS),
+        (&outline, "path"),
+    ] {
+        h.run(
+            "attr.set_animated",
+            json!({"path":p,"attr":attr,"animated":true,"time":SEC}),
+        );
+    }
+    let session = h.session();
+    for (owner, p, attr, reveal) in [
+        (&solid, &mask, "path", ""),
+        (&solid, &mask, "path", "mask_path"),
+        (&solid, &mask, "path", "animated"),
+        (&solid, &mask, "feather", "animated"),
+        (&solid, &solid, POS, "animated"),
+        (&layer, &outline, "path", "animated"),
+    ] {
+        let mut tl = TimelinePanel::default();
+        {
+            let mut s = session.lock();
+            s.deselect_all();
+            s.reveal.clear();
+            s.last_reveal = None;
+            s.selected_layers.push(owner.clone());
+        }
+        if reveal.is_empty() {
+            tl.expanded.insert(solid.to_string());
+            tl.expanded.insert(format!("{solid}#masks"));
+            tl.expanded.insert(format!("{solid}#{mask}"));
+        } else {
+            h.action(
+                &mut tl,
+                Invocation::with_params(ids::REVEAL, json!({"what":reveal,"add":false})),
+            );
+        }
+        session.lock().deselect_all();
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let key = KeyRef::new(p.clone(), attr, Time(SEC));
+        let at = bar_key(&tl, &key);
+        let events = h.click(&mut tl, at, Modifiers::NONE);
+        assert!(events.invocations.is_empty());
+        let s = session.lock();
+        assert_eq!(s.selected_keys, [key]);
+        assert_eq!(
+            s.selected_layers,
+            std::slice::from_ref(owner),
+            "{reveal} {attr}"
+        );
+        assert_eq!(s.selected_props, [(p.clone(), attr.to_owned())]);
+        drop(s);
+        let rows = bae_script::ScriptView::selection(&session);
+        assert_eq!(rows.groups.contains(p), p != owner);
+    }
+}
+
+#[test]
+fn clicking_a_key_and_shift_clicking_another_matches_a_two_layer_marquee() {
+    use crate::session::Reveal;
+    let mut h = H::new();
+    let a = h.layer.clone();
+    let b = h.layer("solid");
+    let keys = [&a, &b].map(|p| {
+        h.run(
+            "attr.set_animated",
+            json!({"path":p,"attr":POS,"animated":true,"time":SEC}),
+        );
+        KeyRef::new(p.clone(), POS, Time(SEC))
+    });
+    let session = h.session();
+    let mut tl = h.bars();
+    {
+        let mut s = session.lock();
+        s.deselect_all();
+        s.reveal.insert(b.clone(), Reveal::Animated);
+    }
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let [first, second] = keys.each_ref().map(|k| bar_key(&tl, k));
+    let both = || {
+        let s = session.lock();
+        assert_eq!(s.selected_keys.len(), 2);
+        for k in &keys {
+            assert!(s.selected_keys.contains(k));
+            assert!(s.selected_layers.contains(&k.path));
+            assert!(s.selected_props.contains(&(k.path.clone(), POS.to_owned())));
+        }
+    };
+    h.click(&mut tl, first, Modifiers::NONE);
+    h.click(&mut tl, second, Modifiers::SHIFT);
+    both();
+    h.time += 0.6;
+    h.click(&mut tl, second, Modifiers::SHIFT);
+    assert_eq!(session.lock().selected_layers, [a, b]);
+    assert_eq!(session.lock().selected_keys, &keys[..1]);
+    session.lock().deselect_all();
+    let top = first.min(second) - vec2(15., 6.);
+    let bottom = first.max(second) + vec2(15., 6.);
+    h.drag(&mut tl, top, bottom, Modifiers::NONE);
+    both();
+}
+
 /// Ask the same command a panel calls, using this timeline as its live view.
-fn read_key_rows(h: &mut H) -> Json {
+fn read_timeline_selection(h: &mut H, source: &str) -> Json {
     use std::sync::Arc;
     let mut builder = bae_app::AppBuilder::new();
     builder.insert_resource::<Arc<dyn bae_script::ScriptView>>(Arc::new(h.session()));
@@ -1046,12 +1169,6 @@ fn read_key_rows(h: &mut H) -> Json {
                 .unwrap(),
         )
         .unwrap();
-    let source = r#"
-        var c = app.project.activeItem, l = c.layer(1), t = l.property("ADBE Transform Group");
-        var p = t.property("ADBE Rotate Z");
-        [c.selectedLayers.length, c.selectedProperties.length, l.selectedProperties.length,
-         l.selected, p.selected, p.selectedKeys.join(","), t.property("ADBE Position").selectedKeys.join(",")]
-    "#;
     let report = commands
         .execute(
             &mut h.stage,
@@ -1065,8 +1182,20 @@ fn read_key_rows(h: &mut H) -> Json {
     report["result"].clone()
 }
 
+fn read_key_rows(h: &mut H) -> Json {
+    read_timeline_selection(
+        h,
+        r#"
+        var c = app.project.activeItem, l = c.layer(1), t = l.property("ADBE Transform Group");
+        var p = t.property("ADBE Rotate Z");
+        [c.selectedLayers.length, c.selectedProperties.length, l.selectedProperties.length,
+         l.selected, p.selected, p.selectedKeys.join(","), t.property("ADBE Position").selectedKeys.join(",")]
+    "#,
+    )
+}
+
 #[test]
-fn mouse_keys_contribute_rows_until_the_last_key_is_released() {
+fn shift_releases_keys_but_keeps_their_property_rows_and_layer() {
     let mut h = H::new();
     h.keys(ROT, &[(1.0, float(10.0)), (3.0, float(20.0))]);
     h.keys(POS, &[(1.0, vec3(10.0, 20.0)), (3.0, vec3(20.0, 30.0))]);
@@ -1109,11 +1238,11 @@ fn mouse_keys_contribute_rows_until_the_last_key_is_released() {
     );
     assert_eq!(
         click(&mut h, &mut tl, b, Modifiers::SHIFT),
-        json!([1, 1, 1, true, false, "", "1"])
+        json!([1, 2, 2, true, true, "", "1"])
     );
     assert_eq!(
         click(&mut h, &mut tl, c, Modifiers::SHIFT),
-        json!([0, 0, 0, false, false, "", ""])
+        json!([1, 2, 2, true, true, "", ""])
     );
 
     click(&mut h, &mut tl, a, Modifiers::NONE);
@@ -1145,6 +1274,175 @@ fn mouse_keys_contribute_rows_until_the_last_key_is_released() {
     click(&mut h, &mut tl, low, Modifiers::SHIFT);
     let kept = click(&mut h, &mut tl, other, Modifiers::SHIFT);
     assert_eq!(kept, json!([1, 1, 1, true, a.y > c.y, "", ""]));
+}
+
+fn keyed_paths(h: &mut H) -> (PrimPath, PrimPath, PrimPath) {
+    let mask = path(
+        &h.run(
+            "mask.create",
+            json!({"layer":h.layer,"kind":"rect","size":[120.,80.]}),
+        )["mask"],
+    );
+    let shape = h.run(
+        "shape.add",
+        json!({"comp":h.comp,"kind":"rect","bezier":true,"size":[100.,80.]}),
+    );
+    let layer = path(&shape["layer"]);
+    let group = path(&shape["group"]);
+    let outline = h.stage.children(&group.child("contents").unwrap())[0].clone();
+    for p in [&mask, &outline] {
+        h.run(
+            "attr.set_animated",
+            json!({"path":p,"attr":"path","animated":true,"time":SEC}),
+        );
+    }
+    (mask, layer, outline)
+}
+
+#[test]
+fn shift_releases_path_keys_but_keeps_both_path_groups() {
+    let mut h = H::new();
+    let (mask, layer, outline) = keyed_paths(&mut h);
+    let mut tl = h.bars();
+    let session = h.session();
+    {
+        let mut s = session.lock();
+        s.deselect_all();
+        s.reveal
+            .insert(layer.clone(), crate::session::Reveal::Animated);
+    }
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let [a, b] =
+        [&mask, &outline].map(|p| bar_key(&tl, &KeyRef::new(p.clone(), "path", Time(SEC))));
+    h.click(&mut tl, a, Modifiers::NONE);
+    for (at, count) in [(b, 2), (b, 1), (a, 0)] {
+        h.time += 0.6;
+        h.click(&mut tl, at, Modifiers::SHIFT);
+        let rows = bae_script::ScriptView::selection(&session);
+        assert_eq!(rows.keys.len(), count);
+        assert_eq!(rows.layers.len(), 2);
+        assert_eq!(rows.props.len(), 2);
+        assert_eq!(rows.groups.len(), 2);
+        assert!(rows.groups.contains(&mask) && rows.groups.contains(&outline));
+        assert!(
+            session.lock().selected_groups.is_empty(),
+            "no whole objects for Delete"
+        );
+    }
+}
+
+fn keyed_pins(h: &mut H) -> [PrimPath; 2] {
+    [40., 100.].map(|x| {
+        let out = h.run(
+            "puppet.add_pin",
+            json!({"layer":h.layer,"pin_type":"position","at":[x,40.],"time":SEC}),
+        );
+        path(&out["pin"])
+    })
+}
+
+#[test]
+fn shift_releases_pin_keys_but_keeps_their_pin_groups() {
+    let mut h = H::new();
+    let pins = keyed_pins(&mut h);
+    let mut tl = h.bars();
+    let session = h.session();
+    session.lock().deselect_all();
+    let [a, b] = pins
+        .each_ref()
+        .map(|p| bar_key(&tl, &KeyRef::new(p.clone(), "position", Time(SEC))));
+    for (at, mods, count, groups) in [
+        (a, Modifiers::NONE, 1, 1),
+        (b, Modifiers::SHIFT, 2, 2),
+        (a, Modifiers::SHIFT, 1, 2),
+        (b, Modifiers::SHIFT, 0, 2),
+    ] {
+        h.time += 0.6;
+        h.click(&mut tl, at, mods);
+        let rows = bae_script::ScriptView::selection(&session);
+        assert_eq!(rows.keys.len(), count);
+        assert_eq!(rows.layers, std::slice::from_ref(&h.layer));
+        assert_eq!(rows.props.len(), groups);
+        assert_eq!(rows.groups, &pins[..groups]);
+        assert!(
+            session.lock().selected_groups.is_empty(),
+            "no whole objects for Delete"
+        );
+    }
+}
+
+/// AE 26.2.1 lists the immediate path row, and a pin's effect and mesh.
+/// Check the full scripting API, including its traversal of the property tree.
+fn script_row_names(h: &mut H) -> Json {
+    read_timeline_selection(
+        h,
+        r#"
+        var p = app.project.activeItem.selectedProperties, names = [];
+        for (var i = 0; i < p.length; i++) names.push(p[i].matchName);
+        names
+    "#,
+    )
+}
+
+#[test]
+fn script_selection_lists_the_mask_and_path_without_the_outer_shape_group() {
+    let mut h = H::new();
+    let (mask, layer, outline) = keyed_paths(&mut h);
+    let session = h.session();
+    {
+        let mut s = session.lock();
+        s.selected_layers = vec![h.layer.clone(), layer];
+        for p in [mask, outline] {
+            s.selected_props.push((p.clone(), "path".to_owned()));
+            s.selected_keys.push(KeyRef::new(p, "path", Time(SEC)));
+        }
+    }
+    let expected = json!([
+        "ADBE Mask Atom",
+        "ADBE Mask Shape",
+        "ADBE Vector Shape - Group",
+        "ADBE Vector Shape"
+    ]);
+    assert_eq!(script_row_names(&mut h), expected);
+    session.lock().selected_keys.clear();
+    assert_eq!(script_row_names(&mut h), expected);
+}
+
+#[test]
+fn script_selection_lists_the_same_mesh_and_pin_rows_as_the_timeline() {
+    let mut h = H::new();
+    h.painted_text = Some(Vec::new());
+    let pins = keyed_pins(&mut h);
+    let mut tl = h.bars();
+    let session = h.session();
+    let mut expected = vec!["ADBE FreePin3", "ADBE FreePin3 Mesh Atom"];
+    for (index, p) in pins.iter().enumerate() {
+        {
+            let mut s = session.lock();
+            s.selected_props.push((p.clone(), "position".to_owned()));
+            s.selected_keys
+                .push(KeyRef::new(p.clone(), "position", Time(SEC)));
+        }
+        expected.extend(["ADBE FreePin3 PosPin Atom", "ADBE FreePin3 PosPin Position"]);
+        assert_eq!(script_row_names(&mut h), json!(expected));
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let effect = pins[0].parent().unwrap();
+        let lit = |id: &str| {
+            let (_, _, at) = tl.last_groups.iter().find(|row| row.0 == id).unwrap();
+            h.painted_fills
+                .iter()
+                .any(|(r, c)| *c == bae_ui::theme::color::ROW_SELECTED && r.contains(*at))
+        };
+        assert!(lit(&format!("{}#{effect}", h.layer)));
+        assert!(lit(&format!("{}#{effect}#mesh", h.layer)));
+        assert!(!lit(&format!("{}#{effect}#deform", h.layer)));
+        for (i, pin) in pins.iter().enumerate() {
+            assert_eq!(lit(&format!("{}#{pin}", h.layer)), i <= index);
+        }
+    }
+    session.lock().selected_keys.clear();
+    assert_eq!(script_row_names(&mut h), json!(expected));
 }
 
 #[test]

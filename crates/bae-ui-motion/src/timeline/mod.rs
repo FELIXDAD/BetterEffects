@@ -2132,7 +2132,8 @@ impl TimelinePanel {
             rows
         };
         let rows = self.expression_lines(stage, rows, ui, cx.resources, graph_body.width() - 8.0);
-        if let Some(m) = ui.input(|i| i.pointer.primary_pressed().then_some(i.modifiers)) {
+        let press = ui.input(|i| i.pointer.primary_pressed().then_some(i.modifiers));
+        if let Some(m) = press {
             self.press_mods = m;
         }
         self.start_key_drag(ui, stage, &session);
