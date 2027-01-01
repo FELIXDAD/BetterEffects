@@ -66,8 +66,22 @@ def restart(program, env, state, project, version, out):
             raise RuntimeError(f"No background update, requests: {page.downloaded()}")
         time.sleep(3)
         shot("ready")
-        # Restart and Update is the first button at the bottom of the notification.
-        x("mousemove", "1295", "942", "sleep", "0.5", "click", "1").check_returncode()
+        # The download links below the primary button can wrap with a different
+        # desktop font. Locate the solid blue rows before clicking anything.
+        data = subprocess.check_output([
+            "convert", out / "ready.png", "-crop", "120x120+1250+844",
+            "-depth", "8", "rgb:-",
+        ], env=env)
+        assert len(data) == 120 * 120 * 3
+        rows = []
+        for y in range(120):
+            line = data[y * 360:(y + 1) * 360]
+            pixels = zip(line[0::3], line[1::3], line[2::3])
+            if sum(r < 75 and g < 166 and b > 175 for r, g, b in pixels) >= 80:
+                rows.append(y)
+        assert len(rows) >= 8 and rows[-1] - rows[0] < 30, rows
+        y = 844 + (rows[0] + rows[-1]) // 2
+        x("mousemove", "1295", str(y), "sleep", "0.5", "click", "1").check_returncode()
         assert old.wait(45) == 0
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
