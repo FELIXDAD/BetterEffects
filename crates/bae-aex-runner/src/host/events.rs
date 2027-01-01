@@ -1029,9 +1029,11 @@ pub(super) mod tests {
         assert_eq!(enabled(first), 1);
     }
 
+    // AE 26.2.1: the new context is not active yet. DRAW and CLOSE
+    // both reflect its last switch, including a change after the first draw.
     #[test]
-    fn disabled_effect_answers_only_for_its_live_context() {
-        static ANSWERS: std::sync::Mutex<Vec<[i32; 4]>> = std::sync::Mutex::new(Vec::new());
+    fn effect_activity_from_open_to_close_is_local_to_the_live_context() {
+        static ANSWERS: std::sync::Mutex<Vec<[i32; 5]>> = std::sync::Mutex::new(Vec::new());
         unsafe extern "C" fn probe(
             cmd: ae::PF_Cmd,
             input: *mut ae::PF_InData,
@@ -1044,17 +1046,26 @@ pub(super) mod tests {
             unsafe {
                 if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
                     let event = &*extra.cast::<ae::PF_EventExtra>();
-                    if event.e_type as i64 == ae::PF_Event_DO_CLICK as i64 {
+                    if matches!(
+                        event.e_type,
+                        ae::PF_Event_NEW_CONTEXT
+                            | ae::PF_Event_DRAW
+                            | ae::PF_Event_CLOSE_CONTEXT
+                            | ae::PF_Event_DO_CLICK
+                    ) {
                         let adv: &ae::PF_AdvItemSuite1 = suite(&*input, ae::kPFAdvItemSuite, 1);
                         let enabled = adv.PF_EffectIsActiveOrEnabled.unwrap();
                         let (mut current, mut other) = (7, 7);
                         let a = enabled(event.contextH, &mut current);
                         let mut foreign = std::ptr::null_mut();
                         let b = enabled(&mut foreign, &mut other);
-                        ANSWERS
-                            .lock()
-                            .unwrap()
-                            .push([a, current.into(), b, other.into()]);
+                        ANSWERS.lock().unwrap().push([
+                            event.e_type,
+                            a,
+                            current.into(),
+                            b,
+                            other.into(),
+                        ]);
                     }
                 }
                 bar(cmd, input, out, params, output, extra)
@@ -1063,17 +1074,30 @@ pub(super) mod tests {
         let _canvas = canvas();
         let module = set_up("State", probe);
         let mut editors = Editors::default();
-        for disabled in [false, true, false] {
+        for (instance, disabled) in [(12, false), (12, true), (15, false)] {
             let event = event(UiEventKind::Click, 2, 1);
             let mut question = dialog(DialogAction::Event(event), vec![ParamValue::Float(0.0)]);
             question.disabled = disabled;
+            question.instance = instance;
             module
                 .event(&mut editors, question, event, Asks::none())
                 .unwrap();
         }
         module.close_all(editors);
         let got = std::mem::take(&mut *ANSWERS.lock().unwrap());
-        assert_eq!(got, [[0, 1, 0, 1], [0, 0, 0, 1], [0, 1, 0, 1]]);
+        let values = |kind: i32| {
+            got.iter()
+                .filter(|row| row[0] == kind)
+                .map(|row| {
+                    assert_eq!([row[1], row[3], row[4]], [0, 0, 1]);
+                    row[2]
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(values(ae::PF_Event_NEW_CONTEXT), [0, 0]);
+        assert_eq!(values(ae::PF_Event_DO_CLICK), [1, 0, 1]);
+        assert_eq!(values(ae::PF_Event_DRAW), [1, 0, 1]);
+        assert_eq!(values(ae::PF_Event_CLOSE_CONTEXT), [0, 1]);
     }
 
     /// An effect with a bar it draws itself: as wide as its value, which a
