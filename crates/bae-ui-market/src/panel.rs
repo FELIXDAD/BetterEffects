@@ -225,7 +225,7 @@ impl MarketPanel {
             let state = service.state();
             let catalog = state.catalog.as_ref();
             let listed = catalog.iter().flat_map(|k| &k.plugins);
-            let listed: Vec<_> = listed.filter(|p| p.newest().is_some()).collect();
+            let listed: Vec<_> = listed.filter(|p| p.available()).collect();
             let groups = catalog.map_or_else(Vec::new, |catalog| shelves::groups(catalog));
             let lines = shelves::lines(&groups, &listed, &on);
             (state.updates.len(), listed.len(), lines)

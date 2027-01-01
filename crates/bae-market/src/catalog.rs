@@ -67,29 +67,9 @@ pub enum Kind {
     Preset,
     Template,
     Script,
-    #[serde(rename = "ae-plugin")]
-    AePlugin,
 }
 
 impl Kind {
-    const ALL: [Kind; 5] = [
-        Kind::Effect,
-        Kind::Preset,
-        Kind::Template,
-        Kind::Script,
-        Kind::AePlugin,
-    ];
-
-    /// What `manifest` mainly is.
-    pub fn of(manifest: &bae_plugin::PluginManifest) -> Self {
-        let market = manifest.market.as_ref();
-        let main = market.and_then(|market| market.kind.as_deref());
-        let main = main.or_else(|| manifest.kinds().first().copied());
-        let kind = Self::ALL.into_iter().find(|kind| main == Some(kind.id()));
-        // (A transition.)
-        kind.unwrap_or(Kind::Effect)
-    }
-
     /// Its id in [`Catalog::groups`].
     pub fn id(self) -> &'static str {
         match self {
@@ -97,7 +77,6 @@ impl Kind {
             Kind::Preset => "preset",
             Kind::Template => "template",
             Kind::Script => "script",
-            Kind::AePlugin => "ae-plugin",
         }
     }
 }
@@ -226,12 +205,7 @@ impl Release {
     pub fn fits(&self) -> bool {
         let version = semver::Version::parse(bae_platform::VERSION).expect("BAE's own version");
         let here = bae_plugin::id::current_platform();
-        // (Of what can do everything, only this is installed.)
-        let script = self
-            .permissions
-            .iter()
-            .any(|key| key == crate::ask::AE_PLUGIN);
-        (self.level != Level::Native || script)
+        self.level != Level::Native
             && self
                 .bae
                 .as_ref()
@@ -282,8 +256,35 @@ pub struct Listing {
 }
 
 impl Listing {
+    /// A website is the sole destination. It must not be mixed with installable packages.
+    pub fn website(&self) -> Option<&str> {
+        let url = self.site.as_deref()?;
+        let rest = url.strip_prefix("https://")?;
+        let host = rest.split(['/', '?', '#']).next()?;
+        (self.versions.is_empty()
+            && self.follow.is_none()
+            && host
+                .split('.')
+                .all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-'))
+            && host
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+            && !rest.contains('\\')
+            && !rest.contains(char::is_whitespace)
+            && !rest.contains(char::is_control))
+        .then_some(url)
+    }
+
+    /// Can be installed here or has a link to the author.
+    pub fn available(&self) -> bool {
+        self.newest().is_some() || self.website().is_some()
+    }
+
     /// The newest version for this BAE.
     pub fn newest(&self) -> Option<&Release> {
+        if self.site.is_some() {
+            return None;
+        }
         (self.versions.iter().filter(|r| r.fits())).max_by(|a, b| a.version.cmp(&b.version))
     }
 
@@ -352,13 +353,13 @@ pub struct Catalog {
 }
 
 #[derive(Deserialize)]
-struct Raw<Entry = serde_json::Value> {
+struct Raw {
     format: u32,
     number: u64,
     published: String,
     #[serde(default)]
-    groups: Vec<Entry>,
-    plugins: Vec<Entry>,
+    groups: Vec<serde_json::Value>,
+    plugins: Vec<serde_json::Value>,
     #[serde(default)]
     withdrawn: BTreeMap<String, Withdrawn>,
 }
@@ -366,34 +367,6 @@ struct Raw<Entry = serde_json::Value> {
 impl Catalog {
     /// The catalog in `text`, if one of `keys` signed it.
     pub fn read(text: &str, keys: &[[u8; 32]]) -> Result<Self, Problem> {
-        Self::verified(text, keys, Self::parse)
-    }
-
-    /// Keep only the withdrawal list for startup. IgnoredAny is zero-sized, so even
-    /// a large market needs no storage for listings. Never trust an unsigned copy.
-    pub(crate) fn withdrawals(text: &str, keys: &[[u8; 32]]) -> Result<Self, Problem> {
-        Self::verified(text, keys, |json| {
-            let raw: Raw<serde::de::IgnoredAny> =
-                serde_json::from_str(json).map_err(|e| Problem::Catalog(e.to_string()))?;
-            if raw.format != FORMAT {
-                return Err(Problem::NewerCatalog);
-            }
-            Ok(Self {
-                format: raw.format,
-                number: raw.number,
-                published: raw.published,
-                groups: Vec::new(),
-                plugins: Vec::new(),
-                withdrawn: raw.withdrawn,
-            })
-        })
-    }
-
-    fn verified(
-        text: &str,
-        keys: &[[u8; 32]],
-        parse: fn(&str) -> Result<Self, Problem>,
-    ) -> Result<Self, Problem> {
         const MARK: &str = "\ned25519 ";
         let end = text.find(MARK).map(|at| at + MARK.len());
         let end = end.and_then(|at| Some(at + text[at..].find('\n')? + 1));
@@ -405,7 +378,7 @@ impl Catalog {
         {
             return Err(Problem::NotSigned);
         }
-        let catalog = parse(json)?;
+        let catalog = Self::parse(json)?;
         // (The number that was signed is the one that counts.)
         match statement.version == catalog.number.to_string() {
             true => Ok(catalog),
@@ -469,7 +442,7 @@ impl Catalog {
         let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
         let mut found: Vec<_> = (self.plugins.iter())
             .filter(|p| category.is_none_or(|c| p.category == c))
-            .filter(|p| p.newest().is_some())
+            .filter(|p| p.available())
             .map(|p| (p.found_by(&words), p))
             .filter(|(score, _)| *score > 0)
             .collect();
@@ -533,26 +506,6 @@ pub(crate) mod tests {
             ],
         })
         .to_string()
-    }
-
-    #[test]
-    fn startup_reads_only_signed_withdrawals() {
-        let keys = [public_key([7; 32])];
-        let text = sign(&catalog(3), 3, [7; 32]);
-        let small = Catalog::withdrawals(&text, &keys).unwrap();
-        assert!(small.groups.is_empty() && small.plugins.is_empty());
-        assert_eq!(small.number, 3);
-        assert_eq!(
-            small.withdrawn,
-            Catalog::read(&text, &keys).unwrap().withdrawn
-        );
-        assert!(!small.withdrawn.is_empty());
-        for bad in [
-            text.replace("org.test.bad", "org.test.new"),
-            sign(&catalog(3), 4, [7; 32]),
-        ] {
-            assert_eq!(Catalog::withdrawals(&bad, &keys), Err(Problem::NotSigned));
-        }
     }
 
     #[test]
@@ -641,6 +594,26 @@ pub(crate) mod tests {
         );
         let bad = &catalog.withdrawn["org.test.bad"];
         assert!(bad.is(&semver::Version::new(1, 9, 0)) && !bad.is(&semver::Version::new(2, 0, 0)));
+    }
+
+    #[test]
+    fn only_a_valid_website_can_replace_downloads() {
+        let data = listing("org.test.site", "Visit", "Website", &["1.0.0"]);
+        let mut item: Listing = serde_json::from_value(data).unwrap();
+        item.site = Some("https://example.org".into());
+        assert!(!item.available() && item.newest().is_none());
+        item.versions.clear();
+        assert_eq!(item.website(), Some("https://example.org"));
+        for url in [
+            "http://example.org",
+            "https://a@b",
+            "https://.",
+            "https://a\\b",
+            "https://a/\0",
+        ] {
+            item.site = Some(url.into());
+            assert!(!item.available(), "{url:?}");
+        }
     }
 
     #[test]

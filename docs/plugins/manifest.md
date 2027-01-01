@@ -222,17 +222,9 @@ description = "..."
 id = "lower-third"
 name = "Lower Third"
 file = "templates/lower-third.baez" # .bae 或 .baez；素材要在里面，用 .baez
-
-[[ae_plugin]]                       # AE 插件（API 1.1）：出现在“效果”菜单里它自己的分类
-id = "swarm"
-name = "Swarm"
-windows = "windows"                 # Windows 的文件夹，里面放 .aex 和它要用的文件
-macos = "macos"                     # Mac 的文件夹，里面放 .plugin
 ```
 
 只有效果、预设、模板的插件不带代码，安装时不用问用户。
-
-AE 插件能以你的权限运行原生代码。安装前要确认，换版重新确认。装好后在“已安装”里手动启用。Windows 和 Mac 的目录至少写一个，只写一个时也要注明 [plugin] 的 platforms。禁止带安装程序、命令脚本或压缩包。
 
 `[[shape_operator]]`、`[[importer]]`、`[[exporter]]`、`[[codec]]`、`[[panel]]`、`[[workspace]]`、`[[keymap]]`、`[[expression_library]]` 的格式见规格 §5.3.8；API 1.0 的宿主会解析它们，但还不加载（给出警告）。
 

@@ -6,8 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use bae_model::ColdSort as _;
-use bae_plugin::contents::{self, has_a_use, is_litter, is_plain};
-use bae_plugin::{PluginManifest, manifest};
+use bae_plugin::contents::{has_a_use, is_litter, is_plain};
 use bae_update::signature::{measure, to_hex};
 use sha2::{Digest as _, Sha256};
 
@@ -16,19 +15,10 @@ use crate::Problem;
 /// All files of a package together.
 pub const MOST_BYTES: u64 = 256 << 20;
 pub const MOST_FILES: usize = 4096;
-
-/// The manifest of the package in `root`, if it can be read: it says what some of the files are.
-pub(crate) fn manifest_of(root: &Path) -> Option<PluginManifest> {
-    let text = fs::read_to_string(root.join(manifest::MANIFEST_FILE)).ok()?;
-    PluginManifest::parse(&text).ok()
-}
-
 /// Everything in the folder `root` that is of the package, in order. Fails for what may not be
 /// in one.
 pub fn list(root: &Path) -> Result<Vec<(String, PathBuf)>, Problem> {
     let mut found = Vec::new();
-    let manifest = manifest_of(root);
-    let named = |name: &str| manifest.as_ref().is_some_and(|m| contents::names(m, name));
     let mut folders = vec![(String::new(), root.to_owned())];
     while let Some((below, folder)) = folders.pop() {
         for entry in fs::read_dir(&folder)? {
@@ -45,7 +35,7 @@ pub fn list(root: &Path) -> Result<Vec<(String, PathBuf)>, Problem> {
             let kind = entry.file_type()?;
             if kind.is_dir() {
                 folders.push((format!("{name}/"), entry.path()));
-            } else if !kind.is_file() || !(has_a_use(&name) || named(&name)) {
+            } else if !kind.is_file() || !has_a_use(&name) {
                 return Err(Problem::File(name));
             } else if !is_plain(&name) {
                 return Err(Problem::Name(name));
@@ -69,21 +59,7 @@ pub fn list(root: &Path) -> Result<Vec<(String, PathBuf)>, Problem> {
 
 /// Deletes what [`list`] passes over: nothing is installed that is not in the fingerprint. From the
 /// `source` of a repository also what no plug-in has a use for: its author works on it with that.
-pub fn sweep(root: &Path, source: bool) -> io::Result<()> {
-    let manifest = manifest_of(root).filter(|_| source);
-    sweep_in(root, "", source, manifest.as_ref())
-}
-
-fn sweep_in(
-    folder: &Path,
-    below: &str,
-    source: bool,
-    manifest: Option<&PluginManifest>,
-) -> io::Result<()> {
-    let useless = |name: &str| {
-        let named = || manifest.is_some_and(|m| contents::names(m, &format!("{below}{name}")));
-        source && !has_a_use(name) && !named()
-    };
+pub fn sweep(folder: &Path, source: bool) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         let (path, name) = (entry.path(), entry.file_name());
@@ -91,11 +67,11 @@ fn sweep_in(
         match entry.file_type()?.is_dir() {
             true if is_litter(&name) => fs::remove_dir_all(&path)?,
             true => {
-                sweep_in(&path, &format!("{below}{name}/"), source, manifest)?;
+                sweep(&path, source)?;
                 // (Only an empty one goes.)
                 let _ = fs::remove_dir(&path);
             }
-            false if is_litter(&name) || useless(&name) => fs::remove_file(&path)?,
+            false if is_litter(&name) || (source && !has_a_use(&name)) => fs::remove_file(&path)?,
             false => {}
         }
     }
@@ -114,7 +90,7 @@ pub fn inside(zip: &Path) -> Result<Option<String>, Problem> {
     for name in archive.file_names() {
         names.push(name.map_err(|e| unreadable(&e))?.replace('\\', "/"));
     }
-    let manifest = manifest::MANIFEST_FILE;
+    let manifest = bae_plugin::manifest::MANIFEST_FILE;
     if names.iter().any(|n| n == manifest) {
         return Ok(None);
     }

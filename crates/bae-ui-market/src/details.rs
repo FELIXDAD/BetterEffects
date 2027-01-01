@@ -30,7 +30,7 @@ impl MarketPanel {
             self.removing = None;
             return;
         }
-        let Some((listing, release)) = listing.and_then(|l| Some((l, l.newest()?))) else {
+        let Some(listing) = listing.filter(|l| l.available()) else {
             return;
         };
         ui.add_space(8.0);
@@ -39,21 +39,20 @@ impl MarketPanel {
             .id_salt(("market details", id))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width() - 10.0);
-                self.head_ui(ui, service, listing, release);
+                self.head_ui(ui, service, listing);
                 ui.add_space(18.0);
-                self.body_ui(ui, service, listing, release);
+                if let Some(release) = listing.newest() {
+                    self.body_ui(ui, service, listing, release);
+                } else {
+                    let width = ui.available_width().min(640.0);
+                    self.about_ui(ui, service, listing, None, width);
+                }
                 ui.add_space(24.0);
             });
     }
 
     /// The name, who made it, and the buttons.
-    fn head_ui(
-        &mut self,
-        ui: &mut Ui,
-        service: &Arc<Service>,
-        listing: &Listing,
-        release: &Release,
-    ) {
+    fn head_ui(&mut self, ui: &mut Ui, service: &Arc<Service>, listing: &Listing) {
         let name = listing.name.get();
         let offer = offer(service, &listing.id);
         ui.horizontal(|ui| {
@@ -67,6 +66,10 @@ impl MarketPanel {
             });
             ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
+                if let Some(site) = listing.website() {
+                    crate::cards::website_button(ui, site, name);
+                    return;
+                }
                 if offer_button(ui, offer, name) {
                     Self::take(service, offer, &listing.id);
                 }
@@ -81,7 +84,13 @@ impl MarketPanel {
             ui.add_space(6.0);
             ui.label(RichText::new(problem).color(color::TRAFFIC_CLOSE));
         }
-        let _ = release;
+        if let Some(site) = listing.website() {
+            ui.label(site);
+            if listing.sealed {
+                ui.label(tr("Source Not Public"));
+            }
+            return;
+        }
         ui.add_space(12.0);
         self.places_ui(ui, service, listing);
     }
@@ -208,7 +217,7 @@ impl MarketPanel {
             ui.spacing_mut().item_spacing.x = 24.0;
             ui.vertical(|ui| {
                 ui.set_width(main);
-                self.about_ui(ui, service, listing, release, main);
+                self.about_ui(ui, service, listing, Some(release), main);
                 if !wide {
                     ui.add_space(18.0);
                     facts_ui(ui, listing, release, category.as_deref());
@@ -228,7 +237,7 @@ impl MarketPanel {
         ui: &mut Ui,
         service: &Arc<Service>,
         listing: &Listing,
-        release: &Release,
+        release: Option<&Release>,
         width: f32,
     ) {
         let size = vec2(width, (width * 9.0 / 16.0).min(360.0).round());
@@ -251,6 +260,7 @@ impl MarketPanel {
         };
         ui.spacing_mut().item_spacing.y = 6.0;
         ui.add(egui::Label::new(RichText::new(about).color(color::TEXT_STRONG)).wrap());
+        let Some(release) = release else { return };
         self.inside_ui(ui, service, &listing.id);
         ui.add_space(14.0);
         heading(ui, tr("What It Can Do on This Computer"));
@@ -318,13 +328,7 @@ fn may_ui(ui: &mut Ui, release: &Release) {
         };
         line(ui, icon, ink, &grant.sentence());
     }
-    let asked = tr(
-        if release.permissions.iter().any(|key| key == "ae_plugin") {
-            "It includes an AE plug-in. You are asked before it is installed."
-        } else {
-            "It carries a script. You are asked before it is installed."
-        },
-    );
+    let asked = tr("It carries a script. You are asked before it is installed.");
     ui.label(RichText::new(asked).color(color::TEXT_DIM));
 }
 
@@ -371,15 +375,7 @@ fn facts_ui(ui: &mut Ui, listing: &Listing, release: &Release, category: Option<
                 Some(Review::Other) | None => {}
             }
             if let Some(source) = &listing.repository
-                && widgets::link(
-                    ui,
-                    tr(if listing.sealed {
-                        "Website or Release Page"
-                    } else {
-                        "Source Code"
-                    }),
-                )
-                .clicked()
+                && widgets::link(ui, tr("Source Code")).clicked()
             {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(source));
             }

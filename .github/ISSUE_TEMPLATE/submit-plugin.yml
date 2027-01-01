@@ -21,7 +21,7 @@ body:
         - 脚本工具 / Script tool
         - 登记：字体 / Register a font
         - 登记：皮肤 / Register a skin
-        - AE 插件（.aex、.plugin）/ AE plug-in
+        - 登记：AE 插件（.aex、.plugin）/ Register an AE plug-in
         - 登记：AE 脚本（.jsx）/ Register an AE script
         - 登记：AE 扩展面板（CEP）/ Register an AE extension panel
         - 登记：BAE 扩展：加面板 / Register a BAE extension, new panel
