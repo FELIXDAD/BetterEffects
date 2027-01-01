@@ -86,6 +86,10 @@ pub(crate) fn sync(ui: &mut Ui, skin: Option<&Skin>) {
     if !alternate && previous.is_some_and(|s| s.alternate) {
         theme::install_fonts(ui.ctx());
     }
+    if previous.is_some_and(|s| s.alternate) {
+        ui.ctx()
+            .data_mut(|d| d.remove::<LabelCache>(egui::Id::new(FAMILY)));
+    }
     FINISH.set(if alternate { fit_labels } else { |_| {} });
     ui.ctx().data_mut(|d| {
         d.insert_temp(
@@ -139,12 +143,60 @@ fn fits(original: &Galley, candidate: &Galley) -> bool {
         && candidate.size().y <= original.size().y
 }
 
+/// Egui reuses a galley for identical jobs until the font atlas changes.
+/// Holding the original for one pass keeps its address unique, including
+/// while a new atlas or a different display scale is taking effect.
+#[derive(Clone)]
+struct FittedLabel {
+    _original: Arc<Galley>,
+    replacement: Option<Arc<Galley>>,
+    used: bool,
+}
+
+#[derive(Clone, Default)]
+struct LabelCache(std::collections::HashMap<usize, FittedLabel>);
+
+impl LabelCache {
+    fn get(
+        &mut self,
+        original: &Arc<Galley>,
+        layout: impl FnOnce() -> Arc<Galley>,
+    ) -> Option<Arc<Galley>> {
+        let key = Arc::as_ptr(original) as usize;
+        if let Some(label) = self.0.get_mut(&key) {
+            label.used = true;
+            return label.replacement.clone();
+        }
+        let candidate = layout();
+        let replacement = fits(original, &candidate).then_some(candidate);
+        if self.0.len() < 4096 {
+            self.0.insert(
+                key,
+                FittedLabel {
+                    _original: original.clone(),
+                    replacement: replacement.clone(),
+                    used: true,
+                },
+            );
+        }
+        replacement
+    }
+
+    fn finish(&mut self) {
+        self.0.retain(|_, entry| std::mem::take(&mut entry.used));
+    }
+}
+
 fn fit_labels(ctx: &Context) {
     let alternate = FontFamily::Name(FAMILY.into());
     // set_fonts takes effect at the start of the next pass.
     if !ctx.fonts(|f| f.definitions().families.contains_key(&alternate)) {
         return;
     }
+    let id = egui::Id::new(FAMILY);
+    let mut labels = ctx
+        .data_mut(|d| d.remove_temp::<LabelCache>(id))
+        .unwrap_or_default();
     let layers = ctx.memory(|m| m.layer_ids().collect::<Vec<_>>());
     // Never hold the graphics lock while laying out the substitute text.
     let mut graphics = ctx.graphics_mut(std::mem::take);
@@ -157,10 +209,11 @@ fn fit_labels(ctx: &Context) {
             {
                 return None;
             }
-            let mut job = (*original.job).clone();
-            job.sections[0].format.font_id.family = alternate.clone();
-            let candidate = fonts.layout_job(job);
-            fits(original, &candidate).then_some(candidate)
+            labels.get(original, || {
+                let mut job = (*original.job).clone();
+                job.sections[0].format.font_id.family = alternate.clone();
+                fonts.layout_job(job)
+            })
         };
         for layer in layers {
             if let Some(list) = graphics.get_mut(layer) {
@@ -173,6 +226,8 @@ fn fit_labels(ctx: &Context) {
         }
     });
     ctx.graphics_mut(|g| *g = graphics);
+    labels.finish();
+    ctx.data_mut(|d| d.insert_temp(id, labels));
 }
 
 fn substitute(shape: &mut Shape, replace: &mut impl FnMut(&Arc<Galley>) -> Option<Arc<Galley>>) {
@@ -195,6 +250,32 @@ fn substitute(shape: &mut Shape, replace: &mut impl FnMut(&Arc<Galley>) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn font_fit_reuses_accepted_and_rejected_labels_for_the_visible_frame() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let output = ctx.run_ui(Default::default(), |ui| {
+            let paint = |size| {
+                ui.painter().layout_no_wrap(
+                    "Layer name".into(),
+                    FontId::proportional(size),
+                    egui::Color32::WHITE,
+                )
+            };
+            let small = paint(11.);
+            let large = paint(18.);
+            let mut labels = LabelCache::default();
+            assert!(labels.get(&small, || large.clone()).is_none());
+            assert!(labels.get(&large, || small.clone()).is_some());
+            labels.finish();
+            assert!(labels.get(&small, || panic!("rejected twice")).is_none());
+            assert!(labels.get(&large, || panic!("laid out twice")).is_some());
+            labels.finish();
+            labels.finish();
+            assert!(labels.0.is_empty());
+        });
+        output.drop_without_applying_deltas();
+    }
+
     #[test]
     fn metrics_restore_the_measured_defaults() {
         let ctx = crate::testing::ctx_with_fonts();
