@@ -110,6 +110,7 @@ impl TimelinePanel {
         unavailable: &crate::footage_status::Items,
         parent_items: &[&str],
         key_rects: &mut Vec<(Rect, KeyRef)>,
+        syncing: bool,
     ) {
         let stage = cx.stage;
         let now = session.lock().time(&info.path);
@@ -354,7 +355,12 @@ impl TimelinePanel {
                 // Double-click opens a precomp or renames an ordinary layer.
                 let name_rect = Rect::from_min_max(
                     pos2(l + cols.x(Column::Name) + name_left, rect.top()),
-                    pos2(l + cols.right(Column::Name) - 2.0, rect.bottom()),
+                    pos2(
+                        l + cols.right(Column::Name)
+                            - 2.0
+                            - if syncing { layer_progress::ROOM } else { 0. },
+                        rect.bottom(),
+                    ),
                 );
                 let name = query::display_name_of(stage, layer);
                 let source_name = stage
@@ -446,7 +452,7 @@ impl TimelinePanel {
                             select_layer(session, stage, layer, egui::Modifiers::NONE);
                         }
                         self.drag = Some(Drag::Reorder {
-                            layers: session.lock().selected_layers.clone(),
+                            layers: layer_progress::drag_layers(cx, session),
                         });
                     }
                     let mut menu_out = None;
