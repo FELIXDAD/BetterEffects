@@ -553,7 +553,7 @@ fn ask_quietly(
             DialogAction::Event(e) => Some(e.panel),
             _ => None,
         };
-        runner.dialog_with_sample(
+        runner.dialog_with_area(
             path,
             plugin.effect,
             dialog,

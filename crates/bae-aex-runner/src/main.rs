@@ -1565,11 +1565,18 @@ fn sample_through(
         )>,
     >,
 ) -> Sample {
-    Box::new(move |point| {
+    Box::new(move |area| {
+        let request = if area.side == 1 {
+            Reply::ScreenColor(area.point)
+        } else if std::env::var_os("BAE_AEX_AREAS").is_some() {
+            Reply::ScreenArea(area)
+        } else {
+            return None;
+        };
         let mut line = line.lock().ok()?;
         let (pipe, input) = &mut *line;
         let _turn = general::turn();
-        write_message(pipe, &Reply::ScreenColor(point)).ok()?;
+        write_message(pipe, &request).ok()?;
         match serde_json::from_slice(&read_message(input).ok()?).ok()? {
             Request::Picked(color) => color,
             _ => None,

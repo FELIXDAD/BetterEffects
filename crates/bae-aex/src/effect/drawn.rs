@@ -8,8 +8,8 @@ use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 pub use bae_aex_host::ui::{
-    Align, DrawCmd, HANDLES, Info, Interface, Modifiers, Over, PathEl, Rgba, UiAnswer, UiEvent,
-    UiEventKind, Window,
+    Align, DrawCmd, HANDLES, Info, Interface, Modifiers, Over, PathEl, Rgba, ScreenArea, UiAnswer,
+    UiEvent, UiEventKind, Window,
 };
 use bae_model::PrimPath;
 use parking_lot::Mutex;
@@ -113,7 +113,7 @@ pub fn refreshed() -> u64 {
 struct Sampling {
     number: u64,
     panel: u64,
-    point: [i32; 2],
+    area: ScreenArea,
     sent: bool,
     answer: Sender<Option<Rgba>>,
 }
@@ -121,7 +121,7 @@ struct Sampling {
 static SAMPLE: Mutex<Option<Sampling>> = Mutex::new(None);
 
 /// Only the thread servicing the runner waits, never the panel.
-pub(super) fn sample(panel: u64, point: [i32; 2]) -> Option<Rgba> {
+pub(super) fn sample(panel: u64, area: ScreenArea) -> Option<Rgba> {
     static NUMBER: AtomicU64 = AtomicU64::new(1);
     let number = NUMBER.fetch_add(1, Ordering::Relaxed);
     let (answer, pixel) = channel();
@@ -133,7 +133,7 @@ pub(super) fn sample(panel: u64, point: [i32; 2]) -> Option<Rgba> {
         *slot = Some(Sampling {
             number,
             panel,
-            point,
+            area,
             sent: false,
             answer,
         });
@@ -147,12 +147,12 @@ pub(super) fn sample(panel: u64, point: [i32; 2]) -> Option<Rgba> {
 }
 
 /// A request for this panel, its global point and whether to issue a fresh readback.
-pub fn sampling(panel: u64) -> Option<(u64, [i32; 2], bool)> {
+pub fn sampling(panel: u64) -> Option<(u64, ScreenArea, bool)> {
     let mut slot = SAMPLE.lock();
     let pending = slot.as_mut().filter(|s| s.panel == panel)?;
     Some((
         pending.number,
-        pending.point,
+        pending.area,
         !std::mem::replace(&mut pending.sent, true),
     ))
 }
@@ -232,13 +232,36 @@ mod tests {
         *SAMPLE.lock() = Some(Sampling {
             number: 44,
             panel: 8,
-            point: [-18, 19],
+            area: ScreenArea {
+                point: [-18, 19],
+                side: 1,
+            },
             sent: false,
             answer,
         });
         assert!(sampling(9).is_none());
-        assert_eq!(sampling(8), Some((44, [-18, 19], true)));
-        assert_eq!(sampling(8), Some((44, [-18, 19], false)));
+        assert_eq!(
+            sampling(8),
+            Some((
+                44,
+                ScreenArea {
+                    point: [-18, 19],
+                    side: 1
+                },
+                true
+            ))
+        );
+        assert_eq!(
+            sampling(8),
+            Some((
+                44,
+                ScreenArea {
+                    point: [-18, 19],
+                    side: 1
+                },
+                false
+            ))
+        );
         sampled(43, None);
         let green = Some([0., 1., 0., 1.]);
         sampled(44, green);

@@ -1290,7 +1290,9 @@ pub(super) mod tests {
         click.screen_origin = Some([-250, 18]);
         let request = dialog(DialogAction::Event(click), vec![ParamValue::Float(3.)]);
         let asks = Asks {
-            sample: Box::new(|at| (at == [-238, 28]).then_some([0., 0.75, 0., 1.])),
+            sample: Box::new(|at| {
+                (at.point == [-238, 28] && at.side == 1).then_some([0., 0.75, 0., 1.])
+            }),
             ..Asks::none()
         };
         let done = module.event(&mut editors, request, click, asks).unwrap();

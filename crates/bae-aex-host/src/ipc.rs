@@ -1958,6 +1958,8 @@ pub enum Reply {
     DialogFrame(LayerTime, u32),
     /// A single pixel in the originating BAE viewport, in global points.
     ScreenColor([i32; 2]),
+    /// Several opaque pixels from one readback of that same window.
+    ScreenArea(crate::ui::ScreenArea),
     /// The plug-in wants the user to pick a colour ([`PickColor`]).
     PickColor {
         /// What the picker says it is for.
@@ -2456,7 +2458,11 @@ impl Runner {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
         drop(without);
-        let mut set = vec![("BAE_AEX_PROGRESS", "1"), ("BAE_AEX_PANELS", "1")];
+        let mut set = vec![
+            ("BAE_AEX_PROGRESS", "1"),
+            ("BAE_AEX_PANELS", "1"),
+            ("BAE_AEX_AREAS", "1"),
+        ];
         if plugin.is_some() && cuda.is_none() {
             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
         }
@@ -2714,6 +2720,27 @@ impl Runner {
         script: RunScript<'_>,
         sample: &mut dyn FnMut([i32; 2]) -> Option<Rgba>,
     ) -> Result<DialogResult, RunnerError> {
+        self.dialog_with_area(plugin, effect, dialog, input, pick, script, &mut |area| {
+            if area.side == 1 {
+                sample(area.point)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// As [`Self::dialog`], with a sampler for a control's own window.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dialog_with_area(
+        &mut self,
+        plugin: PathBuf,
+        effect: u32,
+        dialog: Dialog,
+        input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
+        pick: PickColor<'_>,
+        script: RunScript<'_>,
+        sample: &mut dyn FnMut(crate::ui::ScreenArea) -> Option<Rgba>,
+    ) -> Result<DialogResult, RunnerError> {
         let silence = &mut |_, count: i64| vec![0.0; count.max(0) as usize * 2];
         self.dialog_with_sound(plugin, effect, dialog, input, pick, script, silence, sample)
     }
@@ -2755,7 +2782,7 @@ impl Runner {
         pick: PickColor<'_>,
         script: RunScript<'_>,
         before: SoundBefore<'_>,
-        sample: &mut dyn FnMut([i32; 2]) -> Option<Rgba>,
+        sample: &mut dyn FnMut(crate::ui::ScreenArea) -> Option<Rgba>,
     ) -> Result<DialogResult, RunnerError> {
         let within = (!dialog.action.may_take_long()).then_some(self.answer_within);
         // A new instance has its own runner. Allow a normal cold start,
@@ -2811,7 +2838,11 @@ impl Runner {
                     return Ok(result);
                 }
                 Reply::ScreenColor(point) => {
-                    let picked = sample(point);
+                    let picked = sample(crate::ui::ScreenArea { point, side: 1 });
+                    self.send(&Request::Picked(picked))?;
+                }
+                Reply::ScreenArea(area) => {
+                    let picked = sample(area);
                     self.send(&Request::Picked(picked))?;
                 }
                 Reply::PickColor { title, color } => {
