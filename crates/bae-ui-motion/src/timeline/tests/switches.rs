@@ -3,6 +3,59 @@
 use super::*;
 
 #[test]
+fn skin_switch_wells_share_the_row_center_and_full_height_hit_slots() {
+    use crate::timeline::{Column, SW, switches};
+    use bae_ui::theme;
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let classic = Rect::from_min_size(pos2(5.25, 30.75), vec2(SW, 17.));
+    let original = Rect::from_min_size(pos2(5., 32.), vec2(13., 13.));
+    assert_eq!(switches::cell(classic), original);
+    let mut style = theme::skin_style();
+    style.custom = true;
+    for pitch in 17..=32 {
+        let height = pitch as f32;
+        style.timeline.row_height = height;
+        theme::with_skin_style(style, || {
+            let slot = Rect::from_min_size(classic.min, vec2(SW, height));
+            assert_eq!(switches::cell(slot).center().y, slot.center().y);
+            if !matches!(pitch, 17 | 25 | 32) {
+                return;
+            }
+            let mut h = H::new();
+            h.painted_text = Some(Vec::new());
+            let mut tl = h.bars();
+            let (cols, at) = tl.last_cols.as_ref().unwrap();
+            let av = at.x + cols.x(Column::Av);
+            let switches = at.x + cols.x(Column::Switches) + 2.;
+            let y = at.y + height * 0.5;
+            let wells = h.painted_fills.clone();
+            for (x, attr) in [
+                (av, "enabled"),
+                (av + SW * 2., "solo"),
+                (av + SW * 3., "locked"),
+                (switches, "shy"),
+                (switches + SW * 5., "motion_blur"),
+                (switches + SW * 7., "three_d"),
+            ] {
+                let center = pos2(x.round() + 6.5, y);
+                assert!(
+                    wells.iter().any(|(rect, color)| {
+                        *color == theme::color::SWITCH_BG && rect.center() == center
+                    }),
+                    "missing {attr} at {center:?} in a {pitch} pt row"
+                );
+                for dy in [0., height * 0.5 - 2.] {
+                    let request = h.click(&mut tl, center + vec2(0., dy), Modifiers::NONE);
+                    assert_eq!(request.invocations.len(), 1, "{attr} at {pitch} pt");
+                    assert_eq!(request.invocations[0].params["attr"], attr);
+                }
+            }
+        });
+        assert_eq!(switches::cell(classic), original);
+    }
+}
+
+#[test]
 fn f4_alternates_switches_and_modes() {
     let mut h = H::new();
     let mut tl = h.bars();
