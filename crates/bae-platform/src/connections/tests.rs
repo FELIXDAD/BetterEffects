@@ -179,3 +179,34 @@ fn invitations_to_two_projects_keep_separate_credentials() {
     assert_eq!(book.secret(second).unwrap().as_deref(), Some("second"));
     assert_eq!(book.entries()[0].name, "Team A");
 }
+
+#[test]
+fn a_local_service_can_move_adapters_without_retargeting_an_invited_team() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(dir.path());
+    let keys = Arc::new(Memory::default());
+    let mut book = Book::with_keys(&dirs, keys.clone()).unwrap();
+    let local = |address: &str| {
+        let mut peer = Peer::new(vec![address.into()], "b".repeat(64));
+        peer.hosted = true;
+        peer.host_dir = Some(dirs.data.clone());
+        Place::Secure(peer)
+    };
+    let id = book
+        .remember("A", local("192.168.10.2:7341"), "A", Some("first"))
+        .unwrap();
+    let guest = Place::Secure(Peer::new(vec!["192.168.10.2:7341".into()], "b".repeat(64)));
+    let guest_id = book.remember("Guest", guest, "A", Some("second")).unwrap();
+    assert_ne!(id, guest_id);
+    let next = local("192.168.10.3:7341");
+    assert_eq!(book.remember("A", next.clone(), "A", Some("first")), Ok(id));
+    let book = Book::with_keys(&dirs, keys).unwrap();
+    assert_eq!(book.entries().len(), 2);
+    assert!(book.entries()[0].place == next);
+    assert_eq!(book.secret(id).unwrap().as_deref(), Some("first"));
+    assert_eq!(book.secret(guest_id).unwrap().as_deref(), Some("second"));
+    let Place::Secure(peer) = &book.entries()[0].place else {
+        unreachable!()
+    };
+    assert!(peer.hosted && peer.host_dir.is_none());
+}

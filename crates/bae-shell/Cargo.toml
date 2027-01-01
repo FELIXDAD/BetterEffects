@@ -74,6 +74,7 @@ winit.workspace = true
 bae-anim.workspace = true
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
+bae-hub = { path = "../../services/bae-hub", default-features = false, features = ["team"] }
 rfd.workspace = true
 # CEP panels (`shell::cep_views`): the system WebView, no bundled browser.
 wry.workspace = true

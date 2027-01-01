@@ -16,6 +16,14 @@ pub enum Place {
 pub struct Peer {
     pub addresses: Vec<String>,
     pub fingerprint: String,
+    /// Hosted locally only when this computer possesses the matching key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hosted: bool,
+    /// Worker-only launch details. Never accept a data directory from disk.
+    #[serde(skip)]
+    pub host_dir: Option<PathBuf>,
+    #[serde(skip)]
+    pub share_name: Option<String>,
     /// The current connection can change without rewriting credentials.
     #[serde(skip)]
     selected: Arc<std::sync::atomic::AtomicUsize>,
@@ -23,7 +31,9 @@ pub struct Peer {
 
 impl PartialEq for Peer {
     fn eq(&self, other: &Self) -> bool {
-        self.addresses == other.addresses && self.fingerprint == other.fingerprint
+        self.hosted == other.hosted
+            && self.addresses == other.addresses
+            && self.fingerprint == other.fingerprint
     }
 }
 impl Eq for Peer {}
@@ -33,6 +43,9 @@ impl Peer {
         Self {
             addresses,
             fingerprint,
+            hosted: false,
+            host_dir: None,
+            share_name: None,
             selected: Arc::default(),
         }
     }
@@ -85,6 +98,7 @@ pub enum Error {
     Settings,
     Invalid,
     Missing,
+    Unavailable,
 }
 
 trait Keys: Send + Sync {
@@ -161,11 +175,16 @@ impl Book {
             return Err(Error::Invalid);
         }
         let mut next = self.list.clone();
-        let mut team = if let Some(i) = next.teams.iter().position(|t| {
-            t.place == place && (!matches!(place, Place::Secure(_)) || t.project == project)
+        let mut team = if let Some(i) = next.teams.iter().position(|t| match (&t.place, &place) {
+            (Place::Secure(a), Place::Secure(b)) => {
+                t.project == project
+                    && (a == b || (a.hosted && b.hosted && a.fingerprint == b.fingerprint))
+            }
+            _ => t.place == place,
         }) {
             let existing = next.teams.remove(i);
-            if existing.project == project
+            if existing.place == place
+                && existing.project == project
                 && self
                     .secret(existing.id)
                     .is_ok_and(|value| value.as_deref() == secret)
@@ -180,13 +199,14 @@ impl Book {
             Team {
                 id: Uuid::new_v4(),
                 name: name.trim().to_owned(),
-                place,
+                place: place.clone(),
                 project: String::new(),
                 key: None,
                 pinned: false,
             }
         };
         let old = team.account();
+        team.place = place;
         team.project = project.to_owned();
         team.key = secret.map(|_| Uuid::new_v4());
         let new = team.account();
@@ -289,6 +309,9 @@ impl Team {
                 h.update(address.as_bytes());
             }
             Place::Secure(peer) => {
+                if peer.hosted {
+                    h.update(b"owner\0");
+                }
                 h.update(b"secure\0").update(peer.fingerprint.as_bytes());
                 for address in &peer.addresses {
                     h.update(&[0]).update(address.as_bytes());
