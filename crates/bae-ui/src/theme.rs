@@ -1066,6 +1066,9 @@ pub fn apply(ctx: &Context) {
     });
 }
 
+#[cfg(all(test, any(windows, target_os = "macos")))]
+mod tests;
+
 #[cfg(test)]
 #[test]
 fn small_dialog_titles_keep_latin_weight_and_follow_display_scale() {
