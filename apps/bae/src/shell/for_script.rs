@@ -4,6 +4,29 @@
 use super::*;
 use crate::script_commands::{self, Host};
 
+// The session can post Close Project or Quit through the desktop hook.
+// Keep the origin with just those deferred commands, even when two pages
+// evaluate scripts before the next frame.
+thread_local! {
+    static PAGE: std::cell::RefCell<Option<bae_ui::PanelId>> = const { std::cell::RefCell::new(None) };
+}
+
+const PAGE_KEY: &str = "_cep_panel";
+
+pub(super) fn from_page(mut inv: Invocation) -> Invocation {
+    if files::waits_for_edits(&inv.id)
+        && let Some(panel) = PAGE.with_borrow(Clone::clone)
+        && (inv.params.is_object() || inv.params.is_null())
+    {
+        inv.params[PAGE_KEY] = serde_json::json!(panel.as_str());
+    }
+    inv
+}
+
+pub(super) fn owner(inv: &Invocation) -> Option<bae_ui::PanelId> {
+    inv.params.get(PAGE_KEY)?.as_str().map(bae_ui::PanelId::new)
+}
+
 struct ForScript<'a> {
     shell: &'a mut Shell,
     event_loop: &'a ActiveEventLoop,
@@ -36,7 +59,7 @@ impl Host for ForScript<'_> {
     }
 
     fn later(&mut self, inv: Invocation) {
-        self.shell.pending.push(inv);
+        self.shell.pending.push(from_page(inv));
     }
 }
 
@@ -58,7 +81,7 @@ impl Shell {
         script_commands::run(&mut host, inv.clone(), false)
     }
 
-    /// Runs a script of an extension's page (`in_page`) or an AE plug-in with the menu
+    /// Runs a script of an extension's page (`panel`) or an AE plug-in with the menu
     /// commands it chooses, and shows its alerts: whether the project is another, and the
     /// report.
     #[cfg(any(target_os = "macos", windows))]
@@ -66,7 +89,7 @@ impl Shell {
         &mut self,
         event_loop: &ActiveEventLoop,
         params: serde_json::Value,
-        in_page: bool,
+        panel: Option<&bae_ui::PanelId>,
     ) -> (bool, Result<bae_script::ScriptReport, String>) {
         let mut host = ForScript {
             shell: self,
@@ -74,13 +97,25 @@ impl Shell {
             watched: false,
         };
         let inv = Invocation::with_params(bae_script::RUN_SCRIPT, params);
-        let (outcome, output) = script_commands::run(&mut host, inv, in_page);
+        struct Restore(Option<bae_ui::PanelId>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                PAGE.set(self.0.take());
+            }
+        }
+        let _restore = Restore(PAGE.replace(panel.cloned()));
+        let (outcome, output) = script_commands::run(&mut host, inv, panel.is_some());
         let report = serde_json::from_value::<bae_script::ScriptReport>(output);
         for alert in report.iter().flat_map(|r| &r.alerts) {
-            self.workspace.alert(PendingAlert::new(Alert::ok(
-                AlertKind::Warning,
-                alert.as_str(),
-            )));
+            self.workspace.alert_from(
+                PendingAlert::new(Alert::ok(AlertKind::Warning, alert.as_str())),
+                panel.cloned(),
+            );
+        }
+        // A page can just call alert() while the window is idle. No document
+        // change (or input to the host) will ask for the frame that shows it.
+        if report.as_ref().is_ok_and(|r| !r.alerts.is_empty()) {
+            self.request_redraw();
         }
         let changed = matches!(outcome, Outcome::Changed);
         (changed, report.map_err(|e| e.to_string()))
