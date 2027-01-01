@@ -74,7 +74,8 @@ fn load(encoded: &str, port: bool) -> Result<Checked, Diagnostic> {
     if encoded.len() > SINGLE {
         return Err(error("definition size limit exceeded"));
     }
-    let spec: Json = serde_json::from_str(encoded).map_err(|_| error("invalid definition"))?;
+    let spec: Json =
+        bae_model::parse_json_value(encoded).map_err(|_| error("invalid definition"))?;
     let field = |key: &str| {
         spec[key]
             .as_str()
@@ -215,8 +216,8 @@ impl ProjectEffects {
         let mut count = 1;
         for (key, data) in entries(stage) {
             if key == name {
-                let old: Json =
-                    serde_json::from_str(data).map_err(|_| error("invalid stored definition"))?;
+                let old: Json = bae_model::parse_json_value(data)
+                    .map_err(|_| error("invalid stored definition"))?;
                 if old["plugin"] != plugin || old["id"] != spec["id"] {
                     return Err(error("match_name collision"));
                 }
