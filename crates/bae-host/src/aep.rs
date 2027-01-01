@@ -705,7 +705,7 @@ fn made(
         Some(prev)
             if prev.older.is_none()
                 && prev.saved_25.is_none()
-                && prev.model.prims == model.prims
+                && aep::same_body(&prev.model.prims, &model.prims)
                 && prev.model.report.unsupported == model.report.unsupported
                 && !(aep::only_first_frames(&prev.bytes, &model).iter())
                     .any(|(_, more_now)| *more_now) =>

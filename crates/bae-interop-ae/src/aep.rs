@@ -103,7 +103,7 @@ pub use open_comps::{OpenComps, comp_in_file, open_comps, with_open_comps};
 pub use packet::with_packet;
 pub use pard::is_pseudo;
 pub(crate) use path_names::editing;
-pub use path_names::with_extensions;
+pub use path_names::{same_body, with_extensions};
 pub(crate) use queue::ATTR as RENDER_QUEUE;
 pub use queue::{QueueChange, reconcile_render_queue, with_original_queue};
 pub use update::{back_up_aep, mended, patch, save_aep, save_aep_copy};

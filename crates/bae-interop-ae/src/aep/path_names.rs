@@ -83,6 +83,36 @@ pub(crate) fn editing(ty: &str, name: &str, a: &AttrSpec) -> bool {
     }
 }
 
+/// A change to BAE's editing state alone never requires a rewrite of the AE
+/// body. In particular, keep the exact settings of uninstalled effects.
+pub fn same_body(before: &[PrimTree], after: &[PrimTree]) -> bool {
+    fn same(a: &bae_model::PrimSpec, b: &bae_model::PrimSpec) -> bool {
+        if a == b {
+            return true;
+        }
+        let bae_model::PrimSpec {
+            specifier,
+            prim_type,
+            attrs,
+            references,
+        } = a;
+        let Some(ty) = prim_type else { return false };
+        let native =
+            |(name, attr): &(&bae_model::AttrName, &AttrSpec)| !editing(ty.as_str(), name, attr);
+        *specifier == b.specifier
+            && *prim_type == b.prim_type
+            && *references == b.references
+            && attrs
+                .iter()
+                .filter(native)
+                .eq(b.attrs.iter().filter(native))
+    }
+    before.len() == after.len()
+        && before.iter().zip(after).all(|(a, b)| {
+            a.name == b.name && same(&a.spec, &b.spec) && same_body(&a.children, &b.children)
+        })
+}
+
 // Asset paths depend on the project folders. Use AE's item id and the file
 // name so replacing the footage in AE does not tag the replacement as a fill.
 fn item_key(t: &PrimTree) -> Option<String> {
@@ -609,6 +639,32 @@ mod tests {
         let mut file = b"RIFX\0\0\0\x04Egg!".to_vec();
         file.extend(xmp.as_bytes());
         file
+    }
+
+    #[test]
+    fn only_an_editing_change_can_reuse_the_ae_body() {
+        let original = [PrimTree {
+            name: "Card".into(),
+            spec: bae_model::PrimSpec::def(PrimType::LAYER),
+            children: Vec::new(),
+        }];
+        let mut now = original.clone();
+        let key = "vision:fill_expansion";
+        super::super::set(&mut now[0].spec, key, Value::Int(7));
+        assert!(same_body(&original, &now));
+        assert!(same_body(&now, &original));
+        let with_note = now.clone();
+        super::super::set(&mut now[0].spec, "enabled", Value::Bool(false));
+        assert!(!same_body(&original, &now));
+        assert!(!same_body(&with_note, &now));
+        assert!(!same_body(&now, &with_note));
+        let mut invalid = original.clone();
+        super::super::set(&mut invalid[0].spec, key, Value::Int(65));
+        assert!(!same_body(&original, &invalid));
+        assert!(!same_body(&with_note, &invalid));
+        let mut renamed = with_note;
+        renamed[0].name.push('2');
+        assert!(!same_body(&original, &renamed));
     }
 
     #[test]
