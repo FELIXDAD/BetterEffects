@@ -1,0 +1,70 @@
+name: Home rectangle at both scales
+on:
+  push:
+    branches: [tmp/linux-018-verify]
+permissions:
+  contents: read
+concurrency:
+  group: linux-018-single-machine
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 115
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p results
+          df -h .
+          rustup toolchain install || rustup show
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev fonts-noto-cjk fonts-dejavu-core ffmpeg libxml2-utils desktop-file-utils shared-mime-info squashfs-tools > /dev/null
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ runner.os == 'Linux' && 'linux-018-verify' || runner.os == 'Windows' && 'x86_64-pc-windows-msvc-build' || 'aarch64-apple-darwin-build' }}
+          cache-on-failure: true
+          save-if: ${{ runner.os == 'Linux' }}
+      - name: The native home rectangle and Linux desktop regressions
+        run: |
+          set -o pipefail
+          failed=0
+          check() {
+            local crate="$1" test="$2" log="results/$2.log"
+            cargo test --locked -p "$crate" --lib -- "$test" --nocapture 2>&1 | tee "$log" || failed=1
+            grep -F 'test result: ok. 1 passed' "$log" || failed=1
+          }
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            check bae-shell linux_group_titles_leave_room_at_the_edge_of_the_card
+          fi
+          check bae-shell home_keeps_the_native_window_rect_and_clears_the_linux_menu
+          exit "$failed"
+      - name: Lint the changed Rust targets
+        if: always() && runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          cargo clippy --locked -p bae-shell --all-targets -- -D warnings 2>&1 | tee results/clippy.log
+      - name: Save results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-${{ runner.os }}
+          path: results
+          if-no-files-found: warn
+          retention-days: 7
