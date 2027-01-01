@@ -1,0 +1,50 @@
+name: Review released packages
+on:
+  push:
+    branches: [tmp/market-review-018]
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/market
+      - run: python tools/market/review.py scan
+  physics:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/market
+      - run: python3 tools/market/review.py physics
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'macOS'
+        with:
+          name: entry
+          path: candidate/
+  depth:
+    needs: scan
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/market
+      - run: python3 tools/market/review.py depth
+        shell: bash
