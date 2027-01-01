@@ -307,6 +307,9 @@ pub fn verified(
         let result = if before == size {
             Ok(true)
         } else {
+            if route.multiple && route.patient {
+                curl::silent_connection();
+            }
             let mut command = curl(url, !route.patient);
             command.args(["--continue-at", "-"]);
             bring(command, url, to, size, &control, at, &mut route)

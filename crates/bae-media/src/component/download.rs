@@ -126,6 +126,9 @@ pub(super) fn fetch(
         let since = Instant::now();
         route.start(since, before);
         let patient = route.patient;
+        if route.multiple && patient {
+            curl::silent_connection();
+        }
         let launch = || start(curl, source, url, path, quiet, patient);
         let mut child = launch()?;
         let ended = loop {
@@ -172,7 +175,7 @@ pub(super) fn fetch(
             if url != &urls[route.current()] {
                 continue;
             }
-            let invalid = ended.is_some_and(|s| matches!(s.code(), Some(22 | 63)) || s.success());
+            let invalid = ended.is_some_and(|s| s.code() == Some(63) || s.success());
             if invalid && after > before {
                 fs::remove_file(path)?;
                 mixed = false;
@@ -260,13 +263,17 @@ mod tests {
     /// A server that sends a client on once (301), gives the parts asked for, and hangs up
     /// after `each` bytes; the places it was asked for.
     fn serve(each: usize) -> (String, Arc<Mutex<Vec<usize>>>) {
+        serve_busy(each, 0)
+    }
+
+    fn serve_busy(each: usize, busy: usize) -> (String, Arc<Mutex<Vec<usize>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let root = format!("http://{}", listener.local_addr().unwrap());
         let asked = Arc::new(Mutex::new(Vec::new()));
         let (seen, host) = (asked.clone(), root.clone());
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let _ = answer(stream, each, &host, &seen);
+                let _ = answer(stream, each, &host, &seen, busy);
             }
         });
         (format!("{root}/first"), asked)
@@ -277,6 +284,7 @@ mod tests {
         each: usize,
         host: &str,
         seen: &Mutex<Vec<usize>>,
+        busy: usize,
     ) -> io::Result<()> {
         let (mut first, mut from) = (String::new(), 0);
         for (i, line) in BufReader::new(to.try_clone()?).lines().enumerate() {
@@ -296,6 +304,12 @@ mod tests {
             return write!(to, "{head}\r\nLocation: {host}/second\r\n\r\n");
         }
         seen.lock().unwrap().push(from);
+        if seen.lock().unwrap().len() <= busy {
+            return write!(
+                to,
+                "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
         let rest = &whole()[from..];
         let status = match from {
             0 => "200 OK".to_owned(),
@@ -372,5 +386,62 @@ mod tests {
         let file = dir.path().join("part");
         let ended = fetch(&curl(), &source(&url), &file, QUIET, &progress).unwrap_err();
         assert!(ended.to_string().contains("failed"), "{ended}");
+    }
+
+    #[test]
+    fn two_broken_lines_resume_every_hundred_kilobytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("part");
+        let (first, a) = serve(100_000);
+        let (second, b) = serve(100_000);
+        let mut source = source(&first);
+        source.backup = Some(&second);
+        let progress = Progress::default();
+        let start = Instant::now();
+        fetch(&curl(), &source, &file, QUIET, &progress).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(9));
+        assert_eq!(*a.lock().unwrap(), [0, 200_000]);
+        assert_eq!(*b.lock().unwrap(), [100_000]);
+        assert!(fs::read(file).unwrap() == whole());
+        assert!(progress.switched.load(Relaxed));
+    }
+
+    #[test]
+    fn a_busy_decoder_server_can_recover() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("part");
+        let (first, a) = serve_busy(LENGTH, 1);
+        let (second, b) = serve_busy(LENGTH, 1);
+        let mut source = source(&first);
+        source.backup = Some(&second);
+        let start = Instant::now();
+        fetch(&curl(), &source, &file, QUIET, &Progress::default()).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(9));
+        assert_eq!(*a.lock().unwrap(), [0, 0]);
+        assert_eq!(*b.lock().unwrap(), [0]);
+        assert!(fs::read(file).unwrap() == whole());
+    }
+
+    // Run alone: this path starts with no version or signature lookup in the process.
+    #[cfg(windows)]
+    #[test]
+    fn decoder_alone_enters_the_patient_round_with_revocation_fallback() {
+        assert_eq!(
+            curl::without_answer(&curl()),
+            Some("ssl-revoke-best-effort")
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("part");
+        let (first, a) = serve_busy(LENGTH, 2);
+        let (second, b) = serve_busy(LENGTH, 2);
+        let mut source = source(&first);
+        source.backup = Some(&second);
+        let start = Instant::now();
+        fetch(&curl(), &source, &file, QUIET, &Progress::default()).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(9));
+        assert_eq!(*a.lock().unwrap(), [0, 0, 0]);
+        assert_eq!(*b.lock().unwrap(), [0, 0]);
+        assert_eq!(curl::without_answer(&curl()), Some("ssl-no-revoke"));
+        assert!(fs::read(file).unwrap() == whole());
     }
 }

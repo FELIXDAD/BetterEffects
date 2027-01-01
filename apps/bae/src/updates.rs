@@ -878,6 +878,8 @@ mod tests {
             },
         );
         assert!(says(&h, "12 / 28 MB"), "{:?}", texts(&h));
+        assert!(says(&h, "30 KB/s"));
+        assert!(says(&h, tr("Switched to the backup server")));
         click(&mut h, "Cancel");
         set(&mut h, Status::Ready(NEW));
         // Not while something is rendered.

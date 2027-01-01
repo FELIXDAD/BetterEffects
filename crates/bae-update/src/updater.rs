@@ -533,3 +533,41 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("it does not answer", "没有反应"),
     ("{name} {version} (changed)", "{name} {version}（改过的）"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Duration;
+
+    #[test]
+    fn download_notifications_are_limited_while_the_percentage_stays_put() {
+        let dir = tempfile::tempdir().unwrap();
+        let count = Arc::new(AtomicUsize::new(0));
+        let changed = count.clone();
+        let updater = Updater::new(
+            Product::bae("0.2.16"),
+            PathBuf::new(),
+            &bae_platform::AppDirs::under_root(dir.path()),
+            move || {
+                changed.fetch_add(1, Ordering::Relaxed);
+            },
+        );
+        let start = Instant::now();
+        for n in 0..=100 {
+            updater.set_at(
+                Status::Downloading {
+                    version: Version(0, 2, 17),
+                    progress: Progress {
+                        bytes: n * 100,
+                        per_second: n * 1000,
+                        switched: n >= 50,
+                    },
+                    size: 2_000_000,
+                },
+                start + Duration::from_millis(n * 100),
+            );
+        }
+        assert!((10..=12).contains(&count.load(Ordering::Relaxed)));
+    }
+}

@@ -166,10 +166,13 @@ impl Route {
         if *empty < if self.patient { 1 } else { 2 } {
             self.order.push(i);
         }
-        // One last patient round if all copies were unreachable. Never resurrect bad content.
-        if self.order.is_empty() && !self.patient && self.empty.iter().all(|n| *n == 2) {
-            self.patient = true;
-            self.order.extend(0..self.empty.len());
+        // One last patient round for unreachable servers. Never resurrect bad content.
+        if self.order.is_empty() && !self.patient {
+            self.order
+                .extend((0..self.empty.len()).filter(|&j| self.empty[j] == 2));
+            if !self.order.is_empty() {
+                self.patient = true;
+            }
         }
         self.meter.probe = None;
         self.meter.progress.switched |= self.order.first().is_some_and(|next| *next != i);
@@ -191,4 +194,60 @@ pub fn size(path: &std::path::Path) -> u64 {
     #[cfg(not(windows))]
     let metadata = std::fs::metadata(path);
     metadata.map_or(0, |m| m.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Action::{Continue, Stalled, Switch};
+
+    #[test]
+    fn slowdowns_are_compared_again_and_stalls_skip_the_cooldown() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut meter = Meter::default();
+        meter.start(start, 0);
+        // An initially fast server slows. Its last five seconds count, not the whole transfer.
+        assert_eq!(meter.sample(at(5), 5_000_000, true, true), Continue);
+        assert_eq!(meter.sample(at(10), 7_000_000, true, true), Switch);
+        meter.start(at(10), 7_000_000);
+        assert_eq!(meter.sample(at(15), 7_500_000, true, true), Switch);
+        meter.start(at(15), 7_500_000);
+        // Neither the cooldown nor the half-speed boundary allows a comparison.
+        for t in (20..=40).step_by(5) {
+            assert_eq!(
+                meter.sample(at(t), 7_500_000 + (t - 15) * 150_000, true, true),
+                Continue
+            );
+        }
+        assert_eq!(meter.sample(at(45), 12_250_000, true, true), Continue);
+        assert_eq!(meter.sample(at(50), 13_000_000, true, true), Switch);
+        meter.start(at(50), 13_000_000);
+        assert_eq!(meter.sample(at(55), 13_500_000, true, true), Switch);
+        meter.start(at(55), 13_500_000);
+        assert_eq!(meter.sample(at(60), 15_500_000, true, true), Continue);
+        assert_eq!(meter.sample(at(65), 15_500_000, true, true), Stalled);
+        assert_eq!(meter.sample(at(66), 15_500_000, false, false), Continue);
+    }
+
+    #[test]
+    fn only_unreachable_copies_get_the_last_round() {
+        let mut route = Route::new(&["a".into(), "b".into()]);
+        assert!(route.failed(None));
+        assert!(route.failed(Some(0)));
+        assert!(route.failed(Some(0)));
+        assert!(route.patient);
+        assert_eq!(route.current(), 1);
+        assert!(!route.failed(Some(0)));
+    }
+
+    #[test]
+    fn replaying_the_same_prefix_does_not_buy_infinite_retries() {
+        let mut route = Route::new(&["a".into(), "b".into()]);
+        for i in 0..7 {
+            route.start(Instant::now(), 0);
+            assert_eq!(route.failed(Some(100)), i < 6);
+        }
+        assert!(route.patient);
+    }
 }
