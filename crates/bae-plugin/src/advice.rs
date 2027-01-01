@@ -228,9 +228,10 @@ fn names(package: &Package) -> Vec<(&str, String)> {
     let m = &package.manifest;
     let mut names = vec![(m.plugin.name.as_str(), "plugin".to_owned())];
     names.extend((m.effects.iter()).map(|e| (e.name.as_str(), format!("effect.{}", e.id))));
-    names.extend((m.presets.iter()).map(|f| (f.name.as_str(), format!("preset.{}", f.id))));
-    names.extend((m.templates.iter()).map(|f| (f.name.as_str(), format!("template.{}", f.id))));
-    names.extend((m.skins.iter()).map(|f| (f.name.as_str(), format!("skin.{}", f.id))));
+    for table in m.file_tables() {
+        let name = table.name;
+        names.extend((table.files.iter()).map(|f| (f.name.as_str(), format!("{name}.{}", f.id))));
+    }
     names.extend((m.commands.iter()).map(|c| (c.name.as_str(), format!("command.{}", c.id))));
     let automations = m.automations.iter();
     names.extend(automations.map(|a| (a.name.as_str(), format!("automation.{}", a.id))));

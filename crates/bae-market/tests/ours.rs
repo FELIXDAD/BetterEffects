@@ -60,7 +60,12 @@ fn our_own_plug_ins_are_complete() {
         // The samples for the next release must also be checked before dev is versioned.
         let release = semver::Version::new(0, 2, 18);
         let here = semver::Version::parse(bae_platform::VERSION).unwrap();
-        if here < release && matches!(shown.as_str(), "night-harbor" | "signal-dots") {
+        if here < release
+            && matches!(
+                shown.as_str(),
+                "night-harbor" | "quick-rename" | "signal-dots"
+            )
+        {
             let manifest = staged.manifest();
             assert_eq!(
                 manifest.plugin.host.as_ref().unwrap().to_string(),
@@ -76,7 +81,8 @@ fn our_own_plug_ins_are_complete() {
         }
         let (manifest, zh) = (staged.manifest(), &staged.package.locale);
         assert_eq!(manifest.plugin.id, format!("org.bae.{shown}"));
-        assert!(staged.level() != Level::Native);
+        assert!(manifest.native.is_none());
+        assert!(staged.level() != Level::Native || !manifest.ae_scripts.is_empty());
         assert!(
             staged.package.warnings.is_empty(),
             "{shown}: {:?}",
