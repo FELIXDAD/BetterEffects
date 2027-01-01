@@ -1,0 +1,66 @@
+name: Interface shortcuts and native pixels
+on: { push: { branches: ['tmp/feedback019-interface3'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1, BAE_GPU_VALIDATION: 0 }
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 8 }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth xdotool fonts-noto-cjk dbus-x11 ffmpeg > /dev/null
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Confirm old behavior and measure automatic scale
+        run: |
+          cat > "$RUNNER_TEMP/measure" <<'RS'
+          #[test]
+          fn measure_automatic_frames() {
+              let mut h = gui();
+              new_comp(&mut h);
+              for page in [false, true] {
+                  if page { h.state_mut().workspace.show_settings(Some("appearance")); }
+                  for _ in 0..30 { frame(&mut h); }
+                  let mut cost=Vec::new();
+                  for _ in 0..31 {
+                      let start = bae_platform::process::thread_cpu_time().unwrap();
+                      for _ in 0..30 { frame(&mut h); }
+                      cost.push((bae_platform::process::thread_cpu_time().unwrap()-start).as_secs_f64()*1e6/30.);
+                  }
+                  cost.sort_by(f64::total_cmp);
+                  eprintln!("AUTO preferences={page} median {:.3} us/frame p25={:.3} p75={:.3}", cost[15],cost[7],cost[23]);
+              }
+          }
+          RS
+          git restore --source=75c4ee01d30 --worktree -- crates/bae-ui/src crates/bae-ui-motion/src/viewer/mod.rs crates/bae-actions/src crates/bae-prefs/src/lib.rs crates/bae-prefs/src/pages.rs apps/bae/src/ui apps/bae/src/shell
+          trap 'git restore --worktree -- crates apps' EXIT
+          sed -i 's/keys::INTERFACE_SIZE/"appearance.interface_size"/g' crates/bae-prefs/src/tests.rs
+          python3 - <<'PY'
+          from pathlib import Path
+          file=Path('apps/bae/src/acceptance/appearance_preferences.rs')
+          src=file.read_text().split('#[test]\nfn interface_size_keeps_skin')[0]
+          file.write_text(src)
+          PY
+          cat "$RUNNER_TEMP/measure" >> apps/bae/src/acceptance/appearance_preferences.rs
+          if dbus-run-session -- xvfb-run -a cargo test --locked --no-fail-fast -p bae-ui-motion -p bae-shell -p bae-prefs --lib -- --nocapture --test-threads=1 measure_automatic_frames interface_size_shortcuts_yield legacy_floating_preference native_magnification_starts > "$RUNNER_TEMP/before" 2>&1; then exit 1; fi
+          tail -90 "$RUNNER_TEMP/before"
+          grep 'missing app.interface_larger' "$RUNNER_TEMP/before"
+          grep 'origin .* at 1.25x' "$RUNNER_TEMP/before"
+          grep 'schema::find(key).is_none()' "$RUNNER_TEMP/before"
+          grep 'AUTO preferences=true' "$RUNNER_TEMP/before"
+      - name: Interface, keyboard, storage, native windows and comp pixels
+        if: '!cancelled()'
+        run: |
+          python3 -I crates/bae-prefs/gen/pages.py --check
+          cargo fmt -p bae-shell -p bae-ui -p bae-ui-motion -p bae-prefs -p bae-actions --check
+          trap 'git restore --worktree -- apps/bae/src/acceptance/appearance_preferences.rs' EXIT
+          cat "$RUNNER_TEMP/measure" >> apps/bae/src/acceptance/appearance_preferences.rs
+          dbus-run-session -- xvfb-run -a cargo test --locked --no-fail-fast -p bae-shell -p bae-ui -p bae-prefs -p bae-ui-motion --features bae-prefs/file --lib -- --nocapture --test-threads=1 measure_automatic_frames interface_size_shortcuts_yield interface_size_keeps_skin legacy_floating_preference native_magnification_starts
+      - name: Clippy
+        if: '!cancelled()'
+        run: cargo clippy --locked -p bae-shell -p bae-ui -p bae-ui-motion -p bae-actions -p bae-prefs --all-targets --no-deps -- -D warnings
