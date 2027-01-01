@@ -119,6 +119,8 @@ pub(super) struct Seed {
     pub mark: Mark,
     /// Quick Selection: stays close to the stroke.
     pub quick: bool,
+    /// Drawn since how far the strokes are counts ([`bae_vision::KEEPS_NEAR`]).
+    pub near: bool,
 }
 
 /// How one frame's matte comes from the one before.
@@ -139,7 +141,7 @@ pub(super) fn merge(seeds: &mut Vec<Seed>) {
     for s in seeds.drain(..) {
         let [ax, ay, bx, by] = s.ends;
         if let Some(last) = out.last_mut()
-            && (last.mark, last.quick) == (s.mark, s.quick)
+            && (last.mark, last.quick, last.near) == (s.mark, s.quick, s.near)
             && last.radius == s.radius
             && last.ends[2..] == [ax, ay]
         {
@@ -418,6 +420,9 @@ pub(super) struct Cutter<'a> {
 struct Around {
     /// How far from a stroke the first guess goes.
     near: f64,
+    /// How far from them the subject is as likely as its colours say, as a part of the longer
+    /// side of the picture.
+    reach: f64,
     /// The box it is expected in.
     bounds: [f64; 4],
     /// How far outside it is less likely.
@@ -769,7 +774,10 @@ impl<'a> Cutter<'a> {
         let count = strokes.len() as u32;
         let mut low = [f32::MAX; 2];
         let mut high = [f32::MIN; 2];
+        let mut drawn = 0f64;
         for s in strokes.iter().filter(|s| s.mark == Mark::Foreground) {
+            let [ax, ay, bx, by] = s.ends.map(f64::from);
+            drawn += (bx - ax).hypot(by - ay);
             for p in s.ends.as_chunks::<2>().0 {
                 low = [low[0].min(p[0]), low[1].min(p[1])];
                 high = [high[0].max(p[0]), high[1].max(p[1])];
@@ -779,8 +787,21 @@ impl<'a> Cutter<'a> {
         let extent = [0, 1].map(|i| (high[i] - low[i]).max(0.));
         let longer = self.grid.longer() * f64::from(self.grid.step);
         // Strokes all over the subject say where it ends; a dab does not.
-        let across = extent[0].hypot(extent[1]) / longer;
+        let wide = extent[0].hypot(extent[1]);
+        let across = wide / longer;
         let near = (0.023 - 0.05 * across).max(0.0125) * longer;
+        // One stroke stands for all of the subject around it, many for what is next to them:
+        // the more was drawn for how far apart its ends are, the less far each reaches. (A dab
+        // says nothing of how large the subject is.)
+        let sparse = if drawn > 0. {
+            (wide / drawn).min(1.)
+        } else {
+            1.
+        };
+        let reach = 0.2 * across.max(1. - across / 0.3) * sparse * sparse;
+        // Strokes of before select as they did, until one is added.
+        let counts = (strokes.iter()).any(|s| s.near && s.mark == Mark::Foreground);
+        let reach = if counts { reach.clamp(0.02, 1.) } else { 1e9 };
         let extent = extent[0].max(extent[1]);
         // Quick Selection stays close to its stroke.
         let (margin, least) = if strokes.iter().any(|s| s.quick) {
@@ -790,6 +811,7 @@ impl<'a> Cutter<'a> {
         };
         self.around = Around {
             near,
+            reach,
             bounds: [
                 low[0] - margin,
                 low[1] - margin,
@@ -881,7 +903,12 @@ impl<'a> Cutter<'a> {
         let mut u = self.uniform(level, level);
         u.f32s(
             80,
-            &[(200. * share) as f32, 1., 10., self.around.least as f32],
+            &[
+                (200. * share) as f32,
+                1.,
+                self.around.reach as f32,
+                self.around.least as f32,
+            ],
         )
         .f32s(96, &self.around.bounds.map(|v| v as f32));
         self.run(

@@ -786,7 +786,7 @@ fn roto_spans_roundtrip_with_undo_and_frozen_strokes_stay_locked() {
     let prim = h.stage.prim(&fx).unwrap();
     assert_eq!(
         prim.value(&param_attr(STROKE_MODES)),
-        Some(&Value::FloatList(vec![0., 1., 1.]))
+        Some(&Value::FloatList(vec![bae_vision::KEEPS_NEAR, 1., 1.]))
     );
     assert!(
         prim.value(&param_attr(FROZEN))
