@@ -1,0 +1,216 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index f7a62658c21..2c662c41a8f 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1785,7 +1785,12 @@ pub enum Request {
+         plugin: PathBuf,
+         /// Stable identifier.
+         match_name: String,
++        /// Opaque instance state, never a handle from a different process.
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        options: Option<bae_model::Bytes>,
+     },
++    /// Edit an open instance and flatten it before closing this runner.
++    TrackerOptions,
+     /// Finish the active analysis and release its instance.
+     CloseTracker,
+     /// Analyze one frame and return each point and its confidence.
+@@ -1929,6 +1934,8 @@ pub enum Reply {
+     OpenedFile(usize, FileInfo),
+     /// x, y and confidence in feature order.
+     Tracked(Vec<[f32; 3]>),
++    /// Flattened settings returned by the tracker.
++    TrackerOptions(bae_model::Bytes),
+     /// [`Request::Describe`]: each effect, or why it could not be set up.
+     Described(Vec<Result<EffectInfo, String>>),
+     /// [`Request::Load`].
+@@ -3344,9 +3351,20 @@ impl Runner {
+ 
+     /// Load a point tracker in a separate analysis process.
+     pub fn open_tracker(&mut self, plugin: &Path, match_name: String) -> Result<(), RunnerError> {
++        self.restore_tracker(plugin, match_name, None)
++    }
++
++    /// Set up a fresh instance with the bytes this tracker saved.
++    pub fn restore_tracker(
++        &mut self,
++        plugin: &Path,
++        match_name: String,
++        options: Option<bae_model::Bytes>,
++    ) -> Result<(), RunnerError> {
+         match self.loads(&Request::OpenTracker {
+             plugin: plugin.to_owned(),
+             match_name,
++            options,
+         })? {
+             Reply::Done => Ok(()),
+             other => Err(RunnerError::Failed(format!(
+@@ -3355,6 +3373,16 @@ impl Runner {
+         }
+     }
+ 
++    /// Ask for options on the user desktop. The dialog owns the interaction.
++    pub fn tracker_options(&mut self) -> Result<bae_model::Bytes, RunnerError> {
++        match self.loads(&Request::TrackerOptions)? {
++            Reply::TrackerOptions(bytes) => Ok(bytes),
++            other => Err(RunnerError::Failed(format!(
++                "unexpected options reply {other:?}"
++            ))),
++        }
++    }
++
+     /// Fill the shared pictures directly. The old slots are still valid
+     /// when the mapping was reused and their ranges have not changed.
+     pub fn track(
+diff --git a/crates/bae-aex-host/src/stay.rs b/crates/bae-aex-host/src/stay.rs
+index 4e643647705..d75337ea8d9 100644
+--- a/crates/bae-aex-host/src/stay.rs
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -95,6 +95,9 @@ pub struct FileFormat {
+ pub struct Tracker {
+     /// Plug-in label displayed in tracker options.
+     pub name: String,
++    /// Has a dialog and can flatten its result for the next analysis.
++    #[serde(default)]
++    pub options: bool,
+     /// Stable identifier supplied at registration.
+     pub match_name: String,
+ }
+diff --git a/crates/bae-aex-runner/src/aegp/tracker.rs b/crates/bae-aex-runner/src/aegp/tracker.rs
+index e7a5f3c894c..0babae0a41a 100644
+--- a/crates/bae-aex-runner/src/aegp/tracker.rs
++++ b/crates/bae-aex-runner/src/aegp/tracker.rs
+@@ -26,6 +26,8 @@ thread_local! {
+ pub(super) fn register(key: &CStr, name: &CStr, hooks: Callbacks) -> E {
+     let Ok(key) = key.to_str() else { return bad() };
+     let track = hooks.track_func;
++    let edit = hooks.instance_do_options_func;
++    let flatten = hooks.instance_flatten_func;
+     if key.is_empty() || name.is_empty() || track.is_none() {
+         return bad();
+     }
+@@ -35,6 +37,7 @@ pub(super) fn register(key: &CStr, name: &CStr, hooks: Callbacks) -> E {
+         }
+         all.push((
+             Tracker {
++                options: edit.is_some() && flatten.is_some(),
+                 match_name: key.into(),
+                 name: name.to_string_lossy().into_owned(),
+             },
+@@ -68,7 +71,7 @@ fn check(name: &str, code: E) -> Result<(), String> {
+     }
+ }
+ 
+-pub fn open(plugin: &Path, key: &str) -> Result<(), String> {
++pub fn open(plugin: &Path, key: &str, options: Option<bae_model::Bytes>) -> Result<(), String> {
+     if ACTIVE.get().is_some() {
+         return Err("a tracker is already open".into());
+     }
+@@ -100,14 +103,16 @@ pub fn open(plugin: &Path, key: &str) -> Result<(), String> {
+             session.stage = 1;
+             ACTIVE.set(Some(session));
+             if let Some(create) = hooks.instance_setup_func {
+-                check(
+-                    "instance setup",
+-                    create(
+-                        session.instance,
+-                        ptr::null_mut(),
+-                        &mut session.instance_data,
+-                    ),
+-                )?;
++                let flat = options
++                    .filter(|data| !data.is_empty())
++                    .map_or(ptr::null_mut(), |data| {
++                        super::script::new_block(data.into_vec())
++                    });
++                let code = create(session.instance, flat, &mut session.instance_data);
++                if !flat.is_null() && session.instance_data != flat {
++                    super::script::free_mem(flat);
++                }
++                check("instance setup", code)?;
+             }
+             session.stage = 2;
+             ACTIVE.set(Some(session));
+@@ -120,6 +125,41 @@ pub fn open(plugin: &Path, key: &str) -> Result<(), String> {
+     result
+ }
+ 
++/// Run only on a fresh instance in a dedicated, visible runner. A failing
++/// callback must not replace the last known good settings in the document.
++pub fn options() -> Result<bae_model::Bytes, String> {
++    let s = ACTIVE
++        .get()
++        .filter(|s| s.stage == 2)
++        .ok_or("no editable tracker")?;
++    let edit = s
++        .hooks
++        .instance_do_options_func
++        .ok_or("no tracker options")?;
++    let flatten = s
++        .hooks
++        .instance_flatten_func
++        .ok_or("no tracker flatten callback")?;
++    let _doing = crate::crash::doing("tracker options");
++    let mut flat = ptr::null_mut();
++    // SAFETY: the session and library remain live. A returned block is
++    // owned by us unless the plug-in reused its instance or global handle.
++    unsafe {
++        check("options", edit(s.instance))?;
++        let result = check("flatten", flatten(s.instance, &mut flat));
++        if flat.is_null() {
++            return result.map(|()| Vec::new().into());
++        }
++        let bytes = result.and_then(|()| {
++            super::script::bytes_of(flat).ok_or_else(|| "invalid tracker options handle".to_owned())
++        });
++        if flat != s.instance_data && flat != s.global_data {
++            super::script::free_mem(flat);
++        }
++        bytes.map(Into::into)
++    }
++}
++
+ /// Release only successfully established levels, even after an error.
+ pub fn close() -> Result<(), String> {
+     let Some(mut s) = ACTIVE.get() else {
+diff --git a/crates/bae-aex-runner/src/main.rs b/crates/bae-aex-runner/src/main.rs
+index 65d583dea0e..3fd8524406f 100644
+--- a/crates/bae-aex-runner/src/main.rs
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -892,12 +892,18 @@ impl State {
+                     Err(e) => Reply::Failed(e),
+                 }
+             }
+-            Request::OpenTracker { plugin, match_name } => {
+-                match bae_aex_runner::tracker::open(&plugin, &match_name) {
+-                    Ok(()) => Reply::Done,
+-                    Err(e) => Reply::Failed(e),
+-                }
+-            }
++            Request::OpenTracker {
++                plugin,
++                match_name,
++                options,
++            } => match bae_aex_runner::tracker::open(&plugin, &match_name, options) {
++                Ok(()) => Reply::Done,
++                Err(e) => Reply::Failed(e),
++            },
++            Request::TrackerOptions => match bae_aex_runner::tracker::options() {
++                Ok(data) => Reply::TrackerOptions(data),
++                Err(e) => Reply::Failed(e),
++            },
+             Request::CloseTracker => match bae_aex_runner::tracker::close() {
+                 Ok(()) => Reply::Done,
+                 Err(e) => Reply::Failed(e),
+diff --git a/crates/bae-model/src/schema.rs b/crates/bae-model/src/schema.rs
+index 45268581888..36f0227c9e3 100644
+--- a/crates/bae-model/src/schema.rs
++++ b/crates/bae-model/src/schema.rs
+@@ -1054,6 +1054,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
+             float("threshold", 80.0).fixed(),
+             prim_ref("target"),
+             string("tracker_plugin"),
++            unset("tracker_options", ValueType::Bytes).fixed(),
+             string("target_property"),
+             vec2("origin", [0.0; 2]).fixed(),
+         ],

@@ -1,0 +1,105 @@
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1787,0 +1788,3 @@ pub enum Request {
+@@ -1788,0 +1792,2 @@ pub enum Request {
+@@ -1931,0 +1937,2 @@ pub enum Reply {
+@@ -3346,0 +3354,10 @@ impl Runner {
+@@ -3349,0 +3367 @@ impl Runner {
+@@ -3357,0 +3376,10 @@ impl Runner {
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -97,0 +98,3 @@ pub struct Tracker {
++++ b/crates/bae-aex-runner/examples/tracker_answers.rs
+@@ -72,2 +72,32 @@ unsafe extern "C" fn setup(_: Global, out: *mut Mem) -> E {
+@@ -99,2 +129,16 @@ unsafe extern "C" fn about(_: Global) -> E {
+@@ -102,4 +146,4 @@ unsafe extern "C" fn options(_: Instance) -> E {
+@@ -107 +151,2 @@ unsafe extern "C" fn flatten(_: Instance, out: *mut Mem) -> E {
+@@ -166,0 +212 @@ unsafe extern "C" fn track(c: Ctx) -> E {
+@@ -184,0 +231 @@ unsafe extern "C" fn track(c: Ctx) -> E {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -11 +11 @@ AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	pretends
++++ b/crates/bae-aex-runner/src/aegp/tracker.rs
+@@ -28,0 +29,2 @@ pub(super) fn register(key: &CStr, name: &CStr, hooks: Callbacks) -> E {
+@@ -37,0 +40 @@ pub(super) fn register(key: &CStr, name: &CStr, hooks: Callbacks) -> E {
+@@ -71 +74 @@ fn check(name: &str, code: E) -> Result<(), String> {
+@@ -103,8 +106,10 @@ pub fn open(plugin: &Path, key: &str) -> Result<(), String> {
+@@ -122,0 +128,35 @@ pub fn open(plugin: &Path, key: &str) -> Result<(), String> {
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -895,6 +895,12 @@ impl State {
++++ b/crates/bae-aex-runner/tests/stays.rs
+@@ -152,0 +153,23 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
+@@ -189,0 +213,51 @@ fn a_registered_point_tracker_does_not_need_an_idle_loop() {
++++ b/crates/bae-aex/src/stay/point.rs
+@@ -9,0 +10 @@ pub struct Method {
+@@ -27,0 +29 @@ pub(super) fn show(plugin: &Path, trackers: &[Tracker]) {
+@@ -45,0 +48 @@ fn replacing_a_tracker_preserves_an_open_options_snapshot() {
++++ b/crates/bae-interop-ae/src/aep/trackers.rs
+@@ -111,4 +110,0 @@ fn tracker(
+@@ -116,7 +112,7 @@ fn tracker(
+@@ -123,0 +120,4 @@ fn tracker(
+@@ -284,0 +285,16 @@ fn children<'t>(t: &'t PrimTree, group: &str) -> impl Iterator<Item = &'t PrimTr
+@@ -292 +308 @@ pub(super) fn settings(
+@@ -314 +330,7 @@ pub(super) fn settings(
+@@ -331,0 +354,12 @@ pub(super) fn settings(
+@@ -344 +378 @@ pub(super) fn settings(
++++ b/crates/bae-interop-ae/src/aep/write/streams.rs
+@@ -688 +688 @@ impl Chunks {
+@@ -693,2 +693,7 @@ impl Chunks {
++++ b/crates/bae-interop-ae/src/export.rs
+@@ -577,0 +578,2 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
++++ b/crates/bae-interop-ae/tests/import.rs
+@@ -9165,0 +9166,50 @@ fn footage_keeps_the_pixel_depth_recorded_in_the_project() {
++++ b/crates/bae-model/src/schema.rs
+@@ -1056,0 +1057 @@ pub static SCHEMAS: &[PrimSchema] = &[
+@@ -1065,0 +1067 @@ pub static SCHEMAS: &[PrimSchema] = &[
++++ b/crates/bae-motion/src/tracker.rs
+@@ -351,0 +352,14 @@ impl Command for ConfigureTracker {
+@@ -418,0 +433,7 @@ impl Command for RecordTrack {
+@@ -424,0 +446,3 @@ impl Command for RecordTrack {
++++ b/crates/bae-motion/tests/tracker.rs
+@@ -392,0 +393,110 @@ fn the_tracker_plugin_is_a_per_track_undoable_option() {
++++ b/crates/bae-track/src/worker.rs
+@@ -58,0 +59,16 @@ pub enum Mode {
+@@ -66 +82 @@ pub trait PointMatcher: Send {
+@@ -334,0 +351,5 @@ impl Image {
+@@ -339,0 +361 @@ struct Point {
+@@ -406,0 +429,2 @@ impl Analysis<'_> {
+@@ -426 +449,0 @@ impl Analysis<'_> {
+@@ -428,46 +450,0 @@ impl Analysis<'_> {
+@@ -475 +451,0 @@ impl Analysis<'_> {
+@@ -477,2 +453,16 @@ impl Analysis<'_> {
+@@ -485,0 +476,48 @@ impl Analysis<'_> {
+@@ -495,0 +534,8 @@ impl Analysis<'_> {
+@@ -513 +559,5 @@ impl Analysis<'_> {
+@@ -563,0 +614,8 @@ fn external_tracker_accuracy_is_the_observed_key_value() {
++++ b/crates/bae-ui-motion/src/tracker/dialogs.rs
+@@ -13,0 +14 @@ pub(super) struct Options {
+@@ -45,0 +47,2 @@ impl Dialog {
+@@ -46,0 +50 @@ impl Dialog {
+@@ -83 +87 @@ impl Dialog {
+@@ -288 +292 @@ impl Options {
+@@ -289,0 +294,3 @@ impl Options {
+@@ -368,0 +376,5 @@ impl Options {
+@@ -372,0 +385 @@ pub(super) const ZH: &[(&str, &str)] = &[
++++ b/crates/bae-ui-motion/src/tracker/mod.rs
+@@ -200 +199,0 @@ pub(crate) fn register(app: &mut AppBuilder) {
++++ b/crates/bae-ui-motion/src/tracker/plugin.rs
+@@ -8,4 +8 @@ use bae_gpu::{
+@@ -60 +57,81 @@ pub(super) fn selected(key: &str) -> Result<Option<Method>, String> {
+@@ -62,0 +140 @@ pub(super) fn matcher(method: Method) -> Box<dyn PointMatcher> {
+@@ -70,0 +149 @@ struct Analysis {
+@@ -77,6 +155,0 @@ struct Analysis {
+@@ -88 +161 @@ impl PointMatcher for Analysis {
+@@ -96 +169,5 @@ impl PointMatcher for Analysis {
+@@ -103 +180 @@ impl PointMatcher for Analysis {
+@@ -105 +182 @@ impl PointMatcher for Analysis {
+@@ -120 +197 @@ impl PointMatcher for Analysis {
+@@ -126,4 +203,4 @@ impl PointMatcher for Analysis {
+@@ -141 +218,2 @@ impl PointMatcher for Analysis {
+@@ -165 +243,2 @@ impl PointMatcher for Analysis {
+@@ -169,5 +248 @@ impl PointMatcher for Analysis {
+@@ -190,0 +266,44 @@ impl PointMatcher for Analysis {
++++ b/crates/bae-ui-motion/src/tracker/tests/analysis.rs
+@@ -98,0 +99 @@ fn follow_precomp(plugin: bool) {
++++ b/crates/bae-ui-motion/src/tracker/worker.rs
+@@ -73 +73,3 @@ fn with_method(
++++ b/docs/spec/aex-compat.md
+@@ -512,0 +513,4 @@ AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面
