@@ -25,7 +25,7 @@ pub(super) fn load(path: &Path, pictures: Option<&Path>) -> Result<Model, String
     } else {
         (bytes.as_slice(), None)
     };
-    let doc: Json = bae_model::read_json(json).map_err(|e| format!("glTF: {e}"))?;
+    let doc = bae_model::read_json_value(json).map_err(|e| format!("glTF: {e}"))?;
     compression(&doc).map_err(|codec| format!("glTF: unsupported compression: {codec}"))?;
     let mut reader = Reader::new(&doc, dir, bin)?;
     reader.pictures = pictures.map(Path::to_owned);
@@ -90,7 +90,7 @@ pub(super) fn probe(path: &Path, pictures: Option<&Path>) -> Result<Option<Quick
     } else {
         &bytes
     };
-    let Ok(doc) = bae_model::read_json(json) else {
+    let Ok(doc) = bae_model::read_json_value(json) else {
         return Ok(None);
     };
     compression(&doc)?;

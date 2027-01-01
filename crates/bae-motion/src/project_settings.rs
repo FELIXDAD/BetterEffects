@@ -150,6 +150,7 @@ pub struct MetadataParams {
 
 impl Command for SetMetadata {
     type Params = MetadataParams;
+    bae_model::read_command_params!(MetadataParams { items = default, field, text });
     type Output = ();
     const ID: &'static str = "item.set_metadata";
     const TITLE: &'static str = "Edit Metadata";

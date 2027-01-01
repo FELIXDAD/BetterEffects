@@ -24,6 +24,53 @@ fn values_x(cols: &Cols) -> f32 {
     cols.x(Column::Switches) - 4.0
 }
 
+/// AE lights the path or pin group along with its property. Only the
+/// property is an edit target. A pin also lights its effect and mesh.
+fn property_owner(stage: &Stage, s: &Session, id: &str, label: &str) -> bool {
+    let Some((_, group)) = id.split_once('#').filter(|(_, g)| g.starts_with('/')) else {
+        return false;
+    };
+    let (parent, sub) = group.split_once('#').unwrap_or((group, ""));
+    if !sub.is_empty() && !sub.starts_with("mesh") {
+        return false;
+    }
+    s.property_groups().any(|p| {
+        if p.as_str() == group {
+            return true;
+        }
+        if p.as_str()
+            .rsplit_once('/')
+            .is_none_or(|(owner, _)| owner != parent)
+        {
+            return false;
+        }
+        let Some(pin) = stage
+            .prim(p)
+            .filter(|v| v.is_a(&bae_model::PrimType::PUPPET_PIN))
+        else {
+            return false;
+        };
+        if sub.is_empty() {
+            return true;
+        }
+        let mesh = query::static_value(&pin, "mesh");
+        let name = mesh
+            .as_ref()
+            .and_then(bae_model::Value::as_str)
+            .filter(|m| !m.is_empty())
+            .unwrap_or("Mesh 1");
+        match name.strip_prefix("Mesh ") {
+            Some(n) => {
+                label
+                    .strip_prefix(tr("Mesh"))
+                    .and_then(|l| l.strip_prefix(' '))
+                    == Some(n)
+            }
+            None => name == label,
+        }
+    })
+}
+
 /// A painter for what comes before the values in the row `rect`.
 fn before_values(p: &egui::Painter, cols: &Cols, rect: Rect) -> egui::Painter {
     let mut column = rect;
@@ -112,11 +159,27 @@ impl TimelinePanel {
         key_rects: &mut Vec<(Rect, KeyRef)>,
     ) {
         let stage = cx.stage;
-        let now = session.lock().time(&info.path);
         let l = rect.left();
         let cy = rect.center().y;
         let layer = &layers.paths[row.layer_index];
-        let layer_selected = session.lock().selected_layers.contains(layer);
+        let (now, layer_selected, row_lit) = {
+            let s = session.lock();
+            let selected = s.selected_layers.contains(layer);
+            let lit = match &row.kind {
+                RowKind::Group { id, label, .. } => {
+                    s.selected_groups.contains(id)
+                        || (selected
+                            && !s.selected_props.is_empty()
+                            && property_owner(stage, &s, id, label))
+                }
+                RowKind::Prop { path, attr, .. } => {
+                    s.selected_props.iter().any(|(p, a)| p == path && a == attr)
+                }
+                RowKind::Layer => selected,
+                _ => false,
+            };
+            (s.time(&info.path), selected, lit)
+        };
         let outline = Rect::from_min_max(rect.min, pos2(axis.left, rect.bottom()));
         let graph = Rect::from_min_max(
             pos2(axis.left, rect.top()),
@@ -139,22 +202,12 @@ impl TimelinePanel {
         }
         {
             let p = graph_ui.painter();
-            let prop_selected = match &row.kind {
-                RowKind::Prop { path, attr, .. } => session
-                    .lock()
-                    .selected_props
-                    .iter()
-                    .any(|(p, a)| p == path && a == attr),
-                _ => false,
-            };
-            let bg = match &row.kind {
-                RowKind::Layer if layer_selected => color::ROW_SELECTED,
-                RowKind::Layer => color::ROW,
-                RowKind::Prop { .. } if prop_selected => color::ROW_SELECTED,
-                RowKind::Group { id, .. } if session.lock().selected_groups.contains(id) => {
-                    color::ROW_SELECTED
-                }
-                _ => color::PANEL,
+            let bg = if row_lit {
+                color::ROW_SELECTED
+            } else if matches!(row.kind, RowKind::Layer) {
+                color::ROW
+            } else {
+                color::PANEL
             };
             if matches!(row.kind, RowKind::Layer) && layer_selected {
                 p.rect_filled(rect, 0.0, bg);
@@ -782,6 +835,9 @@ impl TimelinePanel {
                     color::TEXT,
                 );
                 // (On the time graph's side: what `ui` paints ends before it.)
+                if self.bar_plan.is_some() {
+                    self.prepare_audio(stage, info, session, layer);
+                }
                 self.waveforms.draw(
                     graph_ui,
                     stage,
@@ -790,6 +846,7 @@ impl TimelinePanel {
                     area,
                     waveform::tint(stage, layer),
                     self.display.rectified,
+                    self.bar_audio.as_ref(),
                 );
             }
             RowKind::Group {
@@ -898,7 +955,6 @@ impl TimelinePanel {
                         self.toggle(id);
                     }
                 }
-                let selected = session.lock().selected_groups.contains(id);
                 let name = ui
                     .interact(
                         Rect::from_min_max(
@@ -913,7 +969,7 @@ impl TimelinePanel {
                     .labeled_toggle(
                         egui::WidgetType::SelectableLabel,
                         &bae_ui::a11y::context(&[&layer_ctx, tr(label), tr("Select")]),
-                        selected,
+                        row_lit,
                     );
                 #[cfg(test)]
                 self.last_groups
@@ -1045,7 +1101,10 @@ impl TimelinePanel {
                         .starts_with(&format!("{layer}/{}/", query::CONTENTS))
                 });
                 let style = id.contains("#styles");
-                if name.secondary_clicked() && (mask || shape_item || style) && !selected {
+                if name.secondary_clicked()
+                    && (mask || shape_item || style)
+                    && !session.lock().selected_groups.contains(id)
+                {
                     let mut s = session.lock();
                     s.selected_groups = vec![id.clone()];
                     s.selected_layers = vec![layer.clone()];
@@ -1263,6 +1322,9 @@ impl TimelinePanel {
                 }
             }
             RowKind::Prop { path, attr, label } => {
+                if self.bar_plan.is_some() && attr == common::LEVELS {
+                    self.prepare_audio(stage, info, session, layer);
+                }
                 self.prop_row(
                     ui, graph_ui, cx, session, info, cols, axis, row, layer, &layer_ctx, rect,
                     path, attr, label, now, key_rects,
@@ -1320,12 +1382,14 @@ impl TimelinePanel {
         let stage = cx.stage;
         let l = rect.left();
         let cy = rect.center().y;
-        let spec = query::attr_spec(stage, path, attr)
-            .cloned()
-            .unwrap_or_default();
+        // The row already knows the layer. Reuse its timing and lock state
+        // for its keys and borrow the track even when it has thousands of keys.
+        let empty = bae_model::AttrSpec::default();
+        let spec = query::attr_spec(stage, path, attr).unwrap_or(&empty);
         let animated = spec.is_animated();
-        let key_now = query::to_key_time(stage, path, now);
-        let locked = query::locked_layer_of(stage, path).is_some();
+        let timing = query::key_timing(stage, layer);
+        let key_now = timing.layer_time(now);
+        let locked = query::is_locked(stage, layer);
         let id = ui.id().with(("prop", path.as_str(), attr));
         // What screen readers call this property: layer, shape group (when the
         // property is not on the layer itself), property (issue #128).
@@ -1564,7 +1628,7 @@ impl TimelinePanel {
                 .entry(layer.clone())
                 .or_default()
                 .insert(crate::session::hidden_prop_key(path, attr));
-        } else if nresp.clicked() && query::locked_layer_of(stage, path).is_none() {
+        } else if nresp.clicked() && !locked {
             let mods = ui.input(|i| i.modifiers);
             let keys: Vec<KeyRef> = spec
                 .keyframes
@@ -1595,14 +1659,27 @@ impl TimelinePanel {
         }
         // Right-click: AE's property menu (Edit Value…, keyframes, Reset,
         // expressions …).
-        if query::locked_layer_of(stage, path).is_none() {
+        if !locked {
             crate::common::context_menu(&nresp, &mut |ui| {
                 menus::property_menu(ui, cx, session, path, attr, now, menus::MenuPlace::Timeline);
             });
         }
         // Value.
         let eval = self.eval.get(cx.stage);
-        let value = common::shown_value(eval, stage, session, path, attr, now);
+        let value = self
+            .bar_audio
+            .as_ref()
+            .filter(|a| {
+                a.layer == *path
+                    && attr == common::LEVELS
+                    && spec.expression.as_ref().is_none_or(|e| !e.enabled)
+            })
+            .and_then(|a| {
+                a.levels
+                    .as_ref()
+                    .map(|curve| curve.sample(a.timing.layer_time(now)))
+            })
+            .or_else(|| common::shown_value(eval, stage, session, path, attr, now));
         let of = stage.prim(path).and_then(|v| v.prim_type().cloned());
         let is_mask = attr == "path" && of == Some(bae_model::PrimType::MASK);
         if let Some(media) = &media {
@@ -1672,7 +1749,7 @@ impl TimelinePanel {
             if widgets::link(&mut child, opens)
                 .labeled(egui::WidgetType::Button, &prop_name)
                 .clicked()
-                && query::locked_layer_of(stage, path).is_none()
+                && !locked
             {
                 let these = std::slice::from_ref(path);
                 if is_mask {
@@ -1941,7 +2018,7 @@ impl TimelinePanel {
                 i.pointer.secondary_clicked()
                     && i.pointer.interact_pos().is_some_and(|p| used.contains(p))
             });
-            if query::locked_layer_of(stage, path).is_none() {
+            if !locked {
                 let mut vresp = ui.interact(used, id.with("val_menu"), Sense::hover());
                 if right_click {
                     vresp.flags |= egui::response::Flags::CLICKED;
@@ -1996,9 +2073,10 @@ impl TimelinePanel {
             resp.on_hover_text(tip);
         }
         // Keyframes (layer bar mode; the Graph Editor draws its own).
-        if !self.graph_mode {
+        if !self.graph_mode && !spec.keyframes.is_empty() {
             self.key_track(
-                graph_ui, cx, session, info, axis, rect, path, attr, &spec, &prop_name, key_rects,
+                graph_ui, cx, session, info, axis, rect, layer, locked, timing, path, attr, spec,
+                &prop_name, key_rects,
             );
         }
     }
@@ -2133,11 +2211,37 @@ impl TimelinePanel {
             #[cfg(test)]
             self.last_lang
                 .push((path.clone(), attr.to_owned(), mr.center()));
+            let pair = (path.clone(), attr.to_owned());
+            let graphs = &mut self.graph.settings.post_expressions;
+            let on = graphs.contains(&pair);
+            let tip = tr("Show Post-Expression Graph");
+            let area = cell(50.0, 66.0);
+            let toggle = ui
+                .interact(area, id.with("post_graph"), Sense::click())
+                .labeled_toggle(
+                    egui::WidgetType::Checkbox,
+                    &bae_ui::a11y::context(&[&name, tip]),
+                    on,
+                );
+            icons::paint(
+                ui.painter(),
+                area.shrink(2.0),
+                Icon::GraphEditor,
+                if on { color::ACCENT } else { color::ICON },
+            );
+            if toggle.clicked() && !graphs.remove(&pair) {
+                graphs.insert(pair.clone());
+                let mut s = session.lock();
+                if !s.selected_props.contains(&pair) {
+                    s.selected_props.push(pair);
+                }
+            }
+            toggle.on_hover_text(tip);
             let error = session.lock().expression_error(stage, path, attr).cloned();
             if expr.enabled
                 && let Some(e) = error
             {
-                let wr = Rect::from_center_size(pos2(ix + SW * 3.5 + 6.0, cy), vec2(14.0, 14.0));
+                let wr = Rect::from_center_size(pos2(ix + 74.0, cy), vec2(14.0, 14.0));
                 crate::viewer::errors::warning(ui, cx, session, wr, &name, &e);
             }
         }

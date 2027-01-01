@@ -1,17 +1,27 @@
 # 下载和第一次打开
 
-到 [BAE 官网](https://rimlight.studio/docs/bae/#download) 或 [GitHub Releases](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.16) 下载和你的系统对应的文件。请只从这两处下载。
+到 [BAE 官网](https://rimlight.studio/docs/bae/#download) 或 [GitHub Releases](https://github.com/FELIXDAD/BetterEffects/releases/latest) 下载和你的系统对应的文件。请只从这两处下载。
 
 | 系统 | 下载这个文件 | 要求 |
 | --- | --- | --- |
-| Mac | `BAE-0.2.16-aarch64-macos.dmg` | Apple 芯片（Apple Silicon），macOS 12 或更新版本 |
-| Windows | `BAE-0.2.16-x86_64-windows.zip` | Windows 10 21H2 或更新版本、Windows 11，64 位（x64），支持 Direct3D 12 的显卡 |
+| Mac（Apple 芯片） | `BAE-<版本>-aarch64-macos.dmg` | macOS 12 或更新版本 |
+| Mac（Intel 处理器） | `BAE-<版本>-x86_64-macos.dmg` | macOS 12 或更新版本，从 BAE 0.2.18 起提供 |
+| Windows | `BAE-<版本>-x86_64-windows.zip` | Windows 10 21H2 或更新版本、Windows 11，64 位（x64），支持 Direct3D 12 的显卡 |
 
 ## Mac
 
+打开“苹果菜单 ▸ 关于本机”。“芯片”写着 Apple M 系列（如 M1、M2）的下 **aarch64**，“处理器”写着 Intel 的下 **x86_64**。
+
+- Intel Mac 下成 Apple 芯片版时，可能会提示“无法打开应用程序‘BAE’，因为这台 Mac 不支持它”。请换下 `x86_64-macos.dmg`。
+- Apple 芯片的 Mac 下成 Intel 版时，可能会提示安装 [Rosetta](https://support.apple.com/zh-cn/102527)，已装过的也可能直接打开。换成 `aarch64-macos.dmg` 跑得更快。自动更新只会更新已安装的那一版，换架构需要手动下载。
+
+Intel 版用系统自带的解码。不要安装 arm64 的解码组件。AE 效果插件请选带 x86_64 代码的 Mac 版或通用版。Apple 芯片版会跳过只有 Intel 代码的 AE 效果插件。
+
+### 安装和首次打开
+
 1. 打开 DMG，把其中的 `BAE.app` 拖到旁边的“应用程序”（Applications）文件夹，推出磁盘映像。
 2. 双击打开 BAE。BAE 用的是本地临时签名（ad hoc），没有 Developer ID 签名，也没有经过苹果公证，所以第一次打开时系统会说无法验证这个应用。先关掉这个提示。
-3. 打开“系统设置 → 隐私与安全性”，往下找到关于 BAE 的提示，点“仍要打开”，再确认一次“打开”（可能要输入密码）。之后就能直接打开了。
+3. 打开“系统设置 ▸ 隐私与安全性”（macOS 12 上是“系统偏好设置 ▸ 安全性与隐私 ▸ 通用”），找到关于 BAE 的提示，点“仍要打开”，再确认一次“打开”（可能要输入密码）。之后就能直接打开了。
 
 0.0.1 的 Mac 版是 ZIP：解压后同样把 `BAE.app` 拖进“应用程序”。
 
@@ -52,4 +62,4 @@
 
 ## 各版本的说明
 
-系统要求、首次打开的提示和已知问题见各版本的发布说明：[0.2.16](../releases/0.2.16.md) · [0.2.15](../releases/0.2.15.md) · [0.2.14](../releases/0.2.14.md) · [0.2.13](../releases/0.2.13.md) · [0.2.12](../releases/0.2.12.md) · [0.2.11](../releases/0.2.11.md) · [0.2.10](../releases/0.2.10.md) · [0.2.9](../releases/0.2.9.md) · [0.2.8](../releases/0.2.8.md) · [0.2.7](../releases/0.2.7.md) · [0.2.6](../releases/0.2.6.md) · [0.2.5](../releases/0.2.5.md) · [0.2.4](../releases/0.2.4.md) · [0.2.3](../releases/0.2.3.md) · [0.2.2](../releases/0.2.2.md) · [0.2.1](../releases/0.2.1.md) · [0.2.0](../releases/0.2.0.md) · [0.1.0](../releases/0.1.0.md) · [0.0.1](../releases/0.0.1.md)
+系统要求、首次打开的提示和已知问题见各版本的发布说明：[0.2.17](../releases/0.2.17.md) · [0.2.16](../releases/0.2.16.md) · [0.2.15](../releases/0.2.15.md) · [0.2.14](../releases/0.2.14.md) · [0.2.13](../releases/0.2.13.md) · [0.2.12](../releases/0.2.12.md) · [0.2.11](../releases/0.2.11.md) · [0.2.10](../releases/0.2.10.md) · [0.2.9](../releases/0.2.9.md) · [0.2.8](../releases/0.2.8.md) · [0.2.7](../releases/0.2.7.md) · [0.2.6](../releases/0.2.6.md) · [0.2.5](../releases/0.2.5.md) · [0.2.4](../releases/0.2.4.md) · [0.2.3](../releases/0.2.3.md) · [0.2.2](../releases/0.2.2.md) · [0.2.1](../releases/0.2.1.md) · [0.2.0](../releases/0.2.0.md) · [0.1.0](../releases/0.1.0.md) · [0.0.1](../releases/0.0.1.md)

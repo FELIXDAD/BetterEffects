@@ -591,6 +591,12 @@ fn add_place(
 
 impl Command for AddShapeItem {
     type Params = AddShapeItemParams;
+    bae_model::read_command_params!(AddShapeItemParams {
+        targets,
+        item,
+        color = default,
+        width = default,
+    });
     type Output = AddShapeItemOutput;
     const ID: &'static str = "shape.add_item";
     const TITLE: &'static str = "Add Shape Item";
@@ -853,6 +859,7 @@ pub fn parametric_outline(
 
 impl Command for ConvertToPath {
     type Params = ConvertToPathParams;
+    bae_model::read_command_params!(ConvertToPathParams { items, time = default });
     type Output = crate::content::ContentOutput;
     const ID: &'static str = "shape.convert_to_path";
     const TITLE: &'static str = "Convert To Bezier Path";

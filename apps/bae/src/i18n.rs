@@ -943,16 +943,16 @@ const ZH: &[(&str, &str)] = &[
 /// Adds the shell strings to the translation table (without changing the
 /// language).
 pub fn register_tables() {
-    i18n::register(ZH);
+    i18n::register_table!(ZH);
     // `bae render`'s messages (bae-render cannot reach the UI's table).
-    i18n::register(bae_render::ZH);
+    i18n::register_table!(bae_render::ZH);
     bae_host::register_words();
-    i18n::register(crate::collab::ZH);
-    i18n::register(crate::updates::ZH);
-    i18n::register(crate::ui::about::ZH);
-    i18n::register(crate::ui::downloads::ZH);
+    i18n::register_table!(crate::collab::ZH);
+    i18n::register_table!(crate::updates::ZH);
+    i18n::register_table!(crate::ui::about::ZH);
+    i18n::register_table!(crate::ui::downloads::ZH);
     bae_update::register_words();
-    i18n::register(bae_ui_collab::ZH);
+    i18n::register_table!(bae_ui_collab::ZH);
 }
 
 /// Registers the shell strings and picks the system language: `BAE_LANG`, then

@@ -270,6 +270,7 @@ pub struct ReduceProjectParams {
 
 impl Command for ReduceProject {
     type Params = ReduceProjectParams;
+    bae_model::read_command_params!(ReduceProjectParams { items });
     type Output = CleanUpOutput;
     const ID: &'static str = "item.reduce";
     const TITLE: &'static str = "Reduce Project";

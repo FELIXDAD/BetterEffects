@@ -22,7 +22,7 @@
 <p align="center"><sub>BAE is short for BetterEffects. Works with After Effects projects. BAE is an independent program and is not affiliated with Adobe. After Effects is a trademark of Adobe.</sub></p>
 
 <!-- Point "See how it works" at the film once it is out. -->
-<h3 align="center"><a href="https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.16"><ins>Download BAE</ins></a> &nbsp;·&nbsp; <a href="#what-it-does"><ins>See how it works →</ins></a> &nbsp;·&nbsp; <a href="https://github.com/FELIXDAD/bae-promo-film"><ins>Promo film project</ins></a></h3>
+<h3 align="center"><a href="https://github.com/FELIXDAD/BetterEffects/releases/latest"><ins>Download BAE</ins></a> &nbsp;·&nbsp; <a href="#what-it-does"><ins>See how it works →</ins></a> &nbsp;·&nbsp; <a href="https://github.com/FELIXDAD/bae-promo-film"><ins>Promo film project</ins></a></h3>
 
 <p align="center">
   <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/bae-hero.jpg" alt="BAE with the blue motion project: composition, timeline and Properties panel; bottom right, the real record of Claude's MCP calls that built this project" width="960">
@@ -211,10 +211,14 @@ Export: MP4 and MOV (H.264, HEVC, plus ProRes on the Mac), PNG / JPEG / TIFF / T
 
 ## Install
 
-Download the file for your system from the [0.2.16 release page](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.16). If you can’t reach GitHub, download it from the [BAE website](https://rimlight.studio/docs/bae/#download).
+Download the file for your system from the [latest release](https://github.com/FELIXDAD/BetterEffects/releases/latest). If you can’t reach GitHub, download it from the [BAE website](https://rimlight.studio/docs/bae/#download).
 
-- **Mac**: `aarch64-macos.dmg`, Apple silicon, macOS 12 or later. Drag BAE into Applications.
+- **Mac** (macOS 12 or later) — Open Apple menu ▸ About This Mac. For an Apple M-series chip, download `aarch64-macos.dmg`. For an Intel processor, download `x86_64-macos.dmg` (available from 0.2.18). Open the DMG and drag BAE into Applications.
 - **Windows**: `x86_64-windows.zip`, Windows 10 / 11, 64-bit. Unzip everything and run `bae.exe`.
+
+See the [0.2.17 release notes](docs/releases/0.2.17.md) for the previous release. Intel Mac support starts with 0.2.18.
+
+If your Intel Mac says “You can’t open the application ‘BAE’ because this application is not supported on this Mac,” check that you downloaded the Intel build. If your Apple silicon Mac asks for Rosetta, download the `aarch64` build.
 
 <details>
 <summary>Mac blocks the first launch? Read this</summary>
@@ -236,7 +240,7 @@ On Windows, if you see "Windows protected your PC", click More info, then Run an
 - Some CC effects match AE only when AE is installed, because BAE then renders them with AE's own plug-ins. Without AE, BAE's own versions look noticeably different.
 - `wiggle()` and `random()` move by the same amount and at the same pace as in AE, but the exact value on a given frame differs.
 - Floating panels on Windows are still drawn inside the main window.
-- No Intel Mac or Linux builds yet.
+- No Linux build yet.
 
 ## Reporting a problem
 

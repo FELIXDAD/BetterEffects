@@ -231,7 +231,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         let app = assemble_macos_bundle(&ws, binaries, &version, build_time(), &stage)?;
         // (Its signature is of that, too.)
         write_list(&app, official)?;
-        sign_bundle_ad_hoc(&app)?;
+        sign_bundle_ad_hoc(&app, &target)?;
         // The disk image holds BAE.app and a link to /Applications to drag it
         // onto, as Mac installers do, in a window that says so.
         #[cfg(unix)]
@@ -553,25 +553,37 @@ fn check_exe_resources(exe: &Path) -> Result<()> {
 /// `Contents/_CodeSignature/CodeResources`). No hardened runtime: it would turn on library
 /// validation, and BAE loads unsigned plugin libraries. A Developer ID signature and
 /// notarization replace this once there is an Apple developer account.
-fn sign_bundle_ad_hoc(app: &Path) -> Result<()> {
+fn sign_bundle_ad_hoc(app: &Path, target: &Target) -> Result<()> {
+    for code in macos_signing_order(app)? {
+        sign_ad_hoc(&code, target)?;
+    }
+    verify_bundle_signature(app)
+}
+
+fn macos_signing_order(app: &Path) -> Result<Vec<PathBuf>> {
     let macos = app.join("Contents").join("MacOS");
     let mut executables = fs::read_dir(&macos)
         .with_context(|| format!("failed to read {}", macos.display()))?
         .map(|entry| entry.map(|e| e.path()))
         .collect::<io::Result<Vec<_>>>()?;
-    executables.sort();
-    for code in executables.iter().map(PathBuf::as_path).chain([app]) {
-        sign_ad_hoc(code)?;
-    }
-    verify_bundle_signature(app)
+    // codesign can treat the main executable as its enclosing bundle. On Intel
+    // the linker leaves helpers unsigned, so they must already be sealed here.
+    executables.sort_by_key(|path| path.ends_with(APP_BIN));
+    executables.push(app.to_owned());
+    Ok(executables)
 }
 
 /// Signs one executable or bundle as a package has it.
-pub(crate) fn sign_ad_hoc(code: &Path) -> Result<()> {
+pub(crate) fn sign_ad_hoc(code: &Path, target: &Target) -> Result<()> {
     // Match the shipped arm64 bundle even on macOS 15, where codesign defaults to 4 KiB.
+    let page = if target.arch() == "aarch64" {
+        "16384"
+    } else {
+        "4096"
+    };
     util::run(
         Command::new("codesign")
-            .args(["--force", "--sign", "-", "--pagesize", "16384"])
+            .args(["--force", "--sign", "-", "--pagesize", page])
             .arg(code),
     )
 }
@@ -922,6 +934,19 @@ fn civil_from_days(days: u64) -> (u64, u8, u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intel_mac_signs_the_helper_before_the_main_executable_and_bundle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("BAE.app");
+        let macos = app.join("Contents").join("MacOS");
+        fs::create_dir_all(&macos).unwrap();
+        let main = macos.join(APP_BIN);
+        let runner = macos.join(AEX_RUNNER_BIN);
+        fs::write(&main, b"main").unwrap();
+        fs::write(&runner, b"runner").unwrap();
+        assert_eq!(macos_signing_order(&app).unwrap(), [runner, main, app]);
+    }
 
     /// Nobody gets a BAE that takes its updates from somewhere else.
     #[test]

@@ -2636,11 +2636,16 @@ impl Panel for CompositionViewer {
 
         // Selection: bounding boxes, handles, anchor points (AE draws them in the
         // layer's label color).
-        let selected = session.lock().selected_layers.clone();
+        let (selected, key_view) = {
+            let s = session.lock();
+            (s.selected_layers.clone(), select_tool::KeyView::of(&s))
+        };
         let outer = Affine::new(DMat4::IDENTITY);
         // Editing the points of a path: AE hides the layer's box and anchor.
         let points_edited = tool == Tool::Selection
-            && (self.select.path_editing()
+            && key_view != select_tool::KeyView::Layers
+            && (key_view.editing()
+                || self.select.path_editing()
                 || !self.select.vertices.is_empty()
                 || !select_tool::targeted_paths(cx.stage, &session.lock(), &self.select.vertices)
                     .is_empty());
@@ -2735,7 +2740,7 @@ impl Panel for CompositionViewer {
         }
 
         // View Options' masks and the bar's Toggle Mask and Shape Path Visibility.
-        if controls.masks && opts.paths {
+        if controls.masks && opts.paths && key_view != select_tool::KeyView::Layers {
             overlay::masks(&painter, cx.stage, &comp, &view, &selected);
         }
         particle_guides::paint(
@@ -3121,6 +3126,7 @@ impl Panel for CompositionViewer {
                         &view,
                         effective,
                         &painter,
+                        &key_view,
                     )
                 })
         };
@@ -3666,11 +3672,11 @@ pub(crate) use zh::ZH;
 
 /// Registers this module's Chinese strings and panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
-    bae_ui::i18n::register(view_options::ZH);
-    bae_ui::i18n::register(start::ZH);
-    bae_ui::i18n::register(display::ZH);
-    bae_ui::i18n::register(navigator::ZH);
+    bae_ui::i18n::register_table!(ZH);
+    bae_ui::i18n::register_table!(view_options::ZH);
+    bae_ui::i18n::register_table!(start::ZH);
+    bae_ui::i18n::register_table!(display::ZH);
+    bae_ui::i18n::register_table!(navigator::ZH);
     crate::register_panel(
         app,
         "composition",

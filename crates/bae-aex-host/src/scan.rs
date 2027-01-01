@@ -1563,7 +1563,35 @@ mod adobe_tests {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
-    use crate::testing::{bundle, pipl_props};
+    use crate::testing::{bundle, pascal_bytes, pipl_props};
+
+    #[test]
+    fn intel_mac_and_apple_silicon_scan_only_their_own_entry_points() {
+        let root = tempfile::tempdir().unwrap();
+        let intel = root.path().join("Intel.plugin");
+        let apple = root.path().join("Apple.plugin");
+        for (path, code, name) in [(&intel, b"mi64", "Intel"), (&apple, b"ma64", "Apple")] {
+            bundle(
+                path,
+                &pipl_props(&[
+                    (b"kind", b"eFKT".to_vec()),
+                    (code, pascal_bytes("EffectMain")),
+                    (b"eMNA", pascal_bytes(name)),
+                ]),
+            );
+        }
+        let found = scan(&[root.path().to_owned()]);
+        let (ours, other) = if cfg!(target_arch = "x86_64") {
+            (intel, apple)
+        } else {
+            (apple, intel)
+        };
+        assert_eq!(found.effects.len(), 1);
+        assert_eq!(found.effects[0].path, ours);
+        assert_eq!(found.skipped.len(), 1);
+        assert_eq!(found.skipped[0].path, other);
+        assert!(found.skipped[0].why.starts_with(NO_CODE));
+    }
 
     #[test]
     fn scanning_finds_bundles_in_subfolders_and_skips_what_ae_skips() {

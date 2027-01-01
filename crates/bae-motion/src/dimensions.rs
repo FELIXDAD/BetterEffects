@@ -40,6 +40,7 @@ pub struct SeparateDimensionsParams {
 
 impl Command for SeparateDimensions {
     type Params = SeparateDimensionsParams;
+    bae_model::read_command_params!(SeparateDimensionsParams { layers, separated = default });
     type Output = ();
     const ID: &'static str = "transform.separate_dimensions";
     const TITLE: &'static str = "Separate Dimensions";
