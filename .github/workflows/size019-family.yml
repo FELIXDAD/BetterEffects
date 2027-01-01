@@ -1,0 +1,59 @@
+name: Measure all Loro packages and cold import libraries
+on:
+  push:
+    branches: [tmp/size-019-family]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+  BAE_BUILD_SHA: 7ce9150cd4fcee86e3b65501d95e495d7cbdb9df
+jobs:
+  pair:
+    runs-on: windows-latest
+    timeout-minutes: 230
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: |
+          cp tools/ci/size019*.py "$RUNNER_TEMP/"
+          git switch --detach "$BAE_BUILD_SHA"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure base
+        if: success()
+        run: python -u "$RUNNER_TEMP/size019_probes.py" base
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: family-base
+          path: ${{ runner.temp }}/reports/base/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Measure family
+        if: always() && !cancelled()
+        run: python -u "$RUNNER_TEMP/size019_probes.py" family
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: family-family
+          path: ${{ runner.temp }}/reports/family/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Measure inputs
+        if: always() && !cancelled()
+        run: python -u "$RUNNER_TEMP/size019_probes.py" inputs
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: family-inputs
+          path: ${{ runner.temp }}/reports/inputs/
+          retention-days: 3
+          if-no-files-found: error
