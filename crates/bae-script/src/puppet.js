@@ -111,6 +111,8 @@
         Object.defineProperty(p, "canSetExpression", { get: function () { return KINDS.indexOf(kind()) > 1; } });
       return p;
     }
+    // Mark the mover before group() decides which methods to wrap.
+    hide(moveTo, "_moves", true);
     var self = group(pin.name, list[2] + " Atom", parent, function () { return list[5].map(property); }, {
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
       get name() { return H("nameOf", { path: path }); },
@@ -119,7 +121,6 @@
       moveTo: moveTo,
     });
     hide(self, "_path", path);
-    hide(moveTo, "_moves", true);
     named(self, list[5].map(function (d) { return d[3]; }));
     // Among those of its list; the effect has the pins of them all in one row.
     function moveTo(index) {
