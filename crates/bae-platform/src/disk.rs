@@ -169,13 +169,21 @@ pub fn on_network_volume(path: &Path) -> bool {
         const CEPH_SUPER_MAGIC: i64 = 0x00c3_6400;
         #[allow(clippy::unnecessary_cast)]
         let magic = fs.f_type as i64;
+        if magic == FUSE_SUPER_MAGIC {
+            use std::os::unix::fs::MetadataExt as _;
+            let Ok(meta) = path.metadata() else {
+                return false;
+            };
+            let device = format!("{}:{}", libc::major(meta.dev()), libc::minor(meta.dev()));
+            return std::fs::read("/proc/self/mountinfo")
+                .is_ok_and(|table| remote_fuse(&table, device.as_bytes()));
+        }
         matches!(
             magic,
             NFS_SUPER_MAGIC
                 | SMB_SUPER_MAGIC
                 | SMB2_SUPER_MAGIC
                 | CIFS_SUPER_MAGIC
-                | FUSE_SUPER_MAGIC
                 | V9FS_MAGIC
                 | AFS_SUPER_MAGIC
                 | CEPH_SUPER_MAGIC
@@ -186,6 +194,28 @@ pub fn on_network_volume(path: &Path) -> bool {
         let _ = path;
         false
     }
+}
+
+/// Match the device the kernel resolved, including through symlinks and bind mounts.
+/// Field 3 is major:minor. Optional fields precede the "-" and filesystem type.
+/// Mount paths are escaped byte strings and need not be UTF-8.
+#[cfg(target_os = "linux")]
+fn remote_fuse(mounts: &[u8], device: &[u8]) -> bool {
+    mounts.split(|&b| b == b'\n').any(|line| {
+        let mut fields = line.split(|&b| b == b' ');
+        fields.nth(2) == Some(device)
+            && fields.any(|field| field == b"-")
+            && matches!(
+                fields.next(),
+                Some(
+                    b"fuse.sshfs"
+                        | b"fuse.rclone"
+                        | b"fuse.gvfsd-fuse"
+                        | b"fuse.davfs"
+                        | b"fuse.davfs2"
+                )
+            )
+    })
 }
 
 /// Why writing a file failed, in the terms a user can act on. Saving a project
@@ -280,6 +310,24 @@ pub fn win32_error(hresult: i32) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_a_remote_fuse_device_is_a_network_volume() {
+        for kind in ["sshfs", "rclone", "gvfsd-fuse", "davfs", "davfs2"] {
+            let table = format!(
+                "12 1 0:18 / /share\\040name rw shared:2 - fuse.{kind} disk rw\n\
+                 13 1 8:7 / /usb rw - fuseblk disk rw\n\
+                 14 1 0:19 / /app rw - fuse.AppImage app ro\n\
+                 15 1 0:20 / /local rw - fuse disk rw\n"
+            );
+            assert!(remote_fuse(table.as_bytes(), b"0:18"), "{kind}");
+            for local in ["8:7", "0:19", "0:20", "0:1", "0:180"] {
+                assert!(!remote_fuse(table.as_bytes(), local.as_bytes()), "{local}");
+            }
+        }
+        assert!(!remote_fuse(b"1 0 0:18 / /path rw", b"0:18"));
+    }
 
     /// A file that is here, and one that is not (`attrib +O` marks it as OneDrive does).
     #[test]
