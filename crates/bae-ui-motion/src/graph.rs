@@ -3,7 +3,7 @@
 //!
 //! - **Shown properties** (Show Properties menu): the selected properties, the
 //!   animated properties of the selected layers, the Graph Editor Set — any union.
-//! - **Graph type**: Auto-Select (speed graph for spatial properties, value graph for
+//! - **Graph type**: Auto-Select (speed graph for spatial properties and paths, value graph for
 //!   the others), Edit Value Graph, Edit Speed Graph; the other type can be drawn
 //!   behind as the reference graph.
 //! - **Editing**: click / Shift-click / marquee selection, Alt-click a segment selects
@@ -41,6 +41,8 @@ use crate::actions::{self, ids};
 use crate::session::SharedSession;
 use crate::timeline::{MarqueeMode, TimeAxis};
 
+mod paths;
+
 /// Height of the button bar at the bottom of the Graph Editor.
 pub(crate) const BAR_H: f32 = 24.0;
 /// Pick radius of keys and handles, in points.
@@ -58,7 +60,7 @@ const MIN_ARM: f32 = 6.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum GraphType {
-    /// Speed graph for spatial properties, value graph for the others.
+    /// Speed graph for spatial properties and paths, value graph for the others.
     Auto,
     Value,
     Speed,
@@ -229,6 +231,8 @@ pub(crate) struct Prop {
     pub spec: AttrSpec,
     /// One temporal ease drives the distance along a motion path.
     pub spatial: bool,
+    /// Path geometry has segment progress instead of numeric components.
+    progress: bool,
     /// Dimensions drawn (2 for Position / Scale of 2D layers).
     pub dims: usize,
     /// Constrain Proportions, or None for properties without a chain.
@@ -257,6 +261,9 @@ impl Prop {
 
     /// Keyframe seconds per comp second (100 / stretch).
     fn rate(&self) -> f64 {
+        if self.progress {
+            return 1.0;
+        }
         let s = if self.timing.stretch.abs() < 1.0 {
             100.0
         } else {
@@ -306,7 +313,11 @@ impl Prop {
 
     /// Whether handles of this property can be edited in the current graph.
     fn has_handles(&self) -> bool {
-        !self.shared && !self.turn && (self.speed || !self.spatial)
+        !self.shared && !self.turn && (self.speed || (!self.spatial && !self.progress))
+    }
+
+    fn read_only(&self) -> bool {
+        self.progress && !self.speed
     }
 
     /// Number of curves drawn for the current graph type.
@@ -457,7 +468,8 @@ fn make_prop(
     } else {
         return None;
     };
-    let n = comps(first)?.len();
+    let progress = matches!(first, Value::Bezier(_));
+    let n = if progress { 1 } else { comps(first)?.len() };
     let kind = bae_anim::schema::curve_kind(attr, &spec);
     let spatial = kind == CurveKind::Spatial;
     let shared = matches!(first, Value::Color(_));
@@ -469,7 +481,7 @@ fn make_prop(
         n
     };
     let speed = match settings.graph_type {
-        GraphType::Auto => spatial,
+        GraphType::Auto => spatial || progress,
         GraphType::Value => false,
         GraphType::Speed => true,
     };
@@ -478,6 +490,7 @@ fn make_prop(
         attr: attr.to_owned(),
         layer: layer.clone(),
         spatial,
+        progress,
         dims,
         chain: if n > 1 && kind == CurveKind::PerDimension && !shared {
             query::chain_attr(stage, path, attr).map(|_| query::constrained(stage, path, attr))
@@ -1180,6 +1193,9 @@ fn handle_segment(p: &Prop, key: Time, side: Side) -> Option<(Time, &Keyframe, T
 /// line would have. Spatial properties use the straight distance.
 fn segment_speed(p: &Prop, key: Time, dim: usize, side: Side) -> Option<f64> {
     let (t, k, neighbour) = handle_segment(p, key, side)?;
+    if p.progress {
+        return Some(1.0);
+    }
     let dt = (neighbour - t).as_seconds().abs().max(1e-9);
     let a = comps(&k.value)?;
     let b = comps(&p.spec.keyframes.get(&neighbour)?.value)?;
@@ -1880,8 +1896,10 @@ impl GraphEditor {
             .iter()
             // On a shared corner the visible yellow square wins. The
             // exposed rim of the white grip still scales the selection.
-            .filter(|k| k.pos.distance(pos) <= PICK
-                && (grip.is_none() || (k.pos - pos).abs().max_elem() <= KEY_HALF))
+            .filter(|k| {
+                k.pos.distance(pos) <= PICK
+                    && (grip.is_none() || (k.pos - pos).abs().max_elem() <= KEY_HALF)
+            })
             .min_by(|a, b| a.pos.distance(pos).total_cmp(&b.pos.distance(pos)))
         {
             return Hit::Key(k.clone());
@@ -1903,6 +1921,9 @@ impl GraphEditor {
 
     fn segment(f: &Frame, pos: Pos2) -> Hit {
         for (pi, sampled) in f.pieces.iter().enumerate() {
+            if f.props[pi].read_only() {
+                continue;
+            }
             let va = &f.vaxes[pi];
             for piece in &sampled.pieces {
                 for w in piece.pts.windows(2) {
@@ -1946,7 +1967,8 @@ impl GraphEditor {
         let mut area = Rect::from_min_max(rect.min, pos2(rect.right(), bar.top()));
         let props = shown_props(stage, &info.path, session, &self.settings);
         // Keys of locked layers cannot be selected or edited (AE).
-        let editable = |p: &Prop| query::locked_layer_of(stage, &p.path).is_none();
+        let editable =
+            |p: &Prop| !p.read_only() && query::locked_layer_of(stage, &p.path).is_none();
         if self.settings.show_expression_editor {
             area.max.y = self.expression_editor(ui, cx, session, &props, area);
         }
@@ -2169,7 +2191,7 @@ impl GraphEditor {
                 && let Hit::Key(k) = hit
             {
                 let p = &frame.props[k.prop];
-                let text = key_tooltip(stage, info, p, &k);
+                let text = key_tooltip(stage, info, p, &k, &frame.vaxes[k.prop]);
                 resp.clone().on_hover_ui_at_pointer(|ui| {
                     ui.label(text);
                 });
@@ -2615,7 +2637,9 @@ impl GraphEditor {
             }
             return Some(e.data.clone());
         }
-        let data = if let Some(curve) = p.curve() {
+        let data = if p.progress {
+            paths::sample(p, axis, area, speed)
+        } else if let Some(curve) = p.curve() {
             let mut original = Sampled::new(
                 sample(p, &curve, axis, area.left(), area.right(), speed),
                 key_values(p, &curve, speed),
@@ -2666,7 +2690,8 @@ impl GraphEditor {
         };
         for (pi, p) in f.props.iter().enumerate() {
             let expression = expressions.filter(|_| {
-                p.spec.expression.as_ref().is_some_and(|e| e.enabled)
+                !p.progress
+                    && p.spec.expression.as_ref().is_some_and(|e| e.enabled)
                     && self.settings.post_expressions.contains(&p.id())
             });
             let Some(data) = self.sampled(p, axis, area, p.speed, expression) else {
@@ -2759,7 +2784,9 @@ impl GraphEditor {
             let fp = &f.props[fi];
             let step = nice_step(va.hi - va.lo, f64::from((va.bottom - va.top) / 40.0));
             let mut v = (va.lo / step).ceil() * step;
-            let suffix = if fp.speed {
+            let suffix = if fp.progress {
+                String::new()
+            } else if fp.speed {
                 format!("{}/{}", unit(&fp.attr).trim(), tr("sec"))
             } else {
                 unit(&fp.attr)
@@ -2923,23 +2950,26 @@ impl GraphEditor {
     }
 }
 
-fn key_tooltip(stage: &Stage, info: &CompInfo, p: &Prop, k: &KeyPt) -> String {
+fn key_tooltip(stage: &Stage, info: &CompInfo, p: &Prop, k: &KeyPt, axis: &VAxis) -> String {
     let layer = query::display_name_of(stage, &p.layer);
     let ty = stage.prim(&p.path).and_then(|v| v.prim_type().cloned());
     let name = crate::common::attr_label(ty.as_ref(), &p.attr, p.dims == 3);
-    let value = p
-        .spec
-        .keyframes
-        .get(&k.key.time)
-        .and_then(|kf| comps(&kf.value))
-        .map(|c| {
-            c.iter()
-                .take(p.dims)
-                .map(|v| fmt_num(*v))
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_default();
+    let value = if p.progress {
+        fmt_num(axis.v(k.pos.y))
+    } else {
+        p.spec
+            .keyframes
+            .get(&k.key.time)
+            .and_then(|kf| comps(&kf.value))
+            .map(|c| {
+                c.iter()
+                    .take(p.dims)
+                    .map(|v| fmt_num(*v))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default()
+    };
     format!(
         "{layer}: {name}\n{}  {value}{}",
         crate::common::timecode(info, p.comp(k.key.time)),
@@ -3289,7 +3319,15 @@ impl GraphEditor {
             .filter(|k| f.props.iter().any(|p| p.path == k.path && p.attr == k.attr))
             .cloned()
             .collect();
-        let has_keys = !selected.is_empty();
+        // The global key commands act on the entire selection, including
+        // path keys that were selected before switching to the value graph.
+        let has_keys = !selected.is_empty()
+            && !f.props.iter().any(|p| {
+                p.read_only()
+                    && selected
+                        .iter()
+                        .any(|k| p.path == k.path && p.attr == k.attr)
+            });
         #[cfg(test)]
         self.last.buttons.clear();
         let mut x = bar.left() + 4.0;
@@ -3787,6 +3825,7 @@ mod tests {
             layer: PrimPath::new("/l").unwrap(),
             spec,
             spatial,
+            progress: false,
             dims,
             chain: None,
             shared: false,
