@@ -1,0 +1,142 @@
+name: Team release selection and remaining native checks
+on:
+  push:
+    branches: [tmp/connect-release-pick-018]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Install Linux development dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev
+          pkg-config --modversion fontconfig
+      - name: Confirm the previous code cannot offer one release or use the shared picker
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD^ --staged --worktree -- crates/bae-update
+          git apply --index --unidiff-zero tools/ci/version-red.patch
+          git restore --source=HEAD^2 --staged --worktree -- crates/bae-ui-collab/src/setup.rs
+          git apply --index --unidiff-zero tools/ci/picker-red.patch
+          if cargo test --locked -p bae-update --lib a_team_offers_its_exact_release >"$RUNNER_TEMP/offer" 2>&1; then exit 1; fi
+          grep -E 'error.*no method.*offer_release' "$RUNNER_TEMP/offer" || { tail -65 "$RUNNER_TEMP/offer"; exit 1; }
+          if cargo test --locked -p bae-ui-collab --lib only_a_chosen_footage_folder >"$RUNNER_TEMP/folder" 2>&1; then exit 1; fi
+          grep -E 'error.*cannot find function.*choose_folder' "$RUNNER_TEMP/folder" || { tail -65 "$RUNNER_TEMP/folder"; exit 1; }
+      - name: Restore the two features and check only their new cases
+        if: "!cancelled()"
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD --staged --worktree -- crates/bae-update crates/bae-ui-collab/src/setup.rs
+          cargo test --locked -p bae-update --lib a_team_offers_its_exact_release
+          cargo test --locked -p bae-ui-collab --lib only_a_chosen_footage_folder
+      - name: Lint updated setup and version selection
+        if: "!cancelled()"
+        run: |
+          cargo clippy --locked --no-deps --keep-going -p bae-update -p bae-ui-collab --all-targets -- -D warnings
+  windows-check:
+    needs: focused
+    if: "!cancelled()"
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Check the prior credential behavior and missing identity API
+        run: |
+          set -euo pipefail
+          path=crates/bae-platform/src
+          git restore --source=HEAD^4 --staged --worktree -- "$path"
+          if cargo test --locked -p bae-platform --lib system_credential_round_trip -- --ignored >"$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E 'system_credential_round_trip.*FAILED' "$RUNNER_TEMP/old" && grep -F 'left: Err(Keychain)' "$RUNNER_TEMP/old" && grep -F 'right: Err(Missing)' "$RUNNER_TEMP/old" || { tail -50 "$RUNNER_TEMP/old"; exit 1; }
+          git restore --source=HEAD^5 --staged --worktree -- "$path"
+          if cargo test --locked -p bae-platform --lib generated_host_keeps_its_pin -- --ignored >"$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E 'error.*(unresolved import|could not find|cannot find function).*(host|forget_identity)' "$RUNNER_TEMP/old" || { tail -50 "$RUNNER_TEMP/old"; exit 1; }
+      - name: Window controls and two live documents on isolated virtual interfaces
+        if: "!cancelled()"
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD --staged --worktree -- crates/bae-platform/src
+          git restore --source=HEAD^6 --worktree -- apps/bae/src/document.rs apps/bae/src/team_host.rs crates/bae-platform/src/invitation/tls.rs
+          export BAE_CI_OWNER="$(openssl rand -hex 32)"
+          if ! cargo test --locked -p bae-shell --lib -- registers_the_bae_url_without_reassigning_a_project_file teams_open_the_manual_connection_dialog the_hub_dialog_asks_for_address_project_and_token collaborate_has_no_sharing_or_disconnecting team_invitation_review_requires_an_explicit_click team_folder_respects_relative_structure_and_ambiguous_names native_invite_and_migrate_a_live_document >"$RUNNER_TEMP/window.log" 2>&1; then
+            grep -E '^error|^ *-->|^test .* (FAILED|ok)$|^thread .*panicked at|^test result:|^assertion failed:|^the shared documents did not converge|^error\[' "$RUNNER_TEMP/window.log" | tail -65
+            exit 1
+          fi
+          grep -E '^test .* (FAILED|ok)$|^test result:' "$RUNNER_TEMP/window.log"
+          grep -E 'native_invite_and_migrate_a_live_document .*ok' "$RUNNER_TEMP/window.log"
+      - name: Lint the original native application without test fixtures
+        if: "!cancelled()"
+        run: |
+          git restore --source=HEAD --staged --worktree -- apps/bae/src/document.rs apps/bae/src/team_host.rs crates/bae-platform/src/invitation/tls.rs
+          cargo clippy --locked --no-deps -p bae-shell --all-targets -- -D warnings
+  windows-ui:
+    needs: windows-check
+    if: "!cancelled()"
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Build the native application without any virtual adapters
+        run: cargo build --locked -p bae
+      - name: Review a forwarded link and invite a second desktop profile
+        run: |
+          python -m pip install --quiet pillow comtypes
+          python -X utf8 -u tools/windows/team_review.py target/debug/bae.exe
+  mac-lint:
+    needs: windows-ui
+    if: "!cancelled()"
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Check the fixed setup import and window registration
+        run: cargo clippy --locked --no-deps -p bae-shell --all-targets -- -D warnings

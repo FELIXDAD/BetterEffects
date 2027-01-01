@@ -1,0 +1,25 @@
+diff --git a/crates/bae-ui-collab/src/setup.rs b/crates/bae-ui-collab/src/setup.rs
+index 3bf2e9ef93f..0e1f7978df0 100644
+--- a/crates/bae-ui-collab/src/setup.rs
++++ b/crates/bae-ui-collab/src/setup.rs
+@@ -387,0 +388,20 @@ mod tests {
++    fn only_a_chosen_footage_folder_restarts_the_scan() {
++        use bae_ui::files::{FilePicker, OpenRequest, SharedFilePicker};
++        struct Choice(Option<PathBuf>);
++        impl FilePicker for Choice {
++            fn open(&self, _: &OpenRequest) -> Vec<PathBuf> {
++                panic!("a project picker cannot select a footage directory")
++            }
++            fn pick_folder(&self, _: &str) -> Option<PathBuf> {
++                self.0.clone()
++            }
++        }
++        let mut resources = bae_app::Resources::new();
++        assert_eq!(choose_folder(&resources), None);
++        resources.insert(SharedFilePicker::new(Choice(None)));
++        assert_eq!(choose_folder(&resources), None);
++        let selected = std::env::temp_dir();
++        resources.insert(SharedFilePicker::new(Choice(Some(selected.clone()))));
++        assert_eq!(choose_folder(&resources), Some(selected));
++    }
++    #[test]

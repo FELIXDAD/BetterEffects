@@ -3,7 +3,7 @@
 use crate::document::Document;
 use bae_app::Resources;
 use bae_model::{
-    PrimType, Stage,
+    PrimType,
     asset::{self, AssetResolver},
 };
 use bae_platform::{AppDirs, connections::Place};
@@ -28,7 +28,6 @@ pub fn for_join(resources: &Resources, document: &Document) -> Option<Setup> {
     Some(Setup {
         project: project.clone(),
         read_only: document.read_only(),
-        folder: Box::new(|| rfd::FileDialog::new().pick_folder()),
         status: Box::new(move |name| {
             let Some(service) = &status else {
                 return Installation::Unlisted;
@@ -77,6 +76,18 @@ pub fn for_join(resources: &Resources, document: &Document) -> Option<Setup> {
             )?;
             let mut report = Report {
                 version: peer.version.clone(),
+                version_action: peer.version.as_deref().and_then(|number| {
+                    use bae_update::Version;
+                    let release = Version::parse(number)?;
+                    let local = Version::parse(bae_platform::VERSION)?;
+                    (number == release.to_string() && release != local).then_some(
+                        if release > local {
+                            "Update"
+                        } else {
+                            "Release Page"
+                        },
+                    )
+                }),
                 team: Some(team.name),
                 ..Default::default()
             };

@@ -27,6 +27,7 @@ pub struct Report {
     pub bytes: u64,
     pub bytes_per_second: u64,
     pub version: Option<String>,
+    pub version_action: Option<&'static str>,
     pub team: Option<String>,
 }
 
@@ -70,7 +71,13 @@ pub struct Setup {
     pub scan: Arc<Scan>,
     pub install: Box<dyn Fn(&str) + Send + Sync>,
     pub status: Box<dyn Fn(&str) -> Installation + Send + Sync>,
-    pub folder: Box<dyn Fn() -> Option<PathBuf> + Send + Sync>,
+}
+
+fn choose_folder(resources: &bae_app::Resources) -> Option<PathBuf> {
+    resources
+        .get::<bae_ui::files::SharedFilePicker>()?
+        .0
+        .pick_folder(tr("Choose Folder"))
 }
 
 pub(crate) struct Form {
@@ -173,16 +180,15 @@ impl Form {
                                 .replace("{team}", team),
                             _ => version.to_owned(),
                         };
-                        let update = report.different_version().then_some("Update");
                         if row(
                             ui,
                             "BAE Version",
                             &description,
                             !report.different_version(),
-                            update,
+                            report.version_action,
                             None,
                         ) {
-                            answer = Some(Some(("app.check_updates", serde_json::Value::Null)));
+                            answer = Some(Some(("app.check_updates", true.into())));
                         }
                         for (title, items) in
                             [("Fonts", &report.fonts), ("Plug-ins", &report.plugins)]
@@ -248,7 +254,7 @@ impl Form {
                                 Some("Choose Folder"),
                                 Some(&report.footage),
                             ) {
-                                folder = (self.setup.folder)();
+                                folder = choose_folder(cx.resources);
                                 again = folder.is_some();
                             }
                         }
@@ -359,6 +365,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("BAE Version", "BAE 版本"),
     ("Update", "更新"),
+    ("Release Page", "查看该版本"),
     ("Fonts", "字体"),
     ("Plug-ins", "插件"),
     ("Missing Fonts", "缺少字体"),
@@ -383,6 +390,26 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_chosen_footage_folder_restarts_the_scan() {
+        use bae_ui::files::{FilePicker, OpenRequest, SharedFilePicker};
+        struct Choice(Option<PathBuf>);
+        impl FilePicker for Choice {
+            fn open(&self, _: &OpenRequest) -> Vec<PathBuf> {
+                panic!("a project picker cannot select a footage directory")
+            }
+            fn pick_folder(&self, _: &str) -> Option<PathBuf> {
+                self.0.clone()
+            }
+        }
+        let mut resources = bae_app::Resources::new();
+        assert_eq!(choose_folder(&resources), None);
+        resources.insert(SharedFilePicker::new(Choice(None)));
+        assert_eq!(choose_folder(&resources), None);
+        let selected = std::env::temp_dir();
+        resources.insert(SharedFilePicker::new(Choice(Some(selected.clone()))));
+        assert_eq!(choose_folder(&resources), Some(selected));
+    }
     #[test]
     fn opening_after_setup_remains_optional_and_never_invents_a_rate() {
         let mut report = Report::default();
