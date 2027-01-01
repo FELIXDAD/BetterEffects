@@ -227,12 +227,14 @@ impl AeToolbar {
             Some(k) => format!("{} ({k})", tr(shown.name())),
             None => tr(shown.name()).to_owned(),
         };
-        let resp = resp.on_hover_ui(|ui| {
-            ui.label(tip);
-            if let Some(detail) = pin_tip(shown) {
+        let resp = if let Some(detail) = pin_tip(shown) {
+            resp.on_hover_ui(|ui| {
+                ui.label(tip);
                 ui.label(tr(detail));
-            }
-        });
+            })
+        } else {
+            resp.on_hover_text(tip)
+        };
 
         let flyout_id = Id::new(("ae_tool_flyout", group as u8));
         let mut open_flyout = false;
@@ -825,9 +827,10 @@ fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> bool {
         theme::body(),
         color::TEXT_DIM,
     );
-    if let Some(detail) = pin_tip(tool) {
-        resp.clone().on_hover_text(tr(detail));
-    }
+    let resp = match pin_tip(tool) {
+        Some(detail) => resp.on_hover_text(tr(detail)),
+        None => resp,
+    };
     resp.clicked() || (over && released)
 }
 

@@ -215,8 +215,12 @@ fn handles(
     view: &View,
     tool: Tool,
     painter: &Painter,
+    only: Option<&[PrimPath]>,
 ) -> Vec<Handle> {
     let mut out = Vec::new();
+    if matches!(only, Some([])) {
+        return out;
+    }
     for layer in crate::common::layers_in(comp, selected) {
         let posed = std::cell::OnceCell::new();
         for (index, e) in layer
@@ -225,11 +229,23 @@ fn handles(
             .filter(|e| e.match_name == bae_render::puppet::PUPPET_EFFECT)
             .enumerate()
         {
+            if only.is_some_and(|paths| {
+                !paths
+                    .iter()
+                    .any(|p| p == &e.path || p.parent().as_ref() == Some(&e.path))
+            }) {
+                continue;
+            }
             let legacy = e
                 .param(bae_effects::effects::puppet::ENGINE)
                 .and_then(Value::as_f64)
                 == Some(1.);
             let world = layer.effect_to_comp();
+            let active_region = match tool {
+                Tool::PuppetOverlap => Some(PinKind::Overlap),
+                Tool::PuppetStarch if legacy => Some(PinKind::Starch),
+                _ => None,
+            };
             for pin in e
                 .children
                 .iter()
@@ -237,11 +253,6 @@ fn handles(
             {
                 let kind = PinKind::of(pin);
                 let region = kind == PinKind::Overlap || (legacy && kind == PinKind::Starch);
-                let active_region = match tool {
-                    Tool::PuppetOverlap => Some(PinKind::Overlap),
-                    Tool::PuppetStarch if legacy => Some(PinKind::Starch),
-                    _ => None,
-                };
                 let color = color(kind.token());
                 if pin_type(tool).is_some() && region && active_region != Some(kind) {
                     continue;
@@ -451,6 +462,16 @@ fn paint_reach(
 ) {
     let grey = Stroke::new(1.0, Color32::from_gray(170));
     for layer in crate::common::layers_in(comp, selected) {
+        if kind == "starch"
+            && !layer.effects.iter().any(|e| {
+                e.match_name == bae_render::puppet::PUPPET_EFFECT
+                    && e.param(bae_effects::effects::puppet::ENGINE)
+                        .and_then(Value::as_f64)
+                        == Some(1.)
+            })
+        {
+            continue;
+        }
         for posed in meshes(comp, layer) {
             if kind != "overlap" && !(kind == "starch" && posed.legacy) {
                 continue;
@@ -563,24 +584,18 @@ pub(crate) fn frame(
     if let Some(kind @ ("starch" | "overlap")) = pin_type(tool) {
         paint_reach(selected, comp, view, painter, kind);
     }
-    let mut handles = handles(selected, comp, view, tool, painter);
-    if pin_type(tool).is_none() {
+    let only = pin_type(tool).is_none().then(|| {
         // AE: with other tools only while the effect, a pin or one of their
         // properties is selected.
         let s = session.lock();
         let groups = s.selected_groups.iter();
-        let of: Vec<PrimPath> = groups
+        groups
             .filter_map(|id| crate::session::group_prim(id))
             .chain(s.selected_effects.iter().cloned())
             .chain(s.selected_props.iter().map(|(p, _)| p.clone()))
-            .collect();
-        handles.retain(|h| {
-            let effect = h.pin.parent();
-            of.iter()
-                .any(|p| Some(p) == effect.as_ref() || p.parent() == effect)
-        });
-    }
-    let handles = handles;
+            .collect::<Vec<_>>()
+    });
+    let handles = handles(selected, comp, view, tool, painter, only.as_deref());
     let mut picked = selected_pins(cx.stage, &session.lock());
     picked.retain(|p| handles.iter().any(|h| h.pin == *p));
     let before = picked.clone();
