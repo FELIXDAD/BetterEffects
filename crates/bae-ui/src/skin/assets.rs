@@ -9,7 +9,8 @@ use std::path::Path;
 pub struct Resources {
     pub files: BTreeMap<String, Vec<u8>>,
     pub(super) key: String,
-    pub icons: BTreeMap<String, SkinIcon>,
+    /// Sorted by name in the order of the validated icon map.
+    pub icons: Vec<(String, SkinIcon)>,
     pub background: Option<Arc<egui::ColorImage>>,
     pub(crate) atlas: Option<crate::pointers::Atlas>,
 }
@@ -114,9 +115,10 @@ impl Skin {
                 );
                 set.atlas = Some(crate::pointers::Atlas::new(image, atlas.tile, atlas.sizes));
             }
+            set.icons.reserve(extra.icons.len());
             for (key, path) in &extra.icons {
                 let bytes = load(path, 32 * 1024)?;
-                set.icons.insert(key.clone(), parse_icon(&bytes)?);
+                set.icons.push((key.clone(), parse_icon(&bytes)?));
                 set.files.insert(path.clone(), bytes);
             }
             if let Some(path) = &extra.background_file {
