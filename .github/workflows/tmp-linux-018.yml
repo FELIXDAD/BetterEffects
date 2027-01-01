@@ -1,0 +1,76 @@
+name: Linux 018 verification
+on:
+  push:
+    branches: [tmp/linux-018-verify]
+permissions:
+  contents: read
+concurrency:
+  group: linux-018-single-machine
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 115
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p results
+          df -h .
+          rustup toolchain install || rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev fonts-noto-cjk fonts-dejavu-core ffmpeg libxml2-utils desktop-file-utils shared-mime-info squashfs-tools > /dev/null
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: linux-018-verify
+          cache-on-failure: true
+          save-if: true
+      - name: Isolate the installed Chinese fonts from each other
+        run: |
+          set -eo pipefail
+          sudo apt-get install -y -q fonts-wqy-microhei fontconfig >/dev/null
+          fonts="$RUNNER_TEMP/desktop-fonts"
+          mkdir -p "$fonts"/{noto,wen,han}
+          cp /usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$fonts/noto"
+          cp /usr/share/fonts/truetype/wqy/wqy-microhei.ttc "$fonts/wen"
+          for style in Regular Bold; do
+            file="SourceHanSansSC-$style.otf"
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/2.005R/OTF/SimplifiedChinese/$file" -o "$fonts/han/$file"
+          done
+          for name in noto wen han; do
+            echo "<fontconfig><dir>/usr/share/fonts/truetype/dejavu</dir><dir>$fonts/$name</dir><cachedir>$fonts/$name/cache</cachedir></fontconfig>" > "$fonts/$name.conf"
+            export FONTCONFIG_FILE="$fonts/$name.conf"
+            fc-list :lang=zh-cn family style | head -6
+            sha256sum "$fonts/$name"/*.* >> results/font-files.txt
+          done
+
+      - name: Compare centres of the letters and numbers with the Han glyphs
+        run: |
+          set -o pipefail
+          failed=0
+          for name in noto wen han; do
+            export FONTCONFIG_FILE="$RUNNER_TEMP/desktop-fonts/$name.conf"
+            cargo test --locked -p bae-ui --lib -- linux_mixed_labels_align_to_half_a_pixel --nocapture 2>&1 | tee results/$name.txt || failed=1
+            grep -q '^1.5x ' results/$name.txt || failed=1
+          done
+          export FONTCONFIG_FILE="$RUNNER_TEMP/desktop-fonts/noto.conf"
+          cargo test --locked -p bae-shell --lib -- every_button_of_the_page_does_what_it_says 2>&1 | tee results/about.txt || failed=1
+          cargo clippy --locked -p bae-ui -p bae-ui-motion -p bae-shell --all-targets -- -D warnings 2>&1 | tee results/clippy.txt || failed=1
+          exit "$failed"
+      - name: Save results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-018-results
+          path: results
+          if-no-files-found: warn
+          retention-days: 7
