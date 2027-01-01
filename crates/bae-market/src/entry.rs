@@ -24,6 +24,7 @@ fn kind(manifest: &PluginManifest) -> Kind {
         () if Level::of(manifest) != Level::Content => Kind::Script,
         () if !manifest.effects.is_empty() => Kind::Effect,
         () if !manifest.templates.is_empty() => Kind::Template,
+        () if manifest.presets.is_empty() && !manifest.skins.is_empty() => Kind::Skin,
         () => Kind::Preset,
     }
 }
