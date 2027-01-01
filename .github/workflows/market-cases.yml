@@ -1,0 +1,39 @@
+name: Market checks schema018
+on:
+  push:
+    branches: [tmp/market018-schema018]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers >/dev/null
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - name: Check schema018
+        if: always()
+        run: |
+          git checkout -q 2f9b8303f1248ebbb4a27486abaed2fc938fbc5a
+          failed=0
+          cargo clippy --locked -p bae-plugin-manifest -p bae-plugin-expr -p bae-plugin --all-targets --no-deps -- -D warnings || failed=1
+          cargo test --locked -p bae-plugin-manifest --lib -- ae_plugin::tests diag::tests id::tests || failed=1
+          cargo test --locked -p bae-plugin-expr --lib -- tests::arithmetic_and_precedence tests::params_frame_and_functions tests::logic tests::errors || failed=1
+          cargo test --locked -p bae-plugin --test manifest -- parse_errors panel_kind_uses_the_market_1_1_rules || failed=1
+          cargo test --locked -p bae-ui-market --lib -- mine::tests one_click_installs_and_what_carries_code_is_asked_about || failed=1
+          cargo test --locked -p bae-market --lib market_skin || failed=1
+          exit $failed
