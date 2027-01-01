@@ -1231,6 +1231,10 @@ impl Workbench {
     }
 
     fn apply_panel_requests(&mut self, cx: &WorkbenchContext<'_>) {
+        if self.requests.toggle_floaters != [false; 2] {
+            self.dock
+                .toggle_floaters(std::mem::take(&mut self.requests.toggle_floaters));
+        }
         for id in std::mem::take(&mut self.requests.close) {
             self.close_panel(&id, cx);
         }

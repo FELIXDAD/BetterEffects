@@ -237,6 +237,8 @@ fn changed() {
 /// Host UI changes. Runners send only the part that changed.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Panel {
+    /// Toggle floating palettes. The flag includes the Tools palette.
+    ToggleFloaters(bool),
     /// Redraw the open effect controls and picture overlays after rendering.
     Refresh,
     /// Replace the lines in Info.
@@ -254,6 +256,8 @@ pub enum Panel {
 /// Coalesce writes from different callbacks before a panel's next frame.
 #[derive(Default)]
 pub struct Notices {
+    /// Toggle ordinary palettes and Tools independently, modulo two.
+    pub floaters: [bool; 2],
     /// One or more renderers requested a redraw.
     pub refresh: bool,
     /// Replacement text, if any.
@@ -271,6 +275,10 @@ pub struct Notices {
 impl Notices {
     fn record(&mut self, update: Panel) {
         match update {
+            Panel::ToggleFloaters(tools) => {
+                self.floaters[0] ^= true;
+                self.floaters[1] ^= tools;
+            }
             Panel::Refresh => self.refresh = true,
             Panel::Lines(lines) => {
                 self.lines = Some(lines);
@@ -321,6 +329,18 @@ pub fn notices() -> Option<Notices> {
     let mut pending = lock(&NOTICES);
     UNREAD.store(false, Ordering::Release);
     pending.take()
+}
+
+#[test]
+fn palette_toggles_preserve_tools_parity() {
+    let mut pending = Notices::default();
+    pending.record(Panel::ToggleFloaters(false));
+    assert_eq!(pending.floaters, [true, false]);
+    pending.record(Panel::ToggleFloaters(true));
+    assert_eq!(pending.floaters, [false, true]);
+    pending.record(Panel::ToggleFloaters(true));
+    pending.record(Panel::ToggleFloaters(false));
+    assert_eq!(pending.floaters, [false, false]);
 }
 
 #[test]
