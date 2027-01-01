@@ -344,11 +344,11 @@ impl Updates {
                 tr("This copy was changed. If you switch to the official one, yours is kept.")
                     .to_owned(),
             ),
-            Status::Downloading { version, done, size } => (
+            Status::Downloading { version, progress, size } => (
                 named("Downloading BAE {version}", version),
                 match size {
                     0 => String::new(),
-                    size => format!("{} / {} MB", done / 1_000_000, size.div_ceil(1_000_000)),
+                    size => format!("{} / {} MB · {}", progress.bytes / 1_000_000, size.div_ceil(1_000_000), widgets::download_speed(progress.per_second, progress.switched)),
                 },
             ),
             Status::Checking(version) => (
@@ -528,9 +528,14 @@ impl Updates {
     ) -> Option<Invocation> {
         let (title, text) = self.words(status, busy);
         heading(ui, &title, &text);
-        if let Status::Downloading { done, size, .. } = status {
+        if let Status::Downloading {
+            progress: transfer,
+            size,
+            ..
+        } = status
+        {
             ui.add_space(6.0);
-            let part = *done as f32 / (*size).max(1) as f32;
+            let part = transfer.bytes as f32 / (*size).max(1) as f32;
             progress(ui, part.clamp(0.0, 1.0), &title);
         }
         let mut answer = None;
@@ -864,7 +869,11 @@ mod tests {
             &mut h,
             Status::Downloading {
                 version: NEW,
-                done: 12_000_000,
+                progress: bae_platform::download::Progress {
+                    bytes: 12_000_000,
+                    per_second: 30_000,
+                    switched: true,
+                },
                 size: 28_000_000,
             },
         );
@@ -900,7 +909,10 @@ mod tests {
             Status::Found(NEW),
             Status::Downloading {
                 version,
-                done,
+                progress: bae_platform::download::Progress {
+                    bytes: done,
+                    ..Default::default()
+                },
                 size,
             },
             Status::Checking(NEW),
@@ -997,7 +1009,10 @@ mod tests {
             (
                 Status::Downloading {
                     version,
-                    done,
+                    progress: bae_platform::download::Progress {
+                        bytes: done,
+                        ..Default::default()
+                    },
                     size,
                 },
                 [false, true],

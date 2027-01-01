@@ -6,6 +6,70 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+/// The proxy the user set for the whole system, which curl does not look at. (One in the
+/// environment it does, and that goes first.)
+pub fn system_proxy() -> Option<String> {
+    let set = ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"];
+    if set.iter().any(|name| std::env::var_os(name).is_some()) {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+        let on = crate::registry::user_number(KEY, "ProxyEnable") == Some(1);
+        proxy_of_windows(&crate::registry::user_text(KEY, "ProxyServer").filter(|_| on)?)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let said = Command::new("/usr/sbin/scutil")
+            .arg("--proxy")
+            .output()
+            .ok()?;
+        proxy_of_mac(&String::from_utf8_lossy(&said.stdout))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    None
+}
+
+/// `127.0.0.1:7890`, or `http=a:1;https=b:2;socks=c:3`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn proxy_of_windows(setting: &str) -> Option<String> {
+    let setting = setting.trim();
+    if !setting.contains('=') {
+        return (!setting.is_empty()).then(|| setting.to_owned());
+    }
+    let of = |name: &str| setting.split(';').find_map(|p| p.trim().strip_prefix(name));
+    of("https=")
+        .map(str::to_owned)
+        .or_else(|| Some(format!("socks5h://{}", of("socks=")?)))
+}
+
+/// `scutil --proxy`: lines `HTTPSEnable : 1`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn proxy_of_mac(said: &str) -> Option<String> {
+    let value = |name: &str| {
+        said.lines().find_map(|line| {
+            let (key, value) = line.split_once(" : ")?;
+            (key.trim() == name).then(|| value.trim())
+        })
+    };
+    let of = |kind: &str| {
+        (value(&format!("{kind}Enable")) == Some("1"))
+            .then(|| {
+                let (host, port) = (
+                    value(&format!("{kind}Proxy"))?,
+                    value(&format!("{kind}Port"))?,
+                );
+                Some(match host.contains(':') {
+                    true => format!("[{host}]:{port}"),
+                    false => format!("{host}:{port}"),
+                })
+            })
+            .flatten()
+    };
+    of("HTTPS").or_else(|| Some(format!("socks5h://{}", of("SOCKS")?)))
+}
+
 /// Where it is, by its whole path: no other program of that name is started.
 pub fn program() -> PathBuf {
     if cfg!(windows) {
@@ -29,8 +93,27 @@ pub fn waits_in_vain(since: Instant) -> bool {
     cfg!(windows) && since.elapsed() > ENOUGH && !NOBODY.swap(true, Ordering::Relaxed)
 }
 
+/// Whether new requests already use the fallback for an unreachable revocation service.
+pub fn compatibility() -> bool {
+    NOBODY.load(Ordering::Relaxed)
+}
+
+/// The large-file watchdog has a shorter deadline than a small request.
+pub fn silent_connection() {
+    if cfg!(windows) {
+        NOBODY.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Runs `command`, a curl with [`without_answer`]'s option that fetches something small.
-pub fn answer(command: &mut Command) -> io::Result<Output> {
+pub fn answer(command: &mut Command, deadline: Option<Instant>) -> io::Result<Output> {
+    let remaining = deadline.map(|end| end.saturating_duration_since(Instant::now()));
+    if let Some(left) = remaining {
+        if left.as_millis() == 0 {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        command.args(["--max-time", &format!("{:.3}", left.as_secs_f64())]);
+    }
     if cfg!(windows) && !NOBODY.load(Ordering::Relaxed) {
         use std::process::Stdio;
         let (since, (say, hear)) = (Instant::now(), std::sync::mpsc::channel());
@@ -38,10 +121,14 @@ pub fn answer(command: &mut Command) -> io::Result<Output> {
         let child = child.spawn()?;
         // (One that waits in vain ends by itself, a little later.)
         std::thread::spawn(move || say.send(child.wait_with_output()));
-        if let Ok(done) = hear.recv_timeout(ENOUGH) {
+        if let Ok(done) = hear.recv_timeout(remaining.map_or(ENOUGH, |left| left.min(ENOUGH))) {
             return done;
         }
         waits_in_vain(since);
+        // A second address gets the next request, including the compatibility option.
+        if deadline.is_some() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         // (Of two options the later counts, and of these two this one. A place that does not answer
         // at all is given up after 20 seconds, as before.)
         command.args(["--ssl-no-revoke", "--connect-timeout", "14"]);
@@ -145,5 +232,28 @@ mod tests {
         let said = words(b"curl: \xd6\xa4\xca\xe9");
         assert!(said.starts_with("curl: ") && said.len() > 6, "{said}");
         assert_eq!(said.contains('\u{fffd}'), !cfg!(windows), "{said}");
+    }
+
+    #[test]
+    fn the_systems_proxy_is_found() {
+        assert_eq!(
+            proxy_of_windows("127.0.0.1:7890").unwrap(),
+            "127.0.0.1:7890"
+        );
+        assert_eq!(
+            proxy_of_windows("http=a:1;https=b:2;socks=c:3").unwrap(),
+            "b:2"
+        );
+        assert_eq!(
+            proxy_of_windows("http=a:1;socks=c:3").unwrap(),
+            "socks5h://c:3"
+        );
+        assert_eq!(proxy_of_windows("http=a:1"), None);
+        let mac = "<dictionary> {\n  HTTPEnable : 1\n  HTTPSEnable : 1\n  HTTPSPort : 7890\n  HTTPSProxy : 127.0.0.1\n  SOCKSEnable : 0\n}\n";
+        assert_eq!(proxy_of_mac(mac).unwrap(), "127.0.0.1:7890");
+        let socks =
+            "  HTTPSEnable : 0\n  SOCKSEnable : 1\n  SOCKSPort : 1080\n  SOCKSProxy : ::1\n";
+        assert_eq!(proxy_of_mac(socks).unwrap(), "socks5h://[::1]:1080");
+        assert_eq!(proxy_of_mac("<dictionary> {\n}\n"), None);
     }
 }

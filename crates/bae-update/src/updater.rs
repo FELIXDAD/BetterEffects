@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use bae_platform::download::Progress;
 use serde::{Deserialize, Serialize};
 
 use crate::others::Others;
@@ -29,7 +30,7 @@ pub enum Status {
     /// `size` is 0 until it is known.
     Downloading {
         version: Version,
-        done: u64,
+        progress: Progress,
         size: u64,
     },
     /// It is all there and is looked at.
@@ -139,7 +140,7 @@ pub fn ready(
     place.prepare()?;
     at(Status::Downloading {
         version,
-        done: 0,
+        progress: Progress::default(),
         size: 0,
     });
     let names = [product.delta_to(version), product.package_of(version)];
@@ -233,31 +234,26 @@ fn fetch_signed(
     }
     let part = downloads.join(format!("{file}.part"));
     let size = statement.size;
-    let progress = |done: u64| {
-        at(Status::Downloading {
-            version,
-            done,
-            size,
-        })
-    };
-    let from = fetch::first(&product.releases, |releases| {
-        let url = url_of(releases, version, file);
-        // (It goes on where another place stopped: the file is the same.)
-        loop {
-            go.wait().map_err(|_| Problem::Stopped)?;
-            match fetch::file_while(&url, &part, size, &|| !go.paused(), &progress) {
-                Err(Problem::Stopped) if !go.stopped() => {}
-                done => break done?,
-            }
-        }
-        match statement.is_of(&part).map_err(other)? {
-            true => Ok(known_as(releases)),
-            false => {
-                let _ = std::fs::remove_file(&part);
-                Err(Problem::Damaged)
-            }
-        }
-    })?;
+    let urls: Vec<_> = product
+        .releases
+        .iter()
+        .map(|r| url_of(r, version, file))
+        .collect();
+    let index = fetch::verified(
+        &urls,
+        &part,
+        size,
+        fetch::Control::Update(go),
+        &|progress| {
+            at(Status::Downloading {
+                version,
+                progress,
+                size,
+            })
+        },
+        &|| statement.is_of(&part).map_err(other),
+    )?;
+    let from = known_as(&product.releases[index]);
     let package = downloads.join(file);
     patiently(|| std::fs::rename(&part, &package)).map_err(other)?;
     Ok((package, from))
@@ -328,17 +324,20 @@ impl Updater {
             (
                 Status::Downloading {
                     version,
-                    done,
+                    progress,
                     size,
                 },
                 Status::Downloading {
                     version: other,
-                    done: more,
+                    progress: more,
                     size: whole,
                 },
             ) => {
                 let percent = |done: u64, size: u64| (done * 100).checked_div(size);
-                version == other && percent(*done, *size) == percent(*more, *whole)
+                version == other
+                    && percent(progress.bytes, *size) == percent(more.bytes, *whole)
+                    && progress.switched == more.switched
+                    && progress.per_second / 1000 == more.per_second / 1000
             }
             (now, status) => now == status,
         };
@@ -441,7 +440,7 @@ impl Updater {
         self.go.stop(false);
         self.set(Status::Downloading {
             version,
-            done: 0,
+            progress: Progress::default(),
             size: 0,
         });
         let this = self.clone();
