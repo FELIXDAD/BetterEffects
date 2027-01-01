@@ -1,0 +1,95 @@
+name: MCP input schema on three desktops
+on:
+  push:
+    branches: [tmp/linux-018-verify]
+permissions:
+  contents: read
+concurrency:
+  group: linux-018-single-machine
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 115
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p results
+          df -h .
+          rustup toolchain install || rustup show
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev fonts-noto-cjk fonts-dejavu-core ffmpeg libxml2-utils desktop-file-utils shared-mime-info squashfs-tools > /dev/null
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ runner.os == 'Linux' && 'linux-018-verify' || runner.os == 'Windows' && 'x86_64-pc-windows-msvc-build' || 'aarch64-apple-darwin-build' }}
+          cache-on-failure: true
+          save-if: ${{ runner.os == 'Linux' }}
+      - name: The MCP catalog and the saved command descriptions
+        run: |
+          set -o pipefail
+          cargo test --locked -p bae-agent --lib tools::tests::every_property_is_described_by_an_object -- --exact 2>&1 | tee results/catalog.log
+          grep -F '1 passed' results/catalog.log
+          cargo test --locked -p bae-agent --test command_schemas the_text_says_what_the_types_say -- --exact 2>&1 | tee results/text.log
+          grep -F '1 passed' results/text.log
+      - name: Compare raw script.run and the MCP response in the TypeScript SDK
+        if: runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          cargo clippy -p bae-agent --locked --all-targets -- -D warnings 2>&1 | tee results/clippy.log
+          cat >crates/bae-agent/tests/temporary_sdk_input.rs <<'RUST'
+          #[test]
+          fn script_input() {
+              let data = include_str!("../../bae-model/command-schemas.txt");
+              let raw = bae_model::schema_in(data,"script.run").unwrap();
+              assert_eq!(raw["properties"]["event"], true);
+              let wire = bae_agent::tools::input_schema(&raw);
+              let mut result = String::new();
+              for schema in [&raw, &serde_json::Value::Object((*wire).clone())] {
+                  let input = serde_json::json!({"tools": [{"name": "script_run", "inputSchema": schema}]});
+                  result.push_str(&format!("{input}\n"));
+              }
+              std::fs::write("sdk-test.jsonl",result).unwrap();
+          }
+          RUST
+          cargo test --locked -p bae-agent --test temporary_sdk_input 2>&1 | tee results/export.log
+          cp crates/bae-agent/sdk-test.jsonl results/
+          cd "$RUNNER_TEMP"
+          mkdir sdk && cd sdk
+          npm install --ignore-scripts --no-fund --no-audit @modelcontextprotocol/sdk@1.25.3
+          node --input-type=module - <<'JS' | tee "$GITHUB_WORKSPACE/results/sdk.log"
+          import {ListToolsResultSchema} from '@modelcontextprotocol/sdk/types.js';
+          import {readFileSync} from 'node:fs';
+          import {strict as assert} from 'node:assert';
+          const rows=readFileSync(process.env.GITHUB_WORKSPACE+'/results/sdk-test.jsonl','utf8').trim().split('\n').map(l=>JSON.parse(l));
+          const [old,now]=rows.map(x=>ListToolsResultSchema.safeParse(x));
+          console.log('SDK 1.25.3 script_run.event before',old.success,'after',now.success);
+          assert.equal(old.success,false);
+          console.log(old.error.issues[0].path.join('.'));
+          assert.equal(old.error.issues[0].path.join('.'),'tools.0.inputSchema.properties.event');
+          assert.equal(now.success,true);
+          JS
+      - name: Save results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-${{ runner.os }}
+          path: results
+          if-no-files-found: warn
+          retention-days: 7
