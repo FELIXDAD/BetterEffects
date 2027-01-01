@@ -670,8 +670,28 @@ impl CompositionViewer {
         v
     }
 
-    /// The comp this viewer shows: the one it is locked to, else the active
-    /// comp.
+    fn transmit(
+        &self,
+        cx: &PanelContext<'_>,
+        info: &CompInfo,
+        view: &View,
+        image: Option<PreviewImage>,
+        wireframe: bool,
+    ) {
+        if let Some(feed) = cx.resources.get::<crate::transmit::Feed>() {
+            let draft = wireframe || display::draft_3d(cx.stage, &info.path);
+            let lease = self.last_picture.as_ref().and_then(|p| p.2.as_ref());
+            feed.preview(
+                cx,
+                if draft { None } else { image },
+                [info.width, info.height],
+                view.aspect,
+                lease,
+            );
+        }
+    }
+
+    /// The comp this viewer shows: the one it is locked to, else the active comp.
     fn shown_comp(&self, stage: &bae_model::Stage, session: &SharedSession) -> Option<CompInfo> {
         self.pinned
             .as_ref()
@@ -2055,6 +2075,7 @@ impl Panel for CompositionViewer {
                 completed,
             );
             self.on_gpu = completed.is_some();
+            self.transmit(cx, &info, &view, completed, wireframe);
             if let Some(image) = completed {
                 paint_image(&clip, &view, image, cx.resources, true);
             }
@@ -2417,6 +2438,7 @@ impl Panel for CompositionViewer {
             _ => image,
         };
         self.on_gpu = image.is_some();
+        self.transmit(cx, &info, &view, image, wireframe);
         if let Some((of, histogram)) = self.gpu.as_mut().and_then(GpuPreview::take_histogram) {
             let mut s = session.lock();
             s.histogram_stamp = Some(of);
