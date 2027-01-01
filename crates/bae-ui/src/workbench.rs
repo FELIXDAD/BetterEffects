@@ -1727,7 +1727,13 @@ impl Host<'_, '_> {
                 state: state.as_ref(),
                 resources: self.cx.resources,
             }),
-            None => Box::new(Missing(id.clone())),
+            None => {
+                let saved = state.as_ref().filter(|v| v["market_panel"].is_string());
+                Box::new(Missing(
+                    id.clone(),
+                    saved.map(|v| crate::panel::reopen::Reopen::new(Some(v))),
+                ))
+            }
         };
         self.panels.insert(id.clone(), panel);
     }
@@ -1863,10 +1869,23 @@ impl PanelHost for Host<'_, '_> {
 }
 
 /// Shown for panel ids no module registers (a removed plugin, an old layout).
-struct Missing(PanelId);
+struct Missing(PanelId, Option<crate::panel::reopen::Reopen>);
 
 impl Panel for Missing {
-    fn ui(&mut self, ui: &mut Ui, _cx: &mut PanelContext<'_>) {
+    fn save_state(&self) -> Option<serde_json::Value> {
+        self.1.as_ref()?.save()
+    }
+
+    fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        if let Some(panel) = &mut self.1 {
+            let button = if self.0.kind().starts_with("scriptui.") {
+                "Run Script"
+            } else {
+                "Open Extension"
+            };
+            panel.ready(ui, cx.resources, None, button);
+            return;
+        }
         ui.centered_and_justified(|ui| {
             ui.weak(format!(
                 "{} ({})",

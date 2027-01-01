@@ -297,6 +297,15 @@ fn one_click_installs_and_what_carries_code_is_asked_about() {
     });
     assert!(h.state().store().get("org.bae.halftone").is_ok());
 
+    // Details and the list share the confirmation. Keeping it must leave it installed.
+    click(&mut h, "Halftone");
+    click(&mut h, "Remove... Halftone");
+    assert!(h.query_by_label("Remove Halftone?").is_some());
+    click(&mut h, "Keep");
+    assert!(h.query_by_label("Remove... Halftone").is_some());
+    assert!(h.state().store().get("org.bae.halftone").is_ok());
+    click(&mut h, "Back");
+
     // A script: what it could do is said first, and nothing is there until then.
     click(&mut h, "Install Stagger Layers");
     until(&mut h, "the question", |h| {
@@ -327,6 +336,32 @@ fn one_click_installs_and_what_carries_code_is_asked_about() {
     until(&mut h, "the list", |h| {
         h.query_by_label("Enabled Halftone").is_some()
     });
+    // By kinds: it opens with the one most of it is of, and what is found is found everywhere.
+    let shown = |h: &Harness<'static, App>, name: &str| {
+        h.query_by_label(&format!("Enabled {name}")).is_some()
+    };
+    assert!(!shown(&h, "Stagger Layers"));
+    click(&mut h, "All");
+    assert!(shown(&h, "Halftone") && shown(&h, "Stagger Layers"));
+    h.state_mut().panel.search = "stagger".into();
+    h.step();
+    assert!(!shown(&h, "Halftone") && shown(&h, "Stagger Layers"));
+    h.state_mut().panel.search = "no such thing".into();
+    h.step();
+    assert!(!shown(&h, "Halftone") && !shown(&h, "Stagger Layers"));
+    h.state_mut().panel.search.clear();
+    h.step();
+    let service = h.state().service.clone();
+    service.pin("org.bae.stagger", true);
+    until(&mut h, "it is written down", |h| {
+        h.state().store().pinned().contains("org.bae.stagger")
+    });
+    let state = h.state().panel.save_state().unwrap();
+    assert_eq!(
+        (&state["mine"], &state["order"]),
+        (&"all".into(), &"name".into())
+    );
+
     click(&mut h, "Enabled Halftone");
     until(&mut h, "switched off", |h| {
         let there = h.state().store().get("org.bae.halftone");
@@ -553,6 +588,41 @@ fn a_repository_that_is_not_in_the_market_is_installed_from() {
     h.state_mut().panel.search = "https://me:secret@github.com/someone/tidy".into();
     h.step();
     assert!(h.query_by_label_contains("a password in it").is_some());
+}
+
+#[test]
+fn a_website_opens_without_an_install_button_or_a_release() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("market/entries");
+    fs::create_dir_all(&folder).unwrap();
+    let site = "https://example.org/tools";
+    let entry = serde_json::json!({
+        "id":"org.example.tools", "kind":"ae-plugin", "name":{"en":"Toolbox"},
+        "summary":{"en":"Find effects"}, "author":{"name":"Example"}, "license":"LicenseRef-Proprietary",
+        "category":"tool", "versions":[], "site":site, "sealed":true
+    });
+    fs::write(folder.join("org.example.tools.json"), entry.to_string()).unwrap();
+    let mut h = open(root.path());
+    h.state_mut().panel.search = "Toolbox".into();
+    until(&mut h, "website card", |h| {
+        h.query_by_label("Visit Website Toolbox").is_some()
+    });
+    assert!(h.query_by_label("Install Toolbox").is_none());
+    click(&mut h, "Toolbox");
+    assert!(h.query_by_label("Source Not Public").is_some());
+    assert!(h.query_by_label("Install Toolbox").is_none());
+    h.get_by_label("Visit Website Toolbox").click();
+    let mut opened = Vec::new();
+    for _ in 0..3 {
+        h.step();
+        for command in &h.output().platform_output.commands {
+            if let egui::OutputCommand::OpenUrl(open) = command {
+                opened.push(open.url.clone());
+            }
+        }
+    }
+    assert_eq!(opened, [site]);
+    assert!(h.state().service.state().jobs.is_empty());
 }
 
 #[test]

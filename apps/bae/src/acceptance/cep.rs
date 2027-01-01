@@ -8,7 +8,7 @@ use super::*;
 use egui_kittest::kittest::Queryable as _;
 
 /// A signed AE extension with a panel, in `<home>/data/CEP/extensions`.
-fn write_extension(home: &Path, id: &str, name: &str) {
+pub(super) fn write_extension(home: &Path, id: &str, name: &str) {
     let dir = home.join("data/CEP/extensions").join(format!("{id}.panel"));
     fs::create_dir_all(dir.join("CSXS")).unwrap();
     fs::write(dir.join("index.html"), "<p>panel</p>").unwrap();
@@ -93,6 +93,46 @@ fn third_party_panel_names_in_chinese() {
             settle(&mut h);
         }
     }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn installed_extensions_only_start_from_their_own_bundle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut builder = AppBuilder::new();
+    builder.insert_resource(bae_platform::AppDirs::under_root(tmp.path()));
+    let app = crate::assemble_modules(builder).build();
+    let finder = app.resource::<Arc<crate::cep::Finder>>().unwrap();
+    let extensions = app.resource::<Arc<crate::cep::Extensions>>().unwrap();
+    let package = tmp.path().join("package");
+    let mut folders = Vec::new();
+    for id in ["first", "second"] {
+        write_extension(&package, id, id);
+        let folder = package
+            .join("data/CEP/extensions")
+            .join(format!("{id}.panel"));
+        let xml = folder.join("CSXS/manifest.xml");
+        let text = fs::read_to_string(&xml).unwrap().replace(
+            "<UI>",
+            "<Lifecycle><StartOn><Event>applicationActivate</Event></StartOn></Lifecycle><UI>",
+        );
+        fs::write(xml, text).unwrap();
+        folders.push(folder);
+    }
+    finder.set_plugged(folders);
+    let first = extensions
+        .by_key(&crate::cep::key_of("first.panel"))
+        .unwrap();
+    let second = extensions
+        .by_key(&crate::cep::key_of("second.panel"))
+        .unwrap();
+    assert_eq!(first.extension.start_on, ["applicationActivate"]);
+    assert!(!first.starts_on("applicationActivate"));
+    assert!(extensions.requested_by("first.panel", &first).is_some());
+    assert!(extensions.requested_by("first.panel", &second).is_none());
+    finder.set_plugged(Vec::new());
+    assert!(!extensions.has(&first));
+    assert!(extensions.requested_by("first.panel", &first).is_none());
 }
 
 #[test]
@@ -237,7 +277,7 @@ fn extensions_are_window_extensions_panels() {
         extensions.clone(),
         Arc::new(crate::cep::HostCalls::new(|| {})),
     )
-    .constants(loaded);
+    .constants(&loaded);
     assert_eq!(page.extension_id, "bae.test.panel");
     assert!(page.host_environment.contains("\"appName\":\"AEFT\""));
     assert!(
