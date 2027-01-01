@@ -209,6 +209,7 @@ unsafe extern "C" fn track(c: Ctx) -> E {
             if h.is_null() {
                 return 1;
             }
+            log::note("cancelled", "value", "tracker", 0, &cancel.to_string());
             i32::from(cancel != 0)
         });
         if code != 0 {
@@ -227,6 +228,7 @@ unsafe extern "C" fn track(c: Ctx) -> E {
             for k in 0..n {
                 let mut enabled = 0;
                 read!(t, AEGP_ShouldTrackFeature, c, k, &mut enabled);
+                log::note("enabled", &k.to_string(), "track", 0, &enabled.to_string());
                 if enabled == 0 {
                     continue;
                 }
