@@ -1341,9 +1341,10 @@ impl TimelinePanel {
             false => Column::Av,
         };
         if animated && (cols.visible(Column::Keys) || cols.visible(Column::Av)) {
+            let layout = ROW_LAYOUT.get();
             let nav = Rect::from_min_size(
-                pos2(l + cols.x(nav_column), rect.top() + 1.0),
-                vec2(3.0 * 13.0, rect.height() - 2.0),
+                pos2(l + cols.x(nav_column), rect.top() + layout.nav_top),
+                vec2(3.0 * 13.0, layout.nav_height),
             );
             // (One less than half a frame away is this frame's, the arrows go past it.)
             let here = query::key_near(stage, path, &spec.keyframes, key_now);
