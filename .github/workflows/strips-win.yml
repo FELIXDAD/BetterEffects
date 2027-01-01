@@ -1,0 +1,36 @@
+name: Check control strips on the Windows desktop
+on:
+  push:
+    branches: [tmp/skin-019-desktop1]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 47
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: cargo build --locked -p bae
+      - name: Inspect both presets in Chinese and English on a fresh desktop
+        run: |
+          python -m pip install --quiet pillow comtypes
+          python -u tools/ci/control_strips.py
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: desktop-strips
+          path: ${{ runner.temp }}/bars/*.png
+          retention-days: 10
+          if-no-files-found: warn
