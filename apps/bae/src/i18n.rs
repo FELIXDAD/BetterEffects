@@ -551,8 +551,8 @@ const ZH: &[(&str, &str)] = &[
     ("Continue", "继续"),
     ("Save As", "另存为"),
     (
-        crate::collab::RETENTION_CHANGED,
-        "项目或历史设置已变化，请重新打开设置。",
+        crate::collab::RETENTION_UNAVAILABLE,
+        "此操作已不适用于当前项目的编辑历史。",
     ),
     ("BAE Project", "BAE 项目"),
     // Windows Explorer: the default verb of `.bae` project folders.

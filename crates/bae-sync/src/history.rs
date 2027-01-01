@@ -2443,6 +2443,8 @@ pub struct ProjectDocs<'a> {
     /// The line in `stage` and the idle ones.
     lines: Option<(&'a Line, &'a mut Lines)>,
     cached: Option<std::cell::RefCell<&'a mut SessionVersions>>,
+    // Sample only on a history import. The first explicit All differs from no choice.
+    before_import: Option<Option<HistoryRetention>>,
 }
 
 /// Where a document is.
@@ -2463,6 +2465,7 @@ impl<'a> ProjectDocs<'a> {
             cached: None,
             history,
             lines: None,
+            before_import: None,
         }
     }
 
@@ -2478,6 +2481,7 @@ impl<'a> ProjectDocs<'a> {
             cached: None,
             history,
             lines: Some((line, lines)),
+            before_import: None,
         }
     }
 
@@ -2486,8 +2490,17 @@ impl<'a> ProjectDocs<'a> {
         self.cached = Some(std::cell::RefCell::new(versions));
     }
 
+    /// Did the shared retention choice change during this pump?
+    pub fn retention_changed(&self) -> bool {
+        self.before_import
+            .is_some_and(|before| before != self.history.retention())
+    }
+
     fn invalidate(&mut self, doc: &DocKey) {
-        if let Route::Stage(id) = self.route(doc)
+        if *doc == DocKey::History {
+            self.before_import
+                .get_or_insert_with(|| self.history.retention());
+        } else if let Route::Stage(id) = self.route(doc)
             && let Some(cache) = &mut self.cached
         {
             cache.get_mut().layers.sublayers.remove(id);

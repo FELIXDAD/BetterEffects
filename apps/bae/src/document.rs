@@ -611,7 +611,7 @@ pub fn hub_address(typed: &str) -> String {
 /// What one [`Document::pump_sync`] brought.
 pub struct SyncPump {
     pub outcome: ConnectionOutcome,
-    /// The first collaborator arrived, the last left or the link's write access changed.
+    /// Presence, write access or the shared history choice changed.
     pub(crate) team_changed: bool,
     /// Our recent edits someone else's met.
     pub notices: Vec<ConcurrentEdit>,
@@ -3119,7 +3119,8 @@ impl Document {
         }
         let first_came = !had_others && sharing.others_here;
         // A pointer or playhead update also changes presence. It must not enumerate receipts.
-        let team_changed = had_others != sharing.others_here
+        let team_changed = docs.retention_changed()
+            || had_others != sharing.others_here
             || (sharing.others_here || matches!(sharing.place, SharedPlace::Hub { .. }))
                 && (online != sharing.online || sharing.access != access_before);
         sharing.others_unsaved = file.others_unsaved;

@@ -4,7 +4,7 @@ use bae_sync::{Access, HistoryRetention, ProjectVersion};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RetentionStatus {
-    pub(crate) current: HistoryRetention,
+    pub(crate) current: Option<HistoryRetention>,
     pub(crate) ask: bool,
     pub(crate) blockers: Vec<(String, String)>,
     pub(crate) writable: bool,
@@ -14,16 +14,15 @@ impl Document {
     pub(crate) fn retention_status(&self) -> RetentionStatus {
         let writable = !self.read_only() && self.viewing.is_none();
         let versions = self.versions.lock();
-        let choice = versions.history.retention();
-        let current = choice.unwrap_or_default();
+        let current = versions.history.retention();
         let ask = writable
-            && choice.is_none()
+            && current.is_none()
             && self.sharing.as_ref().is_some_and(|s| {
                 s.online
                     && s.access == Access::Write
                     && (s.others_here || matches!(s.place, SharedPlace::Hub { .. }))
             });
-        let mut blockers = if current == HistoryRetention::All {
+        let mut blockers = if current.unwrap_or_default() == HistoryRetention::All {
             Vec::new()
         } else {
             versions
