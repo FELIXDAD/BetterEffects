@@ -1,0 +1,46 @@
+name: Check delayed Keychain prompts and shared readers
+on:
+  push:
+    branches: [tmp/connect-keychain-018]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Prove the old implementation has no timer, retry transition or shared reader
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD^2 --staged --worktree -- crates/bae-platform/src crates/bae-ui-collab/src
+          if cargo test --locked -p bae-platform --lib -- only_a_slow_pending_keychain_read_changes_the_connection_label settings_and_team_replies_parse_exactly_one_value >"$RUNNER_TEMP/old-platform" 2>&1; then exit 1; fi
+          grep -E '^error.*(undeclared type|cannot find type|failed to resolve).*Reads' "$RUNNER_TEMP/old-platform" || { tail -60 "$RUNNER_TEMP/old-platform"; exit 1; }
+          grep -E '^error.*cannot find function.*parse_value' "$RUNNER_TEMP/old-platform"
+          if cargo test --locked -p bae-ui-collab --lib denied_credential_access_returns_to_a_fresh_paste_field >"$RUNNER_TEMP/old-invite" 2>&1; then exit 1; fi
+          grep -E '^error.*no method named.*failed' "$RUNNER_TEMP/old-invite" || { tail -48 "$RUNNER_TEMP/old-invite"; exit 1; }
+      - name: Check the read timer, fresh paste, address stability and shared parser
+        if: "!cancelled()"
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD --staged --worktree -- crates/bae-platform/src crates/bae-ui-collab/src
+          cargo test --locked -p bae-platform --lib -- only_a_slow_pending_keychain_read_changes_the_connection_label settings_and_team_replies_parse_exactly_one_value tied_families_keep_adapter_order_on_both_routes
+          cargo test --locked -p bae-ui-collab --lib denied_credential_access_returns_to_a_fresh_paste_field
+      - name: Lint both changed crates on macOS
+        if: "!cancelled()"
+        run: cargo clippy --locked --no-deps -p bae-platform -p bae-ui-collab --all-targets -- -D warnings
