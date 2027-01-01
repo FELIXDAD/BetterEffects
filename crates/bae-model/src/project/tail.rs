@@ -161,6 +161,16 @@ impl Seek for Front {
 /// The zip of a project file.
 pub type ProjectZip = ZipArchive<BufReader<Front>>;
 
+/// Open an entry as a stream. Share the decoder setup across the project,
+/// package, template and update readers. Each still enforces its own limits.
+#[inline(never)]
+pub fn zip_entry(
+    zip: &mut ProjectZip,
+    index: usize,
+) -> Result<zip::read::ZipFile<'_, BufReader<Front>>, ZipError> {
+    zip.by_index(index)
+}
+
 /// `file`, any zip, read as a project's is: what reads a zip is in the executable once for
 /// each kind of file it reads from.
 pub fn open_zip(file: fs::File) -> Result<ProjectZip, ZipError> {
@@ -971,7 +981,7 @@ impl<'a> AtEnd<'a> {
             for i in 0..zip.len() {
                 if zip.by_index_data(i)?.header_start() >= self.before {
                     // To its end: that compares the checksum.
-                    let mut entry = zip.by_index(i)?;
+                    let mut entry = zip_entry(&mut zip, i)?;
                     while entry.read(&mut buffer)? > 0 {}
                 }
             }

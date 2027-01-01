@@ -190,8 +190,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 
 /// Registers the common strings (`MotionUiModule::build`).
 pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
-    bae_ui::i18n::register(crate::expr_menu::assist::ZH);
+    bae_ui::i18n::register_table!(ZH);
+    bae_ui::i18n::register_table!(crate::expr_menu::assist::ZH);
 }
 
 /// Every module's table, common words first (what was one table): tests check

@@ -280,6 +280,7 @@ impl H {
     /// The Graph Editor with the solid selected (its animated properties shown).
     fn graph(&mut self) -> TimelinePanel {
         let mut tl = TimelinePanel::default();
+        tl.graph_editor().settings.show_animated = true;
         {
             let s = self.session();
             let mut s = s.lock();

@@ -51,7 +51,7 @@ impl AppModule for MarketUiModule {
 /// Adds the panel's Chinese to the interface's table.
 pub fn register_words() {
     bae_market::register_words();
-    bae_ui::i18n::register(words::ZH);
+    bae_ui::i18n::register_table!(words::ZH);
 }
 
 fn is_package(path: &std::path::Path) -> bool {

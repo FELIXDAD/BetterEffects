@@ -160,7 +160,7 @@ dev CI 变红时，脚本会自己暂停：写暂停文件，给看板 issue 打
 必需检查写在 `config.toml` 的 `[checks]`，以 `.github/workflows/ci-fast.yml` 和 `ci.yml` 为准，和 CI 分档（分支 `build/ci-tiers`）约定一致：
 
 - `fast = ["fast / Windows x64"]`：每次推送 PR 都跑（macOS 只在 full 里跑，2026-11-24 起）。
-- `full = ["full / macOS arm64", "full / Windows x64"]`：`ci.yml` 只在推送到 dev、main 和版本标签时跑（另可手动运行），不在 PR 上跑。脚本用它判断 dev 是不是红了（上面的“兜底”）。`pr_full = false`（2026-11-24 起）：PR 不等全量，只等快检查；改成 `true` 的话，PR 上永远等不到全量的结果。
+- `full = ["full / macOS arm64", "full / Windows x64"]`：`ci.yml` 只在推送到 dev、main 时跑（另可手动运行），不在 PR 上跑。脚本用它判断 dev 是不是红了（上面的“兜底”）。`pr_full = false`（2026-11-24 起）：PR 不等全量，只等快检查；改成 `true` 的话，PR 上永远等不到全量的结果。
 
 CI 改了 job 名字时，只需要改 `config.toml`。
 

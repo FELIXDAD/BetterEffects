@@ -70,9 +70,9 @@ struct Job {
 }
 pub(super) fn register(app: &mut AppBuilder) {
     app.insert_resource(Shared::default());
-    bae_ui::i18n::register(crate::viewer::TRACKER_ZH);
+    bae_ui::i18n::register_table!(crate::viewer::TRACKER_ZH);
     let _ = app.register_arc::<dyn bae_ui::DialogHost>("camera-tracker", Arc::new(Host));
-    bae_ui::i18n::register(&[
+    bae_ui::i18n::register_table!(&[
         (
             "Analyzing in background (step 1 of 2)",
             "在后台分析（第 1 步，共 2 步）",

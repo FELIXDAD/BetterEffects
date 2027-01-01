@@ -265,6 +265,7 @@ pub struct MoveMarkersParams {
 
 impl Command for MoveMarkers {
     type Params = MoveMarkersParams;
+    bae_model::read_command_params!(MoveMarkersParams { markers, delta });
     type Output = ();
     const ID: &'static str = "marker.move";
     const TITLE: &'static str = "Move Markers";
@@ -305,6 +306,7 @@ pub struct DeleteMarkersParams {
 
 impl Command for DeleteMarkers {
     type Params = DeleteMarkersParams;
+    bae_model::read_command_params!(DeleteMarkersParams { markers });
     type Output = ();
     const ID: &'static str = "marker.delete";
     const TITLE: &'static str = "Delete Markers";
@@ -337,6 +339,7 @@ pub struct LockMarkersParams {
 
 impl Command for LockMarkers {
     type Params = LockMarkersParams;
+    bae_model::read_command_params!(LockMarkersParams { owners, locked });
     type Output = ();
     const ID: &'static str = "marker.lock";
     const TITLE: &'static str = "Lock Markers";
@@ -438,6 +441,7 @@ pub(crate) fn copy_source_markers(
 
 impl Command for UpdateMarkersFromSource {
     type Params = UpdateMarkersFromSourceParams;
+    bae_model::read_command_params!(UpdateMarkersFromSourceParams { layers });
     type Output = MarkerOutput;
     const ID: &'static str = "marker.update_from_source";
     const TITLE: &'static str = "Update Markers From Source";

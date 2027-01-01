@@ -14,6 +14,6 @@ pub use bae_import as import;
 
 /// Puts the Chinese of what this crate says into the table.
 pub fn register_words() {
-    bae_i18n::register(zh::ZH);
-    bae_i18n::register(import::ZH);
+    bae_i18n::packed!(zh::ZH).register();
+    bae_i18n::packed!(import::ZH).register();
 }

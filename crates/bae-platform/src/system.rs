@@ -60,6 +60,24 @@ pub fn reduced_motion() -> bool {
     false
 }
 
+/// Whether this Intel process is running under Rosetta on Apple silicon.
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+pub fn translated() -> bool {
+    let mut value = 0i32;
+    let mut size = size_of_val(&value);
+    // SAFETY: the kernel writes at most `size` bytes to this integer.
+    let status = unsafe {
+        libc::sysctlbyname(
+            c"sysctl.proc_translated".as_ptr(),
+            (&raw mut value).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    status == 0 && size == size_of_val(&value) && value == 1
+}
+
 /// The system as its users call it: `Windows 11 Pro 10.0.26200`, `macOS 27.0`.
 pub fn name() -> String {
     #[cfg(target_os = "macos")]

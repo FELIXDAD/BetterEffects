@@ -12,7 +12,7 @@ pub fn zip(package: &Path, to: &Path, inside: Option<&str>, most: u64) -> io::Re
         bae_model::project::open_zip(fs::File::open(package)?).map_err(io::Error::other)?;
     let mut left = most;
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(io::Error::other)?;
+        let mut entry = bae_model::project::zip_entry(&mut archive, i).map_err(io::Error::other)?;
         let name = entry.name().map_err(io::Error::other)?.replace('\\', "/");
         let name = match inside {
             Some(folder) => match name.strip_prefix(folder).and_then(|n| n.strip_prefix('/')) {

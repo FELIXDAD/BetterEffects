@@ -2,14 +2,47 @@
 
 use std::sync::Once;
 
+#[test]
+fn packed_shell_and_shortcuts_preserve_every_pair() {
+    let shell = bae_i18n::packed!(ZH);
+    let shortcuts = bae_i18n::packed!(crate::workbench::SHORTCUTS_ZH);
+    assert!(
+        shell
+            .iter()
+            .chain(shortcuts.iter())
+            .eq(ZH.iter().chain(crate::workbench::SHORTCUTS_ZH).copied())
+    );
+}
+
+pub use crate::register_table;
+#[doc(hidden)]
+pub use bae_i18n::packed;
 pub use bae_i18n::{Lang, lang, lang_for_setting, set_lang, set_system_lang, system_lang};
+
+/// Register a static table. Dynamic entries still go through [`register`].
+#[macro_export]
+macro_rules! register_table {
+    ($pairs:expr) => {{
+        let table = $crate::i18n::packed!($pairs);
+        #[cfg(test)]
+        assert!(table.iter().eq(($pairs).iter().copied()));
+        $crate::i18n::register_packed(table);
+    }};
+}
+
+#[doc(hidden)]
+pub fn register_packed(table: &bae_i18n::packed::Table) {
+    with_shell_strings();
+    table.register();
+}
 
 /// Puts the shell's strings into the table, below everything registered.
 fn with_shell_strings() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let shortcuts = crate::workbench::SHORTCUTS_ZH;
-        bae_i18n::register_base(ZH.iter().chain(shortcuts).copied());
+        let shell = bae_i18n::packed!(ZH);
+        let shortcuts = bae_i18n::packed!(crate::workbench::SHORTCUTS_ZH);
+        bae_i18n::register_base(shell.iter().chain(shortcuts.iter()));
     });
 }
 
