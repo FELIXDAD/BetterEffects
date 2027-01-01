@@ -25,7 +25,7 @@ fn match_name(plugin: &str, id: &str) -> String {
     for b in plugin.bytes().chain([0]).chain(id.bytes()) {
         hash = (hash ^ u64::from(b)).wrapping_mul(0x100000001b3);
     }
-    format!("BAE.FX.{hash:016x}")
+    format!("BAE_FX_{hash:016x}")
 }
 
 fn owner(name: &str) -> String {
