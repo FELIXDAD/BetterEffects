@@ -1,0 +1,190 @@
+name: Run a real plug-in eyedropper and measure the independent host changes
+on:
+  push:
+    branches: ['tmp/aex-019-reclaim-windows*']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 130
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          rustup toolchain install || rustup show
+          cp tools/ci/measure.py "$RUNNER_TEMP/"
+          echo "FIXED=$(git rev-parse HEAD^)" >> "$GITHUB_ENV"
+          mkdir -p .cargo
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Run only the new suite probes and check their host paths
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-fail-fast -p bae-aex-runner -p bae-aex -p bae-ui-motion --lib -- --test-threads=1 both_timeline_columns_read_back_the_requested_switches screen_sample_needs_a_point_and_clears_an_unavailable_colour a_control_samples_a_pixel_at_its_global_position only_the_asking_panel_can_supply_a_window_pixel screen_area_averages_physical_pixels_and_clips_at_the_window screen_sample_uses_the_window_origin_and_display_scale 2>&1 |tee results/eyes.log
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("results/eyes.log").read_text(errors="replace").replace("\r", "")
+          wanted=set("both_timeline_columns_read_back_the_requested_switches screen_sample_needs_a_point_and_clears_an_unavailable_colour a_control_samples_a_pixel_at_its_global_position only_the_asking_panel_can_supply_a_window_pixel screen_area_averages_physical_pixels_and_clips_at_the_window screen_sample_uses_the_window_origin_and_display_scale".split())
+          passed={n for n,b in re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (.*?)(?=^test |\Z)",s,re.M|re.S) if re.search(r"^ok\s*$",b,re.M)}
+          assert wanted <= passed, sorted(wanted - passed)
+          print("passed:",sorted(wanted))
+          PY
+          cargo clippy --locked -p bae-aex-runner -p bae-aex-host -p bae-aex -p bae-ui-motion -p bae-ui --all-targets --no-deps --message-format short -- -D warnings 2>&1 |tee results/eye-lint.log
+      - name: Build our own five-event effect with an opaque swatch
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          probe=crates/bae-aex-runner/examples/asks_first.rs
+          trap 'git restore --source=HEAD --worktree -- "$probe"' EXIT
+          python tools/ci/prepare-eye.py
+          cp tools/windows/pixel-probe.py "$RUNNER_TEMP/"
+          cargo build --locked -p bae-aex-runner --example asks_first 2>&1 |tee results/probe.log
+      - name: Prepare a native copy control on the test runner
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cp tools/ci/timing.py "$RUNNER_TEMP/"
+          python -u "$RUNNER_TEMP/timing.py" prepare
+      - uses: actions/download-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: reclaim-pair
+          path: ${{ runner.temp }}/previous
+          github-token: ${{ github.token }}
+          run-id: 53168236360
+      - uses: actions/download-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: interfaces-pair
+          path: ${{ runner.temp }}/candidate
+          github-token: ${{ github.token }}
+          run-id: 53187544344
+      - name: Compare identical frames and the warm path on two verified runners
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          python -u "$RUNNER_TEMP/timing.py" run 2>&1 |tee results/draw.log
+      - name: Use the full candidate just for the remaining checks
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD^2 >results/second.txt
+          git restore --source=HEAD^2 --worktree --staged -- crates apps docs Cargo.toml
+          git diff --exit-code HEAD^2 -- crates apps docs Cargo.toml
+          cargo build --locked -p bae-aex-runner --bin bae-aex-runner --example scripts_at_start --example artisan --example aeio_reader 2>&1 |tee results/extra-build.log
+      - name: Check watchdog recovery and startup scripts
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-fail-fast -p bae-aex-runner --test artisan --test stays -- --test-threads=1 isolated_artisan_stops_on_lost_or_wedged_draw_and_reopens_cleanly a_general_plugin_can_run_scripts_before_its_first_idle 2>&1 |tee results/process.log
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("results/process.log").read_text(errors="replace").replace("\r", "")
+          wanted=set("isolated_artisan_stops_on_lost_or_wedged_draw_and_reopens_cleanly a_general_plugin_can_run_scripts_before_its_first_idle".split())
+          passed={n for n,b in re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (.*?)(?=^test |\Z)",s,re.M|re.S) if re.search(r"^ok\s*$",b,re.M)}
+          assert wanted <= passed, sorted(wanted - passed)
+          print("passed:",sorted(wanted))
+          PY
+      - name: Match canonical paths of sibling sequence files
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          export BAE_AEX_RUNNER="$(cygpath -m "$PWD")/target/debug/bae-aex-runner.exe"
+          export BAE_AEX_TEST_WRITER="$RUNNER_TEMP/writer/aeio_reader.aex"
+          export BAE_AEX_TEST_IMPORT="$RUNNER_TEMP/import/aeio_reader.aex"
+          export BAE_AEX_TEST_READER="$RUNNER_TEMP/reader/aeio_reader.aex"
+          export BAE_AEX_TEST_STILL="$RUNNER_TEMP/still/aeio_reader.aex"
+          mkdir -p "$RUNNER_TEMP"/{writer,reader,still,import}
+          cat > crates/bae-aex-runner/tests/aeio_fixture.rs <<'RUST'
+          mod install;
+          #[test]
+          fn provision() {
+              for (key, entry) in [("WRITER","WriterMain"),("IMPORT","ImportMain"),("READER","GeneralMain"),("STILL","StillMain")] {
+                  let path=std::path::PathBuf::from(std::env::var_os(format!("BAE_AEX_TEST_{key}")).unwrap());
+                  assert_eq!(install::install_entry(path.parent().unwrap(),"aeio_reader",Some(entry)),path);
+              }
+          }
+          RUST
+          trap 'rm -f crates/bae-aex-runner/tests/aeio_fixture.rs' EXIT
+          cargo test --locked -p bae-aex-runner --test aeio_fixture
+          fail=0
+          export BAE_EXAMINER="$RUNNER_TEMP/kit0"
+          mkdir "$BAE_EXAMINER"
+          cargo test --locked --no-fail-fast -p bae-aex --lib registered_import_runs_verify_then_selects_one_sibling_sequence -- --ignored --test-threads=1 2>&1 | tee results/aeio0.log || fail=1
+          grep -F "1 passed" results/aeio0.log || fail=1
+          exit "$fail"
+      - name: Reopen the Artisan settings on Windows
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-fail-fast -p bae-interop-ae --lib --test aep_layout -- --test-threads=1 an_artisan_reopens_its_flat_options_and_saves_only_the_changed_bytes new_renderer_options_need_the_exact_registered_label 2>&1 |tee results/options.log
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("results/options.log").read_text(errors="replace").replace("\r", "")
+          wanted=set("an_artisan_reopens_its_flat_options_and_saves_only_the_changed_bytes new_renderer_options_need_the_exact_registered_label".split())
+          passed={n for n,b in re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (.*?)(?=^test |\Z)",s,re.M|re.S) if re.search(r"^ok\s*$",b,re.M)}
+          assert wanted <= passed, sorted(wanted - passed)
+          print("passed:",sorted(wanted))
+          PY
+      - name: Wire types and Windows build
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner -p bae-aex-host -p bae-aex -p bae-model -p bae-motion -p bae-host -p bae-interop-ae -p bae-render -p bae-ui-motion -p bae-track -p bae-script -p bae-media -p bae-ipc -p bae-anim -p bae-app -p bae-platform -p bae-shell --all-targets --no-deps --message-format short -- -D warnings 2>&1 |tee results/rest-lint.log
+      - name: Measure the main executable and the runner on the same baseline
+        id: after
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD --staged --worktree -- crates apps docs Cargo.toml .cargo/config.toml
+          python -u "$RUNNER_TEMP/measure.py" fixed "$FIXED"
+      - name: Read the orange swatch at four sizes and reject a point outside the window
+        if: always() && !cancelled() && steps.after.outcome == 'success'
+        run: |
+          set -euo pipefail
+          powershell -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          python -m pip install --quiet comtypes pillow psutil
+          mkdir -p screenshots
+          python -c "import gzip; open('eyes.aep', 'wb').write(gzip.open('crates/bae-interop-ae/tests/aep/eyes.aep.gz').read())"
+          cp "$RUNNER_TEMP/pixel-probe.py" tools/windows/
+          python -u tools/windows/pixel-probe.py dist/fixed/bae.exe eyes.aep target/debug/examples/asks_first.dll screenshots/windows 2>&1 |tee results/pixels.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eyedropper-pair
+          path: dist/
+          retention-days: 3
+          if-no-files-found: warn
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eyedropper-images
+          path: screenshots/**/*.png
+          retention-days: 3
+          if-no-files-found: warn
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eyedropper-windows
+          path: results
+          retention-days: 3
+          if-no-files-found: error
