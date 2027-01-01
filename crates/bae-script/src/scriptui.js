@@ -1095,7 +1095,14 @@
       else if (size === undefined && typeof style === "number" && style > 3) { size = style; style = 0; }
       return { name: String(name), family: String(name), style: style, size: size === undefined ? 12 : size };
     },
-    environment: { keyboardState: { shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, keyName: null } },
+    environment: {
+      keyboardState: { shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, keyName: null },
+      get mousePosition() {
+        var p = __lib.host("application", {op:"mousePosition", args:{}});
+        if (p) { p.x = p[0]; p.y = p[1]; }
+        return p;
+      }
+    },
     FontStyle: { REGULAR: 0, BOLD: 1, ITALIC: 2, BOLDITALIC: 3 }
   };
   // The tasks of app.scheduleTask run where the functions are that they call: a

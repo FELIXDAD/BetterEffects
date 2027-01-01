@@ -47,13 +47,19 @@ fn standard(op: &str) -> Option<(Mixed, u8)> {
 
 /// Parses a whole script.
 pub fn parse(src: &str) -> R<Script> {
-    crate::with_stack(|| parse_here(src, false))
+    parse_script(src, false)
+}
+
+/// A page can supply accessor literals without privileged host bindings or
+/// a change to the precedence of ExtendScript operators.
+pub(crate) fn parse_script(src: &str, accessors: bool) -> R<Script> {
+    crate::with_stack(|| parse_here(src, false, accessors))
 }
 
 /// Parses BAE's own host code: also getters and setters in object
 /// literals.
 pub fn parse_host(src: &str) -> R<Script> {
-    crate::with_stack(|| parse_here(src, true))
+    crate::with_stack(|| parse_here(src, true, true))
 }
 
 /// What AE's scripts read from left to right where the standard does not, when
@@ -86,9 +92,9 @@ pub fn read_otherwise(src: &str) -> Vec<(Mixed, u32)> {
 /// its conditions are read by the standard, whether or not somebody thought of the parentheses.
 pub const OWN: &str = "/*BAE*/";
 
-fn parse_here(src: &str, host: bool) -> R<Script> {
+fn parse_here(src: &str, host: bool, accessors: bool) -> R<Script> {
     let mut p = Parser::new(src)?;
-    p.host = host;
+    p.accessors = accessors;
     p.standard |= host;
     let body = p.body()?;
     Ok(Script {
@@ -143,8 +149,8 @@ struct Parser<'s> {
     depth: u32,
     /// The levels of the deepest part of the tree so far.
     deepest: u32,
-    /// Host code ([`parse_host`]).
-    host: bool,
+    /// Getter and setter literals in object initializers.
+    accessors: bool,
     /// Conditions are read by the standard: in host code and in scripts of BAE's own ([`OWN`]).
     standard: bool,
     /// See [`read_otherwise`].
@@ -162,7 +168,7 @@ impl<'s> Parser<'s> {
             cur,
             depth: 0,
             deepest: 0,
-            host: false,
+            accessors: false,
             standard: src.starts_with(OWN),
             otherwise: Vec::new(),
             has_function: false,
@@ -916,7 +922,7 @@ impl<'s> Parser<'s> {
                     in_tag,
                 } => {
                     let mut inner = Parser::new(&self.lx.source()[text])?;
-                    inner.host = self.host;
+                    inner.accessors = self.accessors;
                     inner.depth = self.depth;
                     let value = inner.expression(false)?;
                     if inner.cur.tok != Tok::Eof {
@@ -1104,7 +1110,7 @@ impl<'s> Parser<'s> {
                 _ => return self.error("Expected: property name"),
             };
             let token = self.advance()?;
-            let accessor = matches!(&token.tok, Tok::Ident(n) if self.host && (&**n == "get" || &**n == "set"))
+            let accessor = matches!(&token.tok, Tok::Ident(n) if self.accessors && (&**n == "get" || &**n == "set"))
                 && !self.is(":");
             if accessor {
                 let name: JsStr = match &self.cur.tok {

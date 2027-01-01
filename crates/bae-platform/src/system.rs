@@ -3,6 +3,52 @@
 
 use std::net::IpAddr;
 
+/// Screen coordinates from the top left of the primary screen. Ask only
+/// when a panel requests them. A second screen can have negative coordinates.
+#[cfg(windows)]
+pub fn pointer_position() -> Option<[i32; 2]> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut at = POINT { x: 0, y: 0 };
+    // SAFETY: GetCursorPos fills a valid POINT on success.
+    (unsafe { GetCursorPos(&mut at) } != 0).then_some([at.x, at.y])
+}
+
+#[cfg(target_os = "macos")]
+pub fn pointer_position() -> Option<[i32; 2]> {
+    use std::ffi::c_void;
+    #[repr(C)]
+    struct Point {
+        x: f64,
+        y: f64,
+    }
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventCreate(source: *const c_void) -> *const c_void;
+        fn CGEventGetLocation(event: *const c_void) -> Point;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(object: *const c_void);
+    }
+    // SAFETY: the default source is null. The event belongs to this call
+    // and is released once. Quartz already uses top-left screen points.
+    unsafe {
+        let event = CGEventCreate(std::ptr::null());
+        if event.is_null() {
+            return None;
+        }
+        let at = CGEventGetLocation(event);
+        CFRelease(event);
+        Some([at.x.round() as i32, at.y.round() as i32])
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn pointer_position() -> Option<[i32; 2]> {
+    None
+}
+
 /// An address of one of the computer's network connections.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Address {

@@ -404,6 +404,8 @@
     invokeSync: function (command, data) {
       var s;
       switch (command) {
+        case "getMousePosition":
+          return JSON.stringify(window.cep.util.getMousePosition().data || null);
         case "vulcanGetSelfEndPoint":
           return selfEndpoint();
         case "vulcanGetEndPoints":
