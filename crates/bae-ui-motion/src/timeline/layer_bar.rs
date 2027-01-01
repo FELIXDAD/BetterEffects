@@ -454,7 +454,13 @@ impl TimelinePanel {
                 paint(&p, bar, c, selected, radius);
             }
         }
-        let edge = 5.0;
+        // The two five-point handles can overlap. Split them at the middle,
+        // keeping the outer margins and the body of wider bars unchanged.
+        let trim = |x: f32| {
+            let out = x >= bar.center().x;
+            let edge = if out { bar.right() } else { bar.left() };
+            ((x - edge).abs() <= 5.0).then_some(out)
+        };
         // An edge is caught from just outside the bar, too.
         let resp = ui
             .interact(
@@ -467,23 +473,34 @@ impl TimelinePanel {
                 &bae_ui::a11y::context(&[layer_ctx, tr("Duration Bar")]),
                 selected,
             );
-        let hover_edge = resp.hover_pos().map(|p| {
-            if (p.x - bar.left()).abs() <= edge {
-                1
-            } else if (p.x - bar.right()).abs() <= edge {
-                2
-            } else {
-                0
-            }
-        });
         // AE 26 (#185): Pan Behind slips the trimmed body. Alt still moves it.
         let slip = !locked
             && (resp.hovered() || resp.drag_started())
             && source.is_some_and(|(start, end)| start < a || end > b)
             && !ui.input(|i| i.modifiers.alt)
             && crate::tools::shared(cx.resources).current() == crate::tools::Tool::PanBehind;
-        if matches!(hover_edge, Some(1 | 2)) {
-            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        let press = if resp.drag_started_by(egui::PointerButton::Primary) && !locked {
+            ui.input(|i| i.pointer.press_origin())
+                .or(resp.interact_pointer_pos())
+        } else {
+            None
+        };
+        let edge = if let Some(p) = press {
+            trim(p.x)
+        } else if resp.dragged() {
+            // A live trim has already moved the edge away from the press.
+            match self.drag {
+                Some(Drag::TrimIn { .. }) => Some(false),
+                Some(Drag::TrimOut { .. }) => Some(true),
+                _ => None,
+            }
+        } else {
+            resp.hover_pos().and_then(|p| trim(p.x))
+        };
+        if let Some(out) = edge {
+            if !bae_ui::cursor::set(ui.ctx(), bae_ui::cursor::Shape::Trim { out }) {
+                ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+            }
         } else if slip {
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }
@@ -512,31 +529,19 @@ impl TimelinePanel {
         }
         // A locked layer's bar does not move or trim (AE). The drag starts where the
         // button went down.
-        if resp.drag_started_by(egui::PointerButton::Primary)
-            && !locked
-            && let Some(p) = ui
-                .input(|i| i.pointer.press_origin())
-                .or(resp.interact_pointer_pos())
-        {
-            let edge = if (p.x - bar.left()).abs() <= edge {
-                Some(1)
-            } else if (p.x - bar.right()).abs() <= edge {
-                Some(2)
-            } else {
-                hover_edge
-            };
+        if let Some(p) = press {
             if !selected {
                 select_layer(session, stage, layer, egui::Modifiers::NONE);
             }
             let (origin, layer) = (p.x, layer.clone());
             let layers = session.lock().selected_layers.clone();
             self.drag = Some(match edge {
-                Some(1) => Drag::TrimIn {
+                Some(false) => Drag::TrimIn {
                     origin,
                     layer,
                     layers,
                 },
-                Some(2) => Drag::TrimOut {
+                Some(true) => Drag::TrimOut {
                     origin,
                     layer,
                     layers,
