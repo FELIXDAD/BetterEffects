@@ -21,8 +21,8 @@ use bae_aex_host::ipc::{
 use bae_aex_host::params::ParamValue;
 use bae_aex_host::pipl::PluginKind;
 use bae_aex_runner::host::{
-    Around, Asks, Editors, Frames, Instance, Module, Pick, Sounding, When, World, corner_to_world,
-    layer_corner, moved_point, read_plugin,
+    Around, Asks, Editors, Frames, Instance, Module, Pick, Sample, Sounding, When, World,
+    corner_to_world, layer_corner, moved_point, read_plugin,
 };
 use bae_aex_runner::{eprintln, general};
 use bae_ipc::shm::Mapping;
@@ -207,6 +207,7 @@ fn find_ae_libraries() {
 fn info(module: &Module) -> EffectInfo {
     let d = &module.descriptor;
     EffectInfo {
+        version: Some(d.version),
         name: d.name.clone(),
         category: d.category.clone(),
         match_name: d.match_name.as_str().to_owned(),
@@ -233,9 +234,12 @@ fn describe(path: &Path) -> Result<Vec<Result<EffectInfo, String>>, String> {
             if what.kind != PluginKind::Effect {
                 return Err(format!("{} is no effect", what.name));
             }
-            let module =
-                std::mem::ManuallyDrop::new(Module::load(path, i).map_err(|e| e.to_string())?);
-            Ok(info(&module))
+            let loaded = Module::load(path, i);
+            let commands = bae_aex_runner::described_commands();
+            let module = std::mem::ManuallyDrop::new(loaded.map_err(|e| e.to_string())?);
+            let mut described = info(&module);
+            described.commands = commands;
+            Ok(described)
         })
         .collect())
 }
@@ -891,6 +895,44 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
+            Request::OpenTracker {
+                plugin,
+                match_name,
+                options,
+            } => match bae_aex_runner::tracker::open(&plugin, &match_name, options) {
+                Ok(()) => Reply::Done,
+                Err(e) => Reply::Failed(e),
+            },
+            Request::TrackerOptions => match bae_aex_runner::tracker::options() {
+                Ok(data) => Reply::TrackerOptions(data),
+                Err(e) => Reply::Failed(e),
+            },
+            Request::CloseTracker => match bae_aex_runner::tracker::close() {
+                Ok(()) => Reply::Done,
+                Err(e) => Reply::Failed(e),
+            },
+            Request::Track { frame, shm } => {
+                if let Some(spec) = shm {
+                    match spec.open() {
+                        Ok(memory) => self.shm = Some(memory),
+                        Err(e) => {
+                            return Reply::Failed(format!("cannot map tracker pictures: {e}"));
+                        }
+                    }
+                }
+                let Some((flag, memory)) = self.shm.as_mut().and_then(|m| m.split_last_mut())
+                else {
+                    return Reply::Failed("no tracker pictures".into());
+                };
+                bae_aex_runner::interrupt::during(Some(flag), || {
+                    bae_aex_runner::tracker::track(frame, memory)
+                })
+            }
+            Request::Arbitrary(index, keys) => Reply::Arbitrary(
+                self.module
+                    .as_ref()
+                    .and_then(|module| module.arbitrary_keys(index, keys)),
+            ),
             Request::Describe { plugin } => match describe(&plugin) {
                 Ok(e) => Reply::Described(e),
                 Err(e) => Reply::Failed(e),
@@ -1112,6 +1154,8 @@ impl State {
             | Request::Now(_)
             | Request::CheckMenuWindow
             | Request::Command(_)
+            | Request::TogglePanel(_)
+            | Request::Queue(_)
             | Request::ScriptDone { .. } => {
                 Reply::Failed("idle time is served by the runner's loop".into())
             }
@@ -1143,6 +1187,7 @@ impl Drop for SetDown {
 
 impl Drop for State {
     fn drop(&mut self) {
+        let _ = bae_aex_runner::tracker::close();
         // Every instance's sequence setdown before the global setdown.
         if let Some(module) = self.module.as_ref() {
             for (_, i) in self.instances.drain() {
@@ -1290,7 +1335,11 @@ fn serve() -> u8 {
                             &mut editors,
                             *dialog,
                             event,
-                            Asks { frames, pick },
+                            Asks {
+                                frames,
+                                pick,
+                                sample: sample_through(line.clone()),
+                            },
                             || {
                                 #[cfg(windows)]
                                 if interactive
@@ -1342,7 +1391,11 @@ fn serve() -> u8 {
                 let pick = pick_through(line.clone());
                 let mut script = scripts_through(line.clone());
                 let frames = frames_through(line, pictures.clone());
-                let asks = Asks { frames, pick };
+                let asks = Asks {
+                    frames,
+                    pick,
+                    ..Asks::none()
+                };
                 let module = match Module::for_dialog(&plugin, effect as usize, dialog.owner) {
                     Ok(module) => module,
                     Err(e) => return u8::from(send(&mut output, &failure(e)).is_err()),
@@ -1486,11 +1539,17 @@ fn frames_through(
     >,
     pictures: Pictures,
 ) -> Frames {
-    Box::new(move |at, scale| {
+    Box::new(move |at, scale, item| {
         let mut line = line.lock().ok()?;
         let _turn = general::turn();
         let (pipe, input) = &mut *line;
-        write_message(pipe, &Reply::DialogFrame(at, scale)).ok()?;
+        let ask = match item {
+            Some(view) if std::env::var_os("BAE_AEX_ITEM_VIEW").is_some() => {
+                Reply::DialogItem(at, scale, view)
+            }
+            _ => Reply::DialogFrame(at, scale),
+        };
+        write_message(pipe, &ask).ok()?;
         let bytes = read_message(input).ok()?;
         let Request::DialogPixels { size: [w, h], shm } = serde_json::from_slice(&bytes).ok()?
         else {
@@ -1505,6 +1564,33 @@ fn frames_through(
             return None;
         }
         Some(([w, h], memory.as_ref()?.get(..len)?.to_vec()))
+    })
+}
+
+fn sample_through(
+    line: Arc<
+        Mutex<(
+            impl io::Write + Send + 'static,
+            impl io::Read + Send + 'static,
+        )>,
+    >,
+) -> Sample {
+    Box::new(move |area| {
+        let request = if area.side == 1 {
+            Reply::ScreenColor(area.point)
+        } else if std::env::var_os("BAE_AEX_AREAS").is_some() {
+            Reply::ScreenArea(area)
+        } else {
+            return None;
+        };
+        let mut line = line.lock().ok()?;
+        let (pipe, input) = &mut *line;
+        let _turn = general::turn();
+        write_message(pipe, &request).ok()?;
+        match serde_json::from_slice(&read_message(input).ok()?).ok()? {
+            Request::Picked(color) => color,
+            _ => None,
+        }
     })
 }
 

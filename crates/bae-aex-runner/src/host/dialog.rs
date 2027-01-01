@@ -1,14 +1,18 @@
 //! Interactive selectors run on the main thread of a dedicated runner.
 
 use super::*;
-use bae_aex_host::ipc::{Dialog, DialogAction, DialogResult, ParamUi};
+use bae_aex_host::ipc::{Dialog, DialogAction, DialogResult, ItemView, ParamUi};
 use bae_aex_host::ui::Rgba;
 use bae_model::Value;
 
-pub type Frames = Box<dyn FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)> + Send>;
+pub type Frames =
+    Box<dyn FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)> + Send>;
 
 /// See `bae_aex_host::ipc::PickColor`.
 pub type Pick = Box<dyn FnMut(&str, Rgba) -> Option<Rgba> + Send>;
+
+/// One sample from the BAE window receiving the event.
+pub type Sample = Box<dyn FnMut(bae_aex_host::ui::ScreenArea) -> Option<Rgba> + Send>;
 
 /// What a plug-in may ask BAE for while the user does something with it.
 pub struct Asks {
@@ -16,14 +20,17 @@ pub struct Asks {
     pub frames: Frames,
     /// A colour.
     pub pick: Pick,
+    /// A window pixel.
+    pub sample: Sample,
 }
 
 impl Asks {
     /// For a question no pixels and no windows belong to.
     pub fn none() -> Self {
         Asks {
-            frames: Box::new(|_, _| None),
+            frames: Box::new(|_, _, _| None),
             pick: Box::new(|_, _| None),
+            sample: Box::new(|_| None),
         }
     }
 }
@@ -31,6 +38,7 @@ impl Asks {
 /// Native editors may request frames on worker threads. Each checkout owns
 /// its pixels until check-in, even when multiple images are held at once.
 pub(crate) struct Session {
+    pub(super) disabled: bool,
     controls: bae_aex_host::ipc::ParamControls,
     /// Actual, possibly interpolated data before an editor takes control.
     original: std::collections::BTreeMap<usize, Vec<u8>>,
@@ -38,6 +46,8 @@ pub(crate) struct Session {
     streamed: std::collections::BTreeSet<u32>,
     frames: std::sync::Mutex<Frames>,
     pick: std::sync::Mutex<Pick>,
+    sample: std::sync::Mutex<Option<Sample>>,
+    origin: Option<[i32; 2]>,
     /// Where the pointer is.
     pointer: ae::PF_Point,
     buffers: std::sync::Mutex<std::collections::HashMap<usize, Vec<u8>>>,
@@ -46,18 +56,30 @@ pub(crate) struct Session {
 impl Session {
     pub(crate) fn new(asks: Asks) -> Self {
         Self {
+            disabled: false,
             controls: Default::default(),
             original: Default::default(),
             streamed: Default::default(),
             frames: std::sync::Mutex::new(asks.frames),
             pick: std::sync::Mutex::new(asks.pick),
+            sample: std::sync::Mutex::new(Some(asks.sample)),
+            origin: None,
             pointer: ae::PF_Point { h: 0, v: 0 },
             buffers: Default::default(),
         }
     }
 
     pub(crate) fn pixels(&self, time: LayerTime, scale: u32) -> Option<([u32; 2], Vec<u8>)> {
-        let (size, bytes) = self.frames.lock().ok()?(time, scale)?;
+        self.preview(time, scale, None)
+    }
+
+    pub(crate) fn preview(
+        &self,
+        time: LayerTime,
+        scale: u32,
+        item: Option<ItemView>,
+    ) -> Option<([u32; 2], Vec<u8>)> {
+        let (size, bytes) = self.frames.lock().ok()?(time, scale, item)?;
         let [w, h] = size;
         let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
         (len > 0 && len == bytes.len()).then_some((size, bytes))
@@ -104,6 +126,26 @@ pub(crate) fn pick(title: &str, color: Rgba) -> Option<Rgba> {
     pick(title, color)
 }
 
+pub(crate) fn global(at: ae::PF_Point) -> ae::PF_Point {
+    // SAFETY: as in `pick`. Keep the old local result for a headless caller.
+    let origin = unsafe { running() }
+        .and_then(|c| c.dialog.as_ref()?.origin)
+        .unwrap_or_default();
+    ae::PF_Point {
+        h: at.h.saturating_add(origin[0]),
+        v: at.v.saturating_add(origin[1]),
+    }
+}
+
+pub(crate) fn sample(at: [i32; 2], side: u16) -> Option<Rgba> {
+    // SAFETY: as in `pick`. Only actual window events have an origin.
+    let session = unsafe { running() }?.dialog.as_deref()?;
+    session.origin?;
+    // A plug-in looping over pixels must not stall the editor queue.
+    let mut read = session.sample.lock().ok()?.take()?;
+    read(bae_aex_host::ui::ScreenArea { point: at, side })
+}
+
 /// Where the pointer is during an event.
 pub(crate) fn pointer() -> Option<ae::PF_Point> {
     // SAFETY: as in `pick`.
@@ -127,6 +169,11 @@ pub(crate) unsafe extern "C" fn main_hwnd(out: *mut c_void) -> ae::A_Err {
     unsafe { get_platform_data(std::ptr::null_mut(), ae::PF_PlatData_MAIN_WND as _, out) }
 }
 
+/// Only UI runners have a host application to activate. Remember the original
+/// parent before loading a plug-in, not whoever adopts an orphaned process.
+#[cfg(target_os = "macos")]
+pub(crate) static HOST_APP: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+
 /// An application that can show windows, without an icon in the Dock.
 #[cfg(target_os = "macos")]
 pub(crate) fn application() -> *mut objc2::runtime::AnyObject {
@@ -136,6 +183,7 @@ pub(crate) fn application() -> *mut objc2::runtime::AnyObject {
     // SAFETY: serve() runs on the process main thread. AppKit owns the
     // shared application.
     unsafe {
+        HOST_APP.get_or_init(|| libc::getppid());
         let app = msg_send![class!(NSApplication), sharedApplication];
         let _: bool = msg_send![app, setActivationPolicy: 1isize];
         app
@@ -428,6 +476,7 @@ impl Module {
         frame.input.data = std::ptr::null_mut();
         frame.output.data = std::ptr::null_mut();
         let mut session = Session::new(asks);
+        session.disabled = dialog.disabled;
         for (i, def) in frame.defs.iter_mut().enumerate() {
             // The same union holds the disk id during PARAMS_SETUP only.
             def.uu.change_flags = 0;
@@ -457,6 +506,7 @@ impl Module {
         }
         if let DialogAction::Event(event) = dialog.action {
             session.pointer = events::point(event.point);
+            session.origin = event.screen_origin;
         }
         call.dialog = Some(Box::new(session));
         Ok(call)
@@ -746,6 +796,7 @@ pub(super) mod tests {
     /// `action` on a small layer, with the parameters at `values`.
     pub(in crate::host) fn dialog(action: DialogAction, values: Vec<ParamValue>) -> Dialog {
         Dialog {
+            disabled: false,
             action,
             instance: 1,
             owner: 0,
@@ -776,6 +827,29 @@ pub(super) mod tests {
             comp: Vec::new(),
             context: FrameContext::default(),
         }
+    }
+
+    #[test]
+    fn global_setup_reports_the_running_effect_version() {
+        unsafe extern "C" fn report(
+            cmd: ae::PF_Cmd,
+            _: *mut ae::PF_InData,
+            output: *mut ae::PF_OutData,
+            _: ae::PF_ParamList,
+            _: *mut ae::PF_LayerDef,
+            _: *mut c_void,
+        ) -> ae::PF_Err {
+            if cmd as u32 == ae::PF_Cmd_GLOBAL_SETUP as u32 {
+                // SAFETY: the host supplies the output for this command.
+                unsafe { (*output).my_version = (2 << 26) | (3 << 19) | (4 << 15) | 9 };
+            }
+            0
+        }
+        let module = set_up("Reported", report);
+        let v = module.descriptor.version;
+        assert_eq!((v.major, v.minor, v.build), (19, 4, 9));
+        let silent = set_up("Silent", presets);
+        assert_eq!(silent.descriptor.version.major, 1);
     }
 
     /// An effect with a preset menu (1, watched) that sets slider 2 to ten times

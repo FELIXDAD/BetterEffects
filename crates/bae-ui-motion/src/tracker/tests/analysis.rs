@@ -26,12 +26,27 @@ fn next(job: &super::worker::Job, got: usize) -> super::worker::Update {
 
 #[test]
 fn background_analysis_follows_motion_inside_a_precomp() {
+    follow_precomp(false)
+}
+
+/// The test runner installs the point tracker with its general plug-in metadata.
+#[test]
+#[ignore = "requires a GPU and the tracker_answers plug-in in BAE_TEST_POINT_TRACKER"]
+fn a_selected_tracker_records_its_own_points_and_confidence() {
+    follow_precomp(true)
+}
+
+fn follow_precomp(plugin: bool) {
     let _alone = alone();
     use bae_model::{AuthorId, CommandRegistry, FrameRate, PrimPath, Time, Value};
     use bae_ui::{PanelContext, PanelId, PanelRequests};
     use serde_json::json;
     use std::sync::Arc;
     let Some(gpu) = shared_context() else {
+        assert!(
+            !plugin,
+            "a test tracker requires a GPU or a software adapter"
+        );
         return;
     };
     let mut scene = bae_render::fixture::SceneBuilder::new();
@@ -80,8 +95,22 @@ fn background_analysis_follows_motion_inside_a_precomp() {
     let mut requests = PanelRequests::default();
     let id = PanelId::new("tracker");
     let cx = PanelContext::new(&id, "Tracker", &stage, &author, &resources, &mut requests);
-    let job =
-        super::worker::start(&cx, &egui::Context::default(), &track, Time::ZERO, 1, false).unwrap();
+    let method = plugin.then(|| bae_aex::stay::point::Method {
+        options: true,
+        plugin: std::env::var_os("BAE_TEST_POINT_TRACKER").unwrap().into(),
+        name: "BAE Test Tracker".into(),
+        match_name: "BAE Test Tracker".into(),
+    });
+    let job = super::worker::start(
+        &cx,
+        &egui::Context::default(),
+        &track,
+        Time::ZERO,
+        1,
+        false,
+        method,
+    )
+    .unwrap();
     let mut frames = Vec::new();
     loop {
         match next(&job, frames.len()) {
@@ -97,10 +126,16 @@ fn background_analysis_follows_motion_inside_a_precomp() {
     for (i, f) in frames.iter().enumerate() {
         assert_eq!(f.time, Time(i as i64 * dt.0));
         let p = &f.points[0];
-        assert!(
-            (p.center[0] - 28. - 3. * i as f64).abs() < 0.3 && p.confidence > 99.,
-            "{p:?}"
-        );
+        if plugin && i > 0 {
+            assert_eq!(p.confidence, 0.875);
+            assert_eq!(p.center[1], 24.);
+            assert!((29.0..=30.0).contains(&p.center[0]), "{p:?}");
+        } else {
+            assert!(
+                (p.center[0] - 28. - 3. * i as f64).abs() < 0.3 && p.confidence > 99.,
+                "{p:?}"
+            );
+        }
     }
     registry
         .execute(

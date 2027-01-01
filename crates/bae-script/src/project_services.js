@@ -801,10 +801,11 @@
   // every `every`th pixel, to a file. Its width and height, and where a layer's begins: a
   // layer is drawn in its own space, with its masks and its first `effects` effects.
   function frame(of) {
-    return function (time, every, bits, path, effects) {
+    return function (time, every, bits, path, effects, switches) {
       var args = of(this);
       args.time = time; args.every = every; args.bits = bits; args.path = path;
       if (effects !== undefined) args.effects = effects;
+      if (switches !== undefined) args.switches = switches;
       return host("framePixels", args);
     };
   }
@@ -813,6 +814,25 @@
   Object.defineProperty(media, "__frame", {value: frame(function (l) {
     return {comp:l.containingComp._p, layer:l._p};
   })});
+  // A resident plug-in can let the desktop draw a read-only snapshot while it continues.
+  function beginFrame(of) {
+    return function(time, every, bits, effects, switches) {
+      var args = of(this);
+      args.time = time; args.every = every; args.bits = bits;
+      if (effects !== undefined) args.effects = effects;
+      if (switches !== undefined) args.switches = switches;
+      return host("beginFrame", args);
+    };
+  }
+  Object.defineProperty(media, "__beginFrame", {value:beginFrame(function(l) {
+    return {comp:l.containingComp._p, layer:l._p};
+  })});
+  Object.defineProperty(g.CompItem.prototype, "__beginFrame", {value:beginFrame(function(c) { return {comp:c._p}; })});
+  Object.defineProperty(g.FootageItem.prototype, "__beginFrame", {value:beginFrame(function(i) { return {item:i._p}; })});
+  Object.defineProperty(g.app, "__takeFrame", {value:function (id, path, wait) {
+    var result = host("takeFrame", {id:id, path:path, wait:!!wait});
+    return result === null ? "" : result.join(" ");
+  }});
   // What a comp or footage sounds like, for an AE plug-in that asks: `count` stereo samples
   // from `start` seconds on, floats, to a file.
   function sound(of) {
@@ -826,8 +846,10 @@
   Object.defineProperty(g.FootageItem.prototype, "__sound", {value: sound(function (i) { return {item:i._p}; })});
   // The composition as an AE plug-in is told of it, as JSON (`bae_aex_host::ipc::Scene`).
   // `whole`: the layers it is told all of, by their ids; `only`: those alone.
-  Object.defineProperty(g.CompItem.prototype, "__scene", {value: function (time, whole, only) {
-    return host("scene", {comp:this._p, time:time === undefined ? this.time : Number(time), whole:whole || [], only:!!only});
+  Object.defineProperty(g.CompItem.prototype, "__scene", {value: function (time, whole, only, effects) {
+    var args = {comp:this._p, time:time === undefined ? this.time : Number(time), whole:whole || [], only:!!only};
+    if (effects) args.effects = true;
+    return host("scene", args);
   }});
   // The transform that puts a layer's upper left, upper right and lower left
   // corners at three points (AE 26.2.1).

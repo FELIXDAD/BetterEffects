@@ -97,9 +97,10 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
     let source = format!(
         "(function () {{ {} var i = app.project.itemByID({id}); if (!(i instanceof FootageItem)) return ''; \
          var s = {}; if (!s) return ''; var solid = s instanceof SolidSource, f = s.file, still = !!s.isStill; \
+         var p = s._item._i().picture || [0, null, false]; \
          return j([f ? String(f.fsName) : '', solid ? s.color : [], still || !i.hasVideo ? 0 : s.nativeFrameRate, \
          still ? 0 : s.conformFrameRate, s.hasAlpha ? s.alphaMode : 0, !!s.invertAlpha, s.premulColor || [0, 0, 0], \
-         s.loop || 1, i.width, i.height, i.duration, !!i.hasAudio, !!i.footageMissing]); }})()",
+         s.loop || 1, i.width, i.height, i.duration, !!i.hasAudio, !!i.footageMissing, p[0], p[1], p[2]]); }})()",
         idle::TO_JSON,
         if proxy {
             "i.proxySource"
@@ -137,6 +138,12 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
             inverted: on(5),
             matte: (color(6).unwrap_or_default()).map(|v| (v * 255.0).round() as u8),
             loops: number(7) as i32,
+            picture: bae_model::asset::PictureInterpretation {
+                depth: number(13) as i16,
+                lower_first: f.get(14).and_then(Json::as_bool),
+                high_quality: on(15),
+            },
+            exr: None,
         },
         seconds: number(10),
         has_audio: on(11),
@@ -364,6 +371,17 @@ unsafe extern "C" fn interpretation(
         ];
         let flags = flags.iter().filter(|(on, _)| *on).map(|(_, flag)| flag);
         i.al.flags = flags.sum::<u32>() as _;
+        i.depthL = i32::from(how.picture.depth);
+        if let Some(lower) = how.picture.lower_first {
+            i.il.version = ae::FIEL_Label_VERSION as _;
+            i.il.type_ = ae::FIEL_Type_INTERLACED as _;
+            i.il.order = if lower {
+                ae::FIEL_Order_LOWER_FIRST
+            } else {
+                ae::FIEL_Order_UPPER_FIRST
+            } as _;
+            i.motion_dB = u8::from(how.picture.high_quality);
+        }
         if premultiplied {
             [i.al.redCu, i.al.greenCu, i.al.blueCu] = how.matte;
         }
@@ -830,4 +848,45 @@ mod tests {
         assert_eq!(at(r"C:\x\f9.exr", 1), Some(r"C:\x\f10.exr".into()));
         assert_eq!(at("/a/v2/shot.png", 1), None);
     }
+}
+
+#[test]
+fn footage_interpretation_reports_source_fields_and_pixel_depth() {
+    // The movie in settings.aep has 24 bits per pixel and, for the high
+    // quality example, lower fields first. A proxy may have other settings.
+    let mut script = |source: &str| {
+        if source.contains("pixelAspect") {
+            return Ok("1".to_string());
+        }
+        let picture = if source.contains("i.proxySource") {
+            "32,false,false"
+        } else {
+            "24,true,true"
+        };
+        Ok(format!(
+            r#"["movie",[],30,0,0,false,[0,0,0],1,32,32,1,false,false,{picture}]"#
+        ))
+    };
+    super::script::with_scripts(&mut script, || {
+        let item = item_handle(18771);
+        for (proxy, depth, order, motion) in [
+            (0, 24, ae::FIEL_Order_LOWER_FIRST, 1),
+            (1, 32, ae::FIEL_Order_UPPER_FIRST, 0),
+        ] {
+            // SAFETY: all fields are numeric and the out pointer is valid.
+            let mut answer: ae::AEGP_FootageInterp = unsafe { std::mem::zeroed() };
+            // SAFETY: a live item and a writable result.
+            assert_eq!(unsafe { interpretation(item, proxy, &mut answer) }, 0);
+            let got = (
+                answer.depthL,
+                answer.il.type_,
+                answer.il.order,
+                answer.motion_dB,
+            );
+            assert_eq!(
+                got,
+                (depth, ae::FIEL_Type_INTERLACED as _, order as _, motion)
+            );
+        }
+    });
 }

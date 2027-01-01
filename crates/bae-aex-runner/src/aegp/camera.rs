@@ -306,9 +306,6 @@ unsafe extern "C" fn camera_type(
     }
 }
 
-/// The film sizes plug-ins gave cameras, by the layer: BAE's cameras have none of their own.
-static FILMS: Mutex<Vec<(u32, ae::AEGP_FilmSizeUnits, f64)>> = Mutex::new(Vec::new());
-
 /// AEGP_SetCameraFilmSize: not while a frame is drawn (AE 26.2.1).
 unsafe extern "C" fn set_film_size(
     layer: ae::AEGP_LayerH,
@@ -326,10 +323,17 @@ unsafe extern "C" fn set_film_size(
     if super::draws() {
         return super::locked();
     }
-    crate::gaps::not_yet("a camera's own film size");
-    let mut films = FILMS.lock().unwrap_or_else(|e| e.into_inner());
-    films.retain(|(of, ..)| *of != when.layer.id);
-    films.push((when.layer.id, units, *size));
+    if !matches!(units, 1..=3) || !size.is_finite() || *size <= 0.0 {
+        return bad();
+    }
+    let mm = (*size / 72.) * 25.4;
+    let command = format!(
+        "app.project.layerByID({}).__film({units}, {mm})",
+        when.layer.id
+    );
+    if let Err(error) = super::idle::run(&command) {
+        return error;
+    }
     ok()
 }
 
@@ -358,15 +362,31 @@ unsafe extern "C" fn film_size(
     let (when, units, size) = unsafe { (layer.cast::<When>().as_ref(), fresh(units), fresh(size)) };
     match (when, units, size) {
         (Some(when), Some(units), Some(size)) if when.layer.kind == LayerKind::Camera => {
-            let films = FILMS.lock().unwrap_or_else(|e| e.into_inner());
-            let own = films.iter().find(|(of, ..)| *of == when.layer.id);
-            (*units, *size) = own.map_or(
-                (
-                    ae::AEGP_FilmSizeUnits_HORIZONTAL as ae::AEGP_FilmSizeUnits,
-                    36.0 / 25.4 * 72.0,
-                ),
-                |(_, units, size)| (*units, *size),
-            );
+            if !super::draws() {
+                let source = format!("app.project.layerByID({}).__film()", when.layer.id);
+                if let Ok(value) = super::idle::run(&source)
+                    && let Some((axis, mm)) = value.trim().split_once(' ')
+                    && let (Ok(axis @ 1..=3), Ok(mm)) = (axis.parse::<i32>(), mm.parse::<f64>())
+                    && mm.is_finite()
+                    && mm > 0.0
+                {
+                    (*units, *size) = (axis as ae::AEGP_FilmSizeUnits, mm * (72. / 25.4));
+                    return ok();
+                }
+            }
+            // IDs are local to the project. Never reuse another project's camera with
+            // the same numeric layer ID, even in a long-lived runner.
+            let layer_id = when.layer.id;
+            // SAFETY: this is a suite callback; the handle is no longer borrowed.
+            let value = unsafe { super::frame_now() }.and_then(|frame| {
+                if frame.slot(layer_id).is_some_and(|s| s.facts.is_none()) {
+                    frame.want_layers(LayerDetail::Facts);
+                }
+                frame.slot(layer_id)?.facts.as_ref()?.film
+            });
+            let (axis, mm) = value.unwrap_or((1, 36.0));
+            *units = axis as ae::AEGP_FilmSizeUnits;
+            *size = mm / 25.4 * 72.;
             ok()
         }
         _ => bad(),
@@ -482,6 +502,36 @@ mod tests {
             linear: false,
             asked: None,
         }
+    }
+
+    #[test]
+    fn camera_suite_sets_millimeters_and_reads_the_current_project() {
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut camera = when();
+        camera.layer.kind = LayerKind::Camera;
+        camera.layer.id = 194;
+        let layer = (&raw mut camera).cast();
+        let mut scripts = Vec::new();
+        let mut service = |source: &str| {
+            scripts.push(source.to_owned());
+            Ok("3 50.8".to_string())
+        };
+        super::super::script::with_idle(None, 42, &mut service, || {
+            let (mut axis, mut size) = (2, 72.);
+            // SAFETY: this test examiner owns the camera and both values.
+            unsafe {
+                assert_eq!(set_film_size(layer, axis, &mut size), ok());
+                assert_eq!(film_size(layer, &mut axis, &mut size), ok());
+                assert_eq!(axis, 3);
+                assert!((size - 144.).abs() < 1e-8);
+                assert_ne!(set_film_size(layer, 0, &mut size), ok());
+            }
+        });
+        assert_eq!(scripts.len(), 2);
+        assert!(scripts[0].contains("layerByID(194).__film(2, 25.4"));
+        assert!(scripts[1].ends_with("layerByID(194).__film()"));
     }
 
     /// A camera layer 5 (on or off) at (160, 90, -500) with zoom 500 above
@@ -646,6 +696,31 @@ mod tests {
             assert!(frame.layer_handle(5).is_some());
             assert_eq!(frame.layers_wanted, Some(LayerDetail::Facts));
         });
+    }
+
+    #[test]
+    fn a_reused_layer_id_reads_the_film_of_this_project_only() {
+        for (film, axis, mm) in [(Some((3, 20.)), 3, 20.), (None, 1, 36.)] {
+            let mut pixels = [0u8; 64];
+            let mut input = World {
+                width: 4,
+                height: 4,
+                depth: Depth::Eight,
+                origin: [0, 0],
+                pixels: &mut pixels,
+            };
+            let mut layers = comp(true);
+            layers[0].facts.as_mut().unwrap().film = film;
+            Call::running_frame(when(), &mut input, &mut [], &layers, true, |call| {
+                let camera = call.frame.as_mut().unwrap().layer_handle(5).unwrap();
+                let (mut units, mut points) = (0, 0.);
+                // SAFETY: live camera of this frame and two local outputs.
+                let e = unsafe { film_size(camera, &mut units, &mut points) };
+                assert_eq!(e, ok());
+                assert_eq!(units, axis);
+                assert!((points * 25.4 / 72. - mm).abs() < 1e-10);
+            });
+        }
     }
 
     /// The effect sees the comp's camera layer, or AE's default camera

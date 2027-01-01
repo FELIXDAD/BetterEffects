@@ -17,12 +17,44 @@ struct Context {
     record: ae::PF_Context,
     /// A handle is a pointer to this.
     pointer: *mut ae::PF_Context,
+    disabled: bool,
+}
+
+// Only parked, disabled contexts need remembering. A plug-in can ask about one
+// while drawing in another, or while receiving its final CLOSE_CONTEXT.
+static OFF: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+pub(super) fn disabled(context: ae::PF_ContextH) -> bool {
+    OFF.lock().unwrap().contains(&(context as usize))
+}
+
+impl Context {
+    fn mark(&mut self, disabled: bool) {
+        if self.disabled == disabled {
+            return;
+        }
+        let key = (&raw mut self.pointer) as usize;
+        let mut off = OFF.lock().unwrap();
+        if disabled {
+            off.push(key);
+        } else {
+            off.retain(|p| *p != key);
+        }
+        self.disabled = disabled;
+    }
+}
+
+impl Drop for Context {
+    fn drop(&mut self) {
+        self.mark(false);
+    }
 }
 
 struct Editor {
     id: u64,
     instance: Instance,
     context: Box<Context>,
+    frames: Option<Box<crate::aegp::later::draw::Cache>>,
     /// The plug-in was told of it.
     begun: bool,
     /// What it wants to have again with the next drag.
@@ -55,17 +87,20 @@ impl Editor {
         record.w_type = match over {
             Some(Window::Comp) => ae::PF_Window_COMP as _,
             Some(Window::Layer) => ae::PF_Window_LAYER as _,
+            Some(Window::Preview) => ae::PF_Window_PREVIEW as _,
             None => ae::PF_Window_EFFECT as _,
         };
         let mut context = Box::new(Context {
             record,
             pointer: std::ptr::null_mut(),
+            disabled: false,
         });
         context.pointer = &raw mut context.record;
         Editor {
             id,
             instance,
             context,
+            frames: None,
             begun: false,
             refcon: [0; 4],
             before: None,
@@ -78,26 +113,70 @@ pub(super) static CUSTOM_UI_SUITE: ae::PF_EffectCustomUISuite2 = ae::PF_EffectCu
     PF_GetContextAsyncManager: Some(crate::aegp::later::manager),
 };
 
-/// Which of AE's tools is chosen: a control in Effect Controls only ever sees
-/// the arrow.
-unsafe extern "C" fn tool(out: *mut ae::PF_SuiteTool) -> ae::PF_Err {
-    if out.is_null() {
-        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+// A runner handles one interactive command at a time. A selection made
+// by the plug-in is visible to subsequent queries in the same command.
+static TOOL: AtomicI32 = AtomicI32::new(ae::PF_ExtendedSuiteTool_ARROW as i32);
+static CHOSEN_TOOL: AtomicI32 = AtomicI32::new(0);
+
+fn legacy_tool(id: i32) -> ae::PF_SuiteTool {
+    let choice = match id {
+        1 => ae::PF_SuiteTool_ARROW,
+        2 => ae::PF_SuiteTool_ROTATE,
+        3..=6 | 30 => ae::PF_SuiteTool_PEN,
+        7 | 8 => ae::PF_SuiteTool_SHAPE,
+        12 => ae::PF_SuiteTool_PAN,
+        13 => ae::PF_SuiteTool_HAND,
+        14 => ae::PF_SuiteTool_MAGNIFY,
+        21 | 31 | 32 => ae::PF_SuiteTool_PIN,
+        22 => ae::PF_SuiteTool_PIN_STARCH,
+        23 => ae::PF_SuiteTool_PIN_DEPTH,
+        24 => ae::PF_SuiteTool_ROUNDED_RECT,
+        25 => ae::PF_SuiteTool_POLYGON,
+        26 => ae::PF_SuiteTool_STAR,
+        _ => ae::PF_SuiteTool_NONE,
+    };
+    choice as _
+}
+
+fn active_tool() -> i32 {
+    if !CAPTURING.load(Ordering::Relaxed)
+        && let Some(id) = crate::general::tool(None)
+    {
+        return id.into();
     }
-    // SAFETY: the plug-in's out value.
-    unsafe { out.write(ae::PF_SuiteTool_ARROW as _) };
-    ae::PF_Err_NONE as ae::PF_Err
+    TOOL.load(Ordering::Relaxed)
+}
+
+unsafe extern "C" fn tool(out: *mut ae::PF_SuiteTool) -> ae::PF_Err {
+    // SAFETY: the plug-in's output for this call.
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+    };
+    *out = legacy_tool(active_tool());
+    0
 }
 
 unsafe extern "C" fn extended_tool(out: *mut ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
-    const _: () = assert!(ae::PF_SuiteTool_ARROW as u32 == ae::PF_ExtendedSuiteTool_ARROW as u32);
-    // SAFETY: the same number.
-    unsafe { tool(out.cast()) }
+    // SAFETY: the plug-in's output for this call.
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+    };
+    *out = active_tool() as _;
+    0
 }
 
-unsafe extern "C" fn set_tool(_: ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
-    crate::gaps::not_yet("tools chosen by themselves");
-    ae::PF_Err_NONE as ae::PF_Err
+unsafe extern "C" fn set_tool(id: ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
+    let id = id as i32;
+    if !matches!(id, 1..=15 | 17..=27 | 29..=44) {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+    }
+    if CAPTURING.load(Ordering::Relaxed) {
+        CHOSEN_TOOL.store(id, Ordering::Relaxed);
+    } else if crate::general::tool(Some(id as u8)) != Some(id as u8) {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+    }
+    TOOL.store(id, Ordering::Relaxed);
+    0
 }
 
 unsafe extern "C" fn parse_clipboard() -> ae::PF_Err {
@@ -115,6 +194,39 @@ pub(super) static HELPER_SUITE2: ae::PF_HelperSuite2 = ae::PF_HelperSuite2 {
 };
 
 impl Module {
+    /// A real viewport takes precedence. An explicitly unplaced port
+    /// starts at its registered size, independently for each window.
+    pub(crate) fn requested_port(&self, window: Window) -> Option<[i32; 2]> {
+        let ui = self.ui_registration.as_deref()?;
+        let (flag, width, height) = match window {
+            Window::Comp => (ae::PF_CustomEFlag_COMP, ui.comp_ui_width, ui.comp_ui_height),
+            Window::Layer => (
+                ae::PF_CustomEFlag_LAYER,
+                ui.layer_ui_width,
+                ui.layer_ui_height,
+            ),
+            Window::Preview => (
+                ae::PF_CustomEFlag_PREVIEW,
+                ui.preview_ui_width,
+                ui.preview_ui_height,
+            ),
+        };
+        (ui.events as i32 & flag as i32 != 0).then_some([width.max(0), height.max(0)])
+    }
+
+    fn place_port(&self, event: &mut UiEvent) -> bool {
+        let Some(over) = event.over else {
+            return true;
+        };
+        let Some([width, height]) = self.requested_port(over.window) else {
+            return false;
+        };
+        if event.frame == [0; 4] && width > 0 && height > 0 {
+            event.frame = [0, 0, width, height];
+        }
+        true
+    }
+
     /// An event on a control the plug-in draws itself: what it changed, and the
     /// control as it looks after that.
     pub fn event(
@@ -139,12 +251,8 @@ impl Module {
     ) -> Result<DialogResult, Error> {
         #[cfg(windows)]
         dialog::OWNER.store(dialog.owner, Ordering::Relaxed);
-        let hears = match event.over.map(|o| o.window) {
-            Some(Window::Comp) => self.ui_events & ae::PF_CustomEFlag_COMP as i32 != 0,
-            Some(Window::Layer) => self.ui_events & ae::PF_CustomEFlag_LAYER as i32 != 0,
-            None => true,
-        };
-        if !hears {
+        let mut event = event;
+        if !self.place_port(&mut event) {
             let never = UiAnswer {
                 never: true,
                 ..UiAnswer::default()
@@ -175,6 +283,7 @@ impl Module {
                 Editor::new(dialog.instance, instance, event.over.map(|o| o.window))
             }
         };
+        editor.context.mark(dialog.disabled);
         if matches!(event.kind, UiEventKind::Click | UiEventKind::Key(_)) {
             editor.before = self.flattened(&mut editor.instance).ok();
         }
@@ -296,6 +405,7 @@ impl Module {
     ) -> Result<DialogResult, Error> {
         let mut data = self.frame_in_data(call, when);
         let frame = call.frame.as_mut().unwrap();
+        let revision = frame.document();
         let control = |d: &&ae::PF_ParamDef| d.ui_flags & OWN_CONTROL != 0;
         let def = frame.defs.get(event.param as usize).filter(control);
         let (index, area) = match def.map(|d| d.ui_flags & ae::PF_PUI_CONTROL as i32 != 0) {
@@ -336,6 +446,9 @@ impl Module {
         };
         let at = |mut extra: ae::PF_EventExtra| {
             extra.cbs.refcon = refcon;
+            if event.interface.dont_draw {
+                extra.evt_in_flags = ae::PF_EI_DONT_DRAW as _;
+            }
             if event.over.is_some() {
                 // In a panel with a picture AE 26.2.1 has a PF_ItemWindowInfo in
                 // the same place.
@@ -347,22 +460,37 @@ impl Module {
             extra.effect_win.index = index as _;
             extra.effect_win.area = area as _;
             extra.effect_win.current_frame = rect;
+            let [inset, height] = event.interface.title;
+            extra.effect_win.horiz_offset = inset;
             extra.effect_win.param_title_frame = ae::PF_Rect {
-                bottom: top,
+                left: left.saturating_sub(inset),
+                top: if area == ae::PF_EA_PARAM_TITLE {
+                    top
+                } else {
+                    top.saturating_sub(height)
+                },
+                bottom: if area == ae::PF_EA_PARAM_TITLE {
+                    bottom
+                } else {
+                    top
+                },
                 ..rect
             };
             extra
         };
 
+        let during = During::begin();
+        TOOL.store(i32::from(event.interface.tool), Ordering::Relaxed);
         if !editor.begun {
             editor.begun = true;
-            // (One that knows no such event may say so.)
-            let new = at(extra(ae::PF_Event_NEW_CONTEXT as _, editor));
+            // AE opens the context with an empty port, even when a draw
+            // follows immediately. Coordinate callbacks still need the panel.
+            let mut new = extra(ae::PF_Event_NEW_CONTEXT as _, editor);
+            new.cbs.refcon = refcon;
             let _ = self.send(&mut data, &mut list, new, editor);
         }
         let mut result = DialogResult::default();
         let mut answer = UiAnswer::default();
-        let during = During::begin();
         if event.kind.is_quiet() {
             let (kind, about_pointer) = match event.kind {
                 UiEventKind::Left => (ae::PF_Event_MOUSE_EXITED, true),
@@ -428,6 +556,8 @@ impl Module {
             answer.drag = press.send_drag != 0 && !last_time;
             result.values = self.edited(call, rerender)?;
             if !result.values.is_empty() {
+                // Older controls can edit on a click without setting HANDLED.
+                answer.handled |= click && event.param == bae_aex_host::ui::HANDLES;
                 self.update_params_ui(&mut data, &mut list)?;
             }
             result.controls = Self::changed_controls(call, &before);
@@ -462,15 +592,42 @@ impl Module {
                 return Ok(result);
             }
         }
-        crate::drawbot::begin(event.frame, event.scale);
-        let mut draw = at(extra(ae::PF_Event_DRAW as _, editor));
-        draw.u.draw = ae::PF_DrawEventInfo {
-            update_rect: rect,
-            depth: 32,
+        if event.interface.dont_draw {
+            answer.same = true;
+            during.end(&mut answer);
+            result.ui = Some(answer);
+            return Ok(result);
+        }
+        let frames =
+            (self.out_flags2 & ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32 != 0).then(|| {
+                use crate::aegp::later::draw::{Cache, Draw};
+                let old = editor.frames.take();
+                let cache = if matches!(event.kind, UiEventKind::Draw) {
+                    Cache::for_draw(old, revision, when)
+                } else {
+                    None
+                };
+                Draw::begin(&raw mut editor.context.pointer, cache)
+            });
+        let mut paint = || -> Result<(), Error> {
+            crate::drawbot::begin(event.frame, event.scale);
+            let mut draw = at(extra(ae::PF_Event_DRAW as _, editor));
+            draw.u.draw = ae::PF_DrawEventInfo {
+                update_rect: rect,
+                depth: 32,
+            };
+            let drawn = self.send(&mut data, &mut list, draw, editor);
+            answer.drawing = crate::drawbot::end();
+            drawn?;
+            Ok(())
         };
-        let drawn = self.send(&mut data, &mut list, draw, editor);
-        answer.drawing = crate::drawbot::end();
-        drawn?;
+        paint()?;
+        if frames.as_ref().is_some_and(|scope| scope.redraw()) {
+            paint()?;
+        }
+        if let Some(scope) = frames {
+            editor.frames = scope.completed();
+        }
         if let Some(picture) = &picture
             && (picture.took_matrix.get() || picture.took_points.get())
         {
@@ -636,10 +793,26 @@ static INFO: std::sync::Mutex<Option<Info>> = std::sync::Mutex::new(None);
 
 /// Writes from the plug-in can come from its own threads.
 pub(crate) fn tell(change: impl FnOnce(&mut Info)) -> ae::PF_Err {
+    tell_as(false, change)
+}
+
+pub(crate) fn tell_as(append: bool, change: impl FnOnce(&mut Info)) -> ae::PF_Err {
     let mut info = INFO.lock().unwrap_or_else(|e| e.into_inner());
     if !CAPTURING.load(Ordering::Relaxed) {
         drop(info);
-        crate::gaps::not_yet("text in the Info panel outside of interactions");
+        use bae_aex_host::windows::Panel;
+        let mut value = Info::default();
+        change(&mut value);
+        let update = if let Some(color) = value.color {
+            Panel::Sample(color)
+        } else if append {
+            Panel::Append(value.lines.pop().unwrap_or_default())
+        } else {
+            Panel::Lines(value.lines)
+        };
+        if !crate::general::panel(update) {
+            crate::gaps::not_yet("Info panel without a connected host");
+        }
         return ae::PF_Err_NONE as ae::PF_Err;
     }
     change(info.get_or_insert_default());
@@ -695,6 +868,7 @@ impl During {
             #[cfg(test)]
             _guard: ONE.lock().unwrap_or_else(|e| e.into_inner()),
         };
+        CHOSEN_TOOL.store(0, Ordering::Relaxed);
         CURSOR.store(0, Ordering::Relaxed);
         CAPTURING.store(true, Ordering::Relaxed);
         during
@@ -711,6 +885,10 @@ impl During {
         let set = CURSOR.load(Ordering::Relaxed);
         if set != 0 {
             answer.cursor = set;
+        }
+        let selection = CHOSEN_TOOL.swap(0, Ordering::Relaxed);
+        if selection != 0 {
+            answer.tool = Some(selection as u8);
         }
         answer.info = self.take_info();
     }
@@ -860,8 +1038,131 @@ pub(super) mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    #[test]
+    fn tool_selection_is_observable_and_returned_only_once() {
+        let interaction = During::begin();
+        let initial = TOOL.swap(ae::PF_ExtendedSuiteTool_HAND as i32, Ordering::Relaxed);
+        let mut answer = UiAnswer::default();
+        // SAFETY: these are live output values and the test holds the
+        // interaction guard for both suite calls.
+        unsafe {
+            let mut short = 0;
+            let mut long = 0;
+            assert_eq!(HELPER_SUITE.PF_GetCurrentTool.unwrap()(&mut short), 0);
+            assert_eq!(short, ae::PF_SuiteTool_HAND as ae::PF_SuiteTool);
+            assert_eq!(
+                HELPER_SUITE2.PF_SetCurrentExtendedTool.unwrap()(
+                    ae::PF_ExtendedSuiteTool_PEN_ADD_POINT as _
+                ),
+                0
+            );
+            assert_eq!(
+                HELPER_SUITE2.PF_GetCurrentExtendedTool.unwrap()(&mut long),
+                0
+            );
+            assert_eq!(
+                long,
+                ae::PF_ExtendedSuiteTool_PEN_ADD_POINT as ae::PF_ExtendedSuiteTool
+            );
+            assert_eq!(HELPER_SUITE.PF_GetCurrentTool.unwrap()(&mut short), 0);
+            assert_eq!(short, ae::PF_SuiteTool_PEN as ae::PF_SuiteTool);
+            assert_ne!(set_tool(100), 0);
+        }
+        TOOL.store(initial, Ordering::Relaxed);
+        interaction.end(&mut answer);
+        assert_eq!(answer.tool, Some(4));
+        let mut next = UiAnswer::default();
+        During::begin().end(&mut next);
+        assert_eq!(next.tool, None);
+    }
+
+    // Checked outside the C callback so a mismatch cannot unwind across the ABI.
+    thread_local! {
+        static EMPTY_AT_OPEN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+
+    fn empty(rect: ae::PF_Rect) -> bool {
+        [rect.left, rect.top, rect.right, rect.bottom] == [0; 4]
+    }
+
     /// How many contexts are open.
     static OPEN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+    #[test]
+    fn disabled_context_survives_another_panel_but_not_its_close() {
+        let _canvas = canvas();
+        let module = set_up("State", bar);
+        let mut editors = Editors::default();
+        for (instance, disabled) in [(12, true), (15, false)] {
+            let event = event(UiEventKind::Click, 2, 1);
+            let mut question = dialog(DialogAction::Event(event), vec![ParamValue::Float(0.0)]);
+            question.instance = instance;
+            question.disabled = disabled;
+            module
+                .event(&mut editors, question, event, Asks::none())
+                .unwrap();
+        }
+        let enabled = |handle| {
+            let mut value = 2;
+            // SAFETY: this suite compares handle identities and never reads the context.
+            unsafe {
+                assert_eq!(effect_is_active(handle, &mut value), 0);
+            }
+            value
+        };
+        let first = &raw mut editors.all[0].context.pointer;
+        let second = &raw mut editors.all[1].context.pointer;
+        assert_eq!((enabled(first), enabled(second)), (0, 1));
+        module.close_all(editors);
+        assert_eq!(enabled(first), 1);
+    }
+
+    #[test]
+    fn disabled_effect_answers_only_for_its_live_context() {
+        static ANSWERS: std::sync::Mutex<Vec<[i32; 4]>> = std::sync::Mutex::new(Vec::new());
+        unsafe extern "C" fn probe(
+            cmd: ae::PF_Cmd,
+            input: *mut ae::PF_InData,
+            out: *mut ae::PF_OutData,
+            params: ae::PF_ParamList,
+            output: *mut ae::PF_LayerDef,
+            extra: *mut c_void,
+        ) -> ae::PF_Err {
+            // SAFETY: the command gives the event and the suite, out values are locals.
+            unsafe {
+                if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
+                    let event = &*extra.cast::<ae::PF_EventExtra>();
+                    if event.e_type as i64 == ae::PF_Event_DO_CLICK as i64 {
+                        let adv: &ae::PF_AdvItemSuite1 = suite(&*input, ae::kPFAdvItemSuite, 1);
+                        let enabled = adv.PF_EffectIsActiveOrEnabled.unwrap();
+                        let (mut current, mut other) = (7, 7);
+                        let a = enabled(event.contextH, &mut current);
+                        let mut foreign = std::ptr::null_mut();
+                        let b = enabled(&mut foreign, &mut other);
+                        ANSWERS
+                            .lock()
+                            .unwrap()
+                            .push([a, current.into(), b, other.into()]);
+                    }
+                }
+                bar(cmd, input, out, params, output, extra)
+            }
+        }
+        let _canvas = canvas();
+        let module = set_up("State", probe);
+        let mut editors = Editors::default();
+        for disabled in [false, true, false] {
+            let event = event(UiEventKind::Click, 2, 1);
+            let mut question = dialog(DialogAction::Event(event), vec![ParamValue::Float(0.0)]);
+            question.disabled = disabled;
+            module
+                .event(&mut editors, question, event, Asks::none())
+                .unwrap();
+        }
+        module.close_all(editors);
+        let got = std::mem::take(&mut *ANSWERS.lock().unwrap());
+        assert_eq!(got, [[0, 1, 0, 1], [0, 0, 0, 1], [0, 1, 0, 1]]);
+    }
 
     /// An effect with a bar it draws itself: as wide as its value, which a
     /// click and the drag after it set; a double-click asks for a colour, and
@@ -899,6 +1200,12 @@ pub(super) mod tests {
                     };
                     match e.e_type as i64 {
                         k if k == ae::PF_Event_NEW_CONTEXT as i64 => {
+                            EMPTY_AT_OPEN.set(Some(
+                                e.evt_in_flags == 0
+                                    && e.effect_win.horiz_offset == 0
+                                    && empty(e.effect_win.current_frame)
+                                    && empty(e.effect_win.param_title_frame),
+                            ));
                             context.plugin_state[0] = 7;
                             OPEN.fetch_add(1, Ordering::Relaxed);
                         }
@@ -909,6 +1216,20 @@ pub(super) mod tests {
                         k if k == ae::PF_Event_DO_CLICK as i64 => {
                             assert_eq!(context.plugin_state[0], 7);
                             let click = &mut e.u.do_click;
+                            if click.num_clicks == 3 {
+                                let app: &ae::PFAppSuite4 =
+                                    suite(i, ae::kPFAppSuite, ae::kPFAppSuiteVersion4 as i32);
+                                let mut global = ae::PF_Point { h: 0, v: 0 };
+                                let mut pixel: ae::PF_PixelFloat = std::mem::zeroed();
+                                let convert = app.PF_ConvertLocalToGlobal.unwrap();
+                                let sample = app.PF_GetColorAtGlobalPoint.unwrap();
+                                if convert(&click.screen_point, &mut global) == 0
+                                    && sample(&global, 1, 0, &mut pixel) == 0
+                                {
+                                    set(f64::from(pixel.green));
+                                }
+                                return 0;
+                            }
                             if click.num_clicks == 2 {
                                 let app: &ae::PFAppSuite4 =
                                     suite(i, ae::kPFAppSuite, ae::kPFAppSuiteVersion4 as i32);
@@ -958,6 +1279,172 @@ pub(super) mod tests {
             }
         }
         0
+    }
+
+    #[test]
+    fn clipped_controls_finish_input_with_a_title_and_without_painting() {
+        type Record = (i64, i64, i32, i32, i32);
+        static SEEN: std::sync::Mutex<Vec<Record>> = std::sync::Mutex::new(Vec::new());
+        unsafe extern "C" fn examine(
+            cmd: ae::PF_Cmd,
+            input: *mut ae::PF_InData,
+            output: *mut ae::PF_OutData,
+            params: ae::PF_ParamList,
+            layer: *mut ae::PF_LayerDef,
+            extra: *mut c_void,
+        ) -> ae::PF_Err {
+            // SAFETY: the event data is live for this callback. The bar owns its context.
+            unsafe {
+                if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
+                    let e = &*extra.cast::<ae::PF_EventExtra>();
+                    let t = &e.effect_win;
+                    SEEN.lock().unwrap().push((
+                        e.e_type as i64,
+                        e.evt_in_flags as i64,
+                        t.horiz_offset,
+                        t.param_title_frame.left,
+                        t.param_title_frame.top,
+                    ));
+                }
+                bar(cmd, input, output, params, layer, extra)
+            }
+        }
+        let _canvas = canvas();
+        let plugin = set_up("Scrolled", examine);
+        let mut editors = Editors::default();
+        let mut press = event(UiEventKind::Click, 15, 1);
+        press.interface.title = [47, 16];
+        press.interface.dont_draw = true;
+        let request = dialog(DialogAction::Event(press), vec![ParamValue::Float(1.)]);
+        let result = plugin
+            .event(&mut editors, request, press, Asks::none())
+            .unwrap();
+        plugin.close_all(editors);
+        assert!(result.ui.unwrap().same);
+        let events = std::mem::take(&mut *SEEN.lock().unwrap());
+        assert!(events.contains(&(
+            ae::PF_Event_DO_CLICK as i64,
+            ae::PF_EI_DONT_DRAW as i64,
+            47,
+            -47,
+            -16
+        )));
+        assert!(!events.iter().any(|e| e.0 == ae::PF_Event_DRAW as i64));
+    }
+
+    #[test]
+    fn only_a_control_requesting_async_frames_gets_a_second_draw() {
+        static STEPS: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+        unsafe extern "C" fn histogram(
+            cmd: ae::PF_Cmd,
+            input: *mut ae::PF_InData,
+            output: *mut ae::PF_OutData,
+            params: ae::PF_ParamList,
+            layer: *mut ae::PF_LayerDef,
+            extra: *mut c_void,
+        ) -> ae::PF_Err {
+            // SAFETY: the bar handles setup and context lifetime. On DRAW
+            // these are the host's suites, the current effect and its event.
+            unsafe {
+                if cmd as u32 != ae::PF_Cmd_EVENT as u32
+                    || (*extra.cast::<ae::PF_EventExtra>()).e_type as i64
+                        != ae::PF_Event_DRAW as i64
+                {
+                    return bar(cmd, input, output, params, layer, extra);
+                }
+                STEPS.lock().unwrap().push("draw");
+                let ui: &ae::PF_EffectCustomUISuite2 =
+                    suite(&*input, ae::kPFEffectCustomUISuite, 2);
+                let options: &ae::AEGP_LayerRenderOptionsSuite2 =
+                    suite(&*input, ae::kAEGPLayerRenderOptionsSuite, 2);
+                let frames: &ae::AEGP_RenderAsyncManagerSuite1 =
+                    suite(&*input, ae::kAEGPRenderAsyncManagerSuite, 1);
+                let render: &ae::AEGP_RenderSuite5 = suite(&*input, ae::kAEGPRenderSuite, 8);
+                let mut manager = std::ptr::null_mut();
+                let mut source = std::ptr::null_mut();
+                let mut receipt = std::ptr::null_mut();
+                let mut world = std::ptr::null_mut();
+                if ui.PF_GetContextAsyncManager.unwrap()(input, extra.cast(), &mut manager) != 0
+                    || options.AEGP_NewFromUpstreamOfEffect.unwrap()(
+                        0,
+                        (*input).effect_ref.cast(),
+                        &mut source,
+                    ) != 0
+                {
+                    return 3;
+                }
+                let ask = frames
+                    .AEGP_CheckoutOrRender_LayerFrame_AsyncManager
+                    .unwrap();
+                let error = ask(manager, 17, source, &mut receipt);
+                options.AEGP_Dispose.unwrap()(source);
+                if error != 0 {
+                    return error;
+                }
+                let status = render.AEGP_GetReceiptWorld.unwrap()(receipt, &mut world);
+                STEPS
+                    .lock()
+                    .unwrap()
+                    .push(if world.is_null() { "empty" } else { "ready" });
+                render.AEGP_CheckinFrame.unwrap()(receipt);
+                status
+            }
+        }
+        let _canvas = canvas();
+        let mut plugin = set_up("Histogram", histogram);
+        for deferred in [true, false] {
+            plugin.out_flags2 = if deferred {
+                ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32
+            } else {
+                0
+            };
+            let mut editors = Editors::default();
+            let draw = event(UiEventKind::Draw, 0, 0);
+            for revision in [51, 51, 52] {
+                let mut request = dialog(DialogAction::Event(draw), vec![ParamValue::Float(1.0)]);
+                request.context.animation.document = revision;
+                let asks = Asks {
+                    frames: Box::new(|_, _, _| {
+                        STEPS.lock().unwrap().push("pixels");
+                        Some(([1, 1], vec![255; 4]))
+                    }),
+                    ..Asks::none()
+                };
+                plugin.event(&mut editors, request, draw, asks).unwrap();
+            }
+            plugin.close_all(editors);
+            let steps = std::mem::take(&mut *STEPS.lock().unwrap());
+            if deferred {
+                assert_eq!(
+                    steps,
+                    [
+                        "draw", "empty", "pixels", "draw", "ready", "draw", "ready", "draw",
+                        "empty", "pixels", "draw", "ready",
+                    ]
+                );
+            } else {
+                assert_eq!(steps, ["draw", "pixels", "ready"].repeat(3));
+            }
+        }
+    }
+
+    #[test]
+    fn a_control_samples_a_pixel_at_its_global_position() {
+        let _canvas = canvas();
+        let module = set_up("Sample", bar);
+        let mut editors = Editors::default();
+        let mut click = event(UiEventKind::Click, 12, 3);
+        click.screen_origin = Some([-250, 18]);
+        let request = dialog(DialogAction::Event(click), vec![ParamValue::Float(3.)]);
+        let asks = Asks {
+            sample: Box::new(|at| {
+                (at.point == [-238, 28] && at.side == 1).then_some([0., 0.75, 0., 1.])
+            }),
+            ..Asks::none()
+        };
+        let done = module.event(&mut editors, request, click, asks).unwrap();
+        module.close_all(editors);
+        assert_eq!(done.values, [(1, Value::Float(0.75))]);
     }
 
     pub(in crate::host) unsafe fn suite<'a, T>(
@@ -1066,12 +1553,25 @@ pub(super) mod tests {
                 value.param_type = ae::PF_Param_FLOAT_SLIDER;
                 i.inter.add_param.unwrap()(i.effect_ref, -1, &mut value);
                 let mut ui: ae::PF_CustomUIInfo = std::mem::zeroed();
-                ui.events = (ae::PF_CustomEFlag_COMP | ae::PF_CustomEFlag_LAYER) as _;
+                (ui.comp_ui_width, ui.comp_ui_height) = (37, 19);
+                (ui.layer_ui_width, ui.layer_ui_height) = (41, 23);
+                (ui.preview_ui_width, ui.preview_ui_height) = (43, 29);
+                ui.events = (ae::PF_CustomEFlag_COMP
+                    | ae::PF_CustomEFlag_LAYER
+                    | ae::PF_CustomEFlag_PREVIEW) as _;
+                // PF_REGISTER_UI ignores alignment. The port and hit test must agree.
+                ui.comp_ui_alignment = ae::PF_UIAlignment_RIGHT as _;
+                ui.layer_ui_alignment = ae::PF_UIAlignment_TOP as _;
+                ui.preview_ui_alignment = ae::PF_UIAlignment_LEFT as _;
                 i.inter.register_ui.unwrap()(i.effect_ref, &mut ui);
                 o.num_params = 2;
             } else if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
                 let e = &mut *extra.cast::<ae::PF_EventExtra>();
                 let window = (**e.contextH).w_type;
+                if e.e_type as i64 == ae::PF_Event_NEW_CONTEXT as i64 {
+                    let port: *const ae::PF_ItemWindowInfo = (&raw const e.effect_win).cast();
+                    EMPTY_AT_OPEN.set(Some(e.evt_in_flags == 0 && empty((*port).port_rect)));
+                }
                 if e.e_type as i64 == ae::PF_Event_DO_CLICK as i64 {
                     let value = &mut **params.add(1);
                     value.u.fs_d.value = f64::from(e.u.do_click.screen_point.h);
@@ -1120,6 +1620,31 @@ pub(super) mod tests {
         0
     }
 
+    #[test]
+    fn only_a_port_without_a_view_uses_its_registered_dimensions() {
+        let _canvas = canvas();
+        let module = set_up("Mark", mark);
+        for (window, expected) in [
+            (Window::Comp, [37, 19]),
+            (Window::Layer, [41, 23]),
+            (Window::Preview, [43, 29]),
+        ] {
+            let mut request = event(UiEventKind::Draw, 0, 0);
+            request.frame = [0; 4];
+            request.over = Some(Over {
+                window,
+                to_comp: affine([1., 0., 0., 1., 0., 0.]),
+                middle: [0.; 2],
+                to_frame: [1., 0., 0., 1., 0., 0.],
+            });
+            assert!(module.place_port(&mut request));
+            assert_eq!(request.frame, [0, 0, expected[0], expected[1]]);
+            request.frame = [-12, 7, 1260, 487];
+            assert!(module.place_port(&mut request));
+            assert_eq!(request.frame, [-12, 7, 1260, 487]);
+        }
+    }
+
     /// A handle is where the picture shows its point of the layer, in the
     /// Composition panel also far from the middle of a layer that is turned away
     /// from the camera, and a press there is one on it.
@@ -1133,7 +1658,7 @@ pub(super) mod tests {
         let mut ask = |window, kind, at: [f64; 2]| {
             let to_comp = match window {
                 Window::Comp => turned,
-                Window::Layer => affine([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+                Window::Layer | Window::Preview => affine([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
             };
             let over = Over {
                 window,
@@ -1166,7 +1691,9 @@ pub(super) mod tests {
         let [x, y, w] = [0, 1, 2].map(|i| 10.0 * turned[0][i] + 20.0 * turned[1][i] + turned[2][i]);
         let there = [x / w * 2.0 + 0.5, y / w * 2.0 + 0.25];
         for (window, there) in [(Window::Comp, there), (Window::Layer, [20.5, 40.25])] {
+            EMPTY_AT_OPEN.set(None);
             let (drawn, _) = ask(window, UiEventKind::Draw, [0.0; 2]);
+            assert_eq!(EMPTY_AT_OPEN.take(), Some(true));
             let off = (drawn[0] - there[0]).hypot(drawn[1] - there[1]);
             assert!(off < 0.05, "{window:?}: {drawn:?}, not {there:?}");
         }
@@ -1187,6 +1714,7 @@ pub(super) mod tests {
 
     pub(in crate::host) fn event(kind: UiEventKind, x: i32, clicks: u32) -> UiEvent {
         UiEvent {
+            screen_origin: None,
             param: 1,
             panel: 1,
             over: None,
@@ -1395,7 +1923,9 @@ pub(super) mod tests {
             }
             other => panic!("{other:?}"),
         };
+        EMPTY_AT_OPEN.set(None);
         let (values, ui) = ask(1, UiEventKind::Draw, 0, 0, 30.0);
+        assert_eq!(EMPTY_AT_OPEN.take(), Some(true));
         assert!(values.is_empty() && !ui.drag);
         assert_eq!(wide(&ui), 30.0);
         let DrawCmd::Fill { path, even_odd, .. } = &ui.drawing[1] else {

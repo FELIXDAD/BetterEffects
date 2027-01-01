@@ -400,3 +400,51 @@ fn queue_depth_is_per_item_and_independent_of_output() {
         ]),
     );
 }
+
+#[test]
+fn monitor_uses_the_batch_settings_and_all_file_properties() {
+    let comp = super::super::tests::comp_info("/comps/m", "Meter");
+    let mut queue = RenderQueue::default();
+    let id = queue.add(&comp, Path::new("examples"));
+    let item = &mut queue.items[0];
+    item.skip = 2;
+    item.outputs[0].output = "examples/one.mov".into();
+    item.push_output(item.outputs[0].clone());
+    item.outputs[1].output = "examples/seq/two.mov".into();
+    item.outputs[1].naming = super::super::filenames::Naming::in_comp_folder(Path::new("examples"));
+    item.outputs[1].geometry.edges = [1, 2, 3, 4];
+    item.outputs[1].preserve_rgb = true;
+    let snapshot = super::monitor_task(item, Some(&comp));
+    item.outputs.clear();
+    assert_eq!(snapshot.id, id);
+    assert_eq!(snapshot.outputs.len(), 2);
+    let at = |rows: &[(String, String)], name: &str| {
+        let mut found = rows.iter().filter(|(k, _)| k == name);
+        let value = found
+            .next()
+            .unwrap_or_else(|| panic!("missing {name}"))
+            .1
+            .clone();
+        assert!(found.next().is_none());
+        value
+    };
+    assert_eq!(at(&snapshot.settings, "Composition"), "Meter");
+    assert_eq!(at(&snapshot.settings, "Skip Frames"), "2");
+    assert_eq!(at(&snapshot.settings, "Frame Rate"), "30");
+    assert!(!at(&snapshot.settings, "Quality").is_empty());
+    assert_eq!(at(&snapshot.outputs[0].properties, "File Name"), "one.mov");
+    let out = &snapshot.outputs[1];
+    assert_eq!(
+        at(&out.properties, "Full Flat Path"),
+        "examples/seq/two.mov"
+    );
+    assert_eq!(at(&out.properties, "Base Path"), "examples");
+    assert_eq!(
+        at(&out.properties, "File Template"),
+        "[compName]/[compName].[extension]"
+    );
+    assert_eq!(at(&out.properties, "Subfolder Path"), "seq");
+    assert_eq!(at(&out.settings, "Crop Right"), "4");
+    assert_eq!(at(&out.settings, "Preserve RGB"), "true");
+    assert!(out.settings.iter().all(|(k, _)| k != "Output File Info"));
+}

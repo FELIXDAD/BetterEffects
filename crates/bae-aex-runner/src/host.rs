@@ -38,6 +38,7 @@ use crate::trace::{self, trace};
 
 pub(crate) mod beside;
 mod blur;
+mod channels;
 pub(crate) use blur::blur_all;
 #[cfg(test)]
 mod copy_test;
@@ -68,7 +69,7 @@ mod times;
 #[cfg(test)]
 mod transfer_test;
 
-pub use dialog::{Asks, Frames, Pick};
+pub use dialog::{Asks, Frames, Pick, Sample};
 pub use events::Editors;
 pub use kept::Around;
 pub use sounding::Sounding;
@@ -409,6 +410,11 @@ fn new_handle(size: usize) -> ae::PF_Handle {
     let Some(data) = zeroed(size) else {
         return std::ptr::null_mut();
     };
+    handle_for(data)
+}
+
+fn handle_for(data: Box<[u8]>) -> ae::PF_Handle {
+    let size = data.len();
     let block = Box::new(HandleBlock {
         data: into_data(data),
         size,
@@ -814,6 +820,18 @@ pub fn wants_panels_again() -> bool {
     REFRESH.swap(false, Ordering::Relaxed)
 }
 
+/// A render has no dialog result. Notify the host only for actual frame
+/// commands, never for a plug-in declaring its capabilities during setup.
+fn render_refresh(cmd: u32) -> Option<bae_aex_host::windows::Panel> {
+    [
+        ae::PF_Cmd_RENDER as u32,
+        ae::PF_Cmd_SMART_RENDER as u32,
+        ae::PF_Cmd_SMART_RENDER_GPU as u32,
+    ]
+    .contains(&cmd)
+    .then_some(bae_aex_host::windows::Panel::Refresh)
+}
+
 /// PF_TouchActiveItem: the runner has no panel to redraw.
 unsafe extern "C" fn touch_active_item() -> ae::PF_Err {
     ae::PF_Err_NONE as ae::PF_Err
@@ -827,15 +845,24 @@ unsafe extern "C" fn force_rerender(
     ae::PF_Err_NONE as ae::PF_Err
 }
 
-/// PF_EffectIsActiveOrEnabled: an effect the runner renders is on.
+/// Keep the switch of each live context between commands. Never dereference
+/// handles not owned by an editor or reinterpret a handle as an effect reference.
 unsafe extern "C" fn effect_is_active(
-    _: ae::PF_ContextH,
+    context: ae::PF_ContextH,
     enabled: *mut ae::PF_Boolean,
 ) -> ae::PF_Err {
-    // SAFETY: the plug-in's out value.
+    // SAFETY: the plug-in's out value and the enclosing command, if any.
     match unsafe { enabled.as_mut() } {
         Some(out) => {
-            *out = 1;
+            let disabled = if context.is_null() {
+                // SAFETY: a dialog selector can have an instance but no event.
+                unsafe { running() }
+                    .and_then(|call| call.dialog.as_deref())
+                    .is_some_and(|s| s.disabled)
+            } else {
+                events::disabled(context)
+            };
+            *out = (!disabled).into();
             ae::PF_Err_NONE as ae::PF_Err
         }
         None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
@@ -941,7 +968,7 @@ pub(crate) fn given(name: &[u8], version: i32) -> Option<*const c_void> {
         n if n == ae::kPFIterate16Suite => Some(padded_suite!(name, *ITERATE16_SUITE)),
         n if n == ae::kPFIterateFloatSuite => Some(padded_suite!(name, *ITERATE_FLOAT_SUITE)),
         n if n == ae::kPFEffectSequenceDataSuite => Some(padded_suite!(name, SEQUENCE_DATA_SUITE)),
-        n if n == ae::kPFChannelSuite1 => Some(padded_suite!(name, *CHANNEL_SUITE)),
+        n if n == ae::kPFChannelSuite1 => Some(padded_suite!(name, channels::SUITE)),
         n if n == ae::kPFGPUDeviceSuite && version == ae::kPFGPUDeviceSuiteVersion1 as i32 => {
             Some(padded_suite!(name, crate::gpu::GPU_DEVICE_SUITE))
         }
@@ -1466,6 +1493,7 @@ pub(crate) struct FrameCall {
     /// The effects on its layer ([`beside`]), and the calls of them it made: what they
     /// handed it goes with the frame.
     beside: Vec<bae_aex_host::ipc::BesideEffect>,
+    other_stacks: Option<Box<[bae_aex_host::ipc::LayerStack]>>,
     called: Vec<(&'static Module, Box<Call>)>,
     /// The comp's layers as BAE sent them, which outlive the frame.
     layers: *const [CompLayer],
@@ -1475,6 +1503,7 @@ pub(crate) struct FrameCall {
     pub(crate) heard: Vec<bool>,
     /// The ones it has and did not give back (BCC+ effects never do).
     pub(crate) handed: Vec<sound::Given>,
+    channels: channels::Channels,
     pub(crate) sounds_wanted: Vec<SoundAsk>,
     /// What the plug-in asked about the comp's layers and BAE did not send.
     pub(crate) layers_wanted: Option<LayerDetail>,
@@ -1960,7 +1989,10 @@ impl FrameCall {
         self.renders
             .iter()
             .find(|(k, _)| {
-                k.layer == r.layer && k.effects == r.effects && k.time.is(r.time.time, r.time.scale)
+                k.layer == r.layer
+                    && k.effects == r.effects
+                    && k.full == r.full
+                    && k.time.is(r.time.time, r.time.scale)
             })
             .map(|(_, w)| w)
     }
@@ -4549,51 +4581,6 @@ unsafe extern "C" fn composite_rect(
     }
 }
 
-/// PF_GetLayerChannelCount: BAE's layers have no auxiliary channels (depth,
-/// normals, object ids).
-unsafe extern "C" fn layer_channel_count(
-    _: ae::PF_ProgPtr,
-    _: ae::PF_ParamIndex,
-    count: *mut ae::A_long,
-) -> ae::PF_Err {
-    // SAFETY: `count` is the plug-in's out value.
-    match unsafe { count.as_mut() } {
-        Some(out) => {
-            *out = 0;
-            ae::PF_Err_NONE as ae::PF_Err
-        }
-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
-    }
-}
-
-/// PF_GetLayerChannelIndexedRefAndDesc / TypedRefAndDesc: no channel found.
-unsafe extern "C" fn layer_channel_none<T>(
-    _: ae::PF_ProgPtr,
-    _: ae::PF_ParamIndex,
-    _: T,
-    found: *mut ae::PF_Boolean,
-    _: *mut ae::PF_ChannelRef,
-    _: *mut ae::PF_ChannelDesc,
-) -> ae::PF_Err {
-    // SAFETY: `found` is the plug-in's out value.
-    match unsafe { found.as_mut() } {
-        Some(out) => {
-            *out = 0;
-            ae::PF_Err_NONE as ae::PF_Err
-        }
-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
-    }
-}
-
-static CHANNEL_SUITE: std::sync::LazyLock<ae::PF_ChannelSuite1> =
-    std::sync::LazyLock::new(|| ae::PF_ChannelSuite1 {
-        PF_GetLayerChannelCount: Some(layer_channel_count),
-        PF_GetLayerChannelIndexedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelIndex>),
-        PF_GetLayerChannelTypedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelType>),
-        PF_CheckoutLayerChannel: missing!(ChannelSuite.PF_CheckoutLayerChannel),
-        PF_CheckinLayerChannel: missing!(ChannelSuite.PF_CheckinLayerChannel),
-    });
-
 static WORLD_TRANSFORM_SUITE: std::sync::LazyLock<ae::PF_WorldTransformSuite1> =
     std::sync::LazyLock::new(|| ae::PF_WorldTransformSuite1 {
         composite_rect: Some(composite_rect),
@@ -4896,16 +4883,6 @@ sampler!(
     Sampling::BilinearPremul
 );
 sampler!(area_sample_premul16, ae::PF_Pixel16, Sampling::AreaPremul);
-
-/// PF_BEGIN_SAMPLING / PF_END_SAMPLING: nothing to set up.
-unsafe extern "C" fn sampling_bracket(
-    _: ae::PF_ProgPtr,
-    _: ae::PF_Quality,
-    _: ae::PF_ModeFlags,
-    _: *mut ae::PF_SampPB,
-) -> ae::PF_Err {
-    ae::PF_Err_NONE as ae::PF_Err
-}
 
 /// PF_PREMULTIPLY: colour times alpha (`forward`), or divided by it.
 unsafe extern "C" fn premultiply(
@@ -5518,10 +5495,10 @@ fn util_callbacks() -> ae::_PF_UtilCallbacks {
     // SAFETY: an all-null callback table is a valid value; every slot is
     // filled in below.
     let mut u: ae::_PF_UtilCallbacks = unsafe { std::mem::zeroed() };
-    u.begin_sampling = Some(sampling_bracket);
+    u.begin_sampling = Some(crate::sample::bracket);
     u.subpixel_sample = Some(subpixel_sample8);
     u.area_sample = Some(area_sample8);
-    u.end_sampling = Some(sampling_bracket);
+    u.end_sampling = Some(crate::sample::bracket);
     u.composite_rect = Some(composite_rect);
     u.blend = Some(blend);
     u.convolve = Some(convolve);
@@ -5744,8 +5721,8 @@ pub struct Module {
     _strings: Vec<CString>,
     /// The plug-in's set-up GPU (GPU_DEVICE_SETUP), once asked.
     gpu: std::sync::OnceLock<Option<GpuSetup>>,
-    /// Where it wants to hear of events (`PF_CustomEFlag_*`).
-    ui_events: i32,
+    /// The registered picture windows and their requested port sizes.
+    ui_registration: Option<Box<ae::PF_CustomUIInfo>>,
     /// Its global setup succeeded: only then is there one to set down.
     set_up: bool,
     /// What each instance is handed (0: commands of none), kept while the
@@ -5813,7 +5790,7 @@ impl Module {
             params: Vec::new(),
             _strings: Vec::new(),
             gpu: std::sync::OnceLock::new(),
-            ui_events: 0,
+            ui_registration: None,
             set_up: false,
             handed: std::sync::Mutex::new(Vec::new()),
             _library: std::mem::ManuallyDrop::new(library),
@@ -5830,6 +5807,9 @@ impl Module {
             .command(ae::PF_Cmd_GLOBAL_SETUP as u32, "GLOBAL_SETUP", &mut setup)
             .map_err(lacks)?;
         module.set_up = true;
+        if out.my_version != 0 {
+            module.descriptor.version = bae_aex_host::binary::version(out.my_version);
+        }
         module.global = out.global_data;
         module.out_flags = out.out_flags as u32;
         module.out_flags2 = out.out_flags2 as u32;
@@ -5840,7 +5820,7 @@ impl Module {
             .command(ae::PF_Cmd_PARAMS_SETUP as u32, "PARAMS_SETUP", &mut setup)
             .map_err(lacks)?;
         module.options_button = setup.options_button;
-        module.ui_events = setup.custom_ui.map_or(0, |info| info.events as i32);
+        module.ui_registration = setup.custom_ui.map(Box::new);
         module.params = setup.added;
         module._strings = setup.strings;
         Ok(module)
@@ -6221,6 +6201,17 @@ impl Module {
         ]
         .contains(&cmd)
         {
+            if cmd == ae::PF_Cmd_EVENT as u32
+                && code == 0
+                && self.out_flags2 & ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32 != 0
+                && !extra.is_null()
+            {
+                // SAFETY: the event was supplied by this host for this command.
+                let event = unsafe { &*extra.cast::<ae::PF_EventExtra>() };
+                if event.e_type == ae::PF_Event_DRAW as ae::PF_EventType {
+                    crate::aegp::later::draw::finish(event.contextH);
+                }
+            }
             crate::aegp::later::deliver();
         }
         now_running(outer);
@@ -6239,7 +6230,7 @@ impl Module {
                 message: c_text(&out.return_msg),
             });
         }
-        // (In what it says of itself and of a frame the flag means nothing.)
+        // Interactive calls carry the answer on their dialog result.
         let used = [
             ae::PF_Cmd_EVENT as u32,
             ae::PF_Cmd_USER_CHANGED_PARAM as u32,
@@ -6249,8 +6240,12 @@ impl Module {
         if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_FORCE_RERENDER as u32 != 0 {
             AGAIN.store(true, Ordering::Relaxed);
         }
-        if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_REFRESH_UI as u32 != 0 {
-            REFRESH.store(true, Ordering::Relaxed);
+        if out.out_flags as u32 & ae::PF_OutFlag_REFRESH_UI as u32 != 0 {
+            if used.contains(&cmd) {
+                REFRESH.store(true, Ordering::Relaxed);
+            } else if let Some(update) = render_refresh(cmd) {
+                crate::general::panel(update);
+            }
         }
         Ok(out)
     }
@@ -6541,11 +6536,13 @@ impl Module {
                 missed: instance.missed,
                 place: context.place,
                 beside: context.beside.clone(),
+                other_stacks: context.other_stacks.clone(),
                 called: Vec::new(),
                 layers: comp,
                 sounds: context.sounds.clone(),
                 heard: vec![false; context.sounds.len()],
                 handed: Vec::new(),
+                channels: Default::default(),
                 sounds_wanted: Vec::new(),
                 layers_wanted: None,
                 ahead: context.ahead,
@@ -6799,10 +6796,11 @@ impl Module {
                 rendered.times.push(read);
             }
         }
-        for ((layer, effects), time) in instance.renders.of(when.at) {
+        for ((layer, effects, full), time) in instance.renders.of(when.at) {
             let r = LayerRender {
                 layer,
                 effects,
+                full,
                 time,
             };
             if !rendered.renders.contains(&r) {
@@ -6913,7 +6911,7 @@ impl Module {
         // SAFETY: as above.
         let (renders, unsent) = unsafe {
             let read = std::mem::take(&mut (*frame).renders_read);
-            let read = read.iter().map(|r| ((r.layer, r.effects), r.time));
+            let read = read.iter().map(|r| ((r.layer, r.effects, r.full), r.time));
             (read.collect(), !(*frame).renders_wanted.is_empty())
         };
         let missing = matches!(rendered, Err(Error::NeedsTimes));
@@ -7963,7 +7961,7 @@ pub struct Instance {
     /// The layers at other times it reads when it draws.
     times: times::TimesRead,
     /// The layers it has rendered when it draws: which, and how many of its effects.
-    renders: times::TimesRead<(u32, u32)>,
+    renders: times::TimesRead<(u32, u32, bool)>,
     /// How many frames it drew without something it asked for. What a plug-in keeps of
     /// such a frame it keeps under the states it was told
     /// ([`crate::param_utils`]): no later frame has the same.
@@ -8242,6 +8240,34 @@ fn number(v: f32) -> f64 {
     f64::from(v.clamp(f32::MIN, f32::MAX))
 }
 
+fn slider_info(def: &ae::PF_ParamDef) -> Option<Box<bae_aex_host::params::SliderInfo>> {
+    // SAFETY: only inspect the fields of the registered slider type.
+    let (text, description, exponent): (&[c_char], &[c_char], Option<f32>) = unsafe {
+        match def.param_type {
+            ae::PF_Param_SLIDER => (&def.u.sd.value_str, &def.u.sd.value_desc, None),
+            ae::PF_Param_FIX_SLIDER => (&def.u.fd.value_str, &def.u.fd.value_desc, None),
+            ae::PF_Param_FLOAT_SLIDER => {
+                let d = &def.u.fs_d;
+                let exponent = (d.useExponent != 0
+                    && d.exponent.is_finite()
+                    && d.exponent > 0.0
+                    && d.exponent != 1.0)
+                    .then_some(d.exponent);
+                (&[], &d.value_desc, exponent)
+            }
+            _ => return None,
+        }
+    };
+    if text.first().is_none_or(|&b| b == 0) && description[0] == 0 && exponent.is_none() {
+        return None;
+    }
+    Some(Box::new(bae_aex_host::params::SliderInfo {
+        text: c_text(text),
+        description: c_text(description),
+        exponent,
+    }))
+}
+
 /// A parameter definition in BAE's words.
 fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
     let t = def.param_type;
@@ -8362,6 +8388,7 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
             radio_button: has(ui, ae::PF_PUI_RADIO_BUTTON as i64),
             invisible: has(ui, ae::PF_PUI_INVISIBLE as i64),
         },
+        slider_info: slider_info(def),
         custom_ui_size: (has(ui, ae::PF_PUI_TOPIC as i64) || has(ui, ae::PF_PUI_CONTROL as i64))
             .then_some((def.ui_width as u16, def.ui_height as u16)),
     }
@@ -8372,6 +8399,100 @@ mod arbitrary;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn only_frame_commands_send_panel_refreshes_without_dialog_results() {
+        for cmd in [
+            ae::PF_Cmd_RENDER,
+            ae::PF_Cmd_SMART_RENDER,
+            ae::PF_Cmd_SMART_RENDER_GPU,
+        ] {
+            assert_eq!(
+                render_refresh(cmd as u32),
+                Some(bae_aex_host::windows::Panel::Refresh)
+            );
+        }
+        for cmd in [
+            ae::PF_Cmd_GLOBAL_SETUP,
+            ae::PF_Cmd_PARAMS_SETUP,
+            ae::PF_Cmd_EVENT,
+            ae::PF_Cmd_SMART_PRE_RENDER,
+        ] {
+            assert!(render_refresh(cmd as u32).is_none());
+        }
+    }
+
+    #[test]
+    fn slider_display_survives_registration_and_wire_round_trip() {
+        // SAFETY: zero-initialized parameters, one active slider arm at a time.
+        unsafe {
+            let mut d: ae::PF_ParamDef = std::mem::zeroed();
+            d.param_type = ae::PF_Param_SLIDER;
+            assert!(descriptor(1, &d).slider_info.is_none());
+            d.u.sd.value_str[0] = 65;
+            d.u.sd.value_desc[0] = 66;
+            for ty in [ae::PF_Param_SLIDER, ae::PF_Param_FIX_SLIDER] {
+                d.param_type = ty;
+                let info = descriptor(1, &d).slider_info.unwrap();
+                assert_eq!((info.text.as_str(), info.description.as_str()), ("A", "B"));
+            }
+            d = std::mem::zeroed();
+            d.param_type = ae::PF_Param_FLOAT_SLIDER;
+            d.u.fs_d.exponent = 2.0;
+            assert!(descriptor(1, &d).slider_info.is_none());
+            d.u.fs_d.useExponent = 1;
+            d.u.fs_d.value_desc[0] = 67;
+            let stored = serde_json::to_vec(&descriptor(1, &d)).unwrap();
+            let received: ParamDescriptor = serde_json::from_slice(&stored).unwrap();
+            let info = received.slider_info.unwrap();
+            assert_eq!(info.exponent, Some(2.0));
+            assert_eq!(info.description, "C");
+            for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+                d.u.fs_d.exponent = bad;
+                assert_eq!(descriptor(1, &d).slider_info.unwrap().exponent, None);
+            }
+        }
+    }
+
+    #[test]
+    fn changing_slider_values_preserves_the_registered_fields() {
+        // SAFETY: the definition starts zeroed and each read uses the active arm.
+        unsafe {
+            let mut d: ae::PF_ParamDef = std::mem::zeroed();
+            d.param_type = ae::PF_Param_SLIDER;
+            d.u.sd.value_str[0] = 65;
+            d.u.sd.value_desc[0] = 66;
+            let mut given = as_given(&d);
+            set_value(&mut given, &ParamValue::Int(12));
+            let x = given.u.sd;
+            assert_eq!((x.value, x.value_str[0], x.value_desc[0]), (12, 65, 66));
+
+            d = std::mem::zeroed();
+            d.param_type = ae::PF_Param_FIX_SLIDER;
+            d.u.fd.value_str[0] = 67;
+            d.u.fd.value_desc[0] = 68;
+            let mut given = as_given(&d);
+            set_value(&mut given, &ParamValue::Float(5.5));
+            let x = given.u.fd;
+            assert_eq!(
+                (x.value, x.value_str[0], x.value_desc[0]),
+                (fixed(5.5), 67, 68)
+            );
+
+            d = std::mem::zeroed();
+            d.param_type = ae::PF_Param_FLOAT_SLIDER;
+            d.u.fs_d.value_desc[0] = 69;
+            d.u.fs_d.useExponent = 1;
+            d.u.fs_d.exponent = 2.0;
+            let mut given = as_given(&d);
+            set_value(&mut given, &ParamValue::Float(25.0));
+            let x = given.u.fs_d;
+            assert_eq!(
+                (x.value, x.value_desc[0], x.useExponent, x.exponent),
+                (25.0, 69, 1, 2.0)
+            );
+        }
+    }
 
     /// The second parameter of an id has 1000 more, as in AE's projects, and
     /// says which id BAE gave it before; ids that nobody repeats stay, and so
@@ -11633,6 +11754,23 @@ pub(crate) mod tests {
         assert_eq!(cut_path(&format!("{long}x"), CP_ACP), ends(long.as_bytes()));
     }
 
+    #[test]
+    fn obsolete_mac_resource_queries_match_the_measured_refusal() {
+        let _one = ONE_CALL.lock().unwrap_or_else(|e| e.into_inner());
+        let paths = (PathBuf::from("Demo"), PathBuf::from("Demo"));
+        let old = PLUGIN_PATHS.lock().unwrap().replace(paths);
+        let answers = [ae::PF_PlatData_RES_REFNUM, ae::PF_PlatData_SP_PLUG_REF].map(|which| {
+            let mut first = [0_u8; 2048];
+            // SAFETY: the same zero-initialized buffer and selectors as the examiner.
+            let err = unsafe {
+                get_platform_data(std::ptr::null_mut(), which as _, first.as_mut_ptr().cast())
+            };
+            (which as u32, err, first[..8].iter().any(|b| *b != 0))
+        });
+        *PLUGIN_PATHS.lock().unwrap() = old;
+        assert_eq!(answers, [(3, 516, false), (5, 516, false)]);
+    }
+
     /// As plug-ins ask for it: never an error, and it leads to the file where there is a way.
     #[test]
     fn a_plug_in_is_told_its_path() {
@@ -11936,6 +12074,45 @@ pub(crate) mod tests {
             unsafe { store_pixel(&w, x, y, pixel) };
         }
         w
+    }
+
+    #[test]
+    fn both_sampling_interfaces_finish_zero_edge_samples_before_returning() {
+        let mut world = asked_picture(5, 4, ARGB32);
+        let table = util_callbacks();
+        let suite = &crate::paths::BATCH_SAMPLING_SUITE;
+        let instance = std::ptr::null_mut();
+        // SAFETY: the sampler only uses the live world and writable block.
+        // Both interfaces accept the same sampling parameters.
+        unsafe {
+            for (begin, end) in [
+                (table.begin_sampling, table.end_sampling),
+                (suite.begin_sampling, suite.end_sampling),
+            ] {
+                let (begin, end) = (begin.unwrap(), end.unwrap());
+                assert_ne!(begin(instance, 1, 0, std::ptr::null_mut()), 0);
+                for allow in [0, 1] {
+                    let mut p: ae::PF_SampPB = std::mem::zeroed();
+                    p.src = &raw mut world;
+                    p.samp_behave = ae::PF_SampleEdgeBehav_ZERO as _;
+                    p.allow_asynch = allow;
+                    assert_eq!(begin(instance, 1, 0, &mut p), 0);
+                    let mut result: ae::PF_Pixel = std::mem::zeroed();
+                    for (x, alpha) in [(0, 255), (-1, 0), (5, 0)] {
+                        assert_eq!(
+                            table.subpixel_sample.unwrap()(instance, x * 65536, 0, &p, &mut result),
+                            0
+                        );
+                        assert_eq!(result.alpha, alpha);
+                    }
+                    assert_eq!(end(instance, 1, 0, &mut p), 0);
+                    assert_eq!(p.allow_asynch, allow);
+                    assert_eq!(p.src, &raw mut world);
+                    assert!(p.mask0.is_null() && p.fcm_table.is_null() && p.fcd_table.is_null());
+                }
+            }
+            free_world(&mut world);
+        }
     }
 
     #[test]

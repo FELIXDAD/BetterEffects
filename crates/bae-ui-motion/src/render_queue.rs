@@ -6,11 +6,11 @@
 //!
 //! Rendering never blocks the UI: the stage is snapshotted when Render is
 //! pressed (later edits do not affect the running render, as in AE), and the
-//! worker has its own renderer on the shared GPU context. The queue is runtime
-//! state of the app ([`SharedRenderQueue`] resource), not project data.
+//! worker has its own renderer on the shared GPU context. Only the durable
+//! fields of the queue go into the project. Worker state stays local.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
@@ -23,7 +23,7 @@ use bae_platform::disk::WriteProblem;
 use bae_render::{
     AnimEvaluator, ExportAlpha, ExportFormat, ExportJob, ExportSettings, LayerSwitchUse, ProxyUse,
     RenderError, RenderPurpose, RenderRequest, Renderer, RendererConfig, SourceProvider, SwitchUse,
-    existing_files, export_frames,
+    existing_files,
 };
 use bae_ui::Accessible as _;
 use bae_ui::theme::color;
@@ -32,11 +32,16 @@ use bae_ui::{Panel, PanelContext, TabInfo, tr};
 use crate::gpu_preview::{PreviewEffects, PreviewSources};
 use crate::panel_columns::{Column, Columns};
 
+mod ae_project;
 mod chrome;
 mod claims;
 mod filenames;
 mod item_menu;
+mod project;
+mod undo;
 pub(crate) use filenames::add as add_to_queue;
+pub use project::QueueSnapshot;
+pub use undo::{QueueEdits, QueueStep};
 pub mod ae_templates;
 pub(crate) mod scripting;
 pub(crate) mod templates;
@@ -669,7 +674,7 @@ pub(crate) const RENDER_DEPTHS: [(Option<u8>, &str); 4] = [
 ];
 
 /// State of a queued item.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ItemStatus {
     /// Waiting for Render.
     Queued,
@@ -710,7 +715,7 @@ pub enum ItemStatus {
 /// AE's Post-Render Action: what happens to the rendered file once the
 /// item is Done. Nothing happens after a failed or stopped render (AE
 /// 26.2.1). It acts on the first output module's file.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum PostRender {
     #[default]
     None,
@@ -748,6 +753,7 @@ pub struct QueueItem {
     log: LogMode,
     log_file: Option<PathBuf>,
     render_template: Option<String>,
+    ae_preset: Option<Arc<templates::Render>>,
     /// First and last frame (comp frames, inclusive).
     pub start: i64,
     /// Last frame (inclusive).
@@ -787,6 +793,25 @@ pub struct QueueItem {
 }
 
 impl QueueItem {
+    fn push_output(&mut self, mut output: QueueOutput) {
+        output.id = self.outputs.iter().map(|o| o.id).max().unwrap_or(0) + 1;
+        self.outputs.push(output);
+    }
+
+    fn waiting(&self) -> bool {
+        self.status == ItemStatus::Queued
+            && self.render
+            && self.outputs.iter().any(QueueOutput::available)
+    }
+
+    fn needs_output(&self) -> bool {
+        !self.outputs.iter().any(QueueOutput::available)
+            || self
+                .outputs
+                .iter()
+                .any(|o| o.available() && o.output.trim().is_empty())
+    }
+
     /// Render Settings ▸ Time Span. Frames set by themselves are a custom one.
     pub(crate) fn time_span(&self) -> Span {
         let (span, frames) = &self.span;
@@ -882,16 +907,22 @@ impl Frames {
         }
     }
 
+    fn at(&self, index: i64) -> (i64, Time) {
+        let number = self.first + index;
+        let time = if self.own {
+            self.rate.frame_to_time(number)
+        } else {
+            self.from + self.rate.frame_to_time(index)
+        };
+        (number, time)
+    }
+
     /// Number and comp time of each.
     fn times(&self) -> Vec<(Option<i64>, Time)> {
         (0..self.count)
             .map(|i| {
-                let time = if self.own {
-                    self.rate.frame_to_time(self.first + i)
-                } else {
-                    self.from + self.rate.frame_to_time(i)
-                };
-                (Some(self.first + i), time)
+                let (number, time) = self.at(i);
+                (Some(number), time)
             })
             .collect()
     }
@@ -899,8 +930,14 @@ impl Frames {
 
 #[derive(Clone, Debug)]
 pub struct QueueOutput {
+    // Stable within an item, including after a module to its left is removed.
+    id: u64,
+    unavailable: Option<Box<templates::Output>>,
+    // A drive rooted on another OS must never be treated as relative.
+    foreign_path: Option<String>,
     naming: filenames::Naming,
     template: Option<String>,
+    ae_preset: Option<Arc<templates::Output>>,
     /// Output format.
     pub format: ExportFormat,
     /// Flattened settings for the selected movie module.
@@ -1054,11 +1091,23 @@ impl Default for OutputGeometry {
 }
 
 impl QueueOutput {
+    fn available(&self) -> bool {
+        self.unavailable.is_none() && !self.needs_path()
+    }
+
+    fn needs_path(&self) -> bool {
+        self.foreign_path.as_ref() == Some(&self.output)
+    }
+
     /// A new output module of `format` writing `output`.
     fn new(format: ExportFormat, output: String, naming: filenames::Naming) -> Self {
         Self {
+            id: 0,
+            unavailable: None,
+            foreign_path: None,
             naming,
             template: None,
+            ae_preset: None,
             format,
             writer_options: Vec::new(),
             output,
@@ -1084,6 +1133,7 @@ impl QueueOutput {
     /// Writes `path`, picked in the system's save dialog (it asks before a
     /// file is replaced).
     fn set_picked(&mut self, path: &Path) {
+        self.foreign_path = None;
         self.output = path.to_string_lossy().into_owned();
         self.replace_agreed = Some(self.output.clone());
     }
@@ -1120,6 +1170,7 @@ impl QueueOutput {
     /// with it (a movie is one file, a sequence numbers its files), and the
     /// channels to the format's default.
     pub fn set_format(&mut self, format: ExportFormat) {
+        self.unavailable = None;
         let from = self.format;
         if from != format {
             self.writer_options.clear();
@@ -1170,13 +1221,18 @@ impl QueueOutput {
 /// worker thread).
 #[derive(Debug, Default)]
 pub struct RenderQueue {
+    history: undo::History,
     items: Vec<QueueItem>,
+    revision: Arc<AtomicU64>,
+    snapshot: OnceLock<QueueSnapshot>,
     next_id: u64,
     started_since_autosave: bool,
     running: bool,
     /// Items of the running render (queued when Render was pressed; later ones
     /// wait for the next Render, the snapshot does not have their edits).
     batch: Vec<u64>,
+    /// Just the name of the file, as it was when Render was pressed.
+    monitor_project: String,
     sequence_files_per_folder: Option<usize>,
     audio_block: Option<[u32; 4]>,
     render_threads: Option<usize>,
@@ -1199,6 +1255,7 @@ pub struct RenderQueue {
     selected: Vec<u64>,
     /// Why Render did not start.
     error: Option<String>,
+    ae_unreadable: bool,
     /// The saved templates, with those new items begin with.
     templates: Arc<OnceLock<Arc<Store>>>,
 }
@@ -1259,7 +1316,20 @@ impl RenderQueue {
 
     /// Mutable access to an item (output settings of queued items).
     pub fn item_mut(&mut self, id: u64) -> Option<&mut QueueItem> {
-        self.items.iter_mut().find(|i| i.id == id)
+        self.edit_item(id, "Edit Render Queue")
+    }
+
+    pub(crate) fn edit_item(&mut self, id: u64, label: &'static str) -> Option<&mut QueueItem> {
+        let index = self.items.iter().position(|i| i.id == id)?;
+        self.history.editing(&self.items[index], label);
+        self.changed();
+        Some(&mut self.items[index])
+    }
+
+    fn worker_item(&mut self, id: u64) -> Option<&mut QueueItem> {
+        let index = self.items.iter().position(|i| i.id == id)?;
+        self.changed();
+        Some(&mut self.items[index])
     }
 
     /// Apply the output preference to the item just added from the workbench.
@@ -1353,7 +1423,9 @@ impl RenderQueue {
     }
 
     fn add_with_format(&mut self, comp: &CompInfo, output_dir: &Path, format: ExportFormat) -> u64 {
+        self.changed();
         let id = self.next_id;
+        self.history.added(id);
         self.next_id += 1;
         let name = sanitize(&comp.name);
         let output = output_dir
@@ -1370,6 +1442,7 @@ impl RenderQueue {
             skip: 0,
             skip_existing: false,
             render_template: None,
+            ae_preset: None,
             outputs: vec![QueueOutput::new(
                 format,
                 output.to_string_lossy().into_owned(),
@@ -1535,21 +1608,31 @@ impl RenderQueue {
 
     /// Removes an item that is not rendering.
     pub fn remove(&mut self, id: u64) -> bool {
-        let before = self.items.len();
-        self.items
-            .retain(|i| i.id != id || matches!(i.status, ItemStatus::Rendering { .. }));
-        self.items.len() != before
+        let Some(index) = self
+            .items
+            .iter()
+            .position(|i| i.id == id && !matches!(i.status, ItemStatus::Rendering { .. }))
+        else {
+            return false;
+        };
+        self.history.removed(index, self.items.remove(index));
+        self.changed();
+        true
     }
 
     /// Empties the queue for another project (AE: the render queue belongs to
     /// the project). A running render is stopped; the worker finishes the
     /// frame it is on and finds nothing left.
     pub fn clear(&mut self) {
+        self.changed();
         self.started_since_autosave = false;
         for item in &self.items {
             item.cancel.store(true, Ordering::Relaxed);
         }
         self.items.clear();
+        self.selected.clear();
+        self.error = None;
+        self.ae_unreadable = false;
         self.batch.clear();
         if let Some(ctx) = &self.repaint {
             ctx.request_repaint();
@@ -1577,6 +1660,8 @@ impl RenderQueue {
                 used.insert(output_key(Path::new(&out.output)));
             }
         }
+        self.changed();
+        self.history.added(copy.id);
         self.items.insert(index + 1, copy);
     }
 
@@ -1592,10 +1677,17 @@ impl RenderQueue {
         if let Some(it) = self.item_mut(id)
             && !matches!(it.status, ItemStatus::Rendering { .. })
         {
-            let mut module = it.outputs[0].clone();
+            let mut module = it
+                .outputs
+                .iter()
+                .find(|o| o.available())
+                .cloned()
+                .unwrap_or_else(|| {
+                    QueueOutput::new(DEFAULT_FORMAT, String::new(), Default::default())
+                });
             module.output = unique_name(&module.output, &used);
             module.naming.pattern = None;
-            it.outputs.push(module);
+            it.push_output(module);
         }
     }
 
@@ -1611,17 +1703,19 @@ impl RenderQueue {
                     first: None,
                 };
                 self.batch.retain(|b| *b != id);
+                self.changed();
             }
         }
     }
 
     /// Puts a finished, failed or canceled item back in the queue.
     pub fn requeue(&mut self, id: u64) {
-        if let Some(item) = self.item_mut(id)
+        if let Some(item) = self.items.iter_mut().find(|i| i.id == id)
             && !matches!(item.status, ItemStatus::Rendering { .. })
         {
             item.status = ItemStatus::Queued;
             item.cancel = Arc::new(AtomicBool::new(false));
+            self.changed();
         }
     }
 
@@ -1636,10 +1730,7 @@ impl RenderQueue {
 
     /// Items waiting for Render.
     pub fn queued(&self) -> usize {
-        self.items
-            .iter()
-            .filter(|i| i.status == ItemStatus::Queued && i.render)
-            .count()
+        self.items.iter().filter(|i| i.waiting()).count()
     }
 
     /// Starts a render of the items queued now. `false` when already
@@ -1652,7 +1743,7 @@ impl RenderQueue {
         self.batch = self
             .items
             .iter()
-            .filter(|i| i.status == ItemStatus::Queued && i.render)
+            .filter(|i| i.waiting())
             .map(|i| i.id)
             .collect();
         true
@@ -1667,16 +1758,24 @@ impl RenderQueue {
             .items
             .iter_mut()
             .find(|i| i.status == ItemStatus::Queued && batch.contains(&i.id))?;
+        self.snapshot.take();
+        self.revision.fetch_add(1, Ordering::Relaxed);
         batch.retain(|id| *id != item.id);
         // A missing comp or a range outside it renders nothing (and fails).
         let total = comp_frames(&item.comp)
             .and_then(|frames| limited_range(item.start, item.end, frames))
             .map_or(0, |range| item.frames(range).count as usize);
-        let total = total * item.outputs.len();
-        item.status = ItemStatus::Rendering { done: 0, total };
         for output in &mut item.outputs {
             output.replace_agreed = None;
         }
+        let outputs: Vec<_> = item
+            .outputs
+            .iter()
+            .filter(|o| o.available())
+            .cloned()
+            .collect();
+        let total = total * outputs.len();
+        item.status = ItemStatus::Rendering { done: 0, total };
         item.started = Some(std::time::SystemTime::now());
         item.written.clear();
         Some(Job {
@@ -1686,7 +1785,7 @@ impl RenderQueue {
             frame_rate: item.frame_rate,
             skip: item.skip,
             skip_existing: item.skip_existing,
-            outputs: item.outputs.clone(),
+            outputs,
             log: item.log,
             sequence_files_per_folder: self.sequence_files_per_folder,
             audio_block: self.audio_block.map(|[h, m, s, frames]| {
@@ -1709,9 +1808,18 @@ impl RenderQueue {
         })
     }
 
+    /// Progress between the beginning and end of a render is transient.
+    pub fn report_progress(&mut self, id: u64, done: usize, total: usize) {
+        self.set_status(id, ItemStatus::Rendering { done, total });
+    }
+
     fn set_status(&mut self, id: u64, status: ItemStatus) {
-        if let Some(item) = self.item_mut(id) {
+        if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
+            let finished = !matches!(status, ItemStatus::Rendering { .. });
             item.status = status;
+            if finished {
+                self.changed();
+            }
         }
         if let Some(ctx) = &self.repaint {
             ctx.request_repaint();
@@ -1794,17 +1902,27 @@ pub(crate) fn panel_progress(resources: &Resources, stage: &Stage) -> Option<Str
 
 /// The queue as an app resource.
 #[derive(Clone, Debug)]
-pub struct SharedRenderQueue(Arc<Mutex<RenderQueue>>, Arc<OnceLock<Arc<Store>>>);
+pub struct SharedRenderQueue(
+    Arc<Mutex<RenderQueue>>,
+    Arc<OnceLock<Arc<Store>>>,
+    Arc<AtomicU64>,
+);
 
 impl Default for SharedRenderQueue {
     fn default() -> Self {
         let queue = RenderQueue::default();
         let templates = queue.templates.clone();
-        Self(Arc::new(Mutex::new(queue)), templates)
+        let revision = queue.revision.clone();
+        Self(Arc::new(Mutex::new(queue)), templates, revision)
     }
 }
 
 impl SharedRenderQueue {
+    /// Also safe to ask from an action that holds the queue.
+    pub fn revision(&self) -> u64 {
+        self.2.load(Ordering::Relaxed)
+    }
+
     /// New items begin with the templates chosen in `store`.
     pub(crate) fn use_templates(&self, store: &Arc<Store>) {
         self.1.get_or_init(|| store.clone());
@@ -1812,7 +1930,9 @@ impl SharedRenderQueue {
 
     /// Locks the queue.
     pub fn lock(&self) -> MutexGuard<'_, RenderQueue> {
-        self.0.lock().unwrap()
+        let mut queue = self.0.lock().unwrap();
+        queue.history.grouped = false;
+        queue
     }
 }
 
@@ -2161,6 +2281,7 @@ fn write_failure(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn render_job(
     renderer: &mut Renderer,
     evaluator: &mut AnimEvaluator,
@@ -2168,6 +2289,29 @@ pub(crate) fn render_job(
     job: &Job,
     progress: &mut dyn FnMut(usize, usize),
     preview: Option<&bae_render::export::ExportPreview<'_>>,
+) -> Result<ItemStatus, RenderError> {
+    render_watched(
+        renderer,
+        evaluator,
+        stage,
+        job,
+        progress,
+        preview,
+        &|_, _| {},
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_watched(
+    renderer: &mut Renderer,
+    evaluator: &mut AnimEvaluator,
+    stage: &Stage,
+    job: &Job,
+    progress: &mut dyn FnMut(usize, usize),
+    preview: Option<&bae_render::export::ExportPreview<'_>>,
+    warning: &dyn Fn(usize, &str),
+    observe: Option<&dyn Fn(&bae_render::export::MappedFrame)>,
 ) -> Result<ItemStatus, RenderError> {
     let started = Instant::now();
     evaluator.set_proxy_use(job.proxy_use);
@@ -2251,7 +2395,11 @@ pub(crate) fn render_job(
     let gpu_failed = AtomicBool::new(false);
     progress(0, total);
     let per_output = times.len();
-    for (path, mut settings) in destinations {
+    let common = warnings.len();
+    for (module, (path, mut settings)) in destinations.into_iter().enumerate() {
+        for text in &warnings[..common] {
+            warning(module, text);
+        }
         // Preferences > Output: sequences split into folders of N files.
         let segment = job
             .sequence_files_per_folder
@@ -2319,7 +2467,7 @@ pub(crate) fn render_job(
                     }
                     continue;
                 }
-                let report = export_frames(
+                let report = bae_render::export::export_observed(
                     renderer,
                     evaluator,
                     &ExportJob {
@@ -2343,6 +2491,7 @@ pub(crate) fn render_job(
                             }
                         }
                     },
+                    observe,
                 );
                 let report = match report {
                     // Footage cannot be read without a GPU either.
@@ -2360,6 +2509,7 @@ pub(crate) fn render_job(
                 done += report.frames.len();
                 files += report.stats.files;
                 for w in report_warnings(stage, &report) {
+                    warning(module, &w);
                     if !warnings.contains(&w) {
                         warnings.push(w);
                     }
@@ -2781,7 +2931,7 @@ impl RenderQueue {
         let mut found = Vec::new();
         for item in &self.items {
             // Skip existing files writes over none.
-            if item.status != ItemStatus::Queued || !item.render || item.skip_existing {
+            if !item.waiting() || item.skip_existing {
                 continue;
             }
             let Some(info) = bae_motion::query::comp_info(stage, &item.comp) else {
@@ -2790,7 +2940,7 @@ impl RenderQueue {
             let Some(range) = limited_range(item.start, item.end, info.frame_count()) else {
                 continue;
             };
-            for output in &item.outputs {
+            for output in item.outputs.iter().filter(|o| o.available()) {
                 let Some(w) = Written::of(output, &info.name, item.frames(range)) else {
                     continue;
                 };
@@ -2815,7 +2965,7 @@ pub(crate) fn render(cx: &PanelContext<'_>) {
             return;
         }
         queue.follow(cx.stage);
-        let waiting = |i: &&QueueItem| i.status == ItemStatus::Queued && i.render;
+        let waiting = |i: &&QueueItem| i.waiting();
         let comps = queue.items.iter().filter(waiting).map(|i| &i.comp);
         let layers = comps.flat_map(|comp| crate::styles_lacking::layers(cx.stage, comp));
         layers.collect::<std::collections::HashSet<_>>().len()
@@ -2873,12 +3023,8 @@ pub fn start(
         let mut queue = queue.lock();
         queue.follow(stage);
         // Check the whole batch before the first item can replace a file.
-        for item in queue
-            .items
-            .iter()
-            .filter(|i| i.status == ItemStatus::Queued && i.render)
-        {
-            for module in &item.outputs {
+        for item in queue.items.iter().filter(|i| i.waiting()) {
+            for module in item.outputs.iter().filter(|o| o.available()) {
                 if module.format == ExportFormat::Wav {
                     continue;
                 }
@@ -2927,6 +3073,11 @@ pub fn start(
             let evaluator = AnimEvaluator::new(None)
                 .with_assets(bae_render::AssetFiles::open(project.as_deref()))
                 .only_seen();
+            worker_queue.lock().monitor_project = project
+                .as_deref()
+                .and_then(Path::file_name)
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
             run_worker(
                 &worker_queue,
                 &snapshot,
@@ -2989,8 +3140,37 @@ pub(crate) fn run_worker(
     let mut completed = 0usize;
     let mut succeeded = true;
     let count = queue.lock().batch.len().max(1);
-    report(RenderEvent::Progress(0));
+    use bae_aex::stay::{self, End, QueueEvent};
     let stage = snapshot.restore();
+    let listeners = stay::listeners();
+    let notify = |new: QueueEvent| {
+        let event = Arc::new(new);
+        for listener in &listeners {
+            listener.send(event.clone());
+        }
+    };
+    if !listeners.is_empty() {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let q = queue.lock();
+        let batch: std::collections::HashSet<_> = q.batch.iter().copied().collect();
+        notify(QueueEvent::Begin {
+            session: NEXT.fetch_add(1, Ordering::Relaxed),
+            project: q.monitor_project.clone(),
+            items: q
+                .items
+                .iter()
+                .filter(|item| batch.contains(&item.id))
+                .map(|item| {
+                    let info = stage
+                        .as_ref()
+                        .ok()
+                        .and_then(|stage| bae_motion::query::comp_info(stage, &item.comp));
+                    scripting::monitor_task(item, info.as_ref())
+                })
+                .collect(),
+        });
+    }
+    report(RenderEvent::Progress(0));
     let mut renderer = Renderer::with_config(
         gpu,
         RendererConfig {
@@ -3017,6 +3197,9 @@ pub(crate) fn run_worker(
         let Some(job) = queue.lock().take_next(&comp_frames) else {
             break;
         };
+        if !listeners.is_empty() {
+            notify(QueueEvent::Started(job.id));
+        }
         let mut log = RenderLog::new(&job);
         if let Some(error) = &log.failed {
             // (The panel shows it; it renders all the same.)
@@ -3034,7 +3217,27 @@ pub(crate) fn run_worker(
                 )
             }
             Ok(stage) => {
+                let source = bae_motion::query::comp_info(stage, &job.comp).and_then(|info| {
+                    let range = limited_range(job.start, job.end, info.frame_count())?;
+                    let frames = Frames::of(job.rate, job.frame_rate, range);
+                    Some((info.name, frames.skipping(job.skip)))
+                });
+                let thumbnail = std::cell::Cell::new(None);
+                let capture =
+                    |picture: &bae_render::export::MappedFrame| thumbnail.set(picture.thumbnail());
                 let mut progress = |done: usize, total: usize| {
+                    if done != 0 && !listeners.is_empty() {
+                        notify(QueueEvent::Frame {
+                            item: job.id,
+                            done,
+                            total,
+                            at: source.as_ref().and_then(|(_, frames)| {
+                                let index = i64::try_from(done - 1).ok()?;
+                                (index < frames.count).then(|| frames.at(index))
+                            }),
+                            thumbnail: thumbnail.take(),
+                        });
+                    }
                     let percent = ((100 * completed + done.saturating_mul(100) / total.max(1))
                         / count)
                         .min(100) as u8;
@@ -3044,7 +3247,7 @@ pub(crate) fn run_worker(
                     }
                     log.progress(&job, done, total);
                     let mut q = queue.lock();
-                    q.set_status(job.id, ItemStatus::Rendering { done, total });
+                    q.report_progress(job.id, done, total);
                 };
                 // Preview Output During Render Queue Output: the comp's
                 // viewer shows the frames as they render (AE).
@@ -3065,20 +3268,16 @@ pub(crate) fn run_worker(
                 let preview = job
                     .preview_output
                     .then_some(&show as &bae_render::export::ExportPreview<'_>);
-                let writes: Vec<Written> = bae_motion::query::comp_info(stage, &job.comp)
-                    .and_then(|info| {
-                        let range = limited_range(job.start, job.end, info.frame_count())?;
-                        let frames = Frames::of(job.rate, job.frame_rate, range);
-                        Some((info.name, frames.skipping(job.skip)))
-                    })
+                let writes: Vec<Written> = source
+                    .as_ref()
                     .into_iter()
                     .flat_map(|(name, frames)| {
                         job.outputs
                             .iter()
-                            .filter_map(move |o| Written::of(o, &name, frames))
+                            .filter_map(move |o| Written::of(o, name, *frames))
                     })
                     .collect();
-                if let Some(item) = queue.lock().item_mut(job.id) {
+                if let Some(item) = queue.lock().worker_item(job.id) {
                     item.written = writes.iter().map(|w| w.path.clone()).collect();
                 }
                 let taken = writes
@@ -3090,13 +3289,19 @@ pub(crate) fn run_worker(
                         tr("Another item of this render just wrote “{file}”. Choose another file name.")
                             .replace("{file}", &taken.path.display().to_string()),
                     )),
-                    None => render_job(
+                    None => render_watched(
                         &mut renderer,
                         &mut evaluator,
                         stage,
                         &job,
                         &mut progress,
                         preview,
+                        &|module, text| {
+                            if !listeners.is_empty() {
+                                notify(QueueEvent::Warning {item: job.id,module,text: text.to_owned()});
+                            }
+                        },
+                        (!listeners.is_empty()).then_some(&capture as &dyn Fn(&bae_render::export::MappedFrame)),
                     ),
                 };
                 if result.is_ok() {
@@ -3118,8 +3323,27 @@ pub(crate) fn run_worker(
             tracing::warn!("rendering {} failed: {cause}", job.comp);
         }
         let log_file = log.finish(&job, &status, cause.as_deref());
+        if !listeners.is_empty() {
+            let status = match &status {
+                ItemStatus::Done { .. } => End::Done,
+                ItemStatus::Stopped { .. } => End::Stopped,
+                ItemStatus::Failed(message) => End::Failed(message.clone()),
+                other => {
+                    tracing::warn!(
+                        item = job.id,
+                        ?other,
+                        "unexpected final queue status, reporting stopped"
+                    );
+                    End::Stopped
+                }
+            };
+            notify(QueueEvent::Finished {
+                item: job.id,
+                status,
+            });
+        }
         let mut q = queue.lock();
-        if let Some(it) = q.item_mut(job.id) {
+        if let Some(it) = q.worker_item(job.id) {
             it.log_file = log_file;
         }
         if q.items()
@@ -3132,6 +3356,9 @@ pub(crate) fn run_worker(
             ));
         }
         q.set_status(job.id, status);
+    }
+    if !listeners.is_empty() {
+        notify(QueueEvent::End);
     }
     let mut q = queue.lock();
     let finished = succeeded && completed == count;
@@ -3306,7 +3533,7 @@ impl Panel for RenderQueuePanel {
         if let Some(id) = inv.params["queue_item"].as_u64() {
             let queue = shared(cx.resources);
             let mut queue = queue.lock();
-            let Some(item) = queue.item_mut(id) else {
+            let Some(item) = queue.items.iter().find(|i| i.id == id) else {
                 return true;
             };
             let action = match inv.id.as_str() {
@@ -3383,7 +3610,9 @@ impl Panel for RenderQueuePanel {
         let queue = shared(cx.resources);
         let request = queue
             .lock()
-            .item_mut(id)
+            .items
+            .iter()
+            .find(|i| i.id == id)
             .and_then(|i| i.outputs.get(index))
             .map(|module| {
                 let initial = Path::new(&module.output);
@@ -3463,7 +3692,11 @@ impl RenderQueuePanel {
             .iter_mut()
             .filter_map(|i| match &i.status {
                 ItemStatus::Done { first, .. } if i.post_render != PostRender::None => {
-                    let straight = i.outputs.first().is_some_and(QueueOutput::is_straight);
+                    let straight = i
+                        .outputs
+                        .iter()
+                        .find(|o| o.available())
+                        .is_some_and(QueueOutput::is_straight);
                     let action = std::mem::take(&mut i.post_render);
                     let rate = i.frames((i.start, i.end)).rate;
                     Some((action, first.clone(), rate, straight))
@@ -3559,6 +3792,12 @@ impl RenderQueuePanel {
         let mut open = None;
         let mut q = queue.lock();
         let panel_width = ui.available_width();
+        if q.ae_unreadable {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                tr("The AE render queue could not be read. Its original data is preserved."),
+            );
+        }
         let visible: Vec<&Column> = COLUMNS.iter().filter(|c| self.columns.visible(c)).collect();
         egui::ScrollArea::horizontal()
             .id_salt("queue_columns")
@@ -3572,7 +3811,7 @@ impl RenderQueuePanel {
                         columns.header_menu(ui, COLUMNS, col)
                     });
                 });
-                if q.items.is_empty() {
+                if q.items.is_empty() && !q.ae_unreadable {
                     ui.add_space(6.0);
                     ui.weak(tr(
                         "Add a composition with Composition > Add to Render Queue.",
@@ -3583,14 +3822,16 @@ impl RenderQueuePanel {
                 let mut select = None;
                 // No scroll area of its own: the dock scrolls a panel that does not fit
                 // (AE opens the Render Queue in the short Timeline frame).
-                for (i, item) in q.items.iter_mut().enumerate() {
+                let mut edited = false;
+                let RenderQueue { history, items, .. } = &mut *q;
+                for (i, item) in items.iter_mut().enumerate() {
                     let comp = bae_motion::query::comp_info(cx.stage, &item.comp);
                     if let Some(comp) = &comp {
                         item.follow(comp);
                     }
                     let view = self.views.entry(item.id).or_default();
                     ui.push_id(item.id, |ui| {
-                        item_ui(
+                        let (before, typed, output) = item_ui(
                             ui,
                             i + 1,
                             item,
@@ -3604,7 +3845,14 @@ impl RenderQueuePanel {
                             &mut open,
                             &mut select,
                         );
+                        edited |= typed || before.is_some();
+                        if let Some(before) = before {
+                            history.edited(before, item, output);
+                        }
                     });
+                }
+                if edited {
+                    q.changed();
                 }
                 if let Some((id, mods)) = select {
                     let order: Vec<u64> = q.items.iter().map(|i| i.id).collect();
@@ -3700,6 +3948,7 @@ const CHOOSE_OUTPUT: &str = "motion.render_queue.choose_output";
 /// Twirl state of a render item's rows.
 #[derive(Debug, Default)]
 struct ItemView {
+    typing: bool,
     /// The item's twirl is closed (AE adds items open).
     collapsed: bool,
     /// The item is selected (a click; Shift or Cmd/Ctrl adds). Delete removes
@@ -3713,6 +3962,15 @@ struct ItemView {
     links_end: f32,
     /// Where its outputs will go.
     places: Vec<Place>,
+}
+
+impl ItemView {
+    // Saving must see every keystroke. Undo takes the value on entry.
+    fn first_edit(&mut self, changed: bool, gained: bool, editing: bool) -> bool {
+        let first = changed && (!self.typing || gained);
+        self.typing = editing && (changed || (self.typing && !gained));
+        first
+    }
 }
 
 /// What to say when all of a render is over, wherever the user looks, and what to do about it:
@@ -3855,7 +4113,9 @@ fn item_ui(
     command: &mut Option<(u64, ItemAction)>,
     open: &mut Option<(u64, QueueLink)>,
     select: &mut Option<(u64, egui::Modifiers)>,
-) {
+) -> (Option<QueueItem>, bool, bool) {
+    let mut before = None;
+    let mut typed = false;
     let rendering = matches!(item.status, ItemStatus::Rendering { .. });
     let editable = matches!(
         item.status,
@@ -3927,6 +4187,7 @@ fn item_ui(
                         .labeled_toggle(egui::WidgetType::Checkbox, &name("Render"), render)
                         .changed()
                     {
+                        before.get_or_insert_with(|| item.clone());
                         item.render = render;
                     }
                 });
@@ -3953,7 +4214,10 @@ fn item_ui(
                         )
                         .clicked()
                         {
-                            item.label = i;
+                            if item.label != i {
+                                before.get_or_insert_with(|| item.clone());
+                                item.label = i;
+                            }
                             ui.close();
                         }
                     }
@@ -3963,9 +4227,7 @@ fn item_ui(
             "#" => number.to_string(),
             "Comp Name" => item.comp_name.clone(),
             "Status" => match &item.status {
-                ItemStatus::Queued if item.outputs.iter().any(|o| o.output.trim().is_empty()) => {
-                    tr("Needs Output").to_owned()
-                }
+                ItemStatus::Queued if item.needs_output() => tr("Needs Output").to_owned(),
                 ItemStatus::Queued => {
                     tr(if item.render { "Queued" } else { "Unqueued" }).to_owned()
                 }
@@ -4011,16 +4273,32 @@ fn item_ui(
             },
             "Comment" => {
                 ui.add_space(4.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut item.comment)
+                let mut comment = std::borrow::Cow::Borrowed(item.comment.as_str());
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut comment)
                         .frame(egui::Frame::NONE)
                         .desired_width(col.width - 8.0),
                 );
+                typed = field.changed();
+                if view.first_edit(
+                    typed,
+                    field.gained_focus(),
+                    field.has_focus() && !ui.input(|i| i.key_pressed(egui::Key::Enter)),
+                ) {
+                    before.get_or_insert_with(|| item.clone());
+                }
+                if typed {
+                    item.comment = comment.into_owned();
+                }
                 continue;
             }
             "Notify" => {
                 ui.add_space((col.width / 2.0 - 6.0).max(4.0));
-                bae_ui::widgets::checkbox(ui, &mut item.notify, "");
+                let mut notify = item.notify;
+                if bae_ui::widgets::checkbox(ui, &mut notify, "").changed() {
+                    before.get_or_insert_with(|| item.clone());
+                    item.notify = notify;
+                }
                 continue;
             }
             "Comp Size" => comp
@@ -4079,7 +4357,7 @@ fn item_ui(
         }
     }
     if view.collapsed {
-        return;
+        return (before, typed, false);
     }
 
     // Render Settings: template arrow, link; Log.
@@ -4115,7 +4393,10 @@ fn item_ui(
             ) {
                 Some(TemplatePick::Name(n)) => {
                     if let Some(comp) = comp {
-                        templates::apply_render(item, comp, library, &n);
+                        let original = item.clone();
+                        if templates::apply_render(item, comp, library, &n) {
+                            before.get_or_insert(original);
+                        }
                     }
                 }
                 Some(TemplatePick::Custom) => *open = Some((item.id, QueueLink::RenderSettings)),
@@ -4137,7 +4418,11 @@ fn item_ui(
             let label = tr(LogMode::ALL.iter().find(|(m, _)| *m == item.log).unwrap().1);
             chrome::field_menu(ui, 114.0, label, &name("Log"), |ui| {
                 for (mode, title) in LogMode::ALL {
-                    if ui.radio_value(&mut item.log, mode, tr(title)).clicked() {
+                    if ui.radio(item.log == mode, tr(title)).clicked() {
+                        if item.log != mode {
+                            before.get_or_insert_with(|| item.clone());
+                            item.log = mode;
+                        }
                         ui.close();
                     }
                 }
@@ -4181,17 +4466,44 @@ fn item_ui(
     let count = item.outputs.len();
     let comp_name = item.comp_name.clone();
     let mut remove_output = None;
+    let mut was_module = None;
     let state = std::mem::discriminant(&item.status);
     view.places.resize_with(item.outputs.len(), Place::default);
+    let mut written = item.written.iter();
     for (index, module) in item.outputs.iter_mut().enumerate() {
+        if let Some(original) = &module.unavailable {
+            let label =
+                tr("Missing output module “{name}”").replace("{name}", original.format_id());
+            ui.horizontal(|ui| {
+                ui.add_space(indent);
+                ui.label(label);
+                ui.label(&module.output);
+                if editable
+                    && chrome::step_box(ui, true, index + 1 == count)
+                        .labeled(egui::WidgetType::Button, &name("Add Output Module"))
+                        .clicked()
+                {
+                    *command = Some((id, ItemAction::AddOutput));
+                }
+                if editable
+                    && chrome::step_box(ui, false, multiple)
+                        .labeled(egui::WidgetType::Button, &name("Remove Output Module"))
+                        .clicked()
+                {
+                    remove_output = Some(index);
+                }
+            });
+            continue;
+        }
         // What was rendered is where it was written; the others are where they will be.
         let place = match editable {
+            true if module.needs_path() => None,
             true => {
                 let place = &mut view.places[index];
                 place.follow(module, &comp_name, state, disk, ui.ctx());
                 place.path.clone()
             }
-            false => item.written.get(index).cloned(),
+            false => written.next().cloned(),
         };
         let place = place.as_deref();
         ui.push_id(("output_module", index), |ui| {
@@ -4260,7 +4572,10 @@ fn item_ui(
                             ))
                         }
                         Some(TemplatePick::Name(name)) => {
-                            templates::apply_output(module, library, &name);
+                            let original = module.clone();
+                            if templates::apply_output(module, library, &name) {
+                                was_module = Some((index, original));
+                            }
                         }
                         None => {}
                     }
@@ -4308,7 +4623,7 @@ fn item_ui(
                     if let Some(comp) = comp {
                         let button =
                             chrome::chevron_box(ui, &name("File Name and Location Templates"));
-                        filenames::menu(
+                        if let Some(old) = filenames::menu(
                             &button,
                             id,
                             index,
@@ -4321,7 +4636,9 @@ fn item_ui(
                             },
                             library,
                             open,
-                        );
+                        ) {
+                            was_module = Some((index, old));
+                        }
                     }
                     let target_of = Path::new(&module.output);
                     let target = target_of
@@ -4379,7 +4696,9 @@ fn item_ui(
                 }
                 details(ui, indent, &text);
             }
-            if editable && let Some(path) = view.places[index].other_than(&module.output) {
+            if editable && module.needs_path() {
+                details(ui, indent, tr("Choose an output path on this computer."));
+            } else if editable && let Some(path) = view.places[index].other_than(&module.output) {
                 let text = tr("The file will be “{file}”.");
                 details(
                     ui,
@@ -4402,9 +4721,15 @@ fn item_ui(
         view.links_end = links_end;
         ui.ctx().request_repaint();
     }
+    let output = was_module.is_some();
+    if let Some((index, module)) = was_module {
+        before.get_or_insert_with(|| item.clone()).outputs[index] = module;
+    }
     if let Some(i) = remove_output {
+        before.get_or_insert_with(|| item.clone());
         item.outputs.remove(i);
     }
+    (before, typed, output)
 }
 
 /// The format's name in AE's output module (translated with `tr`).
@@ -4520,6 +4845,15 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Render Settings", "渲染设置"),
     ("Log", "日志"),
     ("Output Module", "输出模块"),
+    ("Missing output module “{name}”", "缺少输出模块“{name}”"),
+    (
+        "The AE render queue could not be read. Its original data is preserved.",
+        "AE 的渲染队列读不出来，原样保留。",
+    ),
+    (
+        "Choose an output path on this computer.",
+        "请在这台电脑上重新选择输出位置。",
+    ),
     ("Output Module {n}", "输出模块 {n}"),
     ("Output Module:", "输出模块:"),
     ("Render Settings:", "渲染设置:"),
@@ -4568,6 +4902,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     // Render Queue (AE 简体中文界面用词)
     ("Window", "窗口"),
     ("Render Queue", "渲染队列"),
+    ("Edit Render Queue", "编辑渲染队列"),
+    ("Set Output Module", "设置输出模块"),
+    ("Set Render Comment", "设置渲染注释"),
+    ("Delete Output Module", "删除输出模块"),
     ("Add to Render Queue", "添加到渲染队列"),
     ("Add Output Module", "添加输出模块"),
     ("Render", "渲染"),
@@ -4771,6 +5109,21 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn queue_undo_comment_groups_until_enter_or_focus_loss() {
+        let mut view = super::ItemView::default();
+        assert!(!view.first_edit(false, true, true));
+        assert!(view.first_edit(true, false, true));
+        for _ in 1..20 {
+            assert!(!view.first_edit(false, false, true));
+            assert!(!view.first_edit(true, false, true));
+        }
+        assert!(!view.first_edit(false, false, false));
+        assert!(view.first_edit(true, true, true));
+        assert!(!view.first_edit(true, false, false));
+        assert!(view.first_edit(true, false, true));
+    }
+
     /// Composition ▸ Add Output Module: one module more on each render item
     /// selected in the panel, none on the others.
     #[test]
@@ -4812,7 +5165,7 @@ mod tests {
         assert_eq!(failed_effect(&project.stage, &effect), effect.warning());
     }
 
-    fn comp_info(path: &str, name: &str) -> CompInfo {
+    pub(super) fn comp_info(path: &str, name: &str) -> CompInfo {
         CompInfo {
             path: PrimPath::new(path).unwrap(),
             name: name.into(),

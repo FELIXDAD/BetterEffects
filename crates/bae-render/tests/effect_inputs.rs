@@ -48,6 +48,16 @@ fn dependency(params: &EffectParams<'_>) -> Option<LayerDependency> {
     let stage = match params.popup(2) {
         Some(1) => LayerStage::Masks,
         Some(2) => LayerStage::EffectsAndMasks,
+        Some(4) => LayerStage::Checkout(Box::new(bae_render::effect::LayerCheckout {
+            comp: Some(p("/comps/inside")),
+            before: None,
+            full: false,
+        })),
+        Some(5) => LayerStage::Checkout(Box::new(bae_render::effect::LayerCheckout {
+            comp: None,
+            before: None,
+            full: true,
+        })),
         Some(3) => LayerStage::BeforeEffect {
             effect: params.effect.path.clone(),
             native_motion_blur: true,
@@ -381,6 +391,64 @@ fn a_shape_is_read_where_it_is_in_the_comp() {
     assert_eq!(alpha(&mut r, &comp), [0, 255]);
     comp.layers[0].effects = vec![read("a", 2, 0.0, false)];
     assert_eq!(alpha(&mut r, &comp), [0, 255]);
+}
+
+#[test]
+fn an_effect_can_read_the_hidden_layer_in_a_nested_comp_at_its_own_time() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let mut inner = RenderComp::new(p("/comps/inside"), 64, 32);
+    inner.time = Time::from_seconds(1.);
+    let mut card = solid("card", RED);
+    card.path = p("/comps/inside/layers/card");
+    card.visible = false;
+    let mut effect = read("a", 4, 1., false);
+    effect.params[0].1 = Value::PrimRef(card.path.clone());
+    inner.layers.push(card);
+    let mut outer = scene([0., 1., 0., 1.], effect);
+    outer.layers[1].content = LayerContent::Comp(Arc::new(inner));
+    let samples = pixel(&mut r, &outer, None);
+    assert_eq!(samples, [[255, 0, 0, 255]; 2]);
+    println!("red at both samples inside the hidden precomp");
+}
+
+#[test]
+fn the_checkout_can_receive_all_texels_while_the_viewer_is_at_half_size() {
+    struct Size(EffectDef, Arc<std::sync::Mutex<Vec<[u32; 2]>>>);
+    impl Effect for Size {
+        fn def(&self) -> &EffectDef {
+            &self.0
+        }
+        fn layer_dependencies(&self, params: &EffectParams<'_>) -> Vec<LayerDependency> {
+            dependency(params).into_iter().collect()
+        }
+        fn render(
+            &self,
+            ctx: &mut EncodeContext<'_>,
+            params: &EffectParams<'_>,
+            input: &GpuImage,
+            _: IRect,
+        ) -> Result<GpuImage, RenderError> {
+            let frame = ctx.effect_layer(&dependency(params).unwrap()).unwrap();
+            self.1.lock().unwrap().push(frame.texel_size());
+            Ok(input.clone())
+        }
+    }
+    let Some(gpu) = gpu() else { return };
+    let mut r = Renderer::new(gpu);
+    let sizes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    r.effects_mut()
+        .register(Arc::new(Size(def("test.read"), sizes.clone())));
+    let request = RenderRequest {
+        resolution: bae_render::Resolution::Half,
+        ..RenderRequest::full()
+    };
+    let mut comp = scene(RED, read("a", 5, 0., false));
+    comp.layers[1].masks.clear();
+    let frame = r.render_frame(&comp, &request).unwrap();
+    assert_eq!(frame.image.texel_size(), [32, 16]);
+    assert_eq!(*sizes.lock().unwrap(), [[64, 32]]);
+    println!("full checkout 64x32 in a 32x16 preview");
 }
 
 #[test]

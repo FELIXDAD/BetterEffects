@@ -40,6 +40,52 @@ pub mod attrs {
     pub const TRIM_START: &str = "file:trim_start";
     /// The movie's own frame rate, where another is assumed ([`AssumedRate`]).
     pub const FRAME_RATE: &str = "file:frame_rate";
+    /// Recorded source pixel depth, distinct from project bits per channel.
+    pub const PIXEL_DEPTH: &str = "file:pixel_depth";
+}
+
+/// Picture properties of this particular source, not of its comp or working space.
+/// Field separation can be off (None), upper first (Some(false)) or lower first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PictureInterpretation {
+    pub depth: i16,
+    pub lower_first: Option<bool>,
+    pub high_quality: bool,
+}
+
+impl PictureInterpretation {
+    /// Unknown depths and absent metadata must not turn into inferred channel counts.
+    pub fn from_prim(item: &PrimView<'_>) -> Self {
+        let lower_first = match item.value("ae:fieldSeparationType").and_then(Value::as_str) {
+            Some("lower_field_first") => Some(true),
+            Some("upper_field_first") => Some(false),
+            _ => None,
+        };
+        let depth = match item.value(attrs::PIXEL_DEPTH) {
+            Some(Value::Int(n))
+                if matches!(
+                    *n,
+                    -16 | 1 | 2 | 4 | 8 | 16 | 24 | 30 | 32 | 34 | 36 | 40 | 48 | 64
+                ) =>
+            {
+                *n as i16
+            }
+            _ => 0,
+        };
+        Self {
+            depth,
+            lower_first,
+            high_quality: lower_first.is_some()
+                && item
+                    .value("ae:highQualityFieldSeparation")
+                    .and_then(Value::as_bool)
+                    == Some(true),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Incremented by Replace Footage, including a reload of the same path.

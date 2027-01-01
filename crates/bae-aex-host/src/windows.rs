@@ -255,6 +255,147 @@ fn startup_remembers_the_question_after_the_window_is_gone() {
     assert!(!asked(Path::new("other/Question.aex")));
 }
 
+/// Host UI changes. Runners send only the part that changed.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Panel {
+    /// Toggle floating palettes. The flag includes the Tools palette.
+    ToggleFloaters(bool),
+    /// Redraw the open effect controls and picture overlays after rendering.
+    Refresh,
+    /// Replace the lines in Info.
+    Lines(Vec<String>),
+    /// Continue the last line, including text from a preceding command.
+    Append(String),
+    /// Straight RGBA sample.
+    Sample([u8; 4]),
+    /// Paint front/back (0,1), Character fill/stroke (2,3) as RGBA.
+    Palette(u8, [f64; 4]),
+    /// Composition ID, name column (0) or modes (1), and the new state.
+    Column(u32, u8, bool),
+}
+
+/// Coalesce writes from different callbacks before a panel's next frame.
+#[derive(Default)]
+pub struct Notices {
+    /// Toggle ordinary palettes and Tools independently, modulo two.
+    pub floaters: [bool; 2],
+    /// One or more renderers requested a redraw.
+    pub refresh: bool,
+    /// Replacement text, if any.
+    pub lines: Option<Vec<String>>,
+    /// Text following the previous message.
+    pub suffix: String,
+    /// Last change to the swatch.
+    pub sample: Option<[u8; 4]>,
+    /// Latest change to each of the four swatches, independently.
+    pub palette: [Option<[f64; 4]>; 4],
+    /// Pending changes in composition activation order.
+    pub columns: Vec<(u32, [Option<bool>; 2])>,
+}
+
+impl Notices {
+    fn record(&mut self, update: Panel) {
+        match update {
+            Panel::ToggleFloaters(tools) => {
+                self.floaters[0] ^= true;
+                self.floaters[1] ^= tools;
+            }
+            Panel::Refresh => self.refresh = true,
+            Panel::Lines(lines) => {
+                self.lines = Some(lines);
+                self.suffix.clear();
+            }
+            Panel::Append(text) => self.suffix.push_str(&text),
+            Panel::Sample(sample) => self.sample = Some(sample),
+            Panel::Column(id, slot, shown) => {
+                if slot > 1 {
+                    return;
+                }
+                let mut values = self
+                    .columns
+                    .iter()
+                    .position(|(key, _)| *key == id)
+                    .map(|index| self.columns.remove(index).1)
+                    .unwrap_or_default();
+                values[usize::from(slot)] = Some(shown);
+                self.columns.push((id, values));
+            }
+            Panel::Palette(slot, rgba) => {
+                if let Some(value) = self.palette.get_mut(usize::from(slot))
+                    && rgba.iter().all(|n| n.is_finite())
+                {
+                    *value = Some(rgba);
+                }
+            }
+        }
+    }
+}
+
+static NOTICES: Mutex<Option<Notices>> = Mutex::new(None);
+static UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn post(update: Panel) {
+    lock(&NOTICES).get_or_insert_default().record(update);
+    if !UNREAD.swap(true, std::sync::atomic::Ordering::Release) {
+        changed();
+    }
+}
+
+/// UI thread only. No queue allocation or locking in the absence of requests.
+pub fn notices() -> Option<Notices> {
+    use std::sync::atomic::Ordering;
+    if !UNREAD.load(Ordering::Acquire) {
+        return None;
+    }
+    let mut pending = lock(&NOTICES);
+    UNREAD.store(false, Ordering::Release);
+    pending.take()
+}
+
+#[test]
+fn palette_toggles_preserve_tools_parity() {
+    let mut pending = Notices::default();
+    pending.record(Panel::ToggleFloaters(false));
+    assert_eq!(pending.floaters, [true, false]);
+    pending.record(Panel::ToggleFloaters(true));
+    assert_eq!(pending.floaters, [false, true]);
+    pending.record(Panel::ToggleFloaters(true));
+    pending.record(Panel::ToggleFloaters(false));
+    assert_eq!(pending.floaters, [false, false]);
+}
+
+#[test]
+fn refresh_coalesces_without_clearing_an_info_message() {
+    let mut pending = Notices::default();
+    assert!(!pending.refresh);
+    pending.record(Panel::Refresh);
+    pending.record(Panel::Append("kept".into()));
+    pending.record(Panel::Refresh);
+    assert!(pending.refresh);
+    assert_eq!(pending.suffix, "kept");
+}
+
+#[test]
+fn info_messages_cross_the_wire_in_command_order() {
+    let mut state = Notices::default();
+    for change in [
+        Panel::Append("old".into()),
+        Panel::Lines(vec!["first".into(), "second".into()]),
+        Panel::Append("!".into()),
+        Panel::Sample([1, 2, 3, 255]),
+        Panel::Append("?".into()),
+    ] {
+        let wire = serde_json::to_string(&crate::general::Question::Panel(change)).unwrap();
+        let crate::general::Question::Panel(change) = serde_json::from_str(&wire).unwrap() else {
+            panic!("not a panel update")
+        };
+        state.record(change);
+    }
+    assert_eq!(state.lines.unwrap(), ["first", "second"]);
+    assert_eq!(state.suffix, "!?");
+    assert_eq!(state.sample, Some([1, 2, 3, 255]));
+}
+
 /// One progress dialog. Only its owner may update or dispose it.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Progress {
@@ -264,6 +405,8 @@ pub enum Progress {
     Tick(u64, Option<u8>),
     /// The plug-in has finished.
     End(u64),
+    /// Poll the cancel button without reporting any progress.
+    Poll(u64),
 }
 
 /// The most recently opened progress dialog still alive.
@@ -336,6 +479,13 @@ pub(crate) fn update(pid: u32, op: Progress) -> crate::general::Answer {
             }
             work.percent = percent;
         }
+        Progress::Poll(key) => {
+            return if list.iter().any(|w| w.owner == (pid, key) && w.cancelled) {
+                Answer::Cancelled
+            } else {
+                Answer::Noted
+            };
+        }
         Progress::End(key) => list.retain(|w| w.owner != (pid, key)),
     }
     drop(list);
@@ -362,6 +512,9 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
     cancel(first.id);
     assert_eq!(tick(42), Answer::Noted);
     cancel(top.id);
+    assert_eq!(update(42, Progress::Poll(1)), Answer::Cancelled);
+    assert_eq!(update(41, Progress::Poll(1)), Answer::Noted);
+    assert_eq!(work().unwrap().percent, Some(50));
     assert_eq!(tick(42), Answer::Cancelled);
     assert_eq!(update(42, Progress::End(1)), Answer::Noted);
     assert_eq!(work().unwrap().id, first.id);
@@ -379,4 +532,95 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
     assert_eq!(work().unwrap().id, first.id);
     update(41, Progress::End(1));
     assert!(work().is_none());
+}
+
+#[test]
+fn palette_slots_coalesce_without_overwriting_other_colors() {
+    let mut pending = Notices::default();
+    for slot in 0..4 {
+        pending.record(Panel::Palette(slot, [0., 0., 0., 0.]));
+        pending.record(Panel::Palette(slot, [f64::from(slot), 0.2, 0.3, 1.]));
+    }
+    pending.record(Panel::Palette(4, [1.; 4]));
+    pending.record(Panel::Palette(3, [f64::NAN; 4]));
+    for (i, color) in pending.palette.into_iter().enumerate() {
+        assert_eq!(color, Some([i as f64, 0.2, 0.3, 1.]));
+    }
+}
+
+type View = fn(&mut [[f32; 4]]) -> Option<u64>;
+static VIEW: OnceLock<View> = OnceLock::new();
+
+/// Use the same display transform as the viewer. An empty slice only asks
+/// whether it is enabled. No pixels are sent until a plug-in asks for them.
+pub fn install_view(transform: fn(&mut [[f32; 4]]) -> Option<u64>) {
+    let _ = VIEW.set(transform);
+}
+
+pub(crate) fn view_pixels(bits: Vec<[u32; 4]>) -> crate::general::Answer {
+    use crate::general::Answer;
+    let Some(transform) = VIEW.get() else {
+        return Answer::Noted;
+    };
+    if bits.len() > 8192 {
+        return Answer::Noted;
+    }
+    let mut pixels = bits
+        .into_iter()
+        .map(|p| p.map(f32::from_bits))
+        .collect::<Vec<_>>();
+    match transform(&mut pixels) {
+        Some(key) => Answer::View(
+            key,
+            pixels.into_iter().map(|p| p.map(f32::to_bits)).collect(),
+        ),
+        None => Answer::Noted,
+    }
+}
+
+type Toolbar = Box<dyn Fn(Option<u8>) -> Option<u8> + Send + Sync>;
+static TOOLBAR: Mutex<Option<Toolbar>> = Mutex::new(None);
+
+/// Connect the active toolbar without polling it on every frame.
+pub fn install_toolbar(toolbar: impl Fn(Option<u8>) -> Option<u8> + Send + Sync + 'static) {
+    *lock(&TOOLBAR) = Some(Box::new(toolbar));
+}
+
+pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
+    let current = lock(&TOOLBAR).as_ref()?(id)?;
+    if id.is_some() {
+        changed();
+    }
+    Some(current)
+}
+
+type Workspace = fn(&Path, u32, String, bool) -> Option<[bool; 2]>;
+static WORKSPACE: OnceLock<Workspace> = OnceLock::new();
+
+/// Connect the resident menu service. No resident starts on a visibility query.
+pub fn install_workspace(service: Workspace) {
+    let _ = WORKSPACE.set(service);
+}
+
+pub(crate) fn workspace(path: &Path, effect: u32, name: String, toggle: bool) -> Option<[bool; 2]> {
+    WORKSPACE.get()?(path, effect, name, toggle)
+}
+
+#[test]
+fn workspace_routes_have_no_caller_selected_plugin_or_process() {
+    install_workspace(|path, index, name, toggle| {
+        (path == Path::new("one") && index == 2 && name == "Paint").then_some([true, toggle])
+    });
+    let wire =
+        serde_json::to_string(&crate::general::Question::Workspace("Paint".into(), true)).unwrap();
+    let crate::general::Question::Workspace(name, toggle) = serde_json::from_str(&wire).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        workspace(Path::new("one"), 2, name.clone(), toggle),
+        Some([true, true])
+    );
+    assert_eq!(workspace(Path::new("one"), 1, name.clone(), toggle), None);
+    assert_eq!(workspace(Path::new("two"), 2, name, toggle), None);
 }

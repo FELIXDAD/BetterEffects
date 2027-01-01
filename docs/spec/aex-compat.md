@@ -404,13 +404,14 @@ BAE 对应：19 的三级线程（`SERIAL_GLOBAL` / `SERIAL_INSTANCE` / `CONCURR
 
 ### 3.11 GPU 渲染
 
-- 插件在 `GPU_DEVICE_SETUP` 时按框架初始化：macOS 是 Metal（旧版还有 OpenCL），Windows 是 CUDA 或 DirectX 12（DirectX 需要单独的标志）。插件可以对某个设备返回"不支持"，退回 CPU。
-- BAE（`bae-aex-runner` 的 `gpu.rs`、`gpu/directx.rs`）在 Windows 上先问 CUDA；没有 NVIDIA 显卡，或者插件不要 CUDA，再给声明了 `SUPPORTS_DIRECTX_RENDERING` 的插件 DirectX 12：最快的那张显卡上的 `ID3D12Device`、一个 `ID3D12CommandQueue`，世界是能写的缓冲区（`ID3D12Resource`）。设备、队列和缓冲区的种类照公开文档做，没和真 AE 比过，也没用真插件试过。插件用显卡画现在默认整个不开（要设 `BAE_AEX_GPU=1`），所以这一条平时用不到。OpenCL 不做：2026-12-30 查过装着的插件，没有只认它的。
+- 插件在 `GPU_DEVICE_SETUP` 时按框架初始化：macOS 是 Metal（旧版还有 OpenCL），Windows 是 CUDA、DirectX 12（需要单独的标志）或 OpenCL 2.0 以上版本。插件可以对某个设备返回"不支持"，退回 CPU。
+- [AE 26 的系统要求](https://helpx.adobe.com/after-effects/desktop/get-started/technical-requirements/2026.html)从 25.6 起要求 OpenCL 2.0。Windows 上前面的设备未被接受时再从系统目录加载 OpenCL。把所选平台、显卡、上下文和顺序队列交给插件。世界的 data 是 cl_mem。插件使用同一队列时，阻塞读回会等待先前提交的工作。驱动缺失、版本过低或未接受设备时保留处理器回退。
+- BAE（`bae-aex-runner` 的 `gpu.rs`、`gpu/directx.rs`）在 Windows 上先问 CUDA；没有 NVIDIA 显卡，或者插件不要 CUDA，再给声明了 `SUPPORTS_DIRECTX_RENDERING` 的插件 DirectX 12：最快的那张显卡上的 `ID3D12Device`、一个 `ID3D12CommandQueue`，世界是能写的缓冲区（`ID3D12Resource`）。设备、队列和缓冲区的种类照公开文档做，没和真 AE 比过，也没用真插件试过。插件用显卡画现在默认整个不开（要设 `BAE_AEX_GPU=1`），所以这一条平时用不到。
 - 预渲染时宿主告诉插件计划用哪个框架；插件可以清掉"GPU 可用"强制 CPU。
 - `SMART_RENDER_GPU` 的输入输出是**设备上的线性缓冲区**（不是纹理），格式固定为 BGRA、每通道 32 位浮点，带行字节数。插件通过 `PF_GPUDeviceSuite1` 拿设备、上下文、命令队列等原生对象，在宿主的队列上提交自己的工作。
 - 宿主要负责同步：插件编码前，宿主的待提交工作要先提交；插件提交后，宿主的后续工作要等它完成。
 
-BAE 对应：19 的 `bae.gpu.native`（19 规格 §12）交出 wgpu 底下的 Metal / D3D12 设备、队列和资源句柄，01 的 `bae-gpu` 负责实现（19:R01-3）。兼容层用 GPU 计算着色器在 BAE 的 RGBA16F 纹理和 AE 的 BGRA128 线性缓冲区之间转换（几微秒）。**CUDA 和 OpenCL 第一版不支持**：Windows 上只有声明 DirectX 的插件走 GPU，其余走 CPU（CUDA 互操作由 19 规格 §12.5 留作可选 suite）。代码：`gpu::GpuFramework`、`GpuWorldDesc`、`interop_route`。附录 §11。
+BAE 的独立进程在自己的设备上分配线性缓冲区。CUDA 和 OpenCL 经主机内存上传与读回。DirectX 需要插件声明。跨进程帧交换不依赖插件与主程序共用同一张显卡。设备选择见 bae-aex-runner 的 gpu.rs。
 
 ### 3.12 自定义界面（事件与 Drawbot）
 
@@ -460,12 +461,16 @@ AE 的服务通过 suite 提供：按名字和版本获取的函数表，旧版�
 
 ### 3.14 AEGP 通用插件（概述）
 
+插件通过 `AEGP_GetFootageInterpretation` 读取 .aep 中记录的像素位深、上下场顺序及高质量分场开关。用 [AEGP 素材解释的字段说明](https://ae-plugins.docsforadobe.dev/aegps/aegp-suites/) 对照已有工程 `settings.aep`。渲染时沿用图层源快照，空闲时读取主素材或代理的记录。没有来源记录时不从输出图像、文件扩展名或工程色深推算。当前只读这些设置，不执行去隔行。原生导入的无记录素材、标签签名和写回还待核验。
+
+AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面板、读写整个工程（项目、合成、图层、关键帧、渲染队列）、执行 ExtendScript。它的接口面最大，又深度依赖 AE 的数据模型和界面。它的菜单命令、面板、空闲时间、读写工程都支持，见下；三维渲染器、文件格式、跟踪器还没有（插件登记这些时收下，不然它整个起不来，它的菜单命令也就没了）。只读的那部分 AEGP 调用（效果插件读取摄像机、灯光、图层名等）作为效果兼容的一部分处理（§3.13 最后一行）。附录 §14。
 AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面板、读写整个工程（项目、合成、图层、关键帧、渲染队列）、执行 ExtendScript。它的接口面最大，又深度依赖 AE 的数据模型和界面。它的菜单命令、面板、空闲时间、读写工程都支持，见下；三维渲染器和跟踪器还没有（插件登记这些时收下，不然它整个起不来，它的菜单命令也就没了）。只读的那部分 AEGP 调用（效果插件读取摄像机、灯光、图层名等）作为效果兼容的一部分处理（§3.13 最后一行）。附录 §14。
 
 **文件格式登记**（`AEGP_RegisterIO`）。第 6 版把模块的回调和上下文留在插件进程里。主程序只缓存格式说明，按插件路径、登记次序和四字码区分模块。核验文件时，专用进程重新登记，确认次序和四字码相符后调用该模块的 `AEIO_VerifyFileImportable`。一次启动可核验多个文件。
 
 - 第 7、8 版的第 7 格仍允许插件继续启动，记录未支持的调用，不读取未知布局，也不发布这些格式。独立的 FXIF 插件会记入跳过列表。
 - 自制插件仅报扩展名时，AE 26.2.1 接收登记却没有调用读入器。BAE 保留这类候选。已验证的登记和文件核验不能证明任意编解码器可用。
+AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面板、读写整个工程（项目、合成、图层、关键帧、渲染队列）、执行 ExtendScript。它的接口面最大，又深度依赖 AE 的数据模型和界面。它的菜单命令、面板、空闲时间、读写工程都支持，见下；三维渲染器和文件格式仍只收下登记。点跟踪器还不能调用，登记时返回 515，传空回调表返回参数错误 3。插件若把登记错误传给宿主，整个插件会启动失败。只读的那部分 AEGP 调用（效果插件读取摄像机、灯光、图层名等）作为效果兼容的一部分处理（§3.13 最后一行）。附录 §14。
 
 **常驻的通用插件**支持（`bae_aex_host::stay`、`bae_aex::stay`、`bae-aex-runner` 的 `stay.rs`）。FX Console 这类工具在 AE 里不登记菜单也不登记面板，只要空闲时间（`AEGP_RegisterIdleHook`）：AE 每秒叫它几十次，它自己看键盘，自己开窗口。
 - 插件拿到空串时，可在 `BAE_AEX_TRACE=1` 下查 `AEGP_ExecuteScript`。日志记录是否在空闲回调里、执行是否成功，以及脚本、结果和错误的 UTF-8 字节数，不写内容。空串成功时结果长度为 0，数字 0 和布尔值 false 的长度分别为 1 和 5。
@@ -515,6 +520,22 @@ AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面�
 - AE：都在一个进程里，指针直接能用。
 - BAE：每个效果一个进程，指针过不去。所以被叫的那个插件在叫它的进程里也载入一份，BAE 把它的参数、关键帧和插件自己存的数据一起送过去（`FrameContext::beside`，`bae-aex-runner` 的 `host/beside.rs`）；它答的和它自己画的时候是同一套数值。第一次有人叫时，那一帧重画一遍，之后每帧都带着；从来不叫别人的插件没有任何多余的工作。
 - 只能叫 AE 插件；叫到 BAE 自己画的效果时报错误。
+
+外部点跟踪器通过 PointRegion 接收未取整的参考框与搜索框。跨界参考图只取框内可用的像素。分场时沿用内置算法，以同场相邻扫描行补齐缺行。停用点仍占原索引，跳过写回。跨边界、分场、停用点行为待真机核实。
+
+外部点跟踪器的匹配名和展平后的选项分别放在 tracker_plugin 和 tracker_options 中。选项窗口单独启动可见的辅助进程，调用实例设置、选项和展平回调。外层窗口确定后用 tracker.configure 一次提交，切换插件时清除旧数据，取消时不改工程。分析时只把所选插件自己的数据交回新实例，跨进程不传指针。
+
+[任意数据参数](https://ae-plugins.docsforadobe.dev/effect-details/arbitrary-data-parameters/)的文本转换使用 ArbitraryColumn。复制时逐键还原数据，调用 PRINT_SIZE 和 PRINT。粘贴时 SCAN 返回的句柄先展平再释放。每列只启动一个独立进程，失败不提交半列关键帧，常规播放不调用这些接口。
+
+AEGP RenderQueue Monitor 的监听器可以在通用插件启动时登记。即使没有菜单和空闲回调，它也会常驻。开始渲染时记录本批次的工程名和任务号，按顺序向当时已登记的进程发送整批开始、单项开始、进度更新、单项结束及整批结束。回调在插件自己的主线程执行。队列线程不等插件，进度可能合并。读数只在该批次有效。
+
+渲染设置和输出模块设置保留面板摘要，并合入脚本接口的设置和命名模板。只列参与导出的模块。告警按模块去重，失败时先报告错误再通知单项结束。进度通知携带已输出和总帧数。QueueEvent::Frame.at 有值时，插件还能取当前输出帧号与合成时间，按导出范围、帧率和跳帧换算。缩略图从已映射的输出取样，最长边 128，按 ARGB 排列。设置键名、顺序、帧号及缩略图格式待与 AE 核对。
+
+[参数定义文档](https://ae-plugins.docsforadobe.dev/effect-basics/PF_ParamDef/)在“Parameter UI Flags”和“Parameter Flags”里分别说明，AE 忽略 PF_PUI_RADIO_BUTTON 和 PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE，只有 Premiere 使用这两项。BAE 原样保留标志。弹出菜单仍用下拉列表，图层参数仍按同一套取样规则读取。
+
+[交互回调文档](https://ae-plugins.docsforadobe.dev/effect-details/interaction-callback-functions/)明确说明登记自绘界面时不采用 `PF_UIAlignment`。合成和图层窗口继续按画面在面板中的实际位置绘制和命中。登记宽高对 AE 的影响待测，不能据此调整插件的坐标或裁剪区域。
+
+[自绘事件](https://ae-plugins.docsforadobe.dev/effect-ui-events/PF_EventUnion/)的点击和拖动传 `PF_DoClickEventInfo`，包含时间、位置、连击数、修饰键和拖动状态。Mac 的 Control 和 Command 分开上报。现用 Mac 和 Windows 绑定中 `PF_EventUnion` 均无 `PF_PointerEventInfo` 成员，数位笔结构只出现在这个未接入的结构中。总表的“不用”仅指这两份绑定的事件入口，不表示 AE 或设备不支持数位笔。
 
 ### 3.15 第三方插件的实际依赖与兼容分级
 
@@ -567,6 +588,10 @@ AE 26.2.1 未取消的 SMART_RENDER 中，`abort` 答 0。BAE 在预览过期后
 - 字段、标志、命令的“有”只看代码里用没用到这个名字，偏宽；以探针插件量的为准。
 - AE（26.2.1）只给它有的 suite 和版本：用自己的探针插件问遍接口里的每个名字和第 1 到 40 版，AE 给的写在 `crates/bae-aex-runner/src/ae_suites.rs`，BAE 照这张表给，多一个少一个都不行（测试 `suites_are_given_as_ae_gives_them`）。不给时的错误码是 `S!Fd`。表里有而 BAE 还没有函数的 suite 也给：插件拿得到，只有真的调用那个函数时才得到“没有这个回调”，日志里有函数名。Premiere 才有的几个（`PF Utility Suite`、`PF Source Settings Suite`、`PF Transition Suite`、`PF Background Frame Suite`）和 `PF Pixel Format Suite`、`PF Cache On Load Suite` 在 AE 里不给，BAE 也不给。
 - 同一个函数，老版本里的参数常常不一样：名字从一个字节的文字变成 UTF-16，标记从四段定长的文字变成句柄，集合里的一项多了一个字段，有的函数少一个参数。`suite_table.rs` 带着每一版每个函数的参数形状（几个、各多大、是不是小数），测试 `a_versions_functions_take_what_they_take_in_ae` 拿它和 BAE 放进表里的函数对，形状不一样就报错。文字是哪种编码、句柄里装什么，形状看不出来，要看公开绑定里参数的名字，再用考官第 27 问在 AE 里问。
+
+AE 26.2.1 的两份已测结果可用于核对取样。Render Suite 请求所在合成从 0.25 秒起的 10 毫秒声音，48 kHz 下返回 480 对样本。BAE 画帧时仅为请求声音的实例准备混音。另一合成和未放到图层里的素材按项目编号查找，尚待实机核对。
+
+[平面 EXR 考官记录](../../crates/bae-aex-runner/tests/examiner/exr-26.2.1.tsv)含两个时刻的通道描述和样本。AE 先列原始通道，再列 Motion.XY 和 Normal.XYZ，按类型只找到深度。BAE 让宿主根据图层和合成时间选择文件，插件只传通道编号和类型。其他时间的序列取样仍需核对。
 
 ### 3.17 插件慢的时候：先找瓶颈，修不了再由 BAE 画
 
@@ -697,7 +722,7 @@ AE 26.2.1 未取消的 SMART_RENDER 中，`abort` 答 0。BAE 在预览过期后
 | 宿主与插件之间的队列同步 | 19 规格 §12.3 的 begin/end 作用域 | ✅ | — |
 | GPU 失败时退回 CPU | `BAE_STATUS_FALLBACK`（19 规格 §8.7 第 7 条） | ✅ | — |
 | CUDA | `gpu.rs` | ✅ | — |
-| OpenCL | 不做：没有只认它的插件 | ⛔ | — |
+| OpenCL | 沿用独立进程的 GPU 缓冲区上传和读回，Windows 真机待核 | 部分 | gpu/opencl.rs |
 | 进程外的 GPU 效果 | 19 规格 §15.3 不支持 | ⛔（P3 评估 R01-02） | — |
 
 ### 4.9 界面、场景与其他

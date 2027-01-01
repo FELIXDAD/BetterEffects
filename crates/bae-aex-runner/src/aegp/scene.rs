@@ -500,6 +500,41 @@ mod tests {
     use super::super::{idle, ok, with_idle};
     use super::*;
 
+    #[test]
+    fn resident_calls_request_the_current_stack_only_for_live_handles() {
+        use super::super::idle_effects;
+        use bae_aex_host::ipc::{BesideEffect, LayerStack};
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let target = LayerStack {
+            layer: 7,
+            effects: vec![BesideEffect {
+                instance: 57,
+                ..Default::default()
+            }],
+        };
+        let reply = serde_json::to_string(&(scene(), [target])).unwrap();
+        let mut queries = Vec::new();
+        let mut service = |text: &str| {
+            queries.push(text.to_string());
+            Ok(reply.clone())
+        };
+        with_idle(None, 99, &mut service, || {
+            let handle = idle_effects::handle(7, 1, "Example");
+            let id = idle_effects::number(handle).unwrap();
+            let t = ae::A_Time { value: 3, scale: 2 };
+            let (_, stacks) = idle_effects::call_scene(id, Some(t)).unwrap();
+            assert_eq!(stacks[0].effects[0].instance, 57);
+            assert!(idle_effects::call_scene(id, Some(ae::A_Time { value: 0, scale: 0 })).is_err());
+        });
+        assert_eq!(queries.len(), 1);
+        assert!(queries[0].contains(
+            "l.containingComp.__scene(l.startTime + (1.5) * l.stretch / 100, [7], false, true)"
+        ));
+        assert!(queries[0].contains("e.matchName"));
+    }
+
     /// How many masks the layer has.
     static MASKS: Mutex<usize> = Mutex::new(2);
 

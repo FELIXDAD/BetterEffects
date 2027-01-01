@@ -42,7 +42,7 @@ pub(crate) fn abort() -> i32 {
     } else {
         // No signal during exports or outside a frame. Avoid taking a lock.
         if SHARED.load(Ordering::Acquire).is_null() {
-            return 0;
+            return crate::aegp::dialogs::abort();
         }
         let _guard = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
         let pointer = SHARED.load(Ordering::Acquire);

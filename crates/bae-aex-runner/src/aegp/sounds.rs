@@ -102,7 +102,7 @@ pub(super) fn give(
     ok()
 }
 
-unsafe extern "C" fn dispose(h: ae::AEGP_SoundDataH) -> ae::A_Err {
+pub(super) unsafe extern "C" fn dispose(h: ae::AEGP_SoundDataH) -> ae::A_Err {
     let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
     if !live.remove(&(h as usize)) {
         return bad();

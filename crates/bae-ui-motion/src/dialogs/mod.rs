@@ -864,6 +864,33 @@ pub(crate) fn strings() -> Vec<&'static str> {
 #[derive(Debug, Default)]
 pub struct MotionDialogs;
 
+/// Use the same command as the Character panel for selected text. With
+/// no text selected this sets the defaults for the next text layer.
+fn apply_swatches(cx: &mut PanelContext<'_>, [front, back, fill, stroke]: [Option<[f64; 4]>; 4]) {
+    if front.is_some() || back.is_some() {
+        let tools = crate::tools::shared(cx.resources);
+        let mut state = tools.lock();
+        if let Some([r, g, b, _]) = front {
+            state.options.paint.foreground = [r, g, b];
+        }
+        if let Some([r, g, b, _]) = back {
+            state.options.paint.background = [r, g, b];
+        }
+    }
+    if fill.is_some() || stroke.is_some() {
+        let mut change = serde_json::json!({});
+        if let Some(color) = fill {
+            change["fill_color"] = serde_json::json!(color);
+        }
+        if let Some(color) = stroke {
+            change["stroke_color"] = serde_json::json!(color);
+            change["stroke"] = serde_json::json!(true);
+        }
+        let selection = crate::ae_panels::text_menu::Selection::read(cx);
+        selection.apply(cx, change);
+    }
+}
+
 impl bae_ui::DialogHost for MotionDialogs {
     fn is_open(&self, resources: &Resources) -> bool {
         let session = crate::common::session(resources);
@@ -878,6 +905,61 @@ impl bae_ui::DialogHost for MotionDialogs {
     }
 
     fn ui(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) {
+        if let Some(notices) = bae_aex::windows::notices() {
+            if notices.floaters != [false; 2] {
+                cx.toggle_floating_panels(notices.floaters);
+                if notices.floaters[0] {
+                    bae_aex::stay::toggle_palettes();
+                }
+            }
+            if notices.refresh {
+                bae_aex::effect::drawn::refresh();
+            }
+            apply_swatches(cx, notices.palette);
+            if !notices.columns.is_empty() {
+                let comps = bae_motion::query::comps(cx.stage);
+                let session = crate::common::session(cx.resources);
+                let mut open = false;
+                {
+                    let mut s = session.lock();
+                    for (id, values) in notices.columns {
+                        if let Some(comp) = comps
+                            .iter()
+                            .find(|p| cx.stage.persistent_id(p) == i64::from(id))
+                        {
+                            s.plugin_columns
+                                .get_or_insert_default()
+                                .request(comp, values);
+                            s.open_comp(comp);
+                            open = true;
+                        }
+                    }
+                }
+                if open {
+                    cx.open_panel("timeline");
+                }
+            }
+            let session = crate::common::session(cx.resources);
+            let mut s = session.lock();
+            if let Some(color) = notices.sample {
+                s.info.color = Some(color);
+            }
+            if notices.lines.is_some() || !notices.suffix.is_empty() {
+                let mut text = match notices.lines {
+                    Some(lines) => lines.join("\n"),
+                    None => s
+                        .info
+                        .note
+                        .take()
+                        .filter(|(layers, _)| layers == &s.selected_layers)
+                        .map(|(_, text)| text)
+                        .unwrap_or_default(),
+                };
+                text.push_str(&notices.suffix);
+                s.info.note = Some((s.selected_layers.clone(), text));
+            }
+            ctx.request_repaint();
+        }
         if ae_import::poll(ctx, cx) || crate::import::locate::poll(ctx, cx) {
             return;
         }

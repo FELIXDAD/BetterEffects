@@ -42,7 +42,7 @@ pub(crate) fn items(queue: &mut RenderQueue, stage: &Stage, library: Option<&Lib
 }
 
 fn needs_output(item: &QueueItem) -> bool {
-    item.outputs.iter().any(|o| o.output.trim().is_empty())
+    item.needs_output()
 }
 
 /// AE's `RQItemStatus`.
@@ -164,6 +164,9 @@ fn format_number(format: ExportFormat) -> i64 {
 
 /// `OutputModule.getSettings(GetSettingsFormat.NUMBER)`.
 fn output_settings(item: &QueueItem, o: &QueueOutput, comp: Option<&CompInfo>) -> Value {
+    if let Some(original) = &o.unavailable {
+        return json!({"Format": original.format_id()});
+    }
     let sound = o.format.is_audio();
     let depth = i64::from(o.bits)
         * match o.channels {
@@ -226,6 +229,83 @@ fn output_settings(item: &QueueItem, o: &QueueOutput, comp: Option<&CompInfo>) -
     })
 }
 
+/// Keep the panel's human-readable rows first. Add the remaining settings
+/// from the same snapshot used by getSettings, without duplicating keys.
+fn monitor_rows(summary: Vec<(&str, String)>, extra: Value) -> Vec<(String, String)> {
+    let mut rows: Vec<_> = summary
+        .into_iter()
+        .map(|(key, value)| (key.trim_end_matches(':').to_owned(), value))
+        .collect();
+    if let Value::Object(entries) = extra {
+        let displayed = rows.len();
+        for (key, value) in entries {
+            if rows[..displayed].iter().any(|(label, _)| label == &key) {
+                continue;
+            }
+            let text = match value {
+                Value::String(s) => s,
+                value => value.to_string(),
+            };
+            rows.push((key, text));
+        }
+    }
+    rows
+}
+
+/// Called once per job, only when a resident listener is subscribed.
+pub(super) fn monitor_task(item: &QueueItem, comp: Option<&CompInfo>) -> bae_aex::stay::QueueTask {
+    let mut render = render_settings(item, comp);
+    render["Skip Frames"] = item.skip.into();
+    render["Composition"] = item.comp_name.clone().into();
+    render["Frame Rate"] = item
+        .frame_rate
+        .unwrap_or(item.rate)
+        .as_f64()
+        .to_string()
+        .into();
+    bae_aex::stay::QueueTask {
+        id: item.id,
+        settings: monitor_rows(render_summary(item), render),
+        outputs: item
+            .outputs
+            .iter()
+            .filter(|o| o.available())
+            .map(|o| {
+                let mut fields = output_settings(item, o, comp);
+                let mut properties = fields
+                    .as_object_mut()
+                    .and_then(|values| values.remove("Output File Info"))
+                    .unwrap_or_default();
+                if let Some(pattern) = &o.naming.pattern {
+                    properties["File Template"] = pattern.clone().into();
+                }
+                if let Some(base) = &o.naming.base {
+                    let path = Path::new(&o.output);
+                    if let Some(parent) = path.parent()
+                        && let Ok(subfolder) = parent.strip_prefix(base)
+                    {
+                        properties["Base Path"] = base.to_string_lossy().into_owned().into();
+                        properties["Subfolder Path"] =
+                            subfolder.to_string_lossy().into_owned().into();
+                    }
+                }
+                fields["Preserve RGB"] = o.preserve_rgb.into();
+                fields["Embed Profile"] = o.embed_profile.into();
+                fields["Output Profile"] = o.output_profile.clone().into();
+                fields["Output Color Space"] = o.color_space.clone().into();
+                if let Some(compression) = &o.compression {
+                    fields["Compression"] = compression.clone().into();
+                }
+                bae_aex::stay::QueueModule {
+                    settings: monitor_rows(output_summary(o), fields),
+                    properties: monitor_rows(Vec::new(), properties),
+                    warnings: Vec::new(),
+                }
+            })
+            .collect(),
+    }
+}
+
 fn post_number(action: &PostRender) -> i64 {
     match action {
         PostRender::None => 0,
@@ -267,7 +347,11 @@ pub(crate) fn set(
     values: &Map<String, Value>,
 ) -> Result<()> {
     queue.follow(stage);
-    let item = queue.item_mut(id).ok_or("invalid queue item")?;
+    let item = queue
+        .items
+        .iter_mut()
+        .find(|i| i.id == id)
+        .ok_or("invalid queue item")?;
     let comp = bae_motion::query::comp_info(stage, &item.comp).ok_or("the comp is gone")?;
     // Nothing of it when one is refused.
     let mut edited = item.clone();
@@ -283,7 +367,10 @@ pub(crate) fn set(
             }
         }
     }
-    *item = edited;
+    queue
+        .history
+        .edited(std::mem::replace(item, edited), item, module.is_some());
+    queue.changed();
     Ok(())
 }
 
@@ -594,8 +681,7 @@ pub(crate) fn duplicate(queue: &mut RenderQueue, id: u64) -> Result<u64> {
 pub(crate) fn add_output(queue: &mut RenderQueue, id: u64) -> Result<usize> {
     let item = queue.item_mut(id).ok_or("invalid queue item")?;
     let naming = filenames::Naming::default();
-    item.outputs
-        .push(QueueOutput::new(DEFAULT_FORMAT, String::new(), naming));
+    item.push_output(QueueOutput::new(DEFAULT_FORMAT, String::new(), naming));
     Ok(item.outputs.len())
 }
 

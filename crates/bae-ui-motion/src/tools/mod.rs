@@ -1425,6 +1425,17 @@ impl ToolState {
 pub struct SharedTools(Arc<Mutex<ToolState>>);
 
 impl SharedTools {
+    pub(crate) fn connect_plugins(&self) {
+        let state = Arc::downgrade(&self.0);
+        bae_aex::windows::install_toolbar(move |id| {
+            let state = state.upgrade()?;
+            // A UI action can itself be waiting on this runner. Never wait
+            // for that action's toolbar lock while answering its question.
+            let mut tools = state.try_lock().ok()?;
+            plugin_tool(&mut tools, id)
+        });
+    }
+
     pub fn lock(&self) -> MutexGuard<'_, ToolState> {
         self.0.lock().unwrap()
     }
@@ -1433,6 +1444,25 @@ impl SharedTools {
     pub fn current(&self) -> Tool {
         self.lock().current
     }
+}
+
+fn plugin_tool(tools: &mut ToolState, id: Option<u8>) -> Option<u8> {
+    use crate::effects::plugin_ui::{tool_id, toolbar_tool};
+    if let Some(id) = id {
+        tools.set(toolbar_tool(id)?);
+    }
+    Some(tool_id(tools.current()))
+}
+
+#[test]
+fn commands_query_and_change_the_same_tool_as_the_user() {
+    let mut tools = ToolState::default();
+    tools.set(Tool::Zoom);
+    assert_eq!(plugin_tool(&mut tools, None), Some(14));
+    assert_eq!(plugin_tool(&mut tools, Some(13)), Some(13));
+    assert_eq!(tools.current(), Tool::Hand);
+    assert_eq!(plugin_tool(&mut tools, Some(0)), None);
+    assert_eq!(tools.current(), Tool::Hand);
 }
 
 /// The tools of the app (a default state when the module is not loaded, e.g. in

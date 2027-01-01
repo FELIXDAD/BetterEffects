@@ -911,6 +911,19 @@ pub fn scene_layers(
             facts: None,
             curves: None,
             comp_sound: None,
+            exr: match &l.content {
+                LayerContent::Footage(f)
+                    if detail >= LayerDetail::Facts
+                        && f.file
+                            .as_deref()
+                            .and_then(|p| p.extension())
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("exr"))
+                        && f.blend.is_none() =>
+                {
+                    Some(Arc::new(f.clone()))
+                }
+                _ => None,
+            },
             tree: None,
             text_outlines: None,
             nested: None,
@@ -1344,6 +1357,11 @@ pub trait CompFrames {
     /// 0 when not known).
     fn document(&self) -> u64 {
         0
+    }
+
+    /// Resolve a project item only after a frame asked for it.
+    fn item_audio(&self, _id: u32) -> crate::effect::ItemAudio {
+        crate::effect::ItemAudio::Missing
     }
 
     /// What AE's comp queries say of `comp`, for effects that look at the
@@ -4691,7 +4709,7 @@ impl Builder<'_, '_> {
                 .uses_comp_layers()
                 .then(|| self.scene_for(comp, effect.as_ref()));
             let (keys, document) = self.effect_keys(&**effect, instance);
-            let facts = self.comp_facts(&**effect, &comp.path);
+            let facts = self.comp_facts(&**effect, &comp.path, &instance.path);
             let params = EffectParams {
                 comp_layers: table.as_deref().unwrap_or(&[]),
                 comp_table: table.as_ref(),
@@ -4880,7 +4898,7 @@ impl Builder<'_, '_> {
                 .uses_comp_layers()
                 .then(|| self.scene_for(comp, effect.as_ref()));
             let (keys, document) = self.effect_keys(&**effect, instance);
-            let facts = self.comp_facts(&**effect, &comp.path);
+            let facts = self.comp_facts(&**effect, &comp.path, &instance.path);
             let params = EffectParams {
                 comp_layers: table.as_deref().unwrap_or(&[]),
                 comp_table: table.as_ref(),
@@ -6049,7 +6067,7 @@ impl Builder<'_, '_> {
                 .uses_comp_layers()
                 .then(|| self.scene_for(comp, effect.as_ref()));
             let (keys, document) = self.effect_keys(&**effect, instance);
-            let facts = self.comp_facts(&**effect, &comp.path);
+            let facts = self.comp_facts(&**effect, &comp.path, &instance.path);
             let params = EffectParams {
                 comp_layers: table.as_deref().unwrap_or(&[]),
                 comp_table: table.as_ref(),
@@ -6691,7 +6709,7 @@ impl Builder<'_, '_> {
         if let Some(table) = &comp_layers {
             self.table_hash(table).hash(&mut h);
         }
-        let comp_facts = self.comp_facts(&*effect, &comp.path);
+        let comp_facts = self.comp_facts(&*effect, &comp.path, &instance.path);
         if let Some(facts) = &comp_facts {
             facts.hash_into(&mut h);
         }
@@ -7000,14 +7018,9 @@ impl Builder<'_, '_> {
                     starts: layers.len() - read,
                 })
             });
-        let limit = (layer.effect_limits.iter()).find(|limit| limit.effect == instance.path);
+        let mut limits = layer.effect_limits.iter();
+        let limit = limits.find(|limit| limit.effect == instance.path);
         let opacity = limit.map_or(1.0, |limit| limit.opacity);
-        let limit = limit
-            .and_then(|limit| limit.mask.clone())
-            .map(|mask| RenderMask {
-                mode: crate::blend::MaskMode::Add,
-                ..mask
-            });
         let settings = h.finish();
         rect.hash(&mut h);
         let read = layers[..read].iter().map(|(_, n)| n);
@@ -7048,9 +7061,24 @@ impl Builder<'_, '_> {
         });
         // Compositing Options > Masks: the effect's result inside the mask,
         // its input outside (AE 26.2.1, tests/aep t30).
-        let inside = limit.and_then(|mut limit| {
-            let limit = std::slice::from_mut(&mut limit);
-            self.coverage(comp, layer, limit, frame.layer_bounds, scale)
+        let inside = limit.and_then(|first| {
+            let mut first_mask = first.mask.clone()?;
+            let mut more = limits
+                .take_while(|next| next.effect == first.effect)
+                .filter_map(|next| next.mask.clone())
+                .peekable();
+            if more.peek().is_none() {
+                first_mask.mode = crate::blend::MaskMode::Add;
+                return self.coverage(
+                    comp,
+                    layer,
+                    std::slice::from_mut(&mut first_mask),
+                    frame.layer_bounds,
+                    scale,
+                );
+            }
+            let mut masks = std::iter::once(first_mask).chain(more).collect::<Vec<_>>();
+            self.coverage(comp, layer, &mut masks, frame.layer_bounds, scale)
         });
         let node = match inside {
             Some(inside) => self.over_input(layer, input, node, MixCoverage::Alpha(inside)),
@@ -7239,6 +7267,37 @@ impl Builder<'_, '_> {
         depth: usize,
     ) -> Result<Option<(NodeId, bool)>, RenderError> {
         self.gently(false, |b| {
+            if let LayerStage::Checkout(target) = &dep.stage {
+                let other;
+                let owner = if let Some(path) = &target.comp {
+                    match crate::sample::find_comp(comp, path, dep.time, &dep.layer) {
+                        Some(found) => found,
+                        None => {
+                            other = b.then(path, dep.time, Some(&dep.layer))?;
+                            let Some(found) = other.as_deref() else {
+                                return Ok(None);
+                            };
+                            b.time_dependent = true;
+                            found
+                        }
+                    }
+                } else {
+                    comp
+                };
+                let scale = if target.full { 1. } else { scale };
+                let stage = target.before.as_ref().map_or(LayerStage::Rendered, |p| {
+                    LayerStage::BeforeEffect {
+                        effect: p.clone(),
+                        native_motion_blur: true,
+                    }
+                });
+                let local = LayerDependency {
+                    stage,
+                    ..dep.clone()
+                };
+                // The caller's ROI belongs to a different comp or resolution.
+                return b.plan_layer_input(owner, &local, by, None, scale, depth + 1);
+            }
             b.plan_layer_input(comp, dep, by, region, scale, depth)
         })
     }
@@ -7399,7 +7458,9 @@ impl Builder<'_, '_> {
         let bare = match stage {
             LayerStage::Source | LayerStage::Masks => true,
             LayerStage::EffectsAndMasks => layer.effects.is_empty(),
-            LayerStage::Rendered | LayerStage::BeforeEffect { .. } => false,
+            LayerStage::Rendered | LayerStage::BeforeEffect { .. } | LayerStage::Checkout(_) => {
+                false
+            }
         };
         let placed;
         let at = if by.is_some() && bare && comp_space_effects(layer) {
@@ -7539,7 +7600,7 @@ impl Builder<'_, '_> {
                     .uses_comp_layers()
                     .then(|| self.scene_for(comp, effect.as_ref()));
                 let (keys, document) = self.effect_keys(&*effect, &instance);
-                let facts = self.comp_facts(&*effect, &comp.path);
+                let facts = self.comp_facts(&*effect, &comp.path, &instance.path);
                 let params = EffectParams {
                     comp_layers: table.as_deref().unwrap_or(&[]),
                     comp_table: table.as_ref(),
@@ -7968,16 +8029,36 @@ impl Builder<'_, '_> {
         &mut self,
         effect: &dyn Effect,
         comp: &PrimPath,
+        instance: &PrimPath,
     ) -> Option<Arc<crate::effect::CompFacts>> {
         if !effect.uses_comp_layers() {
             return None;
         }
-        if let Some(facts) = self.comps.get(comp) {
-            return facts.clone();
+        let frames = self.frames.as_deref()?;
+        let facts = self
+            .comps
+            .entry(comp.clone())
+            .or_insert_with(|| frames.comp_facts(comp).map(Arc::new));
+        let facts = facts.as_mut()?;
+        if effect.listens_to_mix() {
+            use crate::effect::ItemAudio;
+            for id in effect.audio_items(instance) {
+                if facts
+                    .mix
+                    .as_ref()
+                    .is_some_and(|known| known.contains_key(&id))
+                {
+                    continue;
+                }
+                let sound = match id {
+                    None => comp_sound(frames, comp).map_or(ItemAudio::Missing, ItemAudio::Comp),
+                    Some(id) => frames.item_audio(id),
+                };
+                let sounds = Arc::make_mut(facts).mix.get_or_insert_with(Arc::default);
+                Arc::make_mut(sounds).insert(id, sound);
+            }
         }
-        let facts = self.frames.as_ref()?.comp_facts(comp).map(Arc::new);
-        self.comps.insert(comp.clone(), facts.clone());
-        facts
+        Some(facts.clone())
     }
 
     fn plan_effects(&mut self, layer: &RenderLayer) -> Vec<(Arc<dyn Effect>, RenderEffect)> {

@@ -2031,23 +2031,32 @@
   var EFFECT_MASK = "compositing:mask", BUILT_IN = "ae:ADBE_Effect_Built_In_Params:";
   function compositingOptions(layer, path, effect) {
     // By its place among the layer's masks from 1; 0 is none.
-    function mask() { return H("sample", { path: path, attr: EFFECT_MASK }) || 0; }
-    function reference() {
-      var one = group("Mask Reference 1", "ADBE Effect Mask", masks, function () {
-        var p = keyless(new Property(path, EFFECT_MASK, "Mask Reference", "ADBE Effect Path Stream Ref", one));
+    function slots() { return H("effectMaskSlots", { path: path }); }
+    function change(slot, v) {
+      var all = layer.property("ADBE Mask Parade"), count = all.numProperties, next = slots();
+      if (typeof v !== "number" || v < 0 || v % 1 !== 0) g.__refuse("setValue", 1, v + " is not an unsigned integer.");
+      if (v > count) g.__refuse("setValue", 1, "Value " + v + " out of range 0 to " + count + ".");
+      if (slot > next.length) throw new RangeError("missing mask reference");
+      if (v) next[slot] = v;
+      else next.splice(slot, 1);
+      H("invoke", { id: "effect.set_masks", params: { effect: path, masks: next.map(function (i) { return all.property(i)._path; }) } });
+    }
+    function reference(slot) {
+      function mask() { return slots()[slot] || 0; }
+      var attr = slot ? EFFECT_MASK + ":" + (slot + 1) : EFFECT_MASK;
+      var one = group("Mask Reference " + (slot + 1), "ADBE Effect Mask", masks, function () {
+        var p = keyless(new Property(path, attr, "Mask Reference", "ADBE Effect Path Stream Ref", one));
         return [Object.defineProperties(p, {
           value: { get: mask }, valueAtTime: { value: mask }, numKeys: { value: 0 },
           isModified: { get: function () { return mask() > 0; } },
           propertyValueType: { get: function () { return g.PropertyValueType.MASK_INDEX; } },
-          setValue: { value: function (v) {
-            var all = layer.property("ADBE Mask Parade"), count = all.numProperties;
-            if (typeof v !== "number" || v < 0 || v % 1 !== 0) g.__refuse("setValue", 1, v + " is not an unsigned integer.");
-            if (v > count) g.__refuse("setValue", 1, "Value " + v + " out of range 0 to " + count + ".");
-            if (v) H("invoke", { id: "attr.set", params: { path: path, attr: EFFECT_MASK, value: { type: "prim_ref", value: all.property(v)._path } } });
-            else if (mask()) H("invoke", { id: "attr.clear", params: { path: path, attr: EFFECT_MASK } });
-          } },
+          setValue: { value: function (v) { change(slot, v); } },
         })];
-      }, namedGroup);
+      }, {
+        get propertyType() { return g.PropertyType.NAMED_GROUP; },
+        get propertyIndex() { return slot + 1; },
+        remove: function () { change(slot, 0); },
+      });
       return one;
     }
     var options = group("Compositing Options", "ADBE Effect Built In Params", effect, function () {
@@ -2059,12 +2068,11 @@
       });
       return [masks, new Property(path, BUILT_IN + "ADBE_Effect_Mask_Opacity", "Effect Opacity", "ADBE Effect Mask Opacity", options), gpu];
     }, namedGroup);
-    var masks = group("Masks", "ADBE Effect Mask Parade", options, function () { return mask() ? [reference()] : []; }, {
-      canAddProperty: function (name) { return name === "ADBE Effect Mask" && !mask(); },
-      addProperty: function () {
-        if (mask()) throw new Error("After Effects error: BAE limits an effect to one mask.");
-        return reference();
-      },
+    var masks = group("Masks", "ADBE Effect Mask Parade", options, function () {
+      return slots().map(function (_, slot) { return reference(slot); });
+    }, {
+      canAddProperty: function (name) { return name === "ADBE Effect Mask"; },
+      addProperty: function () { return reference(slots().length); },
     });
     return options;
   }
@@ -2113,16 +2121,11 @@
         return menu && /^Pseudo\/@@.+-0001$/.test(menu.matchName) ? menu.matchName.slice(0, -5) : e.matchName;
       }});
     }
-    // The mask the effect is limited to (Compositing Options), by its place on the layer, 0
-    // for none; with `place` another. AE's plug-ins have words for it, scripts have none.
+    // The first mask, for older plug-in runners.
     hide(eg, "__mask", function (place) {
-      var masks = [], all = layer.property("ADBE Mask Parade"), i;
-      for (i = 1; all && i <= all.numProperties; i++) masks.push(all.property(i)._path);
-      if (place) {
-        if (!masks[place - 1]) throw new RangeError("invalid mask index");
-        H("invoke", { id: "attr.set", params: { path: e.path, attr: "compositing:mask", value: { type: "prim_ref", value: masks[place - 1] } } });
-      } else if (place === 0) H("invoke", { id: "attr.clear", params: { path: e.path, attr: "compositing:mask" } });
-      return H("sample", { path: e.path, attr: "compositing:mask" }) || 0;
+      var refs = eg.property("ADBE Effect Built In Params").property(1);
+      if (place !== undefined) (refs.numProperties ? refs.property(1) : refs.addProperty("ADBE Effect Mask")).property(1).setValue(place);
+      return refs.numProperties ? refs.property(1).property(1).value : 0;
     });
     if (puppet) __lib.puppetGroup(e.path, eg);
     return eg;
@@ -3193,6 +3196,20 @@
   }
   // A layer's switches as AE's plug-ins are told of them and set them, by BAE's names: scripts
   // have no words for some.
+  // Private camera bridge used by the AEGP Camera suite. Store both
+  // dimensions in one camera command and leave animated zoom untouched.
+  Object.defineProperty(CameraLayer.prototype, "__film", { value: function (axis, millimeters) {
+    var axes = ["", "horizontal", "vertical", "diagonal"];
+    if (arguments.length) {
+      H("invoke", { id: "camera.set_settings", params: {
+        layer: this._p, film_axis: axes[axis], film_size: millimeters
+      } });
+      return;
+    }
+    var mode = H("sample", { path: this._p, attr: "camera:film_axis" });
+    var mm = H("sample", { path: this._p, attr: "camera:film_size" });
+    return (mode ? axes.indexOf(mode) : 1) + " " + (mm || 36);
+  } });
   Object.defineProperty(Layer.prototype, "__switches", { value: function () {
     var path = this._p;
     return ["audio_enabled", "effects_enabled", "collapse_transformation", "guide", "environment_layer",
@@ -3201,6 +3218,9 @@
     });
   } });
   Object.defineProperty(Layer.prototype, "__switch", { value: function (attr, value) {
+    if (attr === "null_layer") return H("invoke", { id: "layer.set_attr", params: {
+      layers: [this._p], attr: attr, value: { type: "bool", value: !!value }
+    } });
     H("set", { path: this._p, attr: attr, value: value });
   } });
   refuseLocked(Layer.prototype, "name comment startTime inPoint outPoint stretch parent",

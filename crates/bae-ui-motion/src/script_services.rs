@@ -4,6 +4,7 @@ mod actions;
 mod call_system_tests;
 #[cfg(test)]
 mod footage_tests;
+mod frame_jobs;
 mod sockets;
 #[cfg(test)]
 pub(crate) mod test_app;
@@ -249,6 +250,7 @@ struct State {
     gpu_source: Mutex<Option<GpuSource>>,
     /// The renderer scripts draw with.
     sampler: Mutex<Option<Sampler>>,
+    frames: frame_jobs::Jobs,
     /// Layer sources (shape layers …) and effects other modules registered,
     /// as the viewer draws with them.
     sources: Mutex<Option<Arc<bae_app::Registry<dyn bae_render::SourceProvider>>>>,
@@ -348,6 +350,7 @@ impl Desktop {
             gpu: Mutex::default(),
             gpu_source: Mutex::default(),
             sampler: Mutex::default(),
+            frames: Default::default(),
             sources: Mutex::default(),
             effects: Mutex::default(),
             actions: Mutex::default(),
@@ -472,7 +475,7 @@ impl Desktop {
             bae_render::CompEvaluator::evaluate(anim, stage, comp, time)
         };
         let resolution = bae_render::Resolution::Custom(factor);
-        self.drawn(stage, look, resolution, |engine, frame| {
+        self.drawn(stage, look, resolution, None, |engine, frame| {
             engine.renderer.set_display_transform(view.as_ref());
             let straight = bae_render::OutputAlpha::Straight;
             let image = engine.renderer.read_rgba8(frame, straight);
@@ -483,9 +486,9 @@ impl Desktop {
 
     /// A frame for an AE plug-in that asks for one, of a comp, of a piece of footage (`item`),
     /// or of a comp's `layer` in its own space with its masks and its first `effects` effects:
-    /// its working values, straight RGBA with 8 bits a channel or numbers of 32, to a file. How
+    /// its working values, straight RGBA with 8 bits a channel or numbers of 32. How
     /// large it is, and where its upper left corner is.
-    fn frame_pixels(&self, stage: &Stage, args: &Value) -> Result<Value> {
+    fn frame_pixels(&self, stage: &Stage, args: &Value) -> Result<frame_jobs::Picture> {
         bae_text::read_font_names();
         let number = |name: &str| args[name].as_f64().ok_or("expected a number");
         let path_of = |name: &str| {
@@ -494,6 +497,18 @@ impl Desktop {
         };
         let (comp, layer) = (path_of("comp")?, path_of("layer")?);
         let item = path_of("item")?;
+        let switches = args["switches"].as_object().map(|options| {
+            use bae_render::anim::LayerSwitchUse;
+            let draft = options.get("draft").and_then(Value::as_bool) == Some(true);
+            LayerSwitchUse {
+                guides: options.get("guides").and_then(Value::as_bool) == Some(true),
+                ..if draft {
+                    LayerSwitchUse::DRAFT
+                } else {
+                    LayerSwitchUse::BEST
+                }
+            }
+        });
         let effects = args["effects"].as_u64().map_or(usize::MAX, |n| n as usize);
         let time = bae_model::Time::from_seconds(number("time")?);
         // (Where the layer's picture begins.)
@@ -516,10 +531,9 @@ impl Desktop {
             anim.convert(stage, &one, 0)
         };
         let resolution = bae_render::Resolution::Custom(number("every")? as u32);
-        let path = self.output(Path::new(args["path"].as_str().ok_or("expected a file")?));
         let eight = crate::project::render_depth(stage) == bae_render::BitDepth::Bpc8;
         let (size, bytes) = if number("bits")? as u32 == 8 {
-            let image = self.drawn(stage, look, resolution, |engine, frame| {
+            let image = self.drawn(stage, look, resolution, switches, |engine, frame| {
                 let straight = bae_render::OutputAlpha::Straight;
                 engine.renderer.read_rgba8(frame, straight)
             })?;
@@ -529,7 +543,7 @@ impl Desktop {
             });
             ([image.width, image.height], rows.copied().collect())
         } else {
-            self.drawn(stage, look, resolution, |engine, frame| {
+            self.drawn(stage, look, resolution, switches, |engine, frame| {
                 let gpu = engine.renderer.gpu().clone();
                 let pixels = bae_render::testing::read_pixels(&gpu, &frame.image)?;
                 let mut bytes = Vec::with_capacity(16 * pixels.len());
@@ -548,9 +562,8 @@ impl Desktop {
                 Ok((frame.image.texel_size(), bytes))
             })?
         };
-        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         let corner = corner.get();
-        Ok(json!([size[0], size[1], corner.x, corner.y]))
+        Ok((json!([size[0], size[1], corner.x, corner.y]), bytes))
     }
 
     /// What a comp or a piece of footage (`item`) sounds like, for an AE plug-in that asks:
@@ -600,6 +613,11 @@ impl Desktop {
         let whole = whole.filter_map(|id| u32::try_from(id.as_u64()?).ok());
         let whole: Vec<u32> = whole.collect();
         let only = args["only"].as_bool() == Some(true);
+        if args["effects"] == true {
+            let call = bae_aex::effect::scene::for_call(stage, &comp, time, folder, &whole)?;
+            return serde_json::to_string(&call)
+                .map_or_else(|e| Err(e.to_string()), |s| Ok(json!(s)));
+        }
         let scene = bae_aex::effect::scene::of(stage, &comp, time, folder, &whole, only)?;
         serde_json::to_string(&scene).map_or_else(|e| Err(e.to_string()), |s| Ok(json!(s)))
     }
@@ -615,7 +633,7 @@ impl Desktop {
         let look = |anim: &mut bae_render::anim::AnimEvaluator| {
             bae_render::CompEvaluator::evaluate(anim, stage, comp, time)
         };
-        self.drawn(stage, look, full, |engine, frame| {
+        self.drawn(stage, look, full, None, |engine, frame| {
             let straight = bae_render::OutputAlpha::Straight;
             engine.renderer.read_rgba8(frame, straight)
         })
@@ -629,6 +647,7 @@ impl Desktop {
             &mut bae_render::anim::AnimEvaluator,
         ) -> std::result::Result<bae_render::RenderComp, bae_render::RenderError>,
         resolution: bae_render::Resolution,
+        switches: Option<bae_render::anim::LayerSwitchUse>,
         read: impl Fn(
             &mut crate::gpu_preview::RenderEngine,
             &bae_render::RenderedFrame,
@@ -639,6 +658,7 @@ impl Desktop {
         self.with_engine(stage, None, |engine| {
             use bae_render::CompEvaluator;
             engine.anim.set_image_samples(Some(samples.clone()));
+            let saved = switches.map(|s| engine.anim.replace_layer_switches(Some(s)));
             let image = bae_gpu::drawn_whole(|| {
                 samples.clear();
                 let mut rc = look(&mut engine.anim)?;
@@ -664,8 +684,12 @@ impl Desktop {
                     .renderer
                     .render_frame_with(&rc, &request, Some(&mut frames))?;
                 read(engine, &frame)
-            })?;
-            drawn = Some(image);
+            });
+            // The sampler is shared with normal script draws, including after errors.
+            if let Some(previous) = saved {
+                engine.anim.replace_layer_switches(previous);
+            }
+            drawn = Some(image?);
             Ok(())
         })?;
         drawn.ok_or_else(|| "nothing was drawn".to_owned())
@@ -1242,7 +1266,7 @@ impl bae_script::ScriptApplication for Desktop {
             "projectDirty" => Ok(json!(self.0.project.dirty())),
             "memoryInUse" => Ok(json!(bae_platform::memory::resident_bytes().unwrap_or(0))),
             "saveFrameToPng" => self.save_frame(stage, args),
-            "framePixels" => self.frame_pixels(stage, args),
+            "framePixels" | "beginFrame" | "takeFrame" => self.plugin_frame(stage, op, args),
             "itemSound" => self.item_sound(stage, args),
             "scene" => self.scene(stage, args),
             "quit" => self.post(bae_ui::Invocation::new(bae_ui::action::ids::QUIT)),

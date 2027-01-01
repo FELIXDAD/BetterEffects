@@ -168,13 +168,91 @@ pub(crate) struct Asked<'a> {
     pub look: Look,
 }
 
+/// PF_ExtendedSuiteTool. Keep these wire IDs independent of toolbar order.
+pub(crate) fn tool_id(tool: crate::tools::Tool) -> u8 {
+    use crate::tools::Tool::*;
+    match tool {
+        Selection => 1,
+        Rotation => 2,
+        Pen => 3,
+        AddVertex => 4,
+        DeleteVertex => 5,
+        ConvertVertex => 6,
+        Rectangle => 7,
+        Ellipse => 8,
+        OrbitPoi => 9,
+        PanPoi => 10,
+        DollyPoi => 11,
+        PanBehind => 12,
+        Hand => 13,
+        Zoom => 14,
+        Brush => 15,
+        CloneStamp => 17,
+        Eraser => 18,
+        TypeHorizontal => 19,
+        TypeVertical => 20,
+        PuppetPosition => 21,
+        PuppetStarch => 22,
+        PuppetOverlap => 23,
+        RoundedRectangle => 24,
+        Polygon => 25,
+        Star => 26,
+        QuickSelection => 27,
+        RefineEdge => 29,
+        MaskFeather => 30,
+        PuppetBend => 31,
+        PuppetAdvanced => 32,
+        OrbitCursor => 33,
+        OrbitScene => 34,
+        PanCursor => 35,
+        DollyCursor => 36,
+        DollyTo => 37,
+        RotoBrush => 38,
+        Cube => 39,
+        Sphere => 40,
+        Plane => 41,
+        Torus => 42,
+        Cone => 43,
+        Cylinder => 44,
+        SelectionBrush => 0,
+    }
+}
+
+pub(crate) fn toolbar_tool(id: u8) -> Option<crate::tools::Tool> {
+    use crate::tools::Group;
+    if id == 0 {
+        return None;
+    }
+    Group::ALL
+        .into_iter()
+        .flat_map(Group::members)
+        .copied()
+        .find(|&t| tool_id(t) == id)
+}
+
+#[test]
+fn registered_tool_ids_round_trip_through_the_toolbar() {
+    use crate::tools::Group;
+    for &tool in Group::ALL.into_iter().flat_map(Group::members) {
+        let id = tool_id(tool);
+        if id != 0 {
+            assert_eq!(toolbar_tool(id), Some(tool));
+        }
+    }
+    assert!(toolbar_tool(0).is_none());
+    assert!(toolbar_tool(255).is_none());
+}
+
 /// What BAE looks like now, with the skin or the Color Theme.
-pub(crate) fn interface() -> Interface {
+pub(crate) fn interface(tool: crate::tools::Tool) -> Interface {
     let now = |c: Color32| {
         let [r, g, b, _] = theme::shade(c).to_array();
         [r, g, b]
     };
     Interface {
+        tool: tool_id(tool),
+        title: [0; 2],
+        dont_draw: false,
         panel: now(color::PANEL),
         text: now(color::TEXT),
         disabled: now(color::TEXT_DISABLED),
@@ -262,12 +340,22 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
             values: control.values,
             frame: [0.0, 0.0, rect.width(), control.height].map(|v| v.round() as i32),
             scale: ui.pixels_per_point(),
-            interface: interface(),
+            interface: Interface {
+                title: [
+                    (rect.left() - area.left()).max(0.0).round() as i32,
+                    if control.label.trim().is_empty() {
+                        0
+                    } else {
+                        super::controls::ROW_H as i32
+                    },
+                ],
+                ..interface(crate::tools::shared(cx.resources).current())
+            },
             over: None,
             refreshed: drawn::refreshed(),
         },
     };
-    own.step(ui, cx, asked, response.contains_pointer());
+    let _ = own.step(ui, cx, asked, response.contains_pointer());
     if (response.contains_pointer() || own.is_held())
         && let Some(icon) = own.icon()
     {
@@ -325,6 +413,16 @@ fn icon(cursor: i32) -> Option<CursorIcon> {
     })
 }
 
+fn plugin_modifiers(keys: egui::Modifiers) -> Modifiers {
+    Modifiers {
+        shift: keys.shift,
+        command: keys.command,
+        option: keys.alt,
+        // On macOS command mirrors mac_cmd. Elsewhere it mirrors ctrl.
+        control: keys.ctrl && (!keys.command || keys.mac_cmd),
+    }
+}
+
 impl Own {
     /// The plug-in draws no handles, whatever the values are.
     pub(crate) fn is_never(&self) -> bool {
@@ -355,6 +453,29 @@ impl Own {
         }
     }
 
+    /// A handle is hit-tested approximately from its drawing. If the owner
+    /// declines the actual click, let the selection tool have the press once.
+    fn declined(&mut self, answer: &UiAnswer, now: f64) -> Option<Pos2> {
+        let (at, since, _) = self.clicked?;
+        if !self.keyed
+            || !matches!(self.waiting, Some((_, UiEventKind::Click)))
+            || answer.handled
+            || answer.drag
+            || answer.window
+            || answer.holds_picture
+            || now - since > 0.4
+        {
+            return None;
+        }
+        self.keyed = false;
+        self.held = false;
+        self.clicked = None;
+        self.step = None;
+        self.events
+            .retain(|e| !matches!(e.kind, UiEventKind::Drag { .. }));
+        Some(at)
+    }
+
     /// Takes the plug-in's answer, and tells it what the user does. `takes`: a
     /// press now is for it.
     pub(crate) fn step(
@@ -363,15 +484,32 @@ impl Own {
         cx: &mut PanelContext<'_>,
         asked: Asked<'_>,
         takes: bool,
-    ) {
+    ) -> Option<(Pos2, Modifiers)> {
+        let mut declined = None;
         let panel = panel_id(cx);
+        if self.waiting.is_some() {
+            screen_sample(ui, panel);
+        }
         let now = ui.input(|i| i.time);
         match drawn::new_answer(asked.effect, asked.param, panel, &mut self.seen) {
             Some(Ok(answer)) => {
+                if let Some(tool) = answer.tool.and_then(toolbar_tool) {
+                    crate::tools::shared(cx.resources).lock().set(tool);
+                    ui.ctx().request_repaint();
+                }
                 if let Some((key, _)) = self.key.take()
                     && !answer.handled
                 {
                     self.not_wanted(cx, key);
+                }
+                if asked.param == drawn::HANDLES
+                    && asked.enabled
+                    && !ui.input(|i| i.pointer.primary_pressed())
+                    && let Some(DialogAction::Event(click)) =
+                        self.asked.as_ref().map(|(_, r)| r.action)
+                    && let Some(at) = self.declined(&answer, now)
+                {
+                    declined = Some((at, click.modifiers));
                 }
                 self.answered(ui, &answer);
             }
@@ -401,6 +539,12 @@ impl Own {
         }
         let look = &asked.look;
         let event = |kind, at: Pos2, clicks| UiEvent {
+            screen_origin: ui.input(|i| {
+                i.viewport().inner_rect.map(|r| {
+                    let origin = r.min + asked.rect.min.to_vec2();
+                    [origin.x, origin.y].map(|x| x.round() as i32)
+                })
+            }),
             param: asked.param,
             panel,
             over: look.over,
@@ -410,12 +554,7 @@ impl Own {
             interface: look.interface,
             point: [at.x - asked.rect.left(), at.y - asked.rect.top()].map(|v| v.round() as i32),
             clicks,
-            modifiers: ui.input(|i| Modifiers {
-                shift: i.modifiers.shift,
-                command: i.modifiers.command,
-                option: i.modifiers.alt,
-                control: i.modifiers.mac_cmd && i.modifiers.ctrl,
-            }),
+            modifiers: ui.input(|i| plugin_modifiers(i.modifiers)),
         };
         if asked.enabled {
             self.pointer(ui, takes, event);
@@ -444,8 +583,13 @@ impl Own {
         {
             *pass = Pass::now(ui.ctx());
             cx.invoke_with(ACTION, json!(request));
-        } else if self.waiting.is_none() && asked.visible {
+        } else if self.waiting.is_none() && (asked.visible || !self.events.is_empty()) {
             let next = self.next_event();
+            // Finish a pending gesture even when the row has scrolled out.
+            // Never schedule a key, idle event or repaint just for a hidden row.
+            if !asked.visible && next.is_none() {
+                return declined;
+            }
             // (What the user pressed comes before a drawing that is due.)
             let next = next.or_else(|| self.next_key(now, event));
             let next = next.or_else(|| {
@@ -454,11 +598,12 @@ impl Own {
             });
             let next = next.or_else(|| self.hover(ui, asked.hover, event));
             let next = next.or_else(|| self.nothing_happened(ui, &asked, now, event));
-            if let Some(event) = next {
+            if let Some(mut event) = next {
+                event.interface.dont_draw = !asked.visible;
                 self.is_told(event.kind);
                 self.waiting = Some((ui.input(|i| i.time), event.kind));
                 if !event.kind.is_quiet() {
-                    self.look = Some(asked.look);
+                    self.look = asked.visible.then_some(asked.look);
                 }
                 let request = Request {
                     effect: asked.effect.clone(),
@@ -477,6 +622,7 @@ impl Own {
             // (It may ask for a colour meanwhile.)
             ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
+        declined
     }
 
     /// Draws it at `origin`. `over`: how the panel shows the composition now;
@@ -554,6 +700,10 @@ impl Own {
         }
         self.holds = answer.holds_picture && self.held;
         if answer.same {
+            if matches!(asked, Some(DialogAction::Event(e)) if e.kind.is_press() && e.interface.dont_draw)
+            {
+                self.follows = answer.drag;
+            }
             return;
         }
         // EVENT supplied a drawing after the request. Do not lose an
@@ -752,12 +902,7 @@ impl Own {
         let at = self.hovered.map(|(at, _)| at);
         let mut event = event(UiEventKind::Key(code), Pos2::ZERO, 0);
         event.point = at.unwrap_or_default();
-        event.modifiers = Modifiers {
-            shift: key.modifiers.shift,
-            command: key.modifiers.command,
-            option: key.modifiers.alt,
-            control: key.modifiers.mac_cmd && key.modifiers.ctrl,
-        };
+        event.modifiers = plugin_modifiers(key.modifiers);
         self.key = Some((key, now));
         Some(event)
     }
@@ -867,6 +1012,113 @@ pub(crate) fn color_picker(ui: &Ui) {
         ColorEdit::Commit(color) => drawn::picked(Some(color.map(|v| v as f32))),
         ColorEdit::Cancel => drawn::picked(None),
         _ => {}
+    }
+}
+
+/// Tag the ordinary eyedropper readback with the requesting window geometry.
+struct ScreenPixel {
+    number: u64,
+    window: Rect,
+    scale: f32,
+}
+
+impl ScreenPixel {
+    /// One viewport readback per gesture, even for an area. Display pixels
+    /// are opaque, so straight and premultiplied samples agree.
+    fn area(&self, image: &ColorImage, area: drawn::ScreenArea) -> Option<Rgba> {
+        let point = area.point;
+        let center = self.at(image, point)?;
+        let side = usize::from(area.side);
+        if side == 1 {
+            return Some(center);
+        }
+        if side == 0 {
+            return None;
+        }
+        let local = pos2(point[0] as f32, point[1] as f32) - self.window.min;
+        let range = |n: f32, limit: usize| {
+            let center = (n * self.scale).floor() as usize;
+            center.saturating_sub(side / 2)..center.saturating_add(side - side / 2).min(limit)
+        };
+        let xs = range(local.x, image.width());
+        let ys = range(local.y, image.height());
+        let count = xs.len() * ys.len();
+        if count == 0 {
+            return None;
+        }
+        let mut sums = [0_u64; 3];
+        for y in ys {
+            for x in xs.clone() {
+                let c = image[(x, y)];
+                for (sum, v) in sums.iter_mut().zip([c.r(), c.g(), c.b()]) {
+                    *sum += u64::from(v);
+                }
+            }
+        }
+        let [r, g, b] = sums.map(|sum| sum as f32 / (255.0 * count as f32));
+        Some([r, g, b, 1.0])
+    }
+
+    fn at(&self, image: &ColorImage, point: [i32; 2]) -> Option<Rgba> {
+        let at = pos2(point[0] as f32, point[1] as f32);
+        if !self.window.contains(at) {
+            return None;
+        }
+        let local = at - self.window.min.to_vec2();
+        let [r, g, b] = bae_ui::color_picker::sample(image, local, self.scale)?;
+        Some([r as f32, g as f32, b as f32, 1.0])
+    }
+}
+
+/// Read only this BAE window on demand. The shell reports screenshots of
+/// floating windows in the root input as well.
+fn screen_sample(ui: &Ui, panel: u64) {
+    let Some((number, area, first)) = drawn::sampling(panel) else {
+        return;
+    };
+    let point = area.point;
+    let Some(window) = ui.input(|i| i.viewport().inner_rect) else {
+        drawn::sampled(number, None);
+        return;
+    };
+    let ctx = ui.ctx();
+    let scale = ctx.pixels_per_point();
+    if first {
+        if !window.contains(pos2(point[0] as f32, point[1] as f32)) {
+            drawn::sampled(number, None);
+            return;
+        }
+        let tag = ScreenPixel {
+            number,
+            window,
+            scale,
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(tag)));
+        ctx.request_repaint();
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
+        return;
+    }
+    let viewport = ctx.viewport_id();
+    let reply = ctx.input_for(egui::ViewportId::ROOT, |i| {
+        i.raw.events.iter().find_map(|e| {
+            let egui::Event::Screenshot {
+                viewport_id,
+                user_data,
+                image,
+            } = e
+            else {
+                return None;
+            };
+            let tag = user_data.data.as_ref()?.downcast_ref::<ScreenPixel>()?;
+            if number != tag.number {
+                return None;
+            }
+            let valid = *viewport_id == viewport && tag.window == window && tag.scale == scale;
+            Some(if valid { tag.area(image, area) } else { None })
+        })
+    });
+    if let Some(pixel) = reply {
+        drawn::sampled(number, pixel);
     }
 }
 
@@ -1162,6 +1414,73 @@ fn line(
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_a_declined_handle_press_reaches_the_selection_tool_once() {
+        let point = pos2(43., 29.);
+        let press = || Own {
+            keyed: true,
+            held: true,
+            clicked: Some((point, 1., 1)),
+            waiting: Some((1., UiEventKind::Click)),
+            ..Own::default()
+        };
+        let mut pending = press();
+        let reply = UiAnswer::default();
+        for accepted in [
+            UiAnswer {
+                handled: true,
+                ..UiAnswer::default()
+            },
+            UiAnswer {
+                window: true,
+                ..UiAnswer::default()
+            },
+            UiAnswer {
+                drag: true,
+                ..UiAnswer::default()
+            },
+        ] {
+            assert_eq!(pending.declined(&accepted, 1.05), None);
+            assert!(pending.is_held());
+        }
+        assert_eq!(pending.declined(&reply, 1.1), Some(point));
+        assert_eq!(pending.declined(&reply, 1.2), None);
+        assert!(!pending.is_held());
+        assert_eq!(press().declined(&reply, 2.), None);
+    }
+
+    #[test]
+    fn screen_area_averages_physical_pixels_and_clips_at_the_window() {
+        let tag = ScreenPixel {
+            number: 42,
+            window: Rect::from_min_size(pos2(-8., 4.), vec2(2., 2.)),
+            scale: 2.,
+        };
+        let mut image = ColorImage::filled([4, 4], Color32::BLACK);
+        image[(2, 2)] = Color32::RED;
+        image[(0, 0)] = Color32::GREEN;
+        let sample = |point, side| tag.area(&image, drawn::ScreenArea { point, side });
+        assert_eq!(sample([-7, 5], 1), Some([1., 0., 0., 1.]));
+        assert_eq!(sample([-7, 5], 3), Some([1. / 9., 0., 0., 1.]));
+        assert_eq!(sample([-8, 4], 3), Some([0., 0.25, 0., 1.]));
+        assert_eq!(sample([-9, 4], 3), None);
+        assert_eq!(sample([-7, 5], 0), None);
+    }
+
+    #[test]
+    fn screen_sample_uses_the_window_origin_and_display_scale() {
+        let tag = ScreenPixel {
+            number: 1,
+            window: Rect::from_min_size(pos2(-700., 125.), vec2(3., 2.)),
+            scale: 2.,
+        };
+        let mut image = ColorImage::filled([6, 4], Color32::BLACK);
+        image[(4, 2)] = Color32::from_rgb(0, 255, 0);
+        assert_eq!(tag.at(&image, [-698, 126]), Some([0., 1., 0., 1.]));
+        assert_eq!(tag.at(&image, [-701, 126]), None);
+        assert_eq!(tag.at(&image, [-697, 126]), None);
+    }
+
     fn pixel(image: &ColorImage, x: usize, y: usize) -> [u8; 4] {
         image.pixels[y * image.width() + x].to_array()
     }
@@ -1313,7 +1632,7 @@ mod tests {
     /// Without a skin a control is drawn in the colours it always was.
     #[test]
     fn the_interface_is_dark_without_a_skin() {
-        assert_eq!(interface(), Interface::DARK);
+        assert_eq!(interface(crate::tools::Tool::Selection), Interface::DARK);
     }
 
     #[test]
@@ -1379,6 +1698,7 @@ mod tests {
                 };
                 let mut output = ctx.run_ui(input, |ui| {
                     own.pointer(ui, true, |kind, at, clicks| UiEvent {
+                        screen_origin: None,
                         param: 1,
                         panel: 1,
                         over: None,
@@ -1413,6 +1733,7 @@ mod tests {
     #[test]
     fn drags_go_only_to_who_follows_them() {
         let event = |kind, x| UiEvent {
+            screen_origin: None,
             param: 1,
             panel: 1,
             over: None,
@@ -1521,6 +1842,7 @@ mod tests {
         assert_eq!((told.len(), told[0], told[13]), (14, 0.05, 0.5));
 
         let event = |kind, _, _| UiEvent {
+            screen_origin: None,
             param: 1,
             panel: 1,
             over: None,
@@ -1552,6 +1874,23 @@ mod tests {
         let second = own.next_key(2.0, event).unwrap();
         assert_eq!(second.kind, UiEventKind::Key(0x8000_0041));
         assert!(second.modifiers.shift && own.next_key(3.0, event).is_none());
+        // The same Ctrl key is a separate modifier on Mac and the primary
+        // shortcut modifier elsewhere. Simulate both egui input streams.
+        for (command, mac_cmd, control) in [
+            (false, false, true),
+            (true, false, false),
+            (true, true, true),
+        ] {
+            let mods = egui::Modifiers {
+                command,
+                mac_cmd,
+                ctrl: true,
+                ..Default::default()
+            };
+            own.keys.push_back(held(egui::Key::A, mods));
+            let got = own.next_key(4.0, event).unwrap().modifiers;
+            assert_eq!((got.command, got.control), (command, control));
+        }
     }
 
     /// The recorded drawings (`installed_plugin_draws_its_controls` writes them)

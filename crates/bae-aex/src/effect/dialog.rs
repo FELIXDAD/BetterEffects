@@ -2,7 +2,7 @@
 //! values and parameter order. The project stores only stable disk ids.
 
 use super::*;
-use bae_aex_host::ipc::{Dialog, DialogResult, KeptData, PluginScript};
+use bae_aex_host::ipc::{ArbitraryKeys, Dialog, DialogResult, ItemView, KeptData, PluginScript};
 pub use bae_aex_host::ipc::{DialogAction, ParamControls, ParamUi};
 use bae_aex_host::ui::{UiAnswer, UiEventKind};
 use bae_model::{PrimType, Stage, effect::param_attr};
@@ -164,6 +164,57 @@ fn plugin_of(stage: &Stage, effect: &PrimPath) -> Option<Arc<AexEffect>> {
         return None;
     }
     find(prim.value("match_name")?.as_str()?)
+}
+
+/// A system clipboard conversion is opt-in. It uses a short-lived runner so
+/// a declined selector cannot discard a live render instance.
+pub struct ArbitraryColumn {
+    plugin: Arc<Plugin>,
+    disk: u32,
+    /// The effect and parameter as shown on the timeline.
+    pub labels: [String; 2],
+}
+
+impl ArbitraryColumn {
+    /// Resolve a selected effect attribute by disk ID, never by its name.
+    pub fn of(stage: &Stage, effect: &PrimPath, attr: &str) -> Option<Self> {
+        let disk = bae_model::effect::param_id(attr)?;
+        let fx = plugin_of(stage, effect)?;
+        let p = fx.params.iter().find(|p| p.disk_id.0 == disk)?;
+        if !matches!(p.kind, ParamKind::ArbitraryData { .. }) {
+            return None;
+        }
+        Some(Self {
+            plugin: fx.plugin.clone(),
+            disk,
+            labels: [fx.def.name.clone(), p.name.as_str().to_owned()],
+        })
+    }
+
+    fn convert(&self, values: ArbitraryKeys) -> Option<ArbitraryKeys> {
+        let mut runner = self.plugin.start_runner().ok()?;
+        let loaded = runner.load(&self.plugin.path, self.plugin.effect).ok()?;
+        let param = loaded.params.iter().find(|p| {
+            p.disk_id.0 == self.disk && matches!(p.kind, ParamKind::ArbitraryData { .. })
+        })?;
+        runner.arbitrary_keys(param.index, values).ok()?
+    }
+
+    /// Convert one property in a single request.
+    pub fn print(&self, values: Vec<bae_model::Bytes>) -> Option<Vec<String>> {
+        match self.convert(ArbitraryKeys::Data(values))? {
+            ArbitraryKeys::Text(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    /// Return all keys or none on any malformed row.
+    pub fn scan(&self, values: Vec<String>) -> Option<Vec<bae_model::Bytes>> {
+        match self.convert(ArbitraryKeys::Text(values))? {
+            ArbitraryKeys::Data(values) => Some(values),
+            _ => None,
+        }
+    }
 }
 
 /// What the plug-in of `effect` is called in the menu.
@@ -468,7 +519,7 @@ pub(super) fn stays(
 
 /// The effect's input at a time and so many times smaller ([`Runner::dialog`]): plug-ins look at
 /// it in the windows they open, in their own controls and when a parameter changes.
-type Input<'a> = &'a mut dyn FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>;
+type Input<'a> = &'a mut dyn FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>;
 
 /// Asks `plugin` a quiet question in a runner of its own: not the one that renders, which may be
 /// busy with a frame. Nobody sees the windows it opens there: one it opens for something the user
@@ -498,7 +549,19 @@ fn ask_quietly(
         }
         let (path, pick) = (plugin.path.clone(), &mut super::drawn::pick);
         let script = &mut |asked: &PluginScript| super::scripts::run(&plugin.name, asked);
-        runner.dialog(path, plugin.effect, dialog, &mut *input, pick, script)
+        let panel = match dialog.action {
+            DialogAction::Event(e) => Some(e.panel),
+            _ => None,
+        };
+        runner.dialog_with_frames(
+            path,
+            plugin.effect,
+            dialog,
+            &mut *input,
+            pick,
+            script,
+            &mut |point| super::drawn::sample(panel?, point),
+        )
     };
     let press = match dialog.action {
         DialogAction::Event(event)
@@ -592,6 +655,16 @@ impl AexEffect {
         self.caps
             .has_dialog
             .then(|| self.options_button.as_deref().unwrap_or_default())
+    }
+
+    /// Optional display metadata in the same order as the effect definition.
+    pub fn slider_info(&self, index: usize, id: u32) -> Option<&bae_aex_host::params::SliderInfo> {
+        let parameter = self
+            .params
+            .get(index)
+            .filter(|p| p.disk_id.0 == id)
+            .or_else(|| self.params.iter().find(|p| p.disk_id.0 == id))?;
+        parameter.slider_info.as_deref()
     }
 
     /// NO_DATA also occupies a row but has no button selector.
@@ -708,6 +781,7 @@ pub fn try_new_state(name: &str) -> Result<Option<Vec<u8>>, RunnerError> {
     params.layer_bounds = IRect::from_size(1920, 1080);
     let dialog = Dialog {
         action: DialogAction::New,
+        disabled: false,
         instance: 0,
         owner: 0,
         at: AexEffect::at(&params),
@@ -833,7 +907,7 @@ fn run_with<'r>(
         }
         _ => {}
     }
-    let mut frames = bae_render::eval::EvaluatorFrames {
+    let frames = bae_render::eval::EvaluatorFrames {
         stage,
         evaluator: &mut eval,
     };
@@ -881,6 +955,7 @@ fn run_with<'r>(
     let mut layer = AexEffect::layer(&params);
     layer.to_world = Some(layers[index].world.to_cols_array_2d());
     let previous = controls(stage, &effect);
+    let disabled = !instance.enabled;
     let instance = {
         use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
         // AE has a context for each panel the effect is shown in.
@@ -893,6 +968,7 @@ fn run_with<'r>(
     }
     let dialog = Dialog {
         action,
+        disabled,
         instance,
         owner,
         layer,
@@ -921,26 +997,72 @@ fn run_with<'r>(
         preview_error.get_or_insert(reason);
         None
     };
-    let mut input = |at: LayerTime, scale: u32| {
+    let mut input = |at: LayerTime, scale: u32, item: Option<ItemView>| {
         if at.scale == 0 {
             return unavailable("invalid preview time scale".into());
         }
         let Some(renderer) = std::cell::LazyCell::force_mut(&mut renderer) else {
             return unavailable("nothing to draw it with".into());
         };
+        let scale = scale.max(1);
+        let request = bae_render::RenderRequest {
+            resolution: bae_render::Resolution::Custom(scale),
+            ..Default::default()
+        };
+        if let Some(item) = item {
+            use bae_render::{CompEvaluator, anim::LayerSwitchUse};
+            let switches = LayerSwitchUse {
+                guides: item.guides,
+                ..if item.draft {
+                    LayerSwitchUse::DRAFT
+                } else {
+                    LayerSwitchUse::BEST
+                }
+            };
+            let saved = eval.replace_layer_switches(Some(switches));
+            let result = eval
+                .evaluate(stage, &comp, Time::from_seconds(at.seconds()))
+                .and_then(|mut scene| {
+                    // Do not re-enter the effect asking for a preview of its own composition.
+                    if let Some(source) = scene.layers.iter_mut().find(|l| l.path == own) {
+                        source.effects.retain(|fx| fx.path != effect);
+                    }
+                    let mut frames = bae_render::eval::EvaluatorFrames {
+                        stage,
+                        evaluator: &mut eval,
+                    };
+                    let frame = renderer.render_frame_with(&scene, &request, Some(&mut frames))?;
+                    renderer.read_rgba8(&frame, bae_render::OutputAlpha::Premultiplied)
+                });
+            eval.replace_layer_switches(saved);
+            let image = match result {
+                Ok(image) => image,
+                Err(err) => return unavailable(err.to_string()),
+            };
+            let mut pixels = Vec::with_capacity(image.width as usize * image.height as usize * 4);
+            for row in image
+                .data
+                .chunks_exact(image.bytes_per_row as usize)
+                .take(image.height as usize)
+            {
+                for &[r, g, b, a] in row[..image.width as usize * 4].as_chunks::<4>().0 {
+                    pixels.extend_from_slice(&[a, r, g, b]);
+                }
+            }
+            return Some(([image.width, image.height], pixels));
+        }
+        let mut frames = bae_render::eval::EvaluatorFrames {
+            stage,
+            evaluator: &mut eval,
+        };
         let dep = bae_render::effect::LayerDependency::before_effect(
             l.path.clone(),
             Time::from_seconds(at.seconds()),
             effect.clone(),
         );
-        let scale = scale.max(1);
         let width = w.div_ceil(scale);
         let height = h.div_ceil(scale);
         let region = IRect::from_size(width, height);
-        let request = bae_render::RenderRequest {
-            resolution: bae_render::Resolution::Custom(scale),
-            ..Default::default()
-        };
         let mut pixels = vec![0; width as usize * height as usize * 4];
         let frame = match renderer.render_layer(&scene, &request, &mut frames, &dep, region) {
             Ok(frame) => frame,
@@ -992,13 +1114,14 @@ fn run_with<'r>(
     let mut runner = (fx.plugin.start_runner_for_user()).map_err(|e| e.to_string())?;
     foreground(runner.pid());
     let result = runner
-        .dialog(
+        .dialog_with_frames(
             fx.plugin.path.clone(),
             fx.plugin.effect,
             dialog,
             input,
             &mut super::drawn::pick,
             &mut |asked| super::scripts::run(&fx.plugin.name, asked),
+            &mut |_| None,
         )
         .map_err(|e| e.to_string())?;
     let result = check_preview(result, preview_error)?;
@@ -1326,6 +1449,7 @@ mod tests {
             },
             ui: Default::default(),
             custom_ui_size: None,
+            slider_info: None,
         };
         let plugin = |name: &str, (send_update_params_ui, has_dialog): (bool, bool)| {
             let def = EffectDef {

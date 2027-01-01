@@ -64,7 +64,9 @@ pub enum PluginKind {
 }
 
 /// Development stage component of an effect version.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum VersionStage {
     /// In development.
     Develop,
@@ -80,7 +82,9 @@ pub enum VersionStage {
 /// uses it to pick between duplicate installs of the same match name; BAE uses
 /// it the same way and stores it next to the effect Prim so a project can warn
 /// when it is opened with a different plug-in version.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct EffectVersion {
     /// Major version.
     pub major: u16,

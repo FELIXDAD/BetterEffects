@@ -1046,7 +1046,7 @@ mod camera;
 mod collections;
 mod comp;
 mod composite;
-mod dialogs;
+pub(crate) mod dialogs;
 mod dynamic;
 mod footage;
 mod hash;
@@ -1066,7 +1066,8 @@ mod markers;
 mod masks;
 mod math;
 mod menus;
-mod panels;
+pub(crate) mod monitor;
+pub(crate) mod panels;
 mod pictures;
 mod places;
 mod preferences;
@@ -1081,13 +1082,14 @@ mod sounds;
 mod streams;
 mod text;
 mod times;
+pub mod tracker;
 
 pub use application::wants_idle_time;
 pub(crate) use comp::step;
 pub(crate) use idle_effects::answers_for_several;
-pub use menus::commands;
-pub(crate) use menus::{asked, changed, chosen};
-pub(crate) use panels::float;
+pub(crate) use menus::{asked, changed, chosen, updates_menus};
+pub use menus::{commands, described_commands};
+pub(crate) use panels::{float, has_hidden_panels, hide_palettes};
 pub use register::over;
 pub(crate) use scene::scene_at;
 pub use script::{Script, has_idle_hooks, idle, set_idle_stamp, with_scripts};
@@ -1227,6 +1229,9 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         }
         n if n == ae::kAEGPItemSuite => items::suite(version)?,
         n if n == ae::kAEGPRenderQueueSuite => queue::queue_suite(version)?,
+        n if n == ae::kAEGPRenderQueueMonitorSuite && v(1) => (&raw const monitor::SUITE).cast(),
+        n if n == ae::kAEGPTrackerUtilitySuite && v(1) => (&raw const tracker::UTILITY).cast(),
+        n if n == ae::kAEGPTrackerSuite && v(1) => (&raw const tracker::SUITE).cast(),
         n if n == ae::kAEGPRQItemSuite => queue::item_suite(version)?,
         n if n == ae::kAEGPOutputModuleSuite => queue::module_suite(version)?,
         n if n == ae::kAEGPFootageSuite => footage::suite(version)?,
@@ -2072,15 +2077,33 @@ unsafe extern "C" fn effect_call(
     // SAFETY: a handle the runner gave out, in a command; the plug-in's time.
     let (caller, time, other) =
         unsafe { (running(), time.as_ref().copied(), another_effect(effect)) };
+    if caller.as_ref().is_none_or(|c| c.frame.is_none())
+        && let Some(number) = idle_effects::number(effect)
+    {
+        if cmd as u32 != ae::PF_Cmd_COMPLETELY_GENERAL as u32 {
+            return bad();
+        }
+        let Some((layer, place)) = idle_effects::placed(number) else {
+            return bad();
+        };
+        let (scene, stacks) = match idle_effects::call_scene(number, time) {
+            Ok(snapshot) => snapshot,
+            Err(e) => return e,
+        };
+        // SAFETY: extra stays in this process and is valid through this synchronous call.
+        return unsafe {
+            crate::host::beside::from_idle(scene, stacks, layer, place - 1, time, extra)
+        };
+    }
     let Some(caller) = caller else {
         return bad();
     };
     let frame = caller.frame.as_ref();
     let own = frame.and_then(|f| f.place.map(|place| (f.when.layer.id, place)));
     match (other.or(own), own) {
-        (Some((layer, place)), Some((here, _))) if layer == here => {
+        (Some((layer, place)), Some(_)) => {
             // SAFETY: the running call; `extra` is between the two plug-ins.
-            unsafe { crate::host::beside::call(caller, place, time, cmd, extra) }
+            unsafe { crate::host::beside::call(caller, layer, place, time, cmd, extra) }
         }
         (Some(_), _) => unsupported(caller, "a call of an effect on another layer"),
         _ => bad(),
@@ -3663,6 +3686,34 @@ unsafe extern "C" fn mouse(out: *mut ae::PF_Point) -> ae::PF_Err {
     ok()
 }
 
+/// Only opaque display pixels from the originating BAE window. Other
+/// applications and the desktop are outside the editor session.
+unsafe extern "C" fn screen_color(
+    point: *const ae::PF_Point,
+    size: ae::A_short,
+    mode: ae::PF_EyeDropperSampleMode,
+    color: *mut ae::PF_PixelFloat,
+) -> ae::PF_Err {
+    // SAFETY: the plug-in supplies a point and a writable pixel.
+    let (Some(at), Some(out)) = (unsafe { (point.as_ref(), fresh(color)) }) else {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as _);
+    };
+    if size > 0
+        && (0..=2).contains(&mode)
+        && let Some([red, green, blue, alpha]) =
+            crate::host::dialog::sample([at.h, at.v], size as u16)
+    {
+        *out = ae::PF_PixelFloat {
+            alpha,
+            red,
+            green,
+            blue,
+        };
+        return ok();
+    }
+    crate::gaps::refused_for(ae::PF_Err_INVALID_CALLBACK as _, "PF_GetColorAtGlobalPoint")
+}
+
 unsafe extern "C" fn local_to_global(
     local: *const ae::PF_Point,
     global: *mut ae::PF_Point,
@@ -3671,7 +3722,7 @@ unsafe extern "C" fn local_to_global(
     match unsafe { local.as_ref() } {
         Some(at) if !global.is_null() => {
             // SAFETY: not null.
-            unsafe { global.write(*at) };
+            unsafe { global.write(crate::host::dialog::global(*at)) };
             ok()
         }
         _ => bad(),
@@ -3698,6 +3749,12 @@ fn app_suite(version: i32) -> Option<*const c_void> {
     type Cursor = unsafe extern "C" fn(ae::PF_CursorType) -> ae::PF_Err;
     type Mouse = unsafe extern "C" fn(*mut ae::PF_Point) -> ae::PF_Err;
     type ToGlobal = unsafe extern "C" fn(*const ae::PF_Point, *mut ae::PF_Point) -> ae::PF_Err;
+    type Screen = unsafe extern "C" fn(
+        *const ae::PF_Point,
+        ae::A_short,
+        ae::PF_EyeDropperSampleMode,
+        *mut ae::PF_PixelFloat,
+    ) -> ae::PF_Err;
     type Font = unsafe extern "C" fn(
         ae::PF_FontStyleSheet,
         *mut ae::PF_FontName,
@@ -3728,6 +3785,7 @@ fn app_suite(version: i32) -> Option<*const c_void> {
             ("PF_SetCursor", slot!(set_cursor, Cursor)),
             ("PF_GetMouse", slot!(mouse, Mouse)),
             ("PF_ConvertLocalToGlobal", slot!(local_to_global, ToGlobal)),
+            ("PF_GetColorAtGlobalPoint", slot!(screen_color, Screen)),
             ("PF_GetFontStyleSheet", slot!(dialogs::font, Font)),
             (
                 "PF_CreateNewAppProgressDialog",
@@ -3776,6 +3834,33 @@ unsafe extern "C" fn app_language(tag: *mut std::ffi::c_char) -> ae::PF_Err {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screen_sample_needs_a_point_and_clears_an_unavailable_colour() {
+        let suite = app_suite(ae::kPFAppSuiteVersion6 as i32).unwrap();
+        let point = ae::PF_Point { h: -8, v: 19 };
+        let mut color = ae::PF_PixelFloat {
+            alpha: 1.0,
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+        };
+        // SAFETY: the matching suite and initialized arguments, no active editor.
+        unsafe {
+            let read = (*suite.cast::<ae::PFAppSuite6>())
+                .PF_GetColorAtGlobalPoint
+                .unwrap();
+            assert_eq!(
+                read(std::ptr::null(), 1, 0, &mut color),
+                ae::PF_Err_BAD_CALLBACK_PARAM as i32
+            );
+            assert_eq!(
+                read(&point, 1, 0, &mut color),
+                ae::PF_Err_INVALID_CALLBACK as i32
+            );
+            assert_eq!([color.red, color.green, color.blue, color.alpha], [0.0; 4]);
+        }
+    }
     use bae_aex_host::ipc::{FrameTime, IDENTITY, LayerInfo};
 
     /// A layer whose time 0 is at 1 s, shown from 2 s to 5 s, stretched

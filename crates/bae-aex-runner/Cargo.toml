@@ -138,6 +138,10 @@ name = "ends_at_start"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "tracker_answers"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "talks"
 crate-type = ["cdylib"]
 
@@ -152,11 +156,44 @@ name = "stays"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "monitor_answers"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "scripts_at_start"
 crate-type = ["cdylib"]
 
 [[example]]
 name = "aeio_reader"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "device_answers"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "sampling_answers"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "slider_answers"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "port_answers"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "arbitrary_answers"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "frame_answers"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "session_answers"
+path = "examples/inquiry/entry.rs"
 crate-type = ["cdylib"]
 
 [lints]

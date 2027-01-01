@@ -3139,7 +3139,7 @@ fn go_to(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) {
 pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) -> bool {
     let id = inv.id.as_str();
     if id == ids::PASTE {
-        if crate::artwork::paste(cx, session) {
+        if crate::artwork::paste(cx, session) || crate::arbitrary_keys::paste(cx, session) {
             return true;
         }
         crate::layer_styles::clipboard::receive(&mut session.lock());
@@ -5494,10 +5494,20 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     }),
                 }
             }
+            let print = props.first().is_some_and(|p| {
+                p.keys
+                    .first()
+                    .is_some_and(|k| matches!(k.keyframe.value, bae_model::Value::Bytes(_)))
+            });
             s.clipboard = (!props.is_empty()).then_some(KeyClipboard {
                 props,
                 values: false,
             });
+            if print {
+                drop(s);
+                crate::arbitrary_keys::copy(stage, &info, &keys);
+                return true;
+            }
         }
         ids::ENABLE_EXPRESSIONS | ids::DISABLE_EXPRESSIONS => {
             let enabled = id == ids::ENABLE_EXPRESSIONS;
@@ -5814,6 +5824,10 @@ fn layers_of(effects: &[PrimPath]) -> Vec<PrimPath> {
 /// Chinese strings of this module (keys are the English text, see
 /// `bae_ui::i18n`).
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (
+        "Could not read the selected effect's keyframes.",
+        "无法读取所选效果的关键帧。",
+    ),
     ("Interpret Footage: Main...", "解释素材：主要..."),
     ("Interpret Footage: Proxy...", "解释素材：代理..."),
     // Expression and keyframe commands (AE 26's Chinese menus).

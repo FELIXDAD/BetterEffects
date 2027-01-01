@@ -1,8 +1,8 @@
 //! Camera Settings: AE's Layer > New > Camera (Cmd/Ctrl+Alt+Shift+C) and the
 //! Camera Settings of a selected camera (Layer Settings, Cmd/Ctrl+Shift+Y).
 //!
-//! Only Zoom, Focus Distance and Aperture are stored (pixels); Preset, Angle of
-//! View, Film Size, Focal Length and F-Stop are derived with AE's lens math
+//! The film measurement and axis are stored alongside zoom. Preset,
+//! angle of view, focal length and f-stop use the same lens math
 //! (`bae_motion::camera::lens`). New: OK runs `layer.create` with the settings;
 //! edit: OK runs one `camera.set_settings` with what changed, at the current
 //! time.
@@ -60,6 +60,7 @@ enum Target {
     Edit {
         layer: PrimPath,
         initial: Box<CameraValues>,
+        film: (f64, Measure),
         /// Comp time of the edit (keyframed properties get a key there).
         time: Time,
     },
@@ -136,6 +137,20 @@ impl CameraSettings {
         let w = f64::from(comp.width);
         let zoom = num("camera:zoom", lens::zoom(50.0, lens::FILM_SIZE, w));
         let view = stage.prim(layer)?;
+        let measure = match query::static_value(&view, "camera:film_axis")
+            .as_ref()
+            .and_then(bae_model::Value::as_str)
+        {
+            Some("vertical") => Measure::Vertically,
+            Some("diagonal") => Measure::Diagonally,
+            _ => Measure::Horizontally,
+        };
+        let film_h = query::static_value(&view, "camera:film_size")
+            .as_ref()
+            .and_then(bae_model::Value::as_f64)
+            .filter(|n| *n > 0.0)
+            .map(|mm| mm * w / lens::dim(comp.width, comp.height, measure))
+            .unwrap_or(lens::FILM_SIZE);
         let values = CameraValues {
             name: query::display_name(&view),
             camera_type: match query::static_value(&view, "camera:type") {
@@ -154,14 +169,15 @@ impl CameraSettings {
             target: Target::Edit {
                 layer: layer.clone(),
                 initial: Box::new(values.clone()),
+                film: (film_h, measure),
                 time,
             },
             lock_to_zoom: (values.focus_distance - values.zoom).abs() < 1e-6,
             values,
             size: (comp.width, comp.height),
-            film_h: lens::FILM_SIZE,
+            film_h,
             units: FilmUnits::default(),
-            measure: Measure::default(),
+            measure,
             name_focused: false,
             preview: true,
             live: LivePreview::default(),
@@ -212,6 +228,7 @@ impl CameraSettings {
         let Target::Edit {
             layer,
             initial,
+            film,
             time,
         } = &self.target
         else {
@@ -219,6 +236,9 @@ impl CameraSettings {
         };
         let v = &self.values;
         let mut params = changed(&Self::settings(v), &Self::settings(initial));
+        if *film != (self.film_h, self.measure) {
+            self.write_film(&mut params);
+        }
         let name = v.name.trim();
         if name != initial.name.trim() && !name.is_empty() {
             params["name"] = json!(name);
@@ -229,6 +249,17 @@ impl CameraSettings {
         params["layer"] = json!(layer);
         params["time"] = json!(time);
         vec![("camera.set_settings", params)]
+    }
+
+    fn write_film(&self, params: &mut serde_json::Value) {
+        let (w, h) = self.size;
+        let mm = self.film_h * lens::dim(w, h, self.measure) / f64::from(w.max(1));
+        params["film_size"] = json!(mm);
+        params["film_axis"] = json!(match self.measure {
+            Measure::Horizontally => "horizontal",
+            Measure::Vertically => "vertical",
+            Measure::Diagonally => "diagonal",
+        });
     }
 
     fn settings(v: &CameraValues) -> serde_json::Value {
@@ -252,11 +283,15 @@ impl CameraSettings {
         let name = v.name.trim().to_owned();
         match &self.target {
             Target::New => {
+                let mut settings = Self::settings(v);
+                if self.film_h != lens::FILM_SIZE || self.measure != Measure::Horizontally {
+                    self.write_film(&mut settings);
+                }
                 crate::common::new_layer(
                     cx,
                     session,
                     bae_model::LayerKind::Camera,
-                    json!({ "name": name, "camera": Self::settings(v) }),
+                    json!({ "name": name, "camera": settings }),
                 );
                 let mut d = dialogs.lock();
                 d.camera.values = Some(v.clone());

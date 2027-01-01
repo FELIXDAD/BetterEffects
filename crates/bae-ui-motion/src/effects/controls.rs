@@ -542,7 +542,7 @@ fn recursive_click(ui: &Ui) -> bool {
 
 // AE 26's Effect Controls, measured at 100 % (from the panel's left edge).
 /// Row height; a 1 pt dark rule follows each parameter row (17 pt pitch).
-const ROW_H: f32 = 16.0;
+pub(super) const ROW_H: f32 = 16.0;
 /// The value column's offset from the panel's left edge: AE 26.2 starts it at
 /// half the panel's width plus 15 pt (175 at the default width; measured from
 /// 260 pt to a maximized panel).
@@ -1375,11 +1375,13 @@ fn params(
             ui.add_enabled_ui(specified, |ui| {
                 param_row(
                     ui, cx, session, eval, state, effect, def, param, depth, now, button, own, fx,
+                    index,
                 );
             });
         } else {
             param_row(
                 ui, cx, session, eval, state, effect, def, param, depth, now, button, own, fx,
+                index,
             );
         }
     }
@@ -1400,7 +1402,11 @@ fn param_row(
     button: Option<&str>,
     own: Option<[f32; 2]>,
     plugin: Option<&AexEffect>,
+    index: usize,
 ) {
+    let slider = plugin
+        .filter(|_| matches!(param.kind, ParamKind::Slider { .. }))
+        .and_then(|fx| fx.slider_info(index, param.id));
     let stage = cx.stage;
     let attr = param_attr(row_param(eval, stage, effect, def, param.id, now));
     let hue_channel = (def.match_name == "ADBE HUE SATURATION").then(|| {
@@ -1597,6 +1603,18 @@ fn param_row(
                     crate::timeline::menus::MenuPlace::EffectControls,
                 );
             });
+            if let Some(info) = slider
+                && (!info.text.is_empty() || !info.description.is_empty())
+                && name.hovered()
+            {
+                name.on_hover_ui(|ui| {
+                    for line in [&info.text, &info.description] {
+                        if !line.is_empty() {
+                            ui.label(line.as_str());
+                        }
+                    }
+                });
+            }
             // A stronger sublayer decides the value: a marker at the end of
             // the name column.
             crate::origin::name_with_marker(
@@ -2076,9 +2094,16 @@ fn param_row(
             if let Some(range) = super::slider_range(stage, effect, param) {
                 let indent = STEP * depth.saturating_sub(1) as f32;
                 let shown = display_scale(stage, def, param);
-                if let Some(e) =
-                    slider_area(ui, shown, param, &label, range, value.as_ref(), indent)
-                {
+                if let Some(e) = slider_area(
+                    ui,
+                    shown,
+                    param,
+                    &label,
+                    range,
+                    value.as_ref(),
+                    indent,
+                    slider.and_then(|s| s.exponent),
+                ) {
                     edit = e;
                 }
             } else {
@@ -2576,10 +2601,31 @@ fn text_field(ui: &mut Ui, id: egui::Id, model: &str) -> Edit {
     Edit::None
 }
 
+fn slider_curve(value: f64, min: f64, max: f64, power: f64) -> f64 {
+    let t = ((value - min) / (max - min)).clamp(0.0, 1.0);
+    min + t.powf(power) * (max - min)
+}
+
+#[test]
+fn slider_exponent_maps_both_directions_and_reversed_ranges() {
+    for (x, y) in [
+        (0.0, 0.0),
+        (25.0, 6.25),
+        (50.0, 25.0),
+        (75.0, 56.25),
+        (100.0, 100.0),
+    ] {
+        assert_eq!(slider_curve(x, 0., 100., 2.), y);
+        assert_eq!(slider_curve(y, 0., 100., 0.5), x);
+        assert_eq!(slider_curve(100.0 - x, 100., 0., 2.), 100.0 - y);
+    }
+}
+
 /// The twirled-open row: a slider over AE's slider range, or an angle dial.
 /// A twirled-open slider as AE 26 draws it: the range's ends on a row under
 /// the parameter (at the name column and the right edge), the slider across
 /// the panel below them.
+#[allow(clippy::too_many_arguments)]
 fn slider_area(
     ui: &mut Ui,
     shown: Option<(f64, usize, f64)>,
@@ -2588,6 +2634,7 @@ fn slider_area(
     [min, max]: [f64; 2],
     value: Option<&Value>,
     indent: f32,
+    exponent: Option<f32>,
 ) -> Option<Edit> {
     let ParamKind::Slider {
         precision, integer, ..
@@ -2620,7 +2667,17 @@ fn slider_area(
     }
     let track = Rect::from_min_max(pos2(left, rect.top() + ROW_H), pos2(right, rect.bottom()));
     let mut v = value.and_then(Value::as_f64).unwrap_or(0.0);
-    let resp = widgets::ae_slider(ui, track, &mut v, min..=max, label);
+    let resp = if let Some(power) = exponent
+        && min != max
+    {
+        let power = f64::from(power);
+        let mut position = slider_curve(v, min, max, power.recip());
+        let response = widgets::ae_slider(ui, track, &mut position, min..=max, label);
+        v = slider_curve(position, min, max, power);
+        response
+    } else {
+        widgets::ae_slider(ui, track, &mut v, min..=max, label)
+    };
     ui.painter().rect_filled(
         Rect::from_min_max(
             pos2(rect.left(), rect.bottom()),
@@ -3200,8 +3257,17 @@ mod tests {
                     ui.add_enabled_ui(enabled, |ui| {
                         top.set(ui.cursor().top());
                         let value = Value::Float(32.0);
-                        if slider_area(ui, None, &width, "Width", [0.0, 100.0], Some(&value), 0.0)
-                            .is_some()
+                        if slider_area(
+                            ui,
+                            None,
+                            &width,
+                            "Width",
+                            [0.0, 100.0],
+                            Some(&value),
+                            0.0,
+                            None,
+                        )
+                        .is_some()
                         {
                             edits.set(edits.get() + 1);
                         }

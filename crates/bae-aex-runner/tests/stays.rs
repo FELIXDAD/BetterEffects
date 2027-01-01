@@ -106,6 +106,7 @@ impl Trial {
     fn is(&self, front: bool, kept: Vec<Keys>, rests: bool) {
         self.resident.tell(Now {
             front,
+            hidden_palettes: false,
             active_comp: None,
             stamp: 1,
             selected: 0,
@@ -148,6 +149,379 @@ fn until(what: &str, done: impl Fn() -> bool) {
 fn alone() -> std::sync::MutexGuard<'static, ()> {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[test]
+fn tracker_options_survive_two_independent_runners() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "tracker_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut data = None;
+    for value in [1, 2] {
+        let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+        runner
+            .restore_tracker(&plugin, "BAE Test Tracker".into(), data)
+            .unwrap();
+        let flat = runner.tracker_options().unwrap();
+        assert_eq!(&*flat, &[value]);
+        runner.close_tracker().unwrap();
+        data = Some(flat);
+    }
+}
+
+#[test]
+fn a_registered_point_tracker_does_not_need_an_idle_loop() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "tracker_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let stays = runner.stay(&plugin, 0).unwrap();
+    assert!(!stays.resident());
+    let trackers = stays.trackers.unwrap();
+    assert_eq!(trackers.len(), 1);
+    let tracker = &trackers[0];
+    assert_eq!(tracker.name, "BAE Test Tracker");
+    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    assert!(text.contains("AEGP_RegisterTracker\tv1\tstart\t0"));
+    assert!(!text.contains("setup\tallocate"));
+    let mut analysis = Runner::start(Path::new(RUNNER)).unwrap();
+    analysis
+        .open_tracker(&plugin, tracker.match_name.clone())
+        .unwrap();
+    analysis.close_tracker().unwrap();
+    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    assert!(
+        text.contains("AEGP_GetInstanceData\tread\ttracker\t0\ttrue"),
+        "{text}"
+    );
+    assert!(
+        text.contains("AEGP_GetGlobalData\tread\ttracker\t0\ttrue"),
+        "{text}"
+    );
+    assert!(!text.contains("prepare\tallocate"));
+}
+
+#[test]
+fn tracker_preserves_fractional_bounds_and_ignores_disabled_points() {
+    use bae_aex_host::ipc::{TrackFrame, TrackPoint};
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "tracker_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    runner
+        .open_tracker(&plugin, "BAE Test Tracker".into())
+        .unwrap();
+    let point = TrackPoint {
+        feature: [-1.25, 1.25, 2.75, 4.25],
+        search: [-3., -2., 8., 12.],
+        reference: 0,
+        enabled: true,
+    };
+    let frame = TrackFrame {
+        pictures: vec![[6, 4]],
+        current: 0,
+        points: vec![
+            point,
+            TrackPoint {
+                enabled: false,
+                ..point
+            },
+        ],
+    };
+    let located = runner
+        .track(frame, |memory, ranges, _| {
+            memory[ranges[0].clone()].fill(0);
+            let first = ranges[0].start + 6 * 4;
+            memory[first..first + 4].copy_from_slice(&[255, 11, 22, 33]);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(located, [[1.75, 2.75, 0.875], [0.75, 2.75, 0.]]);
+    runner.close_tracker().unwrap();
+    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    assert!(
+        text.contains("feature\tworld\ttrack\t0\t3 3 Some([255, 11, 22, 33])"),
+        "{text}"
+    );
+    assert!(text.contains("enabled\t1\ttrack\t0\t0"), "{text}");
+    assert!(text.contains("cancelled\tvalue\ttracker\t0\t0"), "{text}");
+}
+
+#[test]
+fn point_tracking_uses_the_selected_world_and_keeps_context_between_frames() {
+    use bae_aex_host::ipc::{TrackFrame, TrackPoint};
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "tracker_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    runner
+        .open_tracker(&plugin, "BAE Test Tracker".into())
+        .unwrap();
+    let point = TrackPoint {
+        feature: [2., 4., 6., 8.],
+        search: [0., 0., 12., 16.],
+        reference: 0,
+        enabled: true,
+    };
+    for pass in 0..2 {
+        let frame = TrackFrame {
+            pictures: vec![[16, 16], [32, 24]],
+            current: 1,
+            points: vec![
+                point,
+                TrackPoint {
+                    enabled: false,
+                    ..point
+                },
+            ],
+        };
+        let result = runner
+            .track(frame, |memory, ranges, reused| {
+                assert_eq!(reused, pass != 0);
+                if !reused {
+                    memory[ranges[0].clone()].fill(42);
+                    let first = ranges[0].start + (4 * 16 + 2) * 4;
+                    memory[first..first + 4].copy_from_slice(&[255, 77, 128, 179]);
+                }
+                memory[ranges[1].clone()].fill(1 + pass);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(result, [[5., 6., 0.875], [4., 6., 0.]]);
+    }
+    runner.close_tracker().unwrap();
+    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    for row in [
+        "source\tsize\ttrack\t0\t2 32 24",
+        "frame\tworld\ttrack\t0\t32 24 Some([2, 2, 2, 2])",
+        "feature\tworld\ttrack\t0\t4 4 Some([255, 77, 128, 179])",
+        "AEGP_GetTrackData\tread\ttracker\t0\ttrue",
+    ] {
+        assert!(text.contains(row), "{text}");
+    }
+}
+
+#[test]
+fn monitor_delivers_the_coalesced_output_time_and_reports_errors_before_end() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "monitor_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let stays = runner.stay(&plugin, 0).unwrap();
+    assert_eq!(stays.monitors, Some(true));
+    let log = folder.path().join("answers.tsv");
+    let (ended, _ended) = channel();
+    let (commands, _commands) = channel();
+    let resident = Resident::new(runner, Bae { ended, commands }).unwrap();
+    let target = resident.listener();
+    use bae_aex_host::stay::{End, QueueEvent, QueueTask};
+    for event in [
+        QueueEvent::Begin {
+            session: 5,
+            project: String::new(),
+            items: vec![QueueTask {
+                id: 6,
+                ..Default::default()
+            }],
+        },
+        QueueEvent::Started(6),
+        QueueEvent::Frame {
+            item: 6,
+            done: 4,
+            total: 9,
+            at: Some((19, bae_model::Time::ONE_SECOND)),
+            thumbnail: Some((2, 2, (0..16).collect())),
+        },
+        QueueEvent::Finished {
+            item: 6,
+            status: End::Failed("disk full".into()),
+        },
+        QueueEvent::End,
+    ] {
+        target.send(std::sync::Arc::new(event));
+    }
+    until("queue ended", || {
+        std::fs::read_to_string(&log).is_ok_and(|s| s.contains("listener\tfinish\tcallback"))
+    });
+    let text = std::fs::read_to_string(&log).unwrap();
+    let lines: Vec<_> = text
+        .lines()
+        .filter(|s| s.starts_with("entered\t"))
+        .map(|s| s.split('\t').nth(1).unwrap())
+        .collect();
+    assert_eq!(
+        lines,
+        ["start", "item", "frame", "log", "done", "finish"],
+        "{text}"
+    );
+    assert!(
+        text.contains("listener\tlog\tcallback\t0\t5 6 1 1"),
+        "{text}"
+    );
+    for (key, value) in [("Frame Number", "19"), ("Time", "1")] {
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with("AEGP_GetJobItemFrameProperty\t")
+                    && line.contains(&format!("\"{key}\""))
+                    && line.contains(&format!("\"{value}\""))),
+            "{text}"
+        );
+    }
+    assert!(
+        text.contains("row=[04, 05, 06, 07, 08, 09, 0a, 0b] end=[08, 09, 0a, 0b, 0c, 0d, 0e, 0f]"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_queue_listener_stays_without_an_idle_hook() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "monitor_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let stays = runner.stay(&plugin, 0).unwrap();
+    assert!(!stays.idle && stays.commands.is_empty());
+    assert_eq!(stays.monitors, Some(true));
+    assert!(stays.resident());
+    let log = folder.path().join("answers.tsv");
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(text.matches("AEGP_RegisterListener\t").count(), 2);
+    assert!(text.contains("AEGP_DeregisterListener\tqueue\tstart\t0"));
+    use bae_aex_host::stay::{End, QueueEvent, QueueModule, QueueTask};
+    let (tell, _ended) = channel();
+    let (tx, _commands) = channel();
+    let resident = Resident::new(
+        runner,
+        Bae {
+            ended: tell,
+            commands: tx,
+        },
+    )
+    .unwrap();
+    let target = resident.listener();
+    for event in [
+        QueueEvent::Begin {
+            session: 41,
+            project: "試験.bae".into(),
+            items: vec![QueueTask {
+                id: 93,
+                settings: vec![("Quality".into(), "Best".into())],
+                outputs: vec![
+                    QueueModule {
+                        settings: vec![("Channels".into(), "RGBA".into())],
+                        properties: vec![("File Name".into(), "Movie".into())],
+                        warnings: vec!["Missing".into()],
+                    },
+                    QueueModule::default(),
+                ],
+            }],
+        },
+        QueueEvent::Started(93),
+        QueueEvent::Warning {
+            item: 93,
+            module: 0,
+            text: "Missing".into(),
+        },
+        QueueEvent::Warning {
+            item: 93,
+            module: 1,
+            text: "Missing".into(),
+        },
+        QueueEvent::Warning {
+            item: 93,
+            module: 1,
+            text: "Missing".into(),
+        },
+        QueueEvent::Frame {
+            item: 93,
+            done: 1,
+            total: 1,
+            at: None,
+            thumbnail: Some((2, 1, vec![255, 77, 128, 179, 128, 4, 8, 16])),
+        },
+        QueueEvent::Finished {
+            item: 93,
+            status: End::Done,
+        },
+        QueueEvent::End,
+    ] {
+        target.send(std::sync::Arc::new(event));
+    }
+    until("queue ended", || {
+        std::fs::read_to_string(&log).is_ok_and(|s| s.contains("listener\tfinish\tcallback"))
+    });
+    let text = std::fs::read_to_string(&log).unwrap();
+    let heard: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("listener\t"))
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            "start\tcallback\t0\t41",
+            "item\tcallback\t0\t41 93",
+            "log\tcallback\t0\t41 93 0 1",
+            "frame\tcallback\t0\t41 93 1",
+            "done\tcallback\t0\t41 93 1",
+            "finish\tcallback\t0\t41"
+        ]
+    );
+    assert!(
+        text.contains("試験.bae") && text.contains("AEGP_GetJobItemID\tqueue\tstart\t0\t0 93"),
+        "{text}"
+    );
+    for (name, value) in [
+        ("GetNumJobItemRenderSettings", "1"),
+        ("GetJobItemRenderSetting", "Best"),
+        ("GetNumJobItemOutputModules", "2"),
+        ("GetJobItemOutputModuleSetting", "RGBA"),
+        ("GetJobItemOutputModuleProperty", "Movie"),
+        ("GetNumJobItemOutputModuleWarnings", "1"),
+        ("GetJobItemOutputModuleWarning", "Missing"),
+        ("GetJobItemFrameProperty", "Frame"),
+        (
+            "GetJobItemFrameThumbnail",
+            "2 1 8 [ff, 4d, 80, b3, 80, 04, 08, 10]",
+        ),
+    ] {
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with(&format!("AEGP_{name}\t"))
+                    && line.contains("\t0\t")
+                    && line.contains(value)),
+            "{name}: {text}"
+        );
+    }
 }
 
 /// An effect can offer the same sort of menu item as a general plug-in.

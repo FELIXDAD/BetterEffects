@@ -270,6 +270,7 @@ impl FillPanel {
                 enabled: true,
                 children: Vec::new(),
                 mask: None,
+                additional_masks: None,
                 opacity: 1.0,
                 params: [
                     ("0001", Value::Int(1)),

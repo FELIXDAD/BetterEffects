@@ -993,6 +993,7 @@ fn first_tab(node: &Node) -> Option<PanelId> {
 /// The dock widget and its transient interaction state.
 pub struct Dock {
     pub layout: Layout,
+    hidden_palettes: [bool; 2],
     focused: Option<FrameId>,
     maximized: Option<FrameId>,
     drag: Option<TabDrag>,
@@ -1060,6 +1061,7 @@ impl Dock {
         });
         let closed = closed.collect();
         Dock {
+            hidden_palettes: [false; 2],
             layout,
             focused: None,
             maximized: None,
@@ -2907,9 +2909,31 @@ impl Dock {
         ViewportId::from_hash_of(self.window_id(window))
     }
 
+    /// Visibility is transient and never edits a saved workspace.
+    pub(crate) fn toggle_floaters(&mut self, toggles: [bool; 2]) {
+        for (hidden, toggle) in self.hidden_palettes.iter_mut().zip(toggles) {
+            *hidden ^= toggle;
+        }
+    }
+
+    fn shows_palette(&self, f: &FloatingFrame) -> bool {
+        let [ordinary, tools] = self.hidden_palettes;
+        if ordinary == tools {
+            return !ordinary;
+        }
+        let tool = matches!(&f.root,Node::Frame(frame) if frame.tabs.len()==1 && frame.tabs[0].kind()=="tools");
+        !(if tool { tools } else { ordinary })
+    }
+
     fn floating_windows(&mut self, ui: &Ui, host: &mut impl PanelHost) {
         let ctx = ui.ctx().clone();
-        let windows: Vec<u32> = self.layout.floating.iter().map(|f| f.window).collect();
+        let windows: Vec<u32> = self
+            .layout
+            .floating
+            .iter()
+            .filter(|f| self.shows_palette(f))
+            .map(|f| f.window)
+            .collect();
         for (n, window) in windows.into_iter().enumerate() {
             if ctx.embed_viewports() {
                 self.embedded_window(&ctx, n, window, host);
@@ -4421,6 +4445,30 @@ mod tests {
 
     /// Zoom In and Resize: a floating panel's window grows by what the panel
     /// asks and keeps that size; a docked panel's frame is left alone.
+    #[test]
+    fn temporary_palette_visibility_keeps_the_layout_and_distinguishes_tools() {
+        let mut dock = Dock::new(ae_default());
+        for panel in ["test.panel", "tools:palette"] {
+            dock.open_floating(panel.into(), vec2(200., 120.));
+        }
+        let shown = |d: &Dock| {
+            d.layout
+                .floating
+                .iter()
+                .map(|f| d.shows_palette(f))
+                .collect::<Vec<_>>()
+        };
+        let before = serde_json::to_string(&dock.layout).unwrap();
+        assert_eq!(shown(&dock), [true, true]);
+        dock.toggle_floaters([true, false]);
+        assert_eq!(shown(&dock), [false, true]);
+        dock.toggle_floaters([true, true]);
+        assert_eq!(shown(&dock), [true, false]);
+        dock.toggle_floaters([false, true]);
+        assert_eq!(shown(&dock), [true, true]);
+        assert_eq!(before, serde_json::to_string(&dock.layout).unwrap());
+    }
+
     #[test]
     fn panels_can_open_floating_the_first_time() {
         let mut dock = Dock::new(ae_default());

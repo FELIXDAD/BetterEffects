@@ -92,6 +92,33 @@ impl crate::graph::CompFrames for EvaluatorFrames<'_> {
         self.stage.revision()
     }
 
+    #[cfg(feature = "media")]
+    fn item_audio(&self, id: u32) -> crate::effect::ItemAudio {
+        use crate::effect::{ItemAudio, SourceSound};
+        let mut todo = self.stage.children(&PrimPath::root());
+        while let Some(path) = todo.pop() {
+            let Some(item) = self.stage.prim(&path) else {
+                continue;
+            };
+            let comp = item.is_a(&PrimType::COMP);
+            if !comp && !item.is_a(&PrimType::LAYER) {
+                todo.extend(self.stage.children(&path));
+            }
+            if !(comp || item.is_a(&PrimType::ASSET)) || self.ae_id(&path) != Some(id) {
+                continue;
+            }
+            if comp {
+                return self
+                    .comp_sound(&path, None)
+                    .map_or(ItemAudio::Missing, ItemAudio::Comp);
+            }
+            let mut source = SourceSound::of(&item);
+            source.file = self.evaluator.footage_file(&item);
+            return ItemAudio::Footage(source);
+        }
+        ItemAudio::Missing
+    }
+
     fn comp_facts(&self, comp: &PrimPath) -> Option<crate::effect::CompFacts> {
         let mut facts = comp_facts(self.stage, comp)?;
         facts.project = self.evaluator.project_file();
@@ -132,7 +159,12 @@ impl crate::graph::CompFrames for EvaluatorFrames<'_> {
         {
             return Some(known.clone());
         }
-        let source = self.stage.prim(layer)?.value("source")?.as_prim_ref()?;
+        let item = self.stage.prim(layer)?;
+        let source = if item.is_a(&PrimType::COMP) {
+            layer
+        } else {
+            item.value("source")?.as_prim_ref()?
+        };
         let place = |item: &PrimView<'_>| self.evaluator.footage_file(item);
         let sound = crate::effect::CompSound::of(self.stage, source, &place);
         Some(std::sync::Arc::new(sound))
@@ -1103,6 +1135,7 @@ pub fn comp_facts(stage: &Stage, path: &PrimPath) -> Option<crate::effect::CompF
         int(&view, attr, t).map_or(default, |v| v.clamp(0, i64::from(u32::MAX)) as u32)
     };
     Some(crate::effect::CompFacts {
+        mix: None,
         path: path.clone(),
         ae_id: u32::try_from(stage.persistent_id(path)).unwrap_or(0),
         name: string(&view, "name", t).unwrap_or_default(),
@@ -1268,6 +1301,21 @@ pub fn layer_facts(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::Lay
         hide_locked_masks: on("hide_locked_masks", false),
         time_remap: on("time_remap_enabled", false),
         null: kind == "null",
+        film: if kind == "camera" {
+            float(&view, "camera:film_size", t)
+                .filter(|v| v.is_finite() && *v > 0.)
+                .map(|mm| {
+                    let axis = match view.value("camera:film_axis").and_then(Value::as_str) {
+                        Some("vertical") => 2,
+                        Some("diagonal") => 3,
+                        _ => 1,
+                    };
+                    (axis, mm)
+                })
+        } else {
+            None
+        },
+        per_char_3d: kind == "text" && on("three_d", false) && on("text:per_char_3d", false),
         frame_blending: token("frame_blending", "off"),
         auto_orient: bae_model::schema::auto_orient(|a| view.value(a)?.as_str()).to_owned(),
         quality: token("quality", "best"),
@@ -1294,6 +1342,7 @@ fn footage_facts(item: &PrimView<'_>) -> crate::effect::FootageFacts {
         rate("frame_rate"),
     );
     crate::effect::FootageFacts {
+        picture: bae_model::asset::PictureInterpretation::from_prim(item),
         file: bae_model::asset::AssetFile::from_prim(item).map_or(String::new(), |f| f.original),
         color: color("solid_color").filter(|_| text("kind") == "solid"),
         rates: match moves {

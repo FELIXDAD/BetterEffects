@@ -7,6 +7,7 @@
 //! nothing of BAE's ever waits for them. ([`crate::general`] has the other kind of them,
 //! those that are there for the suites they offer.)
 
+use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
@@ -22,6 +23,9 @@ pub mod keys;
 pub struct Now {
     /// BAE is the program in front.
     pub front: bool,
+    /// Floating panels are temporarily hidden, not closed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden_palettes: bool,
     /// The active comp, if a comp is active.
     pub active_comp: Option<CompInfo>,
     /// Changes whenever the project changes.
@@ -89,9 +93,30 @@ pub struct FileFormat {
     pub flags: [u32; 2],
 }
 
+/// A point tracker, identified within its plug-in by its stable match name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tracker {
+    /// Plug-in label displayed in tracker options.
+    pub name: String,
+    /// Has a dialog and can flatten its result for the next analysis.
+    #[serde(default)]
+    pub options: bool,
+    /// Stable identifier supplied at registration.
+    pub match_name: String,
+}
+
 /// What a general plug-in asked for when it was started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stays {
+    /// Analysis has its own process and lifetime, independent of idle hooks.
+    #[serde(default)]
+    pub trackers: Option<Vec<Tracker>>,
+    /// There is a queue listener, even if the plug-in has no idle hook.
+    #[serde(default)]
+    pub monitors: Option<bool>,
+    /// Update-menu callbacks can run before the first command. Missing in older scans.
+    #[serde(default)]
+    pub menu_updates: Option<bool>,
     /// Idle time.
     pub idle: bool,
     /// Its commands in the menus.
@@ -101,12 +126,114 @@ pub struct Stays {
     pub formats: Option<Vec<FileFormat>>,
 }
 
+impl Stays {
+    /// An idle hook, menu update hook or queue listener keeps the general plug-in alive.
+    pub fn resident(&self) -> bool {
+        self.idle || self.monitors == Some(true) || self.menu_updates == Some(true)
+    }
+}
+
+/// A batch snapshot. The listener must not see the next project's settings.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct QueueTask {
+    /// Queue item ID.
+    pub id: u64,
+    /// Render settings as displayed in the queue.
+    pub settings: Vec<(String, String)>,
+    /// Enabled output modules, in render order.
+    pub outputs: Vec<QueueModule>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+/// Settings and warnings for one destination of a queued render.
+pub struct QueueModule {
+    /// Output settings as displayed in the queue.
+    pub settings: Vec<(String, String)>,
+    /// Path and file name templates at batch start.
+    pub properties: Vec<(String, String)>,
+    /// Warnings recorded so far.
+    pub warnings: Vec<String>,
+}
+
+/// Queue progress in order, as seen by a resident plug-in.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum QueueEvent {
+    /// The snapshot taken at the beginning of a batch.
+    Begin {
+        /// Unique within this application process.
+        session: u64,
+        /// Name of the project file when the user chose Render.
+        project: String,
+        /// Queued items in render order.
+        items: Vec<QueueTask>,
+    },
+    /// A job in this batch began rendering.
+    Started(u64),
+    /// A warning produced by one output module.
+    Warning {
+        /// Queue item ID.
+        item: u64,
+        /// Zero-based index among the job's enabled outputs.
+        module: usize,
+        /// Renderer message.
+        text: String,
+    },
+    /// An update from the renderer. Progress updates can be coalesced.
+    Frame {
+        /// Queue item ID.
+        item: u64,
+        /// Number of completed frames.
+        done: usize,
+        /// Number of frames expected by the renderer.
+        total: usize,
+        /// Output frame number and comp time, including range and rate overrides.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<(i64, bae_model::Time)>,
+        /// Bounded ARGB preview of this exact output, absent for audio or skipped files.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thumbnail: Option<(u32, u32, Vec<u8>)>,
+    },
+    /// This job has a final status.
+    Finished {
+        /// Queue item ID.
+        item: u64,
+        /// How it ended.
+        status: End,
+    },
+    /// No more events belong to this batch.
+    End,
+}
+
+/// Final state of one queue item.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum End {
+    /// Rendered successfully.
+    Done,
+    /// The user stopped rendering.
+    Stopped,
+    /// The renderer reported this failure.
+    Failed(String),
+}
+
+/// The queue thread sends to the relay without waiting for a plug-in or the UI.
+#[derive(Clone)]
+pub struct Listener(Sender<Event>);
+
+impl Listener {
+    /// Relay one notification in order, unless this process has exited.
+    pub fn send(&self, event: Arc<QueueEvent>) {
+        let _ = self.0.send(Event::Queue(event));
+    }
+}
+
 /// What BAE does for one of them, on a thread of its own.
 pub trait Serves: Send + 'static {
     /// Runs a script of its (AEGP_ExecuteScript).
     fn script(&mut self, asked: &PluginScript) -> ScriptOutcome;
     /// Its commands in the menus are others now.
     fn commands(&mut self, all: Vec<MenuCommand>);
+    /// Visible workspace panels and their keyboard focus.
+    fn open_panels(&mut self, _panels: Vec<(String, bool)>) {}
     /// A menu process checked its own windows between commands.
     fn menu_window(&mut self, _open: bool) {}
     /// On Windows: brings `window` of process `process` in front of BAE's.
@@ -121,11 +248,19 @@ pub struct Resident {
     process: u32,
 }
 
+/// A command in the menus or a panel requested by the same installed effect.
+pub enum Choice {
+    /// A menu command identifier.
+    Command(i32),
+    /// A registered panel name.
+    Panel(String),
+}
+
 enum Event {
+    Queue(Arc<QueueEvent>),
     Said(std::io::Result<Vec<u8>>),
     Now(Box<Now>),
-    /// The user chose a command of its.
-    Command(i32),
+    Chosen(Choice),
     CheckMenuWindow,
     /// [`Resident`] is gone.
     End,
@@ -162,7 +297,13 @@ impl Resident {
                     let done = match events.recv_timeout(LOOKS) {
                         Ok(Event::Said(message)) => said_by(&mut runner, message, &mut serves),
                         Ok(Event::Now(now)) => runner.tell(&Request::Now(*now)),
-                        Ok(Event::Command(id)) => runner.tell(&Request::Command(id)),
+                        Ok(Event::Queue(event)) => runner.tell(&Request::Queue(event)),
+                        Ok(Event::Chosen(Choice::Command(id))) => {
+                            runner.tell(&Request::Command(id))
+                        }
+                        Ok(Event::Chosen(Choice::Panel(name))) => {
+                            runner.tell(&Request::TogglePanel(name))
+                        }
                         Ok(Event::CheckMenuWindow) => runner.tell(&Request::CheckMenuWindow),
                         Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => return,
                         Err(RecvTimeoutError::Timeout) => runner.looked_at(&mut watch),
@@ -186,17 +327,24 @@ impl Resident {
 
     /// The user chose its command `id`.
     pub fn choose(&self, id: i32) {
-        if self.tell.send(Event::Command(id)).is_err() {
-            tracing::warn!(
-                id,
-                "AE plug-in command not delivered: the resident has ended"
-            );
+        self.act(Choice::Command(id));
+    }
+
+    /// The effect and its panels share one resident.
+    pub fn act(&self, choice: Choice) {
+        if self.tell.send(Event::Chosen(choice)).is_err() {
+            tracing::warn!("AE plug-in command not delivered: the resident has ended");
         }
     }
 
     /// Ask whether the resident still has a window before retiring its menu process.
     pub fn check_menu_window(&self) {
         let _ = self.tell.send(Event::CheckMenuWindow);
+    }
+
+    /// A relay for a plug-in that registered a queue listener.
+    pub fn listener(&self) -> Listener {
+        Listener(self.tell.clone())
     }
 
     /// Its process.
@@ -227,6 +375,10 @@ fn said_by(
         }
         Reply::Commands(all) => {
             serves.commands(all);
+            Ok(())
+        }
+        Reply::OpenPanels(panels) => {
+            serves.open_panels(panels);
             Ok(())
         }
         Reply::MenuWindow(open) => {

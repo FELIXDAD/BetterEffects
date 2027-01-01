@@ -335,7 +335,25 @@ fn pcm_by_default() -> bool {
 }
 
 impl Output {
+    /// Keep a missing AE writer in its own output slot. Its opaque options
+    /// stay with the original project block, not in an executable preset.
+    pub(super) fn missing_ae(name: &str) -> Self {
+        let mut output = Self::from_ae(DEFAULT_FORMAT, 0, 8, false, DEFAULT_BIT_RATE_MBPS);
+        output.format = SavedFormat::Named(format!("AE: {name}"));
+        output
+    }
+
+    pub(super) fn format_id(&self) -> &str {
+        match &self.format {
+            SavedFormat::Installed(writer) => &writer.id,
+            SavedFormat::Named(name) => name,
+        }
+    }
+
     pub fn capture(module: &QueueOutput) -> Self {
+        if let Some(original) = &module.unavailable {
+            return (**original).clone();
+        }
         Self {
             format: match module.format {
                 ExportFormat::Installed(_) => SavedFormat::Installed(Box::new(WriterData {
@@ -468,6 +486,27 @@ impl Output {
             && copy.linear_light == module.linear_light
             && copy.geometry == module.geometry
             && (module.format.is_image() || copy.audio == module.audio)
+    }
+
+    // Imported names are scoped to one module, not installed as templates.
+    // Compare the captured settings without cloning paths or codec data per paint.
+    pub(super) fn same_ae_settings(&self, m: &QueueOutput) -> bool {
+        self.format_id() == m.format.name()
+            && self.alpha == (m.channels != Channels::Rgb)
+            && self.alpha_only == (m.channels == Channels::Alpha)
+            && self.mbps == m.bit_rate_mbps
+            && self.constant_bit_rate == m.constant_bit_rate
+            && self.pcm_audio == m.pcm_audio
+            && self.bits == Some(m.bits)
+            && self.straight == m.straight
+            && self.compression == m.compression
+            && self.color_space == m.color_space
+            && self.preserve_rgb == m.preserve_rgb
+            && self.embed_profile == m.embed_profile
+            && self.output_profile == m.output_profile
+            && self.linear_light == m.linear_light
+            && self.geometry == m.geometry
+            && self.audio == Some(m.audio)
     }
 }
 
@@ -753,9 +792,10 @@ pub(super) fn render_name<'a>(
     library: Option<&Library>,
 ) -> Option<&'a str> {
     let saved = item.render_template.as_deref().filter(|n| {
-        library
-            .and_then(|l| l.render.get(*n))
-            .is_some_and(|s| s == settings)
+        item.ae_preset.as_deref() == Some(settings)
+            || library
+                .and_then(|l| l.render.get(*n))
+                .is_some_and(|s| s == settings)
     });
     saved.or_else(|| {
         RS_TEMPLATES
@@ -779,10 +819,17 @@ pub(super) fn output_name<'a>(
     module: &'a QueueOutput,
     library: Option<&Library>,
 ) -> Option<&'a str> {
+    if let Some(original) = &module.unavailable {
+        return Some(original.format_id());
+    }
     let saved = module.template.as_deref().filter(|n| {
-        library
-            .and_then(|l| l.outputs.get(*n))
-            .is_some_and(|p| p.matches(module))
+        module
+            .ae_preset
+            .as_ref()
+            .is_some_and(|s| s.same_ae_settings(module))
+            || library
+                .and_then(|l| l.outputs.get(*n))
+                .is_some_and(|p| p.matches(module))
     });
     saved.or_else(|| om_template(module).map(tr))
 }

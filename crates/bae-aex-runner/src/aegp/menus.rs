@@ -51,9 +51,31 @@ pub fn commands() -> Vec<MenuCommand> {
     all().clone()
 }
 
+/// A description process can load several effects from one file. Their
+/// live menu processes each start fresh, so keep identifiers local to each
+/// description too, including after a failed setup. Never run hooks here.
+pub fn described_commands() -> Vec<MenuCommand> {
+    if NEXT.load(Ordering::Relaxed) != FIRST {
+        NEXT.store(FIRST, Ordering::Relaxed);
+    }
+    if !CHANGED.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
+    CHANGED.store(false, Ordering::Relaxed);
+    std::mem::take(&mut *all())
+}
+
 /// [`commands`], if they are others than when that was asked last.
 pub(crate) fn changed() -> Option<Vec<MenuCommand>> {
     CHANGED.load(Ordering::Relaxed).then(commands)
+}
+
+/// Only the owner runs these hooks. Copies loaded for a suite register no menu hooks.
+pub(crate) fn updates_menus() -> bool {
+    !MENU_HOOKS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_empty()
 }
 
 /// Asks the plug-in what of its own can be chosen now.
@@ -163,7 +185,8 @@ pub(super) unsafe extern "C" fn menu_hook(
 }
 
 /// AE 26.2.1's first is 5040.
-static NEXT: AtomicI32 = AtomicI32::new(5040);
+const FIRST: i32 = 5040;
+static NEXT: AtomicI32 = AtomicI32::new(FIRST);
 
 unsafe extern "C" fn unique(command: *mut ae::AEGP_Command) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
@@ -311,8 +334,42 @@ mod tests {
 
     /// Chosen, the hooks of a command and those of all are called; only what the plug-in
     /// turns on can be chosen.
+    static MENU_TEST: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn menu_descriptions_are_local_to_each_effect_in_a_file() {
+        let _menu = MENU_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = described_commands();
+        for title in [c"First Panel", c"Other Panel"] {
+            let mut id = 0;
+            // SAFETY: this test owns the command slot and zero-terminated name.
+            unsafe {
+                assert_eq!(unique(&mut id), ok());
+                assert_eq!(insert(id, title.as_ptr(), 7, -1), ok());
+            }
+            let items = described_commands();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].id, FIRST);
+            assert_eq!(items[0].name, title.to_str().unwrap());
+            assert!(commands().is_empty());
+        }
+    }
+
+    #[test]
+    fn registering_an_update_hook_keeps_the_menu_owner_available() {
+        let _menu = MENU_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(!updates_menus());
+        // SAFETY: local test callback, never invoked with a foreign refcon.
+        let result = unsafe { menu_hook(0, Some(menus), std::ptr::null_mut()) };
+        let updates = updates_menus();
+        MENU_HOOKS.lock().unwrap().clear();
+        assert_eq!(result, ok());
+        assert!(updates);
+    }
+
     #[test]
     fn commands_are_shown_and_run() {
+        let _menu = MENU_TEST.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: values of this test, and hooks as AE calls them.
         unsafe {
             let (mut one, mut two) = (0, 0);

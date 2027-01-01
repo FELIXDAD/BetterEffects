@@ -19,6 +19,19 @@ use serde::{Deserialize, Serialize};
 /// What a runner asks while its plug-in waits for it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Question {
+    /// Ask about or toggle a panel belonging to this runner's effect.
+    Workspace(String, bool),
+    /// Read the toolbar or choose an extended suite tool.
+    Tool(Option<u8>),
+    /// Viewer conversion of premultiplied RGBA. IEEE words preserve float
+    /// channels verbatim across the JSON command channel.
+    View(Vec<[u32; 4]>),
+    /// A change to a host panel outside a custom control's event.
+    Panel(crate::windows::Panel),
+    /// Layer id, current-time flag, scale and optionally channel index + requested sample type.
+    Channels(u32, bool, f64, Option<(usize, i32)>),
+    /// An EXR sequence at another evaluated comp second. No file names cross this request.
+    ChannelsAt(u32, f64, f64, usize, i32),
     /// Progress of a long command in the runner.
     Progress(crate::windows::Progress),
     /// The next general plug-in that may offer `suite`. It is started then, and the runner
@@ -44,7 +57,13 @@ impl Question {
     /// The answer where nothing is known of other plug-ins.
     pub fn unknown(&self) -> Answer {
         match self {
-            Question::Progress(_) => Answer::Noted,
+            Question::Workspace(..) => Answer::Workspace(None),
+            Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
+            Question::Channels(..)
+            | Question::ChannelsAt(..)
+            | Question::View(_)
+            | Question::Progress(_)
+            | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { .. } => Answer::Plugin(None),
             Question::Offered => Answer::Noted,
             Question::Effects { .. } => Answer::Effects(Vec::new()),
@@ -52,9 +71,21 @@ impl Question {
     }
 }
 
+/// A layer channel's name, semantic and sample type codes, component count and size.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Channel(pub String, pub i32, pub i32, pub i32, pub [u32; 2]);
+
 /// The answer to a [`Question`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
+    /// Last visibility and focus reported by the effect's resident process.
+    Workspace(Option<[bool; 2]>),
+    /// Active extended tool, if the toolbar was available.
+    Tool(Option<u8>),
+    /// Current display transform key and the corresponding converted batch.
+    View(u64, Vec<[u32; 4]>),
+    /// Channel descriptions or one interleaved plane in a separate mapping.
+    Channels(Vec<Channel>, Option<bae_ipc::shm::ShmSpec>),
     /// The user asked this particular operation to stop.
     Cancelled,
     /// To [`Question::WhoOffers`]; none has it.
@@ -143,7 +174,13 @@ impl General {
     /// Answers `question`.
     pub fn answer(&self, question: &Question) -> Answer {
         match question {
-            Question::Progress(_) => Answer::Noted,
+            Question::Workspace(..) => Answer::Workspace(None),
+            Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
+            Question::Channels(..)
+            | Question::ChannelsAt(..)
+            | Question::View(_)
+            | Question::Progress(_)
+            | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { from, suite, not } => {
                 Answer::Plugin(self.who_offers(from, suite, not.as_deref()))
             }

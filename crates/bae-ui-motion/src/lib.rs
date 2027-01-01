@@ -24,6 +24,7 @@
 pub mod actions;
 pub mod ae_panels;
 mod ae_shells;
+mod arbitrary_keys;
 pub mod artwork;
 mod assist;
 mod attr_names;
@@ -248,6 +249,7 @@ impl AppModule for MotionUiModule {
     fn build(&self, app: &mut AppBuilder) {
         app.add_module(bae_motion::MotionModule);
         app.add_module(bae_script::ScriptModule);
+        bae_aex::windows::install_view(display_color::plugin_pixels);
         bae_ui::i18n::register(scripts::ZH);
         bae_ui::i18n::register(scriptui::ZH);
         // Every module registers its own Chinese strings and panels.
@@ -347,6 +349,7 @@ impl AppModule for MotionUiModule {
             }
         });
         let shared_tools = app.resource::<SharedTools>().cloned().unwrap_or_default();
+        shared_tools.connect_plugins();
         // Window ▸ Tools (Cmd/Ctrl+1): the toolbar in a panel, same current tool.
         let panel_tools = shared_tools.clone();
         let tools_panel = PanelKind::new("Tools", move |_| {

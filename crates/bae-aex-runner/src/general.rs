@@ -139,6 +139,70 @@ fn ask(question: Question) -> Option<Answer> {
     }
 }
 
+/// Older hosts do not know about panel updates. Do not send an
+/// unrecognized question or enter a nested host call.
+pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_PANELS").is_some())
+        && matches!(ask(Question::Panel(update)), Some(Answer::Noted))
+}
+
+/// The menu process owns all native panel handles.
+pub(crate) fn workspace(name: String, toggle: bool) -> Option<[bool; 2]> {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_WORKSPACE").is_some()) {
+        return None;
+    }
+    match ask(Question::Workspace(name, toggle))? {
+        Answer::Workspace(state) => state,
+        _ => None,
+    }
+}
+
+/// Outside a custom control's event, go directly to the live toolbar.
+pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_TOOLS").is_some()) {
+        return None;
+    }
+    match ask(Question::Tool(id))? {
+        Answer::Tool(current) => current,
+        _ => None,
+    }
+}
+
+/// Ask for the current view transform or apply it to a bounded pixel batch.
+pub(crate) fn view(pixels: Vec<[u32; 4]>) -> Option<(u64, Vec<[u32; 4]>)> {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_VIEW").is_some()) {
+        return None;
+    }
+    match ask(Question::View(pixels))? {
+        Answer::View(key, pixels) => Some((key, pixels)),
+        _ => None,
+    }
+}
+
+/// Keep the pipes until the descriptor following the answer has also been read.
+pub(crate) fn channels(
+    q: Question,
+) -> Option<(
+    Vec<bae_aex_host::general::Channel>,
+    Option<bae_ipc::shm::Mapping>,
+)> {
+    if asks() {
+        return None;
+    }
+    let mut line = turn();
+    if !line.0.works {
+        return None;
+    }
+    let Request::Answer(Answer::Channels(list, spec)) = line.ask(&Reply::Asks(q))? else {
+        return None;
+    };
+    Some((list, spec.map(|s| s.open()).transpose().ok()?))
+}
+
 /// Only a host that advertises progress understands this question.
 pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

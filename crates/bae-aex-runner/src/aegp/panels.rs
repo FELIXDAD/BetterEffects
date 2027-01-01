@@ -1,4 +1,4 @@
-//! Panels of general plug-ins ("AEGP Workspace Panel Suite" 1, as Adobe's guide for plug-ins
+//! Panels of general and effect plug-ins ("AEGP Workspace Panel Suite" 1, as Adobe's guide for plug-ins
 //! documents it). In AE a panel is docked in its window; here it is a window of its own that
 //! floats over BAE's, since the plug-in has a process of its own. It is made the first time
 //! the plug-in has it shown, which plug-ins do for a command of theirs in the Window menu.
@@ -9,9 +9,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use after_effects_sys as ae;
 
 use super::{bad, ok};
-use crate::gaps::not_yet;
 use crate::general;
 use crate::stay::Window;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -63,6 +63,8 @@ struct Panel {
     create: usize,
     refcon: usize,
     window: Option<Window>,
+    resume: bool,
+    last: [bool; 2],
 }
 
 static PANELS: Mutex<Vec<Panel>> = Mutex::new(Vec::new());
@@ -92,17 +94,16 @@ unsafe extern "C" fn register(
     let (Some(name), Some(create)) = (unsafe { name(text) }, create) else {
         return bad();
     };
-    if !general::stays() {
-        not_yet("panels of effects");
-    }
     let mut all = all();
-    all.retain(|p| p.name != name);
+    forget(&mut all, &name);
     all.push(Panel {
         plugin,
         name,
         create: create as usize,
         refcon: refcon as usize,
         window: None,
+        resume: false,
+        last: [false; 2],
     });
     ok()
 }
@@ -112,14 +113,58 @@ unsafe extern "C" fn unregister(text: *const c_char) -> ae::A_Err {
     let Some(name) = (unsafe { name(text) }) else {
         return bad();
     };
-    let mut all = all();
-    if let Some(p) = all.iter().find(|p| p.name == name)
-        && let Some(window) = p.window
-    {
-        window.show(false);
-    }
-    all.retain(|p| p.name != name);
+    forget(&mut all(), &name);
     ok()
+}
+
+static WATCH: AtomicBool = AtomicBool::new(false);
+static REMOVED: AtomicBool = AtomicBool::new(false);
+
+fn forget(panels: &mut Vec<Panel>, name: &str) {
+    if let Some(i) = panels.iter().position(|p| p.name == name) {
+        let p = panels.remove(i);
+        if let Some(window) = p.window {
+            window.show(false);
+            REMOVED.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// A request can only name a panel registered here. No plug-in pointers cross the pipe.
+pub(crate) fn requested(name: &str) {
+    if let Ok(name) = std::ffi::CString::new(name) {
+        // SAFETY: local NUL-terminated name.
+        unsafe { toggle(name.as_ptr()) };
+    }
+}
+
+fn state(window: Option<Window>) -> [bool; 2] {
+    let shown = window.is_some_and(|w| w.is_shown());
+    [shown, shown && window.is_some_and(|w| w.has_keys())]
+}
+
+/// Report only native state changes, including closing from the title bar.
+pub(crate) fn changes() -> Option<Vec<(String, bool)>> {
+    if !WATCH.load(Ordering::Relaxed) {
+        return None;
+    }
+    let mut panels = all();
+    let mut changed = REMOVED.swap(false, Ordering::Relaxed);
+    let mut any = false;
+    for panel in &mut *panels {
+        let now = state(panel.window);
+        changed |= now != panel.last;
+        panel.last = now;
+        any |= panel.window.is_some();
+    }
+    WATCH.store(any, Ordering::Relaxed);
+    changed.then(|| {
+        panels
+            .iter()
+            .filter(|p| p.last[0])
+            .map(|p| (p.name.clone(), p.last[1]))
+            .collect()
+    })
 }
 
 /// (`panel` is what the plug-in was handed when it filled it: the window.)
@@ -150,18 +195,31 @@ unsafe extern "C" fn toggle(text: *const c_char) -> ae::A_Err {
     let Some((plugin, name, create, refcon, window)) = found else {
         return bad();
     };
+    if HIDDEN.load(std::sync::atomic::Ordering::Relaxed) && window.is_some() {
+        if let Some(panel) = all().iter_mut().find(|p| p.name == name) {
+            panel.resume ^= true;
+        }
+        return ok();
+    }
     if let Some(window) = window {
         window.show(!window.is_shown());
         return ok();
     }
     if !general::stays() {
-        return ok();
+        return if general::workspace(name, true).is_some() {
+            ok()
+        } else {
+            crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err)
+        };
     }
     let Some(window) = Window::new(&name) else {
         return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
     };
     if let Some(p) = all().iter_mut().find(|p| p.name == name) {
         p.window = Some(window);
+        if !general::is_primary(plugin) {
+            WATCH.store(true, Ordering::Relaxed);
+        }
     }
     let _doing = crate::crash::doing("a panel");
     let (mut functions, mut own) = (Functions::default(), std::ptr::null_mut());
@@ -181,6 +239,11 @@ unsafe extern "C" fn toggle(text: *const c_char) -> ae::A_Err {
         })
     };
     match e == ok() {
+        true if HIDDEN.load(std::sync::atomic::Ordering::Relaxed) => {
+            if let Some(panel) = all().iter_mut().find(|p| p.name == name) {
+                panel.resume = true;
+            }
+        }
         true => window.show(true),
         // (Asked for again it is tried again.)
         false => {
@@ -204,8 +267,12 @@ unsafe extern "C" fn is_shown(
         let panel = all.iter().find(|p| Some(&p.name) == name.as_ref());
         panel.and_then(|p| p.window)
     };
-    let is = window.is_some_and(|w| w.is_shown());
-    let front = is && window.is_some_and(|w| w.has_keys());
+    let [is, front] = if !general::stays() {
+        name.and_then(|name| general::workspace(name, false))
+            .unwrap_or_default()
+    } else {
+        state(window)
+    };
     for (out, v) in [(shown, is), (in_front, front)] {
         if !out.is_null() {
             // SAFETY: the plug-in's out value.
@@ -213,6 +280,59 @@ unsafe extern "C" fn is_shown(
         }
     }
     ok()
+}
+
+/// A closed window must not be reopened by a later restore.
+fn change_visibility(hidden: bool, shown: bool, resume: &mut bool) -> Option<bool> {
+    if hidden && shown {
+        *resume = true;
+        Some(false)
+    } else if !hidden && std::mem::take(resume) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Called on the plug-in event thread. Do not call into native window code
+/// while holding the registry lock: a window can itself ask about a panel.
+pub(crate) fn hide_palettes(hidden: bool) {
+    if HIDDEN.swap(hidden, std::sync::atomic::Ordering::Relaxed) == hidden {
+        return;
+    }
+    let windows = all()
+        .iter()
+        .filter_map(|p| Some((p.name.clone(), p.window?)))
+        .collect::<Vec<_>>();
+    for (name, window) in windows {
+        let shown = window.is_shown();
+        let change = all()
+            .iter_mut()
+            .find(|p| p.name == name)
+            .and_then(|p| change_visibility(hidden, shown, &mut p.resume));
+        if let Some(show) = change {
+            window.show(show);
+        }
+    }
+}
+
+/// A temporarily invisible window still keeps its effect's process alive.
+pub(crate) fn has_hidden_panels() -> bool {
+    HIDDEN.load(std::sync::atomic::Ordering::Relaxed) && all().iter().any(|p| p.resume)
+}
+
+#[test]
+fn restoring_palettes_keeps_closed_plugin_panels_closed() {
+    let mut resume = false;
+    assert_eq!(change_visibility(true, false, &mut resume), None);
+    assert_eq!(change_visibility(false, false, &mut resume), None);
+    assert_eq!(change_visibility(true, true, &mut resume), Some(false));
+    assert!(resume);
+    assert_eq!(change_visibility(false, false, &mut resume), Some(true));
+    assert!(!resume);
+    assert_eq!(change_visibility(false, true, &mut resume), None);
 }
 
 /// Whether the panels stay above other windows: as long as BAE or the plug-in is in front.

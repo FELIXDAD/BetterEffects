@@ -129,8 +129,21 @@ pub fn export_mapped(
         name: "bae".into(),
         version: env!("CARGO_PKG_VERSION").into(),
     });
-    if let Some(project) = ex.project.take() {
-        let converted = ex.prim(&project, "Project", "/project", &Ctx::default());
+    let project = ex.project.take().or_else(|| {
+        stage.ae_queue().map(|_| PrimTree {
+            name: "project".into(),
+            spec: PrimSpec::def(PrimType::PROJECT),
+            children: Vec::new(),
+        })
+    });
+    if let Some(project) = project {
+        let mut converted = ex.prim(&project, "Project", "/project", &Ctx::default());
+        if let Some(queue) = stage.ae_queue() {
+            converted.spec.attrs.insert(
+                crate::aep::RENDER_QUEUE.into(),
+                AttrSpec::with_value(Value::Bytes(queue.clone())),
+            );
+        }
         doc.prims.push(converted);
     }
     let items = std::mem::take(&mut ex.items);
@@ -463,6 +476,7 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "guide_colors",
         "file:frame_rate",
         "timecode:override",
+        bae_model::asset::attrs::PIXEL_DEPTH,
         "sequence:first_frame",
         "sequence:pattern",
         "sequence:part",
@@ -562,6 +576,8 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
     ];
     // All of a tracker's settings: `aep::trackers` writes the ones AE has.
     const TRACKER: &[&str] = &[
+        "tracker_plugin",
+        "tracker_options",
         "name",
         "match_name",
         "track_type",
@@ -1284,7 +1300,14 @@ impl Exporter {
             }
         }
         // The mask an effect keeps to (its Compositing Options).
-        if prim_type == "Effect" && name == bae_model::effect::MASK_ATTR {
+        if prim_type == "Effect"
+            && (name == bae_model::effect::MASK_ATTR
+                || name
+                    .strip_prefix(bae_model::effect::MASK_ATTR)
+                    .and_then(|s| s.strip_prefix(':'))
+                    .and_then(|slot| slot.parse::<usize>().ok())
+                    .is_some_and(|slot| slot >= 2))
+        {
             return Some((name.to_owned(), self.property(spec, Conv::Same, ctx)));
         }
         // A pseudo effect's definition: written as its parameters' `pard`. What

@@ -331,14 +331,6 @@ pub(crate) fn plan_for(
     let mut definitions = Vec::new();
     if let Some(project) = doc.root("project") {
         ctx.project_settings(project, target);
-        // Opening keeps the file's item ids. Importing into a folder, even
-        // in an empty project, must not take over its render queue.
-        let queue = crate::aep::RENDER_QUEUE;
-        if options.at_root
-            && let Some(value) = project.spec.attrs.get(queue).and_then(|a| a.value.as_ref())
-        {
-            ctx.settings.push((queue.to_owned(), value.clone()));
-        }
         let kept = project
             .spec
             .attrs
@@ -443,6 +435,16 @@ pub fn open_document_into(
             Ok(())
         },
     )?;
+    // Only opening the whole project takes its queue. A path can occur
+    // anywhere in the opaque module options, including after a NUL.
+    let queue = doc
+        .root("project")
+        .and_then(|p| p.spec.attrs.get(crate::aep::RENDER_QUEUE))
+        .and_then(|a| match &a.value {
+            Some(Value::Bytes(queue)) => Some(queue.clone()),
+            _ => None,
+        });
+    stage.attach_ae_queue(queue);
     stage.clear_undo();
     Ok(report)
 }

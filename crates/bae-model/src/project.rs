@@ -173,6 +173,9 @@ fn io_err(path: &Path) -> impl FnOnce(io::Error) -> ProjectError + '_ {
     }
 }
 
+/// Opaque render queue from an AE file, outside the shared documents.
+pub const AE_RENDER_QUEUE: &str = "ae:renderQueue";
+
 /// `project.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProjectManifest {
@@ -300,6 +303,11 @@ impl Project {
         self.origin.as_ref().map(|o| &*o.path)
     }
 
+    /// The stored file ID, without opening the project again on the UI thread.
+    pub fn file_identity(&self) -> Option<&str> {
+        self.origin.as_ref()?.id.as_deref()
+    }
+
     /// What relative paths (assets, cross-project references) start from
     /// ([`base_dir`]).
     pub fn base_dir(&self) -> Option<&Path> {
@@ -348,6 +356,7 @@ impl Project {
         manifest.layer_stack = stage.layer_stack().to_vec();
         ProjectContents {
             manifest,
+            ae_queue: stage.ae_queue().cloned(),
             layers: stage
                 .sublayers()
                 .map(|l| (l.id().clone(), l.doc().clone()))
@@ -882,6 +891,14 @@ fn open_inner(
         skipped,
         unfinished,
     };
+    // Avoid copying the encoded string on each UI snapshot. Unrecognized
+    // fields, including a future encoding, stay in the manifest untouched.
+    if let Some(Json::String(encoded)) = project.manifest.extra.get(AE_RENDER_QUEUE)
+        && let Ok(bytes) = crate::base64_bytes::decode(encoded)
+    {
+        project.stage.attach_ae_queue(Some(bytes.into()));
+        project.manifest.extra.remove(AE_RENDER_QUEUE);
+    }
     restore_white_mattes(&mut project.stage);
     restore_numbers(&mut project.stage);
     if options.load_references && chain.len() < MAX_PROJECT_DEPTH {

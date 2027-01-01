@@ -547,3 +547,61 @@ impl Cols {
         clicked
     }
 }
+
+/// Allocated only once a plug-in has asked for per-composition layout.
+#[derive(Debug, Default)]
+pub(crate) struct PluginColumns {
+    active: Option<PrimPath>,
+    before: Option<[bool; 2]>,
+    saved: std::collections::HashMap<PrimPath, [bool; 2]>,
+    pending: std::collections::HashMap<PrimPath, [Option<bool>; 2]>,
+}
+
+impl PluginColumns {
+    pub(crate) fn request(&mut self, comp: &PrimPath, changes: [Option<bool>; 2]) {
+        let slots = self.pending.entry(comp.clone()).or_default();
+        for (slot, value) in slots.iter_mut().zip(changes) {
+            if value.is_some() {
+                *slot = value;
+            }
+        }
+    }
+
+    pub(super) fn activate(&mut self, comp: Option<&PrimPath>, columns: &mut Columns) {
+        let Some(comp) = comp else { return };
+        let now = [columns.layer_names, columns.visible(Column::Modes)];
+        let mut next = now;
+        if self.active.as_ref() != Some(comp) {
+            if let Some(previous) = self.active.replace(comp.clone()) {
+                self.saved.insert(previous, now);
+            }
+            let default = *self.before.get_or_insert(now);
+            next = self.saved.get(comp).copied().unwrap_or(default);
+        } else if self.pending.is_empty() {
+            return;
+        }
+        if let Some([names, modes]) = self.pending.remove(comp) {
+            next = [names.unwrap_or(next[0]), modes.unwrap_or(next[1])];
+        }
+        columns.layer_names = next[0];
+        columns.shown[Column::Modes as usize] = next[1];
+    }
+}
+
+#[test]
+fn plugin_column_changes_follow_comp_tabs_and_preserve_manual_edits() {
+    let mut columns = Columns::default();
+    let mut pending = PluginColumns::default();
+    let a = PrimPath::new("/A").unwrap();
+    let b = PrimPath::new("/B").unwrap();
+    pending.request(&a, [Some(true), None]);
+    pending.request(&a, [None, Some(true)]);
+    pending.activate(Some(&a), &mut columns);
+    assert!(columns.layer_names && columns.visible(Column::Modes));
+    columns.toggle(Column::Modes);
+    pending.activate(Some(&b), &mut columns);
+    assert!(!columns.layer_names && !columns.visible(Column::Modes));
+    pending.activate(Some(&a), &mut columns);
+    assert!(columns.layer_names && !columns.visible(Column::Modes));
+    assert!(columns.visible(Column::Switches));
+}

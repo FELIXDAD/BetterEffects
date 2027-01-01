@@ -288,7 +288,7 @@ unsafe extern "C" fn new_mem(
 }
 
 /// AEGP_FreeMemHandle.
-unsafe extern "C" fn free_mem(handle: ae::AEGP_MemHandle) -> ae::A_Err {
+pub(super) unsafe extern "C" fn free_mem(handle: ae::AEGP_MemHandle) -> ae::A_Err {
     if !blocks().remove(&(handle as usize)) {
         return bad();
     }
