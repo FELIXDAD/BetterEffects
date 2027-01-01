@@ -156,6 +156,28 @@ pub const LABEL_KEYS: [&str; 16] = [
 pub const ADOBE: &str = "adobe";
 /// Ids of custom skins start with this.
 pub const CUSTOM_PREFIX: &str = "custom-";
+/// Ids of skins that plug-ins bring: `market:<plug-in>/<skin>`.
+pub const PLUGGED_PREFIX: &str = "market:";
+/// Wears the skin `{"skin": id}` from now on: the action of a click outside of Preferences.
+pub const USE: &str = "app.use_skin";
+
+static PLUGGED: std::sync::RwLock<Vec<Skin>> = std::sync::RwLock::new(Vec::new());
+
+/// The skins the plug-ins of now bring, in place of those before. One that is worn and gone leaves
+/// the interface as it is without any; it is worn again when it is back.
+pub fn set_plugged(mut skins: Vec<Skin>) {
+    skins.cold_sort_by_key(|s| s.display_name().to_lowercase());
+    *PLUGGED
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = skins;
+}
+
+/// Those there are now.
+pub fn plugged() -> Vec<Skin> {
+    let all = PLUGGED.read();
+    all.unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
 
 /// Compiled-in presets, in menu order.
 const PRESET_FILES: &[(&str, &str)] = &[
@@ -570,6 +592,9 @@ pub fn selected(prefs: &bae_prefs::Preferences) -> Option<Skin> {
     if let Some(p) = preset(id) {
         return Some(p.clone());
     }
+    if id.starts_with(PLUGGED_PREFIX) {
+        return plugged().into_iter().find(|skin| skin.id == id);
+    }
     let value = prefs.custom_skin(id)?;
     match Skin::from_json(id, value) {
         Ok(skin) => Some(skin),
@@ -580,14 +605,15 @@ pub fn selected(prefs: &bae_prefs::Preferences) -> Option<Skin> {
     }
 }
 
-/// Every skin Preferences offers: the presets, then the user's (by name).
+/// Every skin Preferences offers: the presets, those of plug-ins, then the user's (by name).
 pub fn all(prefs: &bae_prefs::Preferences) -> Vec<Skin> {
     let mut custom: Vec<Skin> = prefs
         .custom_skins()
         .filter_map(|(id, v)| Skin::from_json(id, v).ok())
         .collect();
     custom.cold_sort_by_key(|s| s.name.to_lowercase());
-    presets().iter().cloned().chain(custom).collect()
+    let known = presets().iter().cloned().chain(plugged());
+    known.chain(custom).collect()
 }
 
 /// An id for a new custom skin in `prefs`.

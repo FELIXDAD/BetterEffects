@@ -1,6 +1,8 @@
 //! What is on the left: groups of kinds, the kinds of the one that is open, and the categories of
 //! the kind that is. Only what something is in is there, so nobody walks past empty shelves.
 
+use std::borrow::Cow;
+
 use bae_market::Listing;
 use bae_market::catalog::{Catalog, Group, Kind, KindOf, Shelf, Words};
 
@@ -25,9 +27,9 @@ pub(crate) struct Line {
 }
 
 /// The groups of `catalog`. One from before there were any has a group for each kind BAE knew.
-pub(crate) fn groups(catalog: &Catalog) -> Vec<Group> {
+pub(crate) fn groups(catalog: &Catalog) -> Cow<'_, [Group]> {
     if !catalog.groups.is_empty() {
-        return catalog.groups.clone();
+        return Cow::Borrowed(&catalog.groups);
     }
     let kinds = [
         (Kind::Effect, "Effects"),
@@ -48,7 +50,7 @@ pub(crate) fn groups(catalog: &Catalog) -> Vec<Group> {
             }],
         }
     };
-    kinds.map(group).into()
+    Cow::Owned(kinds.map(group).into())
 }
 
 impl On {
@@ -84,6 +86,11 @@ impl On {
 /// The lines, with `on` shown of `listed`.
 pub(crate) fn lines(groups: &[Group], listed: &[&Listing], on: &On) -> Vec<Line> {
     let places: Vec<Vec<Shelf>> = listed.iter().map(|listing| listing.places()).collect();
+    lines_of(groups, &places, on)
+}
+
+/// The same of things by the places they are at.
+pub(crate) fn lines_of(groups: &[Group], places: &[Vec<Shelf>], on: &On) -> Vec<Line> {
     let line = |on: On, name: &Words, depth: usize| {
         let count = places.iter().filter(|p| on.has(groups, p)).count();
         let title = name.get().to_owned();
