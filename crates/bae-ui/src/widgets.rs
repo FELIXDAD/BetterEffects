@@ -905,6 +905,48 @@ pub fn unfaded(ui: &Ui) -> egui::Painter {
 const TOGGLE_DISABLED: Color32 = DISABLED_INK;
 const TOGGLE_HOVER: Color32 = Color32::from_rgb(0xd0, 0xd0, 0xd0);
 
+#[derive(Clone, Copy)]
+struct SwitchStyle {
+    height: fn(f32, f32) -> f32,
+    minimum: f32,
+    track_radius: f32,
+    knob: fn(&egui::Painter, Pos2, f32, Color32),
+}
+
+impl SwitchStyle {
+    const CLASSIC: Self = Self {
+        height: |row, _| row,
+        minimum: 0.0,
+        track_radius: 6.0,
+        knob: |p, center, r, ink| {
+            p.circle_filled(center, r, ink);
+        },
+    };
+}
+
+thread_local! {
+    static SWITCH: std::cell::Cell<SwitchStyle> = const { std::cell::Cell::new(SwitchStyle::CLASSIC) };
+}
+
+pub(crate) fn bind_switch(style: crate::skin::SkinStyle) {
+    let mut switch = SwitchStyle::CLASSIC;
+    if let Some(height) = style.parts.control_height {
+        switch.height = f32::max;
+        switch.minimum = height;
+    }
+    if style.parts.switch == crate::skin::Switch::Square {
+        switch.track_radius = 0.0;
+        switch.knob = |p, center, r, ink| {
+            p.rect_filled(
+                Rect::from_center_size(center, Vec2::splat(2.0 * r)),
+                0.0,
+                ink,
+            );
+        };
+    }
+    SWITCH.set(switch);
+}
+
 /// On/off switch with a label (AE 26's Preferences > Appearance >
 /// Accessibility Color Contrast): a gray track with the knob on the left when
 /// off, a blue track with the knob on the right when on.
@@ -913,11 +955,12 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         let galley = ui
             .painter()
             .layout_no_wrap(label.to_owned(), theme::body(), color::TEXT);
+        let style = SWITCH.get();
         let track = vec2(22.0, 12.0);
         let gap = 10.0;
         let size = vec2(
             track.x + gap + galley.size().x,
-            ui.spacing().interact_size.y,
+            (style.height)(ui.spacing().interact_size.y, style.minimum),
         );
         let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
         if resp.clicked() {
@@ -931,7 +974,7 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
             let track =
                 Rect::from_min_size(pos2(rect.left(), rect.center().y - track.y / 2.0), track);
             let fill = theme::lerp(color::BUTTON_ON, color::TOOL_SELECTED, t);
-            p.rect_filled(track, track.height() / 2.0, fill);
+            p.rect_filled(track, style.track_radius, fill);
             let r = track.height() / 2.0 - 2.0;
             let x = egui::lerp(track.left() + r + 2.0..=track.right() - r - 2.0, t);
             let fg = if resp.hovered() {
@@ -939,7 +982,7 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
             } else {
                 color::TEXT
             };
-            p.circle_filled(pos2(x, track.center().y), r, fg);
+            (style.knob)(p, pos2(x, track.center().y), r, fg);
             p.galley_with_override_text_color(
                 pos2(track.right() + gap, rect.center().y - galley.size().y / 2.0),
                 galley,
@@ -2255,6 +2298,47 @@ mod tests {
         ] {
             assert_eq!(shortened(name, at_most(room)), shown, "{name} in {room}");
         }
+    }
+
+    #[test]
+    fn skin_switch_square_knob_and_label_share_the_taller_keyboard_target() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let mut style = crate::skin::SkinStyle::default();
+        style.parts.switch = crate::skin::Switch::Square;
+        style.parts.control_height = Some(32.0);
+        theme::with_skin_style(style, || {
+            let mut on = false;
+            let mut draw = |events| {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let resp = switch(ui, &mut on, "Contrast");
+                        assert_eq!(resp.rect.height(), 32.0);
+                        resp.request_focus();
+                    },
+                );
+                out.textures_delta.clear();
+                out
+            };
+            let out = draw(vec![]);
+            assert!(
+                out.shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                if r.rect.size() == Vec2::splat(8.0) && r.corner_radius.nw == 0))
+            );
+            draw(vec![egui::Event::Key {
+                key: Key::Space,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+            assert!(on);
+        });
     }
 
     /// AE counts the dividers of its popups: the choice after one keeps its
