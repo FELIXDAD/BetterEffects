@@ -874,7 +874,8 @@ fn contents(manifest: &PluginManifest) -> Map<String, Value> {
     let inside = Fields(Map::new()).with("effects", names(&manifest.effects, |e| &e.name));
     let inside = inside.with("presets", names(&manifest.presets, |f| &f.name));
     let inside = inside.with("templates", names(&manifest.templates, |f| &f.name));
-    inside.with("commands", commands).0
+    let inside = inside.with("commands", commands);
+    inside.with("fonts", names(&manifest.fonts, |f| &f.name)).0
 }
 
 fn info(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {

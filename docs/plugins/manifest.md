@@ -37,7 +37,7 @@ replaces = ["com.example.old-vignette"]           # 可选：取代的旧插件 
 icon = "icons/vignette.svg"         # 可选，只用自己绘制的 SVG
 ```
 
-`api`：宿主接受"主版本相同、宿主次版本 ≥ 插件次版本"的插件。BAE 0.2.14 开始接受清单 API 1.1。皮肤需要 `host = ">=0.2.18"`。原生 BAE 插件仍用 API 和 ABI 1.0，`abi_required` 必须等于 `api`。按 0.1 预发布版写的插件（`api = "0.1"`）布局相同，仍然接受。
+`api`：宿主接受"主版本相同、宿主次版本 ≥ 插件次版本"的插件。BAE 0.2.14 开始接受清单 API 1.1。字体和皮肤需要 `host = ">=0.2.18"`。原生 BAE 插件仍用 API 和 ABI 1.0，`abi_required` 必须等于 `api`。按 0.1 预发布版写的插件（`api = "0.1"`）布局相同，仍然接受。
 
 ## `[[effect]]`
 
@@ -227,11 +227,19 @@ file = "templates/lower-third.baez" # .bae 或 .baez；素材要在里面，用 
 id = "night-harbor"
 name = "Night Harbor"
 file = "skins/night-harbor.toml"    # 格式见 docs/ui/skins.md，和“导出皮肤…”存出来的一样
+
+[[font]]                            # 字体（API 1.1）：出现在字符面板的字体列表里
+id = "signal-dots"
+name = "Signal Dots"
+files = ["fonts/SignalDots-Regular.ttf", "fonts/SignalDots-Bold.ttf"]   # .otf .ttf .ttc .otc，每个字重一个
+languages = ["en"]                  # 能写哪些语言：en、zh-CN、ja……
 ```
 
-安装后在“首选项 ▸ 外观 ▸ 皮肤”里选择，卸载正在使用的皮肤会恢复经典外观。
+只有效果、预设、模板、皮肤和字体的插件不带代码，安装时不用问用户。
 
-只有效果、预设、模板、皮肤的插件不带代码，安装时不用问用户。
+字体只给 BAE 用，不装进系统。系统里已经有同名的字体时，用系统的。字体文件必须写在 `files` 里，别的插件不能带字体文件。
+
+安装后在“首选项 ▸ 外观 ▸ 皮肤”里选择，卸载正在使用的皮肤会恢复经典外观。
 
 `[[shape_operator]]`、`[[importer]]`、`[[exporter]]`、`[[codec]]`、`[[panel]]`、`[[workspace]]`、`[[keymap]]`、`[[expression_library]]` 的格式见规格 §5.3.8；API 1.0 的宿主会解析它们，但还不加载（给出警告）。
 
