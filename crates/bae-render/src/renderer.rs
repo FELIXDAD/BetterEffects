@@ -491,6 +491,14 @@ pub struct PreparedFrame {
     plan: Built,
 }
 
+impl PreparedFrame {
+    /// Only a complete, self-contained graph can identify a picture at a different time.
+    pub fn can_retime(&self) -> bool {
+        let g = &self.plan.graph;
+        !g.incomplete && !g.later && !g.time_dependent && !g.traced && self.plan.failures.is_empty()
+    }
+}
+
 /// How much of the GPU's memory an image an effect asks for may take: a third of what BAE
 /// may use of the card's own, a gigabyte at least. (Not of what the system lets it use
 /// now, which gets less as other programs take theirs; nor does the performance level
