@@ -59,6 +59,8 @@ impl Drop for Pixels {
 
 pub(super) struct RamFrame {
     pub(super) pixels: Pixels,
+    /// GPU submission generation of a verified readback, if reusable across times.
+    pub(super) reusable_at: Option<u64>,
     rect: IRect,
     errors: Vec<bae_anim::AttrError>,
     channels: Option<Arc<crate::gpu_preview::ChannelFrame>>,
@@ -170,6 +172,7 @@ impl Pending {
         Ok((
             frame.map(|(pixels, working)| RamFrame {
                 pixels: Pixels::new(pixels),
+                reusable_at: None,
                 rect: slot.rect,
                 errors: slot.errors.clone(),
                 channels: slot.channels.clone(),
@@ -195,6 +198,7 @@ impl RamFrame {
             rect: slot.rect,
             errors: slot.errors.clone(),
             channels: None,
+            reusable_at: None,
             working: None,
         }
     }
@@ -302,6 +306,103 @@ impl RamFrame {
 mod tests {
     use super::*;
 
+    fn preview(value: u8, reusable_at: Option<u64>) -> Arc<RamFrame> {
+        Arc::new(RamFrame {
+            pixels: Pixels::new(ImageData {
+                width: 4,
+                height: 4,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                bytes_per_row: 16,
+                data: vec![value; 64],
+            }),
+            rect: IRect::from_size(4, 4),
+            errors: Vec::new(),
+            reusable_at,
+            channels: None,
+            working: None,
+        })
+    }
+
+    #[test]
+    fn preview_reuse_checks_the_live_entry_and_charges_each_time() {
+        use super::super::{DisplayCache, FrameKey, FrameReads, PrimPath, Time};
+        use bae_model::{Change, EventOrigin, StageEvent, TimeRange};
+
+        let mut cache = DisplayCache::default();
+        cache.ram_budget.set_budget(192);
+        cache.ram.set_budget(192);
+        let key = |n| FrameKey {
+            comp: PrimPath::new("/comps/main").unwrap(),
+            time: Time::from_flicks(n),
+            request: 1,
+        };
+        let reads = Arc::new(FrameReads::default());
+        assert!(!cache.reuse_picture(&key(2), 1, &[], &reads));
+        let stopped = bae_gpu::stopped_submissions();
+        let a = preview(1, Some(stopped));
+        // A and B even collide in the same bucket.
+        let b = preview(2, Some(stopped));
+        for (n, frame, hash) in [(0, a.clone(), 1), (1, b, 257)] {
+            cache.ram.insert(key(n), frame, 64, Vec::new(), hash);
+            cache.pictures.remember(hash, key(n).time);
+        }
+        cache.ram.suspect_all();
+        assert!(!cache.reuse_picture(&key(2), 0, &[], &reads));
+        assert!(!cache.reuse_picture(&key(2), 513, &[], &reads));
+        let other = FrameKey {
+            request: 2,
+            ..key(2)
+        };
+        assert!(!cache.reuse_picture(&other, 1, &[], &reads));
+        assert!(cache.reuse_picture(&key(2), 1, &[], &reads));
+        assert!(Arc::ptr_eq(cache.ram.get(&key(2)).unwrap(), &a));
+        assert_eq!(cache.ram.suspect(&key(0)), Some(1));
+        assert_eq!(cache.ram.stats().bytes, 192);
+        assert!(!cache.reuse_picture(&key(3), 1, &[], &reads));
+        cache.ram.remove(&key(0));
+        assert_eq!(cache.ram.stats().bytes, 128);
+        // Only the new time depends on this path. Its own read trace must
+        // also invalidate it when the change is ignored by the layer list.
+        let path = PrimPath::new("/comps/main/layers/a").unwrap();
+        let change = StageEvent {
+            origin: EventOrigin::Local,
+            author: None,
+            sublayers: Vec::new(),
+            changes: vec![Change::AttrChanged {
+                path: path.clone(),
+                attr: "transform:opacity".into(),
+                range: TimeRange::ALL,
+            }],
+            notes: Vec::new(),
+        };
+        let deps = [bae_render::Dependency {
+            path,
+            time: key(3).time,
+        }];
+        assert!(cache.reuse_picture(&key(3), 1, &deps, &reads));
+        assert_eq!(cache.ram.invalidate(&change), 1);
+        assert!(!cache.ram.contains(&key(3)));
+        let traced = Arc::new(FrameReads::untracked());
+        assert!(cache.reuse_picture(&key(3), 1, &[], &traced));
+        assert_eq!(cache.ram.suspect_with(&change, |_| None, |_| true), 1);
+        assert_eq!(cache.ram.suspect(&key(3)), Some(1));
+        assert!(cache.ram.contains(&key(2)));
+        cache.ram.set_budget(0);
+        assert_eq!(cache.ram.stats().bytes, 0);
+        assert_eq!(Arc::strong_count(&a), 1);
+        cache.ram.set_budget(192);
+        assert!(!cache.reuse_picture(&key(4), 1, &[], &reads));
+        cache.ram.insert(key(3), a, 64, Vec::new(), 513);
+        assert!(!cache.reuse_picture(&key(4), 1, &[], &reads));
+        // Same time and key, but no verified readback or a stopped submission.
+        for generation in [None, Some(stopped.wrapping_add(1))] {
+            cache
+                .ram
+                .insert(key(3), preview(3, generation), 64, Vec::new(), 1);
+            assert!(!cache.reuse_picture(&key(4), 1, &[], &reads));
+        }
+    }
+
     /// The buffers frames are read into are used again: where there was no memory for the
     /// copy they hold the frame before, which must not get into RAM as this one, nor from
     /// there to the disk.
@@ -312,20 +413,9 @@ mod tests {
         };
         let (registry, spares) = (Arc::new(ViewportTextureRegistry::new()), Arc::default());
         let shown = |value: u8| {
-            let frame = RamFrame {
-                pixels: Pixels::new(ImageData {
-                    width: 4,
-                    height: 4,
-                    format: wgpu::TextureFormat::Rgba8Unorm,
-                    bytes_per_row: 16,
-                    data: vec![value; 64],
-                }),
-                rect: IRect::from_size(4, 4),
-                errors: Vec::new(),
-                channels: None,
-                working: None,
-            };
-            (frame.upload(&gpu, &registry, &spares, bae_model::Time(0))).expect("a frame")
+            preview(value, None)
+                .upload(&gpu, &registry, &spares, bae_model::Time(0))
+                .expect("a frame")
         };
         let read = |slot: &Slot, buffers| {
             Pending::start(&gpu, slot, buffers).and_then(|copy| copy.finish(&gpu, slot))

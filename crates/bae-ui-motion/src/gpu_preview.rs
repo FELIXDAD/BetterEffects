@@ -128,6 +128,13 @@ pub(super) struct PlaybackGraph {
     pub(super) key: Option<u64>,
 }
 
+impl PlaybackGraph {
+    pub(super) fn reuse_key(&self) -> Option<u64> {
+        self.key
+            .filter(|&key| key != 0 && self.frame.allows_preview_reuse())
+    }
+}
+
 pub(super) struct RenderEngine {
     files: Option<u64>,
     pub(super) channels: Option<Arc<ChannelFrame>>,
@@ -150,6 +157,8 @@ pub(super) struct RenderEngine {
     pub(super) content_key: Option<u64>,
     /// A frame shown without an effect is only for this pass.
     pub(super) effect_failed: bool,
+    /// Actual display transform of a complete, diagnostic-free render.
+    pub(super) reusable_display: Option<u64>,
     /// The display transform set on the renderer (its key).
     color: u64,
     /// The comp times rendered after this frame, in order (RAM preview,
@@ -183,6 +192,7 @@ impl RenderEngine {
             extended: false,
             content_key: None,
             effect_failed: false,
+            reusable_display: None,
             color: 0,
             ahead: Vec::new(),
             soon: Vec::new(),
@@ -334,6 +344,7 @@ impl RenderEngine {
             self.render_time = Some(started.elapsed());
         }
         self.effect_failed = frame.retry_effect;
+        self.reusable_display = frame.allows_preview_reuse().then_some(color);
         self.content_key = (frame.content_key).filter(|_| !self.renderer.display_waits());
         self.layer_times = (!frame.from_cache).then(|| (frame.comp.clone(), frame.layer_times));
         self.channels = ChannelFrame::from_comp(&self.renderer, rc);

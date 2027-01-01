@@ -462,8 +462,35 @@ fn landmarks(
     marks
 }
 
+/// Two recent times per bucket. Only hints: the RAM cache owns every
+/// picture and checks its full key again, including after eviction.
+#[derive(Default)]
+struct PictureTimes(Vec<[(u64, Time); 2]>);
+
+impl PictureTimes {
+    const BUCKETS: usize = 256;
+
+    fn remember(&mut self, content: u64, time: Time) {
+        if self.0.is_empty() {
+            self.0.resize(Self::BUCKETS, [(0, Time::ZERO); 2]);
+        }
+        let pair = &mut self.0[content as usize % Self::BUCKETS];
+        pair[1] = pair[0];
+        pair[0] = (content, time);
+    }
+
+    fn candidates(&self, content: u64) -> impl Iterator<Item = Time> + '_ {
+        self.0
+            .get(content as usize % Self::BUCKETS)
+            .into_iter()
+            .flatten()
+            .filter_map(move |&(key, time)| (content != 0 && key == content).then_some(time))
+    }
+}
+
 struct DisplayCache {
     frames: FrameCache<Arc<Slot>>,
+    pictures: PictureTimes,
     ram: kept::RamFrames,
     /// What `ram` was of other views.
     kept: kept::Kept,
@@ -499,6 +526,7 @@ impl Default for DisplayCache {
         Self {
             // Counts against the budget every viewer's frames share.
             frames: FrameCache::shared(64 << 20),
+            pictures: PictureTimes::default(),
             ram: FrameCache::shared_in(0, ram_budget),
             kept: kept::Kept::default(),
             ram_budget,
@@ -514,6 +542,47 @@ impl Default for DisplayCache {
 }
 
 impl DisplayCache {
+    fn reuse_picture(
+        &mut self,
+        key: &FrameKey,
+        content: u64,
+        deps: &[bae_render::Dependency],
+        reads: &Arc<FrameReads>,
+    ) -> bool {
+        let found = self.pictures.candidates(content).find_map(|old| {
+            if old == key.time {
+                return None;
+            }
+            let source = FrameKey {
+                time: old,
+                ..key.clone()
+            };
+            let frame = self.ram.by_content(&source, content)?;
+            (frame.reusable_at == Some(bae_gpu::stopped_submissions())).then(|| frame.clone())
+        });
+        let Some(frame) = found else {
+            return false;
+        };
+        // Charge the new time independently. Either entry may go first.
+        // Leave eviction and play-order decisions to normal delivery.
+        let bytes = frame.bytes();
+        if self.ram.content_hash(key).is_some()
+            || self.frames.content_hash(key).is_some()
+            || self.ram.stats().bytes.saturating_add(bytes) > self.ram.capacity()
+        {
+            return false;
+        }
+        self.ram
+            .insert(key.clone(), frame, bytes, deps.to_vec(), content);
+        if !self.ram.contains(key) {
+            return false;
+        }
+        self.ram.set_reads(key, reads.clone());
+        self.pictures.remember(content, key.time);
+        self.revision += 1;
+        true
+    }
+
     fn sync(
         &mut self,
         stage: &Stage,
@@ -531,6 +600,9 @@ impl DisplayCache {
         let previous = self.scene.replace(key.clone());
         // Another view: what there is of this one waits until it is shown again.
         let left = previous.as_ref().filter(|old| !old.same_view(key));
+        if left.is_some() || previous.as_ref().is_some_and(|old| old.float != key.float) {
+            self.pictures = PictureTimes::default();
+        }
         if let Some(old) = left {
             self.frames.clear();
             let none = FrameCache::shared_in(0, self.ram_budget);
@@ -558,6 +630,7 @@ impl DisplayCache {
         } else {
             self.frames.clear();
             self.ram.clear();
+            self.pictures = PictureTimes::default();
         }
         let _ = stage.changes_since(stage.revision());
         self.revision += 1;
@@ -1475,6 +1548,7 @@ impl PlaybackPreview {
         let mut state = self.shared.state.lock().unwrap();
         state.cache.frames.clear();
         state.cache.ram.clear();
+        state.cache.pictures = PictureTimes::default();
         state.cache.kept.clear();
         state.cache.uncached.clear();
         state.cache.revision += 1;
@@ -1772,6 +1846,7 @@ impl PlaybackPreview {
         let mut state = self.shared.state.lock().unwrap();
         state.cache.frames.invalidate(event);
         state.cache.ram.invalidate(event);
+        state.cache.pictures = PictureTimes::default();
         state.cache.kept.invalidate(event);
         state.cache.revision += 1;
     }
@@ -2804,6 +2879,45 @@ fn render_worker(
                 && job.errors.is_empty()
         });
         let same = same.map(|last| (last.slot.again(job.time), last.ram.clone()));
+        let reusable = graph.as_ref().and_then(|g| {
+            let reads = scene.reads.get()?;
+            if same.is_some()
+                || !job.errors.is_empty()
+                || scene.key.scope_source
+                || reads.dynamic
+                || reads.expressions
+                || shared.listens.load(std::sync::atomic::Ordering::Relaxed)
+            {
+                return None;
+            }
+            g.reuse_key()
+        });
+        engine.soon = {
+            let mut state = shared.state.lock().unwrap();
+            if let Some(key) = reusable
+                && !state.shutdown
+                && state.epoch == epoch
+                && state.queued.contains(&time)
+                && !state.failed.contains(&time)
+                && state
+                    .demand
+                    .as_ref()
+                    .is_some_and(|d| Arc::ptr_eq(&d.scene, &scene))
+                && state.cache.reuse_picture(&frame_key, key, &deps, &reads)
+            {
+                // Just like a confirmed frame, it is ready for next_upload.
+                // Never publish the old time or confirm its dependencies.
+                last = None;
+                state.queued.retain(|t| *t != time);
+                if let Some(demand) = &state.demand {
+                    demand.repaint.request_repaint();
+                }
+                drop(state);
+                shared.changed.notify_all();
+                continue;
+            }
+            state.soon(time)
+        };
         // The frame's render cost (what the disk cache and Adaptive
         // Resolution weigh): the CPU time of the render call plus the GPU
         // time of its own work, not the time it waited in the queue nor how
@@ -2824,7 +2938,6 @@ fn render_worker(
         engine.ahead = (1..=8)
             .map(|k| Time::from_flicks(job.time.flicks() + step.flicks() * k * stride))
             .collect();
-        engine.soon = shared.state.lock().unwrap().soon(job.time);
         // The parameters, the time or the comp changed, or playback
         // stopped (a new epoch): this frame is no longer wanted, and an AE
         // plug-in stuck on it is given up.
@@ -3086,6 +3199,11 @@ fn render_worker(
                     }
                 };
                 let pending = CacheWrite {
+                    reusable: !temporal
+                        && reusable == Some(slot.content_key)
+                        && engine.reusable_display == Some(scene.key.display)
+                        && slot.channels.is_none()
+                        && !shared.listens.load(std::sync::atomic::Ordering::Relaxed),
                     urgent,
                     copy,
                     ram,
@@ -3132,6 +3250,7 @@ enum Copy {
 /// Cache writes carry their time and scene generation independently of the
 /// order in which CPU copies finish. The GPU callback drives presentation.
 struct CacheWrite {
+    reusable: bool,
     urgent: bool,
     epoch: u64,
     scene: Arc<Scene>,
@@ -3181,7 +3300,10 @@ fn cache_worker(
                 match pending.and_then(|p| p.finish(&gpu, &write.slot)) {
                     Ok((frame, buffers)) => {
                         let _ = recycle.try_send(buffers);
-                        frame.map(Arc::new)
+                        frame.map(|mut frame| {
+                            frame.reusable_at = write.reusable.then_some(write.stopped);
+                            Arc::new(frame)
+                        })
                     }
                     Err(error) => {
                         tracing::warn!(%error, "RAM preview readback failed");
@@ -3324,10 +3446,14 @@ fn deliver(
                 u64::MAX,
             )
         }) {
+            let index = slot.same_as.is_none() && frame.reusable_at.is_some();
             cache
                 .ram
                 .insert(key.clone(), frame, bytes, deps.clone(), slot.content_key);
             cache.ram.set_reads(&key, reads.clone());
+            if index && cache.ram.contains(&key) {
+                cache.pictures.remember(slot.content_key, time);
+            }
         }
     }
     // Not drawn again for RAM until the playhead moves on.
