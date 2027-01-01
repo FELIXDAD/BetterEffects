@@ -518,6 +518,7 @@ mod preview;
 mod reveal;
 mod reveal_keys;
 mod search;
+mod shape_contents;
 mod sound;
 mod switches;
 mod system_menus;
