@@ -165,7 +165,13 @@ fn render_offscreen(
     if skin.is_some() || appearance.is_some() {
         let mut prefs = bae_prefs::Preferences::default();
         if let Some(skin) = skin {
-            prefs.set(bae_prefs::keys::SKIN, skin);
+            prefs.set(bae_prefs::keys::SKIN, skin.as_str());
+            if skin != bae_ui::skin::ADOBE {
+                anyhow::ensure!(
+                    bae_ui::skin::selected(&prefs).is_some_and(|s| s.id == skin),
+                    "the requested skin is unavailable: {skin}"
+                );
+            }
         }
         if let Some(mode) = appearance {
             anyhow::ensure!(
