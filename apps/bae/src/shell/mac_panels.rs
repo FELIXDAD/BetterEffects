@@ -23,6 +23,11 @@ unsafe extern "C" {
         create_comp: &mut bool,
         kind: &mut isize,
     ) -> *mut NSArray<NSURL>;
+    fn bae_output_panel(
+        view: *mut AnyObject,
+        labels: &NSArray<NSString>,
+        checked: bool,
+    ) -> *mut NSArray<NSString>;
     fn bae_dock_progress(percent: i32);
     fn bae_prepare_notifications();
     fn bae_render_notification(title: &NSString);
@@ -107,6 +112,35 @@ pub fn import(window: Option<&Window>, request: &OpenRequest) -> ImportSelection
             _ => bae_model::psd::ImportKind::Footage,
         },
     }
+}
+
+/// Output To returns the original URL's path and the optional subfolder.
+pub(super) fn output(
+    window: Option<&Window>,
+    request: &bae_ui::files::SaveRequest,
+    folder: &str,
+    checked: bool,
+) -> Option<(std::path::PathBuf, Option<String>)> {
+    let dir = request
+        .directory
+        .as_deref()
+        .and_then(|d| d.to_str())
+        .unwrap_or_default();
+    let extension = request.filters.first()?.1.first()?;
+    let fields = labels(&[
+        &request.title,
+        tr("Save in subfolder"),
+        folder,
+        dir,
+        &request.file_name,
+        extension,
+    ]);
+    // SAFETY: Synchronous on the main thread. The panel returns nil on
+    // cancel or a retained array with the path and optionally the folder.
+    let picked = unsafe { Retained::from_raw(bae_output_panel(view(window), &fields, checked)) }?;
+    let path = picked.objectAtIndex(0).to_string().into();
+    let name = (picked.count() > 1).then(|| picked.objectAtIndex(1).to_string());
+    Some((path, name))
 }
 
 pub struct NotificationWarmUp;
