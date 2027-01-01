@@ -563,10 +563,30 @@ impl Drawn {
 /// AEGP_RenderAndCheckoutFrame.
 pub(super) unsafe extern "C" fn render(
     h: Options,
-    _: ae::AEGP_RenderSuiteCheckForCancel,
-    _: ae::AEGP_CancelRefcon,
+    cancel: ae::AEGP_RenderSuiteCheckForCancel,
+    context: ae::AEGP_CancelRefcon,
     receipt: *mut ae::AEGP_FrameReceiptH,
 ) -> E {
+    // SAFETY: snapshot the options before polling and keep ownership of any
+    // receipt until the final poll returns. No callback borrows the handle.
+    unsafe {
+        if let Some(check) = cancel
+            && !h.is_null()
+        {
+            let mut snapshot = h.cast::<Asked>().read();
+            return super::render::cancellable(
+                check,
+                context,
+                receipt,
+                |out| item_picture(std::ptr::from_mut(&mut snapshot).cast(), out),
+                super::render::checkin,
+            );
+        }
+        item_picture(h, receipt)
+    }
+}
+
+unsafe fn item_picture(h: Options, receipt: *mut ae::AEGP_FrameReceiptH) -> E {
     // SAFETY: the plug-in's out value and handle.
     let (Some(out), Some(asked)) = (unsafe { (fresh(receipt), asked(h)) }) else {
         return bad();

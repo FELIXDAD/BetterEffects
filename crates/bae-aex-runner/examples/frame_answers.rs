@@ -81,6 +81,20 @@ fn rows(bytes: &[u8], stride: usize, count: usize) -> String {
     out
 }
 
+unsafe extern "C" fn cancel_now(context: *mut std::ffi::c_void, flag: *mut ae::A_Boolean) -> E {
+    // SAFETY: the count lives on our stack for the whole synchronous request.
+    // The host gives the callback a writable flag for each poll.
+    unsafe {
+        if let Some(count) = context.cast::<AtomicU32>().as_ref() {
+            count.fetch_add(1, Ordering::Relaxed);
+        }
+        if let Some(flag) = flag.as_mut() {
+            *flag = 1;
+        }
+    }
+    0
+}
+
 /// # Safety
 /// A successful 8-bit checkout of the test composition.
 unsafe fn describe(
@@ -237,6 +251,26 @@ unsafe fn observe() -> Option<()> {
             || h.is_null()
         {
             return None;
+        }
+        let mut polls = AtomicU32::new(0);
+        let mut picture = null_mut();
+        let err = r.AEGP_RenderAndCheckoutLayerFrame.unwrap()(
+            h,
+            Some(cancel_now),
+            (&raw mut polls).cast(),
+            &mut picture,
+        );
+        record(
+            "synchronous cancel",
+            err,
+            &format!(
+                "polls={} frame={}",
+                polls.load(Ordering::Relaxed),
+                !picture.is_null()
+            ),
+        );
+        if !picture.is_null() {
+            r.AEGP_CheckinFrame.unwrap()(picture);
         }
         for cancel in [false, true] {
             let mut id = 0;
