@@ -1539,11 +1539,17 @@ fn frames_through(
     >,
     pictures: Pictures,
 ) -> Frames {
-    Box::new(move |at, scale| {
+    Box::new(move |at, scale, item| {
         let mut line = line.lock().ok()?;
         let _turn = general::turn();
         let (pipe, input) = &mut *line;
-        write_message(pipe, &Reply::DialogFrame(at, scale)).ok()?;
+        let ask = match item {
+            Some(view) if std::env::var_os("BAE_AEX_ITEM_VIEW").is_some() => {
+                Reply::DialogItem(at, scale, view)
+            }
+            _ => Reply::DialogFrame(at, scale),
+        };
+        write_message(pipe, &ask).ok()?;
         let bytes = read_message(input).ok()?;
         let Request::DialogPixels { size: [w, h], shm } = serde_json::from_slice(&bytes).ok()?
         else {

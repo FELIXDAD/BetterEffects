@@ -1345,7 +1345,7 @@ pub(super) mod tests {
                 let mut request = dialog(DialogAction::Event(draw), vec![ParamValue::Float(1.0)]);
                 request.context.animation.document = revision;
                 let asks = Asks {
-                    frames: Box::new(|_, _| {
+                    frames: Box::new(|_, _, _| {
                         STEPS.lock().unwrap().push("pixels");
                         Some(([1, 1], vec![255; 4]))
                     }),

@@ -1,11 +1,12 @@
 //! Interactive selectors run on the main thread of a dedicated runner.
 
 use super::*;
-use bae_aex_host::ipc::{Dialog, DialogAction, DialogResult, ParamUi};
+use bae_aex_host::ipc::{Dialog, DialogAction, DialogResult, ItemView, ParamUi};
 use bae_aex_host::ui::Rgba;
 use bae_model::Value;
 
-pub type Frames = Box<dyn FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)> + Send>;
+pub type Frames =
+    Box<dyn FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)> + Send>;
 
 /// See `bae_aex_host::ipc::PickColor`.
 pub type Pick = Box<dyn FnMut(&str, Rgba) -> Option<Rgba> + Send>;
@@ -27,7 +28,7 @@ impl Asks {
     /// For a question no pixels and no windows belong to.
     pub fn none() -> Self {
         Asks {
-            frames: Box::new(|_, _| None),
+            frames: Box::new(|_, _, _| None),
             pick: Box::new(|_, _| None),
             sample: Box::new(|_| None),
         }
@@ -71,7 +72,16 @@ impl Session {
     }
 
     pub(crate) fn pixels(&self, time: LayerTime, scale: u32) -> Option<([u32; 2], Vec<u8>)> {
-        let (size, bytes) = self.frames.lock().ok()?(time, scale)?;
+        self.preview(time, scale, None)
+    }
+
+    pub(crate) fn preview(
+        &self,
+        time: LayerTime,
+        scale: u32,
+        item: Option<ItemView>,
+    ) -> Option<([u32; 2], Vec<u8>)> {
+        let (size, bytes) = self.frames.lock().ok()?(time, scale, item)?;
         let [w, h] = size;
         let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
         (len > 0 && len == bytes.len()).then_some((size, bytes))

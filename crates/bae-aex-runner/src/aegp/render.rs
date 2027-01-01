@@ -1479,7 +1479,7 @@ mod tests {
     }
 
     #[test]
-    fn dialog_checks_out_the_current_item_without_an_idle_script() {
+    fn the_current_item_receives_view_switches_and_its_own_region() {
         use super::super::{pictures, script};
         use crate::host::dialog::{Asks, Session};
         let mut input = World {
@@ -1495,9 +1495,16 @@ mod tests {
                 ..Default::default()
             });
             call.dialog = Some(Box::new(Session::new(Asks {
-                frames: Box::new(|at, scale| {
-                    (at.time == 12 && at.scale == 30 && scale == 1)
-                        .then(|| ([2, 1], vec![255, 0, 0, 0, 85, 14, 0, 0]))
+                frames: Box::new(|at, scale, item| {
+                    (at.time == 12
+                        && at.scale == 30
+                        && scale == 1
+                        && item
+                            == Some(bae_aex_host::ipc::ItemView {
+                                draft: true,
+                                guides: true,
+                            }))
+                    .then(|| ([2, 1], vec![255, 0, 0, 0, 85, 14, 0, 0]))
                 }),
                 ..Asks::none()
             })));
@@ -1519,6 +1526,11 @@ mod tests {
                     ok()
                 );
                 assert_eq!(suite.AEGP_SetTime.unwrap()(options, time), ok());
+                assert_eq!(
+                    suite.AEGP_SetRenderQuality.unwrap()(options, ae::AEGP_ItemQuality_DRAFT as _),
+                    ok()
+                );
+                assert_eq!(suite.AEGP_SetRenderGuideLayers.unwrap()(options, 1), ok());
                 // Only the second pixel, with its premultiplied red made straight.
                 let region = ae::A_LRect {
                     left: 1,
@@ -1564,7 +1576,7 @@ mod tests {
                 ..Default::default()
             });
             call.dialog = Some(Box::new(Session::new(Asks {
-                frames: Box::new(|at, _| Some(([1, 1], vec![255, at.time as u8, 0, 0]))),
+                frames: Box::new(|at, _, _| Some(([1, 1], vec![255, at.time as u8, 0, 0]))),
                 ..Asks::none()
             })));
             let ro = pictures::options_suite(ae::kAEGPRenderOptionsSuiteVersion4 as i32).unwrap();
@@ -1628,7 +1640,8 @@ mod tests {
             // SAFETY: a zeroed definition is the input layer.
             frame.defs.push(unsafe { std::mem::zeroed() });
             let asks = crate::host::dialog::Asks {
-                frames: Box::new(|at, scale| {
+                frames: Box::new(|at, scale, item| {
+                    assert!(item.is_none());
                     assert_eq!(scale, 1);
                     Some(([2, 1], vec![255, at.time as u8, 10, 20, 255, 0, 0, 0]))
                 }),
