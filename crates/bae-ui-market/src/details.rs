@@ -93,6 +93,11 @@ impl MarketPanel {
     /// installed.
     fn places_ui(&mut self, ui: &mut Ui, service: &Arc<Service>, listing: &Listing) {
         let there = service.state().installed(&listing.id).cloned();
+        #[cfg(target_os = "linux")]
+        if place::panels_only(listing) {
+            ui.add(egui::Label::new(tr(crate::PANEL_UNAVAILABLE)).wrap());
+            return;
+        }
         let Some(there) = there else {
             let text = tr("Will be in {place}");
             let text = text.replace("{place}", &place::of_kind(listing.kind));

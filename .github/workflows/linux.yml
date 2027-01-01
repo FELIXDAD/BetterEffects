@@ -1,0 +1,81 @@
+# Verify the existing local builds. No build, packaging or release writes.
+name: Linux desktop check
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Draft release tag (e.g. v0.2.18)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  start:
+    name: start / ${{ matrix.os }}
+    # GitHub only lists draft releases to callers with push access. Never put
+    # credentials in the checkout or pass GH_TOKEN to the downloaded program.
+    permissions:
+      contents: write
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch the two assets of the exact draft and check their digests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || { echo "Invalid version tag" >&2; exit 1; }
+          mkdir package
+          cd package
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -es --arg tag "$TAG" '
+              add | map(select(.draft == true and .tag_name == $tag))
+              | if length == 1 then .[0].assets else error("Expected one matching draft") end
+            ' > assets.json
+          for suffix in tar.gz AppImage; do
+            file="BAE-${TAG#v}-x86_64-linux.$suffix"
+            asset="$(jq -er --arg file "$file" '
+              map(select(.name == $file and .state == "uploaded"))
+              | if length == 1 then .[0] else error("Missing or duplicate " + $file) end
+              | [.id, .digest] | @tsv
+            ' assets.json)"
+            IFS=$'\t' read -r id digest <<< "$asset"
+            [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+            gh api "repos/$GITHUB_REPOSITORY/releases/assets/$id" \
+              -H 'Accept: application/octet-stream' > "$file"
+            printf '%s  %s\n' "${digest#sha256:}" "$file" >> SHA256SUMS-linux.txt
+          done
+          sha256sum -c SHA256SUMS-linux.txt
+          cat SHA256SUMS-linux.txt
+      - name: A screen, a graphics driver, a font
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb xauth xdotool imagemagick mesa-vulkan-drivers libvulkan1 \
+            libxkbcommon-x11-0 fonts-noto-cjk desktop-file-utils shared-mime-info libglib2.0-bin ffmpeg xz-utils locales dbus-x11
+          sudo locale-gen zh_CN.UTF-8
+      - name: Install and start both packages
+        env:
+          BAE_CHECK_DECODER_FIRST: ${{ matrix.os == 'ubuntu-24.04' && 'website' || 'github' }}
+        run: |
+          mkdir out
+          cp package/SHA256SUMS-linux.txt out/
+          dbus-run-session -- tools/linux/start_check.sh package/BAE-*-linux.tar.gz out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-start-${{ matrix.os }}
+          path: out
+          if-no-files-found: warn
+          retention-days: 7

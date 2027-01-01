@@ -576,3 +576,44 @@ fn a_plug_in_is_searched_for_and_looked_at() {
     h.step();
     assert!(h.query_by_label("Halftone").is_none());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_panel_notice_on_the_card_and_details_leaves_other_installs_available() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("market/entries");
+    fs::create_dir_all(&folder).unwrap();
+    for (name, shelves) in [
+        ("Markup", &["panel"][..]),
+        ("Spline", &["tool"]),
+        ("Square", &["composition-preset"]),
+        ("Hybrid", &["panel", "tool"]),
+    ] {
+        let slug = name.to_ascii_lowercase();
+        let entry = serde_json::json!({
+            "id":format!("org.example.{slug}"), "kind":"script", "shelves":shelves,
+            "name":{"en":name}, "summary":{"en":"Example"}, "author":{"name":"Example"},
+            "license":"Apache-2.0", "category":"workflow",
+            "versions":[{"version":"1.0.0", "published":"2026-12-28", "level":"script",
+                "fingerprint":"f", "package":{"url":"example.baeplugin","size":1,"sha256":"00"}}]
+        });
+        fs::write(folder.join(format!("{slug}.json")), entry.to_string()).unwrap();
+    }
+    let mut h = open(root.path());
+    h.state_mut().panel.search = "Markup".into();
+    until(&mut h, "panel card", |h| {
+        h.query_by_label("Markup").is_some()
+    });
+    let notice = "Extension panels are not yet supported on Linux.";
+    assert!(h.query_by_label(notice).is_some());
+    click(&mut h, "Markup");
+    assert!(h.query_by_label("Report a Problem").is_some());
+    assert!(h.query_by_label(notice).is_some());
+    click(&mut h, "Back");
+    for name in ["Spline", "Square", "Hybrid"] {
+        h.state_mut().panel.search = name.into();
+        h.step();
+        assert!(h.query_by_label(&format!("Install {name}")).is_some());
+        assert!(h.query_by_label(notice).is_none());
+    }
+}

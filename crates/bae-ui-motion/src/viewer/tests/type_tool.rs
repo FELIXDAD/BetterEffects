@@ -83,6 +83,20 @@ fn type_tool_click_and_type_makes_point_text() {
     assert_eq!(one(&r, "text.create")["text"], "C");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn wayland_enables_the_input_method_before_the_first_keystroke() {
+    let mut h = H::new();
+    h.tools().lock().set(Tool::TypeHorizontal);
+    assert!(h.ime_cursor.is_none());
+    h.click(100.0, 200.0, Modifiers::NONE);
+    let caret = h.ime_cursor.expect("the first letter must go to the IME");
+    assert!(caret.height() > 0.0);
+    h.type_text(vec![Event::Ime(egui::ImeEvent::Commit("你好".into()))]);
+    let r = h.commit_text();
+    assert_eq!(one(&r, "text.create")["text"], "你好");
+}
+
 #[test]
 fn type_tool_takes_input_method_composition() {
     let mut h = H::new();

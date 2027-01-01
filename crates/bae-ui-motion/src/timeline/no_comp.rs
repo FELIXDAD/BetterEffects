@@ -49,7 +49,7 @@ impl TimelinePanel {
         right: f32,
     ) {
         let [head, colrow, body, foot] = bands(full);
-        self.search_ui(ui, head, cols);
+        self.search_ui(ui, head, cols, head.left());
         let p = ui.painter().clone();
         for (nth, icon) in [
             Icon::GraphEditor,

@@ -795,9 +795,15 @@ pub(crate) fn show(
                 if bae_model::effect::left_out(&match_name).is_none() {
                     ui.horizontal(|ui| {
                         ui.add_space(24.0);
+                        #[cfg(not(target_os = "linux"))]
                         let hint = tr("Why: see Preferences > Plug-in & Script Folders");
+                        #[cfg(target_os = "linux")]
+                        let hint = tr("Linux cannot run AE plug-ins. The effect and its settings are preserved.");
                         let text = egui::RichText::new(hint).color(color::TEXT_DISABLED);
+                        #[cfg(not(target_os = "linux"))]
                         ui.add(egui::Label::new(text).truncate());
+                        #[cfg(target_os = "linux")]
+                        ui.add(egui::Label::new(text).wrap());
                     });
                 }
             }

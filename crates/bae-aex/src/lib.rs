@@ -230,7 +230,7 @@ pub fn runner_exe() -> Option<PathBuf> {
 pub fn unused(again: Option<&Again>) -> Vec<catalog::Unused> {
     match again {
         Some(again) => again.known.unused(),
-        None if runner_exe().is_none() => vec![no_runner()],
+        None if !cfg!(target_os = "linux") && runner_exe().is_none() => vec![no_runner()],
         None => Vec::new(),
     }
 }
@@ -335,6 +335,11 @@ pub enum Reading {
 /// Registers the installed AE effects, reading the plug-ins as `reading` says. Needs the
 /// plugin runtime and the app's folders in the resources.
 pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
+    // Linux ships no host for Windows or macOS AE binaries. Preserve the
+    // effects in the document and report them when that document is opened.
+    if cfg!(target_os = "linux") {
+        return;
+    }
     // The frame passes compile at startup, not on the first plug-in frame.
     let owner = bae_app::Owner::plugin(catalog::OWNER);
     let _ = app.registry::<dyn bae_gpu::warm_up::WarmUp>().register_arc(

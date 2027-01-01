@@ -7,6 +7,15 @@ use std::fs;
 use super::*;
 use egui_kittest::kittest::Queryable as _;
 
+fn check_webview_notice(h: &Ui) {
+    let message = "Extension panels are not yet supported on Linux.";
+    assert_eq!(
+        bae_ui::i18n::translation(message),
+        Some("Linux 版暂不支持扩展面板")
+    );
+    assert!(h.query_by_label(bae_ui::tr(message)).is_some());
+}
+
 /// A signed AE extension with a panel, in `<home>/data/CEP/extensions`.
 fn write_extension(home: &Path, id: &str, name: &str) {
     let dir = home.join("data/CEP/extensions").join(format!("{id}.panel"));
@@ -146,6 +155,11 @@ fn extensions_are_window_extensions_panels() {
         .unwrap()
         .clone();
     let drawn = frame.take();
+    if cfg!(target_os = "linux") {
+        assert!(drawn.placements.is_empty());
+        check_webview_notice(&h);
+        return;
+    }
     let placed = drawn
         .placements
         .iter()
@@ -344,14 +358,19 @@ fn modal_dialog_extensions_open_as_modal_dialogs() {
         .unwrap()
         .clone();
     let drawn = frame.take();
-    let placed = drawn
-        .placements
-        .iter()
-        .find(|p| p.key == key)
-        .expect("placed");
-    assert_eq!(placed.rect.size(), egui::vec2(320.0, 200.0));
-    assert!(placed.over.is_empty() && !placed.inert, "{placed:?}");
-    assert_eq!(frame.modal_panel(), Some(placed.panel.clone()));
+    if cfg!(target_os = "linux") {
+        assert!(drawn.placements.is_empty());
+        check_webview_notice(&h);
+    } else {
+        let placed = drawn
+            .placements
+            .iter()
+            .find(|p| p.key == key)
+            .expect("placed");
+        assert_eq!(placed.rect.size(), egui::vec2(320.0, 200.0));
+        assert!(placed.over.is_empty() && !placed.inert, "{placed:?}");
+        assert_eq!(frame.modal_panel(), Some(placed.panel.clone()));
+    }
 
     // A warning raised by the page gets the keyboard, even though its owner
     // was already modal. Dismissing it leaves the extension open and usable.
