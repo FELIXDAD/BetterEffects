@@ -83,6 +83,28 @@ pub(crate) fn authority(s: &str) -> bool {
         && port.parse::<u16>().is_ok()
 }
 
+/// The first name is the server the owner trusts via system TLS. Every
+/// additional route must present that same public key before use.
+pub fn server_addresses(input: &str) -> Option<Vec<String>> {
+    if input.len() > LIMIT {
+        return None;
+    }
+    let mut result = Vec::new();
+    for field in input.strip_prefix("wss://")?.split([',', '，']) {
+        let field = field.trim().trim_end_matches('/');
+        let address = if field.ends_with(']') || !field.contains(':') {
+            format!("{field}:443")
+        } else {
+            field.to_owned()
+        };
+        if result.len() >= 3 || !authority(&address) || result.contains(&address) {
+            return None;
+        }
+        result.push(address);
+    }
+    Some(result)
+}
+
 impl Invitation {
     /// One version, one field order. No userinfo, request query, escaping of
     /// separators, optional credentials, duplicate keys or implicit ports.
@@ -217,5 +239,31 @@ mod tests {
             Some(None)
         ));
         assert!(incoming(&[PathBuf::from("ordinary.bae")]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod server_tests {
+    #[test]
+    fn one_server_accepts_up_to_three_distinct_authorities() {
+        let parse = super::server_addresses;
+        let result = parse("wss://studio.test,192.168.20.2:8431，100.78.1.3:7341").unwrap();
+        assert_eq!(
+            result,
+            ["studio.test:443", "192.168.20.2:8431", "100.78.1.3:7341"]
+        );
+        assert_eq!(parse("wss://[fd00::1]").unwrap(), ["[fd00::1]:443"]);
+        for value in [
+            "ws://studio.test",
+            "wss://studio.test,studio.test:443",
+            "wss://127.0.0.1",
+            "wss://studio.test,",
+            "wss://a.test,b.test,c.test,d.test",
+            "wss://studio.test/?token=abc",
+            "wss://studio.test,https://b.test",
+            "wss://studio.test,192.168.1.4:0",
+        ] {
+            assert!(parse(value).is_none());
+        }
     }
 }

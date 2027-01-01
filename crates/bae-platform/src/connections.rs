@@ -12,6 +12,10 @@ pub enum Place {
     Folder(PathBuf),
 }
 
+/// Available only inside a live local sharing session. The callback holds
+/// a weak handle so an invitation dialog cannot keep the service running.
+pub type Retire = Arc<dyn Fn() -> Result<(), Error> + Send + Sync>;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Peer {
     pub addresses: Vec<String>,
@@ -23,6 +27,13 @@ pub struct Peer {
     /// Hosted locally only when this computer possesses the matching key.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hosted: bool,
+    /// Set only after verifying a manually configured owner's access.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub managed: bool,
+    #[serde(skip)]
+    pub retire: Arc<std::sync::Mutex<Option<Retire>>>,
+    #[serde(skip)]
+    pub moved_from: Option<Uuid>,
     /// Worker-only launch details. Never accept a data directory from disk.
     #[serde(skip)]
     pub host_dir: Option<PathBuf>,
@@ -36,6 +47,7 @@ pub struct Peer {
 impl PartialEq for Peer {
     fn eq(&self, other: &Self) -> bool {
         self.hosted == other.hosted
+            && self.managed == other.managed
             && self.addresses == other.addresses
             && self.fingerprint == other.fingerprint
     }
@@ -56,6 +68,9 @@ impl Peer {
             addresses,
             fingerprint,
             hosted: false,
+            managed: false,
+            retire: Arc::default(),
+            moved_from: None,
             host_dir: None,
             share_name: None,
             selected: Arc::default(),
@@ -77,7 +92,8 @@ impl Peer {
     }
 
     pub fn valid(&self) -> bool {
-        (1..=3).contains(&self.addresses.len())
+        !(self.hosted && self.managed)
+            && (1..=3).contains(&self.addresses.len())
             && self
                 .addresses
                 .iter()
@@ -102,6 +118,23 @@ pub struct Team {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct List {
     teams: Vec<Team>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    server: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    local: bool,
+}
+
+impl List {
+    fn destination(&mut self, team: &Team) {
+        if let Place::Secure(peer) = &team.place {
+            if peer.managed && (self.server.is_none() || peer.share_name.is_some()) {
+                self.server = Some(team.id);
+                self.local = false;
+            } else if peer.hosted && peer.share_name.is_some() && self.server.is_some() {
+                self.local = true;
+            }
+        }
+    }
 }
 
 impl VersionedSettings for List {
@@ -165,6 +198,17 @@ impl Book {
         }
     }
 
+    pub fn server(&self) -> Option<&Team> {
+        let id = self.list.server?;
+        self.list.teams.iter().find(|t| {
+            t.id == id && t.key.is_some() && matches!(&t.place, Place::Secure(p) if p.managed)
+        })
+    }
+
+    pub fn share_locally(&self) -> bool {
+        self.list.local || self.server().is_none()
+    }
+
     pub fn entries(&self) -> &[Team] {
         &self.list.teams
     }
@@ -218,6 +262,8 @@ impl Book {
                     .is_ok_and(|value| value.as_deref() == secret)
             {
                 let id = existing.id;
+                existing.place = place;
+                next.destination(&existing);
                 next.teams.insert(0, existing);
                 self.commit(next, None)?;
                 return Ok(id);
@@ -243,6 +289,7 @@ impl Book {
             self.keys.insert(key, value.as_bytes())?;
         }
         let id = team.id;
+        next.destination(&team);
         next.teams.insert(0, team);
         let result = self.commit(next, old);
         if result.is_err()
@@ -280,6 +327,10 @@ impl Book {
             .position(|t| t.id == id)
             .ok_or(Error::Missing)?;
         let old = next.teams.remove(i).account();
+        if next.server == Some(id) {
+            next.server = None;
+            next.local = false;
+        }
         self.commit(next, old)
     }
 
@@ -354,6 +405,8 @@ impl Team {
             Place::Secure(peer) => {
                 if peer.hosted {
                     h.update(b"owner\0");
+                } else if peer.managed {
+                    h.update(b"managed\0");
                 }
                 h.update(b"secure\0").update(peer.fingerprint.as_bytes());
                 for address in &peer.addresses {

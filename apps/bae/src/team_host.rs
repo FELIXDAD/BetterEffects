@@ -74,7 +74,7 @@ impl bae_sync::HubStream for Incoming {
 }
 
 #[derive(Default)]
-pub(crate) struct Server(Mutex<Option<RunningHub>>);
+pub(crate) struct Server(Arc<Mutex<Option<RunningHub>>>);
 
 impl Server {
     pub(crate) fn ensure(
@@ -118,6 +118,13 @@ impl Server {
                 .map(|s| Box::new(Incoming(s)) as Box<dyn bae_sync::HubStream>)
         });
         *active = Some(bae_hub::start_secure(config, sockets, accept).map_err(|_| failed())?);
+        let weak = Arc::downgrade(&self.0);
+        *peer.retire.lock().map_err(|_| failed())? = Some(Arc::new(move || {
+            let state = weak.upgrade().ok_or(Error::Missing)?;
+            let mut active = state.lock().map_err(|_| Error::Unavailable)?;
+            let host = active.as_mut().ok_or(Error::Missing)?;
+            host.retire_local().map_err(|_| Error::Settings)
+        }));
         Ok(())
     }
 }

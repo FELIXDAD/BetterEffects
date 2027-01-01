@@ -247,3 +247,43 @@ fn a_local_service_can_move_adapters_without_retargeting_an_invited_team() {
     };
     assert!(peer.hosted && peer.host_dir.is_none());
 }
+
+#[test]
+fn only_an_owner_server_is_reused_and_the_last_destination_survives_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(dir.path());
+    let keys = Arc::new(Memory::default());
+    let mut book = Book::with_keys(&dirs, keys.clone()).unwrap();
+    let remote = || Peer::new(vec!["studio.test:443".into()], "a".repeat(64));
+    let local = || {
+        let mut p = Peer::new(vec!["192.168.10.2:7341".into()], "b".repeat(64));
+        p.hosted = true;
+        p.share_name = Some("Local".into());
+        Place::Secure(p)
+    };
+    book.remember("Incoming", Place::Secure(remote()), "A", Some("invited"))
+        .unwrap();
+    assert!(book.server().is_none() && book.share_locally());
+    let mut owner = remote();
+    owner.managed = true;
+    owner.share_name = Some("Main".into());
+    let id = book
+        .remember("Main", Place::Secure(owner.clone()), "A", Some("owner"))
+        .unwrap();
+    assert_eq!(book.server().unwrap().id, id);
+    assert!(!book.share_locally());
+    book.remember("Local", local(), "Local", Some("local"))
+        .unwrap();
+    owner.share_name = None;
+    book.remember("Main", Place::Secure(owner.clone()), "A", Some("owner"))
+        .unwrap();
+    let mut book = Book::with_keys(&dirs, keys).unwrap();
+    assert!(book.share_locally());
+    assert_eq!(book.server().unwrap().id, id);
+    owner.share_name = Some("Main".into());
+    book.remember("Main", Place::Secure(owner), "A", Some("owner"))
+        .unwrap();
+    assert!(!book.share_locally());
+    book.remove(id).unwrap();
+    assert!(book.share_locally() && book.server().is_none());
+}

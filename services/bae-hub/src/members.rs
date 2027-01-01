@@ -72,6 +72,8 @@ struct Member {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Records {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    retired: bool,
     invites: Vec<Invitation>,
     members: Vec<Member>,
 }
@@ -126,6 +128,9 @@ impl Membership {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Records::default(),
             Err(e) => return Err(HubError::io(&path)(e)),
         };
+        if records.retired {
+            return Err(HubError::Config("this local share has moved".into()));
+        }
         Ok(Self {
             path,
             state: Mutex::new(State {
@@ -153,6 +158,30 @@ impl Membership {
             return Err(Error::Storage);
         }
         state.records = next;
+        Ok(())
+    }
+
+    /// Make the transition durable before disconnecting any live devices.
+    /// All invitations, pairing codes and previously redeemed keys belong
+    /// to this local service only. Its project data remains on disk.
+    pub(crate) fn retire(&self) -> Result<(), Error> {
+        let mut state = self.state.lock().map_err(|_| Error::Storage)?;
+        let revoked: Vec<_> = state
+            .records
+            .members
+            .iter()
+            .map(|m| m.revoked.clone())
+            .collect();
+        self.save(
+            &mut state,
+            Records {
+                retired: true,
+                ..Records::default()
+            },
+        )?;
+        for flag in revoked {
+            flag.store(true, Ordering::Release);
+        }
         Ok(())
     }
 
@@ -193,6 +222,9 @@ impl Membership {
         let mut state = self.state.lock().map_err(|_| Error::Storage)?;
         let now = unix_time()?;
         let records = &state.records;
+        if records.retired {
+            return Err(Error::Expired);
+        }
         match req {
             Request::Members { project } => {
                 let rows = records
