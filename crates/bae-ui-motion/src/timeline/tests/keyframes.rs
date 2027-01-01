@@ -1263,7 +1263,7 @@ fn skin_key_shapes_keep_their_centers_and_drag_targets() {
         let from = c + vec2(25., 35.);
         let to = c + vec2(7., 0.);
         h.drag(&mut tl, from, to, Modifiers::NONE);
-        assert_eq!(h.session().lock().selected_keys, [key.clone()]);
+        assert_eq!(h.session().lock().selected_keys, [key]);
     });
     style.timeline.key = Key::Diamond;
     style.timeline.key_size = 7.;
@@ -1288,11 +1288,12 @@ fn skin_key_styles_preserve_mixed_interpolation_and_roving() {
     theme::with_skin_style(style, || {
         let center = pos2(50., 30.);
         let mut k = bae_model::Keyframe::hold(1.);
-        let out = ctx.run_ui(Default::default(), |ui| {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
             paint_key(ui.painter(), center, &k, false);
             k.flags.roving = true;
             paint_key(ui.painter(), center + vec2(50., 0.), &k, true);
         });
+        out.textures_delta.clear();
         assert!(out.shapes.iter().any(|s| matches!(&s.shape,
             egui::Shape::Path(path) if path.points.contains(&(center + vec2(6., 7.5)))
         )));
