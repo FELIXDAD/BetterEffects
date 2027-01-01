@@ -250,6 +250,7 @@ fn is_code(s: &str) -> bool {
 #[derive(Default)]
 pub(crate) struct Form {
     input: String,
+    focused: bool,
     choices: Vec<Team>,
     selected: usize,
     confirmed: Option<Invitation>,
@@ -619,11 +620,17 @@ impl Form {
             } else if !busy {
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut self.input)
+                        .id(id.with("invitation-entry"))
                         .desired_width(470.)
                         .char_limit(1024)
                         .hint_text(tr("Invitation link or six-digit code"))
                         .password(true),
                 );
+                if !self.focused {
+                    response.request_focus();
+                    dialog::select_all(ctx, response.id, &self.input);
+                    self.focused = true;
+                }
                 if response.changed() {
                     self.error = None;
                 }
