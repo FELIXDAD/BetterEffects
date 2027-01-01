@@ -973,4 +973,44 @@ fn live_update_off_defers_graph_and_timeline_keys_until_release() {
 
 mod linked;
 
+#[test]
+fn speed_box_yields_to_one_sided_rotation_endpoints() {
+    for incoming in [true, false] {
+        let mut h = H::new();
+        h.keys(ROT, &[(1., float(0.)), (3., float(45.))]);
+        let keys = [h.key(ROT, 1.), h.key(ROT, 3.)];
+        let key = &keys[usize::from(incoming)];
+        let mode = if incoming { "ease_in" } else { "ease_out" };
+        h.run("key.ease", json!({"keys":[key],"mode":mode}));
+        h.session().lock().selected_keys = keys.to_vec();
+        let mut tl = h.graph();
+        tl.graph_editor().settings.graph_type = crate::graph::GraphType::Speed;
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        assert!(tl.graph_editor().last.selection_box.is_some());
+        let point = key_pos(&mut tl, key, 0);
+        let handle = handle_pos(&mut tl, key, !incoming);
+        assert!((handle.y - vaxis(&mut tl, ROT).y(0.)).abs() < 0.1);
+        h.click(&mut tl, point, Modifiers::NONE);
+        assert_eq!(h.session().lock().selected_keys, std::slice::from_ref(key));
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        assert!(tl.graph_editor().last.selection_box.is_none());
+        let before = h.spec(ROT);
+        let from = handle_pos(&mut tl, key, !incoming);
+        let by = vec2(if incoming { -16. } else { 16. }, -32.);
+        let r = h.drag(&mut tl, from, from + by, Modifiers::NONE);
+        assert_eq!(r.invocations.len(), 1);
+        h.apply(&r);
+        let after = h.spec(ROT);
+        let k = &after.keyframes[&key.time];
+        let ease = if incoming {
+            k.ease_in[0]
+        } else {
+            k.ease_out[0]
+        };
+        assert!(ease.speed > 0. && ease.influence > 34.);
+        assert_eq!(k.value, before.keyframes[&key.time].value);
+        h.undo();
+        assert_eq!(h.spec(ROT), before);
+    }
+}
 mod remap;
