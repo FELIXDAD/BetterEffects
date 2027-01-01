@@ -1,0 +1,63 @@
+name: Skin mac-align
+on:
+  push:
+    branches: [tmp/skin-018-mac-align]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Save verification driver outside source revisions
+        run: cp .github/skin-qa.py run-skin-qa.py
+      - name: Build the integrated Mac app for screenshots
+        if: always() && !cancelled()
+        run: python run-skin-qa.py build full 1
+      - name: BAE full screen and timeline rows at both extremes
+        if: always() && !cancelled()
+        run: python run-skin-qa.py demo
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: skin-018-screen-${{ runner.os }}
+          path: out-skin/shots
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Verify the Classic control geometry
+        if: always() && !cancelled()
+        run: python run-skin-qa.py capture classic
+      - name: Build the Mac reference with the same screenshot clock
+        if: always() && !cancelled()
+        run: python run-skin-qa.py build 3863 2
+      - name: Capture matching originals on the same host
+        if: always() && !cancelled()
+        run: python run-skin-qa.py capture parent
+      - name: Compare every pixel
+        if: always() && !cancelled()
+        run: python run-skin-qa.py pixels
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: skin-018-pixels-${{ runner.os }}
+          path: out-skin/shots
+          if-no-files-found: warn
+          retention-days: 7
+
