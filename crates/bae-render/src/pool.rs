@@ -483,6 +483,7 @@ impl TexturePool {
             .filter(|&i| self.slots[i].is_free())
             .collect();
         free.sort_by_key(|&i| std::cmp::Reverse(self.slots[i].last_used));
+        let compact = self.compact_preview();
         let mut working = self.working_budget;
         // Final output only takes textures of the very same size. Of large ones, as layers that
         // move leave them every frame, it keeps as much again as the last frame used: two
@@ -494,7 +495,11 @@ impl TexturePool {
             let used: u64 = self.slots.iter().filter(last).map(|s| s.bytes).sum();
             large = used.max(self.idle_budget);
         }
-        let mut idle = self.idle_budget;
+        let mut idle = if compact {
+            self.idle_budget.min(128 << 20)
+        } else {
+            self.idle_budget
+        };
         // Once something does not fit nothing older stays.
         let take = |left: &mut u64, bytes: u64| {
             let fits = bytes <= *left;
@@ -514,6 +519,10 @@ impl TexturePool {
                 (s.bytes <= LARGE || take(large, s.bytes)) && take(working, s.bytes)
             };
             let lately = ago <= WORKING_FRAMES;
+            if compact {
+                gone[i] = !take(&mut idle, s.bytes);
+                continue;
+            }
             if self.continuous && (last || lately && kept(&mut working, &mut large)) {
                 s.idle_charge = None;
                 continue;
@@ -591,6 +600,17 @@ impl TexturePool {
             (true, false) if self.working_budget == 0 => 0,
             (true, false) => shared.map_or(limit, |all| all / 4).min(limit) / 2,
         }
+    }
+
+    /// Only interactive renderers reuse larger targets. A final frame
+    /// keeps exactly the same texture sizing and partitioning as before.
+    pub(crate) fn compact_preview(&self) -> bool {
+        #[cfg(feature = "media")]
+        return self.continuous
+            && self.reuse_larger
+            && bae_media::memory::preview_limit() == bae_media::memory::PreviewLimit::SmallParts;
+        #[cfg(not(feature = "media"))]
+        false
     }
 
     /// Frames of final output are coming one after another.

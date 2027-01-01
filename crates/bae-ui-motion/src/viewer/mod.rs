@@ -2067,7 +2067,13 @@ impl Panel for CompositionViewer {
                         prefs.int("previews.idle_delay_before_caching") as u64,
                     );
                     let elapsed = now.duration_since(since);
-                    let plan = if !active && elapsed >= delay {
+                    let plan = if bae_media::memory::preview_limit()
+                        != bae_media::memory::PreviewLimit::Normal
+                    {
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_secs(1));
+                        None
+                    } else if !active && elapsed >= delay {
                         crate::playback::idle::Plan::from_prefs(&prefs, &info, time)
                     } else {
                         ui.ctx()

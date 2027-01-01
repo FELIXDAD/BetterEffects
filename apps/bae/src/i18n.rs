@@ -361,6 +361,10 @@ const ZH: &[(&str, &str)] = &[
     ("Less than {b} GB of memory", "内存不到 {b} GB"),
     ("{a} to {b} GB", "{a} 到 {b} GB"),
     ("{a} GB and more", "{a} GB 以上"),
+    (
+        "The previous BAE instance is still saving. Please try again shortly.",
+        "上一个 BAE 还在保存，请稍后再开。",
+    ),
     ("No graphics card was found", "没有找到显卡"),
     ("{card}, {n} GB", "{card}，{n} GB"),
     ("{card}, {n} GB of memory", "{card}，{n} GB 内存"),
@@ -392,6 +396,10 @@ const ZH: &[(&str, &str)] = &[
     (
         crate::shell::NO_CARD,
         "没有找到能用的显卡，BAE 打不开。请更新显卡驱动，或者重启电脑再试。",
+    ),
+    (
+        "System memory is low, so BAE has paused idle caching and reduced preview memory use.",
+        "可用内存不足，已暂停空闲缓存并减少预览占用。",
     ),
     (
         "Not enough graphics memory: BAE draws with less at a time, which is slower, and leaves out what it cannot draw. Your project is safe and can be saved.",
