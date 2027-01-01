@@ -572,7 +572,7 @@ mod tests {
         for n in 0..=100 {
             updater.set_at(
                 Status::Downloading {
-                    version: Version(0, 2, 17),
+                    version: Version::new(0, 2, 17),
                     progress: Progress {
                         bytes: n * 100,
                         per_second: n * 1000,

@@ -11,6 +11,11 @@
 | `test / macOS x86_64` | `.github/workflows/ci.yml` | 仅手动勾选 `intel_tests` 时运行，只查 Intel Mac 的架构识别、更新、GPU 预算、插件和 Rosetta 提示 |
 | `window / …` | `.github/workflows/ci.yml` | 手动运行完整检查时勾选 `window_tests`，用本次构建的 Windows 测试程序检查按键、鼠标和窗口 |
 | `window-full / us`、`window-full / pinyin` | `.github/workflows/window-full.yml` | 只有手动运行。填写勾选过 `window_tests` 的完整检查编号，用同一套程序检查美式键盘和微软拼音 |
+| `full / macOS arm64`、`full / Windows x64` | `.github/workflows/ci.yml` | 推送到 dev、main 或 `v*` 标签，或手动运行完整检查 |
+| `package / macOS arm64`、`package / Windows x64` | `.github/workflows/ci.yml` | 手动运行并选择 `packages_only`，或推送 `v*` 标签（标签打在全量通过的提交上，不再跑一遍测试）。生成 DMG 与 Windows ZIP |
+| `window / paste_keys`、`window / press_keys`、`window / use_mouse` | `.github/workflows/ci.yml` | 出安装包的那两种运行，安装包编好以后。拿包里的 `bae.exe` 开真窗口，真的按键、真的用鼠标（`tools/windows/README.md`）：粘贴，最常用的 25 个快捷键，最常用的 23 件鼠标操作。三台机器同时跑，约 10 分钟 |
+| `window-full / us`、`window-full / pinyin` | `.github/workflows/window-full.yml` | 只有手动运行，大版本前跑一次。填出安装包那次运行的编号，按全部快捷键：美式键盘在时间轴和合成面板各一遍，微软拼音开着一遍，约 40 分钟 |
+| `Linux desktop check / start / ubuntu-…` | `.github/workflows/linux.yml` | 仅手动运行，填草稿发布的标签（如 `v0.2.18`）。下载本机制作的 tar.gz 和 AppImage，核对两个文件的 SHA-256，依次在 Ubuntu 22.04、24.04 用 `tools/linux/start_check.sh` 检查安装、开窗、菜单、MCP 建工程、文件关联、视频回放、导出和 .aep 回读。此工作流不编译、不打包、不发布。 |
 
 - 快检查每次都会出结论：没有改到任何 crate 的 PR（纯文档等）也会跑这个 job，只是跳过编译，结论是 success，不会是 skipped。
 - 合并脚本以 PR 当前 head 的最新快检查为准，只有 success 才进入合并队列。新推送或 update-branch 会触发新的快检查，取代上一次运行。
@@ -51,11 +56,11 @@ macOS 上测试步骤失败时，另把测试开始后系统写下的崩溃报�
 Windows 和 macOS 的机器少，排队久。改完先在 `ubuntu-latest` 上跑一遍，过了再占它们：
 
 ```
-sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
-cargo clippy --workspace --exclude bae --exclude bae-shell --exclude bae-aex-runner --all-targets --locked -- -D warnings
+sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
+cargo clippy --workspace --exclude bae-aex-runner --all-targets --locked -- -D warnings
 ```
 
-`bae`、`bae-shell`（用到 `wry`、`rfd`）和 `bae-aex-runner` 只能在 Windows 和 macOS 上编译，上面这句查不到它们，也查不到 `#[cfg(windows)]`、`#[cfg(target_os = "macos")]` 里的代码；用下面的办法查。只在这两个系统上用到的函数要加条件编译，不然 Linux 上会报没用到。
+`bae-aex-runner` 只能在 Windows 和 macOS 上编译，它的 clippy 仍在那边查；`#[cfg(windows)]`、`#[cfg(target_os = "macos")]` 里的代码也一样。只在这两个系统上用到的函数要加条件编译，不然 Linux 上会报没用到。
 
 ### 只给 Windows、macOS 的代码，也能在 Linux 上查
 

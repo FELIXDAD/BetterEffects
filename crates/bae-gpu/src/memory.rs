@@ -83,7 +83,28 @@ fn is_small(kind: Kind) -> bool {
 }
 
 /// The memory of its own a graphics card has, where the system tells; 0: none.
-#[cfg(not(any(windows, all(target_os = "macos", target_arch = "x86_64"))))]
+#[cfg(target_os = "linux")]
+fn own_memory(adapter: &wgpu::Adapter) -> u64 {
+    // SAFETY: the guard keeps the adapter alive. No handles leave this query.
+    let Some(hal) = (unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() }) else {
+        return 0;
+    };
+    // SAFETY: the physical device belongs to this instance.
+    let properties = unsafe {
+        hal.shared_instance()
+            .raw_instance()
+            .get_physical_device_memory_properties(hal.raw_physical_device())
+    };
+    properties.memory_heaps[..properties.memory_heap_count as usize]
+        .iter()
+        .filter(|heap| heap.flags.as_raw() & 1 != 0) // VK_MEMORY_HEAP_DEVICE_LOCAL_BIT
+        .map(|heap| heap.size)
+        .max()
+        .unwrap_or(0)
+        .min(pretended_card().unwrap_or(u64::MAX))
+}
+
+#[cfg(not(any(windows, target_os = "linux", all(target_os = "macos", target_arch = "x86_64"))))]
 fn own_memory(_adapter: &wgpu::Adapter) -> u64 {
     0
 }

@@ -19,6 +19,8 @@
 
 - Intel Mac 也能安装 BAE 了（#2377）。两个 Mac 版都支持 macOS 12 起的系统，各自更新。下载前在“苹果菜单 ▸ 关于本机”看芯片，Apple M 系列选 `aarch64`，Intel 选 `x86_64`。
 
+- Linux 来了。0.2.18 起提供 x86_64 安装包和 AppImage，最低 Ubuntu 22.04，需要 Vulkan 显卡。详见[安装说明](docs/user/install.md#linux)。
+
 ### 变更
 
 - 渲染队列完成和出错时使用不同的系统提示音。手动停止或关闭提示音时保持安静。

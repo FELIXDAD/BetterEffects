@@ -485,7 +485,13 @@ fn alert_ui(ctx: &egui::Context, title: &str, message: &str, logs: Option<&Resou
         let reserved = if logs.is_some() { 190.0 } else { 120.0 };
         egui::ScrollArea::vertical()
             .max_height((ctx.content_rect().height() - reserved).clamp(70.0, 400.0))
-            .show(ui, |ui| ui.label(message));
+            .show(ui, |ui| {
+                // Mixed CJK and Latin fallback faces can have dissimilar metrics.
+                // Give each line its own baseline without splitting the accessibility label.
+                #[cfg(target_os = "linux")]
+                let message = egui::RichText::new(message).line_height(Some(17.0));
+                ui.label(message)
+            });
         if let Some(resources) = logs {
             ui.add_space(8.0);
             if let Some(request) = logs::buttons(ui, message, None) {

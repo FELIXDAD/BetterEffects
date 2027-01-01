@@ -89,6 +89,11 @@ pub const ZH: &[(&str, &str)] = &[
         "Open your .aep directly and keep your AE plug-ins and scripts.",
         "直接打开你的 .aep，AE 的插件和脚本接着用。",
     ),
+    #[cfg(target_os = "linux")]
+    (
+        "Open .aep projects. Native AE plug-ins cannot run on Linux.",
+        "可打开 .aep 工程，Linux 暂不能运行 AE 原生插件。",
+    ),
     ("Version", "版本"),
     ("License", "许可证"),
     ("Runs on", "系统"),
@@ -380,7 +385,11 @@ impl About {
             "Free, open-source software for motion graphics and compositing.",
         ));
         ui.label(what.font(bold(ui, 13.0)).color(color::TEXT_STRONG));
-        let more = tr("Open your .aep directly and keep your AE plug-ins and scripts.");
+        let more = tr(if cfg!(target_os = "linux") {
+            "Open .aep projects. Native AE plug-ins cannot run on Linux."
+        } else {
+            "Open your .aep directly and keep your AE plug-ins and scripts."
+        });
         ui.add(egui::Label::new(more).wrap());
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
@@ -401,7 +410,11 @@ impl About {
             if license.on_hover_text(links::LICENSE).clicked() {
                 open(links::LICENSE);
             }
-            let systems = "macOS · Windows";
+            let systems = if cfg!(target_os = "linux") {
+                "Linux · macOS · Windows"
+            } else {
+                "macOS · Windows"
+            };
             badge(ui, tr("Runs on"), systems, systems, Sense::hover());
             self.say_copied(ui, "version");
         });
@@ -413,7 +426,20 @@ impl About {
             if dialog::button(ui, tr("What's New"), 0.0).clicked() {
                 open(&links::github_downloads(Some(bae_platform::VERSION)));
             }
-            for place in super::downloads::places(None) {
+            let places = super::downloads::places(None);
+            #[cfg(target_os = "linux")]
+            {
+                // Both download sites belong on the same line, even with a
+                // wide desktop font. Reserve room before laying out either.
+                let needed: f32 = places
+                    .iter()
+                    .map(|p| dialog::widest(ui, &[tr(p.name)]) + 4.0 + ui.spacing().item_spacing.x)
+                    .sum();
+                if needed > ui.available_size_before_wrap().x {
+                    ui.end_row();
+                }
+            }
+            for place in places {
                 ui.add_space(4.0);
                 if widgets::link(ui, tr(place.name)).clicked() {
                     open(&place.page);
@@ -458,20 +484,46 @@ impl About {
         let scan = ui
             .interact(code, response.id.with("qr"), Sense::click())
             .labeled(egui::WidgetType::Link, tr(SCAN))
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(tr(SCAN));
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        #[cfg(not(target_os = "linux"))]
+        let scan = scan.on_hover_text(tr(SCAN));
+        #[cfg(target_os = "linux")]
+        let scan = scan.on_hover_ui(|ui| {
+            let label =
+                ui.painter()
+                    .layout_no_wrap(tr(SCAN).to_owned(), theme::body(), color::TEXT);
+            ui.label(theme::mixed_label(ui.ctx(), label));
+        });
         if scan.clicked() {
             open(group.join);
         }
 
-        let name = painter.layout_no_wrap(
-            tr(GROUPS[index]).to_owned(),
-            bold(ui, 12.5),
-            color::TEXT_STRONG,
-        );
+        let space = 6.0;
+        let heading = |size| {
+            painter.layout_no_wrap(
+                tr(GROUPS[index]).to_owned(),
+                bold(ui, size),
+                color::TEXT_STRONG,
+            )
+        };
+        let name = heading(12.5);
+        // Keep the full group name beside the QR code in wide desktop fonts.
+        #[cfg(target_os = "linux")]
+        let name = {
+            let room = card.right() - code.right() - 2.0 * space;
+            if name.size().x > room {
+                heading((12.5 * (room - 2.0) / name.size().x).max(10.0))
+            } else {
+                name
+            }
+        };
         let number = tr("Group ID: {number}").replace("{number}", group.number);
         let number = painter.layout_no_wrap(number, theme::body(), color::TEXT);
-        let space = 6.0;
+        #[cfg(target_os = "linux")]
+        let (name, number) = (
+            theme::mixed_label(ui.ctx(), name),
+            theme::mixed_label(ui.ctx(), number),
+        );
         let height = name.size().y + number.size().y + 2.0 * space + dialog::CONTROL_H;
         let top = pos2(code.right() + space, center.y - height / 2.0);
         let mut text = ui.new_child(
@@ -583,6 +635,61 @@ mod tests {
     use super::*;
     use bae_platform::Launch;
     use egui_kittest::kittest::Queryable as _;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_download_links_wrap_together() {
+        for width in [410.0, 620.0] {
+            let mut about = About::default();
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(vec2(width, 420.0))
+                .build_ui(move |ui| {
+                    if !bae_ui::testing::first_pass_installs_fonts(ui.ctx()) {
+                        about.head(ui, &mut None);
+                    }
+                });
+            h.run();
+            let left = h.get_by_label(tr("GitHub Downloads")).rect();
+            let right = h.get_by_label(tr("rimlight.studio Downloads")).rect();
+            assert!((left.center().y - right.center().y).abs() <= 0.5);
+            assert!(left.right() < right.left() && right.right() <= width);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_group_titles_leave_room_at_the_edge_of_the_card() {
+        let width = 276.0;
+        for scale in [1.0, 1.5] {
+            for (index, group) in links::QQ_GROUPS.iter().enumerate() {
+                let mut about = About::default();
+                let mut h = egui_kittest::Harness::builder()
+                    .with_size(vec2(width, GROUP_HEIGHT))
+                    .with_pixels_per_point(scale)
+                    .build_ui(move |ui| {
+                        if !bae_ui::testing::first_pass_installs_fonts(ui.ctx()) {
+                            about.group(ui, width, index, group);
+                        }
+                    });
+                h.run();
+                let title = h
+                    .output()
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) if t.galley.text() == tr(GROUPS[index]) => Some(t),
+                        _ => None,
+                    })
+                    .expect("group title");
+                assert!(!title.galley.elided);
+                let right = title.pos.x + title.galley.size().x;
+                assert!(
+                    right <= width - 3.0,
+                    "{scale}x: right edge {right} of {width}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn every_button_of_the_page_does_what_it_says() {

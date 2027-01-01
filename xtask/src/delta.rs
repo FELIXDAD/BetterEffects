@@ -41,7 +41,15 @@ pub fn make(package: &Path, earlier: &[PathBuf]) -> Result<Vec<PathBuf>> {
     for (from, path) in old {
         let folder = work.path().join(&from);
         let before = unpack(&path, &folder.join("old"))?;
-        let name = rest.rsplit_once('.').map_or(&*rest, |(name, _)| name);
+        let name = if let Some(name) = rest.strip_suffix(".tar.gz") {
+            name.to_owned()
+        } else if let Some(name) = rest.strip_suffix(".AppImage") {
+            format!("{name}-AppImage")
+        } else {
+            rest.rsplit_once('.')
+                .map_or(&*rest, |(name, _)| name)
+                .to_owned()
+        };
         let to = package.with_file_name(format!("{product}-{version}-from-{from}{name}.zip"));
         bae_delta::make((&from, &before), (&version, &new), &to)?;
         prove(&to, (&from, &before), (&version, &new), &folder.join("out"))
@@ -110,6 +118,26 @@ fn run(command: &mut Command) -> Result<()> {
 /// The installation in `package`, unpacked into `to`: its folder, or the bundle.
 pub(crate) fn unpack(package: &Path, to: &Path) -> Result<PathBuf> {
     fs::create_dir_all(to)?;
+    if package.extension().is_some_and(|e| e == "gz") {
+        run(Command::new("tar")
+            .arg("-xzf")
+            .arg(package)
+            .arg("-C")
+            .arg(to)
+            .arg("--strip-components=1"))?;
+        return Ok(to.to_owned());
+    }
+    if package.extension().is_some_and(|e| e == "AppImage") {
+        // Patch the signed image itself, including the runtime and SquashFS metadata.
+        let image = to.join("BAE.AppImage");
+        fs::copy(package, &image)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&image, fs::Permissions::from_mode(0o755))?;
+        }
+        return Ok(to.to_owned());
+    }
     if package.extension().is_some_and(|e| e == "dmg") {
         let image = tempfile::tempdir()?;
         run(Command::new("hdiutil")
@@ -215,6 +243,24 @@ mod tests {
             assert!(make(&new, &[old]).unwrap().is_empty());
         }
         assert!(check_mac_arch("-arm64-macos.dmg", "arm64", "arm64").is_err());
+    }
+
+    #[test]
+    fn two_images_are_patched_as_files_with_a_distinct_package_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let old = temp.path().join("old");
+        fs::create_dir(&old).unwrap();
+        let image = temp.path().join("BAE-0.2.19-x86_64-linux.AppImage");
+        fs::write(old.join("BAE-0.2.18-x86_64-linux.AppImage"), b"image 1").unwrap();
+        fs::write(old.join("BAE-0.2.18-x86_64-linux.tar.gz"), b"ignored").unwrap();
+        fs::write(&image, b"image 2").unwrap();
+        let made = make(&image, &[old]).unwrap();
+        assert_eq!(
+            made,
+            [temp
+                .path()
+                .join("BAE-0.2.19-from-0.2.18-x86_64-linux-AppImage.zip")]
+        );
     }
 
     #[test]
