@@ -423,3 +423,117 @@ fn skins_duplicate_export_import_and_delete() {
     assert!(draft.custom_skin(&second).is_none());
     assert!(draft.custom_skin(&id).is_some());
 }
+
+#[test]
+fn preference_columns_align_across_groups_and_languages() {
+    // The language setting is process-wide. Other UI tests are in English.
+    const CHILD: &str = "BAE_TEST_SETTINGS_COLUMNS";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "settings::tests::preference_columns_align_across_groups_and_languages",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    use egui::accesskit::Role;
+    for lang in [crate::Lang::En, crate::Lang::Zh] {
+        crate::i18n::set_lang(lang);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let card =
+                "Display Adapter with a very long model name for testing the automatic selection";
+            let mut dialog = SettingsDialog::default().with_installed_ram(Some(32 << 30));
+            dialog.set_graphics_cards(vec![card.into()], card);
+            dialog.open(Some("memory_cpu"), &Preferences::default());
+            let mut h = Harness::builder()
+                .with_size(vec2(940.0, 680.0))
+                .with_pixels_per_point(scale)
+                .build_ui_state(
+                    |ui, dialog: &mut SettingsDialog| {
+                        if !crate::testing::first_pass_installs_fonts(ui.ctx()) {
+                            dialog.show(ui.ctx());
+                        }
+                    },
+                    dialog,
+                );
+            h.run_steps(8);
+            let text = |label: &str| {
+                let t = h
+                    .output()
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == tr(label) => Some(t),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing {label}"));
+                assert_eq!(t.galley.rows.len(), 1, "{label}");
+                assert!(!t.galley.elided, "{label}");
+                egui::Rect::from_min_size(t.pos, t.galley.size())
+            };
+            let aligned = |a: f32, b: f32| {
+                assert!(
+                    (a - b).abs() * scale <= 1.0,
+                    "{lang:?} at {scale}x: {a} and {b}"
+                );
+            };
+            let fields: Vec<_> = h
+                .root()
+                .children_recursive()
+                .filter(|n| n.accesskit_node().role() == Role::ComboBox)
+                .map(|n| n.rect())
+                .collect();
+            assert_eq!(fields.len(), 2);
+            let left = fields[0].left();
+            let right = text("Performance Level:").right();
+            let note = text("Previews and speed only");
+            eprintln!(
+                "{lang:?} {scale}x columns: {right}, {left}, {}",
+                note.left()
+            );
+            for label in [
+                "Graphics Card:",
+                "GPU Memory:",
+                "Installed RAM:",
+                "RAM Reserved for Other Applications:",
+                "RAM Available for BAE:",
+                "% CPU Reserved for Other Applications:",
+            ] {
+                aligned(text(label).right(), right);
+            }
+            for (field, label, note) in [
+                (fields[0], "Performance Level:", note),
+                (fields[1], "Graphics Card:", text("After a restart")),
+            ] {
+                aligned(field.left(), left);
+                aligned(field.right(), fields[0].right());
+                aligned(field.center().y, text(label).center().y);
+                aligned(field.center().y, note.center().y);
+                assert!(field.right() < note.left());
+                assert!(note.right() < h.get_by_label(tr("OK")).rect().left());
+            }
+            aligned(text("After a restart").left(), note.left());
+            aligned(text("Details").left(), left);
+            aligned(text("32.0 GB").left(), left);
+            for label in [
+                "Show Memory Usage Details...",
+                "GPU Information...",
+                "Enable Multi-Frame Rendering",
+            ] {
+                aligned(h.get_by_label(tr(label)).rect().left(), left);
+            }
+            for node in h
+                .root()
+                .children_recursive()
+                .filter(|n| n.accesskit_node().role() == Role::SpinButton)
+            {
+                aligned(node.rect().left(), left);
+            }
+        }
+    }
+}
