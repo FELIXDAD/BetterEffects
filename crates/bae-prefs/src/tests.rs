@@ -34,6 +34,21 @@ fn startup_choices_can_be_reopened_after_the_notice_is_gone() {
 }
 
 #[test]
+fn pages_match_the_generator() {
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let output = std::process::Command::new(python)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["-I", "gen/pages.py", "--check"])
+        .output()
+        .expect("run the preference generator with Python 3");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn pages_in_ae_order() {
     let titles: Vec<_> = PAGES.iter().map(|p| p.title).collect();
     assert_eq!(

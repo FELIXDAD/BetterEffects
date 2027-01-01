@@ -351,6 +351,84 @@ fn language_switches_without_restart() {
 }
 
 #[test]
+fn language_pack_survives_menu_refresh_and_restart() {
+    if !in_child(
+        "acceptance::settings::language_pack_survives_menu_refresh_and_restart",
+        &[("BAE_LANG", "zh")],
+    ) {
+        return;
+    }
+    crate::i18n::init_from_env();
+    let mut h = gui();
+    let spaces = h.state_mut().app.registry::<bae_ui::WorkspacePreset>();
+    let maps = h.state_mut().app.registry::<bae_ui::Keymap>();
+    let prefs = h.state().prefs.clone();
+    let italian = bae_ui::data::Entry {
+        id: "data:org.example.language.studio".into(),
+        kind: "language".into(),
+        name: "Italiano".into(),
+        category: "it".into(),
+        path: Default::default(),
+        payload: bae_ui::data::language(br#"{"Window":"Finestra"}"#).unwrap(),
+    };
+    let refresh = || {
+        bae_ui_motion::data::publish(vec![italian.clone()], &spaces, &maps, &prefs);
+    };
+    refresh();
+    assert_eq!(bae_ui::tr("Window"), "窗口");
+    for accept in [false, true] {
+        h.state_mut().workspace.show_settings(Some("appearance"));
+        settle(&mut h);
+        h.state_mut()
+            .workspace
+            .settings_dialog()
+            .set(keys::LANGUAGE, italian.id.as_str());
+        settle(&mut h);
+        assert_eq!(prefs.current().str(keys::LANGUAGE), "system");
+        assert_eq!(bae_ui::tr("Window"), "Finestra");
+        // The shell asks the market to refresh localized names before the next frame.
+        let menu = bae_ui::i18n::language_key();
+        refresh();
+        assert_eq!(
+            bae_ui::tr("Window"),
+            "Finestra",
+            "menu refresh discarded the preview"
+        );
+        assert_eq!(bae_ui::i18n::language_key(), menu, "repeated refresh");
+        h.get_by_label(if accept { "OK" } else { "Cancel" }).click();
+        settle(&mut h);
+        refresh();
+        assert_eq!(
+            bae_ui::tr("Window"),
+            if accept { "Finestra" } else { "窗口" }
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.json");
+    let (disk, _) = bae_prefs::PrefsStore::open(&file);
+    disk.set((*prefs.current()).clone()).unwrap();
+    let (reopened, _) = bae_prefs::PrefsStore::open(&file);
+    let saved = reopened.current();
+    assert_eq!(saved.str(keys::LANGUAGE), italian.id);
+    bae_ui_motion::data::publish(Vec::new(), &spaces, &maps, &reopened);
+    crate::i18n::init_for_plugins(saved.str(keys::LANGUAGE));
+    bae_ui_motion::data::publish(vec![italian.clone()], &spaces, &maps, &reopened);
+    crate::i18n::init_from_env();
+    crate::i18n::apply_setting(saved.str(keys::LANGUAGE));
+    assert_eq!(bae_ui::tr("Window"), "Finestra");
+    let menu = bae_ui::i18n::language_key();
+    let mut updated = italian;
+    updated.payload = bae_ui::data::language(br#"{"Window":"Finestra nuova"}"#).unwrap();
+    bae_ui_motion::data::publish(vec![updated], &spaces, &maps, &reopened);
+    assert_ne!(bae_ui::i18n::language_key(), menu);
+    assert_eq!(bae_ui::tr("Window"), "Finestra nuova");
+    let menu = bae_ui::i18n::language_key();
+    crate::i18n::apply_setting("en");
+    assert_ne!(bae_ui::i18n::language_key(), menu);
+    assert_eq!(bae_ui::tr("Window"), "Window");
+}
+
+#[test]
 fn transparency_settings_change_the_checkerboard_cells() {
     let mut h = gui();
     new_comp(&mut h);

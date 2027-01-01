@@ -12,7 +12,7 @@ pub mod find;
 pub mod packed;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{OnceLock, RwLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -68,6 +68,7 @@ pub fn in_theirs<'a>(texts: impl Iterator<Item = (&'a str, &'a str)>) -> Option<
 
 static LANG: AtomicU8 = AtomicU8::new(0);
 static SYSTEM: AtomicU8 = AtomicU8::new(0);
+static PACK_KEY: AtomicUsize = AtomicUsize::new(2);
 
 type Table = HashMap<&'static str, &'static str>;
 
@@ -78,6 +79,15 @@ fn tables() -> &'static RwLock<Table> {
 
 type Extra = (&'static str, HashMap<String, &'static str>);
 static EXTRA: OnceLock<RwLock<Extra>> = OnceLock::new();
+
+/// Identity of the displayed translations for cached menus. Packs share the
+/// English fallback, and two packs for the same locale can have different text.
+pub fn language_key() -> usize {
+    match LANG.load(Ordering::Acquire) {
+        2 => PACK_KEY.load(Ordering::Relaxed),
+        builtin => builtin.into(),
+    }
+}
 
 pub fn current_tag() -> &'static str {
     if LANG.load(Ordering::Relaxed) == 2
@@ -120,7 +130,11 @@ pub fn use_pack(tag: &str, strings: &HashMap<String, String>) -> bool {
         };
         words.insert(key.clone(), value);
     }
-    *EXTRA.get_or_init(Default::default).write().unwrap() = (tag, words);
+    let mut table = EXTRA.get_or_init(Default::default).write().unwrap();
+    if table.0 != tag || table.1 != words {
+        *table = (tag, words);
+        PACK_KEY.fetch_add(1, Ordering::Relaxed);
+    }
     LANG.store(2, Ordering::Release);
     true
 }

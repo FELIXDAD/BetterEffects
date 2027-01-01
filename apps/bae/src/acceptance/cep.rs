@@ -568,10 +568,12 @@ fn extensions_are_window_extensions_panels() {
     let page = crate::cep::PageInfo::new(
         extensions.clone(),
         Arc::new(crate::cep::HostCalls::new(|| {})),
+        "25.5",
     )
     .constants(&loaded);
     assert_eq!(page.extension_id, "bae.test.panel");
     assert!(page.host_environment.contains("\"appName\":\"AEFT\""));
+    assert!(page.host_environment.contains("\"appVersion\":\"25.5.0\""));
     assert!(
         page.system_paths["extension"]
             .as_str()

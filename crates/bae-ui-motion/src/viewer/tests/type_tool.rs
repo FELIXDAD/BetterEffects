@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod deletion;
+
 #[test]
 fn type_tool_click_and_type_makes_point_text() {
     let mut h = H::new();

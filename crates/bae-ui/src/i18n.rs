@@ -17,7 +17,9 @@ fn packed_shell_and_shortcuts_preserve_every_pair() {
 pub use crate::register_table;
 #[doc(hidden)]
 pub use bae_i18n::packed;
-pub use bae_i18n::{Lang, lang, lang_for_setting, set_lang, set_system_lang, system_lang};
+pub use bae_i18n::{
+    Lang, lang, lang_for_setting, language_key, set_lang, set_system_lang, system_lang,
+};
 
 /// Register a static table. Dynamic entries still go through [`register`].
 #[macro_export]

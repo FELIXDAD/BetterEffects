@@ -924,6 +924,22 @@ impl SyncSession {
             .any(|memo| !memo.may_fit(local, known))
     }
 
+    /// An unsynced document skipped by `send_missing` before flow control
+    /// cannot benefit from another timer tick. Use the same retry conditions.
+    pub(crate) fn update_blocked(&self, docs: &dyn DocSet, key: &DocKey) -> bool {
+        if self.too_large.is_empty() && self.update_unexportable.is_empty() {
+            return false;
+        }
+        let empty = VersionVector::default();
+        let known = self
+            .remote
+            .as_ref()
+            .and_then(|r| r.get(key))
+            .unwrap_or(&empty);
+        docs.version(key)
+            .is_some_and(|local| self.may_not_fit(key, &local, known))
+    }
+
     /// The first exchange on a link: what did not fit on the last one is tried again
     /// where this one takes more. One that says no limit may have one.
     fn forget_what_may_fit(&mut self, takes: Option<usize>) {

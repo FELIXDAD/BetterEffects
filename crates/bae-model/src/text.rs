@@ -722,9 +722,18 @@ impl TextDocument {
         self.runs.retain(|r| r.start < new_len);
         merge(&self.style, &mut self.runs);
         self.text.replace_range(bytes, replacement);
+        // A join keeps the first paragraph's style. When the entire
+        // paragraph disappeared, its successor still starts a paragraph
+        // and keeps its own style (including when it became the first).
+        let deleting = n == 0 && b < len;
+        if deleting && a == 0 && !self.paragraphs.is_empty() {
+            self.paragraph = self.paragraph_at(b).clone();
+        }
         let old = std::mem::take(&mut self.paragraphs);
         for i in self.paragraph_starts().into_iter().skip(1) {
-            let source = if i <= a {
+            let source = if deleting && i == a {
+                b
+            } else if i <= a {
                 i
             } else if i <= a + n {
                 a
@@ -786,6 +795,26 @@ mod tests {
         doc.replace_range(1..5, "");
         assert_eq!(doc.text, "AB");
         assert!(doc.runs.is_empty());
+    }
+
+    #[test]
+    fn removing_a_whole_paragraph_preserves_the_next_alignment() {
+        for br in ["\r", "\n", "\r\n"] {
+            let mut doc = TextDocument::new(format!("AAA{br}BBB{br}CCC"), "Arial", 12.);
+            let [_, b, c] = doc.paragraph_starts()[..] else {
+                panic!("three paragraphs")
+            };
+            doc.edit_paragraphs(b..c, |p| p.justification = "right".into());
+            doc.edit_paragraphs(c..c + 1, |p| p.justification = "center".into());
+            let mut middle = doc.clone();
+            middle.replace_range(b..c, "");
+            assert_eq!(middle.text, format!("AAA{br}CCC"));
+            assert_eq!(middle.paragraph_at(b).justification, "center");
+            doc.replace_range(0..b, "");
+            assert_eq!(doc.text, format!("BBB{br}CCC"));
+            assert_eq!(doc.paragraph_at(0).justification, "right");
+            assert_eq!(doc.paragraph_at(b).justification, "center");
+        }
     }
 
     #[test]

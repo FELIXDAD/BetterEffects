@@ -30,6 +30,13 @@
 
   // ---- buffer ----
 
+  // Node's byte-to-text conversions keep an initial U+FEFF. Only the module
+  // loader strips it. A streaming decoder needs its own partial character.
+  function utf8Decoder() {
+    return new TextDecoder("utf-8", { ignoreBOM: true });
+  }
+  var bufferDecoder;
+
   function encodingName(encoding) {
     switch (String(encoding || "utf8").toLowerCase()) {
       case "utf8":
@@ -193,7 +200,8 @@
       var bytes = this.subarray(start || 0, end === undefined ? this.length : end);
       switch (encodingName(encoding)) {
         case "utf8":
-          return new TextDecoder("utf-8").decode(bytes);
+          if (!bufferDecoder) bufferDecoder = utf8Decoder();
+          return bufferDecoder.decode(bytes);
         case "hex":
           return Array.prototype.map
             .call(bytes, function (b) {
@@ -903,8 +911,21 @@
 
   function fileURLToPath(url) {
     var u = typeof url === "string" ? new URL(url) : url;
+    // A CSP page is served under a private per-session URL. Only map
+    // bundle resources from that exact prefix, never general HTTP URLs.
     if (u.protocol !== "file:") {
-      throw Object.assign(new TypeError("Expected a file URL"), { code: "ERR_INVALID_URL_SCHEME" });
+      const prefix = BAE.hostOrigin + "/";
+      if (!BAE.hostOrigin || !u.href || !u.href.startsWith(prefix)) {
+        throw Object.assign(new TypeError("Expected a file URL"), { code: "ERR_INVALID_URL_SCHEME" });
+      }
+      const raw = u.href.slice(prefix.length).split(/[?#]/, 1)[0];
+      const relative = decodeURIComponent(raw);
+      if (/%2f/i.test(raw) || relative.includes("\0") || relative.startsWith("/") ||
+          (windows && /[\\:]/.test(relative)) || /(^|\/)\.{1,2}(\/|$)/.test(relative) ||
+          /^__(host|file|post|stored)(\/|$)/.test(relative)) {
+        throw Object.assign(new TypeError("Expected a bundle path"), { code: "ERR_INVALID_FILE_URL_PATH" });
+      }
+      return nodePath.join(BAE.extensionFolder, relative);
     }
     if (/%2f/i.test(u.pathname) || (windows && /%5c/i.test(u.pathname))) {
       throw Object.assign(new TypeError("Encoded path separator"), { code: "ERR_INVALID_FILE_URL_PATH" });
@@ -1152,7 +1173,7 @@
 
   function StringDecoder(encoding) {
     this.encoding = encodingName(encoding);
-    this._decoder = this.encoding === "utf8" ? new TextDecoder("utf-8") : null;
+    this._decoder = this.encoding === "utf8" ? utf8Decoder() : null;
     this._rest = [];
   }
   // The bytes that make whole characters: the others wait for what comes next.

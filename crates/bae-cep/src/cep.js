@@ -112,7 +112,12 @@
     ERR_NOT_DIRECTORY: 9,
     ERR_FILE_EXISTS: 10,
     readFile: function (path, encoding) {
-      return fs("readFile", { path: String(path), encoding: encoding });
+      // CEP consumes one UTF-8 signature. Node and Base64 read the original bytes.
+      var result = fs("readFile", { path: String(path), encoding: encoding });
+      if (result.err === 0 && encoding !== "Base64" && result.data.charCodeAt(0) === 0xfeff) {
+        result.data = result.data.slice(1);
+      }
+      return result;
     },
     writeFile: function (path, data, encoding) {
       return fs("writeFile", { path: String(path), data: String(data), encoding: encoding });

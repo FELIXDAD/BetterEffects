@@ -17,6 +17,10 @@ function page(platform, root, web = {}) {
     send(body) {
       const args = JSON.parse(body);
       let result = { err: 3 };
+      if (this.url.endsWith("/util/hash")) {
+        const digest = require("node:crypto").createHash(args.alg).update(Buffer.from(args.data, "base64"));
+        result = { err: 0, data: digest.digest("base64") };
+      }
       if (this.url.endsWith("/util/env")) result = { err: 0, data: web.variables || {} };
       if (web.program && this.url.includes("/process/")) result = web.program(this.url.split("/").pop(), args);
       if (this.url.endsWith("/util/zlib")) {
@@ -29,7 +33,9 @@ function page(platform, root, web = {}) {
       if (this.url.includes("/fd/")) result = web.fdRequest(this.url.split("/").pop(), args);
       const text = web.reads && web.reads[args.path];
       if (text !== undefined && this.url.endsWith("/fs/stat")) result = { err: 0, data: { isFile: true } };
-      if (text !== undefined && this.url.endsWith("/fs/readFile")) result = { err: 0, data: text };
+      if (text !== undefined && this.url.endsWith("/fs/readFile")) {
+        result = { err: 0, data: args.encoding === "Base64" ? Buffer.from(text).toString("base64") : text };
+      }
       if (args.path === chunk) {
         if (this.url.endsWith("/fs/stat")) result = { err: 0, data: { isFile: true } };
         if (this.url.endsWith("/fs/readFile")) {
@@ -212,6 +218,38 @@ test("import checks are inert and unsupported operations fail at call time", asy
   assert.equal(load("vm").runInThisContext("20 + 22"), 42);
   assert.equal(load("perf_hooks").performance, performance);
   assert.ok(load("module").builtinModules.includes("v8"));
+});
+
+test("a panel can check raw bytes and UTF-8 text including BOM and CRLF", async () => {
+  const root = "c:\\测试 扩展\\CEP", file = root + "\\清单 1.json";
+  const text = '\uFEFF{"title":"面板"}\r\n', bytes = Buffer.from(text);
+  const script = root + "\\模块 1.js";
+  const load = page("win32", root, { reads: { [file]: text, [script]: "\uFEFFmodule.exports = 42;\r\n" } });
+  const lib = load("fs"), crypto = load("crypto"), url = load("url").pathToFileURL(file);
+  assert.equal(load("url").fileURLToPath(url), file);
+  const raw = lib.readFileSync(url);
+  assert.equal(raw.toString("base64"), bytes.toString("base64"));
+  const decoded = await lib.promises.readFile(file, "utf8");
+  const decoder = new (load("string_decoder").StringDecoder)("utf8");
+  const split = decoder.write(raw.subarray(0, 1)) + decoder.write(raw.subarray(1, 2)) + decoder.end(raw.subarray(2));
+  assert.deepEqual([raw.toString(), decoded, split], [text, text, text]);
+  // Only the module loader strips a BOM. Parsing the file directly still fails.
+  assert.throws(() => JSON.parse(lib.readFileSync(file)), SyntaxError);
+  assert.throws(() => JSON.parse(lib.readFileSync(file, "utf8")), SyntaxError);
+  assert.equal(load(script), 42);
+  assert.equal(load(file).title, "面板");
+  for (const algorithm of ["md5", "sha1", "sha256"]) {
+    const expected = require("node:crypto").createHash(algorithm).update(bytes).digest("hex");
+    const hash = () => crypto.createHash(algorithm);
+    assert.equal(hash().update(raw).digest("hex"), expected);
+    assert.equal(hash().update(decoded).digest("hex"), expected);
+    assert.equal(hash().update(raw.subarray(0, 1)).update(raw.subarray(1)).digest("hex"), expected);
+    const stream = hash().setEncoding("hex");
+    const finished = new Promise((resolve, reject) => stream.on("finish", resolve).on("error", reject));
+    load("stream").Readable.from([raw.subarray(0, 2), raw.subarray(2)]).pipe(stream);
+    await finished;
+    assert.equal(stream.read(), expected);
+  }
 });
 
 test("streams decode UTF-8 across input boundaries and split CRLF once", async () => {
@@ -615,6 +653,54 @@ test("path variants preserve drive roots, UNC shares and POSIX literals on both 
     assert.equal(w.relative("c:\\x", "D:\\a"), "D:\\a");
     assert.equal(w.toNamespacedPath("\\\\files\\共享\\a"), "\\\\?\\UNC\\files\\共享\\a");
     assert.equal(native.posix.join("/tmp", "a\\file"), "/tmp/a\\file");
+  }
+});
+
+test("CEP text skips one BOM while Base64 and Node keep the bytes", () => {
+  const file = "/panel/清单 1.json", text = '\ufeff\ufeff{"v":"你好"}\r\n';
+  const load = page("darwin", "/panel", {
+    reads: { [file]: text }, location: { href: "file:///panel/index.html" }, __bae_cep: {},
+    document: { addEventListener() {} }, fetch() {}, addEventListener() {},
+  });
+  const ctx = load.window;
+  ctx.BAE_CONSTANTS.hostOrigin = "bae-cep://localhost/own";
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/cep.js"), "utf8"), ctx);
+  const cep = ctx.cep;
+  assert.equal(cep.fs.readFile(file).data, text.slice(1));
+  assert.equal(cep.fs.readFile(file, cep.encoding.UTF8).data, text.slice(1));
+  assert.equal(cep.fs.readFile(file, cep.encoding.Base64).data, Buffer.from(text).toString("base64"));
+  assert.equal(load("fs").readFileSync(file, "utf8"), text);
+  assert.equal(cep.fs.readFile("/missing").err, 3);
+});
+
+test("local CSP page URLs map only this bundle to native paths", () => {
+  for (const [platform, root, origin] of [
+    ["win32", "c:\\测试 扩展\\自查 1", "http://bae-cep.localhost/own"],
+    ["darwin", "/测试 扩展/自查 1", "bae-cep://localhost/own"],
+  ]) {
+    const native = platform === "win32" ? path.win32 : path.posix;
+    const rel = "网页 1/图 #1%20.html";
+    const file = native.join(root, rel);
+    const load = page(platform, root, { reads: { [file]: "body" } });
+    load.window.BAE_CONSTANTS.hostOrigin = origin;
+    const url = load("url");
+    const pageUrl = new URL(origin + "/" + rel.split("/").map(encodeURIComponent).join("/") + "?x=1#id");
+    assert.equal(url.fileURLToPath(pageUrl.href), file);
+    assert.equal(url.fileURLToPath(pageUrl), file);
+    assert.equal(load("fs").readFileSync(pageUrl, "utf8"), "body");
+    assert.equal(url.fileURLToPath(new URL("../data%201.json", pageUrl)), native.join(root, "data 1.json"));
+    assert.equal(url.fileURLToPath(url.pathToFileURL(file)), file);
+    for (const other of [origin + "2/a", origin + "/%2e%2e/a", "https://example.com/own/a"]) {
+      assert.throws(() => url.fileURLToPath(other), { code: "ERR_INVALID_URL_SCHEME" });
+    }
+    for (const other of ["a%2fb", "__host/call", "__file/a", "__post", "/abs", "a%00b"]) {
+      assert.throws(() => url.fileURLToPath(origin + "/" + other), { code: "ERR_INVALID_FILE_URL_PATH" });
+    }
+    if (platform === "win32") {
+      for (const other of ["c:/outside", "a%5cb"]) {
+        assert.throws(() => url.fileURLToPath(origin + "/" + other), { code: "ERR_INVALID_FILE_URL_PATH" });
+      }
+    }
   }
 });
 

@@ -698,6 +698,13 @@ fn a_document_that_cannot_be_written_does_not_keep_waking_the_app() {
         wakes <= 3,
         "woken {wakes} times in 3 s ({idle} times in a second when idle)"
     );
+    // Suppressing the timer must not suppress the warning on close.
+    let closing = a.conn.close(&mut a.stage);
+    assert!(
+        closing.unsynced().contains(&root),
+        "{:?}",
+        closing.unsynced()
+    );
 }
 
 #[test]

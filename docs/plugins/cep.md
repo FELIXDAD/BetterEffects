@@ -32,7 +32,9 @@ BAE 读 AE 用的同一套扩展文件夹，装给 AE 的扩展不用再装一�
 
 ## 面板
 
-CEP 面板和 BAE 自己的面板一样：可以停靠、拖成标签页、浮动，布局随工作区保存，下次启动还在。manifest 写了 `<Size>` 的面板，第一次打开时和 AE 一样是这个大小的浮动面板（当前工作区放了它的除外）；`<MinSize>` 是面板的最小尺寸。页面和 CEP 一样是 `file:` 页面（`file:///…/扩展文件夹/index.html`）：很多扩展从 `location.href` 里截出自己的文件夹，也直接用 `file:` 地址的图片。相对路径的脚本（包括 `type="module"`）、样式、图片照常可用，页面读自己文件夹里的文件（XHR、`fetch`）不用另外声明。只有写了内容安全策略（`Content-Security-Policy`）的页面例外：它只许访问 `'self'`，从 `file:` 页面就找不到 BAE 了，所以由 BAE 从 `bae-cep://` 给它，`location.href` 不是文件路径。
+CEP 面板和 BAE 自己的面板一样：可以停靠、拖成标签页、浮动，布局随工作区保存，下次启动还在。manifest 写了 `<Size>` 的面板，第一次打开时和 AE 一样是这个大小的浮动面板（当前工作区放了它的除外）；`<MinSize>` 是面板的最小尺寸。普通页面从 `file:` 地址打开，中文和空格按 UTF-8 转义。相对路径的脚本（包括 `type="module"`）、样式和图片照常可用，XHR 和 `fetch` 读取本扩展文件不用额外声明。
+
+主页面 HTML 含有 `Content-Security-Policy` 字样时，BAE 通过本地地址提供页面，让 `'self'` 能访问宿主接口。Windows 用 `http://bae-cep.localhost/…`，macOS 用 `bae-cep://localhost/…`。直接从 `location.href` 删掉 `file:///`、截取 `location.pathname` 或对地址做一次 `decodeURI` 再拼文件名，都会把本地地址中的标识当成磁盘目录。取扩展根目录用 `CSInterface.getSystemPath(SystemPath.EXTENSION)` 或启用 Node 后的 `__dirname`。取当前页面或相邻文件的磁盘路径，用 `require("url").fileURLToPath(new URL("./data.json", location.href))`，BAE 只转换本页所属扩展的本地地址和标准文件地址。
 
 面板菜单（☰）的最后是页面用 `setPanelFlyoutMenu` 设的项目（子菜单、分隔线、勾选都照 XML），点了发 `com.adobe.csxs.events.flyoutMenuClicked`（`data` 是 `{menuId, menuName}`），打开、关上发 `flyoutMenuOpened`、`flyoutMenuClosed`；`updatePanelMenuItem` 改启用和勾选。页面用 `setContextMenu` 或 `setContextMenuByJSON` 设了右键菜单时，右键弹出系统原生菜单，选中的项目的 id 交给回调；没设时只在文本框里有剪切、拷贝、粘贴这类菜单。`setWindowTitle` 改标签上的名字，`resizeContent` 改浮动面板的大小（停靠的面板大小不变，和 AE 一样）。
 
@@ -50,14 +52,16 @@ BAE 画的菜单、对话框或浮动面板盖住 CEP 面板的一部分时，�
 
 | 接口 | 说明 |
 |---|---|
-| `getHostEnvironment()` | `appName` 为 `AEFT`，`appVersion` 为 `26.2.0`，语言跟 BAE 的界面语言；`appSkinInfo` 的面板颜色、高亮色来自 BAE 的界面主题 |
+| `getHostEnvironment()` | `appName` 为 `AEFT`，`appVersion` 默认为 `26.2.1`，选择其他 AE 设置来源后新开的页面报告对应版本，语言跟 BAE 的界面语言，`appSkinInfo` 的面板颜色、高亮色来自 BAE 的界面主题 |
 | `evalScript(script, callback)` | 在 BAE 的 ExtendScript 引擎里对当前工程执行，回调拿到结果的字符串；出错时是 `EvalScript error.`，和 AE 一样。扩展的主机脚本（manifest 的 `ScriptPath`）在第一次调用前执行一次，之后的调用共用同一个环境：主机脚本和之前的调用定义的函数、全局变量都还在。各扩展默认共用 AE 的 main 引擎；主机脚本写了 `#targetengine "名字"` 的进同名的独立引擎，最后一个用它的面板关掉时释放。每次调用是一个撤销步骤，`app.beginUndoGroup` 的名字照用。`alert()` 显示成 BAE 的提示框 |
 | `addEventListener` / `removeEventListener` / `dispatchEvent` | CSXS 事件，在所有打开的 CEP 面板之间传递 |
 | 主题变化事件 | `com.adobe.csxs.events.ThemeColorChanged`：BAE 的界面语言变化时，新的主机环境连同这个事件一起发给每个面板 |
 | 面板显示、隐藏事件 | `com.adobe.csxs.events.WindowVisibilityChanged`：面板因为换了标签、折叠、所在的面板组关闭而看不见时发 `data` 为 `false`，重新显示时发 `true`（`appId` 是 `CSXS`，`data` 是布尔值，同 AE 26.2）。BAE 自己的菜单、弹出框临时盖住面板时不发。 |
 | `requestOpenExtension(id)` / `closeExtension()` | 打开另一个扩展的面板（或启动后台扩展），关闭自己 |
-| `getSystemPath(type)` | `userData`、`commonFiles`、`myDocuments`、`application`、`hostApplication`、`extension` |
-| `getExtensions()`、`getExtensionId()`、`getCurrentApiVersion()`（12.0.0）、`initResourceBundle()`、`getScaleFactor()`、`getHostCapabilities()` | 和 AE 的格式相同 |
+| `getSystemPath(type)` | `userData`、`commonFiles`、`myDocuments`、`application` 和 `extension` 指向扩展目录，`hostApplication` 指向 BAE 程序 |
+| `getExtensions()` | 按 AE 26.2.1 的顺序读 `Size`、`MinSize`、`MaxSize`，遇到缺项时返回前面的字段。三项齐全时还会给出 `defaultExtensionDataXML`、`specialExtensionDataXML` 和 `requiredRuntimeList` 等字段 |
+| `getCurrentApiVersion()` | `major`、`minor`、`micro` 分别是字符串 `"12"`、`"0"`、`"1"` |
+| `getExtensionId()`、`initResourceBundle()`、`getScaleFactor()`、`getHostCapabilities()` | 和 AE 的格式相同 |
 | `setPanelFlyoutMenu`、`updatePanelMenuItem`、`setContextMenu`、`setContextMenuByJSON`、`updateContextMenuItem`、`setWindowTitle`、`resizeContent`、`registerKeyEventsInterest` | 见上面「面板」 |
 
 `window.cep`（所有扩展都有，和 CEP 一样）：
@@ -74,6 +78,7 @@ BAE 画的菜单、对话框或浮动面板盖住 CEP 面板的一部分时，�
 manifest 里有 `--enable-nodejs` 的扩展和在 AE 26.2（CEP 12，Node 17.7.2）里一样，页面里有 `require`、`module`、`process`、`Buffer`、`global`（就是 `window`）、`cep_node`（`global`、`process`、`Buffer`、`require`）、`__dirname`、`__filename`，有没有 `--mixed-context` 都一样。BAE 不带 Node 运行时，这些是 BAE 自己做的：
 
 - `require` 照 Node 的规则加载扩展自己的 CommonJS 文件（`.js`、`.json`）和 `node_modules` 里的 npm 包（纯 JavaScript，按 `package.json` 的 `exports` 或 `main`，没有时找 `index.js`）。模块只加载一次（`require.cache`），有 `require.resolve`；找不到时报 `Cannot find module '…'`，`code` 是 `MODULE_NOT_FOUND`。
+- `cep.fs.readFile` 默认或指定 UTF-8 时会去掉开头的一个 BOM，换行符保留。要逐字节比对文件，可用 `cep.encoding.Base64` 或 Node 的 `fs.readFileSync`。Node 的 UTF-8 文本、`Buffer.toString()` 和 `StringDecoder` 保留 BOM。`require` 可以加载带 BOM 的 JS 和 JSON，直接把带 BOM 的文件交给 `JSON.parse` 会报错。
 - 和 AE 一样，`__dirname` 是扩展的文件夹（不是页面所在的文件夹），页面 `require` 包时从扩展文件夹的 `node_modules` 往上找（页面所在子文件夹里的 `node_modules` 不找）。页面里的相对路径（`require("./lib/a.js")`）从页面所在的文件夹算起。macOS 上的 AE 因为扩展路径里有空格（`Application Support`），相对路径 `require` 会失败；BAE 能用，Windows 上的 AE 也能用。
 - `process`：`env` 是 BAE 的环境变量，`platform`、`arch`、`pid`、`execPath`、`argv`、`cwd()` 是 BAE 进程的，`versions` 是 `{node: "17.7.2", cep: "12.0.0"}`，另有 `nextTick`、`hrtime`、`uptime`，能 `on` 监听。
 

@@ -32,6 +32,10 @@ impl Sound {
             .audio_info(reader.stream())
             .ok_or_else(|| MediaError::decode(path, "invalid audio stream"))?;
         let late = (reader.after_picture() * f64::from(info.sample_rate)).round() as i64;
+        // libavformat already honors MP4 edit lists. Only raw ADTS still has
+        // encoder priming. Both carry the decoder delay of band replication.
+        #[cfg(target_os = "linux")]
+        let late = late.saturating_sub(he_aac_lead(&reader, &info.codec));
         info.frame_count = (info.frame_count).map(|n| n.saturating_add_signed(late));
         Ok(Self {
             late,
@@ -169,9 +173,56 @@ impl Sound {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn he_aac_lead(reader: &Reader, codec: &str) -> i64 {
+    use crate::system_sound::{SBR_DELAY, aac_stream_lead};
+
+    // FFmpeg AV_PROFILE_AAC_HE and AV_PROFILE_AAC_HE_V2. Low sample rates
+    // alone are not enough: ordinary AAC-LC also goes through this reader.
+    if codec != "aac" || !matches!(reader.params().profile, 4 | 28) {
+        return 0;
+    }
+    if reader.is_adts() {
+        aac_stream_lead(true)
+    } else {
+        SBR_DELAY
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs the optional decoder in a private BAE_HOME"]
+    fn only_he_aac_has_an_extra_lead() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sound");
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("click.wav");
+        let mut writer = crate::wav::WavWriter::create(&wav, 44_100).unwrap();
+        writer.write(&[[0.5, 0.5]; 1024]).unwrap();
+        writer.finish().unwrap();
+        for path in [
+            fixtures.join("sine-22050.m4a"),
+            fixtures.join("sine-44100.m4a"),
+            fixtures.join("tone.mp3"),
+            wav,
+        ] {
+            let sound = Sound::open(&path).unwrap();
+            assert_eq!((sound.late, sound.skip), (0, 0), "{}", path.display());
+        }
+        // The demuxer, not the extension, tells raw AAC from a movie.
+        for (src, dst, lead) in [
+            ("he-aac.aac", "raw.m4a", 3074),
+            ("he-aac-said.m4a", "movie.aac", 962),
+        ] {
+            let path = dir.path().join(dst);
+            std::fs::copy(fixtures.join(src), &path).unwrap();
+            let sound = Sound::open(&path).unwrap();
+            assert_eq!(sound.skip, lead, "{src}");
+        }
+    }
 
     /// Other files go to the system first: here the optional decoder has them itself.
     #[test]

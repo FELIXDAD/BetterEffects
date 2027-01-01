@@ -38,6 +38,10 @@ pub(crate) struct Editing {
     pub(crate) buffer: String,
     original: String,
     edits: Vec<TextReplacement>,
+    /// Original operations in reverse order while stepping through local undo.
+    undone: Vec<TextReplacement>,
+    /// A formatting command committed the current text as a separate step.
+    reset_undo: bool,
     selection: Option<std::ops::Range<usize>>,
     /// Where the insertion point is, or where the selection starts.
     caret: usize,
@@ -199,6 +203,8 @@ fn edit_layer(
         buffer: doc.text.clone(),
         original: doc.text.clone(),
         edits: vec![],
+        undone: vec![],
+        reset_undo: false,
         selection: None,
         caret: 0,
         drag_end: None,
@@ -232,6 +238,8 @@ fn new_text(
         buffer: String::new(),
         original: String::new(),
         edits: vec![],
+        undone: vec![],
+        reset_undo: false,
         selection: None,
         caret: 0,
         drag_end: None,
@@ -481,7 +489,50 @@ fn on_line(
 struct EditBuffer<'a> {
     text: &'a mut String,
     edits: &'a mut Vec<TextReplacement>,
+    original: &'a str,
+    undone: &'a mut Vec<TextReplacement>,
+    redoing: bool,
     deleted: bool,
+}
+
+impl EditBuffer<'_> {
+    /// egui groups keystrokes and restores a string, without the styles. Move
+    /// the matching operations between stacks so the document can replay the
+    /// original replacements, including which of several equal letters moved.
+    /// Only undo and redo need to locate a checkpoint.
+    fn restore(&mut self, target: &str) -> bool {
+        use egui::TextBuffer as _;
+        use egui::text::CharIndex;
+        let mut value = if self.redoing {
+            self.text.clone()
+        } else {
+            self.original.to_owned()
+        };
+        let mut checkpoint = (value == target).then_some(0);
+        let mut apply = |(i, edit): (usize, &TextReplacement)| {
+            let at = CharIndex(edit.range.start);
+            if !edit.range.is_empty() {
+                value.delete_char_range(at..CharIndex(edit.range.end));
+            }
+            value.insert_text(&edit.text, at);
+            if value == target {
+                checkpoint = Some(i + 1);
+            }
+        };
+        if self.redoing {
+            self.undone.iter().rev().enumerate().for_each(&mut apply);
+        } else {
+            self.edits.iter().enumerate().for_each(&mut apply);
+        }
+        let Some(n) = checkpoint else { return false };
+        if self.redoing {
+            self.edits
+                .extend(self.undone.drain(self.undone.len() - n..).rev());
+        } else {
+            self.undone.extend(self.edits.drain(n..).rev());
+        }
+        true
+    }
 }
 
 impl egui::TextBuffer for EditBuffer<'_> {
@@ -496,6 +547,7 @@ impl egui::TextBuffer for EditBuffer<'_> {
     }
     fn insert_text(&mut self, text: &str, at: egui::text::CharIndex) -> usize {
         let n = self.text.insert_text(text, at);
+        self.undone.clear();
         if self.deleted
             && let Some(edit) = self.edits.last_mut()
             && edit.range.start == at.0
@@ -511,19 +563,29 @@ impl egui::TextBuffer for EditBuffer<'_> {
         n
     }
     fn delete_char_range(&mut self, range: std::ops::Range<egui::text::CharIndex>) {
-        if !range.is_empty() {
+        let before = self.text.len();
+        self.text.delete_char_range(range.clone());
+        if self.text.len() != before {
+            self.undone.clear();
             self.edits.push(TextReplacement {
                 range: range.start.0..range.end.0,
                 text: String::new(),
             });
-            self.text.delete_char_range(range);
             self.deleted = true;
         }
     }
-    /// Undo and redo hand over the whole text: record only the part between
-    /// the common prefix and suffix (like `TextDocument::set_text`), so the
-    /// untouched characters keep their styles.
     fn replace_with(&mut self, text: &str) {
+        self.deleted = false;
+        if self.text == text {
+            return;
+        }
+        if self.restore(text) {
+            text.clone_into(self.text);
+            return;
+        }
+        // Formatting can commit the earlier operations mid-edit. For a state
+        // outside this log, keep the common prefix and suffix as before.
+        self.undone.clear();
         let old: Vec<char> = self.text.chars().collect();
         let new: Vec<char> = text.chars().collect();
         let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
@@ -533,15 +595,11 @@ impl egui::TextBuffer for EditBuffer<'_> {
             .zip(new[prefix..].iter().rev())
             .take_while(|(a, b)| a == b)
             .count();
-        if prefix == old.len() && prefix == new.len() {
-            return;
-        }
         self.edits.push(TextReplacement {
             range: prefix..old.len() - suffix,
             text: new[prefix..new.len() - suffix].iter().collect(),
         });
         text.clone_into(self.text);
-        self.deleted = false;
     }
 }
 
@@ -820,6 +878,18 @@ pub(super) fn frame(
             );
         }
     }
+    if !e.focused_once {
+        // The widget id is shared across edits. A new field must not inherit
+        // another layer's undo history, composition or selection.
+        egui::text_edit::TextEditState::default().store(ui.ctx(), text_id());
+    } else if std::mem::take(&mut e.reset_undo)
+        && let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), text_id())
+    {
+        // Earlier text now belongs to the stage's undo history. Keep the
+        // selection, but start local undo with the newly formatted document.
+        state.clear_undoer();
+        state.store(ui.ctx(), text_id());
+    }
     // Edit ▸ Paste Text and Match Formatting: the clipboard's plain text typed
     // at the insertion point takes the formatting there (AE 25+).
     let paste = session.lock().text_paste.take();
@@ -886,6 +956,7 @@ pub(super) fn frame(
                 .any(|ev| matches!(ev, egui::Event::Copy | egui::Event::Cut))
         })
     {
+        let doc = e.document(Some(doc));
         session.lock().text_format_clipboard = Some((
             doc.style_at(range.start).clone(),
             doc.paragraph_at(range.start).clone(),
@@ -918,6 +989,10 @@ pub(super) fn frame(
     let mut buffer = EditBuffer {
         text: &mut e.buffer,
         edits: &mut e.edits,
+        original: &e.original,
+        redoing: !e.undone.is_empty()
+            && ui.input(|i| i.key_pressed(Key::Y) || (i.key_pressed(Key::Z) && i.modifiers.shift)),
+        undone: &mut e.undone,
         deleted: false,
     };
     let before =
@@ -986,6 +1061,12 @@ pub(super) fn frame(
         }
     }
     if out.changed() {
+        // The composition was evaluated before this field processed its input.
+        if e.layer.is_some() {
+            ui.ctx().request_repaint();
+        }
+        // Deleting and reinserting equal characters can change their styles.
+        e.preview_key = None;
         e.update_preview(
             template.or(defaults.as_ref()),
             painter,
@@ -1016,15 +1097,6 @@ pub(super) fn frame(
         field::end_preview(session, None);
     } else if commit_key || (out.lost_focus() && !out.has_focus()) {
         let mut e = state.editing.take().expect("editing");
-        if commit_key && e.buffer.ends_with('\n') {
-            // The Enter of Cmd/Ctrl+Enter is not part of the text.
-            let n = e.buffer.chars().count();
-            e.buffer.pop();
-            e.edits.push(TextReplacement {
-                range: n - 1..n,
-                text: String::new(),
-            });
-        }
         if commit_key {
             session.lock().no_text_selection();
             e.selection = None;
@@ -1065,6 +1137,9 @@ mod replace_tests {
         let mut buffer = EditBuffer {
             text: &mut text,
             edits: &mut edits,
+            original: "Hello brave world",
+            undone: &mut Vec::new(),
+            redoing: false,
             deleted: false,
         };
         // What egui's undo hands over: the whole earlier text.
@@ -1166,18 +1241,21 @@ impl TypeState {
         let stage = cx.stage;
         let time = session.lock().time(&e.comp);
         let key_time = query::to_key_time(stage, &layer, time);
+        let Some(bae_model::Value::TextDocument(template)) =
+            query::sample_attr(stage, &layer, "text:source", key_time)
+        else {
+            return true;
+        };
+        let doc = e.document(Some(&template));
         if (!e.edits.is_empty() || e.buffer != e.original) && stage.has_prim(&layer) {
             // What was typed is a step of its own, not part of the formatting's.
             let typed = json!({"layer": layer, "text": e.buffer, "edits": e.edits, "time": key_time, UNDO_GROUP: UndoGroup::new()});
             cx.invoke_with("text.set_text", typed);
             e.original = e.buffer.clone();
             e.edits.clear();
+            e.undone.clear();
+            e.reset_undo = true;
         }
-        let Some(bae_model::Value::TextDocument(doc)) =
-            query::sample_attr(stage, &layer, "text:source", key_time)
-        else {
-            return true;
-        };
         let caret = e.selection.clone();
         let selection = caret.clone().filter(|r| r.start < r.end);
         let at = selection.as_ref().map_or(0, |r| r.start);

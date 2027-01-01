@@ -224,12 +224,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                         }
                     }
                 });
-                bae_ui_motion::data::publish(
-                    entries,
-                    &spaces,
-                    &maps,
-                    data_prefs.current().str(bae_prefs::keys::LANGUAGE),
-                );
+                bae_ui_motion::data::publish(entries, &spaces, &maps, &data_prefs);
             }
         };
         update_data();

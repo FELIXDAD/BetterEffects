@@ -4,7 +4,7 @@
 
 use std::fs::{self, File, FileTimes, Metadata, OpenOptions};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -92,10 +92,10 @@ fn run(op: &str, args: &Value) -> Result<Value, &'static str> {
             done(file.and_then(|file| file.set_len(length)))
         }
         "realpath" => fs::canonicalize(path)
-            .map(|p| json!(plain(p)))
+            .map(|p| json!(plain(&p)))
             .map_err(|e| code(&e)),
         "readlink" => fs::read_link(path)
-            .map(|p| json!(plain(p)))
+            .map(|p| json!(plain(&p)))
             .map_err(|e| code(&e)),
         "symlink" => done(link_to(place("target")?, path, args["type"].as_str())),
         "link" => done(fs::hard_link(place("target")?, path)),
@@ -104,7 +104,7 @@ fn run(op: &str, args: &Value) -> Result<Value, &'static str> {
 }
 
 /// A path as programs write it: Windows' own prefix for long ones off.
-fn plain(path: PathBuf) -> String {
+pub fn plain(path: &Path) -> String {
     let text = path.to_string_lossy().into_owned();
     match text.strip_prefix(r"\\?\") {
         Some(share) if share.starts_with(r"UNC\") => format!(r"\\{}", &share[4..]),
@@ -523,7 +523,7 @@ mod tests {
             (r"\\?\UNC\server\share\a", r"\\server\share\a"),
             ("/a/b", "/a/b"),
         ] {
-            assert_eq!(plain(path.into()), is);
+            assert_eq!(plain(Path::new(path)), is);
         }
     }
 }

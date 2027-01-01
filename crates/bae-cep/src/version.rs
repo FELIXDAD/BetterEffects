@@ -50,6 +50,9 @@ impl VersionRange {
     /// version.
     pub fn parse(text: &str) -> Self {
         let text = text.trim();
+        if matches!(text, "[" | "(") {
+            return Self::default();
+        }
         let open = text.chars().next();
         let close = text.chars().last();
         if !matches!(open, Some('[' | '(')) {
@@ -113,6 +116,7 @@ mod tests {
         assert!(!VersionRange::parse("27").contains("26.2"));
         assert!(VersionRange::parse("").contains("26.2"));
         assert!(VersionRange::parse("[18.0,]").contains("26.2"));
+        assert!(VersionRange::parse("[").contains("26.2"));
         assert_eq!(compare("26.2", "26.2.0"), Ordering::Equal);
         assert_eq!(compare("26.10", "26.9"), Ordering::Greater);
     }

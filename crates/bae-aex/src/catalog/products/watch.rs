@@ -3,6 +3,7 @@
 //! directories so additions and renames also invalidate the snapshot.
 
 use super::{Path, PathBuf, stamp};
+use bae_aex_host::binary::Probe;
 
 pub(super) struct Watch {
     pub(super) root: (u64, u64),
@@ -11,7 +12,13 @@ pub(super) struct Watch {
 }
 
 impl Watch {
+    #[cfg(test)]
     pub(super) fn read(path: &Path) -> Self {
+        Self::observe(&Probe::new(path))
+    }
+
+    pub(super) fn observe(probe: &Probe<'_>) -> Self {
+        let path = probe.path();
         let mut members = Vec::new();
         if path
             .extension()
@@ -19,16 +26,13 @@ impl Watch {
             .is_some_and(|e| e.eq_ignore_ascii_case("plugin") || e.eq_ignore_ascii_case("bundle"))
         {
             members.push(path.join("Contents/Info.plist"));
-            for dir in ["Contents/MacOS", "Contents/Resources"] {
-                let folder = path.join(dir);
-                for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-                    let file = entry.path();
-                    if dir == "Contents/MacOS" || file.extension().is_some_and(|e| e == "rsrc") {
-                        members.push(file);
-                    }
-                }
-                members.push(folder);
+            let code = path.join("Contents/MacOS");
+            for entry in std::fs::read_dir(&code).into_iter().flatten().flatten() {
+                members.push(entry.path());
             }
+            members.push(code);
+            members.push(path.join("Contents/Resources"));
+            members.extend(probe.resources().iter().flatten().cloned());
             members.sort_unstable();
         }
         let root = stamp(path);

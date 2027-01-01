@@ -1,6 +1,6 @@
 """Generates crates/bae-prefs/src/pages.rs from R1's AE 26 Preferences data.
 
-    python3 -I crates/bae-prefs/gen/pages.py [docs/reference/ae/ui/preferences-dialog.json]
+    python3 -I crates/bae-prefs/gen/pages.py [--check] [docs/reference/ae/ui/preferences-dialog.json]
 
 Every control becomes an item of `PAGES` (keys are `<page>.<control id>`), and
 every English label with its Chinese text goes into `ZH`. Hand-made adaptations
@@ -8,12 +8,13 @@ every English label with its Chinese text goes into `ZH`. Hand-made adaptations
 dynamic defaults) are listed below.
 """
 
+import argparse
 import json
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs/reference/ae/ui/preferences-dialog.json"
+SRC = ROOT / "docs/reference/ae/ui/preferences-dialog.json"
 OUT = ROOT / "crates/bae-prefs/src/pages.rs"
 
 # Read-only path displays become path values; their Choose button asks the host.
@@ -114,8 +115,7 @@ BAE_PAGES = [
         'Item::Table("BAE looks for plug-ins and scripts in these folders, the first first:", '
         '&["Folder", "What", "Found", "Whose"]), '
         'Item::Row(&[Item::Button("folders.add", "Add Folder..."), Item::Button("folders.remove", "Remove"), '
-        'Item::Button("folders.open", "Open Folder"), Item::Button("folders.again", "Search Again")]), Item::Button("folders.failures", "Plug-in Startup..."), '
-        'Item::Notes("Found, but not used:"), '
+        'Item::Button("folders.open", "Open Folder"), Item::Button("folders.again", "Search Again")]), Item::Button("folders.failures", "Manage Installed Plug-ins..."), '
         'Item::Info("A folder you add can hold plug-ins and scripts, or be an After Effects that was copied here: '
         'then its Plug-ins, Scripts and Presets are used.", ""), '
         'Item::Info("Plug-ins with an installer (Sapphire, Red Giant) have to be installed with it: '
@@ -126,8 +126,7 @@ BAE_PAGES = [
             "Folder": "文件夹", "What": "内容", "Found": "找到", "Whose": "来源",
             "Add Folder...": "添加文件夹...", "Remove": "移除", "Open Folder": "打开文件夹",
             "Search Again": "重新查找",
-            "Plug-in Startup...": "插件启动…",
-            "Found, but not used:": "找到了，但没用上：",
+            "Manage Installed Plug-ins...": "管理已安装的插件…",
             "A folder you add can hold plug-ins and scripts, or be an After Effects that was copied here: "
             "then its Plug-ins, Scripts and Presets are used.":
                 "添加的文件夹里可以放插件和脚本；也可以选拷贝过来的 AE 主文件夹，会用它里面的 Plug-ins、Scripts 和 Presets。",
@@ -299,8 +298,9 @@ AFTER = {
 # dropdown and the custom skin controls for it.
 BEFORE = {
     ("appearance", "color_theme"): (
-        'Item::P(text("appearance.skin", "Skin", "adobe"))',
-        {"Skin": "皮肤"},
+        'Item::P(text("appearance.skin", "Skin", "adobe")), '
+        'Item::P(text("appearance.motion_skin", "Response Motion", "follow"))',
+        {"Skin": "皮肤", "Response Motion": "响应动效"},
     ),
 }
 
@@ -538,7 +538,11 @@ def group_items(page, g):
 
 
 def main():
-    data = json.loads(SRC.read_text(encoding="utf-8"))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true", help="compare without writing")
+    parser.add_argument("source", nargs="?", type=Path, default=SRC)
+    args = parser.parse_args()
+    data = json.loads(args.source.read_text(encoding="utf-8"))
     tr(data["dialog"]["titleEn"], data["dialog"]["titleZh"])
     for b in data["dialog"]["buttons"]:
         tr(b["labelEn"], b["labelZh"])
@@ -608,7 +612,12 @@ def main():
         "];",
         "",
     ]
-    OUT.write_text("\n".join(rs), encoding="utf-8", newline="\n")
+    text = "\n".join(rs)
+    if args.check:
+        if OUT.read_text(encoding="utf-8") != text:
+            sys.exit("Stale pages.rs. Run python3 -I crates/bae-prefs/gen/pages.py")
+        return
+    OUT.write_bytes(text.encode("utf-8"))
     for en, a, b in conflicts:
         print(f"note: {en!r} is {a!r} and also {b!r}; kept the first", file=sys.stderr)
     print(f"wrote {OUT.relative_to(ROOT)}: {len(pages)} pages, {len(zh)} strings")

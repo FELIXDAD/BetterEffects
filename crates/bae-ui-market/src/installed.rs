@@ -455,9 +455,9 @@ impl MarketPanel {
     ) -> bool {
         let asked = self.removing.as_deref() == Some(id);
         let (text, suffix) = if asked {
-            ("Remove", suffix)
+            ("Uninstall", suffix)
         } else {
-            ("Remove...", "")
+            ("Uninstall...", "")
         };
         let button = dialog::pill(ui, tr(text), asked, true);
         let button = button.labeled(

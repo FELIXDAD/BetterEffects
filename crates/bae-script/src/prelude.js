@@ -673,9 +673,10 @@
       dead = Object.create(proto);
       hide(dead, "_removed", retired);
       for (var p = proto; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
-        publicMembers(p, function (name) {
+        publicMembers(p, function (name, d) {
+          // BAE scripts can still identify a deleted object by its last path.
           if (!Object.getOwnPropertyDescriptor(dead, name))
-            Object.defineProperty(dead, name, { get: invalid, set: invalid });
+            Object.defineProperty(dead, name, { get: name === "primPath" ? d.get : invalid, set: invalid });
         });
       }
       retired.set(proto, dead);

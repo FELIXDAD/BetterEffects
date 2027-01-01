@@ -606,6 +606,27 @@ fn removed_references_throw_even_for_cached_fields() {
 }
 
 #[test]
+fn removed_references_keep_only_their_read_only_prim_path() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 64, 64, 1, 1, 24), l = c.layers.addNull();
+        var cp = c.primPath, lp = l.primPath;
+        function kept(o, path) {
+            if (isValid(o) || o.primPath !== path) return false;
+            try { o.primPath = "/other"; } catch (e) {}
+            try { var id = o.id; } catch (e) { return e.number === 45 && o.primPath === path; }
+            return false;
+        }
+        l.remove();
+        var replacement = c.layers.addNull();
+        var separate = kept(l, lp) && isValid(replacement) && replacement.index === 1;
+        var rp = replacement.primPath;
+        c.remove();
+        [separate, kept(c, cp), kept(replacement, rp)]
+    "#);
+    assert_eq!(out, json!([true, true, true]));
+}
+
+#[test]
 fn removed_references_follow_deleted_sources() {
     let out = Fx::new().ok(r#"
         var c = app.project.items.addComp("Parent", 64, 64, 1, 1, 24);
@@ -3942,6 +3963,12 @@ fn puppet_pins_are_properties() {
         none(); pins().property(3).property("Position").selected = true; pins().property(1).property("Position").selected = true; r.push(show());
         none(); t.property("ADBE Opacity").selected = true; t.property("ADBE Position").selected = true; r.push(show());
         r.push(l.selected);
+        // A pin's own mover works within its list, even alongside other kinds of pins.
+        var overlaps = l.effect(1).arap.mesh(1).overlap;
+        var copy = overlaps.property(1).duplicate();
+        r.push(copy.propertyIndex);
+        copy.moveTo(1);
+        r.push(copy.propertyIndex, overlaps.numProperties, pins().numProperties);
         r
     "#);
     assert_eq!(
@@ -3950,7 +3977,11 @@ fn puppet_pins_are_properties() {
             "Puppet net tip 2 Puppet Pin 3",
             "Puppet net tip 2/Position Puppet Pin 3 Puppet Pin 3/Position",
             "Transform/Position Transform/Opacity",
-            true
+            true,
+            2,
+            1,
+            2,
+            3
         ]))
     );
 }

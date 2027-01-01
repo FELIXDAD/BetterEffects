@@ -24,7 +24,8 @@ use crate::i18n::tr;
 /// (FMT's folder picker) waits for the user: a day stands for none.
 pub const EVAL_TIME_LIMIT: f64 = 86_400.0;
 
-/// The After Effects version BAE answers as (host ranges, `appVersion`).
+/// Compatibility target for discovery. Choosing an AE settings folder
+/// changes what pages report, never which panels qualify for loading.
 pub const HOST_VERSION: &str = "26.2.0";
 
 /// An extension BAE loaded.
@@ -1279,12 +1280,10 @@ pub struct PageInfo {
     common_files: PathBuf,
     documents: PathBuf,
     executable: PathBuf,
-    /// `getExtensions()`.
-    infos: Vec<serde_json::Value>,
 }
 
 impl PageInfo {
-    pub fn new(extensions: Arc<Extensions>, host: Arc<HostCalls>) -> Self {
+    pub fn new(extensions: Arc<Extensions>, host: Arc<HostCalls>, ae_version: &str) -> Self {
         use bae_ui::theme::color;
         // As the skin draws them (CEP panels match the host's colors).
         let rgb = |c: egui::Color32| {
@@ -1292,7 +1291,7 @@ impl PageInfo {
             [c.r(), c.g(), c.b()]
         };
         let described = bae_cep::host::Host {
-            version: HOST_VERSION.to_owned(),
+            version: bae_cep::host::app_version(ae_version),
             locale: locale().to_owned(),
             skin: bae_cep::host::Skin {
                 panel_background: rgb(color::PANEL),
@@ -1327,9 +1326,6 @@ impl PageInfo {
             common_files,
             documents: home.join("Documents"),
             executable: std::env::current_exe().unwrap_or_default(),
-            infos: (extensions.all().iter())
-                .map(|l| bae_cep::host::extension_info(&l.bundle, &l.extension))
-                .collect(),
             extensions,
             host,
         }
@@ -1342,7 +1338,7 @@ impl PageInfo {
 
     /// The constants of `loaded`'s page.
     pub fn constants(&self, loaded: &Loaded) -> bae_cep::bridge::PageConstants {
-        let application = self.executable.parent().unwrap_or(&self.executable);
+        use bae_cep::files::plain;
         let page = loaded
             .extension
             .main_path
@@ -1357,12 +1353,18 @@ impl PageInfo {
                     user_data: &self.user_data,
                     common_files: &self.common_files,
                     my_documents: &self.documents,
-                    application,
                     host_application: &self.executable,
                 },
                 &loaded.bundle.folder,
             ),
-            extensions: self.infos.clone(),
+            // PageInfo is prepared every frame. Build manifest JSON only
+            // when a page actually needs the bridge.
+            extensions: self
+                .extensions
+                .all()
+                .iter()
+                .map(|l| bae_cep::host::extension_info(&l.bundle, &l.extension))
+                .collect(),
             resource_bundle: json!(loaded.bundle.messages),
             title: loaded.extension.menu.clone().unwrap_or_default(),
             host_origin: host_origin(),
@@ -1375,13 +1377,9 @@ impl PageInfo {
                 .to_string_lossy()
                 .into_owned(),
             temp: std::env::temp_dir().to_string_lossy().into_owned(),
-            extension_folder: loaded.bundle.folder.to_string_lossy().into_owned(),
-            page_file: page.to_string_lossy().into_owned(),
-            page_folder: page
-                .parent()
-                .unwrap_or(&loaded.bundle.folder)
-                .to_string_lossy()
-                .into_owned(),
+            extension_folder: plain(&loaded.bundle.folder),
+            page_file: plain(&page),
+            page_folder: plain(page.parent().unwrap_or(&loaded.bundle.folder)),
             arch: match std::env::consts::ARCH {
                 "aarch64" => "arm64",
                 "x86_64" => "x64",
@@ -1389,7 +1387,7 @@ impl PageInfo {
             }
             .to_owned(),
             pid: std::process::id(),
-            exec_path: self.executable.to_string_lossy().into_owned(),
+            exec_path: plain(&self.executable),
             cwd: std::env::current_dir()
                 .unwrap_or_default()
                 .to_string_lossy()
@@ -1460,7 +1458,7 @@ pub fn encoded(path: &str) -> String {
 
 /// The address of `file` as in CEP: a `file:` URL. Pages cut their folder out of it.
 fn file_url(file: &std::path::Path) -> String {
-    let text = file.to_string_lossy().replace('\\', "/");
+    let text = bae_cep::files::plain(file).replace('\\', "/");
     let text = text.strip_prefix("//?/").unwrap_or(&text);
     let start = match text {
         t if t.starts_with("//") => "file:",
@@ -2036,6 +2034,11 @@ mod tests {
             "file:///C:/Program%20Files/a/b.html"
         );
         assert_eq!(of(r"\\nas\share\b.html"), "file://nas/share/b.html");
+        assert_eq!(of(r"\\?\UNC\nas\share\b.html"), "file://nas/share/b.html");
+        assert_eq!(
+            of(r"\\?\c:\示例 1\a.html"),
+            "file:///c:/%E7%A4%BA%E4%BE%8B%201/a.html"
+        );
 
         // One that may reach only its own origin stays at BAE's.
         let dir = tempfile::tempdir().unwrap();
