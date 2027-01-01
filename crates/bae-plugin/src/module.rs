@@ -69,8 +69,6 @@ pub struct PluginFile {
     pub description: String,
     /// Where the file is.
     pub path: PathBuf,
-    /// It is a script with a panel.
-    pub panel: bool,
 }
 
 impl PluginRuntime {
@@ -140,16 +138,24 @@ impl PluginRuntime {
                         .to_owned(),
                     description: file.description.clone(),
                     path: file.file.split('/').fold(root.clone(), |p, s| p.join(s)),
-                    panel: file.panel,
                 }
             }));
         }
         files
     }
 
-    /// The scripts made for After Effects in the loaded plug-ins.
-    pub fn ae_scripts(&self) -> Vec<PluginFile> {
-        self.files("ae_script", |m| &m.ae_scripts)
+    /// The folders of the extension panels made for After Effects in the loaded plug-ins.
+    pub fn ae_extensions(&self) -> Vec<PathBuf> {
+        let host = self.host.lock();
+        let plugins = host.plugins().filter_map(|plugin| {
+            let root = plugin.package.root.as_ref()?;
+            Some((root, &plugin.package.manifest.ae_extensions))
+        });
+        let folders = plugins.flat_map(|(root, all)| {
+            let below = |folder: &str| folder.split('/').fold(root.clone(), |p, s| p.join(s));
+            all.iter().map(move |one| below(&one.folder))
+        });
+        folders.collect()
     }
 
     /// The animation presets of the loaded plug-ins.

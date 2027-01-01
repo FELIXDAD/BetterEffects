@@ -1,0 +1,41 @@
+name: Market release bytes code
+on:
+  push:
+    branches: [tmp/market018-code]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+        shell: bash
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Measure script
+        shell: bash
+        run: |
+          git checkout -q 4f5b04bec0e5d5a25772fa7c14d17d716a557bf6
+          cargo xtask size --no-breakdown --json size-script.json || test -s size-script.json
+          echo "SIZE script $(stat -c %s target/release/bae.exe)"
+      - name: Measure ext
+        shell: bash
+        run: |
+          git checkout -q 626de976f6baf64c32156ffb1749751163e56f0f
+          cargo xtask size --no-breakdown --json size-ext.json || test -s size-ext.json
+          echo "SIZE ext $(stat -c %s target/release/bae.exe)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bytes
+          path: size-*.json

@@ -255,6 +255,7 @@ impl Package {
                 shader_files,
             });
         }
+        diags.extend(crate::extension::check(&manifest, source));
         if has_errors(&diags) {
             return Err(diags);
         }

@@ -67,8 +67,8 @@ pub enum Kind {
     Preset,
     Template,
     Script,
-    #[serde(rename = "ae-script")]
-    AeScript,
+    #[serde(rename = "ae-extension")]
+    AeExtension,
 }
 
 impl Kind {
@@ -77,7 +77,7 @@ impl Kind {
         Kind::Preset,
         Kind::Template,
         Kind::Script,
-        Kind::AeScript,
+        Kind::AeExtension,
     ];
 
     /// What `manifest` mainly is.
@@ -97,7 +97,7 @@ impl Kind {
             Kind::Preset => "preset",
             Kind::Template => "template",
             Kind::Script => "script",
-            Kind::AeScript => "ae-script",
+            Kind::AeExtension => "ae-extension",
         }
     }
 }
@@ -230,7 +230,7 @@ impl Release {
         let script = self
             .permissions
             .iter()
-            .any(|key| key == crate::ask::AE_SCRIPT);
+            .any(|key| key == crate::ask::AE_EXTENSION);
         (self.level != Level::Native || script)
             && self
                 .bae

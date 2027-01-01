@@ -15,8 +15,7 @@ const EXTENSIONS: &[&str] = &[
     "mjs",
     "html",
     "css",
-    "jsx",
-    "jsxinc", // what BAE reads
+    "jsx", // what BAE reads
     "baepreset",
     "ffx",
     "bae",
@@ -56,6 +55,14 @@ pub fn has_a_use(path: &str) -> bool {
         Some((_, ext)) => EXTENSIONS.contains(&ext),
         None => WITHOUT_EXTENSION.contains(&name.as_str()),
     }
+}
+
+/// Files allowed only within a declared bundle.
+pub fn names(manifest: &crate::PluginManifest, path: &str) -> bool {
+    manifest
+        .ae_extensions
+        .iter()
+        .any(|one| crate::extension::has(&one.folder, path))
 }
 
 /// Whether it is the text of the licence.

@@ -548,31 +548,6 @@ fn tasks_wait_for_a_dialog_and_outlive_a_panel() {
     assert!(desk.windows.windows().is_empty());
 }
 
-#[test]
-fn removing_a_market_panel_stops_its_timers() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("Test.jsx");
-    std::fs::write(
-        &file,
-        "this.add('group'); this.layout.layout(true); app.scheduleTask('1', 1000, true);",
-    )
-    .unwrap();
-    let mut desk = Desk::new(false);
-    desk.windows
-        .register_panel("test".into(), Arc::new(PanelProgram::new(file.clone())));
-    let opened = desk.run(json!({"source": "", "panel": "test", "interactive": true}));
-    assert_eq!(opened.error, None);
-    assert_eq!(desk.windows.windows().len(), 1);
-    desk.windows.remove_installed_script("test", &file);
-    assert!(!desk.windows.panel_uses("test", &file));
-    assert!(desk.windows.windows().is_empty());
-    assert_eq!(
-        desk.sessions
-            .due_tasks(Instant::now() + Duration::from_secs(2)),
-        (vec![], None)
-    );
-}
-
 /// An error ends a script, but not its tasks and its window (as measured in
 /// AE 26.2): it is told once.
 #[test]
