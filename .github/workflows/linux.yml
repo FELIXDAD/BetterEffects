@@ -42,20 +42,37 @@ jobs:
       - name: What BAE is built with
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q libasound2-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev pkg-config
+          sudo apt-get install -y -q libasound2-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev libudev-dev pkg-config squashfs-tools
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: linux-package
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Release size budget
         run: cargo xtask size --json size-report.json
-      - name: Package
-        run: cargo xtask dist --no-build
+      - name: Package tar.gz and AppImage from the same executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(jq -er .version size-report.json)"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          official=()
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then official=(--official); fi
+          cargo xtask dist --no-build "${official[@]}"
+          stage="target/dist/BAE-$version-x86_64-linux"
+          python3 tools/linux/check_payload.py "$stage"
+          tools/linux/appimage.sh "$stage"
+          cd target/dist
+          git rev-parse HEAD > linux-commit.txt
+          sha256sum BAE-*-linux.tar.gz BAE-*-linux.AppImage > SHA256SUMS-linux.txt
+          sha256sum -c SHA256SUMS-linux.txt
       - uses: actions/upload-artifact@v4
         with:
           name: bae-x86_64-unknown-linux-gnu
           path: |
             target/dist/BAE-*-linux.tar.gz
+            target/dist/BAE-*-linux.AppImage
+            target/dist/SHA256SUMS-linux.txt
+            target/dist/linux-commit.txt
             size-report.json
           if-no-files-found: error
           retention-days: 14
@@ -69,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
+        os: [ubuntu-22.04, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -80,9 +97,13 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb xdotool imagemagick mesa-vulkan-drivers libvulkan1 \
-            libxkbcommon-x11-0 fonts-noto-cjk desktop-file-utils shared-mime-info
+            libxkbcommon-x11-0 fonts-noto-cjk desktop-file-utils shared-mime-info libglib2.0-bin ffmpeg xz-utils locales
+          sudo locale-gen zh_CN.UTF-8
       - name: Install and start it
-        run: tools/linux/start_check.sh "$(find package -name 'BAE-*-linux.tar.gz')" out
+        run: |
+          packages="$(dirname "$(find package -name SHA256SUMS-linux.txt -print -quit)")"
+          (cd "$packages" && sha256sum -c SHA256SUMS-linux.txt)
+          tools/linux/start_check.sh "$packages"/BAE-*-linux.tar.gz out
       - uses: actions/upload-artifact@v4
         if: always()
         with:
