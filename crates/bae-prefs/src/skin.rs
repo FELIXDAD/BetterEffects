@@ -258,7 +258,8 @@ fn layout(mut s: Section) -> Result<Layout, String> {
     Ok(layout)
 }
 
-fn extension(tables: Table) -> Result<Extension, String> {
+/// Validate just the extension when editing a local palette in place.
+pub fn resolve_extension(tables: Table) -> Result<Extension, String> {
     let mut root = Section {
         name: "skin",
         values: tables.clone(),
@@ -369,7 +370,7 @@ pub fn resolve_table(values: Table) -> Result<ResolvedSkin, String> {
     if !strict && !root.values.is_empty() {
         issues.push("extended fields require skin_version = 2".into());
     }
-    let extension = extension(if strict { root.values } else { Table::new() })?;
+    let extension = resolve_extension(if strict { root.values } else { Table::new() })?;
     let assets = extension
         .icons
         .values()
