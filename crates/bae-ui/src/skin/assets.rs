@@ -45,6 +45,8 @@ fn read(path: &Path, max: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+type AssetReader<'a> = dyn FnMut(&str, usize) -> Result<Vec<u8>, String> + 'a;
+
 impl Skin {
     /// Read a local or packaged skin, including every referenced resource.
     pub fn from_path(id: &str, path: &Path) -> Result<Self, String> {
@@ -87,6 +89,13 @@ impl Skin {
         &mut self,
         mut load: impl FnMut(&str, usize) -> Result<Vec<u8>, String>,
     ) -> Result<(), String> {
+        self.load_resources_with(&mut load)
+    }
+
+    // Only the file lookup varies by source. Keep a single copy of the
+    // validators, image conversion and resource fingerprinting in release.
+    #[inline(never)]
+    fn load_resources_with(&mut self, load: &mut AssetReader<'_>) -> Result<(), String> {
         let mut set = Resources::default();
         let mut digest = blake3::Hasher::new();
         if let Some(extra) = &self.extension {
