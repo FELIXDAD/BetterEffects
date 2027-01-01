@@ -3817,20 +3817,6 @@ impl Effects<'_> {
         self.fill_unset(match_name, &written, &mut spec);
         shown::show(match_name, &mut spec);
         old_text::read(match_name, &mut spec);
-        if match_name == bae_model::effect::stabilizer::MATCH_NAME {
-            use bae_model::effect::{STATE_ATTR, stabilizer::saved};
-            if let Some(state) = spec.attrs.get(STATE_ATTR).and_then(|a| a.value.as_ref())
-                && saved::frame(state, Time::ZERO).is_some()
-            {
-                let smoothness = spec
-                    .attrs
-                    .get("param:0020")
-                    .and_then(|a| a.value.as_ref())
-                    .and_then(Value::as_f64)
-                    .unwrap_or(50.);
-                set(&mut spec, saved::ORIGINAL, Value::Float(smoothness));
-            }
-        }
         if match_name == lumetri::EFFECT {
             lumetri::read(&mut spec, &mut |param| {
                 unsupported(report, &path, Some(param), NOT_READ_YET);

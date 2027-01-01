@@ -517,7 +517,8 @@ fn saved_stabilization_uses_media_time_before_proxy_conversion() {
         let picture = eval.evaluate(scene.stage(), &comp, time).unwrap();
         let first = &picture.layers[0];
         let effect = &first.effects[0];
-        assert_eq!(effect.param(saved::STATE), Some(&blob));
+        // A corrupt saved block cannot reach the shader.
+        assert!(effect.param(saved::STATE).is_none());
         assert_eq!(effect.param(saved::SOURCE_TIME), Some(&Value::Time(source)));
         if proxy_on {
             let LayerContent::Footage(f) = &first.content else {
@@ -541,7 +542,11 @@ fn saved_stabilization_uses_media_time_before_proxy_conversion() {
     let picture = AnimEvaluator::new(None)
         .evaluate(scene.stage(), &comp, frame(6))
         .unwrap();
-    assert!(picture.layers[0].effects[0].param(saved::STATE).is_none());
+    assert!(
+        picture.layers[0].effects[0]
+            .param(saved::SOURCE_TIME)
+            .is_none()
+    );
     assert_eq!(
         scene.stage().prim(&fx).unwrap().value(STATE_ATTR),
         Some(&blob)

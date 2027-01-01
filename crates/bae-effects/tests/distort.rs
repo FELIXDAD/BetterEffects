@@ -870,7 +870,9 @@ fn saved_camera_path_uses_source_frame_and_mesh_before_any_local_analysis() {
     let Some(gpu) = context() else { return };
     let r = IRect::from_size(32, 24);
     let input = Pixels::new(r, |x, y| [x as f32 / 32., y as f32 / 24., 0., 1.]);
+    use bae_model::effect::stabilizer::saved;
     let state = saved_stabilization();
+    let cache = saved::Cache::default();
     let draw = |frame, framing| {
         run(
             &gpu,
@@ -878,8 +880,12 @@ fn saved_camera_path_uses_source_frame_and_mesh_before_any_local_analysis() {
             builtin("ADBE SubspaceStabilizer"),
             vec![
                 (22, Value::Int(framing)),
-                (9004, state.clone()),
-                (9005, Value::Time(Time::from_seconds(frame as f64 / 24.))),
+                (
+                    saved::STATE,
+                    cache
+                        .frame(&state, Time::from_seconds(frame as f64 / 24.))
+                        .unwrap(),
+                ),
             ],
             &input,
             r,

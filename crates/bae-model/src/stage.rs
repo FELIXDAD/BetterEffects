@@ -121,6 +121,7 @@ pub struct Stage {
     /// What the step under way changed of that.
     pub(crate) step: Vec<Change>,
     pub(crate) kept: std::sync::Mutex<Kept>,
+    pub(crate) stabilization: OnceLock<std::sync::Arc<crate::effect::stabilizer::saved::Cache>>,
     pub(crate) crossed: Crossed,
     /// The revision at which nothing was left to complete ([`Stage::has_parts`]).
     pub(crate) whole_at: AtomicU64,
@@ -260,6 +261,9 @@ impl Stage {
         let layers = self.sublayers().map(|l| Sublayer::from_mirror(l.mirror()));
         let mut copy = Self::from_sublayers(layers.collect()).expect("they are a stage's");
         let attached = self.externals.iter();
+        if let Some(cache) = self.stabilization.get() {
+            let _ = copy.stabilization.set(cache.clone());
+        }
         copy.externals = attached
             .map(|(key, stage)| (key.clone(), stage.reading_copy()))
             .collect();
@@ -307,6 +311,7 @@ impl Stage {
             settled: 0,
             step: Vec::new(),
             kept: Default::default(),
+            stabilization: OnceLock::new(),
             crossed: Crossed::default(),
             whole_at: AtomicU64::new(0),
             #[cfg(test)]

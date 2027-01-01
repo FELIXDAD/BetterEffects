@@ -10,12 +10,21 @@ struct Solution {
     clip: u32,
     grid: vec2u,
     store: u32,
+    compact: u32,
     project: mat3x3f,
 }
 @group(0) @binding(0) var<uniform> u: Solution;
 @group(0) @binding(1) var src: texture_2d<f32>;
-@group(0) @binding(2) var<storage, read> shifts: array<vec2i>;
+@group(0) @binding(2) var<storage, read> shifts: array<i32>;
 @group(0) @binding(3) var dst: texture_storage_2d<WORKING_FORMAT, write>;
+
+fn at_cell(i: u32) -> vec2f {
+    if u.compact != 0u {
+        let v = shifts[i];
+        return vec2f(vec2i((v << 16u) >> 16u, v >> 16u));
+    }
+    return vec2f(vec2i(shifts[i*2u], shifts[i*2u+1u]));
+}
 
 fn shift(uv: vec2f) -> vec2f {
     let q = clamp(uv,vec2f(0),vec2f(1))*vec2f(u.grid-vec2u(1));
@@ -23,8 +32,8 @@ fn shift(uv: vec2f) -> vec2f {
     let w = q-vec2f(cell);
     let i = cell.y*u.grid.x+cell.x;
     let j = i+u.grid.x;
-    return mix(mix(vec2f(shifts[i]),vec2f(shifts[i+1u]),w.x),
-               mix(vec2f(shifts[j]),vec2f(shifts[j+1u]),w.x),w.y) / 256.0;
+    return mix(mix(at_cell(i),at_cell(i+1u),w.x),
+               mix(at_cell(j),at_cell(j+1u),w.x),w.y) / 256.0;
 }
 
 fn local_uv(point: vec2f) -> vec2f {

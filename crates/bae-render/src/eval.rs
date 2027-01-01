@@ -1357,7 +1357,9 @@ pub(crate) fn saved_stabilization(fx: &PrimView<'_>, time: Time, params: &mut Ve
         && !params.iter().any(|(id, _)| *id == QUALITY)
         && let Some(state @ Value::Bytes(_)) = fx.value(STATE_ATTR)
     {
-        params.push((saved::STATE, state.clone()));
+        if let Some(frame) = fx.stage().saved_stabilization().frame(state, time) {
+            params.push((saved::STATE, frame));
+        }
         params.push((saved::SOURCE_TIME, Value::Time(time)));
     }
 }

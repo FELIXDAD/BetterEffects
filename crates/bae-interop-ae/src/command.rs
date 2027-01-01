@@ -62,6 +62,7 @@ impl ImportAe {
     ) -> impl FnOnce() -> Result<PreparedImport, crate::Error> + Send + 'static + use<> {
         let stage_id = stage.instance_id();
         let target = Destination::of(stage);
+        let mut inputs = Inputs::for_stage(stage);
         let effects = self.effects.clone();
         move || {
             let path = Path::new(&file);
@@ -70,7 +71,6 @@ impl ImportAe {
                 project_dir,
                 ..Default::default()
             };
-            let mut inputs = Inputs::default();
             let plan = plan_for(&doc, path, &target, &*effects, &options, &mut inputs)?;
             Ok(PreparedImport {
                 stage_id,

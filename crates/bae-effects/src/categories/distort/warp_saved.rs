@@ -8,10 +8,7 @@ use crate::{
     target::in_texel_space,
 };
 use bae_gpu::{BufferInit as _, wgpu};
-use bae_model::{
-    Value,
-    effect::stabilizer::saved::{self, Frame},
-};
+use bae_model::effect::stabilizer::saved::{self, Frame};
 use bae_render::{GpuImage, IRect, RenderError};
 use glam::{DMat2, DMat3, DVec2};
 
@@ -32,11 +29,7 @@ pub(super) struct Map {
 impl Map {
     pub(super) fn at(v: Params<'_>) -> Option<Self> {
         let p = v.p;
-        let time = p
-            .effect
-            .param(saved::SOURCE_TIME)
-            .and_then(Value::as_time)?;
-        let frame = saved::frame(p.effect.param(saved::STATE)?, time)?;
+        let frame = Frame::from_value(p.effect.param(saved::STATE)?)?;
         let [a, b, c, d] = frame.corners.map(DVec2::from);
         // Project the unit square onto the four saved corners.
         let basis = DMat2::from_cols(b - d, c - d);
@@ -140,7 +133,7 @@ impl Map {
             let out = target.allocate(roi, input.pixel_scale)?;
             let offsets = rt.device.buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(LABEL),
-                contents: &self.frame.offsets,
+                contents: self.frame.offsets(),
                 usage: wgpu::BufferUsages::STORAGE,
             });
             let mut u = UniformWriter::with_size(BYTES);
@@ -154,7 +147,8 @@ impl Map {
                 .u32(76, u32::from(self.clip))
                 .u32(80, self.frame.grid[0])
                 .u32(84, self.frame.grid[1])
-                .u32(88, v.p.store() as u32);
+                .u32(88, v.p.store() as u32)
+                .u32(92, u32::from(self.frame.compact));
             for (i, col) in self.inverse.to_cols_array_2d().iter().enumerate() {
                 u.f32s(96 + i * 16, &col.map(|x| x as f32));
             }
