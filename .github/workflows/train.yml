@@ -1,0 +1,60 @@
+name: Live signed update from 0.2.16 to 0.2.17
+'on':
+  push:
+    branches: [tmp/train-online017-1]
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+env:
+  BAE_BUILD_SHA: cd109e8780e57d0c29c252bfc3bcb98adc5cf316
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.lane }} / ${{ matrix.pick }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        pick: [live, keep]
+        lane: [win, mac]
+        include:
+          - {lane: win, os: windows-latest, package: BAE-0.2.17-x86_64-windows.zip, sha: cf2119bb1cef7e06080c032cc0049188e2812ea33f4769dc7ec0b9a87d5a64f2}
+          - {lane: mac, os: macos-26, package: BAE-0.2.17-aarch64-macos.dmg, sha: 7a3b6a4f9a4123bc70d0c168779162507a36a80f578f06a748e3cfa382465d87}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - uses: actions/setup-python@v5
+      with: {python-version: '3.12'}
+    - run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        mkdir proof
+        curl --fail --location --silent --show-error --proto '=https' --max-time 150 'https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.17/${{ matrix.package }}' -o '${{ matrix.package }}'
+        python -c 'from pathlib import Path; import hashlib; assert hashlib.sha256(Path("${{ matrix.package }}").read_bytes()).hexdigest()=="${{ matrix.sha }}"'
+        cp tools/train/*.py tools/windows/
+        python -m pip install -q pillow
+    - if: matrix.pick == 'live' && runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop
+        python -m pip install -q comtypes
+    - if: matrix.pick == 'live'
+      run: |
+        set -euo pipefail
+        python -u tools/windows/seal_package.py '${{ matrix.package }}' proof/update --signed-update --only upgrade 2>&1 | tee proof/live.log
+        grep '重启并更新' proof/live.log
+    - if: matrix.pick == 'keep'
+      run: |
+        set -euo pipefail
+        python -c 'import sys; sys.path.insert(0,"tools/windows"); from seal_package import *; print(unpack(Path("${{ matrix.package }}").resolve(),Path("pkg").resolve()))' > proof/path.txt
+        python -u tools/versions/versions.py keep "$(tail -1 proof/path.txt)" 2>&1 | tee proof/keep.log
+        cp crates/bae-model/tests/versions/0.2.17.{bae,json} proof/
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: ${{ matrix.lane }}-${{ matrix.pick }}
+        path: proof
+        retention-days: 7
+        if-no-files-found: error
