@@ -234,9 +234,12 @@ fn describe(path: &Path) -> Result<Vec<Result<EffectInfo, String>>, String> {
             if what.kind != PluginKind::Effect {
                 return Err(format!("{} is no effect", what.name));
             }
-            let module =
-                std::mem::ManuallyDrop::new(Module::load(path, i).map_err(|e| e.to_string())?);
-            Ok(info(&module))
+            let loaded = Module::load(path, i);
+            let commands = bae_aex_runner::described_commands();
+            let module = std::mem::ManuallyDrop::new(loaded.map_err(|e| e.to_string())?);
+            let mut described = info(&module);
+            described.commands = commands;
+            Ok(described)
         })
         .collect())
 }

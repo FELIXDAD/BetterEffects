@@ -1436,7 +1436,7 @@ pub struct EffectInfo {
     /// The plug-in asked for idle time (AEGP_RegisterIdleHook).
     #[serde(default)]
     pub idle: bool,
-    /// Commands of this effect, announced only by its own process.
+    /// Commands from this effect's setup, scoped to its index in the file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<MenuCommand>,
 }
