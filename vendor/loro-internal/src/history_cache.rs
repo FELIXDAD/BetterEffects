@@ -210,9 +210,11 @@ impl ContainerHistoryCache {
         }
         let building = self.building.get_or_insert_with(Default::default);
         if !building.visited {
-            building.next = self.change_store.visit_some(building.next, blocks, |c| {
-                record(c, &mut building.checkout, &mut building.importing);
-            });
+            building.next = self
+                .change_store
+                .visit_some(vv, building.next, blocks, |c| {
+                    record(c, &mut building.checkout, &mut building.importing);
+                });
             building.visited = building.next.is_none();
             return true;
         }

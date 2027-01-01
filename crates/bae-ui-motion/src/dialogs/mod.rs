@@ -35,6 +35,7 @@ mod project_settings;
 mod render_output;
 mod render_templates;
 pub(crate) mod replace_files;
+pub mod retention;
 pub(crate) mod scene_edit;
 pub(crate) mod simulate_output;
 mod slider_value;
@@ -94,6 +95,7 @@ pub enum Dialog {
     GoToTime(Box<go_to_time::GoToTime>),
     /// File > Project Settings (Cmd/Ctrl+Alt+Shift+K).
     ProjectSettings(Box<project_settings::ProjectSettings>),
+    Retention(Box<retention::Editor>),
     /// File ▸ Import ▸ Placeholder….
     NewPlaceholder(Box<placeholder::NewPlaceholder>),
     EffectManager(Box<crate::effects::manager::EffectManager>),
@@ -175,6 +177,7 @@ pub enum Dialog {
 #[derive(Debug, Default)]
 pub struct Dialogs {
     pub open: Option<Dialog>,
+    history: retention::History,
     /// What comes up once the open one is closed: alerts of the meantime, and the dialog an
     /// alert came up over.
     waiting: std::collections::VecDeque<Dialog>,
@@ -652,9 +655,9 @@ pub(crate) fn project_settings(cx: &PanelContext<'_>) {
     let dialogs = shared(cx.resources);
     let mut d = dialogs.lock();
     if d.open.is_none() {
-        d.open = Some(Dialog::ProjectSettings(Box::new(
-            project_settings::ProjectSettings::new(cx.stage),
-        )));
+        let mut settings = project_settings::ProjectSettings::new(cx.stage);
+        settings.history = Some(retention::Editor::new(&d.history.status, false));
+        d.open = Some(Dialog::ProjectSettings(Box::new(settings)));
     }
 }
 
@@ -943,6 +946,7 @@ impl bae_ui::DialogHost for MotionDialogs {
             Dialog::AutoOrient(d) => d.ui(ctx, cx),
             Dialog::GoToTime(d) => d.ui(ctx, cx, &session),
             Dialog::ProjectSettings(d) => d.ui(ctx, cx),
+            Dialog::Retention(d) => d.ui(ctx, cx),
             Dialog::EffectManager(d) => d.ui(ctx, cx),
             Dialog::ParameterTranslation(d) => d.ui(ctx, cx),
             Dialog::TransformValue(d) => d.ui(ctx, cx),
@@ -999,6 +1003,7 @@ pub(crate) use zh::ZH;
 /// Registers this module's Chinese strings (`MotionUiModule::build`).
 pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
     bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register(retention::ZH);
     bae_ui::i18n::register(photoshop::ZH);
     bae_ui::i18n::register(ae_import::ZH);
     bae_ui::i18n::register(missing_footage::ZH);

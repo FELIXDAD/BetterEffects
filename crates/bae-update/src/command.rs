@@ -92,10 +92,11 @@ fn update(
     }
     let shown = std::cell::Cell::new(None);
     let progress = |status: Status| {
-        if let Status::Downloading { done, size, .. } = status
+        if let Status::Downloading { progress, size, .. } = status
             && size > 0
         {
             // (Every tenth, on stderr: a line each, whoever reads it.)
+            let done = progress.bytes;
             let tenth = done * 10 / size;
             if shown.replace(Some(tenth)) != Some(tenth) {
                 eprintln!("{} / {} MB", done / 1_000_000, size.div_ceil(1_000_000));
