@@ -1,0 +1,31 @@
++++ b/crates/bae-aex-host/src/gpu.rs
+@@ -17 +17 @@
+@@ -28 +28 @@ pub enum GpuFramework {
++++ b/crates/bae-aex-runner/Cargo.toml
+@@ -165,0 +166,4 @@ crate-type = ["cdylib"]
++++ b/crates/bae-aex-runner/examples/device_answers.rs
+@@ -0,0 +1,86 @@
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -61 +61 @@ command	PF_Cmd_COMPLETELY_GENERAL	part	同一个图层上的 AE 插件之间能
+@@ -133 +133 @@ field	offscreen_opengl_contextPV	none	现有 GPU 后端未提供离屏 OpenGL 
++++ b/crates/bae-aex-runner/gen/beside.tsv
+@@ -14 +14 @@ GPU	框架		DirectX 12	一半	Windows 已接声明支持的效果，未接受设
++++ b/crates/bae-aex-runner/src/gpu.rs
+@@ -3 +3 @@
+@@ -17,0 +18,2 @@ mod directx;
+@@ -25 +27 @@ pub(crate) fn device() -> Option<&'static Device> {
+@@ -71,3 +73,23 @@ pub(crate) fn offered(directx: bool) -> impl Iterator<Item = &'static Device> {
+@@ -94,0 +117,2 @@ enum Backend {
+@@ -120,0 +145,2 @@ impl Device {
+@@ -136,0 +163,7 @@ impl Device {
+@@ -164,0 +198,2 @@ impl Device {
+@@ -175,0 +211,2 @@ impl Device {
+@@ -187,0 +225,2 @@ impl Device {
+@@ -200,0 +240,2 @@ impl Device {
+@@ -243,2 +284,3 @@ pub(crate) fn new_world(
++++ b/crates/bae-aex-runner/src/gpu/opencl.rs
+@@ -0,0 +1,326 @@
++++ b/docs/spec/aex-compat.md
+@@ -405,2 +405,3 @@ BAE 对应：19 的三级线程（`SERIAL_GLOBAL` / `SERIAL_INSTANCE` / `CONCURR
+@@ -411 +412 @@ BAE 对应：19 的三级线程（`SERIAL_GLOBAL` / `SERIAL_INSTANCE` / `CONCURR
+@@ -698 +699 @@ AEGP RenderQueue Monitor 的监听器可以在通用插件启动时登记。即
