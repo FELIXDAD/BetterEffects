@@ -1,0 +1,182 @@
+name: Mercury Transmit 0.2.18
+on:
+  push:
+    branches: [tmp/transmit-018-verify-1]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  BAE_GPU_VALIDATION: "0"
+  BAE_REQUIRE_GPU: "1"
+  PYTHONUTF8: "1"
+  RUST_BACKTRACE: "1"
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    env:
+      BAE_GPU_BACKEND: vulkan
+      BAE_GPU_ADAPTER: software
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: transmit-018-linux
+          save-if: false
+      - name: Set up Mesa and system libraries
+        run: |
+          mkdir -p reports
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev fonts-dejavu-core fonts-noto-cjk libasound2-dev libudev-dev mesa-vulkan-drivers libvulkan1 pkg-config
+      - name: Reproduce both failures with the old preference and shortcut tables
+        run: |
+          base=5188794e3e8591ab9792c4389d9aeea2fde9ecfe
+          test "$(git rev-parse HEAD~3)" = "$base"
+          files=(crates/bae-prefs/src/pages.rs crates/bae-catalog/src/keys.rs)
+          git restore --source="$base" --worktree -- "${files[@]}"
+          rc=0
+          cargo test --locked --no-fail-fast -p bae-prefs -p bae-ui-motion -p bae-gpu --features bae-gpu/vulkan --lib -- unsupported_settings_come_from_the_generated_pages shortcuts_changed_in_ae_are_changed_in_bae --test-threads=1 > reports/baseline.log 2>&1 || rc=$?
+          git restore --source=HEAD --worktree -- "${files[@]}"
+          tail -90 reports/baseline.log
+          test "$rc" = 101
+          grep -F 'unsupported_settings_come_from_the_generated_pages ... FAILED' reports/baseline.log
+          grep -F 'Mercury Transmit' reports/baseline.log
+          grep -F 'shortcuts_changed_in_ae_are_changed_in_bae ... FAILED' reports/baseline.log
+          grep -F 'motion.view.mercury_transmit' reports/baseline.log
+      - name: Check preview, focus, textures, color, shortcuts and persistence on the current version
+        if: always() && !cancelled()
+        run: |
+          git diff --exit-code HEAD -- crates/bae-prefs/src/pages.rs crates/bae-catalog/src/keys.rs
+          cargo test --locked --no-fail-fast -p bae-prefs -p bae-ui-motion -p bae-shell -p bae-gpu --features bae-gpu/vulkan --lib -- \
+            unsupported_settings_come_from_the_generated_pages video_devices_survive_a_restart transmit \
+            shortcuts_changed_in_ae_are_changed_in_bae catalog_doc_is_up_to_date shortcuts_of_ae_are_used_and_put_back \
+            export_preview_is_available hdr_frames_show_through_the_ui a_window_that_is_not_in_hdr_shows_float_frames_too \
+            playback_goes_on_where_nobody_sees_it --test-threads=1 2>&1 | tee reports/current.log
+          for name in unsupported_settings_come_from_the_generated_pages shortcuts_changed_in_ae_are_changed_in_bae \
+            transmit_previews_the_selected_screen_and_cancel_restores_the_output transmit_has_black_bars_and_preserves_top_left_and_display_white \
+            transmit_takes_the_same_quarter_resolution_texture_and_holds_drafts slow_display_keeps_one_frame_and_holds_it_through_a_draft \
+            shortcut_selects_once_and_never_redirects_a_disconnected_monitor focus_beats_draw_order_and_other_panels_keep_the_last_viewer; do
+            grep -F "$name ... ok" reports/current.log
+          done
+      - name: Check formatting
+        if: always() && !cancelled()
+        run: cargo fmt --check -p bae-prefs -p bae-catalog -p bae-ui -p bae-ui-motion -p bae-shell 2>&1 | tee reports/format.log
+      - name: Check edited crates
+        if: always() && !cancelled()
+        run: cargo clippy --locked -p bae-prefs -p bae-catalog -p bae-ui -p bae-ui-motion -p bae-shell --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee reports/clippy.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: transmit-ubuntu
+          path: reports/*.log
+          retention-days: 7
+
+  windows:
+    needs: ubuntu
+    if: needs.ubuntu.result == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 85
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Build the application
+        id: app
+        run: |
+          mkdir -p reports
+          cargo build --locked -p bae 2>&1 | tee reports/build.log
+      - name: Prepare the single Windows display
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow
+      - name: Real windows, keyboard focus, minimized playback and device recovery
+        run: python -u tools/perf/transmit.py target/debug/bae.exe out --window 2>&1 | tee reports/window.log
+      - name: D3D12 preview, shortcuts, cache and preferences
+        if: always() && !cancelled()
+        run: |
+          cargo test --locked --no-fail-fast -p bae-ui-motion -p bae-shell --lib -- transmit \
+            shortcuts_changed_in_ae_are_changed_in_bae shortcuts_of_ae_are_used_and_put_back \
+            hdr_frames_show_through_the_ui a_window_that_is_not_in_hdr_shows_float_frames_too \
+            playback_goes_on_where_nobody_sees_it --test-threads=1 2>&1 | tee reports/windows.log
+      - name: Check the Windows implementation
+        if: always() && !cancelled()
+        run: cargo clippy --locked -p bae-shell --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee reports/clippy-windows.log
+      - name: Capture the settings grid using a two-monitor fixture in the offscreen UI only
+        if: always() && !cancelled() && steps.app.outcome == 'success'
+        env:
+          BAE_SMOKE_DEMO: "1"
+          BAE_SMOKE_FIXED_TIME: "1"
+          BAE_SMOKE_SIZE: 1500x950
+          BAE_SMOKE_INVOKE: 'app.settings{"page":"video"}'
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          file = Path("apps/bae/src/headless.rs")
+          src = file.read_text(encoding="utf-8")
+          anchor = "workspace.ui(ui, &status, &document, resources)"
+          assert src.count(anchor) == 1
+          fixture = """
+          if workspace.preferences_open() && workspace.settings_dialog().video_devices.is_empty() {
+              use bae_ui::settings::VideoDevice;
+              let mut prefs = bae_prefs::Preferences::default();
+              prefs.set(bae_prefs::keys::TRANSMIT, true);
+              prefs.set_video_device("studio", true);
+              let dialog = workspace.settings_dialog();
+              let label = bae_ui::tr("Monitor");
+              dialog.video_devices = vec![
+                  VideoDevice { id: "desktop".into(), name: format!("{label} 1 · Desktop"), size: [1920,1080], main: true },
+                  VideoDevice { id: "studio".into(), name: format!("{label} 2 · Studio"), size: [3840,2160], main: false },
+              ];
+              dialog.preview_video(&prefs);
+          }
+          """
+          file.write_text(src.replace(anchor, fixture + anchor), encoding="utf-8")
+          PY
+          cargo build --locked -p bae 2>&1 | tee reports/fixture.log
+          git restore --source=HEAD --worktree -- apps/bae/src/headless.rs
+          python - <<'PY'
+          from pathlib import Path
+          import os, subprocess
+          from PIL import Image
+          for lang in ("zh","en"):
+              for scale in ("1","1.5"):
+                  name = f"settings-fixture-{lang}-{scale}x"
+                  bmp = Path("reports", name + ".bmp").resolve()
+                  home = Path("profiles", name).resolve()
+                  home.mkdir(parents=True)
+                  env = dict(os.environ, HOME=str(home), BAE_HOME=str(home), BAE_LANG=lang,
+                             BAE_SMOKE_SCALE=scale, BAE_SMOKE_SCREENSHOT=str(bmp))
+                  subprocess.run(["target/debug/bae.exe", "--headless", "--smoke-test", "10"], env=env, check=True, timeout=160)
+                  with Image.open(bmp) as image:
+                      image.save(bmp.with_suffix(".png"))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: transmit-windows
+          path: |
+            reports/*.log
+            reports/*.png
+            out/*.png
+            out/window/run.log
+          retention-days: 7
