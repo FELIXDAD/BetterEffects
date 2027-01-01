@@ -115,7 +115,7 @@ impl TimelinePanel {
                 .id_salt(base.with("stroke_mode")),
         );
         child.add_enabled_ui(!locked, |ui| {
-            widgets::dropdown(ui, base.with("mode_dd"), &mut sel, &names, r.width()).labeled_value(
+            widgets::dropdown_in_row(ui, base.with("mode_dd"), &mut sel, &names, r).labeled_value(
                 egui::WidgetType::ComboBox,
                 &bae_ui::a11y::context(&[label, tr("Mode")]),
                 names.get(sel).copied().unwrap_or(""),

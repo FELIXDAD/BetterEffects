@@ -121,18 +121,13 @@ impl TimelinePanel {
                 .max_rect(r)
                 .id_salt(row.base.with("mask_mode")),
         );
-        let menu = widgets::dropdown(
-            &mut child,
-            row.base.with("mode_dd"),
-            &mut sel,
-            &names,
-            r.width(),
-        )
-        .labeled_value(
-            egui::WidgetType::ComboBox,
-            &bae_ui::a11y::context(&[title, tr("Mode")]),
-            names.get(sel).copied().unwrap_or(""),
-        );
+        let menu =
+            widgets::dropdown_in_row(&mut child, row.base.with("mode_dd"), &mut sel, &names, r)
+                .labeled_value(
+                    egui::WidgetType::ComboBox,
+                    &bae_ui::a11y::context(&[title, tr("Mode")]),
+                    names.get(sel).copied().unwrap_or(""),
+                );
         if sel != before {
             masks::set_from_row(
                 cx,
