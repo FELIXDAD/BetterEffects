@@ -37,7 +37,7 @@ replaces = ["com.example.old-vignette"]           # 可选：取代的旧插件 
 icon = "icons/vignette.svg"         # 可选，只用自己绘制的 SVG
 ```
 
-`api`：宿主接受"主版本相同、宿主次版本 ≥ 插件次版本"的插件。BAE 0.2.14 开始接受清单 API 1.1。字体、皮肤和 AE 脚本需要 `host = ">=0.2.18"`。原生 BAE 插件仍用 API 和 ABI 1.0，`abi_required` 必须等于 `api`。按 0.1 预发布版写的插件（`api = "0.1"`）布局相同，仍然接受。
+`api`：宿主接受"主版本相同、宿主次版本 ≥ 插件次版本"的插件。BAE 0.2.14 开始接受清单 API 1.1。字体、皮肤、AE 脚本和扩展面板需要 `host = ">=0.2.18"`。原生 BAE 插件仍用 API 和 ABI 1.0，`abi_required` 必须等于 `api`。按 0.1 预发布版写的插件（`api = "0.1"`）布局相同，仍然接受。
 
 ## `[[effect]]`
 
@@ -239,6 +239,11 @@ id = "number-layers"
 name = "Number Layers"              # 菜单里显示这个名字
 file = "scripts/number-layers.jsx"  # .jsx 或 .js；看不到源码的 .jsxbin 不收
 panel = false                       # true：脚本面板，出现在“窗口”菜单最下面
+
+[[ae_extension]]                    # AE 扩展面板，CEP（API 1.1）：出现在“窗口 ▸ 扩展”里
+id = "toolbox"
+name = "Toolbox"
+folder = "extension"                # 里面有 CSXS/manifest.xml，和放在 Adobe 的扩展文件夹里的一样
 ```
 
 只有效果、预设、模板、皮肤和字体的插件不带代码，安装时不用问用户。
@@ -248,6 +253,8 @@ panel = false                       # true：脚本面板，出现在“窗口�
 安装后在“首选项 ▸ 外观 ▸ 皮肤”里选择，卸载正在使用的皮肤会恢复经典外观。
 
 AE 脚本能读这台电脑上的文件。首选项里“允许脚本写入文件和访问网络”开着时，还能写文件、上网、启动别的程序。所以安装前一定会问用户，换一个版本再问一次。`#include` 的文件和图片放在插件文件夹里，用相对路径。
+
+安装 AE 扩展面板前，BAE 会说明网页读取文件、联网等权限并征得同意。只安装到 BAE，不写入 Adobe 的文件夹。遇到同编号的扩展，保留版本较高的入口。随包可带网页、图片和网页字体，不能夹带可执行程序、原生模块或 .jsxbin。卸载后关闭相关页面。
 
 `[[shape_operator]]`、`[[importer]]`、`[[exporter]]`、`[[codec]]`、`[[panel]]`、`[[workspace]]`、`[[keymap]]`、`[[expression_library]]` 的格式见规格 §5.3.8；API 1.0 的宿主会解析它们，但还不加载（给出警告）。
 
