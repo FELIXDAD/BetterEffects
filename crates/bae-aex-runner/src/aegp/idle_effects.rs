@@ -176,7 +176,18 @@ fn change_effect(number: u32, body: &str) -> Result<String, ae::A_Err> {
     idle::run(&source)
 }
 
+// PF_ParamIndex is signed. Its nonnegative range leaves the high bit for
+// references in Compositing Options, which are outside the parameter list.
+const MASK_SLOT: u32 = 1 << 31;
+const REFS: &str = "e.property('ADBE Effect Built In Params').property(1)";
+
 fn param_body(param: u32, body: &str) -> String {
+    if param & MASK_SLOT != 0 {
+        let place = (param & !MASK_SLOT) + 1;
+        return format!(
+            "var r = {REFS}; if (r.numProperties < {place}) throw new Error('mask reference removed'); var p = r.property({place}).property(1); {body}"
+        );
+    }
     format!("var p = e.property({param}); if (!p) throw new Error('no such parameter'); {body}")
 }
 
@@ -332,56 +343,85 @@ pub(super) fn turn(number: u32, on: bool) -> Result<(), ae::A_Err> {
     change_effect(number, &format!("e.enabled = {on};")).map(drop)
 }
 
-/// The number of the mask the effect is limited to (Compositing Options), 0 for none.
-fn limit(number: u32) -> Result<u32, ae::A_Err> {
-    count(on_effect(number, "return String(e.__mask());"))
-}
-
-/// Limits the effect to mask `id` of its layer; 0: to none.
-fn limit_to(number: u32, id: ae::AEGP_MaskIDVal) -> Result<(), ae::A_Err> {
-    on_effect(number, &format!("e.__mask({id});")).map(|_| ())
-}
-
-/// AEGP_NumEffectMask: BAE has one, or none.
+/// AEGP_NumEffectMask.
 pub(super) unsafe extern "C" fn num_masks(
     effect: ae::AEGP_EffectRefH,
     out: *mut ae::A_u_long,
 ) -> ae::A_Err {
-    let n = changed_effect(effect).and_then(limit);
+    let n = changed_effect(effect).and_then(|n| {
+        count(on_effect(
+            n,
+            &format!("return String({REFS}.numProperties);"),
+        ))
+    });
     // SAFETY: the plug-in's out value.
-    unsafe { put(n.map(|id| ae::A_u_long::from(id != 0)), out) }
+    unsafe { put(n, out) }
 }
 
-/// AEGP_GetEffectMaskID: 0 past the last (AE 26.2.1 says nothing then, and no error).
+/// AEGP_GetEffectMaskID: no error beyond the last (AE 26.2.1).
 pub(super) unsafe extern "C" fn mask_id(
     effect: ae::AEGP_EffectRefH,
     index: ae::A_u_long,
     out: *mut ae::AEGP_MaskIDVal,
 ) -> ae::A_Err {
-    let id = changed_effect(effect).and_then(limit);
-    let id = id.map(|id| match index {
-        0 => id as ae::AEGP_MaskIDVal,
-        _ => 0,
-    });
+    let id = changed_effect(effect).and_then(|n| count(on_effect(n,
+        &format!("var r = {REFS}; return String(r.numProperties > {index} ? r.property({index}+1).property(1).value : 0);"))));
     // SAFETY: the plug-in's out value.
-    unsafe { put(id, out) }
+    unsafe { put(id.map(|i| i as ae::AEGP_MaskIDVal), out) }
 }
 
-/// AEGP_AddEffectMask: the first; BAE has no place for a second.
+/// Change a reference and return its property stream, if requested. No
+/// stream escapes on failure, including when a mask belongs to another layer.
+fn reference(
+    effect: ae::AEGP_EffectRefH,
+    index: Option<u32>,
+    id: ae::AEGP_MaskIDVal,
+    stream: Option<&mut ae::AEGP_StreamRefH>,
+) -> ae::A_Err {
+    let mut stream = stream;
+    if let Some(out) = stream.as_mut() {
+        **out = std::ptr::null_mut();
+    }
+    let Ok(number) = changed_effect(effect) else {
+        return bad();
+    };
+    if id == 0 || index.is_some_and(|i| i >= MASK_SLOT) {
+        return bad();
+    }
+    let property = match index {
+        Some(i) => {
+            format!("var i = {i}; if (i >= r.numProperties) return '-1'; var m = r.property(i+1);")
+        }
+        None => "var i = r.numProperties; var m = r.addProperty('ADBE Effect Mask');".to_owned(),
+    };
+    let body =
+        format!("var r = {REFS}; {property} m.property(1).setValue({id}); return String(i);");
+    let result = on_effect(number, &body);
+    let slot = match result {
+        Ok(s) if s.trim() == "-1" => return bad(),
+        other => match count(other) {
+            Ok(slot) if slot < MASK_SLOT => slot,
+            Ok(_) => return bad(),
+            Err(e) => return e,
+        },
+    };
+    if let Some(out) = stream {
+        *out = super::streams::new_stream(super::streams::StreamRef::Of {
+            effect: number,
+            param: MASK_SLOT | slot,
+        });
+    }
+    ok()
+}
+
+/// AEGP_AddEffectMask.
 pub(super) unsafe extern "C" fn add_mask(
     effect: ae::AEGP_EffectRefH,
     id: ae::AEGP_MaskIDVal,
     stream: *mut ae::AEGP_StreamRefH,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out value, or null.
-    if let Some(out) = unsafe { stream.as_mut() } {
-        *out = std::ptr::null_mut();
-    }
-    let now = changed_effect(effect).and_then(|n| Ok((n, limit(n)?)));
-    done(now.and_then(|(n, now)| match now {
-        0 => limit_to(n, id),
-        _ => Err(refused()),
-    }))
+    reference(effect, None, id, unsafe { stream.as_mut() })
 }
 
 /// AEGP_RemoveEffectMask: no error for one that is not there (AE 26.2.1).
@@ -389,11 +429,10 @@ pub(super) unsafe extern "C" fn remove_mask(
     effect: ae::AEGP_EffectRefH,
     id: ae::AEGP_MaskIDVal,
 ) -> ae::A_Err {
-    let now = changed_effect(effect).and_then(|n| Ok((n, limit(n)?)));
-    done(now.and_then(|(n, now)| match now {
-        1.. if now as ae::AEGP_MaskIDVal == id => limit_to(n, 0),
-        _ => Ok(()),
-    }))
+    let body = format!(
+        "var r = {REFS}; for (var i=1;i<=r.numProperties;i++) {{ var m=r.property(i); if(m.property(1).value === {id}) {{ m.remove(); break; }} }}"
+    );
+    done(changed_effect(effect).and_then(|n| on_effect(n, &body).map(drop)))
 }
 
 /// AEGP_SetEffectMask.
@@ -404,14 +443,7 @@ pub(super) unsafe extern "C" fn set_mask(
     stream: *mut ae::AEGP_StreamRefH,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out value, or null.
-    if let Some(out) = unsafe { stream.as_mut() } {
-        *out = std::ptr::null_mut();
-    }
-    let now = changed_effect(effect).and_then(|n| Ok((n, limit(n)?)));
-    done(now.and_then(|(n, now)| match (index, now) {
-        (0, 1..) => limit_to(n, id),
-        _ => Err(bad()),
-    }))
+    reference(effect, Some(index), id, unsafe { stream.as_mut() })
 }
 
 /// How many parameters it has, the layer it is on among them.
@@ -554,6 +586,64 @@ mod tests {
     use crate::aegp::function;
     use crate::aegp::layers::tests::{bae, comp};
     use crate::aegp::script::{item_handle, with_idle};
+
+    #[test]
+    fn effect_mask_streams_address_the_second_reference_after_replacement() {
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut script = |source: &str| {
+            let answer = if (source.contains("m.property(1).setValue(3)") && source.contains("r.addProperty")) || (source.contains("m.property(1).setValue(2)") && source.contains("var i = 1;")) {
+                "1"
+            } else if source.contains("var i = 9;") {
+                "-1"
+            } else if source.contains("r.property(2).property(1)") && source.contains("p.propertyValueType") {
+                "10"
+            } else if source.contains("r.property(2).property(1)") && source.contains("p.valueAtTime") {
+                "[2]"
+            } else if source.contains("r.numProperties > 1") || source.contains("return String(e.property('ADBE Effect Built In Params').property(1).numProperties)") {
+                "2"
+            } else if source.contains("m.remove()") {
+                ""
+            } else {
+                return bae(source);
+            };
+            Ok(answer.to_owned())
+        };
+        with_idle(Some(comp()), 1, &mut script, || {
+            let fx = handle(7, 1, "Mask Probe");
+            let mut first = std::ptr::null_mut();
+            let mut second = std::ptr::null_mut();
+            // SAFETY: live handles and local outputs. The stream suite owns
+            // both returned streams until their matching disposal.
+            unsafe {
+                let dispose: unsafe extern "C" fn(ae::AEGP_StreamRefH) -> ae::A_Err =
+                    std::mem::transmute(function(
+                        ae::kAEGPStreamSuite,
+                        ae::kAEGPStreamSuiteVersion5 as i32,
+                        "AEGP_DisposeStream",
+                    ));
+                assert_eq!(add_mask(fx, 3, &mut first), ok());
+                assert_eq!(set_mask(fx, 1, 2, &mut second), ok());
+                let (mut length, mut id) = (0, 0);
+                assert_eq!(num_masks(fx, &mut length), ok());
+                assert_eq!(mask_id(fx, 1, &mut id), ok());
+                assert_eq!((length, id), (2, 2));
+                for stream in [first, second] {
+                    let Some(crate::aegp::streams::StreamRef::Of { effect, param }) =
+                        crate::aegp::streams::stream(stream)
+                    else {
+                        panic!("missing stream")
+                    };
+                    assert_eq!(value(effect, param, "0", false).unwrap().mask_id, 2);
+                    assert_eq!(dispose(stream), ok());
+                }
+                assert_ne!(set_mask(fx, 9, 2, &mut first), ok());
+                assert!(first.is_null());
+                assert_eq!(remove_mask(fx, 2), ok());
+            }
+        });
+    }
 
     /// In idle time a plug-in puts an effect on a layer, sets a parameter of it, reads it
     /// back, moves the effect and takes it away: every step a script BAE runs. With several
