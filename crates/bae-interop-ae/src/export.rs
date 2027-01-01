@@ -1273,7 +1273,14 @@ impl Exporter {
             }
         }
         // The mask an effect keeps to (its Compositing Options).
-        if prim_type == "Effect" && name == bae_model::effect::MASK_ATTR {
+        if prim_type == "Effect"
+            && (name == bae_model::effect::MASK_ATTR
+                || name
+                    .strip_prefix(bae_model::effect::MASK_ATTR)
+                    .and_then(|s| s.strip_prefix(':'))
+                    .and_then(|slot| slot.parse::<usize>().ok())
+                    .is_some_and(|slot| slot >= 2))
+        {
             return Some((name.to_owned(), self.property(spec, Conv::Same, ctx)));
         }
         // A pseudo effect's definition: written as its parameters' `pard`. What

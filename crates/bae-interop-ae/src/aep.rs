@@ -4166,8 +4166,8 @@ impl Effects<'_> {
 
     /// Compositing Options > Masks (`ADBE Effect Mask Parade`): each
     /// `ADBE Effect Mask` refers to a mask of the layer by its id (`tdli`
-    /// of `ADBE Effect Path Stream Ref`, 0: none). The first is kept; AE
-    /// combines more, which BAE does not draw yet.
+    /// of `ADBE Effect Path Stream Ref`, 0: none). Keep the order of the
+    /// references, which may differ from that of the layer masks.
     fn effect_masks(
         &self,
         parade: &Chunk<'_>,
@@ -4176,6 +4176,7 @@ impl Effects<'_> {
         report: &mut Vec<ReportItem>,
     ) {
         let mut current: Option<String> = None;
+        let mut slot = 0;
         for c in &parade.children {
             if c.is(b"tdmn") {
                 let mn = Fields(c.data).cstr(0, c.data.len());
@@ -4204,11 +4205,13 @@ impl Effects<'_> {
                     bae_model::PrimPath::new(&format!("{}/masks/{m}", self.layer_path)).ok()
                 });
             match mask {
-                Some(mask) if !spec.attrs.contains_key(bae_model::effect::MASK_ATTR) => {
+                Some(mask) => {
+                    let key = bae_model::effect::mask_attr(slot);
                     spec.attrs.insert(
-                        bae_model::effect::MASK_ATTR.to_owned().into(),
+                        key.into_owned().into(),
                         AttrSpec::with_value(Value::PrimRef(mask)),
                     );
+                    slot += 1;
                 }
                 _ => unsupported(report, path, Some("ADBE Effect Mask"), NOT_READ_YET),
             }

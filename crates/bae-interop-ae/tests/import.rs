@@ -9224,3 +9224,43 @@ fn third_party_tracker_bytes_round_trip_without_the_plugin_installed() {
         back.value(saved[4].as_str(), "channel")
     );
 }
+
+#[test]
+fn effect_mask_parade_keeps_reference_order_across_aep_save() {
+    fn targets(run: &Run, report: &ImportReport) -> (PrimPath, Vec<PrimPath>) {
+        let c = report
+            .comps
+            .iter()
+            .find(|c| run.value(c.as_str(), "name") == Some(Value::String("Limited".into())))
+            .unwrap();
+        let layers = run.stage.children(&c.child("layers").unwrap());
+        let masks = run.stage.children(&layers[0].child("masks").unwrap());
+        let effects = run.stage.children(&layers[0].child("effects").unwrap());
+        (effects[0].clone(), masks)
+    }
+    let mut r = Run::new();
+    let report = import_aep(&mut r, "t30");
+    let (effect, masks) = targets(&r, &report);
+    for (i, mask) in [masks[1].clone(), masks[0].clone()].into_iter().enumerate() {
+        r.reg.execute(&mut r.stage, &r.author,"attr.set",serde_json::json!({
+            "path":effect,"attr":bae_model::effect::mask_attr(i),"value":Value::PrimRef(mask)
+        })).unwrap();
+    }
+    let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("masks.aep");
+    std::fs::write(
+        &file,
+        encode_as_saved(&doc, &ae_defs(&fixture_bytes("t30"))),
+    )
+    .unwrap();
+    let mut back = Run::new();
+    let again = back.import(&file);
+    let (effect, masks) = targets(&back, &again);
+    for (i, mask) in [masks[1].clone(), masks[0].clone()].into_iter().enumerate() {
+        assert_eq!(
+            back.value(effect.as_str(), &bae_model::effect::mask_attr(i)),
+            Some(Value::PrimRef(mask))
+        );
+    }
+}
