@@ -1708,7 +1708,7 @@ fn camera_defaults_left_out(t: &PrimTree, zoom: f64) -> PrimTree {
 
 /// An edited renderer must not inherit another one's private settings.
 /// The disk representation is a list of chunks, not a plug-in handle.
-fn renderer_record(t: &PrimTree, builtin: Option<&str>, _defs: &dyn EffectDefs) -> Result<Chunks> {
+fn renderer_record(t: &PrimTree, builtin: Option<&str>, defs: &dyn EffectDefs) -> Result<Chunks> {
     let external = string(t, "renderer_match_name").filter(|key| !key.is_empty());
     if let Some(Value::Bytes(original)) = value(t, super::KEPT_RENDERER) {
         let chunks = super::parse_chunks(original, 1)?;
@@ -1751,6 +1751,17 @@ fn renderer_record(t: &PrimTree, builtin: Option<&str>, _defs: &dyn EffectDefs) 
         }
     }
     if let Some(key) = external {
+        // Only the plug-in can supply a name and a flattened instance.
+        // Truncating a key could silently identify a different plug-in.
+        let fits = |s: &str| !s.is_empty() && s.len() < 48 && !s.contains('\0');
+        if fits(key)
+            && let Some(label) = defs.renderer_name(key).filter(|s| fits(s))
+            && let Some(Value::Bytes(data)) = value(t, "renderer_options")
+            && !data.is_empty()
+            && data.len() <= super::MAX_RENDERER_SETTINGS
+        {
+            return Ok(packed_renderer(key, label, data));
+        }
         return Err(format_error(format!(
             "cannot encode new renderer settings for {key}"
         )));
@@ -1775,6 +1786,10 @@ fn renderer(token: Option<&str>) -> Chunks {
         // Classic 3D.
         _ => ("ADBE Escher", "Classic 3D", &ESCHER),
     };
+    packed_renderer(mn, name, settings)
+}
+
+fn packed_renderer(mn: &str, name: &str, settings: &[u8]) -> Chunks {
     let mut prin = [0; 104];
     fixed(&mut prin[4..52], mn);
     fixed(&mut prin[52..100], name);
