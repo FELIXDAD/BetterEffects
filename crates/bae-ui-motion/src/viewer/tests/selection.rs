@@ -106,6 +106,63 @@ fn marquee_selects_the_layers_it_touches() {
 }
 
 #[test]
+fn guide_layers_can_be_clicked_and_marquee_selected() {
+    for three_d in [false, true] {
+        let mut h = H::new();
+        let r = h.draw(Tool::Rectangle, (200., 100.), (300., 200.));
+        h.apply(&r);
+        let shape = query::comp_layers(&h.stage, &h.comp)[0].clone();
+        for attr in ["guide", "three_d"] {
+            h.run(
+                "attr.set",
+                json!({"path": shape, "attr": attr, "value": Value::Bool(attr == "guide" || three_d)}),
+            );
+        }
+        h.select(&[]);
+        h.tools().lock().set(Tool::Selection);
+        h.frame(Vec::new(), Modifiers::NONE);
+        h.drag((100., 40.), (380., 240.), Modifiers::NONE);
+        assert_eq!(
+            h.session().lock().selected_layers,
+            std::slice::from_ref(&shape)
+        );
+        h.select(&[]);
+        h.click(250., 150., Modifiers::NONE);
+        assert_eq!(
+            h.session().lock().selected_layers,
+            std::slice::from_ref(&shape)
+        );
+        h.run(
+            "attr.set",
+            json!({"path": shape, "attr":"locked", "value":Value::Bool(true)}),
+        );
+        h.select(&[]);
+        h.click(235., 135., Modifiers::NONE);
+        assert!(h.session().lock().selected_layers.is_empty());
+    }
+}
+
+#[test]
+fn guide_layers_can_be_edited_with_the_type_tool() {
+    let mut h = H::new();
+    h.fonts();
+    let layer = path(
+        &h.run(
+            "text.create",
+            json!({"comp": h.comp, "text": "Hello", "position": [100., 200.]}),
+        )["path"],
+    );
+    h.run(
+        "attr.set",
+        json!({"path": layer, "attr":"guide", "value": Value::Bool(true)}),
+    );
+    h.tools().lock().set(Tool::TypeHorizontal);
+    h.click(101., 180., Modifiers::NONE);
+    assert_eq!(h.viewer.type_tool.edited_layer(), Some(&layer));
+    assert_eq!(query::comp_layers(&h.stage, &h.comp), [layer]);
+}
+
+#[test]
 fn click_and_marquee_skip_hidden_layers() {
     for (switch, on) in [("solo", true), ("enabled", false)] {
         let mut h = H::new();

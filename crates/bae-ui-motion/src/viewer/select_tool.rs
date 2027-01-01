@@ -329,7 +329,6 @@ pub(super) fn layers_at<'a>(
 ) -> impl Iterator<Item = PrimPath> + 'a {
     let outer = Affine::new(DMat4::IDENTITY);
     visible_layers(comp)
-        .filter(|l| !l.switches.guide || l.kind == bae_model::LayerKind::Null || eye_layer(l))
         .filter(move |l| {
             render::bounds_quad(l, view, &outer).is_some_and(|q| render::quad_contains(&q, pos))
                 || eye_near(l, view, pos)
