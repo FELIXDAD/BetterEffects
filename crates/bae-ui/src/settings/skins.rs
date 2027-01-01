@@ -136,7 +136,9 @@ impl SettingsDialog {
                 RichText::new(tr("Color Theme applies to the Adobe skin.")).color(color::TEXT_DIM),
             );
         }
-        ui.add_space(4.0);
+        // Separate the brightness group from the last line of the grid.
+        // The next heading should not peek through the bottom of the page.
+        ui.add_space(2. * ui.spacing().item_spacing.y);
     }
 
     /// A new custom skin from `from`, selected.
