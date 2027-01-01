@@ -1,0 +1,68 @@
+name: Check market skin startup, picker and validation
+on:
+  push:
+    branches: [tmp/skin-019-check1]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_LANG: en
+  XDG_RUNTIME_DIR: /tmp/bae-skin-runtime
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          echo "BAE_HOME=$RUNNER_TEMP/empty" >> "$GITHUB_ENV"
+          sudo apt-get -q update
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth xdotool fonts-noto-cjk fonts-dejavu-core dbus-x11 ffmpeg > /dev/null
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Confirm eager startup on the unmodified parent with the same test
+        run: |
+          set -euo pipefail
+          candidate=$(git rev-parse HEAD^)
+          echo "CANDIDATE=$candidate" >> "$GITHUB_ENV"
+          tests=apps/bae/src/skins/tests.rs
+          git switch --detach HEAD~3
+          mkdir -p "$(dirname "$tests")"
+          git show "$candidate:$tests" | awk '/^#\[test\]/ && ++n == 2 {exit} {print}' > "$tests"
+          printf '\n#[cfg(test)]\nmod tests;\n' >> apps/bae/src/skins.rs
+          if cargo test --locked -p bae-shell --lib -- skins::tests::market_first_frame_loads_only_selected_color_and_motion --exact > "$RUNNER_TEMP/red" 2>&1; then
+            echo "Baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -45 "$RUNNER_TEMP/red"
+          grep -F 'registration decoded unselected skins' "$RUNNER_TEMP/red"
+          git restore -- apps/bae/src/skins.rs
+          git restore --source="$candidate" --staged --worktree -- "$tests"
+          git switch --detach "$candidate"
+          git diff --exit-code HEAD
+      - name: Verify the selected palette, worker, asset limits and picker
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          cargo test --locked -p bae-shell -p bae-ui -p bae-prefs -p bae-plugin --lib -- skins::tests::market_ skin_picker_stays_on_one_line picker_keeps_selection skin::assets::tests:: skin::tests::a_skin_of_a_plug_in skins::tests::a_versioned_skin accepts_named_actors_and_a_shared_response_profile shift_session_never_saves --test-threads=1 2>&1 | tee "$RUNNER_TEMP/green"
+          grep -F 'market_first_frame_loads_only_selected_color_and_motion ... ok' "$RUNNER_TEMP/green"
+          grep -F 'market_picker_ignores_bad_or_replaced_files ... ok' "$RUNNER_TEMP/green"
+          grep -F 'skin_picker_stays_on_one_line_then_opens_four_columns ... ok' "$RUNNER_TEMP/green"
+      - name: Check targeted crates
+        if: always() && !cancelled() && env.CANDIDATE != ''
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          cargo clippy --locked -p bae-shell -p bae-ui -p bae-prefs -p bae-plugin --all-targets --no-deps -- -D warnings
