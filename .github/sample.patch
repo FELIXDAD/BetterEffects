@@ -1,0 +1,148 @@
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 71988ab7d44..0b6ea64bde4 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -4897,16 +4897,6 @@ sampler!(
+ );
+ sampler!(area_sample_premul16, ae::PF_Pixel16, Sampling::AreaPremul);
+ 
+-/// PF_BEGIN_SAMPLING / PF_END_SAMPLING: nothing to set up.
+-unsafe extern "C" fn sampling_bracket(
+-    _: ae::PF_ProgPtr,
+-    _: ae::PF_Quality,
+-    _: ae::PF_ModeFlags,
+-    _: *mut ae::PF_SampPB,
+-) -> ae::PF_Err {
+-    ae::PF_Err_NONE as ae::PF_Err
+-}
+-
+ /// PF_PREMULTIPLY: colour times alpha (`forward`), or divided by it.
+ unsafe extern "C" fn premultiply(
+     _: ae::PF_ProgPtr,
+@@ -5518,10 +5508,10 @@ fn util_callbacks() -> ae::_PF_UtilCallbacks {
+     // SAFETY: an all-null callback table is a valid value; every slot is
+     // filled in below.
+     let mut u: ae::_PF_UtilCallbacks = unsafe { std::mem::zeroed() };
+-    u.begin_sampling = Some(sampling_bracket);
++    u.begin_sampling = Some(crate::sample::bracket);
+     u.subpixel_sample = Some(subpixel_sample8);
+     u.area_sample = Some(area_sample8);
+-    u.end_sampling = Some(sampling_bracket);
++    u.end_sampling = Some(crate::sample::bracket);
+     u.composite_rect = Some(composite_rect);
+     u.blend = Some(blend);
+     u.convolve = Some(convolve);
+@@ -12009,6 +11999,45 @@ pub(crate) mod tests {
+         w
+     }
+ 
++    #[test]
++    fn both_sampling_interfaces_finish_zero_edge_samples_before_returning() {
++        let mut world = asked_picture(5, 4, ARGB32);
++        let table = util_callbacks();
++        let suite = &crate::paths::BATCH_SAMPLING_SUITE;
++        let instance = std::ptr::null_mut();
++        // SAFETY: the sampler only uses the live world and writable block.
++        // Both interfaces accept the same sampling parameters.
++        unsafe {
++            for (begin, end) in [
++                (table.begin_sampling, table.end_sampling),
++                (suite.begin_sampling, suite.end_sampling),
++            ] {
++                let (begin, end) = (begin.unwrap(), end.unwrap());
++                assert_ne!(begin(instance, 1, 0, std::ptr::null_mut()), 0);
++                for allow in [0, 1] {
++                    let mut p: ae::PF_SampPB = std::mem::zeroed();
++                    p.src = &raw mut world;
++                    p.samp_behave = ae::PF_SampleEdgeBehav_ZERO as _;
++                    p.allow_asynch = allow;
++                    assert_eq!(begin(instance, 1, 0, &mut p), 0);
++                    let mut result: ae::PF_Pixel = std::mem::zeroed();
++                    for (x, alpha) in [(0, 255), (-1, 0), (5, 0)] {
++                        assert_eq!(
++                            table.subpixel_sample.unwrap()(instance, x * 65536, 0, &p, &mut result),
++                            0
++                        );
++                        assert_eq!(result.alpha, alpha);
++                    }
++                    assert_eq!(end(instance, 1, 0, &mut p), 0);
++                    assert_eq!(p.allow_asynch, allow);
++                    assert_eq!(p.src, &raw mut world);
++                    assert!(p.mask0.is_null() && p.fcm_table.is_null() && p.fcd_table.is_null());
++                }
++            }
++            free_world(&mut world);
++        }
++    }
++
+     #[test]
+     fn samples_are_as_ae_takes_them() {
+         let mut w = asked_picture(5, 4, ARGB64);
+diff --git a/crates/bae-aex-runner/src/paths.rs b/crates/bae-aex-runner/src/paths.rs
+index 2c46d703523..08016a2ecd0 100644
+--- a/crates/bae-aex-runner/src/paths.rs
++++ b/crates/bae-aex-runner/src/paths.rs
+@@ -502,16 +502,6 @@ pub(crate) static PATH_DATA_SUITE: ae::PF_PathDataSuite1 = ae::PF_PathDataSuite1
+ 
+ // ---------------------------------------------------------------- batch sampling
+ 
+-/// begin_sampling / end_sampling: nothing to set up.
+-unsafe extern "C" fn sampling_bracket(
+-    _: ae::PF_ProgPtr,
+-    _: ae::PF_Quality,
+-    _: ae::PF_ModeFlags,
+-    _: *mut ae::PF_SampPB,
+-) -> ae::PF_Err {
+-    ok()
+-}
+-
+ /// get_batch_func / get_batch_func16: AE hands out its own sampler, whose
+ /// signature the SDK does not publish; plug-ins without it sample through
+ /// the Sampling suites.
+@@ -558,8 +548,8 @@ unsafe extern "C" fn batch_func16(
+ }
+ 
+ pub(crate) static BATCH_SAMPLING_SUITE: ae::PF_BatchSamplingSuite1 = ae::PF_BatchSamplingSuite1 {
+-    begin_sampling: Some(sampling_bracket),
+-    end_sampling: Some(sampling_bracket),
++    begin_sampling: Some(crate::sample::bracket),
++    end_sampling: Some(crate::sample::bracket),
+     get_batch_func: Some(batch_func),
+     get_batch_func16: Some(batch_func16),
+ };
+diff --git a/crates/bae-aex-runner/src/sample.rs b/crates/bae-aex-runner/src/sample.rs
+index 865a3de4a79..ab06dfd221a 100644
+--- a/crates/bae-aex-runner/src/sample.rs
++++ b/crates/bae-aex-runner/src/sample.rs
+@@ -7,6 +7,31 @@ use after_effects_sys as ae;
+ 
+ use crate::host::unfixed;
+ 
++/// Enter or leave a sampling block. ZERO is the only published edge
++/// behaviour. Source reads outside the world already return zero alpha.
++/// allow_asynch permits deferral, but our samples finish before returning.
++/// No deferred writes, table allocation or per-pixel dispatch is needed.
++/// The caller keeps its block (including any private pointers) unchanged.
++pub(crate) unsafe extern "C" fn bracket(
++    _: ae::PF_ProgPtr,
++    _: ae::PF_Quality,
++    _: ae::PF_ModeFlags,
++    params: *mut ae::PF_SampPB,
++) -> ae::PF_Err {
++    // SAFETY: the sampling block, if present, is readable for this call.
++    let Some(p) = (unsafe { params.as_ref() }) else {
++        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
++    };
++    // Keep the existing transparent fallback for old callers that pass
++    // unknown edge flags. A permission to defer never requires deferral.
++    crate::trace::trace!(
++        "sampling edge={} allow_asynch={} synchronous zero-alpha border",
++        p.samp_behave,
++        p.allow_asynch
++    );
++    ae::PF_Err_NONE as ae::PF_Err
++}
++
+ /// A pixel in a world: straight colour, alpha first.
+ pub(crate) trait Pixel: Copy {
+     /// White, and opaque.
