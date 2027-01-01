@@ -2541,7 +2541,20 @@ impl Panel for ProjectPanel {
                 egui::StrokeKind::Inside,
             );
         };
-        if hovering && over {
+        if over
+            && (hovering
+                || crate::footage_data::drop_on(
+                    ui,
+                    cx,
+                    || {
+                        under
+                            .map(|(_, f)| f.clone())
+                            .or_else(|| self.current_folder())
+                    },
+                    false,
+                    false,
+                ))
+        {
             light_up(under.map_or(panel_rect, |(r, _)| *r));
         }
         if !dropped.is_empty() && over {

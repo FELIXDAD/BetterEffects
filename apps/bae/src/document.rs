@@ -2199,7 +2199,21 @@ impl Document {
 
     /// Keep the template's stage, manifest and asset locator in an untitled document.
     pub fn load_template(path: &Path) -> anyhow::Result<OpenedProject> {
-        let opened = Self::load(path)?;
+        // A tutorial's embedded files must outlive removal of its extension,
+        // even before the first save of the untitled project.
+        let copy = if bae_ui::data::has_entries()
+            && bae_ui::data::installed()
+                .iter()
+                .any(|entry| entry.kind == "tutorial" && entry.path == path)
+        {
+            Some(bae_package::footage::keep(
+                path,
+                &bae_platform::AppDirs::resolve()?.data,
+            )?)
+        } else {
+            None
+        };
+        let opened = Self::load(copy.as_deref().unwrap_or(path))?;
         let mut project = Project::from_stage(opened.project.stage);
         project.manifest = opened.project.manifest;
         // The new document has no base directory. Point loose media at the
