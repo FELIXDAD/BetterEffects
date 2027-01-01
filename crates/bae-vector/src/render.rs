@@ -562,7 +562,10 @@ impl VelloRenderer {
                 .spawn(move || {
                     bae_gpu::warm_up::lower_priority();
                     let threads = std::num::NonZeroUsize::new(BACKGROUND_COMPILE_THREADS);
-                    Self::finish(&background, Self::build_shared(&background, threads)).ok();
+                    let built = Self::build_shared(&background, threads);
+                    if let Err(error) = Self::finish(&background, built) {
+                        tracing::warn!("vector renderer warm-up: {error}");
+                    }
                 });
             if spawned.is_err() {
                 return Self::finish(gpu, Self::build_shared(gpu, None));
@@ -599,6 +602,7 @@ impl VelloRenderer {
         match (&built, at) {
             (Ok(r), Some(i)) => shared[i].1 = Slot::Ready(r.clone()),
             (Err(_), Some(i)) => {
+                // A failed warm-up must leave the next draw free to build again.
                 shared.remove(i);
             }
             (_, None) => {}
