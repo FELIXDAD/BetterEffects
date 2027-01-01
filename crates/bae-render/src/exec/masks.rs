@@ -399,6 +399,18 @@ pub(super) fn encode(
             chan: 3,
             ..EdgeData::default()
         }));
+        if !r.outline.shutter.is_empty() {
+            // Segment size stores the relative offset and count of the
+            // distances following this mask's segments.
+            let count = r.outline.shutter.len() as f32;
+            for (i, s) in segments[base as usize..].iter_mut().rev().enumerate() {
+                s.size = [(i + 1) as f32, count];
+            }
+            segments.extend(r.outline.shutter.iter().map(|&xmax| EdgeData {
+                xmax,
+                ..Default::default()
+            }));
+        }
         let count = (edges.len() as u32) - first;
         if count > 0 {
             edge_draws[place.page].push(Draw {
