@@ -207,8 +207,9 @@ pub fn run_file_command(
     workspace: &mut crate::ui::Workspace,
     dialogs: &mut dyn FileDialogs,
     inv: &Invocation,
+    template: Option<&std::path::Path>,
 ) -> Option<FileOutcome> {
-    let outcome = file_command(app, doc, workspace, dialogs, inv);
+    let outcome = file_command(app, doc, workspace, dialogs, inv, template);
     let script = inv.params.get("script_window").and_then(|v| v.as_u64());
     if let Some(id) = script.filter(|_| inv.id != bae_ui::action::ids::SAVE)
         && let Some(requests) = app.resource::<bae_ui_motion::script_services::Requests>()
@@ -232,6 +233,7 @@ fn file_command(
     workspace: &mut crate::ui::Workspace,
     dialogs: &mut dyn FileDialogs,
     inv: &Invocation,
+    template: Option<&std::path::Path>,
 ) -> Option<FileOutcome> {
     // Another project empties the queue. Scripts are not asked, as with
     // unsaved changes.
@@ -251,9 +253,6 @@ fn file_command(
     }
     remember(app, doc);
     workspace.remember_project_workspace(doc);
-    let prefs = app
-        .resource::<std::sync::Arc<bae_prefs::PrefsStore>>()
-        .map(|store| store.current());
     let outcome = match script_save(app, inv) {
         Some(save) => {
             let (outcome, text) =
@@ -270,12 +269,7 @@ fn file_command(
             }
             Some(outcome)
         }
-        None => files::run(
-            doc,
-            dialogs,
-            inv,
-            prefs.as_deref().and_then(files::template_path),
-        ),
+        None => files::run(doc, dialogs, inv, template),
     };
     if let Some(location) = app.resource::<bae_ui::files::ProjectFile>() {
         doc.tell(location);

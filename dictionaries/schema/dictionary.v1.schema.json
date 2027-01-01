@@ -1,0 +1,222 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BAE effect dictionary v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "locale",
+    "revision",
+    "vendor",
+    "effects"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "locale": {
+      "const": "zh-CN"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "vendor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^(?!.*[\\u0000-\\u001f\\u007f-\\u009f])(?=.*\\S).+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^(?!.*[\\u0000-\\u001f\\u007f-\\u009f])(?=.*\\S).+$"
+        }
+      }
+    },
+    "effects": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^(?!.*[\\u0000-\\u001f\\u007f-\\u009f])(?=.*\\S).+$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/effect"
+      }
+    }
+  },
+  "$defs": {
+    "term": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "value",
+        "note"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^(?!.*[\\u0000-\\u001f\\u007f-\\u009f])(?=.*\\S).+$"
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^(?!.*[\\u0000-\\u001f\\u007f-\\u009f])(?=.*\\S).+$"
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^(?!.*[\\u0000-\\u001f\\u007f-\\u009f])(?=.*\\S).+$"
+        }
+      }
+    },
+    "effect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "paramCount",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^(?!.*[\\u0000-\\u001f\\u007f-\\u009f])(?=.*\\S).+$"
+        },
+        "paramCount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "name": {
+          "$ref": "#/$defs/term"
+        },
+        "category": {
+          "$ref": "#/$defs/term"
+        },
+        "optionsButton": {
+          "$ref": "#/$defs/term"
+        },
+        "params": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[1-9][0-9]{0,9}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/parameter"
+          }
+        },
+        "fallback": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "label"
+          ],
+          "properties": {
+            "label": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^(?!.*[\\u0000-\\u001f\\u007f-\\u009f])(?=.*\\S).+$"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/term"
+              }
+            }
+          }
+        }
+      }
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "Layer",
+            "IntSlider",
+            "FixedSlider",
+            "Angle",
+            "Checkbox",
+            "Color",
+            "Point",
+            "Popup",
+            "NoData",
+            "FloatSlider",
+            "ArbitraryData",
+            "Path",
+            "GroupStart",
+            "GroupEnd",
+            "Button",
+            "Point3D"
+          ]
+        },
+        "label": {
+          "$ref": "#/$defs/term"
+        },
+        "caption": {
+          "$ref": "#/$defs/term"
+        },
+        "checkbox": {
+          "$ref": "#/$defs/term"
+        },
+        "options": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[1-9][0-9]{0,9}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/term"
+          }
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "label"
+          ]
+        },
+        {
+          "required": [
+            "caption"
+          ]
+        },
+        {
+          "required": [
+            "checkbox"
+          ]
+        },
+        {
+          "required": [
+            "options"
+          ]
+        }
+      ]
+    }
+  }
+}

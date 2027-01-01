@@ -5,10 +5,7 @@
 
 use std::sync::Arc;
 
-use bae_media::{
-    CpuFrame, EncodeOutput, EncodeSettings, Encoder, EncoderFormat, MediaEncoders, MediaError,
-    VideoCodec,
-};
+use bae_media::{EncodeSettings, Encoder, EncoderFormat, MediaEncoders, MediaError, VideoCodec};
 use bae_model::{FrameRate, Time};
 use bae_render::export::{ExportFormat, ExportJob, ExportSettings, export_frames};
 use bae_render::fixture::SceneBuilder;
@@ -17,11 +14,6 @@ use bae_render::{AnimEvaluator, NO_CONSTANT_BIT_RATE, RenderPurpose, RenderReque
 /// An H.264 encoder as on a computer whose encoder varies the rate
 /// whatever it is asked.
 struct Variable;
-
-struct Movie {
-    settings: EncodeSettings,
-    frames: u64,
-}
 
 impl EncoderFormat for Variable {
     fn id(&self) -> &str {
@@ -33,40 +25,13 @@ impl EncoderFormat for Variable {
     }
 
     fn create(&self, settings: &EncodeSettings) -> Result<Box<dyn Encoder>, MediaError> {
-        std::fs::write(&settings.path, []).map_err(|e| MediaError::io(&settings.path, e))?;
-        Ok(Box::new(Movie {
-            settings: EncodeSettings {
-                constant_bit_rate: false,
-                ..settings.clone()
-            },
-            frames: 0,
-        }))
-    }
-}
-
-impl Encoder for Movie {
-    fn settings(&self) -> &EncodeSettings {
-        &self.settings
-    }
-
-    fn push_frame(&mut self, _: &CpuFrame) -> Result<(), MediaError> {
-        self.frames += 1;
-        Ok(())
-    }
-
-    fn frames_written(&self) -> u64 {
-        self.frames
-    }
-
-    fn finish(self: Box<Self>) -> Result<EncodeOutput, MediaError> {
-        Ok(EncodeOutput {
-            files: vec![self.settings.path.clone()],
-            frames: self.frames,
-            stats: Default::default(),
+        // Use the portable QuickTime writer so even the stand-in closes a real movie.
+        bae_media::mov_animation::AnimationFormat.create(&EncodeSettings {
+            codec: VideoCodec::Animation,
+            constant_bit_rate: false,
+            ..settings.clone()
         })
     }
-
-    fn abort(self: Box<Self>) {}
 }
 
 #[test]

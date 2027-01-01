@@ -30,6 +30,7 @@ struct H {
     tessellate: bool,
     painted_text: Option<Vec<(String, Rect)>>,
     /// The lines painted down, if [`Self::painted_text`] is wanted.
+    painted_shapes: Vec<egui::epaint::ClippedShape>,
     painted_lines: Vec<(Rect, egui::Color32)>,
     /// The filled rectangles, likewise.
     painted_fills: Vec<(Rect, egui::Color32)>,
@@ -57,6 +58,7 @@ impl H {
             layer: PrimPath::new("/x").unwrap(),
             tessellate: false,
             painted_text: None,
+            painted_shapes: Vec::new(),
             painted_lines: Vec::new(),
             painted_fills: Vec::new(),
             painted_meshes: None,
@@ -153,6 +155,7 @@ impl H {
                     _ => {}
                 }
             }
+            self.painted_shapes.clone_from(&out.shapes);
             self.painted_lines.clear();
             (out.shapes.iter()).for_each(|s| down(&s.shape, &mut self.painted_lines));
             let fills = out.shapes.iter().filter_map(|s| match &s.shape {
@@ -486,6 +489,7 @@ mod clear;
 mod columns;
 mod empty_places;
 mod expressions;
+mod frame_cells;
 mod graph;
 mod input;
 mod keyframes;

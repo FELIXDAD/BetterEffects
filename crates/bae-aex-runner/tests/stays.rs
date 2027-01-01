@@ -150,6 +150,63 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// An effect can offer the same sort of menu item as a general plug-in.
+#[test]
+fn an_effect_registers_its_own_window_command() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    install::install_as(folder.path(), "stays", "Menus", "Test Effect Menu");
+    let path = folder.path().join(if cfg!(windows) {
+        "Menus.aex"
+    } else {
+        "Menus.plugin"
+    });
+    let log = folder.path().join("log.txt");
+    // SAFETY: the tests that set it wait for each other.
+    unsafe { std::env::set_var("BAE_TEST_STAYS", &log) };
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let info = runner.load(&path, 0).unwrap();
+    assert_eq!(info.commands.len(), 1);
+    let command = &info.commands[0];
+    assert_eq!((command.name.as_str(), command.menu), ("BAE Stays", 7));
+    assert!(command.enabled);
+    drop(runner);
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let stays = runner
+        .stay_for_commands(&path, Some(0), 0, |_| unreachable!())
+        .unwrap();
+    assert!(!stays.idle, "the original runner owns idle time");
+    assert_eq!(&stays.commands, &info.commands);
+    let (tell, ended) = channel();
+    let (tx, commands) = channel();
+    let resident = Resident::new(
+        runner,
+        Bae {
+            ended: tell,
+            commands: tx,
+        },
+    )
+    .unwrap();
+    let trial = Trial {
+        resident,
+        ended,
+        commands,
+        command: command.clone(),
+        log,
+        _folder: folder,
+    };
+    trial.front(true);
+    trial.resident.choose(command.id);
+    if cfg!(any(windows, target_os = "macos")) {
+        trial.waits_for("command 0 true");
+        trial.resident.choose(command.id);
+        trial.waits_for("command 0 false");
+    } else {
+        trial.waits_for("command 1 false");
+    }
+    assert_eq!(trial.calls(), 0);
+}
+
 /// The entry point can read the application before registering its hooks. A
 /// script exception has its own handle, and does not break the next request.
 #[test]

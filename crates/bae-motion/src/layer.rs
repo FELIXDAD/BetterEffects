@@ -1681,49 +1681,67 @@ impl Command for SlipLayers {
                 continue;
             }
             let t = query::layer_timing(tx.stage(), l);
-            let factor = if t.stretch.abs() < 1.0 {
-                1.0
-            } else {
-                t.stretch / 100.0
-            };
-            // Layer-time shift that keeps a keyframe's comp time.
-            let shift = Time(-(d.0 as f64 / factor).round() as i64);
             set(tx, l, "start_time", Value::Time(t.start_time + d))?;
-            let mut stack = vec![l.clone()];
-            while let Some(path) = stack.pop() {
-                let names: Vec<String> = tx
-                    .stage()
-                    .prim(&path)
-                    .map(|v| v.attr_names().into_iter().map(str::to_owned).collect())
-                    .unwrap_or_default();
-                for attr in names {
-                    let Some(spec) = query::attr_spec(tx.stage(), &path, &attr).cloned() else {
-                        continue;
-                    };
-                    if spec.keyframes.is_empty() {
-                        continue;
-                    }
-                    let mut out = spec.clone();
-                    out.keyframes = spec
-                        .keyframes
-                        .into_iter()
-                        .map(|(kt, k)| {
-                            let kept = p
-                                .keys
-                                .iter()
-                                .any(|r| r.path == path && r.attr == attr && r.time == kt);
-                            (if kept { kt } else { kt + shift }, k)
-                        })
-                        .collect();
-                    write_attr(tx, &path, &attr, out)?;
-                }
-                if path.name() != query::MARKERS {
-                    stack.extend(tx.stage().children(&path));
-                }
+            for edit in slipped_keys(tx.stage(), l, d, &p.keys) {
+                write_attr(tx, &edit.prim, &edit.attr, edit.spec)?;
             }
         }
         Ok(())
     }
+}
+
+/// Keyframes that stay at their comp times while the source slips by the
+/// already clamped offset `d`. Preview and commit use the same rounding.
+pub fn slipped_keys(
+    stage: &Stage,
+    l: &PrimPath,
+    d: Time,
+    keys: &[crate::keys::KeyRef],
+) -> Vec<bae_anim::AttrOverride> {
+    let t = query::layer_timing(stage, l);
+    let mut changed = Vec::new();
+    let factor = if t.stretch.abs() < 1.0 {
+        1.0
+    } else {
+        t.stretch / 100.0
+    };
+    // Layer-time shift that keeps a keyframe's comp time.
+    let shift = Time(-(d.0 as f64 / factor).round() as i64);
+
+    let mut stack = vec![l.clone()];
+    while let Some(path) = stack.pop() {
+        let names: Vec<String> = stage
+            .prim(&path)
+            .map(|v| v.attr_names().into_iter().map(str::to_owned).collect())
+            .unwrap_or_default();
+        for attr in names {
+            let Some(spec) = query::attr_spec(stage, &path, &attr) else {
+                continue;
+            };
+            if spec.keyframes.is_empty() {
+                continue;
+            }
+            let mut out = spec.clone();
+            out.keyframes = std::mem::take(&mut out.keyframes)
+                .into_iter()
+                .map(|(kt, k)| {
+                    let kept = keys
+                        .iter()
+                        .any(|r| r.path == path && r.attr == attr && r.time == kt);
+                    (if kept { kt } else { kt + shift }, k)
+                })
+                .collect();
+            changed.push(bae_anim::AttrOverride {
+                prim: path.clone(),
+                attr,
+                spec: out,
+            });
+        }
+        if path.name() != query::MARKERS {
+            stack.extend(stage.children(&path));
+        }
+    }
+    changed
 }
 
 // ---------------------------------------------------------------------------

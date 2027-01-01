@@ -228,7 +228,8 @@ jobs:
                 echo "::error::Missing or mismatched bae.dSYM"
                 exit 1
               else
-                echo "::warning::Missing or mismatched bae-aex-runner.dSYM"
+                echo "::error::Missing or mismatched bae-aex-runner.dSYM"
+                exit 1
               fi
             done
           else
@@ -240,7 +241,8 @@ jobs:
             if [[ -s "$pdb" ]]; then
               cp "$pdb" target/symbols/bae-aex-runner.pdb
             else
-              echo "::warning::Missing bae-aex-runner.pdb"
+              echo "::error::Missing bae-aex-runner.pdb"
+              exit 1
             fi
           fi
           du -sh target/symbols/*

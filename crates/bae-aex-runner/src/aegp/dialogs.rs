@@ -4,10 +4,12 @@
 // SDK constants are u32 on macOS and i32 on Windows: casts are uniform.
 #![allow(clippy::unnecessary_cast)]
 
-use std::collections::HashSet;
-use std::sync::{Mutex, PoisonError};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use after_effects_sys as ae;
+use bae_aex_host::windows::Progress;
 
 use super::{bad, fresh, ok};
 
@@ -53,20 +55,20 @@ pub(super) unsafe extern "C" fn font(
     ok()
 }
 
-/// The windows with a bar that are open: BAE shows none yet, and says so once.
-static OPEN: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
-
-fn known(dialog: ae::PF_AppProgressDialogP) -> bool {
-    let open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-    open.as_ref()
-        .is_some_and(|o| o.contains(&(dialog as usize)))
+struct Dialog {
+    key: u64,
+    endless: bool,
+    sent: Option<(Instant, Option<u8>)>,
+    cancelled: bool,
 }
+
+static OPEN: LazyLock<Mutex<HashMap<usize, Dialog>>> = LazyLock::new(Default::default);
 
 /// PF_CreateNewAppProgressDialog.
 pub(super) unsafe extern "C" fn new_progress(
     title: *const ae::A_UTF16Char,
-    _cancel: *const ae::A_UTF16Char,
-    _endless: ae::PF_Boolean,
+    cancel: *const ae::A_UTF16Char,
+    endless: ae::PF_Boolean,
     out: *mut ae::PF_AppProgressDialogP,
 ) -> ae::PF_Err {
     // SAFETY: the plug-in's out value.
@@ -75,30 +77,74 @@ pub(super) unsafe extern "C" fn new_progress(
     };
     // SAFETY: the plug-in's NUL-terminated text, or null.
     let title = unsafe { super::idle::name(title.cast(), true) }.unwrap_or_default();
-    crate::gaps::not_yet("progress windows");
-    eprintln!("bae-aex-runner: the plug-in works on: {title}");
+    // SAFETY: as for the title.
+    let cancel = unsafe { super::idle::name(cancel.cast(), true) }.unwrap_or_default();
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let key = NEXT.fetch_add(1, Ordering::Relaxed);
     let made = Box::into_raw(Box::new(0u8));
-    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-    open.get_or_insert_default().insert(made as usize);
+    let endless = endless != 0;
+    let state = Dialog {
+        key,
+        endless,
+        sent: None,
+        cancelled: false,
+    };
+    OPEN.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(made as usize, state);
+    crate::general::progress(Progress::Begin(key, title, cancel, endless));
     *out = made.cast();
     ok()
 }
 
-/// PF_AppProgressDialogUpdate: nobody cancels.
+/// PF_AppProgressDialogUpdate: only an explicit cancellation interrupts the work.
 pub(super) unsafe extern "C" fn update_progress(
     dialog: ae::PF_AppProgressDialogP,
-    _: ae::A_long,
-    _: ae::A_long,
+    done: ae::A_long,
+    total: ae::A_long,
 ) -> ae::PF_Err {
-    if known(dialog) { ok() } else { bad() }
+    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(state) = open.get_mut(&(dialog as usize)) else {
+        return bad();
+    };
+    if state.cancelled {
+        return ae::PF_Interrupt_CANCEL as _;
+    }
+    let percent = (!state.endless && total > 0)
+        .then(|| (i64::from(done.clamp(0, total)) * 100 / i64::from(total)) as u8);
+    let now = Instant::now();
+    if let Some((at, previous)) = state.sent {
+        let interval = if previous == percent {
+            Duration::from_millis(50)
+        } else {
+            Duration::from_nanos(33_333_334)
+        };
+        if now.duration_since(at) < interval {
+            return ok();
+        }
+    }
+    let key = state.key;
+    state.sent = Some((now, percent));
+    drop(open);
+    if crate::general::progress(Progress::Tick(key, percent)) {
+        let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(current) = open.get_mut(&(dialog as usize)).filter(|d| d.key == key) {
+            current.cancelled = true;
+        }
+        return ae::PF_Interrupt_CANCEL as _;
+    }
+    ok()
 }
 
 /// PF_DisposeAppProgressDialog.
 pub(super) unsafe extern "C" fn end_progress(dialog: ae::PF_AppProgressDialogP) -> ae::PF_Err {
     let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-    if !(open.as_mut()).is_some_and(|o| o.remove(&(dialog as usize))) {
+    let Some(state) = open.remove(&(dialog as usize)) else {
         return bad();
-    }
+    };
+    drop(open);
+    crate::general::progress(Progress::End(state.key));
     // SAFETY: made by `new_progress`, and no longer known.
     drop(unsafe { Box::from_raw(dialog.cast::<u8>()) });
     ok()

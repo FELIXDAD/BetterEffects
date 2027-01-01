@@ -212,7 +212,7 @@ fn plugged_tools(app: &App) -> bae_ui_motion::effects::PluggedTools {
             }
         });
         let templates = runtime.templates().into_iter().map(|template| {
-            let name = tr(&template.name).to_owned();
+            let name = template.name.clone();
             PluggedTool {
                 find: format!("{}\n{name}", template.name),
                 name,
@@ -246,14 +246,12 @@ fn plugged_tools(app: &App) -> bae_ui_motion::effects::PluggedTools {
 /// The animation presets of the loaded plug-ins, by the names the user knows them by.
 fn plugged_presets(app: &App) -> bae_ui_motion::FindPlugged {
     let runtime = app.resource::<bae_plugin::PluginRuntime>().cloned();
-    let tr = |s: &str| bae_ui::tr(s).to_owned();
     Box::new(move || {
         let files = runtime.iter().flat_map(|r| r.presets());
         let presets = files.map(|f| bae_ui_motion::PluggedPreset {
-            plugin: tr(&f.plugin_name),
-            name: tr(&f.name),
-            // (In English there is nothing else to find it by: who has BAE so types so.)
             also: format!("{}\n{}", f.name, f.plugin_name),
+            plugin: f.plugin_name,
+            name: f.name,
             path: f.path,
         });
         presets.collect()
