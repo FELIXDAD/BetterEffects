@@ -141,10 +141,9 @@ pub(super) fn sample(panel: u64, area: ScreenArea) -> Option<Rgba> {
             answer,
         });
     }
-    let result = pixel
-        .recv_timeout(Duration::from_millis(200))
-        .ok()
-        .flatten();
+    // A viewport readback needs two UI passes and may span a slow GPU
+    // submission. Use the same absence limit as the interactive picker.
+    let result = pixel.recv_timeout(AWAY).ok().flatten();
     SAMPLE.lock().take_if(|s| s.number == number);
     result
 }
