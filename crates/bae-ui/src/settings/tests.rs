@@ -896,6 +896,20 @@ fn interface_size_menu_is_live_and_the_buttons_fit_a_small_window() {
 }
 
 #[test]
+fn interface_size_is_ready_before_loading_saved_floating_positions() {
+    let mut prefs = Preferences::default();
+    prefs.set(keys::INTERFACE_SIZE, "150");
+    let mut physical = vec2(-7., 35.);
+    for _ in 0..3 {
+        let saved = physical / 1.5;
+        let ctx = egui::Context::default();
+        apply_interface_size(&ctx, &prefs, vec2(1024., 720.));
+        physical = saved * ctx.zoom_factor();
+        assert_eq!(physical, vec2(-7., 35.));
+    }
+}
+
+#[test]
 fn interface_size_stacks_with_dpi_and_restores_the_choice_after_resize() {
     let ctx = crate::testing::ctx_with_fonts();
     let mut prefs = Preferences::default();

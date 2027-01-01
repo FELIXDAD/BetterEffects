@@ -78,7 +78,14 @@ pub fn apply_interface_size(ctx: &Context, prefs: &Preferences, size: Vec2) -> O
         if zoom != 1. && ctx.plugin_opt::<PixelBorders>().is_none() {
             ctx.add_plugin(PixelBorders);
         }
-        ctx.set_zoom_factor(zoom);
+        // The shell restores floating positions before egui's first pass.
+        // Set the initial scale now. Later changes use egui's deferred zoom
+        // so an in-progress pass never mixes coordinate systems.
+        if ctx.cumulative_pass_nr() == 0 {
+            ctx.options_mut(|options| options.zoom_factor = zoom);
+        } else {
+            ctx.set_zoom_factor(zoom);
+        }
     }
     let limited = (wanted != applied).then_some((wanted, applied));
     let key = egui::Id::new("interface-size-limit");
