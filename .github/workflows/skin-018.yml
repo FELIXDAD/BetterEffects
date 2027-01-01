@@ -1,0 +1,63 @@
+name: Skin linux3
+on:
+  push:
+    branches: [tmp/skin-018-linux3]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: skin-018-linux
+          save-if: false
+      - name: Install system font discovery and development files
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev fonts-dejavu-core fonts-noto-cjk libasound2-dev libudev-dev mesa-vulkan-drivers libvulkan1
+      - name: Check the integrated preset, reader, picker, renderer and layout
+        run: cargo test --locked -p bae-ui --lib -- skin::tests skin::archive::tests skin::assets::tests skin::metrics::tests icons::vector::tests settings::tests::skin settings::skins::tests temporary_skin_layout skin_color_cache --test-threads=1
+      - name: Check startup and file events
+        if: always() && !cancelled()
+        run: cargo test --locked -p bae-shell --lib -- shift_recovery_only_changes_the_skin an_external_save_cannot_replace --test-threads=1
+      - name: Check the four changed crates together
+        if: always() && !cancelled()
+        run: cargo clippy --locked -p bae-prefs -p bae-ui -p bae-shell -p bae-ui-motion --all-targets --no-deps --keep-going -- -D warnings
+      - name: Render the actual motion workbench in software
+        if: always() && !cancelled()
+        env:
+          BAE_LANG: zh
+          BAE_GPU_BACKEND: vulkan
+          BAE_GPU_ADAPTER: software
+          BAE_GPU_VALIDATION: "0"
+          BAE_SMOKE_DEMO: "1"
+          BAE_SMOKE_FIXED_TIME: "1"
+          BAE_SMOKE_SIZE: 1600x900
+          BAE_SMOKE_SKIN: bae
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          cargo build --locked -p bae -p bae-gpu --features bae-gpu/vulkan
+          mkdir snapshots
+          BAE_SMOKE_SCREENSHOT=snapshots/bae-zh.bmp target/debug/bae --headless --smoke-test 12
+          BAE_LANG=en BAE_SMOKE_SCREENSHOT=snapshots/bae-en.bmp target/debug/bae --headless --smoke-test 12
+          BAE_SMOKE_INVOKE='app.settings{"page":"appearance"}' BAE_SMOKE_SCREENSHOT=snapshots/cards-zh.bmp target/debug/bae --headless --smoke-test 90
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: motion-preview
+          path: snapshots
+          retention-days: 7
