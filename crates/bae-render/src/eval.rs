@@ -1268,6 +1268,7 @@ pub fn layer_facts(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::Lay
         hide_locked_masks: on("hide_locked_masks", false),
         time_remap: on("time_remap_enabled", false),
         null: kind == "null",
+        per_char_3d: kind == "text" && on("three_d", false) && on("text:per_char_3d", false),
         frame_blending: token("frame_blending", "off"),
         auto_orient: bae_model::schema::auto_orient(|a| view.value(a)?.as_str()).to_owned(),
         quality: token("quality", "best"),
