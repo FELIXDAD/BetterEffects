@@ -17,6 +17,37 @@ struct Context {
     record: ae::PF_Context,
     /// A handle is a pointer to this.
     pointer: *mut ae::PF_Context,
+    disabled: bool,
+}
+
+// Only parked, disabled contexts need remembering. A plug-in can ask about one
+// while drawing in another, or while receiving its final CLOSE_CONTEXT.
+static OFF: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+pub(super) fn disabled(context: ae::PF_ContextH) -> bool {
+    OFF.lock().unwrap().contains(&(context as usize))
+}
+
+impl Context {
+    fn mark(&mut self, disabled: bool) {
+        if self.disabled == disabled {
+            return;
+        }
+        let key = (&raw mut self.pointer) as usize;
+        let mut off = OFF.lock().unwrap();
+        if disabled {
+            off.push(key);
+        } else {
+            off.retain(|p| *p != key);
+        }
+        self.disabled = disabled;
+    }
+}
+
+impl Drop for Context {
+    fn drop(&mut self) {
+        self.mark(false);
+    }
 }
 
 struct Editor {
@@ -62,6 +93,7 @@ impl Editor {
         let mut context = Box::new(Context {
             record,
             pointer: std::ptr::null_mut(),
+            disabled: false,
         });
         context.pointer = &raw mut context.record;
         Editor {
@@ -207,6 +239,7 @@ impl Module {
                 Editor::new(dialog.instance, instance, event.over.map(|o| o.window))
             }
         };
+        editor.context.mark(dialog.disabled);
         if matches!(event.kind, UiEventKind::Click | UiEventKind::Key(_)) {
             editor.before = self.flattened(&mut editor.instance).ok();
         }
@@ -966,6 +999,82 @@ pub(super) mod tests {
 
     /// How many contexts are open.
     static OPEN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+    #[test]
+    fn disabled_context_survives_another_panel_but_not_its_close() {
+        let _canvas = canvas();
+        let module = set_up("State", bar);
+        let mut editors = Editors::default();
+        for (instance, disabled) in [(12, true), (15, false)] {
+            let event = event(UiEventKind::Click, 2, 1);
+            let mut question = dialog(DialogAction::Event(event), vec![ParamValue::Float(0.0)]);
+            question.instance = instance;
+            question.disabled = disabled;
+            module
+                .event(&mut editors, question, event, Asks::none())
+                .unwrap();
+        }
+        let enabled = |handle| {
+            let mut value = 2;
+            // SAFETY: this suite compares handle identities and never reads the context.
+            unsafe {
+                assert_eq!(effect_is_active(handle, &mut value), 0);
+            }
+            value
+        };
+        let first = &raw mut editors.all[0].context.pointer;
+        let second = &raw mut editors.all[1].context.pointer;
+        assert_eq!((enabled(first), enabled(second)), (0, 1));
+        module.close_all(editors);
+        assert_eq!(enabled(first), 1);
+    }
+
+    #[test]
+    fn disabled_effect_answers_only_for_its_live_context() {
+        static ANSWERS: std::sync::Mutex<Vec<[i32; 4]>> = std::sync::Mutex::new(Vec::new());
+        unsafe extern "C" fn probe(
+            cmd: ae::PF_Cmd,
+            input: *mut ae::PF_InData,
+            out: *mut ae::PF_OutData,
+            params: ae::PF_ParamList,
+            output: *mut ae::PF_LayerDef,
+            extra: *mut c_void,
+        ) -> ae::PF_Err {
+            // SAFETY: the command gives the event and the suite, out values are locals.
+            unsafe {
+                if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
+                    let event = &*extra.cast::<ae::PF_EventExtra>();
+                    if event.e_type as i64 == ae::PF_Event_DO_CLICK as i64 {
+                        let adv: &ae::PF_AdvItemSuite1 = suite(&*input, ae::kPFAdvItemSuite, 1);
+                        let enabled = adv.PF_EffectIsActiveOrEnabled.unwrap();
+                        let (mut current, mut other) = (7, 7);
+                        let a = enabled(event.contextH, &mut current);
+                        let mut foreign = std::ptr::null_mut();
+                        let b = enabled(&mut foreign, &mut other);
+                        ANSWERS
+                            .lock()
+                            .unwrap()
+                            .push([a, current.into(), b, other.into()]);
+                    }
+                }
+                bar(cmd, input, out, params, output, extra)
+            }
+        }
+        let _canvas = canvas();
+        let module = set_up("State", probe);
+        let mut editors = Editors::default();
+        for disabled in [false, true, false] {
+            let event = event(UiEventKind::Click, 2, 1);
+            let mut question = dialog(DialogAction::Event(event), vec![ParamValue::Float(0.0)]);
+            question.disabled = disabled;
+            module
+                .event(&mut editors, question, event, Asks::none())
+                .unwrap();
+        }
+        module.close_all(editors);
+        let got = std::mem::take(&mut *ANSWERS.lock().unwrap());
+        assert_eq!(got, [[0, 1, 0, 1], [0, 0, 0, 1], [0, 1, 0, 1]]);
+    }
 
     /// An effect with a bar it draws itself: as wide as its value, which a
     /// click and the drag after it set; a double-click asks for a colour, and

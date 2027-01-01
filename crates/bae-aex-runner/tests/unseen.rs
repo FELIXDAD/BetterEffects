@@ -226,6 +226,7 @@ fn ask(
     owner: usize,
 ) -> Result<DialogResult, RunnerError> {
     let dialog = Dialog {
+        disabled: false,
         action,
         instance: 1,
         owner: match runner.is_unseen() {

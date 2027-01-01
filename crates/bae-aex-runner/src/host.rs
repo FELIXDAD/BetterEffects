@@ -857,15 +857,24 @@ unsafe extern "C" fn force_rerender(
     ae::PF_Err_NONE as ae::PF_Err
 }
 
-/// PF_EffectIsActiveOrEnabled: an effect the runner renders is on.
+/// Keep the switch of each live context between commands. Never dereference
+/// handles not owned by an editor or reinterpret a handle as an effect reference.
 unsafe extern "C" fn effect_is_active(
-    _: ae::PF_ContextH,
+    context: ae::PF_ContextH,
     enabled: *mut ae::PF_Boolean,
 ) -> ae::PF_Err {
-    // SAFETY: the plug-in's out value.
+    // SAFETY: the plug-in's out value and the enclosing command, if any.
     match unsafe { enabled.as_mut() } {
         Some(out) => {
-            *out = 1;
+            let disabled = if context.is_null() {
+                // SAFETY: a dialog selector can have an instance but no event.
+                unsafe { running() }
+                    .and_then(|call| call.dialog.as_deref())
+                    .is_some_and(|s| s.disabled)
+            } else {
+                events::disabled(context)
+            };
+            *out = (!disabled).into();
             ae::PF_Err_NONE as ae::PF_Err
         }
         None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
