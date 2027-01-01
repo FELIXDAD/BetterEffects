@@ -81,27 +81,6 @@ mod tool_window {
     }
 }
 
-/// A floating panel can leave the main window even on a single display.
-/// `BAE_NATIVE_FLOATING=0` or `=1` takes precedence over Preferences ▸ Appearance.
-pub(super) fn enabled(prefs: &bae_prefs::Preferences) -> bool {
-    let asked = std::env::var_os("BAE_NATIVE_FLOATING").map(|v| v != "0");
-    as_preferred(prefs, asked)
-}
-
-fn as_preferred(prefs: &bae_prefs::Preferences, asked: Option<bool>) -> bool {
-    asked.unwrap_or_else(|| prefs.bool(bae_prefs::keys::FLOATING_WINDOWS))
-}
-
-#[test]
-fn floating_windows_follow_the_preference_and_recovery_override_on_any_display() {
-    let mut prefs = bae_prefs::Preferences::default();
-    assert!(as_preferred(&prefs, None));
-    assert!(!as_preferred(&prefs, Some(false)));
-    prefs.set(bae_prefs::keys::FLOATING_WINDOWS, false);
-    assert!(!as_preferred(&prefs, None));
-    assert!(as_preferred(&prefs, Some(true)));
-}
-
 /// How many pixels a unit of the desktop is, in which the dock has the places of windows and
 /// of the pointer: a point of the main window on Windows, where windows are placed in pixels
 /// and each has the scale of its screen (at 150 % beside one at 100 % the points of each start
@@ -157,6 +136,7 @@ pub(super) struct Drawn {
 
 /// What a new floating window is made with.
 pub(super) struct NewWindows<'a> {
+    pub native: &'a mut bool,
     pub gpu: &'a Arc<GpuContext>,
     pub options: SurfaceOptions,
     /// The main window: Windows keeps owned windows above their owner.
@@ -385,7 +365,7 @@ impl Floats {
             .filter(|id| !viewports.contains_key(id))
             .copied()
             .collect();
-        let closed = gone
+        let mut closed: Vec<_> = gone
             .into_iter()
             .filter_map(|id| self.windows.remove(&id).map(|f| (id, f.window)))
             .collect();
@@ -398,7 +378,16 @@ impl Floats {
                     f.window.request_redraw();
                     self.windows.insert(id, f);
                 }
-                Err(error) => tracing::error!("cannot open a floating panel window: {error:#}"),
+                Err(error) => {
+                    tracing::error!("cannot open a floating panel window: {error:#}");
+                    // The dock renders all floating groups in the same mode.
+                    // Keep the layout and let hosted pages leave before closing.
+                    *new.native = false;
+                    ctx.set_embed_viewports(true);
+                    closed.extend(self.windows.drain().map(|(id, f)| (id, f.window)));
+                    ctx.request_repaint();
+                    break;
+                }
             }
         }
         self.set_above(new.active);

@@ -1135,6 +1135,9 @@ impl Workspace {
                 id,
                 ids::OPEN_RECENT
                     | ids::KEYBOARD_SHORTCUTS
+                    | ids::INTERFACE_LARGER
+                    | ids::INTERFACE_SMALLER
+                    | ids::INTERFACE_AUTO
                     | ids::QUIT
                     | motion::NEW_COMP
                     | motion::PROJECT_SETTINGS
@@ -1290,6 +1293,35 @@ impl Workspace {
             }
         }
         out.extend(self.show_updates(ui.ctx(), resources));
+        // Replace egui's four end-of-pass shortcut scans with one. Native floats
+        // forward their keys to this pass. A bound key has gone by now.
+        ui.input_mut(|input| {
+            input.events.retain(|event| {
+                use bae_ui::action::ids;
+                use egui::{Event, Key, Modifiers};
+                let Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                if !modifiers.matches_logically(Modifiers::COMMAND) {
+                    return true;
+                }
+                let id = match key {
+                    Key::Plus | Key::Equals => ids::INTERFACE_LARGER,
+                    Key::Minus => ids::INTERFACE_SMALLER,
+                    Key::Num0 => ids::INTERFACE_AUTO,
+                    _ => return true,
+                };
+                out.push(Invocation::new(id));
+                false
+            })
+        });
         out
     }
 
@@ -1478,7 +1510,14 @@ impl Workspace {
                 let takes = &Self::works_over_home;
                 over_home = (self.workbench).shortcuts_over_a_page(ui.ctx(), resources, takes);
             }
-            if over_home.is_empty() {
+            if over_home.iter().all(|inv| {
+                matches!(
+                    inv.id.as_str(),
+                    bae_ui::action::ids::INTERFACE_LARGER
+                        | bae_ui::action::ids::INTERFACE_SMALLER
+                        | bae_ui::action::ids::INTERFACE_AUTO
+                )
+            }) {
                 self.workbench.set_external_modal(true);
             } else {
                 self.dismiss_home();
@@ -1631,10 +1670,21 @@ impl Workspace {
         {
             self.settings_in_market = false;
             let outcome = self.settings.show(ui.ctx());
+            let apply_size = |prefs: &bae_prefs::Preferences| {
+                let ctx = ui.ctx();
+                let size = ctx.content_rect().size() * ctx.zoom_factor();
+                bae_ui::settings::apply_interface_size(ctx, prefs, size).map(|text| {
+                    Invocation::with_params(
+                        bae_ui::action::ids::NOTICE,
+                        serde_json::json!({"text": text}),
+                    )
+                })
+            };
             if outcome == bae_ui::settings::Outcome::None {
                 if let Some(draft) = self.settings.take_display_preview() {
                     self.prefs.preview_display(Some(draft));
                     bae_ui::settings::apply(draft);
+                    out.extend(apply_size(draft));
                     ui.ctx().request_repaint();
                 }
             } else {
@@ -1676,6 +1726,7 @@ impl Workspace {
                 {
                     self.workbench.apply_skin_layout(&extra.layout);
                 }
+                out.extend(apply_size(&current));
                 ui.ctx().request_repaint();
             }
         }

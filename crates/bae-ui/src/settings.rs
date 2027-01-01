@@ -12,9 +12,11 @@
 //! drawn disabled.
 
 mod expression_preview;
+mod interface_size;
 mod memory_bar;
 mod skins;
 
+pub use interface_size::{MIN_WINDOW, apply_interface_size};
 pub use memory_bar::MemoryBar;
 pub use skins::{EXPORT_SKIN, IMPORT_SKIN, paint_skin_thumbnail};
 
@@ -896,15 +898,16 @@ impl SettingsDialog {
     fn contents(&mut self, ui: &mut Ui) -> Outcome {
         let mut outcome = Outcome::None;
         // Lower where the app's window is.
-        let room =
-            dialog::work_area(ui.ctx()).height() - dialog::TITLE_BAR_H - 2.0 * dialog::MARGIN;
+        let work = dialog::work_area(ui.ctx());
+        let room = work.height() - dialog::TITLE_BAR_H - 2.0 * dialog::MARGIN;
+        let width = (work.width() - 2.0 * dialog::MARGIN - 2.0).clamp(480.0, SIZE.x);
         let height = SIZE.y.min(room - 24.0).max(200.0);
         let texts = [tr("OK"), tr("Cancel"), tr("Previous"), tr("Next")];
         let button_w = texts
             .iter()
             .map(|t| crate::form::button_width(ui, t) + 4.0)
             .fold(BUTTON_W, f32::max);
-        let (all, _) = ui.allocate_exact_size(vec2(SIZE.x, height), egui::Sense::hover());
+        let (all, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
         let part = |ui: &mut Ui, x: f32, width: f32| {
             let rect = egui::Rect::from_min_size(all.min + vec2(x, 0.0), vec2(width, height));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -937,12 +940,15 @@ impl SettingsDialog {
             .auto_shrink([false, false])
             .show(&mut pages, |ui| self.page_list(ui));
         let content_x = CONTENT_X + (list_w - LIST_W);
-        let content_w = SIZE.x - content_x - CONTENT_GAP - button_w;
+        let content_w = width - content_x - CONTENT_GAP - button_w;
         let mut page = part(ui, content_x, content_w);
-        egui::ScrollArea::vertical()
+        egui::ScrollArea::new([width < SIZE.x, true])
             .id_salt(PAGES[self.page].id)
             .auto_shrink([false, false])
             .show(&mut page, |ui| {
+                if width < SIZE.x {
+                    ui.set_min_width(SIZE.x - content_x - CONTENT_GAP - button_w);
+                }
                 ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                 let items = PAGES[self.page].items;
                 self.page_columns(ui, items);
@@ -956,7 +962,7 @@ impl SettingsDialog {
                     ui.add_space(12.);
                 }
             });
-        let mut buttons = part(ui, SIZE.x - button_w, button_w);
+        let mut buttons = part(ui, width - button_w, button_w);
         buttons.spacing_mut().item_spacing.y = BUTTON_GAP;
         let clicked = texts.map(|text| {
             dialog::pill_width(&mut buttons, text, text == texts[0], true, button_w).clicked()
