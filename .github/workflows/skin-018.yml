@@ -1,0 +1,73 @@
+name: Skin firstuse3
+on:
+  push:
+    branches: [tmp/skin-018-firstuse3]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Save harness, build the candidate
+        run: |
+          cp .github/skin-final.py run-skin-final.py
+          python run-skin-final.py build full 1
+      - name: Confirm starting layouts and panel ids at both sizes
+        run: python run-skin-final.py choose
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: skin-018-first-use
+          path: out-skin/shots
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Measure fresh processes with zero, one and ten unique 4K archives
+        if: always() && !cancelled()
+        run: python run-skin-final.py start_times full
+      - name: Capture the Classic skin at three scales and three brightnesses
+        if: always() && !cancelled()
+        run: python run-skin-final.py captures classic
+      - name: Exercise workspace persistence, label reuse and choice on fresh launches
+        if: always() && !cancelled()
+        run: |
+          set -o pipefail
+          python -c 'from pathlib import Path; p=Path("crates/bae-host/src/prefs.rs"); s=p.read_text(); assert s.count("    (store, fresh)")==1; p.write_text(s.replace("    (store, fresh)", "    let fresh = fresh && store.generation() == 0;\n    (store, fresh)"))'
+          if cargo test --config 'profile.dev.package."*".opt-level=0' --locked -p bae-host --lib -- importing_ae_script_settings 2>&1 | tee "$RUNNER_TEMP/red.log"; then exit 1; fi
+          git restore --worktree -- crates/bae-host/src/prefs.rs
+          grep -F '0 passed; 1 failed' "$RUNNER_TEMP/red.log"
+          grep -F 'assertion failed: fresh' "$RUNNER_TEMP/red.log"
+          cargo test --config 'profile.dev.package."*".opt-level=0' --locked -p bae-host -p bae-ui -p bae-shell --lib -- first_appearance_is_explicit first_skin_choice_survives font_fit_reuses picker_keeps_custom_editor importing_ae_script_settings --test-threads=1
+      - name: Build v0.2.17 with the same clock and capture the reference
+        if: always() && !cancelled()
+        run: |
+          python run-skin-final.py build parent 2
+          python run-skin-final.py start_times parent
+          python run-skin-final.py captures parent
+          python run-skin-final.py pixels
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: skin-018-reference-Mac
+          path: out-skin/shots
+          if-no-files-found: warn
+          retention-days: 7
