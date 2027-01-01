@@ -294,6 +294,62 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_item_cannot_borrow_the_current_mix_or_silence_a_valid_request() {
+        use bae_model::{AuthorId, CommandRegistry, Stage};
+        use bae_render::{
+            AnimEvaluator,
+            effect::{ItemAudio, ItemMixes},
+            eval::EvaluatorFrames,
+            graph::CompFrames,
+        };
+        let mut stage = Stage::new();
+        let path = PrimPath::new("/current").unwrap();
+        CommandRegistry::with_builtins()
+            .execute(
+                &mut stage,
+                &AuthorId::new("user:mix").unwrap(),
+                "prim.create",
+                serde_json::json!({"path":path.as_str(), "prim_type":"Comp"}),
+            )
+            .unwrap();
+        let frames = EvaluatorFrames {
+            stage: &stage,
+            evaluator: &mut AnimEvaluator::new(None),
+        };
+        let mut comp = frames.comp_facts(&path).unwrap();
+        let current = frames.item_audio(comp.ae_id);
+        let gone = Some(0);
+        comp.mix = Some(std::sync::Arc::new(ItemMixes::from([
+            (None, current),
+            (gone, ItemAudio::Missing),
+        ])));
+        let effect = bae_render::RenderEffect {
+            path: PrimPath::new("/current/layers/a/effects/probe").unwrap(),
+            effect: "probe".into(),
+            enabled: true,
+            params: Vec::new(),
+        };
+        let params = EffectParams {
+            comp: Some(&comp),
+            ..EffectParams::new(&effect)
+        };
+        let query = |item| SoundAsk {
+            param: SoundAsk::COMP,
+            item,
+            start: 0,
+            duration: 1,
+            scale: 100,
+            rate: 48000,
+        };
+        let got = listen(&params, &[query(gone), query(None)], |_| None, || false).unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].samples, -1);
+        assert!(got[0].pcm.0.is_empty());
+        assert_eq!(got[1].samples, 480);
+        assert_eq!(got[1].pcm.0.len(), 960);
+    }
+
+    #[test]
     fn two_items_with_identical_audio_ranges_are_different_requests() {
         let effect = PrimPath::new("/comps/a/layers/one/effects/fx").unwrap();
         let other = PrimPath::new("/comps/a/layers/two/effects/fx").unwrap();
