@@ -3154,6 +3154,20 @@
   }
   // A layer's switches as AE's plug-ins are told of them and set them, by BAE's names: scripts
   // have no words for some.
+  // Private camera bridge used by the AEGP Camera suite. Store both
+  // dimensions in one camera command and leave animated zoom untouched.
+  Object.defineProperty(CameraLayer.prototype, "__film", { value: function (axis, millimeters) {
+    var axes = ["", "horizontal", "vertical", "diagonal"];
+    if (arguments.length) {
+      H("invoke", { id: "camera.set_settings", params: {
+        layer: this._p, film_axis: axes[axis], film_size: millimeters
+      } });
+      return;
+    }
+    var mode = H("sample", { path: this._p, attr: "camera:film_axis" });
+    var mm = H("sample", { path: this._p, attr: "camera:film_size" });
+    return (mode ? axes.indexOf(mode) : 1) + " " + (mm || 36);
+  } });
   Object.defineProperty(Layer.prototype, "__switches", { value: function () {
     var path = this._p;
     return ["audio_enabled", "effects_enabled", "collapse_transformation", "guide", "environment_layer",
