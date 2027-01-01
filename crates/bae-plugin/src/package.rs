@@ -255,6 +255,11 @@ impl Package {
                 shader_files,
             });
         }
+        for item in &manifest.data {
+            if let Err(problem) = crate::data::check(item, source) {
+                diags.push(problem);
+            }
+        }
         diags.extend(crate::skins::check(&manifest, source));
         diags.extend(crate::extension::check(&manifest, source));
         if has_errors(&diags) {
@@ -305,7 +310,19 @@ impl Package {
             name_zh: (self.locale.of(ZH, &["template", &t.id, "name"])).map(str::to_owned),
             path: t.file.split('/').fold(root.clone(), |p, s| p.join(s)),
         };
-        self.manifest.templates.iter().map(entry).collect()
+        let mut entries: Vec<_> = self.manifest.templates.iter().map(entry).collect();
+        for d in self.manifest.data.iter().filter(|d| d.kind == "tutorial") {
+            entries.push(crate::scripts::TemplateEntry {
+                id: format!("data.{}", d.id),
+                name: d.name.clone(),
+                name_zh: self
+                    .locale
+                    .of(ZH, &["data", &d.id, "name"])
+                    .map(str::to_owned),
+                path: root.join(&d.file),
+            });
+        }
+        entries
     }
 
     /// The plugin id.

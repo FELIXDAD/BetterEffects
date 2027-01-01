@@ -67,6 +67,7 @@ pub struct TemplateEntry {
 pub struct ScriptEntry {
     /// Registry ID, English name and MCP schema.
     pub info: CommandInfo,
+    agent: Option<ProjectAccess>,
     export: String,
     /// Slash-separated English menu path ([`MENU`]).
     pub menu: Option<String>,
@@ -114,13 +115,27 @@ impl ScriptPackage {
                 .map_err(|e| Diagnostic::error(&c.schema, e.to_string()))?;
             let schema: Value = serde_json::from_str(&text)
                 .map_err(|e| Diagnostic::error(&c.schema, e.to_string()))?;
-            if !schema.is_object() {
+            if !schema.is_object()
+                || (c.agent.is_some()
+                    && (text.len() > 256 << 10
+                        || schema["type"] != "object"
+                        || !schema["properties"].is_object()
+                        || schema.get("required").is_some_and(|r| {
+                            r.as_array().is_none_or(|a| {
+                                a.iter().any(|name| {
+                                    name.as_str()
+                                        .is_none_or(|k| schema["properties"].get(k).is_none())
+                                })
+                            })
+                        })))
+            {
                 return Err(Diagnostic::error(
                     &c.schema,
                     "expected an object describing command parameters",
                 ));
             }
             entries.push(ScriptEntry {
+                agent: c.agent,
                 info: info("plugin", &c.id, &c.name, &c.description, schema),
                 export: c.entry.clone().expect("validated script entry"),
                 menu: c.menu.as_ref().map(|_| MENU.to_owned()),
@@ -130,6 +145,7 @@ impl ScriptPackage {
         }
         for a in &m.automations {
             entries.push(ScriptEntry {
+                agent: None,
                 info: info(
                     "script",
                     &a.id,
@@ -175,6 +191,7 @@ struct ScriptCommand {
     module: Arc<bae_script::CompiledModule>,
     heap_bytes: usize,
     access: ProjectAccess,
+    agent: Option<ProjectAccess>,
     services: Arc<Services>,
 }
 
@@ -183,7 +200,29 @@ impl DynCommand for ScriptCommand {
         &self.info
     }
 
+    fn is_query(&self) -> bool {
+        self.agent == Some(ProjectAccess::Read)
+    }
+
     fn run_json(&self, tx: &mut Transaction<'_>, params: Value) -> Result<Value, CommandError> {
+        if self.agent.is_some() {
+            if !params.is_object()
+                || self.info.params_schema["required"]
+                    .as_array()
+                    .is_some_and(|a| {
+                        a.iter()
+                            .any(|k| k.as_str().is_none_or(|k| params.get(k).is_none()))
+                    })
+            {
+                return Err(CommandError::InvalidParams {
+                    command: self.info.id.clone(),
+                    message: "expected the required command arguments".into(),
+                });
+            }
+            if self.agent == Some(ProjectAccess::Write) && self.access != ProjectAccess::Write {
+                return Err(CommandError::Failed("project write access required".into()));
+            }
+        }
         let selection = self
             .services
             .view
@@ -200,7 +239,11 @@ impl DynCommand for ScriptCommand {
             active_comp: selection.comp,
             selected_layers: selection.layers,
             time: selection.time,
-            view: self.services.view.as_deref(),
+            view: if self.is_query() {
+                None
+            } else {
+                self.services.view.as_deref()
+            },
             time_limit: Some(Duration::from_secs(10)),
         };
         let entry = ModuleEntry {
@@ -274,7 +317,10 @@ impl ScriptCommands {
                         export: entry.export.clone(),
                         module: p.module.clone(),
                         heap_bytes: p.heap_bytes,
-                        access: if scope == crate::Scope::Project {
+                        agent: entry.agent,
+                        access: if scope == crate::Scope::Project
+                            || entry.agent == Some(ProjectAccess::Read)
+                        {
                             p.access.min(ProjectAccess::Read)
                         } else {
                             p.access

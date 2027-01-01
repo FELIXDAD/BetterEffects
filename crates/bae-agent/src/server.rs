@@ -523,7 +523,11 @@ impl BaeMcpServer {
         let schemas = self.with_ws(move |ws| {
             let schema = |command: &String| {
                 let id = tools::resolve_command(ws.registry, command)?;
-                Some(ws.registry.get(&id)?.info().params_schema.clone())
+                let cmd = ws.registry.get(&id)?;
+                if cmd.info().owner.is_some() {
+                    return None;
+                }
+                Some(cmd.info().params_schema.clone())
             };
             commands.iter().map(schema).collect::<Vec<_>>()
         })?;
@@ -771,6 +775,31 @@ impl BaeMcpServer {
         args: &Json,
     ) -> Result<Done, AgentError> {
         if tool.kind == ToolKind::Command {
+            if tool.read_only {
+                // A query needs neither a proposal layer nor any of the save paths in run_steps.
+                let command = ws
+                    .registry
+                    .get(&tool.id)
+                    .filter(|c| c.is_query())
+                    .ok_or_else(|| AgentError::Invalid(tool.id.clone()))?;
+                crate::unknown::check(&command.info().params_schema, args)
+                    .map_err(AgentError::Invalid)?;
+                let author = self
+                    .session
+                    .lock()
+                    .as_ref()
+                    .expect("bound")
+                    .identity()
+                    .author()
+                    .clone();
+                let (output, _) =
+                    ws.project
+                        .stage
+                        .transact_guarded(&author, &tool.title, &|_| false, |tx| {
+                            command.run_json(tx, args.clone())
+                        })?;
+                return Ok(Reply::Json(json!({"ok":true,"output":output})).into());
+            }
             let step = Step {
                 command: tool.id.clone(),
                 params: args.clone(),
@@ -1619,6 +1648,54 @@ mod tests {
         out.sort();
         out.dedup();
         out
+    }
+
+    #[test]
+    fn data_skill_query_has_no_edit_target_or_save() {
+        use bae_model::{CommandError, CommandInfo, DynCommand, Transaction};
+        struct Count(CommandInfo);
+        impl DynCommand for Count {
+            fn info(&self) -> &CommandInfo {
+                &self.0
+            }
+            fn is_query(&self) -> bool {
+                true
+            }
+            fn run_json(&self, tx: &mut Transaction<'_>, _: Json) -> Result<Json, CommandError> {
+                Ok(json!(tx.stage().layer_stack().len()))
+            }
+        }
+        let mut ws = Workspace::new(bae_model::Project::new());
+        let count = ws.project.stage.layer_stack().len();
+        let id = "plugin.org.example.studio.count";
+        ws.registry
+            .register_dyn(Arc::new(Count(CommandInfo {
+                id: id.into(),
+                title: "Count".into(),
+                description: String::new(),
+                params_schema: json!({"type":"object","properties":{}}).into(),
+                owner: Some("org.example.studio".into()),
+            })))
+            .unwrap();
+        let shared = ws.shared();
+        let server = BaeMcpServer::new(
+            shared.clone(),
+            McpOptions {
+                permission: Permission::ReadOnly,
+                ..Default::default()
+            },
+        );
+        let name = tools::tool_name(id);
+        assert!(
+            server
+                .tool_entries()
+                .iter()
+                .any(|e| e.name == name && e.read_only)
+        );
+        let result = server.call(&name, json!({}));
+        assert_eq!(result.structured.unwrap()["output"], json!(count));
+        assert_eq!(shared.lock().project.stage.layer_stack().len(), count);
+        assert!(server.call("attr_set", json!({})).is_error);
     }
 
     #[test]

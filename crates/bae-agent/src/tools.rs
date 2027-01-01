@@ -490,10 +490,14 @@ pub fn builtin_tools() -> Vec<ToolEntry> {
     ]
 }
 
-fn command_entry(info: &CommandInfo) -> ToolEntry {
+fn command_entry(registry: &CommandRegistry, info: &CommandInfo) -> ToolEntry {
+    let read_only = registry.get(&info.id).is_some_and(|cmd| cmd.is_query());
     let mut description = info.description.clone();
-    description
-        .push_str(" Writes to your edit target sublayer (agent/<you>) unless stated otherwise.");
+    if !read_only {
+        description.push_str(
+            " Writes to your edit target sublayer (agent/<you>) unless stated otherwise.",
+        );
+    }
     ToolEntry {
         name: tool_name(&info.id),
         id: info.id.clone(),
@@ -504,7 +508,7 @@ fn command_entry(info: &CommandInfo) -> ToolEntry {
             crate::timeargs::rewrite_schema(&mut schema);
             Arc::new(schema)
         },
-        read_only: false,
+        read_only,
         kind: ToolKind::Command,
     }
 }
@@ -537,7 +541,7 @@ pub fn note_project_default(schema: &mut serde_json::Map<String, Json>) {
 pub fn catalog(registry: &CommandRegistry, permission: Permission) -> Vec<ToolEntry> {
     let mut tools = BUILTINS.clone();
     for info in registry.infos() {
-        let entry = command_entry(info);
+        let entry = command_entry(registry, info);
         if tools.iter().any(|t| t.name == entry.name) {
             tracing::warn!(
                 "command {} skipped: tool name {} is already taken",
@@ -572,7 +576,7 @@ pub fn resolve(registry: &CommandRegistry, name: &str) -> Option<ToolEntry> {
             continue;
         }
         if tool == name || info.id == name {
-            return Some(command_entry(info));
+            return Some(command_entry(registry, info));
         }
         taken.insert(tool);
     }
