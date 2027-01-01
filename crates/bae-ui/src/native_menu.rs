@@ -272,6 +272,23 @@ pub fn on_press<'a>(resp: &Response, popup: egui::Popup<'a>) -> egui::Popup<'a> 
         })
         && (context || !popup.is_open())
     {
+        // egui sets the down flag on both the click and drag targets. A
+        // click-only widget over the canvas owns the press, even if it has
+        // no menu. Read responses outside the snapshot's context lock.
+        if resp.sense.senses_drag() {
+            let hits = ctx.interaction_snapshot(|s| s.contains_pointer.clone());
+            for other in hits {
+                if other != resp.id
+                    && let Some(hit) = ctx.read_response(other)
+                    && hit.enabled()
+                    && hit.sense.senses_click()
+                    && !hit.sense.senses_drag()
+                    && hit.is_pointer_button_down_on()
+                {
+                    return popup;
+                }
+            }
+        }
         let press = MenuPress {
             origin,
             button,
@@ -747,6 +764,65 @@ mod tests {
             button,
             pressed,
             modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn only_the_click_target_can_open_a_menu_on_press() {
+        use egui::{PointerButton, Sense, pos2};
+
+        for button in [PointerButton::Primary, PointerButton::Secondary] {
+            for child_first in [false, true] {
+                for (over_child, child_menu, expected) in [
+                    (true, true, [false, true]),
+                    (true, false, [false, false]),
+                    (false, true, [true, false]),
+                ] {
+                    let ctx = crate::testing::ctx_with_fonts();
+                    let at = pos2(if over_child { 30. } else { 120. }, 16.);
+                    let frame = |events| {
+                        let mut shown = [false; 2];
+                        let raw = RawInput {
+                            events,
+                            ..Default::default()
+                        };
+                        let mut out = ctx.run_ui(raw, |ui| {
+                            let mut show = |resp: &Response, index: usize| {
+                                let popup = match button {
+                                    PointerButton::Primary => egui::Popup::menu(resp),
+                                    _ => context_popup(resp),
+                                };
+                                show_popup(on_press(resp, popup), &mut |ui| {
+                                    shown[index] = true;
+                                    ui.label("Action");
+                                });
+                            };
+                            let rect = |width| Rect::from_min_size(Pos2::ZERO, vec2(width, 32.));
+                            let panel =
+                                ui.interact(rect(160.), Id::new("panel"), Sense::click_and_drag());
+                            if !child_first {
+                                show(&panel, 0);
+                            }
+                            let child = ui.interact(rect(60.), Id::new("child"), Sense::click());
+                            if child_menu {
+                                show(&child, 1);
+                            }
+                            if child_first {
+                                show(&panel, 0);
+                            }
+                        });
+                        out.textures_delta.clear();
+                        shown
+                    };
+                    assert_eq!(frame(vec![egui::Event::PointerMoved(at)]), [false; 2]);
+                    assert_eq!(
+                        frame(vec![mouse(at, button, true)]),
+                        expected,
+                        "{button:?}, child first={child_first}, over child={over_child}, child menu={child_menu}"
+                    );
+                    assert_eq!(frame(vec![mouse(at, button, false)]), expected);
+                }
+            }
         }
     }
 
