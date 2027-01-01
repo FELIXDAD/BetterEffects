@@ -3416,16 +3416,17 @@ struct CachedRoster {
 }
 
 /// Upper bound on estimated heap bytes for a single [`Value`] kept in
-/// [`AttrCache`]. Larger values (such as multi-megabyte mask paths, float
-/// lists, or opaque byte blobs) skip caching so the first read neither
-/// deep-copies large non-`Arc` buffers nor retains freshly interpolated paths
-/// until the frame changes.
+/// [`AttrCache`]. Larger values (such as multi-megabyte mask paths or opaque
+/// byte blobs) skip caching so they neither pin freshly interpolated paths nor
+/// deep-copy large buffers until the frame changes.
 const MAX_CACHED_VALUE_BYTES: usize = 64 * 1024;
 
-fn value_heap_bytes(v: &Value) -> usize {
-    match v {
+fn should_cache_value(v: &Value) -> bool {
+    let bytes = match v {
+        // `FloatList` is an unshared `Vec<f64>`: caching it would deep-copy
+        // the entire vector on the first read (and again on every cache hit).
+        Value::FloatList(_) => return false,
         Value::String(s) | Value::Enum(s) => s.len(),
-        Value::FloatList(vs) => vs.len().saturating_mul(std::mem::size_of::<f64>()),
         Value::Bytes(b) => b.len(),
         Value::Bezier(p) => p
             .vertices
@@ -3458,11 +3459,8 @@ fn value_heap_bytes(v: &Value) -> usize {
         | Value::PrimRef(_)
         | Value::Time(_)
         | Value::FrameRate(_) => 0,
-    }
-}
-
-fn should_cache_value(v: &Value) -> bool {
-    value_heap_bytes(v) <= MAX_CACHED_VALUE_BYTES
+    };
+    bytes <= MAX_CACHED_VALUE_BYTES
 }
 
 /// Single-frame cache for [`Evaluator::evaluate_attribute`] results.
@@ -5489,5 +5487,74 @@ mod sharing {
         };
         let event = set(&mut stage, "/c/layers/b", "transform:rotation", expression);
         assert!(!same(&compiled(&stage, Some(&event))));
+    }
+
+    #[test]
+    fn attr_cache_skips_float_lists_and_large_paths() {
+        use bae_model::{AuthorId, Op};
+
+        let make_path = |n: usize| {
+            Arc::new(BezierPath {
+                vertices: vec![[1.0, 2.0]; n],
+                in_tangents: vec![[0.0, 0.0]; n],
+                out_tangents: vec![[0.0, 0.0]; n],
+                closed: true,
+                feather: Vec::new(),
+            })
+        };
+
+        let author = AuthorId::new("user:test").unwrap();
+        let mut stage = Stage::new();
+        stage
+            .transact(&author, "setup", |tx| {
+                for (path, ty) in [
+                    ("/c", PrimType::COMP),
+                    ("/c/layers", PrimType::FOLDER),
+                    ("/c/layers/a", PrimType::LAYER),
+                ] {
+                    tx.apply(Op::CreatePrim {
+                        path: PrimPath::new(path)?,
+                        specifier: Default::default(),
+                        prim_type: Some(ty),
+                        index: None,
+                    })?;
+                }
+                for (attr, val) in [
+                    ("scalar", Value::Float(42.0)),
+                    ("small_path", Value::Bezier(make_path(64))),
+                    ("large_path", Value::Bezier(make_path(2_000))),
+                    ("small_floats", Value::FloatList(vec![1.0, 2.0, 3.0])),
+                    ("large_floats", Value::FloatList(vec![0.5; 10_000])),
+                ] {
+                    tx.apply(Op::SetAttr {
+                        path: PrimPath::new("/c/layers/a")?,
+                        attr: attr.into(),
+                        spec: Some(AttrSpec::with_value(val)),
+                    })?;
+                }
+                Ok::<_, bae_model::ModelError>(())
+            })
+            .unwrap();
+
+        let layer = PrimPath::new("/c/layers/a").unwrap();
+        let t = Time::from_seconds(0.5);
+        let rev = stage.revision();
+        let mut ev = Evaluator::new();
+
+        for attr in [
+            "scalar",
+            "small_path",
+            "large_path",
+            "small_floats",
+            "large_floats",
+        ] {
+            ev.evaluate_attribute(&stage, &layer, attr, t).unwrap();
+        }
+
+        assert!(ev.attr_cache.get(rev, t, &layer, "scalar").is_some());
+        assert!(ev.attr_cache.get(rev, t, &layer, "small_path").is_some());
+        assert!(ev.attr_cache.get(rev, t, &layer, "large_path").is_none());
+        assert!(ev.attr_cache.get(rev, t, &layer, "small_floats").is_none());
+        assert!(ev.attr_cache.get(rev, t, &layer, "large_floats").is_none());
     }
 }

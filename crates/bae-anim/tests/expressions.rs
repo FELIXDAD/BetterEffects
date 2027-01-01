@@ -5182,6 +5182,7 @@ fn evaluate_attribute_skips_caching_large_values() {
             )
             .spec(&m_small, "path", keyed_path(small_p0, small_p1, None))
             .spec(&m_expr, "path", keyed_path(big_p0, big_p1, Some("value")))
+            .set(&l, "small_floats", Value::FloatList(vec![1.0, 2.0, 3.0]))
             .set(&l, "custom_floats", Value::FloatList(big_floats))
             .set(&l, "custom_text", Value::String(big_string));
     });
@@ -5218,8 +5219,8 @@ fn evaluate_attribute_skips_caching_large_values() {
         assert_eq!(Value::Bezier(big_a), big_fresh);
     }
 
-    // Large non-Arc values (FloatList / String) skip caching and match uncached evaluation.
-    for attr in ["custom_floats", "custom_text"] {
+    // FloatList (any size) and large non-Arc String skip caching and match uncached evaluation.
+    for attr in ["small_floats", "custom_floats", "custom_text"] {
         let v1 = ev.evaluate_attribute(&s, &layer, attr, t).unwrap();
         let v2 = ev.evaluate_attribute(&s, &layer, attr, t).unwrap();
         let fresh = Evaluator::new()
