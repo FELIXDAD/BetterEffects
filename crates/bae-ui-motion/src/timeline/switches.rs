@@ -458,7 +458,7 @@ impl TimelinePanel {
             != Some(false);
         let slot = Rect::from_min_size(
             pos2(rect.left() + cols.x(Column::Av), rect.top()),
-            vec2(SW, ROW_H),
+            vec2(SW, rect.height()),
         );
         let resp = ui
             .interact(slot, base.with("fx"), Sense::click())
