@@ -1,0 +1,124 @@
+---
+name: Check signed 0.2.16 to 0.2.17 full and incremental updates
+'on':
+  push:
+    branches:
+    - tmp/train-signed017-1
+env:
+  BAE_BUILD_SHA: b429591d0961255557b8b03852952d271b0386fa
+  PYTHONUTF8: '1'
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    steps:
+    - name: Download and verify the private candidate
+      env:
+        GH_TOKEN: "${{ github.token }}"
+      run: |
+        set -euo pipefail
+        mkdir signed
+        gh release download tmp-seal-0217-b429591d096 --repo "$GITHUB_REPOSITORY" --dir signed --pattern 'BAE-0.2.17-aarch64-macos.dmg.sig' --pattern 'BAE-0.2.17-x86_64-windows.zip.sig' --pattern 'BAE-0.2.17-from-0.2.16-aarch64-macos.zip' --pattern 'BAE-0.2.17-from-0.2.16-aarch64-macos.zip.sig' --pattern 'BAE-0.2.17-from-0.2.16-x86_64-windows.zip' --pattern 'BAE-0.2.17-from-0.2.16-x86_64-windows.zip.sig'
+        cd signed
+        echo '8bae7103dc497ae51ea13c7323e9f9f0259a746f707ac73464414959ee3f6b90  BAE-0.2.17-aarch64-macos.dmg.sig' | sha256sum --check -
+        echo 'd90f7f3b8e123da7f7ffaab72dee48965960ddafa5294493a29792bbbfcb971e  BAE-0.2.17-x86_64-windows.zip.sig' | sha256sum --check -
+        echo 'ad016310855c02b96fcd7adbd678c89a9d1d3e044621b48b3ba976d2fcf14146  BAE-0.2.17-from-0.2.16-aarch64-macos.zip' | sha256sum --check -
+        echo '6d8882d1410ddb7b144fc892690001a0f14092d394e72f2901b98cefe5645d3c  BAE-0.2.17-from-0.2.16-aarch64-macos.zip.sig' | sha256sum --check -
+        echo '5d5dfb1d8f7d74623efb7b86f4a94648489cdfd57a8eb5fd3667204c248bd52f  BAE-0.2.17-from-0.2.16-x86_64-windows.zip' | sha256sum --check -
+        echo 'a4fe84f62cb31dc60b281bb394de82abb01a816ebec1d9a9ab6473220baf3a77  BAE-0.2.17-from-0.2.16-x86_64-windows.zip.sig' | sha256sum --check -
+    - uses: actions/upload-artifact@v4
+      with:
+        name: signed-assets
+        path: signed/
+        if-no-files-found: error
+        retention-days: 1
+  update:
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 58
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - lane: win1
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          args: "--group 1"
+          old: 0.2.16
+          source: 005f09183741dae5101b424ae3b878a91c495d67
+        - lane: mac
+          os: macos-26
+          target: aarch64-apple-darwin
+          args: ''
+          old: 0.2.16
+          source: 005f09183741dae5101b424ae3b878a91c495d67
+    needs: transfer
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: package
+        run-id: 53076072103
+        github-token: "${{ github.token }}"
+    - name: Match the actual local packages
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA"
+        if [ "$RUNNER_OS" = macOS ]; then
+          echo '1a4b2a545e66cb257a597cf3743c7d859a563dfaed8f45c413d3dd696605bd9a  package/target/dist/BAE-0.2.17-aarch64-macos.dmg' | shasum -a 256 --check -
+        else
+          echo '932dc04c007d1b805dee49d838e313a282067a50b73950e557a93581d524da02  package/target/dist/BAE-0.2.17-x86_64-windows.zip' | sha256sum --check -
+        fi
+        cp tools/train/*.py tools/windows/
+      id: packages
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: actions/download-artifact@v4
+      with:
+        name: signed-assets
+        path: signed
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ matrix.source }}"
+        path: previous-source
+        persist-credentials: false
+    - name: Run the original updater on the signed packages
+      run: |
+        set -euo pipefail
+        test "$(git -C previous-source rev-parse HEAD)" = "${{ matrix.source }}"
+        unset BAE_UPDATE_KEY BAE_UPDATE_RELEASES CARGO_TARGET_DIR
+        ext=
+        if [ "$RUNNER_OS" = macOS ]; then
+          cp "package/target/dist/BAE-0.2.17-aarch64-macos.dmg" signed/
+        else
+          cp "package/target/dist/BAE-0.2.17-x86_64-windows.zip" signed/
+          ext=.exe
+        fi
+        mkdir -p previous-source/crates/bae-update/examples
+        cp tools/train/rc_approved.rs previous-source/crates/bae-update/examples/
+        (cd previous-source && cargo build --locked -p bae-update --example rc_approved)
+        python -u tools/windows/rc_update.py "previous-source/target/debug/examples/rc_approved$ext" "${{ matrix.old }}" 2>&1 | tee update.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: signed-update-${{ matrix.lane }}
+        path: |
+          update.log
+          update-report.json
+        if-no-files-found: error
+        retention-days: 1
