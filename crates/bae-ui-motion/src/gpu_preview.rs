@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use crate::common::StageChanges;
 use crate::comp_effects::{self, CompEffects};
+use crate::live_preview::PreviewCamera;
 use bae_anim::EvaluatedComp;
 use bae_app::{Registry, Resources};
 use bae_gpu::GpuContext;
@@ -675,7 +676,7 @@ struct LiveRequest {
     revision: u64,
     time: Time,
     resolution: [u32; 2],
-    camera: Option<bae_render::Camera>,
+    camera: Option<PreviewCamera>,
     view: (bae_render::Display, Option<IRect>),
     overrides: Vec<bae_anim::AttrOverride>,
 }
@@ -980,7 +981,7 @@ impl GpuPreview {
             stage,
             CompRef::Borrowed(comp),
             resolution,
-            camera,
+            camera.map(PreviewCamera::view),
             measure_layer_times,
         )
     }
@@ -1009,7 +1010,7 @@ impl GpuPreview {
         stage: &Stage,
         comp: &Arc<EvaluatedComp>,
         resolution: [u32; 2],
-        camera: Option<bae_render::Camera>,
+        camera: Option<PreviewCamera>,
         measure_layer_times: bool,
     ) -> Option<PreviewImage> {
         self.frame_of(
@@ -1028,7 +1029,7 @@ impl GpuPreview {
         stage: &Stage,
         comp: CompRef<'_>,
         resolution: [u32; 2],
-        camera: Option<bae_render::Camera>,
+        camera: Option<PreviewCamera>,
         measure_layer_times: bool,
     ) -> Option<PreviewImage> {
         self.end_continuous_if_idle();
@@ -1098,7 +1099,7 @@ impl GpuPreview {
         if self.engine.anim.audio_preparation_pending() {
             return self.earlier();
         }
-        let rc = crate::live_preview::with_camera(rc, camera);
+        let rc = crate::live_preview::with_camera(rc, camera.as_ref());
         // sampleImage: the layers expressions sampled are drawn and read back
         // without waiting (during a value drag on the live renderer's thread).
         // A frame evaluated before its samples arrived is not shown: the
@@ -1239,7 +1240,7 @@ impl GpuPreview {
         (key, view, camera, measure_layer_times): (
             FrameId,
             (bae_render::Display, Option<IRect>),
-            Option<bae_render::Camera>,
+            Option<PreviewCamera>,
             bool,
         ),
         sent: Option<LiveRequest>,
@@ -1328,7 +1329,7 @@ impl GpuPreview {
         comp: &Arc<EvaluatedComp>,
         of: crate::live_preview::HistogramOf,
         resolution: [u32; 2],
-        camera: Option<bae_render::Camera>,
+        camera: Option<PreviewCamera>,
     ) {
         if self.histogram_asked.as_ref() == Some(&of) {
             return;
@@ -1858,7 +1859,7 @@ impl GpuPreview {
             self.live.submit(LiveJob {
                 scene,
                 comp: comp.shared(),
-                camera: request.camera,
+                camera: request.camera.clone(),
                 overrides,
                 resolution,
                 display: self.display,
