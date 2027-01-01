@@ -15,7 +15,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Enable it in Installed to use it.",
         "要使用它，请在“已安装”中启用。",
     ),
-    (reopen::CHANGED, "保存工作区后，插件已更新。"),
     (reopen::DISABLED, "这个插件已停用。"),
     (reopen::WITHDRAWN, "这个插件已撤下。"),
     (reopen::MISSING, "这个插件已卸载。"),

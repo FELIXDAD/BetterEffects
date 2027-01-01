@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::tr;
 
-pub type Approval = Result<(String, String), &'static str>;
+pub type Approval = Result<String, &'static str>;
 
 /// Supplied by the market. Called once per open, on a worker thread.
 pub trait PanelChecks: Send + Sync {
@@ -20,13 +20,10 @@ pub const MISSING: &str = "This plug-in is no longer installed.";
 pub const DISABLED: &str = "This plug-in is disabled.";
 pub const WITHDRAWN: &str = "This plug-in was withdrawn.";
 pub const UNVERIFIED: &str = "Reinstall this plug-in to verify its files.";
-pub const CHANGED: &str = "This plug-in changed since the workspace was saved.";
 
-/// Keep the old stamp until a new version is opened explicitly. Closing the
-/// application with a confirmation button visible must not approve it.
 #[derive(Default)]
 pub struct Reopen {
-    saved: Option<Value>,
+    saved: Option<String>,
     check: Option<Arc<OnceLock<Approval>>>,
     open: bool,
 }
@@ -34,13 +31,17 @@ pub struct Reopen {
 impl Reopen {
     pub fn new(state: Option<&Value>) -> Self {
         Self {
-            saved: state.cloned(),
+            saved: state
+                .and_then(|v| v["market_panel"].as_str())
+                .map(str::to_owned),
             ..Self::default()
         }
     }
 
     pub fn save(&self) -> Option<Value> {
-        self.saved.clone()
+        self.saved
+            .as_ref()
+            .map(|id| serde_json::json!({"market_panel": id}))
     }
 
     pub fn reset(&mut self) {
@@ -65,12 +66,7 @@ impl Reopen {
         }
         let result = self.check.get_or_insert_with(|| {
             let cell = Arc::new(OnceLock::new());
-            let saved = self
-                .saved
-                .as_ref()
-                .and_then(|v| v["market_panel"].as_str())
-                .unwrap_or_default()
-                .to_owned();
+            let saved = self.saved.clone().unwrap_or_default();
             let check = resources.get::<Arc<dyn PanelChecks>>().cloned();
             let file = path.map(Path::to_owned);
             let result = cell.clone();
@@ -94,8 +90,8 @@ impl Reopen {
             ui.spinner();
             return false;
         };
-        let (id, fingerprint) = match status {
-            Ok(pair) if path.is_some() => pair,
+        let id = match status {
+            Ok(id) if path.is_some() => id,
             other => {
                 let reason = other.as_ref().err().copied().unwrap_or(MISSING);
                 ui.label(tr(reason));
@@ -103,15 +99,7 @@ impl Reopen {
                 return false;
             }
         };
-        if let Some(old) = &self.saved
-            && (old["market_panel"] != *id || old["fingerprint"] != *fingerprint)
-        {
-            ui.label(tr(CHANGED));
-            if !ui.button(tr(button)).clicked() {
-                return false;
-            }
-        }
-        self.saved = Some(serde_json::json!({"market_panel": id, "fingerprint": fingerprint}));
+        self.saved = Some(id.clone());
         self.open = true;
         self.check = None;
         true

@@ -143,16 +143,18 @@ fn market_panels_reopen_only_the_approved_files_saved_in_the_workspace() {
         Some("This plug-in was withdrawn."),
     );
     install(&market, &tmp.path().join("second"), "1.1.0");
+    for (key, saved) in keys.iter().zip(&layouts) {
+        expect(&mut boot(&dirs, saved.clone(), false), key, None);
+        assert_eq!(saved.panels[key], serde_json::json!({"market_panel": ID}));
+    }
+    // A changed file in an approved folder is not an approved update.
+    let folder = market.store.get(ID).unwrap().path;
+    fs::write(folder.join("tools.jsx"), "throw Error('must never run');").unwrap();
     for (key, saved) in keys.iter().zip(layouts) {
-        let mut h = boot(&dirs, saved.clone(), false);
         expect(
-            &mut h,
+            &mut boot(&dirs, saved, false),
             key,
-            Some("This plug-in changed since the workspace was saved."),
-        );
-        assert_eq!(
-            h.state_mut().workspace.state().panels[key],
-            saved.panels[key]
+            Some("Reinstall this plug-in to verify its files."),
         );
     }
 }

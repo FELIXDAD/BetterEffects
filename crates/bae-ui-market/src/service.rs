@@ -193,7 +193,8 @@ impl bae_ui::panel::reopen::PanelChecks for Service {
             record.origin.repository(),
         )
         .ok_or(UNVERIFIED)?;
-        if !path.is_some_and(|p| p.starts_with(&plugin.path))
+        if (!saved_id.is_empty() && saved_id != id)
+            || !path.is_some_and(|p| p.starts_with(&plugin.path))
             || record.approval.as_ref() != Some(&ask.approval)
             || plugin.changed()
         {
@@ -202,7 +203,7 @@ impl bae_ui::panel::reopen::PanelChecks for Service {
         if runtime.is_withdrawn(id) {
             return Err(WITHDRAWN);
         }
-        Ok((id.to_owned(), plugin.record.fingerprint))
+        Ok(id.to_owned())
     }
 }
 
