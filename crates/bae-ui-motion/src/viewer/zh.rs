@@ -19,8 +19,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "工具运行出错，已切回 BAE 的钢笔。",
     ),
     (
-        "BAE kept the preceding edit because the path exceeds 4096 points or the reply exceeds 1 MiB.",
-        "路径超过 4096 点或返回数据超过 1 MiB，已保留上次编辑。",
+        "BAE kept the last edit and switched back to its Pen because the path exceeds 4096 points or the reply exceeds 1 MiB.",
+        "路径超过 4096 点或返回数据超过 1 MiB，已保留上次编辑并切回 BAE 的钢笔。",
     ),
     // The layer menu's Select ▸ (the layers under the pointer).
     ("Edit Tension...", "编辑压力..."),

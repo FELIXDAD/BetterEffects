@@ -516,7 +516,7 @@ pub(super) fn frame(
                 }
                 Fault::Script => "BAE switched back to its Pen because the tool failed.",
                 Fault::Limit => {
-                    "BAE kept the preceding edit because the path exceeds 4096 points or the reply exceeds 1 MiB."
+                    "BAE kept the last edit and switched back to its Pen because the path exceeds 4096 points or the reply exceeds 1 MiB."
                 }
             };
             crate::dialogs::alert(cx, tr("Pen Tool"), tr(reason).into());
