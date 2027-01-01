@@ -97,3 +97,24 @@ fn what_skia_lacks_is_regular() {
         );
     }
 }
+
+/// A deletion leaves a joiner next to a different character. Restoring the
+/// original text must give the same caret edges as its cached layout.
+#[test]
+fn deleting_part_of_an_emoji_does_not_change_the_neighbouring_script() {
+    let mut fonts = FontSystem::new();
+    let mut doc = TextDocument::new("中👩‍💻", "ArialMT", 24.);
+    doc.box_size = Some([420., 240.]);
+    doc.box_position = Some([-210., -120.]);
+    doc.style.tracking = 8.;
+    doc.style.kerning = 2.;
+    let cached = layout_text(&mut fonts, &doc);
+    let mut edited = doc.clone();
+    edited.replace_range(1..2, "");
+    assert_eq!(edited.text, "中\u{200d}💻");
+    layout_text(&mut fonts, &edited);
+    let restored = layout_text(&mut fonts, &doc);
+    assert_eq!(cached.lines, restored.lines);
+    assert_eq!(cached.chars, restored.chars);
+    assert_eq!(cached.bounds(true), restored.bounds(true));
+}
