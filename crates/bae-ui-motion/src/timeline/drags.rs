@@ -433,27 +433,24 @@ impl TimelinePanel {
             Some(Drag::PickWhip {
                 layer, mut layers, ..
             }) => {
-                // The layer it would parent to is outlined (AE).
-                if let Some(p) = pointer
-                    && let Some((r, target)) = layer_rows.iter().find(|(r, _)| r.contains(p))
-                    && *target != layer
-                {
-                    outline(ui, *r);
-                }
+                let target = pointer.and_then(|p| {
+                    layer_rows
+                        .iter()
+                        .find(|(r, t)| r.contains(p) && t != &layer)
+                });
                 if released {
                     self.drag = None;
-                    if let Some(p) = pointer
-                        && let Some((_, target)) = layer_rows.iter().find(|(r, _)| r.contains(p))
-                        && *target != layer
-                    {
+                    if let Some((_, target)) = target {
                         layers.retain(|p| p != target);
                         let now = session.lock().time(&info.path);
-                        let mods = ui.input(|i| i.modifiers);
+                        let mods = super::rows::parent_modifiers(ui);
                         cx.invoke_with(
                             "layer.set_parent",
                             super::rows::parent_params(&layers, Some(target), now, mods),
                         );
                     }
+                } else if let Some(p) = pointer {
+                    parent_hint(ui, p, target.map(|(r, _)| *r));
                 }
             }
             Some(Drag::ExprWhip { whip, .. }) => {
@@ -575,12 +572,39 @@ fn paint_marquee(ui: &Ui, r: Rect) {
     );
 }
 
-/// The row a pick whip is over.
-fn outline(ui: &Ui, r: Rect) {
-    ui.painter().rect_stroke(
-        r.shrink(1.0),
-        0.0,
-        Stroke::new(1.0, color::ACCENT),
-        egui::StrokeKind::Inside,
+/// Keep the target and modifier help above the scrolling rows and the time graph.
+fn parent_hint(ui: &Ui, p: Pos2, target: Option<Rect>) {
+    let paint = ui.ctx().debug_painter();
+    if let Some(row) = target {
+        paint.rect_stroke(
+            row.shrink(1.),
+            0.,
+            Stroke::new(1., color::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let text = if cfg!(target_os = "macos") {
+        tr("Shift to move to parent · Option to jump · Cmd-click to unparent")
+    } else {
+        tr("Shift to move to parent · Alt to jump · Ctrl-click to unparent")
+    };
+    let screen = ui.ctx().content_rect();
+    let label = paint.layout(
+        text.to_owned(),
+        theme::font(12.),
+        color::TEXT_STRONG,
+        (screen.width() - 12.).max(1.),
     );
+    let size = label.size() + vec2(12., 6.);
+    let y = if p.y + size.y + 18. > screen.bottom() {
+        p.y - size.y - 8.
+    } else {
+        p.y + 18.
+    };
+    let at = pos2(
+        (p.x + 8.).min(screen.right() - size.x).max(screen.left()),
+        y.max(screen.top()),
+    );
+    paint.rect_filled(Rect::from_min_size(at, size), 3., color::APP_BG);
+    paint.galley(at + vec2(6., 3.), label, color::TEXT_STRONG);
 }
