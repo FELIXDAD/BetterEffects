@@ -762,8 +762,8 @@
 接口函数	PF AE App Suite	1 6 7	PF_AppColorPickerDialog	做了		aegp.rs:3563	有	
 接口函数	PF AE App Suite	1 6 7	PF_GetMouse	做了		aegp.rs:3605		
 接口函数	PF AE App Suite	1 6 7	PF_InvalidateRect	做了		aegp.rs:3594		
-接口函数	PF AE App Suite	1 6 7	PF_ConvertLocalToGlobal	做了		aegp.rs:3614		
-接口函数	PF AE App Suite	1 6 7	PF_GetColorAtGlobalPoint	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	PF AE App Suite	1 6 7	PF_ConvertLocalToGlobal	做了		aegp.rs:3759	有	
+接口函数	PF AE App Suite	1 6 7	PF_GetColorAtGlobalPoint	一半	自绘事件在所在 BAE 窗口单次读回并按物理像素方形取样；跨窗口、窗口外或无结果返回 515	aegp.rs:3733	有	量过
 接口函数	PF AE App Suite	1	PF_CreateNewAppProgressDialog	一半	在状态栏显示最近创建的进度及取消按钮。单独运行辅助进程时仍能创建和释放句柄	aegp/dialogs.rs:61	有	量过
 接口函数	PF AE App Suite	1	PF_AppProgressDialogUpdate	一半	状态栏显示百分比或不定长进度，用户取消后在更新时通知插件。无界面时不取消	aegp/dialogs.rs:88	有	量过
 接口函数	PF AE App Suite	1	PF_DisposeAppProgressDialog	做了		aegp/dialogs.rs:97	有	量过
