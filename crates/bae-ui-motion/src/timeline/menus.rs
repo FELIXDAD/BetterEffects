@@ -74,7 +74,8 @@ pub(crate) fn property_menu_entries(
     let slider = crate::effects::param_of(stage, path, attr)
         .is_some_and(|(_, p)| matches!(p.kind, bae_model::effect::ParamKind::Slider { .. }));
     let edit_value = on_layer
-        && (attr == common::LEVELS || crate::dialogs::TransformKind::of_attr(attr).is_some())
+        && (matches!(attr, common::LEVELS | "time_remap")
+            || crate::dialogs::TransformKind::of_attr(attr).is_some())
         || slider;
     let separable = on_layer
         && matches!(
@@ -297,6 +298,10 @@ fn run_property_entry(
         }
         // (AE 26.2.1; as a double click on one of its keyframes.)
         "Edit Value..." if attr == common::LEVELS => cx.open_panel("audio"),
+        "Edit Value..." if attr == "time_remap" => {
+            session.lock().key_dialog =
+                KeyDialog::remap(stage, &KeyRef::new(path.clone(), attr, key_now));
+        }
         "Edit Value..." => {
             if let (Some(kind), Some(info)) = (
                 crate::dialogs::TransformKind::of_attr(attr),
@@ -856,7 +861,7 @@ pub(crate) struct KeyMenu {
     /// The keyframe's value (greyed, as in AE).
     value: String,
     /// Edit Value… (AE-ANI-073): the property's value dialog, for this
-    /// keyframe (transform properties; the others' dialog is not built yet).
+    /// keyframe (Time Remap and transform properties).
     editable: bool,
     /// The keyframe's label.
     current: usize,
@@ -885,7 +890,8 @@ impl KeyMenu {
         let (can_rove, roving) = rove_state(stage, &keys);
         KeyMenu {
             value,
-            editable: edit_value_kind(stage, clicked).is_some(),
+            editable: edit_value_kind(stage, clicked).is_some()
+                || KeyDialog::remap(stage, clicked).is_some(),
             current: kf.map_or(0, |k| usize::from(k.label)),
             related: [
                 ("Select Equal Keyframes", "equal", true),
@@ -1001,6 +1007,9 @@ fn run_key_entry(cx: &mut PanelContext<'_>, session: &SharedSession, clicked: &K
         json!({ "edits": edits })
     };
     match tag {
+        "edit_value" if clicked.attr == "time_remap" => {
+            session.lock().key_dialog = KeyDialog::remap(stage, clicked);
+        }
         "edit_value" => {
             if let (Some(kind), Some(info)) = (
                 edit_value_kind(stage, clicked),
