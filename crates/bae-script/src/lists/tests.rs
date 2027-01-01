@@ -198,12 +198,21 @@ const SCRIPT: &str = r#"
         }
         // What the script still has of a layer that moved or is gone.
         for (k = 0; k < 4 && held.length; k++) {
-            var layer = one(held), path = { path: layer.primPath }, info = told(function () { return host("layer", path); });
+            var layer = one(held), readName = dice(2);
+            // A local remove retires the wrapper even if Undo restores its path.
+            // A remote edit can instead leave a live wrapper pointing at a missing path.
+            if ("_removed" in layer) {
+                same("a removed layer's validity", isValid(layer), false);
+                same("a removed layer's name", told(function () { return layer.name; }), "Object is invalid");
+                same("a removed layer's index", told(function () { return layer.index; }), "Object is invalid");
+                continue;
+            }
+            var path = { path: layer.primPath }, info = told(function () { return host("layer", path); });
             var place = function () {
                 var now = host("pathNow", path);
                 for (var c = 0; c < all.comps.length; c++) if (all.comps[c].path === info.comp) return placeOf(all.comps[c].layers, now) + 1;
             };
-            if (dice(2)) same("a held layer's name", told(function () { return layer.name; }), info.comp ? info.name : info);
+            if (readName) same("a held layer's name", told(function () { return layer.name; }), info.comp ? info.name : info);
             same("a held layer's index", told(function () { return layer.index; }), info.comp ? place() : info);
         }
         n = all.items.length;
@@ -535,7 +544,7 @@ const PARTS: &str = r#"
         same(what, member && member._path, row.path);
         same(what + "'s name", member.name, row.name);
         same(what + "'s place", member.propertyIndex, place);
-        if (dice(6) === 0) held.push([member, what]);
+        if (dice(6) === 0) held.push({ member: member });
     }
     function look() {
         var all = groups(), i;
@@ -549,9 +558,16 @@ const PARTS: &str = r#"
             }
         }
         if (held.length) {
-            var member = one(held)[0], place = 0, parent = member.parentProperty;
-            for (i = 1; i <= parent.numProperties; i++) if (parent.property(i)._path === member._path) place = i;
-            same("a held one's place", member.propertyIndex, place);
+            var saved = one(held), member = saved.member;
+            if (saved.removed) {
+                same("a removed member's validity", isValid(member), false);
+                same("a removed member's parent", told(function () { return member.parentProperty; }), "Object is invalid");
+                same("a removed member's place", told(function () { return member.propertyIndex; }), "Object is invalid");
+            } else {
+                var place = 0, parent = member.parentProperty;
+                for (i = 1; i <= parent.numProperties; i++) if (parent.property(i)._path === member._path) place = i;
+                same("a held one's place", member.propertyIndex, place);
+            }
         }
         var keys = (host("keys", { path: shapes.primPath, attr: "transform:opacity", count: 1e9 }) || { rows: [] }).rows, p = shapes.opacity;
         var marks = whole("markers", shapes.primPath), m = shapes.property("Marker");
@@ -582,9 +598,17 @@ const PARTS: &str = r#"
                     : (group.matchName === "ADBE Text Animators" ? "ADBE Text Animator" : one(["ADBE Vector Group", "ADBE Vector Shape - Rect", "ADBE Vector Graphic - Fill"]))));
                 break;
             case 2: contents.addProperty("ADBE Vector Group"); break;
-            case 5: member.remove(); break;
+            case 5:
+                var path = member._path;
+                member.remove();
+                // Removing a group also retires its children. Later additions can reuse the path.
+                for (var i = 0; i < held.length; i++) {
+                    var old = held[i].member._path;
+                    if (old === path || old.indexOf(path + "/") === 0) held[i].removed = true;
+                }
+                break;
             case 6: member.moveTo(1 + dice(count)); break;
-            case 7: held.push([member.duplicate()]); break;
+            case 7: held.push({ member: member.duplicate() }); break;
             case 8: member.name = one(["a", "b", "x y"]); break;
             case 9: member.enabled = !member.enabled; break;
             case 10: case 11: for (var i = 0; i < 5; i++) p.setValueAtTime(dice(400) / 25, dice(100)); break;
