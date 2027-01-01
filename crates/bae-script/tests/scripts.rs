@@ -6527,11 +6527,7 @@ fn a_curve_panel_reads_and_eases_the_selected_time_remap_keys() {
     assert_eq!(*time, Time::from_seconds(0.625));
 }
 
-#[test]
-fn integer_effect_sliders_accept_easing_while_menus_are_hold_only() {
-    let mut fx = Fx::new();
-    register_dropdown(&fx);
-    register_controls(&fx);
+fn register_integer_slider(fx: &Fx, fixed: bool) {
     let echo = EffectDef {
         match_name: "ADBE Echo".into(),
         name: "Echo".into(),
@@ -6551,12 +6547,23 @@ fn integer_effect_sliders_accept_easing_while_menus_are_hold_only() {
                 display: "none".into(),
             },
             default: Some(Value::Int(1)),
-            flags: Default::default(),
+            flags: bae_model::effect::ParamFlags {
+                cannot_animate: fixed,
+                ..Default::default()
+            },
         }],
         thread_safe: true,
         gpu: false,
     };
     fx.defs.register(Owner::Core, "ADBE%20Echo", echo).unwrap();
+}
+
+#[test]
+fn integer_effect_sliders_accept_easing_while_menus_are_hold_only() {
+    let mut fx = Fx::new();
+    register_integer_slider(&fx, false);
+    register_dropdown(&fx);
+    register_controls(&fx);
     let result = fx.ok(r#"
         var c = app.project.items.addComp("Sliders", 128, 128, 1, 4, 25);
         var fx = c.layers.addSolid([1,0,0], "Base", 128, 128, 1, 4).property("ADBE Effect Parade");
@@ -6587,4 +6594,17 @@ fn integer_effect_sliders_accept_easing_while_menus_are_hold_only() {
             [false, false, true, "refused"]
         ]))
     );
+}
+
+#[test]
+fn integer_sliders_without_a_stopwatch_stay_fixed() {
+    let mut fx = Fx::new();
+    register_integer_slider(&fx, true);
+    let result = fx.ok(r#"
+        var c = app.project.items.addComp("Fixed", 128, 128, 1, 4, 25);
+        var fx = c.layers.addSolid([1,0,0], "Base", 128, 128, 1, 4).property("ADBE Effect Parade");
+        var p = fx.addProperty("ADBE Echo").property(1), I = KeyframeInterpolationType;
+        [p.canVaryOverTime, p.isInterpolationTypeValid(I.LINEAR), p.isInterpolationTypeValid(I.BEZIER)]
+    "#);
+    assert_eq!(result, json!([false, false, false]));
 }
