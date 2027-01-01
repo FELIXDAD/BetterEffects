@@ -109,13 +109,13 @@ def probe(app, folder, version):
             shot(version + "-startup")
             events = log.read_text()
             print(version, main.pid, events, flush=True)
+            if version == "candidate" and done:
+                runner = mac / "bae-aex-runner.app/Contents/MacOS/bae-aex-runner"
+                panel(runner, folder / "Probe.plugin", env, main)
+                assert "policy 1 io.github.felixdad.bae.aex-runner" in events
             assert reached and done, "Folder access did not complete. Inspect the startup screenshot."
             assert f" {main.pid} policy " in events, "plug-in was not loaded by BAE's child"
             assert "after BAE_PROBE_DOCUMENT 66" in events and "after BAE_PROBE_DOWNLOAD 66" in events
-            if version == "candidate":
-                assert "policy 1 io.github.felixdad.bae.aex-runner" in events
-                runner = mac / "bae-aex-runner.app/Contents/MacOS/bae-aex-runner"
-                panel(runner, folder / "Probe.plugin", env, main)
         finally:
             stop(main)
 
@@ -146,5 +146,10 @@ if __name__ == "__main__":
             marker.flush()
         root = Path(work) / "plugins"
         make_plugin(root)
-        probe(old, root, "released")
-        probe(new, root, "candidate")
+        failures = []
+        for app, version in ((old, "released"), (new, "candidate")):
+            try:
+                probe(app, root, version)
+            except AssertionError as error:
+                failures.append((version, str(error)))
+        assert not failures, failures

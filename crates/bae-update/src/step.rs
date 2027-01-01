@@ -599,7 +599,7 @@ fn plugin_process_survives_bundle_upgrade_and_rollback() {
         )
         .unwrap();
         fs::rename(place.new_root(), &place.root).unwrap();
-        let starts = |new| {
+        let starts = |new: bool| {
             let mac = place.root.join("Contents/MacOS");
             let bare = mac.join("bae-aex-runner");
             let bundle = mac.join("bae-aex-runner.app");
