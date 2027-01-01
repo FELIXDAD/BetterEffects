@@ -663,6 +663,33 @@ fn functions_of_an_earlier_run_are_called() {
     COLLECT_ALWAYS.store(false, Ordering::Relaxed);
 }
 
+#[test]
+fn a_page_can_use_accessors_without_host_privileges() {
+    let _turn = COLLECTING.write().unwrap_or_else(|e| e.into_inner());
+    let mut desk = Desk::new(false);
+    let source = r#"var n = 1, tools = {
+        get amount() { return n * 2; }, set amount(v) { n = v; },
+        get: 10, set: 20
+    }; tools.amount = 7; [tools.amount, tools.get, tools.set, typeof Map, typeof Object.defineProperty];"#;
+    let page = |s: &str| json!({"source":s, "session":"main"});
+    let file = tempfile::tempdir().unwrap();
+    let path = file.path().join("Tools.jsx");
+    std::fs::write(&path, source).unwrap();
+    for call in [
+        source.to_owned(),
+        format!("eval({})", json!(source)),
+        format!("$.evalFile({})", json!(path)),
+    ] {
+        let start = Instant::now();
+        let report = desk.run(page(&call));
+        eprintln!("page accessors {:?}", start.elapsed());
+        assert_eq!(report.error, None);
+        assert_eq!(report.result, json!([14, 10, 20, "undefined", "undefined"]));
+    }
+    let strict = desk.run(json!({"source":source}));
+    assert!(strict.error.is_some());
+}
+
 /// A script waits for the menu command it chose and goes on with what that did, in one undo
 /// step; what it told before is in the report at its end. Who does not say that it does such
 /// commands gets those of a session after the run.
@@ -1001,31 +1028,4 @@ fn a_script_asks_for_a_color() {
         let report = desk.run(json!({"window": window.id, "event": event}));
         assert_eq!(report.alerts, [says]);
     }
-}
-
-#[test]
-fn a_page_can_use_accessors_without_host_privileges() {
-    let _turn = COLLECTING.write().unwrap_or_else(|e| e.into_inner());
-    let mut desk = Desk::new(false);
-    let source = r#"var n = 1, tools = {
-        get amount() { return n * 2; }, set amount(v) { n = v; },
-        get: 10, set: 20
-    }; tools.amount = 7; [tools.amount, tools.get, tools.set, typeof Map, typeof Object.defineProperty];"#;
-    let page = |s: &str| json!({"source":s, "session":"main"});
-    let file = tempfile::tempdir().unwrap();
-    let path = file.path().join("Tools.jsx");
-    std::fs::write(&path, source).unwrap();
-    for call in [
-        source.to_owned(),
-        format!("eval({})", json!(source)),
-        format!("$.evalFile({})", json!(path)),
-    ] {
-        let start = Instant::now();
-        let report = desk.run(page(&call));
-        eprintln!("page accessors {:?}", start.elapsed());
-        assert_eq!(report.error, None);
-        assert_eq!(report.result, json!([14, 10, 20, "undefined", "undefined"]));
-    }
-    let strict = desk.run(json!({"source":source}));
-    assert!(strict.error.is_some());
 }
