@@ -496,6 +496,23 @@ fn alpha_mode(sspc: &Fields<'_>, file: &str) -> Option<(&'static str, [f64; 3])>
 const KEPT_SOURCE: &str = "ae:footage_source";
 /// Original children, including localized labels, private data and padding.
 const KEPT_RENDERER: &str = "ae:rendererRecord";
+// Same limit as the renderer settings command.
+const MAX_RENDERER_SETTINGS: usize = 16 * 1024 * 1024;
+
+/// AE 26.2.1 wrote the flatten callback's bytes as the entire prda body.
+/// Keep any other layout opaque. Never pass a project header, padding or
+/// unknown record to a renderer as its instance settings.
+fn renderer_data<'a>(chunks: &[Chunk<'a>], size: usize) -> Option<&'a [u8]> {
+    let [header, data] = chunks else { return None };
+    (header.is(b"prin")
+        && header.data.len() == 104
+        && header.data[..4] == [0; 4]
+        && header.data[100..] == [0, 0, 0, 1]
+        && data.is(b"prda")
+        && data.data.len() <= MAX_RENDERER_SETTINGS
+        && size == 120 + data.data.len().next_multiple_of(2))
+    .then_some(data.data)
+}
 
 #[derive(Debug, Clone)]
 struct FootageFile {
@@ -1513,10 +1530,14 @@ impl<'a> Reader<'a> {
                 "ADBE Calder" => set(s, "renderer", Value::Enum("advanced_3d".into())),
                 "ADBE Ernst" => set(s, "renderer", Value::Enum("cinema_4d".into())),
                 "" | "ADBE Escher" | "ADBE Advanced 3d" => {}
-                _ => set(s, "renderer_match_name", Value::String(key)),
+                _ => {
+                    set(s, "renderer_match_name", Value::String(key));
+                    if let Some(bytes) = renderer_data(&record.children, record.data.len()) {
+                        set(s, "renderer_options", Value::Bytes(bytes.to_vec().into()));
+                    }
+                }
             }
-            // Never hand unverified AE container data to a plug-in as an
-            // in-memory handle. Keep the entire record for lossless export.
+            // Preserve names, padding and unrecognized records on an untouched export.
             set(s, KEPT_RENDERER, Value::Bytes(record.data.to_vec().into()));
         }
         let comp = CompFrame {
