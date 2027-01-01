@@ -32,7 +32,7 @@ KEPT = 31
 LICENSES = {
     "Apache-2.0", "MIT", "MIT-0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unlicense", "CC0-1.0",
     "CC-BY-4.0", "CC-BY-SA-4.0", "MPL-2.0", "LGPL-3.0-only", "LGPL-3.0-or-later", "GPL-3.0-only",
-    "GPL-3.0-or-later", "0BSD",
+    "GPL-3.0-or-later", "0BSD", "OFL-1.1",
 }
 # Names people would take for somebody else's.
 OTHERS = re.compile(r"adobe|after effects|red giant|trapcode|sapphire|boris|video copilot|deep glow|element 3d", re.I)

@@ -451,6 +451,25 @@ fn a_later_manifest_says_where_it_is_listed() {
         &(old.clone() + &preset("category = \"in\"\n")),
         "needs api = \"1.1\"",
     );
+    let font = |more: &str| {
+        let files = "files = [\"a.otf\", \"b.ttf\"]\n";
+        format!("[[font]]\nid = \"f\"\nname = \"F\"\n{files}{more}")
+    };
+    let sans = font("languages = [\"en\", \"zh-CN\"]\ncategory = \"sans\"\n");
+    assert_eq!(shelves(&(new.clone() + &sans)), ["font/sans"]);
+    // 0.2.14 can read 1.1 categories, but cannot load a font, even beside a preset.
+    let first = plugin("1.1", "host = \">=0.2.14\"\n") + &preset("category = \"in\"\n");
+    assert_eq!(shelves(&first), ["preset/in"]);
+    if semver::Version::parse(bae_platform::VERSION).unwrap() >= semver::Version::new(0, 2, 15) {
+        assert_error(&(first + &sans), ">=0.2.18");
+    }
+    assert_error(&(new.clone() + &font("")), "a font needs languages");
+    let wrong = font("languages = [\"zh_CN\"]\n");
+    assert_error(&(new.clone() + &wrong), "`zh_CN` is no code of a language");
+    let one = font("").replace("files = [\"a.otf\", \"b.ttf\"]", "file = \"a.otf\"");
+    assert_error(&(new.clone() + &one), "a font lists its files");
+    let many = preset("").replace("file = \"p.ffx\"", "files = [\"p.ffx\"]");
+    assert_error(&(new.clone() + &many), "`file` is missing");
     let kind = plugin("1.0", "") + &market("kind = \"preset\"\ncategory = \"motion\"");
     assert_error(&(kind + &preset("")), "`kind` needs api = \"1.1\"");
     assert_error(&(plugin("1.1", "") + &preset("")), "needs `host = ");
