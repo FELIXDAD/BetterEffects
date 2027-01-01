@@ -1,0 +1,208 @@
+diff --git a/crates/bae-aex-host/src/general.rs b/crates/bae-aex-host/src/general.rs
+index 34973aaec7f..7cfb3846503 100644
+--- a/crates/bae-aex-host/src/general.rs
++++ b/crates/bae-aex-host/src/general.rs
+@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
+ /// What a runner asks while its plug-in waits for it.
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub enum Question {
++    /// A change to a host panel outside a custom control's event.
++    Panel(crate::windows::Panel),
+     /// Progress of a long command in the runner.
+     Progress(crate::windows::Progress),
+     /// The next general plug-in that may offer `suite`. It is started then, and the runner
+@@ -44,7 +46,7 @@ impl Question {
+     /// The answer where nothing is known of other plug-ins.
+     pub fn unknown(&self) -> Answer {
+         match self {
+-            Question::Progress(_) => Answer::Noted,
++            Question::Progress(_) | Question::Panel(_) => Answer::Noted,
+             Question::WhoOffers { .. } => Answer::Plugin(None),
+             Question::Offered => Answer::Noted,
+             Question::Effects { .. } => Answer::Effects(Vec::new()),
+@@ -143,7 +145,7 @@ impl General {
+     /// Answers `question`.
+     pub fn answer(&self, question: &Question) -> Answer {
+         match question {
+-            Question::Progress(_) => Answer::Noted,
++            Question::Progress(_) | Question::Panel(_) => Answer::Noted,
+             Question::WhoOffers { from, suite, not } => {
+                 Answer::Plugin(self.who_offers(from, suite, not.as_deref()))
+             }
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 9fad297444f..2269a515971 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -2456,7 +2456,7 @@ impl Runner {
+         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
+         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
+         drop(without);
+-        let mut set = vec![("BAE_AEX_PROGRESS", "1")];
++        let mut set = vec![("BAE_AEX_PROGRESS", "1"), ("BAE_AEX_PANELS", "1")];
+         if plugin.is_some() && cuda.is_none() {
+             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
+         }
+@@ -3045,6 +3045,11 @@ impl Runner {
+         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
+             return Ok(Some(message));
+         };
++        if let Asked::Panel(update) = question {
++            crate::windows::post(update);
++            self.send(&Request::Answer(Answer::Noted))?;
++            return Ok(None);
++        }
+         if let Asked::Progress(progress) = question {
+             let tick = matches!(progress, crate::windows::Progress::Tick(..));
+             let reply = crate::windows::update(self.pid(), progress);
+diff --git a/crates/bae-aex-host/src/windows.rs b/crates/bae-aex-host/src/windows.rs
+index 9df023bdea8..86eaac0a3f5 100644
+--- a/crates/bae-aex-host/src/windows.rs
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -234,6 +234,83 @@ fn changed() {
+     }
+ }
+ 
++/// Host UI changes. Runners send only the part that changed.
++#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
++pub enum Panel {
++    /// Replace the lines in Info.
++    Lines(Vec<String>),
++    /// Continue the last line, including text from a preceding command.
++    Append(String),
++    /// Straight RGBA sample.
++    Sample([u8; 4]),
++}
++
++/// Coalesce writes from different callbacks before a panel's next frame.
++#[derive(Default)]
++pub struct Notices {
++    /// Replacement text, if any.
++    pub lines: Option<Vec<String>>,
++    /// Text following the previous message.
++    pub suffix: String,
++    /// Last change to the swatch.
++    pub sample: Option<[u8; 4]>,
++}
++
++impl Notices {
++    fn record(&mut self, update: Panel) {
++        match update {
++            Panel::Lines(lines) => {
++                self.lines = Some(lines);
++                self.suffix.clear();
++            }
++            Panel::Append(text) => self.suffix.push_str(&text),
++            Panel::Sample(sample) => self.sample = Some(sample),
++        }
++    }
++}
++
++static NOTICES: Mutex<Option<Notices>> = Mutex::new(None);
++static UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++pub(crate) fn post(update: Panel) {
++    lock(&NOTICES).get_or_insert_default().record(update);
++    if !UNREAD.swap(true, std::sync::atomic::Ordering::Release) {
++        changed();
++    }
++}
++
++/// UI thread only. No queue allocation or locking in the absence of requests.
++pub fn notices() -> Option<Notices> {
++    use std::sync::atomic::Ordering;
++    if !UNREAD.load(Ordering::Acquire) {
++        return None;
++    }
++    let mut pending = lock(&NOTICES);
++    UNREAD.store(false, Ordering::Release);
++    pending.take()
++}
++
++#[test]
++fn info_messages_cross_the_wire_in_command_order() {
++    let mut state = Notices::default();
++    for change in [
++        Panel::Append("old".into()),
++        Panel::Lines(vec!["first".into(), "second".into()]),
++        Panel::Append("!".into()),
++        Panel::Sample([1, 2, 3, 255]),
++        Panel::Append("?".into()),
++    ] {
++        let wire = serde_json::to_string(&crate::general::Question::Panel(change)).unwrap();
++        let crate::general::Question::Panel(change) = serde_json::from_str(&wire).unwrap() else {
++            panic!("not a panel update")
++        };
++        state.record(change);
++    }
++    assert_eq!(state.lines.unwrap(), ["first", "second"]);
++    assert_eq!(state.suffix, "!?");
++    assert_eq!(state.sample, Some([1, 2, 3, 255]));
++}
++
+ /// One progress dialog. Only its owner may update or dispose it.
+ #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+ pub enum Progress {
+diff --git a/crates/bae-aex-runner/src/aegp/adv_app.rs b/crates/bae-aex-runner/src/aegp/adv_app.rs
+index 6f11a70895d..f523ecff727 100644
+--- a/crates/bae-aex-runner/src/aegp/adv_app.rs
++++ b/crates/bae-aex-runner/src/aegp/adv_app.rs
+@@ -96,7 +96,7 @@ unsafe extern "C" fn info_text3_plus(
+ 
+ /// PF_AppendInfoText: after what is there.
+ unsafe extern "C" fn append_info_text(more: *const c_char) -> ae::PF_Err {
+-    tell(|info| {
++    crate::host::events::tell_as(true, |info| {
+         let more = c_str(more);
+         match info.lines.last_mut() {
+             Some(last) => last.push_str(&more),
+diff --git a/crates/bae-aex-runner/src/general.rs b/crates/bae-aex-runner/src/general.rs
+index 6b4536f2be6..17a1a38e4a5 100644
+--- a/crates/bae-aex-runner/src/general.rs
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -139,6 +139,14 @@ fn ask(question: Question) -> Option<Answer> {
+     }
+ }
+ 
++/// Older hosts do not know about panel updates. Do not send an
++/// unrecognized question or enter a nested host call.
++pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
++    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_PANELS").is_some())
++        && matches!(ask(Question::Panel(update)), Some(Answer::Noted))
++}
++
+ /// Only a host that advertises progress understands this question.
+ pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
+     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+diff --git a/crates/bae-aex-runner/src/host/events.rs b/crates/bae-aex-runner/src/host/events.rs
+index 9911fab7e42..5e16d1c700b 100644
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -710,10 +710,26 @@ static INFO: std::sync::Mutex<Option<Info>> = std::sync::Mutex::new(None);
+ 
+ /// Writes from the plug-in can come from its own threads.
+ pub(crate) fn tell(change: impl FnOnce(&mut Info)) -> ae::PF_Err {
++    tell_as(false, change)
++}
++
++pub(crate) fn tell_as(append: bool, change: impl FnOnce(&mut Info)) -> ae::PF_Err {
+     let mut info = INFO.lock().unwrap_or_else(|e| e.into_inner());
+     if !CAPTURING.load(Ordering::Relaxed) {
+         drop(info);
+-        crate::gaps::not_yet("text in the Info panel outside of interactions");
++        use bae_aex_host::windows::Panel;
++        let mut value = Info::default();
++        change(&mut value);
++        let update = if let Some(color) = value.color {
++            Panel::Sample(color)
++        } else if append {
++            Panel::Append(value.lines.pop().unwrap_or_default())
++        } else {
++            Panel::Lines(value.lines)
++        };
++        if !crate::general::panel(update) {
++            crate::gaps::not_yet("Info panel without a connected host");
++        }
+         return ae::PF_Err_NONE as ae::PF_Err;
+     }
+     change(info.get_or_insert_default());

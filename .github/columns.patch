@@ -1,0 +1,69 @@
+diff --git a/crates/bae-aex-host/src/windows.rs b/crates/bae-aex-host/src/windows.rs
+index 596a87c2ebb..1fbfe3ee53c 100644
+--- a/crates/bae-aex-host/src/windows.rs
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -245,6 +245,8 @@ pub enum Panel {
+     Sample([u8; 4]),
+     /// Paint front/back (0,1), Character fill/stroke (2,3) as RGBA.
+     Palette(u8, [f64; 4]),
++    /// Composition ID, name column (0) or modes (1), and the new state.
++    Column(u32, u8, bool),
+ }
+ 
+ /// Coalesce writes from different callbacks before a panel's next frame.
+@@ -258,6 +260,8 @@ pub struct Notices {
+     pub sample: Option<[u8; 4]>,
+     /// Latest change to each of the four swatches, independently.
+     pub palette: [Option<[f64; 4]>; 4],
++    /// Pending changes in composition activation order.
++    pub columns: Vec<(u32, [Option<bool>; 2])>,
+ }
+ 
+ impl Notices {
+@@ -269,6 +273,19 @@ impl Notices {
+             }
+             Panel::Append(text) => self.suffix.push_str(&text),
+             Panel::Sample(sample) => self.sample = Some(sample),
++            Panel::Column(id, slot, shown) => {
++                if slot > 1 {
++                    return;
++                }
++                let mut values = self
++                    .columns
++                    .iter()
++                    .position(|(key, _)| *key == id)
++                    .map(|index| self.columns.remove(index).1)
++                    .unwrap_or_default();
++                values[usize::from(slot)] = Some(shown);
++                self.columns.push((id, values));
++            }
+             Panel::Palette(slot, rgba) => {
+                 if let Some(value) = self.palette.get_mut(usize::from(slot))
+                     && rgba.iter().all(|n| n.is_finite())
+diff --git a/crates/bae-aex-runner/src/aegp/comp.rs b/crates/bae-aex-runner/src/aegp/comp.rs
+index 69769ea4fba..06bda3f48ff 100644
+--- a/crates/bae-aex-runner/src/aegp/comp.rs
++++ b/crates/bae-aex-runner/src/aegp/comp.rs
+@@ -214,8 +214,7 @@ unsafe extern "C" fn flags(comp: ae::AEGP_CompH, flags: *mut ae::AEGP_CompFlags)
+     }
+ }
+ 
+-/// What plug-ins set of comps' panels, which BAE does not show: the comp, whether its layers'
+-/// names are shown (or their sources'), and its Modes column.
++/// Immediate readback while BAE opens the composition and applies the columns.
+ static SHOWN: Mutex<Vec<(u32, [ae::A_Boolean; 2])>> = Mutex::new(Vec::new());
+ 
+ /// Which of `comp`'s [`SHOWN`]: as in AE's new comp until a plug-in sets it.
+@@ -235,7 +234,11 @@ unsafe extern "C" fn set_shown<const WHICH: usize>(
+     let Some(id) = id_of(comp) else {
+         return bad();
+     };
+-    crate::gaps::not_yet("columns of a comp's panel set");
++    crate::general::panel(bae_aex_host::windows::Panel::Column(
++        id,
++        WHICH as u8,
++        to != 0,
++    ));
+     let mut now = shown(id);
+     now[WHICH] = ae::A_Boolean::from(to != 0);
+     let mut all = SHOWN.lock().unwrap_or_else(|e| e.into_inner());

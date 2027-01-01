@@ -1,0 +1,87 @@
+diff --git a/crates/bae-aex-host/src/windows.rs b/crates/bae-aex-host/src/windows.rs
+index 86eaac0a3f5..596a87c2ebb 100644
+--- a/crates/bae-aex-host/src/windows.rs
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -243,6 +243,8 @@ pub enum Panel {
+     Append(String),
+     /// Straight RGBA sample.
+     Sample([u8; 4]),
++    /// Paint front/back (0,1), Character fill/stroke (2,3) as RGBA.
++    Palette(u8, [f64; 4]),
+ }
+ 
+ /// Coalesce writes from different callbacks before a panel's next frame.
+@@ -254,6 +256,8 @@ pub struct Notices {
+     pub suffix: String,
+     /// Last change to the swatch.
+     pub sample: Option<[u8; 4]>,
++    /// Latest change to each of the four swatches, independently.
++    pub palette: [Option<[f64; 4]>; 4],
+ }
+ 
+ impl Notices {
+@@ -265,6 +269,13 @@ impl Notices {
+             }
+             Panel::Append(text) => self.suffix.push_str(&text),
+             Panel::Sample(sample) => self.sample = Some(sample),
++            Panel::Palette(slot, rgba) => {
++                if let Some(value) = self.palette.get_mut(usize::from(slot))
++                    && rgba.iter().all(|n| n.is_finite())
++                {
++                    *value = Some(rgba);
++                }
++            }
+         }
+     }
+ }
+@@ -436,3 +447,17 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
+     update(41, Progress::End(1));
+     assert!(work().is_none());
+ }
++
++#[test]
++fn palette_slots_coalesce_without_overwriting_other_colors() {
++    let mut pending = Notices::default();
++    for slot in 0..4 {
++        pending.record(Panel::Palette(slot, [0., 0., 0., 0.]));
++        pending.record(Panel::Palette(slot, [f64::from(slot), 0.2, 0.3, 1.]));
++    }
++    pending.record(Panel::Palette(4, [1.; 4]));
++    pending.record(Panel::Palette(3, [f64::NAN; 4]));
++    for (i, color) in pending.palette.into_iter().enumerate() {
++        assert_eq!(color, Some([i as f64, 0.2, 0.3, 1.]));
++    }
++}
+diff --git a/crates/bae-aex-runner/src/aegp/application.rs b/crates/bae-aex-runner/src/aegp/application.rs
+index f0bc95c4d96..753c2b1bb41 100644
+--- a/crates/bae-aex-runner/src/aegp/application.rs
++++ b/crates/bae-aex-runner/src/aegp/application.rs
+@@ -65,8 +65,7 @@ unsafe extern "C" fn last_error(
+     ok()
+ }
+ 
+-/// The colours of the Paint panel (front, back) and of the Character panel (fill, stroke):
+-/// BAE's own are not told to plug-ins, these are what plug-ins set.
++/// Immediate readback in the runner while the host applies a palette change.
+ static COLORS: Mutex<[[f64; 4]; 4]> = Mutex::new([
+     [1.0, 0.0, 0.0, 0.0],
+     [1.0, 1.0, 1.0, 1.0],
+@@ -94,9 +93,15 @@ unsafe extern "C" fn set_color<const WHICH: usize>(to: *const ae::AEGP_ColorVal)
+     let Some(c) = (unsafe { to.as_ref() }) else {
+         return bad();
+     };
+-    crate::gaps::not_yet("colours in the Paint and Character panels");
+-    let mut colors = COLORS.lock().unwrap_or_else(PoisonError::into_inner);
+-    colors[WHICH] = [c.alphaF, c.redF, c.greenF, c.blueF];
++    let rgba = [c.redF, c.greenF, c.blueF, c.alphaF];
++    if !rgba.iter().all(|v| v.is_finite()) {
++        return bad();
++    }
++    COLORS.lock().unwrap_or_else(PoisonError::into_inner)[WHICH] =
++        [c.alphaF, c.redF, c.greenF, c.blueF];
++    if !super::draws() {
++        crate::general::panel(bae_aex_host::windows::Panel::Palette(WHICH as u8, rgba));
++    }
+     ok()
+ }
+ 

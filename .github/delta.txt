@@ -1,0 +1,40 @@
++++ b/crates/bae-aex-host/src/general.rs
+@@ -21,0 +22,2 @@ pub enum Question {
+@@ -47 +49 @@ impl Question {
+@@ -146 +148 @@ impl General {
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -2459 +2459 @@ impl Runner {
+@@ -3047,0 +3048,5 @@ impl Runner {
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -236,0 +237,105 @@ fn changed() {
+@@ -361,0 +467,14 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -22,4 +22,4 @@ AEGP Utility Suite	AEGP_EndQuietErrors	nothing	插件进程本来就不弹错误
+@@ -30,5 +30,5 @@ AEGP Memory Suite	AEGP_GetMemStats	nothing	不统计，数量答 0；只给调
+@@ -92,2 +92,2 @@ callback	get_batch_func_is_deprecated	nothing	手册写明停用
+@@ -97,2 +97,2 @@ callback	checkin_layer_pixels	nothing
++++ b/crates/bae-aex-runner/src/aegp/adv_app.rs
+@@ -99 +99 @@ unsafe extern "C" fn append_info_text(more: *const c_char) -> ae::PF_Err {
++++ b/crates/bae-aex-runner/src/aegp/application.rs
+@@ -68,2 +68 @@ unsafe extern "C" fn last_error(
+@@ -97,3 +96,9 @@ unsafe extern "C" fn set_color<const WHICH: usize>(to: *const ae::AEGP_ColorVal)
++++ b/crates/bae-aex-runner/src/aegp/comp.rs
+@@ -217,2 +217 @@ unsafe extern "C" fn flags(comp: ae::AEGP_CompH, flags: *mut ae::AEGP_CompFlags)
+@@ -238 +237,5 @@ unsafe extern "C" fn set_shown<const WHICH: usize>(
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -141,0 +142,8 @@ fn ask(question: Question) -> Option<Answer> {
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -712,0 +713,4 @@ pub(crate) fn tell(change: impl FnOnce(&mut Info)) -> ae::PF_Err {
+@@ -716 +720,13 @@ pub(crate) fn tell(change: impl FnOnce(&mut Info)) -> ae::PF_Err {
++++ b/crates/bae-ui-motion/src/dialogs/mod.rs
+@@ -843,0 +844,27 @@ pub struct MotionDialogs;
+@@ -857,0 +885,46 @@ impl bae_ui::DialogHost for MotionDialogs {
++++ b/crates/bae-ui-motion/src/session.rs
+@@ -927,0 +928,2 @@ pub struct Session {
+@@ -1128,0 +1131 @@ impl Session {
++++ b/crates/bae-ui-motion/src/timeline/columns.rs
+@@ -537,0 +538,58 @@ impl Cols {
++++ b/crates/bae-ui-motion/src/timeline/mod.rs
+@@ -62 +61,0 @@ use crate::session::{Reveal, Session, SharedSession};
+@@ -63,0 +63 @@ use columns::{Cols, Columns};
+@@ -1827 +1827,9 @@ impl Panel for TimelinePanel {
