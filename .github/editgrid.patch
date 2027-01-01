@@ -1,0 +1,274 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 929e838fe4e..489c135e8ba 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1982,6 +1982,13 @@ pub enum Request {
+     Unmap,
+ }
+ 
++/// Overrides requested for a composition, distinct from an editor's layer input.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
++pub struct ItemView {
++    pub draft: bool,
++    pub guides: bool,
++}
++
+ /// The runner's answer.
+ #[derive(Debug, Serialize, Deserialize)]
+ pub enum Reply {
+@@ -2005,6 +2012,8 @@ pub enum Reply {
+     Loaded(EffectInfo),
+     /// The editor wants its input at this comp time and downsample factor.
+     DialogFrame(LayerTime, u32),
++    /// A composition in this editor with its own view switches.
++    DialogItem(LayerTime, u32, ItemView),
+     /// A single pixel in the originating BAE viewport, in global points.
+     ScreenColor([i32; 2]),
+     /// Several opaque pixels from one readback of that same window.
+@@ -2534,6 +2543,7 @@ impl Runner {
+             ("BAE_AEX_PANELS", "1"),
+             ("BAE_AEX_WORKSPACE", "1"),
+             ("BAE_AEX_AREAS", "1"),
++            ("BAE_AEX_ITEM_VIEW", "1"),
+             ("BAE_AEX_VIEW", "1"),
+             ("BAE_AEX_TOOLS", "1"),
+         ];
+@@ -2813,7 +2823,30 @@ impl Runner {
+         plugin: PathBuf,
+         effect: u32,
+         dialog: Dialog,
+-        input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
++        mut input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
++        pick: PickColor<'_>,
++        script: RunScript<'_>,
++        sample: &mut dyn FnMut(crate::ui::ScreenArea) -> Option<Rgba>,
++    ) -> Result<DialogResult, RunnerError> {
++        self.dialog_with_frames(
++            plugin,
++            effect,
++            dialog,
++            |at, scale, _| input(at, scale),
++            pick,
++            script,
++            sample,
++        )
++    }
++
++    /// Like the layer preview callback, with explicit composition checkouts.
++    #[allow(clippy::too_many_arguments)]
++    pub fn dialog_with_frames(
++        &mut self,
++        plugin: PathBuf,
++        effect: u32,
++        dialog: Dialog,
++        input: impl FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>,
+         pick: PickColor<'_>,
+         script: RunScript<'_>,
+         sample: &mut dyn FnMut(crate::ui::ScreenArea) -> Option<Rgba>,
+@@ -2833,7 +2866,7 @@ impl Runner {
+         before: SoundBefore<'_>,
+     ) -> Result<Vec<f32>, RunnerError> {
+         let pick = &mut |_: &str, _| None;
+-        let nothing = |_, _| None;
++        let nothing = |_, _, _| None;
+         let done = self.dialog_with_sound(
+             plugin,
+             effect,
+@@ -2855,7 +2888,7 @@ impl Runner {
+         plugin: PathBuf,
+         effect: u32,
+         mut dialog: Dialog,
+-        mut input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
++        mut input: impl FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>,
+         pick: PickColor<'_>,
+         script: RunScript<'_>,
+         before: SoundBefore<'_>,
+@@ -2936,8 +2969,13 @@ impl Runner {
+                     self.send(&Request::SoundIs(Pcm(sound)))?;
+                 }
+                 Reply::NeedsSounds(asks) => return Err(RunnerError::NeedsSounds(asks)),
+-                Reply::DialogFrame(at, scale) => {
+-                    let (size, shm) = if let Some((size, pixels)) = input(at, scale) {
++                Reply::DialogFrame(at, scale) | Reply::DialogItem(at, scale, _) => {
++                    let item = if let Reply::DialogItem(_, _, view) = reply {
++                        Some(view)
++                    } else {
++                        None
++                    };
++                    let (size, shm) = if let Some((size, pixels)) = input(at, scale, item) {
+                         self.frame_memory(pixels.len())?;
+                         let buf = self.shm.as_mut().unwrap();
+                         buf.map[..pixels.len()].copy_from_slice(&pixels);
+diff --git a/crates/bae-aex-runner/src/aegp/pictures.rs b/crates/bae-aex-runner/src/aegp/pictures.rs
+index a500883206f..9c99d6fbc35 100644
+--- a/crates/bae-aex-runner/src/aegp/pictures.rs
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -580,7 +580,7 @@ pub(super) unsafe extern "C" fn render(
+     let time = f64::from(asked.time.value) / f64::from(asked.time.scale.max(1));
+     let every = factor(asked.down);
+     // Rendering this comp through the script would wait for the same editor.
+-    // Take the input just before its effect, then use the normal crop and receipt.
++    // Use the editor channel for an item render and the normal crop and receipt.
+     // SAFETY: the plug-in is in a callback and no call or frame is borrowed.
+     let editor = unsafe { crate::host::running() }
+         .filter(|c| {
+@@ -595,7 +595,11 @@ pub(super) unsafe extern "C" fn render(
+             time: asked.time.value,
+             scale: asked.time.scale,
+         };
+-        let Some((size, bytes)) = editor.pixels(at, every.max(1) as u32) else {
++        let Settings::Item { draft, guides } = asked.settings() else {
++            return bad();
++        };
++        let view = bae_aex_host::ipc::ItemView { draft, guides };
++        let Some((size, bytes)) = editor.preview(at, every.max(1) as u32, Some(view)) else {
+             return bad();
+         };
+         Drawn::editor(size, bytes)
+diff --git a/crates/bae-aex-runner/src/aegp/render.rs b/crates/bae-aex-runner/src/aegp/render.rs
+index ff2f3f6b8a9..3b9a632da8d 100644
+--- a/crates/bae-aex-runner/src/aegp/render.rs
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -1479,7 +1479,7 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn dialog_checks_out_the_current_item_without_an_idle_script() {
++    fn the_current_item_receives_view_switches_and_its_own_region() {
+         use super::super::{pictures, script};
+         use crate::host::dialog::{Asks, Session};
+         let mut input = World {
+@@ -1495,9 +1495,16 @@ mod tests {
+                 ..Default::default()
+             });
+             call.dialog = Some(Box::new(Session::new(Asks {
+-                frames: Box::new(|at, scale| {
+-                    (at.time == 12 && at.scale == 30 && scale == 1)
+-                        .then(|| ([2, 1], vec![255, 0, 0, 0, 85, 14, 0, 0]))
++                frames: Box::new(|at, scale, item| {
++                    (at.time == 12
++                        && at.scale == 30
++                        && scale == 1
++                        && item
++                            == Some(bae_aex_host::ipc::ItemView {
++                                draft: true,
++                                guides: true,
++                            }))
++                    .then(|| ([2, 1], vec![255, 0, 0, 0, 85, 14, 0, 0]))
+                 }),
+                 ..Asks::none()
+             })));
+@@ -1519,6 +1526,11 @@ mod tests {
+                     ok()
+                 );
+                 assert_eq!(suite.AEGP_SetTime.unwrap()(options, time), ok());
++                assert_eq!(
++                    suite.AEGP_SetRenderQuality.unwrap()(options, ae::AEGP_ItemQuality_DRAFT as _),
++                    ok()
++                );
++                assert_eq!(suite.AEGP_SetRenderGuideLayers.unwrap()(options, 1), ok());
+                 // Only the second pixel, with its premultiplied red made straight.
+                 let region = ae::A_LRect {
+                     left: 1,
+@@ -1564,7 +1576,7 @@ mod tests {
+                 ..Default::default()
+             });
+             call.dialog = Some(Box::new(Session::new(Asks {
+-                frames: Box::new(|at, _| Some(([1, 1], vec![255, at.time as u8, 0, 0]))),
++                frames: Box::new(|at, _, _| Some(([1, 1], vec![255, at.time as u8, 0, 0]))),
+                 ..Asks::none()
+             })));
+             let ro = pictures::options_suite(ae::kAEGPRenderOptionsSuiteVersion4 as i32).unwrap();
+@@ -1628,7 +1640,8 @@ mod tests {
+             // SAFETY: a zeroed definition is the input layer.
+             frame.defs.push(unsafe { std::mem::zeroed() });
+             let asks = crate::host::dialog::Asks {
+-                frames: Box::new(|at, scale| {
++                frames: Box::new(|at, scale, item| {
++                    assert!(item.is_none());
+                     assert_eq!(scale, 1);
+                     Some(([2, 1], vec![255, at.time as u8, 10, 20, 255, 0, 0, 0]))
+                 }),
+diff --git a/crates/bae-aex-runner/src/host/dialog.rs b/crates/bae-aex-runner/src/host/dialog.rs
+index 0448ddb5f88..83b0e8f4fad 100644
+--- a/crates/bae-aex-runner/src/host/dialog.rs
++++ b/crates/bae-aex-runner/src/host/dialog.rs
+@@ -1,11 +1,12 @@
+ //! Interactive selectors run on the main thread of a dedicated runner.
+ 
+ use super::*;
+-use bae_aex_host::ipc::{Dialog, DialogAction, DialogResult, ParamUi};
++use bae_aex_host::ipc::{Dialog, DialogAction, DialogResult, ItemView, ParamUi};
+ use bae_aex_host::ui::Rgba;
+ use bae_model::Value;
+ 
+-pub type Frames = Box<dyn FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)> + Send>;
++pub type Frames =
++    Box<dyn FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)> + Send>;
+ 
+ /// See `bae_aex_host::ipc::PickColor`.
+ pub type Pick = Box<dyn FnMut(&str, Rgba) -> Option<Rgba> + Send>;
+@@ -27,7 +28,7 @@ impl Asks {
+     /// For a question no pixels and no windows belong to.
+     pub fn none() -> Self {
+         Asks {
+-            frames: Box::new(|_, _| None),
++            frames: Box::new(|_, _, _| None),
+             pick: Box::new(|_, _| None),
+             sample: Box::new(|_| None),
+         }
+@@ -71,7 +72,16 @@ impl Session {
+     }
+ 
+     pub(crate) fn pixels(&self, time: LayerTime, scale: u32) -> Option<([u32; 2], Vec<u8>)> {
+-        let (size, bytes) = self.frames.lock().ok()?(time, scale)?;
++        self.preview(time, scale, None)
++    }
++
++    pub(crate) fn preview(
++        &self,
++        time: LayerTime,
++        scale: u32,
++        item: Option<ItemView>,
++    ) -> Option<([u32; 2], Vec<u8>)> {
++        let (size, bytes) = self.frames.lock().ok()?(time, scale, item)?;
+         let [w, h] = size;
+         let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+         (len > 0 && len == bytes.len()).then_some((size, bytes))
+diff --git a/crates/bae-aex-runner/src/host/events.rs b/crates/bae-aex-runner/src/host/events.rs
+index 8046f47f3d8..f8e77de7873 100644
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -1345,7 +1345,7 @@ pub(super) mod tests {
+                 let mut request = dialog(DialogAction::Event(draw), vec![ParamValue::Float(1.0)]);
+                 request.context.animation.document = revision;
+                 let asks = Asks {
+-                    frames: Box::new(|_, _| {
++                    frames: Box::new(|_, _, _| {
+                         STEPS.lock().unwrap().push("pixels");
+                         Some(([1, 1], vec![255; 4]))
+                     }),
+diff --git a/crates/bae-aex-runner/src/main.rs b/crates/bae-aex-runner/src/main.rs
+index 16f4147ddcd..7fbfe476d1f 100644
+--- a/crates/bae-aex-runner/src/main.rs
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -1539,11 +1539,17 @@ fn frames_through(
+     >,
+     pictures: Pictures,
+ ) -> Frames {
+-    Box::new(move |at, scale| {
++    Box::new(move |at, scale, item| {
+         let mut line = line.lock().ok()?;
+         let _turn = general::turn();
+         let (pipe, input) = &mut *line;
+-        write_message(pipe, &Reply::DialogFrame(at, scale)).ok()?;
++        let ask = match item {
++            Some(view) if std::env::var_os("BAE_AEX_ITEM_VIEW").is_some() => {
++                Reply::DialogItem(at, scale, view)
++            }
++            _ => Reply::DialogFrame(at, scale),
++        };
++        write_message(pipe, &ask).ok()?;
+         let bytes = read_message(input).ok()?;
+         let Request::DialogPixels { size: [w, h], shm } = serde_json::from_slice(&bytes).ok()?
+         else {

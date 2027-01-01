@@ -1,0 +1,153 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index f57b6e246bf..736145fd459 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1274,6 +1274,9 @@ pub struct LayerRender {
+     pub layer: u32,
+     /// How many of its effects apply.
+     pub effects: u32,
++    /// Draw at full resolution when the requested grid cannot be made from preview pixels.
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    pub full: bool,
+     /// Comp time.
+     pub time: LayerTime,
+ }
+diff --git a/crates/bae-aex-runner/src/aegp/render.rs b/crates/bae-aex-runner/src/aegp/render.rs
+index d6a50ee7939..66a51e4ef0e 100644
+--- a/crates/bae-aex-runner/src/aegp/render.rs
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -599,7 +599,10 @@ pub(super) unsafe extern "C" fn render_layer(
+         return bad();
+     };
+     let factor = (1.0 / frame.when.scale).round() as ae::A_short;
++    let full = factor > 1 && o.downsample.iter().any(|step| step % factor != 0);
++    let factor = if full { 1 } else { factor };
+     let r = LayerRender {
++        full,
+         layer: o.layer,
+         effects: o.effects,
+         time: LayerTime {
+@@ -1322,6 +1325,60 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn a_full_checkout_cannot_reuse_the_half_preview_of_the_same_layer() {
++        let comp = [
++            layer(7, &["BAE Layer Tap"]),
++            layer(9, &["FMT Tap", "ADBE Invert"]),
++        ];
++        let half = LayerRender {
++            layer: 9,
++            effects: 0,
++            full: false,
++            time: LayerTime { time: 0, scale: 30 },
++        };
++        let full = LayerRender { full: true, ..half };
++        let mut owned = [0; 4];
++        let mut input = World {
++            width: 1,
++            height: 1,
++            depth: Depth::Eight,
++            origin: [0, 0],
++            pixels: &mut owned,
++        };
++        let mut blue = [255, 0, 0, 255];
++        let mut red = [255, 255, 0, 0, 255, 0, 255, 0];
++        let mut sent = [
++            (
++                half,
++                World {
++                    width: 1,
++                    height: 1,
++                    depth: Depth::Eight,
++                    origin: [0, 0],
++                    pixels: &mut blue,
++                },
++            ),
++            (
++                full,
++                World {
++                    width: 2,
++                    height: 1,
++                    depth: Depth::Eight,
++                    origin: [0, 0],
++                    pixels: &mut red,
++                },
++            ),
++        ];
++        let small = When { scale: 0.5, ..WHEN };
++        Call::running_frame(small, &mut input, &mut sent, &comp, true, |call| {
++            assert_eq!(capture_at(call, [2, 2]).0, Some([1., 0., 0., 1.]));
++            let (pixel, region) = capture_at(call, [1, 1]);
++            assert_eq!((pixel, region.right), (Some([1., 1., 0., 0.]), 2));
++            assert_eq!(call.frame.as_ref().unwrap().renders_read, [half, full]);
++        });
++    }
++
+     #[test]
+     fn layer_checkout_resamples_the_requested_grid_with_signed_origin() {
+         let comp = [
+@@ -1329,6 +1386,7 @@ mod tests {
+             layer(9, &["FMT Tap", "ADBE Invert"]),
+         ];
+         let asked = LayerRender {
++            full: false,
+             layer: 9,
+             effects: 0,
+             time: LayerTime { time: 0, scale: 30 },
+@@ -1622,6 +1680,7 @@ mod tests {
+             }
+         }
+         let asked = LayerRender {
++            full: false,
+             layer: 9,
+             effects: 0,
+             time: LayerTime { time: 0, scale: 30 },
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 48bb2fe8940..3f6f294c818 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -1973,7 +1973,10 @@ impl FrameCall {
+         self.renders
+             .iter()
+             .find(|(k, _)| {
+-                k.layer == r.layer && k.effects == r.effects && k.time.is(r.time.time, r.time.scale)
++                k.layer == r.layer
++                    && k.effects == r.effects
++                    && k.full == r.full
++                    && k.time.is(r.time.time, r.time.scale)
+             })
+             .map(|(_, w)| w)
+     }
+@@ -6821,10 +6824,11 @@ impl Module {
+                 rendered.times.push(read);
+             }
+         }
+-        for ((layer, effects), time) in instance.renders.of(when.at) {
++        for ((layer, effects, full), time) in instance.renders.of(when.at) {
+             let r = LayerRender {
+                 layer,
+                 effects,
++                full,
+                 time,
+             };
+             if !rendered.renders.contains(&r) {
+@@ -6935,7 +6939,7 @@ impl Module {
+         // SAFETY: as above.
+         let (renders, unsent) = unsafe {
+             let read = std::mem::take(&mut (*frame).renders_read);
+-            let read = read.iter().map(|r| ((r.layer, r.effects), r.time));
++            let read = read.iter().map(|r| ((r.layer, r.effects, r.full), r.time));
+             (read.collect(), !(*frame).renders_wanted.is_empty())
+         };
+         let missing = matches!(rendered, Err(Error::NeedsTimes));
+@@ -7985,7 +7989,7 @@ pub struct Instance {
+     /// The layers at other times it reads when it draws.
+     times: times::TimesRead,
+     /// The layers it has rendered when it draws: which, and how many of its effects.
+-    renders: times::TimesRead<(u32, u32)>,
++    renders: times::TimesRead<(u32, u32, bool)>,
+     /// How many frames it drew without something it asked for. What a plug-in keeps of
+     /// such a frame it keeps under the states it was told
+     /// ([`crate::param_utils`]): no later frame has the same.

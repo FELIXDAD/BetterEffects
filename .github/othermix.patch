@@ -1,0 +1,94 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 489c135e8ba..6d4e51cdebb 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -615,6 +615,9 @@ impl FrameContext {
+ /// A stretch of a layer's sound that a plug-in asks for (PF_CHECKOUT_LAYER_AUDIO).
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+ pub struct SoundAsk {
++    /// An explicitly selected project item. None is the enclosing comp or a layer parameter.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub item: Option<u32>,
+     /// The layer parameter (0: the effect's own layer).
+     pub param: u32,
+     /// From when, in the effect's layer's time: `start` / `scale` seconds.
+@@ -644,7 +647,7 @@ pub struct Sound {
+     /// What was asked for.
+     pub ask: SoundAsk,
+     /// How many samples there are: what was asked for by the layer's stretch, below 0
+-    /// for one that is played backwards.
++    /// for one that is played backwards, or for an unavailable item handle.
+     pub samples: i64,
+     /// Left, right, left, right …; silence follows when there are fewer.
+     pub pcm: Pcm,
+@@ -2544,6 +2547,7 @@ impl Runner {
+             ("BAE_AEX_WORKSPACE", "1"),
+             ("BAE_AEX_AREAS", "1"),
+             ("BAE_AEX_ITEM_VIEW", "1"),
++            ("BAE_AEX_ITEM_MIX", "1"),
+             ("BAE_AEX_VIEW", "1"),
+             ("BAE_AEX_TOOLS", "1"),
+         ];
+@@ -4166,6 +4170,7 @@ mod tests {
+     #[ignore = "a measurement"]
+     fn sound_cost() {
+         let ask = SoundAsk {
++            item: None,
+             param: 1,
+             start: 0,
+             duration: 5,
+diff --git a/crates/bae-aex-runner/src/aegp/item_sound.rs b/crates/bae-aex-runner/src/aegp/item_sound.rs
+index ab2e7171cb9..15cee2d7397 100644
+--- a/crates/bae-aex-runner/src/aegp/item_sound.rs
++++ b/crates/bae-aex-runner/src/aegp/item_sound.rs
+@@ -53,13 +53,19 @@ unsafe fn rendered(
+         let Some(frame) = (unsafe { super::frame_now() }) else {
+             return locked();
+         };
+-        if frame.comp_info.as_ref().is_none_or(|c| c.id != id) {
++        let item = frame
++            .comp_info
++            .as_ref()
++            .is_none_or(|c| c.id != id)
++            .then_some(id);
++        if item.is_some() && std::env::var_os("BAE_AEX_ITEM_MIX").is_none() {
+             return locked();
+         }
+         if !format.sample_rateF.is_finite() || count > 1 << 25 {
+             return bad();
+         }
+         let ask = SoundAsk {
++            item,
+             param: SoundAsk::COMP,
+             start: (start * f64::from(rate)).round() as i64,
+             duration: count as i64,
+@@ -68,6 +74,9 @@ unsafe fn rendered(
+         };
+         if let Some(index) = frame.sounds.iter().position(|s| s.ask == ask) {
+             frame.heard[index] = true;
++            if frame.sounds[index].samples < 0 {
++                return bad();
++            }
+             return sounds::give(format, &frame.sounds[index].pcm.0, out);
+         }
+         if !frame.sounds_wanted.contains(&ask) {
+diff --git a/crates/bae-aex-runner/src/host/sound.rs b/crates/bae-aex-runner/src/host/sound.rs
+index 937d0b59abc..d656e921598 100644
+--- a/crates/bae-aex-runner/src/host/sound.rs
++++ b/crates/bae-aex-runner/src/host/sound.rs
+@@ -95,6 +95,7 @@ pub(super) unsafe extern "C" fn checkout(
+         return refused(ae::PF_Err_BAD_CALLBACK_PARAM as i64);
+     }
+     let ask = SoundAsk {
++        item: None,
+         param: index as u32,
+         start: i64::from(start),
+         duration: i64::from(duration.max(0)),
+@@ -193,6 +194,7 @@ mod tests {
+     #[test]
+     fn samples_are_in_the_form_asked_for() {
+         let ask = SoundAsk {
++            item: None,
+             param: 2,
+             start: 0,
+             duration: 3,

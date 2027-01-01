@@ -1,0 +1,301 @@
+diff --git a/crates/bae-aex-host/src/general.rs b/crates/bae-aex-host/src/general.rs
+index 50050a49db0..821c73c3117 100644
+--- a/crates/bae-aex-host/src/general.rs
++++ b/crates/bae-aex-host/src/general.rs
+@@ -30,6 +30,8 @@ pub enum Question {
+     Panel(crate::windows::Panel),
+     /// Layer id, current-time flag, scale and optionally channel index + requested sample type.
+     Channels(u32, bool, f64, Option<(usize, i32)>),
++    /// An EXR sequence at another evaluated comp second. No file names cross this request.
++    ChannelsAt(u32, f64, f64, usize, i32),
+     /// Progress of a long command in the runner.
+     Progress(crate::windows::Progress),
+     /// The next general plug-in that may offer `suite`. It is started then, and the runner
+@@ -58,6 +60,7 @@ impl Question {
+             Question::Workspace(..) => Answer::Workspace(None),
+             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
+             Question::Channels(..)
++            | Question::ChannelsAt(..)
+             | Question::View(_)
+             | Question::Progress(_)
+             | Question::Panel(_) => Answer::Noted,
+@@ -174,6 +177,7 @@ impl General {
+             Question::Workspace(..) => Answer::Workspace(None),
+             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
+             Question::Channels(..)
++            | Question::ChannelsAt(..)
+             | Question::View(_)
+             | Question::Progress(_)
+             | Question::Panel(_) => Answer::Noted,
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 6d4e51cdebb..c16b52ddb3b 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -493,6 +493,49 @@ pub struct FrameContext {
+     pub all: Option<[i32; 4]>,
+ }
+ 
++/// The host is the sole source of channel paths, including on remapped sequences.
++#[derive(Clone, Copy, Default)]
++struct ChannelSources<'a> {
++    now: &'a [CompLayer],
++    other: &'a [Moment],
++}
++
++impl ChannelSources<'_> {
++    fn get(&self, id: u32, at: Option<f64>) -> Option<&CompLayer> {
++        let layers = match at {
++            Some(t) => self
++                .other
++                .iter()
++                .find(|m| (m.time - t).abs() <= 1e-6)?
++                .layers
++                .as_slice(),
++            None => self.now,
++        };
++        layers.iter().find(|l| l.id == id)
++    }
++}
++
++#[test]
++fn an_exr_checkout_uses_only_the_requested_evaluated_moment() {
++    let now = [layer_of(22)];
++    let mut earlier = layer_of(22);
++    earlier.start = -2.;
++    let other = [Moment {
++        time: 1.25,
++        layers: vec![earlier],
++        masks: Vec::new(),
++    }];
++    let sources = ChannelSources {
++        now: &now,
++        other: &other,
++    };
++    assert_eq!(sources.get(22, None).unwrap().start, 0.);
++    assert_eq!(sources.get(22, Some(1.25)).unwrap().start, -2.);
++    assert!(sources.get(22, Some(2.)).is_none());
++    assert!(sources.get(22, Some(f64::NAN)).is_none());
++    assert!(sources.get(17, Some(1.25)).is_none());
++}
++
+ /// The layers of the effect's comp and the masks of its layer at another time.
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub struct Moment {
+@@ -2548,6 +2591,7 @@ impl Runner {
+             ("BAE_AEX_AREAS", "1"),
+             ("BAE_AEX_ITEM_VIEW", "1"),
+             ("BAE_AEX_ITEM_MIX", "1"),
++            ("BAE_AEX_CHANNEL_TIME", "1"),
+             ("BAE_AEX_VIEW", "1"),
+             ("BAE_AEX_TOOLS", "1"),
+         ];
+@@ -2930,7 +2974,9 @@ impl Runner {
+                     let mut watch = Watch::default();
+                     loop {
+                         let look = std::time::Instant::now() + memory::EVERY;
+-                        if let Some(message) = self.message(look, &mut watch, &[])? {
++                        if let Some(message) =
++                            self.message(look, &mut watch, ChannelSources::default())?
++                        {
+                             break self.reply(message)?;
+                         }
+                     }
+@@ -3141,7 +3187,7 @@ impl Runner {
+         loop {
+             let began = std::time::Instant::now();
+             let until = began + timeout;
+-            match self.message(until, &mut watch, &[])? {
++            match self.message(until, &mut watch, ChannelSources::default())? {
+                 Some(message) => return self.reply(message),
+                 None if self.progress_at.is_some_and(|at| at >= began) => {}
+                 None if waits(&self.windows) => {}
+@@ -3156,7 +3202,7 @@ impl Runner {
+         &mut self,
+         until: std::time::Instant,
+         watch: &mut Watch,
+-        layers: &[CompLayer],
++        layers: ChannelSources<'_>,
+     ) -> Result<Option<io::Result<Vec<u8>>>, RunnerError> {
+         let mut check = std::time::Instant::now() + memory::EVERY;
+         loop {
+@@ -3197,7 +3243,7 @@ impl Runner {
+     fn answered(
+         &mut self,
+         message: io::Result<Vec<u8>>,
+-        layers: &[CompLayer],
++        layers: ChannelSources<'_>,
+     ) -> Result<Option<io::Result<Vec<u8>>>, RunnerError> {
+         // (Few are as short as this, and none so often that reading them twice matters.)
+         const QUESTION: &[u8] = b"{\"Asks\":";
+@@ -3229,14 +3275,21 @@ impl Runner {
+             self.send(&Request::Answer(Answer::Noted))?;
+             return Ok(None);
+         }
+-        if let Asked::Channels(id, at, scale, plane) = question {
++        let channel = match question {
++            Asked::Channels(id, now, scale, plane) => Some((id, now, None, scale, plane)),
++            Asked::ChannelsAt(id, t, scale, index, ty) => {
++                Some((id, true, Some(t), scale, Some((index, ty))))
++            }
++            _ => None,
++        };
++        if let Some((id, now, at, scale, plane)) = channel {
+             // Resolve the layer on this side. Never open a path provided by the runner.
+             let mut answer = Answer::Noted;
+             if let Some(open) = self.channel_reader
+-                && let Some(layer) = layers.iter().find(|l| l.id == id)
++                && let Some(layer) = layers.get(id, at)
+             {
+                 let (read, memory) = self.channels.get_or_insert_with(|| (open(), None));
+-                if let Some((list, pixels)) = read(layer, at, scale, plane) {
++                if let Some((list, pixels)) = read(layer, now, scale, plane) {
+                     *memory = pixels;
+                     answer = Answer::Channels(list, memory.as_ref().map(Shm::spec));
+                 }
+@@ -3272,7 +3325,7 @@ impl Runner {
+     fn receive_frame(
+         &mut self,
+         cancellable: bool,
+-        layers: &[CompLayer],
++        layers: ChannelSources<'_>,
+     ) -> Result<Reply, RunnerError> {
+         let mut signalled = false;
+         let p = self.patience;
+@@ -3373,7 +3426,13 @@ impl Runner {
+             *last = 0;
+         }
+         self.send(request)?;
+-        let reply = self.receive_frame(cancellable, layers);
++        let other = match request {
++            Request::Bounds { context, .. } | Request::Render { context, .. } => {
++                context.moments.as_slice()
++            }
++            _ => &[],
++        };
++        let reply = self.receive_frame(cancellable, ChannelSources { now: layers, other });
+         if let Some((_, memory)) = &mut self.channels {
+             *memory = None;
+         }
+@@ -3390,7 +3449,9 @@ impl Runner {
+         let mut idle = Idle::new(self.cpu.and_then(|f| f(&self.child)));
+         loop {
+             let look = std::time::Instant::now() + Idle::EVERY;
+-            if let Some(message) = self.message(until.min(look), &mut watch, &[])? {
++            if let Some(message) =
++                self.message(until.min(look), &mut watch, ChannelSources::default())?
++            {
+                 return self.reply(message);
+             }
+             let waits = self.windows.any();
+@@ -3943,7 +4004,7 @@ impl Runner {
+         &mut self,
+         message: io::Result<Vec<u8>>,
+     ) -> Result<Option<Reply>, RunnerError> {
+-        match self.answered(message, &[])? {
++        match self.answered(message, ChannelSources::default())? {
+             Some(message) => self.reply(message).map(Some),
+             None => Ok(None),
+         }
+@@ -4275,7 +4336,9 @@ mod tests {
+     fn a_hang_is_told_from_a_crash() {
+         let mut blind = script("blind-hang", "exec sleep 30");
+         blind.set_patience(quick());
+-        let e = blind.receive_frame(false, &[]).unwrap_err();
++        let e = blind
++            .receive_frame(false, ChannelSources::default())
++            .unwrap_err();
+         assert!(e.timed_out(), "{e:?}");
+         let mut killed = script("killed-hang", "head -c 1 >/dev/null; kill -KILL $$");
+         let e = killed.describe(Path::new("x.plugin")).unwrap_err();
+@@ -4526,7 +4589,7 @@ done"#;
+             "while [ $SECONDS -lt 2 ]; do :; done\nprintf '\\012\\000\\000\\000\"Rendered\"'\nexec sleep 30",
+         ));
+         let asked = std::time::Instant::now();
+-        let reply = slow.receive_frame(false, &[]);
++        let reply = slow.receive_frame(false, ChannelSources::default());
+         assert!(matches!(reply, Ok(Reply::Rendered)), "{reply:?}");
+         assert!(asked.elapsed() >= Duration::from_millis(1000));
+         assert!(slow.alive());
+@@ -4548,7 +4611,9 @@ done"#;
+             std::thread::sleep(Duration::from_millis(100));
+             wanted.store(false, std::sync::atomic::Ordering::Relaxed);
+         });
+-        let e = busy.receive_frame(false, &[]).unwrap_err();
++        let e = busy
++            .receive_frame(false, ChannelSources::default())
++            .unwrap_err();
+         flip.join().unwrap();
+         let took = asked.elapsed();
+         assert!(matches!(e, RunnerError::Abandoned), "{e:?}");
+@@ -4566,7 +4631,9 @@ done"#;
+     fn a_stuck_runner_is_stopped() {
+         let mut idle = watched(script("idle", "exec sleep 30"));
+         let asked = std::time::Instant::now();
+-        let e = idle.receive_frame(false, &[]).unwrap_err();
++        let e = idle
++            .receive_frame(false, ChannelSources::default())
++            .unwrap_err();
+         let took = asked.elapsed();
+         assert!(
+             matches!(&e, RunnerError::Crashed(m) if m.contains("stopped working")),
+@@ -4580,7 +4647,9 @@ done"#;
+ 
+         let mut busy = watched(script("busy", "while :; do :; done"));
+         let asked = std::time::Instant::now();
+-        let e = busy.receive_frame(false, &[]).unwrap_err();
++        let e = busy
++            .receive_frame(false, ChannelSources::default())
++            .unwrap_err();
+         assert!(
+             matches!(&e, RunnerError::Crashed(m) if m.contains("still not done")),
+             "{e:?}"
+@@ -4590,7 +4659,9 @@ done"#;
+         let mut blind = script("blind", "exec sleep 30");
+         blind.set_patience(quick());
+         let asked = std::time::Instant::now();
+-        let e = blind.receive_frame(false, &[]).unwrap_err();
++        let e = blind
++            .receive_frame(false, ChannelSources::default())
++            .unwrap_err();
+         assert!(
+             matches!(&e, RunnerError::Crashed(m) if m.contains("did not answer")),
+             "{e:?}"
+diff --git a/crates/bae-aex-runner/src/host/channels.rs b/crates/bae-aex-runner/src/host/channels.rs
+index 10920a0c0eb..7982f9532f2 100644
+--- a/crates/bae-aex-runner/src/host/channels.rs
++++ b/crates/bae-aex-runner/src/host/channels.rs
+@@ -144,8 +144,32 @@ unsafe extern "C" fn checkout(
+             return BAD;
+         };
+         let (id, index) = (h.opaque[0] as u32, h.opaque[1] as usize);
+-        let t = frame.is_now(time, scale);
+-        let q = Question::Channels(id, t, frame.when.scale, Some((index, ty)));
++        let now = frame.is_now(time, scale);
++        let sequence = || {
++            frame
++                .slot(id)?
++                .facts
++                .as_ref()?
++                .source
++                .as_ref()?
++                .footage
++                .as_ref()?
++                .exr
++                .as_ref()?
++                .frame
++        };
++        let q =
++            if !now && sequence().is_some() && std::env::var_os("BAE_AEX_CHANNEL_TIME").is_some() {
++                let at = frame.when.layer.to_comp(f64::from(time) / f64::from(scale));
++                // Ask the renderer to evaluate expressions, time remapping and loop bounds.
++                // A missing second must not silently return the current EXR.
++                if frame.then_at(at, "PF_CheckoutLayerChannel", id).is_none() {
++                    return UNSUPPORTED;
++                }
++                Question::ChannelsAt(id, at, frame.when.scale, index, ty)
++            } else {
++                Question::Channels(id, now, frame.when.scale, Some((index, ty)))
++            };
+         let Some((list, Some(map))) = crate::general::channels(q) else {
+             return crate::gaps::refused(UNSUPPORTED);
+         };
