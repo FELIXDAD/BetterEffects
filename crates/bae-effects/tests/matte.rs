@@ -1034,6 +1034,90 @@ fn roto_carries_ordinary_corrections_along_both_arrows_until_replaced_or_hidden(
     }
 }
 
+/// The two outer columns land exactly on the eraser. Keep both of them
+/// as the cut travels with the subject, and leave the neighbouring ink.
+#[test]
+fn roto_manual_cut_keeps_both_half_pixel_edges_on_an_ordinary_selection() {
+    use bae_vision::{KEEPS_MANUAL, KEEPS_NEAR, append_stroke};
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    const SIZE: [u32; 2] = [192, 112];
+    let step = bae_model::FrameRate::FPS_30.frame_duration().0;
+    let mut strokes = Vec::new();
+    append_stroke(&mut strokes, Time::ZERO, 9., &[[56., 32.], [56., 82.]]);
+    append_stroke(&mut strokes, Time(step), -6.5, &[[57., 34.], [57., 79.]]);
+    let scene = |t: Time| {
+        let dx = (t.0 / step) as u32;
+        let block = |x, y, w, h, v: f32| ([x + dx, y], [w, h], [v / 255.; 3]);
+        let blocks = [
+            block(48, 43, 14, 4, 159.),
+            block(48, 70, 14, 3, 163.),
+            block(66, 23, 7, 68, 165.),
+            block(24, 15, 86, 82, 150.),
+            ([0, 0], SIZE, [65. / 255.; 3]),
+        ];
+        let modes = vec![KEEPS_NEAR, KEEPS_NEAR, KEEPS_MANUAL, KEEPS_MANUAL];
+        blocks_with_strokes(SIZE, &blocks, [strokes.clone(), modes], t)
+    };
+    for f in [0, 1, 2, 4] {
+        let frame = pixels(&mut renderer, scene, Time(step * f).as_seconds());
+        let on = |x: usize, y: usize| frame[4 * (192 * y + x + f as usize) + 3] > 127;
+        let kept = |x| (38..76).filter(|&y| on(x, y)).count();
+        assert!(kept(46) > 34 && kept(65) > 34, "outside the cut at {f}");
+        for x in [49, 56, 62] {
+            let n = kept(x);
+            assert!(if f == 0 { n > 34 } else { n < 6 }, "x={x}, f={f}, n={n}");
+        }
+    }
+}
+
+/// Slanted fingers run across 2 x 2 cells. Count hits on the original
+/// image before feathering and reject spill into the gaps between them.
+#[test]
+fn roto_uses_the_source_colour_between_cells_on_thin_edges() {
+    use bae_vision::{BAKE, KEEPS_NEAR, STROKE_MODES, STROKES, append_stroke};
+    use common::{F16, Pixels};
+    let Some(gpu) = common::context() else { return };
+    let rect = bae_render::IRect::new(0, 0, 1920, 180);
+    let top = |x: i32, n: i32| 26 + 16 * n + (x - 1024) / 7;
+    let pixels = Pixels::new(rect, |x, y| {
+        let palm = (820..1024).contains(&x) && (18..161).contains(&y);
+        let finger =
+            (1024..1109).contains(&x) && (0..8).any(|n| (0..=n).contains(&(y - top(x, n))));
+        let v = if palm || finger {
+            212. / 255.
+        } else {
+            25. / 255.
+        };
+        [v, v, v, 1.]
+    });
+    let mut strokes = Vec::new();
+    append_stroke(&mut strokes, Time::ZERO, 6., &[[939., 26.], [939., 152.]]);
+    append_stroke(&mut strokes, Time::ZERO, 6., &[[1014., 45.], [1014., 148.]]);
+    let mask = common::run(
+        &gpu,
+        F16,
+        common::builtin(bae_vision::ROTO),
+        vec![
+            (STROKES, Value::FloatList(strokes)),
+            (STROKE_MODES, Value::FloatList(vec![KEEPS_NEAR; 4])),
+            (BAKE, Value::Bool(true)),
+        ],
+        &pixels,
+        rect,
+        1.,
+    );
+    let on = |x, y| mask.get(x, y)[0] > 0.5;
+    let mut hits = 0;
+    for x in 1024..1109 {
+        let y = top(x, 1);
+        hits += i32::from(on(x, y)) + i32::from(on(x, y + 1));
+        assert!(!on(x, y + 7), "gap at {x}");
+    }
+    assert!(hits >= 165, "two-pixel finger: {hits}/170");
+}
+
 /// The base covers a light bar. Erase down its centre, and add a darker
 /// bar outside it. Both textured patches travel one pixel per frame.
 #[test]
