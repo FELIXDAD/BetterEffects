@@ -2015,7 +2015,7 @@ mod notice_tests {
         }]);
         let line = pending.get().unwrap().status();
         let read = |s: &StatusInfo| draw_with(&ctx, s, egui::Pos2::ZERO, Some(&resources));
-        assert_eq!(read(&StatusInfo::default()), [line.clone()]);
+        assert_eq!(read(&StatusInfo::default()), std::slice::from_ref(&line));
         let mut notice = StatusInfo::default();
         notice.say("Saved".to_owned());
         assert_eq!(read(&notice), ["Saved"]);
