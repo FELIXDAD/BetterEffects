@@ -1622,7 +1622,7 @@ fn dropdown_field(ui: &mut Ui, width: f32, text: &str, label: &str) -> Response 
     let style = DROPDOWN.get();
     let height = (style.height)(ui.spacing().interact_size.y, style.min_height);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-    let resp = resp.labeled_value(egui::WidgetType::ComboBox, label, text);
+    let mut resp = resp.labeled_value(egui::WidgetType::ComboBox, label, text);
     if ui.is_rect_visible(rect) {
         let p = &unfaded(ui);
         let ink = field_frame(p, rect, resp.hovered(), ui.is_enabled());
@@ -1632,14 +1632,16 @@ fn dropdown_field(ui: &mut Ui, width: f32, text: &str, label: &str) -> Response 
         } else {
             (7.0, 10.0)
         };
-        clipped_text(
+        if paint_clipped_text(
             p,
             pos2(rect.left() + text_x, rect.center().y),
             text,
             theme::body(),
             ink,
             rect.width() - text_x - arrow_x - 7.0,
-        );
+        ) {
+            resp = resp.on_hover_text(text).on_disabled_hover_text(text);
+        }
         let at = pos2(rect.right() - arrow_x, rect.center().y);
         if height > 18.0 {
             crate::dialog::chevron(p, at, ink);
@@ -2054,13 +2056,26 @@ pub fn clipped_text(
     color: Color32,
     max_w: f32,
 ) {
+    paint_clipped_text(p, pos, text, font, color, max_w);
+}
+
+fn paint_clipped_text(
+    p: &egui::Painter,
+    pos: Pos2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    max_w: f32,
+) -> bool {
     let mut job = LayoutJob::single_section(text.to_owned(), TextFormat::simple(font, color));
     job.wrap.max_width = max_w;
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     job.wrap.overflow_character = Some('…');
     let galley = p.layout_job(job);
+    let elided = galley.elided;
     p.galley(pos - vec2(0.0, galley.size().y / 2.0), galley, color);
+    elided
 }
 
 /// Paint a name beside its value in no more than `max_w`: what does not fit goes for an
