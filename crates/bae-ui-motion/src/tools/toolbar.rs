@@ -77,6 +77,7 @@ pub struct AeToolbar {
     /// every frame (with hundreds of layers selected that took a
     /// millisecond).
     selection: Mutex<Option<SelectionFacts>>,
+    camera: Mutex<common::Comp3d>,
 }
 
 /// [`AeToolbar::selection_facts`].
@@ -96,6 +97,7 @@ impl AeToolbar {
             tools,
             held: Mutex::new(None),
             selection: Mutex::new(None),
+            camera: Mutex::default(),
         }
     }
 
@@ -174,6 +176,10 @@ impl Toolbar for AeToolbar {
             separator(ui, ui.cursor().left() - gap / 2.0 - 1.5);
         };
         divider(ui, 7.0);
+        let camera = self.camera.lock().unwrap().active(cx);
+        if !camera && self.tools.current().is_camera() {
+            self.tools.lock().set(Tool::Selection);
+        }
         for group in ORDER.get() {
             if matches!(
                 group,
@@ -186,7 +192,11 @@ impl Toolbar for AeToolbar {
             ) {
                 divider(ui, 7.0);
             }
-            self.group_button(ui, cx, keymap, group);
+            if !camera && matches!(group, Group::Orbit | Group::Pan | Group::Dolly) {
+                ui.add_enabled_ui(false, |ui| self.group_button(ui, cx, keymap, group));
+            } else {
+                self.group_button(ui, cx, keymap, group);
+            }
         }
         // The tool options after a wide gap, its line 24 pt after the last
         // tool and 19 pt before the options (AE).
