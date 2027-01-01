@@ -9,7 +9,7 @@ publish = false
 
 [features]
 # Only a trusted checkout of the market workflow needs the resource validator.
-market-skin-review = ["dep:bae-prefs", "dep:image"]
+market-skin-review = ["dep:bae-prefs", "bae-prefs/skin", "dep:image"]
 
 [dependencies]
 bae-prefs = { workspace = true, optional = true }

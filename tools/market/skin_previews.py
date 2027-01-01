@@ -36,6 +36,10 @@ def screenshot(bae, home, key, work):
     else:
         raise ValueError("render market previews on a Windows or macOS runner")
     subprocess.run(command, cwd=work, env=env, check=True, timeout=30, capture_output=True)
+    return checked_jpeg(jpg)
+
+
+def checked_jpeg(jpg):
     data = jpg.read_bytes()
     if not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9") or len(data) > 400_000:
         raise ValueError("the host preview is invalid or exceeds 400 KB")
@@ -46,11 +50,11 @@ def listed_as_skin(entry):
     return entry.get("kind") == "skin" or any(s.split("/")[0] == "skin" for s in entry.get("shelves", []))
 
 
-def review(root):
+def review(root, *preview):
     tool = os.environ.get("BAE_SKIN_REVIEW")
     if not tool:
         raise ValueError("the market workflow must supply the trusted skin reviewer")
-    result = subprocess.run([Path(tool).resolve(), "review-skin", root.resolve()],
+    result = subprocess.run([Path(tool).resolve(), "review-skin", root.resolve(), *preview],
                             cwd=root.parent, timeout=90, capture_output=True)
     if result.returncode:
         raise ValueError(result.stderr.decode("utf-8", "replace")[-600:] or "skin review failed")
@@ -73,12 +77,18 @@ def generate(bae, home, entry, info, out):
     if not re.fullmatch("[0-9a-f]{64}", fingerprint):
         raise ValueError("invalid skin fingerprint")
     review(root)
+    motion = "skin/motion" in entry.get("shelves", []) or (
+        entry.get("kind") == "skin" and entry.get("category") == "motion")
     out.mkdir(parents=True, exist_ok=True)
     images = []
     for skin in skins:
         key = f"market:{info['id']}/{skin['id']}"
         with tempfile.TemporaryDirectory() as folder:
-            data = screenshot(bae, home, key, Path(folder))
+            data = screenshot(bae, home, "adobe" if motion else key, Path(folder))
+            if motion:
+                frame = Path(folder) / "frame.jpg"
+                review(root, skin["id"], frame)
+                data = checked_jpeg(frame)
         digest = hashlib.sha256(data).hexdigest()
         name = f"{digest}.jpg"
         path = out / name

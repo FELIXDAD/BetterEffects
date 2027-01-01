@@ -61,6 +61,19 @@ class SkinPreview(unittest.TestCase):
         self.assertNotIn("submitted", str(receipt))
 
     @patch.object(preview, "screenshot")
+    def test_motion_uses_only_the_reviewers_static_composite(self, render):
+        def draw(root, *extra):
+            if extra:
+                key, frame = extra
+                frame.write_bytes(b"\xff\xd8" + key.encode() + b"\xff\xd9")
+
+        self.review.side_effect = draw
+        preview.generate("bae", self.home, dict(self.entry, shelves=["skin/motion"]), self.info, self.out)
+        self.assertEqual([call.args[2] for call in render.call_args_list], ["adobe", "adobe"])
+        self.assertEqual({p.read_bytes() for p in self.out.glob("*.jpg")},
+                         {b"\xff\xd8night\xff\xd9", b"\xff\xd8day\xff\xd9"})
+
+    @patch.object(preview, "screenshot")
     def test_no_capture_for_code_or_an_unlisted_skin(self, render):
         for entry, info in [(self.entry, dict(self.info, level="script")),
                             (self.entry, dict(self.info, asks=[{"key": "project:write"}])),
