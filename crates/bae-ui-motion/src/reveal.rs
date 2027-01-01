@@ -696,6 +696,14 @@ pub(crate) fn toggle_keys(
 /// property joins the list.
 pub(crate) fn edit_expression(stage: &Stage, s: &mut Session, path: &PrimPath, attr: &str) {
     s.edit_expression(path, attr);
+    show_property(stage, s, path, attr, false);
+}
+
+pub(crate) fn stopwatch(stage: &Stage, s: &mut Session, path: &PrimPath, attr: &str) {
+    show_property(stage, s, path, attr, true);
+}
+
+fn show_property(stage: &Stage, s: &mut Session, path: &PrimPath, attr: &str, stopwatch: bool) {
     let Some(layer) = query::owning_layer(stage, path) else {
         return;
     };
@@ -705,13 +713,17 @@ pub(crate) fn edit_expression(stage: &Stage, s: &mut Session, path: &PrimPath, a
     if !groups_above(&tree, &item, &mut above) {
         return;
     }
+    if stopwatch {
+        s.stopwatch_row.get_or_insert_with(|| item.clone());
+        s.open_groups.extend(above.iter().cloned());
+    }
     if let Some(hidden) = s.hidden_rows.get_mut(&layer) {
         hidden.remove(&hidden_key(&layer, &item));
         hidden.retain(|id| !above.contains(id));
     }
     if let Some(now) = s.reveal.get(&layer) {
         let list = items_in(stage, &layer, &tree, now);
-        if !list.is_empty() || is_emptied(now) {
+        if stopwatch || !list.is_empty() || is_emptied(now) {
             if !list.contains(&item) {
                 let next = joined(now, list, vec![item], "");
                 let others = besides(s, &layer).to_vec();
@@ -722,7 +734,9 @@ pub(crate) fn edit_expression(stage: &Stage, s: &mut Session, path: &PrimPath, a
         s.reveal.remove(&layer);
     }
     s.open_groups.push(layer.to_string());
-    s.open_groups.append(&mut above);
+    if !stopwatch {
+        s.open_groups.append(&mut above);
+    }
 }
 
 /// The magnifier of the bar about expression errors: the Timeline of its comp has the layer
