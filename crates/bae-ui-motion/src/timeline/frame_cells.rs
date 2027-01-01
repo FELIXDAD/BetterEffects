@@ -3,8 +3,6 @@
 
 use super::*;
 
-const LABEL_SPACING: f32 = 49.5;
-
 impl TimeAxis {
     pub(crate) fn for_track(track: Rect, duration: Time) -> Self {
         Self {
@@ -21,13 +19,14 @@ impl TimeAxis {
 
     pub(crate) fn label_step(&self, info: &CompInfo) -> i64 {
         let w = self.frame_width(info);
-        if w >= LABEL_SPACING {
+        let spacing = theme::skin_style().timeline.label_spacing;
+        if w >= spacing {
             1
-        } else if w * 5. >= LABEL_SPACING {
+        } else if w * 5. >= spacing {
             5
         } else {
             let second = widgets::timecode_base(info.frame_rate.as_f64());
-            header::ruler_step(self.per_point(), info.frame_rate, LABEL_SPACING).max(second)
+            header::ruler_step(self.per_point(), info.frame_rate, spacing).max(second)
         }
     }
 
@@ -56,7 +55,8 @@ impl TimeAxis {
             |value, amount| theme::lerp(color::TIMELINE_BG, Color32::from_gray(value), amount);
         // AE 26.2.1, darkest: 48/44 on properties, 77 in the current frame.
         // Fade in over the last few points before switching to per-frame labels.
-        let fade = ((width - LABEL_SPACING + 6.) / 6.).clamp(0., 1.);
+        let spacing = theme::skin_style().timeline.label_spacing;
+        let fade = ((width - spacing + 6.) / 6.).clamp(0., 1.);
         if fade > 0. && bottom > area.top() {
             let colors = [gray(48, fade), gray(44, fade)];
             let first = rate.time_to_frame(self.t(area.left())).max(0);
