@@ -1,0 +1,38 @@
+name: SDK C 3914 windows
+on:
+  push:
+    branches: ['tmp/sdk-c-3914-windows']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Preserve repository line endings
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 15
+      - run: rustup toolchain install || rustup show
+        shell: bash
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          save-if: false
+      - run: bash .github/checks.sh
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-c-3914-windows
+          path: results/
+          retention-days: 5
