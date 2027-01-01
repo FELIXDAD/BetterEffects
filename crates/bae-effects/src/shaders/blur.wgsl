@@ -82,6 +82,10 @@ fn regamma(c: vec4<f32>, g: f32) -> vec4<f32> {
         return c;
     }
     let s = c.rgb / c.a;
+    if CHECK_GRAY && all(bitcast<vec3<u32>>(s) == bitcast<vec3<u32>>(s.xxx)) {
+        let value = sign(s.x) * pow(abs(s.x), g) * c.a;
+        return vec4<f32>(vec3<f32>(value), c.a);
+    }
     return vec4<f32>(sign(s) * pow(abs(s), vec3<f32>(g)) * c.a, c.a);
 }
 
@@ -170,6 +174,31 @@ fn emit(p: vec2<i32>, c: vec4<f32>, r: i32) {
     store_dst(p, c / weight);
 }
 
+// For a neutral tile all three colour sums are identical. Accumulate four
+// neighbouring outputs per vector, keeping alpha separate and the original
+// tap order (including the zero padding) for every output.
+fn gray_line(p: vec2<i32>, step: vec2<i32>, base: i32, r: i32) {
+    var low = vec4<f32>(0.);
+    var high = vec4<f32>(0.);
+    var lo_a = vec4<f32>(0.);
+    var hi_a = vec4<f32>(0.);
+    var w = vec4<f32>(0.);
+    var tail = vec4<f32>(0.);
+    for (var t = 0; t < 2 * r + OUT; t++) {
+        let v = uncached(line_cache[base + t]).zw;
+        tail = vec4(w.w, tail.xyz);
+        w = vec4(line_weights[WPAD + t - r], w.xyz);
+        low += v.x * w;
+        high += v.x * tail;
+        lo_a += v.y * w;
+        hi_a += v.y * tail;
+    }
+    for (var j = 0; j < 4; j++) {
+        emit(p + step * j, vec4(vec3(low[j]), lo_a[j]), r);
+        emit(p + step * (j + 4), vec4(vec3(high[j]), hi_a[j]), r);
+    }
+}
+
 @compute @workgroup_size(ALONG, LINES, 1)
 fn conv_line(
     @builtin(workgroup_id) wg: vec3<u32>,
@@ -190,7 +219,8 @@ fn conv_line(
         step = vec2<i32>(0, 1);
     }
     let row = lc * LINE;
-    if (EVEN) {
+    let check = CHECK_GRAY && r >= 6;
+    if (EVEN || check) {
         if (la + lc == 0) {
             atomicStore(&line_least, 0xffffffffu);
             atomicStore(&line_most, 0u);
@@ -205,11 +235,15 @@ fn conv_line(
         if (EVEN) {
             least = min(least, even_bits(c));
             most = max(most, even_bits(c));
+        } else if check {
+            most |= even_bits(c);
         }
     }
     if (EVEN) {
         atomicMin(&line_least, least);
         atomicMax(&line_most, most);
+    } else if check && most != 0u {
+        atomicStore(&line_most, 1u);
     }
     // The symmetric weight table into workgroup memory (read as a broadcast in
     // the tap loop; reading it from the uniform with a computed index is slower).
@@ -219,6 +253,10 @@ fn conv_line(
     workgroupBarrier();
     let a0 = la * OUT;
     let p = origin + step * a0;
+    if check && atomicLoad(&line_most) == 0u {
+        gray_line(p, step, row + a0, r);
+        return;
+    }
     // Where all texels are alike all outputs are: summed up once, as below (the
     // weights' sum is not quite 1).
     if (EVEN && atomicLoad(&line_least) == atomicLoad(&line_most)) {
