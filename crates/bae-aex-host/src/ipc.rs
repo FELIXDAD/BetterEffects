@@ -615,6 +615,9 @@ impl FrameContext {
 /// A stretch of a layer's sound that a plug-in asks for (PF_CHECKOUT_LAYER_AUDIO).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SoundAsk {
+    /// An explicitly selected project item. None is the enclosing comp or a layer parameter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<u32>,
     /// The layer parameter (0: the effect's own layer).
     pub param: u32,
     /// From when, in the effect's layer's time: `start` / `scale` seconds.
@@ -644,7 +647,7 @@ pub struct Sound {
     /// What was asked for.
     pub ask: SoundAsk,
     /// How many samples there are: what was asked for by the layer's stretch, below 0
-    /// for one that is played backwards.
+    /// for one that is played backwards, or for an unavailable item handle.
     pub samples: i64,
     /// Left, right, left, right …; silence follows when there are fewer.
     pub pcm: Pcm,
@@ -2544,6 +2547,7 @@ impl Runner {
             ("BAE_AEX_WORKSPACE", "1"),
             ("BAE_AEX_AREAS", "1"),
             ("BAE_AEX_ITEM_VIEW", "1"),
+            ("BAE_AEX_ITEM_MIX", "1"),
             ("BAE_AEX_VIEW", "1"),
             ("BAE_AEX_TOOLS", "1"),
         ];
@@ -4166,6 +4170,7 @@ mod tests {
     #[ignore = "a measurement"]
     fn sound_cost() {
         let ask = SoundAsk {
+            item: None,
             param: 1,
             start: 0,
             duration: 5,

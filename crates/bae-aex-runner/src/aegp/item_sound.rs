@@ -53,13 +53,19 @@ unsafe fn rendered(
         let Some(frame) = (unsafe { super::frame_now() }) else {
             return locked();
         };
-        if frame.comp_info.as_ref().is_none_or(|c| c.id != id) {
+        let item = frame
+            .comp_info
+            .as_ref()
+            .is_none_or(|c| c.id != id)
+            .then_some(id);
+        if item.is_some() && std::env::var_os("BAE_AEX_ITEM_MIX").is_none() {
             return locked();
         }
         if !format.sample_rateF.is_finite() || count > 1 << 25 {
             return bad();
         }
         let ask = SoundAsk {
+            item,
             param: SoundAsk::COMP,
             start: (start * f64::from(rate)).round() as i64,
             duration: count as i64,
@@ -68,6 +74,9 @@ unsafe fn rendered(
         };
         if let Some(index) = frame.sounds.iter().position(|s| s.ask == ask) {
             frame.heard[index] = true;
+            if frame.sounds[index].samples < 0 {
+                return bad();
+            }
             return sounds::give(format, &frame.sounds[index].pcm.0, out);
         }
         if !frame.sounds_wanted.contains(&ask) {
