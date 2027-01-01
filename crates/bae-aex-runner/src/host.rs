@@ -6183,6 +6183,7 @@ impl Module {
         // (`num_params` stays 0, as in AE 26.2.1 at every command but PARAMS_SETUP.)
         d.serial_num = i32::MIN;
         d.what_cpu = 3;
+        d.what_fpu = 0;
         d.time_scale = 1;
         d.time_step = 1;
         d.local_time_step = 1;
@@ -10794,8 +10795,8 @@ pub(crate) mod tests {
 
     /// What each command of a render without SmartFX was given: the size and place of its
     /// input and where in it something is, whether it had pixels, where the layer's corner
-    /// is in it, and `num_params`, `serial_num` and `what_cpu`.
-    type Given = ([i32; 4], [i32; 4], bool, [i32; 2], [i32; 3]);
+    /// is in it, and `num_params`, `serial_num`, `what_cpu` and `what_fpu`.
+    type Given = ([i32; 4], [i32; 4], bool, [i32; 2], [i32; 4]);
     static GIVEN: std::sync::Mutex<Vec<(u32, Given)>> = std::sync::Mutex::new(Vec::new());
 
     /// Copies its input.
@@ -10820,7 +10821,12 @@ pub(crate) mod tests {
                 [there.left, there.top, there.right, there.bottom],
                 !from.data.is_null(),
                 [i.pre_effect_source_origin_x, i.pre_effect_source_origin_y],
-                [i.num_params, i.serial_num, i.what_cpu as i32],
+                [
+                    i.num_params,
+                    i.serial_num,
+                    i.what_cpu as i32,
+                    i.what_fpu as i32,
+                ],
             );
             GIVEN.lock().unwrap().push((cmd as u32, given));
             if cmd as u32 == ae::PF_Cmd_RENDER as u32 {
@@ -10874,7 +10880,7 @@ pub(crate) mod tests {
         let given = std::mem::take(&mut *GIVEN.lock().unwrap());
         let of = |cmd: u32| given.iter().find(|(c, _)| *c == cmd).unwrap().1;
         let layer = |pixels| {
-            let numbers = [0, i32::MIN, 3];
+            let numbers = [0, i32::MIN, 3, 0];
             ([4, 2, 0, 0], [1, 1, 3, 2], pixels, [0; 2], numbers)
         };
         assert_eq!(of(ae::PF_Cmd_FRAME_SETUP as u32), layer(false));
@@ -11363,6 +11369,45 @@ pub(crate) mod tests {
                 }
             }
         });
+    }
+
+    // AE 26.2.1 returned the registration strings and power unchanged to
+    // both render and changed. Its panel showed only the numeric values.
+    #[test]
+    fn slider_metadata_survives_replacing_values_as_in_ae() {
+        // SAFETY: the corresponding union member is active for each definition.
+        unsafe {
+            let mut def: ae::PF_ParamDef = std::mem::zeroed();
+            def.param_type = ae::PF_Param_SLIDER;
+            def.u.sd.value_str[0] = 74;
+            def.u.sd.value_desc[0] = 75;
+            let mut given = as_given(&def);
+            set_value(&mut given, &ParamValue::Int(31));
+            let a = given.u.sd;
+            assert_eq!((a.value, a.value_str[0], a.value_desc[0]), (31, 74, 75));
+
+            def = std::mem::zeroed();
+            def.param_type = ae::PF_Param_FIX_SLIDER;
+            def.u.fd.value_str[0] = 76;
+            def.u.fd.value_desc[0] = 77;
+            let mut given = as_given(&def);
+            set_value(&mut given, &ParamValue::Float(0.5));
+            let b = given.u.fd;
+            assert_eq!((b.value, b.value_str[0], b.value_desc[0]), (32768, 76, 77));
+
+            def = std::mem::zeroed();
+            def.param_type = ae::PF_Param_FLOAT_SLIDER;
+            def.u.fs_d.value_desc[0] = 78;
+            def.u.fs_d.useExponent = 1;
+            def.u.fs_d.exponent = 2.0;
+            let mut given = as_given(&def);
+            set_value(&mut given, &ParamValue::Float(25.0));
+            let c = given.u.fs_d;
+            assert_eq!(
+                (c.value, c.value_desc[0], c.useExponent, c.exponent),
+                (25.0, 78, 1, 2.0)
+            );
+        }
     }
 
     /// What AE 26.2.1 makes of definitions before it hands them out.
