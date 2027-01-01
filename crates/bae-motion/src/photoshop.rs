@@ -374,6 +374,8 @@ fn footage(
                     parent: Some(parent.clone()),
                     comp: None,
                     create_comp: false,
+                    comp_fps: None,
+                    comp_duration: None,
                     footage_markers: None,
                     files: vec![file],
                 },

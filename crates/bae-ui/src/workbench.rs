@@ -1375,6 +1375,16 @@ impl Workbench {
         std::mem::take(&mut self.requests.invocations)
     }
 
+    /// Run one requested command immediately, without overtaking any prior edit.
+    pub fn take_only_invocation(&mut self, id: &str) -> Option<Invocation> {
+        let queue = &mut self.requests.invocations;
+        if matches!(queue.as_slice(), [inv] if inv.id == id) {
+            queue.pop()
+        } else {
+            None
+        }
+    }
+
     /// For action `id`, chosen while something the dock does not know of was in front (an
     /// extension's page): no panel is, until [`Self::step_forward`]. `None`: none was, or
     /// only panels do this action.
@@ -1790,6 +1800,14 @@ impl PanelHost for Host<'_, '_> {
             return TabInfo::new(panel.as_str());
         }
         self.with_panel(panel, |p, cx| p.tab(cx))
+    }
+
+    fn tab_drop(&mut self, ui: &Ui, panel: &PanelId, rect: egui::Rect) {
+        if let Some(kind) = self.kinds.get(panel.kind())
+            && !(kind.edits_project && crate::ProjectReadOnly::of(self.cx.resources))
+        {
+            self.with_panel(panel, |p, cx| p.tab_drop(ui, rect, cx));
+        }
     }
 
     fn document_tabs(&mut self, panel: &PanelId) -> Vec<DocumentTab> {

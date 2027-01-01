@@ -420,7 +420,7 @@ pub struct CompositionViewer {
     outlines: outlines::Outlines,
     /// CC Particle World producer paths (expressions evaluated once per time).
     particle_paths: particle_guides::PathCache,
-    preview_3d: Option<(PrimPath, u64, bool)>,
+    preview_3d: common::Comp3d,
     /// The expression error banner.
     banner: errors::Banner,
     /// The line about characters that are missing in the picture.
@@ -629,42 +629,7 @@ impl CompositionViewer {
     }
 
     fn has_3d_layers(&mut self, stage: &bae_model::Stage, path: &bae_model::PrimPath) -> bool {
-        let revision = stage.revision();
-        if let Some((comp, rev, result)) = &mut self.preview_3d
-            && comp == path
-        {
-            // Without one, only the layers that changed can be one.
-            let layers = path.child("layers").ok();
-            let mut looked = None;
-            let mut may_differ = |change: &bae_model::Change| {
-                use bae_model::Change;
-                if matches!(change, Change::AttrChanged { attr, .. }
-                    if !matches!(attr.as_str(), "three_d" | "kind"))
-                {
-                    return false;
-                }
-                let at = change.path();
-                if *result || layers.as_ref().is_none_or(|l| at.is_prefix_of(l)) {
-                    return true;
-                }
-                let layer = layers.as_ref().and_then(|l| at.child_of_holding(l));
-                if layer.is_none() || looked == layer {
-                    return false;
-                }
-                let is = layer.as_ref().is_some_and(|l| common::is_3d(stage, l));
-                looked = layer;
-                is
-            };
-            if stage.holds_since(*rev, &mut may_differ) {
-                *rev = revision;
-                return *result;
-            }
-        }
-        let result = query::comp_layers(stage, path)
-            .iter()
-            .any(|layer| common::is_3d(stage, layer));
-        self.preview_3d = Some((path.clone(), revision, result));
-        result
+        self.preview_3d.check(stage, path)
     }
 
     pub fn new(state: Option<&serde_json::Value>) -> Self {

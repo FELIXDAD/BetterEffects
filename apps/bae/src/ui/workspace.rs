@@ -1816,6 +1816,10 @@ impl Workspace {
             return Some(bae_ui::panel::settings_not_saved(&error));
         }
         if self.workbench.handle(&inv, &cx) {
+            // A Delete in this same input batch must see the newly split half.
+            if inv.id == bae_ui_motion::actions::ids::SPLIT {
+                return self.workbench.take_only_invocation("layer.split");
+            }
             return None;
         }
         let mut inv = inv;

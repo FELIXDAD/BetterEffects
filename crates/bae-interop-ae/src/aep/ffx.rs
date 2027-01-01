@@ -384,7 +384,14 @@ pub fn read_ffx(bytes: &[u8]) -> Result<Ffx, Error> {
     for (part, _) in &parts {
         param_types(std::slice::from_ref(*part), &mut types);
     }
-    let mut parts = targets.iter().zip(parts).peekable();
+    // A Path parameter can name a mask saved after the effect. Read the
+    // effect parade last, keeping both mask order and effect stack order.
+    let (effects, rest): (Vec<_>, Vec<_>) =
+        targets.iter().zip(parts).partition(|((path, _), _)| {
+            path.first()
+                .is_some_and(|step| step.match_name() == "ADBE Effect Parade")
+        });
+    let mut parts = rest.into_iter().chain(effects).peekable();
     // The Layer Styles, put together from the parts that have some of them.
     let mut styles = Chunk::group();
     while let Some(((path, name), part)) = parts.next() {
@@ -592,9 +599,8 @@ fn read_part(
     };
     match (path, part.list.as_ref()) {
         (["ADBE Effect Parade", mn], Some(b"sspc")) => {
-            let size = out.size;
-            out.effects
-                .push(effect(mn, name, part, size, types, cx, report));
+            let fx = effect(mn, name, part, out, types, cx, report);
+            out.effects.push(fx);
             true
         }
         (["ADBE Mask Parade", "ADBE Mask Atom"], Some(b"tdgp")) => {
@@ -844,13 +850,12 @@ fn mask_of(sspc: &Chunk<'_>) -> Option<u32> {
     Fields(mask.data).u32(0)
 }
 
-/// An effect (`sspc`) of a preset; `name` its name in the preset, if any,
-/// `size` that of the layer it was saved from.
+/// An effect (`sspc`) of a preset; `name` its name in the preset, if any.
 fn effect(
     mn: &str,
     name: &str,
     part: &Chunk<'_>,
-    size: [f64; 2],
+    preset: &Ffx,
     types: &HashMap<String, u8>,
     cx: &PropContext<'_>,
     report: &mut Vec<ReportItem>,
@@ -866,10 +871,10 @@ fn effect(
         defs: &none,
         // The layer it is applied to gives the others their defaults.
         unset: &HashMap::new(),
-        layer_path: "",
+        layer_path: LAYER,
         size: [1.0; 3],
         layer_ref: &|_| None,
-        masks: &[],
+        masks: &preset.mask_ids,
         clock: cx.clock,
         layer: cx.layer,
     };
@@ -877,6 +882,7 @@ fn effect(
     if !tree.children.is_empty() {
         // Pins and strokes are not typed by the effect's definition: they are
         // read in pixels at once.
+        let size = preset.size;
         let fx = Effects {
             size: [size[0], size[1], size[1]],
             ..fx

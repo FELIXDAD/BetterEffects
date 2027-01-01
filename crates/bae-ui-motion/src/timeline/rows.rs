@@ -108,6 +108,7 @@ pub(super) fn switch_name(icon: Icon) -> &'static str {
 /// A click on one of the layer's times. One of several selected layers answers for all
 /// of them.
 fn time_clicked(
+    timeline: &mut TimelinePanel,
     cx: &mut PanelContext<'_>,
     session: &SharedSession,
     info: &CompInfo,
@@ -117,23 +118,32 @@ fn time_clicked(
     use crate::dialogs::{self, go_to_time::Of};
     let (now, frame) = (session.lock().time(&info.path), info.frame_duration());
     let stage = cx.stage;
-    let column = match click {
-        columns::TimeClick::ToNow(id) => {
-            return actions::edge_to_time(cx, stage, layer, id, now, frame);
-        }
-        columns::TimeClick::Asks(column) => column,
-    };
     let mut layers = vec![layer.clone()];
     let selected = session.lock().selected_layers.clone();
     if selected.contains(layer) {
         layers.extend(selected.iter().filter(|l| *l != layer).cloned());
     }
+    let column = match click {
+        columns::TimeClick::Drag(column, origin) => {
+            layers.retain(|l| !query::is_locked(stage, l));
+            timeline.drag = Some(Drag::TimeCell {
+                column,
+                origin,
+                layers,
+            });
+            return;
+        }
+        columns::TimeClick::Asks(column) => column,
+        columns::TimeClick::ToNow(id) => {
+            return actions::edge_to_time(cx, stage, layer, id, now, frame);
+        }
+    };
     let t = query::layer_timing(stage, layer);
     let (first, end) = (t.in_point.min(t.out_point), t.in_point.max(t.out_point));
     match column {
         Column::In => dialogs::layer_edge_time(cx, info, Of::In(layers), first),
         Column::Out => dialogs::layer_edge_time(cx, info, Of::Out(layers), end - frame),
-        _ => dialogs::time_stretch(cx, session, &layers),
+        _ => dialogs::time_stretch(cx, session, &layers, column == Column::Duration),
     }
 }
 
@@ -778,10 +788,10 @@ impl TimelinePanel {
                     cols.cell(Column::In, rect),
                     cols.cell(Column::Out, rect),
                 ));
-                if let Some(click) = cols.extra_cells(ui, stage, info, layer, rect)
+                if let Some(click) = cols.extra_cells(ui, stage, info, layer, rect, self)
                     && !query::is_locked(stage, layer)
                 {
-                    time_clicked(cx, session, info, layer, click);
+                    time_clicked(self, cx, session, info, layer, click);
                 }
                 // Duration bar.
                 if !self.graph_mode {

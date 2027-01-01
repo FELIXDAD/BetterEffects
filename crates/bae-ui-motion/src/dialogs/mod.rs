@@ -294,6 +294,16 @@ pub(crate) fn shared(resources: &Resources) -> SharedDialogs {
         })
 }
 
+/// Timing for footage without its own rate or length. A drop may precede the
+/// first dialog in this session, so load the same memory as New Composition.
+pub(crate) fn new_comp_timing(resources: &Resources) -> (f64, Time) {
+    let dialogs = shared(resources);
+    let mut d = dialogs.lock();
+    remember(resources, &mut d);
+    let v = d.comp.values.clone().unwrap_or_default();
+    (v.fps, v.duration)
+}
+
 /// Open Composition Settings for a new comp (in `folder`, default /comps).
 pub(crate) fn new_comp(cx: &PanelContext<'_>, session: &SharedSession, folder: Option<PrimPath>) {
     let dialogs = shared(cx.resources);
@@ -633,11 +643,16 @@ pub(crate) fn interpret_footage(cx: &PanelContext<'_>, session: &SharedSession, 
 }
 
 /// Open Time Stretch for `layers`.
-pub(crate) fn time_stretch(cx: &PanelContext<'_>, session: &SharedSession, layers: &[PrimPath]) {
+pub(crate) fn time_stretch(
+    cx: &PanelContext<'_>,
+    session: &SharedSession,
+    layers: &[PrimPath],
+    duration: bool,
+) {
     let dialogs = shared(cx.resources);
     let mut d = dialogs.lock();
     if d.open.is_none()
-        && let Some(t) = layer_time::TimeStretch::new(cx.stage, session, layers)
+        && let Some(t) = layer_time::TimeStretch::new(cx.stage, session, layers, duration)
     {
         d.open = Some(Dialog::TimeStretch(Box::new(t)));
     }

@@ -4746,6 +4746,119 @@ fn layer_transform_menu_commands() {
     assert_eq!((p.x, p.y), (320.0, 180.0));
 }
 
+#[test]
+fn center_anchor_under_a_rotated_parent_with_split_position() {
+    use bae_anim::glam::{DVec2, DVec3};
+    for (deep, expected) in [
+        (false, [50.519590, 29.109715, 0.0]),
+        (true, [41.110954, 43.005234, -16.985244]),
+    ] {
+        let mut h = Harness::new();
+        let path =
+            |v: serde_json::Value| serde_json::from_value::<PrimPath>(v["path"].clone()).unwrap();
+        let comp = path(h.run("comp.create", json!({"width":320,"height":180})));
+        h.session().lock().open_comp(&comp);
+        let solid = |h: &mut Harness, size: [u32; 2]| {
+            path(h.run(
+                "layer.create",
+                json!({"comp":comp,"kind":"solid","size":size}),
+            ))
+        };
+        let parent = solid(&mut h, [32, 30]);
+        let child = solid(&mut h, [60, 40]);
+        if deep {
+            // A script-created camera looks at the centre from the upper left.
+            let zoom = bae_anim::default_camera_zoom(320, 1.0);
+            h.run("layer.create",json!({"comp":comp,"kind":"camera","position_3d":[0.,0.,-zoom],"point_of_interest":[160.,90.,0.]}));
+            h.run(
+                "layer.set_attr",
+                json!({"layers":[parent,child],"attr":"three_d","value":Value::Bool(true)}),
+            );
+        }
+        h.run(
+            "layer.set_parent",
+            json!({"layers":[child],"parent":parent}),
+        );
+        let mut set = |layer: &PrimPath, attr: &str, value: Value| {
+            h.run(
+                "attr.set",
+                json!({"path":layer,"attr":format!("transform:{attr}"),"value":value}),
+            );
+        };
+        set(&parent, "scale", Value::Vec3([152., 73., 125.]));
+        set(&parent, "rotation", Value::Float(28.));
+        if deep {
+            set(&parent, "rotation_y", Value::Float(14.));
+        }
+        set(&child, "scale", Value::Vec3([115., 80., 130.]));
+        set(&child, "rotation", Value::Float(15.));
+        set(
+            &child,
+            "anchor_point",
+            Value::Vec3([11., 22., if deep { 37. } else { 0. }]),
+        );
+        set(
+            &child,
+            "position",
+            Value::Vec3([29., 25., if deep { 48. } else { 0. }]),
+        );
+        h.run(
+            "transform.separate_dimensions",
+            json!({"layers":[child],"separated":true}),
+        );
+        let check_center = |h: &Harness, expected: DVec2| {
+            let scene = bae_anim::Evaluator::new()
+                .evaluate_comp(&h.stage, &comp, Time::ZERO)
+                .unwrap();
+            let layer = scene.layer(&child).unwrap();
+            let world = layer
+                .world_matrix
+                .transform_point3(DVec3::new(30., 20., 0.));
+            let size = DVec2::new(320., 180.);
+            let center = if deep {
+                crate::viewer::view3d::active_camera(&scene, size)
+                    .project(world, size)
+                    .unwrap()
+            } else {
+                world.truncate()
+            };
+            assert!(
+                center.distance(expected) < 1e-4,
+                "deep={deep}: {center:?} vs {expected:?}"
+            );
+            layer.transform
+        };
+        let flat = DVec2::new(201.492463, 123.727509);
+        check_center(
+            &h,
+            if deep {
+                DVec2::new(197.364287, 119.290544)
+            } else {
+                flat
+            },
+        );
+        h.session().lock().selected_layers = vec![child.clone()];
+        let r = h.action(
+            &mut TimelinePanel::default(),
+            Invocation::new(crate::actions::ids::CENTER_ANCHOR),
+        );
+        assert_eq!(r.invocations.len(), 1);
+        h.apply(r);
+        let t = check_center(
+            &h,
+            if deep {
+                DVec2::new(184.744480, 126.779996)
+            } else {
+                flat
+            },
+        );
+        assert_eq!(t.anchor_point.to_array(), [30., 20., 0.]);
+        for (got, want) in t.position.to_array().into_iter().zip(expected) {
+            assert!((got - want).abs() < 1e-5, "deep={deep}: {got} vs {want}");
+        }
+    }
+}
+
 /// Layer ▸ Transform on a 200 × 100 solid of an 800 × 600 comp, by AE 26.2.1's
 /// numbers: Fit takes the turn and the flip away, Reset gives what a new layer
 /// has, Center Anchor Point goes by the masks, Center In View puts a 3D layer
@@ -6322,13 +6435,30 @@ fn project_panel_renames_the_item_another_panel_asks_for() {
 
 #[test]
 fn external_png_dropped_on_empty_viewer_creates_a_comp_in_one_step() {
+    drop_png_on_empty_panel("composition", &mut CompositionViewer::new(None));
+}
+
+#[test]
+fn external_png_dropped_on_empty_timeline() {
+    drop_png_on_empty_panel("timeline", &mut TimelinePanel::default());
+}
+
+fn remember_comp_timing(h: &Harness) {
+    let dialogs = h.dialogs();
+    let mut d = dialogs.lock();
+    let values = d.comp.values.get_or_insert_with(Default::default);
+    values.fps = 25.;
+    values.duration = Time::from_seconds(17.);
+}
+
+fn drop_png_on_empty_panel(kind: &str, panel: &mut dyn Panel) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("plate.png");
     std::fs::write(&path, PNG_1X1).unwrap();
     let mut h = Harness::new();
-    let mut viewer = CompositionViewer::new(None);
-    h.frame("composition", &mut viewer, Vec::new());
-    let id = PanelId::new("composition");
+    remember_comp_timing(&h);
+    h.frame(kind, panel, Vec::new());
+    let id = PanelId::new(kind);
     let mut requests = PanelRequests::default();
     let raw = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
@@ -6338,8 +6468,8 @@ fn external_png_dropped_on_empty_viewer_creates_a_comp_in_one_step() {
     };
     let (stage, author, resources) = (&h.stage, &h.author, &h.resources);
     let mut out = h.ctx.run_ui(raw, |ui| {
-        let mut cx = PanelContext::new(&id, "composition", stage, author, resources, &mut requests);
-        viewer.ui(ui, &mut cx);
+        let mut cx = PanelContext::new(&id, kind, stage, author, resources, &mut requests);
+        panel.ui(ui, &mut cx);
     });
     out.textures_delta.clear();
     let imp = requests
@@ -6349,12 +6479,25 @@ fn external_png_dropped_on_empty_viewer_creates_a_comp_in_one_step() {
         .unwrap();
     assert_eq!(imp.params["create_comp"], json!(true));
     assert!(imp.params.get("comp").is_none());
+    assert_eq!(requests.invocations.len(), 1);
     h.apply(requests);
-    h.frame("composition", &mut viewer, Vec::new());
+    h.frame(kind, panel, Vec::new());
     let comp = h.session().lock().active_comp.clone().unwrap();
-    assert_eq!(query::comp_layers(&h.stage, &comp).len(), 1);
+    let info = query::comp_info(&h.stage, &comp).unwrap();
+    assert_eq!(info.frame_rate.as_f64(), 25.);
+    assert_eq!(info.duration, Time::from_seconds(17.));
+    let layers = query::comp_layers(&h.stage, &comp);
+    assert_eq!(layers.len(), 1);
+    assert_eq!(
+        query::layer_timing(&h.stage, &layers[0]).out_point,
+        info.duration
+    );
+    let assets = PrimPath::new(query::ASSETS_FOLDER).unwrap();
+    let item = h.stage.children(&assets)[0].clone();
+    assert!(query::static_value(&h.stage.prim(&item).unwrap(), "duration").is_none());
     h.stage.undo(&h.author).unwrap();
     assert!(query::comps(&h.stage).is_empty());
+    assert!(!h.stage.has_prim(&item));
 }
 
 #[test]
@@ -6377,24 +6520,13 @@ fn project_image_dropped_on_empty_viewer_opens_a_matching_comp() {
         .stage
         .children(&PrimPath::new(query::ASSETS_FOLDER).unwrap())[0]
         .clone();
-    let mut viewer = CompositionViewer::new(None);
-    crate::drag_feedback::install(&h.ctx);
-    h.frame("composition", &mut viewer, Vec::new());
-    egui::DragAndDrop::set_payload(&h.ctx, crate::project::ItemDrag(vec![image.clone()]));
-    for state in [None, Some(false)] {
-        let mut events = Vec::new();
-        pointer(&mut events, egui::pos2(640., 360.), state);
-        let r = h.frame("composition", &mut viewer, events);
-        if state.is_none() {
-            assert!(crate::drag_feedback::accepted(&h.ctx));
-        } else {
-            assert_eq!(r.invocations.len(), 1);
-            assert_eq!(r.invocations[0].id, "comp.create_from_items");
-            h.apply(r);
-        }
-    }
-    h.frame("composition", &mut viewer, Vec::new());
-    let comp = h.session().lock().active_comp.clone().unwrap();
+    let comp = drop_project_item(
+        &mut h,
+        "composition",
+        &mut CompositionViewer::new(None),
+        &image,
+        pos2(640., 360.),
+    );
     let info = query::comp_info(&h.stage, &comp).unwrap();
     assert_eq!((info.width, info.height), (640, 360));
     let layers = query::comp_layers(&h.stage, &comp);
@@ -6403,6 +6535,89 @@ fn project_image_dropped_on_empty_viewer_opens_a_matching_comp() {
         query::static_value(&h.stage.prim(&layers[0]).unwrap(), "source"),
         Some(Value::PrimRef(image))
     );
+}
+
+fn drop_project_item(
+    h: &mut Harness,
+    kind: &str,
+    panel: &mut dyn Panel,
+    item: &PrimPath,
+    at: Pos2,
+) -> PrimPath {
+    crate::drag_feedback::install(&h.ctx);
+    h.frame(kind, panel, Vec::new());
+    egui::DragAndDrop::set_payload(&h.ctx, crate::project::ItemDrag(vec![item.clone()]));
+    for state in [None, Some(false)] {
+        let mut events = Vec::new();
+        pointer(&mut events, at, state);
+        let r = h.frame(kind, panel, events);
+        if state.is_none() {
+            assert!(crate::drag_feedback::accepted(&h.ctx));
+        } else {
+            assert_eq!(r.invocations.len(), 1);
+            assert_eq!(r.invocations[0].id, "comp.create_from_items");
+            h.apply(r);
+        }
+    }
+    h.frame(kind, panel, Vec::new());
+    assert!(!h.dialogs().is_open());
+    h.session().lock().active_comp.clone().unwrap()
+}
+
+// AE 26.2.1: one Project item opens a matching comp without a dialog.
+// As with any item already in Project, the metadata is available before the drop.
+#[test]
+fn project_footage_dropped_on_empty_timeline() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, width, height, x) in [
+        ("TinyClip.mov", 192, 108, 850.),
+        ("OnlyStill.png", 172, 122, 120.),
+    ] {
+        let mut h = Harness::new();
+        remember_comp_timing(&h);
+        let path = dir.path().join(name);
+        std::fs::write(&path, b"probed").unwrap();
+        let mut attrs = json!({"width": Value::Int(width), "height": Value::Int(height)});
+        let (fps, seconds) = if name.ends_with(".mov") {
+            attrs["frame_rate"] = json!(Value::FrameRate(bae_model::FrameRate::from_fps(30.)));
+            attrs["duration"] = json!(Value::Time(Time::from_seconds(1.2)));
+            (30., 1.2)
+        } else {
+            (25., 17.)
+        };
+        let out = h.run(
+            "item.import",
+            json!({"files":[{"path":path,"name":name,"attrs":attrs}]}),
+        );
+        let item = PrimPath::new(out["items"][0].as_str().unwrap()).unwrap();
+        let comp = drop_project_item(
+            &mut h,
+            "timeline",
+            &mut TimelinePanel::default(),
+            &item,
+            pos2(x, 360.),
+        );
+        let info = query::comp_info(&h.stage, &comp).unwrap();
+        assert_eq!((info.width, info.height), (width as u32, height as u32));
+        assert_eq!(info.frame_rate.as_f64(), fps);
+        assert_eq!(info.duration, Time::from_seconds(seconds));
+        assert_eq!(
+            query::display_name_of(&h.stage, &comp),
+            name.split('.').next().unwrap()
+        );
+        let layers = query::comp_layers(&h.stage, &comp);
+        assert_eq!(layers.len(), 1);
+        assert_eq!(
+            query::layer_timing(&h.stage, &layers[0]).out_point,
+            info.duration
+        );
+        assert_eq!(
+            query::static_value(&h.stage.prim(&layers[0]).unwrap(), "source"),
+            Some(Value::PrimRef(item.clone()))
+        );
+        h.stage.undo(&h.author).unwrap();
+        assert!(query::comps(&h.stage).is_empty() && h.stage.has_prim(&item));
+    }
 }
 
 /// A new folder is the item selected, and what is typed right after is its name (AE 26.2.1: by

@@ -10,6 +10,14 @@ use bae_model::{AssetFile, PathMapping, PrimPath, PrimType, Stage};
 use super::{AssetLocator, Relink, RelinkPlan};
 use crate::{AssetEntry, PackageError, SequencePattern, sequence};
 
+/// A Photoshop layer stays a layer when its source document is renamed.
+pub fn photoshop_layer_file(view: &bae_model::PrimView<'_>, file: &Path) -> bool {
+    bae_model::psd::LayerImage::from_asset(view).is_some()
+        && file
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("psd") || ext.eq_ignore_ascii_case("psb"))
+}
+
 /// Relink the selected reference and optionally its missing neighbours.
 pub fn plan_relink(
     stage: &Stage,
@@ -66,12 +74,13 @@ pub fn plan_relink_nearby(
         (size_known && old.size != file.size) || old.hash.is_some() && old.hash != file.hash
     });
     let directory = PathBuf::from(&file.original);
+    let layered = !other_contents && photoshop_layer_file(&view, &directory);
     let mut plan = RelinkPlan {
         relinks: vec![Relink {
             path: asset.clone(),
             file,
         }],
-        replaced: other_contents || mapping.is_none() && !size_known,
+        replaced: other_contents || mapping.is_none() && !size_known && !layered,
         mapping: mapping.clone().filter(|_| !other_contents),
         still_missing: Vec::new(),
     };
@@ -81,6 +90,10 @@ pub fn plan_relink_nearby(
             directory: &directory,
             mapping,
             recorded: !plan.replaced,
+            layered: old
+                .as_ref()
+                .filter(|_| layered)
+                .map(|f| to_slash(Path::new(&f.original))),
         };
         chosen.find_others(stage, locator, project_dir, &cancelled, &mut plan)?;
     }
@@ -113,6 +126,7 @@ pub fn plan_others(
         directory: &directory,
         mapping: directory_change(&old, locator.base_dir(), &directory),
         recorded: false,
+        layered: None,
     };
     chosen.find_others(stage, locator, project_dir, &cancelled, &mut plan)?;
     Ok(plan)
@@ -145,6 +159,8 @@ struct Chosen<'a> {
     /// It is the file the project had. If not, only files of the recorded
     /// name and size are the others.
     recorded: bool,
+    /// Original path of the selected layered document, never just a matching basename.
+    layered: Option<String>,
 }
 
 impl Chosen<'_> {
@@ -207,11 +223,22 @@ impl Chosen<'_> {
                 plan.still_missing.push(source.path);
                 continue;
             }
-            let mapped = self
-                .mapping
-                .as_ref()
-                .and_then(|m| m.apply(&source.was))
-                .and_then(|candidate| source.accept(Path::new(&candidate), base, false, cancelled));
+            // The folder mapping cannot recover a change of filename. Reuse
+            // the selected file only for missing layers of this very document.
+            let sibling = self.layered.as_ref() == Some(&source.file.original)
+                && stage
+                    .prim(&source.path)
+                    .is_some_and(|v| photoshop_layer_file(&v, self.directory));
+            let mapped = if sibling {
+                source.accept(self.directory, base, false, cancelled)
+            } else {
+                self.mapping
+                    .as_ref()
+                    .and_then(|m| m.apply(&source.was))
+                    .and_then(|candidate| {
+                        source.accept(Path::new(&candidate), base, false, cancelled)
+                    })
+            };
             let hit = mapped.or_else(|| {
                 if unique(&source) {
                     source.nearby(&roots, base, cancelled)

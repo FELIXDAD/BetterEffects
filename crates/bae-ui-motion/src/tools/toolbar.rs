@@ -77,6 +77,7 @@ pub struct AeToolbar {
     /// every frame (with hundreds of layers selected that took a
     /// millisecond).
     selection: Mutex<Option<SelectionFacts>>,
+    camera: Mutex<common::Comp3d>,
 }
 
 /// [`AeToolbar::selection_facts`].
@@ -96,6 +97,7 @@ impl AeToolbar {
             tools,
             held: Mutex::new(None),
             selection: Mutex::new(None),
+            camera: Mutex::default(),
         }
     }
 
@@ -174,6 +176,10 @@ impl Toolbar for AeToolbar {
             separator(ui, ui.cursor().left() - gap / 2.0 - 1.5);
         };
         divider(ui, 7.0);
+        let camera = self.camera.lock().unwrap().active(cx);
+        if !camera && self.tools.current().is_camera() {
+            self.tools.lock().set(Tool::Selection);
+        }
         for group in ORDER.get() {
             if matches!(
                 group,
@@ -186,7 +192,11 @@ impl Toolbar for AeToolbar {
             ) {
                 divider(ui, 7.0);
             }
-            self.group_button(ui, cx, keymap, group);
+            if !camera && matches!(group, Group::Orbit | Group::Pan | Group::Dolly) {
+                ui.add_enabled_ui(false, |ui| self.group_button(ui, cx, keymap, group));
+            } else {
+                self.group_button(ui, cx, keymap, group);
+            }
         }
         // The tool options after a wide gap, its line 24 pt after the last
         // tool and 19 pt before the options (AE).
@@ -1337,7 +1347,6 @@ fn paint_control(
 
 fn paint_swatch(ui: &Ui, rect: Rect, paint: &Paint, stroke: bool, mixed: bool, hovered: bool) {
     let p = ui.painter();
-    let c = color32(paint.color);
     match paint.kind {
         // AE: the selection's items differ (or there are none).
         _ if mixed => {
@@ -1368,12 +1377,11 @@ fn paint_swatch(ui: &Ui, rect: Rect, paint: &Paint, stroke: bool, mixed: bool, h
                 p.rect_filled(rect.shrink(4.0), 0.0, color::PANEL);
             }
         }
-        _ if stroke => {
-            p.rect_filled(rect, 1.0, c);
-            p.rect_filled(rect.shrink(4.0), 0.0, color::PANEL);
-        }
-        _ => {
-            p.rect_filled(rect, 1.0, c);
+        PaintKind::Solid => {
+            theme::paint_true_color(p, rect, color32(paint.color));
+            if stroke {
+                p.rect_filled(rect.shrink(4.0), 0.0, color::PANEL);
+            }
         }
     }
     let border = if hovered {

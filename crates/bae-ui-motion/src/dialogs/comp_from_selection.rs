@@ -30,14 +30,14 @@ pub(crate) fn create_single(
     still: Option<Time>,
 ) {
     let prefs = crate::prefs::current(cx.resources);
-    let mut params = json!({
+    let (fps, duration) = super::new_comp_timing(cx.resources);
+    let params = json!({
         "items": [item],
+        "fps": fps,
+        "still_duration": still.unwrap_or(duration),
         "label": crate::prefs::comp_label(&prefs),
         "like": session.lock().active_comp,
     });
-    if let Some(still) = still {
-        params["still_duration"] = json!(still);
-    }
     session.lock().expect(Pending::NewComps {
         before: query::comps(cx.stage),
         queue: false,

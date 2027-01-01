@@ -2784,6 +2784,49 @@ fn select_all_in_effect_controls_selects_the_layers_effects() {
 }
 
 #[test]
+fn dragging_fx_changes_only_the_initial_effect_in_controls() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let effects = ["ADBE Tint", "ADBE Fill", "ADBE Invert"].map(|name| fx.apply(&layer, name));
+    let mut panel = crate::EffectControlsPanel::default();
+    let kind = "effect_controls";
+    fx.frame(kind, &mut panel);
+    let (_, out) = fx.frame_with_input(kind, &mut panel, vec![]);
+    let slots: Vec<_> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r)
+                if r.rect.size() == vec2(14., 14.) && r.corner_radius == 2.0.into() =>
+            {
+                Some(r.rect.center())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(slots.len(), 3);
+    let [press, release] = click(slots[0]);
+    for events in [
+        press,
+        vec![egui::Event::PointerMoved(slots[2])],
+        vec![egui::Event::PointerMoved(slots[0])],
+        release,
+    ] {
+        let (requests, _) = fx.frame_with_input(kind, &mut panel, events);
+        fx.exec_all(requests);
+    }
+    let read = |fx: &Fx| {
+        effects.each_ref().map(|e| {
+            bae_motion::query::static_value(&fx.stage.prim(e).unwrap(), "enabled")
+                != Some(Value::Bool(false))
+        })
+    };
+    assert_eq!(read(&fx), [false, true, true]);
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(read(&fx), [true; 3]);
+}
+
+#[test]
 fn twirl_and_fx_switch_apply_to_every_selected_effect() {
     let mut fx = Fx::new();
     let layer = fx.comp_with_layer();
@@ -4401,9 +4444,8 @@ fn what_is_selected_or_dragged_onto_the_panel_is_saved() {
     assert_eq!(listed, [("Untitled", &None)]);
 
     // Dragged: the tint of the other layer is not selected, the rotation is.
-    let mut drop_on_panel = |fx: &Fx, part: Part| {
-        let pos = egui::pos2(200.0, 300.0);
-        fx.frame_with_input("effects", &mut panel, vec![egui::Event::PointerMoved(pos)]);
+    let drop_on_panel = |panel: &mut dyn Panel, pos: Pos2, part: Part| {
+        fx.frame_with_input("effects", panel, vec![egui::Event::PointerMoved(pos)]);
         egui::DragAndDrop::set_payload(&fx.ctx, part);
         let button = |pressed| egui::Event::PointerButton {
             pos,
@@ -4411,17 +4453,52 @@ fn what_is_selected_or_dragged_onto_the_panel_is_saved() {
             pressed,
             modifiers: Default::default(),
         };
-        fx.frame_with_input("effects", &mut panel, vec![button(true)]);
-        let (requests, _) = fx.frame_with_input("effects", &mut panel, vec![button(false)]);
+        fx.frame_with_input("effects", panel, vec![button(true)]);
+        let (requests, _) = fx.frame_with_input("effects", panel, vec![button(false)]);
         let ids: Vec<_> = requests.invocations.iter().map(|i| i.id.clone()).collect();
         assert_eq!(ids, [crate::actions::ids::SAVE_PRESET]);
-        save(fx)
+        save(&fx)
     };
-    let alone = drop_on_panel(&fx, Part::Effect(tint));
+    let alone = drop_on_panel(&mut panel, pos2(200., 300.), Part::Effect(tint));
     assert_eq!(alone.effects[0].match_name, "ADBE Tint");
     assert!(alone.properties.is_empty());
-    let selected = drop_on_panel(&fx, Part::Property(rotation.0, rotation.1));
+    let selected = drop_on_panel(
+        &mut panel,
+        pos2(200., 300.),
+        Part::Property(rotation.0, rotation.1),
+    );
     assert_eq!((selected.effects.len(), selected.properties.len()), (1, 1));
+
+    // Send the same payload through the dock, without drawing a panel body.
+    use bae_ui::dock::{Dock, Frame, Node, PanelHost, TabInfo};
+    struct Title(Dock);
+    impl Panel for Title {
+        fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
+            struct Host<'a, 'b>(&'a mut PanelContext<'b>);
+            impl PanelHost for Host<'_, '_> {
+                fn tab(&mut self, _: &PanelId) -> TabInfo {
+                    TabInfo::new("Effects & Presets")
+                }
+                fn tab_drop(&mut self, ui: &egui::Ui, _: &PanelId, rect: Rect) {
+                    browser::EffectsPanel::default().tab_drop(ui, rect, self.0);
+                }
+                fn ui(&mut self, _: &mut egui::Ui, _: &PanelId) {}
+            }
+            self.0.show(ui, &mut Host(cx));
+        }
+    }
+    for frame in [
+        Frame::new(&["effects"]),
+        Frame::new(&["effects"]).stacked(None).multi(&[]),
+    ] {
+        let mut title = Title(Dock::new(Node::Frame(frame)));
+        let preset = drop_on_panel(
+            &mut title,
+            pos2(48., 12.),
+            Part::Property(layer.clone(), "transform:rotation".to_owned()),
+        );
+        assert_eq!(preset.properties[0].attr, "transform:rotation");
+    }
     index.scan();
     let texts = drawn_texts(&fx, &mut panel);
     assert!(texts.iter().any(|t| t == "Untitled"), "{texts:?}");

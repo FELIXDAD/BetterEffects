@@ -128,6 +128,46 @@ fn hide_shy_layers_switch_hides_shy_layers_from_the_timeline() {
 }
 
 #[test]
+fn matte_cells_are_blank_until_a_source_is_assigned() {
+    let mut h = H::new();
+    h.painted_text = Some(Vec::new());
+    let fill = h.layer.clone();
+    let matte = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}))["path"]);
+    let mut tl = h.bars();
+    show_modes(&mut h, &mut tl);
+    for mode in [
+        "none",
+        "alpha",
+        "luma",
+        "alpha_inverted",
+        "luma_inverted",
+        "none",
+    ] {
+        h.run(
+            "layer.set_track_matte",
+            json!({"layers": [fill], "matte": mode, "source": matte}),
+        );
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let (.., left) = modes_cell(&tl, &fill);
+        assert!(
+            !h.painted_text
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|(s, r)| { (s == "α" || s == "L") && r.contains(left) }),
+            "unexpected text at {mode}"
+        );
+        for at in [left, left + vec2(17., 0.)] {
+            let cell = h
+                .painted_fills
+                .iter()
+                .any(|(r, _)| r.contains(at) && r.width() <= 16.0 && r.height() <= 16.);
+            assert_eq!(cell, mode != "none", "{mode} at {at:?}");
+        }
+    }
+}
+
+#[test]
 fn modes_column_t_switch_and_track_matte_pick_whip() {
     let mut h = H::new();
     let comp = h.comp.clone();
@@ -1061,6 +1101,78 @@ fn a_row_has_the_switches_of_its_kind() {
 /// AE 26.2.1: an effect has its fx switch where a layer has its eye. The one clicked says
 /// what all selected effects get; one that is not selected is switched alone, and what is
 /// selected stays so.
+#[test]
+fn dragging_fx_changes_only_the_initial_effect_in_the_timeline() {
+    let mut h = H::new();
+    let mut app = bae_app::AppBuilder::new();
+    app.add_module(bae_effects::EffectsModule);
+    bae_motion::effect::register_effect_commands(
+        &mut h.reg,
+        app.build().get_registry::<bae_model::EffectDef>().unwrap(),
+    );
+    let layer = h.layer.clone();
+    for name in ["ADBE Tint", "ADBE Fill", "ADBE Invert"] {
+        h.run("effect.apply", json!({"layers":[layer], "match_name":name}));
+    }
+    let effects = bae_motion::effect::effects_of(&h.stage, &layer);
+    h.run(
+        "effect.set_enabled",
+        json!({"effects":[effects[1]],"enabled":false}),
+    );
+    let mut tl = TimelinePanel::default();
+    tl.expanded.insert(layer.to_string());
+    tl.expanded.insert(format!("{layer}#effects"));
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let point = |n: usize| {
+        let (cols, at) = tl.last_cols.as_ref().unwrap();
+        let name = format!("{layer}#{}", effects[n]);
+        let y = tl
+            .last_groups
+            .iter()
+            .find(|(id, ..)| id == &name)
+            .unwrap()
+            .1
+            .y;
+        pos2(
+            at.x + cols.x(crate::timeline::Column::Av) + crate::timeline::SW / 2.,
+            y,
+        )
+    };
+    let (a, b) = (point(2), point(0));
+    for key in [egui::PointerButton::Secondary, egui::PointerButton::Primary] {
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: key,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mut count = 0;
+        for event in [
+            Event::PointerMoved(a),
+            button(a, true),
+            Event::PointerMoved(b),
+            button(b, false),
+        ] {
+            let frame = h.frame(&mut tl, vec![event], Modifiers::NONE);
+            count += frame.invocations.len();
+            h.apply(&frame);
+        }
+        assert_eq!(count, usize::from(key == egui::PointerButton::Primary));
+    }
+    let read = |h: &H| {
+        effects
+            .iter()
+            .map(|e| {
+                query::static_value(&h.stage.prim(e).unwrap(), "enabled")
+                    != Some(Value::Bool(false))
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read(&h), [true, false, false]);
+    h.undo();
+    assert_eq!(read(&h), [true, false, true]);
+}
+
 #[test]
 fn the_fx_switch_of_an_effects_row_switches_all_selected_ones() {
     let mut h = H::new();

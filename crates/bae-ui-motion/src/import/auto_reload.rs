@@ -140,7 +140,7 @@ impl SequenceStamp {
 /// By the file a sequence was imported from and the part of it.
 type Stamps = HashMap<(String, Option<(i64, i64)>), Arc<SequenceStamp>>;
 
-fn read_photoshop(path: &Path) -> Result<(Arc<PsdFile>, Document), String> {
+pub(super) fn read_photoshop(path: &Path) -> Result<(Arc<PsdFile>, Document), String> {
     let file = bae_media::psd::prepare(path, true).map_err(|e| e.to_string())?;
     let mut document = bae_interop_psd::import::describe(&file).map_err(|e| e.to_string())?;
     document.before = bae_media::psd::before(path);
@@ -794,6 +794,88 @@ mod tests {
         fn value(&self, item: usize, attr: &str) -> Option<Value> {
             (self.stage.prim(&self.items[item]).unwrap().value(attr)).cloned()
         }
+    }
+
+    #[test]
+    fn replacing_one_missing_layer_finds_the_renamed_psd_for_both_canvas_sizes() {
+        use crate::footage_status::{FootageStatus, Found};
+        use crate::import::locate;
+        let mut p = Layers::new(&["Chart", "TileA", "TileB"]);
+        p.reg
+            .register(bae_package::commands::SetAssetFiles)
+            .unwrap();
+        let new = p.file.with_file_name("new name.psd");
+        std::fs::rename(&p.file, &new).unwrap();
+        let selected = p.items[0].clone();
+        let session = crate::session::SharedSession::default();
+        session.lock().selected_items = vec![selected.clone()];
+        p.resources.insert(session.clone());
+        p.resources.insert(Arc::new(Found::default()));
+        let status = FootageStatus::default();
+        let ctx = egui::Context::default();
+        let pause = || std::thread::sleep(Duration::from_millis(5));
+        for _ in 0..200 {
+            if status
+                .snapshot(&p.stage, &p.resources, &ctx)
+                .is_some_and(|s| s.is_missing(&selected))
+            {
+                break;
+            }
+            pause();
+        }
+        let id = bae_ui::PanelId::new("project");
+        let mut requests = bae_ui::PanelRequests::default();
+        {
+            let mut cx = PanelContext::new(
+                &id,
+                "Project",
+                &p.stage,
+                &p.author,
+                &p.resources,
+                &mut requests,
+            );
+            assert!(locate::start(
+                &cx,
+                &selected,
+                &new,
+                bae_media::SequenceMode::Single
+            ));
+            for _ in 0..200 {
+                ctx.run_ui(Default::default(), |_| {
+                    locate::poll(&ctx, &mut cx);
+                })
+                .textures_delta
+                .clear();
+                if session.lock().locating.is_none() {
+                    break;
+                }
+                pause();
+            }
+        }
+        let change = requests
+            .invocations
+            .iter()
+            .find(|inv| inv.id == "asset.set_files")
+            .expect("one relink");
+        assert_eq!(change.params["assets"].as_array().unwrap().len(), 6);
+        assert!(p.alert().unwrap().contains('5'));
+        p.reg
+            .execute(&mut p.stage, &p.author, &change.id, change.params.clone())
+            .unwrap();
+        assert_eq!(session.lock().selected_items, [selected]);
+        let check = |p: &Layers, file: &Path| {
+            for (i, item) in p.items.iter().enumerate() {
+                let asset = AssetFile::from_prim(&p.stage.prim(item).unwrap()).unwrap();
+                assert_eq!(
+                    asset.file_name(),
+                    file.file_name().unwrap().to_str().unwrap()
+                );
+                assert_eq!(p.value(i, "psd:layer"), Some(Value::Int(!((i % 3) as i64))));
+            }
+        };
+        check(&p, &new);
+        p.stage.undo(&p.author).unwrap();
+        check(&p, &p.file);
     }
 
     /// Issue 2191: a Photoshop file as it was is left alone, whatever size the

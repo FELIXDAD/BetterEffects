@@ -2090,11 +2090,17 @@ fn transform_edits(
                 t.position = parent.inverse().transform_point3(to);
             }
             ids::CENTER_ANCHOR => {
-                // The new anchor goes where the content's middle is now.
-                let z = t.anchor_point.z;
-                let c = content_middle(l).map_or(t.anchor_point, |c| c.extend(z));
-                t.position = t.matrix(three_d).transform_point3(c);
-                t.anchor_point = c;
+                if let Some(middle) = content_middle(l) {
+                    // AE 26.2.1, command 10312: only in 3D is the world-space
+                    // offset added directly to Position, even under a parent.
+                    let c = middle.extend(0.0);
+                    if three_d {
+                        t.position += l.world_matrix.transform_vector3(c - t.anchor_point);
+                    } else {
+                        t.position = t.matrix(false).transform_point3(c);
+                    }
+                    t.anchor_point = c;
+                }
             }
             ids::RESET_TRANSFORM => {
                 t.anchor_point = reset_anchor(l);
@@ -3145,6 +3151,9 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &Shar
             Some(crate::tools::ViewRequest::Step(id == "viewer.zoom_in"));
         return true;
     }
+    if matches!(id, ids::DELETE | ids::SPLIT) && !session.lock().resolve_copies(cx.stage) {
+        return true;
+    }
     if id == ids::PASTE {
         if crate::artwork::paste(cx, session) {
             return true;
@@ -3974,7 +3983,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         }
         ids::TIME_STRETCH => {
             let layers = session.lock().selected_layers.clone();
-            crate::dialogs::time_stretch(cx, session, &layers);
+            crate::dialogs::time_stretch(cx, session, &layers, false);
             return true;
         }
         ids::AUTO_ORIENT => {

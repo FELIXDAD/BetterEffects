@@ -1228,6 +1228,7 @@ pub struct ToolState {
     current: Tool,
     /// Last used member of each group (the button shows it; shortcuts return to it).
     last: HashMap<Group, Tool>,
+    last_camera: Option<Tool>,
     momentary: Option<Momentary>,
     pub options: ToolOptions,
     pub(crate) brushes: crate::paint_panels::BrushLibrary,
@@ -1257,6 +1258,7 @@ impl Default for ToolState {
             extensions: Default::default(),
             current: Tool::Selection,
             last: HashMap::new(),
+            last_camera: None,
             momentary: None,
             options: ToolOptions::default(),
             brushes: Default::default(),
@@ -1279,6 +1281,7 @@ struct Saved {
     replacement: Option<String>,
     tool: Option<Tool>,
     last: Vec<Tool>,
+    last_camera: Option<Tool>,
     options: ToolOptions,
     brushes: crate::paint_panels::BrushLibrary,
 }
@@ -1301,6 +1304,9 @@ impl ToolState {
     pub fn set(&mut self, tool: Tool) {
         self.current = tool;
         self.last.insert(tool.group(), tool);
+        if tool.is_camera() {
+            self.last_camera = Some(tool);
+        }
         self.momentary = None;
     }
 
@@ -1340,12 +1346,7 @@ impl ToolState {
                     Group::Orbit => Group::Pan,
                     Group::Pan => Group::Dolly,
                     Group::Dolly => Group::Orbit,
-                    _ => self
-                        .last
-                        .keys()
-                        .copied()
-                        .find(|g| matches!(g, Group::Orbit | Group::Pan | Group::Dolly))
-                        .unwrap_or(Group::Orbit),
+                    _ => self.last_camera.map_or(Group::Orbit, Tool::group),
                 };
                 self.shown(next)
             }
@@ -1405,6 +1406,7 @@ impl ToolState {
             replacement: self.extensions.selected.clone(),
             tool: Some(self.current),
             last: self.last.values().copied().collect(),
+            last_camera: self.last_camera,
             options: self.options.clone(),
             brushes: self.brushes.clone(),
         };
@@ -1415,6 +1417,7 @@ impl ToolState {
         let Ok(saved) = serde_json::from_value::<Saved>(value.clone()) else {
             return;
         };
+        self.last_camera = saved.last_camera.filter(|t| t.is_camera());
         for t in saved.last {
             self.last.insert(t.group(), t);
         }
@@ -1549,6 +1552,9 @@ impl ActionHandler for ToolActions {
             let mut t = tools.lock();
             t.set(Tool::Selection);
             t.free_transform_request = true;
+            return true;
+        }
+        if inv.id.starts_with(ids::CAMERA) && !crate::common::Comp3d::default().active(cx) {
             return true;
         }
         let toggle_pen = !matches!(inv.id.as_str(), ids::PEN | ids::PEN_CYCLE)
