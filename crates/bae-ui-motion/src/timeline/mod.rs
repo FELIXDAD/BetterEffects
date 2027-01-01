@@ -528,6 +528,8 @@ pub struct TimelinePanel {
     /// the reveal they keep (a new P, S … shows the layer again).
     folded: HashMap<PrimPath, Reveal>,
     waveforms: waveform::Waveforms,
+    /// Only the visible sound rows of the current layer in a bar drag.
+    bar_audio: Option<waveform::Preview>,
     /// 0 = whole comp, 1 = a few frames.
     zoom: f32,
     /// Start of the visible range when zoomed (comp time).
@@ -2107,6 +2109,8 @@ impl TimelinePanel {
             ui.input(|i| (i.pointer.interact_pos().map(|p| p.x), i.modifiers.shift));
         self.marker_plan = self.plan_marker_drag(stage, &info, &axis, indicator, pointer_x, shift);
         self.bar_plan = self.plan_bar_drag(stage, &info, &axis, indicator, pointer_x, shift);
+        self.bar_audio = None;
+        self.waveforms.local_edits = None;
         self.header(
             ui, cx, &session, &info, head, colrow, cols, &axis, indicator,
         );
@@ -2530,6 +2534,7 @@ impl TimelinePanel {
                         area,
                         color::TEXT_DIM.gamma_multiply(0.5),
                         self.display.rectified,
+                        self.bar_audio.as_ref().filter(|a| a.layer == *layer),
                     );
                 },
             );
