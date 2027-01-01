@@ -1,0 +1,37 @@
+name: Graph checks
+on:
+  push:
+    branches: ['tmp/graph-017-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-key-mac
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Check script selection and easing on macOS
+        run: |
+          cargo test --locked -p bae-script --test scripts -- a_curve_on_every_selected selected_groups_are_selected markers_have_a_value selected_key_times_follow dropdown_menu_items_are_set
+      - name: Check time and speed graphs on macOS
+        if: always()
+        run: |
+          cargo test --locked -p bae-ui-motion --lib -- partial_preview_keeps_matching_key_points remap_first_speed_point_and_velocity_dialog_edit remap_edit_value_ speed_box_linear_handle_drag_
