@@ -207,3 +207,17 @@ fn bulk_changes_across_the_viewport_fade_once() {
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert_eq!(fade_count(&h), 0);
 }
+
+#[test]
+fn zero_animation_time_shows_remote_changes_immediately() {
+    let (mut h, mut tl) = shared();
+    h.ctx.global_style_mut(|style| style.animation_time = 0.);
+    let layer = h.layer.clone();
+    remote(
+        &mut h,
+        "layer.shift_time",
+        json!({"layers":[layer],"delta":SEC}),
+    );
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(h.painted_fills.iter().any(|(r, _)| *r == tl.last_bars[0].1));
+}
