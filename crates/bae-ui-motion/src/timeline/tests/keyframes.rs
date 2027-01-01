@@ -1276,9 +1276,7 @@ fn shift_releases_keys_but_keeps_their_property_rows_and_layer() {
     assert_eq!(kept, json!([1, 1, 1, true, a.y > c.y, "", ""]));
 }
 
-#[test]
-fn shift_releases_path_keys_but_keeps_both_path_groups() {
-    let mut h = H::new();
+fn keyed_paths(h: &mut H) -> (PrimPath, PrimPath, PrimPath) {
     let mask = path(
         &h.run(
             "mask.create",
@@ -1298,6 +1296,13 @@ fn shift_releases_path_keys_but_keeps_both_path_groups() {
             json!({"path":p,"attr":"path","animated":true,"time":SEC}),
         );
     }
+    (mask, layer, outline)
+}
+
+#[test]
+fn shift_releases_path_keys_but_keeps_both_path_groups() {
+    let mut h = H::new();
+    let (mask, layer, outline) = keyed_paths(&mut h);
     let mut tl = h.bars();
     let session = h.session();
     {
@@ -1327,17 +1332,20 @@ fn shift_releases_path_keys_but_keeps_both_path_groups() {
     }
 }
 
-#[test]
-fn shift_releases_pin_keys_but_keeps_their_pin_groups() {
-    let mut h = H::new();
-    h.painted_text = Some(Vec::new());
-    let pins = [40., 100.].map(|x| {
+fn keyed_pins(h: &mut H) -> [PrimPath; 2] {
+    [40., 100.].map(|x| {
         let out = h.run(
             "puppet.add_pin",
             json!({"layer":h.layer,"pin_type":"position","at":[x,40.],"time":SEC}),
         );
         path(&out["pin"])
-    });
+    })
+}
+
+#[test]
+fn shift_releases_pin_keys_but_keeps_their_pin_groups() {
+    let mut h = H::new();
+    let pins = keyed_pins(&mut h);
     let mut tl = h.bars();
     let session = h.session();
     session.lock().deselect_all();
@@ -1357,10 +1365,67 @@ fn shift_releases_pin_keys_but_keeps_their_pin_groups() {
         assert_eq!(rows.layers, std::slice::from_ref(&h.layer));
         assert_eq!(rows.props.len(), groups);
         assert_eq!(rows.groups, &pins[..groups]);
-        assert_eq!(
-            read_timeline_selection(&mut h, "app.project.activeItem.selectedProperties.length"),
-            json!(2 + 2 * groups)
+        assert!(
+            session.lock().selected_groups.is_empty(),
+            "no whole objects for Delete"
         );
+    }
+}
+
+/// AE 26.2.1 lists the immediate path row, and a pin's effect and mesh.
+/// Check the full scripting API, including its traversal of the property tree.
+fn script_row_names(h: &mut H) -> Json {
+    read_timeline_selection(
+        h,
+        r#"
+        var p = app.project.activeItem.selectedProperties, names = [];
+        for (var i = 0; i < p.length; i++) names.push(p[i].matchName);
+        names
+    "#,
+    )
+}
+
+#[test]
+fn script_selection_lists_the_mask_and_path_without_the_outer_shape_group() {
+    let mut h = H::new();
+    let (mask, layer, outline) = keyed_paths(&mut h);
+    let session = h.session();
+    {
+        let mut s = session.lock();
+        s.selected_layers = vec![h.layer.clone(), layer];
+        for p in [mask, outline] {
+            s.selected_props.push((p.clone(), "path".to_owned()));
+            s.selected_keys.push(KeyRef::new(p, "path", Time(SEC)));
+        }
+    }
+    let expected = json!([
+        "ADBE Mask Atom",
+        "ADBE Mask Shape",
+        "ADBE Vector Shape - Group",
+        "ADBE Vector Shape"
+    ]);
+    assert_eq!(script_row_names(&mut h), expected);
+    session.lock().selected_keys.clear();
+    assert_eq!(script_row_names(&mut h), expected);
+}
+
+#[test]
+fn script_selection_lists_the_same_mesh_and_pin_rows_as_the_timeline() {
+    let mut h = H::new();
+    h.painted_text = Some(Vec::new());
+    let pins = keyed_pins(&mut h);
+    let mut tl = h.bars();
+    let session = h.session();
+    let mut expected = vec!["ADBE FreePin3", "ADBE FreePin3 Mesh Atom"];
+    for (index, p) in pins.iter().enumerate() {
+        {
+            let mut s = session.lock();
+            s.selected_props.push((p.clone(), "position".to_owned()));
+            s.selected_keys
+                .push(KeyRef::new(p.clone(), "position", Time(SEC)));
+        }
+        expected.extend(["ADBE FreePin3 PosPin Atom", "ADBE FreePin3 PosPin Position"]);
+        assert_eq!(script_row_names(&mut h), json!(expected));
         h.frame(&mut tl, vec![], Modifiers::NONE);
         let effect = pins[0].parent().unwrap();
         let lit = |id: &str| {
@@ -1373,13 +1438,11 @@ fn shift_releases_pin_keys_but_keeps_their_pin_groups() {
         assert!(lit(&format!("{}#{effect}#mesh", h.layer)));
         assert!(!lit(&format!("{}#{effect}#deform", h.layer)));
         for (i, pin) in pins.iter().enumerate() {
-            assert_eq!(lit(&format!("{}#{pin}", h.layer)), i < groups);
+            assert_eq!(lit(&format!("{}#{pin}", h.layer)), i <= index);
         }
-        assert!(
-            session.lock().selected_groups.is_empty(),
-            "no whole objects for Delete"
-        );
     }
+    session.lock().selected_keys.clear();
+    assert_eq!(script_row_names(&mut h), json!(expected));
 }
 
 #[test]
