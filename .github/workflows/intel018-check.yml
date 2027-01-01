@@ -1,0 +1,74 @@
+name: Test Intel Mac binaries and B1 upgrade paths
+on:
+  push:
+    branches: [tmp/size-018-intel-test]
+permissions:
+  contents: read
+env:
+  MACOSX_DEPLOYMENT_TARGET: "12.0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: never
+jobs:
+  intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 210
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          test "$(uname -m)" = x86_64
+          rustup show
+          rustc -vV | grep '^host: x86_64-apple-darwin$'
+          echo "BAE_HOME=$RUNNER_TEMP/bae-tests" >> "$GITHUB_ENV"
+          echo '[profile.dev.package."*"]' > "$RUNNER_TEMP/fast.toml"
+          echo 'opt-level = 0' >> "$RUNNER_TEMP/fast.toml"
+          (cd tools/ci && python3 -m unittest test_system_libraries test_oldest_macos)
+      - name: Measure test executables and check macOS 12 imports without assembling a bundle
+        run: |
+          cargo xtask size --no-breakdown --json size.json
+          bin=$(jq -r .binary size.json)
+          runner="$(dirname "$bin")/bae-aex-runner"
+          for file in "$bin" "$runner"; do
+            test "$(lipo -archs "$file")" = x86_64
+            otool -l "$file" | grep -A5 LC_BUILD_VERSION
+          done
+          PYTHONPATH=tools/ci python3 -c 'from pathlib import Path; import sys,oldest_macos; sys.exit(oldest_macos.check_programs((12,0),map(Path,sys.argv[1:])))' "$bin" "$runner"
+      - name: Exercise the Intel executable and open a window if Metal is available
+        timeout-minutes: 5
+        if: ${{ !cancelled() && hashFiles('size.json') != '' }}
+        run: |
+          bin=$(jq -r .binary size.json)
+          "$bin" --version
+          if "$bin" gpu-info --json > gpu-info.json; then
+            jq -e '.selected' gpu-info.json
+            "$bin" --smoke-test 5
+          else
+            jq -e '.error | startswith("no usable GPU adapter found")' gpu-info.json
+            echo "::warning::No Metal adapter on this runner. The window test was skipped."
+          fi
+      - name: Architecture, updater, staging, B1 helper layout and rollback
+        if: ${{ !cancelled() }}
+        run: |
+          cfg="$RUNNER_TEMP/fast.toml"
+          cargo --config "$cfg" test --locked -p xtask -- intel_mac repository_budget_file_is_valid macos_bundle_layout
+          cargo --config "$cfg" test --locked -p bae-update --test updating -- intel_mac a_bundle_is_exchanged_as_a_whole
+          cargo --config "$cfg" test --locked -p bae-update --lib plugin_process_survives_bundle_upgrade_and_rollback
+      - name: GPU budget, plugin discovery and Rosetta hint
+        if: ${{ !cancelled() }}
+        run: |
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked --lib -p bae-gpu -p bae-media -p bae-aex-host -p bae-aex-runner -p bae-shell -- \
+            intel_mac discover_mode_zeroes_outputs what_is_not_there_leaves_no_handle
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: intel-test-results
+          path: |
+            size.json
+            gpu-info.json
+          retention-days: 7

@@ -58,9 +58,13 @@ def main():
     app = sys.argv[1]
     with open(os.path.join(app, "Contents/Info.plist"), "rb") as file:
         oldest = tuple(int(n) for n in plistlib.load(file)["LSMinimumSystemVersion"].split("."))[:2]
+    return check_programs(oldest, mac_programs(app))
+
+
+def check_programs(oldest, programs):
     need, bad = {}, False
     said = lambda *command: subprocess.run(command, capture_output=True, text=True).stdout
-    for path in mac_programs(app):
+    for path in programs:
         program = path.name
         for name, start in needed(said("dyld_info", "-fixups", path)).items(): need.setdefault(name, {})[program] = start
         system = built_for(said("otool", "-l", path))
