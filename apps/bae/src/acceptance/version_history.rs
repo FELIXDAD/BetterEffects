@@ -467,3 +467,26 @@ fn one_conflict_keeps_the_other_side_in_the_merge_dialog() {
     settle(&mut h);
     assert_eq!(name_of(&h, &comp), "Main cut");
 }
+
+#[test]
+fn teams_open_the_manual_connection_dialog() {
+    let mut h = gui();
+    assert!(h.state_mut().menu("shell.file.collaborate.teams"));
+    settle(&mut h);
+    assert!(find_text(&h, "Teams").is_some());
+    let button = find_text(&h, "Connect Manually...").expect("manual connection");
+    click_at(&mut h, button.center());
+    settle(&mut h);
+    for label in [
+        "Connect Manually",
+        "Address:",
+        "Project:",
+        "Token:",
+        "Shared Folder...",
+    ] {
+        assert!(find_text(&h, label).is_some(), "no {label}");
+    }
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    settle(&mut h);
+    assert!(find_text(&h, "Connect Manually").is_none());
+}
