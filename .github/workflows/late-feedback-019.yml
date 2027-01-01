@@ -1,0 +1,74 @@
+name: Check timeline, viewer and queue changes
+on:
+  push:
+    branches: [tmp/feedback-late-019-3]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: 0
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            cache: aarch64-apple-darwin-build
+            py: python3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 139
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 12 }
+      - run: |
+          cp tools/ci/feedback019size.py "$RUNNER_TEMP/"
+          echo "BASE=$(git rev-parse HEAD~10)" >> "$GITHUB_ENV"
+          echo "PRODUCT=$(git rev-parse HEAD~1)" >> "$GITHUB_ENV"
+          git switch --detach HEAD~1
+          rustup show
+          printf '[profile.dev.package."*"]\nopt-level=0\n[profile.dev.package.bae-track]\nopt-level=0\n' > "$RUNNER_TEMP/fast.toml"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: '${{ matrix.cache }}', save-if: false }
+      - name: Reproduce source trimming and clipped movie endpoints
+        run: |
+          set -euo pipefail
+          ui=crates/bae-ui-motion/src
+          git restore --source "$BASE" --worktree -- "$ui/footage_panel.rs" "$ui/timeline/layer_bar.rs"
+          trap 'git restore --worktree -- "$ui/footage_panel.rs" "$ui/timeline/layer_bar.rs"' EXIT
+          if cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-ui-motion --lib -- feedback019_footage_keys feedback019_a_long_movie --test-threads=1 2>&1 | tee "$RUNNER_TEMP/red.log"; then exit 1; fi
+          grep -q 'feedback019_footage_keys_and_the_first_handle_trim_the_source_only ... FAILED' "$RUNNER_TEMP/red.log"
+          grep -q 'feedback019_a_long_movie_can_be_moved_by_its_clipped_ends ... FAILED' "$RUNNER_TEMP/red.log"
+      - name: Check window bounds, tab state, viewer and timeline
+        if: always() && !cancelled()
+        run: |
+          set -o pipefail
+          cargo --config "$RUNNER_TEMP/fast.toml" test --no-fail-fast --locked -p bae-ui-motion -p bae-shell --lib -- feedback019_ the_in_and_out_points_are_dragged_in_the_ruler the_part_between_the_points_goes_into_the_open_comp only_what_is_between_the_points_plays layer_bar_drags_move_snap_and_trim short_bars_trim_both_ways_even_at_the_ends_of_the_comp saved_comps_and_times_come_back another_project_keeps_what_is_not_the_last_ones parent_pick_whip_shift_and_cmd_click batch_parent_whip_skips_the_selected_target an_expression_that_is_added_opens_the_way_to_it dragged_mask_vertices_snap_to_guides interrupted_gizmo_drag_discards_the_preview nested_remapped_motion_blur_keeps_only_unaffected_frames a_camera_drag_reaches_effect_layer_queries_before_release a_dragged_number_is_known_as_one_when_it_is_let_go a_dragged_number_never_shows_its_old_value_as_the_button_goes_up gpu_preview_renders_a_value_drag_in_the_background dragging_an_effect_ends_typing_in_the_search_field narrow_windows_scroll_instead_of_clipping --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/changed.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checks-mac
+          path: ${{ runner.temp }}/changed.log
+          retention-days: 2
+      - name: Lint updated UI crates
+        if: always() && !cancelled()
+        run: cargo --config "$RUNNER_TEMP/fast.toml" clippy --locked -p bae-ui-motion -p bae-shell --all-targets --no-deps -- -D warnings
+      - name: Measure both production builds on the same runner
+        run: |
+          set -euo pipefail
+          git diff --exit-code --stat HEAD
+          git switch --detach "$BASE"
+          ${{ matrix.py }} -u "$RUNNER_TEMP/feedback019size.py" base "$BASE"
+          git switch --detach "$PRODUCT"
+          ${{ matrix.py }} -u "$RUNNER_TEMP/feedback019size.py" product "$PRODUCT"
+          ${{ matrix.py }} -c 'import json,os,pathlib; a,b=[json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"reports"/n/"xtask.json").read_text())["bytes"] for n in ("base","product")];print("MAIN_BYTES",a,b,b-a)'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bytes-${{ runner.os }}
+          path: ${{ runner.temp }}/reports/
+          retention-days: 4
+          if-no-files-found: error
