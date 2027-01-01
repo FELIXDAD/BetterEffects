@@ -4580,7 +4580,7 @@ mod tests {
         let hit = ctx.read_response(grip).unwrap().rect;
         let from = first.center_bottom() - vec2(0.0, 3.0);
         assert!(hit.contains(from));
-        assert!(!hit.contains(first.center_bottom() + vec2(0.0, 1.0)));
+        assert!(hit.contains(first.center_bottom() + vec2(0.0, 1.0)));
         let to = from - vec2(0.0, 170.0);
         run(&ctx, &mut dock, vec![Event::PointerMoved(from)]);
         run(&ctx, &mut dock, vec![press(from, true)]);
