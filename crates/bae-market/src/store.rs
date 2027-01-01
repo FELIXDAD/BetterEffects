@@ -16,6 +16,10 @@ use bae_plugin::{DirSource, PluginManifest, PluginSettings, locale::Locale};
 use bae_update::patience::patiently;
 use serde::{Deserialize, Serialize};
 
+mod moving;
+pub(crate) use moving::JOURNAL;
+use moving::move_folder;
+
 use crate::files;
 use crate::staged::{COMING, GOING, passing};
 use crate::{Problem, Repository, Staged};
@@ -144,6 +148,27 @@ impl Store {
         }
     }
 
+    /// Before loading plug-ins, put back files left by an interrupted Windows move.
+    pub fn recover(&self) -> Result<(), Problem> {
+        if self.root.join(JOURNAL).try_exists()? {
+            drop(self.turn()?);
+        }
+        Ok(())
+    }
+
+    /// The plug-in whose files still need to go back, and where they are now.
+    pub fn interrupted(&self) -> Option<(String, PathBuf)> {
+        moving::interrupted(&self.root)
+    }
+
+    /// Recovery failure only holds back the affected plug-in, including on later scans.
+    pub fn prepare_scan(&self, runtime: &bae_plugin::PluginRuntime) {
+        if let Err(problem) = self.recover() {
+            tracing::error!("plug-in recovery: {}", problem.sentence());
+        }
+        runtime.set_interrupted(self.interrupted().map(|(id, _)| id));
+    }
+
     /// Unpacks a `.baeplugin` or a folder to be looked at ([`Staged`]).
     pub fn stage(&self, from: &Path) -> Result<Staged, Problem> {
         Staged::new(from, &self.root)
@@ -234,7 +259,7 @@ impl Store {
         if place.exists() {
             self.discard(&place)?;
         }
-        patiently(|| fs::rename(staged.folder(), &place))?;
+        patiently(|| move_folder(&self.root, staged.folder(), &place))?;
         self.write(&home, &record)?;
         let kept = there.as_ref().map(|t| home.join(t.version.to_string()));
         for old in versions(&home)? {
@@ -281,7 +306,9 @@ impl Store {
         }
         fs::create_dir_all(&kept)?;
         let name = old.file_name().expect("the folder of a version");
-        Ok(patiently(|| fs::rename(old, kept.join(name)))?)
+        Ok(patiently(|| {
+            move_folder(&self.root, old, &kept.join(name))
+        })?)
     }
 
     /// The version before takes the place of this one, which is kept in turn. Nothing is asked of
@@ -308,7 +335,7 @@ impl Store {
         if place.exists() {
             self.discard(&place)?;
         }
-        patiently(|| fs::rename(&kept, &place))?;
+        patiently(|| move_folder(&self.root, &kept, &place))?;
         let left = &now.record.version;
         record.unwanted = (*left > record.version).then(|| left.clone());
         record.before = Some(now.record.alone());
@@ -479,7 +506,7 @@ impl Store {
     /// Takes a folder away in one step, and then deletes it.
     fn discard(&self, folder: &Path) -> Result<(), Problem> {
         let going = passing(&self.root, GOING);
-        patiently(|| fs::rename(folder, &going))?;
+        patiently(|| move_folder(&self.root, folder, &going))?;
         // (Else it is deleted some other time: nobody looks there.)
         if let Err(error) = fs::remove_dir_all(&going) {
             tracing::info!("{}: {error}", going.display());
@@ -503,6 +530,7 @@ impl Store {
                 Err(fs::TryLockError::Error(_)) => break,
             }
         }
+        moving::recover(&self.root)?;
         self.sweep();
         Ok(Turn(file))
     }

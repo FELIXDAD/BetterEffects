@@ -24,6 +24,7 @@ fn kind(manifest: &PluginManifest) -> Kind {
         () if Level::of(manifest) != Level::Content => Kind::Script,
         () if !manifest.effects.is_empty() => Kind::Effect,
         () if !manifest.templates.is_empty() => Kind::Template,
+        () if manifest.presets.is_empty() && !manifest.fonts.is_empty() => Kind::Font,
         () if manifest.presets.is_empty() && !manifest.skins.is_empty() => Kind::Skin,
         () => Kind::Preset,
     }
@@ -139,6 +140,14 @@ pub fn enter(
         shelves,
         sealed,
         site,
+        languages: {
+            let all = manifest
+                .fonts
+                .iter()
+                .flat_map(|font| font.languages.clone());
+            let mut seen = std::collections::BTreeSet::new();
+            all.filter(|tag| seen.insert(tag.clone())).collect()
+        },
         tags: tags(about, locale),
         cover: Some(picture(
             about.cover.as_ref().ok_or_else(|| missing("cover"))?,
