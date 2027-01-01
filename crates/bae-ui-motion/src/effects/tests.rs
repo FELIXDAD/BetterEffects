@@ -801,6 +801,10 @@ fn a_row_too_wide_leaves_the_columns_where_they_are() {
 #[test]
 fn narrow_effect_titles_leave_space_before_reset() {
     let mut fx = Fx::new();
+    // Use BAE's body style for the effect label, just as the real shell
+    // does. Installing only the fonts leaves egui's larger default label
+    // paired with BAE's smaller Reset link.
+    bae_ui::theme::apply(&fx.ctx);
     let layer = fx.comp_with_layer();
     for name in ["ADBE Fill", "ADBE Tint", "ADBE Gaussian Blur 2"] {
         fx.apply(&layer, name);
@@ -837,7 +841,11 @@ fn narrow_effect_titles_leave_space_before_reset() {
             if let egui::Shape::Text(t) = &shape.shape {
                 if t.galley.text() == bae_ui::tr("Reset") {
                     let (end, name) = previous.expect("missing effect title");
-                    assert_ne!(name, "…", "no visible effect name at {ppp}x");
+                    assert_ne!(
+                        name, "…",
+                        "no visible name for effect {count} at {ppp}x, end {end}, Reset {:?}",
+                        t.pos
+                    );
                     assert_eq!(
                         *reset.get_or_insert(t.pos.x),
                         t.pos.x,
