@@ -27,6 +27,154 @@ fn write_extension(home: &Path, id: &str, name: &str) {
     bae_cep::signature::sign(&dir).unwrap();
 }
 
+fn scanned_app(home: &Path) -> App {
+    let mut builder = AppBuilder::new();
+    builder.insert_resource(bae_platform::AppDirs::under_root(home));
+    crate::assemble_modules(builder).build()
+}
+
+#[test]
+fn removed_ae_scripts_follow_the_menu_identity_not_the_scan_root() {
+    use bae_platform::discovered::{Discoveries, PANEL, SCRIPT};
+    use bae_ui_motion::scripts::{ScriptMenus, Whose};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = bae_platform::AppDirs::under_root(tmp.path());
+    dirs.create_all().unwrap();
+    let ae = tmp.path().join("26/Scripts");
+    let file = ae.join("Tools/Probe.jsx");
+    let panel = ae.join("ScriptUI Panels/Probe.jsx");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::create_dir_all(panel.parent().unwrap()).unwrap();
+    fs::write(&file, "1").unwrap();
+    fs::write(&panel, "this.add('button', undefined, 'Live probe');").unwrap();
+    let recent = dirs.config_file("recent-scripts.json");
+    fs::write(&recent, serde_json::to_vec(&[&file]).unwrap()).unwrap();
+
+    let app = scanned_app(tmp.path());
+    let scripts = app.resource::<ScriptMenus>().unwrap();
+    let windows = app.resource::<bae_script::ScriptWindows>().unwrap();
+    let list = app.resource::<Discoveries>().unwrap();
+    let menu = app.get_registry::<bae_ui::MenuItemSpec>().unwrap();
+    let scan = || scripts.search(|| vec![(Whose::AfterEffects, ae.clone())]);
+    assert_eq!(scan(), 2);
+    let ids = |kind| {
+        list.get()
+            .active
+            .iter()
+            .filter(|p| p.kind == kind)
+            .map(|p| p.id.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let plain = ids(SCRIPT);
+    let panels = ids(PANEL);
+    let key = menu
+        .snapshot()
+        .iter()
+        .find(|e| e.item().title == "Probe.jsx" && e.id().starts_with("menu.window."))
+        .unwrap()
+        .item()
+        .params["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(windows.panel_uses(&key, &panel));
+    assert!(list.set_removed(&plain, true));
+    assert_eq!(scan(), 1);
+    assert!(!menu.contains("motion.file.recent_script.0"));
+    assert!(windows.panel_uses(&key, &panel));
+    assert!(list.set_removed(&panels, true));
+    assert_eq!(scan(), 0);
+    assert!(!windows.panel_uses(&key, &panel));
+    assert!(!menu.contains(&format!("menu.window.{key}")));
+    assert_eq!(fs::read(&file).unwrap(), b"1");
+    assert_eq!(
+        fs::read_to_string(&panel).unwrap(),
+        "this.add('button', undefined, 'Live probe');"
+    );
+
+    let root = tmp.path().join("27/Scripts");
+    fs::create_dir_all(root.join("ScriptUI Panels")).unwrap();
+    fs::copy(&file, root.join("Probe.jsx")).unwrap();
+    let moved = root.join("ScriptUI Panels/Probe.jsx");
+    fs::copy(&panel, &moved).unwrap();
+    let again = scanned_app(tmp.path());
+    let menu = again.get_registry::<bae_ui::MenuItemSpec>().unwrap();
+    let scripts = again.resource::<ScriptMenus>().unwrap();
+    let scan = || scripts.search(|| vec![(Whose::Added, root.clone())]);
+    assert_eq!(scan(), 0);
+    assert_eq!(scan(), 0);
+    assert!(!menu.contains("motion.file.recent_script.0"));
+    assert!(
+        again
+            .resource::<Discoveries>()
+            .unwrap()
+            .set_removed(&(&plain | &panels), false)
+    );
+    assert_eq!(scan(), 2);
+    assert!(menu.contains(&format!("menu.window.{key}")));
+    assert!(
+        again
+            .resource::<bae_script::ScriptWindows>()
+            .unwrap()
+            .panel_uses(&key, &moved)
+    );
+    assert!(menu.contains("motion.file.recent_script.0"));
+}
+
+#[test]
+fn removed_ae_cep_bundle_stays_removed_when_signed_upgraded_and_renamed() {
+    use bae_platform::discovered::{CEP, Discoveries};
+
+    let tmp = tempfile::tempdir().unwrap();
+    write_extension(tmp.path(), "sample", "Sample");
+    let parent = tmp.path().join("data/CEP/extensions");
+    let original = parent.join("sample.panel");
+    fs::remove_file(original.join(bae_cep::signature::SIGNATURES)).unwrap();
+    let app = scanned_app(tmp.path());
+    let list = app.resource::<Discoveries>().unwrap();
+    let ids = list
+        .get()
+        .active
+        .iter()
+        .filter(|p| p.kind == CEP)
+        .map(|p| p.id.clone())
+        .collect();
+    assert!(list.set_removed(&ids, true));
+    let moved = parent.join("Another name");
+    fs::rename(original, &moved).unwrap();
+    let xml = moved.join("CSXS/manifest.xml");
+    let version = fs::read_to_string(&xml).unwrap().replace("1.0", "2.0");
+    fs::write(&xml, &version).unwrap();
+    bae_cep::signature::sign(&moved).unwrap();
+    let signature = fs::read(moved.join(bae_cep::signature::SIGNATURES)).unwrap();
+    let key = crate::cep::key_of("sample.panel");
+    let item = format!("menu.window.{key}");
+    let again = scanned_app(tmp.path());
+    let list = again.resource::<Discoveries>().unwrap();
+    let finder = again.resource::<Arc<crate::cep::Finder>>().unwrap();
+    let extensions = again.resource::<Arc<crate::cep::Extensions>>().unwrap();
+    let menu = again.get_registry::<bae_ui::MenuItemSpec>().unwrap();
+    finder.search();
+    assert!(!menu.contains(&item));
+    assert!(extensions.by_key(&key).is_none());
+    assert!(list.set_removed(&ids, false));
+    finder.search();
+    let loaded = extensions.by_key(&key).unwrap();
+    assert_eq!(loaded.bundle.version, "2.0");
+    assert!(menu.contains(&item));
+    assert!(list.set_removed(&ids, true));
+    finder.search();
+    assert!(extensions.by_key(&key).is_none());
+    assert!(!menu.contains(&item));
+    assert_eq!(fs::read_to_string(&xml).unwrap(), version);
+    assert_eq!(fs::read(moved.join("index.html")).unwrap(), b"<p>panel</p>");
+    assert_eq!(
+        fs::read(moved.join(bae_cep::signature::SIGNATURES)).unwrap(),
+        signature
+    );
+}
+
 #[test]
 fn third_party_panel_names_in_chinese() {
     if !in_child(
