@@ -182,6 +182,11 @@ struct Found {
 #[derive(Clone, Debug)]
 enum Drag {
     Cti,
+    /// Grab position on the footer thumb and the visible start at press.
+    TimeScroll {
+        origin: f32,
+        from: Time,
+    },
     /// The Time Navigator: its middle scrolls, an end zooms (`start` / `end`
     /// say which edges move); the shown span when the drag began.
     Navigator {
@@ -2058,6 +2063,14 @@ impl TimelinePanel {
             pos2(graph_right, body.bottom()),
         );
 
+        let time_scroll = if axis.span < info.duration {
+            self.scroll_time(ui, graph_area, foot, info.duration, &mut axis)
+        } else {
+            None
+        };
+        if time_scroll.is_none() && matches!(self.drag, Some(Drag::TimeScroll { .. })) {
+            self.drag = None;
+        }
         self.follow_ruler(ui, cx, &session, &info, &mut axis);
         #[cfg(test)]
         {
@@ -2531,6 +2544,9 @@ impl TimelinePanel {
         let render_time = session.lock().frame_render_time;
         let comp = Some((&info, &axis, indicator));
         self.footer(ui, foot, comp, graph_left, switches_x, render_time);
+        if let Some(bar) = time_scroll {
+            bar.paint(ui.painter(), axis.start);
+        }
         self.columns.scrollbar(ui, foot, cols);
 
         // Keyframe dialogs (modal; Enter and Esc are theirs).
