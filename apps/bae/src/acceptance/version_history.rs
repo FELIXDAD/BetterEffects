@@ -499,6 +499,53 @@ fn teams_open_the_manual_connection_dialog() {
     assert!(find_text(&h, "Connect Manually").is_none());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_links_offer_the_shared_folder_without_a_network_attempt() {
+    for entry in [
+        Some("Paste Invitation..."),
+        Some("Share This Project"),
+        None,
+    ] {
+        let mut h = gui();
+        if let Some(label) = entry {
+            assert!(h.state_mut().menu("shell.file.collaborate.teams"));
+            settle(&mut h);
+            let button = find_text(&h, label).expect("team link action");
+            click_at(&mut h, button.center());
+        } else {
+            bae_ui_collab::present_invitation(h.state().app.resources(), None);
+        }
+        settle(&mut h);
+        assert!(
+            find_text(
+                &h,
+                "Link sharing is not available on Linux yet. Use a shared folder."
+            )
+            .is_some()
+        );
+        assert!(find_texts(&h, |s| s.contains("Tailscale")).is_empty());
+        assert!(h.state().doc.sharing().is_none());
+        let open = find_text(&h, "Open Shared Folder...").expect("folder button");
+        if entry.is_some() {
+            click_at(&mut h, open.center());
+        } else {
+            key(&mut h, Modifiers::NONE, Key::Escape);
+        }
+        settle(&mut h);
+        assert_eq!(
+            h.state()
+                .dispatched
+                .iter()
+                .filter(|inv| inv.id == "collab.join")
+                .count(),
+            usize::from(entry.is_some())
+        );
+        assert!(find_text(&h, "Open Shared Folder...").is_none());
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn team_invitation_review_requires_an_explicit_click() {
     let mut h = gui();

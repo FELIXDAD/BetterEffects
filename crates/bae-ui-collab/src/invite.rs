@@ -326,6 +326,9 @@ impl Form {
     }
 
     pub(crate) fn paste(teams: &[Team]) -> Self {
+        if cfg!(target_os = "linux") {
+            return Self::default();
+        }
         let text = bae_platform::clipboard::text().unwrap_or_default();
         if let Some(invite) = Invitation::parse(text.trim()) {
             return Self::review(Some(invite));
@@ -467,6 +470,21 @@ impl Form {
     }
 
     pub(crate) fn ui(&mut self, ctx: &Context, id: Id, cx: &PanelContext<'_>) -> Answer {
+        // Linux has no secure invitation transport. Offer the existing
+        // folder picker before starting a job, probing routes or redeeming.
+        if cfg!(target_os = "linux") {
+            use dialog::{Alert, AlertButton, AlertKind};
+            let alert = Alert::new(
+                AlertKind::Info,
+                tr("Link sharing is not available on Linux yet. Use a shared folder."),
+                vec![
+                    AlertButton::new(tr("Cancel")).cancel().default(),
+                    AlertButton::new(tr("Open Shared Folder...")),
+                ],
+            );
+            let open = dialog::alert(ctx, id, &alert)? == 1;
+            return Some(open.then_some((ids::JOIN_FOLDER, serde_json::Value::Null)));
+        }
         if let Some(work) = self.pending.take() {
             self.start(ctx, cx, work);
         }
@@ -774,6 +792,13 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Enter an owner key to share this project.",
         "共享工程需要管理员钥匙。",
     ),
+    #[cfg(target_os = "linux")]
+    (
+        "Link sharing is not available on Linux yet. Use a shared folder.",
+        "Linux 版暂时不能用链接共享，请用共享文件夹。",
+    ),
+    #[cfg(target_os = "linux")]
+    ("Open Shared Folder...", "打开共享文件夹…"),
     ("Invite", "邀请同事"),
     ("Invite a Colleague", "邀请同事"),
     ("Join Project", "加入工程"),
