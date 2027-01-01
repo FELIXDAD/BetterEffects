@@ -1,0 +1,36 @@
+name: Check both QQ groups and download links on the release branch
+'on':
+  push:
+    branches: [tmp/train-links017-combined]
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+env:
+  CARGO_INCREMENTAL: '0'
+jobs:
+  links:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-latest
+          target: x86_64-pc-windows-msvc
+        - os: macos-26
+          target: aarch64-apple-darwin
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+      with: {ref: 'b4357251687ec82c73515b166182479603ed2d50', persist-credentials: false}
+    - run: rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: "${{ matrix.target }}-test", save-if: false}
+    - run: |
+        set -eo pipefail
+        test "$(git rev-parse HEAD)" = "b4357251687ec82c73515b166182479603ed2d50"
+        cargo fmt -p bae-platform -- --check
+        cargo test --locked -p bae-platform --lib the_front_page_has_the_same_links 2>&1 | tee links.log
+        grep 'the_front_page_has_the_same_links ... ok' links.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with: {name: "links-${{ matrix.os }}", path: links.log, retention-days: 7}
