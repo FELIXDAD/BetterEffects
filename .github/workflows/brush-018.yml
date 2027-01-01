@@ -1,0 +1,62 @@
+name: Focused collaboration and opening checks
+on:
+  push:
+    branches: ['tmp/gaps-018-check-*']
+permissions: { contents: read, actions: read }
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '3'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  sample:
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - run: |
+          rustup toolchain install || rustup show
+          git config core.longpaths true
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-brush-018
+          cache-on-failure: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: returned-strokes
+          path: ${{ runner.temp }}/probe
+          run-id: 53114208086
+          github-token: ${{ github.token }}
+      - run: |
+          set -euo pipefail
+          cargo fmt -p bae-model -p bae-motion -p bae-sync --check
+          export STROKE_PROBE="$RUNNER_TEMP/probe"
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("crates/bae-model/src/stage.rs")
+          s=p.read_text()
+          match="self.mend(sublayer, vv, &mut changes);"
+          assert match in s
+          p.write_text(s.replace(match, """let measured=std::time::Instant::now();
+                      self.mend(sublayer, vv, &mut changes);
+                      let spent = measured.elapsed();
+                      eprintln!("MEND us={}",spent.as_micros());
+                      assert!(spent.as_micros()<50_000);"""))
+          PY
+          cargo test --locked -p bae-motion --test stroke_reconcile -- --include-ignored --nocapture --test-threads=1 >stroke.log 2>&1 || { tail -30 stroke.log; exit 1; }
+          tail -10 stroke.log
+          cargo test --locked -p bae-sync --test segmented background_export >export.log 2>&1 || { tail -28 export.log; exit 1; }
+          cargo test --locked -p bae-sync --features test-nas --lib -- slow_compaction a_slow_scan_yields a_large_compaction a_lost_compaction a_deferred_compaction --test-threads=1 >idle.log 2>&1 || { tail -28 idle.log; exit 1; }
+          cargo test --locked -p bae-model --lib -- owned_snapshot >owned.log 2>&1 || { tail -28 owned.log; exit 1; }
+          cargo test --locked -p bae-model --test project -- roundtrip cross_project_references_load_on_open a_listed_sublayer_without_its_file_fails_the_open >roundtrip.log 2>&1 || { tail -28 roundtrip.log; exit 1; }
+          grep 'test result:' *.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: targeted-results
+          path: |
+            *.log
