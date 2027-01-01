@@ -1,0 +1,64 @@
+name: Check QQ groups in About and measure on the 0.2.17 candidate
+'on':
+  push:
+    branches: [tmp/train-qq017-joined]
+env:
+  BAE_BUILD_SHA: 7b4a6a77bce69afde01818c6cf2f7ae80607427a
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+  CARGO_TERM_COLOR: never
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+jobs:
+  measure:
+    name: ${{ matrix.desk }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - desk: windows
+          os: windows-latest
+          before: 53969408
+    timeout-minutes: 130
+    steps:
+    - uses: actions/checkout@v4
+      with: {fetch-depth: 2, persist-credentials: false}
+    - run: |
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        rustup toolchain install || rustup show
+    - if: runner.os == 'Windows'
+      uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: x86_64-pc-windows-msvc-build, save-if: false}
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop
+        python -m pip install -q pillow comtypes
+    - run: |
+        set -euo pipefail
+        if [ "$RUNNER_OS" = macOS ]; then
+          export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/bae --remap-path-prefix=$HOME=/home"
+        fi
+        cargo xtask size --json size-report.json 2>&1 | tee measure.log
+        bin=$(jq -r .binary size-report.json)
+        if [ "$RUNNER_OS" = Windows ]; then bin=$(cygpath -u "$bin"); fi
+        grep -aFq "$BAE_BUILD_SHA" "$bin"
+        echo "BAE release size change $(( $(jq -r .bytes size-report.json) - ${{ matrix.before }} )) bytes" | tee -a measure.log
+        if [ "$RUNNER_OS" = Windows ]; then
+          cp tools/train/about_shot.py tools/windows/
+          python -u tools/windows/about_shot.py "$(cygpath -w "$bin")" 2>&1 | tee about.log
+        fi
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: qq-${{ matrix.desk }}
+        path: |
+          size-report.json
+          measure.log
+          about.log
+          about/*.png
+          about/*.json
+
+        retention-days: 7
