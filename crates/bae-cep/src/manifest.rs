@@ -21,6 +21,7 @@ pub struct Bundle {
     pub folder: PathBuf,
     /// `<Host Name="AEFT" Version="…"/>` and the others.
     pub hosts: Vec<(String, VersionRange)>,
+    pub required_runtimes: Vec<(String, VersionRange)>,
     pub extensions: Vec<Extension>,
     /// `locale/…/messages.properties` for the resolved locale
     /// (`CSInterface.initResourceBundle`).
@@ -59,6 +60,9 @@ pub struct Extension {
     pub main_path: Option<PathBuf>,
     /// Query and fragment for navigation only, never part of a disk path.
     pub main_suffix: String,
+    /// The two unmerged ExtensionData elements, including markup and CDATA.
+    pub default_data_xml: String,
+    pub special_data_xml: String,
     /// The host script evaluated in ExtendScript (`<ScriptPath>`), absolute.
     pub script_path: Option<PathBuf>,
     /// Width × height in pixels.
@@ -175,6 +179,20 @@ pub fn parse(
         .flat_map(|n| n.descendants().filter(|n| n.has_tag_name("Host")))
         .map(|n| (attr(n, "Name"), VersionRange::parse(&attr(n, "Version"))))
         .collect();
+    let required_runtimes = child(root, "ExecutionEnvironment")
+        .and_then(|env| child(env, "RequiredRuntimeList"))
+        .into_iter()
+        .flat_map(|list| {
+            list.children()
+                .filter(|n| n.has_tag_name("RequiredRuntime"))
+        })
+        .map(|n| {
+            (
+                attr(n, "Name"),
+                VersionRange::parse(n.attribute("Version").unwrap_or_default()),
+            )
+        })
+        .collect();
     let listed: Vec<(String, Option<String>)> = child(root, "ExtensionList")
         .into_iter()
         .flat_map(|list| list.children().filter(|c| c.has_tag_name("Extension")))
@@ -248,6 +266,11 @@ pub fn parse(
             Some("Custom") => UiKind::Custom,
             _ => UiKind::Invisible,
         };
+        let data_xml = |info| {
+            child(info, "ExtensionData")
+                .map(|node| xml[node.range()].to_owned())
+                .unwrap_or_default()
+        };
         extensions.push(Extension {
             id,
             version,
@@ -257,6 +280,8 @@ pub fn parse(
                 .filter(|m| !m.is_empty()),
             main_path: resolve(page),
             main_suffix: suffix.to_owned(),
+            default_data_xml: shared.map(data_xml).unwrap_or_default(),
+            special_data_xml: specific.map(data_xml).unwrap_or_default(),
             script_path: text(&["Resources", "ScriptPath"]).and_then(|p| resolve(&p)),
             size: size("Size"),
             min_size: size("MinSize"),
@@ -287,6 +312,7 @@ pub fn parse(
         version: attr(root, "ExtensionBundleVersion"),
         folder: folder.to_owned(),
         hosts,
+        required_runtimes,
         extensions,
         messages: messages.clone(),
     })

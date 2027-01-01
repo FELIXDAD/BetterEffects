@@ -10,7 +10,28 @@ use crate::manifest::{Bundle, Extension, UiKind};
 
 /// The CEP runtime After Effects 26 ships (`getCurrentApiVersion`, the
 /// `com.adobe.CSXS.12` settings).
-pub const CEP_VERSION: (u32, u32, u32) = (12, 0, 0);
+pub const CEP_VERSION: (u32, u32, u32) = (12, 0, 1);
+
+/// Settings folders identify a major or minor release. Use the measured
+/// AE patch when it matches, and respect an explicit patch (including 0).
+pub fn app_version(selected: &str) -> String {
+    const DEFAULT: &str = "26.2.1";
+    if selected.is_empty() || selected == "26" || selected == "26.2" {
+        return DEFAULT.to_owned();
+    }
+    let mut parts = [0u16; 3];
+    for (i, part) in selected.split('.').enumerate() {
+        let (Some(slot), Ok(value)) = (parts.get_mut(i), part.parse()) else {
+            return DEFAULT.to_owned();
+        };
+        *slot = value;
+    }
+    let [major, minor, micro] = parts;
+    if major == 0 {
+        return DEFAULT.to_owned();
+    }
+    format!("{major}.{minor}.{micro}")
+}
 
 /// The app's look, for `appSkinInfo` (sRGB, 0–255).
 #[derive(Clone, Debug, PartialEq)]
@@ -25,7 +46,7 @@ pub struct Skin {
 /// The host as panels see it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Host {
-    /// The AE version BAE answers as (`26.2.0`).
+    /// The AE version BAE answers as (`26.2.1` by default).
     pub version: String,
     /// `en_US`, `zh_CN`.
     pub locale: String,
@@ -67,7 +88,8 @@ pub fn environment(host: &Host) -> String {
 /// `getCurrentApiVersion()`'s JSON.
 pub fn api_version() -> String {
     let (major, minor, micro) = CEP_VERSION;
-    json!({"major": major, "minor": minor, "micro": micro}).to_string()
+    json!({"major": major.to_string(), "minor": minor.to_string(), "micro": micro.to_string()})
+        .to_string()
 }
 
 /// `path` as the `file:` URI `getSystemPath` returns (CSInterface decodes
@@ -126,8 +148,33 @@ fn kind_name(kind: UiKind) -> &'static str {
     }
 }
 
+fn runtime_bound(bound: &crate::version::Bound) -> Value {
+    let mut parts = bound.version.splitn(4, '.');
+    let mut number = || {
+        parts
+            .next()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0)
+    };
+    let (major, minor, micro) = (number(), number(), number());
+    json!({
+        "version": {"major": major, "minor": minor, "micro": micro, "special": parts.next().unwrap_or_default()},
+        "inclusive": bound.inclusive,
+    })
+}
+
 /// One entry of `getExtensions()` (CSInterface's `Extension`).
 pub fn extension_info(bundle: &Bundle, extension: &Extension) -> Value {
+    let runtimes: Vec<_> = bundle
+        .required_runtimes
+        .iter()
+        .map(|(name, range)| {
+            json!({"name": name, "versionRange":{
+                "lowerBound": range.min.as_ref().map(runtime_bound),
+                "upperBound": range.max.as_ref().map(runtime_bound),
+            }})
+        })
+        .collect();
     let size = |s: Option<[u32; 2]>| s.map(|[w, h]| json!({"width": w, "height": h}));
     json!({
         "id": extension.id,
@@ -141,9 +188,9 @@ pub fn extension_info(bundle: &Bundle, extension: &Extension) -> Value {
         "minHeight": extension.min_size.map(|s| s[1]),
         "maxWidth": extension.max_size.map(|s| s[0]),
         "maxHeight": extension.max_size.map(|s| s[1]),
-        "defaultExtensionDataXml": "",
-        "specialExtensionDataXml": "",
-        "requiredRuntimeList": [],
+        "defaultExtensionDataXml": extension.default_data_xml,
+        "specialExtensionDataXml": extension.special_data_xml,
+        "requiredRuntimeList": runtimes,
         "isAutoVisible": extension.auto_visible,
         "isPluginExtension": false,
         "size": size(extension.size),
@@ -157,7 +204,7 @@ mod tests {
     #[test]
     fn environment_and_paths_in_cep_shapes() {
         let host = Host {
-            version: "26.2.0".into(),
+            version: app_version("26.2"),
             locale: "zh_CN".into(),
             skin: Skin {
                 panel_background: [35, 35, 35],
@@ -169,7 +216,7 @@ mod tests {
         };
         let env: Value = serde_json::from_str(&environment(&host)).unwrap();
         assert_eq!(env["appName"], "AEFT");
-        assert_eq!(env["appVersion"], "26.2.0");
+        assert_eq!(env["appVersion"], "26.2.1");
         assert_eq!(
             env["appSkinInfo"]["panelBackgroundColor"]["color"]["red"],
             35
@@ -184,6 +231,63 @@ mod tests {
             "file:///C:/Program%20Files/Adobe"
         );
         let api: Value = serde_json::from_str(&api_version()).unwrap();
-        assert_eq!(api["major"], 12);
+        assert_eq!(api, json!({"major":"12", "minor":"0", "micro":"1"}));
+    }
+
+    #[test]
+    fn selected_ae_release_and_measured_default() {
+        for selected in ["", "26", "26.2", "26.2.1", "x", "20..5", "1.2.3.4"] {
+            assert_eq!(app_version(selected), "26.2.1");
+        }
+        assert_eq!(app_version("25"), "25.0.0");
+        assert_eq!(app_version("25.4"), "25.4.0");
+        assert_eq!(app_version("26.2.0"), "26.2.0");
+        assert_eq!(app_version("25.4.3"), "25.4.3");
+    }
+
+    #[test]
+    fn extension_info_reports_manifest_runtimes_and_only_this_hosts_data() {
+        let xml = r#"<ExtensionManifest>
+          <ExtensionList><Extension Id="one"/><Extension Id="two"/></ExtensionList>
+          <ExecutionEnvironment><RequiredRuntimeList>
+            <RequiredRuntime Name="CSXS" Version="9.0"/>
+            <RequiredRuntime Name="Other" Version="(1.2.3.rc,4]"/>
+          </RequiredRuntimeList></ExecutionEnvironment>
+          <DispatchInfoList>
+            <Extension Id="one">
+              <DispatchInfo><ExtensionData><Title>A &amp; B</Title></ExtensionData></DispatchInfo>
+              <DispatchInfo Host="AEFT"><ExtensionData><![CDATA[<a/>]]></ExtensionData></DispatchInfo>
+              <DispatchInfo Host="PPRO"><ExtensionData>elsewhere</ExtensionData></DispatchInfo>
+            </Extension>
+            <Extension Id="two"><DispatchInfo/></Extension>
+          </DispatchInfoList>
+        </ExtensionManifest>"#;
+        let bundle =
+            crate::manifest::parse(Path::new("/x"), xml, &Default::default(), "AEFT").unwrap();
+        let info = extension_info(&bundle, &bundle.extensions[0]);
+        assert_eq!(
+            info["defaultExtensionDataXml"],
+            "<ExtensionData><Title>A &amp; B</Title></ExtensionData>"
+        );
+        assert_eq!(
+            info["specialExtensionDataXml"],
+            "<ExtensionData><![CDATA[<a/>]]></ExtensionData>"
+        );
+        let list = &info["requiredRuntimeList"];
+        assert_eq!(
+            list[0],
+            json!({"name":"CSXS", "versionRange":{
+                "lowerBound":{"version":{"major":9,"minor":0,"micro":0,"special":""},"inclusive":true},
+                "upperBound":null
+            }})
+        );
+        let other = &list[1]["versionRange"];
+        assert_eq!(other["lowerBound"]["version"]["special"], "rc");
+        assert_eq!(other["lowerBound"]["inclusive"], false);
+        assert_eq!(other["upperBound"]["version"]["major"], 4);
+        assert_eq!(other["upperBound"]["inclusive"], true);
+        let empty = extension_info(&bundle, &bundle.extensions[1]);
+        assert_eq!(empty["defaultExtensionDataXml"], "");
+        assert_eq!(empty["specialExtensionDataXml"], "");
     }
 }

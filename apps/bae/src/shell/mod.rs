@@ -3268,7 +3268,12 @@ impl Shell {
             && let Some(extensions) = self.app.resource::<Arc<crate::cep::Extensions>>()
         {
             let extensions = extensions.clone();
-            let environment = crate::cep::PageInfo::new(extensions, self.cep_host()).environment();
+            let environment = crate::cep::PageInfo::new(
+                extensions,
+                self.cep_host(),
+                self.prefs.current().str(bae_prefs::keys::AE_VERSION),
+            )
+            .environment();
             self.cep
                 .broadcast(|id| bae_cep::bridge::set_environment(&environment, id));
         }
@@ -4092,7 +4097,11 @@ impl Shell {
         if let Some(panel) = drawn.refocus {
             *host.refocus.lock().unwrap() = Some(panel);
         }
-        let pages = crate::cep::PageInfo::new(extensions, host);
+        let pages = crate::cep::PageInfo::new(
+            extensions,
+            host,
+            self.prefs.current().str(bae_prefs::keys::AE_VERSION),
+        );
         // A floating panel's page goes into its window.
         let floats = self.floats.clone();
         let main = view.window.clone();

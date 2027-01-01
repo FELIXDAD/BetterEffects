@@ -24,7 +24,8 @@ use crate::i18n::tr;
 /// (FMT's folder picker) waits for the user: a day stands for none.
 pub const EVAL_TIME_LIMIT: f64 = 86_400.0;
 
-/// The After Effects version BAE answers as (host ranges, `appVersion`).
+/// Compatibility target for discovery. Choosing an AE settings folder
+/// changes what pages report, never which panels qualify for loading.
 pub const HOST_VERSION: &str = "26.2.0";
 
 /// An extension BAE loaded.
@@ -1279,12 +1280,10 @@ pub struct PageInfo {
     common_files: PathBuf,
     documents: PathBuf,
     executable: PathBuf,
-    /// `getExtensions()`.
-    infos: Vec<serde_json::Value>,
 }
 
 impl PageInfo {
-    pub fn new(extensions: Arc<Extensions>, host: Arc<HostCalls>) -> Self {
+    pub fn new(extensions: Arc<Extensions>, host: Arc<HostCalls>, ae_version: &str) -> Self {
         use bae_ui::theme::color;
         // As the skin draws them (CEP panels match the host's colors).
         let rgb = |c: egui::Color32| {
@@ -1292,7 +1291,7 @@ impl PageInfo {
             [c.r(), c.g(), c.b()]
         };
         let described = bae_cep::host::Host {
-            version: HOST_VERSION.to_owned(),
+            version: bae_cep::host::app_version(ae_version),
             locale: locale().to_owned(),
             skin: bae_cep::host::Skin {
                 panel_background: rgb(color::PANEL),
@@ -1327,9 +1326,6 @@ impl PageInfo {
             common_files,
             documents: home.join("Documents"),
             executable: std::env::current_exe().unwrap_or_default(),
-            infos: (extensions.all().iter())
-                .map(|l| bae_cep::host::extension_info(&l.bundle, &l.extension))
-                .collect(),
             extensions,
             host,
         }
@@ -1362,7 +1358,14 @@ impl PageInfo {
                 },
                 &loaded.bundle.folder,
             ),
-            extensions: self.infos.clone(),
+            // PageInfo is prepared every frame. Build manifest JSON only
+            // when a page actually needs the bridge.
+            extensions: self
+                .extensions
+                .all()
+                .iter()
+                .map(|l| bae_cep::host::extension_info(&l.bundle, &l.extension))
+                .collect(),
             resource_bundle: json!(loaded.bundle.messages),
             title: loaded.extension.menu.clone().unwrap_or_default(),
             host_origin: host_origin(),
