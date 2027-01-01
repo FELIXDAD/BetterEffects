@@ -35,6 +35,7 @@ use crate::error::SyncError;
 use crate::protocol::{DocKey, Message};
 use crate::transport::{LinkNotes, NotWritten, Transport};
 
+mod idle;
 pub(crate) mod live;
 mod read;
 mod resume;
@@ -637,6 +638,7 @@ pub struct DirTransport {
     last_poll: Option<Instant>,
     /// The last desktop scan outlasted the usual poll interval.
     slow_scan: bool,
+    idle: idle::Idle,
     /// When the heartbeats were last looked at, with or without a scan.
     last_look: Option<Instant>,
     wake: Arc<AtomicBool>,
@@ -950,6 +952,7 @@ impl DirTransport {
             poll_now: true,
             last_poll: None,
             slow_scan: false,
+            idle: idle::Idle::default(),
             last_look: None,
             wake: Arc::new(AtomicBool::new(false)),
             heard: Arc::default(),
@@ -1282,6 +1285,7 @@ impl DirTransport {
     fn poll(&mut self) {
         let started = Instant::now();
         self.stats.polls += 1;
+        self.idle.scan_ok = true;
         #[cfg(feature = "watch")]
         self.watch_new_dirs();
         let full = self.config.full_check_every > 0
@@ -1396,6 +1400,9 @@ impl DirTransport {
             self.last_poll = Some(Instant::now());
             self.last_look = self.last_poll;
         }
+        if self.slow_scan || self.idle.armed {
+            self.check_idle_compaction();
+        }
     }
 
     /// The base snapshots of a project that is one file, whenever somebody
@@ -1455,6 +1462,7 @@ impl DirTransport {
 
     fn note(&mut self, r: Result<(), SyncError>) {
         if let Err(e) = r {
+            self.idle.scan_ok = false;
             self.set_error(e.to_string());
         }
     }
@@ -1933,7 +1941,7 @@ impl DirTransport {
         } else {
             f.seek(SeekFrom::Start(header_len))
                 .map_err(SyncError::io(path))?;
-            if self.resume.is_some() {
+            if self.resume.is_some() || self.live.is_some() {
                 proof = Proof::new(&f, None);
             }
         }
@@ -2100,15 +2108,15 @@ impl DirTransport {
             // answer (`awaited`).
             own.snapshot_requested = Some(own.len);
         }
-        let threshold = self
-            .config
-            .compact_min_bytes
-            .max(own.compacted_len.saturating_mul(self.config.compact_ratio));
+        let threshold = own.threshold(&self.config);
         // On a slow share, replacing a growing log would force every peer
         // catching up to start over. Repair and takeover are independent.
-        if !self.slow_scan && own.len > threshold && own.len <= self.config.compact_max_bytes as u64
-        {
-            self.request_snapshot(doc);
+        if own.len > threshold && own.len <= self.config.compact_max_bytes as u64 {
+            if self.slow_scan {
+                self.idle.armed |= own.len > threshold.saturating_mul(4);
+            } else if !self.idle.requested.contains_key(doc) {
+                self.request_snapshot(doc);
+            }
         }
         Ok(())
     }
@@ -2132,6 +2140,7 @@ impl DirTransport {
     /// (`unsplittable`) asks as for [`Repair::Large`], whatever made it fall
     /// behind: the snapshot to rewrite it with is no smaller.
     fn fell_behind(&mut self, doc: &DocKey, repair: Repair) {
+        self.idle.requested.remove(doc);
         if self.newer.contains_key(doc) {
             // Nothing is written for it at all.
             return;
@@ -2335,6 +2344,7 @@ impl DirTransport {
     /// the log it rewrites) is over [`DirConfig::defer_exports_over`] and
     /// the app is busy, once it is quiet ([`release_deferred`](Self::release_deferred)).
     fn ask_for_snapshot(&mut self, doc: &DocKey, size: u64) {
+        self.idle.requested.remove(doc);
         if let Some(activity) = &self.config.activity
             && size > self.config.defer_exports_over
         {
@@ -2542,7 +2552,7 @@ impl DirTransport {
             f.write_all(&bytes)?;
             let (size, tail) = body(&mut f, &tmp, &bytes)?;
             let len = bytes.len() as u64 + size;
-            let proof = if self.resume.is_some() {
+            let proof = if self.resume.is_some() || self.live.is_some() {
                 Proof::new(&f, tail)
             } else {
                 Proof::default()
@@ -3373,6 +3383,13 @@ impl DirTransport {
 
 impl Transport for DirTransport {
     fn send_snapshot_of(&mut self, doc: &DocKey, source: &LoroDoc) -> bool {
+        if self.idle.requested.remove(doc).is_some()
+            && !self.behind.contains_key(doc)
+            && !self.too_large.contains_key(doc)
+        {
+            self.compact_if_idle(doc, source);
+            return true;
+        }
         if self.is_read_only() || source.is_shallow() {
             return false;
         }
@@ -3490,6 +3507,7 @@ impl Transport for DirTransport {
         // Its log path is another document's log: not ours to delete.
         let shared = self.same_files.remove(doc).is_some();
         self.own.remove(doc);
+        self.idle.requested.remove(doc);
         self.behind.remove(doc);
         self.too_large.remove(doc);
         self.unsplittable.remove(doc);
@@ -6009,6 +6027,139 @@ mod tests {
         t.finish_scan(Duration::from_millis(20));
         t.send(updates(&b.v2, &b.update)).unwrap();
         assert_eq!(requests(&mut t), 1);
+    }
+
+    fn slow_writer(dir: &Path) -> (DirTransport, Activity, LoroDoc) {
+        let clock = quiet_clock();
+        let mut t = transport(dir, "a", deferring(&clock, 0, Duration::ZERO));
+        let _front = t.start_live(Arc::new(|| {})).unwrap();
+        drain(&mut t);
+        t.finish_scan(Duration::from_secs(2));
+        let b = blobs();
+        t.send(updates(&b.v1, &b.snap1)).unwrap();
+        for _ in 0..16 {
+            t.send(updates(&b.v2, &b.update)).unwrap();
+        }
+        // Elapse the live writer's own cooldown without sleeping.
+        t.live.as_mut().unwrap().wrote = None;
+        assert!(t.idle.armed);
+        assert!(t.inbox.is_empty());
+        (t, clock, LoroDoc::from_snapshot(&b.snap2).unwrap())
+    }
+
+    fn quiet_scans(t: &mut DirTransport, clock: &Activity) -> usize {
+        for _ in 0..3 {
+            clock.advance(Duration::from_secs(2));
+            t.finish_scan(Duration::from_secs(2));
+        }
+        queued_requests(t)
+    }
+
+    #[test]
+    fn slow_compaction_needs_more_than_four_thresholds_and_quiet_scans() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, clock, doc) = slow_writer(tmp.path());
+        let original = t.own[&root()].len;
+        let threshold = t.own[&root()].threshold(&t.config);
+        for size in [threshold, 4 * threshold] {
+            t.own.get_mut(&root()).unwrap().len = size;
+            assert_eq!(quiet_scans(&mut t, &clock), 0);
+        }
+        t.own.get_mut(&root()).unwrap().len = original;
+        for _ in 0..4 {
+            clock.advance(Duration::from_secs(90));
+            clock.touch();
+            t.finish_scan(Duration::from_secs(2));
+            assert_eq!(queued_requests(&mut t), 0, "no forced export");
+        }
+        t.queued_bytes().store(100, Ordering::Release);
+        assert_eq!(quiet_scans(&mut t, &clock), 0);
+        t.queued_bytes().store(0, Ordering::Release);
+        let mut peer = transport(tmp.path(), "b", quick());
+        let _ = drain(&mut peer);
+        let generation = t.own[&root()].generation.clone();
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        assert_eq!(quiet_scans(&mut t, &clock), 0);
+        assert!(t.send_snapshot_of(&root(), &doc));
+        assert_eq!(t.stats.compactions, 1);
+        assert_ne!(t.own[&root()].generation, generation);
+        assert_eq!(quiet_scans(&mut t, &clock), 0);
+        let copy = LoroDoc::new();
+        for msg in drain(&mut peer) {
+            if let Message::Snapshot { data, .. } = msg {
+                copy.import(&data).unwrap();
+            }
+        }
+        assert_eq!(copy.oplog_vv(), doc.oplog_vv());
+        assert_eq!(copy.get_deep_value(), doc.get_deep_value());
+        eprintln!(
+            "slow compaction: before={original} after={} replacements={}",
+            t.own[&root()].len,
+            t.stats.compactions
+        );
+    }
+
+    #[test]
+    fn slow_compaction_checks_peer_edits_and_rechecks_before_rename() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, clock, doc) = slow_writer(tmp.path());
+        let path = t.log_path(&root());
+        let before = fs::read(&path).unwrap();
+        let mut peer = transport(tmp.path(), "b", quick());
+        let mut state = crate::PresenceState::default();
+        state.extra.insert("preview".into(), serde_json::json!({}));
+        let presence = |state: crate::PresenceState, seq| Message::Presence {
+            client: ClientId::new("b").unwrap(),
+            seq,
+            ttl_ms: 60_000,
+            state: Some(serde_json::to_vec(&state).unwrap()),
+        };
+        peer.send(presence(state, 1)).unwrap();
+        assert_eq!(quiet_scans(&mut t, &clock), 0);
+        peer.send(presence(Default::default(), 2)).unwrap();
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        let active = clock.clone();
+        seam::set(move |point, _| {
+            if point == seam::Point::FreshWrite {
+                active.touch()
+            }
+        });
+        assert!(t.send_snapshot_of(&root(), &doc));
+        seam::clear();
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(t.behind.is_empty());
+        assert_eq!(quiet_scans(&mut t, &clock), 0, "back off");
+        clock.advance(Duration::from_secs(30));
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        let b = blobs();
+        peer.send(updates(&b.v1, &b.snap1)).unwrap();
+        assert!(t.send_snapshot_of(&root(), &doc));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(t.stats.compactions, 0);
+    }
+
+    #[test]
+    fn slow_compaction_keeps_an_uncovered_or_replaced_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, clock, doc) = slow_writer(tmp.path());
+        let path = t.log_path(&root());
+        let before = fs::read(&path).unwrap();
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        assert!(t.send_snapshot_of(&root(), &LoroDoc::new()));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        clock.advance(Duration::from_secs(30));
+        assert_eq!(quiet_scans(&mut t, &clock), 1);
+        seam::set(move |point, path| {
+            if point == seam::Point::FreshWrite {
+                fs::rename(path, path.with_extension("old")).unwrap();
+                fs::copy(path.with_extension("old"), path).unwrap();
+            }
+        });
+        assert!(t.send_snapshot_of(&root(), &doc));
+        seam::clear();
+        assert_eq!(t.stats.compactions, 0);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(t.behind.is_empty());
     }
 
     #[test]
