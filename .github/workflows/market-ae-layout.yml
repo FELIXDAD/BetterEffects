@@ -1,0 +1,33 @@
+name: Check installed group layout
+on:
+  push:
+    branches: [tmp/market018-ae-layout]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: sketch
+          persist-credentials: false
+      - run: |
+          import subprocess,pathlib,tempfile
+          root = pathlib.Path("sketch").resolve()
+          chrome = pathlib.Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+          for item in ["zh", "dialog", "en", "zh150", "en150"]:
+              scale = 1.5 if item.endswith("150") else 1
+              profile = tempfile.mkdtemp()
+              shot = (root / (item + ".png"))
+              subprocess.run([chrome,"--headless=new","--disable-sync","--no-first-run","--no-default-browser-check",
+                  "--disable-background-networking","--disable-gpu","--user-data-dir="+profile,
+                  "--force-device-scale-factor="+str(scale),"--hide-scrollbars","--window-size=1220,816",
+                  "--screenshot="+str(shot),(root/"installed.html").as_uri()+"?"+item], check=True, timeout=30)
+              assert shot.stat().st_size>20000
+        shell: python
+      - uses: actions/upload-artifact@v4
+        with:
+          name: layout
+          path: sketch/*.png
