@@ -169,7 +169,7 @@ pub(crate) struct Asked<'a> {
 }
 
 /// PF_ExtendedSuiteTool. Keep these wire IDs independent of toolbar order.
-fn tool_id(tool: crate::tools::Tool) -> u8 {
+pub(crate) fn tool_id(tool: crate::tools::Tool) -> u8 {
     use crate::tools::Tool::*;
     match tool {
         Selection => 1,
@@ -218,7 +218,7 @@ fn tool_id(tool: crate::tools::Tool) -> u8 {
     }
 }
 
-fn toolbar_tool(id: u8) -> Option<crate::tools::Tool> {
+pub(crate) fn toolbar_tool(id: u8) -> Option<crate::tools::Tool> {
     use crate::tools::Group;
     if id == 0 {
         return None;
