@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 bae-app.workspace = true
+bae-cep.workspace = true
 bae-market.workspace = true
 # The pictures: the decoders are in the program already.
 bae-media.workspace = true
@@ -27,7 +28,8 @@ png.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 
-[dev-dependencies]
 bae-model.workspace = true
+
+[dev-dependencies]
 egui_kittest.workspace = true
 tempfile.workspace = true

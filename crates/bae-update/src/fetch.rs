@@ -231,17 +231,70 @@ pub fn is_missing(url: &str) -> bool {
 
 /// The file at `url` as text, of at most `limit` bytes. A lone address has a minute.
 pub fn text(url: &str, limit: u64) -> Result<String, Problem> {
+    Ok(request_text(url, limit, None)?.0)
+}
+
+/// Ask for a signed document only if it changed. The caller must already
+/// hold the verified body for the same address before sending its tag.
+pub fn conditional_text(
+    url: &str,
+    limit: u64,
+    tag: &str,
+) -> Result<Option<(String, String)>, Problem> {
+    let (text, meta) = request_text(url, limit, Some(tag))?;
+    let (status, next) = meta.split_once('\t').ok_or(Problem::NotSigned)?;
+    match status {
+        "304" if valid_tag(tag) => Ok(None),
+        "200" => Ok(Some((
+            text,
+            if valid_tag(next) {
+                next.into()
+            } else {
+                String::new()
+            },
+        ))),
+        _ => Err(Problem::NotSigned),
+    }
+}
+
+fn valid_tag(s: &str) -> bool {
+    let s = s.strip_prefix("W/").unwrap_or(s);
+    (2..=512).contains(&s.len())
+        && s.starts_with('"')
+        && s.ends_with('"')
+        && s.as_bytes()[1..s.len() - 1]
+            .iter()
+            .all(|b| b.is_ascii_graphic() && *b != b'"')
+}
+
+fn request_text(url: &str, limit: u64, tag: Option<&str>) -> Result<(String, String), Problem> {
     let mut command = curl(url, DEADLINE.get().is_some());
+    if let Some(tag) = tag {
+        if valid_tag(tag) {
+            command.args(["--header", &format!("If-None-Match: {tag}")]);
+        }
+        command.args(["--write-out", "\n%{http_code}\t%header{etag}"]);
+    }
     command
         .args(["--location", "--max-time", "60"])
         .args(["--max-filesize", &limit.to_string()])
         .arg(url);
     let answer = curl::answer(&mut command, DEADLINE.get())
         .map_err(|e| Problem::NoConnection(e.to_string()))?;
-    match answer.status.success() {
-        true => String::from_utf8(answer.stdout).map_err(|_| Problem::NotSigned),
-        false => Err(failed(answer.status.code(), &answer.stderr)),
+    if !answer.status.success() {
+        return Err(failed(answer.status.code(), &answer.stderr));
     }
+    let mut text = String::from_utf8(answer.stdout).map_err(|_| Problem::NotSigned)?;
+    let mut meta = String::new();
+    if tag.is_some() {
+        let start = text.rfind('\n').ok_or(Problem::NotSigned)?;
+        meta = text.split_off(start + 1);
+        text.pop();
+    }
+    if text.len() as u64 > limit {
+        return Err(Problem::NotSigned);
+    }
+    Ok((text, meta))
 }
 
 /// A download that ends with whoever started it.

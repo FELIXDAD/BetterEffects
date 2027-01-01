@@ -155,10 +155,14 @@ pub struct EffectPackage {
 pub struct Package {
     /// The manifest.
     pub manifest: PluginManifest,
+    /// Typed data in manifest order, shared with the host without reparsing it.
+    pub data: Vec<crate::data::Payload>,
     /// Effects, in manifest order.
     pub effects: Vec<EffectPackage>,
     /// Script module and the manifest entries it implements.
     pub scripts: Option<crate::scripts::ScriptPackage>,
+    /// One verified module per tool, in manifest order.
+    pub tools: Vec<std::sync::Arc<bae_script::CompiledModule>>,
     /// Its Chinese.
     pub locale: Locale,
     /// Warnings (errors make [`Package::load`] fail).
@@ -173,19 +177,20 @@ impl Package {
     /// Loads and checks a package. On failure every diagnostic found is returned
     /// (manifest problems first, then shader problems).
     pub fn load(source: &dyn PackageSource) -> Result<Package, Vec<Diagnostic>> {
-        Self::load_with(source, true)
+        Self::load_with(source, true, true)
     }
 
     /// [`Self::load`] of a package that is part of BAE, in the program or beside it: a release does not compile its
     /// shaders only to see whether they can be. That took most of the time every start
     /// spent before the window; debug builds, and with them the tests, still do it.
     pub fn load_builtin(source: &dyn PackageSource) -> Result<Package, Vec<Diagnostic>> {
-        Self::load_with(source, cfg!(debug_assertions))
+        Self::load_with(source, cfg!(debug_assertions), true)
     }
 
-    fn load_with(
+    pub(crate) fn load_with(
         source: &dyn PackageSource,
         check_shaders: bool,
+        inspect_files: bool,
     ) -> Result<Package, Vec<Diagnostic>> {
         let text = source.read_text(MANIFEST_FILE).map_err(|e| {
             vec![Diagnostic::error(
@@ -255,16 +260,36 @@ impl Package {
                 shader_files,
             });
         }
+        let mut data = Vec::new();
+        for item in &manifest.data {
+            match crate::data::check(item, source, inspect_files) {
+                Ok(value) => data.push(value),
+                Err(problem) => diags.push(problem),
+            }
+        }
+        diags.extend(crate::skins::check(&manifest, source));
+        diags.extend(crate::extension::check(&manifest, source));
         if has_errors(&diags) {
             return Err(diags);
         }
         let scripts =
             crate::scripts::ScriptPackage::read(&manifest, source).map_err(|e| vec![e])?;
+        let mut tools = Vec::new();
+        for tool in &manifest.tools {
+            let code = source
+                .read_text(&tool.entry)
+                .map_err(|e| e.to_string())
+                .and_then(|js| bae_script::tool::prepare(&js))
+                .map_err(|why| vec![Diagnostic::error(&tool.entry, why)])?;
+            tools.push(std::sync::Arc::new(code));
+        }
         let locale = Locale::read(source).map_err(|e| vec![e])?;
         Ok(Package {
+            data,
             manifest,
             effects,
             scripts,
+            tools,
             locale,
             warnings: diags,
             location: source.describe(),
@@ -303,7 +328,19 @@ impl Package {
             name_zh: (self.locale.of(ZH, &["template", &t.id, "name"])).map(str::to_owned),
             path: t.file.split('/').fold(root.clone(), |p, s| p.join(s)),
         };
-        self.manifest.templates.iter().map(entry).collect()
+        let mut entries: Vec<_> = self.manifest.templates.iter().map(entry).collect();
+        for d in self.manifest.data.iter().filter(|d| d.kind == "tutorial") {
+            entries.push(crate::scripts::TemplateEntry {
+                id: format!("data.{}", d.id),
+                name: d.name.clone(),
+                name_zh: self
+                    .locale
+                    .of(ZH, &["data", &d.id, "name"])
+                    .map(str::to_owned),
+                path: root.join(&d.file),
+            });
+        }
+        entries
     }
 
     /// The plugin id.

@@ -10,6 +10,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     (crate::artwork::NOTHING, "剪贴板里没有能粘贴到这里的内容。"),
     ("Rename Layer", "重命名图层"),
+    ("Text Styles", "文字样式"),
+    ("Easing Presets", "缓动预设"),
+    ("Choose File...", "选择文件…"),
+    ("Installed Expressions", "已安装的表达式"),
     (crate::artwork::NOT_PASTED, "图形没有粘贴进来：{why}"),
     (
         "What was copied could not be read as artwork",

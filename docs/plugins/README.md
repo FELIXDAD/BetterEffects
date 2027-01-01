@@ -18,6 +18,8 @@ BAE 的效果、导入导出器、命令、面板都可以由插件提供。内�
 
 ## 文档目录
 
+- [替代钢笔和查看器辅助](viewer-tools.md) · [Pen replacements and viewer guides](viewer-tools.en.md)（API 1.2）
+
 | 文档 | 内容 |
 |---|---|
 | [快速开始](quickstart.md) | 十分钟写出第一个声明式效果（色调分离），检查、测试、安装 |

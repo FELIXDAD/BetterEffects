@@ -479,6 +479,8 @@ pub struct Workspace {
     /// Preferences (app resource `Arc<PrefsStore>`; in memory when absent).
     prefs: Arc<bae_prefs::PrefsStore>,
     settings: bae_ui::settings::SettingsDialog,
+    settings_in_market: bool,
+    tools: bae_ui_motion::tools::SharedTools,
     /// The names of the graphics cards, and that of the one in use.
     graphics_cards: (Vec<String>, String),
     audio_page_visible: bool,
@@ -493,7 +495,6 @@ pub struct Workspace {
     ae_to_offer: Option<Option<super::home::Offer>>,
     /// A project is open or being opened / imported: Home no longer shows.
     project_requested: bool,
-    pub(crate) plugin_choices: Option<crate::plugin_failures::Choices>,
     /// AE's Clear Disk Cache / Clear 3D Cache question before a purge.
     clear_cache: Option<super::clear_cache::ClearCache>,
     /// Import from After Effects.
@@ -507,6 +508,9 @@ pub struct Workspace {
     host_requests: Vec<String>,
     /// Preferences opened: the default app for `.aep` files is read again.
     aep_query: bool,
+    /// Retire the local source with its discarded draft, even if the
+    /// imported file is never edited again.
+    pub(crate) skin_watch: Option<crate::shell::skin_files::Watch>,
     /// The page Preferences showed last.
     settings_page: Option<&'static str>,
     /// The first start with performance levels asks for one.
@@ -597,13 +601,13 @@ impl Workspace {
             home_rows: None,
             ae_to_offer: None,
             project_requested: false,
-            plugin_choices: None,
             clear_cache: None,
             ae_import: None,
             ae_import_asked: false,
             ae_put_back_asked: false,
             host_requests: Vec::new(),
             aep_query: false,
+            skin_watch: None,
             settings_page: None,
             first_level: None,
             card_memory: Default::default(),
@@ -611,6 +615,11 @@ impl Workspace {
             updates: None,
             busy: None,
             prefs,
+            settings_in_market: false,
+            tools: app
+                .resource::<bae_ui_motion::tools::SharedTools>()
+                .cloned()
+                .unwrap_or_default(),
             settings: bae_ui::settings::SettingsDialog::default()
                 .with_cache_root(
                     app.resource::<bae_platform::AppDirs>()
@@ -685,6 +694,10 @@ impl Workspace {
         });
         let (cards, used) = &self.graphics_cards;
         self.settings.set_graphics_cards(cards.clone(), used);
+        self.settings_in_market = false;
+        let tools = self.tools.lock();
+        self.settings
+            .set_pens(tools.pen_choices(), tools.selected_pen());
         self.settings.open(page, &current);
         // The default app for .aep files may have changed meanwhile.
         self.aep_query = true;
@@ -706,15 +719,9 @@ impl Workspace {
     }
 
     /// The folders of Preferences ▸ Plug-in & Script Folders, as the shell listed them.
-    pub fn set_folders(
-        &mut self,
-        folders: &[crate::folders::Folder],
-        unused: &[bae_aex::catalog::Unused],
-    ) {
+    pub fn set_folders(&mut self, folders: &[crate::folders::Folder]) {
         let rows = crate::folders::rows(folders);
         self.settings.set_table(crate::folders::TABLE, rows);
-        let notes = crate::folders::notes(unused);
-        self.settings.set_notes(crate::folders::UNUSED, notes);
     }
 
     /// The folder chosen there.
@@ -731,7 +738,7 @@ impl Workspace {
         self.settings.draft()
     }
 
-    /// Live hardware in the Preferences window.
+    /// Session display settings and the open Preferences window.
     pub fn settings_dialog(&mut self) -> &mut bae_ui::settings::SettingsDialog {
         &mut self.settings
     }
@@ -741,6 +748,13 @@ impl Workspace {
     pub fn take_settings_requests(&mut self) -> Vec<String> {
         let mut requests = std::mem::take(&mut self.host_requests);
         requests.extend(self.settings.take_requests());
+        if requests
+            .iter()
+            .any(|id| id == crate::plugin_failures::MANAGE)
+        {
+            // Keep the draft and resume the dialog after closing the market.
+            self.settings_in_market = true;
+        }
         requests.retain(|id| {
             if id == "appearance.reset_coachmarks" {
                 self.workbench.reset_coachmarks();
@@ -803,15 +817,14 @@ impl Workspace {
         self.settings.set_cache_free_space(dir, free);
     }
 
-    /// Preferences ▸ Appearance ▸ Skin ▸ Import…: adds the skin in `text`
-    /// (the chosen file) and selects it; returns its name.
-    pub fn import_skin(&mut self, text: &str) -> Result<String, bae_ui::skin::SkinError> {
-        self.settings.import_skin(text)
+    /// A file the host has checked, with its decoded resources.
+    pub fn import_skin(&mut self, skin: bae_ui::skin::Skin) {
+        self.settings.import_resolved(skin);
     }
 
     /// Preferences ▸ Appearance ▸ Skin ▸ Export…: a file name and the file.
-    pub fn skin_to_export(&self) -> Option<(String, String)> {
-        self.settings.skin_to_export()
+    pub fn skin_to_export(&self) -> Option<(String, bae_ui::skin::Skin)> {
+        self.settings.skin_and_stem()
     }
 
     /// Answers a Choose Folder… button.
@@ -829,7 +842,6 @@ impl Workspace {
         self.home
             || !self.alerts.is_empty()
             || self.crash_repair.is_some()
-            || self.plugin_choices.is_some()
             || self.clear_cache.is_some()
             || self.ae_import.is_some()
             || self.workbench.modal_open(resources)
@@ -988,7 +1000,7 @@ impl Workspace {
             }
         }
         if matches!(answer, Answer::Import | Answer::PutBack) {
-            bae_ui::settings::apply(&self.prefs.current());
+            self.settings.apply_saved(&self.prefs.current());
             // Open behind it, Preferences shows what changed: OK there keeps it.
             if self.settings.is_open() {
                 let before = before.to_json();
@@ -1046,8 +1058,11 @@ impl Workspace {
 
     /// BAE starts for its user, with a window: the performance level is asked for if it never
     /// was.
-    pub fn offer_performance_level(&mut self) {
+    pub fn offer_performance_level(&mut self, fresh: bool) {
         self.first_level = super::performance::FirstLevel::new(&self.prefs.current());
+        if fresh && let Some(window) = &mut self.first_level {
+            window.offer_appearance();
+        }
     }
 
     /// Whether that window is there: it waits for whatever else asks something.
@@ -1056,7 +1071,6 @@ impl Workspace {
             && bae_gpu::level::machine().is_some()
             && self.crash_repair.is_none()
             && self.alerts.is_empty()
-            && self.plugin_choices.is_none()
             && self.clear_cache.is_none()
             && self.ae_import.is_none()
             && !self.settings.is_open()
@@ -1068,12 +1082,29 @@ impl Workspace {
         }
         let machine = bae_gpu::level::machine()?;
         let window = self.first_level.as_mut()?;
-        if !window.show(ctx, &self.graphics_cards.1, machine) {
+        let before = window.appearance;
+        let done = window.show(ctx, &self.graphics_cards.1, machine);
+        if window.appearance != before {
+            let mut display = (*self.prefs.current()).clone();
+            window.apply_appearance(&mut display);
+            bae_ui::settings::apply(&display);
+            self.workbench.end_skin_layout();
+            if let Some(skin) = bae_ui::skin::selected(&display)
+                && let Some(extra) = &skin.extension
+            {
+                self.workbench.apply_skin_layout(&extra.layout);
+            }
+            ctx.request_repaint();
+        }
+        if !done {
             return None;
         }
         let window = self.first_level.take()?;
         let mut prefs = (*self.prefs.current()).clone();
         window.answer(&mut prefs);
+        if window.appearance == Some(true) {
+            self.workbench.keep_starting_layout();
+        }
         let error = self.prefs.set(prefs).err()?;
         Some(bae_ui::panel::settings_not_saved(&error))
     }
@@ -1136,7 +1167,6 @@ impl Workspace {
                     || self.settings.is_open()
                     || !self.alerts.is_empty()
                     || self.crash_repair.is_some()
-                    || self.plugin_choices.is_some()
                     || self.clear_cache.is_some()
                     || self.ae_import.is_some(),
             );
@@ -1437,14 +1467,13 @@ impl Workspace {
                 || self.settings.is_open()
                 || !self.alerts.is_empty()
                 || self.crash_repair.is_some()
-                || self.plugin_choices.is_some()
                 || self.clear_cache.is_some()
                 || self.ae_import.is_some(),
         );
         // AE 26.2.1: Home covers the panels, and the keys that open, start or
         // import something still work; it goes.
         let mut over_home = Vec::new();
-        if self.home {
+        if self.home && !asks_for_level {
             if !self.workbench.modal_open(resources) {
                 let takes = &Self::works_over_home;
                 over_home = (self.workbench).shortcuts_over_a_page(ui.ctx(), resources, takes);
@@ -1493,7 +1522,12 @@ impl Workspace {
                         .push(super::crash_repair::START_IN_SAFE_MODE.to_owned());
                 }
             }
-        } else if self.home {
+        } else if self.home
+            && self
+                .first_level
+                .as_ref()
+                .is_none_or(|w| w.appearance.is_none())
+        {
             use super::home::{self, Choice};
             // Existence checks, upgrade recovery and file sizes can each
             // block on a disconnected drive. Use the recent-project worker.
@@ -1563,16 +1597,6 @@ impl Workspace {
         }
         out.extend(self.show_first_level(ui.ctx()));
         self.show_ae_import(ui.ctx(), resources);
-        // Over Preferences when a button there opened it: drawn first, it
-        // takes Enter and Esc before the Preferences window sees them.
-        if let Some(choices) = &mut self.plugin_choices
-            && let Some(changed) = choices.show(ui.ctx())
-        {
-            self.plugin_choices = None;
-            if changed {
-                self.host_requests.push(crate::folders::AGAIN.to_owned());
-            }
-        }
         if let Some(dialog) = &mut self.clear_cache
             && let Some(ok) = dialog.show(ui.ctx(), resources)
         {
@@ -1597,7 +1621,15 @@ impl Workspace {
                 }
             }
         }
-        if self.settings.is_open() {
+        if self.settings.is_open()
+            && !(self.settings.page() == crate::folders::PAGE
+                && self
+                    .workbench
+                    .dock()
+                    .contains(&bae_ui::PanelId::new(bae_ui::PLUGIN_MARKET))
+                && self.settings_in_market)
+        {
+            self.settings_in_market = false;
             let outcome = self.settings.show(ui.ctx());
             if outcome == bae_ui::settings::Outcome::None {
                 if let Some(draft) = self.settings.take_display_preview() {
@@ -1607,22 +1639,67 @@ impl Workspace {
                 }
             } else {
                 self.prefs.preview_display(None);
-                if let bae_ui::settings::Outcome::Ok(prefs) = outcome
-                    && let Err(error) = self.prefs.set(prefs)
-                {
-                    out.push(bae_ui::panel::settings_not_saved(&error));
+                let before = self.prefs.current();
+                let confirmed = matches!(&outcome, bae_ui::settings::Outcome::Ok(_))
+                    && self.settings.use_skin_layout();
+                if let bae_ui::settings::Outcome::Ok(prefs) = outcome {
+                    let dirs = resources.get::<bae_platform::AppDirs>();
+                    match crate::shell::skin_files::save(dirs, &prefs)
+                        .and_then(|()| self.prefs.set(prefs))
+                    {
+                        Ok(()) => {
+                            self.tools.lock().choose_pen(self.settings.chosen_pen());
+                            crate::shell::skin_files::cleanup(
+                                dirs,
+                                &before,
+                                &self.prefs.current(),
+                                self.settings.draft(),
+                            );
+                        }
+                        Err(error) => out.push(bae_ui::panel::settings_not_saved(&error)),
+                    }
                 }
-                bae_ui::settings::apply(&self.prefs.current());
+                let current = self.prefs.current();
+                bae_ui::skin::Skin::retain_resources(&current);
+                self.settings.apply_saved(&current);
+                if before.str(bae_prefs::keys::SKIN) != current.str(bae_prefs::keys::SKIN) {
+                    self.workbench.end_skin_layout();
+                    if current.str(bae_prefs::keys::SKIN) == bae_ui::skin::ADOBE {
+                        self.workbench.restore_classic_layout();
+                    }
+                }
+                if confirmed
+                    && current.str(bae_prefs::keys::SKIN)
+                        == self.settings.draft().str(bae_prefs::keys::SKIN)
+                    && let Some(skin) = bae_ui::skin::selected(&current)
+                    && let Some(extra) = &skin.extension
+                {
+                    self.workbench.apply_skin_layout(&extra.layout);
+                }
                 ui.ctx().request_repaint();
             }
         }
         let page = self.settings.is_open().then(|| self.settings.page());
         if page != self.settings_page {
+            if page.is_none() {
+                crate::shell::skin_files::Watch::retain_selected(
+                    &mut self.skin_watch,
+                    &self.prefs.current(),
+                );
+            }
+            if let Some(watch) = &self.skin_watch {
+                watch.set_open(page.is_some());
+            }
+            if page == Some("appearance") {
+                self.host_requests
+                    .push(crate::shell::skin_files::LOAD_CARDS.to_owned());
+            }
             self.settings_page = page;
             if page == Some(crate::folders::PAGE) {
                 self.host_requests.push(crate::folders::LIST.to_owned());
             }
         }
+        bae_ui::theme::finish_skin(ui.ctx());
         out
     }
 
@@ -1753,6 +1830,59 @@ impl Workspace {
     pub fn focus_panel(&mut self, kind: &str) {
         if let Some(id) = self.open_panels().into_iter().find(|p| p.kind() == kind) {
             self.workbench.dock_mut().focus_panel(&id);
+        }
+    }
+
+    /// Discovery runs off the UI thread. Only an actual withdrawal needs a
+    /// window event, including for a tab hidden behind another one.
+    pub fn watch_ae_panels(&mut self, app: &App, close: impl Fn(Arc<str>) + Send + Sync + 'static) {
+        use bae_platform::discovered::{CEP, Discoveries, PANEL};
+
+        let Some(kinds) = app.get_registry::<PanelKind>() else {
+            return;
+        };
+        kinds.subscribe(move |event| {
+            for change in &event.changes {
+                if let bae_app::RegistryChange::Unregistered { id, .. } = change
+                    && (id.starts_with("cep.")
+                        || (id.starts_with("scriptui.") && !id.starts_with("scriptui.market.")))
+                {
+                    close(id.clone());
+                }
+            }
+        });
+
+        // A saved layout might predate the removal. Added script folders
+        // arrive asynchronously, so never discard a merely late script.
+        let Some(list) = app.resource::<Discoveries>() else {
+            return;
+        };
+        let products = list.get();
+        if !products.removed.is_empty() {
+            for panel in self.open_panels() {
+                let key = panel.kind();
+                if (key.starts_with("cep.") || key.starts_with("scriptui."))
+                    && !kinds.contains(key)
+                    && products.removed.iter().any(|p| match p.kind {
+                        CEP => key.starts_with("cep."),
+                        PANEL => p
+                            .files
+                            .iter()
+                            .any(|f| bae_ui_motion::script_panel_id(f) == key),
+                        _ => false,
+                    })
+                {
+                    self.workbench.take_out_panel(&panel);
+                }
+            }
+        }
+    }
+
+    /// The scanner has already stopped the script or revoked its page.
+    /// Drop the cached instance as well so Restore starts a new one.
+    pub fn retire_ae_panel(&mut self, key: &str) {
+        for id in self.open_panels().into_iter().filter(|id| id.kind() == key) {
+            self.workbench.retire_panel(&id);
         }
     }
 

@@ -3790,6 +3790,7 @@
     keyless: keyless, valueless: valueless, retire: retire, invalid: invalid,
   });
   g.bae = {
+    SECOND: 705600000,
     get version() { return H("context").version; },
     copyLayersToComp: function (layers, comp) {
       return H("copyLayersToComp", {layers: layers, comp: comp});

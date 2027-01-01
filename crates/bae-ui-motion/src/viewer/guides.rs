@@ -46,6 +46,7 @@ pub(crate) struct ViewOptions {
     pub snap_grid: bool,
     pub proportional: bool,
     pub safe: bool,
+    pub extension_guides: bool,
     /// View ▸ Show Layer Controls (Cmd/Ctrl+Shift+H): off hides every layer
     /// control View Options shows (handles, masks, motion paths …).
     pub layer_controls: bool,
@@ -74,6 +75,7 @@ impl Default for ViewOptions {
             snap_grid: false,
             proportional: false,
             safe: false,
+            extension_guides: false,
             layer_controls: true,
             paths: true,
             axes: true,
@@ -903,6 +905,9 @@ pub(crate) fn paint_overlays(
         let stroke = Stroke::new(1.0, Color32::from_gray(150));
         guides.paint_safe(painter, frame, stroke);
     }
+    if opts.extension_guides {
+        super::extension_draw::guides(resources, clip, frame, guides.guide_color);
+    }
 }
 
 /// The viewer bar's Choose Grid and Guide Options button and its menu
@@ -916,7 +921,7 @@ pub(crate) fn options_button(
     use bae_ui::a11y::Accessible as _;
     use bae_ui::icons::{self, Icon};
     let alt = ui.input(|i| i.modifiers.alt);
-    let on = opts.safe || opts.grid || opts.proportional || opts.rulers;
+    let on = opts.safe || opts.grid || opts.proportional || opts.rulers || opts.extension_guides;
     let alt_tip = if cfg!(target_os = "macos") {
         "Option-click to toggle Title/Action Safe"
     } else {
@@ -957,6 +962,21 @@ pub(crate) fn options_button(
         if let Some((cx, comp)) = &mut comp {
             ui.separator();
             super::guide_menu::templates(ui, cx, comp);
+            let tools = crate::tools::shared(cx.resources);
+            let mut list = tools.lock();
+            let guides = &mut list.extensions.guides;
+            if !guides.is_empty() {
+                ui.separator();
+            }
+            for (_, guide) in guides.iter_mut() {
+                if ui
+                    .checkbox(&mut guide.enabled, bae_ui::tr(&guide.name))
+                    .clicked()
+                {
+                    ui.close();
+                }
+            }
+            opts.extension_guides = guides.iter().any(|(_, guide)| guide.enabled);
         }
     });
 }

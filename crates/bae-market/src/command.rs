@@ -479,6 +479,7 @@ fn put(
         about += &format!("\n{whose}");
     }
     let from = as_json(&origin);
+    let native = !staged.manifest().ae_plugins.is_empty();
     let done = match market.store.install(staged, origin, approval) {
         Err(Problem::Approval(ask)) => return Ok(Put::Ask { about, ask }),
         done => done?,
@@ -500,6 +501,9 @@ fn put(
             ("{before}", before.as_deref().unwrap_or_default()),
         ],
     );
+    if native && done != Done::AlreadyThere {
+        text.push_str(&tr("\nTo load it, run bae plugin enable {id}.").replace("{id}", &id));
+    }
     if let Some(whose) = unchecked {
         text += &format!("\n{whose}");
     }
@@ -520,7 +524,18 @@ fn search(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
     let found = catalog.search(&words.join(" "), category);
     let (mut text, mut json) = (Vec::new(), Vec::<Value>::new());
     for listing in &found {
-        let newest = listing.newest().expect("only those are found");
+        let (id, name, summary) = (&listing.id, listing.name.get(), listing.summary.get());
+        if let Some(site) = listing.website() {
+            text.push(format!("{id}  {name}  {site}\n    {summary}"));
+            json.push(
+                serde_json::json!({"id": id, "kind": listing.primary_kind(), "name": listing.name,
+                "summary": listing.summary, "author": listing.author.name, "site": site}),
+            );
+            continue;
+        }
+        let Some(newest) = listing.newest() else {
+            continue;
+        };
         let installed = market.store.get(&listing.id).ok();
         let here = installed.as_ref().map(|i| i.record.version.to_string());
         let version = newest.version.to_string();
@@ -528,11 +543,10 @@ fn search(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
             Some(here) => said(" (installed: {version})", &[("{version}", here)]),
             None => String::new(),
         };
-        let (id, name, summary) = (&listing.id, listing.name.get(), listing.summary.get());
         text.push(format!("{id}  {name} {version}{have}\n    {summary}"));
         let one = Fields(Map::new())
             .with("id", id.as_str())
-            .with("kind", as_json(&listing.kind))
+            .with("kind", listing.primary_kind())
             .with("name", as_json(&listing.name))
             .with("summary", as_json(&listing.summary))
             .with("author", listing.author.name.as_str())
@@ -679,7 +693,7 @@ fn quoted(path: &Path) -> String {
 
 /// What it asks for, and how to say yes.
 fn approve(about: &str, ask: &Ask, again: &str) -> Answer {
-    let mut text = format!("{about}\n{}\n", tr(asks(ask.level)));
+    let mut text = format!("{about}\n{}\n", tr(asks(ask)));
     for grant in &ask.grants {
         let mark = if grant.serious { '!' } else { '-' };
         text += &format!("  {mark} {}\n", grant.sentence());
@@ -697,9 +711,12 @@ fn approve(about: &str, ask: &Ask, again: &str) -> Answer {
 }
 
 /// How what it asks for begins.
-fn asks(level: Level) -> &'static str {
-    match level {
-        Level::Native => {
+fn asks(ask: &Ask) -> &'static str {
+    let has = |key: &str| ask.grants.iter().any(|g| g.key == key);
+    match ask.level {
+        _ if has(crate::ask::AE_PLUGIN) => "It is a plug-in made for After Effects, which could:",
+        _ if has(crate::ask::AE_EXTENSION) => "It is an extension panel, which could:",
+        Level::Native if !has(crate::ask::AE_SCRIPT) => {
             "It is a program of its own and can do everything you can. It says that it will:"
         }
         _ => "It carries a script, which could:",
@@ -874,7 +891,22 @@ fn contents(manifest: &PluginManifest) -> Map<String, Value> {
     let inside = Fields(Map::new()).with("effects", names(&manifest.effects, |e| &e.name));
     let inside = inside.with("presets", names(&manifest.presets, |f| &f.name));
     let inside = inside.with("templates", names(&manifest.templates, |f| &f.name));
-    inside.with("commands", commands).0
+    let mut inside = inside.with("commands", commands).0;
+    for item in &manifest.data {
+        let list = inside
+            .entry(&item.kind)
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if let Value::Array(names) = list {
+            names.push(item.name.as_str().into());
+        }
+    }
+    for table in manifest.file_tables() {
+        let key = format!("{}s", table.name);
+        if !table.files.is_empty() && !inside.contains_key(&key) {
+            inside.insert(key, names(table.files, |f| &f.name).into());
+        }
+    }
+    inside
 }
 
 fn info(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
@@ -947,7 +979,7 @@ fn info_package(staged: &Staged) -> Answer {
     }
     match staged.ask() {
         Some(ask) => {
-            text += &format!("\n{}", tr(asks(ask.level)));
+            text += &format!("\n{}", tr(asks(&ask)));
             for grant in &ask.grants {
                 text += &format!("\n  - {}", grant.sentence());
             }

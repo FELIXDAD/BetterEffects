@@ -23,6 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check as checks  # noqa: E402
+from skin_previews import listed_as_skin  # noqa: E402
 
 GITHUB = "https://github.com"
 FIXED = ("id", "kind", "license", "name", "category")
@@ -160,6 +161,9 @@ def check_one(options, one):
             version = next(v for v in entry["versions"] if v["version"] == one["version"])
             others = [e for e in entries(options.market).values() if e["id"] != one["id"]]
             checks.says(entry, one["id"], others, before, f)
+            if listed_as_skin(entry):
+                # Only a pull request runs the trusted reviewer and captures its own previews.
+                return result(options.out, one, wrong=f.wrong, skin=True, entry={"versions": [version]})
             for key in FIXED:
                 if entry.get(key) != ours.get(key):
                     more.setdefault("changed", []).append(key)
@@ -195,7 +199,7 @@ def write(options):
         entry = results[0]["entry"]
         version = next(v for v in entry["versions"] if v["version"] == one["version"])
         was.update(done=one["tag"], tag=one["tag"], failed=0, why=None)
-        if any(r.get("code") or r.get("changed") for r in results):
+        if any(r.get("skin") or r.get("code") or r.get("changed") for r in results):
             waiting[name] = version
             continue
         before = entries(served).get(name, ours[name])

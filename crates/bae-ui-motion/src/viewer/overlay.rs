@@ -356,7 +356,7 @@ pub(crate) enum PathHit {
 }
 
 /// Pick radius of vertices and segments, points.
-const VERTEX_PICK: f32 = 5.0;
+pub(super) const VERTEX_PICK: f32 = 5.0;
 const SEGMENT_PICK: f32 = 4.0;
 
 /// The vertex (first) or segment of `paths` under `pos`.

@@ -49,6 +49,7 @@ mod sharing_read_only;
 #[cfg(test)]
 mod sharing_safety;
 mod shell;
+mod skins;
 mod startup;
 #[cfg(any(windows, target_os = "macos"))]
 mod team_host;
@@ -205,6 +206,9 @@ fn app_builder() -> AppBuilder {
 }
 
 fn assemble_modules(mut builder: AppBuilder) -> AppBuilder {
+    if let Some(dirs) = builder.resource::<bae_platform::AppDirs>() {
+        builder.insert_resource(bae_platform::discovered::Discoveries::new(dirs));
+    }
     builder
         .add_module(bae_platform::PlatformModule)
         .add_module(bae_gpu::GpuModule)

@@ -45,6 +45,18 @@ pub fn added_folders() -> Vec<PathBuf> {
     ADDED.lock().clone()
 }
 
+/// The folders with AE plug-ins that BAE's own plug-ins bring.
+static PLUGGED: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(Vec::new());
+
+/// `folders` are those that BAE's plug-ins bring now. `true`: they are others than before, and
+/// [`Again::search`] has to look.
+pub fn set_plugged_folders(folders: Vec<PathBuf>) -> bool {
+    let mut there = PLUGGED.lock();
+    let others = *there != folders;
+    *there = folders;
+    others
+}
+
 /// Whose a folder of plug-ins or scripts is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Whose {
@@ -121,6 +133,7 @@ pub fn plugin_folders(dirs: &bae_platform::AppDirs, added: &[PathBuf]) -> Vec<(W
         folders.extend(own.into_iter().map(|f| (Whose::Bae, f)));
         folders.extend(ae.into_iter().map(|f| (Whose::AfterEffects, f)));
         folders.extend(inside(added, "Plug-ins"));
+        folders.extend(PLUGGED.lock().iter().map(|f| (Whose::Bae, f.clone())));
     }
     if let Some(extra) = std::env::var_os(PLUGIN_PATH_ENV) {
         let extra = std::env::split_paths(&extra).filter(|p| !p.as_os_str().is_empty());
@@ -285,6 +298,7 @@ impl Again {
         let turn = self.turn.lock();
         bae_gpu::warm_up::request_redraw();
         let result = scan();
+        self.known.publish();
         drop(turn);
         bae_gpu::warm_up::request_redraw();
         result
@@ -378,7 +392,10 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
     let startup = Arc::new(startup::Startup::new(
         dirs.config_file("plug-in-startup.json"),
     ));
-    let known = catalog::Known::with_startup(startup.clone());
+    let mut known = catalog::Known::with_startup(startup.clone());
+    if let Some(found) = app.resource::<bae_platform::discovered::Discoveries>() {
+        known.products.attach(found.clone(), &dirs);
+    }
     let again = Again {
         packages: runtime.clone(),
         registries: registries.clone(),

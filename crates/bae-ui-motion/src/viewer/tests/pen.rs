@@ -279,3 +279,174 @@ fn command_alt_makes_the_selection_tool_the_vertex_tools() {
     assert!(h.viewer.pen.drawing.is_none());
     assert_eq!(h.tools().lock().current(), Tool::Selection);
 }
+
+use bae_motion::tool_path::Pen;
+use std::sync::Arc;
+fn bspline(h: &mut H) -> (Arc<Pen>, bae_app::Registry<dyn bae_model::DynCommand>) {
+    use crate::tools::extensions::Replacement;
+    let tool = Arc::new(Pen::new("org.bae.bspline", "bspline", true));
+    let reg = bae_app::Registry::default();
+    let replacement = Replacement {
+        name: "B-Spline Pen".into(),
+        command: tool.clone(),
+        code: Arc::new(
+            bae_script::tool::prepare(include_str!(
+                "../../../../../plugins/examples/bspline/tool.js"
+            ))
+            .unwrap(),
+        ),
+    };
+    h.tools().lock().install_extensions(
+        "org.bae.bspline",
+        std::iter::once(replacement),
+        std::iter::empty(),
+        &reg,
+    );
+    h.reg.register_dyn(reg.get(tool.id()).unwrap()).unwrap();
+    h.tools().lock().choose_pen(Some(tool.id()));
+    h.tools().lock().set(Tool::Pen);
+
+    (tool, reg)
+}
+fn request_point(h: &mut H, x: f64) -> PanelRequests {
+    let mut r = h.click(x, 80., Modifiers::NONE);
+    for _ in 0..50 {
+        if !r.invocations.is_empty() {
+            break;
+        }
+        std::thread::yield_now();
+        r = h.frame(Vec::new(), Modifiers::NONE);
+    }
+    one(&r, h.tools().lock().selected_pen().unwrap());
+    r
+}
+
+fn place(h: &mut H, x: f64) {
+    let r = request_point(h, x);
+    h.apply(&r);
+}
+
+#[test]
+fn viewer_tool_adds_an_ordinary_path_and_one_undo_step_per_point() {
+    for mask in [true, false] {
+        let mut h = H::new();
+        if mask {
+            let layer = h.layer("solid");
+            h.select(&[&layer]);
+        }
+        let (tool, reg) = bspline(&mut h);
+        place(&mut h, 100.);
+        let layer = query::comp_layers(&h.stage, &h.comp)[0].clone();
+        let path = if mask {
+            h.stage.children(&layer.child("masks").unwrap())[0].clone()
+        } else {
+            h.contents(&h.contents(&layer)[0])[0].clone()
+        };
+        let read = |h: &H| {
+            tool.controls(&h.stage, &path, bae_model::Time::ZERO)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        assert_eq!(read(&h), 1);
+        let point = h.bezier(&path);
+        place(&mut h, 320.);
+        assert_eq!(read(&h), 2);
+        h.stage.undo(&h.author).unwrap();
+        assert_eq!(read(&h), 1);
+        assert_eq!(h.bezier(&path), point);
+        h.tools().lock().install_extensions(
+            "org.bae.bspline",
+            std::iter::empty(),
+            std::iter::empty(),
+            &reg,
+        );
+        assert!(h.tools().lock().selected_pen().is_none());
+        assert!(reg.get(tool.id()).is_none());
+    }
+}
+
+#[test]
+fn viewer_tool_changing_time_cancels_the_drag_and_keeps_the_committed_vertex() {
+    let mut h = H::new();
+    bspline(&mut h);
+    place(&mut h, 110.);
+    let layer = query::comp_layers(&h.stage, &h.comp)[0].clone();
+    let path = h.contents(&h.contents(&layer)[0])[0].clone();
+    let before = h.bezier(&path);
+    let start = h.screen(300., 120.);
+    h.move_to(start, Modifiers::NONE, Vec::new());
+    h.pointer_button(start, true, Modifiers::NONE);
+    assert!(h.viewer.pen.busy());
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session()
+        .lock()
+        .set_time(&info, bae_model::Time::from_seconds(1.));
+    let p = h.screen(350., 175.);
+    h.move_to(p, Modifiers::NONE, Vec::new());
+    assert!(!h.viewer.pen.busy());
+    assert!(
+        h.pointer_button(p, false, Modifiers::NONE)
+            .invocations
+            .is_empty()
+    );
+    assert!(h.frame(Vec::new(), Modifiers::NONE).invocations.is_empty());
+    assert_eq!(h.bezier(&path), before);
+    assert!(
+        h.session()
+            .lock()
+            .selected_groups
+            .iter()
+            .all(|id| crate::session::group_prim(id).as_ref() != Some(&path))
+    );
+}
+
+#[test]
+fn viewer_tool_queued_selection_never_steals_a_different_layer() {
+    let mut h = H::new();
+    let first = h.layer("solid");
+    let other = h.layer("solid");
+    h.select(&[&first]);
+    bspline(&mut h);
+    let request = request_point(&mut h, 100.);
+    let invocation = &request.invocations[0];
+    h.run(&invocation.id, invocation.params.clone());
+    // Resolve the command receipt after another panel has changed selection.
+    h.select(&[&other]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.session().lock().selected_layers, [other.clone()]);
+    assert_eq!(h.stage.children(&first.child("masks").unwrap()).len(), 1);
+    place(&mut h, 300.);
+    assert_eq!(h.stage.children(&other.child("masks").unwrap()).len(), 1);
+}
+
+#[test]
+fn viewer_tool_exit_discards_only_the_in_flight_gesture() {
+    for escape in [true, false] {
+        let mut h = H::new();
+        bspline(&mut h);
+        place(&mut h, 100.);
+        let layer = query::comp_layers(&h.stage, &h.comp)[0].clone();
+        let path = h.contents(&h.contents(&layer)[0])[0].clone();
+        let before = h.bezier(&path);
+        let at = h.screen(230., 100.);
+        h.move_to(at, Modifiers::NONE, Vec::new());
+        h.pointer_button(at, true, Modifiers::NONE);
+        assert!(h.viewer.pen.busy());
+        if escape {
+            h.key(Key::Escape);
+        } else {
+            h.tools().lock().set(Tool::Selection);
+            h.frame(Vec::new(), Modifiers::NONE);
+        }
+        assert!(!h.viewer.pen.busy());
+        assert!(
+            h.pointer_button(at, false, Modifiers::NONE)
+                .invocations
+                .is_empty()
+        );
+        assert_eq!(h.bezier(&path), before);
+        assert!(h.session().lock().selected_groups.is_empty());
+    }
+}

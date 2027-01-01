@@ -1237,6 +1237,9 @@ impl Exporter {
         layout: Layout,
         ctx: &Ctx,
     ) -> Option<(String, AttrSpec)> {
+        if name.starts_with("extension:data:") || name.starts_with("extension:effect:") {
+            return Some((name.to_owned(), spec.clone()));
+        }
         // Only an expression (BAE keeps only what was set): AE's file needs
         // the value under it, the default.
         let mut under = None;
