@@ -1364,6 +1364,16 @@ impl bae_script::ScriptApplication for Desktop {
                     _ => Value::Null,
                 })
             }
+            "importProject" => {
+                let path = self.path(args)?;
+                if !crate::import::is_aep(&path) {
+                    return Err("expected an existing .aep file".into());
+                }
+                Ok(crate::dialogs::ae_import::import_params(
+                    &path,
+                    self.0.project.get(),
+                ))
+            }
             "photoshop" => {
                 let kind =
                     serde_json::from_value(args["kind"].clone()).map_err(|e| e.to_string())?;

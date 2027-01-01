@@ -483,12 +483,15 @@
   // AE leaves system.osName blank on modern Windows, while $.os names the OS.
   Object.defineProperty(g.system, "osName", {get:function () {return File.fs === "Windows" ? "" : g.$.os;}});
   g.system.callSystem = function (command) {return host("callSystem",{command:String(command)});};
-  // A script imports a file as footage; other settings than these are refused.
+  // An AE project comes in as a project even when file is assigned later.
+  var AE_PROJECT = /\.aep$/i;
   function ImportOptions(file) {this.file = file || null; this.sequence = false; this.forceAlphabetical = false;}
   ImportOptions.prototype.canImportAs = function (type) {
     if ([3812,3813,3814,3815].indexOf(type) < 0)
       throw new Error("After Effects error: Unable to call \u201ccanImportAs\u201d because of parameter 1. The enum is of the incorrect type.");
-    return type === 3813 || (type !== 3815 && LAYERED.test(this.file ? this.file.fsName : ""));
+    if (!this.file) throw new Error("After Effects error: Import File is illegal type");
+    if (AE_PROJECT.test(this.file.fsName)) return type === 3815;
+    return type === 3813 || (type !== 3815 && LAYERED.test(this.file.fsName));
   };
   // Photoshop files come in as compositions too.
   var LAYERED = /\.ps[db]$/i;
@@ -499,11 +502,14 @@
   };
   Object.defineProperty(ImportOptions.prototype, "importAs", {
     configurable: true,
-    get:function () {return this._as || 3813;},
+    get:function () {
+      if (this.file && AE_PROJECT.test(this.file.fsName)) return 3815;
+      return this._as === 3815 ? 3813 : this._as || 3813;
+    },
     set:function (v) {
       if ([3812,3813,3814,3815].indexOf(v) < 0) throw new Error("After Effects error: Unable to set \u201cimportAs\u201d. The enum is of the incorrect type.");
       if (!this.canImportAs(v)) {
-        var name = {3812:"COMP_CROPPED_LAYERS",3814:"COMP",3815:"PROJECT"}[v];
+        var name = {3812:"COMP_CROPPED_LAYERS",3813:"FOOTAGE",3814:"COMP",3815:"PROJECT"}[v];
         throw new Error("After Effects error: ImportAs type \u201c" + name + "\u201d is not available for \u201c" + (this.file ? this.file.fsName : "") + "\u201d.");
       }
       Object.defineProperty(this, "_as", {value:v, configurable:true});
@@ -538,6 +544,7 @@
   var project = g.app.project;
   Object.defineProperty(g.app,"activeItem",{get:function () {return project.activeItem;}});
   project.importFile = function (options) {
+    if (options.importAs === 3815) return new g.FolderItem(host("importProject", {path:options.file.fsName}));
     var kind = {3812:"retain_size",3814:"composition"}[options.importAs];
     if (kind) return new g.CompItem(host("photoshop",{path:options.file.fsName,kind:kind}));
     var args = {path:options.file.fsName,sequence:!!options.sequence,alphabetical:!!options.forceAlphabetical};
