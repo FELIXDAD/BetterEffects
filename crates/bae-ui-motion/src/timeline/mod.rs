@@ -25,6 +25,7 @@ mod modes;
 pub(crate) mod navigation;
 mod no_comp;
 mod panel_menu;
+mod peer_motion;
 mod rows;
 pub(crate) use rows::frame_blending_switch;
 mod search;
@@ -594,6 +595,7 @@ pub struct TimelinePanel {
     bar_plan: Option<layer_bar::BarPlan>,
     /// The layer bars drawn this frame (a time-graph marquee selects them).
     bars: Vec<(Rect, PrimPath)>,
+    peer_motion: Option<Box<peer_motion::Motion>>,
     /// Last frame's time axis, for tests.
     #[cfg(test)]
     pub(crate) last_axis: Option<TimeAxis>,
@@ -2299,6 +2301,28 @@ impl TimelinePanel {
         let people = crate::presence::others(cx.resources);
         if !people.is_empty() {
             let p = ui.painter().with_clip_rect(body);
+            let busy = self.drag.is_some()
+                || self.switch_drag.is_some()
+                || self.rename.is_some()
+                || self.rename_group.is_some()
+                || self.expr_edit.is_some()
+                || self.comment_edit.is_some()
+                || self.time_edit.is_some()
+                || ui.ctx().egui_is_using_pointer()
+                || ui.ctx().text_edit_focused();
+            self.peer_motion.get_or_insert_with(Default::default).paint(
+                ui,
+                cx,
+                &info.path,
+                &people,
+                body,
+                &axis,
+                self.rows_offset,
+                &self.bars,
+                &prop_rows,
+                busy,
+                self.graph_mode || session.lock().is_playing(),
+            );
             for (rect, layer) in &layer_rows {
                 let who: Vec<_> = people.iter().filter(|c| c.selects(layer)).collect();
                 crate::presence::mark_row(&p, *rect, &who);
