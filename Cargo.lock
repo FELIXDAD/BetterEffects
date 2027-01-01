@@ -1130,6 +1130,7 @@ dependencies = [
  "bae-motion",
  "bae-platform",
  "bae-plugin-sdk",
+ "bae-prefs",
  "bae-render",
  "bae-script",
  "cc",
@@ -1164,9 +1165,12 @@ name = "bae-prefs"
 version = "0.2.16"
 dependencies = [
  "bae-platform",
+ "kurbo",
+ "roxmltree",
  "serde",
  "serde_json",
  "tempfile",
+ "toml",
  "tracing",
 ]
 
