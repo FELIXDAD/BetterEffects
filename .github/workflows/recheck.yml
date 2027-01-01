@@ -1,0 +1,62 @@
+name: CIFS convergence and actual reads on v0.2.16 and the reviewed candidate
+on:
+  push:
+    branches: ['tmp/gaps-resume-verdict-*']
+permissions: { contents: read, actions: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '2'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+defaults:
+  run:
+    shell: bash
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [reviewed, v016]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/checkout@v4
+        if: matrix.sample == 'v016'
+        with:
+          persist-credentials: false
+          ref: 005f09183741dae5101b424ae3b878a91c495d67
+          path: legacy
+      - if: matrix.sample == 'v016'
+        run: |
+          cp -R tools/collab_long legacy/tools/
+          echo "BUILD=legacy" >> "$GITHUB_ENV"
+      - run: |
+          rustup toolchain install || rustup show
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends samba cifs-utils libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          echo "BAE_HOME=$RUNNER_TEMP/portable" >> "$GITHUB_ENV"
+      - run: bash tools/collab_long/samba.sh
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: formats-endurance-full
+          cache-on-failure: true
+      - run: |
+          set -o pipefail
+          cd "${BUILD:-.}"
+          echo "Sample ${{ matrix.sample }}"
+          git log -1 --oneline
+          bash tools/collab_long/measure.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verdict-${{ matrix.sample }}
+          path: |
+            *.log
+            legacy/*.log
+      - if: always()
+        run: |
+          for i in 0 1; do sudo umount -l "$RUNNER_TEMP/mounts/$i" || true; done
