@@ -997,3 +997,83 @@ fn skin_playhead_handle_and_both_line_segments_follow_scrubbing() {
         assert_eq!(lines.count(), 2);
     });
 }
+
+#[test]
+fn timeline_glide_cost() {
+    use bae_ui::pointers::{Pointer, PointerAt, PointerKind, Pointers};
+    use std::time::Instant;
+
+    enable_test_actor();
+    bae_ui::theme::set_skin_low_end(true);
+    assert_eq!(bae_gpu::level::level(), bae_gpu::level::Level::Low);
+    let mut h = H::new();
+    h.tessellate = true;
+    h.width = 1280.;
+    let layer = h.layer.clone();
+    let comp = h.comp.clone();
+    let pointers = Pointers::default();
+    h.resources.insert(pointers.clone());
+    let mut tl = h.bars();
+    let at = |t| {
+        pointers.set(
+            "agents",
+            vec![Pointer {
+                id: "agent".into(),
+                name: "Example".into(),
+                kind: PointerKind::Agent,
+                at: PointerAt::Timeline {
+                    comp: comp.clone(),
+                    layer: Some(layer.clone()),
+                    prop: None,
+                    time: Time::from_seconds(t),
+                },
+                color: egui::Color32::WHITE,
+                doing: None,
+            }],
+        )
+    };
+    at(1.);
+    for _ in 0..24 {
+        h.raw_frame(&mut tl, Vec::new());
+    }
+    assert_eq!(tl.last_pointers.len(), 1);
+    let mut series = [Vec::new(), Vec::new()];
+    for pass in 0..240 {
+        for moving in [pass % 2, 1 - pass % 2] {
+            h.ctx
+                .global_style_mut(|s| s.animation_time = if moving == 1 { 0.15 } else { 0. });
+            at(1.);
+            for _ in 0..25 {
+                h.raw_frame(&mut tl, Vec::new());
+            }
+            at(6.);
+            let mut curve = [0_f32; 18];
+            let start = Instant::now();
+            for point in &mut curve {
+                std::hint::black_box(h.raw_frame(&mut tl, Vec::new()));
+                *point = tl.last_pointers[0].1.x;
+            }
+            series[moving].push(start.elapsed().as_secs_f64() * 1e6 / (curve.len() as f64));
+            if pass == 0 {
+                eprintln!("TRACE moving={moving} xs={curve:?}");
+                assert_eq!(curve[0] != curve[17], moving == 1);
+            }
+        }
+    }
+    let median = |v: &mut [f64]| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let mut diffs = series[0]
+        .iter()
+        .zip(&series[1])
+        .map(|(a, b)| b - a)
+        .collect::<Vec<_>>();
+    let off = median(&mut series[0]);
+    let on = median(&mut series[1]);
+    let paired = median(&mut diffs);
+    eprintln!(
+        "METRIC low static_us={off:.4} glide_us={on:.4} paired_delta_us={paired:.4} pct={:.2}",
+        paired * 100. / off
+    );
+}

@@ -791,7 +791,9 @@ pub(crate) fn row_pointers(
         .collect();
     let id = egui::Id::new(("pointer_trail", cx.panel.0.as_str()));
     let mut trail: Trail = ui.ctx().data_mut(|d| d.remove_temp(id)).unwrap_or_default();
-    let now = std::time::Instant::now();
+    static ZERO: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let now = *ZERO.get_or_init(std::time::Instant::now)
+        + std::time::Duration::from_secs_f64(ui.input(|i| i.time));
     let (drawn, busy) = if targets.is_empty() || !bae_ui::pointers::actors_active() {
         trail.update(now, &targets)
     } else {
