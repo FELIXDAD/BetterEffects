@@ -9454,3 +9454,38 @@ fn third_party_tracker_bytes_round_trip_without_the_plugin_installed() {
         back.value(saved[4].as_str(), "channel")
     );
 }
+
+#[test]
+fn footage_keeps_the_pixel_depth_recorded_in_the_project() {
+    use bae_interop_ae::{aep, export};
+    let bytes = fixture_bytes("settings");
+    let open = |bytes: &[u8]| {
+        let doc = aep::read_aep(bytes, "p.aep").unwrap();
+        let mut stage = Stage::new();
+        bae_interop_ae::open_document_into(&doc, Path::new("p.aep"), &mut stage, &effects).unwrap();
+        stage
+    };
+    let check = |stage: &Stage| {
+        let path = stage
+            .traverse()
+            .into_iter()
+            .find(|p| p.name() == "movie_highQualityFieldSeparation")
+            .unwrap();
+        let item = stage.prim(&path).unwrap();
+        let picture = bae_model::asset::PictureInterpretation::from_prim(&item);
+        assert_eq!(
+            (picture.depth, picture.lower_first, picture.high_quality),
+            (24, Some(true), true)
+        );
+        assert_eq!(item.value("file:pixel_depth"), Some(&Value::Int(24)));
+        assert_eq!(
+            item.value("ae:highQualityFieldSeparation"),
+            Some(&Value::Bool(true))
+        );
+    };
+    let stage = open(&bytes);
+    check(&stage);
+    let doc = export::export(&stage, &Default::default());
+    assert!(doc.report.unsupported.is_empty());
+    check(&open(&encode_as_saved(&doc, &ae_defs(&bytes))));
+}

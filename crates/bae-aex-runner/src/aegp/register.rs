@@ -5,7 +5,6 @@
 use std::cell::RefCell;
 use std::ffi::{CStr, c_char, c_void};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use after_effects_sys as ae;
@@ -307,10 +306,21 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
     )
 });
 
+thread_local! {
+    static LATER_IO: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+}
+
+pub(crate) fn take_classic_request() -> bool {
+    LATER_IO.replace(false)
+}
+
 /// The examiner found a different function in slot 7 in both later
 /// versions. Do not inspect any arguments until their layout is known.
 unsafe extern "C" fn unsupported_io() -> ae::A_Err {
     // Keep the rest of the plug-in (e.g. Cineware's commands) available.
+    if !general::starting_guest() {
+        LATER_IO.set(true);
+    }
     not_yet("AEGP_RegisterIO in Register Suite v7/v8");
     ok()
 }
@@ -328,54 +338,13 @@ pub(super) fn suite(version: i32) -> &'static [Stub; STUB_SLOTS] {
     }
 }
 
-/// AEGP_RegisterImportFlavor: a kind of file it imports by itself, by a number from 1.
-unsafe extern "C" fn import_flavor(
-    name: *const c_char,
-    out: *mut ae::AE_FIM_ImportFlavorRef,
-) -> ae::A_Err {
-    // SAFETY: the plug-in's out value.
-    match (name.is_null(), unsafe { fresh(out) }) {
-        (false, Some(out)) => {
-            not_yet("AEGP_RegisterImportFlavor");
-            *out = FLAVORS.fetch_add(1, Ordering::Relaxed) + 1;
-            ok()
-        }
-        _ => bad(),
-    }
-}
-
-/// How many kinds of files plug-ins said they import.
-static FLAVORS: AtomicI32 = AtomicI32::new(0);
-
-fn is_flavor(flavor: ae::AE_FIM_ImportFlavorRef) -> bool {
-    (1..=FLAVORS.load(Ordering::Relaxed)).contains(&flavor)
-}
-
-unsafe extern "C" fn flavor_types(
-    flavor: ae::AE_FIM_ImportFlavorRef,
-    _: ae::A_long,
-    _: *const ae::AEIO_FileKind,
-    _: ae::A_long,
-    _: *const ae::AEIO_FileKind,
-) -> ae::A_Err {
-    if is_flavor(flavor) { ok() } else { bad() }
-}
-
-unsafe extern "C" fn flavor_callbacks(
-    flavor: ae::AE_FIM_ImportFlavorRef,
-    _: ae::AE_FIM_ImportFlags,
-    callbacks: *const ae::AE_FIM_ImportCallbacks,
-) -> ae::A_Err {
-    if is_flavor(flavor) && !callbacks.is_null() {
-        ok()
-    } else {
-        bad()
-    }
-}
-
-/// The File Import Manager suite: BAE imports nothing through a plug-in, but those that say
-/// they could do more than that (Cineware's exporter and OpenEXR have menu commands).
 pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
+    use super::fim::{
+        flavor_callbacks, flavor_types, import_flavor, sequence_options, set_imported_item,
+    };
+    type Options = ae::AE_FIM_ImportOptions;
+    type Item = ae::AEGP_ItemH;
+    type Sequence = ae::AEGP_FileSequenceImportOptions;
     static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
     type Flavor = unsafe extern "C" fn(*const c_char, *mut ae::AE_FIM_ImportFlavorRef) -> ae::A_Err;
     type Types = unsafe extern "C" fn(
@@ -399,6 +368,20 @@ pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
         (
             "AEGP_RegisterImportFlavorImportCallbacks",
             slot!(flavor_callbacks, Callbacks),
+        ),
+        (
+            "AEGP_SetImportedItem",
+            slot!(
+                set_imported_item,
+                unsafe extern "C" fn(Options, Item) -> ae::A_Err
+            ),
+        ),
+        (
+            "AEGP_FileSequenceImportOptionsFromFIMImportOptions",
+            slot!(
+                sequence_options,
+                unsafe extern "C" fn(Options, *mut Sequence) -> ae::A_Err
+            ),
         ),
     ];
     super::by_name(ae::kAEGPFIMSuite, version, &given, &TABLES)
@@ -564,6 +547,8 @@ mod tests {
         }
         // SAFETY: this startup acknowledgement reads no parameters.
         assert_eq!(unsafe { unsupported_io() }, ok());
+        assert!(take_classic_request());
+        assert!(!take_classic_request());
     }
 }
 

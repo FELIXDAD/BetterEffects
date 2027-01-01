@@ -33,6 +33,7 @@ enum Kept {
     File {
         path: String,
         sequence: Option<bool>,
+        range: Option<(i32, i32)>,
     },
     Solid {
         name: String,
@@ -97,9 +98,10 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
     let source = format!(
         "(function () {{ {} var i = app.project.itemByID({id}); if (!(i instanceof FootageItem)) return ''; \
          var s = {}; if (!s) return ''; var solid = s instanceof SolidSource, f = s.file, still = !!s.isStill; \
+         var p = s._item._i().picture || [0, null, false]; \
          return j([f ? String(f.fsName) : '', solid ? s.color : [], still || !i.hasVideo ? 0 : s.nativeFrameRate, \
          still ? 0 : s.conformFrameRate, s.hasAlpha ? s.alphaMode : 0, !!s.invertAlpha, s.premulColor || [0, 0, 0], \
-         s.loop || 1, i.width, i.height, i.duration, !!i.hasAudio, !!i.footageMissing]); }})()",
+         s.loop || 1, i.width, i.height, i.duration, !!i.hasAudio, !!i.footageMissing, p[0], p[1], p[2]]); }})()",
         idle::TO_JSON,
         if proxy {
             "i.proxySource"
@@ -137,6 +139,11 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
             inverted: on(5),
             matte: (color(6).unwrap_or_default()).map(|v| (v * 255.0).round() as u8),
             loops: number(7) as i32,
+            picture: bae_model::asset::PictureInterpretation {
+                depth: number(13) as i16,
+                lower_first: f.get(14).and_then(Json::as_bool),
+                high_quality: on(15),
+            },
         },
         seconds: number(10),
         has_audio: on(11),
@@ -364,6 +371,18 @@ unsafe extern "C" fn interpretation(
         ];
         let flags = flags.iter().filter(|(on, _)| *on).map(|(_, flag)| flag);
         i.al.flags = flags.sum::<u32>() as _;
+        i.depthL = i32::from(how.picture.depth);
+        i.il = super::progressive();
+        if let Some(lower) = how.picture.lower_first {
+            i.il.version = ae::FIEL_Label_VERSION as _;
+            i.il.type_ = ae::FIEL_Type_INTERLACED as _;
+            i.il.order = if lower {
+                ae::FIEL_Order_LOWER_FIRST
+            } else {
+                ae::FIEL_Order_UPPER_FIRST
+            } as _;
+            i.motion_dB = u8::from(how.picture.high_quality);
+        }
         if premultiplied {
             [i.al.redCu, i.al.greenCu, i.al.blueCu] = how.matte;
         }
@@ -423,6 +442,28 @@ unsafe extern "C" fn set_interpretation(
     let Some(to) = (!to.is_null()).then(|| unsafe { to.read_unaligned() }) else {
         return bad();
     };
+    const FRAME: u32 = ae::FIEL_Type_FRAME_RENDERED as u32;
+    const BOTH: u32 = ae::FIEL_Type_INTERLACED as u32;
+    const LOWER: u32 = ae::FIEL_Order_LOWER_FIRST as u32;
+    const UPPER: u32 = ae::FIEL_Order_UPPER_FIRST as u32;
+    const UNSPECIFIED: u32 = ae::FIEL_Type_UNSPECIFIED as u32;
+    let fields = match (to.il.type_, to.il.order) {
+        (FRAME, _) => Some("OFF"),
+        (BOTH, LOWER) => Some("LOWER_FIELD_FIRST"),
+        (BOTH, UPPER) => Some("UPPER_FIELD_FIRST"),
+        (UNSPECIFIED, _) => None,
+        _ => return bad(),
+    };
+    let mut set_fields = String::new();
+    if let Some(order) = fields {
+        set_fields = format!("s.fieldSeparationType = FieldSeparationType.{order};");
+        if order != "OFF" {
+            set_fields.push_str(&format!(
+                " s.highQualityFieldSeparation = {};",
+                to.motion_dB != 0
+            ));
+        }
+    }
     let flags = to.al.flags as u32;
     let is = |flag: u32| flags & flag != 0;
     let alpha = match () {
@@ -441,7 +482,7 @@ unsafe extern "C" fn set_interpretation(
     let body = format!(
         "if (s.hasAlpha) {{ s.alphaMode = AlphaMode.{alpha}; s.invertAlpha = {}; \
          if (s.alphaMode === AlphaMode.PREMULTIPLIED) s.premulColor = {matte:?}; }} \
-         if (!s.isStill) {{ s.loop = {}; if ({conform} !== s.conformFrameRate) s.conformFrameRate = {conform}; }} \
+         if (!s.isStill && i.hasVideo) {{ {set_fields} }} if (!s.isStill) {{ s.loop = {}; if ({conform} !== s.conformFrameRate) s.conformFrameRate = {conform}; }} \
          if (Math.abs(i.pixelAspect - {aspect}) > 0.0001) i.pixelAspect = {aspect};",
         is(ae::AEGP_AlphaInverted as u32),
         loops.max(1),
@@ -557,11 +598,21 @@ unsafe extern "C" fn new_file(
 ) -> E {
     // SAFETY: the plug-in's NUL-terminated text and options, or null.
     let (path, options) = unsafe { (idle::name(path.cast(), true), options.as_ref()) };
+    if !super::fim::accepts(options) {
+        return bad();
+    }
     let there = path.filter(|p| Path::new(p).is_file()).ok_or_else(bad);
     let made = there.map(|path| {
         give(Kept::File {
             path,
-            sequence: options.map(|o| o.force_alphabeticalB != 0),
+            sequence: options
+                .filter(|o| o.all_in_folderB != 0)
+                .map(|o| o.force_alphabeticalB != 0),
+            range: options
+                .filter(|o| {
+                    o.all_in_folderB != 0 && o.start_frameL >= 0 && o.end_frameL >= o.start_frameL
+                })
+                .map(|o| (o.start_frameL, o.end_frameL)),
         })
     });
     // SAFETY: the plug-in's out value.
@@ -667,12 +718,37 @@ unsafe extern "C" fn add(h: Handle, into: Item, out: *mut Item) -> E {
     let (Some(kept), Some(folder)) = (of(h), folder(into)) else {
         return bad();
     };
+    let source = match &kept {
+        Kept::File { path, .. } if into.is_null() && !out.is_null() => Some(path.as_str()),
+        _ => None,
+    };
+    if let Some(result) = super::fim::stage(source) {
+        let item = match result {
+            Ok(item) => item,
+            Err(error) => return error,
+        };
+        // SAFETY: stage only accepts a live file handle with a non-null output.
+        unsafe {
+            dispose(h);
+            *out = item;
+        }
+        return ok();
+    }
     let make = match &kept {
-        Kept::File { path, sequence } => format!(
+        Kept::File {
+            path,
+            sequence,
+            range,
+        } => format!(
             "var o = new ImportOptions(new File({})); {} var i = app.project.importFile(o);",
             idle::quoted(path),
             match sequence {
-                Some(by_name) => format!("o.sequence = true; o.forceAlphabetical = {by_name};"),
+                Some(by_name) => {
+                    let trim = range
+                        .map(|(a, b)| format!("o.rangeStart = {a}; o.rangeEnd = {b};"))
+                        .unwrap_or_default();
+                    format!("o.sequence = true; o.forceAlphabetical = {by_name};{trim}")
+                }
                 None => String::new(),
             }
         ),
@@ -740,7 +816,7 @@ unsafe extern "C" fn set_proxy(h: Handle, item: Item) -> E {
 /// AEGP_ReplaceItemMainFootage.
 unsafe extern "C" fn replace(h: Handle, item: Item) -> E {
     let body = match of(h) {
-        Some(Kept::File { path, sequence }) => {
+        Some(Kept::File { path, sequence, .. }) => {
             let file = format!("new File({})", idle::quoted(&path));
             match sequence {
                 Some(by_name) => format!("i.replaceWithSequence({file}, {by_name});"),
@@ -830,4 +906,57 @@ mod tests {
         assert_eq!(at(r"C:\x\f9.exr", 1), Some(r"C:\x\f10.exr".into()));
         assert_eq!(at("/a/v2/shot.png", 1), None);
     }
+}
+
+#[test]
+fn footage_interpretation_reports_source_fields_and_pixel_depth() {
+    // The movie in settings.aep has 24 bits per pixel and, for the high
+    // quality example, lower fields first. A proxy may have other settings.
+    let mut script = |source: &str| {
+        if source.contains("var s = i.") && source.contains("s.loop =") {
+            let lower = !source.contains("i.proxySource");
+            assert!(source.contains(if lower {
+                "LOWER_FIELD_FIRST"
+            } else {
+                "UPPER_FIELD_FIRST"
+            }));
+            assert!(source.contains(&format!("highQualityFieldSeparation = {lower}")));
+            return Ok(String::new());
+        }
+        if source.contains("pixelAspect") {
+            return Ok("1".to_string());
+        }
+        let picture = if source.contains("i.proxySource") {
+            "32,false,false"
+        } else {
+            "24,true,true"
+        };
+        Ok(format!(
+            r#"["movie",[],30,0,0,false,[0,0,0],1,32,32,1,false,false,{picture}]"#
+        ))
+    };
+    super::script::with_scripts(&mut script, || {
+        let item = item_handle(18771);
+        for (proxy, depth, order, motion) in [
+            (0, 24, ae::FIEL_Order_LOWER_FIRST, 1),
+            (1, 32, ae::FIEL_Order_UPPER_FIRST, 0),
+        ] {
+            // SAFETY: all fields are numeric and the out pointer is valid.
+            let mut answer: ae::AEGP_FootageInterp = unsafe { std::mem::zeroed() };
+            // SAFETY: a live item and a writable result.
+            assert_eq!(unsafe { interpretation(item, proxy, &mut answer) }, 0);
+            // SAFETY: this is the exact record from the get call above.
+            assert_eq!(unsafe { set_interpretation(item, proxy, &answer) }, 0);
+            let got = (
+                answer.depthL,
+                answer.il.type_,
+                answer.il.order,
+                answer.motion_dB,
+            );
+            assert_eq!(
+                got,
+                (depth, ae::FIEL_Type_INTERLACED as _, order as _, motion)
+            );
+        }
+    });
 }

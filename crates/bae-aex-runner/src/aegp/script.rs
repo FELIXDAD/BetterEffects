@@ -222,6 +222,11 @@ fn blocks() -> std::sync::MutexGuard<'static, BTreeSet<usize>> {
     BLOCKS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Whether an opaque handle is still owned by this memory suite.
+pub(super) fn live_block(handle: ae::AEGP_MemHandle) -> bool {
+    blocks().contains(&(handle as usize))
+}
+
 pub(super) fn new_block(bytes: Vec<u8>) -> ae::AEGP_MemHandle {
     let block = Box::into_raw(Box::new(Block { bytes }));
     blocks().insert(block as usize);
@@ -244,7 +249,7 @@ pub(super) fn utf16_handle(text: &str) -> ae::AEGP_MemHandle {
 /// # Safety
 /// It is not freed while it is used.
 unsafe fn block<'a>(handle: ae::AEGP_MemHandle) -> Option<&'a mut Block> {
-    let there = blocks().contains(&(handle as usize));
+    let there = live_block(handle);
     // SAFETY: a block of `new_block`, as the caller accepts.
     there.then(|| unsafe { &mut *handle.cast::<Block>() })
 }
@@ -258,15 +263,23 @@ pub(super) unsafe fn bytes_of(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
     unsafe { block(handle) }.map(|b| b.bytes.clone())
 }
 
+/// Transfer one of our blocks to the host without copying its bytes.
+pub(super) fn take_flat(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
+    if !blocks().remove(&(handle as usize)) {
+        return None;
+    }
+    // SAFETY: removing this live entry gives us exclusive ownership of
+    // the Box made by new_block. No plug-in code runs under the lock.
+    Some(unsafe { Box::from_raw(handle.cast::<Block>()) }.bytes)
+}
+
 /// The bytes of `handle`, which is freed.
 ///
 /// # Safety
 /// As [`block`].
 #[cfg(test)]
 pub(super) unsafe fn taken_block(handle: ae::AEGP_MemHandle) -> Vec<u8> {
-    assert!(blocks().remove(&(handle as usize)));
-    // SAFETY: a box `new_block` made, freed once.
-    unsafe { Box::from_raw(handle.cast::<Block>()) }.bytes
+    take_flat(handle).expect("live allocation")
 }
 
 /// AEGP_NewMemHandle: zeroed.

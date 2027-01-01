@@ -463,6 +463,7 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "guide_colors",
         "file:frame_rate",
         "timecode:override",
+        bae_model::asset::attrs::PIXEL_DEPTH,
         "sequence:first_frame",
         "sequence:pattern",
         "sequence:part",

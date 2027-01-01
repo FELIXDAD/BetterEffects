@@ -1312,6 +1312,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
             string("file:relative"),
             string("file:original"),
             int("file:size", 0),
+            int(crate::asset::attrs::PIXEL_DEPTH, 0),
             int("file:mtime", 0),
             string("file:hash"),
             time_none("file:trim_start").doc(

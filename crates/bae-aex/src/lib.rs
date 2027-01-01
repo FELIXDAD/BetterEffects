@@ -14,11 +14,13 @@ pub mod gpu_frame;
 mod input_reuse;
 pub mod learned;
 mod reader;
+pub use reader::{composition_extensions, import_project, project_import_kind};
 mod several;
 mod sound;
 pub mod startup;
 pub mod stay;
 mod tree;
+mod writer;
 
 pub use bae_aex_host::windows;
 

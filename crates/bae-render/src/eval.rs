@@ -1344,6 +1344,7 @@ fn footage_facts(item: &PrimView<'_>) -> crate::effect::FootageFacts {
         rate("frame_rate"),
     );
     crate::effect::FootageFacts {
+        picture: bae_model::asset::PictureInterpretation::from_prim(item),
         file: bae_model::asset::AssetFile::from_prim(item).map_or(String::new(), |f| f.original),
         color: color("solid_color").filter(|_| text("kind") == "solid"),
         rates: match moves {

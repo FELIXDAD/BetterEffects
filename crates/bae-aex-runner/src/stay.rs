@@ -185,7 +185,12 @@ pub fn stay(
             trackers: Some(aegp::tracker::registered()),
             idle: effect.is_none() && aegp::has_idle_hooks(),
             commands: aegp::commands(),
-            formats: Some(crate::aeio::registered().descriptions()),
+            try_classic: effect.is_none() && aegp::take_classic_request(),
+            formats: Some(if effect.is_none() {
+                crate::aeio::registered().descriptions()
+            } else {
+                Vec::new()
+            }),
             artisans: Some(if effect.is_none() {
                 aegp::artisans()
             } else {

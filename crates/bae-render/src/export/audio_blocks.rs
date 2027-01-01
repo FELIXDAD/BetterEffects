@@ -3,8 +3,24 @@ use super::{CompEvaluator, ExportJob, RenderError, media_error};
 use bae_media::audio::time_to_sample;
 use bae_media::mix::{AudioMix, Switches};
 use bae_model::Time;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+struct Writing<'a>(Option<&'a AtomicBool>);
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        if let Some(flag) = self.0 {
+            flag.store(false, Ordering::Relaxed);
+        }
+    }
+}
 
 pub(super) struct ExportAudio {
+    pub(super) cancel: Option<Arc<AtomicBool>>,
+    pub(super) writing: Option<Arc<AtomicBool>>,
     mix: AudioMix,
     times: Vec<Time>,
     frame_duration: Time,
@@ -30,6 +46,8 @@ impl ExportAudio {
         };
         let rate = job.settings.audio.rate.max(1);
         Self {
+            cancel: None,
+            writing: None,
             mix: AudioMix::with_switches(
                 job.stage,
                 job.comp,
@@ -62,6 +80,17 @@ impl ExportAudio {
         index: usize,
         encoder: &mut dyn bae_media::Encoder,
     ) -> Result<(), RenderError> {
+        if encoder.settings().codec == bae_media::VideoCodec::Installed {
+            if index == 0
+                && let Some(a) = encoder.settings().audio.as_ref()
+            {
+                self.movie_audio(a.sample_rate, a.channels, |block| {
+                    encoder.push_audio(block).map_err(media_error)
+                })?;
+                encoder.end_audio().map_err(media_error)?;
+            }
+            return Ok(());
+        }
         // AVI pairs exactly one frame's audio (including all mix blocks)
         // with each DIB. Preserve the sample boundaries even across edits.
         let lead = if encoder.settings().codec == bae_media::VideoCodec::Avi {
@@ -88,6 +117,83 @@ impl ExportAudio {
         }
         if self.next_movie_frame == self.times.len() {
             encoder.end_audio().map_err(media_error)?;
+        }
+        Ok(())
+    }
+
+    // AE sends complete seconds, then the short last block, before video.
+    // Ask the project mixer for the negotiated rate directly. The allocated
+    // stereo buffer doubles as interleaved output, including mono in place.
+    fn movie_audio(
+        &mut self,
+        rate: u32,
+        channels: u16,
+        mut emit: impl FnMut(&bae_media::AudioBuffer) -> Result<(), RenderError>,
+    ) -> Result<(), RenderError> {
+        if !(8000..=192000).contains(&rate) || !matches!(channels, 1 | 2) {
+            return Err(RenderError::Other("unsupported movie audio".into()));
+        }
+        let writing = Writing(self.writing.as_deref());
+        if let Some(flag) = writing.0 {
+            flag.store(true, Ordering::Relaxed);
+        }
+        let mut block = bae_media::AudioBuffer {
+            sample_rate: rate,
+            channels,
+            samples: Vec::with_capacity(rate as usize * 2),
+        };
+        let mut done = 0i64;
+        let mut frames = 0usize;
+        let mut used = 0usize;
+        let mut remaining = self.times.as_slice();
+        while let Some((&start, rest)) = remaining.split_first() {
+            frames += 1;
+            remaining = rest;
+            let mut end = start + self.frame_duration;
+            while let Some((&time, rest)) = remaining.split_first() {
+                if time != end {
+                    break;
+                }
+                frames += 1;
+                remaining = rest;
+                end += self.frame_duration;
+            }
+            // Round cumulative boundaries. 27 frames at 24 fps and 44.1 kHz
+            // yield 49613 samples in AE, not 49612 or 27 individually rounded blocks.
+            let ticks = i128::from(Time::FLICKS_PER_SECOND);
+            let stop =
+                ((frames as i128 * i128::from(self.frame_duration.flicks()) * i128::from(rate)
+                    + ticks / 2)
+                    / ticks) as i64;
+            let mut from = time_to_sample(start, rate);
+            while done < stop {
+                let n = ((stop - done) as usize).min(rate as usize - used);
+                let first = used * 2;
+                used += n;
+                block.samples.resize(used * 2, 0.);
+                let (stereo, _) = block.samples[first..].as_chunks_mut::<2>();
+                // Keep the full second for the plugin but let Stop interrupt the mix.
+                for part in stereo.chunks_mut(rate as usize / 8) {
+                    if self
+                        .cancel
+                        .as_ref()
+                        .is_some_and(|c| c.load(Ordering::Relaxed))
+                    {
+                        return Err(RenderError::Canceled);
+                    }
+                    self.mix.render(from, rate, part).map_err(media_error)?;
+                    from += part.len() as i64;
+                }
+                done += n as i64;
+                if used == rate as usize || (done == stop && remaining.is_empty()) {
+                    if channels == 1 {
+                        mix_mono(&mut block.samples);
+                    }
+                    emit(&block)?;
+                    block.samples.clear();
+                    used = 0;
+                }
+            }
         }
         Ok(())
     }
@@ -135,6 +241,14 @@ impl ExportAudio {
     }
 }
 
+fn mix_mono(samples: &mut Vec<f32>) {
+    let n = samples.len() / 2;
+    for i in 0..n {
+        samples[i] = (samples[2 * i] + samples[2 * i + 1]) * 0.5;
+    }
+    samples.truncate(n);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,12 +257,57 @@ mod tests {
     const RATE: u32 = 48_000;
 
     #[test]
+    fn movie_audio_matches_the_observed_one_second_blocks() {
+        let d = FrameRate::FPS_24.frame_duration();
+        let mut audio = ExportAudio {
+            mix: AudioMix::default(),
+            writing: Some(Arc::default()),
+            cancel: Some(Arc::default()),
+            times: (0..27).map(|i| Time(i * d.flicks())).collect(),
+            frame_duration: d,
+            block_samples: 1,
+            first: 0,
+            next_movie_frame: 0,
+            pcm: vec![],
+            out: vec![],
+            rate: RATE,
+            channels: 2,
+        };
+        for (rate, channels, last) in [(48000, 2, 6000), (48000, 1, 6000), (44100, 1, 5513)] {
+            let mut counts = vec![];
+            audio
+                .movie_audio(rate, channels, |block| {
+                    assert_eq!((block.sample_rate, block.channels), (rate, channels));
+                    counts.push(block.frames());
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(counts, [rate as usize, last]);
+        }
+        let writing = audio.writing.clone().unwrap();
+        let cancel = audio.cancel.clone().unwrap();
+        assert!(!writing.load(Ordering::Relaxed));
+        let result = audio.movie_audio(RATE, 2, |_| {
+            assert!(writing.load(Ordering::Relaxed));
+            assert!(!cancel.swap(true, Ordering::Relaxed));
+            Ok(())
+        });
+        assert!(matches!(result, Err(RenderError::Canceled)));
+        assert!(!writing.load(Ordering::Relaxed));
+        let mut samples = vec![0.25, -0.125, 0.5, 0.5];
+        mix_mono(&mut samples);
+        assert_eq!(samples, [0.0625, 0.5]);
+    }
+
+    #[test]
     fn fractional_frames_share_blocks_and_stop_at_a_cut() {
         let rate = FrameRate::from_fps(29.97);
         let d = rate.frame_duration();
         let times = vec![Time::ZERO, d, d + d, Time::ONE_SECOND];
         let mut audio = ExportAudio {
             mix: AudioMix::default(),
+            writing: None,
+            cancel: None,
             times,
             frame_duration: d,
             block_samples: 3000,

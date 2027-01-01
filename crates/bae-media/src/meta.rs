@@ -470,6 +470,10 @@ pub enum SampleType {
 /// Description of the picture of a source (stills, sequences and video tracks).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VideoInfo {
+    /// Explicit depth and separation from a file module; independent of
+    /// working precision and of an override that ignores the alpha channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_picture: Option<bae_model::asset::PictureInterpretation>,
     /// Width in stored pixels.
     pub width: u32,
     /// Height in stored pixels.
@@ -583,6 +587,36 @@ impl MediaInfo {
         attrs.push(("has_video", Value::Bool(self.video.is_some())));
         attrs.push(("has_audio", Value::Bool(!self.audio.is_empty())));
         if let Some(video) = &self.video {
+            let picture = video.source_picture.unwrap_or_default();
+            let depth = match (
+                picture.depth,
+                video.sample_type,
+                video.bit_depth,
+                video.alpha,
+            ) {
+                (0, SampleType::UInt, 8 | 10 | 12 | 16, AlphaMode::Opaque) => {
+                    i16::from(video.bit_depth) * 3
+                }
+                (0, SampleType::UInt, 8 | 12 | 16, _) => i16::from(video.bit_depth) * 4,
+                _ => picture.depth,
+            };
+            if depth != 0 {
+                attrs.push((
+                    bae_model::asset::attrs::PIXEL_DEPTH,
+                    Value::Int(i64::from(depth)),
+                ));
+            }
+            if let Some(lower) = picture.lower_first {
+                let name = if lower {
+                    "lower_field_first"
+                } else {
+                    "upper_field_first"
+                };
+                attrs.push(("ae:fieldSeparationType", Value::Enum(name.into())));
+                if picture.high_quality {
+                    attrs.push(("ae:highQualityFieldSeparation", Value::Bool(true)));
+                }
+            }
             attrs.push(("width", Value::Int(i64::from(video.width))));
             attrs.push(("height", Value::Int(i64::from(video.height))));
             attrs.push(("pixel_aspect", Value::Float(video.pixel_aspect.as_f64())));
@@ -689,6 +723,7 @@ mod tests {
             kind: MediaKind::ImageSequence,
             format: "exr".into(),
             video: Some(VideoInfo {
+                source_picture: None,
                 width: 2048,
                 height: 858,
                 pixel_aspect: PixelAspect::new(2, 1),
@@ -743,6 +778,7 @@ mod tests {
     #[test]
     fn info_serializes() {
         let info = VideoInfo {
+            source_picture: None,
             width: 4,
             height: 2,
             pixel_aspect: PixelAspect::SQUARE,

@@ -781,6 +781,7 @@ fn scan_cli() -> u8 {
 #[derive(Default)]
 struct State {
     artisan: Option<Box<bae_aex_runner::artisan::Session>>,
+    movie: Option<bae_aex_runner::aeio::Movie>,
     files: Option<bae_aex_runner::aeio::Formats>,
     module: Option<Module>,
     instances: HashMap<u64, Instance>,
@@ -855,16 +856,39 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
-            Request::FileFormats(plugin) => {
+            Request::FileFormats(plugin, classic) => {
                 if self.files.is_some() {
                     return Reply::Failed("file plug-in already started".into());
                 }
-                match bae_aex_runner::aeio::start(&plugin) {
+                let load = if classic {
+                    bae_aex_runner::aeio::start_classic
+                } else {
+                    bae_aex_runner::aeio::start
+                };
+                match load(&plugin) {
                     Ok(files) => {
                         let reply = Reply::FileFormats(files.descriptions());
                         self.files = Some(files);
                         reply
                     }
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::ImportProject(index, signature, request, comp) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.import_project(index, signature, &request, comp) {
+                    Ok(id) => Reply::ImportedItem(id),
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::ImportFile(index, signature, request) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.import(index, signature, &request) {
+                    Ok(path) => Reply::ImportedFile(path),
                     Err(e) => Reply::Failed(e),
                 }
             }
@@ -882,7 +906,7 @@ impl State {
                     return Reply::Failed("no file plug-in loaded".into());
                 };
                 match files.open(index, signature, &path) {
-                    Ok((id, info)) => Reply::OpenedFile(id, info),
+                    Ok((id, info, color)) => Reply::OpenedFile(id, Box::new((info, color))),
                     Err(e) => Reply::Failed(e),
                 }
             }
@@ -941,6 +965,61 @@ impl State {
                 };
                 match result {
                     Ok(()) => Reply::Rendered,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::MovieOptions(spec) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.movie_options(*spec) {
+                    Ok(Some(data)) => Reply::PluginOptions(data),
+                    Ok(None) => Reply::Done,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::BeginMovie(spec) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                if self.movie.is_some() {
+                    return Reply::Failed("movie already open".into());
+                }
+                match files.begin_movie(*spec) {
+                    Ok(movie) => {
+                        let accepted = movie.layout();
+                        self.movie = Some(movie);
+                        Reply::MovieStarted(accepted)
+                    }
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::WriteMovieFrame { shm, samples } => {
+                // Consume an accompanying Unix descriptor even for a stale movie.
+                if let Some(spec) = shm {
+                    match spec.open() {
+                        Ok(m) => self.shm = Some(m),
+                        Err(e) => return Reply::Failed(format!("cannot map output memory: {e}")),
+                    }
+                }
+                let (Some(movie), Some(map)) = (&mut self.movie, &mut self.shm) else {
+                    return Reply::Failed("no movie or output memory".into());
+                };
+                let written = match samples {
+                    Some(count) => movie.sound(count, map),
+                    None => movie.append(map),
+                };
+                match written {
+                    Ok(()) => Reply::Rendered,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::FinishMovie => {
+                let Some(movie) = self.movie.take() else {
+                    return Reply::Failed("no movie to finish".into());
+                };
+                match movie.finish() {
+                    Ok(()) => Reply::Done,
                     Err(e) => Reply::Failed(e),
                 }
             }
@@ -1332,6 +1411,10 @@ fn serve() -> u8 {
             _ => {}
         }
         let reply = match request {
+            r @ Request::ImportProject(..) => {
+                let mut script = |source: &str| run_in_bae(&mut output, &mut input, source);
+                bae_aex_runner::with_scripts(&mut script, || state.handle(r))
+            }
             // Nothing to look at: the plug-in stays loaded for the next change.
             Request::Dialog {
                 plugin,

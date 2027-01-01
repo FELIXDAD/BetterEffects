@@ -35,6 +35,12 @@ fn profile_label(bytes: Option<&std::sync::Arc<[u8]>>) -> &'static str {
     }
 }
 
+#[derive(Clone, Debug)]
+struct ProfileStatus {
+    description: Option<String>,
+    label: &'static str,
+}
+
 /// The open Interpret Footage dialog.
 #[derive(Clone, Debug)]
 pub struct InterpretFootage {
@@ -65,7 +71,7 @@ pub struct InterpretFootage {
     /// Guess: the first frame's answer, read off the UI thread (`Some(None)`:
     /// the pixels did not tell).
     guess: Option<Guess>,
-    profile: Option<std::sync::Arc<std::sync::OnceLock<&'static str>>>,
+    profile: Option<std::sync::Arc<std::sync::OnceLock<ProfileStatus>>>,
 }
 
 /// The color space of a file in a project OCIO manages the colors of.
@@ -268,10 +274,13 @@ impl InterpretFootage {
                     let answer = path.and_then(|path| crate::import::guess_alpha(&library, &path));
                     *guess.lock().unwrap() = Some(answer);
                 } else {
-                    let bytes = path
-                        .and_then(|p| library.info(&p, &Default::default()).ok())
-                        .and_then(|info| info.video?.color.icc_profile);
-                    let _ = profile.set(profile_label(bytes.as_ref()));
+                    let (description, bytes) = path
+                        .and_then(|p| library.source_profile(&p, &Default::default()).ok())
+                        .unwrap_or_default();
+                    let _ = profile.set(ProfileStatus {
+                        description,
+                        label: profile_label(bytes.as_ref()),
+                    });
                 }
                 ctx.request_repaint();
             });
@@ -310,10 +319,17 @@ impl InterpretFootage {
             let label = tr("Interpret As Linear Light:");
             let spaces = ["Media Color Space:", "Override Media Color Space:"];
             let column = dialog::widest(ui, &[label, tr(spaces[0]), tr(spaces[1])]);
-            dialog::enabled_ui(ui, !self.preserve_rgb, |ui| self.space(ui, column, spaces));
+            let locked = self
+                .profile
+                .as_ref()
+                .and_then(|v| v.get())
+                .is_some_and(|p| p.description.is_some());
+            dialog::enabled_ui(ui, !self.preserve_rgb && !locked, |ui| {
+                self.space(ui, column, spaces)
+            });
             // (OCIO goes by the file's space alone.)
             let adobe = self.ocio.is_none();
-            dialog::enabled_ui(ui, adobe && !self.preserve_rgb, |ui| {
+            dialog::enabled_ui(ui, adobe && !self.preserve_rgb && !locked, |ui| {
                 dialog::row(ui, column, label, |ui| {
                     let items = LINEAR_LIGHT.map(|(_, name)| Some(tr(name)));
                     let current = LINEAR_LIGHT.iter().position(|(l, _)| *l == self.linear);
@@ -331,13 +347,11 @@ impl InterpretFootage {
     /// The file's color space and the one it is taken for.
     fn space(&mut self, ui: &mut Ui, column: f32, [own, chosen]: [&str; 2]) {
         let Some(ocio) = &mut self.ocio else {
-            let label = self
-                .profile
-                .as_ref()
-                .and_then(|v| v.get())
-                .copied()
-                .unwrap_or("None");
-            dialog::row(ui, column, tr(own), |ui| ui.label(tr(label)));
+            let profile = self.profile.as_ref().and_then(|v| v.get());
+            let label = profile
+                .and_then(|p| p.description.as_deref())
+                .unwrap_or_else(|| tr(profile.map_or("None", |p| p.label)));
+            dialog::row(ui, column, tr(own), |ui| ui.label(label));
             dialog::row(ui, column, tr(chosen), |ui| {
                 let working = tr("Working Color Space");
                 dialog::fixed_dropdown(ui, chosen, working, 260.0);

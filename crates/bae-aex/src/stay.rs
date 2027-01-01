@@ -1,6 +1,6 @@
 //! General plug-ins that stay while BAE runs ([`bae_aex_host::stay`]): those that ask AE for idle
 //! time. Which ones do is known once each was started; what they asked for is kept with the file's
-//! stamp. A new runner probes pre-AEIO cache entries once for formats.
+//! stamp. A new runner probes pre-AEIO or pre-FIM entries once for formats.
 //! Those with no formats and no idle hook need no further background starts.
 //!
 //! FX Console, which is one, is not started while BAE's own window for what it does is used
@@ -40,6 +40,9 @@ struct Known {
     stamp: (u64, u64),
     /// The runner it was started in.
     runner: (u64, u64),
+    /// An older empty format list excluded import callbacks.
+    #[serde(default)]
+    checked_importers: bool,
     /// What it asked for, or why it did not start.
     stays: Result<Stays, String>,
     /// How often in a row it did not start, or crashed soon.
@@ -81,7 +84,8 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
         Ok(stays) => {
             stays.idle
                 || (known.runner != runner
-                    && (stays.trackers.is_none()
+                    && (!known.checked_importers
+                        || stays.trackers.is_none()
                         || stays
                             .artisans
                             .as_ref()
@@ -725,6 +729,7 @@ fn readers(runner_exe: &Path, order: &[PathBuf], known: &BTreeMap<PathBuf, Known
         bae_render::graph::external::install(crate::artisan::prepare, crate::artisan::view_key);
         bae_anim::ExternalRenderer::install_projection(crate::artisan::project);
     }
+    crate::writer::publish(runner_exe, &found);
     crate::reader::publish(runner_exe, found);
 }
 
@@ -796,6 +801,7 @@ pub(crate) fn start(
             let known = Known {
                 stamp: stamp(path),
                 runner,
+                checked_importers: false,
                 stays: Err(ADOBES.into()),
                 crashes: 0,
             };
@@ -891,7 +897,7 @@ impl Starts {
         if crate::effect::scripts::closing() {
             return;
         }
-        let (stays, left) = match started {
+        let (mut stays, mut left) = match started {
             Ok((stays, runner)) => (Ok(stays), Some(runner)),
             Err(e) => (Err(e), None),
         };
@@ -915,6 +921,36 @@ impl Starts {
             }
         }
         if effect.is_none() {
+            if let Ok(s) = &mut stays
+                && s.try_classic
+                && s.formats.as_ref().is_some_and(Vec::is_empty)
+            {
+                // No lock over IPC. Once per runner/file stamp, even if a
+                // resident starts again for a command in this session.
+                let known = {
+                    let cache = kept.lock();
+                    cache
+                        .files
+                        .get(&path)
+                        .filter(|k| k.runner == runner && k.checked_importers)
+                        .and_then(|k| k.stays.as_ref().ok()?.formats.clone())
+                };
+                if let Some(formats) = known {
+                    s.formats = Some(formats);
+                } else if !crate::effect::scripts::closing() {
+                    if !stays_on {
+                        drop(left.take());
+                    }
+                    match Runner::start_for(&self.runner_exe, &path)
+                        .and_then(|mut r| r.file_formats_for(&path, true))
+                    {
+                        Ok(formats) => s.formats = Some(formats),
+                        Err(error) => {
+                            tracing::info!("AE file plug-in {name} has no public fallback: {error}")
+                        }
+                    }
+                }
+            }
             point::show(
                 &path,
                 stays
@@ -929,6 +965,7 @@ impl Starts {
             let known = Known {
                 stamp: stamp(&path),
                 runner,
+                checked_importers: true,
                 stays: stays.map_err(|e| e.to_string()),
                 crashes,
             };
@@ -1144,7 +1181,7 @@ mod tests {
     #[test]
     fn pre_artisan_cache_is_probed_once_on_upgrade() {
         let mut cached: Known = serde_json::from_str(
-            r#"{"stamp":[1,1],"runner":[2,2],"stays":{"Ok":{"idle":false,"commands":[],"formats":[],"trackers":[]}}}"#,
+            r#"{"stamp":[1,1],"runner":[2,2],"stays":{"Ok":{"idle":false,"commands":[],"formats":[],"trackers":[]}},"checked_importers":true}"#,
         ).unwrap();
         assert!(!is_started(Some(&cached), (2, 2)));
         assert!(is_started(Some(&cached), (3, 3)));
@@ -1205,6 +1242,7 @@ mod tests {
             stamp: (1, 1),
             runner: (2, 2),
             crashes,
+            checked_importers: true,
             stays: Ok(Stays {
                 artisans: Some(entries),
                 ..Stays::default()
@@ -1264,6 +1302,17 @@ mod tests {
         );
     }
 
+    #[test]
+    fn empty_aeio_cache_needs_one_probe_for_file_importers() {
+        let mut cached: Known = serde_json::from_str(
+            r#"{"stamp":[1,1],"runner":[2,2],"stays":{"Ok":{"idle":false,"commands":[],"formats":[],"trackers":[],"artisans":[]}}}"#,
+        ).unwrap();
+        assert!(!is_started(Some(&cached), (2, 2)));
+        assert!(is_started(Some(&cached), (3, 3)));
+        cached.checked_importers = true;
+        assert!(!is_started(Some(&cached), (3, 3)));
+    }
+
     /// One is started to see what it asks for, then only if it asks for idle time, and not
     /// one that crashes every time.
     #[test]
@@ -1272,6 +1321,7 @@ mod tests {
         let known = |stays, runner, crashes| Known {
             stamp: (0, 0),
             runner,
+            checked_importers: true,
             stays,
             crashes,
         };
@@ -1282,6 +1332,7 @@ mod tests {
                 commands: Vec::new(),
                 formats: Some(Vec::new()),
                 artisans: Some(Vec::new()),
+                try_classic: false,
             })
         };
         assert!(is_started(None, bae));

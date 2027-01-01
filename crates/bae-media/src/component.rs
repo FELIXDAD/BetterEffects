@@ -85,6 +85,7 @@ fn metadata(reader: &Reader) -> Result<MediaInfo, MediaError> {
     let depth = pixel.planes[0].bits as u8;
     let rgb = pixel.flags & 32 != 0;
     let video = VideoInfo {
+        source_picture: None,
         width,
         height,
         frame_rate: Some(FrameRate::new(rate.num as u32, rate.den as u32)),
