@@ -96,3 +96,6 @@ pub use value::{BezierPath, Bytes, FeatherPoint, Value, ValueType, base64_bytes,
 
 /// Re-exported for `bae-sync` (version vectors, export modes).
 pub use loro;
+
+#[cfg(test)]
+mod reader_cases;
