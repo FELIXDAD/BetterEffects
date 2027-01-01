@@ -1,0 +1,43 @@
+name: Market checks toolcheck018
+on:
+  push:
+    branches: [tmp/market018-toolcheck018]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers >/dev/null
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - name: Check toolcheck018
+        if: always()
+        run: |
+          git checkout -q 03947554d42927cc5c18ce90a17bbab21fef5809
+          failed=0
+          git checkout -q 8c4ce0615e4 || failed=1
+          cargo tree --locked -p bae -e normal,build,features > "$RUNNER_TEMP/desktop.base" || failed=1
+          git checkout -q cb8142a0c74 || failed=1
+          cargo tree --locked -p bae -e normal,build,features > "$RUNNER_TEMP/desktop.review" || failed=1
+          cmp "$RUNNER_TEMP/desktop.base" "$RUNNER_TEMP/desktop.review" && echo 'PASS default desktop dependencies and features unchanged' || failed=1
+          git checkout -q 03947554d42 || failed=1
+          cargo clippy --locked -p xtask --all-targets --features market-skin-review,bae-prefs/skin --no-deps -- -D warnings || failed=1
+          cargo test --locked -p xtask --features market-skin-review,bae-prefs/skin -- review_skin::tests || failed=1
+          cargo build --locked -p xtask --features market-skin-review,bae-prefs/skin || failed=1
+          BAE_SKIN_REVIEW=target/debug/xtask python3 -B -c 'from pathlib import Path; import sys; sys.path.insert(0,"tools/market"); import skin_previews; skin_previews.review(Path("plugins/market/night-harbor")); print("PASS workflow calls the opt-in reviewer on a legacy package")' || failed=1
+          exit $failed
