@@ -30,6 +30,53 @@ pub fn installed() -> Arc<[Entry]> {
         .unwrap_or_default()
 }
 
+/// Long installed lists share the standard menu search box and key handling.
+pub fn pick<'a>(ui: &mut egui::Ui, entries: &'a [Entry], kind: &str) -> Option<&'a Entry> {
+    let list = entries.iter().filter(|e| e.kind == kind);
+    let long = list.clone().nth(12).is_some();
+    let (filter, enter) = if long {
+        let id = ui.id().with(kind);
+        let frame = ui.ctx().cumulative_frame_nr();
+        let open = ui.data_mut(|data| {
+            let previous = data.get_temp::<u64>(id);
+            data.insert_temp(id, frame);
+            previous.is_some_and(|last| frame <= last + 1)
+        });
+        crate::dialog::menu_filter(ui, id, open, 214.)
+    } else {
+        (String::new(), false)
+    };
+    let mut selected = None;
+    let rows = |ui: &mut egui::Ui| {
+        for entry in list {
+            if !filter.is_empty()
+                && !entry.name.to_ascii_lowercase().contains(&filter)
+                && !entry.category.to_ascii_lowercase().contains(&filter)
+            {
+                continue;
+            }
+            if ui
+                .push_id(&entry.id, |ui| ui.button(&entry.name))
+                .inner
+                .clicked()
+                || enter
+            {
+                selected = Some(entry);
+                break;
+            }
+        }
+    };
+    if long {
+        egui::ScrollArea::vertical().max_height(280.).show(ui, rows);
+    } else {
+        rows(ui);
+    }
+    if selected.is_some() {
+        ui.close();
+    }
+    selected
+}
+
 pub fn json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     serde_json::from_slice(bytes).map_err(|e| e.to_string())
 }
@@ -204,6 +251,44 @@ pub fn palette(bytes: &[u8]) -> Result<Payload, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_menu_searches_long_lists_by_name_and_category() {
+        let entries: Vec<Entry> = (0..150)
+            .map(|n| Entry {
+                id: format!("item-{n}"),
+                name: format!("Ease {n}"),
+                kind: "easing".into(),
+                category: if n == 137 { "Bounce" } else { "General" }.into(),
+                path: PathBuf::new(),
+                payload: Arc::new(()),
+            })
+            .collect();
+        for (text, expected) in [("ease 149", "item-149"), ("bounce", "item-137")] {
+            let ctx = crate::testing::ctx_with_fonts();
+            let mut selected = None;
+            let enter = egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for events in [vec![], vec![egui::Event::Text(text.into())], vec![enter]] {
+                let input = egui::RawInput {
+                    events,
+                    ..Default::default()
+                };
+                let _ = ctx.run_ui(input, |ui| {
+                    if let Some(entry) = pick(ui, &entries, "easing") {
+                        selected = Some(entry.id.as_str());
+                    }
+                    assert!(ui.min_rect().height() < 360.);
+                });
+            }
+            assert_eq!(selected, Some(expected));
+        }
+    }
 
     #[test]
     fn data_input_rules_for_layout_shortcuts_and_translations() {

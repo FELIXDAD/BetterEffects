@@ -46,33 +46,62 @@ pub fn read(kind: &str, path: &Path, bytes: &[u8]) -> Result<Payload, String> {
         "palette" => bae_ui::data::palette(bytes),
         "text-style" => {
             let value: serde_json::Value = json(bytes)?;
+            // All TextStyleChange fields are value types. Keep unrecognised keys out of a
+            // published preset even though the general editing command accepts extra fields.
+            const FIELDS: &str = "font font_size leading auto_leading tracking auto_kern kerning \
+                first_kerning baseline_shift vertical_scale horizontal_scale tsume fill_color \
+                stroke_color stroke stroke_width stroke_over_fill faux_bold faux_italic all_caps \
+                small_caps baseline_direction baseline_option ligatures hindi_digits no_break \
+                line_join fill swap_fill_and_stroke fill_and_stroke reset_character reset_paragraph \
+                hanging_punctuation top_leading every_line right_to_left left_indent right_indent \
+                first_line_indent space_before space_after justification box_inset box_align \
+                first_baseline first_baseline_min";
             if value.as_object().is_none_or(|o| {
                 o.is_empty()
                     || o.iter().any(|(key, v)| {
-                        v.is_null()
-                            || !matches!(
-                                key.as_str(),
-                                "font"
-                                    | "font_size"
-                                    | "tracking"
-                                    | "fill_color"
-                                    | "faux_bold"
-                                    | "faux_italic"
-                            )
+                        v.is_null() || !FIELDS.split_ascii_whitespace().any(|k| k == key)
                     })
             }) {
                 return Err("invalid text style field".into());
             }
             let style: bae_motion::TextStyleChange = json(bytes)?;
             if style.font_size.is_some_and(|s| !(0.1..=1296.).contains(&s))
+                || style.justification.as_deref().is_some_and(|j| {
+                    !matches!(
+                        j,
+                        "left"
+                            | "center"
+                            | "right"
+                            | "justify_last_left"
+                            | "justify_last_center"
+                            | "justify_last_right"
+                            | "justify_all"
+                    )
+                })
                 || style.tracking.is_some_and(|t| t.abs() > 10000.)
+                || style.tsume.is_some_and(|t| !(0.0..=100.0).contains(&t))
+                || [
+                    style.leading,
+                    style.stroke_width,
+                    style.box_inset,
+                    style.first_baseline_min,
+                ]
+                .into_iter()
+                .flatten()
+                .any(|v| v < 0.)
+                || [style.vertical_scale, style.horizontal_scale]
+                    .into_iter()
+                    .flatten()
+                    .any(|v| !(1.0..=10000.).contains(&v))
                 || style
                     .font
                     .as_ref()
                     .is_some_and(|f| f.trim().is_empty() || f.len() > 256)
-                || style
-                    .fill_color
-                    .is_some_and(|c| c.iter().any(|n| !(0.0..=1.0).contains(n)))
+                || [style.fill_color, style.stroke_color]
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .any(|v| !(0.0..=1.0).contains(&v))
             {
                 return Err("invalid text style value".into());
             }
@@ -196,10 +225,7 @@ pub fn open_graphics(cx: &mut bae_ui::PanelContext<'_>, entry: &Entry) {
         Ok(project)
     };
     match copy() {
-        Ok(path) => cx.invoke_with(
-            bae_ui::action::ids::OPEN_PROJECT,
-            serde_json::json!({"path":path}),
-        ),
+        Ok(path) => crate::dialogs::ae_import::import_path(cx, &path),
         Err(error) => crate::dialogs::alert(cx, &entry.name, error),
     }
 }
@@ -207,6 +233,40 @@ pub fn open_graphics(cx: &mut bae_ui::PanelContext<'_>, entry: &Entry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn data_style_fields_apply_and_reject_invalid_values() {
+        let file = Path::new("style.json");
+        let fields = serde_json::json!({
+            "stroke_color": [0.2,0.3,1,1], "stroke": true, "stroke_width": 2,
+            "leading": 48, "baseline_shift": -4, "all_caps": true,
+            "baseline_option": "superscript", "horizontal_scale": 80,
+            "vertical_scale": 110, "space_before": 6, "first_line_indent": 3
+        });
+        let payload = read("text-style", file, fields.to_string().as_bytes()).unwrap();
+        let style: bae_motion::TextStyleChange =
+            serde_json::from_value(payload.downcast_ref::<serde_json::Value>().unwrap().clone())
+                .unwrap();
+        let mut doc = bae_model::TextDocument::new("Studio", "ArialMT", 24.);
+        style.apply(&mut doc, 0..usize::MAX);
+        assert!(doc.style.all_caps);
+        assert_eq!(doc.style.stroke_width, 2.);
+        assert_eq!(
+            doc.style.baseline_option,
+            bae_model::BaselineOption::Superscript
+        );
+        assert_eq!(doc.style.horizontal_scale, 80.);
+        for bad in [
+            r#"{"stroke_color":[2,0,0,1]}"#,
+            r#"{"leading":-1}"#,
+            r#"{"vertical_scale":0}"#,
+            r#"{"stroke_width":-2}"#,
+            r#"{"baseline_option":"up"}"#,
+            r#"{"resource":"file"}"#,
+        ] {
+            assert!(read("text-style", file, bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn market_data_readers_validate_the_same_payload_the_menus_use() {
         let settings = Path::new("settings.json");

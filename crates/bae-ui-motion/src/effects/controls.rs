@@ -1694,26 +1694,39 @@ fn param_row(
                 }
                 .unwrap_or_else(|| tr("Apply Color LUT"));
                 ui.add_enabled_ui(!disabled, |ui| {
-                    ui.menu_button(label, |ui| {
-                        for d in entries.iter().filter(|d| d.kind == "lut") {
-                            if ui.button(&d.name).clicked() {
-                                match bae_color::lutfile::embed(&d.path) {
-                                    Ok(bytes) => {
-                                        let value = Value::Bytes(bytes.into());
-                                        cx.invoke_with(
-                                            "attr.set",
-                                            json!({
-                                                "path": effect, "attr": attr, "value": value
-                                            }),
-                                        );
-                                    }
-                                    Err(e) => crate::dialogs::alert(
-                                        cx,
-                                        tr("Apply Color LUT"),
-                                        e.to_string(),
-                                    ),
+                    bae_ui::widgets::menu_button(ui, label, |ui| {
+                        use bae_ui::files::{OpenRequest, SharedFilePicker};
+                        let path = if ui.button(tr("Choose File...")).clicked() {
+                            ui.close();
+                            let request = OpenRequest {
+                                title: tr("Apply Color LUT").into(),
+                                filters: vec![(
+                                    "LUT".into(),
+                                    vec!["cube".into(), "spi1d".into(), "spi3d".into()],
+                                )],
+                                ..Default::default()
+                            };
+                            SharedFilePicker::open(cx.resources, &request)
+                                .into_iter()
+                                .next()
+                        } else {
+                            ui.separator();
+                            bae_ui::data::pick(ui, &entries, "lut").map(|d| d.path.clone())
+                        };
+                        if let Some(path) = path {
+                            match bae_color::lutfile::embed(&path) {
+                                Ok(bytes) => {
+                                    let value = Value::Bytes(bytes.into());
+                                    cx.invoke_with(
+                                        "attr.set",
+                                        json!({
+                                            "path": effect, "attr": attr, "value": value
+                                        }),
+                                    );
                                 }
-                                ui.close();
+                                Err(e) => {
+                                    crate::dialogs::alert(cx, tr("Apply Color LUT"), e.to_string())
+                                }
                             }
                         }
                     });

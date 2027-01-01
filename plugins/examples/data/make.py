@@ -86,8 +86,8 @@ file = "studio.{ext}"
     }, extra='category = "it"\n')
     item("plugin-names", "Studio controls", "示例参数", {
         "kind": "bae-personal-effect-labels", "schemaVersion": 1, "locale": "zh-CN",
-        "entries": [{"matchName": "S_Glow", "id": 50, "source": "Brightness", "kind": 2,
-                     "value": "亮度", "note": "控制高光的明亮程度。"}],
+        "entries": [{"matchName": "CC Light Sweep", "id": 4, "source": "Width", "kind": 10,
+                     "value": "扫光宽度", "note": "调节光带的宽窄。"}],
     })
     item("easing", "Gentle stop", "轻停", [
         {"speed": 0, "influence": 66}, {"speed": 0, "influence": 25},
@@ -95,6 +95,9 @@ file = "studio.{ext}"
     item("expression", "Half speed", "半速", "valueAtTime(time * 0.5)\n", "txt")
     item("text-style", "Headline", "标题", {
         "font_size": 72, "tracking": 30, "faux_bold": True, "fill_color": [0.96, 0.8, 0.6, 1],
+        "leading": 84, "stroke_color": [0.1, 0.2, 0.3, 1], "stroke_width": 2.5,
+        "baseline_shift": 2, "baseline_option": "normal", "all_caps": True,
+        "horizontal_scale": 102, "vertical_scale": 100,
     })
     item("palette", "Tide", "潮汐", {
         "stops": [[0, 0.04, 0.12, 0.24], [0.4, 0.09, 0.51, 0.56], [1, 0.97, 0.89, 0.73]],

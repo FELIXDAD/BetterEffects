@@ -55,21 +55,20 @@ pub(crate) fn easing_menu(
     keys: &[bae_motion::KeyRef],
     entries: &[bae_ui::data::Entry],
 ) {
-    for entry in entries.iter().filter(|e| e.kind == "easing") {
-        if ui
-            .add_enabled(!keys.is_empty(), egui::Button::new(&entry.name))
-            .clicked()
-            && let Some(pair) = entry.payload.downcast_ref::<[bae_model::Ease; 2]>()
-            && let Some(mut d) = super::dialogs::VelocityDialog::new(cx.stage, keys.to_vec())
-        {
-            d.ease_in.fill(pair[0]);
-            d.ease_out.fill(pair[1]);
-            d.continuous = pair[0].speed == pair[1].speed;
-            let edits = super::dialogs::velocity_edits(cx.stage, &d);
-            if !edits.is_empty() {
-                cx.invoke_with("key.edit", serde_json::json!({"edits":edits}));
-            }
-            ui.close();
+    let chosen = ui
+        .add_enabled_ui(!keys.is_empty(), |ui| {
+            bae_ui::data::pick(ui, entries, "easing")
+        })
+        .inner;
+    if let Some(pair) = chosen.and_then(|e| e.payload.downcast_ref::<[bae_model::Ease; 2]>())
+        && let Some(mut d) = super::dialogs::VelocityDialog::new(cx.stage, keys.to_vec())
+    {
+        d.ease_in.fill(pair[0]);
+        d.ease_out.fill(pair[1]);
+        d.continuous = pair[0].speed == pair[1].speed;
+        let edits = super::dialogs::velocity_edits(cx.stage, &d);
+        if !edits.is_empty() {
+            cx.invoke_with("key.edit", serde_json::json!({"edits":edits}));
         }
     }
 }

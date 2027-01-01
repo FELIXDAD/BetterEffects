@@ -788,20 +788,10 @@ impl BaeMcpServer {
                     .ok_or_else(|| AgentError::Invalid(tool.id.clone()))?;
                 crate::unknown::check(&command.info().params_schema, args)
                     .map_err(AgentError::Invalid)?;
-                let author = self
-                    .session
-                    .lock()
-                    .as_ref()
-                    .expect("bound")
-                    .identity()
-                    .author()
-                    .clone();
-                let (output, _) = ws.project.stage.reading_copy().transact_guarded(
-                    &author,
-                    &tool.title,
-                    &|_| false,
-                    |tx| command.run_json(tx, args.clone()),
-                )?;
+                let output = ws
+                    .project
+                    .stage
+                    .query(|tx| command.run_json(tx, args.clone()))?;
                 return Ok(Reply::Json(json!({"ok":true,"output":output})).into());
             }
             let step = Step {
@@ -1666,6 +1656,15 @@ mod tests {
                 Some(true)
             }
             fn run_json(&self, tx: &mut Transaction<'_>, _: Json) -> Result<Json, CommandError> {
+                assert!(!tx.may_write(tx.target()));
+                assert!(tx.stage().has_preview());
+                assert!(matches!(
+                    tx.apply(bae_model::Op::SetMeta {
+                        key: "unexpected".into(),
+                        value: Some("write".into()),
+                    }),
+                    Err(bae_model::ModelError::WriteDenied(_))
+                ));
                 Ok(json!(tx.stage().layer_stack().len()))
             }
         }
@@ -1701,8 +1700,10 @@ mod tests {
                 .iter()
                 .any(|e| e.name == name && e.read_only)
         );
+        let revision = shared.lock().project.stage.revision();
         let result = server.call(&name, json!({}));
         assert_eq!(result.structured.unwrap()["output"], json!(count));
+        assert_eq!(shared.lock().project.stage.revision(), revision);
         assert!(shared.lock().project.stage.has_preview());
         assert_eq!(shared.lock().project.stage.layer_stack().len(), count);
         assert!(server.call("attr_set", json!({})).is_error);

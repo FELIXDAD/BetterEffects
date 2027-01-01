@@ -423,23 +423,22 @@ impl GradientEditor {
         } else {
             "Linear Gradient"
         };
-        ui.painter().text(
-            place(71.0, 0.0, 0.0, 22.0).left_center(),
-            egui::Align2::LEFT_CENTER,
-            tr(name),
-            theme::body(),
-            color::TEXT,
-        );
-
+        let title = place(71.0, 0.0, 0.0, 22.0);
         let entries = bae_ui::data::installed();
+        let mut label = ui.painter().clone();
         if entries.iter().any(|e| e.kind == "palette") {
-            ui.scope_builder(
-                egui::UiBuilder::new().max_rect(place(260., 0., 140., 22.)),
-                |ui| {
-                    bae_ui::widgets::menu_button(ui, tr("Palettes"), |ui| {
-                        for e in entries.iter() {
-                            if let Some(p) = e.payload.downcast_ref::<bae_ui::data::Palette>()
-                                && ui.button(&e.name).clicked()
+            // Share the ramp's right edge. Reserve the actual button width before laying out
+            // the translated gradient type, keeping the OK column separate at every scale.
+            let row = place(71.0, 0.0, RAMP.right() - 71.0, title.height());
+            let menu = ui
+                .scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(row)
+                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                    |ui| {
+                        bae_ui::widgets::menu_button(ui, tr("Palettes"), |ui| {
+                            if let Some(p) = bae_ui::data::pick(ui, &entries, "palette")
+                                .and_then(|e| e.payload.downcast_ref::<bae_ui::data::Palette>())
                             {
                                 self.g = GradientColors {
                                     colors: p
@@ -452,13 +451,25 @@ impl GradientEditor {
                                 };
                                 self.radial = p.radial;
                                 self.sel = Sel::Color(0);
-                                ui.close();
                             }
-                        }
-                    });
-                },
-            );
+                        })
+                        .response
+                        .rect
+                    },
+                )
+                .inner;
+            label = label.with_clip_rect(Rect::from_min_max(
+                row.min,
+                pos2(menu.left() - 8.0, row.bottom()),
+            ));
         }
+        label.text(
+            title.left_center(),
+            egui::Align2::LEFT_CENTER,
+            tr(name),
+            theme::body(),
+            color::TEXT,
+        );
 
         // OK / Cancel stacked at the top right.
         ui.scope_builder(

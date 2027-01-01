@@ -583,11 +583,8 @@ pub(crate) fn ui(ui: &mut Ui, chosen: &mut Option<String>) {
     let installed = bae_ui::data::installed();
     if installed.iter().any(|e| e.kind == "expression") {
         common::submenu(ui, bae_ui::tr("Installed Expressions"), &mut |ui| {
-            for e in installed.iter().filter(|e| e.kind == "expression") {
-                if ui.button(&e.name).clicked() {
-                    *chosen = e.payload.downcast_ref::<String>().cloned();
-                    ui.close();
-                }
+            if let Some(e) = bae_ui::data::pick(ui, &installed, "expression") {
+                *chosen = e.payload.downcast_ref::<String>().cloned();
             }
         });
     }

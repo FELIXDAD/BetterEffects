@@ -12,6 +12,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Rename Layer", "重命名图层"),
     ("Text Styles", "文字样式"),
     ("Easing Presets", "缓动预设"),
+    ("Choose File...", "选择文件…"),
     ("Installed Expressions", "已安装的表达式"),
     (crate::artwork::NOT_PASTED, "图形没有粘贴进来：{why}"),
     (
