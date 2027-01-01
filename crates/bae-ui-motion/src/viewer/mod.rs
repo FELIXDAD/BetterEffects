@@ -1143,6 +1143,32 @@ pub(crate) fn checkerboard(p: &egui::Painter, r: Rect, resources: &bae_app::Reso
     p.image(texture.id(), r, uv, egui::Color32::WHITE);
 }
 
+/// The viewer and the panel editing a value share a preview, but each OS
+/// window has its own pointer. Check the other live windows only when we
+/// would otherwise discard an uncommitted preview.
+fn dragging_elsewhere(ctx: &egui::Context) -> bool {
+    let others = ctx.input(|i| {
+        i.raw
+            .viewports
+            .keys()
+            .copied()
+            .filter(|id| *id != i.raw.viewport_id)
+            .collect::<Vec<_>>()
+    });
+    for id in others {
+        let (down, released) =
+            ctx.input_for(id, |i| (i.pointer.any_down(), i.pointer.any_released()));
+        if down {
+            return true;
+        }
+        if released {
+            ctx.request_repaint();
+            return true;
+        }
+    }
+    false
+}
+
 impl Panel for CompositionViewer {
     fn tab(&self, cx: &PanelContext<'_>) -> TabInfo {
         // Read from the session every frame, so New / Open / Close Project
@@ -1816,10 +1842,14 @@ impl Panel for CompositionViewer {
             && !bae_ui::color_picker::open_last_pass(ui.ctx())
         {
             let mut s = session.lock();
-            if s.scrub.as_ref().is_some_and(|s| s.committed.is_none()) {
+            if s.scrub.as_ref().is_some_and(|s| {
+                s.committed.is_none()
+                    && !(s.attr == bae_motion::text::SOURCE
+                        && crate::ae_panels::character::font_menu::preview_active(ui.ctx()))
+            }) {
                 if ui.input(|i| i.pointer.any_released()) {
                     ui.ctx().request_repaint();
-                } else {
+                } else if !dragging_elsewhere(ui.ctx()) {
                     s.scrub = None;
                 }
             }
@@ -2630,11 +2660,16 @@ impl Panel for CompositionViewer {
 
         // Selection: bounding boxes, handles, anchor points (AE draws them in the
         // layer's label color).
-        let selected = session.lock().selected_layers.clone();
+        let (selected, key_view) = {
+            let s = session.lock();
+            (s.selected_layers.clone(), select_tool::KeyView::of(&s))
+        };
         let outer = Affine::new(DMat4::IDENTITY);
         // Editing the points of a path: AE hides the layer's box and anchor.
         let points_edited = tool == Tool::Selection
-            && (self.select.path_editing()
+            && key_view != select_tool::KeyView::Layers
+            && (key_view.editing()
+                || self.select.path_editing()
                 || !self.select.vertices.is_empty()
                 || !select_tool::targeted_paths(cx.stage, &session.lock(), &self.select.vertices)
                     .is_empty());
@@ -2729,7 +2764,7 @@ impl Panel for CompositionViewer {
         }
 
         // View Options' masks and the bar's Toggle Mask and Shape Path Visibility.
-        if controls.masks && opts.paths {
+        if controls.masks && opts.paths && key_view != select_tool::KeyView::Layers {
             overlay::masks(&painter, cx.stage, &comp, &view, &selected);
         }
         particle_guides::paint(
@@ -3115,6 +3150,7 @@ impl Panel for CompositionViewer {
                         &view,
                         effective,
                         &painter,
+                        &key_view,
                     )
                 })
         };

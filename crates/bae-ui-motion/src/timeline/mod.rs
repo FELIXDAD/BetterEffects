@@ -182,6 +182,11 @@ struct Found {
 #[derive(Clone, Debug)]
 enum Drag {
     Cti,
+    /// Grab position on the footer thumb and the visible start at press.
+    TimeScroll {
+        origin: f32,
+        from: Time,
+    },
     /// The Time Navigator: its middle scrolls, an end zooms (`start` / `end`
     /// say which edges move); the shown span when the drag began.
     Navigator {
@@ -523,6 +528,8 @@ pub struct TimelinePanel {
     /// the reveal they keep (a new P, S … shows the layer again).
     folded: HashMap<PrimPath, Reveal>,
     waveforms: waveform::Waveforms,
+    /// Only the visible sound rows of the current layer in a bar drag.
+    bar_audio: Option<waveform::Preview>,
     /// 0 = whole comp, 1 = a few frames.
     zoom: f32,
     /// Start of the visible range when zoomed (comp time).
@@ -2079,6 +2086,14 @@ impl TimelinePanel {
             pos2(graph_right, body.bottom()),
         );
 
+        let time_scroll = if axis.span < info.duration {
+            self.scroll_time(ui, graph_area, foot, info.duration, &mut axis)
+        } else {
+            None
+        };
+        if time_scroll.is_none() && matches!(self.drag, Some(Drag::TimeScroll { .. })) {
+            self.drag = None;
+        }
         self.follow_ruler(ui, cx, &session, &info, &mut axis);
         #[cfg(test)]
         {
@@ -2094,6 +2109,8 @@ impl TimelinePanel {
             ui.input(|i| (i.pointer.interact_pos().map(|p| p.x), i.modifiers.shift));
         self.marker_plan = self.plan_marker_drag(stage, &info, &axis, indicator, pointer_x, shift);
         self.bar_plan = self.plan_bar_drag(stage, &info, &axis, indicator, pointer_x, shift);
+        self.bar_audio = None;
+        self.waveforms.local_edits = None;
         self.header(
             ui, cx, &session, &info, head, colrow, cols, &axis, indicator,
         );
@@ -2119,7 +2136,8 @@ impl TimelinePanel {
             rows
         };
         let rows = self.expression_lines(stage, rows, ui, cx.resources, graph_body.width() - 8.0);
-        if let Some(m) = ui.input(|i| i.pointer.primary_pressed().then_some(i.modifiers)) {
+        let press = ui.input(|i| i.pointer.primary_pressed().then_some(i.modifiers));
+        if let Some(m) = press {
             self.press_mods = m;
         }
         self.start_key_drag(ui, stage, &session);
@@ -2170,10 +2188,15 @@ impl TimelinePanel {
         let outline = body.with_max_x(full.left() + cols.viewport - 3.0);
         self.empty_places(ui, cx, &session, &info, outline, graph_body);
 
-        if !self.graph_mode {
+        let cell_colors = if self.graph_mode {
+            None
+        } else {
+            let colors = axis.cell_colors(&info);
+            let fill = colors.map_or(color::TIMELINE_BG, |c| c[0]);
             let [first, last] = [Time::ZERO, info.duration].map(|t| axis.x(t));
-            no_comp::ground(ui.painter(), graph_body, first, last);
-        }
+            no_comp::ground(ui.painter(), graph_body, first, last, fill);
+            colors
+        };
 
         // Row widgets accept other drag types. Capture the project item before a
         // row consumes the released payload; the stack position comes from row layout.
@@ -2230,12 +2253,10 @@ impl TimelinePanel {
             let mut clip = ui.clip_rect();
             clip.max.x = clip.max.x.min(graph_left - LINE);
             outline.set_clip_rect(clip);
-            let current = if self.graph_mode {
-                None
-            } else {
+            let current = cell_colors.map(|colors| {
                 let bottom = ui.next_widget_position().y + range.len() as f32 * ROW_H;
-                axis.cells(ui.painter(), &info, graph_body, bottom, indicator)
-            };
+                axis.cells(ui.painter(), &info, graph_body, bottom, indicator, colors)
+            });
             let visible_end = range.end;
             for i in range {
                 let row = &rows[i];
@@ -2516,6 +2537,7 @@ impl TimelinePanel {
                         area,
                         color::TEXT_DIM.gamma_multiply(0.5),
                         self.display.rectified,
+                        self.bar_audio.as_ref().filter(|a| a.layer == *layer),
                     );
                 },
             );
@@ -2552,6 +2574,9 @@ impl TimelinePanel {
         let render_time = session.lock().frame_render_time;
         let comp = Some((&info, &axis, indicator));
         self.footer(ui, foot, comp, graph_left, switches_x, render_time);
+        if let Some(bar) = time_scroll {
+            bar.paint(ui.painter(), axis.start);
+        }
         self.columns.scrollbar(ui, foot, cols);
 
         // Keyframe dialogs (modal; Enter and Esc are theirs).

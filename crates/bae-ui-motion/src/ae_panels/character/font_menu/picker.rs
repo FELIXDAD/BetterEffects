@@ -326,23 +326,44 @@ impl Picker {
         }
         (pick, preview)
     }
+}
 
-    fn preview(&mut self, ui: &Ui, cx: &mut PanelContext<'_>, face: Option<&str>) {
-        if self.preview.as_deref() == face {
+// Immediate viewports render in either order. The root frame is shared,
+// unlike the menu's keyboard focus and the pointer in its own viewport.
+const PREVIEW: &str = "bae.character.preview-frame";
+
+pub(crate) fn preview_active(ctx: &egui::Context) -> bool {
+    let now = ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT);
+    ctx.data(|d| d.get_temp::<u64>(Id::new(PREVIEW)))
+        .is_some_and(|frame| frame + 1 >= now)
+}
+
+/// Keep the preview while a row is hovered, but only rebuild the text
+/// documents when the face changes. A hidden panel stops renewing it.
+pub(crate) fn preview_face(
+    ctx: &egui::Context,
+    cx: &mut PanelContext<'_>,
+    previous: &mut Option<String>,
+    face: Option<&str>,
+) {
+    if face.is_some() {
+        let frame = ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT);
+        ctx.data_mut(|d| d.insert_temp(Id::new(PREVIEW), frame));
+    }
+    if previous.as_deref() == face {
+        return;
+    }
+    let selection = Selection::read(cx);
+    if let Some(font) = face {
+        if selection.layers.is_empty() {
             return;
         }
-        let selection = Selection::read(cx);
-        if let Some(font) = face {
-            if selection.layers.is_empty() {
-                return;
-            }
-            selection.send(cx, json!({"font": font}), Gesture::Live);
-        } else {
-            selection.send(cx, json!({}), Gesture::Ended);
-        }
-        self.preview = face.map(str::to_owned);
-        ui.ctx().request_repaint();
+        selection.send(cx, json!({"font": font}), Gesture::Live);
+    } else {
+        selection.send(cx, json!({}), Gesture::Ended);
     }
+    *previous = face.map(str::to_owned);
+    ctx.request_repaint();
 }
 
 pub(crate) fn family_field(ui: &mut Ui, id: Id, cx: &mut PanelContext<'_>, font: &str, width: f32) {
@@ -369,7 +390,7 @@ fn field(
     let mut state = ui.data_mut(|d| d.remove_temp::<Picker>(id));
     if !Popup::is_id_open(ui.ctx(), id) {
         if let Some(previous) = &mut state {
-            previous.preview(ui, cx, None);
+            preview_face(ui.ctx(), cx, &mut previous.preview, None);
             ui.memory_mut(|m| m.surrender_focus(edit));
         }
         let response = character::combo(ui, shown, width, label);
@@ -435,12 +456,12 @@ fn field(
         close = true;
     }
     if close {
-        state.preview(ui, cx, None);
+        preview_face(ui.ctx(), cx, &mut state.preview, None);
         ui.memory_mut(|m| m.surrender_focus(edit));
         Popup::close_id(ui.ctx(), id);
     } else {
         let face = preview.and_then(choice).map(|(_, face)| face);
-        state.preview(ui, cx, face);
+        preview_face(ui.ctx(), cx, &mut state.preview, face);
         // A star or filter click gives the field its focus back. Repeated
         // requests while typing would interrupt an active IME preedit.
         ui.memory_mut(|m| {

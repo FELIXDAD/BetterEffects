@@ -272,6 +272,20 @@ impl egui::Plugin for Counter {
         "bae.clicks"
     }
 
+    fn on_begin_pass(&mut self, ui: &mut egui::Ui) {
+        // Popup memory belongs to each viewport. A menu in this window
+        // handles its own clicks, but a menu elsewhere never sees them.
+        let ctx = ui.ctx();
+        if !ctx.embed_viewports()
+            && ctx.input(|i| i.raw.viewports.len() > 1 && i.pointer.any_pressed())
+            && !egui::Popup::is_any_open(ctx)
+        {
+            egui::Popup::close_all(ctx);
+            // The other window may already have painted its menu this frame.
+            ctx.request_repaint();
+        }
+    }
+
     fn input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
         // The pass time as egui computes it (its clock, so seeds agree).
         let now = input
@@ -420,6 +434,63 @@ mod tests {
         let egui_double = ctx.input(|i| i.pointer.button_double_clicked(PointerButton::Primary));
         ctx.end_pass().drop_without_applying_deltas();
         (ours, egui_double)
+    }
+
+    #[test]
+    fn pressing_in_another_window_dismisses_the_resolution_popup() {
+        let root = ViewportId::ROOT;
+        let floating = ViewportId::from_hash_of("viewer");
+        for (viewer, elsewhere) in [(root, floating), (floating, root)] {
+            let ctx = Context::default();
+            ctx.set_embed_viewports(false);
+            configure(&ctx, None);
+            let id = egui::Id::new("resolution");
+            let pass = |viewport_id, press, open| {
+                let mut raw = RawInput {
+                    viewport_id,
+                    viewports: [(root, Default::default()), (floating, Default::default())]
+                        .into_iter()
+                        .collect(),
+                    ..Default::default()
+                };
+                if press {
+                    raw.events.push(Event::PointerButton {
+                        pos: pos2(8., 8.),
+                        button: PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    });
+                }
+                let mut shown = false;
+                let mut out = ctx.run_ui(raw, |ui| {
+                    if viewport_id == viewer {
+                        let button = ui.button("Full");
+                        if open {
+                            egui::Popup::open_id(&ctx, id);
+                        }
+                        shown = egui::Popup::menu(&button)
+                            .id(id)
+                            .show(|ui| ui.label("Half"))
+                            .is_some();
+                    } else if press {
+                        assert!(ui.input(|i| i.pointer.any_pressed()));
+                    }
+                });
+                out.textures_delta.clear();
+                shown
+            };
+            assert!(pass(viewer, false, true));
+            pass(elsewhere, false, false);
+            assert!(
+                pass(viewer, false, false),
+                "a redraw should leave the menu open"
+            );
+            pass(elsewhere, true, false);
+            assert!(
+                !pass(viewer, false, false),
+                "a press in the other window closes it"
+            );
+        }
     }
 
     #[test]

@@ -1761,8 +1761,16 @@ impl RunState<'_, '_, '_> {
                 && let Some(layer) = query::owning_layer(self.stage(), &key.path)
             {
                 seen.insert(prop);
+                if layers.insert(layer.clone()) {
+                    rows.layers.push(layer.clone());
+                }
                 if !explicit.contains(&prop) {
                     rows.props.push((key.path.clone(), key.attr.clone()));
+                } else if self.selected_groups.contains(&key.path) {
+                    // The view already supplied this property's owning row.
+                    // Walking past it would add an outer shape group or turn
+                    // a pin selection into an explicit effect selection.
+                    continue;
                 }
                 // Include containing groups for a key-only selection without
                 // making those groups targets for Delete in the timeline.
@@ -1778,9 +1786,6 @@ impl RunState<'_, '_, '_> {
                     {
                         rows.groups.push(path);
                     }
-                }
-                if layers.insert(layer.clone()) {
-                    rows.layers.push(layer);
                 }
             }
         }
