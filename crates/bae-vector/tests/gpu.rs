@@ -29,6 +29,46 @@ fn gpu() -> Option<Arc<GpuContext>> {
     Some(ctx)
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn metal_retries_a_failed_pipeline_once_and_reports_a_second_failure() {
+    use vello::wgpu;
+
+    let Some(gpu) = gpu() else { return };
+    let device = gpu.device();
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("retry probe"),
+        source: wgpu::ShaderSource::Wgsl("@compute @workgroup_size(1) fn main() {}".into()),
+    });
+    for (failures, expected) in [(0, 1), (1, 2), (2, 2)] {
+        let mut attempts = 0;
+        let result = vello::util::compile_metal_pipeline(device, || {
+            attempts += 1;
+            // Exercise the same thread-local validation scope as a Metal linkage error.
+            let entry = if attempts <= failures {
+                "missing"
+            } else {
+                "main"
+            };
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("retry probe"),
+                layout: None,
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        });
+        assert_eq!(attempts, expected);
+        if failures == 2 {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("retry probe"), "{error}");
+        } else {
+            result.unwrap();
+        }
+    }
+}
+
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 

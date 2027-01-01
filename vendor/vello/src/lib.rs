@@ -292,7 +292,7 @@ pub enum Error {
     DownloadError(&'static str),
 
     #[cfg(feature = "wgpu")]
-    #[error("wgpu Error from scope")]
+    #[error("wgpu error: {0}")]
     WgpuErrorFromScope(#[from] wgpu::Error),
 
     /// Failed to create [`GpuProfiler`].
@@ -440,7 +440,7 @@ impl Renderer {
         }
         let shaders = shaders::full_shaders(device, &mut engine, &options)?;
         #[cfg(not(target_arch = "wasm32"))]
-        engine.build_shaders_if_needed(device, options.num_init_threads);
+        engine.build_shaders_if_needed(device, options.num_init_threads)?;
         #[cfg(feature = "debug_layers")]
         let debug = debug::DebugRenderer::new(device, wgpu::TextureFormat::Rgba8Unorm, &mut engine);
 
