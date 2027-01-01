@@ -1,6 +1,6 @@
 # Plug-in market submission guide
 
-Guide version 1.2 · 2027-01-01 · For BAE 0.2.18 and later · [中文](market.md)
+Guide version 1.2 · 2027-01-01 · For BAE 0.2.11 and later, see 1.1 for each kind · [中文](market.md)
 
 This guide tells you how to submit a plug-in to the plug-in market of BAE. Do the steps in section 3 in sequence. Each step is one action. After it, the guide tells you what you see.
 
@@ -23,7 +23,7 @@ If you do not understand a step, or you do not see what the guide says, tell us 
 
 0.1.1 The kind of a plug-in sets its location in BAE. You must not set the location yourself.
 
-0.1.2 You can submit these five kinds now, and people can install them.
+0.1.2 You can submit and install these five kinds with BAE 0.2.11 or later.
 
 | Kind | In the manifest | Location in BAE |
 |---|---|---|
@@ -166,7 +166,7 @@ You can use `after.png` as the cover. Save it as `images/cover.png` and change `
 
 ## 1 What you need
 
-1.1 BAE 0.2.18 or later. [Download it](https://github.com/FELIXDAD/BetterEffects/releases/latest).
+1.1 You can submit effects, transitions, animation presets, project templates and script tools with BAE 0.2.11 or later. The new kinds in 0.1.3 require BAE 0.2.18 or later. [Download it](https://github.com/FELIXDAD/BetterEffects/releases/latest).
 
 1.2 A GitHub account. [Make one, it is free](https://github.com/signup).
 
@@ -203,7 +203,7 @@ The numbers do not change. Check results and reviews refer to them.
 | Top | `schema_version` | Always `1` |
 | `[plugin]` | `id` | The plug-in ID, see 2.3 |
 | `[plugin]` | `version` | The version number, see 2.9 |
-| `[plugin]` | `api` | `"1.0"` for existing packages, `"1.1"` for file tables, `"1.2"` for extensions and data. For new contributions set `host = ">=0.2.18"`. |
+| `[plugin]` | `api` | `"1.0"` for existing packages, `"1.1"` for file tables, `"1.2"` for extensions and data. For the new kinds set `host = ">=0.2.18"`. |
 | `[plugin]` | `name` | The English name, see 2.4 |
 | `[plugin]` | `description` | One English sentence for the list |
 | `[plugin]` | `authors` | The author. The name is public |
@@ -363,7 +363,7 @@ The market shows the text of the manifest in this way:
 
 2.9.5 If the version number starts with `0.`, the second number replaces the first one. If the picture changes, `0.3.1` becomes `0.4.0`.
 
-**Note**: BAE installs a new version automatically if the picture stays the same. If the picture changes, BAE asks the user first.
+**Note**: By default BAE installs data-only updates that keep the picture unchanged. Updates with code or changes to the picture require a click on Update. Users can choose manual updates for all plug-ins in Preferences.
 
 2.9.6 After the release, the files of a version must not change. To change something, release a new version number.
 
@@ -423,7 +423,7 @@ These rules are for `.aex`, `.plugin`, `.jsxbin` and minified CEP extensions. On
 
 2.13.5 You must tell which systems it supports: Windows, Mac or the two.
 
-2.13.6 A person releases each version. The market does not take new versions automatically and does not update them automatically.
+2.13.6 Data-only updates go live the day they pass the automated checks in 5.2. Updates that contain code need human review.
 
 **Note**: Before the installation, the user sees the author, and that the plug-in contains a program that we cannot read. The user must agree first. Plug-ins with public source code come first and get a label.
 
@@ -508,7 +508,7 @@ soft-tint/
    bae --version
    ```
 
-   → You see `bae 0.2.18` or a higher number.
+   → Look for `bae 0.2.11` or later. For the new kinds, look for `bae 0.2.18` or later.
 
 4. Check the plug-in folder.
 
@@ -671,7 +671,7 @@ If you did 3.4, do not do this part. If you can only register your kind, do not 
 7. Complete the checklist. Click **Create pull request**.
    → You see the new pull request. The check results appear below it.
 
-**Note**: The market takes later versions from your repository automatically. If you do not want this, add `--no-follow` to the command in step 4.
+**Note**: By default the market tracks your GitHub releases. See 5.2 for review rules. If you do not want this, add `--no-follow` to the command in step 4.
 
 ## 4 Review
 
@@ -715,21 +715,21 @@ If you did 3.4, do not do this part. If you can only register your kind, do not 
 3. Do 3.2.
 4. Upload the changed source files to your repository.
 5. Do steps 3 to 6 of 3.3. Use the new version number for the tag.
-   → You do not submit it again. The market looks at your repository one time each hour.
+   → You do not submit it again. The market checks your repository for releases regularly.
 
 **Note**: If the version before is installed on your computer, `bae plugin check` compares the two. If an effect changed and you increased only the last numbers, you see E10.
 
 ### 5.2 When a person must look
 
-5.2.1 The market takes a new version automatically if all of these are correct:
+5.2.1 Data-only updates go live the day they pass all these automated checks.
 
 - The version number is higher.
 - The plug-in ID, the name, the category and the license are the same.
 - There are no additional permissions.
-- There is no script.
+- The package contains no scripts, native programs or other code.
 - All checks in 4.1 are successful.
 
-5.2.2 A person must look at a version with a script, with more permissions, or with a new name, category or license. You do not submit it again.
+5.2.2 A person must look at a version with code, with more permissions, or with a new name, category or license. You do not submit it again.
 
 5.2.3 With a new plug-in ID, it is another plug-in. Start again at 3.4.
 

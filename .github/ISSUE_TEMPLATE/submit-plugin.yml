@@ -128,6 +128,13 @@ body:
         系统 / Systems:
         证明 / Proof:
   - type: checkboxes
+    id: tracking
+    attributes:
+      label: 新版本 / Updates
+      description: 默认跟踪你在 GitHub 上的 Release，带代码的更新须经人工审核。/ By default we track your GitHub releases. Updates with code need human review.
+      options:
+        - label: "不跟踪我以后的 Release（--no-follow）。/ Do not track my future releases (--no-follow)."
+  - type: checkboxes
     id: agreed
     attributes:
       label: 逐条确认 / Confirm each line
