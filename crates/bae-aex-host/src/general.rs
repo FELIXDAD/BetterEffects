@@ -29,6 +29,8 @@ pub enum Question {
     Rendering(crate::canvas::Progress),
     /// Layer id, current-time flag, scale and optionally channel index + requested sample type.
     Channels(u32, bool, f64, Option<(usize, i32)>),
+    /// An EXR sequence at another evaluated comp second. No file names cross this request.
+    ChannelsAt(u32, f64, f64, usize, i32),
     /// Progress of a long command in the runner.
     Progress(crate::windows::Progress),
     /// The next general plug-in that may offer `suite`. It is started then, and the runner
@@ -58,6 +60,7 @@ impl Question {
             Question::Rendering(_)
             | Question::Refresh
             | Question::Channels(..)
+            | Question::ChannelsAt(..)
             | Question::Progress(_)
             | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { .. } => Answer::Plugin(None),
@@ -170,6 +173,7 @@ impl General {
             Question::Rendering(_)
             | Question::Refresh
             | Question::Channels(..)
+            | Question::ChannelsAt(..)
             | Question::Progress(_)
             | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { from, suite, not } => {
