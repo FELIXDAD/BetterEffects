@@ -299,12 +299,12 @@
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetItemDimensions	做了		aegp/items.rs:294	有	量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetItemPixelAspectRatio	做了		aegp/items.rs:310		量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_DeleteItem	做了		aegp/library.rs:163	有	量过
-接口函数	AEGP Item Suite	3 4 5	AEGP_GetItemSolidColor	做了		aegp/footage.rs:504	有	量过
+接口函数	AEGP Item Suite	3 4 5	AEGP_GetItemSolidColor	做了		aegp/footage.rs:546	有	量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_CreateNewFolder	做了		aegp/library.rs:168	有	量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_SetItemCurrentTime	做了		aegp/library.rs:210	有	量过
 接口函数	AEGP Item Suite	3 4	AEGP_RenderNewItemSoundData	一半	按项目编号和时间取声音，旧版入口的 AE 回读待核	aegp/item_sound.rs:125		
-接口函数	AEGP Item Suite	4 5	AEGP_SetSolidColor	做了		aegp/footage.rs:510	有	量过
-接口函数	AEGP Item Suite	4 5	AEGP_SetSolidDimensions	做了		aegp/footage.rs:516	有	量过
+接口函数	AEGP Item Suite	4 5	AEGP_SetSolidColor	做了		aegp/footage.rs:552	有	量过
+接口函数	AEGP Item Suite	4 5	AEGP_SetSolidDimensions	做了		aegp/footage.rs:558	有	量过
 接口函数	AEGP Item Suite	6 7 10 11 13	AEGP_GetItemCommentLength	做了		aegp/items.rs:195	有	量过
 接口函数	AEGP Item Suite	6 7 10 11 13 14	AEGP_GetItemComment	做了		aegp/items.rs:186	有	量过
 接口函数	AEGP Item Suite	6 7 10 11 13 14	AEGP_SetItemComment	做了		aegp/library.rs:115	有	量过
@@ -314,7 +314,7 @@
 接口函数	AEGP Item Suite	10 11 13 14	AEGP_SetItemName	做了		aegp/library.rs:106	有	量过
 接口函数	AEGP Item Suite	10 11 13 14	AEGP_GetItemLabel	做了		aegp/items.rs:180		
 接口函数	AEGP Item Suite	10 11 13 14	AEGP_SetItemLabel	做了		aegp/library.rs:124	有	量过
-接口函数	AEGP Item Suite	11 13 14	AEGP_GetItemMRUView	做了		aegp/pictures.rs:407		
+接口函数	AEGP Item Suite	11 13 14	AEGP_GetItemMRUView	做了		aegp/pictures.rs:659		
 接口函数	AEGP Item View Suite	1	AEGP_GetItemViewPlaybackTime	一半	空闲和交互时查询指定预览的播放状态和当前画面时间；渲染回调报告所渲染帧	aegp/pictures.rs:688	有	
 接口函数	AEGP Iterate Suite	1 2	AEGP_GetNumThreads	做了		aegp/iterate.rs:8	有	
 接口函数	AEGP Iterate Suite	1 2	AEGP_IterateGeneric	做了		host.rs:4622	有	
@@ -363,21 +363,21 @@
 接口函数	AEGP Layer Mask Suite	5 6 7	AEGP_DuplicateMask	做了		aegp/masks.rs:589	有	量过
 接口函数	AEGP Layer Mask Suite	7	AEGP_GetMaskFeatherFalloff	做了		aegp/masks.rs:441		
 接口函数	AEGP Layer Mask Suite	7	AEGP_SetMaskFeatherFalloff	做了		aegp/masks.rs:520		
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_NewFromLayer	做了			有	
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_NewFromUpstreamOfEffect	做了			有	
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_Duplicate	做了		aegp/pictures.rs:96	有	量过
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_Dispose	做了		aegp/pictures.rs:104	有	量过
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetTime	做了		aegp/comp.rs:560	有	
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetTime	做了		aegp.rs:2843		
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetTimeStep	做了		aegp/pictures.rs		
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetTimeStep	做了		aegp/pictures.rs		
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetWorldType	做了		aegp/pictures.rs	有	
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetWorldType	做了		aegp/pictures.rs		
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetDownsampleFactor	做了		aegp/pictures.rs:176	有	
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetDownsampleFactor	做了		aegp/pictures.rs:159		
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetMatteMode	做了		aegp/layers.rs:849		
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetMatteMode	做了		aegp/pictures.rs		
-接口函数	AEGP Layer Render Options Suite	2	AEGP_NewFromDownstreamOfEffect	做了				
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_NewFromLayer	做了		aegp/render.rs:167	有	
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_NewFromUpstreamOfEffect	做了		aegp/render.rs:201	有	
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_Duplicate	做了		aegp/render.rs:263	有	量过
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_Dispose	做了		aegp/render.rs:279	有	量过
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetTime	做了		aegp/render.rs:341	有	
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetTime	做了		aegp/render.rs:341		
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetTimeStep	做了		aegp/render.rs:342		
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetTimeStep	做了		aegp/render.rs:342		
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetWorldType	做了		aegp/render.rs:343	有	
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetWorldType	做了		aegp/render.rs:343		
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetDownsampleFactor	做了		aegp/render.rs:347	有	
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetDownsampleFactor	做了		aegp/render.rs:363		
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetMatteMode	做了		aegp/render.rs:344		
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetMatteMode	做了		aegp/render.rs:344		
+接口函数	AEGP Layer Render Options Suite	2	AEGP_NewFromDownstreamOfEffect	做了		aegp/render.rs:201	有	
 接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetCompNumLayers	做了		aegp.rs:821	有	量过
 接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetCompLayerByIndex	做了		aegp.rs:848	有	量过
 接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetActiveLayer	做了		aegp/layers.rs:203	有	量过
@@ -568,29 +568,29 @@
 接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	假装成功	检查原名和译名指针，未用于预设显示	aegp/register.rs:233		
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	首次取图返回空指针，重绘后交回回执，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器	aegp/later.rs:116	有	
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	一半	首次取图返回空指针，重绘后交回回执，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器	aegp/later.rs:141	有	
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_NewFromItem	做了		aegp/dynamic.rs:26	有	量过
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_Duplicate	做了		aegp/render.rs:505	有	量过
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_Dispose	做了		aegp/render.rs:519	有	量过
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetTime	做了		aegp/render.rs:583	有	
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetTime	做了		aegp.rs:2906		
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetTimeStep	做了		aegp/item_sound.rs:103		
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetTimeStep	做了		aegp/pictures.rs		
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetFieldRender	一半	保存场选择。逐行素材原尺寸、半尺寸裁切时三种选择都保留每行。隔行素材的采样时刻待测	aegp/output.rs:345	有	量过
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetFieldRender	一半	读取保存的场选择，逐行素材设置三种场的出图已对照，读回值待测	aegp/artisan/canvas.rs:257	有	
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetWorldType	做了		aegp/pictures.rs	有	
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetWorldType	做了		aegp/pictures.rs		
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_NewFromItem	做了		aegp/pictures.rs:74	有	量过
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_Duplicate	做了		aegp/pictures.rs:124	有	量过
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_Dispose	做了		aegp/pictures.rs:132	有	量过
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetTime	做了		aegp/pictures.rs:167	有	
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetTime	做了		aegp/pictures.rs:167		
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetTimeStep	做了		aegp/pictures.rs:168		
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetTimeStep	做了		aegp/pictures.rs:168		
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetFieldRender	一半	保存场选择。逐行素材原尺寸、半尺寸裁切时三种选择都保留每行。隔行素材的采样时刻待测	aegp/pictures.rs:169	有	量过
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetFieldRender	一半	读取保存的场选择，逐行素材设置三种场的出图已对照，读回值待测	aegp/pictures.rs:169		
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetWorldType	做了		aegp/pictures.rs:170	有	
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetWorldType	做了		aegp/pictures.rs:170		
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetDownsampleFactor	做了		aegp/pictures.rs:176	有	
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetDownsampleFactor	做了		aegp/pictures.rs:159		
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetDownsampleFactor	做了		aegp/pictures.rs:187		
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetRegionOfInterest	做了		aegp/pictures.rs:198	有	
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetRegionOfInterest	做了		aegp/pictures.rs:181		
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetMatteMode	做了		aegp/layers.rs:849		
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetMatteMode	做了		aegp/pictures.rs		
-接口函数	AEGP Render Options Suite	2 3 4	AEGP_SetChannelOrder	做了		aegp/pictures.rs		
-接口函数	AEGP Render Options Suite	2 3 4	AEGP_GetChannelOrder	做了		aegp/pictures.rs		
-接口函数	AEGP Render Options Suite	3 4	AEGP_GetRenderGuideLayers	一半	记得住，画的时候不看	aegp/pictures.rs		
-接口函数	AEGP Render Options Suite	3 4	AEGP_SetRenderGuideLayers	一半	记得住，画的时候不看	aegp/pictures.rs	有	
-接口函数	AEGP Render Options Suite	4	AEGP_GetRenderQuality	一半	记得住，画的时候不看	aegp/pictures.rs		
-接口函数	AEGP Render Options Suite	4	AEGP_SetRenderQuality	一半	记得住，画的时候不看	aegp/layers.rs:1037	有	
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetRegionOfInterest	做了		aegp/pictures.rs:209		
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetMatteMode	做了		aegp/pictures.rs:171		
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetMatteMode	做了		aegp/pictures.rs:171		
+接口函数	AEGP Render Options Suite	2 3 4	AEGP_SetChannelOrder	做了		aegp/pictures.rs:172		
+接口函数	AEGP Render Options Suite	2 3 4	AEGP_GetChannelOrder	做了		aegp/pictures.rs:172		
+接口函数	AEGP Render Options Suite	3 4	AEGP_GetRenderGuideLayers	一半	记得住，画的时候不看	aegp/pictures.rs:173		
+接口函数	AEGP Render Options Suite	3 4	AEGP_SetRenderGuideLayers	一半	记得住，画的时候不看	aegp/pictures.rs:173	有	
+接口函数	AEGP Render Options Suite	4	AEGP_GetRenderQuality	一半	记得住，画的时候不看	aegp/pictures.rs:174		
+接口函数	AEGP Render Options Suite	4	AEGP_SetRenderQuality	一半	记得住，画的时候不看	aegp/pictures.rs:174	有	
 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetNumRQItems	做了		aegp/queue.rs:181		
 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetRQItemByIndex	做了		aegp/queue.rs:195	有	量过
 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetNextRQItem	做了		aegp/queue.rs:209		
@@ -609,20 +609,20 @@
 接口函数	AEGP Render Queue Suite	1	AEGP_AddCompToRenderQueue	做了		aegp/queue.rs:107	有	量过
 接口函数	AEGP Render Queue Suite	1	AEGP_SetRenderQueueState	做了		aegp/queue.rs:123		
 接口函数	AEGP Render Queue Suite	1	AEGP_GetRenderQueueState	做了		aegp/queue.rs:135	有	量过
-接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderAndCheckoutFrame	做了		aegp/dynamic.rs:26	有	量过
-接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_CheckinFrame	做了		aegp/render.rs:519	有	量过
-接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_GetReceiptWorld	做了		aegp/render.rs:583	有	
-接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_GetRenderedRegion	做了		aegp/render.rs	有	
-接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_IsRenderedFrameSufficient	做了		aegp/item_sound.rs:103	有	量过
-接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderNewItemSoundData	一半	按请求的项目编号和时间读取合成或素材，首次在帧内询问时补取。失效编号不回退到当前合成	aegp/script.rs:629	有	量过
-接口函数	AEGP Render Suite	2 3 5 8	AEGP_GetCurrentTimestamp	做了		aegp/pictures.rs:385	有	量过
-接口函数	AEGP Render Suite	2 3 5 8	AEGP_HasItemChangedSinceTimestamp	做了		aegp/pictures.rs:369	有	量过
-接口函数	AEGP Render Suite	2 3 5 8	AEGP_IsItemWorthwhileToRender	做了		aegp/render.rs:903	有	量过
-接口函数	AEGP Render Suite	2 3 5 8	AEGP_CheckinRenderedFrame	做了	不用做事：我们试的那样 AE 也拒绝	aegp/render.rs:903		
-接口函数	AEGP Render Suite	3 5 8	AEGP_GetReceiptGuid	做了				
-接口函数	AEGP Render Suite	5 8	AEGP_RenderAndCheckoutLayerFrame	一半	画帧可按独立横纵步长取本合成或嵌套合成的图层，使用目标合成时间。更高分辨率的原始细节待接	aegp/render.rs:681	有	量过
-接口函数	AEGP Render Suite	8	AEGP_RenderAndCheckoutLayerFrame_Async	一半	常驻插件按工程快照启动后台取图，回到发起线程交还。取消时返回 517 与仍需归还的回执	aegp/render.rs:684	有	量过
-接口函数	AEGP Render Suite	8	AEGP_CancelAsyncRequest	做了		aegp/render.rs:748	有	量过
+接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderAndCheckoutFrame	做了		aegp/pictures.rs:545	有	量过
+接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_CheckinFrame	做了		aegp/render.rs:670	有	量过
+接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_GetReceiptWorld	做了		aegp/render.rs:684	有	
+接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_GetRenderedRegion	做了		aegp/render.rs:748	有	
+接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_IsRenderedFrameSufficient	做了		aegp/pictures.rs:605	有	量过
+接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderNewItemSoundData	一半	按请求的项目编号和时间读取合成或素材，首次在帧内询问时补取。失效编号不回退到当前合成	aegp/item_sound.rs:111		量过
+接口函数	AEGP Render Suite	2 3 5 8	AEGP_GetCurrentTimestamp	做了		aegp/script.rs:629	有	量过
+接口函数	AEGP Render Suite	2 3 5 8	AEGP_HasItemChangedSinceTimestamp	做了		aegp/pictures.rs:637	有	量过
+接口函数	AEGP Render Suite	2 3 5 8	AEGP_IsItemWorthwhileToRender	做了		aegp/pictures.rs:621	有	量过
+接口函数	AEGP Render Suite	2 3 5 8	AEGP_CheckinRenderedFrame	做了	不用做事：我们试的那样 AE 也拒绝	aegp/render.rs:1068		
+接口函数	AEGP Render Suite	3 5 8	AEGP_GetReceiptGuid	做了		aegp/render.rs:700	有	
+接口函数	AEGP Render Suite	5 8	AEGP_RenderAndCheckoutLayerFrame	一半	画帧可按独立横纵步长取本合成或嵌套合成的图层，使用目标合成时间。更高分辨率的原始细节待接	aegp/render.rs:535	有	量过
+接口函数	AEGP Render Suite	8	AEGP_RenderAndCheckoutLayerFrame_Async	一半	常驻插件按工程快照启动后台取图，回到发起线程交还。取消时返回 517 与仍需归还的回执	aegp/later.rs:48	有	量过
+接口函数	AEGP Render Suite	8	AEGP_CancelAsyncRequest	做了		aegp/later.rs:86	有	量过
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_RegisterListener	一半	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据	aegp/queue.rs:640		量过
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_DeregisterListener	一半	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据	aegp/queue.rs:661		量过
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetProjectName	没做	接口给，调用时返回错误，指针清零，日志写函数名			
@@ -680,11 +680,11 @@
 接口函数	AEGP Tracker Suite	1	AEGP_SetAccuracyByIndex	做了		aegp/tracker.rs:338		量过
 接口函数	AEGP Tracker Suite	1	AEGP_ShouldTrackFeature	做了		aegp/tracker.rs:287	有	量过
 接口函数	AEGP Tracker Utility Suite	1	AEGP_HasUserCancelled	做了		aegp/tracker.rs:238	有	量过
-接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackerFromTrackerInstance	做了		aegp/tracker.rs	有	量过
-接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackerInstanceFromTrackingContext	做了		host/kept.rs:25	有	量过
-接口函数	AEGP Tracker Utility Suite	1	AEGP_GetGlobalData	做了		aegp/artisan.rs:88	有	量过
-接口函数	AEGP Tracker Utility Suite	1	AEGP_GetInstanceData	做了		aegp/artisan.rs:93	有	量过
-接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackData	做了		aegp/tracker.rs	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackerFromTrackerInstance	做了		aegp/tracker.rs:232	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackerInstanceFromTrackingContext	做了		aegp/tracker.rs:233	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_GetGlobalData	做了		aegp/tracker.rs:234	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_GetInstanceData	做了		aegp/tracker.rs:235	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackData	做了		aegp/tracker.rs:236	有	量过
 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_ReportInfo	做了		aegp/application.rs:35	有	
 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_GetDriverPluginInitFuncVersion	做了		aegp.rs:3303		量过
 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_GetDriverImplementationVersion	做了		aegp.rs:3303		量过
