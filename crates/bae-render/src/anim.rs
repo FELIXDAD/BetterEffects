@@ -1093,6 +1093,24 @@ impl AnimEvaluator {
                         .iter()
                         .filter_map(|(id, v)| Some((id.parse().ok()?, v.clone())))
                         .collect();
+                    // AE's native Roto Brush data belongs to the source project.
+                    // Only the render instance receives derived layer-space seeds.
+                    if e.match_name == bae_vision::ROTO
+                        && let Some(size) = out.content.known_size()
+                        && let Some(prim) = stage.prim(&e.path)
+                        && let Some(bae_model::Value::Bytes(bytes)) = prim.value("ae:rotoStrokes")
+                    {
+                        let rate = match &l.source {
+                            LayerSource::Asset { info, .. } => {
+                                info.frame_rate.unwrap_or(ec.frame_rate)
+                            }
+                            LayerSource::Comp {
+                                nested: Some(c), ..
+                            } => c.frame_rate,
+                            _ => ec.frame_rate,
+                        };
+                        bae_vision::ae::apply(&mut params, bytes, size, rate);
+                    }
                     // The Paint effect's strokes visible at this frame.
                     if e.match_name == crate::paint::PAINT_EFFECT {
                         let strokes = crate::paint::strokes(&e.children, l.layer_time);

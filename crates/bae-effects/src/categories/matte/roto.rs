@@ -169,6 +169,13 @@ fn dispatch(
     Ok(out)
 }
 
+/// True only for selection samples derived from AE's original stroke group.
+fn imported(p: &EffectParams<'_>) -> bool {
+    p.value(bae_vision::ae::IMPORTED)
+        .and_then(bae_model::Value::as_bool)
+        == Some(true)
+}
+
 /// Whether there is nothing to select with.
 fn spanless(p: &EffectParams<'_>) -> bool {
     bae_vision::segments(p.value(STROKES)).is_empty()
@@ -201,6 +208,7 @@ fn key(p: &EffectParams<'_>, grid: &Grid, span: Span, follow: Follow) -> u64 {
         p.linear,
         follow.search.to_bits(),
         follow.pull.to_bits(),
+        imported(p),
     ))
 }
 
@@ -333,7 +341,7 @@ impl Roto {
                     }
                 } else {
                     cutter.look(&image, 2)?;
-                    cutter.select(&seeds, &strokes)?;
+                    cutter.select(&seeds, &strokes, imported(p))?;
                 }
                 let matte = cutter.finish()?;
                 // A step is a submission of its own ([`EffectTarget::flush`]).
@@ -358,7 +366,14 @@ impl Roto {
                 seeds.clear();
             }
             let strokes = cutter.seeds(&seeds);
-            out = Some(cutter.enlarge(input, matte, &strokes, seeds.len() as u32, roi)?);
+            out = Some(cutter.enlarge(
+                input,
+                matte,
+                &strokes,
+                seeds.len() as u32,
+                roi,
+                imported(p) && grid > 1.,
+            )?);
             cutter.target.flush();
         }
         // (A frame without a picture of its own has been looked at instead of
@@ -482,6 +497,13 @@ impl TargetEffect for Roto {
             .u32(88, u32::from(v.b(12)))
             .f32(96, width as f32)
             .f32(100, if v.b(13) { v.f(17) as f32 * 0.003 } else { 0. });
+        // Apply the AE transfer only to imported Classic strokes. BAE's own
+        // selections and already frozen mattes retain the existing resolve.
+        let classic = imported(p) && frozen.is_none() && v.popup(1) == 1;
+        let feather = if v.b(13) { v.f(15).clamp(0., 10.) } else { 0. };
+        u.u32(92, u32::from(classic))
+            .f32(104, (feather * 0.37 / grid) as f32)
+            .f32(108, (v.f(16) * 0.01).clamp(0., 1.) as f32);
         // The Layer panel's Alpha Boundary / Overlay and X-ray (preview only).
         let mode = match p.value(bae_vision::VIEW) {
             Some(bae_model::Value::Int(m)) => *m as f32,
@@ -497,8 +519,11 @@ impl TargetEffect for Roto {
         };
         // (The outline's distance in `scores` goes over 32 layer pixels.)
         let refined = if edge_tuning { v.f(24) / 32. } else { 0. };
-        u.f32s(160, &[mode, f32::from(u8::from(xray)), refined as f32, 0.])
-            .f32s(176, &color);
+        u.f32s(
+            160,
+            &[mode, f32::from(u8::from(xray)), refined as f32, grid as f32],
+        )
+        .f32s(176, &color);
         dispatch(target, &u, [input, &scores], roi, grid)
     }
 }

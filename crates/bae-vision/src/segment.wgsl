@@ -3,13 +3,13 @@
 struct Control {
     current: FxImage, matte: FxImage,
     roi: vec4i,
-    // Kind of `scores` (see `matte_at`), bake, invert.
+    // Kind of `scores` (see `matte_at`), bake, invert, imported Classic.
     flags: vec4u,
-    // Half width of the edge, its shift.
+    // Half width, shift, Classic feather sigma and contrast.
     tuning: vec4f,
     edge: vec4f, soften: vec4f, cleaning: vec4f,
     // Layer panel view: (mode 1 boundary / 2 overlay, X-ray), then how near the
-    // outline the edge is refined without the brush (as in `scores`), 0, and the
+    // outline the edge is refined without the brush (as in `scores`), layer pixels per texel, and the
     // boundary / overlay colour with the overlay's opacity.
     view: vec4f, view_color: vec4f,
 }
@@ -98,6 +98,41 @@ fn averaged(p:vec2f,color:vec3f,soft:f32)->f32 {
     }
     return sum/max(weight,0.001);
 }
+// Classic Roto Brush filters coverage before applying contrast. A Gaussian
+// with sigma about 0.37 times Feather approximates AE's measured falloff.
+// Work in layer pixels. Only the boundary band needs the neighbourhood.
+fn classic_coverage(p: vec2f, signed: f32) -> f32 {
+    let hard = select(0.0, 1.0, signed > 0.0);
+    let sigma = u.tuning.z;
+    if sigma <= 0.0 { return hard; }
+    let radius = min(12, i32(ceil(3.0 * sigma)));
+    if abs(signed) * 32.0 >= 1.415 * f32(radius) * u.view.w { return hard; }
+    let center = vec2i(floor((p - u.matte.origin) * u.matte.scale));
+    let hi = vec2i(u.matte.size) - 1;
+    let k = -0.5 / max(0.0001, sigma*sigma);
+    var weights: array<f32,13>;
+    var norm = 1.0;
+    weights[0] = 1.0;
+    for (var i = 1; i <= radius; i++) {
+        weights[i] = exp(k*f32(i*i));
+        norm += 2.0*weights[i];
+    }
+    var sum = 0.0;
+    for (var j = -radius; j <= radius; j++) {
+        var row = 0.0;
+        for (var i = -radius; i <= radius; i++) {
+            let at = clamp(center + vec2i(i,j), vec2i(0), hi);
+            let d = textureLoad(scores, at, 0);
+            let v = mix(d.r, d.b, u.edge.z * 0.65) + u.tuning.y;
+            row += select(0.0, weights[abs(i)], v > 0.5);
+        }
+        sum += row * weights[abs(j)];
+    }
+    // AE quantizes the matte to 8-bit coverage before stretching its levels.
+    let level = round(255.0 * sum / (norm * norm));
+    let stretched = (level - 127.5) / max(1.0 / 255.0, 1.0 - u.tuning.w) + 127.5;
+    return saturate(floor(stretched + 0.0001) / 255.0);
+}
 @compute @workgroup_size(8,8)
 fn resolve(@builtin(global_invocation_id) id:vec3u) {
     let pixel=u.roi.xy+vec2i(id.xy);
@@ -111,6 +146,7 @@ fn resolve(@builtin(global_invocation_id) id:vec3u) {
     let m=matte_at(p);
     let src=fx_sample(current,u.current,p,true);
     var a=smoothstep(-u.tuning.x,u.tuning.x,m.x+u.tuning.y);
+    if u.flags.w != 0u { a=classic_coverage(p,m.x+u.tuning.y); }
     var color=src.rgb;
     let region=select(0.0,max(m.y,select(0.0,1.0,u.edge.x>0.0)),u.edge.y!=0.0);
     var cleaned=0.0;

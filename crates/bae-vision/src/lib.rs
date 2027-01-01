@@ -1,6 +1,8 @@
 //! Layer-space stroke samples shared by the document command and the GPU renderer.
 use bae_model::{Time, Value};
 
+pub mod ae;
+
 pub const ROTO: &str = "ADBE Samurai";
 /// Internal effect parameters outside AE's public controls.
 pub const STROKES: u32 = 0;

@@ -1183,6 +1183,7 @@ dependencies = [
  "bae-model",
  "bae-package",
  "bae-platform",
+ "bae-vision",
  "bytemuck",
  "clap",
  "flate2",

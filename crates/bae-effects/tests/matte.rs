@@ -1175,3 +1175,45 @@ fn roto_follows_a_moving_subject_from_frame_to_frame() {
         assert!(!image.incomplete, "planned ahead, frame {frame}");
     }
 }
+
+/// Sparse imported dabs can lie near one end of a subject. Keep the other
+/// end too, but reject a detached region of the same colour.
+#[test]
+fn imported_ae_dabs_follow_the_connected_region_and_feather_its_edge() {
+    use common::{F16, Pixels};
+    let Some(gpu) = common::context() else { return };
+    let rect = bae_render::IRect::new(0, 0, 240, 160);
+    let picture = Pixels::new(rect, |x: i32, y: i32| {
+        let subject = (x - 90).pow(2) + (y - 80).pow(2) < 54 * 54;
+        let other = (180..220).contains(&x) && (60..100).contains(&y);
+        if subject || other {
+            [0.93, 0.45, 0.12, 1.]
+        } else {
+            [0.08, 0.22, 0.60, 1.]
+        }
+    });
+    let mut points = Vec::new();
+    for dab in [[80., 113.], [99., 115.]] {
+        bae_vision::append_stroke(&mut points, Time::ZERO, 4., &[dab]);
+    }
+    let mask = common::run(
+        &gpu,
+        F16,
+        common::builtin(bae_vision::ROTO),
+        vec![
+            (bae_vision::STROKES, Value::FloatList(points)),
+            (bae_vision::ae::IMPORTED, Value::Bool(true)),
+            (1, Value::Int(1)),
+            (13, Value::Bool(true)),
+            (15, Value::Float(5.)),
+            (16, Value::Float(40.)),
+        ],
+        &picture,
+        rect,
+        1.,
+    );
+    assert!(mask.get(90, 38)[3] > 0.95, "far side of the subject");
+    assert!(mask.get(198, 76)[3] < 0.05, "unmarked object");
+    assert!(mask.get(8, 52)[3] < 0.05, "background");
+    assert!((135..151).any(|x| (0.03..0.97).contains(&mask.get(x, 80)[3])));
+}
