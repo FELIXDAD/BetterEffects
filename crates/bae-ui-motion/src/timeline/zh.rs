@@ -30,6 +30,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Close Timeline Panels to the Right", "关闭右侧的时间轴面板"),
     // Accessibility labels (timeline switches, keyframes, pick whip, ruler)
     ("Parent Pick Whip", "父级关联器"),
+    (
+        "Shift to move to parent · Option to jump · Cmd-click to unparent",
+        "按 Shift 移到父级位置，按 Option 跳变，按住 Cmd 点按解除父级",
+    ),
+    (
+        "Shift to move to parent · Alt to jump · Ctrl-click to unparent",
+        "按 Shift 移到父级位置，按 Alt 跳变，按住 Ctrl 点击解除父级",
+    ),
     ("Keyframe", "关键帧"),
     ("Enable Expression", "启用表达式"),
     ("Paste Reversed Keyframes", "粘贴反向关键帧"),
