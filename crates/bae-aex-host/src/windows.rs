@@ -343,6 +343,30 @@ pub(crate) fn update(pid: u32, op: Progress) -> crate::general::Answer {
     Answer::Noted
 }
 
+static REFRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Several frames may finish before the next panel draw. Wake the UI once.
+pub(crate) fn request_refresh() {
+    if !REFRESH.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        changed();
+    }
+}
+
+/// Called by the first active custom control, never by an idle project.
+pub fn take_refresh() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    REFRESH.load(Relaxed) && REFRESH.swap(false, Relaxed)
+}
+
+#[test]
+fn refresh_coalesces_until_a_control_paints() {
+    assert!(!take_refresh());
+    request_refresh();
+    request_refresh();
+    assert!(take_refresh());
+    assert!(!take_refresh());
+}
+
 #[test]
 fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
     use crate::general::Answer;

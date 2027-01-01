@@ -2378,7 +2378,7 @@ impl Runner {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
         drop(without);
-        let mut set = vec![("BAE_AEX_PROGRESS", "1")];
+        let mut set = vec![("BAE_AEX_PROGRESS", "1"), ("BAE_AEX_RENDER_UI", "1")];
         if plugin.is_some() && cuda.is_none() {
             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
         }
@@ -2939,6 +2939,11 @@ impl Runner {
         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
             return Ok(Some(message));
         };
+        if matches!(question, Asked::Refresh) {
+            crate::windows::request_refresh();
+            self.send(&Request::Answer(Answer::Noted))?;
+            return Ok(None);
+        }
         if let Asked::Progress(progress) = question {
             let tick = matches!(progress, crate::windows::Progress::Tick(..));
             let reply = crate::windows::update(self.pid(), progress);
