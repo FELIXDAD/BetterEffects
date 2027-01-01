@@ -883,8 +883,8 @@ impl Panel for CepPanel {
         }
         ui.allocate_rect(rect, egui::Sense::hover());
         let mut cuts = over(ui.ctx(), rect, ui.layer_id());
-        if let PanelSource::Web(Some(last)) = &self.source
-            && let Some(page) = last.upgrade()
+        if !matches!(self.source, PanelSource::Cep(..))
+            && let Some(page) = self.frame.pages.lock().unwrap().get(&self.key).cloned()
             && let Some(surface) = page.surface.lock().unwrap().as_ref()
         {
             surface.paint(ui, rect, &mut cuts);
