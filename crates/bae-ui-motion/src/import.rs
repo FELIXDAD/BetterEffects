@@ -76,13 +76,13 @@ pub(crate) fn drop_on_panel(ui: &egui::Ui, cx: &mut PanelContext<'_>) {
 pub(crate) fn drop_files(
     ui: &egui::Ui,
     cx: &mut PanelContext<'_>,
-    empty_viewer: Option<&SharedSession>,
+    empty_panel: Option<&SharedSession>,
 ) {
     if drop_presets(ui) {
         return;
     }
     if ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
-        if crate::footage_data::drop_on(ui, cx, || None, true, empty_viewer.is_some()) {
+        if crate::footage_data::drop_on(ui, cx, || None, true, empty_panel.is_some()) {
             return;
         }
         let paths = ui.input(|i| {
@@ -111,7 +111,7 @@ pub(crate) fn drop_files(
         if paths.is_empty() {
             return;
         }
-        if let Some(session) = empty_viewer {
+        if let Some(session) = empty_panel {
             import_into(
                 cx,
                 &paths,
@@ -327,7 +327,10 @@ fn finish_import(cx: &mut PanelContext<'_>, job: &decoder::ImportJob, mut probed
     let asks = settle_unlabeled(library.as_deref(), defaults.unlabeled_alpha, &mut probed);
     let mut params = json!({ "folder_label": crate::prefs::current(cx.resources).int("labels.label_default_folder") });
     if create_comp {
+        let (fps, duration) = crate::dialogs::new_comp_timing(cx.resources);
         params["create_comp"] = json!(true);
+        params["comp_fps"] = json!(fps);
+        params["comp_duration"] = json!(duration);
     }
     if let Some(p) = parent {
         params["parent"] = json!(p);

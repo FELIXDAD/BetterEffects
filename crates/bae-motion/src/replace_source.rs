@@ -339,6 +339,8 @@ impl Command for ImportReplaceUsage {
                 comp: None,
                 precompose: false,
                 create_comp: false,
+                comp_fps: None,
+                comp_duration: None,
                 footage_markers: None,
             },
         )?;

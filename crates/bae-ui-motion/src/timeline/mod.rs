@@ -1985,7 +1985,6 @@ impl TimelinePanel {
             self.run_queued(id, cx.stage, &common::session(cx.resources));
         }
         let full = ui.available_rect_before_wrap();
-        crate::import::drop_on_panel(ui, cx);
         // Too short for the header and a few rows (a small window, #750): the
         // whole panel scrolls, so the rows and their scroll bar stay reachable.
         let minimum = min_panel_height() + ROW_LAYOUT.get().top_inset;
@@ -2088,8 +2087,12 @@ impl TimelinePanel {
         let graph_right = full.right() - markers::BIN_WIDTH;
         let graph_w = (graph_right - graph_left).max(40.0);
         let Some(info) = common::active_comp(stage, &session) else {
-            return self.without_comp(ui, cx, full, cols, graph_left, graph_left + graph_w);
+            crate::import::drop_files(ui, cx, Some(&session));
+            self.without_comp(ui, cx, full, cols, graph_left, graph_left + graph_w);
+            ItemDrag::drop_to_new_comp(ui, cx, &session, bands(full)[2]);
+            return;
         };
+        crate::import::drop_on_panel(ui, cx);
         {
             let mut s = session.lock();
             s.defer_mask_preview = !self.display.live;

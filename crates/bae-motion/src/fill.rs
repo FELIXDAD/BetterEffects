@@ -120,6 +120,8 @@ fn add(tx: &mut Transaction<'_>, p: Params, reference: bool) -> Result<LayerOutp
             folder_label: None,
             precompose: false,
             create_comp: false,
+            comp_fps: None,
+            comp_duration: None,
             footage_markers: None,
             parent: None,
             comp: None,

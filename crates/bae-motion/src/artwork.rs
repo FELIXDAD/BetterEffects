@@ -57,6 +57,8 @@ impl Command for PasteArtwork {
                 comp: None,
                 precompose: false,
                 create_comp: false,
+                comp_fps: None,
+                comp_duration: None,
                 footage_markers: None,
             };
             let items = ImportItems.run(tx, import)?.items;
