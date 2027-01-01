@@ -4,11 +4,13 @@ use super::{ae, none};
 use desktop::Window;
 
 struct Saved {
+    id: u64,
     previous: Option<Window>,
     activated: Option<Window>,
 }
 
 thread_local! {
+    static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static SAVED: std::cell::RefCell<Vec<Saved>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -20,20 +22,41 @@ fn no_host(name: &'static str) -> ae::PF_Err {
 }
 
 pub(super) unsafe extern "C" fn save_background() -> ae::PF_Err {
-    if desktop::host().is_none() {
-        return no_host("PF_SaveBackgroundState");
-    }
-    let previous = desktop::current();
-    SAVED.with_borrow_mut(|stack| {
+    // A hidden editor can be nested inside a visible one. Its matching restore
+    // must not take the outer owner's slot, even if the desktop changes.
+    let visible = desktop::host().is_some();
+    let previous = if visible { desktop::current() } else { None };
+    let result = SAVED.with_borrow_mut(|stack| {
         if stack.len() == 32 {
             return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
         }
+        let id = NEXT.get().wrapping_add(1);
+        NEXT.set(id);
         stack.push(Saved {
+            id,
             previous,
             activated: None,
         });
         none()
-    })
+    });
+    if result == none() && !visible {
+        return no_host("PF_SaveBackgroundState");
+    }
+    result
+}
+
+fn owner() -> Option<u64> {
+    SAVED.with_borrow(|stack| stack.last().map(|saved| saved.id))
+}
+
+fn activated(id: Option<u64>, host: Window) {
+    if let Some(id) = id {
+        SAVED.with_borrow_mut(|stack| {
+            if let Some(saved) = stack.iter_mut().rev().find(|saved| saved.id == id) {
+                saved.activated = Some(host);
+            }
+        });
+    }
 }
 
 pub(super) unsafe extern "C" fn foreground() -> ae::PF_Err {
@@ -45,12 +68,9 @@ pub(super) unsafe extern "C" fn foreground() -> ae::PF_Err {
     }
     // Activating a window can call into a plug-in. Never borrow the stack
     // across a call to the window system.
+    let saved = owner();
     if desktop::activate(&host) {
-        SAVED.with_borrow_mut(|stack| {
-            if let Some(saved) = stack.last_mut() {
-                saved.activated = Some(host);
-            }
-        });
+        activated(saved, host);
     } else {
         crate::gaps::once(crate::gaps::Key::Text("foreground denied".into()), || {
             "PF_ForceForeground: activation declined by the desktop".to_owned()
@@ -176,5 +196,29 @@ mod desktop {
     }
     pub(super) fn activate(_: &Window) -> bool {
         false
+    }
+}
+
+#[cfg(all(test, not(any(windows, target_os = "macos"))))]
+#[test]
+fn a_hidden_or_reentrant_editor_cannot_take_the_outer_focus_slot() {
+    // SAFETY: this desktop has no native windows and each call takes no arguments.
+    unsafe {
+        assert_eq!(save_background(), none());
+        let outer = owner();
+        assert!(outer.is_some());
+        assert_eq!(save_background(), none());
+        let inner = owner();
+        assert_ne!(outer, inner);
+        activated(outer, ());
+        assert_eq!(restore_background(), none());
+        assert_eq!(owner(), outer);
+        assert!(SAVED.with_borrow(|stack| stack[0].activated.is_some()));
+        assert_eq!(restore_background(), none());
+        assert!(owner().is_none());
+        assert_eq!(save_background(), none());
+        activated(outer, ());
+        assert!(SAVED.with_borrow(|stack| stack[0].activated.is_none()));
+        assert_eq!(restore_background(), none());
     }
 }
