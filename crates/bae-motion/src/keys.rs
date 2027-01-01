@@ -1028,6 +1028,10 @@ pub struct PasteKeysParams {
     /// keyframe's incoming and outgoing sides swapped.
     #[serde(default)]
     pub reversed: bool,
+    /// Replace the entire pasted interval, e.g. for a continuous motion path.
+    /// Ordinary keyframe paste replaces only coincident keys.
+    #[serde(default)]
+    pub replace_span: bool,
 }
 
 impl Command for PasteKeys {
@@ -1040,7 +1044,17 @@ impl Command for PasteKeys {
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<KeysOutput, CommandError> {
         let span = p.reversed.then(|| span_of(&p.keys));
-        let keys = paste_into(tx, &p.path, &p.attr, p.time, p.keys, span, false, None)?;
+        let keys = paste_into(
+            tx,
+            &p.path,
+            &p.attr,
+            p.time,
+            p.keys,
+            span,
+            false,
+            None,
+            p.replace_span,
+        )?;
         Ok(KeysOutput { keys })
     }
 }
@@ -1063,6 +1077,7 @@ fn paste_into(
     reversed: Option<Time>,
     value_only: bool,
     expression: Option<bae_model::Expression>,
+    replace_span: bool,
 ) -> Result<Vec<KeyRef>, CommandError> {
     ensure_unlocked(tx.stage(), [path])?;
     tx.stage().require_prim(path)?;
@@ -1095,6 +1110,12 @@ fn paste_into(
         let t = time.saturating_add(c.offset);
         added.insert(t, c.keyframe);
         out.push(KeyRef::new(path.clone(), attr, t));
+    }
+    if replace_span
+        && let (Some((&first, _)), Some((&last, _))) =
+            (added.first_key_value(), added.last_key_value())
+    {
+        spec.keyframes.retain(|t, _| *t < first || *t > last);
     }
     spec.keyframes.extend(added);
     refresh_auto(attr, &mut spec);
@@ -1159,6 +1180,7 @@ impl Command for PasteKeysMany {
                 span,
                 p.values,
                 i.expression,
+                false,
             )?);
         }
         Ok(out)

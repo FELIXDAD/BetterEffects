@@ -5397,6 +5397,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 && !props.is_empty() =>
         {
             s.clipboard = Some(KeyClipboard {
+                spatial: crate::path_paste::capture(stage, &props, &s.selected_props[0].0, now),
                 props,
                 values: true,
             });
@@ -5478,7 +5479,8 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     }),
                 }
             }
-            s.clipboard = (!props.is_empty()).then_some(KeyClipboard {
+            s.clipboard = (!props.is_empty()).then(|| KeyClipboard {
+                spatial: crate::path_paste::capture(stage, &props, &first.path, now),
                 props,
                 values: false,
             });
@@ -5626,6 +5628,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 before,
             });
         }
+        ids::PASTE if crate::path_paste::paste(cx, &mut s, now) => {}
         ids::PASTE | ids::PASTE_REVERSED => {
             let Some(clip) = s.clipboard.clone() else {
                 if id == ids::PASTE_REVERSED {

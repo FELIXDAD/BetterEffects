@@ -75,6 +75,7 @@ mod panel_columns;
 mod panels;
 mod path_menu;
 mod path_nulls;
+mod path_paste;
 mod pick;
 mod playback;
 mod prefs;
