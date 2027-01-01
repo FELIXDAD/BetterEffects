@@ -1,0 +1,148 @@
+name: 0.2.17 UI review
+on: { push: { branches: ['tmp/feedback018-type-prefs017'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1 }
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 64
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 8 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Before and after preference column tests
+        if: always() && !cancelled()
+        run: |
+          git config core.autocrlf false
+          git ls-files -z crates/bae-ui crates/bae-prefs | git checkout-index -z -f --stdin
+          mkdir -p screenshots
+          git restore --source=7d5b95f25901f7f4a43230068cfd1b51be269473 --worktree -- crates/bae-ui/src/settings.rs crates/bae-ui/src/settings/skins.rs crates/bae-prefs/src/pages.rs crates/bae-prefs/gen/pages.py
+          if cargo test --locked -p bae-ui --lib preference_columns_align_across_groups_and_languages -- --nocapture > before.txt 2>&1; then
+            tail -20 before.txt
+            echo "unexpected pass on pre-fix code"
+            exit 1
+          fi
+          tail -27 before.txt
+          grep "preference_columns_align_across_groups_and_languages .*FAILED" before.txt
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/settings.rs crates/bae-ui/src/settings/skins.rs crates/bae-prefs/src/pages.rs crates/bae-prefs/gen/pages.py
+          ret=0
+          cargo test --locked -p bae-ui --lib -- preference_columns_align_across_groups_and_languages a_level_sets_the_details_and_a_detail_makes_it_custom skins_duplicate_export_import_and_delete file_association_shows_the_default_app_and_greys_buttons --nocapture --test-threads=1 || ret=$?
+          exit $ret
+      - name: Final optical alignment and startup cost
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/settings.rs crates/bae-ui/src/settings/skins.rs crates/bae-prefs/src/pages.rs crates/bae-prefs/gen/pages.py
+          ret=0
+          python -u tools/windows/ui_font.py time
+          cargo test --locked -p bae-ui --lib mixed_ui_text_and_single_line_controls_align_to_one_pixel -- --nocapture || ret=$?
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/theme.rs
+          exit $ret
+      - name: Render narrow and expanded preference pages in both languages
+        if: always() && !cancelled()
+        run: |
+          python -m pip install --quiet pillow
+          python -u tools/windows/native_preferences.py fixture
+          ret=0
+          git restore --source=7d5b95f25901f7f4a43230068cfd1b51be269473 --worktree -- crates/bae-ui/src/settings.rs crates/bae-ui/src/settings/skins.rs crates/bae-prefs/src/pages.rs crates/bae-prefs/gen/pages.py
+          python -u tools/windows/preferences.py fixture
+          cargo build --locked -p bae && python -u tools/windows/preferences.py show before || ret=$?
+          python -u tools/windows/native_preferences.py before || ret=$?
+          git restore --source=HEAD --worktree -- apps/bae/src/headless.rs
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/settings.rs crates/bae-ui/src/settings/skins.rs crates/bae-prefs/src/pages.rs crates/bae-prefs/gen/pages.py
+          python -u tools/windows/preferences.py fixture
+          python -u tools/windows/ui_font.py fixture
+          cargo build --locked -p bae && python -u tools/windows/preferences.py show after || ret=$?
+          python -u tools/windows/ui_font.py show after || ret=$?
+          python -u tools/windows/native_preferences.py after || ret=$?
+          git restore --source=HEAD --worktree -- apps/bae/src/ui/workspace.rs
+          git restore --source=HEAD --worktree -- apps/bae/src/headless.rs apps/bae/src/updates.rs
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/settings.rs crates/bae-ui/src/settings/skins.rs crates/bae-prefs/src/pages.rs crates/bae-prefs/gen/pages.py
+          exit $ret
+      - name: Clippy and locale checks
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- apps/bae/src/updates.rs apps/bae/src/headless.rs
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/settings.rs crates/bae-ui/src/settings/skins.rs crates/bae-prefs/src/pages.rs crates/bae-prefs/gen/pages.py
+          ret=0
+          cargo fmt -p bae-ui -p bae-prefs --check || ret=$?
+          cargo test --locked -p bae-prefs --lib every_string_translated || ret=$?
+          cargo clippy --locked -p bae-ui -p bae-prefs --all-targets -- -D warnings || ret=$?
+          exit $ret
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-desktop
+          path: |
+            screenshots/**/*.png
+            screenshots/*size.json
+            screenshots/*/denied.json
+          retention-days: 2
+  native:
+    runs-on: macos-latest
+    timeout-minutes: 70
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 8 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aarch64-apple-darwin-build, save-if: false }
+      - name: Before and after preference column tests
+        if: always() && !cancelled()
+        run: |
+          mkdir -p screenshots
+          git restore --source=7d5b95f25901f7f4a43230068cfd1b51be269473 --worktree -- crates/bae-ui/src/settings.rs crates/bae-ui/src/settings/skins.rs crates/bae-prefs/src/pages.rs crates/bae-prefs/gen/pages.py
+          if cargo test --locked -p bae-ui --lib preference_columns_align_across_groups_and_languages -- --nocapture > before.txt 2>&1; then
+            tail -20 before.txt
+            echo "unexpected pass on pre-fix code"
+            exit 1
+          fi
+          tail -27 before.txt
+          grep "preference_columns_align_across_groups_and_languages .*FAILED" before.txt
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/settings.rs crates/bae-ui/src/settings/skins.rs crates/bae-prefs/src/pages.rs crates/bae-prefs/gen/pages.py
+          ret=0
+          cargo test --locked -p bae-ui --lib -- preference_columns_align_across_groups_and_languages a_level_sets_the_details_and_a_detail_makes_it_custom skins_duplicate_export_import_and_delete file_association_shows_the_default_app_and_greys_buttons --nocapture --test-threads=1 || ret=$?
+          exit $ret
+      - name: Final optical alignment and startup cost
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/settings.rs crates/bae-ui/src/settings/skins.rs crates/bae-prefs/src/pages.rs crates/bae-prefs/gen/pages.py
+          ret=0
+          python3 -u tools/windows/ui_font.py time
+          cargo test --locked -p bae-ui --lib mixed_ui_text_and_single_line_controls_align_to_one_pixel -- --nocapture || ret=$?
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/theme.rs
+          exit $ret
+      - name: Mac preferences window
+        if: always() && !cancelled()
+        run: |
+          python3 -m venv "$RUNNER_TEMP/snap"
+          source "$RUNNER_TEMP/snap/bin/activate"
+          pip install -q pillow
+          python3 -u tools/windows/native_preferences.py fixture
+          python3 -u tools/windows/preferences.py fixture
+          ret=0
+          cargo build --locked -p bae && python3 -u tools/windows/native_preferences.py after || ret=$?
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/settings.rs apps/bae/src/ui/workspace.rs apps/bae/src/headless.rs
+          exit $ret
+      - name: Clippy and locale checks
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- apps/bae/src/updates.rs apps/bae/src/headless.rs
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/settings.rs crates/bae-ui/src/settings/skins.rs crates/bae-prefs/src/pages.rs crates/bae-prefs/gen/pages.py
+          ret=0
+          cargo fmt -p bae-ui -p bae-prefs --check || ret=$?
+          cargo test --locked -p bae-prefs --lib every_string_translated || ret=$?
+          cargo clippy --locked -p bae-ui -p bae-prefs --all-targets -- -D warnings || ret=$?
+          exit $ret
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-native
+          path: |
+            screenshots/**/*.png
+            screenshots/*size.json
+            screenshots/*/denied.json
+          retention-days: 2
