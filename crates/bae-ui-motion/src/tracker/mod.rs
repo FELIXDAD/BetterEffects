@@ -6,6 +6,9 @@ use bae_track::gpu;
 pub use bae_track::gpu::prepare_distribution;
 mod menu;
 pub(crate) use menu::{track_this_property, trackable_selection};
+#[cfg(test)]
+#[path = "tests/layout.rs"]
+mod layout;
 pub(crate) mod overlay;
 pub(crate) mod stabilizer;
 #[cfg(test)]
