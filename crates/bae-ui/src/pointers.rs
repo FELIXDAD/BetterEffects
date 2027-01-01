@@ -257,6 +257,7 @@ impl Trail {
                     s.pos = s
                         .actor
                         .position(s.pos, s.target, dt, ppp, static_only, s.anchored);
+                    eprintln!("TRACE019 tip dt={dt:.6} ppp={ppp} static={static_only} anchor={} x={:.3} y={:.3} goal={:.3}", s.anchored,s.pos.x,s.pos.y,s.target.x);
                 } else {
                     let tau = (s.every * 0.5).clamp(0.03, 0.25);
                     let k = 1.0 - (-dt / tau).exp();

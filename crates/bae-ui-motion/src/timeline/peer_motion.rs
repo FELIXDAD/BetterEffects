@@ -181,6 +181,7 @@ impl Motion {
             row.velocity = [Vec2::ZERO; 2];
             target
         };
+        eprintln!("TRACE019 bar left={:.3} right={:.3} goal={:.3} edited={}",shown.left(),shown.right(),target.left(),row.edit.is_some());
         row.bar = Some(shown);
         shown
     }
@@ -295,6 +296,7 @@ impl Motion {
         self.revision = stage.revision();
         self.steps = [None; 3];
         let skip = !(0.0..=motion::MAX_INTERVAL).contains(&dt);
+        eprintln!("TRACE019 begin now={now:.6} dt={dt:.6} skip={skip} tracks={} blocked={}",self.tracks.len(),busy.len());
         if skip {
             self.fade = None;
         } else if fading && let Some((opacity, velocity)) = &mut self.fade {
@@ -364,6 +366,7 @@ impl Motion {
                 self.fade = None;
             }
         }
+        eprintln!("TRACE019 finish repaint={repaint}");
         if repaint {
             ui.ctx().request_repaint();
         } else {
@@ -444,6 +447,7 @@ impl Motion {
                 row.edit = None;
             }
         }
+        eprintln!("TRACE019 receive touched={} local={}",touched.len(),local.len());
         if touched.is_empty() {
             return;
         }

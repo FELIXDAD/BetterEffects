@@ -2343,6 +2343,7 @@ impl TimelinePanel {
                 .copied()
                 .unwrap_or_else(level)
         };
+        eprintln!("TRACE019 timeline rev={} active={agent_active} graph={} anim={} level={:?} playing={} at={:.6}",stage.revision(), self.graph_mode,ui.style().animation_time,level(),session.lock().is_playing(),ui.input(|i|i.time));
         if (people.is_empty() && !agent_active)
             || self.graph_mode
             || ui.style().animation_time <= 0.

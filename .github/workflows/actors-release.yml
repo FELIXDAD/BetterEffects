@@ -1,0 +1,72 @@
+name: Trace Agent Companions in a real window
+on:
+  push:
+    branches: [tmp/actors-glide-019-1]
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: macos-latest
+    timeout-minutes: 42
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    defaults:
+      run:
+        shell: bash
+        working-directory: tools/ci/actors
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-glide
+      - name: Compile the development build
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = arm64
+          cargo build --locked -p bae --release
+      - name: Prepare the capture APIs and the keyboard ownership check
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet --only-binary=:all: pyobjc-framework-ScreenCaptureKit==13.1 pyobjc-framework-AVFoundation==13.1 imageio-ffmpeg==0.6.0
+          clang -framework Carbon -Wno-deprecated-declarations keys_go_to.c -o keys_go_to
+      - name: Read the system motion preference before BAE starts
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          function system_motion_preference() {
+            python -c 'from AppKit import NSWorkspace; print(int(NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion()))'
+          }
+          reduced=$(system_motion_preference)
+          echo "Initial accessibilityDisplayShouldReduceMotion=$reduced"
+          if [[ "$reduced" = 1 ]]; then
+            defaults write com.apple.universalaccess reduceMotion -bool false
+            sleep 1
+          fi
+          echo "Final accessibilityDisplayShouldReduceMotion=$(system_motion_preference)"
+      - name: Install by catalog ID and capture just the BAE window
+        run: |
+          set -euo pipefail
+          curl --retry 2 -fsSL "https://raw.githubusercontent.com/FELIXDAD/BetterEffects/market-catalog/catalog.signed" -o "$RUNNER_TEMP/market"
+          grep -q '"sha256":"e5c9084edb2c68d5032a8c5034d55e8e1d509eaead5dfdf8d7c37c34315e866d","size":842730' "$RUNNER_TEMP/market"
+          bash guard.sh --wait 30 --idle 0 --max-hold 220 -- python -B -u capture.py --app "$GITHUB_WORKSPACE/target/release/bae"
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: agent-companions-019
+          path: |
+            tools/ci/actors/evidence/Agent-Companions.mp4
+            tools/ci/actors/evidence/timings.json
+            tools/ci/actors/evidence/frames.txt
+            tools/ci/actors/evidence/probe*
+          retention-days: 2
+          if-no-files-found: error
