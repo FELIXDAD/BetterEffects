@@ -82,6 +82,42 @@ pub(super) fn comp_switch(head: Rect, cols: &Cols, nth: usize) -> Rect {
 /// The zoom slider's track.
 const ZOOM_TRACK: egui::Color32 = egui::Color32::from_rgb(0x4b, 0x4b, 0x4b);
 
+type Handle = fn(f32, f32, f32) -> Vec<Pos2>;
+
+thread_local! {
+    static HANDLE: std::cell::Cell<Handle> = const { std::cell::Cell::new(flag) };
+}
+
+pub(super) fn bind_playhead(style: bae_ui::skin::SkinStyle) {
+    use bae_ui::skin::Playhead;
+    HANDLE.set(match style.timeline.playhead {
+        Playhead::Flag => flag,
+        Playhead::Triangle => triangle,
+    });
+}
+
+fn flag(x: f32, bottom: f32, height: f32) -> Vec<Pos2> {
+    vec![
+        pos2(x - 5.0, bottom - height),
+        pos2(x + 5.0, bottom - height),
+        pos2(x + 5.0, bottom - 6.0),
+        pos2(x, bottom),
+        pos2(x - 5.0, bottom - 6.0),
+    ]
+}
+
+fn triangle(x: f32, bottom: f32, height: f32) -> Vec<Pos2> {
+    vec![
+        pos2(x - 6.5, bottom - height),
+        pos2(x + 6.5, bottom - height),
+        pos2(x, bottom),
+    ]
+}
+
+pub(super) fn playhead_line() -> Stroke {
+    Stroke::new(theme::skin_style().timeline.line, color::PLAYHEAD)
+}
+
 /// How many points a second the time graph goes by while the time indicator is held `beyond`
 /// points past its end (AE 26.2.1: 1400 at 5 pt, 1700 at 17 pt).
 fn ruler_speed(beyond: f32) -> f32 {
@@ -743,21 +779,11 @@ impl TimelinePanel {
             14.
         };
         p.add(Shape::convex_polygon(
-            vec![
-                pos2(x - 5.0, handle_bottom - height),
-                pos2(x + 5.0, handle_bottom - height),
-                pos2(x + 5.0, handle_bottom - 6.0),
-                pos2(x, handle_bottom),
-                pos2(x - 5.0, handle_bottom - 6.0),
-            ],
+            HANDLE.get()(x, handle_bottom, height),
             color::PLAYHEAD,
             Stroke::NONE,
         ));
-        p.vline(
-            x,
-            handle_bottom - 6.0..=ruler.bottom(),
-            Stroke::new(1.0, color::PLAYHEAD),
-        );
+        p.vline(x, handle_bottom - 6.0..=ruler.bottom(), playhead_line());
 
         // Interaction: the ruler (CTI, `follow_ruler`), beside the work area bar too, then
         // the bar over it.
