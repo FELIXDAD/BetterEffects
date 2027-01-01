@@ -26,6 +26,8 @@ thread_local! {
 pub(super) fn register(key: &CStr, name: &CStr, hooks: Callbacks) -> E {
     let Ok(key) = key.to_str() else { return bad() };
     let track = hooks.track_func;
+    let edit = hooks.instance_do_options_func;
+    let flatten = hooks.instance_flatten_func;
     if key.is_empty() || name.is_empty() || track.is_none() {
         return bad();
     }
@@ -35,6 +37,7 @@ pub(super) fn register(key: &CStr, name: &CStr, hooks: Callbacks) -> E {
         }
         all.push((
             Tracker {
+                options: edit.is_some() && flatten.is_some(),
                 match_name: key.into(),
                 name: name.to_string_lossy().into_owned(),
             },
@@ -68,7 +71,7 @@ fn check(name: &str, code: E) -> Result<(), String> {
     }
 }
 
-pub fn open(plugin: &Path, key: &str) -> Result<(), String> {
+pub fn open(plugin: &Path, key: &str, options: Option<bae_model::Bytes>) -> Result<(), String> {
     if ACTIVE.get().is_some() {
         return Err("a tracker is already open".into());
     }
@@ -100,14 +103,16 @@ pub fn open(plugin: &Path, key: &str) -> Result<(), String> {
             session.stage = 1;
             ACTIVE.set(Some(session));
             if let Some(create) = hooks.instance_setup_func {
-                check(
-                    "instance setup",
-                    create(
-                        session.instance,
-                        ptr::null_mut(),
-                        &mut session.instance_data,
-                    ),
-                )?;
+                let flat = options
+                    .filter(|data| !data.is_empty())
+                    .map_or(ptr::null_mut(), |data| {
+                        super::script::new_block(data.into_vec())
+                    });
+                let code = create(session.instance, flat, &mut session.instance_data);
+                if !flat.is_null() && session.instance_data != flat {
+                    super::script::free_mem(flat);
+                }
+                check("instance setup", code)?;
             }
             session.stage = 2;
             ACTIVE.set(Some(session));
@@ -118,6 +123,41 @@ pub fn open(plugin: &Path, key: &str) -> Result<(), String> {
         let _ = close();
     }
     result
+}
+
+/// Run only on a fresh instance in a dedicated, visible runner. A failing
+/// callback must not replace the last known good settings in the document.
+pub fn options() -> Result<bae_model::Bytes, String> {
+    let s = ACTIVE
+        .get()
+        .filter(|s| s.stage == 2)
+        .ok_or("no editable tracker")?;
+    let edit = s
+        .hooks
+        .instance_do_options_func
+        .ok_or("no tracker options")?;
+    let flatten = s
+        .hooks
+        .instance_flatten_func
+        .ok_or("no tracker flatten callback")?;
+    let _doing = crate::crash::doing("tracker options");
+    let mut flat = ptr::null_mut();
+    // SAFETY: the session and library remain live. A returned block is
+    // owned by us unless the plug-in reused its instance or global handle.
+    unsafe {
+        check("options", edit(s.instance))?;
+        let result = check("flatten", flatten(s.instance, &mut flat));
+        if flat.is_null() {
+            return result.map(|()| Vec::new().into());
+        }
+        let bytes = result.and_then(|()| {
+            super::script::bytes_of(flat).ok_or_else(|| "invalid tracker options handle".to_owned())
+        });
+        if flat != s.instance_data && flat != s.global_data {
+            super::script::free_mem(flat);
+        }
+        bytes.map(Into::into)
+    }
 }
 
 /// Release only successfully established levels, even after an error.

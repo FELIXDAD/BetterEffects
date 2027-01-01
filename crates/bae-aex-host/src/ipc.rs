@@ -1789,7 +1789,12 @@ pub enum Request {
         plugin: PathBuf,
         /// Stable identifier.
         match_name: String,
+        /// Opaque instance state, never a handle from a different process.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        options: Option<bae_model::Bytes>,
     },
+    /// Edit an open instance and flatten it before closing this runner.
+    TrackerOptions,
     /// Finish the active analysis and release its instance.
     CloseTracker,
     /// Analyze one frame and return each point and its confidence.
@@ -1945,6 +1950,8 @@ pub enum Reply {
     OpenedFile(usize, FileInfo),
     /// x, y and confidence in feature order.
     Tracked(Vec<[f32; 3]>),
+    /// Flattened settings returned by the tracker.
+    TrackerOptions(bae_model::Bytes),
     /// [`Request::Describe`]: each effect, or why it could not be set up.
     Described(Vec<Result<EffectInfo, String>>),
     /// [`Request::Load`].
@@ -3410,13 +3417,34 @@ impl Runner {
 
     /// Load a point tracker in a separate analysis process.
     pub fn open_tracker(&mut self, plugin: &Path, match_name: String) -> Result<(), RunnerError> {
+        self.restore_tracker(plugin, match_name, None)
+    }
+
+    /// Set up a fresh instance with the bytes this tracker saved.
+    pub fn restore_tracker(
+        &mut self,
+        plugin: &Path,
+        match_name: String,
+        options: Option<bae_model::Bytes>,
+    ) -> Result<(), RunnerError> {
         match self.loads(&Request::OpenTracker {
             plugin: plugin.to_owned(),
             match_name,
+            options,
         })? {
             Reply::Done => Ok(()),
             other => Err(RunnerError::Failed(format!(
                 "unexpected tracker reply {other:?}"
+            ))),
+        }
+    }
+
+    /// Ask for options on the user desktop. The dialog owns the interaction.
+    pub fn tracker_options(&mut self) -> Result<bae_model::Bytes, RunnerError> {
+        match self.loads(&Request::TrackerOptions)? {
+            Reply::TrackerOptions(bytes) => Ok(bytes),
+            other => Err(RunnerError::Failed(format!(
+                "unexpected options reply {other:?}"
             ))),
         }
     }

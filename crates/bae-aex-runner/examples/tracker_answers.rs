@@ -69,8 +69,38 @@ fn drop_memory(name: &str, read: impl FnOnce(&Utility, *mut Mem) -> E) -> E {
 unsafe extern "C" fn setup(_: Global, out: *mut Mem) -> E {
     memory("setup", out)
 }
-unsafe extern "C" fn create(_: Instance, _: Mem, out: *mut Mem) -> E {
-    memory("create", out)
+fn byte(h: Mem, edit: impl FnOnce(&mut u8)) -> E {
+    // SAFETY: the tracker owns a one-byte block or its flattened copy.
+    unsafe {
+        with(ae::kAEGPMemorySuite, 1, |m: &ae::AEGP_MemorySuite1| {
+            let mut size = 0;
+            let mut p = ptr::null_mut();
+            if h.is_null()
+                || m.AEGP_GetMemHandleSize.unwrap()(h, &mut size) != 0
+                || size != 1
+                || m.AEGP_LockMemHandle.unwrap()(h, &mut p) != 0
+            {
+                return 1;
+            }
+            if let Some(value) = p.cast::<u8>().as_mut() {
+                edit(value);
+            }
+            m.AEGP_UnlockMemHandle.unwrap()(h)
+        })
+    }
+}
+
+unsafe extern "C" fn create(_: Instance, flat: Mem, out: *mut Mem) -> E {
+    let mut value = 0;
+    if !flat.is_null() && byte(flat, |v| value = *v) != 0 {
+        return 1;
+    }
+    log::note("restore", "option", "tracker", 0, &value.to_string());
+    if memory("create", out) != 0 {
+        return 1;
+    }
+    // SAFETY: memory just allocated this handle.
+    byte(unsafe { *out }, |v| *v = value)
 }
 unsafe extern "C" fn prepare(_: Ctx, out: *mut Mem) -> E {
     memory("prepare", out)
@@ -96,15 +126,30 @@ unsafe extern "C" fn close(g: Global) -> E {
 unsafe extern "C" fn about(_: Global) -> E {
     0
 }
-unsafe extern "C" fn options(_: Instance) -> E {
-    0
-}
-unsafe extern "C" fn flatten(_: Instance, out: *mut Mem) -> E {
-    if !out.is_null() {
-        // SAFETY: this test plug-in keeps no persistent state.
-        unsafe { out.write(ptr::null_mut()) }
+fn instance(i: Instance, edit: impl FnOnce(&mut u8)) -> E {
+    // SAFETY: called only while the host owns a live instance.
+    unsafe {
+        with(ae::kAEGPTrackerUtilitySuite, 1, |u: &Utility| {
+            let mut handle = ptr::null_mut();
+            let e = u.AEGP_GetInstanceData.unwrap()(i, &mut handle);
+            if e != 0 {
+                return e;
+            }
+            byte(handle, edit)
+        })
     }
-    0
+}
+
+unsafe extern "C" fn options(i: Instance) -> E {
+    instance(i, |v| *v = v.wrapping_add(1))
+}
+unsafe extern "C" fn flatten(i: Instance, out: *mut Mem) -> E {
+    let mut value = 0;
+    if instance(i, |v| value = *v) != 0 || memory("flatten", out) != 0 {
+        return 1;
+    }
+    // SAFETY: the host receives a fresh copy.
+    byte(unsafe { *out }, |v| *v = value)
 }
 
 unsafe fn image(name: &str, h: ae::AEGP_WorldH) -> E {

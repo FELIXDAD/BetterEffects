@@ -1054,6 +1054,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
             float("threshold", 80.0).fixed(),
             prim_ref("target"),
             string("tracker_plugin"),
+            unset("tracker_options", ValueType::Bytes).fixed(),
             string("target_property"),
             vec2("origin", [0.0; 2]).fixed(),
         ],
