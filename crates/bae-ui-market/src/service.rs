@@ -11,6 +11,7 @@ use bae_market::{
     Address, Ask, Catalog, Installed, Level, Listing, Market, Origin, Problem, Release, Repository,
     Source, Staged, Update,
 };
+use bae_platform::download::Progress;
 use bae_plugin::PluginRuntime;
 
 /// A catalog that old is asked for again when the panel is shown.
@@ -35,17 +36,22 @@ pub enum Picture {
 #[derive(Clone, Default)]
 pub struct Job {
     stop: Arc<AtomicBool>,
-    done: Arc<AtomicU64>,
+    done: Arc<Mutex<Progress>>,
     /// 0 while nobody knows it.
     size: Arc<AtomicU64>,
 }
 
 impl Job {
+    pub fn speed(&self) -> String {
+        let progress = *self.done.lock().unwrap();
+        bae_ui::widgets::download_speed(progress.per_second, progress.switched)
+    }
+
     /// How much of it is here, 0 to 1.
     pub fn progress(&self) -> f32 {
         match self.size.load(Ordering::Relaxed) {
             0 => 0.0,
-            size => (self.done.load(Ordering::Relaxed) as f32 / size as f32).min(1.0),
+            size => (self.done.lock().unwrap().bytes as f32 / size as f32).min(1.0),
         }
     }
 }
@@ -478,8 +484,9 @@ impl Service {
     }
 
     fn fetch(&self, what: &What, job: &Job) -> Result<(Staged, Origin), Problem> {
-        let at = |bytes| {
-            if job.done.swap(bytes, Ordering::Relaxed) != bytes {
+        let at = |progress: Progress| {
+            let previous = std::mem::replace(&mut *job.done.lock().unwrap(), progress);
+            if previous != progress {
                 self.told();
             }
         };
@@ -506,9 +513,12 @@ impl Service {
         };
         // (All of it is here. Where nobody said how much that is, it is what came.)
         if job.size.load(Ordering::Relaxed) == 0 {
-            is(job.done.load(Ordering::Relaxed).max(1));
+            is(job.done.lock().unwrap().bytes.max(1));
         }
-        at(job.size.load(Ordering::Relaxed));
+        at(Progress {
+            bytes: job.size.load(Ordering::Relaxed),
+            ..Progress::default()
+        });
         Ok(staged)
     }
 

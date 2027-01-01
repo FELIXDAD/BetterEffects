@@ -380,9 +380,10 @@ impl FontFace {
         options: TextOptions,
         name: String,
         font_data: Blob,
-        index: u32,
-        tweak: FontTweak,
+        definition: &super::FontData,
     ) -> Result<Self, Box<dyn core::error::Error>> {
+        let index = definition.index;
+        let tweak = definition.tweak.clone();
         let shaper_font =
             harfrust::Font::new(harfrust::font::Blob::from(Arc::clone(&font_data)), index)
                 .ok_or_else(|| format!("harfrust failed to parse font {name:?}"))?;
@@ -402,6 +403,17 @@ impl FontFace {
                 skrifa::instance::Size::unscaled(),
                 skrifa::instance::LocationRef::default(),
             );
+
+            // BAE: move both signed extrema together. The fallback's line
+            // box keeps its height and the baseline is snapped only once.
+            #[cfg(windows)]
+            let metrics = {
+                let mut m = metrics;
+                let shift = definition.baseline_shift_factor * f32::from(m.units_per_em);
+                m.ascent += shift;
+                m.descent += shift;
+                m
+            };
 
             let hinting_enabled = tweak.hinting.unwrap_or(options.font_hinting);
             let hinting_instance = hinting_enabled

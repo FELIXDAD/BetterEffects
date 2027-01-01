@@ -305,13 +305,8 @@ fn has_all(from: &Client, to: &Client, layer: &SublayerId) -> bool {
     DocSet::version(&to.stage, &doc).is_some_and(|v| v.includes_vv(&want))
 }
 
-/// The hub's sessions skip a document that does not fit in one message for
-/// a client, as the clients' sessions do (spec 2.4, 3.1). Here `root` grew to
-/// more than the hub's `max_message` in smaller edits, and a newcomer lacks
-/// all of them: the hub skips `root` for it and goes on with `anim/a`, and
-/// the newcomer keeps its link (it reports it has not caught up). The relay
-/// used to drop the newcomer on the failed send; it reconnected and was
-/// dropped again, forever, and got no other document either.
+/// A newcomer needs several messages for root. It must receive all of
+/// them and stay connected while the editor keeps editing both layers.
 #[test]
 fn a_document_too_large_for_one_client_does_not_drop_its_link() {
     let data = tempfile::tempdir().unwrap();
@@ -343,24 +338,20 @@ fn a_document_too_large_for_one_client_does_not_drop_its_link() {
         });
     }
     clients.push(Client::join(addr, PROJECT, WRITE, "late", &base));
-    // The editor keeps editing both documents; `anim/a` reaches the
-    // newcomer, `root` does not, and nobody is dropped (`Client::pump`
-    // fails the test on a link error).
     for _ in 0..5 {
         note(&mut clients[0], &anim, "small", 100, &mut rng);
         note(&mut clients[0], &root, "small", 100, &mut rng);
         pump_until(&mut clients, Duration::from_secs(20), |c| {
-            has_all(&c[0], &c[2], &anim) && has_all(&c[0], &c[1], &root)
+            has_all(&c[0], &c[2], &anim)
+                && has_all(&c[0], &c[1], &root)
+                && has_all(&c[0], &c[2], &root)
         });
     }
     pump_for(&mut clients, Duration::from_millis(100));
     let late = &clients[2];
-    assert!(!has_all(&clients[0], late, &root));
-    // Only the hub knows why: the newcomer's session lists the layer as one
-    // the hub has more of (and is never caught up on this link).
-    assert!(!late.session.is_caught_up(&late.stage));
-    assert_eq!(late.session.behind(&late.stage), [DocKey::sublayer(&root)]);
-    assert!(late.session.stats().bytes_received > 0);
+    assert!(late.session.is_caught_up(&late.stage));
+    assert!(late.session.behind(&late.stage).is_empty());
+    assert!(late.session.stats().bytes_received > 256 << 10);
     let list = http_get(addr, "/v1/projects", Some(WRITE));
     let json: serde_json::Value = serde_json::from_str(&list.body).unwrap();
     let peers = json["projects"][0]["peers"].as_array().unwrap();

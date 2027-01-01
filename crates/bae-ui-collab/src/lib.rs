@@ -25,7 +25,8 @@ pub use conflicts::notice_text;
 pub use hub::HubLogin;
 pub use teams::TeamHost;
 pub use versions::{
-    DEFAULT_INTERVAL_MINUTES, MergePreview, SharedVersions, Versions, ids, line_name, local_time,
+    DEFAULT_INTERVAL_MINUTES, MergePreview, SharedVersions, Versions, ids, install_history_budget,
+    line_name, local_time,
 };
 
 /// A checkpoint's name as the Version History panel lists it: an automatic
@@ -337,6 +338,10 @@ impl ActionHandler for Actions {
 /// Chinese strings (AE's words where AE has them: 版本, 快照, 恢复, 还原).
 pub const ZH: &[(&str, &str)] = &[
     ("Version History", "版本历史"),
+    (
+        "This project is too large to open an older version. About {need} GB is needed, but only {free} GB is available.",
+        "这个工程太大，打开旧版本大约要 {need} GB，现在只剩 {free} GB。",
+    ),
     ("Preparing “{name}”...", "正在准备“{name}”…"),
     ("Save Version...", "保存版本..."),
     ("Save Version", "保存版本"),

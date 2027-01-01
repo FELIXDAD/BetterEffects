@@ -6,6 +6,8 @@ use bae_model::ModelError;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum SyncError {
+    #[error("{0}")]
+    HistoryMemory(String),
     #[error("invalid client ID {0:?}: use 1-64 ASCII letters, digits, '_' or '-'")]
     InvalidClientId(String),
     #[error("invalid document key {0:?}")]
@@ -19,6 +21,9 @@ pub enum SyncError {
     ProtocolMismatch { ours: u32, theirs: u32 },
     #[error("CRDT error: {0}")]
     Crdt(String),
+    /// Updates alone cannot bridge the missing prefix of a shallow document.
+    #[error("the peer needs a snapshot of {0} before updates can resume")]
+    SnapshotRequired(crate::DocKey),
     #[error(transparent)]
     Model(#[from] ModelError),
     #[error("I/O error at {path}: {source}")]

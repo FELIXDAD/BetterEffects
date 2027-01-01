@@ -15,7 +15,9 @@ use crate::client::ClientId;
 use crate::error::SyncError;
 
 /// Version of the sync protocol spoken by this build, sent in [`Message::Hello`].
-pub const PROTOCOL_VERSION: u32 = 2;
+// Version 3 can advance an existing document across a shallow snapshot.
+// No message layout changed. Older builds still receive baselines on join.
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// The first protocol version that knows [`DocKey::Branch`]: older peers
 /// cannot decode a `Hello` that lists one, so branches are only offered to
