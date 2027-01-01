@@ -228,8 +228,37 @@ pub fn picked(color: Option<Rgba>) {
 mod tests {
     use super::*;
 
+    static READBACK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn a_slow_viewport_can_still_return_the_requested_pixel() {
+        let _guard = READBACK.lock();
+        let area = ScreenArea {
+            point: [23, 8],
+            side: 1,
+        };
+        let request = std::thread::spawn(move || sample(7, area));
+        let start = Instant::now();
+        let number = loop {
+            if let Some((number, requested, first)) = sampling(7) {
+                assert!(first);
+                assert_eq!(requested, area);
+                break number;
+            }
+            assert!(start.elapsed() < AWAY);
+            std::thread::yield_now();
+        };
+        // The reply arrives after a slow readback and the next UI pass.
+        std::thread::sleep(Duration::from_millis(240));
+        let orange = Some([1.0, 0.5, 0.0, 1.0]);
+        sampled(number, orange);
+        assert_eq!(request.join().unwrap(), orange);
+        assert!(sampling(7).is_none());
+    }
+
     #[test]
     fn only_the_asking_panel_can_supply_a_window_pixel() {
+        let _guard = READBACK.lock();
         let (answer, reader) = channel();
         *SAMPLE.lock() = Some(Sampling {
             number: 44,
