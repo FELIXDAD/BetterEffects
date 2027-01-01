@@ -16,8 +16,12 @@ pub(super) fn restore(dirs: Option<&AppDirs>, prefs: &Preferences) -> Option<Str
     let mut warning = None;
     for field in [keys::SKIN, keys::MOTION_SKIN] {
         let id = prefs.str(field);
-        let Some(value) = prefs.custom_skin(id) else { continue };
-        let Some(key) = Skin::resource_key(value) else { continue };
+        let Some(value) = prefs.custom_skin(id) else {
+            continue;
+        };
+        let Some(key) = Skin::resource_key(value) else {
+            continue;
+        };
         if !Skin::resources_loaded(key) {
             if let Some(skin) = dirs.and_then(|dirs| load(dirs, id, key)) {
                 skin.keep_resources();
@@ -300,7 +304,8 @@ impl Watch {
 }
 
 fn may_replace(prefs: &Preferences, id: &str, last: &serde_json::Value) -> bool {
-    (prefs.str(bae_prefs::keys::SKIN) == id || prefs.str(bae_prefs::keys::MOTION_SKIN) == id) && prefs.custom_skin(id) == Some(last)
+    (prefs.str(bae_prefs::keys::SKIN) == id || prefs.str(bae_prefs::keys::MOTION_SKIN) == id)
+        && prefs.custom_skin(id) == Some(last)
 }
 
 impl Shell {
