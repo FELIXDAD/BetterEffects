@@ -1307,6 +1307,12 @@ pub trait Effect: Send + Sync {
         self.input_roi(params, output).intersect(&available)
     }
 
+    /// Can an adjustment request pixels from the untrimmed stack underneath?
+    /// Effects which depend on a composition edge must retain the original domain.
+    fn reads_beyond_comp(&self) -> bool {
+        false
+    }
+
     /// What of its input shows in `output`, for an effect that asks for all of it although it
     /// could tell: how much has to be there of what an effect before it draws beyond the comp.
     /// Default: not known.
