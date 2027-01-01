@@ -1,7 +1,7 @@
-name: Measure idle menus and check the integrated press and layer changes
+name: Measure closed menus and check the combined font and expression UI
 on:
   push:
-    branches: ['tmp/ae-menu-018-tracking']
+    branches: ['tmp/ae-menu-018-tracking2']
 permissions:
   contents: read
 env:
@@ -42,6 +42,5 @@ jobs:
           name: menu-linux
           path: |
             ${{ runner.temp }}/setup.log
-            ${{ runner.temp }}/old.log
             ${{ runner.temp }}/compare.log
           retention-days: 5
