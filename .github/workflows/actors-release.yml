@@ -1,0 +1,56 @@
+name: Record the released Agent Companions
+on:
+  push:
+    branches: [tmp/agents-release-018-1]
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: macos-15
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: bash
+        working-directory: tools/ci/actors
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch and verify the shipped Apple image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = arm64
+          dmg=BAE-0.2.18-aarch64-macos.dmg
+          gh release download v0.2.18 --repo FELIXDAD/BetterEffects --pattern "$dmg" --dir "$RUNNER_TEMP"
+          echo "25411478431eb10647f634823979c0f4c5813ca99236330e186c6b882b6ec6a2  $RUNNER_TEMP/$dmg" | shasum -a 256 -c -
+      - name: Prepare the capture APIs and the keyboard ownership check
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet --only-binary=:all: pyobjc-framework-ScreenCaptureKit==13.1 pyobjc-framework-AVFoundation==13.1
+          clang -framework Carbon -Wno-deprecated-declarations keys_go_to.c -o keys_go_to
+      - name: Install by catalog ID and capture just the BAE window
+        run: |
+          set -euo pipefail
+          curl --retry 2 -fsSL "https://raw.githubusercontent.com/FELIXDAD/BetterEffects/market-catalog/catalog.signed" -o "$RUNNER_TEMP/market"
+          grep -q '"sha256":"e5c9084edb2c68d5032a8c5034d55e8e1d509eaead5dfdf8d7c37c34315e866d","size":842730' "$RUNNER_TEMP/market"
+          mount="$RUNNER_TEMP/readonly"
+          mkdir "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$RUNNER_TEMP/BAE-0.2.18-aarch64-macos.dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/BAE.app"
+          echo "378a2061d734d2c881422245d9ec2fcacea1c0b9b0da478fcf251f4c5f66e56d  $app/Contents/MacOS/bae" | shasum -a 256 -c -
+          bash guard.sh --wait 30 --idle 0 --max-hold 220 -- python -B -u capture.py --app "$app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-companions-018
+          path: |
+            tools/ci/actors/evidence/Agent-Companions.mp4
+            tools/ci/actors/evidence/timings.json
+          retention-days: 2
+          if-no-files-found: error
