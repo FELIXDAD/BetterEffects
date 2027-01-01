@@ -1,0 +1,16 @@
+name: Monitor the Windows acceptance session with synthetic events
+on:
+  push:
+    branches: ['tmp/perf-018-guard-*']
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - run: python -I -B -u .github/guard-test.py
