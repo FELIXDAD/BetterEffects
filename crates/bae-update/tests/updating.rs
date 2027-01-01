@@ -622,7 +622,7 @@ fn intel_mac_and_apple_silicon_reject_each_others_signatures() {
             &product,
             &exe,
             &computer.at("downloads"),
-            Version(0, 2, 18),
+            Version::parse("0.2.18").unwrap(),
             false,
             &bae_update::Go::default(),
             &|_| {},
