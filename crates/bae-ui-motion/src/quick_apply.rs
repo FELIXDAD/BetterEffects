@@ -929,7 +929,7 @@ fn bind_theirs(theirs: &Keys, keymap: &bae_ui::Keymap) -> Option<Invocation> {
         return None;
     }
     let theirs = Chord {
-        key: egui::Key::from_name(&theirs.key)?,
+        key: Chord::parse(&theirs.key).ok()?.key,
         command: if MAC { theirs.command } else { theirs.ctrl },
         mac_ctrl: MAC && theirs.ctrl,
         shift: theirs.shift,

@@ -23,6 +23,34 @@ const NAMED: &[(&str, i32)] = &[
     ("Up", 0x26),
     ("Right", 0x27),
     ("Down", 0x28),
+    // OEM virtual keys on the US layout, like the shortcut editor.
+    ("IntlBackslash", 0xe2),
+    ("Backtick", 0xc0),
+    ("Minus", 0xbd),
+    ("Equals", 0xbb),
+    ("OpenBracket", 0xdb),
+    ("CloseBracket", 0xdd),
+    ("Backslash", 0xdc),
+    ("Semicolon", 0xba),
+    ("Quote", 0xde),
+    ("Comma", 0xbc),
+    ("Period", 0xbe),
+    ("Slash", 0xbf),
+    ("PadMultiply", 0x6a),
+    ("PadSlash", 0x6f),
+    ("PadPlus", 0x6b),
+    ("PadMinus", 0x6d),
+    ("PadDecimal", 0x6e),
+    ("Pad0", 0x60),
+    ("Pad1", 0x61),
+    ("Pad2", 0x62),
+    ("Pad3", 0x63),
+    ("Pad4", 0x64),
+    ("Pad5", 0x65),
+    ("Pad6", 0x66),
+    ("Pad7", 0x67),
+    ("Pad8", 0x68),
+    ("Pad9", 0x69),
 ];
 
 /// Letters and digits have their own number, the function keys follow one another.
@@ -54,6 +82,34 @@ const NAMED: &[(&str, i32)] = &[
     ("Right", 124),
     ("Down", 125),
     ("Up", 126),
+    ("PadClear", 71),
+    ("PadEnter", 76),
+    ("Backtick", 50),
+    ("Minus", 27),
+    ("Equals", 24),
+    ("OpenBracket", 33),
+    ("CloseBracket", 30),
+    ("Backslash", 42),
+    ("Semicolon", 41),
+    ("Quote", 39),
+    ("Comma", 43),
+    ("Period", 47),
+    ("Slash", 44),
+    ("PadMultiply", 67),
+    ("PadSlash", 75),
+    ("PadPlus", 69),
+    ("PadMinus", 78),
+    ("PadDecimal", 65),
+    ("Pad0", 82),
+    ("Pad1", 83),
+    ("Pad2", 84),
+    ("Pad3", 85),
+    ("Pad4", 86),
+    ("Pad5", 87),
+    ("Pad6", 88),
+    ("Pad7", 89),
+    ("Pad8", 91),
+    ("Pad9", 92),
 ];
 
 /// A key has a number for its place: letters and digits as they are on an American keyboard.
@@ -78,11 +134,12 @@ fn other(name: &str) -> Option<i32> {
 
 /// The name of the key with that number.
 pub fn name(key: i32) -> Option<String> {
-    let named = NAMED.iter().map(|(name, _)| (*name).to_owned());
+    if let Some((name, _)) = NAMED.iter().find(|(_, code)| *code == key) {
+        return Some((*name).to_owned());
+    }
     let signs = ('A'..='Z').chain('0'..='9').map(String::from);
     let functions = (1..=24).map(|n| format!("F{n}"));
-    let mut all = named.chain(signs).chain(functions);
-    all.find(|name| number(name) == Some(key))
+    signs.chain(functions).find(|name| other(name) == Some(key))
 }
 
 #[cfg(test)]
