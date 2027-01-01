@@ -28,6 +28,7 @@ use super::{
     AxisMode, FillRequest, GizmoMode, Group, Paint, PaintKind, SharedTools, Tool, ToolOptions,
     ViewRequest, ids,
 };
+use crate::args;
 use crate::common;
 use crate::dialogs::gradient_editor::GradientEditor;
 use crate::dialogs::paint_options::{self, PaintOptions};
@@ -834,7 +835,7 @@ pub(crate) fn add_menu_items(ui: &mut Ui, cx: &mut PanelContext<'_>, o: &ToolOpt
             }
         }
     }
-    let mut params = json!({"targets": targets, "item": item});
+    let mut params = args!({"targets": targets, "item": item});
     match item {
         "fill" => params["color"] = json!(o.fill.color),
         "stroke" => {
@@ -1209,7 +1210,7 @@ fn selection_paint_controls(
     let mut edits = Vec::new();
     let mut edit = |items: &[PrimPath], attr: &str, value: Value| {
         for p in items {
-            edits.push(json!({
+            edits.push(args!({
                 "path": p,
                 "attr": attr,
                 "time": query::to_key_time(cx.stage, p, time),
@@ -1238,7 +1239,7 @@ fn selection_paint_controls(
         cx.invoke_with("shape.set_paint", params);
     }
     if !edits.is_empty() {
-        cx.invoke_with("attr.set_many", json!({ "edits": edits }));
+        cx.invoke_with("attr.set_many", args!({ "edits": edits }));
     }
 }
 
@@ -1253,7 +1254,7 @@ fn auto_open(ui: &mut Ui, cx: &mut PanelContext<'_>, o: &mut ToolOptions) {
     {
         cx.invoke_with(
             bae_ui::action::ids::OPEN_PANEL,
-            json!({"id": "properties", "toggle": true}),
+            args!({"id": "properties", "toggle": true}),
         );
     }
     widgets::strip_checkbox(ui, &mut o.auto_open_panels, tr("Auto-Open Panel"))
@@ -1456,7 +1457,7 @@ fn reset_selected(cx: &mut PanelContext<'_>, attr: &str) {
             } else {
                 Value::Float(0.0)
             };
-            json!({
+            args!({
                 "path": l,
                 "attr": attr,
                 "time": query::to_key_time(cx.stage, l, time),
@@ -1465,6 +1466,6 @@ fn reset_selected(cx: &mut PanelContext<'_>, attr: &str) {
         })
         .collect();
     if !edits.is_empty() {
-        cx.invoke_with("attr.set_many", json!({ "edits": edits }));
+        cx.invoke_with("attr.set_many", args!({ "edits": edits }));
     }
 }

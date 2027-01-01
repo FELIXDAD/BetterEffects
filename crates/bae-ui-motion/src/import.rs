@@ -23,6 +23,7 @@ pub use recent::RecentFootage;
 pub(crate) use verify::FrameChecks;
 
 use crate::actions::ids;
+use crate::args;
 pub use bae_import::{ImportDefaults, Probed, UnlabeledAlpha, probe, sequence_name};
 use bae_import::{
     file_name, is_photoshop, is_vector, probe_file, probe_selected, settle_unlabeled,
@@ -105,7 +106,7 @@ pub(crate) fn drop_files(
         if let Some(project) = projects.first() {
             cx.invoke_with(
                 bae_ui::action::ids::OPEN_PROJECT,
-                serde_json::json!({ "path": project }),
+                args!({ "path": project }),
             );
         }
         if paths.is_empty() {
@@ -325,7 +326,7 @@ fn finish_import(cx: &mut PanelContext<'_>, job: &decoder::ImportJob, mut probed
         && !probed.unlabeled.is_empty())
     .then(|| crate::media_library::for_reading(cx.resources));
     let asks = settle_unlabeled(library.as_deref(), defaults.unlabeled_alpha, &mut probed);
-    let mut params = json!({ "folder_label": crate::prefs::current(cx.resources).int("labels.label_default_folder") });
+    let mut params = args!({ "folder_label": crate::prefs::current(cx.resources).int("labels.label_default_folder") });
     if create_comp {
         let (fps, duration) = crate::dialogs::new_comp_timing(cx.resources);
         params["create_comp"] = json!(true);
@@ -552,7 +553,7 @@ fn apply_reloads(cx: &mut PanelContext<'_>, items: Vec<bae_motion::ReloadItem>, 
     for r in &items {
         auto_reload::invalidate(cx.resources, &r.file.path);
     }
-    let mut params = json!({ "items": items });
+    let mut params = args!({ "items": items });
     if by_itself {
         params[bae_model::BY_ITSELF] = json!(true);
     }
@@ -690,7 +691,7 @@ pub(crate) fn set_proxy_file(cx: &mut PanelContext<'_>, session: &SharedSession)
     let defaults = ImportDefaults::of(&crate::prefs::current(cx.resources));
     let mut probed = probe_selected(&[path], &defaults, mode);
     if let Some(file) = probed.files.pop() {
-        cx.invoke_with("item.set_proxy", json!({"items": items, "file": file}));
+        cx.invoke_with("item.set_proxy", args!({"items": items, "file": file}));
     }
     verify::report(cx, tr("Set Proxy File"), probed);
 }
@@ -743,7 +744,7 @@ pub(crate) fn import_rendered(
         match replace {
             Some(item) => cx.invoke_with(
                 "item.import_replace_usage",
-                json!({ "file": file, "item": item }),
+                args!({ "file": file, "item": item }),
             ),
             None => cx.invoke_with("item.import", json!({ "files": [file] })),
         }
@@ -800,7 +801,7 @@ fn replace_individual(
         let keep = crate::prefs::current(cx.resources)
             .str("import.footage_interpretation_on_replace")
             == "remember";
-        let mut params = json!({ "item": item, "file": file, "keep_interpretation": keep });
+        let mut params = args!({ "item": item, "file": file, "keep_interpretation": keep });
         if let Some(group) = group {
             params[bae_model::UNDO_GROUP] = json!(group);
         }

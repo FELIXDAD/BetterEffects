@@ -11,6 +11,7 @@ use bae_motion::{CopiedKey, KeyRef};
 use bae_ui::{Binding, CommandVariant, Invocation, KeymapBindings, PanelContext};
 use serde_json::json;
 
+use crate::args;
 use crate::common;
 use crate::session::{CopiedProp, KeyClipboard, Pending, Reveal, SharedSession};
 use crate::why;
@@ -644,7 +645,7 @@ pub(crate) fn set_comp_switch(cx: &mut PanelContext<'_>, comp: &PrimPath, switch
         crate::prefs::current(cx.resources).bool("composition.switches_affect_nested_comps");
     cx.invoke_with(
         "comp.set_switch",
-        json!({"comp": comp, "switch": switch, "on": on, "nested": nested}),
+        args!({"comp": comp, "switch": switch, "on": on, "nested": nested}),
     );
 }
 
@@ -665,7 +666,7 @@ pub(crate) fn set_layer_switches(
     value: bae_model::Value,
     sampling: Option<&str>,
 ) {
-    let mut params = json!({"layers": layers, "attr": attr, "value": value});
+    let mut params = args!({"layers": layers, "attr": attr, "value": value});
     if let Some(sampling) = sampling {
         params["sampling"] = json!(sampling);
     }
@@ -1545,18 +1546,18 @@ pub fn variants() -> Vec<(String, CommandVariant)> {
     for n in 1..10 {
         add(
             ids::SELECT_LAYER_N,
-            json!({ "index": n }),
+            args!({ "index": n }),
             format!("Select Layer by Number: {n}"),
         );
         add(
             ids::SELECT_LAYER_N,
-            json!({ "index": n, "toggle": true }),
+            args!({ "index": n, "toggle": true }),
             format!("Toggle Layer Selection by Number: {n}"),
         );
     }
     // Numbered comp markers (Shift+0–9, 0–9): one row per number.
     for n in 0..10 {
-        let params = json!({ "number": n });
+        let params = args!({ "number": n });
         add(
             ids::SET_COMP_MARKER,
             params.clone(),
@@ -1575,12 +1576,12 @@ pub fn variants() -> Vec<(String, CommandVariant)> {
     for (attr, name) in SWITCHES {
         add(
             ids::LAYER_SWITCH,
-            json!({ "switch": attr }),
+            args!({ "switch": attr }),
             (*name).to_owned(),
         );
         add(
             "layer.set_attr",
-            json!({ "attr": attr }),
+            args!({ "attr": attr }),
             (*name).to_owned(),
         );
     }
@@ -1595,7 +1596,7 @@ pub fn variants() -> Vec<(String, CommandVariant)> {
     ] {
         add(
             ids::TRANSFORM_DIALOG,
-            json!({ "attr": attr }),
+            args!({ "attr": attr }),
             name.to_owned(),
         );
     }
@@ -1604,7 +1605,7 @@ pub fn variants() -> Vec<(String, CommandVariant)> {
         ("draft", "Draft Quality"),
         ("wireframe", "Wireframe Quality"),
     ] {
-        add(ids::QUALITY, json!({ "quality": quality }), name.to_owned());
+        add(ids::QUALITY, args!({ "quality": quality }), name.to_owned());
     }
     // AE's names of the recursing quality shortcuts.
     for (quality, name) in [
@@ -1623,7 +1624,7 @@ pub fn variants() -> Vec<(String, CommandVariant)> {
     ] {
         add(
             ids::QUALITY,
-            json!({ "quality": quality, "nested": true }),
+            args!({ "quality": quality, "nested": true }),
             name.to_owned(),
         );
     }
@@ -1634,18 +1635,18 @@ pub fn variants() -> Vec<(String, CommandVariant)> {
     ] {
         add(
             ids::SAMPLING,
-            json!({ "sampling": sampling }),
+            args!({ "sampling": sampling }),
             name.to_owned(),
         );
     }
     add(
         "layer.set_attr",
-        json!({ "attr": "quality" }),
+        args!({ "attr": "quality" }),
         "Quality".to_owned(),
     );
     add(
         "layer.set_attr",
-        json!({ "attr": "label" }),
+        args!({ "attr": "label" }),
         "Label".to_owned(),
     );
     for (_, attr, name) in TRANSFORM_PROPERTIES {
@@ -1657,25 +1658,25 @@ pub fn variants() -> Vec<(String, CommandVariant)> {
             };
             add(
                 ids::REVEAL,
-                json!({ "what": attr, "add": add_to_shown }),
+                args!({ "what": attr, "add": add_to_shown }),
                 title,
             );
         }
         add(
             ids::TOGGLE_KEY,
-            json!({ "attr": attr }),
+            args!({ "attr": attr }),
             format!("{name}: Add or Remove Keyframe"),
         );
     }
     // E, Shift+E.
     add(
         ids::REVEAL,
-        json!({ "what": "effects", "add": false }),
+        args!({ "what": "effects", "add": false }),
         "Show Effects".to_owned(),
     );
     add(
         ids::REVEAL,
-        json!({ "what": "effects", "add": true }),
+        args!({ "what": "effects", "add": true }),
         "Add Effects to Shown Properties".to_owned(),
     );
     v
@@ -2136,7 +2137,7 @@ fn transform_edits(
         }
         let time = query::to_key_time(stage, &l.path, now);
         let mut push = |attr: &str, v: Value| {
-            out.push(json!({"path": l.path, "attr": attr, "time": time, "value": v}));
+            out.push(args!({"path": l.path, "attr": attr, "time": time, "value": v}));
         };
         if t.scale != l.transform.scale {
             let v = t.scale;
@@ -2248,7 +2249,7 @@ fn clean_up(cx: &mut PanelContext<'_>, session: &SharedSession, id: &str) {
             }
             let n = cleanup::unused_by(stage, &keep).len();
             if n > 0 {
-                cx.invoke_with("item.reduce", json!({ "items": keep }));
+                cx.invoke_with("item.reduce", args!({ "items": keep }));
             }
             let message = match n {
                 0 => tr("All project items are used directly or indirectly by the selected items. No items were removed.").to_owned(),
@@ -2527,10 +2528,10 @@ fn toggle_casts_shadows(cx: &mut PanelContext<'_>, session: &SharedSession) {
         .iter()
         .map(|l| {
             let time = now.map_or(Time::ZERO, |t| query::to_key_time(stage, l, t));
-            json!({"path": l, "attr": ATTR, "time": time, "value": bae_model::Value::Int(value)})
+            args!({"path": l, "attr": ATTR, "time": time, "value": bae_model::Value::Int(value)})
         })
         .collect();
-    cx.invoke_with("attr.set_many", json!({ "edits": edits }));
+    cx.invoke_with("attr.set_many", args!({ "edits": edits }));
 }
 
 /// Help ▸ Report a Problem… and Provide Feedback…, and the button in Preferences ▸ About: a
@@ -2591,7 +2592,7 @@ pub(crate) fn replace_layer_sources(
     if let Some(source) = source.filter(|_| !layers.is_empty()) {
         cx.invoke_with(
             "layer.replace_source",
-            json!({ "layers": layers, "source": source }),
+            args!({ "layers": layers, "source": source }),
         );
     } else {
         why::say(cx, ids::REPLACE_SOURCE, why::NOT_REPLACED);
@@ -2616,7 +2617,7 @@ fn layer_instance(cx: &mut PanelContext<'_>, session: &SharedSession) {
         crate::dialogs::alert(cx, title, tr(e.message()).to_owned());
         return;
     }
-    cx.invoke_with("layer.create_3d_instance", json!({ "layers": selected }));
+    cx.invoke_with("layer.create_3d_instance", args!({ "layers": selected }));
     session.lock().expect(Pending::NewLayers {
         before: query::comp_layers(cx.stage, &comp),
         comp,
@@ -2647,7 +2648,7 @@ fn environment_background(cx: &mut PanelContext<'_>, session: &SharedSession) {
     }
     cx.invoke_with(
         "light.create_environment_background",
-        json!({ "light": light }),
+        args!({ "light": light }),
     );
     session.lock().expect(Pending::NewLayers {
         before: query::comp_layers(cx.stage, &comp),
@@ -2674,7 +2675,7 @@ fn new_mesh(cx: &mut PanelContext<'_>, session: &SharedSession, shape: &str) {
             .unwrap_or(0);
         (comp, index)
     };
-    let mut params = json!({"comp": comp, "shape": shape, "index": index});
+    let mut params = args!({"comp": comp, "shape": shape, "index": index});
     if let Some(info) = query::comp_info(stage, &comp) {
         crate::prefs::apply_layer_defaults(
             cx.resources,
@@ -2788,7 +2789,7 @@ fn model_rig(cx: &mut PanelContext<'_>, session: &SharedSession, cameras: bool) 
         if cameras {
             for c in &model.cameras {
                 let (at, poi) = place(&c.world);
-                let mut params = json!({
+                let mut params = args!({
                     "comp": comp, "kind": "camera", "name": c.name, "index": 0,
                     "position_3d": at.to_array(), "point_of_interest": poi.to_array(),
                 });
@@ -2796,7 +2797,7 @@ fn model_rig(cx: &mut PanelContext<'_>, session: &SharedSession, cameras: bool) 
                     let across = f64::from(yfov) * f64::from(c.aspect.unwrap_or(1.0));
                     let zoom = f64::from(info.width) / 2.0 / (across / 2.0).tan();
                     if zoom.is_finite() && zoom > 0.0 {
-                        params["camera"] = json!({ "zoom": zoom });
+                        params["camera"] = args!({ "zoom": zoom });
                     }
                 }
                 layers.push(params);
@@ -2835,7 +2836,7 @@ fn model_rig(cx: &mut PanelContext<'_>, session: &SharedSession, cameras: bool) 
     if layers.is_empty() {
         return;
     }
-    cx.invoke_with("layer.create_many", json!({ "layers": layers }));
+    cx.invoke_with("layer.create_many", args!({ "layers": layers }));
     session.lock().expect(Pending::NewLayers {
         before: query::comp_layers(stage, &comp),
         comp,
@@ -2896,11 +2897,11 @@ fn camera_focus(cx: &mut PanelContext<'_>, session: &SharedSession, id: &str) {
         let items: Vec<_> = cameras
             .iter()
             .map(
-                |c| json!({"path": c, "attr": ATTR, "source": "length(position, pointOfInterest)"}),
+                |c| args!({"path": c, "attr": ATTR, "source": "length(position, pointOfInterest)"}),
             )
             .collect();
         if !items.is_empty() {
-            cx.invoke_with("attr.set_expressions", json!({ "items": items }));
+            cx.invoke_with("attr.set_expressions", args!({ "items": items }));
         } else {
             why::say(cx, id, why::SELECT_CAMERA);
         }
@@ -2982,7 +2983,7 @@ pub(crate) fn create_folder(
         "Untitled",
     );
     let prefs = crate::prefs::current(cx.resources);
-    let mut params = json!({ "name": name, "label": prefs.int("labels.label_default_folder") });
+    let mut params = args!({ "name": name, "label": prefs.int("labels.label_default_folder") });
     if let Some(folder) = &parent {
         params["parent"] = json!(folder);
     }
@@ -3027,7 +3028,7 @@ fn open_layer(cx: &mut PanelContext<'_>, session: &SharedSession, layer: &PrimPa
             }
             Some(ItemKind::Footage) => {
                 session.lock().footage_view = Some(src);
-                cx.invoke_with(bae_ui::action::ids::OPEN_PANEL, json!({"id": "footage"}));
+                cx.invoke_with(bae_ui::action::ids::OPEN_PANEL, args!({"id": "footage"}));
                 return;
             }
             _ => {}
@@ -3332,7 +3333,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             return true;
         }
         ids::EDIT_LABEL_COLORS => {
-            cx.invoke_with(bae_ui::settings::ACTION, json!({"page": "labels"}));
+            cx.invoke_with(bae_ui::settings::ACTION, args!({"page": "labels"}));
             return true;
         }
         ids::SEPARATE_DIMENSIONS => {
@@ -3341,7 +3342,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 let separated = !all_separated(stage, &layers);
                 cx.invoke_with(
                     "transform.separate_dimensions",
-                    json!({"layers": layers, "separated": separated}),
+                    args!({"layers": layers, "separated": separated}),
                 );
                 separate_selected(stage, &mut session.lock(), &layers, separated);
             }
@@ -3476,7 +3477,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             let roi = session.lock().roi.clone();
             let active = session.lock().active_comp.clone();
             if let Some((comp, rect)) = roi.filter(|(c, _)| Some(c) == active.as_ref()) {
-                cx.invoke_with("comp.crop", json!({"comp": comp, "rect": rect}));
+                cx.invoke_with("comp.crop", args!({"comp": comp, "rect": rect}));
                 session.lock().roi_cropped = true;
             } else {
                 why::say(cx, id, why::NO_ROI);
@@ -3492,7 +3493,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 (comp.clone(), s.time(&comp), s.selected_layers.clone())
             };
             if let Some(rect) = layers_bounds(stage, &comp, now, &layers) {
-                cx.invoke_with("comp.crop", json!({"comp": comp, "rect": rect}));
+                cx.invoke_with("comp.crop", args!({"comp": comp, "rect": rect}));
                 // (AE leaves nothing selected.)
                 session.lock().deselect_all();
             } else {
@@ -3632,7 +3633,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         }
         ids::STEREO_RIG => {
             if let Some(camera) = stereo_rig_camera(cx.stage, session) {
-                cx.invoke_with("camera.create_stereo_rig", json!({ "camera": camera }));
+                cx.invoke_with("camera.create_stereo_rig", args!({ "camera": camera }));
             } else {
                 why::say(cx, id, why::SELECT_CAMERA);
             }
@@ -3650,7 +3651,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             };
             if let Some(item) = given("item") {
                 session.lock().footage_view = Some(item);
-                cx.invoke_with(bae_ui::action::ids::OPEN_PANEL, json!({"id": "footage"}));
+                cx.invoke_with(bae_ui::action::ids::OPEN_PANEL, args!({"id": "footage"}));
                 return true;
             }
             let layer = given("layer");
@@ -3749,7 +3750,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 match settings {
                     Some(s) => cx.invoke_with(
                         "attr.set_at",
-                        json!({"path": inv.params["path"], "attr": inv.params["attr"], "time": inv.params["time"], "value": s.to_value()}),
+                        args!({"path": inv.params["path"], "attr": inv.params["attr"], "time": inv.params["time"], "value": s.to_value()}),
                     ),
                     None => crate::dialogs::alert(
                         cx,
@@ -3825,7 +3826,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         ids::SET_PROXY_NONE => {
             let items = crate::import::proxy_targets(cx, session);
             if !items.is_empty() {
-                cx.invoke_with("item.set_proxy", json!({ "items": items }));
+                cx.invoke_with("item.set_proxy", args!({ "items": items }));
             } else {
                 why::say(cx, id, why::NO_FOOTAGE);
             }
@@ -3904,7 +3905,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .filter(|(p, a)| remove || !has(p, a))
                 .map(|(p, a)| {
                     let source = (!remove).then(|| crate::expr::default_expression(stage, p, a));
-                    json!({"path": p, "attr": a, "source": source})
+                    args!({"path": p, "attr": a, "source": source})
                 })
                 .collect();
             if !items.is_empty() {
@@ -3914,7 +3915,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 {
                     crate::reveal::edit_expression(stage, &mut session.lock(), p, a);
                 }
-                cx.invoke_with("attr.set_expressions", json!({"items": items}));
+                cx.invoke_with("attr.set_expressions", args!({"items": items}));
             } else {
                 why::say(cx, id, why::NOT_ANIMATED);
             }
@@ -4028,7 +4029,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             if !layers.is_empty() {
                 cx.invoke_with(
                     "text.convert_orientation",
-                    json!({"layers":layers,"orientation":inv.params["orientation"]}),
+                    args!({"layers":layers,"orientation":inv.params["orientation"]}),
                 );
             } else {
                 why::say(cx, id, why::NO_TEXT);
@@ -4219,7 +4220,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     .is_none_or(|p| p.current().bool(bae_prefs::keys::SPLIT_LAYERS_ABOVE));
                 cx.invoke_with(
                     "comp.lift_work_area",
-                    json!({"comp": info.path, "layers": targets, "extract": extract, "above": above}),
+                    args!({"comp": info.path, "layers": targets, "extract": extract, "above": above}),
                 );
                 s.selected_keys.clear();
                 if !s.selected_layers.is_empty() {
@@ -4245,7 +4246,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         Some(KeyRef::new(p.clone(), a, time))
                     })
                     .collect();
-                cx.invoke_with("key.delete", json!({ "keys": keys }));
+                cx.invoke_with("key.delete", args!({ "keys": keys }));
             } else {
                 let mut keys = Vec::new();
                 let edits: Vec<_> = targets
@@ -4254,11 +4255,11 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         let kt = query::to_key_time(stage, p, now);
                         let value = query::sample_attr(stage, p, a, kt)?;
                         keys.push(KeyRef::new(p.clone(), a, kt));
-                        Some(json!({"path": p, "attr": a, "time": kt, "value": value}))
+                        Some(args!({"path": p, "attr": a, "time": kt, "value": value}))
                     })
                     .collect();
                 if !edits.is_empty() {
-                    cx.invoke_with("attr.set_many", json!({"auto_key": true, "edits": edits}));
+                    cx.invoke_with("attr.set_many", args!({"auto_key": true, "edits": edits}));
                     s.select_new_keys(keys);
                 }
             }
@@ -4271,11 +4272,11 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .iter()
                 .flat_map(|l| bae_motion::effect::effects_of(stage, l))
                 .collect();
-            cx.invoke_with("effect.duplicate", json!({ "effects": content }));
+            cx.invoke_with("effect.duplicate", args!({ "effects": content }));
             s.expect(crate::session::Pending::NewEffects { layers, before });
         }
         ids::DELETE if keys.is_empty() && !content.is_empty() && all_effects(&content) => {
-            cx.invoke_with("effect.remove", json!({ "effects": content }));
+            cx.invoke_with("effect.remove", args!({ "effects": content }));
             s.selected_groups.clear();
             s.selected_effects.clear();
         }
@@ -4319,7 +4320,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     .collect();
                 cx.invoke_with(
                     "effect.paste",
-                    json!({"layers": targets, "effects": effects, "selected": s.selected_effects}),
+                    args!({"layers": targets, "effects": effects, "selected": s.selected_effects}),
                 );
                 s.expect(crate::session::Pending::NewEffects {
                     layers: targets,
@@ -4330,12 +4331,12 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             }
         }
         ids::DUPLICATE if !effects_group && !content.is_empty() => {
-            cx.invoke_with("content.duplicate", json!({ "prims": content }));
+            cx.invoke_with("content.duplicate", args!({ "prims": content }));
             let parents = content.iter().filter_map(PrimPath::parent).collect();
             crate::masks::select_added(stage, &mut s, parents);
         }
         ids::DELETE if keys.is_empty() && !content.is_empty() => {
-            cx.invoke_with("content.delete", json!({ "prims": content }));
+            cx.invoke_with("content.delete", args!({ "prims": content }));
             // Keep the hidden tracker row selected for Undo. A second Delete
             // must not remove its layer while the row is absent.
             s.selected_groups
@@ -4366,7 +4367,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             for (parent, at) in targets {
                 cx.invoke_with(
                     "content.paste",
-                    json!({"parent": parent, "items": items, "at": at}),
+                    args!({"parent": parent, "items": items, "at": at}),
                 );
             }
         }
@@ -4418,7 +4419,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         ids::SET_POSTER_TIME => {
             cx.invoke_with(
                 "comp.set_poster_time",
-                json!({"comp": info.path, "time": now}),
+                args!({"comp": info.path, "time": now}),
             );
         }
         ids::MINI_FLOW => {
@@ -4487,17 +4488,17 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         ids::WORK_AREA_START => {
             cx.invoke_with(
                 "comp.set_work_area",
-                json!({"comp": info.path, "start": now}),
+                args!({"comp": info.path, "start": now}),
             );
         }
         ids::WORK_AREA_END => {
             cx.invoke_with(
                 "comp.set_work_area",
-                json!({"comp": info.path, "end": now + frame}),
+                args!({"comp": info.path, "end": now + frame}),
             );
         }
         ids::TRIM_COMP => {
-            cx.invoke_with("comp.trim_to_work_area", json!({"comp": info.path}));
+            cx.invoke_with("comp.trim_to_work_area", args!({"comp": info.path}));
         }
         ids::ADD_TO_RENDER_QUEUE | ids::SAVE_FRAME_AS => {
             let frame = (id == ids::SAVE_FRAME_AS).then(|| info.frame_rate.time_to_frame(now));
@@ -4555,11 +4556,11 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 if !layers.is_empty() {
                     cx.invoke_with(
                         "layer.shift_time",
-                        json!({"layers": layers, "delta": delta}),
+                        args!({"layers": layers, "delta": delta}),
                     );
                 }
             } else if !keys.is_empty() {
-                cx.invoke_with("key.move", json!({"keys": keys, "delta": delta}));
+                cx.invoke_with("key.move", args!({"keys": keys, "delta": delta}));
                 // The selection names where the keys land.
                 let moved: Vec<KeyRef> = keys
                     .iter()
@@ -4602,10 +4603,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     }
                     other => other,
                 };
-                edits.push(json!({"path": l, "attr": attr, "time": kt, "value": value}));
+                edits.push(args!({"path": l, "attr": attr, "time": kt, "value": value}));
             }
             if !edits.is_empty() {
-                cx.invoke_with("attr.set_many", json!({ "edits": edits }));
+                cx.invoke_with("attr.set_many", args!({ "edits": edits }));
             }
         }
         // Relative to the selection (Shift / Alt+Shift+[ ]): the earliest in
@@ -4634,7 +4635,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 if id == ids::MOVE_IN || id == ids::MOVE_OUT {
                     cx.invoke_with(
                         "layer.shift_time",
-                        json!({"layers": layers, "delta": delta}),
+                        args!({"layers": layers, "delta": delta}),
                     );
                 } else {
                     for (l, a, b) in spans {
@@ -4652,7 +4653,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         ids::WORK_AREA_TO_SELECTION if layers.is_empty() => {
             cx.invoke_with(
                 "comp.set_work_area",
-                json!({"comp": info.path, "start": Time::ZERO, "end": info.duration}),
+                args!({"comp": info.path, "start": Time::ZERO, "end": info.duration}),
             );
         }
         ids::WORK_AREA_TO_SELECTION => {
@@ -4666,7 +4667,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             if end > start {
                 cx.invoke_with(
                     "comp.set_work_area",
-                    json!({"comp": info.path, "start": start, "end": end}),
+                    args!({"comp": info.path, "start": start, "end": end}),
                 );
             }
         }
@@ -4711,18 +4712,18 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             }
         }
         ids::TRIM_IN if !layers.is_empty() => {
-            cx.invoke_with("layer.trim", json!({"layers": layers, "in_point": now}));
+            cx.invoke_with("layer.trim", args!({"layers": layers, "in_point": now}));
         }
         ids::TRIM_OUT if !layers.is_empty() => {
             cx.invoke_with(
                 "layer.trim",
-                json!({"layers": layers, "out_point": now + frame}),
+                args!({"layers": layers, "out_point": now + frame}),
             );
         }
         // AE selects the new layers, so the next edit (or the next split
         // further on) applies to them.
         ids::DUPLICATE if !layers.is_empty() => {
-            cx.invoke_with("layer.duplicate", json!({"layers": layers}));
+            cx.invoke_with("layer.duplicate", args!({"layers": layers}));
             s.expect(Pending::Copies {
                 comp: info.path.clone(),
                 before: query::comp_layers(stage, &info.path),
@@ -4737,7 +4738,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .is_none_or(|p| p.current().bool(bae_prefs::keys::SPLIT_LAYERS_ABOVE));
             cx.invoke_with(
                 "layer.split",
-                json!({"layers": layers, "time": now, "above": above}),
+                args!({"layers": layers, "time": now, "above": above}),
             );
             s.expect(Pending::Copies {
                 comp: info.path.clone(),
@@ -4774,7 +4775,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             if !remapped.is_empty() {
                 cx.invoke_with(
                     "layer.time_remap",
-                    json!({"layers": remapped, "enabled": false}),
+                    args!({"layers": remapped, "enabled": false}),
                 );
                 s.selected_props
                     .retain(|(p, a)| a != "time_remap" || !remapped.contains(p));
@@ -4792,7 +4793,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     let had = query::attr_spec(stage, path, attr).map_or(0, |a| a.keyframes.len());
                     gone == 0 || gone >= had
                 });
-                cx.invoke_with("key.delete", json!({"keys": keys}));
+                cx.invoke_with("key.delete", args!({"keys": keys}));
                 s.selected_keys.clear();
             } else if !s.selected_groups.is_empty()
                 || !s.selected_props.is_empty()
@@ -4804,7 +4805,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             } else if !s.selected_layers.is_empty() {
                 cx.invoke_with(
                     "layer.delete",
-                    json!({"layers": s.selected_layers, "time": now}),
+                    args!({"layers": s.selected_layers, "time": now}),
                 );
                 s.selected_layers.clear();
             }
@@ -4815,7 +4816,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .get("mode")
                 .cloned()
                 .unwrap_or(json!("easy_ease"));
-            cx.invoke_with("key.ease", json!({"keys": keys, "mode": mode}));
+            cx.invoke_with("key.ease", args!({"keys": keys, "mode": mode}));
         }
         ids::TOGGLE_HOLD if !keys.is_empty() => {
             let all_hold = keys.iter().all(|k| {
@@ -4826,7 +4827,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             let to = if all_hold { "linear" } else { "hold" };
             cx.invoke_with(
                 "key.set_interpolation",
-                json!({"keys": keys, "interp_out": to}),
+                args!({"keys": keys, "interp_out": to}),
             );
         }
         ids::SELECT_KEY_LABEL_GROUP if !keys.is_empty() => {
@@ -4947,7 +4948,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         match selected_animator(stage, &s, &layer) {
                             Some(animator) => cx.invoke_with(
                                 "text.animate",
-                                json!({"animator": animator, "property": property}),
+                                args!({"animator": animator, "property": property}),
                             ),
                             None => new.push(layer),
                         }
@@ -4955,7 +4956,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     if !new.is_empty() {
                         cx.invoke_with(
                             "text.animate",
-                            json!({"layers": new, "property": property}),
+                            args!({"layers": new, "property": property}),
                         );
                     }
                 }
@@ -4967,13 +4968,13 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         .unwrap_or("range");
                     for layer in &texts {
                         let to = match selected_animator(stage, &s, layer) {
-                            Some(animator) => json!({ "animator": animator, "selector": kind }),
+                            Some(animator) => args!({ "animator": animator, "selector": kind }),
                             None => json!({ "layers": [layer], "selector": kind }),
                         };
                         cx.invoke_with("text.add_selector", to);
                     }
                 }
-                _ => cx.invoke_with("text.remove_animators", json!({ "layers": texts })),
+                _ => cx.invoke_with("text.remove_animators", args!({ "layers": texts })),
             }
         }
         ids::SET_COMP_MARKER | ids::GO_TO_COMP_MARKER => {
@@ -4991,12 +4992,12 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             } else {
                 match numbered {
                     Some((m, t)) if t != now => {
-                        cx.invoke_with("marker.edit", json!({"path": m, "time": now}));
+                        cx.invoke_with("marker.edit", args!({"path": m, "time": now}));
                     }
                     Some(_) => {}
                     None => cx.invoke_with(
                         "marker.add",
-                        json!({"owner": info.path, "time": now, "comment": n.to_string(), "label": crate::prefs::marker_label(&crate::prefs::current(cx.resources), false)}),
+                        args!({"owner": info.path, "time": now, "comment": n.to_string(), "label": crate::prefs::marker_label(&crate::prefs::current(cx.resources), false)}),
                     ),
                 }
             }
@@ -5006,12 +5007,12 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             if layers.is_empty() {
                 cx.invoke_with(
                     "marker.add",
-                    json!({"owner": info.path, "time": now, "label": label}),
+                    args!({"owner": info.path, "time": now, "label": label}),
                 );
             } else {
                 cx.invoke_with(
                     "marker.add",
-                    json!({"owners": layers, "comp_time": now, "label": label}),
+                    args!({"owners": layers, "comp_time": now, "label": label}),
                 );
             }
         }
@@ -5029,7 +5030,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         ids::UPDATE_MARKERS => {
             let layers = marker_source_layers(stage, &layers);
             if !layers.is_empty() {
-                cx.invoke_with("marker.update_from_source", json!({ "layers": layers }));
+                cx.invoke_with("marker.update_from_source", args!({ "layers": layers }));
             } else {
                 why::say(cx, id, why::NO_SOURCE_MARKERS);
             }
@@ -5038,7 +5039,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             let all = layers
                 .iter()
                 .all(|l| bae_motion::markers::markers_locked(stage, l));
-            cx.invoke_with("marker.lock", json!({"owners": layers, "locked": !all}));
+            cx.invoke_with("marker.lock", args!({"owners": layers, "locked": !all}));
         }
         ids::CREATE_INTRO | ids::CREATE_OUTRO | ids::PROTECT_WORK_AREA => {
             let (start, end) = match id {
@@ -5051,7 +5052,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             } else if end > start {
                 cx.invoke_with(
                     "marker.add",
-                    json!({"owner": info.path, "time": start, "duration": end - start, "protected_region": true}),
+                    args!({"owner": info.path, "time": start, "duration": end - start, "protected_region": true}),
                 );
             }
         }
@@ -5063,13 +5064,13 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .map(|(p, _)| p)
                 .collect();
             if !all.is_empty() {
-                cx.invoke_with("marker.delete", json!({ "markers": all }));
+                cx.invoke_with("marker.delete", args!({ "markers": all }));
             } else {
                 why::say(cx, id, why::NO_MARKERS);
             }
         }
         ids::REVERSE_KEYS if keys.len() > 1 => {
-            cx.invoke_with("key.reverse", json!({"keys": keys}));
+            cx.invoke_with("key.reverse", args!({"keys": keys}));
         }
         ids::SELECT_ALL => {
             // AE: Select All skips locked layers, and shy layers while Hide
@@ -5140,9 +5141,9 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 _ => first.saturating_sub(1),
             };
             if all_effects(&moved) {
-                cx.invoke_with("effect.reorder", json!({"effects": moved, "index": index}));
+                cx.invoke_with("effect.reorder", args!({"effects": moved, "index": index}));
             } else {
-                cx.invoke_with("content.reorder", json!({"prims": moved, "index": index}));
+                cx.invoke_with("content.reorder", args!({"prims": moved, "index": index}));
             }
         }
         ids::ORDER if !s.selected_layers.is_empty() => {
@@ -5161,7 +5162,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             };
             cx.invoke_with(
                 "layer.reorder",
-                json!({"layers": s.selected_layers, "index": index}),
+                args!({"layers": s.selected_layers, "index": index}),
             );
         }
         ids::BLENDING_MODE if !layers.is_empty() => {
@@ -5207,7 +5208,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             let side = inv.params.get("source").and_then(|v| v.as_str());
             cx.invoke_with(
                 "layer.set_track_matte",
-                json!({"layers": layers, "matte": matte, "adjacent": side}),
+                args!({"layers": layers, "matte": matte, "adjacent": side}),
             );
         }
         ids::LAYER_SWITCH => {
@@ -5272,7 +5273,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             let mut layers = layers;
             layers.retain(|l| !query::is_locked(stage, l));
             if !layers.is_empty() {
-                cx.invoke_with("layer.time_reverse", json!({ "layers": layers }));
+                cx.invoke_with("layer.time_reverse", args!({ "layers": layers }));
             }
         }
         ids::TIME_REMAP | ids::FREEZE_FRAME | ids::FREEZE_LAST => {
@@ -5296,17 +5297,17 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         let on = !timed
                             .iter()
                             .all(|l| switch_on(stage, l, "time_remap_enabled"));
-                        cx.invoke_with("layer.time_remap", json!({"layers": timed, "enabled": on}));
+                        cx.invoke_with("layer.time_remap", args!({"layers": timed, "enabled": on}));
                         // Its row is listed then.
                         if on {
                             crate::reveal::time_remap(stage, &mut s, &timed);
                         }
                     }
                     ids::FREEZE_FRAME => {
-                        cx.invoke_with("layer.freeze_frame", json!({"layers": timed, "time": now}));
+                        cx.invoke_with("layer.freeze_frame", args!({"layers": timed, "time": now}));
                     }
                     _ => {
-                        cx.invoke_with("layer.freeze_on_last_frame", json!({ "layers": timed }));
+                        cx.invoke_with("layer.freeze_on_last_frame", args!({ "layers": timed }));
                     }
                 }
             } else {
@@ -5335,7 +5336,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         | ids::FIT_TO_COMP_HEIGHT => {
             let edits = transform_edits(stage, &info, now, &layers, id);
             if !edits.is_empty() {
-                cx.invoke_with("attr.set_many", json!({ "edits": edits }));
+                cx.invoke_with("attr.set_many", args!({ "edits": edits }));
             }
         }
         // Layer ▸ Frame Blending: the selected layers with moving footage (the
@@ -5537,12 +5538,12 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         query::attr_spec(stage, &path, &attr).and_then(|s| s.expression.clone())
                         && e.enabled != enabled
                     {
-                        items.push(json!({"path": path, "attr": attr, "source": e.source, "enabled": enabled}));
+                        items.push(args!({"path": path, "attr": attr, "source": e.source, "enabled": enabled}));
                     }
                 }
             }
             if !items.is_empty() {
-                cx.invoke_with("attr.set_expressions", json!({"items": items}));
+                cx.invoke_with("attr.set_expressions", args!({"items": items}));
             } else {
                 why::say(cx, id, why::NO_EXPRESSION);
             }
@@ -5601,16 +5602,16 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 while t < end {
                     if let Some(v) = common::current_value(&mut eval, stage, &path, &attr, t) {
                         let at = query::to_key_time(stage, &path, t);
-                        keys.push(json!({"time": at, "value": v}));
+                        keys.push(args!({"time": at, "value": v}));
                         new.push(KeyRef::new(path.clone(), &attr, at));
                     }
                     t += frame;
                 }
-                items.push(json!({"path": path, "attr": attr, "keys": keys}));
+                items.push(args!({"path": path, "attr": attr, "keys": keys}));
             }
             // All the properties in one undo step (AE), all the new keyframes selected.
             if !items.is_empty() {
-                cx.invoke_with("attr.bake_expression", json!({ "items": items }));
+                cx.invoke_with("attr.bake_expression", args!({ "items": items }));
                 s.select_new_keys(new);
             } else {
                 why::say(cx, id, why::NO_EXPRESSION);
@@ -5634,7 +5635,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     s.selected_layers.clone(),
                     crate::ae_panels::info::expressions_note(true, items.len()),
                 ));
-                cx.invoke_with("attr.set_expressions", json!({"items": items}));
+                cx.invoke_with("attr.set_expressions", args!({"items": items}));
             } else {
                 why::say(cx, id, why::not_taken(stage, &s, id));
             }
@@ -5647,7 +5648,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .cloned();
             cx.invoke_with(
                 "layer.paste",
-                json!({"comp": info.path, "layers": s.layer_clipboard, "above": above, "time": now}),
+                args!({"comp": info.path, "layers": s.layer_clipboard, "above": above, "time": now}),
             );
             s.expect(Pending::NewLayers {
                 comp: info.path.clone(),
@@ -5664,7 +5665,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .cloned();
             cx.invoke_with(
                 "layer.paste",
-                json!({"comp": info.path, "layers": s.layer_clipboard, "above": above}),
+                args!({"comp": info.path, "layers": s.layer_clipboard, "above": above}),
             );
             s.expect(Pending::NewLayers {
                 comp: info.path.clone(),
@@ -5707,7 +5708,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     crate::layer_styles::clipboard::prepare(cx, &items);
                     cx.invoke_with(
                         "key.paste_many",
-                        json!({"items": items, "reversed": reversed, "values": clip.values}),
+                        args!({"items": items, "reversed": reversed, "values": clip.values}),
                     );
                 });
                 if !landing.is_empty() {

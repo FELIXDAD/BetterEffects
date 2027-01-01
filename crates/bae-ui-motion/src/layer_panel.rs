@@ -29,6 +29,7 @@ use bae_ui::theme::{self, color};
 use bae_ui::{Panel, PanelContext, TabInfo, tr, widgets};
 use egui::{Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
 
+use crate::args;
 use crate::common::{self, EvalCache};
 use crate::gpu_preview::{GpuPreview, PreviewImage};
 use crate::render::{self, Affine, View};
@@ -827,7 +828,7 @@ impl Panel for LayerPanel {
     }
 
     fn save_state(&self) -> Option<serde_json::Value> {
-        Some(serde_json::json!({ "render": self.render, "display": self.display }))
+        Some(args!({ "render": self.render, "display": self.display }))
     }
 }
 
@@ -1561,7 +1562,7 @@ impl LayerPanel {
             match last {
                 Some(last) => cx.invoke_with(
                     "paint.extend_stroke",
-                    serde_json::json!({"stroke":last,"points":params.points}),
+                    args!({"stroke":last,"points":params.points}),
                 ),
                 None => cx.invoke_with(
                     "paint.add_stroke",

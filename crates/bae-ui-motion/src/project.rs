@@ -19,6 +19,7 @@ use bae_ui::{Invocation, Panel, PanelContext, tr};
 use egui::{Align2, Pos2, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
+use crate::args;
 use crate::common;
 use crate::panel_columns::{Column, Columns};
 use crate::project_order::{Key, Order};
@@ -137,7 +138,7 @@ pub(crate) fn edit_into(
     let above = prefs.bool(bae_prefs::keys::SPLIT_LAYERS_ABOVE);
     let layer = cx.one_step_named(title, |cx| {
         if let Some(duration) = room {
-            let params = json!({"comp": comp, "time": now, "duration": duration, "above": above});
+            let params = args!({"comp": comp, "time": now, "duration": duration, "above": above});
             cx.invoke_with("comp.insert_time", params);
         }
         let start = Some(now);
@@ -180,7 +181,7 @@ fn add_item_layer(
             _ => LayerKind::Footage,
         }
     };
-    let mut extra = json!({"source": item, "name": query::display_name_of(stage, item)});
+    let mut extra = args!({"source": item, "name": query::display_name_of(stage, item)});
     // Dropped, it is on top of all, whatever is selected (AE 26.2.1).
     let index = match placement {
         DropPlacement::Viewer(p) => {
@@ -2132,7 +2133,7 @@ impl Panel for ProjectPanel {
     }
 
     fn save_state(&self) -> Option<serde_json::Value> {
-        Some(json!({
+        Some(args!({
             "columns": self.columns,
             "order": self.order,
             "widths": self.widths,
@@ -2416,13 +2417,13 @@ impl Panel for ProjectPanel {
                 if writable && single && chosen == Some("Solids Folder") {
                     cx.invoke_with(
                         "project.solids_folder",
-                        json!({"folder": (!active).then_some(&row.path)}),
+                        args!({"folder": (!active).then_some(&row.path)}),
                     );
                 }
                 if replace && chosen == Some("Replace with Precomp") {
                     cx.one_step(|cx| {
                         for item in &items {
-                            cx.invoke_with("item.replace_with_precomp", json!({"item": item}));
+                            cx.invoke_with("item.replace_with_precomp", args!({"item": item}));
                         }
                     });
                 }
@@ -2528,10 +2529,7 @@ impl Panel for ProjectPanel {
             crate::import::choose_replacement(cx, asset.clone());
         } else if let Some(asset) = open_footage {
             session.lock().footage_view = Some(asset);
-            cx.invoke_with(
-                bae_ui::action::ids::OPEN_PANEL,
-                serde_json::json!({"id": "footage"}),
-            );
+            cx.invoke_with(bae_ui::action::ids::OPEN_PANEL, args!({"id": "footage"}));
         }
         if let Some(c) = open_comp {
             session.lock().open_comp(&c);
@@ -2595,7 +2593,7 @@ impl Panel for ProjectPanel {
             if let Some(project) = projects.first() {
                 cx.invoke_with(
                     bae_ui::action::ids::OPEN_PROJECT,
-                    serde_json::json!({ "path": project }),
+                    args!({ "path": project }),
                 );
             }
             if !files.is_empty() {
@@ -2684,7 +2682,7 @@ impl Panel for ProjectPanel {
                 egui::StrokeKind::Inside,
             );
             if ui.input(|i| i.pointer.primary_released()) {
-                cx.invoke_with("item.replace_usage", json!({"item": old, "source": new}));
+                cx.invoke_with("item.replace_usage", args!({"item": old, "source": new}));
                 session.lock().selected_items = vec![new.clone()];
             }
         }
@@ -2718,7 +2716,7 @@ impl Panel for ProjectPanel {
                 crate::drag_feedback::accept(ui.ctx());
                 light_up(target.map_or(panel_rect, |(r, _)| *r));
                 if ui.input(|i| i.pointer.primary_released()) {
-                    cx.invoke_with("item.move", json!({"items": drag.0, "folder": folder}));
+                    cx.invoke_with("item.move", args!({"items": drag.0, "folder": folder}));
                 }
             }
         }

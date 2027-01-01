@@ -13,6 +13,7 @@ pub(crate) mod cursor;
 pub mod extensions;
 pub mod toolbar;
 
+use crate::args;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -520,7 +521,7 @@ const NUDGES: &[(&str, i32, i32, &str)] = &[
 ];
 
 fn nudge_params(dx: i32, dy: i32) -> serde_json::Value {
-    serde_json::json!({ "dx": dx, "dy": dy })
+    args!({ "dx": dx, "dy": dy })
 }
 
 /// View > Split with New Locked Viewer: a new Composition viewer locked to
@@ -666,7 +667,7 @@ pub fn variants() -> Vec<(String, bae_ui::CommandVariant)> {
         .map(|(slot, title)| {
             (
                 crate::viewer::view3d::ids::SHORTCUT,
-                serde_json::json!({ "slot": slot }),
+                args!({ "slot": slot }),
                 *title,
             )
         });
@@ -684,7 +685,7 @@ pub fn variants() -> Vec<(String, bae_ui::CommandVariant)> {
     // shortcut editor (Ctrl/Cmd+' is the View menu's Show Grid).
     let grid = std::iter::once((
         "motion.view.show_grid",
-        serde_json::json!({ "key": "shift_quote" }),
+        args!({ "key": "shift_quote" }),
         "Show/Hide Grid",
     ));
     nudges
@@ -724,7 +725,7 @@ pub fn bindings() -> Vec<Binding> {
             [("Alt+4", "alpha"), ("Alt+5", "alpha_boundary"), ("Alt+6", "alpha_overlay")].map(
                 |(chord, channel)| {
                     Binding::new(chord, crate::viewer::display::SHOW_CHANNEL)
-                        .params(serde_json::json!({"channel": channel, "colorize": false}))
+                        .params(args!({"channel": channel, "colorize": false}))
                         .when("layer")
                 },
             ),
@@ -769,7 +770,7 @@ pub fn configure_camera_keys(app: &bae_app::App, prefs: &bae_prefs::PrefsStore) 
                     ("Shift+", crate::actions::ids::SET_COMP_MARKER),
                 ] {
                     let marker = Binding::new(&format!("{prefix}{number}"), action)
-                        .params(serde_json::json!({"number":number}));
+                        .params(args!({"number":number}));
                     map.bindings.retain(|b| b.chord != marker.chord);
                     map.bindings.push(marker);
                 }
@@ -878,7 +879,7 @@ impl Paint {
 
     /// The parameters a `shape.add` has for it.
     pub(crate) fn of_new_shape(&self) -> serde_json::Value {
-        serde_json::json!({
+        args!({
             "color": self.color,
             "opacity": self.opacity,
             "paint": self.kind,
