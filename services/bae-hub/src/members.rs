@@ -121,7 +121,7 @@ impl Membership {
     pub(crate) fn load(dir: &Path) -> Result<Self, HubError> {
         let path = dir.join("members.json");
         let records = match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
+            Ok(bytes) => bae_model::read_json(&bytes)
                 .map_err(|_| HubError::Config("invalid membership file".into()))?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => Records::default(),
             Err(e) => return Err(HubError::io(&path)(e)),
@@ -179,7 +179,7 @@ impl Membership {
         addr: IpAddr,
         body: &[u8],
     ) -> Result<Value, Error> {
-        let req: Request = serde_json::from_slice(body).map_err(|_| Error::Invalid)?;
+        let req: Request = bae_model::read_json(body).map_err(|_| Error::Invalid)?;
         let project = match &req {
             Request::Invite { project, .. }
             | Request::Redeem { project, .. }

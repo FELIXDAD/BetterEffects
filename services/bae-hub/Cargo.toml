@@ -21,6 +21,8 @@ default = ["standalone"]
 standalone = ["dep:anyhow", "dep:clap", "dep:libc", "dep:toml", "dep:tracing-subscriber"]
 
 [dependencies]
+# Reuse the text JSON parser already used by the desktop and sync.
+bae-model.workspace = true
 # `hub`: HubTransport, the WebSocket transport the clients use as well.
 bae-sync = { workspace = true, features = ["hub"] }
 serde.workspace = true
@@ -38,6 +40,5 @@ blake3.workspace = true
 libc = { workspace = true, optional = true }
 
 [dev-dependencies]
-bae-model.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true
