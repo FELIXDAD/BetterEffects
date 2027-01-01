@@ -1,6 +1,6 @@
 BAE UI skins (assets/skins/*.toml, Preferences > Appearance > Skin)
 
-The BAE skin and its icons (assets/skins/icons/*.svg) are original BetterEffects
+The BAE skin (bae-slate.toml) and its icons (assets/skins/icons/*.svg) are original BetterEffects
 artwork, distributed under the project license.
 
 The other presets except "Classic" and "Indigo Night" take colors from the color

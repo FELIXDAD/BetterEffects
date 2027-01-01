@@ -5,12 +5,31 @@ use bae_prefs::skin::{SkinIcon, parse_icon};
 use std::io::Read;
 use std::path::Path;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Resources {
     pub files: BTreeMap<String, Vec<u8>>,
     pub(super) key: String,
     pub icons: BTreeMap<String, SkinIcon>,
     pub background: Option<Arc<egui::ColorImage>>,
+}
+
+impl PartialEq for Resources {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+#[test]
+fn comparing_resources_uses_only_the_precomputed_content_key() {
+    let a = Resources {
+        key: "shared".into(),
+        ..Resources::default()
+    };
+    let mut b = a.clone();
+    b.files.insert("background.png".into(), vec![1]);
+    assert_eq!(a, b);
+    b.key = "different".into();
+    assert_ne!(a, b);
 }
 
 /// Read only a regular file. Reject links in the package, including the

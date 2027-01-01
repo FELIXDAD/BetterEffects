@@ -14,11 +14,13 @@
 
 ## 预设
 
+0.2.17 里选过 BAE 的用户升级后仍看到原配色，名称变为靛夜，标识仍为 `bae`。要使用新的 BAE 外观，请选择 BAE 卡片。旧版本遇到 `bae-slate` 时回到经典外观。
+
 | 皮肤 | id | 说明 | 颜色来源 |
 |---|---|---|---|
 | 经典 / Classic（默认） | `adobe` | 就是原来的样子：AE 26 实测的颜色。只有这一套能选“颜色主题”（最暗 / 暗 / 亮）。 | AE 26 实测（`crates/bae-ui/src/theme.rs`） |
-| BAE | `bae` | 炭灰色面板、蓝色活动标签和播放头。时间轴每行高 25 点，图层条用平面圆角。工具栏和常用面板使用自绘图标。 | BetterEffects 原创，见 `assets/skins/bae.toml` 和 `assets/skins/icons/` |
-| 靛夜 / Indigo Night | `indigo-night` | BAE 自己的一套，取自应用图标：深蓝灰底（`#1b1f2e`），曲线的暖白，两个关键帧的青色 `#2fd2b8`（选中、焦点、可拖动的数值）和橙色 `#ff8a3d`（只用在当前时间指示器）。 | `assets/icons/app/bae.svg` |
+| BAE | `bae-slate` | 炭灰色面板、蓝色活动标签和播放头。时间轴每行高 25 点，图层条用平面圆角。工具栏和常用面板使用自绘图标。 | BetterEffects 原创，见 `assets/skins/bae-slate.toml` 和 `assets/skins/icons/` |
+| 靛夜 / Indigo Night | `bae` | BAE 自己的一套，取自应用图标：深蓝灰底（`#1b1f2e`），曲线的暖白，两个关键帧的青色 `#2fd2b8`（选中、焦点、可拖动的数值）和橙色 `#ff8a3d`（只用在当前时间指示器）。 | `assets/icons/app/bae.svg` |
 | VS Code 深色+ 风格 | `vscode-dark` | 侧栏 `#252526`、编辑器 `#1e1e1e`、输入框 `#3c3c3c`、选中 `#04395e`、按钮 `#0e639c`。 | microsoft/vscode（MIT）：`src/vs/platform/theme/common/colors/*.ts`、`src/vs/workbench/common/theme.ts`、`extensions/theme-defaults/themes/dark_vs.json` |
 | VS Code 浅色+ 风格 | `vscode-light` | 侧栏 `#f3f3f3`、编辑器白、选中 `#0060c0`、文字 `#616161` 加深到 `#3b3b3b`（`#616161` 在悬停底色上不到 4.5:1）。 | 同上，`light_vs.json` 和浅色默认值 |
 | Codex 风格 | `codex` | 中性近黑（`#181818`、`#141414`），白字，白色主按钮配黑字，蓝色 `#339cff` 做焦点和数值，Codex 的紫色 `#ad7bf9` 做当前时间指示器。 | Codex 应用深色主题的设计令牌；openai/codex（Apache-2.0）`codex-rs/tui/styles.md`（Codex 用品红） |
@@ -40,7 +42,7 @@
 skin_version = 2
 name = "Studio"
 name_zh = "工作室"
-base = "indigo-night"
+base = "bae"
 
 [shape]
 density = "roomy"
@@ -65,7 +67,7 @@ bar_radius = 2
 Eye = "icons/Eye.svg"
 ```
 
-[图标格式和示例](../spec/skin-format.md#图标)列出支持的路径和颜色。可以参考[内置 BAE 的完整文件](../../assets/skins/bae.toml)。将背景图放在 TOML 旁边，在 `[background]` 中设置 `file = "background.png"` 和 `opacity = 0.9` 即可透出背景。低性能档自动使用不透明面板，查看器四周也始终不透背景。
+[图标格式和示例](../spec/skin-format.md#图标)列出支持的路径和颜色。可以参考[内置 BAE 的完整文件](../../assets/skins/bae-slate.toml)。将背景图放在 TOML 旁边，在 `[background]` 中设置 `file = "background.png"` 和 `opacity = 0.9` 即可透出背景。低性能档自动使用不透明面板，查看器四周也始终不透背景。
 
 旧版 BAE 只读取颜色。要把新配色给旧版使用，导出皮肤并发送其中写全了颜色的 TOML。旧版不用附带的图标和背景。
 

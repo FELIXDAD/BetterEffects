@@ -31,11 +31,11 @@ pub use assets::Resources;
 pub mod background;
 pub(crate) mod chrome;
 pub(crate) mod metrics;
+use bae_prefs::skin::PRESET_FILES;
 pub use bae_prefs::skin::{
     Background, Bar, Button, Density, Dropdown, Extension, Font, Header, Key, Layout, Motion,
     Parts, Playhead, Ruler, Shape, SkinStyle, Slider, Switch, Tabs, Timeline,
 };
-use bae_prefs::skin::{LEGACY_BASE, PRESET_FILES};
 
 use egui::Color32;
 use serde::{Deserialize, Serialize};
@@ -173,7 +173,7 @@ pub const CUSTOM_PREFIX: &str = "custom-";
 /// A skin: a preset or one the user made.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Skin {
-    /// A preset's id (`indigo-night`, `nord`, …) or `custom-<n>`.
+    /// A preset's id (`bae`, `nord`, …) or `custom-<n>`.
     pub id: String,
     /// English name (a custom skin's only name).
     pub name: String,
@@ -250,7 +250,7 @@ impl Skin {
         let base = if builtin {
             None
         } else {
-            legacy_preset(&file.base)
+            preset(&file.base).or_else(|| preset("bae"))
         };
         Skin::from_file(id, file, base)
     }
@@ -278,7 +278,7 @@ impl Skin {
             resources: Arc::default(),
             extension: (data.version == 2).then(|| Arc::new(data.extension)),
         };
-        if id == "bae" {
+        if id == "bae-slate" {
             skin.load_resources(builtin::read)
                 .map_err(SkinError::Syntax)?;
         }
@@ -308,7 +308,7 @@ impl Skin {
         }
         let file: SkinFile =
             serde_json::from_value(value.clone()).map_err(|e| SkinError::Syntax(e.to_string()))?;
-        let base = legacy_preset(&file.base);
+        let base = preset(&file.base).or_else(|| preset("bae"));
         Skin::from_file(id, file, base)
     }
 
@@ -621,13 +621,6 @@ pub fn presets() -> &'static [Skin] {
 /// The preset `id`.
 pub fn preset(id: &str) -> Option<&'static Skin> {
     presets().iter().find(|s| s.id == id)
-}
-
-/// Old color files used "bae" as their implicit base. It must keep its
-/// original colors even after a new preset takes that id.
-fn legacy_preset(id: &str) -> Option<&'static Skin> {
-    let base = if id == "bae" { LEGACY_BASE } else { id };
-    preset(base).or_else(|| preset(LEGACY_BASE))
 }
 
 /// The skin Preferences selects: `None` for the Classic skin (drawn by Color

@@ -454,7 +454,7 @@ fn a_partial_file_takes_the_rest_from_its_base() {
 
 #[test]
 fn key_colors_move_their_family() {
-    let mut s = skin("indigo-night").clone();
+    let mut s = skin("bae").clone();
     let before = s.colors;
     let new_panel = Color32::from_rgb(0x2a, 0x1d, 0x1d);
     s.set_key_color(KeyColor::Background, new_panel);
@@ -472,11 +472,11 @@ fn key_colors_move_their_family() {
     assert!(s.light, "a light background makes a light skin");
 
     // A light accent gets dark text on its buttons.
-    let mut s = skin("indigo-night").clone();
+    let mut s = skin("bae").clone();
     s.set_key_color(KeyColor::Accent, Color32::from_rgb(0xff, 0xd0, 0x60));
     assert_eq!(s.colors.accent, Color32::from_rgb(0xff, 0xd0, 0x60));
     assert!(contrast(s.colors.on_accent, s.colors.accent_fill) >= 4.5);
-    assert_eq!(s.colors.playhead, skin("indigo-night").colors.playhead);
+    assert_eq!(s.colors.playhead, skin("bae").colors.playhead);
 }
 
 #[test]
@@ -543,16 +543,20 @@ fn publication_checks_run_after_inheritance() {
 }
 
 #[test]
-fn skin_ids_survive_the_name_change() {
+fn old_bae_selection_survives_upgrade_and_motion_is_opt_in() {
     let classic = skin(ADOBE);
     assert_eq!(classic.name, "Classic");
     assert_eq!(classic.name_zh, "经典");
-    let night = skin("indigo-night");
+    let night = skin("bae");
     assert_eq!(night.name, "Indigo Night");
     assert_eq!(night.name_zh, "靛夜");
     let mut prefs = bae_prefs::Preferences::default();
     prefs.set(bae_prefs::keys::SKIN, "bae");
-    let motion = skin("bae");
+    assert_eq!(selected(&prefs).as_ref(), Some(night));
+    assert_eq!(night.colors.panel, rgb(27, 31, 46));
+    assert!(night.extension.is_none());
+    prefs.set(bae_prefs::keys::SKIN, "bae-slate");
+    let motion = skin("bae-slate");
     assert_eq!(selected(&prefs).as_ref(), Some(motion));
     assert_ne!(night.colors, motion.colors);
     assert_eq!(motion.colors.panel, rgb(32, 32, 34));
@@ -564,9 +568,7 @@ fn skin_ids_survive_the_name_change() {
     assert_eq!(layout.bottom[0], "timeline");
     assert_eq!(layout.left_pct, 18);
     assert_eq!(layout.toolbar[3], "Rotation");
-    assert_eq!(prefs.str(bae_prefs::keys::SKIN), "bae");
-    prefs.set(bae_prefs::keys::SKIN, "indigo-night");
-    assert_eq!(selected(&prefs).as_ref(), Some(night));
+    assert_eq!(prefs.str(bae_prefs::keys::SKIN), "bae-slate");
     for text in ["", "base = 'bae'", "base = 'missing'"] {
         let custom = Skin::from_toml("custom-1", text).unwrap();
         assert_eq!(custom.colors, night.colors);
@@ -577,6 +579,6 @@ fn skin_ids_survive_the_name_change() {
             night.colors
         );
         let imported = bae_prefs::skin::resolve_toml(text).unwrap();
-        assert_eq!(imported.base, "indigo-night");
+        assert_eq!(imported.base, "bae");
     }
 }

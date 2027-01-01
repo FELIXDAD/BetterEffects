@@ -526,7 +526,7 @@ pub mod keys {
     pub const EFFECT_DICTIONARY_TIPS: &str = "appearance.show_effect_dictionary_tips";
     pub const PATH_POINT_SIZE: &str = "appearance.path_point_and_handle_size";
     pub const COLOR_THEME: &str = "appearance.color_theme";
-    /// BAE: the UI skin, a preset's id (`adobe`, `indigo-night`, `nord`, …) or a custom
+    /// BAE: the UI skin, a preset's id (`adobe`, `bae`, `bae-slate`, `nord`, …) or a custom
     /// skin's (`custom-<n>`, [`crate::Preferences::custom_skins`]); unknown
     /// ids draw the Classic skin.
     pub const SKIN: &str = "appearance.skin";

@@ -13,16 +13,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use toml::{Table, Value};
 
 pub const CLASSIC: &str = "adobe";
-pub const LEGACY_BASE: &str = "indigo-night";
 
 /// Built-in palettes in display order. Both readers use the same source.
 pub const PRESET_FILES: &[(&str, &str)] = &[
     (CLASSIC, include_str!("../../../assets/skins/adobe.toml")),
-    ("bae", include_str!("../../../assets/skins/bae.toml")),
     (
-        LEGACY_BASE,
-        include_str!("../../../assets/skins/indigo-night.toml"),
+        "bae-slate",
+        include_str!("../../../assets/skins/bae-slate.toml"),
     ),
+    ("bae", include_str!("../../../assets/skins/bae.toml")),
     (
         "vscode-dark",
         include_str!("../../../assets/skins/vscode-dark.toml"),
@@ -339,11 +338,11 @@ pub fn resolve_table(values: Table) -> Result<ResolvedSkin, String> {
     }
     let strict = version == 2;
     let requested = root.get("base", name)?.unwrap_or_default();
-    let default = if strict { CLASSIC } else { LEGACY_BASE };
-    let id = match requested.as_str() {
-        "" => default,
-        "bae" if !strict => LEGACY_BASE,
-        id => id,
+    let default = if strict { CLASSIC } else { "bae" };
+    let id = if requested.is_empty() {
+        default
+    } else {
+        &requested
     };
     let lookup = |id: &str| PRESET_FILES.iter().find(|(k, _)| *k == id);
     let &(base, text) = lookup(id)
