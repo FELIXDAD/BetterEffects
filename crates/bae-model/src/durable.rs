@@ -41,6 +41,53 @@ pub fn open_uncached(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+/// Device and file number of an open file. An unavailable or synthetic
+/// zero number cannot establish continuity across a network reconnect.
+pub fn file_identity(file: &File) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = file.metadata().ok()?;
+        (meta.ino() != 0).then(|| (meta.dev(), meta.ino()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::{AsRawHandle, RawHandle};
+        // std's MetadataExt::file_index is still unstable. Use the same
+        // volume and file index from the already open handle.
+        #[repr(C)]
+        struct Information {
+            attributes: u32,
+            times: [u32; 6],
+            volume: u32,
+            size: [u32; 2],
+            links: u32,
+            index_high: u32,
+            index_low: u32,
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetFileInformationByHandle(file: RawHandle, info: *mut Information) -> i32;
+        }
+        let mut info = std::mem::MaybeUninit::uninit();
+        // SAFETY: file owns the live handle and a successful call fills
+        // the complete BY_HANDLE_FILE_INFORMATION structure.
+        let info = unsafe {
+            if GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) == 0 {
+                return None;
+            }
+            info.assume_init()
+        };
+        let index = (u64::from(info.index_high) << 32) | u64::from(info.index_low);
+        (index != 0).then(|| (u64::from(info.volume), index))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = file;
+        None
+    }
+}
+
 /// Whether `error`, of reading a file on a share, may be gone once the file is
 /// opened again: the server let go of it (it came back after a break in the
 /// network, or somebody put another file in its place).
