@@ -1,0 +1,44 @@
+{
+  "id": "hymbig666-debug.physics-drop",
+  "kind": "script",
+  "name": {
+    "en": "Physics Drop",
+    "zh-CN": "Physics Drop（2D 物理碰撞）"
+  },
+  "summary": {
+    "en": "Bake drops and collisions. Existing keys in that interval are erased.",
+    "zh-CN": "烘焙下落、碰撞和聚拢动画，会清掉那一段原有的关键帧。"
+  },
+  "about": {
+    "en": "Select layers to bake falling, collisions, explosions or magnetic motion. Baking replaces existing Position and Rotation keys in the interval, plus Scale when squash is on. Motion blur is on by default for the composition and selected layers. Clear removes all keys on these three properties from the playhead to the end, including keys made by hand. With under 0.3 seconds left, a negative start, or the All option, it starts at zero. Duplicate the layers first to keep the original animation.",
+    "zh-CN": "选中图层可做标签雨、重力下落、爆裂或磁吸。烘焙会清掉那一段原有的关键帧，包括位置、旋转，打开挤压回弹时也包括缩放。默认会打开合成和所选图层的运动模糊。“清除”会删除从播放头到片尾这三项的全部关键帧，手动做的也会删。距片尾不足 0.3 秒、起点为负或选择全部时，从零秒开始删。需要保留原动画请先复制图层。"
+  },
+  "author": {
+    "name": "hymbig666-debug"
+  },
+  "license": "MIT",
+  "category": "workflow",
+  "shelves": [
+    "script/keyframe"
+  ],
+  "cover": {
+    "url": "pictures/hymbig666-debug.physics-drop-0f8c71d7.jpg",
+    "size": 36648,
+    "sha256": "0f8c71d78ab7575509fc36a662aabda25a35c05ebc19b28577c346d8b186b9f6"
+  },
+  "versions": [
+    {
+      "version": "2.0.0",
+      "package": {
+        "url": "preview-only",
+        "size": 283393,
+        "sha256": "58c048e3035d2a8a72aaff34e0c46cfe714ea751aec9230c8d5471ed3d3d7161"
+      },
+      "fingerprint": "preview-only",
+      "level": "script",
+      "permissions": [
+        "project:write"
+      ]
+    }
+  ]
+}
