@@ -1,0 +1,32 @@
+name: Market window release size
+on: { push: { branches: ['tmp/market019-size-a'] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, PYTHONUTF8: 1 }
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 125
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 3, persist-credentials: false }
+      - run: |
+          cp tools/ci/market-pair.py "$RUNNER_TEMP/"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Same runner, checkout, release profile and toolchain
+        run: python -u "$RUNNER_TEMP/market-pair.py"
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: market-bytes
+          path: ${{ runner.temp }}/market-reports
+          retention-days: 4
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: market-programs
+          path: ${{ runner.temp }}/market-pair
+          retention-days: 2
+          if-no-files-found: error
