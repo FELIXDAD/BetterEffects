@@ -1168,3 +1168,47 @@ fn direction_handles_edit_both_linear_time_endpoints_without_a_conversion_click(
         }
     }
 }
+
+/// With no pinned graph, selecting a layer alone leaves an empty editor.
+/// A manual choice to include animated properties survives reopening the graph.
+#[test]
+fn graph_filter_defaults_to_selected_and_pinned_properties() {
+    let mut h = H::new();
+    h.keys(ROT, &[(0., float(0.)), (1., float(90.))]);
+    h.keys(POS, &[(0., vec3(0., 0.)), (1., vec3(30., 80.))]);
+    let mut tl = TimelinePanel::default();
+    let session = h.session();
+    let position = (h.layer.clone(), POS.to_owned());
+    let rotation = (h.layer.clone(), ROT.to_owned());
+    {
+        let mut s = session.lock();
+        s.graph_editor = true;
+        s.selected_layers = vec![h.layer.clone()];
+    }
+    let mut shown = |tl: &mut TimelinePanel| {
+        h.frame(tl, Vec::new(), Modifiers::NONE);
+        tl.graph_editor()
+            .last
+            .vaxes
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(shown(&mut tl).is_empty());
+    session.lock().selected_props = vec![position.clone()];
+    assert_eq!(shown(&mut tl), vec![position.clone()]);
+    session.lock().graph_set = vec![rotation.clone()];
+    assert_eq!(shown(&mut tl), vec![position, rotation.clone()]);
+    session.lock().selected_props.clear();
+    assert_eq!(shown(&mut tl), vec![rotation]);
+    {
+        let settings = &mut tl.graph_editor().settings;
+        settings.show_animated = true;
+        settings.show_set = false;
+    }
+    session.lock().graph_editor = false;
+    shown(&mut tl);
+    session.lock().graph_editor = true;
+    assert_eq!(shown(&mut tl).len(), 2);
+    assert!(!tl.graph_editor().settings.show_set);
+}
