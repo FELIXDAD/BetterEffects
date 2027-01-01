@@ -1,0 +1,36 @@
+name: Build the two Windows verification tools using exactly the release sources
+'on':
+  push:
+    branches: [tmp/train-support017-2]
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+env:
+  BAE_BUILD_SHA: cd109e8780e57d0c29c252bfc3bcb98adc5cf316
+  CARGO_INCREMENTAL: '0'
+jobs:
+  helpers:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, ref: '005f09183741dae5101b424ae3b878a91c495d67', path: baseline}
+    - run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        git diff --exit-code HEAD^ -- apps crates Cargo.toml Cargo.lock
+        test "$(git -C baseline rev-parse HEAD)" = "005f09183741dae5101b424ae3b878a91c495d67"
+        unset BAE_UPDATE_KEY BAE_UPDATE_RELEASES CARGO_TARGET_DIR
+        mkdir -p baseline/crates/bae-update/examples crates/bae-update/examples evidence
+        cp tools/train/mirror_017.rs crates/bae-update/examples/
+        cp tools/train/rc_approved.rs baseline/crates/bae-update/examples/
+        (cd baseline && cargo build --locked -p bae-update --example rc_approved)
+        cargo build --locked -p bae-update --example mirror_017
+        cp target/debug/examples/mirror_017.exe baseline/target/debug/examples/rc_approved.exe evidence/
+        cd evidence
+        sha256sum *.exe > hashes
+        echo "$BAE_BUILD_SHA" > source
+    - uses: actions/upload-artifact@v4
+      with: {name: verified-tools, path: evidence, if-no-files-found: error, retention-days: 2}
