@@ -160,9 +160,20 @@ fn render_offscreen(
     bae_ui::theme::apply(&egui_ctx);
     // `BAE_SMOKE_SKIN=<id>`: Preferences ▸ Appearance ▸ Skin (screenshots),
     // in default preferences that are not saved.
-    if let Ok(skin) = std::env::var("BAE_SMOKE_SKIN") {
+    let skin = std::env::var("BAE_SMOKE_SKIN").ok();
+    let appearance = std::env::var("BAE_SMOKE_APPEARANCE").ok();
+    if skin.is_some() || appearance.is_some() {
         let mut prefs = bae_prefs::Preferences::default();
-        prefs.set(bae_prefs::keys::SKIN, skin);
+        if let Some(skin) = skin {
+            prefs.set(bae_prefs::keys::SKIN, skin);
+        }
+        if let Some(mode) = appearance {
+            anyhow::ensure!(
+                matches!(mode.as_str(), "darkest" | "dark" | "light"),
+                "BAE_SMOKE_APPEARANCE expects darkest, dark or light"
+            );
+            prefs.set(bae_prefs::keys::COLOR_THEME, mode);
+        }
         bae_ui::settings::apply(&prefs);
         app.insert_resource(Arc::new(bae_prefs::PrefsStore::new(prefs)));
     }
@@ -201,6 +212,9 @@ fn render_offscreen(
     };
 
     let pointer = std::env::var("BAE_SMOKE_POINTER").unwrap_or_default();
+    // Keep input time and the visible frame counter deterministic. The reported
+    // wall time below stays real even when capturing a reference frame.
+    let fixed = std::env::var("BAE_SMOKE_FIXED_TIME").is_ok_and(|s| s == "1");
     let start = Instant::now();
     for frame in 0..frames {
         let frame_start = Instant::now();
@@ -217,7 +231,11 @@ fn render_offscreen(
                 },
             ))
             .collect(),
-            time: Some(start.elapsed().as_secs_f64()),
+            time: Some(if fixed {
+                f64::from(frame) / 60.0
+            } else {
+                start.elapsed().as_secs_f64()
+            }),
             max_texture_side: Some(gpu.limits().max_texture_dimension_2d as usize),
             events: smoke_pointer(&pointer, frame),
             ..Default::default()
@@ -381,7 +399,9 @@ fn render_offscreen(
         gpu.poll();
         status.frames = u64::from(frame) + 1;
         let ms = frame_start.elapsed().as_secs_f32() * 1000.0;
-        status.frame_ms = if frame == 0 {
+        status.frame_ms = if fixed {
+            1000.0 / 60.0
+        } else if frame == 0 {
             ms
         } else {
             status.frame_ms * 0.9 + ms * 0.1
