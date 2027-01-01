@@ -6,7 +6,7 @@ use flate2::read::ZlibDecoder;
 use std::{
     collections::VecDeque,
     io::{self, Read},
-    sync::{Arc, Mutex},
+    sync::Mutex,
 };
 
 /// Smoothness at import. Only present for a usable solution.
@@ -47,7 +47,7 @@ impl Solution {
 // Bounds on retained data and decompression work for an untrusted file.
 const MAX_MESH: usize = 192 << 20;
 const MAX_TRACKS: usize = 256 << 20;
-type Cached = (Bytes, Arc<Solution>);
+type Cached = (Bytes, Solution);
 static RECENT: Mutex<VecDeque<Cached>> = Mutex::new(VecDeque::new());
 
 /// Only a stabilizer with saved state visits the cache. Cloning the current
@@ -63,9 +63,12 @@ pub fn frame(state: &Value, source: Time) -> Option<Frame> {
             return Some(recent[0].1.at(source).clone());
         }
     }
-    let solution = Arc::new(read(data)?);
+    let solution = read(data)?;
     let result = solution.at(source).clone();
     let mut recent = RECENT.lock().ok()?;
+    if recent.iter().any(|(key, _)| key == data) {
+        return Some(result);
+    }
     recent.push_front((data.clone(), solution));
     let mut total = 0;
     let keep = recent

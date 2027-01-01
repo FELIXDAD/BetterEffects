@@ -162,7 +162,6 @@ pub(super) fn tick(ctx: &egui::Context, cx: &mut PanelContext<'_>) {
                                     // Trimming, remapping and switching proxies select
                                     // another frame of the same saved solution.
                                     matches!(change, Change::AttrChanged {path,attr,..} if path == p && attr == "param:0020")
-                                        && setting(cx.stage, p, 20).as_ref().and_then(Value::as_f64) != imported
                                 } else {
                                     input_changed(change, p, layer, source.as_ref())
                                 }
@@ -173,7 +172,15 @@ pub(super) fn tick(ctx: &egui::Context, cx: &mut PanelContext<'_>) {
                 if s.running.as_ref().is_some_and(|r| &r.job.tracker == p) {
                     s.running.take();
                 }
-                queue(&mut s, p);
+                if use_saved
+                    && setting(cx.stage, p, 20).as_ref().and_then(Value::as_f64) == imported
+                {
+                    // Undo while analysis is running must not replace the saved solution.
+                    s.pending.retain(|pending| pending != p);
+                    s.statuses.remove(p);
+                } else {
+                    queue(&mut s, p);
+                }
             } else if !use_saved
                 && !s.statuses.contains_key(p)
                 && s.running.as_ref().is_none_or(|r| &r.job.tracker != p)
