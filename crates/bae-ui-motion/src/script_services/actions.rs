@@ -130,6 +130,7 @@ pub(crate) fn install(app: &mut bae_app::AppBuilder, desktop: Desktop) {
     let reqs = Requests::default();
     app.insert_resource(reqs.clone());
     let menus = Menus::of(app);
+    let _ = desktop.0.menu_items.set(Arc::downgrade(&menus.items));
     app.insert_resource(menus);
     let actions: Arc<dyn ActionHandler> = Arc::new(Actions { desktop, reqs });
     let _ = app.register_arc("bae.script.application", actions);
@@ -192,6 +193,12 @@ impl Menus {
         id: u64,
         step: bae_model::UndoGroup,
     ) -> Option<Invocation> {
+        if id >= PLUGIN_BASE {
+            let inv = resources
+                .get::<Desktop>()?
+                .plugin_command(id, stage, resources)?;
+            return Some(bae_ui::action::part_of(inv, step));
+        }
         let item = super::menu_command(id)?;
         let params = match item.params {
             "" => Value::Null,
@@ -210,6 +217,62 @@ impl Menus {
             .then(|| bae_ui::action::part_of(Invocation::with_params(item.action, params), step))
     }
 }
+
+// A plug-in command number is only unique within one effect in one file.
+// Assign script numbers lazily, outside the catalog but still positive i32.
+// Registry slots can move or be reused on refresh, so remember the command
+// identity, never an index into the menu or a stale enabled callback.
+pub(super) const PLUGIN_BASE: u64 = 1 << 30;
+
+impl Desktop {
+    fn plugin_items(&self) -> Option<RegistrySnapshot<MenuItemSpec>> {
+        Some(self.0.menu_items.get()?.upgrade()?.snapshot())
+    }
+
+    pub(super) fn plugin_id(&self, name: &str) -> Option<u64> {
+        if matches!(name, "" | "-") {
+            return None;
+        }
+        let items = self.plugin_items()?;
+        let item = items
+            .iter()
+            .map(|e| e.item())
+            .find(|i| i.action == crate::plugin_menus::CHOOSE && i.title == name)?;
+        let mut ids = self.0.plugin_ids.lock().unwrap();
+        let index = ids
+            .iter()
+            .position(|p| *p == item.params)
+            .unwrap_or_else(|| {
+                ids.push(item.params.clone());
+                ids.len() - 1
+            });
+        Some(PLUGIN_BASE + index as u64)
+    }
+
+    pub(super) fn plugin_command(
+        &self,
+        id: u64,
+        stage: &bae_model::Stage,
+        resources: &bae_app::Resources,
+    ) -> Option<Invocation> {
+        let item = self.plugin_item(id)?;
+        let cx = MenuContext::new(stage, resources, crate::menus::WORKSPACE);
+        item.is_enabled(&cx)
+            .then(|| Invocation::with_params(&item.action, item.params.clone()))
+    }
+
+    pub(super) fn plugin_item(&self, id: u64) -> Option<Arc<MenuItemSpec>> {
+        let index = usize::try_from(id.checked_sub(PLUGIN_BASE)?).ok()?;
+        let ids = self.0.plugin_ids.lock().unwrap();
+        let params = ids.get(index)?;
+        self.plugin_items()?
+            .iter()
+            .map(|e| e.item())
+            .find(|i| i.action == crate::plugin_menus::CHOOSE && i.params == *params)
+            .cloned()
+    }
+}
+
 impl Actions {
     fn perform(&self, cx: &mut PanelContext<'_>, w: &ScriptWindow) -> Result<Option<Value>> {
         let args = &w.tree["args"];

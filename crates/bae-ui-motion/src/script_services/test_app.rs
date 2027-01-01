@@ -106,6 +106,23 @@ fn scripts_find_registered_plugin_commands() {
     assert_ne!(other, id);
     check(&a.run("app.findMenuCommandId('-')"), &json!(0));
     check(&a.run("app.findMenuCommandId('Undo')"), &json!(16));
+    let author = AuthorId::new("user:test").unwrap();
+    let mut args = json!({"source": "app.executeCommand(app.findMenuCommandId('Sample A')); 42", "waits":true, "interactive":true});
+    let mut run = |args: Value| {
+        let out = a
+            .reg
+            .execute(&mut a.stage, &author, RUN_SCRIPT, args)
+            .unwrap();
+        serde_json::from_value::<ScriptReport>(out.output).unwrap()
+    };
+    let report = run(args.clone());
+    let waits = report
+        .waits
+        .as_ref()
+        .unwrap_or_else(|| panic!("{report:?}"));
+    assert_eq!(waits.menu, id);
+    waits.goes_on(&mut args);
+    check(&run(args).result, &json!(42));
     let desktop = a.app.resource::<Desktop>().unwrap();
     let menus = a.app.resource::<Menus>().unwrap();
     let step = bae_model::UndoGroup::new();
