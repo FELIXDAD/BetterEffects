@@ -247,6 +247,27 @@ fn removed_ae_panels_close_live_tabs_and_return_with_fresh_instances() {
         }
     };
     open(&mut h);
+    // Both registrations can come back before the window receives the events.
+    let layout = h.state().workspace.open_panels();
+    assert!(list.set_removed(&ids, true));
+    scan();
+    finder.search();
+    assert!(list.set_removed(&ids, false));
+    scan();
+    finder.search();
+    let retired: Vec<_> = receive.try_iter().collect();
+    assert_eq!(retired.len(), 2);
+    for key in retired {
+        h.state_mut().workspace.retire_ae_panel(&key);
+        assert!(
+            !h.state_mut()
+                .workspace
+                .workbench()
+                .has_instance(&bae_ui::PanelId::new(&*key))
+        );
+    }
+    assert_eq!(h.state().workspace.open_panels(), layout);
+    open(&mut h);
     assert!(list.set_removed(&ids, true));
     assert_eq!(scan(), 0);
     finder.search();

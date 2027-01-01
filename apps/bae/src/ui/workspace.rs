@@ -1882,7 +1882,7 @@ impl Workspace {
     /// Drop the cached instance as well so Restore starts a new one.
     pub fn retire_ae_panel(&mut self, key: &str) {
         for id in self.open_panels().into_iter().filter(|id| id.kind() == key) {
-            self.workbench.take_out_panel(&id);
+            self.workbench.retire_panel(&id);
         }
     }
 
