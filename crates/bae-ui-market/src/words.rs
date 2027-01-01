@@ -6,6 +6,17 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("All Plug-ins", "全部插件"),
     ("Installed", "已安装"),
     ("Kinds", "种类"),
+    ("All", "全部"),
+    ("With Updates", "有更新"),
+    ("By Name", "按名字"),
+    ("Newest First", "最近装的在前"),
+    ("Largest First", "占地方的在前"),
+    ("Keep at the Top", "置顶"),
+    ("Not at the Top Any More", "取消置顶"),
+    (
+        "Nothing that is installed is called like that.",
+        "已安装的里面没有找到。",
+    ),
     ("Submit a Plug-in", "提交插件"),
     (
         "Make your own effects, presets, templates and scripts, and put them into the market. The guide opens in the browser.",
