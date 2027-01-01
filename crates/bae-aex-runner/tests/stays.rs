@@ -247,6 +247,83 @@ fn point_tracking_uses_the_selected_world_and_keeps_context_between_frames() {
 }
 
 #[test]
+fn monitor_delivers_the_coalesced_output_time_and_reports_errors_before_end() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "monitor_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let stays = runner.stay(&plugin, 0).unwrap();
+    assert_eq!(stays.monitors, Some(true));
+    let log = folder.path().join("answers.tsv");
+    let (ended, _ended) = channel();
+    let (commands, _commands) = channel();
+    let resident = Resident::new(runner, Bae { ended, commands }).unwrap();
+    let target = resident.listener();
+    use bae_aex_host::stay::{End, QueueEvent, QueueTask};
+    for event in [
+        QueueEvent::Begin {
+            session: 5,
+            project: String::new(),
+            items: vec![QueueTask {
+                id: 6,
+                ..Default::default()
+            }],
+        },
+        QueueEvent::Started(6),
+        QueueEvent::Frame {
+            item: 6,
+            done: 4,
+            total: 9,
+            at: Some((19, bae_model::Time::ONE_SECOND)),
+            thumbnail: Some((2, 2, (0..16).collect())),
+        },
+        QueueEvent::Finished {
+            item: 6,
+            status: End::Failed("disk full".into()),
+        },
+        QueueEvent::End,
+    ] {
+        target.send(std::sync::Arc::new(event));
+    }
+    until("queue ended", || {
+        std::fs::read_to_string(&log).is_ok_and(|s| s.contains("listener\tfinish\tcallback"))
+    });
+    let text = std::fs::read_to_string(&log).unwrap();
+    let lines: Vec<_> = text
+        .lines()
+        .filter(|s| s.starts_with("entered\t"))
+        .map(|s| s.split('\t').nth(1).unwrap())
+        .collect();
+    assert_eq!(
+        lines,
+        ["start", "item", "frame", "log", "done", "finish"],
+        "{text}"
+    );
+    assert!(
+        text.contains("listener\tlog\tcallback\t0\t5 6 1 1"),
+        "{text}"
+    );
+    for (key, value) in [("Frame Number", "19"), ("Time", "1")] {
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with("AEGP_GetJobItemFrameProperty\t")
+                    && line.contains(&format!("\"{key}\""))
+                    && line.contains(&format!("\"{value}\""))),
+            "{text}"
+        );
+    }
+    assert!(
+        text.contains("row=[04, 05, 06, 07, 08, 09, 0a, 0b] end=[08, 09, 0a, 0b, 0c, 0d, 0e, 0f]"),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_queue_listener_stays_without_an_idle_hook() {
     let _one = alone();
     let folder = tempfile::tempdir().unwrap();
@@ -314,6 +391,7 @@ fn a_queue_listener_stays_without_an_idle_hook() {
             item: 93,
             done: 1,
             total: 1,
+            at: None,
             thumbnail: Some((2, 1, vec![255, 77, 128, 179, 128, 4, 8, 16])),
         },
         QueueEvent::Finished {
