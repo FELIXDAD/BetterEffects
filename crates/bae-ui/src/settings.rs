@@ -774,7 +774,17 @@ impl SettingsDialog {
             child.set_clip_rect(rect.expand(1.0).intersect(ui.clip_rect()));
             child
         };
-        let list = egui::Rect::from_min_size(all.min, vec2(LIST_W, height));
+        let list_w = LIST_W;
+        #[cfg(target_os = "linux")]
+        let list_w = PAGES.iter().fold(list_w, |width, page| {
+            let title = ui.painter().layout_no_wrap(
+                tr(page.title).to_owned(),
+                crate::theme::body(),
+                color::TEXT,
+            );
+            width.max(title.size().x.ceil() + 22.0)
+        });
+        let list = egui::Rect::from_min_size(all.min, vec2(list_w, height));
         ui.painter().rect(
             list,
             4.0,
@@ -782,16 +792,17 @@ impl SettingsDialog {
             egui::Stroke::new(1.0, color::FIELD_BORDER),
             egui::StrokeKind::Inside,
         );
-        let mut pages = part(ui, 1.0, LIST_W - 2.0);
+        let mut pages = part(ui, 1.0, list_w - 2.0);
         pages.spacing_mut().item_spacing.y = 0.0;
         pages.add_space(2.0);
         egui::ScrollArea::vertical()
             .id_salt("pages")
             .auto_shrink([false, false])
             .show(&mut pages, |ui| self.page_list(ui));
-        let content_w = SIZE.x - CONTENT_X - CONTENT_GAP - button_w;
-        let mut page = part(ui, CONTENT_X, content_w);
-        egui::ScrollArea::vertical()
+        let content_x = CONTENT_X + (list_w - LIST_W);
+        let content_w = SIZE.x - content_x - CONTENT_GAP - button_w;
+        let mut page = part(ui, content_x, content_w);
+        egui::ScrollArea::new([cfg!(target_os = "linux"), true])
             .id_salt(PAGES[self.page].id)
             .auto_shrink([false, false])
             .show(&mut page, |ui| {
@@ -1348,8 +1359,11 @@ impl SettingsDialog {
                 labels[0] = &automatic;
                 if tall(ui, |ui| {
                     // (As wide as the level above it, unless a name is longer.)
-                    let width = crate::form::dropdown_width(ui, &labels);
-                    let width = width.clamp(CHOICE_W, CHOICE_W + 120.0);
+                    let width = if cfg!(target_os = "linux") {
+                        CHOICE_W + 120.0
+                    } else {
+                        crate::form::dropdown_width(ui, &labels).clamp(CHOICE_W, CHOICE_W + 120.0)
+                    };
                     widgets::dropdown_with_source(ui, p.key, &mut selected, &labels, width, |_| {
                         Some(crate::a11y::VERBATIM_VALUE)
                     })
@@ -1412,7 +1426,12 @@ impl SettingsDialog {
                         let selected = shown.iter().position(|option| option.value == current);
                         let mut selected = selected.unwrap_or(0);
                         let r = tall(ui, |ui| {
-                            widgets::dropdown(ui, p.key, &mut selected, &names, CHOICE_W)
+                            let width = if cfg!(target_os = "linux") {
+                                CHOICE_W + 120.0
+                            } else {
+                                CHOICE_W
+                            };
+                            widgets::dropdown(ui, p.key, &mut selected, &names, width)
                         });
                         if r.changed() {
                             self.set(p.key, shown[selected].value);

@@ -53,6 +53,11 @@ shot 1-start 12
 colours="$(identify -format %k "$out/1-start.png")"
 [[ "$colours" -gt 50 ]] || { echo "an empty window ($colours colours)"; exit 1; }
 
+if grep -Fq 'Plugin bae-aex-runner could not be loaded' "$out/said.txt"; then
+  echo "unexpected AE host warning on Linux"
+  exit 1
+fi
+
 echo "== its menus open"
 xdotool mousemove 24 12 sleep 0.5 click 1
 shot 2-menu
@@ -112,7 +117,11 @@ movie_window() {
 gio mime application/x-bae-project io.github.felixdad.bae.desktop
 gio open "$out/Movie.bae"
 movie_window
-shot 5-reopened 6
+shot 5-fonts 5
+# The fixture uses ArialMT, normally missing on Ubuntu. Acknowledge the
+# Resolve Fonts notice just as a user would before looking at the composition.
+xdotool windowfocus "$window" sleep 0.3 key Return
+shot 5-reopened 1
 xdotool windowfocus "$window" sleep 0.3 key ctrl+q
 for _ in $(seq 60); do xdotool getwindowname "$window" >/dev/null 2>&1 || break; sleep 0.25; done
 if xdotool getwindowname "$window" > /dev/null 2>&1; then echo "project did not close"; exit 1; fi
@@ -121,8 +130,9 @@ echo "== plays the imported movie"
 BAE_PLAY_COMP=Movie BAE_PLAY_REPORT=8 timeout 100 "$bae" "$out/Movie.bae" >"$out/play.txt" 2>&1 &
 player=$!
 movie_window
+xdotool windowfocus "$window" sleep 3 key Return
 # PlayReport presses Space after the first five seconds.
-shot 6-playing 6
+shot 6-playing 3
 wait "$player"
 grep -E 'play report: ([1-9][0-9]*[.][0-9]+|0[.][1-9][0-9]*) pictures/s' "$out/play.txt"
 echo "== the package works"
