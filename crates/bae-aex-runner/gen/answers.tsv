@@ -199,3 +199,11 @@ AEGP Canvas Suite	AEGP_GetViewportScale	part	交互渲染使用独立窗口，�
 AEGP Canvas Suite	AEGP_GetViewportOrigin	part	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。
 AEGP Canvas Suite	AEGP_GetViewportRect	part	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。
 AEGP Canvas Suite	AEGP_GetFallowColor	part	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。
+AEGP Canvas Suite	AEGP_GetInteractiveBuffer	part	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。
+AEGP Canvas Suite	AEGP_GetInteractiveCheckerboard	part	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。
+AEGP Canvas Suite	AEGP_GetInteractiveCheckerboardColors	part	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。
+AEGP Canvas Suite	AEGP_GetInteractiveCheckerboardSize	part	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。
+AEGP Canvas Suite	AEGP_GetInteractiveCachedBuffer	part	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。
+AEGP Canvas Suite	AEGP_GetInteractiveDisplayChannel	part	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。
+AEGP Canvas Suite	AEGP_GetInteractiveExposure	part	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。
+AEGP Canvas Suite	AEGP_GetColorTransform	part	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。

@@ -16,11 +16,11 @@
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetNthLayerContextToRender	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:52	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetLayerFromLayerContext	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:62	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetCompRenderTime	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:200	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetCompDestinationBuffer	一半	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。	aegp/artisan/canvas/pictures.rs:69	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetCompDestinationBuffer	一半	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。	aegp/artisan/canvas/pictures.rs:138	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetROI	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:238	有	
 接口函数	AEGP Canvas Suite		AEGP_RenderLayer	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_RenderTexture	一半	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。	aegp/artisan/canvas/pictures.rs:113	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_DisposeTexture	一半	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。	aegp/artisan/canvas/pictures.rs:132	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_RenderTexture	一半	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。	aegp/artisan/canvas/pictures.rs:182	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_DisposeTexture	一半	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。	aegp/artisan/canvas/pictures.rs:201	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetFieldRender	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:253	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_ReportArtisanProgress	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:133	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetRenderDownsampleFactor	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:272	有	
@@ -31,7 +31,7 @@
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_IsRenderLayerActive	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:197	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_SetArtisanLayerProgress	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:133	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetTopLayerFromLayerContext	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:62	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_RenderLayerPlus	一半	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。	aegp/artisan/canvas/pictures.rs:148	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_RenderLayerPlus	一半	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。	aegp/artisan/canvas/pictures.rs:217	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetTrackMatteContext	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:104	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_SetRenderDownsampleFactor	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:272	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_RenderTextureWithReceipt	一半	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。	aegp/artisan/canvas/receipts.rs:172	有	
@@ -47,18 +47,18 @@
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetViewportOrigin	一半	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。	aegp/artisan/canvas/view.rs:77	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetViewportRect	一半	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。	aegp/artisan/canvas/view.rs:82	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetFallowColor	一半	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。	aegp/artisan/canvas/view.rs:87	有	
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetInteractiveBuffer	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetInteractiveCheckerboard	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetInteractiveCheckerboardColors	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetInteractiveCheckerboardSize	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetInteractiveCachedBuffer	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetInteractiveBuffer	一半	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。	aegp/artisan/canvas/pictures.rs:50	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetInteractiveCheckerboard	一半	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。	aegp/artisan/canvas/view.rs:112	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetInteractiveCheckerboardColors	一半	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。	aegp/artisan/canvas/view.rs:117	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetInteractiveCheckerboardSize	一半	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。	aegp/artisan/canvas/view.rs:126	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetInteractiveCachedBuffer	一半	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。	aegp/artisan/canvas/pictures.rs:50	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_ArtisanMustRenderAsLayer	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:220	有	
-接口函数	AEGP Canvas Suite	10 11 13 14	AEGP_GetInteractiveDisplayChannel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Canvas Suite	10 11 13 14	AEGP_GetInteractiveDisplayChannel	一半	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。	aegp/artisan/canvas/view.rs:131	有	
 接口函数	AEGP Canvas Suite	11 13 14	AEGP_GetNumberOfSoftwareEffects	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:215	有	
 接口函数	AEGP Canvas Suite	11 13 14	AEGP_GenerateRenderReceipt	一半	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。	aegp/artisan/canvas/receipts.rs:62	有	
 接口函数	AEGP Canvas Suite	13 14	AEGP_GetLayerAndSubLayerFromLayerContext	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:80	有	
-接口函数	AEGP Canvas Suite	13 14	AEGP_GetInteractiveExposure	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Canvas Suite	13 14	AEGP_GetColorTransform	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Canvas Suite	13 14	AEGP_GetInteractiveExposure	一半	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。	aegp/artisan/canvas/view.rs:136	有	
+接口函数	AEGP Canvas Suite	13 14	AEGP_GetColorTransform	一半	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。	aegp/artisan/canvas/view.rs:145	有	
 接口函数	AEGP Canvas Suite	13 14	AEGP_GetCompShutterTime	一半	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:200	有	
 接口函数	AEGP Canvas Suite	14	AEGP_MapCompToLayerTime	一半	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。	aegp/artisan/canvas/layers.rs:202	有	
 接口函数	AEGP Collection Suite	1 2	AEGP_NewCollection	做了		aegp/collections.rs:59	有	量过

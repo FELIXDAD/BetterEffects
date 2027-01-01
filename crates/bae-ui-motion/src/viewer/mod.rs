@@ -2317,11 +2317,32 @@ impl Panel for CompositionViewer {
                 bae_aex::stay::renderers().interactive(&selected.name)?;
                 let px = ui.ctx().pixels_per_point();
                 let pan = (view.origin - area.min) * px;
+                let prefs = prefs::ViewerPrefs::current(cx.resources);
+                let display = self.display.render();
+                let channel = match display.channel {
+                    1..=3 if display.colorize => display.channel as i32 + 4,
+                    1..=4 => display.channel as i32,
+                    5 => 8,
+                    _ => 0,
+                };
+                let (key, transform) =
+                    if crate::project::render_depth(cx.stage) == bae_render::BitDepth::Float32 {
+                        crate::display_color::current_extended()
+                            .unwrap_or_else(crate::display_color::current)
+                    } else {
+                        crate::display_color::current()
+                    };
                 Some(std::sync::Arc::new(bae_aex::artisan::Viewport {
                     scale: [view.scale * view.aspect * px, view.scale * px].map(f32::to_bits),
                     origin: [pan.x, pan.y].map(|v| v.round() as i32),
                     size: [area.width(), area.height()].map(|v| (v * px).round().max(1.) as u32),
                     fallow: pasteboard.to_array(),
+                    checker: self.checker,
+                    cell: (prefs.checker_size * px).round().max(1.) as u32,
+                    colors: prefs.checker_colors.map(|color| color.to_array()),
+                    channel,
+                    exposure: display.exposure.to_bits(),
+                    transform: transform.map(|_| key),
                 }))
             });
         }

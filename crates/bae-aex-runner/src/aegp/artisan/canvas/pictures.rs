@@ -11,6 +11,7 @@ type Buffer = ae::PF_EffectWorld;
 
 pub(in crate::aegp::artisan) struct Pictures {
     target: Box<Buffer>,
+    cached: Option<Box<Buffer>>,
     inputs: Vec<(Picture, Buffer)>,
     lent: Vec<(Key, Box<Buffer>, bool)>,
 }
@@ -40,9 +41,19 @@ impl Pictures {
             .collect();
         Self {
             target,
+            cached: None,
             inputs,
             lent: Vec::new(),
         }
+    }
+
+    pub(super) fn buffer(&mut self, cached: bool) -> World {
+        let world = if cached {
+            self.cached.as_deref_mut()
+        } else {
+            Some(&mut *self.target)
+        };
+        world.map_or(null_mut(), |w| std::ptr::from_mut(w).cast())
     }
 
     fn input(&self, index: usize, whole: bool) -> Option<Buffer> {
@@ -50,6 +61,62 @@ impl Pictures {
             .iter()
             .find(|(p, _)| p.index == index && p.whole == whole)
             .map(|(_, b)| *b)
+    }
+}
+
+/// Retain pixels only, never pointers into the host mapping. The previous
+/// frame stays valid for one render, including its window queries.
+pub(in crate::aegp::artisan) struct Previous {
+    comp: u32,
+    size: [u32; 2],
+    origin: [i32; 2],
+    depth: bae_aex_host::ipc::Depth,
+    view: bae_aex_host::canvas::Viewport,
+    pixels: Vec<u8>,
+}
+
+impl Previous {
+    pub(in crate::aegp::artisan) fn begin(
+        draw: &Draw,
+        previous: Option<Self>,
+        pictures: &mut Pictures,
+    ) -> Option<Self> {
+        let view = draw.scene.view.clone()?;
+        let comp = draw.scene.comp.id;
+        let Picture { size, origin, .. } = draw.output;
+        let depth = draw.depth;
+        if let Some(mut old) = previous
+            && old.comp == comp
+            && old.depth == depth
+            && old.origin == origin
+            && old.size == size
+            && old.view == view
+        {
+            pictures.cached = Some(Box::new(
+                crate::host::World {
+                    width: size[0],
+                    height: size[1],
+                    depth,
+                    origin,
+                    pixels: &mut old.pixels,
+                }
+                .layer(),
+            ));
+            return Some(old);
+        }
+        Some(Self {
+            comp,
+            size,
+            origin,
+            depth,
+            view,
+            pixels: Vec::new(),
+        })
+    }
+
+    pub(in crate::aegp::artisan) fn save(&mut self, output: &[u8]) {
+        self.pixels.clear();
+        self.pixels.extend_from_slice(output);
     }
 }
 
@@ -62,7 +129,9 @@ pub(in crate::aegp) fn borrowed(world: World) -> bool {
             return false;
         };
         let same = |b: &Buffer| std::ptr::eq(b, world.cast::<Buffer>());
-        same(&p.target) || p.lent.iter().any(|(_, b, _)| same(b))
+        same(&p.target)
+            || p.cached.as_deref().is_some_and(same)
+            || p.lent.iter().any(|(_, b, _)| same(b))
     })
 }
 

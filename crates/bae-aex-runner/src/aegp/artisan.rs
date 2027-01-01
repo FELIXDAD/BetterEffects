@@ -126,6 +126,7 @@ pub struct Session {
     input: ae::PR_InData,
     context: Context,
     window: Option<crate::stay::Window>,
+    previous: Option<canvas::Previous>,
 }
 
 impl Session {
@@ -159,6 +160,7 @@ impl Session {
             input,
             context: c,
             window: None,
+            previous: None,
         };
         c.i = token();
         let setup = session.renderer.calls.setup_instance_func0;
@@ -278,11 +280,20 @@ impl Session {
             return Err(bad());
         }
         let (signal, pixels) = map.split_last_mut().ok_or_else(bad)?;
-        let pictures = canvas::Pictures::new(&draw, layout, pixels);
+        let output = layout.output.clone();
+        let mut pictures = canvas::Pictures::new(&draw, layout, pixels);
+        let mut previous = canvas::Previous::begin(&draw, self.previous.take(), &mut pictures);
         let code = crate::interrupt::during(Some(signal), || {
             self.visit(draw.scene, Some(pictures), |frame| frame.draw())
         });
-        if code == 0 { Ok(()) } else { Err(code) }
+        if code != 0 {
+            return Err(code);
+        }
+        if let Some(p) = previous.as_mut() {
+            p.save(&pixels[output]);
+        }
+        self.previous = previous;
+        Ok(())
     }
 
     fn visit(

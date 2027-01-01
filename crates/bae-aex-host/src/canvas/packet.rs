@@ -173,7 +173,9 @@ record!(
     flatten,
     keys
 );
-record!(Viewport, scale, origin, size, fallow);
+record!(
+    Viewport, scale, origin, size, fallow, checker, cell, colors, channel, exposure, transform
+);
 record!(Scene, view, bins, layers, current, time, roi, field, blank, downsample, bits; comp);
 record!(Draw, scene, depth, inputs, output);
 record!(Transform, scene, spaces, layer, camera, view_time, matrix);

@@ -89,6 +89,83 @@ pub(super) unsafe extern "C" fn fallow(r: Render, out: *mut ae::PF_Pixel8) -> i3
     unsafe { output(r, out, |c| Some(pixel(c.scene.view.as_ref()?.fallow))) }
 }
 
+pub(super) unsafe extern "C" fn buffer<const CACHED: bool>(
+    r: Render,
+    out: *mut super::World,
+) -> i32 {
+    // SAFETY: the suite's writable world handle.
+    let Some(out) = (unsafe { super::fresh(out) }) else {
+        return bad();
+    };
+    with(r, |c| {
+        if c.scene.view.is_none() {
+            return bad();
+        }
+        let Some(p) = &mut c.pictures else {
+            return bad();
+        };
+        *out = p.buffer(CACHED);
+        ok()
+    })
+}
+
+pub(super) unsafe extern "C" fn checker(r: Render, out: *mut u8) -> i32 {
+    // SAFETY: the suite's writable Boolean.
+    unsafe { output(r, out, |c| Some(c.scene.view.as_ref()?.checker.into())) }
+}
+
+pub(super) unsafe extern "C" fn colors(
+    r: Render,
+    a: *mut ae::PF_Pixel,
+    b: *mut ae::PF_Pixel,
+) -> i32 {
+    // SAFETY: two borrowed pixel slots.
+    unsafe { pair(r, a, b, |v| v.colors.map(pixel)) }
+}
+
+pub(super) unsafe extern "C" fn cell(r: Render, w: *mut u32, h: *mut u32) -> i32 {
+    // SAFETY: two borrowed dimensions in pixels.
+    unsafe { pair(r, w, h, |v| [v.cell; 2]) }
+}
+
+pub(super) unsafe extern "C" fn channel(r: Render, out: *mut i32) -> i32 {
+    // SAFETY: a writable channel number.
+    unsafe { output(r, out, |c| Some(c.scene.view.as_ref()?.channel)) }
+}
+
+pub(super) unsafe extern "C" fn exposure(r: Render, out: *mut f64) -> i32 {
+    // SAFETY: the exposure in stops, before the viewer's display pass.
+    unsafe {
+        output(r, out, |c| {
+            Some(f64::from(f32::from_bits(c.scene.view.as_ref()?.exposure)))
+        })
+    }
+}
+
+pub(super) unsafe extern "C" fn color_transform(
+    r: Render,
+    on: *mut u8,
+    key: *mut u32,
+    native: *mut std::ffi::c_void,
+) -> i32 {
+    if on.is_null() || key.is_null() {
+        return bad();
+    }
+    with(r, |c| {
+        let Some(v) = &c.scene.view else { return bad() };
+        // SAFETY: distinct typed outputs. The GPU applies the viewer transform
+        // once after the frame. Never send its process-private data to a plug-in.
+        unsafe {
+            on.write(v.transform.is_some().into());
+            key.write(v.transform.map_or(0, |k| ((k ^ (k >> 32)) as u32).max(1)));
+        }
+        if !native.is_null() && v.transform.is_some() {
+            return ae::PF_Err_INVALID_CALLBACK as i32;
+        }
+        ok()
+    })
+}
+
 #[test]
 fn viewport_pairs_are_local_to_the_active_view() {
     use super::super::Scope;

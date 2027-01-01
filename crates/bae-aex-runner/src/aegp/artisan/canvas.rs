@@ -20,9 +20,9 @@ use view::*;
 pub(in crate::aegp) mod query;
 pub(super) mod receipts;
 use layers::*;
-pub(super) use pictures::Pictures;
 pub(in crate::aegp) use pictures::borrowed;
 use pictures::*;
+pub(super) use pictures::{Pictures, Previous};
 use receipts::*;
 
 struct Canvas {
@@ -442,6 +442,34 @@ pub(crate) fn suite(version: i32) -> Option<*const c_void> {
         callback!("AEGP_GetViewportScale", scale, *mut f64, *mut f64),
         callback!("AEGP_GetViewportOrigin", origin, *mut i32, *mut i32),
         callback!("AEGP_GetViewportRect", viewport, *mut ae::A_LegacyRect),
+        callback!("AEGP_GetInteractiveBuffer", buffer::<false>, *mut World),
+        callback!(
+            "AEGP_GetInteractiveCachedBuffer",
+            buffer::<true>,
+            *mut World
+        ),
+        callback!("AEGP_GetInteractiveCheckerboard", checker, *mut u8),
+        callback!(
+            "AEGP_GetInteractiveCheckerboardColors",
+            colors,
+            *mut ae::PF_Pixel,
+            *mut ae::PF_Pixel
+        ),
+        callback!(
+            "AEGP_GetInteractiveCheckerboardSize",
+            cell,
+            *mut u32,
+            *mut u32
+        ),
+        callback!("AEGP_GetInteractiveDisplayChannel", channel, *mut i32),
+        callback!("AEGP_GetInteractiveExposure", exposure, *mut f64),
+        callback!(
+            "AEGP_GetColorTransform",
+            color_transform,
+            *mut u8,
+            *mut u32,
+            *mut c_void
+        ),
         callback!("AEGP_GetFallowColor", fallow, *mut ae::PF_Pixel8),
         callback!("AEGP_GetROI", region, *mut ae::A_LegacyRect),
         callback!("AEGP_GetFieldRender", field, *mut ae::PF_Field),

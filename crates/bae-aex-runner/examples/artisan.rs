@@ -456,6 +456,59 @@ unsafe extern "C" fn query(
     }
 }
 
+unsafe fn inspect_view(io: &ae::AEGP_CanvasSuite8, r: Render) -> i32 {
+    // SAFETY: exact outputs borrowed during this interactive render.
+    unsafe {
+        macro_rules! read {
+            ($name:ident, $($arg:expr),+) => {{
+                let code = slot!(io.$name)(r, $($arg),+);
+                event("view", stringify!($name), code, number(r));
+                if code != 0 {return code;}
+            }};
+        }
+        let mut window = null_mut();
+        read!(AEGP_GetPlatformWindowRef, &mut window);
+        let (mut sx, mut sy, mut x, mut y) = (0., 0., 0, 0);
+        let mut rect = std::mem::zeroed();
+        let mut fallow = std::mem::zeroed();
+        read!(AEGP_GetViewportScale, &mut sx, &mut sy);
+        read!(AEGP_GetViewportOrigin, &mut x, &mut y);
+        read!(AEGP_GetViewportRect, &mut rect);
+        read!(AEGP_GetFallowColor, &mut fallow);
+        let mut last = null_mut();
+        read!(AEGP_GetInteractiveCachedBuffer, &mut last);
+        event(
+            "view",
+            "Viewport",
+            0,
+            format!(
+                "{} {sx},{sy} {x},{y} {rect:?} {fallow:?} cached={}",
+                number(window),
+                number(last)
+            ),
+        );
+        let (mut on, mut width, mut height, mut channel, mut stops, mut cms, mut key) =
+            (0, 0, 0, 0, 0., 0, 0);
+        let (mut a, mut b) = (std::mem::zeroed(), std::mem::zeroed());
+        read!(AEGP_GetInteractiveCheckerboard, &mut on);
+        read!(AEGP_GetInteractiveCheckerboardSize, &mut width, &mut height);
+        read!(AEGP_GetInteractiveCheckerboardColors, &mut a, &mut b);
+        read!(AEGP_GetInteractiveDisplayChannel, &mut channel);
+        read!(AEGP_GetInteractiveExposure, &mut stops);
+        read!(AEGP_GetColorTransform, &mut cms, &mut key, null_mut());
+        event(
+            "view",
+            "Display",
+            0,
+            format!("{on} {width} {height} {a:?} {b:?} {channel} {stops} {cms} {key}"),
+        );
+        if window.is_null() || sx <= 0. || sy <= 0. || width == 0 || height == 0 {
+            return BAD;
+        }
+        0
+    }
+}
+
 unsafe extern "C" fn draw(
     p: In,
     g: Global,
@@ -641,6 +694,10 @@ unsafe extern "C" fn draw(
             }
             let mut world = null_mut();
             let result = if role == "view" {
+                let code = inspect_view(io, r);
+                if code != 0 {
+                    return code;
+                }
                 slot!(io.AEGP_GetInteractiveBuffer)(r, &mut world)
             } else {
                 let mut comp = null_mut();

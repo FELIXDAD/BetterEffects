@@ -44,6 +44,18 @@ pub struct Viewport {
     pub size: [u32; 2],
     /// RGBA outside the composition.
     pub fallow: [u8; 4],
+    /// Transparency grid and its two RGBA colors.
+    pub checker: bool,
+    /// Square size in viewer pixels.
+    pub cell: u32,
+    /// Alternating colors.
+    pub colors: [[u8; 4]; 2],
+    /// Isolated channel, with the colorize bit encoded by the viewer.
+    pub channel: i32,
+    /// Exposure stops as f32 bits.
+    pub exposure: u32,
+    /// Active display conversion, applied by the host after rendering.
+    pub transform: Option<u64>,
 }
 
 /// A progressive frame or one field of an interlaced output.
