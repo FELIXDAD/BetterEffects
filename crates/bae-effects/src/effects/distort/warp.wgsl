@@ -733,9 +733,21 @@ fn warp_turbulent(@builtin(global_invocation_id) id: vec3<u32>,
     let t = vec2<i32>(id.xy);
     if any(t >= u.dst.zw - u.dst.xy) { return; }
     let p = vec2<f32>(t + u.dst.xy) + 0.5;
-    let q = vec3((p - pt(4)) / (1.9 * size), z);
+    // Keep the octave loop and its coordinate update even for one octave.
+    // Folding the coordinates into the first offset changes Metal rounding.
+    var xy = (p - pt(4)) / (1.9 * size);
+    var phase = z;
     let smoother = mode == 5;
-    let d = select(0.98, 0.9, smoother) * vec2(field_value(q + a, first, 0u, smoother),
-                                              field_value(q + b, second, 9u, smoother));
+    var d = vec2(0.);
+    var amp = 1.;
+    for (var i = 0; i < i32(ceil(val(5))); i++) {
+        let q = vec3(xy, phase);
+        let sample = select(0.98, 0.9, smoother) * vec2(field_value(q + a, first, 0u, smoother),
+                                                        field_value(q + b, second, 9u, smoother));
+        d += amp * min(1., val(5) - f32(i)) * sample;
+        amp = select(amp * 0.69, 0.93, i == 0);
+        xy = xy * 1.5 + 3.7;
+        phase = phase * 1.5 + 0.9;
+    }
     textureStore(dst, t, fx_stored(linear(pin_turbulence(p, d, size), false), u.store));
 }
