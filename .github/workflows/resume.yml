@@ -1,0 +1,31 @@
+name: Five folder reconnects before resume
+on:
+  push:
+    branches: ['tmp/gaps-resume-red-*']
+permissions: { contents: read }
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-concurrent
+          cache-on-failure: true
+      - shell: bash
+        run: |
+          cargo test --locked -p bae-sync --lib --features test-nas five_reconnects -- --nocapture >count.log 2>&1 || { tail -32 count.log; exit 1; }
+          tail -16 count.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bytes
+          path: count.log

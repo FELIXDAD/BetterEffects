@@ -4672,6 +4672,49 @@ mod tests {
         std::iter::from_fn(|| t.recv().unwrap()).collect()
     }
 
+    #[cfg(feature = "test-nas")]
+    #[test]
+    fn five_reconnects_read_only_new_records_and_bounded_proofs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let (version, _, _, update) = two_versions();
+        let paths = ["me", "peer"].map(|id| dir.join(format!("updates/root/{id}.log")));
+        fs::create_dir_all(paths[0].parent().unwrap()).unwrap();
+        for path in &paths {
+            let mut bytes = header("root");
+            bytes.extend(record(snapshot(&version, &vec![7; 1024 * 1024])));
+            fs::write(path, bytes).unwrap();
+        }
+        let connect = || {
+            let mut t = transport(dir, "me", quick());
+            t.on_hello(vec![(root(), version.clone())]).unwrap();
+            t.poll();
+            t
+        };
+        let mut link = connect();
+        assert_eq!(link.stats.records_read, 2);
+        let delta = record(updates(&version, &update));
+        let mut repeated = 0;
+        for cut in 1..=5 {
+            drop(link);
+            OpenOptions::new()
+                .append(true)
+                .open(&paths[1])
+                .unwrap()
+                .write_all(&delta)
+                .unwrap();
+            test_fs::READ_BYTES.set(0);
+            link = connect();
+            let read = test_fs::READ_BYTES.get();
+            let old = read - delta.len();
+            repeated += old;
+            eprintln!("cut={cut} read={read} fresh={} repeated={old}", delta.len());
+        }
+        eprintln!("five reconnects repeated={repeated}");
+        assert!(repeated < 5 * 2 * 1024);
+        assert_eq!(link.stats.records_read, 1);
+    }
+
     /// The first edit of someone who just opened the project: the others have
     /// it without scanning the folder for the new log.
     #[test]
