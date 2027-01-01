@@ -292,6 +292,8 @@ pub struct PanelRequests {
     pub close: Vec<PanelId>,
     /// New panels to dock to the right of another one's frame (new, beside).
     pub split: Vec<(PanelId, PanelId)>,
+    /// Toggle floating palettes and the tool palette separately.
+    pub(crate) toggle_floaters: [bool; 2],
     /// Floating panels whose window should grow by (dx, dy) points.
     pub grow: Vec<(PanelId, [f32; 2])>,
     /// Inside [`PanelContext::one_step`].
@@ -305,6 +307,7 @@ impl PanelRequests {
             && self.close.is_empty()
             && self.split.is_empty()
             && self.grow.is_empty()
+            && self.toggle_floaters == [false; 2]
     }
 }
 
@@ -435,6 +438,14 @@ impl<'a> PanelContext<'a> {
         let notice = settings_not_saved(error);
         if let Some(actions) = self.resources.get::<crate::Actions>() {
             actions.send(notice);
+        }
+    }
+
+    /// Toggle the visibility of floating panel groups and the Tools palette
+    /// independently after this frame. Keep the saved layout and panel state.
+    pub fn toggle_floating_panels(&mut self, toggles: [bool; 2]) {
+        for (pending, toggle) in self.requests.toggle_floaters.iter_mut().zip(toggles) {
+            *pending ^= toggle;
         }
     }
 
