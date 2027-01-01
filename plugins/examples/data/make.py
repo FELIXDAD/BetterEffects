@@ -53,7 +53,7 @@ file = "studio.{ext}"
 {extra}'''
         (dest / "bae-plugin.toml").write_text(config, encoding="utf-8")
         (dest / "locales/zh-CN.toml").write_text(f'[data.studio]\nname = "{zh}"\n', encoding="utf-8")
-        if ext == "json":
+        if isinstance(data, (dict, list)):
             data = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
         (dest / ("studio." + ext)).write_bytes(data if isinstance(data, bytes) else data.encode())
 
