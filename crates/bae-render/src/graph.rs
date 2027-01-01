@@ -8015,12 +8015,16 @@ impl Builder<'_, '_> {
         if !effect.uses_comp_layers() {
             return None;
         }
-        if let Some(facts) = self.comps.get(comp) {
-            return facts.clone();
+        let frames = self.frames.as_deref()?;
+        let facts = self
+            .comps
+            .entry(comp.clone())
+            .or_insert_with(|| frames.comp_facts(comp).map(Arc::new));
+        let facts = facts.as_mut()?;
+        if effect.listens_to_mix() && facts.mix.is_none() {
+            Arc::make_mut(facts).mix = comp_sound(frames, comp);
         }
-        let facts = self.frames.as_ref()?.comp_facts(comp).map(Arc::new);
-        self.comps.insert(comp.clone(), facts.clone());
-        facts
+        Some(facts.clone())
     }
 
     fn plan_effects(&mut self, layer: &RenderLayer) -> Vec<(Arc<dyn Effect>, RenderEffect)> {
