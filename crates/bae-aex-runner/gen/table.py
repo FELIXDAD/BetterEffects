@@ -118,7 +118,7 @@ for (owner, name), versions in suites.items():
     asked = [v for v in versions if v in ae.get(owner, [])]
     at = test = ""
     if not asked:
-        state, how = "不用", "AE 26 也不给（Premiere 才有），BAE 照样不给"
+        state, how = "不用", "AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供"
     elif versions[max(asked)] != "yes":
         kind, how = notes.get((owner, name), ("none", ""))
         state = KIND[kind if kind == "none" else "none"]
