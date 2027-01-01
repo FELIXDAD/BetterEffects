@@ -2410,6 +2410,7 @@ impl Runner {
             ("BAE_AEX_PANELS", "1"),
             ("BAE_AEX_RENDER_UI", "1"),
             ("BAE_AEX_ITEM_VIEW", "1"),
+            ("BAE_AEX_TOOLS", "1"),
         ];
         if plugin.is_some() && cuda.is_none() {
             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
