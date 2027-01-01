@@ -234,9 +234,9 @@ pub fn probe(path: &std::path::Path) -> Vec<AudioInfo> {
         .collect()
 }
 
-/// Count packet durations once for streams without a length. FLAC permits
-/// an unknown sample count in STREAMINFO. For MP3 the demuxer's guess
-/// from the first packets can be far off when the bit rate varies.
+/// Find the length once for streams without one. FLAC permits an unknown
+/// sample count in STREAMINFO. For MP3 the demuxer's guess from the first
+/// packets can be far off when the bit rate varies.
 fn counted(path: &std::path::Path, info: &AudioInfo) -> Option<u64> {
     static KNOWN: Mutex<BTreeMap<u64, u64>> = Mutex::new(BTreeMap::new());
     match info.codec.as_str() {
@@ -249,9 +249,16 @@ fn counted(path: &std::path::Path, info: &AudioInfo) -> Option<u64> {
         return Some(known);
     }
     let mut format = open_format(path).ok()?;
-    // A FLAC track in a movie may share the container with other tracks.
-    if info.codec == "flac" && format.format_info().short_name != "flac" {
-        return None;
+    if info.codec == "flac" {
+        // A movie may have other tracks on different clocks.
+        if format.format_info().short_name != "flac" {
+            return None;
+        }
+        if let Some(length) = flac_end(format) {
+            return Some(*KNOWN.lock().entry(id).or_insert(length));
+        }
+        // Unusually large blocks can leave no complete packet in the tail.
+        format = open_format(path).ok()?;
     }
     let time_base = format.tracks().first()?.time_base;
     let mut length = 0;
@@ -266,6 +273,34 @@ fn counted(path: &std::path::Path, info: &AudioInfo) -> Option<u64> {
     }
     let length = frames_from_ts(length, time_base, info.sample_rate) as u64;
     (length > 0).then(|| *KNOWN.lock().entry(id).or_insert(length))
+}
+
+/// FLAC packet timestamps are absolute sample offsets. Give the same reader
+/// STREAMINFO and a bounded tail, starting no earlier than the first audio
+/// frame. It resynchronizes and checks the frame CRCs without decoding PCM.
+fn flac_end(format: Box<dyn FormatReader>) -> Option<u64> {
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::default::formats::FlacReader;
+
+    let params = format.tracks().first()?.codec_params.as_ref()?.audio()?;
+    let info: &[u8; 34] = params.extra_data.as_deref()?.try_into().ok()?;
+    let mut bytes = b"fLaC\x80\0\0\x22".to_vec(); // STREAMINFO is the only metadata block.
+    bytes.extend_from_slice(info);
+    let mut input = format.into_inner();
+    let first = input.stream_position().ok()?;
+    let end = input.seek(SeekFrom::End(0)).ok()?;
+    let tail = end.checked_sub(first)?.min(64 * 1024);
+    input.seek(SeekFrom::Start(end - tail)).ok()?;
+    let header = bytes.len();
+    bytes.resize(header + tail as usize, 0);
+    input.read_exact(&mut bytes[header..]).ok()?;
+    let input = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
+    let mut reader = FlacReader::try_new(input, Default::default()).ok()?;
+    let mut length = None;
+    while let Some(packet) = reader.next_packet().ok()? {
+        length = Some(u64::try_from(packet.pts.get()).ok()? + packet.dur.get());
+    }
+    length
 }
 
 /// Whether the first frame of an MP3 file is one that has the length (Xing, Info, VBRI).
