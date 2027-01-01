@@ -3,6 +3,10 @@
 pub(crate) const ZH: &[(&str, &str)] = &[
     // What goes wrong.
     (
+        "Could not put these files back. They are still here: {files}",
+        "这些文件没能放回原处，仍在这里：{files}",
+    ),
+    (
         "This is not a BAE plug-in: there is no bae-plugin.toml in it.",
         "这不是 BAE 插件：里面没有 bae-plugin.toml。",
     ),
