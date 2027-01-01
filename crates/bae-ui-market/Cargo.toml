@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 bae-app.workspace = true
+bae-cep.workspace = true
 bae-market.workspace = true
 # The pictures: the decoders are in the program already.
 bae-media.workspace = true
