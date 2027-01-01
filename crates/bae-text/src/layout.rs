@@ -2143,6 +2143,14 @@ fn shape_paragraph(
             break (layout, tight);
         }
         for (at, _) in &lent[known..] {
+            // A missing glyph in a sequence (e.g. after deleting part of
+            // an emoji) says nothing about its first character in isolation.
+            // Keep the substitute for this layout only.
+            if parley::Cluster::from_byte_index(&layout, at.start)
+                .is_none_or(|cluster| cluster.text_range() != *at)
+            {
+                continue;
+            }
             let font = &doc.style_at(display.source_at(at.start)).font;
             let lacking = fonts.lacking.entry(font.clone()).or_default();
             if let Some(c) = display.text[at.clone()].chars().next()
